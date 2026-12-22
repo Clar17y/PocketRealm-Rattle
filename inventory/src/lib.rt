@@ -56,24 +56,11 @@ pub fn plan(stacks: &[u32], request: u32, rollback: u32) -> Plan
     }
 
     let missing = remaining;
-    let status = if request > 0 {
-        if missing > 0 {
-            2
-        } else {
-            0
-        }
+    let status = if request == 0 { 1 } else if missing > 0 { 2 } else { 0 };
+    let (committed_deletes, consumed) = if rollback > 0 && missing > 0 {
+        (0, 0)
     } else {
-        1
-    };
-    let provisional_consumed = request - missing;
-    let (committed_deletes, consumed) = if rollback > 0 {
-        if missing > 0 {
-            (0, 0)
-        } else {
-            (deleted, provisional_consumed)
-        }
-    } else {
-        (deleted, provisional_consumed)
+        (deleted, request - missing)
     };
 
     Plan {
@@ -96,7 +83,7 @@ pub fn capacity(tier: u32, rank: u32, belt: u32, champion: u32, used: u32) -> Ca
 {
     let backpack = if tier > 0 { 8 * tier + 2 * rank } else { 0 };
     let slots = 24 + backpack + belt + 8 * champion;
-    let available = if used < slots { slots - used } else { 0 };
+    let available = slots.saturating_sub(used);
     let blocked = if slots < used { 1 } else { 0 };
 
     Capacity {
