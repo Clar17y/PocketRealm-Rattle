@@ -1,0 +1,340 @@
+/// Outcome of a single projected spend or refund attempt.
+#[derive(Drop)]
+pub struct Step {
+    pub code: u32,
+    pub previous: u64,
+    pub balance: u64,
+    pub progress: u64,
+    pub reported: u32,
+    pub wait: Option<u64>,
+}
+
+/// Terminal outcome and read/update counts across up to three attempts.
+#[derive(Drop)]
+pub struct Decision {
+    pub code: u32,
+    pub reads: u32,
+    pub updates: u32,
+}
+
+#[total]
+fn empty_step(code: u32) -> Step
+    requires nonzero { 0 < code }
+    requires bound { code ≤ 4 }
+    ensures code_eq { result.code ≡ code }
+    ensures previous_zero { result.previous ≡ 0 }
+    ensures balance_zero { result.balance ≡ 0 }
+    ensures progress_zero { result.progress ≡ 0 }
+    ensures reported_zero { result.reported ≡ 0 }
+    ensures wait_none { result.wait ≡ None }
+{
+    Step {
+        code,
+        previous: 0,
+        balance: 0,
+        progress: 0,
+        reported: 0,
+        wait: None,
+    }
+}
+
+#[total]
+fn read_display_free(stored: u64, carry: u64, elapsed: u64) -> u64
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry < 100 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    ensures displayed { result ≡ specs.display 0 stored carry elapsed }
+    ensures capped { result ≤ 64800 }
+{
+    let (whole, _, _) = regen::read_free(stored, carry, elapsed);
+    whole
+}
+
+#[total]
+fn read_display_champion(stored: u64, carry: u64, elapsed: u64) -> u64
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry < 100 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    ensures displayed { result ≡ specs.display 1 stored carry elapsed }
+    ensures capped { result ≤ 95040 }
+{
+    let (whole, _, _) = regen::read_champion(stored, carry, elapsed);
+    whole
+}
+
+#[total]
+fn raw_fraction_free(carry: u64, elapsed: u64) -> u64
+    requires carry_bound { carry < 100 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    ensures exact { result ≡ specs.generated 0 carry elapsed % 100 }
+    ensures bound { result < 100 }
+{
+    (carry + (elapsed / 1000) * 100) % 100
+}
+
+#[total]
+fn raw_fraction_champion(carry: u64, elapsed: u64) -> u64
+    requires carry_bound { carry < 100 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    ensures exact { result ≡ specs.generated 1 carry elapsed % 100 }
+    ensures bound { result < 100 }
+{
+    (carry + (elapsed / 1000) * 110) % 100
+}
+
+#[total]
+fn wait_free(after: u64, saved: u64) -> Option<u64>
+    requires cap_bound { after ≤ 64800 }
+    requires frac_bound { saved < 100 }
+    requires full_zero { after ≡ 64800 → saved ≡ 0 }
+    ensures waiting { specs.Waiting 0 after saved result }
+{
+    let (whole, frac, wait) = regen::read_free(after, saved, 0);
+    prove! { whole * 100 + frac ≡ after * 100 + saved };
+    wait
+}
+
+#[total]
+fn wait_champion(after: u64, saved: u64) -> Option<u64>
+    requires cap_bound { after ≤ 95040 }
+    requires frac_bound { saved < 100 }
+    requires full_zero { after ≡ 95040 → saved ≡ 0 }
+    ensures waiting { specs.Waiting 1 after saved result }
+{
+    let (whole, frac, wait) = regen::read_champion(after, saved, 0);
+    prove! { whole * 100 + frac ≡ after * 100 + saved };
+    wait
+}
+
+#[total]
+fn project_free(
+    refund: u32,
+    amount: u32,
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    matched: u32,
+) -> Step
+    requires refund_bound { refund ≤ 1 }
+    requires positive_amount { 0 < amount }
+    requires amount_bound { amount ≤ 95042 }
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry ≤ 99 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires matched_bound { matched ≤ 1 }
+    ensures status { result.code ≡ specs.status refund amount 1 (specs.display 0 stored carry elapsed) matched }
+    ensures code_bound { result.code ≤ 4 }
+    ensures previous_ok { result.code ≡ 0 → result.previous ≡ specs.display 0 stored carry elapsed }
+    ensures balance_ok { result.code ≡ 0 → result.balance ≡ specs.balance 0 refund (specs.display 0 stored carry elapsed) amount }
+    ensures progress_ok { result.code ≡ 0 → result.progress ≡ specs.fraction 0 refund result.balance carry elapsed }
+    ensures reported_ok { result.code ≡ 0 → result.reported ≡ amount }
+    ensures wait_ok { result.code ≡ 0 → specs.Waiting 0 result.balance result.progress result.wait }
+    ensures failure_empty {
+        0 < result.code →
+        (result.previous ≡ 0) × (result.balance ≡ 0) × (result.progress ≡ 0) ×
+        (result.reported ≡ 0) × (result.wait ≡ None)
+    }
+{
+    let before = read_display_free(stored, carry, elapsed);
+    if refund == 0 {
+        match turns::spend_turns(before as u32, amount) {
+            None => empty_step(3),
+            Some(remaining) => {
+                if matched == 0 {
+                    empty_step(4)
+                } else {
+                    let after = remaining as u64;
+                    let saved = raw_fraction_free(carry, elapsed);
+                    let wait = wait_free(after, saved);
+                    Step {
+                        code: 0,
+                        previous: before,
+                        balance: after,
+                        progress: saved,
+                        reported: amount,
+                        wait,
+                    }
+                }
+            }
+        }
+    } else if matched == 0 {
+        empty_step(4)
+    } else {
+        let sum = before + (amount as u64);
+        let (after, saved) = if sum < 64_800 {
+            (sum, raw_fraction_free(carry, elapsed))
+        } else {
+            (64_800, 0)
+        };
+        let wait = wait_free(after, saved);
+        Step {
+            code: 0,
+            previous: before,
+            balance: after,
+            progress: saved,
+            reported: amount,
+            wait,
+        }
+    }
+}
+
+#[total]
+fn project_champion(
+    refund: u32,
+    amount: u32,
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    matched: u32,
+) -> Step
+    requires refund_bound { refund ≤ 1 }
+    requires positive_amount { 0 < amount }
+    requires amount_bound { amount ≤ 95042 }
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry ≤ 99 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires matched_bound { matched ≤ 1 }
+    ensures status { result.code ≡ specs.status refund amount 1 (specs.display 1 stored carry elapsed) matched }
+    ensures code_bound { result.code ≤ 4 }
+    ensures previous_ok { result.code ≡ 0 → result.previous ≡ specs.display 1 stored carry elapsed }
+    ensures balance_ok { result.code ≡ 0 → result.balance ≡ specs.balance 1 refund (specs.display 1 stored carry elapsed) amount }
+    ensures progress_ok { result.code ≡ 0 → result.progress ≡ specs.fraction 1 refund result.balance carry elapsed }
+    ensures reported_ok { result.code ≡ 0 → result.reported ≡ amount }
+    ensures wait_ok { result.code ≡ 0 → specs.Waiting 1 result.balance result.progress result.wait }
+    ensures failure_empty {
+        0 < result.code →
+        (result.previous ≡ 0) × (result.balance ≡ 0) × (result.progress ≡ 0) ×
+        (result.reported ≡ 0) × (result.wait ≡ None)
+    }
+{
+    let before = read_display_champion(stored, carry, elapsed);
+    if refund == 0 {
+        match turns::spend_turns(before as u32, amount) {
+            None => empty_step(3),
+            Some(remaining) => {
+                if matched == 0 {
+                    empty_step(4)
+                } else {
+                    let after = remaining as u64;
+                    let saved = raw_fraction_champion(carry, elapsed);
+                    let wait = wait_champion(after, saved);
+                    Step {
+                        code: 0,
+                        previous: before,
+                        balance: after,
+                        progress: saved,
+                        reported: amount,
+                        wait,
+                    }
+                }
+            }
+        }
+    } else if matched == 0 {
+        empty_step(4)
+    } else {
+        let sum = before + (amount as u64);
+        let (after, saved) = if sum < 95_040 {
+            (sum, raw_fraction_champion(carry, elapsed))
+        } else {
+            (95_040, 0)
+        };
+        let wait = wait_champion(after, saved);
+        Step {
+            code: 0,
+            previous: before,
+            balance: after,
+            progress: saved,
+            reported: amount,
+            wait,
+        }
+    }
+}
+
+/// Project a single spend or refund conditional-write attempt from a fresh snapshot.
+#[total]
+pub fn project(
+    tier: u32,
+    refund: u32,
+    amount: u32,
+    present: u32,
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    matched: u32,
+) -> Step
+    requires tier_bound { tier ≤ 1 }
+    requires refund_bound { refund ≤ 1 }
+    requires amount_bound { amount ≤ 95042 }
+    requires present_bound { present ≤ 1 }
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry ≤ 99 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires matched_bound { matched ≤ 1 }
+    ensures status { result.code ≡ specs.status refund amount present (specs.display tier stored carry elapsed) matched }
+    ensures code_bound { result.code ≤ 4 }
+    ensures previous_ok { result.code ≡ 0 → result.previous ≡ specs.display tier stored carry elapsed }
+    ensures balance_ok { result.code ≡ 0 → result.balance ≡ specs.balance tier refund (specs.display tier stored carry elapsed) amount }
+    ensures progress_ok { result.code ≡ 0 → result.progress ≡ specs.fraction tier refund result.balance carry elapsed }
+    ensures reported_ok { result.code ≡ 0 → result.reported ≡ amount }
+    ensures wait_ok { result.code ≡ 0 → specs.Waiting tier result.balance result.progress result.wait }
+    ensures failure_empty {
+        0 < result.code →
+        (result.previous ≡ 0) × (result.balance ≡ 0) × (result.progress ≡ 0) ×
+        (result.reported ≡ 0) × (result.wait ≡ None)
+    }
+{
+    if amount == 0 {
+        empty_step(1)
+    } else if present == 0 {
+        empty_step(2)
+    } else if tier == 0 {
+        project_free(refund, amount, stored, carry, elapsed, matched)
+    } else {
+        project_champion(refund, amount, stored, carry, elapsed, matched)
+    }
+}
+
+/// Select the terminal outcome and exact read/update counts across up to three attempts.
+#[total]
+pub fn decide(a: u32, b: u32, c: u32) -> Decision
+    requires a_bound { a ≤ 4 }
+    requires b_bound { b ≤ 4 }
+    requires c_bound { c ≤ 4 }
+    ensures terminal_code { result.code ≡ specs.terminal a b c }
+    ensures read_count { result.reads ≡ specs.reads a b }
+    ensures update_count { result.updates ≡ specs.updates result.reads result.code }
+    ensures updates_le_reads { result.updates ≤ result.reads }
+    ensures reads_le_three { result.reads ≤ 3 }
+    ensures code_bound { result.code ≤ 4 }
+{
+    let (code, reads) = if a < 4 {
+        if a == 1 {
+            (1, 0)
+        } else {
+            (a, 1)
+        }
+    } else if b < 4 {
+        (b, 2)
+    } else {
+        (c, 3)
+    };
+    let updates = if code == 0 {
+        reads
+    } else if code < 4 {
+        if reads == 0 {
+            0
+        } else {
+            reads - 1
+        }
+    } else {
+        reads
+    };
+    Decision {
+        code,
+        reads,
+        updates,
+    }
+}
+
+#[cfg(test)]
+mod tests;
