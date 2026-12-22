@@ -1,0 +1,11 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul, zero-mul
+
+pub earned_bound : (sold price : ℕ) → sold ≤ 1000000 → price < 4294967296 → sold * price ≤ 4294967295000000
+earned_bound sold price sold_le price_lt =
+    let price_le : price ≤ 4294967295 = omega only price_lt in
+    let prod : sold * price ≤ 1000000 * 4294967295 = mul-le-mul sold_le price_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, earned_bound, zero-mul)
