@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.inventory.crate.given use plan-given
+from Rattle.inventory.specs use deleted, partial, stock
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub plan {𝓁} : plan-given {𝓁, _}
+plan = record {
+  loop-x = λ now.
+    (now.deleted + deleted now.remaining now.x-iterator ≡ deleted now.request now.stacks.now)
+    × (now.partial_left + partial now.remaining now.x-iterator ≡ partial now.request now.stacks.now)
+    × (now.remaining - stock now.x-iterator ≡ now.request - stock now.stacks.now)
+    × (now.remaining ≤ now.request)
+    × (now.deleted + length now.x-iterator ≤ length now.stacks.now)
+    × (0 < now.remaining → (now.partial_left ≡ 0) × (now.deleted + length now.x-iterator ≡ length now.stacks.now));
+}
