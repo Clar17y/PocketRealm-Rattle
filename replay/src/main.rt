@@ -1,0 +1,22 @@
+//! TSV adapter. Only the pure function in turns has a gameplay contract.
+use std::io::{self, BufWriter, Write};
+use turns::spend_turns;
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        let line = line?;
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap().parse::<u32>().unwrap();
+        let balance = fields.next().unwrap().parse::<u32>().unwrap();
+        let cost = fields.next().unwrap().parse::<u32>().unwrap();
+        assert!(fields.next().is_none());
+        assert!(cost > 0);
+        match spend_turns(balance, cost) {
+            Some(left) => writeln!(out, "{}\t{}", id, left)?,
+            None => writeln!(out, "{}\t-1", id)?,
+        }
+    }
+    out.flush()
+}

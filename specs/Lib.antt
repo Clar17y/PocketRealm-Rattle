@@ -1,0 +1,9 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from std.Option use Option, none as None, some as Some
+from std.Path use ◌≡◌
+
+abbrev pub Spend : ℕ → ℕ → Option ℕ → Type 0
+Spend balance cost answer = elim answer [
+    Some remaining ↦ (cost ≤ balance) × (remaining + cost ≡ balance)
+  | None ↦ balance < cost
+]

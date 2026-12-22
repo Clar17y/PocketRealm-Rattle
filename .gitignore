@@ -1,0 +1,17 @@
+/game/
+/deps/
+/ordered/
+/shuffled/
+/proof_controls_*/
+/bazel-*
+/MODULE.bazel.lock
+/results.json
+/results.md
+*.log
+*.tsv
+*.py[cod]
+__pycache__/
+node_modules/
+.env*
+.DS_Store
+Thumbs.db

@@ -1,1 +1,115 @@
-# PocketRealm-Rattle
+# PocketRealm in Rattle
+
+Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
+
+The first experiment ports [PocketRealm's TypeScript `spendTurns`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) to [Anthropic's Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). A player with one turn left can spend it. A player with no turns left cannot. The distinction makes a useful test of what the verifier can catch.
+
+## What the proof caught
+
+The [implementation](src/lib.rt) takes a displayed balance and a positive cost, both unsigned 32-bit integers. The [formal specification](specs/Lib.antt) uses natural numbers to describe the answer. An unaffordable spend must fail. A successful spend must leave a balance that adds back to the original when the cost is restored. Spending exactly the balance must succeed and leave zero.
+
+We kept the [contract](CONTRACT.md) and [proof tactic](proofs/Lib.antt) fixed while changing the implementation.
+
+| Implementation | Verifier result | Boundary tests |
+|---|---|---|
+| Reject when `balance < cost`, otherwise subtract | Passed | Passed |
+| Reject when `balance <= cost`, otherwise subtract | Failed two obligations | Build stopped before tests |
+| Use `balance.checked_sub(cost)` | Passed | Passed |
+
+For the faulty change, the verifier supplied **balance 1, cost 1**. The code returned `None` where the contract required `Some(0)`. Making the same change in the TypeScript reference exposed 113,189 differences on the test grid, starting at row 8.
+
+<details>
+<summary>Selected lines from the failed proof on 22 December</summary>
+
+```text
+goal returns-clause-outcome, line 8 : ⟦specs.Spend balance cost result⟧ where balance = args.balance, cost = args.cost, result = if-balance-cost.value
+  -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ known.args.balance known.args.cost`, at `known.args.balance` = `1`, `known.args.cost` = `1`, `known.if-balance-cost.value` = `std.Option.none`
+goal returns-clause-exact, line 8 : ⟦balance ≡ cost → result ≡ Some 0⟧ where balance = args.balance, cost = args.cost, result = if-balance-cost.value
+  -- The hypotheses hold, and the goal fails, where it asks for `std.Path.◌≡◌ known.if-balance-cost.value (std.Option.some 0)`, at `known.if-balance-cost.value` = `std.Option.none`
+  -- `known.args.balance` = `1`, `known.args.cost` = `1`
+if a goal is false, fix the code, its contract or an invariant
+```
+
+</details>
+
+The proof concerns the total Rattle function for the stated inputs, subject to [Rattle's trust assumptions](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md). The caller must reject zero cost. Agreement with TypeScript is a separate empirical check. The proof does not cover the adapters, turn regeneration, storage or concurrent requests.
+
+## Measured results
+
+On 22 December 2026, the original guarded implementation matched every TypeScript result in a million-row replay. The grid contains **3,987 distinct balance and cost pairs**. There were 276,144 unaffordable spends, 113,189 exact spends and 610,667 spends with a positive remainder. The alternative `checked_sub` version only ran the proof and boundary tests.
+
+| Median per 1,000,000 spends | TypeScript on Node 24.24.0 | Rattle O3 | Node / Rattle |
+|---|---:|---:|---:|
+| Warm computation, original order | 4.665 ms | 0.479 ms | 9.75× |
+| Warm computation, shuffled | 6.722 ms | 0.499 ms | 13.47× |
+| Fresh process through file output and exit | 285.347 ms | 90.886 ms | 3.14× |
+| Fresh worker peak resident memory through output | 138.58 MiB | 11.72 MiB | 11.82× |
+
+**The original-order difference was 4.19 ms per million spends.** These numbers say little about the latency a player would see. There is no HTTP request or database transaction in the timed workload. Both the order of the inputs and the choice of runtime affect the comparison. We have yet to measure the cost of generating or maintaining either implementation.
+
+### Check the numbers in seconds
+
+Run this from the repository root with Python 3.11 or later. It reads the [paired samples](results/samples.json) using only the standard library and prints medians, quartiles and ratios.
+
+```sh
+python3 results/check.py
+```
+
+### How the measurements were taken
+
+- Both [Node](measure/typescript.mjs) and [Rattle](bench/src/main.rt) ran on the same logical CPU of a Ryzen 7 5700X3D under Ubuntu 24.04 on WSL 2. The [Rattle target](bench/BUILD.bazel) used whole-program O3 with fallback disabled. Compilation finished before timing.
+- Each warm pass read two in-memory arrays, applied the rule and wrote the results to a reusable buffer. We alternated the engines, discarded 20 warm-up passes per worker and timed 20 more. Four process pairs per input order gave 80 pairs per order. Rattle finished first in all 160 pairs. The second order used shuffle seed `20261222`.
+- Every pass checked a sum of 24,412,964,096 outside the warm timer. Every worker wrote a full result file for a digest check. Both orders matched. The ratios divide the unrounded medians.
+- The fresh-process test used 12 pairs after a discarded pair on the original grid with a warm filesystem cache. It includes direct TypeScript loading, different parsers and output formatting, one compute pass, checks and shutdown.
+- We discarded the first memory readings because the launcher reported the same peak for every process. A separate run with the same executables and input measured each worker's Linux `VmHWM` after output and before exit, over 12 fresh pairs. This includes the runtime, arrays and I/O. The [reproduction harness](measure/compare.py) now reads that value during each launch, so fresh-process timings on a rerun also include the probe.
+
+## Reproduce from source
+
+Use a Linux x86-64 filesystem with AVX2, including a Linux home directory on WSL 2. Allow several hours, about 32 GiB of RAM and at least 10 GB of disk space plus caches for the compiler build. The recorded bootstrap took 3 h 24 min. Stages 4 and 5 and the installed compiler matched byte for byte.
+
+The reference run used Bash, Git, GNU coreutils, GCC, musl-tools, rustup, Python 3.12.3, [Node 24.24.0](https://nodejs.org/dist/v24.24.0/) as `node` and [Bazelisk 1.31.0](https://github.com/bazelbuild/bazelisk/releases/tag/v1.31.0) as `bazel`. The project pins Bazel 9.3.1. Follow the [upstream prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). No game server, database, npm install or player data is required.
+
+### 1. Pin both source trees
+
+```bash
+git clone https://github.com/Clar17y/PocketRealm-Rattle.git
+cd PocketRealm-Rattle
+git clone https://github.com/Clar17y/PocketRealm.git game
+git -C game switch --detach 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31
+git clone https://github.com/anthropics/rattle.git deps/rattle
+git -C deps/rattle switch --detach 3237c1496bb7566637d2bacf51c67d8c984d4e56
+bash scripts/prepare.sh
+```
+
+The [baseline](measure/pocketrealm-baseline.mjs) compares the pinned TypeScript calculator against an independent integer model. The [projection](replay/project.py) checks the reference file hashes and extracts just the displayed balance, positive cost and expected result for spending. Generated inputs and outputs go in `ordered/`.
+
+### 2. Build the compiler once
+
+Skip this step if the pinned checkout already contains a completed bootstrap. Keep the stage binaries so the scripts can compare them.
+
+```bash
+(
+  set -e
+  cd deps/rattle/antt
+  rustup toolchain install nightly-2026-08-15 --profile minimal \
+    --component clippy --component rustfmt --target x86_64-unknown-linux-musl
+  rustup target add x86_64-unknown-linux-musl
+  cd ../rattle
+  ./bootstrap.sh
+)
+```
+
+### 3. Verify, replay and measure
+
+```bash
+bash scripts/verify.sh
+bash scripts/benchmark.sh
+```
+
+[Verification](scripts/verify.sh) builds the library, runs the boundary tests, compares all one million rows byte for byte and exercises both code changes in temporary packages. The intentional failure must contain the expected counterexample. Inspect `ordered/mutant.log` for the diagnostic.
+
+[Benchmarking](scripts/benchmark.sh) builds the optimised executable and runs both input orders. The local reports `results.json` and `results.md` are regenerated on each run. The recorded samples under `results/` stay intact.
+
+## Next question
+
+What should a new player see when a starting grant exceeds the bank cap? A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. Before verifying regeneration, we need to decide whether the cap should apply immediately or the grant should be protected. A verifier can check either rule once someone specifies it.

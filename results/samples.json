@@ -1,0 +1,389 @@
+{
+  "node": "v24.24.0",
+  "pocketrealm_commit": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "rattle_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "rattle_compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "rattle_benchmark_sha256": "cb70c1a07782d3bc9ee48560e3f4cc53a182eaf6368ee63e815050869e3e54c1",
+  "node_binary_sha256": "33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f",
+  "rows_per_batch": 1000000,
+  "sum_of_output_plus_one": 24412964096,
+  "shuffle_seed": 20261222,
+  "warmups_per_block": 20,
+  "order": "The first engine alternates each pair. Node goes first in the first pair of each series, with the starting engine reversed on alternate warm blocks.",
+  "ordered": {
+    "input_sha256": "601009250ed8b55e37078a22f29bac709516105262f390ee22b50f0beb8d763b",
+    "output_sha256": "4124c077644a0646a4819cd081a74a504bc858674dfc0e24892a13fbca02e539",
+    "warm_blocks_ns": [
+      [
+        {"node": 4630894, "rattle": 480235},
+        {"node": 5647955, "rattle": 476254},
+        {"node": 4978837, "rattle": 472424},
+        {"node": 4993766, "rattle": 462624},
+        {"node": 4916398, "rattle": 573362},
+        {"node": 4593970, "rattle": 545702},
+        {"node": 4596789, "rattle": 483215},
+        {"node": 4775553, "rattle": 439625},
+        {"node": 4594310, "rattle": 446776},
+        {"node": 4693956, "rattle": 456175},
+        {"node": 4546581, "rattle": 461625},
+        {"node": 4682916, "rattle": 457995},
+        {"node": 5183320, "rattle": 479125},
+        {"node": 4518292, "rattle": 445085},
+        {"node": 4959322, "rattle": 794444},
+        {"node": 4551901, "rattle": 745985},
+        {"node": 4803947, "rattle": 603676},
+        {"node": 4779548, "rattle": 441976},
+        {"node": 4528242, "rattle": 502543},
+        {"node": 4843326, "rattle": 440065}
+      ],
+      [
+        {"node": 4531631, "rattle": 456765},
+        {"node": 4634428, "rattle": 485574},
+        {"node": 5069063, "rattle": 854342},
+        {"node": 4761259, "rattle": 556431},
+        {"node": 4637838, "rattle": 489504},
+        {"node": 4564101, "rattle": 504147},
+        {"node": 4980971, "rattle": 442496},
+        {"node": 5451581, "rattle": 623270},
+        {"node": 5098744, "rattle": 484404},
+        {"node": 4741634, "rattle": 486584},
+        {"node": 4604459, "rattle": 447706},
+        {"node": 4601440, "rattle": 483154},
+        {"node": 5081604, "rattle": 445055},
+        {"node": 5198784, "rattle": 675468},
+        {"node": 4779034, "rattle": 517573},
+        {"node": 4670508, "rattle": 506473},
+        {"node": 4784597, "rattle": 457675},
+        {"node": 5323345, "rattle": 600900},
+        {"node": 4657859, "rattle": 441536},
+        {"node": 4710546, "rattle": 454306}
+      ],
+      [
+        {"node": 4584697, "rattle": 527833},
+        {"node": 4996102, "rattle": 446095},
+        {"node": 4526358, "rattle": 467134},
+        {"node": 4547983, "rattle": 557337},
+        {"node": 4646775, "rattle": 467124},
+        {"node": 4642739, "rattle": 445306},
+        {"node": 4617115, "rattle": 481314},
+        {"node": 5079778, "rattle": 869011},
+        {"node": 4946595, "rattle": 454155},
+        {"node": 4552448, "rattle": 468700},
+        {"node": 5203744, "rattle": 532894},
+        {"node": 4617895, "rattle": 442845},
+        {"node": 4868922, "rattle": 472634},
+        {"node": 4617189, "rattle": 457535},
+        {"node": 4572347, "rattle": 472094},
+        {"node": 5033361, "rattle": 443055},
+        {"node": 4957564, "rattle": 523133},
+        {"node": 5922052, "rattle": 480714},
+        {"node": 4570857, "rattle": 483484},
+        {"node": 4613709, "rattle": 464925}
+      ],
+      [
+        {"node": 4658781, "rattle": 456304},
+        {"node": 4546304, "rattle": 482103},
+        {"node": 4516576, "rattle": 455625},
+        {"node": 4659681, "rattle": 495633},
+        {"node": 7477724, "rattle": 472814},
+        {"node": 5456653, "rattle": 573940},
+        {"node": 4679120, "rattle": 453524},
+        {"node": 4571893, "rattle": 786039},
+        {"node": 5998849, "rattle": 480633},
+        {"node": 5081406, "rattle": 506662},
+        {"node": 4862579, "rattle": 585816},
+        {"node": 4534885, "rattle": 501623},
+        {"node": 4782996, "rattle": 440515},
+        {"node": 4624862, "rattle": 489594},
+        {"node": 4570254, "rattle": 476294},
+        {"node": 4571603, "rattle": 478053},
+        {"node": 4585613, "rattle": 441965},
+        {"node": 4552765, "rattle": 469763},
+        {"node": 4638002, "rattle": 440254},
+        {"node": 4605852, "rattle": 485593}
+      ]
+    ],
+    "fresh": [
+      {
+        "node": {
+          "startup_ns": 107995845,
+          "parse_ns": 55385578,
+          "first_ns": 8281742,
+          "end_to_end_ns": 270238226
+        },
+        "rattle": {
+          "startup_ns": 372037,
+          "parse_ns": 52923824,
+          "first_ns": 2525222,
+          "end_to_end_ns": 91053095
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 111764482,
+          "parse_ns": 56185592,
+          "first_ns": 13101814,
+          "end_to_end_ns": 292904617
+        },
+        "rattle": {
+          "startup_ns": 445325,
+          "parse_ns": 49044279,
+          "first_ns": 2839457,
+          "end_to_end_ns": 90855353
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 105359859,
+          "parse_ns": 59321193,
+          "first_ns": 9325485,
+          "end_to_end_ns": 286810044
+        },
+        "rattle": {
+          "startup_ns": 372047,
+          "parse_ns": 53517254,
+          "first_ns": 2529311,
+          "end_to_end_ns": 93873696
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 104271669,
+          "parse_ns": 56125355,
+          "first_ns": 8655012,
+          "end_to_end_ns": 280444795
+        },
+        "rattle": {
+          "startup_ns": 396716,
+          "parse_ns": 50416064,
+          "first_ns": 2439993,
+          "end_to_end_ns": 89403431
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 101602634,
+          "parse_ns": 56767337,
+          "first_ns": 9449381,
+          "end_to_end_ns": 283883601
+        },
+        "rattle": {
+          "startup_ns": 454565,
+          "parse_ns": 59139029,
+          "first_ns": 2673803,
+          "end_to_end_ns": 98291172
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 103959340,
+          "parse_ns": 54790034,
+          "first_ns": 9619570,
+          "end_to_end_ns": 280426797
+        },
+        "rattle": {
+          "startup_ns": 398482,
+          "parse_ns": 50500271,
+          "first_ns": 2388998,
+          "end_to_end_ns": 88940121
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 154241557,
+          "parse_ns": 57500631,
+          "first_ns": 8468448,
+          "end_to_end_ns": 336133086
+        },
+        "rattle": {
+          "startup_ns": 365650,
+          "parse_ns": 47287772,
+          "first_ns": 2500052,
+          "end_to_end_ns": 86266358
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 106199287,
+          "parse_ns": 55021355,
+          "first_ns": 9244429,
+          "end_to_end_ns": 274293977
+        },
+        "rattle": {
+          "startup_ns": 441883,
+          "parse_ns": 49735310,
+          "first_ns": 2962381,
+          "end_to_end_ns": 91898131
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 105973273,
+          "parse_ns": 55540210,
+          "first_ns": 8628681,
+          "end_to_end_ns": 278123195
+        },
+        "rattle": {
+          "startup_ns": 391401,
+          "parse_ns": 48148155,
+          "first_ns": 2561944,
+          "end_to_end_ns": 87906402
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 114769149,
+          "parse_ns": 69191534,
+          "first_ns": 9031142,
+          "end_to_end_ns": 304798663
+        },
+        "rattle": {
+          "startup_ns": 431952,
+          "parse_ns": 49446472,
+          "first_ns": 2611556,
+          "end_to_end_ns": 90069319
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 112053863,
+          "parse_ns": 58637753,
+          "first_ns": 8740996,
+          "end_to_end_ns": 290097689
+        },
+        "rattle": {
+          "startup_ns": 382659,
+          "parse_ns": 48223223,
+          "first_ns": 2453589,
+          "end_to_end_ns": 90915867
+        }
+      },
+      {
+        "node": {
+          "startup_ns": 160113657,
+          "parse_ns": 57096353,
+          "first_ns": 9753299,
+          "end_to_end_ns": 333887958
+        },
+        "rattle": {
+          "startup_ns": 400318,
+          "parse_ns": 48191670,
+          "first_ns": 2663873,
+          "end_to_end_ns": 91351310
+        }
+      }
+    ]
+  },
+  "shuffled": {
+    "input_sha256": "78de4c1220e5f730cbb6fb83aafb47b5592f5446acf9902fc0c7446fde6798e7",
+    "output_sha256": "40c63a61fba583fc33f1eeb0626c53cc273daca1d975fbf464178f2785d8af8a",
+    "warm_blocks_ns": [
+      [
+        {"node": 6675948, "rattle": 773227},
+        {"node": 7506874, "rattle": 561324},
+        {"node": 7483772, "rattle": 548074},
+        {"node": 6900026, "rattle": 450387},
+        {"node": 6367772, "rattle": 498675},
+        {"node": 6526208, "rattle": 446157},
+        {"node": 7091861, "rattle": 483105},
+        {"node": 6473030, "rattle": 447317},
+        {"node": 6412552, "rattle": 645981},
+        {"node": 7052978, "rattle": 533834},
+        {"node": 6910792, "rattle": 584093},
+        {"node": 7690194, "rattle": 454526},
+        {"node": 6675194, "rattle": 491255},
+        {"node": 6762421, "rattle": 608762},
+        {"node": 6965395, "rattle": 533895},
+        {"node": 8573213, "rattle": 494506},
+        {"node": 7682409, "rattle": 512735},
+        {"node": 7252200, "rattle": 491945},
+        {"node": 7144350, "rattle": 499255},
+        {"node": 6560127, "rattle": 522861}
+      ],
+      [
+        {"node": 6647974, "rattle": 544374},
+        {"node": 6587192, "rattle": 479166},
+        {"node": 6644834, "rattle": 528634},
+        {"node": 6788980, "rattle": 465126},
+        {"node": 6265096, "rattle": 443817},
+        {"node": 6913547, "rattle": 540224},
+        {"node": 7143240, "rattle": 742269},
+        {"node": 6378903, "rattle": 486116},
+        {"node": 6298045, "rattle": 448197},
+        {"node": 6799185, "rattle": 472566},
+        {"node": 6344534, "rattle": 569134},
+        {"node": 6437790, "rattle": 775357},
+        {"node": 6603756, "rattle": 810167},
+        {"node": 6362433, "rattle": 509085},
+        {"node": 6794510, "rattle": 450106},
+        {"node": 7094822, "rattle": 485106},
+        {"node": 6470090, "rattle": 443647},
+        {"node": 6370863, "rattle": 448827},
+        {"node": 7323455, "rattle": 438627},
+        {"node": 6414882, "rattle": 492436}
+      ],
+      [
+        {"node": 7120596, "rattle": 553044},
+        {"node": 7424057, "rattle": 553144},
+        {"node": 6734057, "rattle": 536833},
+        {"node": 7113376, "rattle": 475636},
+        {"node": 7023219, "rattle": 566578},
+        {"node": 6837434, "rattle": 510935},
+        {"node": 6942801, "rattle": 622911},
+        {"node": 6979599, "rattle": 454736},
+        {"node": 6436806, "rattle": 581902},
+        {"node": 6407917, "rattle": 796966},
+        {"node": 8124016, "rattle": 663530},
+        {"node": 6343380, "rattle": 470996},
+        {"node": 6725238, "rattle": 513255},
+        {"node": 6284981, "rattle": 466536},
+        {"node": 6768021, "rattle": 793837},
+        {"node": 6350229, "rattle": 731038},
+        {"node": 6551744, "rattle": 486506},
+        {"node": 6726353, "rattle": 470945},
+        {"node": 8144995, "rattle": 500635},
+        {"node": 6325270, "rattle": 502195}
+      ],
+      [
+        {"node": 7205374, "rattle": 454306},
+        {"node": 6747163, "rattle": 580288},
+        {"node": 6830416, "rattle": 471316},
+        {"node": 6364245, "rattle": 553163},
+        {"node": 6433113, "rattle": 518045},
+        {"node": 6365975, "rattle": 487775},
+        {"node": 6995766, "rattle": 474275},
+        {"node": 6719274, "rattle": 561273},
+        {"node": 6408183, "rattle": 452776},
+        {"node": 6558189, "rattle": 469405},
+        {"node": 6876699, "rattle": 446446},
+        {"node": 6608288, "rattle": 486515},
+        {"node": 6420573, "rattle": 460676},
+        {"node": 6744523, "rattle": 502925},
+        {"node": 6625617, "rattle": 446206},
+        {"node": 6417748, "rattle": 569093},
+        {"node": 6669976, "rattle": 448356},
+        {"node": 6710304, "rattle": 487535},
+        {"node": 7457782, "rattle": 475256},
+        {"node": 6684625, "rattle": 509465}
+      ]
+    ]
+  },
+  "memory_followup": {
+    "grid": "ordered",
+    "source": "VmHWM after DUMPED, before QUIT",
+    "fresh_peak_kib": [
+      {"node": 142932, "rattle": 12008},
+      {"node": 140276, "rattle": 12012},
+      {"node": 142928, "rattle": 12012},
+      {"node": 143352, "rattle": 12004},
+      {"node": 140324, "rattle": 12004},
+      {"node": 140240, "rattle": 12004},
+      {"node": 140880, "rattle": 12008},
+      {"node": 145168, "rattle": 12012},
+      {"node": 140664, "rattle": 12004},
+      {"node": 143292, "rattle": 12008},
+      {"node": 140692, "rattle": 12004},
+      {"node": 143588, "rattle": 12004}
+    ]
+  }
+}

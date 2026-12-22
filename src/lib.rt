@@ -1,0 +1,35 @@
+/// A pure spend on the displayed balance. The caller validates the cost.
+#[total]
+pub fn spend_turns(balance: u32, cost: u32) -> Option<u32>
+    requires { 0 < cost }
+    ensures outcome { specs.Spend balance cost result }
+    ensures exact { balance ≡ cost → result ≡ Some 0 }
+{
+    if balance < cost { None } else { Some(balance - cost) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spend_turns;
+
+    #[test]
+    fn insufficient() {
+        assert_eq!(spend_turns(0, 1), None);
+        assert_eq!(spend_turns(64_800, 64_801), None);
+        assert_eq!(spend_turns(95_041, 95_042), None);
+    }
+
+    #[test]
+    fn exact() {
+        assert_eq!(spend_turns(1, 1), Some(0));
+        assert_eq!(spend_turns(95_040, 95_040), Some(0));
+        assert_eq!(spend_turns(u32::MAX, u32::MAX), Some(0));
+    }
+
+    #[test]
+    fn partial() {
+        assert_eq!(spend_turns(95_040, 1), Some(95_039));
+        assert_eq!(spend_turns(64_800, 64_799), Some(1));
+        assert_eq!(spend_turns(u32::MAX, 1), Some(4_294_967_294));
+    }
+}

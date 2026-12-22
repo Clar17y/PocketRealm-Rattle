@@ -1,0 +1,88 @@
+//! Keep the same inputs and output buffer alive across warm-up and measured batches.
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use turns::spend_turns;
+
+const ROWS: usize = 1_000_000;
+
+#[unconfined]
+fn load() -> io::Result<(Vec<u32>, Vec<u32>)> {
+    let mut balances = Vec::with_capacity(ROWS);
+    let mut costs = Vec::with_capacity(ROWS);
+    for line in BufReader::new(File::open("spend.in")?).lines() {
+        let line = line?;
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap().parse::<usize>().unwrap();
+        let balance = fields.next().unwrap().parse::<u32>().unwrap();
+        let cost = fields.next().unwrap().parse::<u32>().unwrap();
+        assert!(fields.next().is_none());
+        assert!(id == balances.len().wrapping_add(1));
+        assert!(balance <= 2_147_483_647);
+        balances.push(balance);
+        costs.push(cost);
+    }
+    assert!(balances.len() == ROWS && costs.len() == ROWS);
+    Ok((balances, costs))
+}
+
+fn run(balances: &[u32], costs: &[u32], output: &mut [i32]) {
+    for i in 0..balances.len() {
+        let balance = *balances.get(i).unwrap();
+        let cost = *costs.get(i).unwrap();
+        assert!(cost > 0);
+        *output.get_mut(i).unwrap() = match spend_turns(balance, cost) {
+            Some(left) => left.cast_signed(),
+            None => -1,
+        };
+    }
+}
+
+fn checksum(output: &[i32]) -> i64 {
+    let mut sum = 0i64;
+    for &value in output {
+        sum = sum.wrapping_add((value as i64).wrapping_add(1));
+    }
+    sum
+}
+
+#[unconfined]
+fn dump(output: &[i32]) -> io::Result<()> {
+    let mut file = BufWriter::new(File::create("spend.rattle.tsv")?);
+    for (i, &value) in output.iter().enumerate() {
+        writeln!(file, "{}\t{}", i.wrapping_add(1), value)?;
+    }
+    file.flush()
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let (balances, costs) = load()?;
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::zeroed(ROWS);
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        let command = command?;
+        match command.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                run(&balances, &costs, &mut output);
+                let elapsed_ns = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed_ns, checksum(&output));
+            }
+            "DUMP" => {
+                dump(&output)?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown benchmark command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
