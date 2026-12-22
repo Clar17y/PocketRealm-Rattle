@@ -43,7 +43,7 @@ Each value is the median of 20 fresh launches, in ms except for memory. The file
 | Numeric Node | 109.920 | 153.664 | 25.868 | 540.779 | 224.82 |
 | Rust | 0.913 | 82.741 | 10.232 | 215.891 | 73.78 |
 | Rattle | 0.427 | 117.290 | 8.921 | 226.950 | 53.70 |
-| Alternative | 0.385 | 120.237 | 9.521 | 228.455 | 53.70 |
+| Alternative | 0.401 | 120.237 | 9.521 | 228.455 | 53.70 |
 
 The game API to Rattle wall-time ratios were 2.48× and 2.54×. Fresh worker peak memory was 73.4% and 76.1% lower with Rattle. We read each worker's own Linux `VmHWM` after flushing the output, before shutdown. This measures the entire process. Rust and Node read the input file into memory and Rattle streams it. Both Node modes load the original TypeScript directly. These choices affect startup, parsing and memory.
 
