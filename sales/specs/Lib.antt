@@ -1,0 +1,46 @@
+from Prim.Native.Nat use max, ℕ, ◌*◌, ◌+◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use div, mul
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub multiplier : ℕ → ℕ
+multiplier rank = cond (ltb rank 1) 1 (cond (ltb rank 2) 2
+    (cond (ltb rank 3) 4 (cond (ltb rank 4) 8 16)))
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub damaged : ℕ → ℕ → ℕ → ℕ
+damaged price current maximum =
+    max 1 (float_as_unsigned 32 (mul binary64 (fp price) (div binary64 (fp current) (fp maximum))))
+
+abbrev pub price : ℕ → ℕ → ℕ → ℕ
+price scaled current maximum = cond (ltb 0 scaled)
+    (cond (ltb (2 * current) maximum) (damaged scaled current maximum) scaled) 0
+
+abbrev pub quote : ℕ → ℕ → ℕ → ℕ → ℕ
+quote base rank current maximum = price (base * multiplier rank) current maximum
+
+abbrev pub wanted : ℕ → ℕ → ℕ → ℕ
+wanted stock quantity whole = cond (ltb 0 whole) stock quantity
+
+abbrev pub quantity_status : ℕ → ℕ → ℕ
+quantity_status stock quantity = cond (ltb 0 quantity) (cond (ltb stock quantity) 6 0) 6
+
+abbrev pub status : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+status owned equipped stashed bound base stock quantity =
+    cond (ltb owned 1) 1 (cond (ltb 0 equipped) 2 (cond (ltb 0 stashed) 3
+      (cond (ltb 0 bound) 4 (cond (ltb base 1) 5 (quantity_status stock quantity)))))
+
+abbrev pub sold : ℕ → ℕ → ℕ
+sold code quantity = cond (ltb 0 code) 0 quantity
+
+abbrev pub action : ℕ → ℕ → ℕ
+action units remaining = cond (ltb 0 units) (cond (ltb 0 remaining) 1 2) 0
+
+abbrev pub fits : ℕ → ℕ
+fits gold = cond (ltb gold 2147483648) 1 0
