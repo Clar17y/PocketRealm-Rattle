@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "regen",
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "regen_test",
+    size = "small",
+    crate = ":regen",
+)

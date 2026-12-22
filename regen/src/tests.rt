@@ -1,0 +1,27 @@
+use super::{read_champion, read_free};
+
+#[test]
+fn complete_seconds_only() {
+    assert_eq!(read_free(0, 0, 0), (0, 0, Some(64_800_000)));
+    assert_eq!(read_champion(0, 0, 0), (0, 0, Some(86_400_000)));
+    assert_eq!(read_free(64_799, 99, 999), (64_799, 99, Some(1000)));
+    assert_eq!(read_free(64_799, 99, 1000), (64_800, 0, None));
+}
+
+#[test]
+fn carry_and_first_full_tick() {
+    assert_eq!(read_champion(0, 90, 1000), (2, 0, Some(86_399_000)));
+    assert_eq!(read_champion(95_038, 89, 0), (95_038, 89, Some(2000)));
+    assert_eq!(read_champion(95_038, 90, 0), (95_038, 90, Some(1000)));
+    assert_eq!(read_champion(95_038, 89, 1000), (95_039, 99, Some(1000)));
+    assert_eq!(read_champion(95_038, 90, 1000), (95_040, 0, None));
+}
+
+#[test]
+fn full_and_overfull_banks() {
+    assert_eq!(read_free(64_800, 99, 0), (64_800, 0, None));
+    assert_eq!(read_free(86_400, 0, 0), (64_800, 0, None));
+    assert_eq!(read_champion(95_039, 0, 9000), (95_040, 0, None));
+    assert_eq!(read_champion(95_041, 99, 31_536_000_999), (95_040, 0, None));
+    assert_eq!(read_free(0, 0, 4_294_967_296), (64_800, 0, None));
+}
