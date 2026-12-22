@@ -1,0 +1,49 @@
+/// Read the free bank and the wait in milliseconds from this whole-second snapshot.
+#[total]
+pub fn read_free(stored: u64, carry: u64, elapsed_ms: u64) -> (u64, u64, Option<u64>)
+    requires balance { stored ≤ 95041 }
+    requires fraction { carry < 100 }
+    requires elapsed { elapsed_ms ≤ 31536000999 }
+    ensures credit { specs.Credit stored carry elapsed_ms 100 64800 result.0 result.1 }
+    ensures earliest { specs.Earliest (result.0 * 100 + result.1) 6480000 100 result.2 }
+{
+    // At exactly one turn per tick the carry cannot move the first full tick.
+    let ticks = elapsed_ms / 1000;
+    if stored + ticks >= 64_800 {
+        (64_800, 0, None)
+    } else {
+        let whole = stored + ticks;
+        (whole, carry, Some((64_800 - whole) * 1000))
+    }
+}
+
+/// Read the Champion bank, rounding the wait up to a complete tick at 110 hundredths per second.
+#[total]
+pub fn read_champion(stored: u64, carry: u64, elapsed_ms: u64) -> (u64, u64, Option<u64>)
+    requires balance { stored ≤ 95041 }
+    requires fraction { carry < 100 }
+    requires elapsed { elapsed_ms ≤ 31536000999 }
+    ensures credit { specs.Credit stored carry elapsed_ms 110 95040 result.0 result.1 }
+    ensures earliest { specs.Earliest (result.0 * 100 + result.1) 9504000 110 result.2 }
+{
+    // Count down from the first full tick of the original bank. Reconstruct
+    // the balance and carry from the remaining deficit, even at a one-unit gap.
+    let initial = stored * 100 + carry;
+    if initial >= 9_504_000 {
+        (95_040, 0, None)
+    } else {
+        let missing = 9_504_000 - initial;
+        let fill = 1 + (missing - 1) / 110;
+        let ticks = elapsed_ms / 1000;
+        if ticks >= fill {
+            (95_040, 0, None)
+        } else {
+            let left = missing - ticks * 110;
+            let unfilled = 1 + (left - 1) / 100;
+            (95_040 - unfilled, unfilled * 100 - left, Some((fill - ticks) * 1000))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

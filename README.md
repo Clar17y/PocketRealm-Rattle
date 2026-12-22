@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+**[Turn regeneration and time to capacity](regen/README.md)** is the second experiment. Two algorithms passed the same formal contract and reproduced both TypeScript grids. A faulty wait calculation passed the original 28 calculator tests and failed the proof. The [five-way comparison](regen/results/REPORT.md) includes conventional Rust and a numeric Node control. The fastest native implementation depended on input order.
+
 The first experiment ports [PocketRealm's TypeScript `spendTurns`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) to [Anthropic's Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). A player with one turn left can spend it. A player with no turns left cannot. The distinction makes a useful test of what the verifier can catch.
 
 ## What the proof caught
@@ -110,6 +112,8 @@ bash scripts/benchmark.sh
 
 [Benchmarking](scripts/benchmark.sh) builds the optimised executable and runs both input orders. The local reports `results.json` and `results.md` are regenerated on each run. The recorded samples under `results/` stay intact.
 
-## Next question
+## What the next proof covers
 
-What should a new player see when a starting grant exceeds the bank cap? A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. Before verifying regeneration, we need to decide whether the cap should apply immediately or the grant should be protected. A verifier can check either rule once someone specifies it.
+A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. The [regeneration contract](regen/CONTRACT.md) preserves that observation. Whether to protect the starting grant is still a product decision. The same distinction applies to the saved fraction after spending and to the difference between a whole-tick wait and elapsed wall time.
+
+After the setup above, run `bash scripts/verify-regeneration.sh` to check the read rules, both replays, mutation controls and the alternative implementation. For the performance comparison, run `bash scripts/benchmark-regeneration.sh` with Rust available. To inspect the recorded results without building anything, run `python3 regen/results/check.py`.

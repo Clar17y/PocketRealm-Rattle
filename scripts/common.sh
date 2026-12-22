@@ -41,3 +41,17 @@ check_compiler() {
     cmp "$build/stage5/rattle" "$build/rattle"
     sha256sum "$build/rattle"
 }
+
+check_regeneration() {
+    sha256sum --strict -c <<'HASHES'
+6b4a3d884271423d79843bd4eb7922af9cfab10c81454a18231808824e90ca0a  regen/CONTRACT.md
+d45fdd3cb305437031e8d740fa991addb7e31e1bf99321e1b64dee6794ac225c  regen/specs/Lib.antt
+ab2a27f948faa1b5bb5b843d56201a57b77d702c5c84294329c1c5927038544c  regen/src/lib.rt
+d189b25d066b57a8e0b7bb269ede3a2b2f23d8a8f59a867b6b0c8a7fbb79e2d4  src/lib.rt
+55ca3d6a26c3eb6193d72c6be43b253abbb7cea3e02c6efc6c5598bf018c2e0e  specs/Lib.antt
+a96fdf891b3c2bfc21e93cef87016928b610e6e1a4cebeeea95a20a941cd0f7e  ordered/inputs.tsv
+dd69749a585d516a21a5bfd1d4be1bc6b03c5e1bed20a01aa067193daffec3fd  ordered/expected.tsv
+68161dc4bd6fc0cddc8e973da1b9911873811eb144058fa9da412a499138aba9  ordered/edge/inputs.tsv
+1ca5d60b0dd535c72a321299a3b1b3291474ad77e35d0f630488d98831c7cd96  ordered/edge/expected.tsv
+HASHES
+}
