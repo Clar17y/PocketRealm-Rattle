@@ -1,0 +1,39 @@
+{
+  "quotes": {
+    "rows": 520260,
+    "priceChanges": 48,
+    "firstPriceChange": {
+      "base": 25,
+      "rank": 2,
+      "current": 29,
+      "maximum": 100,
+      "unit": 28,
+      "rational": 29
+    }
+  },
+  "single": {
+    "rows": 181926,
+    "statuses": [
+      102406,
+      40960,
+      20480,
+      10240,
+      5120,
+      1280,
+      1440
+    ],
+    "updates": 51110,
+    "deletes": 51296,
+    "overflows": 25036,
+    "exactLimit": 1,
+    "rejectedWrites": 25034
+  },
+  "bulk": {
+    "batches": 4098,
+    "lines": 103912,
+    "repeated": 59220,
+    "skipped": 84798,
+    "sold": 19114,
+    "rejectedBatches": 6
+  }
+}

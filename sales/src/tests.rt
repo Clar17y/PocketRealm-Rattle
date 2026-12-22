@@ -1,0 +1,333 @@
+use super::{quote, sale};
+
+#[test]
+fn quote_zero_base_all_ranks_and_durability() {
+    assert_eq!(quote(0, 0, 0, 0), 0);
+    assert_eq!(quote(0, 1, 0, 100), 0);
+    assert_eq!(quote(0, 2, 49, 100), 0);
+    assert_eq!(quote(0, 3, 50, 100), 0);
+    assert_eq!(quote(0, 4, 65536, 65535), 0);
+    assert_eq!(quote(0, 4, 65535, 1), 0);
+}
+
+#[test]
+fn quote_rarity_multipliers_undamaged_and_sentinels() {
+    // All rarity ranks 0..=4 without durability penalty.
+    assert_eq!(quote(1, 0, 100, 100), 1);
+    assert_eq!(quote(1, 1, 100, 100), 2);
+    assert_eq!(quote(1, 2, 100, 100), 4);
+    assert_eq!(quote(1, 3, 100, 100), 8);
+    assert_eq!(quote(1, 4, 100, 100), 16);
+
+    assert_eq!(quote(1_000_000, 0, 100, 100), 1_000_000);
+    assert_eq!(quote(1_000_000, 1, 100, 100), 2_000_000);
+    assert_eq!(quote(1_000_000, 2, 100, 100), 4_000_000);
+    assert_eq!(quote(1_000_000, 3, 100, 100), 8_000_000);
+    assert_eq!(quote(1_000_000, 4, 100, 100), 16_000_000);
+
+    // Absent/zero maximum never discounts regardless of current.
+    assert_eq!(quote(250, 2, 0, 0), 1_000);
+    assert_eq!(quote(250, 2, 10, 0), 1_000);
+    assert_eq!(quote(250, 2, 65535, 0), 1_000);
+    assert_eq!(quote(250, 2, 65536, 0), 1_000);
+
+    // Absent current sentinel (65536) never discounts for any maximum.
+    assert_eq!(quote(250, 3, 65536, 1), 2_000);
+    assert_eq!(quote(250, 3, 65536, 100), 2_000);
+    assert_eq!(quote(250, 3, 65536, 65535), 2_000);
+
+    // Current above maximum never discounts.
+    assert_eq!(quote(100, 1, 101, 100), 200);
+    assert_eq!(quote(100, 4, 65535, 1), 1_600);
+}
+
+#[test]
+fn quote_strict_half_threshold_and_minimum_floor() {
+    // Even maximum: strict < 50% discounts, exact 50% does not.
+    assert_eq!(quote(100, 0, 49, 100), 49);
+    assert_eq!(quote(100, 0, 50, 100), 100);
+    assert_eq!(quote(100, 0, 51, 100), 100);
+    assert_eq!(quote(1_000_000, 4, 32767, 65534), 16_000_000);
+
+    // Odd maximum: 2 * current < maximum is exact threshold.
+    assert_eq!(quote(100, 0, 1, 3), 33);
+    assert_eq!(quote(100, 0, 2, 3), 100);
+    assert_eq!(quote(100, 0, 0, 1), 1);
+    assert_eq!(quote(100, 0, 1, 1), 100);
+    assert_eq!(quote(1_000_000, 4, 32767, 65535), 7_999_877);
+    assert_eq!(quote(1_000_000, 4, 32768, 65535), 16_000_000);
+
+    // Floor of 1 when positive base is damaged down to < 1.
+    assert_eq!(quote(1, 0, 0, 100), 1);
+    assert_eq!(quote(1_000_000, 4, 0, 65535), 1);
+    assert_eq!(quote(1, 0, 1, 65535), 1);
+    assert_eq!(quote(100, 0, 1, 1000), 1);
+    assert_eq!(quote(49, 0, 1, 49), 1);
+}
+
+#[test]
+fn quote_binary64_rounding_order() {
+    // Cases where binary64 evaluation of scaled * (current / maximum) rounds below exact rational.
+    assert_eq!(quote(49, 0, 2, 49), 1);
+    assert_eq!(quote(49, 0, 4, 98), 1);
+    assert_eq!(quote(100, 1, 29, 100), 57);
+    assert_eq!(quote(100, 2, 29, 100), 115);
+    assert_eq!(quote(1_000_000, 4, 41, 160), 4_099_999);
+
+    // Nearby exact or non-dropping cases.
+    assert_eq!(quote(1_000_000, 4, 1, 65535), 244);
+    assert_eq!(quote(55, 0, 1, 55), 1);
+    assert_eq!(quote(55, 0, 2, 55), 2);
+    assert_eq!(quote(7, 3, 29, 100), 16);
+}
+
+#[test]
+fn sale_rejection_precedence_and_preservation() {
+    // Status 1 overrides equipped, stashed, bound, base=0, quantity=0.
+    let s1 = sale(0, 1, 1, 1, 0, 0, 0, 100, 5, 0, 0, 1_000);
+    assert_eq!(s1.status, 1);
+    assert_eq!(s1.sold, 0);
+    assert_eq!(s1.remaining, 5);
+    assert_eq!(s1.earned, 0);
+    assert_eq!(s1.gold_after, 1_000);
+    assert_eq!(s1.action, 0);
+    assert_eq!(s1.fits, 1);
+
+    // Missing row with owned=0 and stock=0.
+    let missing = sale(0, 0, 0, 0, 0, 0, 65536, 0, 0, 1, 1, 500);
+    assert_eq!(missing.status, 1);
+    assert_eq!(missing.sold, 0);
+    assert_eq!(missing.remaining, 0);
+    assert_eq!(missing.earned, 0);
+    assert_eq!(missing.gold_after, 500);
+    assert_eq!(missing.action, 0);
+    assert_eq!(missing.fits, 1);
+
+    // Status 2 (equipped) overrides stashed, bound, base=0, bad quantity.
+    let s2 = sale(1, 1, 1, 1, 0, 0, 65536, 0, 5, 0, 0, 1_000);
+    assert_eq!(s2.status, 2);
+    assert_eq!(s2.sold, 0);
+    assert_eq!(s2.remaining, 5);
+    assert_eq!(s2.earned, 0);
+    assert_eq!(s2.gold_after, 1_000);
+    assert_eq!(s2.action, 0);
+    assert_eq!(s2.fits, 1);
+
+    // Status 3 (stashed) overrides bound, base=0, bad quantity.
+    let s3 = sale(1, 0, 1, 1, 0, 0, 65536, 0, 5, 9, 0, 1_000);
+    assert_eq!(s3.status, 3);
+    assert_eq!(s3.sold, 0);
+    assert_eq!(s3.remaining, 5);
+    assert_eq!(s3.earned, 0);
+    assert_eq!(s3.gold_after, 1_000);
+    assert_eq!(s3.action, 0);
+    assert_eq!(s3.fits, 1);
+
+    // Status 4 (soulbound) overrides base=0, bad quantity, and whole=1.
+    let s4 = sale(1, 0, 0, 1, 0, 0, 65536, 0, 5, 0, 1, 1_000);
+    assert_eq!(s4.status, 4);
+    assert_eq!(s4.sold, 0);
+    assert_eq!(s4.remaining, 5);
+    assert_eq!(s4.earned, 0);
+    assert_eq!(s4.gold_after, 1_000);
+    assert_eq!(s4.action, 0);
+    assert_eq!(s4.fits, 1);
+
+    // Status 5 (no positive sell price) overrides bad quantity and whole=1.
+    let s5 = sale(1, 0, 0, 0, 0, 4, 100, 100, 5, 0, 0, 1_000);
+    assert_eq!(s5.status, 5);
+    assert_eq!(s5.sold, 0);
+    assert_eq!(s5.remaining, 5);
+    assert_eq!(s5.earned, 0);
+    assert_eq!(s5.gold_after, 1_000);
+    assert_eq!(s5.action, 0);
+    assert_eq!(s5.fits, 1);
+
+    // Status 6: quantity == 0 when whole == 0.
+    let s6_zero = sale(1, 0, 0, 0, 100, 0, 65536, 0, 5, 0, 0, 1_000);
+    assert_eq!(s6_zero.status, 6);
+    assert_eq!(s6_zero.sold, 0);
+    assert_eq!(s6_zero.remaining, 5);
+    assert_eq!(s6_zero.earned, 0);
+    assert_eq!(s6_zero.gold_after, 1_000);
+    assert_eq!(s6_zero.action, 0);
+    assert_eq!(s6_zero.fits, 1);
+
+    // Status 6: quantity > stock when whole == 0 (including max 1_000_001).
+    let s6_over = sale(1, 0, 0, 0, 100, 0, 65536, 0, 1_000_000, 1_000_001, 0, 1_000);
+    assert_eq!(s6_over.status, 6);
+    assert_eq!(s6_over.sold, 0);
+    assert_eq!(s6_over.remaining, 1_000_000);
+    assert_eq!(s6_over.earned, 0);
+    assert_eq!(s6_over.gold_after, 1_000);
+    assert_eq!(s6_over.action, 0);
+    assert_eq!(s6_over.fits, 1);
+}
+
+#[test]
+fn sale_whole_override_and_partial_vs_exact_stacks() {
+    // Partial stack sale: action 1 (update).
+    let partial = sale(1, 0, 0, 0, 100, 1, 29, 100, 10, 4, 0, 50);
+    assert_eq!(partial.status, 0);
+    assert_eq!(partial.sold, 4);
+    assert_eq!(partial.remaining, 6);
+    assert_eq!(partial.earned, 228);
+    assert_eq!(partial.gold_after, 278);
+    assert_eq!(partial.action, 1);
+    assert_eq!(partial.fits, 1);
+
+    // Exact stack sale with whole=0: action 2 (delete).
+    let exact = sale(1, 0, 0, 0, 25, 2, 50, 100, 7, 7, 0, 100);
+    assert_eq!(exact.status, 0);
+    assert_eq!(exact.sold, 7);
+    assert_eq!(exact.remaining, 0);
+    assert_eq!(exact.earned, 700);
+    assert_eq!(exact.gold_after, 800);
+    assert_eq!(exact.action, 2);
+    assert_eq!(exact.fits, 1);
+
+    // whole=1 ignores quantity=0 and sells full stack.
+    let whole_zero = sale(1, 0, 0, 0, 15, 0, 65536, 0, 12, 0, 1, 0);
+    assert_eq!(whole_zero.status, 0);
+    assert_eq!(whole_zero.sold, 12);
+    assert_eq!(whole_zero.remaining, 0);
+    assert_eq!(whole_zero.earned, 180);
+    assert_eq!(whole_zero.gold_after, 180);
+    assert_eq!(whole_zero.action, 2);
+    assert_eq!(whole_zero.fits, 1);
+
+    // whole=1 ignores quantity > stock (1_000_001) and sells full stack.
+    let whole_over = sale(1, 0, 0, 0, 10, 3, 10, 10, 5, 1_000_001, 1, 20);
+    assert_eq!(whole_over.status, 0);
+    assert_eq!(whole_over.sold, 5);
+    assert_eq!(whole_over.remaining, 0);
+    assert_eq!(whole_over.earned, 400);
+    assert_eq!(whole_over.gold_after, 420);
+    assert_eq!(whole_over.action, 2);
+    assert_eq!(whole_over.fits, 1);
+
+    // whole=1 ignores smaller quantity=1 and sells full stack.
+    let whole_small = sale(1, 0, 0, 0, 10, 0, 65536, 0, 5, 1, 1, 0);
+    assert_eq!(whole_small.status, 0);
+    assert_eq!(whole_small.sold, 5);
+    assert_eq!(whole_small.remaining, 0);
+    assert_eq!(whole_small.earned, 50);
+    assert_eq!(whole_small.gold_after, 50);
+    assert_eq!(whole_small.action, 2);
+    assert_eq!(whole_small.fits, 1);
+}
+
+#[test]
+fn sale_gold_fit_boundaries_and_large_arithmetic() {
+    // Fits exact i32::MAX (2_147_483_647).
+    let fit_max = sale(1, 0, 0, 0, 7, 0, 65536, 0, 1, 1, 0, 2_147_483_640);
+    assert_eq!(fit_max.status, 0);
+    assert_eq!(fit_max.sold, 1);
+    assert_eq!(fit_max.remaining, 0);
+    assert_eq!(fit_max.earned, 7);
+    assert_eq!(fit_max.gold_after, 2_147_483_647);
+    assert_eq!(fit_max.action, 2);
+    assert_eq!(fit_max.fits, 1);
+
+    // Exceeds i32::MAX by 1 (2_147_483_648): nominal result preserved, fits=0.
+    let fit_over = sale(1, 0, 0, 0, 8, 0, 65536, 0, 1, 1, 0, 2_147_483_640);
+    assert_eq!(fit_over.status, 0);
+    assert_eq!(fit_over.sold, 1);
+    assert_eq!(fit_over.remaining, 0);
+    assert_eq!(fit_over.earned, 8);
+    assert_eq!(fit_over.gold_after, 2_147_483_648);
+    assert_eq!(fit_over.action, 2);
+    assert_eq!(fit_over.fits, 0);
+
+    // Rejection preserves gold and reports fits independently of rejection.
+    let rej_fit = sale(1, 1, 0, 0, 10, 0, 65536, 0, 1, 1, 0, 2_147_483_647);
+    assert_eq!(rej_fit.status, 2);
+    assert_eq!(rej_fit.gold_after, 2_147_483_647);
+    assert_eq!(rej_fit.fits, 1);
+
+    let rej_over = sale(1, 0, 0, 1, 10, 0, 65536, 0, 1, 1, 0, 2_147_483_648);
+    assert_eq!(rej_over.status, 4);
+    assert_eq!(rej_over.sold, 0);
+    assert_eq!(rej_over.remaining, 1);
+    assert_eq!(rej_over.earned, 0);
+    assert_eq!(rej_over.gold_after, 2_147_483_648);
+    assert_eq!(rej_over.action, 0);
+    assert_eq!(rej_over.fits, 0);
+
+    // Maximum stack * maximum legendary price without overflow.
+    let huge = sale(1, 0, 0, 0, 1_000_000, 4, 65536, 0, 1_000_000, 0, 1, 0);
+    assert_eq!(huge.status, 0);
+    assert_eq!(huge.sold, 1_000_000);
+    assert_eq!(huge.remaining, 0);
+    assert_eq!(huge.earned, 16_000_000_000_000);
+    assert_eq!(huge.gold_after, 16_000_000_000_000);
+    assert_eq!(huge.action, 2);
+    assert_eq!(huge.fits, 0);
+
+    // Maximum initial gold + maximum earning.
+    let max_all = sale(
+        1, 0, 0, 0, 1_000_000, 4, 32768, 65535, 1_000_000, 1_000_000, 0, 1_000_000_000_000_000,
+    );
+    assert_eq!(max_all.status, 0);
+    assert_eq!(max_all.sold, 1_000_000);
+    assert_eq!(max_all.remaining, 0);
+    assert_eq!(max_all.earned, 16_000_000_000_000);
+    assert_eq!(max_all.gold_after, 1_016_000_000_000_000);
+    assert_eq!(max_all.action, 2);
+    assert_eq!(max_all.fits, 0);
+}
+
+#[test]
+fn sale_coupled_bulk_sequence() {
+    let start_gold = 2_147_483_000u64;
+
+    // Line 1: eligible whole stack of 10 common items at base 60 -> +600 -> 2_147_483_600 (fits=1).
+    let l1 = sale(1, 0, 0, 0, 60, 0, 100, 100, 10, 0, 1, start_gold);
+    assert_eq!(l1.status, 0);
+    assert_eq!(l1.sold, 10);
+    assert_eq!(l1.remaining, 0);
+    assert_eq!(l1.earned, 600);
+    assert_eq!(l1.gold_after, 2_147_483_600);
+    assert_eq!(l1.action, 2);
+    assert_eq!(l1.fits, 1);
+
+    // Line 2: equipped item skipped, balance preserved.
+    let l2 = sale(1, 1, 0, 0, 500, 3, 65536, 0, 1, 0, 1, l1.gold_after);
+    assert_eq!(l2.status, 2);
+    assert_eq!(l2.sold, 0);
+    assert_eq!(l2.remaining, 1);
+    assert_eq!(l2.earned, 0);
+    assert_eq!(l2.gold_after, 2_147_483_600);
+    assert_eq!(l2.action, 0);
+    assert_eq!(l2.fits, 1);
+
+    // Line 3: duplicate of already-sold row now missing (owned=0, stock=0).
+    let l3 = sale(0, 0, 0, 0, 0, 0, 65536, 0, 0, 0, 1, l2.gold_after);
+    assert_eq!(l3.status, 1);
+    assert_eq!(l3.sold, 0);
+    assert_eq!(l3.remaining, 0);
+    assert_eq!(l3.earned, 0);
+    assert_eq!(l3.gold_after, 2_147_483_600);
+    assert_eq!(l3.action, 0);
+    assert_eq!(l3.fits, 1);
+
+    // Line 4: damaged item (quote(100, 1, 29, 100) == 57) crosses i32::MAX -> 2_147_483_657 (fits=0).
+    let l4 = sale(1, 0, 0, 0, 100, 1, 29, 100, 1, 0, 1, l3.gold_after);
+    assert_eq!(l4.status, 0);
+    assert_eq!(l4.sold, 1);
+    assert_eq!(l4.remaining, 0);
+    assert_eq!(l4.earned, 57);
+    assert_eq!(l4.gold_after, 2_147_483_657);
+    assert_eq!(l4.action, 2);
+    assert_eq!(l4.fits, 0);
+
+    // Line 5: subsequent rejected line still carries fits=0 and leaves gold unchanged.
+    let l5 = sale(1, 0, 1, 0, 50, 0, 65536, 0, 3, 0, 1, l4.gold_after);
+    assert_eq!(l5.status, 3);
+    assert_eq!(l5.sold, 0);
+    assert_eq!(l5.remaining, 3);
+    assert_eq!(l5.earned, 0);
+    assert_eq!(l5.gold_after, 2_147_483_657);
+    assert_eq!(l5.action, 0);
+    assert_eq!(l5.fits, 0);
+}

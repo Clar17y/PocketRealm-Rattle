@@ -1,0 +1,229 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Drop)]
+pub struct Sale {
+    pub status: u32,
+    pub sold: u32,
+    pub remaining: u32,
+    pub earned: u64,
+    pub gold_after: u64,
+    pub action: u32,
+    pub fits: u32,
+}
+
+#[total]
+fn scale_base(base: u32, rank: u32) -> u32
+    requires { base ≤ 1000000 }
+    requires { rank ≤ 4 }
+    ensures exact { result ≡ base * specs.multiplier rank }
+    ensures zero_iff { result ≡ 0 ↔ base ≡ 0 }
+    ensures positive { 0 < base → 0 < result }
+    ensures bound { result ≤ 16000000 }
+{
+    if rank < 1 {
+        base
+    } else if rank < 2 {
+        base * 2
+    } else if rank < 3 {
+        base * 4
+    } else if rank < 4 {
+        base * 8
+    } else {
+        base * 16
+    }
+}
+
+#[total]
+fn damaged_price(scaled: u32, current: u32, maximum: u32) -> u32
+    ensures exact { result ≡ specs.damaged scaled current maximum }
+    ensures positive { 1 ≤ result }
+{
+    let scaled_f: MaybeNan<f64> = FloatCast::cast(scaled);
+    let current_f: MaybeNan<f64> = FloatCast::cast(current);
+    let maximum_f: MaybeNan<f64> = FloatCast::cast(maximum);
+    let ratio: MaybeNan<f64> = current_f / maximum_f;
+    let product: MaybeNan<f64> = scaled_f * ratio;
+    let truncated: u32 = FloatCast::cast(product);
+    if truncated < 1 { 1 } else { truncated }
+}
+
+#[total]
+pub fn quote(base: u32, rank: u32, current: u32, maximum: u32) -> u32
+    requires base_bounds { base ≤ 1000000 }
+    requires rank_bounds { rank ≤ 4 }
+    requires current_bounds { current ≤ 65536 }
+    requires maximum_bounds { maximum ≤ 65535 }
+    ensures value { result ≡ specs.quote base rank current maximum }
+    ensures zero_iff { result ≡ 0 ↔ base ≡ 0 }
+    ensures positive { 0 < base → 0 < result }
+{
+    let scaled = scale_base(base, rank);
+    if 0 < scaled {
+        if 2 * current < maximum {
+            damaged_price(scaled, current, maximum)
+        } else {
+            scaled
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_wanted(stock: u32, quantity: u32, whole: u32) -> u32
+    requires { stock ≤ 1000000 }
+    requires { quantity ≤ 1000001 }
+    requires { whole ≤ 1 }
+    ensures { result ≡ specs.wanted stock quantity whole }
+{
+    if 0 < whole { stock } else { quantity }
+}
+
+#[total]
+fn compute_quantity_status(stock: u32, quantity: u32) -> u32
+    ensures { result ≡ specs.quantity_status stock quantity }
+    ensures eligible_bounds { result ≡ 0 → (0 < quantity) × (quantity ≤ stock) }
+{
+    if 0 < quantity {
+        if stock < quantity { 6 } else { 0 }
+    } else {
+        6
+    }
+}
+
+#[total]
+fn compute_status(
+    owned: u32,
+    equipped: u32,
+    stashed: u32,
+    bound: u32,
+    base: u32,
+    stock: u32,
+    quantity: u32,
+) -> u32
+    ensures { result ≡ specs.status owned equipped stashed bound base stock quantity }
+    ensures eligible_bounds { result ≡ 0 → (0 < quantity) × (quantity ≤ stock) }
+{
+    if owned < 1 {
+        1
+    } else if 0 < equipped {
+        2
+    } else if 0 < stashed {
+        3
+    } else if 0 < bound {
+        4
+    } else if base < 1 {
+        5
+    } else {
+        compute_quantity_status(stock, quantity)
+    }
+}
+
+#[total]
+fn compute_sold(status: u32, quantity: u32, stock: u32) -> u32
+    requires { status ≡ 0 → quantity ≤ stock }
+    ensures { result ≡ specs.sold status quantity }
+    ensures bound { result ≤ stock }
+    ensures rejected { 0 < status → result ≡ 0 }
+{
+    if 0 < status { 0 } else { quantity }
+}
+
+#[total]
+fn compute_earned(sold: u32, unit_price: u32) -> u64
+    requires { sold ≤ 1000000 }
+    ensures exact { result ≡ sold * unit_price }
+    ensures bound { result ≤ 4294967295000000 }
+    ensures zero_sold { sold ≡ 0 → result ≡ 0 }
+{
+    let s: u64 = sold as u64;
+    let p: u64 = unit_price as u64;
+    prove! { s * p ≤ 4294967295000000 };
+    s * p
+}
+
+#[total]
+fn compute_action(sold: u32, remaining: u32) -> u32
+    ensures { result ≡ specs.action sold remaining }
+{
+    if 0 < sold {
+        if 0 < remaining { 1 } else { 2 }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_fits(gold_after: u64) -> u32
+    ensures { result ≡ specs.fits gold_after }
+{
+    if gold_after < 2147483648 { 1 } else { 0 }
+}
+
+#[total]
+pub fn sale(
+    owned: u32,
+    equipped: u32,
+    stashed: u32,
+    bound: u32,
+    base: u32,
+    rank: u32,
+    current: u32,
+    maximum: u32,
+    stock: u32,
+    quantity: u32,
+    whole: u32,
+    gold: u64,
+) -> Sale
+    requires owned_bounds { owned ≤ 1 }
+    requires equipped_bounds { equipped ≤ 1 }
+    requires stashed_bounds { stashed ≤ 1 }
+    requires bound_bounds { bound ≤ 1 }
+    requires base_bounds { base ≤ 1000000 }
+    requires rank_bounds { rank ≤ 4 }
+    requires current_bounds { current ≤ 65536 }
+    requires maximum_bounds { maximum ≤ 65535 }
+    requires stock_bounds { stock ≤ 1000000 }
+    requires quantity_bounds { quantity ≤ 1000001 }
+    requires whole_bounds { whole ≤ 1 }
+    requires gold_bounds { gold ≤ 1000000000000000 }
+    ensures status { result.status ≡ specs.status owned equipped stashed bound base stock (specs.wanted stock quantity whole) }
+    ensures sold { result.sold ≡ specs.sold result.status (specs.wanted stock quantity whole) }
+    ensures conservation { result.remaining + result.sold ≡ stock }
+    ensures earned { result.earned ≡ result.sold * specs.quote base rank current maximum }
+    ensures gold_after { result.gold_after ≡ gold + result.earned }
+    ensures action { result.action ≡ specs.action result.sold result.remaining }
+    ensures fits { result.fits ≡ specs.fits result.gold_after }
+    ensures rejected {
+        0 < result.status
+            → (result.sold ≡ 0)
+            × (result.remaining ≡ stock)
+            × (result.earned ≡ 0)
+            × (result.gold_after ≡ gold)
+            × (result.action ≡ 0)
+    }
+{
+    let wanted = compute_wanted(stock, quantity, whole);
+    let status = compute_status(owned, equipped, stashed, bound, base, stock, wanted);
+    let sold = compute_sold(status, wanted, stock);
+    let remaining = stock - sold;
+    let unit_price = quote(base, rank, current, maximum);
+    let earned = compute_earned(sold, unit_price);
+    let gold_after = gold + earned;
+    let action = compute_action(sold, remaining);
+    let fits = compute_fits(gold_after);
+
+    Sale {
+        status,
+        sold,
+        remaining,
+        earned,
+        gold_after,
+        action,
+        fits,
+    }
+}
+
+#[cfg(test)]
+mod tests;
