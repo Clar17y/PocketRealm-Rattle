@@ -65,9 +65,11 @@ python3 results/check.py
 
 ## Reproduce from source
 
+For the [one-on-one raid experiment](raid/README.md), follow the source and compiler setup here, then use the raid instructions. A one-point rounding difference can reverse which side survives. The comparison covers recorded draws and a bounded set of actions.
+
 Use a Linux x86-64 filesystem with AVX2, including a Linux home directory on WSL 2. Allow several hours, about 32 GiB of RAM and at least 10 GB of disk space plus caches for the compiler build. The recorded bootstrap took 3 h 24 min. Stages 4 and 5 and the installed compiler matched byte for byte.
 
-The reference run used Bash, Git, GNU coreutils, GCC, musl-tools, rustup, Python 3.12.3, [Node 24.24.0](https://nodejs.org/dist/v24.24.0/) as `node` and [Bazelisk 1.31.0](https://github.com/bazelbuild/bazelisk/releases/tag/v1.31.0) as `bazel`. The project pins Bazel 9.3.1. Follow the [upstream prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). No game server, database, npm install or player data is required.
+The reference run used Bash, Git, GNU coreutils, GCC, musl-tools, rustup, Python 3.12.3, [Node 24.24.0](https://nodejs.org/dist/v24.24.0/) as `node` and [Bazelisk 1.31.0](https://github.com/bazelbuild/bazelisk/releases/tag/v1.31.0) as `bazel`. The project pins Bazel 9.3.1. Follow the [upstream prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). Turn spending needs no game server, database, npm install or player data. The raid reference uses esbuild 0.27.2.
 
 ### 1. Pin both source trees
 
