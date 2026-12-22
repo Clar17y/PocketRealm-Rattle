@@ -1,0 +1,119 @@
+{
+  "damage": {
+    "rows": 2099200,
+    "rational_mismatches": [
+      2745,
+      3222
+    ],
+    "model_mismatches": 0
+  },
+  "round": {
+    "rows": 1000000,
+    "exhausted": 219785,
+    "exact_kill": 5486,
+    "overkill": 20678,
+    "direct_knockout": 25644,
+    "defended_hit": 109891,
+    "expired_taunt": 258936,
+    "taunt_floor": 25294,
+    "simultaneous": 28708,
+    "tick_after_counter": 165463,
+    "tick_after_hit": 128174,
+    "suppressed_reply": 26164,
+    "traces": {
+      "4": 109894,
+      "14": 194582,
+      "45": 109891,
+      "123": 26164,
+      "145": 195423,
+      "1234": 181904,
+      "12345": 182142
+    },
+    "model_mismatches": 0,
+    "witnesses": {
+      "early-expiry": {
+        "row": 7,
+        "field": "threat_after",
+        "expected": 499,
+        "changed": 0,
+        "rows": 259367
+      },
+      "extra-draw": {
+        "row": 37,
+        "field": "trace",
+        "expected": 4,
+        "changed": 45,
+        "rows": 486380
+      },
+      "tick-the-dead": {
+        "row": 290,
+        "field": "player_tick",
+        "expected": 0,
+        "changed": 1,
+        "rows": 9041
+      },
+      "exhaust-equal": {
+        "row": 1729,
+        "field": "action",
+        "expected": 2,
+        "changed": 0,
+        "rows": 30461
+      },
+      "discount-cost": {
+        "row": 1729,
+        "field": "stamina_after",
+        "expected": 10,
+        "changed": 11,
+        "rows": 780215
+      },
+      "threshold-hit": {
+        "row": 1873,
+        "field": "action",
+        "expected": 1,
+        "changed": 2,
+        "rows": 16887
+      },
+      "respond-after-kill": {
+        "row": 2017,
+        "field": "response",
+        "expected": 0,
+        "changed": 2,
+        "rows": 5486
+      }
+    },
+    "rational_changes": {
+      "any_output": 18310,
+      "trace": 1081,
+      "wipe": 648,
+      "clear": 362,
+      "wipe_to_clear": 36
+    }
+  },
+  "series": {
+    "episodes": 4096,
+    "rows": 89335,
+    "exhausted": 38626,
+    "exact_kill": 7,
+    "overkill": 1080,
+    "direct_knockout": 1281,
+    "defended_hit": 19309,
+    "expired_taunt": 2966,
+    "taunt_floor": 1145,
+    "simultaneous": 0,
+    "tick_after_counter": 0,
+    "tick_after_hit": 0,
+    "suppressed_reply": 1087,
+    "traces": {
+      "4": 19317,
+      "14": 12663,
+      "45": 19309,
+      "123": 1087,
+      "145": 12765,
+      "1234": 12166,
+      "12345": 12028
+    },
+    "model_mismatches": 0,
+    "witnesses": {},
+    "rational_changes": {}
+  }
+}
