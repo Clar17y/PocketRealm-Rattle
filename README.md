@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+**[Turn regeneration and time to capacity](regen/README.md)** is the second experiment. Two algorithms passed the same formal contract and reproduced both TypeScript grids. A faulty wait calculation passed the original 28 calculator tests and failed the proof. The [five-way comparison](regen/results/REPORT.md) includes conventional Rust and a numeric Node control. The fastest native implementation depended on input order.
+
 The first experiment ports [PocketRealm's TypeScript `spendTurns`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) to [Anthropic's Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). A player with one turn left can spend it. A player with no turns left cannot. The distinction makes a useful test of what the verifier can catch.
 
 ## What the proof caught
@@ -65,9 +67,11 @@ python3 results/check.py
 
 ## Reproduce from source
 
+For the [one-on-one raid experiment](raid/README.md), follow the source and compiler setup here, then use the raid instructions. A one-point rounding difference can reverse which side survives. The comparison covers recorded draws and a bounded set of actions.
+
 Use a Linux x86-64 filesystem with AVX2, including a Linux home directory on WSL 2. Allow several hours, about 32 GiB of RAM and at least 10 GB of disk space plus caches for the compiler build. The recorded bootstrap took 3 h 24 min. Stages 4 and 5 and the installed compiler matched byte for byte.
 
-The reference run used Bash, Git, GNU coreutils, GCC, musl-tools, rustup, Python 3.12.3, [Node 24.24.0](https://nodejs.org/dist/v24.24.0/) as `node` and [Bazelisk 1.31.0](https://github.com/bazelbuild/bazelisk/releases/tag/v1.31.0) as `bazel`. The project pins Bazel 9.3.1. Follow the [upstream prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). No game server, database, npm install or player data is required.
+The reference run used Bash, Git, GNU coreutils, GCC, musl-tools, rustup, Python 3.12.3, [Node 24.24.0](https://nodejs.org/dist/v24.24.0/) as `node` and [Bazelisk 1.31.0](https://github.com/bazelbuild/bazelisk/releases/tag/v1.31.0) as `bazel`. The project pins Bazel 9.3.1. Follow the [upstream prerequisites](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). Turn spending needs no game server, database, npm install or player data. The raid reference uses esbuild 0.27.2.
 
 ### 1. Pin both source trees
 
@@ -110,6 +114,8 @@ bash scripts/benchmark.sh
 
 [Benchmarking](scripts/benchmark.sh) builds the optimised executable and runs both input orders. The local reports `results.json` and `results.md` are regenerated on each run. The recorded samples under `results/` stay intact.
 
-## Next question
+## What the next proof covers
 
-What should a new player see when a starting grant exceeds the bank cap? A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. Before verifying regeneration, we need to decide whether the cap should apply immediately or the grant should be protected. A verifier can check either rule once someone specifies it.
+A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. The [regeneration contract](regen/CONTRACT.md) preserves that observation. Whether to protect the starting grant is still a product decision. The same distinction applies to the saved fraction after spending and to the difference between a whole-tick wait and elapsed wall time.
+
+After the setup above, run `bash scripts/verify-regeneration.sh` to check the read rules, both replays, mutation controls and the alternative implementation. For the performance comparison, run `bash scripts/benchmark-regeneration.sh` with Rust available. To inspect the recorded results without building anything, run `python3 regen/results/check.py`.

@@ -1,0 +1,21 @@
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.Option use Option, none as None, some as Some
+from std.Path use ◌≡◌
+
+-- An exact decomposition of the capped credit into whole turns and hundredths.
+abbrev pub Credit : (stored carry elapsed rate cap whole fraction : ℕ) → Type 0
+Credit stored carry elapsed rate cap whole fraction =
+    (fraction < 100) ×
+    (whole * 100 + fraction ≡ min (stored * 100 + carry + (elapsed / 1000) * rate) (cap * 100)) ×
+    (whole ≤ cap) ×
+    (whole ≡ cap → fraction ≡ 0)
+
+-- The upper bound on the final credit says that one fewer tick falls short.
+abbrev pub Earliest : (current limit rate : ℕ) → Option ℕ → Type 0
+Earliest current limit rate answer = elim answer [
+    None ↦ current ≡ limit
+  | Some ms ↦
+        (current < limit) × (0 < ms) × (ms % 1000 ≡ 0) ×
+        (limit ≤ current + (ms / 1000) * rate) ×
+        (current + (ms / 1000) * rate < limit + rate)
+]

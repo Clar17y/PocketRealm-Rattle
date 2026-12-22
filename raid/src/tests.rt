@@ -1,0 +1,312 @@
+use super::{armour_damage, raid_round};
+
+#[test]
+fn armour_damage_zero_defence_and_odd_crits() {
+    assert_eq!(armour_damage(1, 0, 0), 1);
+    assert_eq!(armour_damage(1, 0, 1), 1);
+    assert_eq!(armour_damage(3, 0, 0), 3);
+    assert_eq!(armour_damage(3, 0, 1), 4);
+    assert_eq!(armour_damage(5, 0, 1), 7);
+    assert_eq!(armour_damage(1023, 0, 0), 1023);
+    assert_eq!(armour_damage(1023, 0, 1), 1534);
+    assert_eq!(armour_damage(1024, 0, 0), 1024);
+    assert_eq!(armour_damage(1024, 0, 1), 1536);
+}
+
+#[test]
+fn armour_damage_ieee_rounding_vs_rational() {
+    // Cases where binary64 evaluation of scaled * (1 - d / (d + 100)) rounds below exact rational.
+    assert_eq!(armour_damage(10, 400, 0), 1);
+    assert_eq!(armour_damage(11, 450, 0), 1);
+    assert_eq!(armour_damage(12, 500, 0), 1);
+    assert_eq!(armour_damage(14, 180, 0), 4);
+    assert_eq!(armour_damage(15, 400, 0), 2);
+    assert_eq!(armour_damage(17, 240, 0), 4);
+    assert_eq!(armour_damage(20, 400, 0), 3);
+    assert_eq!(armour_damage(1023, 667, 1), 199);
+    assert_eq!(armour_damage(1024, 92, 1), 799);
+    assert_eq!(armour_damage(1024, 284, 1), 399);
+    assert_eq!(armour_damage(1024, 500, 1), 255);
+    assert_eq!(armour_damage(1024, 860, 1), 159);
+}
+
+#[test]
+fn armour_damage_full_defence_and_minimum_floor() {
+    assert_eq!(armour_damage(1, 100, 0), 1);
+    assert_eq!(armour_damage(1, 1024, 0), 1);
+    assert_eq!(armour_damage(1, 1024, 1), 1);
+    assert_eq!(armour_damage(11, 1024, 0), 1);
+    assert_eq!(armour_damage(100, 100, 0), 50);
+    assert_eq!(armour_damage(100, 100, 1), 75);
+    assert_eq!(armour_damage(100, 300, 0), 25);
+    assert_eq!(armour_damage(1024, 1024, 0), 91);
+    assert_eq!(armour_damage(1024, 1024, 1), 136);
+}
+
+#[test]
+fn exhausted_defend_boundaries_and_stance() {
+    // At stamina 19 the player defends without drawing and takes 65% of the hit.
+    let out = raid_round(
+        500, 500, 19, 10, 0, 0, 200, 0, 1, 15, 25, 0, 100, 1, 499, 100,
+    );
+    assert_eq!(out.action, 0);
+    assert_eq!(out.response, 2);
+    assert_eq!(out.trace, 45);
+    assert_eq!(out.dealt, 0);
+    assert_eq!(out.counter, 65);
+    assert_eq!(out.player_tick, 15);
+    assert_eq!(out.mob_tick, 25);
+    assert_eq!(out.taken, 80);
+    assert_eq!(out.hp_after, 420);
+    assert_eq!(out.mob_after, 475);
+    assert_eq!(out.stamina_after, 29);
+    assert_eq!(out.mana_after, 15);
+    assert_eq!(out.threat_after, 200);
+    assert_eq!(out.taunt_after, 0);
+    assert_eq!(out.turn_after, 2);
+
+    // Defend minimum 1 when 65% of mitigated mob damage floors to 0, and mob miss trace 4.
+    let min_hit = raid_round(
+        100, 100, 0, 0, 1024, 0, 0, 0, 1, 0, 0, 499, 50, 0, 499, 1,
+    );
+    assert_eq!(min_hit.action, 0);
+    assert_eq!(min_hit.response, 2);
+    assert_eq!(min_hit.trace, 45);
+    assert_eq!(min_hit.counter, 1);
+    assert_eq!(min_hit.taken, 1);
+    assert_eq!(min_hit.hp_after, 99);
+    assert_eq!(min_hit.stamina_after, 10);
+    assert_eq!(min_hit.mana_after, 5);
+
+    let miss_defend = raid_round(
+        100, 100, 19, 50, 0, 0, 0, 0, 1, 5, 6, 0, 50, 0, 500, 50,
+    );
+    assert_eq!(miss_defend.action, 0);
+    assert_eq!(miss_defend.response, 1);
+    assert_eq!(miss_defend.trace, 4);
+    assert_eq!(miss_defend.counter, 0);
+    assert_eq!(miss_defend.player_tick, 5);
+    assert_eq!(miss_defend.mob_tick, 6);
+    assert_eq!(miss_defend.taken, 5);
+    assert_eq!(miss_defend.mana_after, 50);
+}
+
+#[test]
+fn stamina_twenty_and_roll_boundaries() {
+    // Stamina 20, player_roll 499 (normal hit), mob_roll 500 (miss) -> trace 1234.
+    let hit = raid_round(
+        500, 500, 20, 45, 0, 0, 100, 0, 10, 0, 0, 499, 80, 0, 500, 90,
+    );
+    assert_eq!(hit.action, 2);
+    assert_eq!(hit.response, 1);
+    assert_eq!(hit.trace, 1234);
+    assert_eq!(hit.dealt, 80);
+    assert_eq!(hit.counter, 0);
+    assert_eq!(hit.hp_after, 500);
+    assert_eq!(hit.mob_after, 420);
+    assert_eq!(hit.stamina_after, 10);
+    assert_eq!(hit.mana_after, 50);
+    assert_eq!(hit.threat_after, 180);
+
+    // Stamina 20, player_roll 500 (miss), mob_roll 499 (hit) -> trace 145, still pays 20 stamina.
+    let miss = raid_round(
+        500, 500, 20, 46, 0, 0, 100, 0, 10, 0, 0, 500, 80, 1, 499, 90,
+    );
+    assert_eq!(miss.action, 1);
+    assert_eq!(miss.response, 2);
+    assert_eq!(miss.trace, 145);
+    assert_eq!(miss.dealt, 0);
+    assert_eq!(miss.counter, 90);
+    assert_eq!(miss.taken, 90);
+    assert_eq!(miss.hp_after, 410);
+    assert_eq!(miss.mob_after, 500);
+    assert_eq!(miss.stamina_after, 10);
+    assert_eq!(miss.mana_after, 50);
+    assert_eq!(miss.threat_after, 100);
+
+    // Player miss, mob miss -> trace 14.
+    let both_miss = raid_round(
+        500, 500, 50, 20, 0, 0, 0, 0, 1, 0, 0, 500, 80, 0, 500, 90,
+    );
+    assert_eq!(both_miss.action, 1);
+    assert_eq!(both_miss.response, 1);
+    assert_eq!(both_miss.trace, 14);
+    assert_eq!(both_miss.stamina_after, 40);
+}
+
+#[test]
+fn lethal_exact_and_overkill_suppress_retaliation_and_mob_tick() {
+    // Exact lethal normal hit: dealt == mob_hp -> response 0, mob_tick 0, player_tick still fires.
+    let exact = raid_round(
+        200, 100, 40, 10, 0, 0, 300, 0, 5, 12, 50, 499, 100, 0, 0, 500,
+    );
+    assert_eq!(exact.action, 2);
+    assert_eq!(exact.response, 0);
+    assert_eq!(exact.trace, 123);
+    assert_eq!(exact.dealt, 100);
+    assert_eq!(exact.counter, 0);
+    assert_eq!(exact.player_tick, 12);
+    assert_eq!(exact.mob_tick, 0);
+    assert_eq!(exact.taken, 12);
+    assert_eq!(exact.hp_after, 188);
+    assert_eq!(exact.mob_after, 0);
+    assert_eq!(exact.stamina_after, 30);
+    assert_eq!(exact.threat_after, 400);
+
+    // Overkill critical hit: full dealt (150) credited to dealt and threat_after.
+    let overkill = raid_round(
+        200, 40, 100, 50, 0, 0, 400, 1, 5, 0, 99, 0, 100, 1, 0, 500,
+    );
+    assert_eq!(overkill.action, 3);
+    assert_eq!(overkill.response, 0);
+    assert_eq!(overkill.trace, 123);
+    assert_eq!(overkill.dealt, 150);
+    assert_eq!(overkill.counter, 0);
+    assert_eq!(overkill.mob_tick, 0);
+    assert_eq!(overkill.mob_after, 0);
+    assert_eq!(overkill.stamina_after, 90);
+    assert_eq!(overkill.mana_after, 50);
+    // Threat adds full overkill (400 + 150 = 550) before taunt expiry (-500 -> 50).
+    assert_eq!(overkill.threat_after, 50);
+    assert_eq!(overkill.taunt_after, 0);
+}
+
+#[test]
+fn simultaneous_death_via_ticks_and_direct_player_death() {
+    // Both survive direct hits by 1 HP, then both die from ticks.
+    let mutual = raid_round(
+        51, 81, 60, 10, 0, 0, 0, 0, 3, 20, 30, 100, 80, 0, 100, 50,
+    );
+    assert_eq!(mutual.action, 2);
+    assert_eq!(mutual.response, 2);
+    assert_eq!(mutual.trace, 12345);
+    assert_eq!(mutual.dealt, 80);
+    assert_eq!(mutual.counter, 50);
+    assert_eq!(mutual.player_tick, 20);
+    assert_eq!(mutual.mob_tick, 30);
+    assert_eq!(mutual.taken, 70);
+    assert_eq!(mutual.hp_after, 0);
+    assert_eq!(mutual.mob_after, 0);
+    assert_eq!(mutual.stamina_after, 50);
+    assert_eq!(mutual.mana_after, 15);
+    assert_eq!(mutual.turn_after, 4);
+
+    // Direct counter kills player: player_tick suppressed (0), resources and turn still advance.
+    let killed = raid_round(
+        50, 200, 20, 0, 0, 0, 100, 2, 7, 40, 10, 500, 50, 0, 0, 50,
+    );
+    assert_eq!(killed.action, 1);
+    assert_eq!(killed.response, 2);
+    assert_eq!(killed.trace, 145);
+    assert_eq!(killed.counter, 50);
+    assert_eq!(killed.player_tick, 0);
+    assert_eq!(killed.mob_tick, 10);
+    assert_eq!(killed.taken, 50);
+    assert_eq!(killed.hp_after, 0);
+    assert_eq!(killed.mob_after, 190);
+    assert_eq!(killed.stamina_after, 10);
+    assert_eq!(killed.mana_after, 5);
+    assert_eq!(killed.taunt_after, 1);
+    assert_eq!(killed.turn_after, 8);
+}
+
+#[test]
+fn threat_taunt_turn_and_max_domain_boundaries() {
+    // Taunt 1 with threat + dealt < 500 saturates to 0.
+    let sat = raid_round(
+        100, 100, 30, 10, 0, 0, 200, 1, 1, 0, 0, 0, 50, 0, 999, 1,
+    );
+    assert_eq!(sat.threat_after, 0);
+    assert_eq!(sat.taunt_after, 0);
+
+    // Taunt 1 with threat + dealt == 500 -> exact 0.
+    let exact_zero = raid_round(
+        100, 100, 30, 10, 0, 0, 450, 1, 1, 0, 0, 0, 50, 0, 999, 1,
+    );
+    assert_eq!(exact_zero.threat_after, 0);
+    assert_eq!(exact_zero.taunt_after, 0);
+
+    // Taunt 1 with threat + dealt == 501 -> 1.
+    let above = raid_round(
+        100, 100, 30, 10, 0, 0, 451, 1, 1, 0, 0, 0, 50, 0, 999, 1,
+    );
+    assert_eq!(above.threat_after, 1);
+    assert_eq!(above.taunt_after, 0);
+
+    // Taunt 2 decrements to 1 without removing 500 threat; max threat and max turn 65535.
+    let max_case = raid_round(
+        4096, 4096, 100, 50, 1024, 0, 1000000, 2, 65535, 1024, 1024, 0, 1024, 1, 0, 1024,
+    );
+    assert_eq!(max_case.action, 3);
+    assert_eq!(max_case.response, 2);
+    assert_eq!(max_case.trace, 12345);
+    assert_eq!(max_case.dealt, 1536);
+    assert_eq!(max_case.counter, 91);
+    assert_eq!(max_case.player_tick, 1024);
+    assert_eq!(max_case.mob_tick, 1024);
+    assert_eq!(max_case.taken, 1115);
+    assert_eq!(max_case.hp_after, 2981);
+    assert_eq!(max_case.mob_after, 1536);
+    assert_eq!(max_case.stamina_after, 90);
+    assert_eq!(max_case.mana_after, 50);
+    assert_eq!(max_case.threat_after, 1001536);
+    assert_eq!(max_case.taunt_after, 1);
+    assert_eq!(max_case.turn_after, 65536);
+
+    // Taunt 3 decrements to 2.
+    let t3 = raid_round(
+        100, 100, 20, 0, 0, 0, 1000000, 3, 65535, 0, 0, 500, 1, 0, 500, 1,
+    );
+    assert_eq!(t3.taunt_after, 2);
+    assert_eq!(t3.threat_after, 1000000);
+    assert_eq!(t3.turn_after, 65536);
+}
+
+#[test]
+fn multi_round_chaining() {
+    let r1 = raid_round(
+        500, 500, 25, 42, 100, 100, 480, 2, 1, 10, 20, 499, 100, 0, 499, 100,
+    );
+    assert_eq!(r1.dealt, 50);
+    assert_eq!(r1.counter, 50);
+    assert_eq!(r1.hp_after, 440);
+    assert_eq!(r1.mob_after, 430);
+    assert_eq!(r1.stamina_after, 15);
+    assert_eq!(r1.mana_after, 47);
+    assert_eq!(r1.threat_after, 530);
+    assert_eq!(r1.taunt_after, 1);
+    assert_eq!(r1.turn_after, 2);
+
+    // Feed surviving state into round 2 (now stamina is 15 < 20, so exhausted defend, taunt expires).
+    let r2 = raid_round(
+        r1.hp_after,
+        r1.mob_after,
+        r1.stamina_after,
+        r1.mana_after,
+        100,
+        100,
+        r1.threat_after,
+        r1.taunt_after,
+        r1.turn_after,
+        0,
+        0,
+        0,
+        100,
+        1,
+        499,
+        100,
+    );
+    assert_eq!(r2.action, 0);
+    assert_eq!(r2.response, 2);
+    assert_eq!(r2.trace, 45);
+    assert_eq!(r2.dealt, 0);
+    assert_eq!(r2.counter, 32);
+    assert_eq!(r2.taken, 32);
+    assert_eq!(r2.hp_after, 408);
+    assert_eq!(r2.mob_after, 430);
+    assert_eq!(r2.stamina_after, 25);
+    assert_eq!(r2.mana_after, 50);
+    assert_eq!(r2.threat_after, 30);
+    assert_eq!(r2.taunt_after, 0);
+    assert_eq!(r2.turn_after, 3);
+}

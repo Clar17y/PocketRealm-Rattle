@@ -1,0 +1,46 @@
+{
+  "seed": 20261222,
+  "damage": 2099200,
+  "rational": [
+    {
+      "crit": 0,
+      "differences": 2745,
+      "first": {
+        "raw": 10,
+        "defence": 400,
+        "result": 1,
+        "exact": 2
+      }
+    },
+    {
+      "crit": 1,
+      "differences": 3222,
+      "first": {
+        "raw": 7,
+        "defence": 400,
+        "result": 1,
+        "exact": 2
+      }
+    }
+  ],
+  "rounds": 1000000,
+  "boundary": 108000,
+  "traces": {
+    "4": 109894,
+    "14": 194582,
+    "45": 109891,
+    "123": 26164,
+    "145": 195423,
+    "1234": 181904,
+    "12345": 182142
+  },
+  "episodes": 4096,
+  "horizon": 32,
+  "transitions": 89335,
+  "stops": {
+    "clear": 1087,
+    "wipe": 1281,
+    "both": 0,
+    "horizon": 1728
+  }
+}

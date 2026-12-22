@@ -1,0 +1,215 @@
+//! One verified binary for exhaustive damage, recorded rounds and a warm loop.
+use raid::{armour_damage, raid_round, Outcome};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const ROWS: usize = 100_000;
+
+// Parse and check each field once, before the timed loop.
+#[derive(Drop)]
+struct Input {
+    hp: u32,
+    mob_hp: u32,
+    stamina: u32,
+    mana: u32,
+    defence: u32,
+    mob_defence: u32,
+    threat: u32,
+    taunt: u32,
+    turn: u32,
+    player_dot: u32,
+    mob_dot: u32,
+    player_roll: u32,
+    raw: u32,
+    critical: u32,
+    mob_roll: u32,
+    reply: u32,
+    ghost hp_ok: { (1 ≤ hp) × (hp ≤ 4096) },
+    ghost mob_hp_ok: { (1 ≤ mob_hp) × (mob_hp ≤ 4096) },
+    ghost stamina_ok: { stamina ≤ 100 },
+    ghost mana_ok: { mana ≤ 50 },
+    ghost defence_ok: { defence ≤ 1024 },
+    ghost mob_defence_ok: { mob_defence ≤ 1024 },
+    ghost threat_ok: { threat ≤ 1000000 },
+    ghost taunt_ok: { taunt ≤ 3 },
+    ghost turn_ok: { (1 ≤ turn) × (turn ≤ 65535) },
+    ghost player_dot_ok: { player_dot ≤ 1024 },
+    ghost mob_dot_ok: { mob_dot ≤ 1024 },
+    ghost player_roll_ok: { player_roll ≤ 999 },
+    ghost raw_ok: { (1 ≤ raw) × (raw ≤ 1024) },
+    ghost critical_ok: { critical ≤ 1 },
+    ghost mob_roll_ok: { mob_roll ≤ 999 },
+    ghost reply_ok: { (1 ≤ reply) × (reply ≤ 1024) },
+}
+
+fn parse(id: usize, line: &str) -> Input {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let hp = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(hp > 0 && hp <= 4096);
+    let mob_hp = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(mob_hp > 0 && mob_hp <= 4096);
+    let stamina = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(stamina <= 100);
+    let mana = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(mana <= 50);
+    let defence = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(defence <= 1024);
+    let mob_defence = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(mob_defence <= 1024);
+    let threat = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(threat <= 1000000);
+    let taunt = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(taunt <= 3);
+    let turn = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(turn > 0 && turn <= 65535);
+    let player_dot = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(player_dot <= 1024);
+    let mob_dot = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(mob_dot <= 1024);
+    let player_roll = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(player_roll <= 999);
+    let raw = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(raw > 0 && raw <= 1024);
+    let critical = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(critical <= 1);
+    let mob_roll = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(mob_roll <= 999);
+    let reply = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(reply > 0 && reply <= 1024);
+    assert!(fields.next().is_none());
+    Input {
+        hp, mob_hp, stamina, mana, defence,
+        mob_defence, threat, taunt, turn, player_dot,
+        mob_dot, player_roll, raw, critical, mob_roll,
+        reply,
+    }
+}
+
+fn compute(r: &Input) -> Outcome {
+    raid_round(
+        r.hp, r.mob_hp, r.stamina, r.mana,
+        r.defence, r.mob_defence, r.threat, r.taunt,
+        r.turn, r.player_dot, r.mob_dot, r.player_roll,
+        r.raw, r.critical, r.mob_roll, r.reply,
+    )
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Outcome) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.action, r.response, r.trace,
+        r.dealt, r.counter, r.player_tick, r.mob_tick,
+        r.taken, r.hp_after, r.mob_after, r.stamina_after,
+        r.mana_after, r.threat_after, r.taunt_after, r.turn_after)
+}
+
+#[unconfined]
+fn replay(damage_only: bool) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if damage_only {
+            let mut fields = line.split('\t');
+            assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+            let raw = fields.next().unwrap().parse::<u32>().unwrap();
+            let defence = fields.next().unwrap().parse::<u32>().unwrap();
+            let critical = fields.next().unwrap().parse::<u32>().unwrap();
+            assert!(fields.next().is_none());
+            assert!(raw > 0 && raw <= 1024 && defence <= 1024 && critical <= 1);
+            writeln!(out, "{}\t{}", id, armour_damage(raw, defence, critical))?;
+        } else {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Input], results: &mut [Outcome]) {
+    for (row, target) in rows.iter().zip(results.iter_mut()) {
+        *target = compute(row);
+    }
+}
+
+fn checksum(results: &[Outcome]) -> u64 {
+    let mut total = 0u64;
+    for r in results {
+        total = total.wrapping_add(r.action as u64);
+        total = total.wrapping_add(r.response as u64);
+        total = total.wrapping_add(r.trace as u64);
+        total = total.wrapping_add(r.dealt as u64);
+        total = total.wrapping_add(r.counter as u64);
+        total = total.wrapping_add(r.player_tick as u64);
+        total = total.wrapping_add(r.mob_tick as u64);
+        total = total.wrapping_add(r.taken as u64);
+        total = total.wrapping_add(r.hp_after as u64);
+        total = total.wrapping_add(r.mob_after as u64);
+        total = total.wrapping_add(r.stamina_after as u64);
+        total = total.wrapping_add(r.mana_after as u64);
+        total = total.wrapping_add(r.threat_after as u64);
+        total = total.wrapping_add(r.taunt_after as u64);
+        total = total.wrapping_add(r.turn_after as u64);
+    }
+    total
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(ROWS);
+    for (i, line) in BufReader::new(File::open("round.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut results = Vec::with_capacity(ROWS);
+    for _ in 0..ROWS {
+        results.push(Outcome {
+            action: 0, response: 0, trace: 0, dealt: 0,
+            counter: 0, player_tick: 0, mob_tick: 0, taken: 0,
+            hp_after: 0, mob_after: 0, stamina_after: 0, mana_after: 0,
+            threat_after: 0, taunt_after: 0, turn_after: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let start = Instant::now();
+                batch(&rows, &mut results);
+                let elapsed = start.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&results));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("round.rattle.tsv")?);
+                for (i, row) in results.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "damage" => replay(true),
+        "round" => replay(false),
+        "bench" => bench(),
+        _ => panic!("Expected damage, round or bench"),
+    }
+}

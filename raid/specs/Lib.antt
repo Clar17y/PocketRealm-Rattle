@@ -1,0 +1,72 @@
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use div, mul, sub
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+-- Round after division, subtraction and multiplication, as in the game.
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub scaled : ℕ → ℕ → ℕ
+scaled raw critical = cond (ltb 0 critical) ((raw * 3) / 2) raw
+
+abbrev pub damage : ℕ → ℕ → ℕ → ℕ
+damage raw defence critical =
+    max 1 (float_as_unsigned 16
+      (mul binary64 (fp (scaled raw critical))
+        (sub binary64 (fp 1) (div binary64 (fp defence) (fp (defence + 100))))))
+
+-- Codes determine both the branch and the sequence of consumed draws.
+abbrev pub action : ℕ → ℕ → ℕ → ℕ
+action stamina roll critical =
+    cond (ltb stamina 20) 0 (cond (ltb roll 500) (2 + critical) 1)
+
+abbrev pub dealt : ℕ → ℕ → ℕ → ℕ
+dealt code raw armour = cond (ltb code 2) 0 (damage raw armour (code - 2))
+
+abbrev pub response : ℕ → ℕ → ℕ → ℕ
+response mob_hp hit roll =
+    cond (ltb hit mob_hp) (cond (ltb roll 500) 2 1) 0
+
+abbrev pub defend : ℕ → ℕ
+defend amount = max 1 ((amount * 65) / 100)
+
+abbrev pub counter : ℕ → ℕ → ℕ → ℕ → ℕ
+counter code reply_code raw armour =
+    cond (ltb reply_code 2) 0
+        (cond (ltb 0 code) (damage raw armour 0) (defend (damage raw armour 0)))
+
+abbrev pub prefix : ℕ → ℕ
+prefix code = cond (ltb code 1) 0 (cond (ltb code 2) 1 123)
+
+abbrev pub trace : ℕ → ℕ → ℕ
+trace code reply_code = cond (ltb reply_code 1) (prefix code)
+    (cond (ltb reply_code 2) (prefix code * 10 + 4) (prefix code * 100 + 45))
+
+-- Natural subtraction saturates at zero.
+abbrev pub tick : ℕ → ℕ → ℕ → ℕ
+tick hp hit dot = cond (ltb hit hp) dot 0
+
+abbrev pub remaining : ℕ → ℕ → ℕ → ℕ
+remaining hp hit dot = hp - (hit + dot)
+
+abbrev pub energy : ℕ → ℕ
+energy stamina = min 100 (cond (ltb stamina 20) stamina (stamina - 20) + 10)
+
+abbrev pub magic : ℕ → ℕ
+magic mana = min 50 (mana + 5)
+
+abbrev pub threat : ℕ → ℕ → ℕ → ℕ
+threat before hit taunt =
+    cond (ltb taunt 1) (before + hit)
+        (cond (ltb taunt 2) (before + hit - 500) (before + hit))
+
+abbrev pub timer : ℕ → ℕ
+timer taunt = taunt - 1
+
+abbrev pub next : ℕ → ℕ
+next turn = turn + 1
