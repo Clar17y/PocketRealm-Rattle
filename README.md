@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+The [inventory experiment](inventory/README.md) proves FIFO withdrawal plans for arbitrary-length stack lists. It also measures what happens when Node calls a verified worker over a pipe. An in-process speed advantage can disappear at that boundary.
+
 **[Turn regeneration and time to capacity](regen/README.md)** is the second experiment. Two algorithms passed the same formal contract and reproduced both TypeScript grids. A faulty wait calculation passed the original 28 calculator tests and failed the proof. The [five-way comparison](regen/results/REPORT.md) includes conventional Rust and a numeric Node control. The fastest native implementation depended on input order.
 
 The first experiment ports [PocketRealm's TypeScript `spendTurns`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) to [Anthropic's Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). A player with one turn left can spend it. A player with no turns left cannot. The distinction makes a useful test of what the verifier can catch.

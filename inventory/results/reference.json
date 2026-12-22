@@ -1,0 +1,135 @@
+{
+  "fifo": {
+    "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+    "valid": 287178,
+    "invalid": 39064,
+    "insufficient": 30052,
+    "exact": 102384,
+    "partial": 184794,
+    "rolledBack": 15023,
+    "exposed": 15005,
+    "maxLength": 4096,
+    "aboveWord": 185856,
+    "rows": 356294,
+    "shortageExample": {
+      "stacks": [
+        2,
+        5
+      ],
+      "request": 9,
+      "plain": [
+        2,
+        2,
+        0,
+        2,
+        2,
+        7
+      ],
+      "rollback": [
+        2,
+        2,
+        0,
+        2,
+        0,
+        0
+      ]
+    }
+  },
+  "capacity": {
+    "rows": 3510,
+    "full": 540,
+    "blocked": 1080
+  },
+  "witnesses": {
+    "wrong-shortage": {
+      "input": [
+        1,
+        0
+      ],
+      "field": "status",
+      "expected": 2,
+      "changed": 0
+    },
+    "ignore-stop": {
+      "input": [
+        0,
+        0,
+        0
+      ],
+      "field": "deleted",
+      "expected": 0,
+      "changed": 1
+    },
+    "keep-exact": {
+      "input": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "field": "deleted",
+      "expected": 6,
+      "changed": 5
+    },
+    "wrong-rollback": {
+      "input": [
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "field": "committed_deletes",
+      "expected": 6,
+      "changed": 0
+    },
+    "skip-partial": {
+      "input": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2
+      ],
+      "field": "partial_left",
+      "expected": 1,
+      "changed": 2
+    },
+    "block-full": {
+      "input": [
+        0,
+        0,
+        0,
+        0,
+        24
+      ],
+      "field": "blocked",
+      "expected": 0,
+      "changed": 1
+    },
+    "phantom-pack": {
+      "input": [
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "field": "backpack",
+      "expected": 0,
+      "changed": 2
+    }
+  },
+  "invalidBoundaryProbes": 4,
+  "mismatches": 0
+}
