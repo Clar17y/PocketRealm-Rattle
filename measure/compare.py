@@ -38,16 +38,16 @@ def process_peak_kib(pid):
     raise RuntimeError(f"Missing worker high-water mark for PID {pid}")
 
 
-def shuffled(src, dst):
+def shuffled(src, dst, inputs="spend.in", answers="spend.expected"):
     """Permute intact (input, expected) pairs and renumber IDs for both engines."""
     dst.mkdir()
-    with (src / "spend.in").open("rb") as f, (src / "spend.expected").open("rb") as g:
+    with (src / inputs).open("rb") as f, (src / answers).open("rb") as g:
         pairs = [(row.split(b"\t", 1)[1], answer.split(b"\t", 1)[1])
                  for row, answer in zip(f, g, strict=True)]
     if len(pairs) != ROWS:
         raise ValueError("Invalid grid size")
     random.Random(SEED).shuffle(pairs)
-    with (dst / "spend.in").open("wb") as f, (dst / "spend.expected").open("wb") as g:
+    with (dst / inputs).open("wb") as f, (dst / answers).open("wb") as g:
         for i, (row, answer) in enumerate(pairs, 1):
             prefix = str(i).encode() + b"\t"
             f.write(prefix + row)
@@ -55,9 +55,10 @@ def shuffled(src, dst):
 
 
 class Worker:
-    def __init__(self, engine, command, folder):
+    def __init__(self, engine, command, folder, *, output=None, checksum=CHECKSUM):
         self.engine, self.command, self.folder = engine, command, folder
-        self.output = folder / f"spend.{engine}.tsv"
+        self.output = folder / (output or f"spend.{engine}.tsv")
+        self.checksum = checksum
 
     def __enter__(self):
         self.start = time.perf_counter_ns()
@@ -86,7 +87,7 @@ class Worker:
     def run(self):
         self.p.stdin.write(b"RUN\n")
         ns, check = self.receive("RESULT", 2)
-        if ns <= 0 or check != CHECKSUM:
+        if ns <= 0 or check != self.checksum:
             raise RuntimeError(f"{self.engine}: unexpected time {ns} or checksum {check}")
         return ns
 

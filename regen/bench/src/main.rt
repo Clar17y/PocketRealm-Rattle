@@ -1,0 +1,124 @@
+//! Keep the input and four signed output fields alive across measured passes.
+use regen::{read_champion, read_free};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use turns::spend_turns;
+
+const ROWS: usize = 1_000_000;
+
+// Check the domain once, when parsing. These ghost fields carry those facts
+// to each call in the timed loop without adding run-time tests there.
+#[derive(Drop)]
+struct Input {
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    speed: u64,
+    cost: u64,
+    ghost balance: { stored ≤ 95041 },
+    ghost fraction: { carry < 100 },
+    ghost time: { elapsed ≤ 31536000999 },
+    ghost price: { (0 < cost) × (cost ≤ 95042) },
+}
+
+type Output = (i32, i32, i32, i32);
+
+#[unconfined]
+fn load() -> io::Result<Vec<Input>> {
+    let mut inputs = Vec::with_capacity(ROWS);
+    for line in BufReader::new(File::open("inputs.tsv")?).lines() {
+        let line = line?;
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap().parse::<usize>().unwrap();
+        let stored = fields.next().unwrap().parse::<u64>().unwrap();
+        let carry = fields.next().unwrap().parse::<u64>().unwrap();
+        let elapsed = fields.next().unwrap().parse::<u64>().unwrap();
+        let speed = fields.next().unwrap().parse::<u64>().unwrap();
+        let cap = fields.next().unwrap().parse::<u64>().unwrap();
+        let cost = fields.next().unwrap().parse::<u64>().unwrap();
+        assert!(fields.next().is_none() && id == inputs.len().wrapping_add(1));
+        assert!(stored <= 95_041 && carry < 100 && elapsed <= 31_536_000_999);
+        assert!((speed == 100 && cap == 64_800) || (speed == 110 && cap == 95_040));
+        assert!(cost > 0 && cost <= 95_042);
+        inputs.push(Input { stored, carry, elapsed, speed, cost });
+    }
+    assert!(inputs.len() == ROWS);
+    Ok(inputs)
+}
+
+fn calculate(row: &Input) -> Output {
+    let (whole, fraction, wait) = if row.speed == 100 {
+        read_free(row.stored, row.carry, row.elapsed)
+    } else {
+        read_champion(row.stored, row.carry, row.elapsed)
+    };
+    let ms = match wait {
+        Some(value) => value as i32,
+        None => -1,
+    };
+    let after = match spend_turns(whole as u32, row.cost as u32) {
+        Some(left) => left as i32,
+        None => -1,
+    };
+    (whole as i32, fraction as i32, ms, after)
+}
+
+fn batch(inputs: &[Input], output: &mut [Output]) {
+    for (row, result) in inputs.iter().zip(output.iter_mut()) {
+        *result = calculate(row);
+    }
+}
+
+fn checksum(output: &[Output]) -> i64 {
+    let mut sum = 0i64;
+    for &(whole, fraction, ms, after) in output {
+        sum = sum.wrapping_add(whole as i64).wrapping_add(fraction as i64)
+            .wrapping_add(ms as i64).wrapping_add(after as i64).wrapping_add(4);
+    }
+    sum
+}
+
+#[unconfined]
+fn dump(output: &[Output]) -> io::Result<()> {
+    let mut file = BufWriter::new(File::create("regen.rattle.tsv")?);
+    for (i, &(whole, fraction, ms, after)) in output.iter().enumerate() {
+        writeln!(file, "{}\t{}\t{}\t{}\t{}", i.wrapping_add(1), whole, fraction, ms, after)?;
+    }
+    file.flush()
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let inputs = load()?;
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(ROWS);
+    for _ in 0..ROWS {
+        output.push((-1, -1, -1, -1));
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        let command = command?;
+        match command.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&inputs, &mut output);
+                let elapsed_ns = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed_ns, checksum(&output));
+            }
+            "DUMP" => {
+                dump(&output)?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown benchmark command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}

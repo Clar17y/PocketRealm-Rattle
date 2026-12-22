@@ -1,0 +1,41 @@
+//! Parse the full input grid and compose the pure read with the original spend.
+use regen::{read_champion, read_free};
+use std::io::{self, BufWriter, Write};
+use turns::spend_turns;
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        let line = line?;
+        let mut fields = line.split('\t');
+        let id = fields.next().unwrap().parse::<u32>().unwrap();
+        let stored = fields.next().unwrap().parse::<u64>().unwrap();
+        let carry = fields.next().unwrap().parse::<u64>().unwrap();
+        let elapsed = fields.next().unwrap().parse::<u64>().unwrap();
+        let rate = fields.next().unwrap().parse::<u64>().unwrap();
+        let cap = fields.next().unwrap().parse::<u64>().unwrap();
+        let cost = fields.next().unwrap().parse::<u32>().unwrap();
+        assert!(fields.next().is_none());
+        assert!(stored <= 95_041 && carry < 100 && elapsed <= 31_536_000_999);
+        assert!(cost > 0 && cost <= 95_042);
+        let (whole, fraction, wait) = if rate == 100 && cap == 64_800 {
+            read_free(stored, carry, elapsed)
+        } else {
+            assert!(rate == 110 && cap == 95_040);
+            read_champion(stored, carry, elapsed)
+        };
+        assert!(whole <= 95_040 && fraction < 100);
+        let after = spend_turns(whole as u32, cost);
+        write!(out, "{}\t{}\t{}\t", id, whole, fraction)?;
+        match wait {
+            Some(ms) => write!(out, "{}\t", ms)?,
+            None => write!(out, "-1\t")?,
+        }
+        match after {
+            Some(left) => writeln!(out, "{}", left)?,
+            None => writeln!(out, "-1")?,
+        }
+    }
+    out.flush()
+}

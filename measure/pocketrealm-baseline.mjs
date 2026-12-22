@@ -7,6 +7,7 @@ import { registerHooks } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
+import { mutations } from './turn-mutations.mjs';
 
 const revision = '49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31';
 const [root = '.', mode = '--summary', ...extra] = process.argv.slice(2);
@@ -40,13 +41,7 @@ const modules = new Map([
 const variants = new Map();
 if (mode === '--summary') {
   const original = readFileSync(new URL(engine), 'utf8');
-  for (const [name, before, after] of [
-    ['round-elapsed', 'Math.floor(elapsedMs', 'Math.round(elapsedMs'],
-    ['lose-carry', '+ regenProgress + elapsedSeconds', '+ elapsedSeconds'],
-    ['round-wait-down', 'Math.ceil(scaledTurnsNeeded', 'Math.floor(scaledTurnsNeeded'],
-    ['reject-exact-spend', 'currentTurns < amount', 'currentTurns <= amount'],
-    ['equivalent-on-grid', 'storedTurns >= bankCap', 'storedTurns > bankCap'],
-  ]) {
+  for (const [name, before, after] of mutations) {
     assert.equal(original.split(before).length, 2, 'Edit must have one match for ' + name);
     variants.set(engine + '?' + name, { name, source: original.replace(before, after) });
   }

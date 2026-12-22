@@ -1,0 +1,40 @@
+/// Read the free bank and the wait in milliseconds from this whole-second snapshot.
+#[total]
+pub fn read_free(stored: u64, carry: u64, elapsed_ms: u64) -> (u64, u64, Option<u64>)
+    requires balance { stored ≤ 95041 }
+    requires fraction { carry < 100 }
+    requires elapsed { elapsed_ms ≤ 31536000999 }
+    ensures credit { specs.Credit stored carry elapsed_ms 100 64800 result.0 result.1 }
+    ensures earliest { specs.Earliest (result.0 * 100 + result.1) 6480000 100 result.2 }
+{
+    let hundredths = stored * 100 + carry + (elapsed_ms / 1000) * 100;
+    if hundredths < 6_480_000 {
+        let remaining = 6_480_000 - hundredths;
+        let seconds = (remaining + 99) / 100;
+        (hundredths / 100, hundredths % 100, Some(seconds * 1000))
+    } else {
+        (64_800, 0, None)
+    }
+}
+
+/// Read the Champion bank, rounding the wait up to a complete tick at 110 hundredths per second.
+#[total]
+pub fn read_champion(stored: u64, carry: u64, elapsed_ms: u64) -> (u64, u64, Option<u64>)
+    requires balance { stored ≤ 95041 }
+    requires fraction { carry < 100 }
+    requires elapsed { elapsed_ms ≤ 31536000999 }
+    ensures credit { specs.Credit stored carry elapsed_ms 110 95040 result.0 result.1 }
+    ensures earliest { specs.Earliest (result.0 * 100 + result.1) 9504000 110 result.2 }
+{
+    let hundredths = stored * 100 + carry + (elapsed_ms / 1000) * 110;
+    if hundredths < 9_504_000 {
+        let remaining = 9_504_000 - hundredths;
+        let seconds = (remaining + 109) / 110;
+        (hundredths / 100, hundredths % 100, Some(seconds * 1000))
+    } else {
+        (95_040, 0, None)
+    }
+}
+
+#[cfg(test)]
+mod tests;
