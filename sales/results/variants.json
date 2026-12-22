@@ -1,0 +1,2426 @@
+{
+  "cpu": 15,
+  "rows": 181926,
+  "checksum": 4522060926268905,
+  "seed": 20261222,
+  "blocks": 8,
+  "warmups": 12,
+  "rounds": 16,
+  "fresh_count": 12,
+  "fresh_columns": [
+    "startup_ns",
+    "parse_ns",
+    "first_ns",
+    "wall_ns",
+    "peak_kib"
+  ],
+  "memory": "VmHWM after DUMPED, before QUIT",
+  "binary_sha256": {
+    "alternate": "dda1dd8ee5b106834367d1b86a63c081bef32c4750da24426403cb6cf12337a9",
+    "numeric": "33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f",
+    "rust": "53d10801fa61d3f1d2fd2d613d273969dc12ea97d98f5fc68bc48087f3b50e96",
+    "rattle": "261305f15adbfa30b17be7d3861d7c97cb40910c9c170229ec3d9dbfe274ef5e"
+  },
+  "ordered": {
+    "input_sha256": "8ae937a44b9600e45350cdf86874da2d6d5ce98f5273b335ce3f8f6eaa16690f",
+    "expected_sha256": "15aa3cc47de2399e64ebdd8b821d21c09e655f4f35e843f7308270cc8221fb24",
+    "warm_ns": [
+      {
+        "alternate": 1071155,
+        "numeric": 3323492,
+        "rattle": 1120938,
+        "rust": 996505
+      },
+      {
+        "numeric": 3270963,
+        "rust": 884723,
+        "alternate": 1162895,
+        "rattle": 1047920
+      },
+      {
+        "rust": 888995,
+        "rattle": 1259789,
+        "numeric": 3308507,
+        "alternate": 1064991
+      },
+      {
+        "rattle": 1078920,
+        "alternate": 969438,
+        "rust": 1065841,
+        "numeric": 3341509
+      },
+      {
+        "alternate": 1049871,
+        "numeric": 3283010,
+        "rattle": 1078990,
+        "rust": 1156041
+      },
+      {
+        "numeric": 3232507,
+        "rust": 892807,
+        "alternate": 1025965,
+        "rattle": 1139415
+      },
+      {
+        "rust": 953027,
+        "rattle": 974531,
+        "numeric": 3305665,
+        "alternate": 1055945
+      },
+      {
+        "rattle": 1042506,
+        "alternate": 999698,
+        "rust": 992904,
+        "numeric": 3539575
+      },
+      {
+        "alternate": 938948,
+        "numeric": 3155537,
+        "rattle": 1082083,
+        "rust": 961452
+      },
+      {
+        "numeric": 3230406,
+        "rust": 986039,
+        "alternate": 1084774,
+        "rattle": 1086985
+      },
+      {
+        "rust": 845626,
+        "rattle": 1017399,
+        "numeric": 3234269,
+        "alternate": 1044947
+      },
+      {
+        "rattle": 1361290,
+        "alternate": 957926,
+        "rust": 905555,
+        "numeric": 3198325
+      },
+      {
+        "alternate": 897110,
+        "numeric": 3181494,
+        "rattle": 1053814,
+        "rust": 1039294
+      },
+      {
+        "numeric": 3208521,
+        "rust": 901874,
+        "alternate": 989271,
+        "rattle": 1028747
+      },
+      {
+        "rust": 878608,
+        "rattle": 1039134,
+        "numeric": 3238772,
+        "alternate": 1120237
+      },
+      {
+        "rattle": 1055964,
+        "alternate": 963774,
+        "rust": 907187,
+        "numeric": 3189749
+      },
+      {
+        "numeric": 3355104,
+        "rust": 884806,
+        "alternate": 1104556,
+        "rattle": 1116253
+      },
+      {
+        "rust": 895722,
+        "rattle": 1033911,
+        "numeric": 3378599,
+        "alternate": 1130542
+      },
+      {
+        "rattle": 1002591,
+        "alternate": 882704,
+        "rust": 910012,
+        "numeric": 3971108
+      },
+      {
+        "alternate": 1260486,
+        "numeric": 4343796,
+        "rattle": 1084153,
+        "rust": 1111615
+      },
+      {
+        "numeric": 3292969,
+        "rust": 1000419,
+        "alternate": 996267,
+        "rattle": 1027716
+      },
+      {
+        "rust": 881823,
+        "rattle": 1031399,
+        "numeric": 3194932,
+        "alternate": 965062
+      },
+      {
+        "rattle": 1074877,
+        "alternate": 1169797,
+        "rust": 1128881,
+        "numeric": 3169245
+      },
+      {
+        "alternate": 939801,
+        "numeric": 3159159,
+        "rattle": 1064780,
+        "rust": 978405
+      },
+      {
+        "numeric": 3735297,
+        "rust": 908460,
+        "alternate": 1024335,
+        "rattle": 1066562
+      },
+      {
+        "rust": 891249,
+        "rattle": 1024134,
+        "numeric": 3261064,
+        "alternate": 983669
+      },
+      {
+        "rattle": 1186228,
+        "alternate": 1138117,
+        "rust": 944263,
+        "numeric": 3281877
+      },
+      {
+        "alternate": 983309,
+        "numeric": 3353263,
+        "rattle": 1098352,
+        "rust": 1009966
+      },
+      {
+        "numeric": 3644989,
+        "rust": 899915,
+        "alternate": 1028397,
+        "rattle": 1165245
+      },
+      {
+        "rust": 965007,
+        "rattle": 975393,
+        "numeric": 3201856,
+        "alternate": 1019722
+      },
+      {
+        "rattle": 1037653,
+        "alternate": 939480,
+        "rust": 921309,
+        "numeric": 3241461
+      },
+      {
+        "alternate": 947736,
+        "numeric": 3188817,
+        "rattle": 1186659,
+        "rust": 941232
+      },
+      {
+        "rust": 878042,
+        "rattle": 962670,
+        "numeric": 3257083,
+        "alternate": 1035272
+      },
+      {
+        "rattle": 1003568,
+        "alternate": 847018,
+        "rust": 926093,
+        "numeric": 3207821
+      },
+      {
+        "alternate": 926874,
+        "numeric": 3178389,
+        "rattle": 1068897,
+        "rust": 960749
+      },
+      {
+        "numeric": 3199427,
+        "rust": 836523,
+        "alternate": 999526,
+        "rattle": 1013202
+      },
+      {
+        "rust": 795905,
+        "rattle": 994524,
+        "numeric": 3377247,
+        "alternate": 995004
+      },
+      {
+        "rattle": 1027929,
+        "alternate": 882584,
+        "rust": 950274,
+        "numeric": 3199598
+      },
+      {
+        "alternate": 1012132,
+        "numeric": 3212433,
+        "rattle": 1131925,
+        "rust": 955276
+      },
+      {
+        "numeric": 3148525,
+        "rust": 880833,
+        "alternate": 1001567,
+        "rattle": 1066036
+      },
+      {
+        "rust": 867397,
+        "rattle": 980597,
+        "numeric": 3466627,
+        "alternate": 1040805
+      },
+      {
+        "rattle": 1002608,
+        "alternate": 940880,
+        "rust": 960528,
+        "numeric": 3194586
+      },
+      {
+        "alternate": 972244,
+        "numeric": 3875055,
+        "rattle": 1278122,
+        "rust": 936678
+      },
+      {
+        "numeric": 3172335,
+        "rust": 819956,
+        "alternate": 1024577,
+        "rattle": 1084154
+      },
+      {
+        "rust": 823338,
+        "rattle": 1016263,
+        "numeric": 3470093,
+        "alternate": 1022296
+      },
+      {
+        "rattle": 1234311,
+        "alternate": 997185,
+        "rust": 871679,
+        "numeric": 3441386
+      },
+      {
+        "alternate": 1373483,
+        "numeric": 3301104,
+        "rattle": 1049068,
+        "rust": 918550
+      },
+      {
+        "numeric": 3207651,
+        "rust": 888816,
+        "alternate": 1169852,
+        "rattle": 1038133
+      },
+      {
+        "rattle": 1059224,
+        "alternate": 901397,
+        "rust": 902446,
+        "numeric": 3739283
+      },
+      {
+        "alternate": 1003330,
+        "numeric": 3241558,
+        "rattle": 1063656,
+        "rust": 953048
+      },
+      {
+        "numeric": 3157292,
+        "rust": 927808,
+        "alternate": 999628,
+        "rattle": 1095089
+      },
+      {
+        "rust": 907139,
+        "rattle": 1065327,
+        "numeric": 3230724,
+        "alternate": 1061454
+      },
+      {
+        "rattle": 1053491,
+        "alternate": 882668,
+        "rust": 1001379,
+        "numeric": 3259266
+      },
+      {
+        "alternate": 896804,
+        "numeric": 3226082,
+        "rattle": 1102692,
+        "rust": 935511
+      },
+      {
+        "numeric": 3599431,
+        "rust": 829416,
+        "alternate": 1060544,
+        "rattle": 1055102
+      },
+      {
+        "rust": 876875,
+        "rattle": 1013845,
+        "numeric": 3211476,
+        "alternate": 979810
+      },
+      {
+        "rattle": 1152778,
+        "alternate": 885729,
+        "rust": 867252,
+        "numeric": 3353937
+      },
+      {
+        "alternate": 971146,
+        "numeric": 3160683,
+        "rattle": 1023229,
+        "rust": 977009
+      },
+      {
+        "numeric": 3130871,
+        "rust": 878696,
+        "alternate": 1014655,
+        "rattle": 1110245
+      },
+      {
+        "rust": 858428,
+        "rattle": 992556,
+        "numeric": 3266944,
+        "alternate": 1047368
+      },
+      {
+        "rattle": 969646,
+        "alternate": 898305,
+        "rust": 896564,
+        "numeric": 3211716
+      },
+      {
+        "alternate": 987233,
+        "numeric": 3267825,
+        "rattle": 1086536,
+        "rust": 1479694
+      },
+      {
+        "numeric": 3367112,
+        "rust": 1042897,
+        "alternate": 1167220,
+        "rattle": 1200084
+      },
+      {
+        "rust": 986653,
+        "rattle": 1089437,
+        "numeric": 3244509,
+        "alternate": 1058744
+      },
+      {
+        "alternate": 1042907,
+        "numeric": 3201751,
+        "rattle": 1193671,
+        "rust": 987193
+      },
+      {
+        "numeric": 3263568,
+        "rust": 854996,
+        "alternate": 1048780,
+        "rattle": 1202309
+      },
+      {
+        "rust": 901201,
+        "rattle": 1066306,
+        "numeric": 3208615,
+        "alternate": 1052171
+      },
+      {
+        "rattle": 1031421,
+        "alternate": 883919,
+        "rust": 914052,
+        "numeric": 3365852
+      },
+      {
+        "alternate": 1001729,
+        "numeric": 3199081,
+        "rattle": 1059334,
+        "rust": 933490
+      },
+      {
+        "numeric": 3167667,
+        "rust": 853015,
+        "alternate": 983211,
+        "rattle": 1099741
+      },
+      {
+        "rust": 846962,
+        "rattle": 1037565,
+        "numeric": 3185504,
+        "alternate": 969586
+      },
+      {
+        "rattle": 1002169,
+        "alternate": 873504,
+        "rust": 904918,
+        "numeric": 3224421
+      },
+      {
+        "alternate": 969185,
+        "numeric": 3188996,
+        "rattle": 1038955,
+        "rust": 973977
+      },
+      {
+        "numeric": 3257764,
+        "rust": 885744,
+        "alternate": 999621,
+        "rattle": 1126833
+      },
+      {
+        "rust": 853480,
+        "rattle": 984225,
+        "numeric": 3207978,
+        "alternate": 977622
+      },
+      {
+        "rattle": 984024,
+        "alternate": 879131,
+        "rust": 849969,
+        "numeric": 3200475
+      },
+      {
+        "alternate": 916366,
+        "numeric": 3172143,
+        "rattle": 1079013,
+        "rust": 1068979
+      },
+      {
+        "numeric": 3258779,
+        "rust": 920999,
+        "alternate": 1079163,
+        "rattle": 1023520
+      },
+      {
+        "rust": 866116,
+        "rattle": 1017838,
+        "numeric": 3392284,
+        "alternate": 1078784
+      },
+      {
+        "rattle": 1033035,
+        "alternate": 978913,
+        "rust": 898079,
+        "numeric": 3316522
+      },
+      {
+        "numeric": 3392103,
+        "rust": 808932,
+        "alternate": 995509,
+        "rattle": 1007674
+      },
+      {
+        "rust": 807902,
+        "rattle": 970618,
+        "numeric": 3158288,
+        "alternate": 972350
+      },
+      {
+        "rattle": 1190775,
+        "alternate": 1048125,
+        "rust": 918207,
+        "numeric": 3176975
+      },
+      {
+        "alternate": 902401,
+        "numeric": 3586634,
+        "rattle": 1083275,
+        "rust": 1017913
+      },
+      {
+        "numeric": 3221863,
+        "rust": 896719,
+        "alternate": 1017978,
+        "rattle": 1036085
+      },
+      {
+        "rust": 966637,
+        "rattle": 1356637,
+        "numeric": 3358249,
+        "alternate": 1052573
+      },
+      {
+        "rattle": 1018919,
+        "alternate": 918177,
+        "rust": 1003983,
+        "numeric": 3242152
+      },
+      {
+        "alternate": 959894,
+        "numeric": 3292472,
+        "rattle": 1117359,
+        "rust": 1020429
+      },
+      {
+        "numeric": 3192492,
+        "rust": 864925,
+        "alternate": 1031884,
+        "rattle": 1027092
+      },
+      {
+        "rust": 857873,
+        "rattle": 982844,
+        "numeric": 3322225,
+        "alternate": 1012122
+      },
+      {
+        "rattle": 999425,
+        "alternate": 915339,
+        "rust": 928661,
+        "numeric": 3262017
+      },
+      {
+        "alternate": 1092013,
+        "numeric": 3258466,
+        "rattle": 1065888,
+        "rust": 952566
+      },
+      {
+        "numeric": 3202895,
+        "rust": 898926,
+        "alternate": 1011858,
+        "rattle": 1095964
+      },
+      {
+        "rust": 889223,
+        "rattle": 1090263,
+        "numeric": 3322382,
+        "alternate": 1053015
+      },
+      {
+        "rattle": 1020159,
+        "alternate": 976520,
+        "rust": 910268,
+        "numeric": 3563316
+      },
+      {
+        "alternate": 968389,
+        "numeric": 3367719,
+        "rattle": 1113788,
+        "rust": 901326
+      },
+      {
+        "rust": 825568,
+        "rattle": 939227,
+        "numeric": 3448685,
+        "alternate": 1026973
+      },
+      {
+        "rattle": 1150045,
+        "alternate": 962531,
+        "rust": 963002,
+        "numeric": 3150832
+      },
+      {
+        "alternate": 940168,
+        "numeric": 3500125,
+        "rattle": 3425932,
+        "rust": 978885
+      },
+      {
+        "numeric": 3146851,
+        "rust": 851872,
+        "alternate": 1073631,
+        "rattle": 1123771
+      },
+      {
+        "rust": 853502,
+        "rattle": 983625,
+        "numeric": 3258551,
+        "alternate": 1294039
+      },
+      {
+        "rattle": 1155422,
+        "alternate": 1000592,
+        "rust": 943298,
+        "numeric": 4554572
+      },
+      {
+        "alternate": 1451979,
+        "numeric": 3773225,
+        "rattle": 1100177,
+        "rust": 1164438
+      },
+      {
+        "numeric": 3229446,
+        "rust": 916844,
+        "alternate": 1037275,
+        "rattle": 1071041
+      },
+      {
+        "rust": 904601,
+        "rattle": 1033074,
+        "numeric": 3168155,
+        "alternate": 952880
+      },
+      {
+        "rattle": 1048387,
+        "alternate": 985065,
+        "rust": 958911,
+        "numeric": 3222835
+      },
+      {
+        "alternate": 932857,
+        "numeric": 3188529,
+        "rattle": 1092511,
+        "rust": 949549
+      },
+      {
+        "numeric": 3204882,
+        "rust": 881788,
+        "alternate": 1090645,
+        "rattle": 1080443
+      },
+      {
+        "rust": 821536,
+        "rattle": 1002279,
+        "numeric": 3223155,
+        "alternate": 985195
+      },
+      {
+        "rattle": 999068,
+        "alternate": 882498,
+        "rust": 923574,
+        "numeric": 3224035
+      },
+      {
+        "alternate": 930246,
+        "numeric": 3163374,
+        "rattle": 1032824,
+        "rust": 935067
+      },
+      {
+        "numeric": 3437864,
+        "rust": 916453,
+        "alternate": 1164897,
+        "rattle": 1229070
+      },
+      {
+        "rattle": 1084516,
+        "alternate": 1042649,
+        "rust": 1060842,
+        "numeric": 3228022
+      },
+      {
+        "alternate": 1033567,
+        "numeric": 3298585,
+        "rattle": 1267056,
+        "rust": 1129658
+      },
+      {
+        "numeric": 3463505,
+        "rust": 1107419,
+        "alternate": 1152337,
+        "rattle": 1319994
+      },
+      {
+        "rust": 997997,
+        "rattle": 1118367,
+        "numeric": 3209680,
+        "alternate": 1040748
+      },
+      {
+        "rattle": 991541,
+        "alternate": 965826,
+        "rust": 968057,
+        "numeric": 3194667
+      },
+      {
+        "alternate": 954915,
+        "numeric": 3137318,
+        "rattle": 1084046,
+        "rust": 973087
+      },
+      {
+        "numeric": 3223822,
+        "rust": 841406,
+        "alternate": 1009514,
+        "rattle": 1019595
+      },
+      {
+        "rust": 816252,
+        "rattle": 969347,
+        "numeric": 3156551,
+        "alternate": 949563
+      },
+      {
+        "rattle": 1003753,
+        "alternate": 996882,
+        "rust": 944963,
+        "numeric": 3243805
+      },
+      {
+        "alternate": 913618,
+        "numeric": 3161912,
+        "rattle": 1082445,
+        "rust": 904946
+      },
+      {
+        "numeric": 3430845,
+        "rust": 881442,
+        "alternate": 979388,
+        "rattle": 1029837
+      },
+      {
+        "rust": 858179,
+        "rattle": 951804,
+        "numeric": 3195558,
+        "alternate": 955124
+      },
+      {
+        "rattle": 1225427,
+        "alternate": 918609,
+        "rust": 965516,
+        "numeric": 3317647
+      },
+      {
+        "alternate": 913728,
+        "numeric": 3224573,
+        "rattle": 1167739,
+        "rust": 1022686
+      },
+      {
+        "numeric": 3385699,
+        "rust": 898326,
+        "alternate": 1252922,
+        "rattle": 1039618
+      },
+      {
+        "rust": 918138,
+        "rattle": 1118111,
+        "numeric": 3764830,
+        "alternate": 990511
+      }
+    ],
+    "warm_peak_kib": [
+      {
+        "alternate": 17860,
+        "numeric": 140520,
+        "rattle": 17856,
+        "rust": 20920
+      },
+      {
+        "numeric": 141832,
+        "rust": 20840,
+        "alternate": 17856,
+        "rattle": 17856
+      },
+      {
+        "rust": 20920,
+        "rattle": 17860,
+        "numeric": 139888,
+        "alternate": 17860
+      },
+      {
+        "rattle": 17860,
+        "alternate": 17860,
+        "rust": 20920,
+        "numeric": 140176
+      },
+      {
+        "alternate": 17860,
+        "numeric": 141872,
+        "rattle": 17860,
+        "rust": 20828
+      },
+      {
+        "numeric": 140468,
+        "rust": 20920,
+        "alternate": 17860,
+        "rattle": 17860
+      },
+      {
+        "rust": 20920,
+        "rattle": 17860,
+        "numeric": 140340,
+        "alternate": 17864
+      },
+      {
+        "rattle": 17852,
+        "alternate": 17860,
+        "rust": 20844,
+        "numeric": 140512
+      }
+    ],
+    "fresh": [
+      {
+        "alternate": [
+          418541,
+          30176682,
+          961421,
+          58363832,
+          17860
+        ],
+        "numeric": [
+          112346394,
+          119057855,
+          11108484,
+          348869951,
+          140816
+        ],
+        "rattle": [
+          428393,
+          31470870,
+          1070477,
+          62279825,
+          17856
+        ],
+        "rust": [
+          907393,
+          21746514,
+          822950,
+          58113491,
+          20908
+        ]
+      },
+      {
+        "numeric": [
+          117689114,
+          120997168,
+          9527648,
+          350144077,
+          141796
+        ],
+        "rust": [
+          891952,
+          21913932,
+          759570,
+          58036047,
+          20912
+        ],
+        "alternate": [
+          415685,
+          30315726,
+          1020824,
+          58676646,
+          17860
+        ],
+        "rattle": [
+          418595,
+          30452014,
+          1049587,
+          58152787,
+          17856
+        ]
+      },
+      {
+        "rust": [
+          913610,
+          21411501,
+          759369,
+          57841597,
+          20920
+        ],
+        "rattle": [
+          431037,
+          29136631,
+          1017823,
+          57101270,
+          17860
+        ],
+        "numeric": [
+          116633528,
+          121649344,
+          9695949,
+          350430602,
+          140708
+        ],
+        "alternate": [
+          436487,
+          31812006,
+          1097803,
+          60120589,
+          17856
+        ]
+      },
+      {
+        "rattle": [
+          434527,
+          30838059,
+          1379021,
+          59241845,
+          17864
+        ],
+        "alternate": [
+          451509,
+          30019435,
+          973427,
+          58563781,
+          17864
+        ],
+        "rust": [
+          873024,
+          21814084,
+          743507,
+          58633760,
+          20916
+        ],
+        "numeric": [
+          117298636,
+          116935991,
+          9456317,
+          343502360,
+          140076
+        ]
+      },
+      {
+        "alternate": [
+          450963,
+          30591712,
+          1088307,
+          58366724,
+          17860
+        ],
+        "numeric": [
+          115131983,
+          134462564,
+          10977573,
+          371679307,
+          130336
+        ],
+        "rattle": [
+          433561,
+          31017767,
+          1050292,
+          59403260,
+          17852
+        ],
+        "rust": [
+          980934,
+          22038846,
+          743946,
+          60750335,
+          20856
+        ]
+      },
+      {
+        "numeric": [
+          123111931,
+          120728375,
+          9793756,
+          349150314,
+          140272
+        ],
+        "rust": [
+          831635,
+          22016859,
+          790811,
+          58894449,
+          20916
+        ],
+        "alternate": [
+          438585,
+          30559597,
+          985350,
+          58098067,
+          17860
+        ],
+        "rattle": [
+          449186,
+          29059334,
+          1047937,
+          56766196,
+          17860
+        ]
+      },
+      {
+        "rust": [
+          891681,
+          21239784,
+          836595,
+          58810751,
+          20856
+        ],
+        "rattle": [
+          422023,
+          29942055,
+          1078640,
+          58757045,
+          17860
+        ],
+        "numeric": [
+          116093243,
+          118626826,
+          10022175,
+          350489756,
+          140300
+        ],
+        "alternate": [
+          675419,
+          31992713,
+          1190181,
+          63628626,
+          17860
+        ]
+      },
+      {
+        "rattle": [
+          503364,
+          30691913,
+          1180844,
+          60928055,
+          17856
+        ],
+        "alternate": [
+          490173,
+          32734587,
+          1039141,
+          64375258,
+          17856
+        ],
+        "rust": [
+          901219,
+          22018422,
+          765368,
+          57890528,
+          20912
+        ],
+        "numeric": [
+          117273133,
+          117228480,
+          9613843,
+          344792939,
+          140420
+        ]
+      },
+      {
+        "alternate": [
+          490744,
+          30758699,
+          1140950,
+          59285752,
+          17856
+        ],
+        "numeric": [
+          125962696,
+          122298619,
+          9351991,
+          345995549,
+          140724
+        ],
+        "rattle": [
+          438619,
+          30419221,
+          1074959,
+          58881498,
+          17860
+        ],
+        "rust": [
+          917448,
+          23232582,
+          781778,
+          59284732,
+          20840
+        ]
+      },
+      {
+        "numeric": [
+          123888642,
+          118629980,
+          9589693,
+          342922801,
+          141800
+        ],
+        "rust": [
+          883379,
+          22103127,
+          732678,
+          58376086,
+          20844
+        ],
+        "alternate": [
+          478819,
+          32805751,
+          1028558,
+          61277610,
+          17856
+        ],
+        "rattle": [
+          421094,
+          30516222,
+          1038290,
+          59414071,
+          17856
+        ]
+      },
+      {
+        "rust": [
+          904984,
+          21308052,
+          851930,
+          57389628,
+          20856
+        ],
+        "rattle": [
+          447852,
+          32151235,
+          1041751,
+          60825939,
+          17860
+        ],
+        "numeric": [
+          114495946,
+          118076896,
+          9448927,
+          371365163,
+          143496
+        ],
+        "alternate": [
+          687702,
+          33425714,
+          1254164,
+          65167833,
+          17864
+        ]
+      },
+      {
+        "rattle": [
+          435627,
+          29838422,
+          1037915,
+          58640608,
+          17860
+        ],
+        "alternate": [
+          440553,
+          30631566,
+          1005547,
+          58586246,
+          17856
+        ],
+        "rust": [
+          895278,
+          21410641,
+          745215,
+          58910577,
+          20856
+        ],
+        "numeric": [
+          136925683,
+          127535538,
+          9704831,
+          377253227,
+          140360
+        ]
+      }
+    ]
+  },
+  "shuffled": {
+    "input_sha256": "06ecc2e5b00d397a3cb9ad8cdd6159ad666ec88ad046509953615ab9e1379a98",
+    "expected_sha256": "75f9bc134c5ead7d734716db6a5ac8b4fdd215ab24dc5a78e178d4bea321817a",
+    "warm_ns": [
+      {
+        "alternate": 1756027,
+        "numeric": 4034625,
+        "rattle": 2048622,
+        "rust": 1299509
+      },
+      {
+        "numeric": 4008183,
+        "rust": 1298720,
+        "alternate": 1487264,
+        "rattle": 1980187
+      },
+      {
+        "rust": 1248432,
+        "rattle": 1983265,
+        "numeric": 4013719,
+        "alternate": 2162987
+      },
+      {
+        "rattle": 2024908,
+        "alternate": 1625313,
+        "rust": 1323293,
+        "numeric": 4098744
+      },
+      {
+        "alternate": 1462360,
+        "numeric": 3918433,
+        "rattle": 1973392,
+        "rust": 1301217
+      },
+      {
+        "numeric": 4179425,
+        "rust": 1248013,
+        "alternate": 1457134,
+        "rattle": 1908975
+      },
+      {
+        "rust": 1308642,
+        "rattle": 2060384,
+        "numeric": 4295968,
+        "alternate": 1464839
+      },
+      {
+        "rattle": 1926817,
+        "alternate": 1534632,
+        "rust": 1322743,
+        "numeric": 6479195
+      },
+      {
+        "alternate": 1537211,
+        "numeric": 4201966,
+        "rattle": 1950498,
+        "rust": 1293702
+      },
+      {
+        "numeric": 4156305,
+        "rust": 1267760,
+        "alternate": 1469206,
+        "rattle": 1985264
+      },
+      {
+        "rust": 1237290,
+        "rattle": 1913731,
+        "numeric": 4172984,
+        "alternate": 1501065
+      },
+      {
+        "rattle": 1887689,
+        "alternate": 1430492,
+        "rust": 1244115,
+        "numeric": 3946694
+      },
+      {
+        "alternate": 1769112,
+        "numeric": 3930325,
+        "rattle": 1966136,
+        "rust": 1283600
+      },
+      {
+        "numeric": 3943486,
+        "rust": 1471489,
+        "alternate": 1694168,
+        "rattle": 1928982
+      },
+      {
+        "rust": 1259305,
+        "rattle": 1893346,
+        "numeric": 3942027,
+        "alternate": 1540229
+      },
+      {
+        "rattle": 1914901,
+        "alternate": 1505672,
+        "rust": 1291873,
+        "numeric": 3956878
+      },
+      {
+        "numeric": 4182597,
+        "rust": 1350938,
+        "alternate": 1451661,
+        "rattle": 1950184
+      },
+      {
+        "rust": 1231009,
+        "rattle": 1868579,
+        "numeric": 4136108,
+        "alternate": 1490214
+      },
+      {
+        "rattle": 1915127,
+        "alternate": 1421230,
+        "rust": 1265466,
+        "numeric": 3946556
+      },
+      {
+        "alternate": 1588378,
+        "numeric": 3971639,
+        "rattle": 1908082,
+        "rust": 1274949
+      },
+      {
+        "numeric": 3905254,
+        "rust": 1560512,
+        "alternate": 1651951,
+        "rattle": 1994144
+      },
+      {
+        "rust": 1244880,
+        "rattle": 1934554,
+        "numeric": 3951423,
+        "alternate": 1720658
+      },
+      {
+        "rattle": 2031349,
+        "alternate": 1451520,
+        "rust": 1264827,
+        "numeric": 3941749
+      },
+      {
+        "alternate": 1486306,
+        "numeric": 4141325,
+        "rattle": 2023334,
+        "rust": 1315872
+      },
+      {
+        "numeric": 3980393,
+        "rust": 1308317,
+        "alternate": 1505104,
+        "rattle": 2004437
+      },
+      {
+        "rust": 1284253,
+        "rattle": 1938891,
+        "numeric": 3991615,
+        "alternate": 1528319
+      },
+      {
+        "rattle": 1988598,
+        "alternate": 1455427,
+        "rust": 1269583,
+        "numeric": 3998960
+      },
+      {
+        "alternate": 1470048,
+        "numeric": 4180453,
+        "rattle": 1966653,
+        "rust": 1258321
+      },
+      {
+        "numeric": 3969881,
+        "rust": 1298143,
+        "alternate": 1443616,
+        "rattle": 2127558
+      },
+      {
+        "rust": 1353800,
+        "rattle": 2012512,
+        "numeric": 4121678,
+        "alternate": 1672481
+      },
+      {
+        "rattle": 1958680,
+        "alternate": 1520034,
+        "rust": 1251924,
+        "numeric": 3915137
+      },
+      {
+        "alternate": 1485827,
+        "numeric": 4031059,
+        "rattle": 1970040,
+        "rust": 1256242
+      },
+      {
+        "rust": 1257066,
+        "rattle": 1908219,
+        "numeric": 4169530,
+        "alternate": 1543320
+      },
+      {
+        "rattle": 1967868,
+        "alternate": 1516778,
+        "rust": 1330096,
+        "numeric": 4068944
+      },
+      {
+        "alternate": 1447975,
+        "numeric": 4004109,
+        "rattle": 2011078,
+        "rust": 1388506
+      },
+      {
+        "numeric": 4060581,
+        "rust": 1235851,
+        "alternate": 1496931,
+        "rattle": 1981948
+      },
+      {
+        "rust": 1288405,
+        "rattle": 2013257,
+        "numeric": 4290302,
+        "alternate": 1487359
+      },
+      {
+        "rattle": 1917522,
+        "alternate": 1718079,
+        "rust": 1370298,
+        "numeric": 4137018
+      },
+      {
+        "alternate": 1458618,
+        "numeric": 3953604,
+        "rattle": 1912276,
+        "rust": 1317395
+      },
+      {
+        "numeric": 4004139,
+        "rust": 1252609,
+        "alternate": 1490576,
+        "rattle": 1938988
+      },
+      {
+        "rust": 1285646,
+        "rattle": 1960024,
+        "numeric": 4021308,
+        "alternate": 1539113
+      },
+      {
+        "rattle": 1987755,
+        "alternate": 1427039,
+        "rust": 1307132,
+        "numeric": 3997983
+      },
+      {
+        "alternate": 1458528,
+        "numeric": 3975049,
+        "rattle": 1925537,
+        "rust": 1317495
+      },
+      {
+        "numeric": 3983414,
+        "rust": 1712467,
+        "alternate": 1654874,
+        "rattle": 1985016
+      },
+      {
+        "rust": 1720318,
+        "rattle": 2037101,
+        "numeric": 4359505,
+        "alternate": 1468511
+      },
+      {
+        "rattle": 1921969,
+        "alternate": 1422173,
+        "rust": 1261414,
+        "numeric": 3944000
+      },
+      {
+        "alternate": 1511351,
+        "numeric": 3992118,
+        "rattle": 1918443,
+        "rust": 1262372
+      },
+      {
+        "numeric": 3940813,
+        "rust": 1275454,
+        "alternate": 1486988,
+        "rattle": 1988394
+      },
+      {
+        "rattle": 1920189,
+        "alternate": 1390719,
+        "rust": 1304518,
+        "numeric": 4053708
+      },
+      {
+        "alternate": 1499662,
+        "numeric": 3925639,
+        "rattle": 1928702,
+        "rust": 1349887
+      },
+      {
+        "numeric": 3992961,
+        "rust": 1263737,
+        "alternate": 1517890,
+        "rattle": 1917371
+      },
+      {
+        "rust": 1253685,
+        "rattle": 1883235,
+        "numeric": 4062478,
+        "alternate": 1544621
+      },
+      {
+        "rattle": 1929732,
+        "alternate": 1413723,
+        "rust": 1306877,
+        "numeric": 4115711
+      },
+      {
+        "alternate": 1847088,
+        "numeric": 4283548,
+        "rattle": 1961520,
+        "rust": 1601771
+      },
+      {
+        "numeric": 4226638,
+        "rust": 1293056,
+        "alternate": 1487921,
+        "rattle": 1952347
+      },
+      {
+        "rust": 1232099,
+        "rattle": 1933050,
+        "numeric": 3969778,
+        "alternate": 1467415
+      },
+      {
+        "rattle": 1904320,
+        "alternate": 1454544,
+        "rust": 1283247,
+        "numeric": 3958200
+      },
+      {
+        "alternate": 1490437,
+        "numeric": 3992795,
+        "rattle": 1957622,
+        "rust": 1293900
+      },
+      {
+        "numeric": 3989615,
+        "rust": 1595211,
+        "alternate": 1506864,
+        "rattle": 1969929
+      },
+      {
+        "rust": 1244723,
+        "rattle": 1936720,
+        "numeric": 3940878,
+        "alternate": 1622885
+      },
+      {
+        "rattle": 1968593,
+        "alternate": 1501209,
+        "rust": 1349388,
+        "numeric": 4021729
+      },
+      {
+        "alternate": 1463453,
+        "numeric": 4385910,
+        "rattle": 1940950,
+        "rust": 1255014
+      },
+      {
+        "numeric": 4281135,
+        "rust": 1527147,
+        "alternate": 1625436,
+        "rattle": 1944191
+      },
+      {
+        "rust": 1250814,
+        "rattle": 1923428,
+        "numeric": 3994815,
+        "alternate": 1617955
+      },
+      {
+        "alternate": 1455743,
+        "numeric": 3971862,
+        "rattle": 1937599,
+        "rust": 1316193
+      },
+      {
+        "numeric": 4042132,
+        "rust": 1280808,
+        "alternate": 1460863,
+        "rattle": 1898794
+      },
+      {
+        "rust": 1471815,
+        "rattle": 1953157,
+        "numeric": 4283675,
+        "alternate": 1574320
+      },
+      {
+        "rattle": 1939420,
+        "alternate": 1453332,
+        "rust": 1262465,
+        "numeric": 3934697
+      },
+      {
+        "alternate": 1594931,
+        "numeric": 4252791,
+        "rattle": 1959052,
+        "rust": 1300540
+      },
+      {
+        "numeric": 3942098,
+        "rust": 1296451,
+        "alternate": 1527553,
+        "rattle": 2088200
+      },
+      {
+        "rust": 1280648,
+        "rattle": 1882602,
+        "numeric": 3945818,
+        "alternate": 1499549
+      },
+      {
+        "rattle": 1892063,
+        "alternate": 1475775,
+        "rust": 1296470,
+        "numeric": 3956960
+      },
+      {
+        "alternate": 1461633,
+        "numeric": 3897692,
+        "rattle": 2007299,
+        "rust": 1361919
+      },
+      {
+        "numeric": 3975583,
+        "rust": 1524843,
+        "alternate": 1483656,
+        "rattle": 1965330
+      },
+      {
+        "rust": 1254811,
+        "rattle": 1950309,
+        "numeric": 4031986,
+        "alternate": 1645765
+      },
+      {
+        "rattle": 1947454,
+        "alternate": 1749053,
+        "rust": 1326160,
+        "numeric": 4029286
+      },
+      {
+        "alternate": 1458967,
+        "numeric": 4233371,
+        "rattle": 1989639,
+        "rust": 1596968
+      },
+      {
+        "numeric": 4339615,
+        "rust": 2011549,
+        "alternate": 1586322,
+        "rattle": 2313956
+      },
+      {
+        "rust": 1220576,
+        "rattle": 1900133,
+        "numeric": 3968748,
+        "alternate": 1589244
+      },
+      {
+        "rattle": 1966912,
+        "alternate": 1467558,
+        "rust": 1289235,
+        "numeric": 3996912
+      },
+      {
+        "numeric": 4347677,
+        "rust": 1307248,
+        "alternate": 1508313,
+        "rattle": 2049557
+      },
+      {
+        "rust": 1257041,
+        "rattle": 1931587,
+        "numeric": 3915891,
+        "alternate": 1472229
+      },
+      {
+        "rattle": 1912635,
+        "alternate": 1422842,
+        "rust": 1275663,
+        "numeric": 3975469
+      },
+      {
+        "alternate": 1517539,
+        "numeric": 3930648,
+        "rattle": 1916535,
+        "rust": 1303176
+      },
+      {
+        "numeric": 4027745,
+        "rust": 1274633,
+        "alternate": 1533156,
+        "rattle": 1909865
+      },
+      {
+        "rust": 1453226,
+        "rattle": 2192890,
+        "numeric": 4250004,
+        "alternate": 1497642
+      },
+      {
+        "rattle": 2078996,
+        "alternate": 1713025,
+        "rust": 1297360,
+        "numeric": 4220776
+      },
+      {
+        "alternate": 1480209,
+        "numeric": 4122361,
+        "rattle": 1961541,
+        "rust": 1333151
+      },
+      {
+        "numeric": 4254394,
+        "rust": 1266852,
+        "alternate": 1525115,
+        "rattle": 2194827
+      },
+      {
+        "rust": 1318839,
+        "rattle": 1983233,
+        "numeric": 4119147,
+        "alternate": 1555325
+      },
+      {
+        "rattle": 2069765,
+        "alternate": 1418981,
+        "rust": 1411391,
+        "numeric": 4135179
+      },
+      {
+        "alternate": 1435804,
+        "numeric": 4529265,
+        "rattle": 2198887,
+        "rust": 1300986
+      },
+      {
+        "numeric": 3931749,
+        "rust": 1385788,
+        "alternate": 1659863,
+        "rattle": 1991725
+      },
+      {
+        "rust": 1533383,
+        "rattle": 2085321,
+        "numeric": 4182665,
+        "alternate": 1911781
+      },
+      {
+        "rattle": 2231649,
+        "alternate": 1624388,
+        "rust": 1293995,
+        "numeric": 4007628
+      },
+      {
+        "alternate": 1618893,
+        "numeric": 4508847,
+        "rattle": 2127043,
+        "rust": 1284595
+      },
+      {
+        "rust": 1269428,
+        "rattle": 2274241,
+        "numeric": 4030333,
+        "alternate": 1500986
+      },
+      {
+        "rattle": 1928015,
+        "alternate": 1448480,
+        "rust": 1283460,
+        "numeric": 4242052
+      },
+      {
+        "alternate": 1523484,
+        "numeric": 3935460,
+        "rattle": 1981922,
+        "rust": 1407275
+      },
+      {
+        "numeric": 4193311,
+        "rust": 1284380,
+        "alternate": 1581275,
+        "rattle": 2033928
+      },
+      {
+        "rust": 1319745,
+        "rattle": 1889371,
+        "numeric": 3989757,
+        "alternate": 1444019
+      },
+      {
+        "rattle": 1970871,
+        "alternate": 1666705,
+        "rust": 1401374,
+        "numeric": 4067777
+      },
+      {
+        "alternate": 1486554,
+        "numeric": 3945882,
+        "rattle": 1966340,
+        "rust": 1344578
+      },
+      {
+        "numeric": 4432948,
+        "rust": 1232675,
+        "alternate": 1480114,
+        "rattle": 1944458
+      },
+      {
+        "rust": 1259497,
+        "rattle": 1904673,
+        "numeric": 4172779,
+        "alternate": 1450460
+      },
+      {
+        "rattle": 1960629,
+        "alternate": 1410005,
+        "rust": 1308793,
+        "numeric": 3999958
+      },
+      {
+        "alternate": 1526488,
+        "numeric": 3908527,
+        "rattle": 1934146,
+        "rust": 1294182
+      },
+      {
+        "numeric": 4367341,
+        "rust": 1346798,
+        "alternate": 1488384,
+        "rattle": 2013766
+      },
+      {
+        "rust": 1270429,
+        "rattle": 1929236,
+        "numeric": 4081708,
+        "alternate": 1473433
+      },
+      {
+        "rattle": 1946858,
+        "alternate": 1409365,
+        "rust": 1318504,
+        "numeric": 4005519
+      },
+      {
+        "alternate": 1505016,
+        "numeric": 4077358,
+        "rattle": 1915765,
+        "rust": 1287161
+      },
+      {
+        "numeric": 3956863,
+        "rust": 1242466,
+        "alternate": 1856297,
+        "rattle": 1992083
+      },
+      {
+        "rattle": 1981361,
+        "alternate": 1430572,
+        "rust": 1411550,
+        "numeric": 4089506
+      },
+      {
+        "alternate": 1542914,
+        "numeric": 4020639,
+        "rattle": 1958868,
+        "rust": 1292988
+      },
+      {
+        "numeric": 4005867,
+        "rust": 1290088,
+        "alternate": 1659222,
+        "rattle": 1952444
+      },
+      {
+        "rust": 1264284,
+        "rattle": 1922604,
+        "numeric": 3967483,
+        "alternate": 1524362
+      },
+      {
+        "rattle": 2034417,
+        "alternate": 1493930,
+        "rust": 1272546,
+        "numeric": 3936459
+      },
+      {
+        "alternate": 1421301,
+        "numeric": 4068458,
+        "rattle": 2005655,
+        "rust": 1262764
+      },
+      {
+        "numeric": 4279371,
+        "rust": 1287407,
+        "alternate": 1548185,
+        "rattle": 2001633
+      },
+      {
+        "rust": 1309209,
+        "rattle": 2093423,
+        "numeric": 4051872,
+        "alternate": 1506811
+      },
+      {
+        "rattle": 1975320,
+        "alternate": 1481958,
+        "rust": 1336573,
+        "numeric": 4051132
+      },
+      {
+        "alternate": 1454885,
+        "numeric": 3993115,
+        "rattle": 2025416,
+        "rust": 1362455
+      },
+      {
+        "numeric": 4122284,
+        "rust": 1281552,
+        "alternate": 1591569,
+        "rattle": 1949438
+      },
+      {
+        "rust": 1398148,
+        "rattle": 1984502,
+        "numeric": 4089495,
+        "alternate": 1473937
+      },
+      {
+        "rattle": 2008808,
+        "alternate": 1455545,
+        "rust": 1466236,
+        "numeric": 4209169
+      },
+      {
+        "alternate": 1454905,
+        "numeric": 3959832,
+        "rattle": 1972370,
+        "rust": 1315861
+      },
+      {
+        "numeric": 3985585,
+        "rust": 1240802,
+        "alternate": 1517341,
+        "rattle": 1925895
+      },
+      {
+        "rust": 1233392,
+        "rattle": 1932426,
+        "numeric": 4040541,
+        "alternate": 1469917
+      }
+    ],
+    "warm_peak_kib": [
+      {
+        "alternate": 17860,
+        "numeric": 138912,
+        "rattle": 17852,
+        "rust": 20820
+      },
+      {
+        "numeric": 139388,
+        "rust": 20824,
+        "alternate": 17860,
+        "rattle": 17856
+      },
+      {
+        "rust": 20816,
+        "rattle": 17864,
+        "numeric": 138880,
+        "alternate": 17856
+      },
+      {
+        "rattle": 17864,
+        "alternate": 17852,
+        "rust": 20840,
+        "numeric": 138768
+      },
+      {
+        "alternate": 17856,
+        "numeric": 138924,
+        "rattle": 17856,
+        "rust": 20920
+      },
+      {
+        "numeric": 138592,
+        "rust": 20844,
+        "alternate": 17860,
+        "rattle": 17852
+      },
+      {
+        "rust": 20832,
+        "rattle": 17860,
+        "numeric": 138304,
+        "alternate": 17860
+      },
+      {
+        "rattle": 17856,
+        "alternate": 17856,
+        "rust": 20828,
+        "numeric": 138720
+      }
+    ],
+    "fresh": [
+      {
+        "alternate": [
+          562593,
+          31828574,
+          1484484,
+          61506363,
+          17860
+        ],
+        "numeric": [
+          129831822,
+          122619136,
+          8101142,
+          367843547,
+          139268
+        ],
+        "rattle": [
+          447605,
+          32940896,
+          1941681,
+          63871498,
+          17856
+        ],
+        "rust": [
+          839895,
+          22564314,
+          1276059,
+          60497318,
+          20856
+        ]
+      },
+      {
+        "numeric": [
+          124935621,
+          120750194,
+          7910333,
+          346155389,
+          139280
+        ],
+        "rust": [
+          852636,
+          23658772,
+          1320878,
+          63350910,
+          20920
+        ],
+        "alternate": [
+          478444,
+          31411330,
+          1483950,
+          61380414,
+          17856
+        ],
+        "rattle": [
+          472309,
+          31455711,
+          1908459,
+          62252018,
+          17856
+        ]
+      },
+      {
+        "rust": [
+          977210,
+          24034823,
+          1300735,
+          68341538,
+          20856
+        ],
+        "rattle": [
+          526503,
+          32679797,
+          1904973,
+          65236839,
+          17852
+        ],
+        "numeric": [
+          120893618,
+          125308414,
+          8144545,
+          357868942,
+          138844
+        ],
+        "alternate": [
+          429971,
+          33252251,
+          1450685,
+          63078093,
+          17856
+        ]
+      },
+      {
+        "rattle": [
+          476670,
+          32948551,
+          1887300,
+          63255900,
+          17856
+        ],
+        "alternate": [
+          415583,
+          32987398,
+          1513121,
+          64007785,
+          17856
+        ],
+        "rust": [
+          893353,
+          24446341,
+          1275914,
+          64302842,
+          20920
+        ],
+        "numeric": [
+          119079573,
+          122542459,
+          7789213,
+          368903932,
+          129720
+        ]
+      },
+      {
+        "alternate": [
+          417532,
+          32946348,
+          1483776,
+          63646770,
+          17852
+        ],
+        "numeric": [
+          128306585,
+          132501734,
+          7787387,
+          377315328,
+          139252
+        ],
+        "rattle": [
+          465046,
+          31774829,
+          1966214,
+          61959487,
+          17852
+        ],
+        "rust": [
+          947318,
+          22847995,
+          1363811,
+          62312681,
+          20856
+        ]
+      },
+      {
+        "numeric": [
+          119359926,
+          120242318,
+          7868319,
+          357991402,
+          139196
+        ],
+        "rust": [
+          909771,
+          23614679,
+          1242023,
+          61172912,
+          20868
+        ],
+        "alternate": [
+          442286,
+          33786032,
+          1708823,
+          64705940,
+          17860
+        ],
+        "rattle": [
+          442756,
+          31058910,
+          1968523,
+          60919371,
+          17864
+        ]
+      },
+      {
+        "rust": [
+          876703,
+          23274907,
+          1240403,
+          61652236,
+          20856
+        ],
+        "rattle": [
+          436716,
+          31872540,
+          1944534,
+          64279138,
+          17856
+        ],
+        "numeric": [
+          118830175,
+          124022909,
+          7834765,
+          347497629,
+          138892
+        ],
+        "alternate": [
+          446722,
+          31932143,
+          1500345,
+          61702121,
+          17860
+        ]
+      },
+      {
+        "rattle": [
+          443852,
+          31728425,
+          1932238,
+          63842766,
+          17860
+        ],
+        "alternate": [
+          426844,
+          32128570,
+          1473437,
+          64646876,
+          17852
+        ],
+        "rust": [
+          882804,
+          23223947,
+          1236992,
+          65430904,
+          20912
+        ],
+        "numeric": [
+          115457395,
+          123103402,
+          8358112,
+          349649447,
+          138872
+        ]
+      },
+      {
+        "alternate": [
+          419300,
+          31428099,
+          1561128,
+          61871234,
+          17852
+        ],
+        "numeric": [
+          115782034,
+          122130723,
+          7542367,
+          344530342,
+          138196
+        ],
+        "rattle": [
+          422890,
+          31147869,
+          1913053,
+          61143351,
+          17856
+        ],
+        "rust": [
+          882467,
+          24640892,
+          1216158,
+          62180677,
+          20856
+        ]
+      },
+      {
+        "numeric": [
+          126742192,
+          118164049,
+          7588814,
+          350297237,
+          139168
+        ],
+        "rust": [
+          990977,
+          23484212,
+          1220093,
+          61425611,
+          20920
+        ],
+        "alternate": [
+          449338,
+          31997867,
+          1518268,
+          61686020,
+          17864
+        ],
+        "rattle": [
+          408417,
+          30745485,
+          1954233,
+          60789176,
+          17860
+        ]
+      },
+      {
+        "rust": [
+          864950,
+          22690931,
+          1199504,
+          59569084,
+          20856
+        ],
+        "rattle": [
+          496281,
+          31128449,
+          1925245,
+          61427681,
+          17852
+        ],
+        "numeric": [
+          117588682,
+          121684835,
+          7695153,
+          347137338,
+          139252
+        ],
+        "alternate": [
+          434445,
+          33292646,
+          1689825,
+          66454870,
+          17856
+        ]
+      },
+      {
+        "rattle": [
+          446884,
+          30689920,
+          1942184,
+          62289206,
+          17852
+        ],
+        "alternate": [
+          428165,
+          32779951,
+          1506459,
+          63628948,
+          17856
+        ],
+        "rust": [
+          892758,
+          23019884,
+          1208753,
+          61100001,
+          20828
+        ],
+        "numeric": [
+          124766804,
+          123077824,
+          7529995,
+          349932964,
+          139260
+        ]
+      }
+    ]
+  },
+  "node": "v24.24.0",
+  "rustc": "rustc 1.99.0-nightly (d453bdd8f 2026-08-14)",
+  "rust_build_ns": 565590960,
+  "rust_flags": [
+    "--edition=2021",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "target-cpu=x86-64-v3"
+  ],
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "alternate_sha256": "54580664ed20f941d731e1b5f4ce3cb0b5e42566a9dcd0b20bb69e2c1b3a3af9",
+  "source_sha256": {
+    "sales/BUILD.bazel": "cb9c7f041771e66d8d1f9ddb81157df80af5b0b8d4be0d9169e2fd668bfa8ba1",
+    "sales/src/lib.rt": "89dd226f542602b373dbef20a990518593bf1646261031f0df9b73ed933490c1",
+    "sales/specs/Lib.antt": "6860da48f024bec3f4eb2409c58bf93d47fd6177b29c8b0ddfc5111f4d15fcdd",
+    "sales/proofs/Lib.antt": "9abdf6be344ade048bce0a4fcc5465d525c171f6ac2270468973e432dfaa7de6",
+    "sales/replay/BUILD.bazel": "80f8ecce38058e15b79929745fe1ee90cc90e02f0c15afe93ac79b1604f3b037",
+    "sales/replay/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "sales/replay/src/main.rt": "363dbacede3c696461a1fcda7016a70240cf2d111834e23508582fd9efea755d",
+    "sales/variants.py": "c8a7efd9fb8ba9eb414c6429c8d0fed59df855473f122c28d4a64dceb3db166f",
+    "sales/bench.rs": "cb87caf83af47bef173d707eb2a7c98ef14a44c34a9241c9b53b4631708bc919",
+    "sales/bench.mjs": "56339916094fef282dbb5a2b02e3a6a7c780ded65d9c5fec93d1657e4154ce91",
+    "sales/game.mjs": "d648b7de9621b22b3ae9ae858aaef08df6c0088042b3acf72a79fe948b9d2ef1",
+    "sales/benchmark.py": "900dcd1e1857c35bc5e79cc3321a6c4b3547e98eb6be28b088c14c0fe53dc52e",
+    "inventory/pinned.mjs": "4a41da7a7e1195845edf314eaa45c7bf907fa154d3876c0b3595fbc7a11a5481",
+    "measure/compare.py": "f9aa3c8e309e336f6d6f00e82b21bc0b851bc018c13451781709ff390de2d36c",
+    "measure/matched.py": "6f87a35d18643c062519695ffa54a1bb638d3297da668330851aaf2a2e116d13"
+  },
+  "panel": "variants"
+}

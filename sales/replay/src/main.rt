@@ -1,0 +1,149 @@
+//! No game or database dependency. All amounts on the wire are decimal integers.
+use sales::{quote, sale, Sale};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    owned: u32,
+    equipped: u32,
+    stashed: u32,
+    bound: u32,
+    base: u32,
+    rank: u32,
+    current: u32,
+    maximum: u32,
+    stock: u32,
+    quantity: u32,
+    whole: u32,
+    gold: u64,
+    ghost flags: { (owned ≤ 1) × (equipped ≤ 1) × (stashed ≤ 1) × (bound ≤ 1) × (whole ≤ 1) },
+    ghost limits: { (base ≤ 1000000) × (rank ≤ 4) × (current ≤ 65536) × (maximum ≤ 65535) },
+    ghost amounts: { (1 ≤ stock) × (stock ≤ 1000000) × (quantity ≤ 1000001) × (gold ≤ 1000000000000000) },
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let owned = fields.next().unwrap().parse::<u32>().unwrap();
+    let equipped = fields.next().unwrap().parse::<u32>().unwrap();
+    let stashed = fields.next().unwrap().parse::<u32>().unwrap();
+    let bound = fields.next().unwrap().parse::<u32>().unwrap();
+    let base = fields.next().unwrap().parse::<u32>().unwrap();
+    let rank = fields.next().unwrap().parse::<u32>().unwrap();
+    let current = fields.next().unwrap().parse::<u32>().unwrap();
+    let maximum = fields.next().unwrap().parse::<u32>().unwrap();
+    let stock = fields.next().unwrap().parse::<u32>().unwrap();
+    let quantity = fields.next().unwrap().parse::<u32>().unwrap();
+    let whole = fields.next().unwrap().parse::<u32>().unwrap();
+    let gold = fields.next().unwrap().parse::<u64>().unwrap();
+    assert!(fields.next().is_none());
+    assert!(owned <= 1 && equipped <= 1 && stashed <= 1 && bound <= 1 && whole <= 1);
+    assert!(base <= 1_000_000 && rank <= 4 && current <= 65_536 && maximum <= 65_535);
+    assert!(stock > 0 && stock <= 1_000_000 && quantity <= 1_000_001 && gold <= 1_000_000_000_000_000);
+    Request { owned, equipped, stashed, bound, base, rank, current, maximum, stock, quantity, whole, gold }
+}
+
+fn compute(r: &Request) -> Sale {
+    sale(r.owned, r.equipped, r.stashed, r.bound, r.base, r.rank, r.current, r.maximum,
+         r.stock, r.quantity, r.whole, r.gold)
+}
+
+fn write_sale<W: Write>(out: &mut W, id: usize, s: &Sale) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, s.status, s.sold, s.remaining,
+        s.earned, s.gold_after, s.action, s.fits)
+}
+
+#[unconfined]
+fn replay(prices: bool) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if prices {
+            let mut fields = line.split('\t');
+            assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+            let base = fields.next().unwrap().parse::<u32>().unwrap();
+            let rank = fields.next().unwrap().parse::<u32>().unwrap();
+            let current = fields.next().unwrap().parse::<u32>().unwrap();
+            let maximum = fields.next().unwrap().parse::<u32>().unwrap();
+            assert!(fields.next().is_none());
+            assert!(base <= 1_000_000 && rank <= 4 && current <= 65_536 && maximum <= 65_535);
+            writeln!(out, "{}\t{}", id, quote(base, rank, current, maximum))?;
+        } else {
+            write_sale(&mut out, id, &compute(&parse(id, &line)))?;
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Sale]) {
+    for (row, target) in rows.iter().zip(results.iter_mut()) {
+        *target = compute(row);
+    }
+}
+
+fn checksum(output: &[Sale]) -> u64 {
+    let mut sum = 0u64;
+    for s in output {
+        sum = sum.wrapping_add(s.status as u64).wrapping_add(s.sold as u64)
+            .wrapping_add(s.remaining as u64).wrapping_add(s.earned)
+            .wrapping_add(s.gold_after).wrapping_add(s.action as u64).wrapping_add(s.fits as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::new();
+    for (i, line) in BufReader::new(File::open("sale.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Sale { status: 0, sold: 0, remaining: 0, earned: 0, gold_after: 0, action: 0, fits: 0 });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("sale.rattle.tsv")?);
+                for (i, s) in output.iter().enumerate() {
+                    write_sale(&mut out, i.wrapping_add(1), s)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "quote" => replay(true),
+        "sale" => replay(false),
+        "bench" => bench(),
+        _ => panic!("Expected quote, sale or bench"),
+    }
+}
