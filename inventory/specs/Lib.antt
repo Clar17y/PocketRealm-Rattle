@@ -1,0 +1,42 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub stock : List ℕ → ℕ
+stock [] = 0
+stock (x ∷ xs) = x + stock xs
+
+-- These two recurrences start with positive demand and recurse only
+-- when consuming a full row leaves strictly positive demand.
+abbrev pub full_rows : ℕ → List ℕ → ℕ
+full_rows _ [] = 0
+full_rows q (x ∷ xs) =
+    cond (ltb q x) 0 (1 + cond (ltb x q) (full_rows (q - x) xs) 0)
+
+abbrev pub partial_row : ℕ → List ℕ → ℕ
+partial_row _ [] = 0
+partial_row q (x ∷ xs) =
+    cond (ltb q x) (x - q) (cond (ltb x q) (partial_row (q - x) xs) 0)
+
+abbrev pub deleted : ℕ → List ℕ → ℕ
+deleted q xs = cond (ltb 0 q) (full_rows q xs) 0
+
+abbrev pub partial : ℕ → List ℕ → ℕ
+partial q xs = cond (ltb 0 q) (partial_row q xs) 0
+
+abbrev pub status : ℕ → ℕ → ℕ
+status request missing = cond (ltb 0 request) (cond (ltb 0 missing) 2 0) 1
+
+abbrev pub kept : ℕ → ℕ → ℕ → ℕ
+kept rollback missing provisional =
+    cond (ltb 0 rollback) (cond (ltb 0 missing) 0 provisional) provisional
+
+abbrev pub backpack : ℕ → ℕ → ℕ
+backpack tier rank = cond (ltb 0 tier) (8 * tier + 2 * rank) 0
+
+abbrev pub capacity : ℕ → ℕ → ℕ → ℕ
+capacity pack belt champion = 24 + pack + belt + 8 * champion
+
+abbrev pub blocked : ℕ → ℕ → ℕ
+blocked slots used = cond (ltb slots used) 1 0
