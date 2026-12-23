@@ -64,6 +64,11 @@ fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
     Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
 
+fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
+    if start < FIRST || start > time { return Err("CLOCK_RANGE"); }
+    Ok(time - field::represented_age(time - start))
+}
+
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
@@ -183,13 +188,36 @@ impl Game {
         Ok(game)
     }
 
-    pub fn view(&self, time: u64) -> Outcome<View> {
-        field::validate(&self.field, time)?;
-        if let Some(shop) = &self.shop { workshop::validate(shop, time)?; }
+    // Only the temporary kernel inputs use bounded ages. Expiry and training
+    // use the real clock. Never persist these representative timestamps.
+    pub fn projected(&self, time: u64) -> Outcome<Game> {
         if let Some(bout) = self.last {
             if bout.at > time { return Err("CLOCK_RANGE"); }
         }
-        camp::view(&self.hero, time)
+        let mut copy = *self;
+        let p = &mut copy.hero;
+        p.turn_at = kernel_stamp(p.turn_at, time)?;
+        p.hp_at = kernel_stamp(p.hp_at, time)?;
+        p.stamina_at = kernel_stamp(p.stamina_at, time)?;
+        p.mana_at = kernel_stamp(p.mana_at, time)?;
+        if copy.field.discovered_at != 0 {
+            copy.field.discovered_at = kernel_stamp(copy.field.discovered_at, time)?;
+        }
+        for skill in &mut copy.field.skills {
+            skill.reset_at = kernel_stamp(skill.reset_at, time)?;
+        }
+        if let Some(shop) = &mut copy.shop {
+            for skill in &mut shop.skills {
+                skill.reset_at = kernel_stamp(skill.reset_at, time)?;
+            }
+            workshop::validate(shop, time)?;
+        }
+        field::validate(&copy.field, time)?;
+        Ok(copy)
+    }
+
+    pub fn view(&self, time: u64) -> Outcome<View> {
+        camp::view(&self.projected(time)?.hero, time)
     }
 
     pub fn cooldown(&self, time: u64) -> u64 {
@@ -203,7 +231,32 @@ impl Game {
         let (code, version) = revision::advance(self.version, submitted, 1);
         if code == 1 { return Err("STALE_FORM"); }
         if code != 0 { return Err("REVISION_LIMIT"); }
-        self.view(time)?;
+        let bounded = self.projected(time)?;
+        let (mut next, receipt) = bounded.plan(version, action, time)?;
+        // New clocks are always written at 'time'. Restore the exact stored
+        // date for all fields this particular action did not touch.
+        if next.hero.turn_at != time { next.hero.turn_at = self.hero.turn_at; }
+        if next.hero.hp_at != time { next.hero.hp_at = self.hero.hp_at; }
+        if next.hero.stamina_at != time { next.hero.stamina_at = self.hero.stamina_at; }
+        if next.hero.mana_at != time { next.hero.mana_at = self.hero.mana_at; }
+        if next.field.discovered_at != time { next.field.discovered_at = self.field.discovered_at; }
+        for i in 0..3 {
+            if next.field.skills[i].reset_at != time {
+                next.field.skills[i].reset_at = self.field.skills[i].reset_at;
+            }
+        }
+        if let (Some(original), Some(updated)) = (&self.shop, &mut next.shop) {
+            for i in 0..2 {
+                if updated.skills[i].reset_at != time {
+                    updated.skills[i].reset_at = original.skills[i].reset_at;
+                }
+            }
+        }
+        Ok((next, receipt))
+    }
+
+    fn plan(&self, version: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
+        camp::view(&self.hero, time)?;
         let mut next = *self;
         next.version = version;
         next.legacy = false;

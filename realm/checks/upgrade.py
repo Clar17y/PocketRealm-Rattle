@@ -6,7 +6,7 @@ import sys
 
 from compare import canonical, check, encode, request, server, unchanged
 from field_compare import encode as field_save
-from lifecycle import (HERO, NOW, RECOVER, TRAIN, battle, cooldown, fixture, ok,
+from lifecycle import (HERO, NOW, RECOVER, TRAIN, battle, cooldown, fixture, ok, reads,
                        preserved, receipt, refused_start, reject)
 
 
@@ -122,6 +122,51 @@ def journey(binary, assets):
             check("mining progress", "85 XP" in ok(request(port, "/skills")), True)
 
 
+def old_campaign(binary, assets):
+    year = 31_536_000_000
+    # A plain clamp would spuriously choose one Champion carry for all ten
+    # phases. Compare the exact saved carry to the unreduced tick count.
+    for age in [year + 999, year + 1000, *(3*year + 1000*i + 999 for i in range(10))]:
+        start = NOW - age
+        fallen = dict(HERO, hp=0, recovery=125, carry=37, champion_until=NOW + 1,
+                      turn_at=start, hp_at=start, stamina_at=start, mana_at=start)
+        bout = (start, 0, 6, 11, 14)
+        with fixture(encode(3, fallen, bout=bout)) as save:
+            with server(binary, assets, save.parent, NOW) as port:
+                with preserved(save):
+                    reads(port, (95040, 0, 103, 53))
+                    check("old battle", "2 rounds" in battle(ok(request(port, "/log"))), True)
+                receipt(request(port, RECOVER, dict(rev=3)), 4, 125, 94915)
+                carry = (37 + (age // 1000) * 110) % 100
+                after = dict(fallen, turns=94915, carry=carry, turn_at=NOW, hp_at=NOW, hp=31, recovery=0)
+                check("old Champion write", save.read_bytes(), encode(4, after, epoch=NOW, bout=bout))
+
+    # An unused skill must not prevent ordinary play. Time since discovery
+    # matters independently of the age of the three skill windows.
+    ago = NOW - 5 * year
+    idle = dict(HERO, turn_at=ago, hp_at=ago, stamina_at=ago, mana_at=ago)
+    raw = encode(7, idle, epoch=ago).split()
+    raw[32] = b"10000"  # first skill's window, excluding the PR2 tag
+    with fixture(b" ".join(raw) + b"\n") as save:
+        with resume(binary, assets, save, NOW) as port:
+            reads(port, (64800, 125, 103, 53))
+            ok(request(port, "/play/travel", dict(rev=7, destination=1)))
+            ok(request(port, "/play/gather", dict(rev=8, node=0, turns=30)))
+            values = list(map(int, save.read_bytes().split()[1:]))
+            check("mining reset", values[30:34], [5, 5, NOW, 0])
+            check("unused skill clocks", [values[36], values[40]], [ago, ago])
+            check("unchanged pool clocks", [values[6], values[8], values[10]], [ago]*3)
+        with resume(binary, assets, save, NOW + 2*year) as port:
+            page = ok(request(port, "/"))
+            check("expired nodes", page.count("Depleted"), 3)
+            reject(port, save, "/play/gather", dict(rev=9, node=0, turns=30), 400, "NODE_DEPLETED")
+            ok(request(port, "/play/travel", dict(rev=9, destination=0)))
+            updated = list(map(int, save.read_bytes().split()[1:]))
+            check("free return", updated[17:19], [0, 1])
+            check("retained discovery", updated[19:], values[19:])
+            check("retained hero", updated[1:17], values[1:17])
+
+
 def invalid(binary, assets):
     old = encode(1, HERO)
     new = encode(1, HERO, epoch=NOW)
@@ -134,7 +179,7 @@ def invalid(binary, assets):
             refused_start(binary, assets, save, NOW, "INVALID_SAVE")
     # Zero-based numeric positions, excluding the version tag.
     for index, value, reason in [(17, 2, "INVALID_STATE"), (47, 1_000_001, "INVALID_STATE"),
-                                 (32, NOW + 1, "CLOCK_RANGE"), (40, NOW - 31_536_001_000, "CLOCK_RANGE")]:
+                                 (32, NOW + 1, "CLOCK_RANGE"), (40, 946_684_799_999, "CLOCK_RANGE")]:
         fields = new.split()
         fields[index + 1] = str(value).encode("ascii")
         with fixture(b" ".join(fields) + b"\n") as save:
@@ -145,7 +190,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit("usage: upgrade.py BINARY ASSET_DIR")
     binary, assets = (Path(arg).resolve() for arg in sys.argv[1:])
-    for case in (fresh, journey, invalid):
+    for case in (fresh, journey, old_campaign, invalid):
         case(binary, assets)
     print(canonical({"passed": ["fresh_pr2", "pr1_battle", "restart_retries", "travel_gather_sale",
-                                "skill_reset", "invalid_saves"]}))
+                                "skill_reset", "long_saves", "invalid_saves"]}))

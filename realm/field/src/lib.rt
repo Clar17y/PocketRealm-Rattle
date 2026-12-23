@@ -85,6 +85,18 @@ pub fn level(xp: u32) -> u32
     progression::level_from_xp(xp as u64)
 }
 
+/// Represent a long campaign interval inside the original kernel domain.
+/// Ten seconds leave both rates' fractional carry unchanged.
+#[total]
+pub fn represented_age(ms: u64) -> u64
+    ensures bounded { result ≤ 31536000999 }
+    ensures recent { ms ≤ 31536000999 → result ≡ ms }
+    ensures old { 31536000999 < ms → result ≡ 1000000000 + ms % 10000 }
+    ensures saturated { 31536000999 < ms → 1000000000 ≤ result }
+{
+    if ms <= MAX_ELAPSED { ms } else { 1_000_000_000 + ms % 10_000 }
+}
+
 #[total]
 fn elapsed(start: u64, now: u64) -> Result<u64, &'static str> {
     if start < FIRST || start > now || now >= END { return Err("CLOCK_RANGE"); }

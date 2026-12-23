@@ -209,7 +209,7 @@ def limits(binary, assets):
         (encode(0, HERO).rstrip(), NOW, "INVALID_SAVE"),
         (encode(0, dict(HERO, hp=0)), NOW, "INVALID_STATE"),
         (encode(0, HERO), NOW - 1, "CLOCK_RANGE"),
-        (encode(0, HERO), NOW + 31_536_001_000, "CLOCK_RANGE"),
+        (encode(0, dict(HERO, mana_at=0)), NOW, "INVALID_SAVE"),
     ]:
         with fixture(raw) as save:
             refused_start(binary, assets, save, epoch, reason)
