@@ -1,0 +1,105 @@
+{
+  "target": 256,
+  "effects": 55623,
+  "mob": 32851,
+  "gather": 160000,
+  "requests": 100000,
+  "matches": 85,
+  "orderChanges": 1714,
+  "costChanges": 68,
+  "identity": 91,
+  "overshoot": 28162,
+  "unflaggedExcess": 5368,
+  "denied": 6817,
+  "deletions": 46036,
+  "updates": 47147,
+  "checksum": 499539683394,
+  "examples": {
+    "order": {
+      "id": 171,
+      "yieldFactor": 0.6236999999999999,
+      "reversed": 0.6237
+    },
+    "cost": {
+      "id": 1023,
+      "yieldFactor": 0.12,
+      "reversed": 0.11999999999999998,
+      "cost": 250,
+      "changed": 251,
+      "rows": [
+        [
+          10,
+          20,
+          0,
+          0
+        ],
+        [
+          10,
+          25,
+          0,
+          0
+        ],
+        [
+          10,
+          80,
+          0,
+          0
+        ]
+      ]
+    },
+    "excess": {
+      "row": 1,
+      "inputs": [
+        30,
+        4,
+        4,
+        1.5
+      ],
+      "result": [
+        30,
+        1,
+        1,
+        30,
+        4,
+        4,
+        6,
+        0,
+        2,
+        1
+      ],
+      "steps": "spend-delete-stack",
+      "capacityLimited": false
+    },
+    "label": {
+      "inputs": [
+        30,
+        8,
+        2,
+        1.5
+      ],
+      "result": [
+        30,
+        1,
+        1,
+        30,
+        2,
+        2,
+        3,
+        5,
+        0,
+        0
+      ],
+      "capacityLimited": false,
+      "steps": "spend-update-stack",
+      "title": "Wood shortage"
+    }
+  },
+  "conflict": {
+    "error": "NODE_STATE_CHANGED",
+    "steps": "spend-update"
+  },
+  "last": {
+    "error": "NODE_STATE_CHANGED",
+    "steps": "spend-delete"
+  }
+}
