@@ -79,17 +79,28 @@ fn chance_all_four_modes_interior_floor_ceiling_and_adjacent_scores() {
     assert_breakdown(&chance(2, TEN, SEVEN), TEN, SEVEN, HALF);
     assert_breakdown(&chance(3, TEN, SIX), TEN, SIX, HALF);
 
-    // Adjacent scores around equal-ratio (hit = 10 +/- 1 ULP, avoid = 5 +/- 1 ULP in mode 0):
-    // Larger hit lowers ratio -> strictly higher chance; smaller hit raises ratio -> strictly lower chance.
+    // Adjacent scores around equal-ratio in mode 0 (hit = 10, avoid = 5 -> ratio = 1.0 -> chance = 0.5):
+    // Integer neighbors (hit = 9/10/11, avoid = 4/5/6) and 1-ULP hit neighbors at hit = 8, avoid = 3
+    // (where 8/(8 +/- 1 ULP) changes ratio cleanly without tie-to-even collapse).
     let base0 = chance(0, TEN, FIVE);
-    let hi_hit = chance(0, TEN + 1, FIVE);
-    let lo_hit = chance(0, TEN - 1, FIVE);
-    let lo_avoid = chance(0, TEN, FIVE - 1);
-    let hi_avoid = chance(0, TEN, FIVE + 1);
+    let hi_hit = chance(0, 0x4026_0000_0000_0000, FIVE); // hit = 11
+    let lo_hit = chance(0, 0x4022_0000_0000_0000, FIVE); // hit = 9
+    let lo_avoid = chance(0, TEN, 0x4010_0000_0000_0000); // avoid = 4
+    let hi_avoid = chance(0, TEN, SIX); // avoid = 6
     assert!(hi_hit.value > base0.value);
     assert!(lo_hit.value < base0.value);
     assert!(lo_avoid.value > base0.value);
     assert!(hi_avoid.value < base0.value);
+    assert_eq!(hi_hit.hit, 0x4026_0000_0000_0000);
+    assert_eq!(lo_hit.hit, 0x4022_0000_0000_0000);
+
+    let eight: u64 = 0x4020_0000_0000_0000;
+    let base8 = chance(0, eight, THREE);
+    let hit_up_ulp = chance(0, eight + 1, THREE);
+    let hit_dn_ulp = chance(0, eight - 1, THREE);
+    assert_breakdown(&base8, eight, THREE, HALF);
+    assert!(hit_up_ulp.value > base8.value);
+    assert!(hit_dn_ulp.value < base8.value);
 
     // Floor saturation across all four modes when hit = 1.0 and avoid = 100.0.
     assert_breakdown(&chance(0, ONE, HUNDRED), ONE, HUNDRED, FLOOR_M0);
@@ -143,21 +154,23 @@ fn chance_and_hit_nonfinite_scores_and_signed_zeros() {
     }
 
     // Both signed zeros for hit and avoid:
-    // hit = -0.0 and +0.0 both clamp to 1.0; avoid = -0.0 and +0.0 both clamp to +0.0.
+    // hit = -0.0 and +0.0 both clamp to 1.0; avoid = greatest(+0.0, a) preserves -0.0 when a = -0.0
+    // while mapping +0.0, negative finite values, and nonfinite fallbacks to +0.0.
     assert_breakdown(&chance(0, ZERO, ZERO), ONE, ZERO, FLOOR_M0);
     assert_breakdown(&chance(0, NEG_ZERO, ZERO), ONE, ZERO, FLOOR_M0);
-    assert_breakdown(&chance(0, ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
-    assert_breakdown(&chance(0, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
-    assert_breakdown(&chance(3, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M3);
+    assert_breakdown(&chance(0, ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M0);
+    assert_breakdown(&chance(0, NEG_ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M0);
+    assert_breakdown(&chance(3, NEG_ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M3);
 
-    // Below-floor negative finite scores also normalize to 1.0 and +0.0.
+    // Below-floor negative finite scores normalize to 1.0 and +0.0 (not -0.0).
     assert_breakdown(&chance(1, NEG_MILLION, NEG_MILLION), ONE, ZERO, FLOOR_M1);
     assert_breakdown(&chance(2, HALF, NEG_ONE), ONE, ZERO, FLOOR_M2);
 
-    // Signed zeros in roll inputs clamp to +0.0 and hit against positive chance.
-    assert_hit(&hit(0, TEN, FIVE, 1, NEG_ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    // Signed zeros in roll inputs: clamp(draw, +0.0, 1.0) preserves -0.0 when draw = -0.0
+    // and produces +0.0 for +0.0, negative finite values, or nonfinite fallbacks.
+    assert_hit(&hit(0, TEN, FIVE, 1, NEG_ZERO, HALF), TEN, FIVE, HALF, NEG_ZERO, 1, 0);
     assert_hit(&hit(0, TEN, FIVE, 1, ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
-    assert_hit(&hit(0, TEN, FIVE, 0, HALF, NEG_ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, HALF, NEG_ZERO), TEN, FIVE, HALF, NEG_ZERO, 1, 1);
     assert_hit(&hit(0, TEN, FIVE, 0, HALF, ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
 }
 
