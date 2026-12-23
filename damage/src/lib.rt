@@ -206,6 +206,23 @@ fn mitigate_damage(amount: MaybeNan<f64>, reduction: MaybeNan<f64>) -> u32
     truncated.max(1)
 }
 
+// The caller has already rolled and scaled the attack. No bonus modifiers apply.
+#[total]
+pub fn mitigate_scaled(raw: u32, armour: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact {
+        result ≡ specs.mitigate
+            (specs.scaled raw (specs.critical (specs.fp 0) draw)
+                (specs.multiplier (specs.critical (specs.fp 0) draw) (specs.fp 0)))
+            (specs.reduction (specs.fp armour))
+    }
+    ensures min_one { 1 ≤ result }
+{
+    let zero = fp_u32(0);
+    let crit = compute_critical(zero, draw);
+    let amount = scale_raw(raw as u64, crit, compute_multiplier(crit, zero));
+    mitigate_damage(amount, compute_reduction(fp_u32(armour)))
+}
+
 #[total]
 pub fn player(
     mode: u32,

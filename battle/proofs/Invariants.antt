@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.battle.specs use Fighter, State, Trace
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub battle_loop-size :
+    Fighter → Fighter → State → State → ℕ → ℕ → RefValue (List ℕ) → ℕ → ℕ → MutValue (List Trace) → ℕ
+battle_loop-size _ _ _ _ _ _ _ _ _ out = length out.old
