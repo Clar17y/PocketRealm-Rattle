@@ -6,6 +6,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 BAZEL = ["bazel", "--batch", "--ignore_all_rc_files"]
+# Materialize the checked program even on a cold output tree with an action cache.
+BUILD_WITH_VERDICT = [*BAZEL, "build", "--remote_download_regex=.*[.]verdict([.]axioms)?$"]
 
 
 def edit_body(source, function, old, new):
@@ -70,7 +72,7 @@ def reject(parent, crate, name, change, goals, examples=()):
 def prove_and_replay(packages, crate, modes):
     subprocess.run([*BAZEL, "test", "--test_output=errors", *(f"//{p}:{crate}_test" for p in packages)],
                    cwd=ROOT, check=True)
-    subprocess.run([*BAZEL, "build", *(f"//{p}/replay:replay" for p in packages)], cwd=ROOT, check=True)
+    subprocess.run([*BUILD_WITH_VERDICT, *(f"//{p}/replay:replay" for p in packages)], cwd=ROOT, check=True)
     folder = ROOT / "ordered" / crate
     for pkg in packages:
         binary = ROOT / "bazel-bin" / pkg / "replay/replay"

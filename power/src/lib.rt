@@ -16,7 +16,7 @@ fn from_bits(bits: u64) -> Real
 
 // A table key must be independent of the payload chosen for a NaN.
 #[total]
-fn key_bits(value: Real) -> u64
+pub fn key_bits(value: MaybeNan<f64>) -> u64
     ensures { result ≡ ops.to_bits value }
 {
     if value == value {
