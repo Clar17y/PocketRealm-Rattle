@@ -1,0 +1,49 @@
+{
+  "counts": {
+    "prior": {
+      "rows": 200000,
+      "computed": 200000,
+      "squares_differ": 0,
+      "differences": 0
+    },
+    "fresh": {
+      "rows": 131072,
+      "computed": 131072,
+      "squares_differ": 0,
+      "differences": 0
+    },
+    "curve": {
+      "rows": 200098,
+      "computed": 190068,
+      "squares_differ": 1,
+      "differences": 0
+    },
+    "forecast": {
+      "rows": 62500,
+      "computed": 62500,
+      "squares_differ": 0,
+      "differences": 0
+    },
+    "raw": {
+      "rows": 301608,
+      "computed": 301608,
+      "squares_differ": 1,
+      "differences": 0
+    }
+  },
+  "squares": {
+    "curve": {
+      "id": 90424,
+      "base": 0.9054154238579476,
+      "square": 0.8197770897598669,
+      "pow": 0.819777089759867
+    },
+    "raw": {
+      "id": 21718,
+      "base": 0.9054154238579476,
+      "square": 0.8197770897598669,
+      "pow": 0.819777089759867
+    }
+  },
+  "examples": {}
+}

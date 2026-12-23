@@ -1,0 +1,29 @@
+{
+  "table_words": 640,
+  "scalars": 17,
+  "gcc": "13.3.0",
+  "fast": {
+    "prior": {
+      "rows": 200000,
+      "plain": 0,
+      "with_square": 0
+    },
+    "curve": {
+      "rows": 190068,
+      "plain": 1,
+      "with_square": 0
+    }
+  },
+  "off": {
+    "prior": {
+      "rows": 200000,
+      "plain": 122,
+      "with_square": 122
+    },
+    "curve": {
+      "rows": 190068,
+      "plain": 109,
+      "with_square": 109
+    }
+  }
+}
