@@ -4,8 +4,8 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 131 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 7 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 132 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 6 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 0 | A fixture checks behavior without a separate numeric proof. |
 | Open | 0 | No dedicated port is recorded for this name. |
 
@@ -35,7 +35,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../curves/README.md) | `calculateHitChance`, `resolveHitCheck` | Complete numerical breakdown, optional draw, consumption and decision through the [power graph](../power/README.md). Tested on pinned Linux. Earlier [built-in differences](../accuracy/README.md) remain. |
 | [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../accuracy/README.md) | `guaranteedHitResult` | Guaranteed result with finite normalized scores, chance one and zero roll. |
 | [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../damage/README.md) | `isCriticalHit`, `rollD20`, `rollDamage`, `rollInitiative` | Recorded uniform draws, inclusive ranges, speed and the strict bonus-adjusted critical cutoff. |
-| [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Partial](../prefixes/README.md) | `applyMobPrefix` | Exact numeric stat fields and first spell per queried round. String resolution, list sorting and assembly are compared by replay. |
+| [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Bounded](../spellbook/README.md) | `applyMobPrefix` | Stats and the complete ordered spell list for a resolved prefix and up to 128 base spells. The caller normalizes invalid rounds and restores objects by source index. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Bounded](../prefixes/README.md) | `generatePrefixSpells` | Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Bounded](../prefixes/README.md) | `rollMobPrefix` | One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback. |
 | [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | [Partial](../templates/README.md) | `buildMobActionDefinitions` | Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay. |

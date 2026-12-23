@@ -1,0 +1,29 @@
+{
+  "frozen_commit": "6cc7196a913cc2df799001925dd41f30b1f6eedd",
+  "initial_kernel_commit": "641f53752e0e1acd026293ffbe5ca35376cf6d73",
+  "completion_proof_commit": "1bb64137de2d245c301574d3b3ebef025c70ca67",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 437.27,
+  "completion_worker_model": "claude-opus-5-5-medium",
+  "completion_worker_wall_s": 302.332,
+  "benchmark_worker_model": "claude-sonnet-5-5-medium",
+  "benchmark_worker_wall_s": 66.045,
+  "replay_worker_model": "claude-opus-5-5-medium",
+  "replay_worker_wall_s": 303.34,
+  "failed_library_s": 22.24,
+  "initial_library_s": 17.95,
+  "initial_tests_s": 26.57,
+  "library_s": 18.56,
+  "tests_s": 24.91,
+  "link_s": 17.09,
+  "link_peak_kib": 1398328,
+  "action_us": {
+    "library_theorem": 5251071,
+    "test_theorem": 9158383,
+    "replay_theorem": 4957940,
+    "verdict": 5578540
+  },
+  "kernel_sha256": "76a30ea61aa9a4dc778a16ee7fa9dd78d9b8b099dfd98b7e263aa18fcd7b8c13",
+  "replay_sha256": "8f31034251671d679263b12facd14156b6797fbaee743208d0bd758b4ff9a03b",
+  "binary_sha256": "808a67da1ac1b7f6dcf74b9093bea1bafe0fcaf3f0851e27117f1a034fd7948a"
+}
