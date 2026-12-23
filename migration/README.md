@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 88 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 6 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 103 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 7 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 42 | No dedicated port is recorded for this name. |
+| Open | 26 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -26,8 +26,11 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | [Partial](../actions/README.md) | `resolveParticipantActions` | Living actor decisions replayed with a representative HP condition. Participant object mutation is outside the kernel. |
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | Open | `resolveSupportiveActions` | — |
 | [combat/conditionEvaluator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/conditionEvaluator.ts) | [Bounded](../actions/README.md) | `evaluateCondition` | Eight condition types, actor and name flags, bounded resource values and integer thresholds. |
-| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | Open | `applyDefenceReduction`, `buildPlayerCombatStats`, `calculateAvoidScore`, `calculateDefenceReduction`, `calculateHitChance`, `guaranteedHitResult`, `isCriticalHit`, `mobToCombatantStats`, `resolveActionDamageStats`, `resolveHitCheck`, `resolveScalingStat`, `rollD20`, `rollDamage`, `rollInitiative` | — |
-| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Partial](../raid/README.md) | `calculateFinalDamage` | Physical damage field only, raw 1–1,024, defence 0–1,024, default critical multiplier. |
+| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../damage/README.md) | `applyDefenceReduction`, `calculateAvoidScore`, `calculateDefenceReduction`, `calculateFinalDamage` | Finite scores, rolls and bonuses, critical scaling and mitigation floors, with multiplier bits. The adapter normalizes signed zero defence. |
+| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../damage/README.md) | `buildPlayerCombatStats`, `mobToCombatantStats`, `resolveActionDamageStats`, `resolveScalingStat` | Encoded styles, equipment, attributes and optional HP overrides. The caller resolves strings and defaults. |
+| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Partial](../accuracy/README.md) | `calculateHitChance`, `resolveHitCheck` | Exact replay with a recorded V8 power. Native power changed 24 chances and some directed decisions. Full native compatibility failed. |
+| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../accuracy/README.md) | `guaranteedHitResult` | Guaranteed result with finite normalized scores, chance one and zero roll. |
+| [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Bounded](../damage/README.md) | `isCriticalHit`, `rollD20`, `rollDamage`, `rollInitiative` | Recorded uniform draws, inclusive ranges, speed and the strict bonus-adjusted critical cutoff. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | Open | `applyMobPrefix`, `generatePrefixSpells`, `rollMobPrefix` | — |
 | [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | Open | `buildMobActionDefinitions`, `mobToTemplate`, `mobToTemplateCombatant` | — |
 | [combat/persistedMobRegen.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/persistedMobRegen.ts) | [Bounded](../escape/README.md) | `calculatePersistedMobHp` | Bounded damage and read times, fractional minutes and HP cap. |
@@ -63,7 +66,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../regen/README.md) | `calculateCurrentTurns`, `calculateTimeToCapMs` | Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../bank/README.md) | `calculateTurnProgress` | Raw fractional carry in successful write proposals, including a newly full bank. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../README.md) | `spendTurns` | Positive u32 cost and u32 displayed balance. |
-| [utils/math.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/utils/math.ts) | Open | `clamp`, `randomUnit` | — |
+| [utils/math.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/utils/math.ts) | [Bounded](../accuracy/README.md) | `clamp`, `randomUnit` | Finite limits, normalized zero and an explicit presence flag. The caller classifies missing or nonfinite values and supplies generated draws. |
 
 ## Reproduce and update
 

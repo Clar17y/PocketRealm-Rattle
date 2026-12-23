@@ -1,0 +1,354 @@
+use core::num::MaybeNan;
+use super::{Decision, Guaranteed, Prepared, Unit, clamp, finish, guaranteed, native_power, prepare, random_unit};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn mn(x: f64) -> MaybeNan<f64> {
+    MaybeNan::new(x)
+}
+
+fn assert_prepared(
+    p: &Prepared,
+    hit_bits: u64,
+    avoid_bits: u64,
+    ratio_bits: u64,
+    exponent_bits: u64,
+) {
+    assert_eq!(p.hit.to_bits(), hit_bits);
+    assert_eq!(p.avoid.to_bits(), avoid_bits);
+    assert_eq!(p.ratio.to_bits(), ratio_bits);
+    assert_eq!(p.exponent.to_bits(), exponent_bits);
+}
+
+fn assert_decision(d: &Decision, chance_bits: u64, roll_bits: u64, landed: u32) {
+    assert_eq!(d.chance.to_bits(), chance_bits);
+    assert_eq!(d.roll.to_bits(), roll_bits);
+    assert_eq!(d.landed, landed);
+}
+
+fn assert_guaranteed(g: &Guaranteed, hit_bits: u64, avoid_bits: u64) {
+    assert_eq!(g.hit.to_bits(), hit_bits);
+    assert_eq!(g.avoid.to_bits(), avoid_bits);
+    assert_eq!(g.chance.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(g.roll.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(g.landed, 1);
+}
+
+fn assert_unit(u: &Unit, value_bits: u64, used: u32) {
+    assert_eq!(u.value.to_bits(), value_bits);
+    assert_eq!(u.used, used);
+}
+
+#[test]
+fn prepare_four_modes_exact_ratio_and_exponent_bits() {
+    // Hit below 1 and avoid below 0 normalize to 1.0 and 0.0 across all four modes.
+    // Distinct mode biases (5, 3, 3, 4) and exponents (2.4, 1.5, 1.8, 1.35) distinguish every branch.
+    let p0 = prepare(0, mn(-10.0), mn(-25.0));
+    assert_prepared(
+        &p0,
+        0x3ff0_0000_0000_0000, // 1.0
+        0x0000_0000_0000_0000, // 0.0
+        0x4014_0000_0000_0000, // 5.0
+        0x4003_3333_3333_3333, // 2.4 = 12/5
+    );
+
+    let p1 = prepare(1, mn(0.0), mn(-1.0));
+    assert_prepared(
+        &p1,
+        0x3ff0_0000_0000_0000, // 1.0
+        0x0000_0000_0000_0000, // 0.0
+        0x4008_0000_0000_0000, // 3.0
+        0x3ff8_0000_0000_0000, // 1.5 = 3/2
+    );
+
+    let p2 = prepare(2, mn(0.5), mn(-1_000_000.0));
+    assert_prepared(
+        &p2,
+        0x3ff0_0000_0000_0000, // 1.0
+        0x0000_0000_0000_0000, // 0.0
+        0x4008_0000_0000_0000, // 3.0
+        0x3ffc_cccc_cccc_cccd, // 1.8 = 9/5
+    );
+
+    let p3 = prepare(3, mn(-1_000_000.0), mn(0.0));
+    assert_prepared(
+        &p3,
+        0x3ff0_0000_0000_0000, // 1.0
+        0x0000_0000_0000_0000, // 0.0
+        0x4010_0000_0000_0000, // 4.0
+        0x3ff5_9999_9999_999a, // 1.35 = 27/20
+    );
+
+    // Non-trivial scores (hit = 7, avoid = 3) produce exact mode-specific ratios:
+    // mode 0: 8/7, mode 1: 6/7, mode 2: 6/7, mode 3: 7/7 = 1.0.
+    let q0 = prepare(0, mn(7.0), mn(3.0));
+    assert_prepared(
+        &q0,
+        0x401c_0000_0000_0000, // 7.0
+        0x4008_0000_0000_0000, // 3.0
+        0x3ff2_4924_9249_2492, // 8/7
+        0x4003_3333_3333_3333, // 2.4
+    );
+
+    let q1 = prepare(1, mn(7.0), mn(3.0));
+    assert_prepared(
+        &q1,
+        0x401c_0000_0000_0000,
+        0x4008_0000_0000_0000,
+        0x3feb_6db6_db6d_b6db, // 6/7
+        0x3ff8_0000_0000_0000, // 1.5
+    );
+
+    let q2 = prepare(2, mn(7.0), mn(3.0));
+    assert_prepared(
+        &q2,
+        0x401c_0000_0000_0000,
+        0x4008_0000_0000_0000,
+        0x3feb_6db6_db6d_b6db, // 6/7
+        0x3ffc_cccc_cccc_cccd, // 1.8
+    );
+
+    let q3 = prepare(3, mn(7.0), mn(3.0));
+    assert_prepared(
+        &q3,
+        0x401c_0000_0000_0000,
+        0x4008_0000_0000_0000,
+        0x3ff0_0000_0000_0000, // 1.0
+        0x3ff5_9999_9999_999a, // 1.35
+    );
+
+    // Exact equal normalized ratio = 1.0 for every mode.
+    assert_eq!(prepare(0, mn(10.0), mn(5.0)).ratio.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(prepare(1, mn(10.0), mn(7.0)).ratio.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(prepare(2, mn(10.0), mn(7.0)).ratio.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(prepare(3, mn(10.0), mn(6.0)).ratio.to_bits(), 0x3ff0_0000_0000_0000);
+}
+
+#[test]
+fn guaranteed_projection_normalizes_scores_and_fixes_decision() {
+    // Below-floor scores clamp to hit=1.0, avoid=0.0.
+    assert_guaranteed(
+        &guaranteed(mn(-100.0), mn(-50.0)),
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    );
+    assert_guaranteed(
+        &guaranteed(mn(0.0), mn(0.0)),
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    );
+    assert_guaranteed(
+        &guaranteed(mn(0.25), mn(12.5)),
+        0x3ff0_0000_0000_0000,
+        mn(12.5).to_bits(),
+    );
+
+    // Above-floor scores pass through unchanged with chance=1, roll=0, landed=1.
+    assert_guaranteed(
+        &guaranteed(mn(42.5), mn(7.25)),
+        mn(42.5).to_bits(),
+        mn(7.25).to_bits(),
+    );
+    assert_guaranteed(
+        &guaranteed(mn(1_000_000.0), mn(1_000_000.0)),
+        mn(1_000_000.0).to_bits(),
+        mn(1_000_000.0).to_bits(),
+    );
+}
+
+#[test]
+fn finish_curve_clipping_across_all_modes_and_strict_hit_boundaries() {
+    let d0 = mn(0.0);
+
+    // Floor clipping distinguishes all four modes (0.10, 0.25, 0.20, 0.35):
+    // power = 10 -> raw 1/11 (~0.0909) clips to every mode's floor.
+    assert_decision(&finish(0, mn(10.0), d0), 0x3fb9_9999_9999_999a, 0, 1); // 0.10
+    assert_decision(&finish(1, mn(10.0), d0), 0x3fd0_0000_0000_0000, 0, 1); // 0.25
+    assert_decision(&finish(2, mn(10.0), d0), 0x3fc9_9999_9999_999a, 0, 1); // 0.20
+    assert_decision(&finish(3, mn(10.0), d0), 0x3fd6_6666_6666_6666, 0, 1); // 0.35
+
+    // power = 8 -> raw 1/9 (~0.1111): unclamped in mode 0, floored in modes 1, 2, 3.
+    assert_decision(&finish(0, mn(8.0), d0), 0x3fbc_71c7_1c71_c71c, 0, 1);
+    assert_decision(&finish(1, mn(8.0), d0), 0x3fd0_0000_0000_0000, 0, 1);
+    assert_decision(&finish(2, mn(8.0), d0), 0x3fc9_9999_9999_999a, 0, 1);
+    assert_decision(&finish(3, mn(8.0), d0), 0x3fd6_6666_6666_6666, 0, 1);
+
+    // power = 3 -> raw 0.25: unclamped in modes 0, 1, 2; floored to 0.35 in mode 3.
+    assert_decision(&finish(0, mn(3.0), d0), 0x3fd0_0000_0000_0000, 0, 1);
+    assert_decision(&finish(1, mn(3.0), d0), 0x3fd0_0000_0000_0000, 0, 1);
+    assert_decision(&finish(2, mn(3.0), d0), 0x3fd0_0000_0000_0000, 0, 1);
+    assert_decision(&finish(3, mn(3.0), d0), 0x3fd6_6666_6666_6666, 0, 1);
+
+    // power = 4 -> raw 0.20: unclamped in modes 0 and 2, floored to 0.25 in mode 1.
+    assert_decision(&finish(0, mn(4.0), d0), 0x3fc9_9999_9999_999a, 0, 1);
+    assert_decision(&finish(1, mn(4.0), d0), 0x3fd0_0000_0000_0000, 0, 1);
+    assert_decision(&finish(2, mn(4.0), d0), 0x3fc9_9999_9999_999a, 0, 1);
+
+    // Ceiling clipping distinguishes modes 0/1/2 (0.95) from mode 3 (0.98):
+    // power = 0.04 -> raw 1/1.04 (~0.9615): capped at 0.95 in modes 0..2, unclamped in mode 3.
+    assert_decision(&finish(0, mn(0.04), d0), 0x3fee_6666_6666_6666, 0, 1);
+    assert_decision(&finish(1, mn(0.04), d0), 0x3fee_6666_6666_6666, 0, 1);
+    assert_decision(&finish(2, mn(0.04), d0), 0x3fee_6666_6666_6666, 0, 1);
+    assert_decision(&finish(3, mn(0.04), d0), 0x3fee_c4ec_4ec4_ec4e, 0, 1);
+
+    // power = 0.01 -> raw 1/1.01 (~0.9901): capped at 0.95 in modes 0..2 and 0.98 in mode 3.
+    assert_decision(&finish(0, mn(0.01), d0), 0x3fee_6666_6666_6666, 0, 1);
+    assert_decision(&finish(3, mn(0.01), d0), 0x3fef_5c28_f5c2_8f5c, 0, 1);
+
+    // Strict comparison (roll < chance) at interior, floor, and ceiling cutoffs +/- 1 ULP.
+    let interior_bits: u64 = 0x3fe0_0000_0000_0000; // 0.5 from power = 1.0
+    assert_decision(&finish(0, mn(1.0), f(interior_bits - 1)), interior_bits, interior_bits - 1, 1);
+    assert_decision(&finish(0, mn(1.0), f(interior_bits)), interior_bits, interior_bits, 0);
+    assert_decision(&finish(0, mn(1.0), f(interior_bits + 1)), interior_bits, interior_bits + 1, 0);
+
+    let floor_bits: u64 = 0x3fd6_6666_6666_6666; // 0.35 floor in mode 3
+    assert_decision(&finish(3, mn(10.0), f(floor_bits - 1)), floor_bits, floor_bits - 1, 1);
+    assert_decision(&finish(3, mn(10.0), f(floor_bits)), floor_bits, floor_bits, 0);
+    assert_decision(&finish(3, mn(10.0), f(floor_bits + 1)), floor_bits, floor_bits + 1, 0);
+
+    let ceil_bits: u64 = 0x3fef_5c28_f5c2_8f5c; // 0.98 ceiling in mode 3
+    assert_decision(&finish(3, mn(0.01), f(ceil_bits - 1)), ceil_bits, ceil_bits - 1, 1);
+    assert_decision(&finish(3, mn(0.01), f(ceil_bits)), ceil_bits, ceil_bits, 0);
+    assert_decision(&finish(3, mn(0.01), f(ceil_bits + 1)), ceil_bits, ceil_bits + 1, 0);
+
+    // Out-of-range draws clamp to [0, 1] before strict comparison.
+    assert_decision(&finish(0, mn(1.0), mn(-2.0)), interior_bits, 0x0000_0000_0000_0000, 1);
+    assert_decision(&finish(3, mn(0.01), mn(2.0)), ceil_bits, 0x3ff0_0000_0000_0000, 0);
+}
+
+#[test]
+fn clamp_negative_large_and_reversed_endpoints() {
+    // Standard ordered range with negative and large values.
+    assert_eq!(clamp(mn(-5.0), mn(-2.0), mn(3.0)).to_bits(), mn(-2.0).to_bits());
+    assert_eq!(clamp(mn(-0.5), mn(-2.0), mn(3.0)).to_bits(), mn(-0.5).to_bits());
+    assert_eq!(clamp(mn(1_000_000.0), mn(-2.0), mn(3.0)).to_bits(), mn(3.0).to_bits());
+    assert_eq!(clamp(mn(-1_000_000.0), mn(-10.0), mn(-1.0)).to_bits(), mn(-10.0).to_bits());
+    assert_eq!(clamp(mn(0.0), mn(-10.0), mn(-1.0)).to_bits(), mn(-1.0).to_bits());
+
+    // Reversed endpoints: max(low, min(high, x)) yields low for every finite x when low > high.
+    let low = mn(0.8);
+    let high = mn(0.2);
+    assert_eq!(clamp(mn(-10.0), low, high).to_bits(), low.to_bits());
+    assert_eq!(clamp(mn(0.1), low, high).to_bits(), low.to_bits());
+    assert_eq!(clamp(mn(0.5), low, high).to_bits(), low.to_bits());
+    assert_eq!(clamp(mn(0.9), low, high).to_bits(), low.to_bits());
+    assert_eq!(clamp(mn(1_000_000.0), low, high).to_bits(), low.to_bits());
+
+    // Equal endpoints collapse to that endpoint.
+    assert_eq!(clamp(mn(-5.0), mn(0.5), mn(0.5)).to_bits(), 0x3fe0_0000_0000_0000);
+    assert_eq!(clamp(mn(5.0), mn(0.5), mn(0.5)).to_bits(), 0x3fe0_0000_0000_0000);
+}
+
+#[test]
+fn random_unit_supplied_clamp_vs_unclamped_generated_near_one() {
+    let cap_bits: u64 = 0x3fef_ffff_ff76_8fa1; // 0.999999999 = 999999999 / 1000000000
+    let near_one_bits: u64 = 0x3fef_ffff_ffbb_47d0; // 0.9999999995 (between cap and 1.0)
+    let below_one_max_bits: u64 = 0x3fef_ffff_ffff_ffff; // largest binary64 strictly below 1.0
+
+    // Supplied branch (supplied = 1): clamps value to [0, 0.999999999], ignores generated, used = 0.
+    assert_unit(&random_unit(1, mn(-2.0), mn(0.42)), 0x0000_0000_0000_0000, 0);
+    assert_unit(&random_unit(1, mn(0.0), mn(0.42)), 0x0000_0000_0000_0000, 0);
+    assert_unit(&random_unit(1, mn(0.5), mn(0.42)), 0x3fe0_0000_0000_0000, 0);
+    assert_unit(&random_unit(1, f(cap_bits), mn(0.42)), cap_bits, 0);
+    assert_unit(&random_unit(1, f(near_one_bits), mn(0.42)), cap_bits, 0);
+    assert_unit(&random_unit(1, mn(1.0), mn(0.42)), cap_bits, 0);
+    assert_unit(&random_unit(1, mn(2.0), mn(0.42)), cap_bits, 0);
+
+    // Generated branch (supplied = 0): returns generated WITHOUT the 0.999999999 clamp, used = 1.
+    assert_unit(&random_unit(0, mn(-2.0), mn(0.0)), 0x0000_0000_0000_0000, 1);
+    assert_unit(&random_unit(0, mn(0.25), f(near_one_bits)), near_one_bits, 1);
+    assert_unit(&random_unit(0, mn(0.25), f(below_one_max_bits)), below_one_max_bits, 1);
+
+    // Direct contrast on identical near-one value in both slots.
+    let s = random_unit(1, f(near_one_bits), f(near_one_bits));
+    let g = random_unit(0, f(near_one_bits), f(near_one_bits));
+    assert_unit(&s, cap_bits, 0);
+    assert_unit(&g, near_one_bits, 1);
+}
+
+#[test]
+fn native_power_and_coupled_prepare_powf_finish_transitions() {
+    // Exact algebraic native_power checks.
+    assert_eq!(native_power(1.0, 2.4).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(native_power(1.0, 1.35).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(native_power(4.0, 1.5).to_bits(), 0x4020_0000_0000_0000); // 8.0
+    assert_eq!(native_power(0.25, 1.5).to_bits(), 0x3fc0_0000_0000_0000); // 0.125
+
+    // Coupled transition 1: mode 0, hit=10, avoid=5 -> ratio=1.0, exp=2.4 -> power=1.0 -> chance=0.5.
+    // Convert prepared outputs via safe f64::from_bits(x.to_bits()).
+    let p_eq = prepare(0, mn(10.0), mn(5.0));
+    let pow_eq = native_power(
+        f64::from_bits(p_eq.ratio.to_bits()),
+        f64::from_bits(p_eq.exponent.to_bits()),
+    );
+    assert_eq!(pow_eq.to_bits(), 0x3ff0_0000_0000_0000);
+    let u_hit = random_unit(1, f(0x3fe0_0000_0000_0000 - 1), mn(0.9));
+    let u_miss = random_unit(0, mn(0.0), f(0x3fe0_0000_0000_0000));
+    assert_eq!(u_hit.used, 0);
+    assert_eq!(u_miss.used, 1);
+    assert_decision(
+        &finish(0, pow_eq, u_hit.value),
+        0x3fe0_0000_0000_0000,
+        0x3fe0_0000_0000_0000 - 1,
+        1,
+    );
+    assert_decision(
+        &finish(0, pow_eq, u_miss.value),
+        0x3fe0_0000_0000_0000,
+        0x3fe0_0000_0000_0000,
+        0,
+    );
+
+    // Coupled transition 2: mode 1, hit=10, avoid=37 -> ratio=4.0, exp=1.5 -> power=8.0.
+    // Mode 1 clips raw 1/9 to floor 0.25; feeding the same power into mode 0 leaves raw 1/9.
+    let p_m1 = prepare(1, mn(10.0), mn(37.0));
+    assert_prepared(
+        &p_m1,
+        mn(10.0).to_bits(),
+        mn(37.0).to_bits(),
+        0x4010_0000_0000_0000, // 4.0
+        0x3ff8_0000_0000_0000, // 1.5
+    );
+    let pow_m1 = native_power(
+        f64::from_bits(p_m1.ratio.to_bits()),
+        f64::from_bits(p_m1.exponent.to_bits()),
+    );
+    assert_eq!(pow_m1.to_bits(), 0x4020_0000_0000_0000); // 8.0
+    assert_decision(&finish(1, pow_m1, mn(0.2)), 0x3fd0_0000_0000_0000, mn(0.2).to_bits(), 1);
+    assert_decision(&finish(1, pow_m1, mn(0.25)), 0x3fd0_0000_0000_0000, mn(0.25).to_bits(), 0);
+    assert_decision(&finish(0, pow_m1, mn(0.2)), 0x3fbc_71c7_1c71_c71c, mn(0.2).to_bits(), 0);
+
+    // Coupled transition 3: non-integer ratio and non-integer exponent via actual .powf.
+    // Mode 0 (hit=7, avoid=3 -> ratio=8/7, exp=2.4): power > 1, chance strictly in (0.10, 0.50).
+    let p_nonint = prepare(0, mn(7.0), mn(3.0));
+    let pow_nonint = native_power(
+        f64::from_bits(p_nonint.ratio.to_bits()),
+        f64::from_bits(p_nonint.exponent.to_bits()),
+    );
+    assert!(pow_nonint > mn(1.0));
+    assert!(pow_nonint < mn(2.0));
+    let d_probe = finish(0, pow_nonint, mn(0.0));
+    let c_bits = d_probe.chance.to_bits();
+    assert!(d_probe.chance > mn(0.10));
+    assert!(d_probe.chance < mn(0.50));
+    assert_decision(&finish(0, pow_nonint, f(c_bits - 1)), c_bits, c_bits - 1, 1);
+    assert_decision(&finish(0, pow_nonint, f(c_bits)), c_bits, c_bits, 0);
+    assert_decision(&finish(0, pow_nonint, f(c_bits + 1)), c_bits, c_bits + 1, 0);
+
+    // Coupled transition 4: mode 3 high hit vs low avoid saturates ceiling 0.98 via actual .powf.
+    // hit=100, avoid=1 -> ratio=5/100=0.05, exp=1.35 -> power < 0.02 -> 1/(1+power) > 0.98.
+    let p_ceil = prepare(3, mn(100.0), mn(1.0));
+    let pow_ceil = native_power(
+        f64::from_bits(p_ceil.ratio.to_bits()),
+        f64::from_bits(p_ceil.exponent.to_bits()),
+    );
+    assert!(pow_ceil > mn(0.0));
+    assert!(pow_ceil < mn(0.02));
+    let ceil_bits: u64 = 0x3fef_5c28_f5c2_8f5c; // 0.98
+    assert_decision(&finish(3, pow_ceil, f(ceil_bits - 1)), ceil_bits, ceil_bits - 1, 1);
+    assert_decision(&finish(3, pow_ceil, f(ceil_bits)), ceil_bits, ceil_bits, 0);
+    // Mode 2 with the same small power saturates at 0.95 instead of 0.98.
+    assert_decision(&finish(2, pow_ceil, mn(0.96)), 0x3fee_6666_6666_6666, mn(0.96).to_bits(), 0);
+}
