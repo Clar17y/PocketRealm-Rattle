@@ -1,0 +1,74 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt, le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub chance : ℕ → ℕ → Float
+chance evasion level =
+    let delta = sub binary64 (fp evasion) (fp level) in
+    let raw = add binary64 (frac 1 2) (mul binary64 delta (frac 3 100)) in
+    greatest (frac 1 20) (least (frac 19 20) raw)
+
+abbrev pub outcome : Float → Float → ℕ
+outcome p draw = cond (le p draw) 0
+    (cond (le (frac 4 5) (div binary64 draw p)) 2 1)
+
+abbrev pub player_hp : ℕ → ℕ → ℕ
+player_hp code cap = cond (ltb code 1) 0 (cond (ltb code 2) 1
+    (max 1 (float_as_unsigned 32 (mul binary64 (fp cap) (frac 3 20)))))
+
+abbrev pub cost : ℕ → ℕ → ℕ
+cost code cap = cond (ltb code 1) cap 0
+
+abbrev pub loss : ℕ → ℕ → ℕ
+loss code gold =
+    let rate = cond (ltb code 1) (frac 3 10) (cond (ltb code 2) (frac 3 20) (frac 1 20)) in
+    float_as_unsigned 32 (mul binary64 (fp gold) rate)
+
+abbrev pub trace : ℕ → ℕ → ℕ
+trace code debit =
+    let prefix = cond (ltb 0 debit) 123 12 in
+    cond (ltb code 1) (prefix * 1000 + 567) (prefix * 10 + 4)
+
+abbrev pub minutes : ℕ → ℕ → Float
+minutes injury now = frac (now - injury) 60000
+
+abbrev pub gain : ℕ → Float → ℕ
+gain cap elapsed =
+    let raw = div binary64 (mul binary64 (fp cap) (mul binary64 elapsed (fp 1))) (fp 100) in
+    cond (le (fp 1) raw) (float_as_unsigned 32 raw) (cond (le (fp 1) elapsed) 1 0)
+
+abbrev pub current : ℕ → ℕ → ℕ → ℕ → ℕ
+current saved cap injury now = min cap (saved + gain cap (minutes injury now))
+
+abbrev pub status : ℕ → ℕ → ℕ → Float → ℕ
+status exists hp cap draw =
+    cond (ltb exists 1) 0 (cond (ltb hp cap)
+        (cond (lt (frac 3 10) draw) 2 3) 1)
+
+abbrev pub deleted : ℕ → ℕ
+deleted code = cond (ltb code 1) 0 (cond (ltb code 2) 1 0)
+
+abbrev pub used : ℕ → ℕ
+used code = cond (ltb code 2) 0 1
+
+abbrev pub returned : ℕ → ℕ → ℕ
+returned code hp = cond (ltb code 3) 0 hp
+
+abbrev pub score : ℕ → ℕ → ℕ → ℕ → Float
+score damage healing absorbed rounds =
+    let base = add binary64 (fp damage) (fp healing) in
+    let scaled = mul binary64 (fp absorbed) (frac 9 10) in
+    add binary64 (add binary64 base scaled) (mul binary64 (fp rounds) (fp 10))
