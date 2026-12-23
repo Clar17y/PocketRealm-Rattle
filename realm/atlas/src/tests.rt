@@ -1,0 +1,127 @@
+use super::{
+    Position, ALL_KNOWN, NO_RETURN, ZONE_COUNT, bit, cost, defeat, eligible, exit,
+    exit_chance, finish_exits, known, neighbors, plan, reveal_town, start, threshold,
+    town, valid, valid_known,
+};
+
+#[test]
+fn directed_graph_and_all_fares() {
+    let mut edges = 0u32;
+    for origin in 0..ZONE_COUNT {
+        let home = if origin >= 7 { 7 } else { 0 };
+        let p = Position { zone:origin, previous:NO_RETURN, home, known:ALL_KNOWN };
+        for target in 0..ZONE_COUNT {
+            let result = plan(p, target, true, 600);
+            if threshold(origin, target).is_none() {
+                assert!(result.is_err());
+                continue;
+            }
+            assert!(edges < 20);
+            edges += 1;
+            let price = if town(origin) { cost(target) } else { cost(origin) };
+            let trip = result.unwrap();
+            assert!(valid(trip.arrival));
+            assert_eq!(trip.arrival.zone, target);
+            assert_eq!(trip.arrival.previous, origin);
+            assert_eq!(trip.fare, price);
+            assert!(!trip.breadcrumb);
+            assert_eq!(trip.ambush_turns, if town(origin) { 0 } else { price });
+            assert!(price > 0);
+            assert_eq!(plan(p, target, true, price-1), Err("INSUFFICIENT_TURNS"));
+            let back = plan(trip.arrival, origin, true, 0).unwrap();
+            assert!(back.breadcrumb);
+            assert_eq!((back.fare, back.ambush_turns), (0, 0));
+            assert_eq!(back.arrival.previous, target);
+            assert_eq!(plan(back.arrival, target, true, 0).unwrap().arrival, trip.arrival);
+        }
+    }
+    assert_eq!(edges, 20);
+    assert_eq!(threshold(2, 6), Some(70));
+    assert_eq!(threshold(6, 2), Some(0));
+    assert_eq!(threshold(0, NO_RETURN), None);
+    assert_eq!(threshold(NO_RETURN, 0), None);
+}
+
+#[test]
+fn refusal_precedes_payment_and_breadcrumb() {
+    assert_eq!(bit(u32::MAX), 0);
+    assert_eq!(neighbors(11), 0);
+    assert!(!known(ALL_KNOWN, NO_RETURN));
+    for mask in [0, 1, 2, 3 | 16, 199 | 256, 2048 | 3, u32::MAX] {
+        assert!(!valid_known(mask));
+    }
+    let mut p = start();
+    assert!(valid(p));
+    assert_eq!(plan(p, 0, true, 600), Err("ALREADY_IN_ZONE"));
+    assert_eq!(plan(p, 11, true, 600), Err("INVALID_ZONE"));
+    assert_eq!(plan(p, u32::MAX, true, 600), Err("INVALID_ZONE"));
+    let first = plan(p, 1, true, 50).unwrap();
+    assert_eq!(defeat(first, 1, true), Err("INVALID_TURN"));
+    p = first.arrival;
+    assert_eq!(plan(p, 0, false, 0), Err("IS_RECOVERING"));
+    assert_eq!(plan(p, 2, true, 600), Err("ZONE_NOT_DISCOVERED"));
+    p.previous = 2;
+    assert_eq!(plan(p, 2, true, 600), Err("INVALID_STATE"));
+    p.known = ALL_KNOWN;
+    p.previous = 4;
+    assert_eq!(plan(p, 4, true, 600), Err("INVALID_STATE"));
+    p.previous = 0;
+    assert_eq!(plan(p, 4, true, 600), Err("NO_CONNECTION"));
+    p.home = 1;
+    assert!(!valid(p));
+    p.home = 0;
+    p.zone = 11;
+    assert!(!valid(p));
+}
+
+#[test]
+fn town_grants_only_on_arrival_and_abort_keeps_the_played_turn() {
+    // Millbrook, Forest Edge, Deep Forest, Plains and Thornwall.
+    let p = Position { zone:6, previous:2, home:0, known:199 };
+    let trip = plan(p, 7, true, 250).unwrap();
+    let frontier = Position { zone:7, previous:6, home:7, known:967 };
+    assert_eq!(trip.arrival, frontier);
+    assert_eq!(reveal_town(967, 7), 967);
+    assert_eq!(reveal_town(199, 6), 199);
+    assert_eq!(defeat(trip, 0, false), Err("INVALID_TURN"));
+    assert_eq!(defeat(trip, 251, true), Err("INVALID_TURN"));
+    assert_eq!(defeat(trip, 1, false), Ok((p, 249)));
+    assert_eq!(defeat(trip, 250, false), Ok((p, 0)));
+    let home = Position { zone:0, previous:NO_RETURN, home:0, known:199 };
+    assert_eq!(defeat(trip, 42, true), Ok((home, 208)));
+    let plain = plan(frontier, 6, true, 0).unwrap().arrival;
+    assert_eq!(plan(plain, 7, true, 0).unwrap().arrival, frontier);
+    let west = plan(plain, 2, true, 250).unwrap();
+    let ko = Position { zone:7, previous:NO_RETURN, home:7, known:967 };
+    assert_eq!(defeat(west, 250, true), Ok((ko, 0)));
+    assert_eq!(plan(ko, 6, true, 250).unwrap().fare, 250);
+}
+
+#[test]
+fn trigger_selection_and_completion_are_separate() {
+    assert!(exit_chance(1, 0, 3) < exit_chance(1, 29_999, 3));
+    assert_eq!(exit_chance(1, 30_000, 15).to_bits(), 0);
+    assert_eq!(eligible(1, 11_999, 3), 0);
+    assert_eq!(exit(1, 11_999, 3, 1000), (3, 1000));
+    assert_eq!(exit(1, 12_000, 3, 1000), (7, 2_678_429_223));
+    assert_eq!(exit(1, 17_999, 7, 1000), (7, 1000));
+    assert_eq!(exit(1, 18_000, 3, 1000), (11, 2_678_429_223));
+    assert_eq!(exit(1, 18_000, 3, 0), (7, 1_013_904_223));
+    assert_eq!(exit(1, 18_000, 3, 2_801_121_056), (7, 2_147_483_647));
+    assert_eq!(exit(1, 18_000, 3, 2_782_269_413), (11, 2_147_483_648));
+    assert_eq!(exit(1, 18_000, 11, 1000), (15, 2_678_429_223));
+    assert_eq!(exit(1, 30_000, 15, 123), (15, 123));
+    assert_eq!(eligible(2, 22_499, 7), 0);
+    assert_eq!(eligible(2, 22_500, 7), 16);
+    assert_eq!(eligible(2, 31_499, 7), 16);
+    assert_eq!(eligible(2, 31_500, 7), 80);
+    assert_eq!(eligible(3, 27_000, 11), 32);
+    assert_eq!(eligible(6, 30_000, 71), 128);
+    assert_eq!(eligible(8, 56_000, 967), 1024);
+    assert_eq!(finish_exits(2, 44_999, 45_000, 7), 87);
+    assert_eq!(finish_exits(2, 44_999, u32::MAX, 23), 87);
+    assert_eq!(finish_exits(2, 45_000, 45_001, 7), 7);
+    assert_eq!(finish_exits(2, 44_998, 44_999, 7), 7);
+    assert_eq!(finish_exits(7, 0, 1, 199), 199);
+    assert_eq!(exit(11, u32::MAX, 3, 0), (3, 0));
+}

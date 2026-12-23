@@ -1,0 +1,58 @@
+//! One independent request per line. No campaign access.
+#![dialect(Rust)]
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 10];
+    let mut n = 0;
+    for word in line.split_whitespace() {
+        if n == x.len() { return Err("extra field"); }
+        x[n] = word.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    let id = x[1];
+    match (x[0], n) {
+        (1, 2) if id < atlas::ZONE_COUNT => {
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                atlas::name(id), atlas::description(id), atlas::town(id) as u32,
+                atlas::difficulty(id), atlas::cost(id), atlas::turns_to_explore(id),
+                atlas::base_chance(id).to_bits(), atlas::max_crafting_level(id).unwrap_or(0),
+                atlas::neighbors(id)))
+        }
+        (2, 3) => Ok(format!("OK\t{}", atlas::threshold(id, x[2]).unwrap_or(101))),
+        (3, 10) if x[6] <= 1 && x[9] <= 2 => {
+            let p = atlas::Position { zone:id, previous:x[2], home:x[3], known:x[4] };
+            let trip = atlas::plan(p, x[5], x[6] == 1, x[7])?;
+            let (end, refund) = if x[9] == 0 && x[8] == 0 {
+                (trip.arrival, 0)
+            } else if x[9] != 0 {
+                atlas::defeat(trip, x[8], x[9] == 2)?
+            } else {
+                return Err("INVALID_TURN");
+            };
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", trip.fare, trip.breadcrumb as u32,
+                trip.ambush_turns, end.zone, end.previous, end.home, end.known, refund))
+        }
+        (4, 5) | (4, 6) => {
+            // Omitting the seed settles progress without a zone_exit hit.
+            let (mask, seed) = if n == 5 { (x[4], 0) } else { atlas::exit(id, x[2], x[4], x[5]) };
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                atlas::percent(id, x[2]).to_bits(), atlas::exit_base(id, x[4]).to_bits(),
+                atlas::exit_chance(id, x[2], x[4]).to_bits(), atlas::eligible(id, x[2], x[4]),
+                mask, seed, atlas::finish_exits(id, x[2], x[3], mask)))
+        }
+        (5, 2) => Ok(format!("OK\t{}", atlas::valid_known(id) as u32)),
+        _ => Err("unknown request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}
