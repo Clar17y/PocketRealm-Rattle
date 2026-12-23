@@ -119,7 +119,7 @@ fn at_key(
 }
 
 #[total]
-fn scaled(raw: u32, factor: F, floor: u32) -> u32
+pub fn scaled(raw: u32, factor: F, floor: u32) -> u32
     ensures exact { result ≡ specs.scaled raw factor floor }
     ensures floor_bound { floor ≤ result }
 {

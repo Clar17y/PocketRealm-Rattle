@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ
+from Rattle.spellbook.specs use Base, Row
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub earliest-size : ℕ → ℕ → RefValue (List Base) → ℕ
+earliest-size _ _ base = length base.now
+
+abbrev pub original-size : ℕ → RefValue (List Base) → MutValue (List Row) → ℕ
+original-size _ base _ = length base.now
+
+abbrev pub merge-size : ℕ → ℕ → ℕ → ℕ → ℕ → RefValue (List Base) → MutValue (List Row) → ℕ
+merge-size _ _ _ _ _ _ out = length out.old

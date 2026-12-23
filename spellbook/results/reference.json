@@ -1,0 +1,250 @@
+{
+  "rows": 20000,
+  "input": 168696,
+  "output": 296204,
+  "rawZero": 14554,
+  "duplicates": 46157,
+  "wins": 5238,
+  "generated": 193457,
+  "preserved": 15745,
+  "changes": 16376,
+  "checksum": 31003674559398,
+  "longest": 178,
+  "byPrefix": [
+    1891,
+    1836,
+    1815,
+    1750,
+    1878,
+    1823,
+    1843,
+    1779,
+    1794,
+    1793,
+    1798
+  ],
+  "examples": {
+    "unchanged": {
+      "id": 1,
+      "k": 0,
+      "base": [
+        [
+          7,
+          90
+        ],
+        [
+          2,
+          13
+        ],
+        [
+          0,
+          17
+        ],
+        [
+          2,
+          99
+        ],
+        [
+          101,
+          42
+        ],
+        [
+          1,
+          30
+        ]
+      ],
+      "result": [
+        7,
+        1,
+        90,
+        2,
+        2,
+        13,
+        0,
+        3,
+        17,
+        2,
+        4,
+        99,
+        101,
+        5,
+        42,
+        1,
+        6,
+        30
+      ],
+      "count": 6
+    },
+    "weak": {
+      "id": 2,
+      "k": 1,
+      "base": [
+        [
+          7,
+          90
+        ],
+        [
+          2,
+          13
+        ],
+        [
+          0,
+          17
+        ],
+        [
+          2,
+          99
+        ],
+        [
+          101,
+          42
+        ],
+        [
+          1,
+          30
+        ]
+      ],
+      "result": [
+        1,
+        6,
+        30,
+        2,
+        2,
+        13,
+        7,
+        1,
+        90,
+        101,
+        5,
+        42
+      ],
+      "count": 4
+    },
+    "spectral": {
+      "id": 3,
+      "k": 10,
+      "base": [
+        [
+          7,
+          90
+        ],
+        [
+          2,
+          13
+        ],
+        [
+          0,
+          17
+        ],
+        [
+          2,
+          99
+        ],
+        [
+          101,
+          42
+        ],
+        [
+          1,
+          30
+        ]
+      ],
+      "result": [
+        1,
+        6,
+        30,
+        2,
+        0,
+        4,
+        4,
+        0,
+        4,
+        6,
+        0,
+        4,
+        7,
+        1,
+        90,
+        8,
+        0,
+        4
+      ],
+      "count": 53
+    }
+  },
+  "combats": {
+    "dedupe": [
+      {
+        "sourceRounds": [
+          1,
+          1
+        ],
+        "slots": [
+          "mob_spell_spark"
+        ],
+        "kind": "heal_self",
+        "draws": 14,
+        "outcome": "defeat",
+        "rounds": 3,
+        "hp": [
+          0,
+          14
+        ]
+      },
+      {
+        "sourceRounds": [
+          1
+        ],
+        "slots": [
+          "mob_spell_spark"
+        ],
+        "kind": "damage_spell",
+        "draws": 14,
+        "outcome": "victory",
+        "rounds": 2,
+        "hp": [
+          8,
+          0
+        ]
+      }
+    ],
+    "sort": [
+      {
+        "sourceRounds": [
+          2,
+          1
+        ],
+        "slots": [
+          "mob_spell_spark",
+          "mob_spell_spark"
+        ],
+        "kind": "heal_self",
+        "draws": 14,
+        "outcome": "defeat",
+        "rounds": 3,
+        "hp": [
+          0,
+          14
+        ]
+      },
+      {
+        "sourceRounds": [
+          1,
+          2
+        ],
+        "slots": [
+          "mob_spell_spark",
+          "mob_spell_spark"
+        ],
+        "kind": "damage_spell",
+        "draws": 14,
+        "outcome": "victory",
+        "rounds": 2,
+        "hp": [
+          8,
+          0
+        ]
+      }
+    ]
+  }
+}
