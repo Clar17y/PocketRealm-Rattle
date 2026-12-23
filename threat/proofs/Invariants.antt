@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.threat.crate.given use first-given, winner-given
+from Rattle.threat.specs use find, choose
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub first {𝓁} : first-given {𝓁, _}
+first = record {
+  loop-x = λ now.
+    (now.seen + length now.x-iterator ≡ length now.ids.now)
+    × (now.found ≤ now.seen)
+    × (find now.player now.seen now.found now.x-iterator ≡ find now.player 0 0 now.ids.now);
+}
+
+abbrev pub winner {𝓁} : winner-given {𝓁, _}
+winner = record {
+  loop-x = λ now.
+    (now.seen + length now.x-iterator ≡ length now.scores.now)
+    × (now.found ≤ now.seen)
+    × (choose now.seen now.best now.found now.x-iterator ≡ choose 0 0 0 now.scores.now);
+}

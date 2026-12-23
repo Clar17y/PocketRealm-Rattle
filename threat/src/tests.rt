@@ -1,0 +1,372 @@
+use super::{Entry, Step, first, fresh, priority, transition, winner};
+
+const TAUNT_OFFSET: u64 = 17_179_869_184;
+const MAX_HALF: u64 = 17_179_869_183;
+const MAX_PRIORITY: u64 = 34_359_738_368;
+
+fn assert_entry(e: &Entry, player: u32, half: u32, timer: u32) {
+    assert_eq!(e.player, player);
+    assert_eq!(e.half, half);
+    assert_eq!(e.timer, timer);
+}
+
+fn assert_step(s: &Step, updated: u64, duration: u32, ticked: u64, left: u32) {
+    assert_eq!(s.updated, updated);
+    assert_eq!(s.duration, duration);
+    assert_eq!(s.ticked, ticked);
+    assert_eq!(s.left, left);
+}
+
+fn checked_u32(v: u64) -> u32 {
+    assert!(v <= 4_294_967_295);
+    v as u32
+}
+
+fn apply_entry(e: &Entry, matched: u32, action: u32, amount: u32) -> (Step, Entry)
+    ensures updated_bound { result.0.updated < 17179869184 }
+    ensures ticked_bound { result.0.ticked < 17179869184 }
+{
+    let s = transition(e.half, e.timer, matched, action, amount);
+    let next = Entry {
+        player: e.player,
+        half: checked_u32(s.ticked),
+        timer: s.left,
+    };
+    (s, next)
+}
+
+#[test]
+fn fresh_initializes_player_and_zeros() {
+    assert_entry(&fresh(0), 0, 0, 0);
+    assert_entry(&fresh(1), 1, 0, 0);
+    assert_entry(&fresh(42), 42, 0, 0);
+    assert_entry(&fresh(u32::MAX), u32::MAX, 0, 0);
+}
+
+#[test]
+fn first_empty_absent_duplicates_and_extremes() {
+    let empty: [u32; 0] = [];
+    assert_eq!(first(&empty, 1), 0);
+    assert_eq!(first(&empty, 0), 0);
+
+    let single = [7u32];
+    assert_eq!(first(&single, 7), 1);
+    assert_eq!(first(&single, 8), 0);
+
+    let dups = [7u32, 3, 7, 3, 7, 9];
+    assert_eq!(first(&dups, 7), 1);
+    assert_eq!(first(&dups, 3), 2);
+    assert_eq!(first(&dups, 9), 6);
+    assert_eq!(first(&dups, 5), 0);
+
+    let extremes = [u32::MAX, 0, u32::MAX, 0, 1];
+    assert_eq!(first(&extremes, u32::MAX), 1);
+    assert_eq!(first(&extremes, 0), 2);
+    assert_eq!(first(&extremes, 1), 5);
+    assert_eq!(first(&extremes, 2), 0);
+}
+
+#[test]
+fn winner_empty_zeros_ties_and_large_scores() {
+    let empty: [u64; 0] = [];
+    assert_eq!(winner(&empty), 0);
+
+    let all_dead = [0u64, 0, 0, 0];
+    assert_eq!(winner(&all_dead), 0);
+
+    let single_live = [0u64, 1, 0];
+    assert_eq!(winner(&single_live), 2);
+
+    // Equal maxima select the earliest 1-based row.
+    let all_equal = [5u64, 5, 5];
+    assert_eq!(winner(&all_equal), 1);
+
+    let tie_middle = [0u64, 10, 10, 9, 10];
+    assert_eq!(winner(&tie_middle), 2);
+
+    let ascending = [1u64, 2, 3, 4];
+    assert_eq!(winner(&ascending), 4);
+
+    let descending = [4u64, 3, 2, 1];
+    assert_eq!(winner(&descending), 1);
+
+    // Large u64 scores including priority bounds and u64::MAX.
+    let huge = [
+        0u64,
+        TAUNT_OFFSET,
+        TAUNT_OFFSET + 1,
+        MAX_PRIORITY,
+        u64::MAX - 1,
+        u64::MAX,
+        u64::MAX,
+    ];
+    assert_eq!(winner(&huge), 6);
+}
+
+#[test]
+fn transition_unmatched_actions_odd_heals_and_max_damage() {
+    // Unmatched ignores damage/heal/taunt but still ticks and expires timer == 1.
+    assert_step(&transition(500, 1, 0, 1, 999), 500, 1, 0, 0);
+    assert_step(&transition(1500, 1, 0, 3, 5), 1500, 1, 500, 0);
+    assert_step(&transition(1500, 0, 0, 3, 5), 1500, 0, 1500, 0);
+    assert_step(&transition(1500, 3, 0, 2, 77), 1500, 3, 1500, 2);
+
+    // No-op (action = 0) retains fields and ticks.
+    assert_step(&transition(999, 1, 1, 0, 123), 999, 1, 0, 0);
+    assert_step(&transition(1000, 1, 1, 0, 123), 1000, 1, 0, 0);
+    assert_step(&transition(1001, 1, 1, 0, 123), 1001, 1, 1, 0);
+    assert_step(&transition(1001, 0, 1, 0, 123), 1001, 0, 1001, 0);
+
+    // Odd heals (action = 2) preserve exact half-units.
+    let h1 = transition(0, 0, 1, 2, 1);
+    assert_step(&h1, 1, 0, 1, 0);
+    let h2 = transition(checked_u32(h1.ticked), h1.left, 1, 2, 3);
+    assert_step(&h2, 4, 0, 4, 0);
+    let h3 = transition(checked_u32(h2.ticked), h2.left, 1, 2, 5);
+    assert_step(&h3, 9, 0, 9, 0);
+
+    // Damage (action = 1) doubles amount without 32-bit overflow.
+    assert_step(&transition(10, 0, 1, 1, 25), 60, 0, 60, 0);
+    assert_step(
+        &transition(u32::MAX, 0, 1, 1, u32::MAX),
+        12_884_901_885,
+        0,
+        12_884_901_885,
+        0,
+    );
+    assert_step(
+        &transition(u32::MAX, 1, 1, 1, u32::MAX),
+        12_884_901_885,
+        1,
+        12_884_900_885,
+        0,
+    );
+    assert_step(
+        &transition(u32::MAX, 0, 1, 2, u32::MAX),
+        8_589_934_590,
+        0,
+        8_589_934_590,
+        0,
+    );
+
+    // Taunt (action = 3) with duration 0, 1, and 2.
+    // Duration 0 still adds 1000 and does NOT expire on tick even if prior timer was 1.
+    assert_step(&transition(0, 0, 1, 3, 0), 1000, 0, 1000, 0);
+    assert_step(&transition(500, 1, 1, 3, 0), 1500, 0, 1500, 0);
+
+    // Duration 1 adds 1000 then immediately expires on tick, removing 1000.
+    assert_step(&transition(0, 0, 1, 3, 1), 1000, 1, 0, 0);
+    assert_step(&transition(350, 0, 1, 3, 1), 1350, 1, 350, 0);
+
+    // Duration 2 adds 1000 and ticks to left = 1 without removing 1000 yet.
+    assert_step(&transition(350, 0, 1, 3, 2), 1350, 2, 1350, 1);
+}
+
+#[test]
+fn priority_partition_and_wide_selection() {
+    // Non-live always scores 0 regardless of half and timer.
+    assert_eq!(priority(0, 0, 0), 0);
+    assert_eq!(priority(MAX_HALF, 0, 0), 0);
+    assert_eq!(priority(MAX_HALF, u32::MAX, 0), 0);
+
+    // Live non-taunter occupies [1, 2^34].
+    assert_eq!(priority(0, 0, 1), 1);
+    assert_eq!(priority(MAX_HALF, 0, 1), TAUNT_OFFSET);
+
+    // Live taunter occupies (2^34, 2^35].
+    assert_eq!(priority(0, 1, 1), TAUNT_OFFSET + 1);
+    assert_eq!(priority(MAX_HALF, u32::MAX, 1), MAX_PRIORITY);
+
+    // Maximum u32 damage row vs zero-threat live taunter vs dead taunter.
+    let huge = transition(u32::MAX, 0, 1, 1, u32::MAX);
+    let taunter = transition(0, 0, 1, 3, 2);
+    let scores_both_live = [
+        priority(huge.updated, huge.duration, 1),
+        priority(taunter.updated, taunter.duration, 1),
+    ];
+    assert_eq!(winner(&scores_both_live), 2);
+
+    // Once taunter dies, huge non-taunter takes target.
+    let scores_taunter_dead = [
+        priority(huge.updated, huge.duration, 1),
+        priority(taunter.updated, taunter.duration, 0),
+    ];
+    assert_eq!(winner(&scores_taunter_dead), 1);
+}
+
+#[test]
+fn coupled_double_duration2_taunt_vs_single_taunt() {
+    // Player 10 starts at half=200, Player 20 has steady half=600.
+    let ids = [10u32, 20];
+
+    // Branch A: single duration-2 taunt on round 1, then tick-only on round 2.
+    let a0 = Entry { player: 10, half: 200, timer: 0 };
+    let b0 = Entry { player: 20, half: 600, timer: 0 };
+
+    let before = [
+        priority(a0.half as u64, a0.timer, 1),
+        priority(b0.half as u64, b0.timer, 1),
+    ];
+    assert_eq!(winner(&before), 2);
+
+    let idx1 = first(&ids, 10);
+    assert_eq!(idx1, 1);
+    let (sa1, a1) = apply_entry(&a0, 1, 3, 2);
+    let (sb1, b1) = apply_entry(&b0, 0, 3, 2);
+    assert_step(&sa1, 1200, 2, 1200, 1);
+    assert_step(&sb1, 600, 0, 600, 0);
+
+    // After action and after tick of round 1, player 10 leads via active taunt.
+    let after1 = [
+        priority(sa1.updated, sa1.duration, 1),
+        priority(sb1.updated, sb1.duration, 1),
+    ];
+    let ticked1 = [
+        priority(sa1.ticked, sa1.left, 1),
+        priority(sb1.ticked, sb1.left, 1),
+    ];
+    assert_eq!(winner(&after1), 1);
+    assert_eq!(winner(&ticked1), 1);
+
+    // Round 2 (single taunt): no-op tick expires player 10 back to 200 -> player 20 retakes target.
+    let (sa2_single, a2_single) = apply_entry(&a1, 0, 0, 0);
+    let (sb2_single, _b2_single) = apply_entry(&b1, 0, 0, 0);
+    assert_step(&sa2_single, 1200, 1, 200, 0);
+    assert_entry(&a2_single, 10, 200, 0);
+    let after2_single = [
+        priority(sa2_single.updated, sa2_single.duration, 1),
+        priority(sb2_single.updated, sb2_single.duration, 1),
+    ];
+    let ticked2_single = [
+        priority(sa2_single.ticked, sa2_single.left, 1),
+        priority(sb2_single.ticked, sb2_single.left, 1),
+    ];
+    assert_eq!(winner(&after2_single), 1);
+    assert_eq!(winner(&ticked2_single), 2);
+
+    // Branch B: second duration-2 taunt on round 2 refreshes timer and adds another 1000.
+    let (sa2_ref, a2_ref) = apply_entry(&a1, 1, 3, 2);
+    let (sb2_ref, b2_ref) = apply_entry(&b1, 0, 3, 2);
+    assert_step(&sa2_ref, 2200, 2, 2200, 1);
+    assert_entry(&a2_ref, 10, 2200, 1);
+    let ticked2_ref = [
+        priority(sa2_ref.ticked, sa2_ref.left, 1),
+        priority(sb2_ref.ticked, sb2_ref.left, 1),
+    ];
+    assert_eq!(winner(&ticked2_ref), 1);
+
+    // Round 3 (double taunt): expiry removes only 1000 -> player 10 keeps 1200 and still beats 600.
+    let (sa3_ref, a3_ref) = apply_entry(&a2_ref, 0, 0, 0);
+    let (sb3_ref, _b3_ref) = apply_entry(&b2_ref, 0, 0, 0);
+    assert_step(&sa3_ref, 2200, 1, 1200, 0);
+    assert_entry(&a3_ref, 10, 1200, 0);
+    let ticked3_ref = [
+        priority(sa3_ref.ticked, sa3_ref.left, 1),
+        priority(sb3_ref.ticked, sb3_ref.left, 1),
+    ];
+    assert_eq!(winner(&ticked3_ref), 1);
+}
+
+#[test]
+fn coupled_duplicates_absent_actor_changing_alive_and_ties() {
+    // Table with duplicate player 10 at rows 1 and 3 (0-based indices 0 and 2).
+    let ids = [10u32, 20, 10, 30];
+    let r0 = fresh(10);
+    let r1 = fresh(20);
+    let r2 = fresh(10);
+    let r3 = fresh(30);
+
+    // Absent actor 99 matches no row (first returns 0) and leaves table unchanged.
+    let idx_absent = first(&ids, 99);
+    assert_eq!(idx_absent, 0);
+    let (s0_abs, r0) = apply_entry(&r0, if idx_absent == 1 { 1 } else { 0 }, 1, 50);
+    assert_step(&s0_abs, 0, 0, 0, 0);
+
+    // Round 1: player 20 performs odd heal 3 -> half = 3.
+    let idx_20 = first(&ids, 20);
+    assert_eq!(idx_20, 2);
+    let (s1_heal, r1) = apply_entry(&r1, if idx_20 == 2 { 1 } else { 0 }, 2, 3);
+    assert_step(&s1_heal, 3, 0, 3, 0);
+
+    // Round 2: player 10 performs duration-1 taunt. Only first matching row (index 1) is updated!
+    let idx_10 = first(&ids, 10);
+    assert_eq!(idx_10, 1);
+    let (s0_t, r0) = apply_entry(&r0, if idx_10 == 1 { 1 } else { 0 }, 3, 1);
+    let (s1_t, r1) = apply_entry(&r1, if idx_10 == 2 { 1 } else { 0 }, 3, 1);
+    let (s2_t, r2) = apply_entry(&r2, if idx_10 == 3 { 1 } else { 0 }, 3, 1);
+    let (s3_t, r3) = apply_entry(&r3, if idx_10 == 4 { 1 } else { 0 }, 3, 1);
+    assert_step(&s0_t, 1000, 1, 0, 0);
+    assert_step(&s2_t, 0, 0, 0, 0);
+
+    // Read immediately after action with everyone alive: row 1 (player 10) wins via taunt.
+    let after_all_alive = [
+        priority(s0_t.updated, s0_t.duration, 1),
+        priority(s1_t.updated, s1_t.duration, 1),
+        priority(s2_t.updated, s2_t.duration, 1),
+        priority(s3_t.updated, s3_t.duration, 1),
+    ];
+    assert_eq!(winner(&after_all_alive), 1);
+
+    // Read immediately after action with player 10 dead (both duplicate rows 1 and 3 non-live):
+    // row 2 (player 20, half=3) wins.
+    let after_p10_dead = [
+        priority(s0_t.updated, s0_t.duration, 0),
+        priority(s1_t.updated, s1_t.duration, 1),
+        priority(s2_t.updated, s2_t.duration, 0),
+        priority(s3_t.updated, s3_t.duration, 1),
+    ];
+    assert_eq!(winner(&after_p10_dead), 2);
+
+    // After tick, player 10 revives (all alive again): taunt expired even while dead -> half=0,
+    // so player 20 (row 2, half=3) wins over player 10 (row 1, half=0).
+    let ticked_all_alive = [
+        priority(s0_t.ticked, s0_t.left, 1),
+        priority(s1_t.ticked, s1_t.left, 1),
+        priority(s2_t.ticked, s2_t.left, 1),
+        priority(s3_t.ticked, s3_t.left, 1),
+    ];
+    assert_eq!(winner(&ticked_all_alive), 2);
+
+    // Round 3: player 30 gets damage 1 (half=2) then odd heal 1 (half=3), tying player 20!
+    let idx_30 = first(&ids, 30);
+    assert_eq!(idx_30, 4);
+    let (_, r3) = apply_entry(&r3, 1, 1, 1);
+    let (_, r3) = apply_entry(&r3, 1, 2, 1);
+    assert_entry(&r3, 30, 3, 0);
+
+    // Tie at half=3 between row 2 (player 20) and row 4 (player 30): earliest row 2 wins.
+    let tie_both_alive = [
+        priority(r0.half as u64, r0.timer, 1),
+        priority(r1.half as u64, r1.timer, 1),
+        priority(r2.half as u64, r2.timer, 1),
+        priority(r3.half as u64, r3.timer, 1),
+    ];
+    assert_eq!(winner(&tie_both_alive), 2);
+
+    // When player 20 dies, row 4 (player 30, half=3) wins.
+    let tie_p20_dead = [
+        priority(r0.half as u64, r0.timer, 1),
+        priority(r1.half as u64, r1.timer, 0),
+        priority(r2.half as u64, r2.timer, 1),
+        priority(r3.half as u64, r3.timer, 1),
+    ];
+    assert_eq!(winner(&tie_p20_dead), 4);
+
+    // When both 20 and 30 die, duplicate rows 1 and 3 (both player 10, half=0) tie -> earliest row 1.
+    let only_p10_alive = [
+        priority(r0.half as u64, r0.timer, 1),
+        priority(r1.half as u64, r1.timer, 0),
+        priority(r2.half as u64, r2.timer, 1),
+        priority(r3.half as u64, r3.timer, 0),
+    ];
+    assert_eq!(winner(&only_p10_alive), 1);
+
+    // When everyone is dead, winner returns 0.
+    let none_alive = [
+        priority(r0.half as u64, r0.timer, 0),
+        priority(r1.half as u64, r1.timer, 0),
+        priority(r2.half as u64, r2.timer, 0),
+        priority(r3.half as u64, r3.timer, 0),
+    ];
+    assert_eq!(winner(&none_alive), 0);
+}
