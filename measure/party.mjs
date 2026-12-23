@@ -35,4 +35,5 @@ const source = pinned(fileURLToPath(new URL('../game/',import.meta.url)),{
   './raidRoundResolver/outcomePhases':'outcome', '../raidMobPhase':'npc', '../potionSelection':'selection',
 });
 export const {resolveRaidRound} = await import(source.urls.raid);
+export const {checkPhaseTransition} = await import(source.urls.player);
 source.close();
