@@ -1,0 +1,47 @@
+{
+  "sources": {
+    "duel/replay/src/main.rt": "6cbdca532df1e92eae4edd6862ac032a72306ab42d5a4d917dd3810abcf20dbd",
+    "duel/bench.mjs": "a976be3834b1d06235b0ef428a1ef828436290c96cd6cef4baeffcfa7bfe808b",
+    "duel/bench.rs": "6332c874c657a41eefb8c1cb0139f5d03a1c12b66c3f6aa523da0b2630870f5e",
+    "bridge/stage.py": "686b8dab8c04833c2abb4e731fe6a77f40b81d8388ffdbd535dcb63085a88126",
+    "bridge/worker.rs": "7a1e49b7473c3650740a0c921898eb05a7156397ddc6f2c94e4f76f8d8d87e37",
+    "bridge/worker.rt": "d0ae44d4996e1cc2396fe8739b0331c6a7f3b7169d13110710675531537b6885",
+    "duel/replay/BUILD.bazel": "b19ae6b165ba10638607136e2ca31b49354c73bfcf3053e50cb162ff4f05078c",
+    "duel/replay/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "duel/grids.sha256": "9dde3f7dd4785d0221d2486cf89bdde9fb56f6ce38d7f3990a919e1388e242c7",
+    "bridge/BUILD.bazel": "85ba93874532f022560dc8aea26d9de86b9b2e05edd25394eaa528c6d8e44d00",
+    "bridge/src/lib.rt": "cc3454262207f8e3ffc81e87847f5b362dddef6f24bef64d640ea563be12534f",
+    "bridge/specs/Lib.antt": "d9d521531e880880d96b82e1e445cb3783b2dce3a82456289b5c5ed347da91a4",
+    "bridge/proofs/Lib.antt": "1b10e289cf92b833b99cfd7fec3f8149520c8b3dbf0366cc9a0abae6d1a8b5fe",
+    "duel/BUILD.bazel": "81762add94976c60b75e850b2e96aac2a6cb502683a0390cd395f853420b6770",
+    "duel/src/lib.rt": "863b5acb1b337c9d027384803fb47e071dd464ccede616a2435e39e299010311",
+    "duel/specs/Lib.antt": "42d9933f3eb4a8469babcfbea2c4a2e5ee7307bfc845eba32df010e8a25e7faa",
+    "duel/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "damage/BUILD.bazel": "6fc4eb07e7958a8dc3102650c690c1539390182dbf7fc1b87d53ff1fca665a54",
+    "damage/src/lib.rt": "0a963bd93bce8735ea5a4582ed570276b9c5f0a06f44a5c0787b670986ab8212",
+    "damage/specs/Lib.antt": "8f94e09b9eadce62fc48a2f3ea458b3d47248a4f67e52e568925468a377ce9c5",
+    "damage/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "actions/BUILD.bazel": "895849009f19c5d2f3a715aabafd2c5ae2bfb5493a75f8910335c532d40c844a",
+    "actions/src/lib.rt": "582bee989cbdedc655612b03dcc2161466534761492716f1e45868a0148dc1f5",
+    "actions/specs/Lib.antt": "8c6ba87c2fd045e1a51f9e9cf63e66b4d6521c4407da42ce3dda388e4b2dd2c2",
+    "actions/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "actions/proofs/Invariants.antt": "3f450326292a1a7f8d6c846566c794128dca7b1d2f473c7ef8b5beffec8f245b"
+  },
+  "rattle_build_ns": 17344562304,
+  "rust_build_ns": 619581198,
+  "rust_flags": [
+    "--edition=2021",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "target-cpu=x86-64-v3"
+  ],
+  "rustc": "rustc 1.99.0-nightly (d453bdd8f 2026-08-14)",
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "outputs": {
+    "rattle": "1b374733c34c2d35e6301f0a690877bb21869c00dae584e5f3bbad9e90897b25",
+    "rattle.verdict": "1b374733c34c2d35e6301f0a690877bb21869c00dae584e5f3bbad9e90897b25",
+    "rust": "f1e6f0f045699cc3227204fb57563d0070b94a5ee55e29d8b945a05cfd9587e0",
+    "numeric.mjs": "6dfa86c93fa11dcd4385da016cb9765e2eda29823da8915b1b8db6915a749974"
+  }
+}
