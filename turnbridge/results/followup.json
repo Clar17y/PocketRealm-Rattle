@@ -1,0 +1,24 @@
+{
+  "accrual": {
+    "binary_sha256": "1d9ace758c969a3205bf0ca684d61debd0278c482be96f2f65081511b43dd1d9",
+    "rejected": 11,
+    "damaged": 44,
+    "wall_s": 200.77
+  },
+  "positions": {
+    "runs": 18,
+    "samples_per_run": 64,
+    "warmups": 5,
+    "cpu_affinity": [
+      14,
+      15
+    ],
+    "sha256": "e61dcc0d78bd4c69ee74f7468b15c7c38c785ee5094e8dcd3c08e472bfd0ac35"
+  },
+  "source_sha256": {
+    "accrual/src/lib.rt": "51472cab57f25d1e2801353a06e2752792be8d2859da13054178d2654a72be07",
+    "turnbridge/positions.py": "28f5cd39d7a8aaf4f0a79075a91bc6efb8abff5648962ac6bac07aa026e22c16",
+    "turnbridge/benchmark.mjs": "ef6ff8db99b3ec4af2ad5bfeb3797affa9d49262ca39b107b00ab18ff62eee74",
+    "turnbridge/timing.py": "46a3be0373a2e4be54a40239357ba0e618d21c6e79af4bb34e9f4bfc2dca5329"
+  }
+}
