@@ -1,0 +1,26 @@
+{
+  "initial_kernel_commit": "2919eda53717bc14e73aa759c42e38a242cb5c3b",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 616.101,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 87.904,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 422.853,
+  "earlier_attempts": [
+    {"library_s": 33.69, "outcome": "test helper bit offsets and call preconditions unproved"},
+    {"link_s": 18.99, "outcome": "parser failed to expose its range guarantees"}
+  ],
+  "library_s": 13.98,
+  "tests_s": 19.92,
+  "link_s": 17.38,
+  "supplement_tests_links_replays_s": 42.48,
+  "link_peak_kib": 1404352,
+  "action_us": {
+    "library_theorem": 3567535,
+    "test_theorem": 4168359,
+    "replay_theorem": 5709924,
+    "verdict": 5304636
+  },
+  "kernel_sha256": "0fc6323dc05eb3d0718e54e6cd72dd464cd31760c771bc8df7149a1591cf760c",
+  "binary_sha256": "a82bfcda00b7cb6e0cfb0ac92d463fda4b6ba28e0cc677b1bf7a64358ed21dcf"
+}

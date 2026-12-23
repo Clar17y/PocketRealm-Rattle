@@ -27,6 +27,7 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Hit probabilities](accuracy/README.md) | The native power operation passed its proof and changed 24 hit chances. Nineteen separating inputs lie on the pinned Node random grid. [Report](accuracy/results/REPORT.md) |
 | [Exploration and previews](exploration/README.md) | A 9.52% exit preview can accompany an 86.74% simulation probability. Skipping an exit draw can change the next turn. [Report](exploration/results/REPORT.md) |
 | [Spawn tiers and selection](spawns/README.md) | The same roll can choose tier three in direct combat and tier one in an ambush. A zero weight can still win. [Report](spawns/results/REPORT.md) |
+| [Monster prefixes](prefixes/README.md) | Applying an event before a prefix can leave 76 HP instead of 77. The same order change can affect generated spells. [Report](prefixes/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

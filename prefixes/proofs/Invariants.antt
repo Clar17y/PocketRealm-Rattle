@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌
+from Rattle.prefixes.crate.given use find_round-given
+from Rattle.prefixes.specs use find as spec_find
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub find_round {𝓁} : find_round-given {𝓁, _}
+find_round = record {
+  loop-r = λ now.
+    (spec_find now.q now.seen now.r-iterator ≡ spec_find now.q 0 now.rounds.now)
+    × (now.seen + length now.r-iterator ≡ length now.rounds.now);
+}
