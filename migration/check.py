@@ -123,8 +123,6 @@ GROUPS = [
      "Gross amount on accepted virtual wagers. Includes the original stake."),
     ("Bounded", "roulette", "isWinningBet",
      "Membership on valid decoded selections with a supplied result from zero through 36."),
-    ("Partial", "roulette", "validateBet",
-     "Amount and layout reasons are checked on decoded fields. JavaScript string parsing and numeric classification remain in the caller."),
     ("Bounded", "accrual", "calculateAccruedTurns",
      "Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt."),
     ("Bounded", "accrual", "isValidTurnAmount",
@@ -147,6 +145,8 @@ GROUPS = [
      "Full ordered positions and binary64 weights for up to 4,096 mobs and 64 configured keys, plus the travel pick and original fallback position. Object copying and identity are replay evidence."),
     ("Bounded", "windows", "getWindowsPerDay",
      "Two 12-hour windows per day, category caps, complete ordered reset and XP credit traces for two skills with shared boost uses. The service split is observed."),
+    ("Bounded", "bets", "validateBet",
+     "All validation reasons from kind code, raw binary64 amount and up to 32 UTF-16 units, including numeric token conversion, layout and precedence. The HTTP string field itself has no length limit."),
 ]
 
 
