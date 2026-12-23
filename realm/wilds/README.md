@@ -8,7 +8,7 @@ Hunt spends 50 turns to fight one of eleven creatures using your adventurer's ow
 
 1. Recover and rest in Millbrook. For your first trip, aim for 125 health. Take a Minor Health Potion if you have one.
 2. Travel to Forest Edge and open **Hunt**. A Field Mouse has eight base HP. The prefix is rolled when you fight, so the mouse you meet can be tougher.
-3. The unarmed character uses Light Attack until too tired, then defends. Open individual rounds to see both attacks. The bestiary keeps a kill count for each creature and variant.
+3. The character uses Light Attack until too tired, then defends. Open individual rounds to see both attacks. The bestiary keeps a kill count for each creature and variant.
 4. A win gives Melee and character XP subject to the usual efficiency window. Use the same Inventory to find loot and drink a health potion between fights. Return to town to sell the five additional materials or craft with ore, logs, sage and gems.
 
 You can escape a defeat wounded or cleanly. A knockout costs 30% of your gold, rounds the loss down and sends you home. Recovery costs 125 turns. An injured enemy can return with some of its health restored. A 100-round draw still costs 50 turns but leaves the stored resource pools alone.
@@ -17,7 +17,7 @@ You can escape a defeat wounded or cleanly. A knockout costs 30% of your gold, r
 
 Use the same private directory and keep a backup with the server stopped. Earlier PR1, PR2 and PR3 files remain readable. The first accepted hunt opens PR4. It records the Melee clock, loot, per-species injuries and bestiary, and enough information to rebuild the last encounter. An old form cannot charge the same fight a second time. Older executables cannot open the new format.
 
-This release supports direct fights with the default unarmed template. It is still a local single-character game. Random journeys, further regions, equipment loadouts, network accounts and shared world state remain separate work.
+The original measurements here used the default unarmed template. The local game now includes [random journeys](../trail/README.md) and [individual equipment](../kit/README.md). Further regions, network accounts and shared world state remain separate work.
 
 ## Reproduce
 
