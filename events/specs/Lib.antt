@@ -1,0 +1,73 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away, toward_positive
+from RattleIeee.Compare use eq, lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub resource_match : ℕ → ℕ → ℕ
+resource_match resource current = cond (ltb 0 resource) (cond (eqb resource current) 1 0) 0
+
+abbrev pub applies : ℕ → ℕ → ℕ → ℕ → ℕ
+applies family resource who what =
+    cond (ltb 0 family)
+        (cond (ltb 0 who) (cond (eqb family who) 1 0) (resource_match resource what))
+        (cond (ltb 0 resource) (resource_match resource what) 1)
+
+abbrev pub update : ℕ → Float → ℕ → Float
+update channel prior code =
+    let tag = code / 1001 in
+    let value = frac (code % 1001) 100 in
+    cond (eqb tag (2 * channel + 1)) (mul binary64 prior (add binary64 (fp 1) value))
+        (cond (eqb tag (2 * channel + 2))
+            (mul binary64 prior (greatest (frac 1 10) (sub binary64 (fp 1) value))) prior)
+
+abbrev pub accumulate : ℕ → Float → List ℕ → Float
+accumulate _ state [] = state
+accumulate channel state (code ∷ rest) = accumulate channel (update channel state code) rest
+
+abbrev pub identity : Float → Float → ℕ
+identity hp damage = cond (eq hp (fp 1)) (cond (eq damage (fp 1)) 1 0) 0
+
+abbrev pub apply : ℕ → ℕ → Float → ℕ
+apply same value multiplier =
+    let scaled = mul binary64 (fp value) (greatest (frac 1 10) multiplier) in
+    cond (ltb 0 same) value (max 1 (float_as_unsigned 32 (to_whole ties_away binary64 scaled)))
+
+abbrev pub cost : Float → Float
+cost event = cond (lt event (fp 1)) (to_whole toward_positive binary64 (div binary64 (fp 30) event)) (fp 30)
+
+abbrev pub actions : ℕ → ℕ → Float → Float → ℕ
+actions turns capacity per_action event =
+    min (float_as_unsigned 32 (div binary64 (fp turns) (cost event)))
+        (float_as_unsigned 32 (to_whole toward_positive binary64 (div binary64 (fp capacity) per_action)))
+
+abbrev pub active : ℕ → ℕ
+active n = cond (ltb 0 n) 1 0
+
+abbrev pub unit_cost : Float → ℕ
+unit_cost event = float_as_unsigned 32 (cost event)
+
+abbrev pub unclamped : ℕ → Float → ℕ
+unclamped n per_action = cond (ltb 0 n)
+    (max 1 (float_as_unsigned 32 (mul binary64 (fp n) per_action))) 0
+
+abbrev pub quantity : ℕ → ℕ → Float → ℕ
+quantity n raw event =
+    cond (ltb 0 n) (cond (lt (fp 1) event)
+        (max 1 (float_as_unsigned 32 (mul binary64 (fp raw) event))) raw) 0
+
+abbrev pub depleted : ℕ → ℕ → ℕ → ℕ
+depleted n capacity quantity =
+    cond (ltb 0 n) (cond (ltb quantity capacity) 0 1) 0
