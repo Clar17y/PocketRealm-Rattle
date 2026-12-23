@@ -1,0 +1,23 @@
+# PocketRealm on one local server
+
+This is the first playable slice of the pinned [game](https://github.com/Clar17y/PocketRealm/tree/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31). Run the game rules, server, save handling and HTML rendering in a Rattle executable. A browser supplies the display and submits forms. There is one synthetic adventurer in a trusted private directory. Use a loopback listener, no external connections, no third-party accounts and no real player data.
+
+## Changes to a saved game
+
+A form carries the unsigned 32-bit revision the player saw. Before accepting any change, check the current revision and all game rules. Charge the quoted cost only if the balance covers it. Reject stale submissions even when the same action is affordable twice. Revision zero is valid. Refuse every change at 4,294,967,295. A successful submission advances exactly once. A refusal leaves all saved bytes and timestamps untouched. A view may show passive regeneration without persisting it.
+
+Build and validate the entire next state and the response before comparing the saved bytes and attempting replacement. Keep exclusive ownership of the directory during play. Never interpret a malformed save as a new game. If another write wins, discard the plan. After a write may have taken effect, a failed response must not cause the action to run again. A player can reload the saved revision. File locking, persistence, time, network failure and browser rendering require integration tests.
+
+The [revision rule](gate/specs/Lib.antt) combines a submitted revision, the current revision and a Boolean eligibility word. Status 1 means stale, 2 means exhausted and 3 means ineligible, in that order of precedence. Status zero alone permits the next revision. The proof covers this decision. It does not imply that the operating system made a save durable.
+
+## Rest and recovery
+
+Follow the [turn bank](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/turnBankService.ts), [HP service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/hpService.ts) and [resource service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/resourceService.ts). Use the [existing bank](../bank/CONTRACT.md) and [resource](../resources/CONTRACT.md) rules. Fix an active season, no guild, zero equipment bonuses, vitality five and melee, ranged, evasion and magic levels one. This gives integral HP healing, maximum HP 125, stamina 103 and mana 53. Avoid assuming how a database would store a fractional HP value. A synthetic entitlement may expire. A stored grant above the current cap displays at the cap and stays stored until a successful turn write.
+
+Read each pool at its own elapsed time. Use nonnegative intervals up to 31,536,000,999 ms. Fail explicitly on a clock outside this local range. There is a separate signed-time [investigation](../accrual/README.md). For a positive request through 95,042 turns, combined rest heals each non-full pool with the same requested amount and charges the **maximum** number of turns used by any one pool. A combined rest updates all three pool timestamps. A single stamina or mana rest changes only that pool and its timestamp. A full selected pool, fully rested character, insufficient turns, stale form or invalid request is a refusal. Recovery is required before combined rest when knocked out. Recovery costs the saved recovery amount and returns the character to floor(maximum HP / 4), without altering the other two pools. No guild tax applies.
+
+## Training
+
+The [training service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/trainingService.ts) allows a simulated fight against a known opponent in town. Use the [checked battle](../battle/CONTRACT.md) and a bounded training roster. Use its battle-specific stats and recorded draw model. They are separate from the resting adventurer. Offer real choices of slots and opponents, show the completed rounds, and preserve the previous fight for replay across a restart. The displayed replay consumes no fresh draws. Enforce the game's 60-second cooldown at submission and across reloads. A simulated fight does not spend banked turns or alter the adventurer’s health, inventory or rewards.
+
+Training uses a synthetic bestiary and fixed combat profiles. This slice does not establish full combat stat construction, bestiary discovery, account login, multiplayer behavior or the external database and event services of the published game. Additional actions need their own source checks.
