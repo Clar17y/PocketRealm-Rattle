@@ -1,0 +1,23 @@
+{
+  "initial_kernel_commit": "150b59b45d8e491554ea8561c2f6b9274b857a08",
+  "simplification_commit": "9404a548e5067e7edbe0394161c8138d59eb20f9",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 462.926,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 82.335,
+  "first_failure": "Coupled test helpers did not expose the bounds required by priority",
+  "first_attempt_s": 17.69,
+  "original_library_s": 16.49,
+  "original_tests_s": 19.69,
+  "final_library_s": 16.15,
+  "final_tests_s": 17.37,
+  "link_s": 15.95,
+  "link_peak_kib": 1388388,
+  "final_action_us": {
+    "library_theorem": 3331171,
+    "test_theorem": 4195051,
+    "verdict": 5235991
+  },
+  "kernel_sha256": "11900d864d4d83da20b68193fcab34bd3ac050682f6737b46f5f43929493f290",
+  "binary_sha256": "0f0ba95f9319325c469f7279cef7e58c6fcd39a06781ce24ae32e2abc8af7ab2"
+}

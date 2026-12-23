@@ -1,0 +1,101 @@
+{
+  "single": 10008,
+  "layouts": 50000,
+  "quarters": 6,
+  "sites": 50000,
+  "masks": 393226,
+  "layoutCount": 332,
+  "checksum": 378906151,
+  "linkedUsed": 533825,
+  "maxMobs": 20,
+  "changed": 16164,
+  "flags": {
+    "mini": 5844,
+    "replaced": 607,
+    "earlierMoved": 9218,
+    "finalFull": 5694,
+    "belowTwo": 0
+  },
+  "examples": {
+    "clearThenReplace": {
+      "id": 1,
+      "row": [
+        4,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "draw": 0,
+      "output": [
+        5,
+        12,
+        0,
+        1,
+        1,
+        2
+      ]
+    },
+    "emptyFinal": {
+      "id": 2,
+      "row": [
+        3,
+        2,
+        1,
+        0,
+        0,
+        3
+      ],
+      "draw": 0,
+      "output": [
+        4,
+        7,
+        0,
+        3,
+        0,
+        3
+      ]
+    },
+    "bossOverwritesElite": {
+      "id": 3,
+      "row": [
+        3,
+        1,
+        0,
+        2,
+        0,
+        4
+      ],
+      "draw": 0,
+      "output": [
+        4,
+        2,
+        4,
+        0,
+        1,
+        1
+      ]
+    },
+    "emptySite": {
+      "id": 4,
+      "row": [
+        4,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "draw": 0,
+      "output": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  }
+}

@@ -20,6 +20,8 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [After combat](escape/README.md) | A one-HP rounding difference can consume another enemy draw. [Report and timings](escape/results/REPORT.md) |
 | [World events and gathering](events/README.md) | A bonus can exceed node capacity after clipping. Reordering penalties can cost another turn. [Report](events/results/REPORT.md) |
 | [Encounter chests](chests/README.md) | A successful recipe test can still lead to an advanced item when all recipes are known. [Report](chests/results/REPORT.md) |
+| [Encounter layouts and roles](roles/README.md) | The elite count can be right even when the wrong rooms hold those elites. [Report](roles/results/REPORT.md) |
+| [Threat and taunts](threat/README.md) | Restoring scores without timers can change the boss’s next target and keep the bonus after expiry. [Report](threat/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

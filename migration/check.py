@@ -67,6 +67,14 @@ GROUPS = [
      "Resolved mob stats, ordered yield effects encoded as integer percentages 0–1,000, and turn costs. Object identity and service calls are replayed separately."),
     ("Bounded", "chests", "getChestAdvancedItemChanceForRoomCount getChestMaterialRollRangeForEncounterSize getChestMaterialRollRangeForRoomCount getChestRarityForEncounterSize getChestRarityForRoomCount getChestRecipeChanceForEncounterSize getChestRecipeChanceForRoomCount getUpgradedChestSize rollChestMaterialRolls rollChestMaterialRollsByRoomCount rollEncounterChestRecipeDrop",
      "Legacy and room-based tables, bounded callback values and recorded counts. Actual loot granting is excluded."),
+    ("Bounded", "roles", "generateRoomAssignments",
+     "Three fixed size definitions and recorded draws below one."),
+    ("Bounded", "roles", "rollNormalExplorationMobRole",
+     "Default 0.05 elite chance and one recorded draw below one."),
+    ("Partial", "roles", "assignEncounterRolesToRooms",
+     "Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay."),
+    ("Bounded", "threat", "initThreatTable addDamageThreat addHealThreat applyTaunt getSingleTarget tickTaunts",
+     "Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof."),
 ]
 
 

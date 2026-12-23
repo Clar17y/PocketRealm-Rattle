@@ -1,0 +1,96 @@
+{
+  "coverage": {
+    "single": 10008,
+    "layout": 50000,
+    "quarters": 6,
+    "site": 50000,
+    "mask": 393226
+  },
+  "mismatches": 0,
+  "distinct_layouts": 332,
+  "linked_draws": 533825,
+  "sensitivity": {
+    "skip-empty": 32535,
+    "copy-single": 463,
+    "no-quota": 1537,
+    "no-move": 229682
+  },
+  "examples": {
+    "copy-single": {
+      "row": 1,
+      "expected": [
+        5,
+        12,
+        0,
+        1,
+        1,
+        2
+      ],
+      "altered": [
+        5,
+        9,
+        0,
+        1,
+        1,
+        2
+      ]
+    },
+    "no-quota": {
+      "row": 1,
+      "expected": [
+        5,
+        12,
+        0,
+        1,
+        1,
+        2
+      ],
+      "altered": [
+        5,
+        8,
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    "skip-empty": {
+      "row": 2,
+      "expected": [
+        4,
+        7,
+        0,
+        3,
+        0,
+        3
+      ],
+      "altered": [
+        4,
+        3,
+        0,
+        2,
+        0,
+        2
+      ]
+    },
+    "no-move": {
+      "row": 153,
+      "expected": [
+        4,
+        6,
+        0,
+        0,
+        2,
+        2
+      ],
+      "altered": [
+        4,
+        3,
+        0,
+        1,
+        1,
+        2
+      ]
+    }
+  }
+}

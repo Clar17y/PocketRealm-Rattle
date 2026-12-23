@@ -1,0 +1,128 @@
+{
+  "party": 100000,
+  "directed": 43010,
+  "table": 8209,
+  "checksum": 305691475425967,
+  "duplicates": 21505,
+  "missing": 24518,
+  "nullTargets": 9895,
+  "refreshing": 13058,
+  "oddHeals": 8293,
+  "expired": 119565,
+  "switchedAfterAction": 49599,
+  "switchedOnTick": 54720,
+  "aboveU32": 2561,
+  "nonIntegral": 163765,
+  "replay": {
+    "retained": [
+      {
+        "target": "A",
+        "score": 500,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 0,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 0,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 0,
+        "timer": 0,
+        "healed": 0
+      }
+    ],
+    "rebuilt": [
+      {
+        "target": "A",
+        "score": 500,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 500,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 500,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 500,
+        "timer": 0,
+        "healed": 0
+      }
+    ],
+    "refreshed": [
+      {
+        "target": "A",
+        "score": 500,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 1000,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 500,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "B",
+        "score": 500,
+        "timer": 0,
+        "healed": 0
+      }
+    ],
+    "refreshedRebuilt": [
+      {
+        "target": "A",
+        "score": 500,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 1000,
+        "timer": 1,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 1000,
+        "timer": 0,
+        "healed": 0
+      },
+      {
+        "target": "A",
+        "score": 1000,
+        "timer": 0,
+        "healed": 0
+      }
+    ],
+    "oddHeal": {
+      "target": "A",
+      "score": 0.5,
+      "timer": 0,
+      "healed": 1
+    }
+  }
+}
