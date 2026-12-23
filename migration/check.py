@@ -15,7 +15,7 @@ GROUPS = [
     ("Bounded", "regen", "calculateCurrentTurns calculateTimeToCapMs",
      "Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths."),
     ("Bounded", "bank", "calculateTurnProgress",
-     "Raw fractional carry in successful write proposals, including a newly full bank."),
+     "Raw fractional carry in successful write proposals, including a newly full bank. See also [signed-time progress](../accrual/README.md)."),
     ("Partial", "raid", "resolveRaidRound",
      "Checked one-on-one configuration and [two-player potion fallback replay](../support/results/REPORT.md). General raid composition remains open."),
     ("Bounded", "inventory", "getBackpackSlots getInventoryCapacity",
@@ -137,6 +137,10 @@ GROUPS = [
      "Membership on valid decoded selections with a supplied result from zero through 36."),
     ("Partial", "roulette", "validateBet",
      "Amount and layout reasons are checked on decoded fields. JavaScript string parsing and numeric classification remain in the caller."),
+    ("Bounded", "accrual", "calculateAccruedTurns",
+     "Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt."),
+    ("Bounded", "accrual", "isValidTurnAmount",
+     "Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints."),
 ]
 
 

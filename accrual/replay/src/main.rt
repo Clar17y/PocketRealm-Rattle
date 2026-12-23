@@ -1,0 +1,199 @@
+//! Checked replay and benchmark adapter for signed millisecond accrual and amount validity.
+use accrual::{accrue, valid, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 200_000;
+const MAX_ELAPSED: u64 = 31_536_000_999;
+const MAX_RATE: f64 = 1000.0;
+const MAX_AMOUNT: f64 = 9_007_199_254_740_992.0;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
+
+#[derive(Drop)]
+struct Request {
+    elapsed: u64,
+    rate: F,
+    backward: u32,
+    carry: u32,
+    ghost valid: { (backward ≤ 1) × (elapsed ≤ 31536000999) × (carry < 100) },
+}
+
+#[derive(Drop)]
+struct Outcome {
+    credit: u64,
+    debt: u64,
+    progress: u64,
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    check_digits(raw);
+    let value = raw.parse::<u32>().unwrap();
+    assert!(value <= max);
+    value
+}
+
+fn parse_u64(raw: &str) -> u64 {
+    check_digits(raw);
+    raw.parse::<u64>().unwrap()
+}
+
+fn parse_elapsed(raw: &str) -> u64
+    ensures { result ≤ 31536000999 }
+{
+    let value = parse_u64(raw);
+    assert!(value <= MAX_ELAPSED);
+    value
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn parse_rate(raw: &str) -> F {
+    let bits = canonical(parse_u64(raw));
+    assert!(bits <= MAX_RATE.to_bits());
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_signed_float(raw: &str, limit: f64) -> F {
+    let bits = parse_u64(raw);
+    let abs = bits & ABS_MASK;
+    assert!(abs <= limit.to_bits());
+    F::new(f64::from_bits(if abs == 0 { 0 } else { bits }))
+}
+
+fn parse_time(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let backward = parse_u32(fields.next().unwrap(), 1);
+    let elapsed = parse_elapsed(fields.next().unwrap());
+    let carry = parse_u32(fields.next().unwrap(), 99);
+    let rate = parse_rate(fields.next().unwrap());
+    assert!(fields.next().is_none());
+    Request { elapsed, rate, backward, carry }
+}
+
+fn compute(r: &Request) -> Outcome {
+    let res = accrue(r.backward, r.elapsed, r.carry, r.rate);
+    Outcome { credit: res.credit, debt: res.debt, progress: res.progress }
+}
+
+fn write_time<W: Write>(out: &mut W, id: usize, r: &Outcome) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}", id, r.credit, r.debt, r.progress)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        match mode {
+            "time" => write_time(&mut out, id, &compute(&parse_time(id, &line)))?,
+            "rate" => {
+                let mut fields = line.split('\t');
+                assert!(parse_usize(fields.next().unwrap()) == id);
+                let rate = parse_rate(fields.next().unwrap());
+                assert!(fields.next().is_none());
+                let res = accrue(0, 1000, 0, rate);
+                writeln!(out, "{}\t{}", id, res.scaled)?;
+            }
+            "valid" => {
+                let mut fields = line.split('\t');
+                assert!(parse_usize(fields.next().unwrap()) == id);
+                let amount = parse_signed_float(fields.next().unwrap(), MAX_AMOUNT);
+                let low = parse_signed_float(fields.next().unwrap(), MAX_AMOUNT);
+                let high = parse_signed_float(fields.next().unwrap(), MAX_AMOUNT);
+                assert!(fields.next().is_none());
+                writeln!(out, "{}\t{}", id, valid(amount, low, high))?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Outcome]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn checksum(output: &[Outcome]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.credit).wrapping_add(r.debt).wrapping_add(r.progress);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    for (i, line) in BufReader::new(File::open("time.in")?).lines().enumerate() {
+        rows.push(parse_time(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Outcome { credit: u64::MAX, debt: u64::MAX, progress: u64::MAX });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("time.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_time(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        "time" | "valid" | "rate" => replay(mode.as_str()),
+        _ => panic!("Unknown mode"),
+    }
+}

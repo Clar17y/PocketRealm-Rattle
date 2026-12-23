@@ -1,0 +1,258 @@
+{
+  "time": 200000,
+  "validations": 100000,
+  "rates": 300000,
+  "negative": 87632,
+  "positive": 83101,
+  "zero": 29267,
+  "backward": 100303,
+  "checksum": 316772886148198,
+  "valid": 46970,
+  "service": [
+    {
+      "tier": 0,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 0,
+      "code": 3,
+      "receipt": null
+    },
+    {
+      "tier": 0,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": -1,
+        "after": 0,
+        "progress": 0,
+        "wait": 64800000
+      }
+    },
+    {
+      "tier": 0,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 0,
+      "code": 3,
+      "receipt": null
+    },
+    {
+      "tier": 0,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 0,
+        "after": 1,
+        "progress": 0,
+        "wait": 64799000
+      }
+    },
+    {
+      "tier": 0,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 0,
+      "code": 0,
+      "receipt": {
+        "before": 99,
+        "after": 98,
+        "progress": 0,
+        "wait": 64702000
+      }
+    },
+    {
+      "tier": 0,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 99,
+        "after": 100,
+        "progress": 0,
+        "wait": 64700000
+      }
+    },
+    {
+      "tier": 0,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 0,
+      "code": 0,
+      "receipt": {
+        "before": 100,
+        "after": 99,
+        "progress": 0,
+        "wait": 64701000
+      }
+    },
+    {
+      "tier": 0,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 100,
+        "after": 101,
+        "progress": 0,
+        "wait": 64699000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 0,
+      "code": 3,
+      "receipt": null
+    },
+    {
+      "tier": 1,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": -2,
+        "after": -1,
+        "progress": 90,
+        "wait": 86401000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 0,
+      "code": 3,
+      "receipt": null
+    },
+    {
+      "tier": 1,
+      "stored": 0,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 0,
+        "after": 1,
+        "progress": 0,
+        "wait": 86400000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 0,
+      "code": 0,
+      "receipt": {
+        "before": 98,
+        "after": 97,
+        "progress": 90,
+        "wait": 86311000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": -1,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 98,
+        "after": 99,
+        "progress": 90,
+        "wait": 86310000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 0,
+      "code": 0,
+      "receipt": {
+        "before": 100,
+        "after": 99,
+        "progress": 0,
+        "wait": 86310000
+      }
+    },
+    {
+      "tier": 1,
+      "stored": 100,
+      "carry": 0,
+      "elapsed": 0,
+      "refund": 1,
+      "code": 0,
+      "receipt": {
+        "before": 100,
+        "after": 101,
+        "progress": 0,
+        "wait": 86309000
+      }
+    }
+  ],
+  "boundary": [
+    [
+      "NaN",
+      "0",
+      "1",
+      false
+    ],
+    [
+      "Infinity",
+      "0",
+      "Infinity",
+      false
+    ],
+    [
+      "-Infinity",
+      "-Infinity",
+      "0",
+      false
+    ],
+    [
+      "1",
+      "-Infinity",
+      "Infinity",
+      true
+    ],
+    [
+      "1",
+      "0",
+      "NaN",
+      false
+    ],
+    [
+      "-0",
+      "0",
+      "0",
+      true
+    ]
+  ],
+  "attempts": 192,
+  "written": 161,
+  "negativeWrites": 7
+}

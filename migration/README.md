@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 113 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Bounded | 115 | A checked rule covers the stated numerical behavior on a declared domain. |
 | Partial | 18 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 5 | No dedicated port is recorded for this name. |
+| Open | 3 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -74,9 +74,10 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [resources/staminaCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/resources/staminaCalculator.ts) | [Bounded](../resources/README.md) | `calculateCurrentStamina`, `calculateMaxStamina`, `calculateStaminaRegenPerRound`, `calculateStaminaRegenPerSecond`, `calculateStaminaRestHealPerTurn`, `calculateStaminaRestHealing` | Stamina pool and rest with floored average level. |
 | [skills/xpCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/skills/xpCalculator.ts) | [Bounded](../progression/README.md) | `applyXpGain`, `calculateCharacterXpGain`, `calculateEfficiency`, `characterLevelFromXp`, `getWindowCap`, `getWindowIndex`, `levelFromXp`, `shouldResetWindowCap`, `xpForLevel`, `xpToNextLevel` | Resolved categories, local hour, elapsed reset and grant fields. Derived flags are checked in the fixture. |
 | [skills/xpCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/skills/xpCalculator.ts) | [Observed](../progression/README.md) | `getWindowsPerDay` | The reference asserts two windows. There is no separately checked function for this constant. |
-| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | Open | `calculateAccruedTurns`, `isValidTurnAmount` | — |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../accrual/README.md) | `calculateAccruedTurns` | Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../regen/README.md) | `calculateCurrentTurns`, `calculateTimeToCapMs` | Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths. |
-| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../bank/README.md) | `calculateTurnProgress` | Raw fractional carry in successful write proposals, including a newly full bank. |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../bank/README.md) | `calculateTurnProgress` | Raw fractional carry in successful write proposals, including a newly full bank. See also [signed-time progress](../accrual/README.md). |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../accrual/README.md) | `isValidTurnAmount` | Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../README.md) | `spendTurns` | Positive u32 cost and u32 displayed balance. |
 | [utils/math.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/utils/math.ts) | [Bounded](../accuracy/README.md) | `clamp`, `randomUnit` | Finite limits, normalized zero and an explicit presence flag. The caller classifies missing or nonfinite values and supplies generated draws. |
 
