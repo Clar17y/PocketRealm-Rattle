@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+pub payout_bound : (amount mult : ℕ) → amount ≤ 1000 → mult ≤ 36 → amount * mult ≤ 36000
+payout_bound amount mult amount_le mult_le =
+    let prod : amount * mult ≤ 1000 * 36 = mul-le-mul amount_le mult_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, payout_bound)

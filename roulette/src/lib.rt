@@ -1,0 +1,393 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Drop)]
+pub struct Settlement {
+    pub reason: u32,
+    pub color: u32,
+    pub won: u32,
+    pub payout: u32,
+}
+
+#[derive(Drop)]
+pub struct Admission {
+    pub reason: u32,
+    pub balance: u32,
+}
+
+#[total]
+pub fn spin(draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.spin draw }
+{
+    let slots: MaybeNan<f64> = FloatCast::cast(37u32);
+    let product: MaybeNan<f64> = draw * slots;
+    FloatCast::cast(product)
+}
+
+#[total]
+pub fn color(n: u32) -> u32
+    ensures exact { result ≡ specs.color n }
+    ensures bound { result ≤ 2 }
+{
+    let odd = n % 2 == 1;
+    let first: u32 = if odd { 1 } else { 2 };
+    let second: u32 = if odd { 2 } else { 1 };
+    if n == 0 {
+        0
+    } else if n < 11 {
+        first
+    } else if n < 19 {
+        second
+    } else if n < 29 {
+        first
+    } else {
+        second
+    }
+}
+
+#[total]
+fn check_pair(x: u32, y: u32) -> u32
+    requires { x ≤ 37 }
+    requires { y ≤ 37 }
+    ensures exact { result ≡ specs.pair x y }
+    ensures bound { result ≤ 5 }
+{
+    if 36 < y {
+        5
+    } else if x == 0 {
+        if y == 0 {
+            5
+        } else if y < 4 {
+            0
+        } else {
+            5
+        }
+    } else if y == x + 3 {
+        0
+    } else if y == x + 1 {
+        if x % 3 == 0 { 5 } else { 0 }
+    } else {
+        5
+    }
+}
+
+#[total]
+fn check_square(a: u32, b: u32, c: u32, d: u32) -> u32
+    ensures exact { result ≡ specs.square a b c d }
+    ensures bound { result ≤ 9 }
+{
+    if 32 < a {
+        9
+    } else if a % 3 == 0 {
+        9
+    } else if b == a + 1 {
+        if c == a + 3 {
+            if d == a + 4 { 0 } else { 9 }
+        } else {
+            9
+        }
+    } else {
+        9
+    }
+}
+
+#[total]
+fn check_corner(a: u32, b: u32, c: u32, d: u32) -> u32
+    ensures exact { result ≡ specs.corner a b c d }
+    ensures bound { result ≤ 9 }
+{
+    let x = a.min(b);
+    let y = a.max(b);
+    let z = c.min(d);
+    let w = c.max(d);
+    let i = x.max(z);
+    let j = y.min(w);
+    check_square(x.min(z), i.min(j), i.max(j), y.max(w))
+}
+
+#[total]
+fn check_band(a: u32, err: u32) -> u32
+    requires { err ≤ 10 }
+    ensures exact { result ≡ specs.band a err }
+    ensures bound { result ≤ err }
+{
+    if a == 0 {
+        err
+    } else if a < 4 {
+        0
+    } else {
+        err
+    }
+}
+
+#[total]
+fn check_value(kind: u32, shape: u32, a: u32, b: u32, c: u32, d: u32) -> u32
+    requires { a ≤ 37 }
+    requires { b ≤ 37 }
+    ensures exact { result ≡ specs.value kind shape a b c d }
+    ensures bound { result ≤ 10 }
+{
+    if kind == 0 {
+        if a < 37 { 0 } else { 3 }
+    } else if kind == 1 {
+        if shape == 0 {
+            4
+        } else {
+            check_pair(a.min(b), a.max(b))
+        }
+    } else if kind < 6 {
+        0
+    } else if kind == 6 {
+        check_band(a, 6)
+    } else if kind == 7 {
+        check_band(a, 7)
+    } else if kind == 8 {
+        if shape == 0 {
+            8
+        } else {
+            check_corner(a, b, c, d)
+        }
+    } else {
+        10
+    }
+}
+
+#[total]
+fn check_reason(amount: u32, integer: u32, error: u32) -> u32
+    requires { error ≤ 10 }
+    ensures exact { result ≡ specs.reason amount integer error }
+    ensures bound { result ≤ 10 }
+    ensures accepted_amount { result ≡ 0 → (1 ≤ amount) × (amount ≤ 1000) }
+{
+    if integer == 0 || amount == 0 {
+        1
+    } else if 1000 < amount {
+        2
+    } else {
+        error
+    }
+}
+
+#[total]
+pub fn validate(
+    kind: u32,
+    amount: u32,
+    integer: u32,
+    shape: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+) -> u32
+    requires kind_bounds { kind ≤ 9 }
+    requires amount_bounds { amount ≤ 1001 }
+    requires integer_bounds { integer ≤ 1 }
+    requires shape_bounds { shape ≤ 1 }
+    requires a_bounds { a ≤ 37 }
+    requires b_bounds { b ≤ 37 }
+    requires c_bounds { c ≤ 37 }
+    requires d_bounds { d ≤ 37 }
+    ensures exact { result ≡ specs.reason amount integer (specs.value kind shape a b c d) }
+    ensures bound { result ≤ 10 }
+    ensures accepted_amount { result ≡ 0 → (1 ≤ amount) × (amount ≤ 1000) }
+{
+    let error = check_value(kind, shape, a, b, c, d);
+    check_reason(amount, integer, error)
+}
+
+#[total]
+fn check_includes(kind: u32, a: u32, b: u32, c: u32, d: u32, n: u32, slot_color: u32) -> u32
+    requires { n ≤ 36 }
+    requires { slot_color ≡ specs.color n }
+    ensures exact { result ≡ specs.includes kind a b c d n }
+    ensures bound { result ≤ 1 }
+{
+    let aa = a == n;
+    let ab: u32 = if aa {
+        1
+    } else if b == n {
+        1
+    } else {
+        0
+    };
+    if kind == 0 {
+        if aa { 1 } else { 0 }
+    } else if kind == 1 {
+        ab
+    } else if kind == 8 {
+        if c == n {
+            1
+        } else if d == n {
+            1
+        } else {
+            ab
+        }
+    } else if n == 0 {
+        0
+    } else if kind == 2 {
+        if slot_color == 1 { 1 } else { 0 }
+    } else if kind == 3 {
+        if slot_color == 2 { 1 } else { 0 }
+    } else if kind == 4 {
+        n % 2
+    } else if kind == 5 {
+        if n % 2 == 0 { 1 } else { 0 }
+    } else if kind == 6 {
+        if 1 + (n - 1) / 12 == a { 1 } else { 0 }
+    } else if kind == 7 {
+        if 1 + (n - 1) % 3 == a { 1 } else { 0 }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_factor(kind: u32) -> u32
+    ensures exact { result ≡ specs.factor kind }
+    ensures bound { result ≤ 36 }
+{
+    if kind == 0 {
+        36
+    } else if kind == 1 {
+        18
+    } else if kind < 6 {
+        2
+    } else if kind < 8 {
+        3
+    } else if kind == 8 {
+        9
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_win(error: u32, covered: u32) -> u32
+    requires { covered ≤ 1 }
+    ensures exact { result ≡ specs.win error covered }
+    ensures bound { result ≤ 1 }
+    ensures valid_if_won { result ≡ 1 → error ≡ 0 }
+{
+    if error == 0 { covered } else { 0 }
+}
+
+#[total]
+fn compute_gross(kind: u32, amount: u32, won: u32) -> u32
+    requires { won ≡ 1 → amount ≤ 1000 }
+    ensures exact { result ≡ specs.gross kind amount won }
+    ensures bound { result ≤ 36000 }
+{
+    if won == 1 {
+        let mult = compute_factor(kind);
+        prove! { amount * mult ≤ 36000 };
+        amount * mult
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn settle(
+    kind: u32,
+    amount: u32,
+    integer: u32,
+    shape: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    n: u32,
+) -> Settlement
+    requires kind_bounds { kind ≤ 9 }
+    requires amount_bounds { amount ≤ 1001 }
+    requires integer_bounds { integer ≤ 1 }
+    requires shape_bounds { shape ≤ 1 }
+    requires a_bounds { a ≤ 37 }
+    requires b_bounds { b ≤ 37 }
+    requires c_bounds { c ≤ 37 }
+    requires d_bounds { d ≤ 37 }
+    requires n_bounds { n ≤ 36 }
+    ensures reason { result.reason ≡ specs.reason amount integer (specs.value kind shape a b c d) }
+    ensures color { result.color ≡ specs.color n }
+    ensures won { result.won ≡ specs.win result.reason (specs.includes kind a b c d n) }
+    ensures payout { result.payout ≡ specs.gross kind amount result.won }
+    ensures reason_bound { result.reason ≤ 10 }
+    ensures color_bound { result.color ≤ 2 }
+    ensures won_bound { result.won ≤ 1 }
+    ensures payout_bound { result.payout ≤ 36000 }
+{
+    let reason = validate(kind, amount, integer, shape, a, b, c, d);
+    let slot_color = color(n);
+    let covered = check_includes(kind, a, b, c, d, n, slot_color);
+    let won = compute_win(reason, covered);
+    let payout = compute_gross(kind, amount, won);
+
+    Settlement {
+        reason,
+        color: slot_color,
+        won,
+        payout,
+    }
+}
+
+#[total]
+fn compute_gate(error: u32, elapsed: u32, balance: u32, amount: u32, count: u32) -> u32
+    requires { error ≤ 10 }
+    ensures exact { result ≡ specs.gate error elapsed balance amount count }
+    ensures bound { result ≤ 13 }
+    ensures sufficient_if_accepted { result ≡ 0 → amount ≤ balance }
+{
+    if error == 0 {
+        if elapsed < 50000 {
+            if balance < amount {
+                12
+            } else if count < 12 {
+                0
+            } else {
+                13
+            }
+        } else {
+            11
+        }
+    } else {
+        error
+    }
+}
+
+#[total]
+fn compute_remaining(reason: u32, balance: u32, amount: u32) -> u32
+    requires { reason ≡ 0 → amount ≤ balance }
+    ensures exact { result ≡ specs.remaining reason balance amount }
+    ensures le_balance { result ≤ balance }
+    ensures accepted_debit { reason ≡ 0 → result + amount ≡ balance }
+    ensures denied_preserved { 0 < reason → result ≡ balance }
+{
+    if reason == 0 {
+        balance - amount
+    } else {
+        balance
+    }
+}
+
+#[total]
+pub fn admit(reason: u32, elapsed: u32, balance: u32, amount: u32, count: u32) -> Admission
+    requires reason_bounds { reason ≤ 10 }
+    requires amount_bounds { amount ≤ 1001 }
+    ensures reason { result.reason ≡ specs.gate reason elapsed balance amount count }
+    ensures balance { result.balance ≡ specs.remaining result.reason balance amount }
+    ensures reason_bound { result.reason ≤ 13 }
+    ensures remaining_le_balance { result.balance ≤ balance }
+    ensures accepted_debit { result.reason ≡ 0 → result.balance + amount ≡ balance }
+    ensures denied_preserved { 0 < result.reason → result.balance ≡ balance }
+{
+    let gate_reason = compute_gate(reason, elapsed, balance, amount, count);
+    let after = compute_remaining(gate_reason, balance, amount);
+
+    Admission {
+        reason: gate_reason,
+        balance: after,
+    }
+}
+
+#[cfg(test)]
+mod tests;
