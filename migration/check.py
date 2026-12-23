@@ -73,6 +73,8 @@ GROUPS = [
      "Default 0.05 elite chance and one recorded draw below one."),
     ("Partial", "roles", "assignEncounterRolesToRooms",
      "Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay."),
+    ("Bounded", "threat", "initThreatTable addDamageThreat addHealThreat applyTaunt getSingleTarget tickTaunts",
+     "Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof."),
 ]
 
 

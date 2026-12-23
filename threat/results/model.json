@@ -1,0 +1,35 @@
+{
+  "coverage": {
+    "party": 100000,
+    "table": 8209
+  },
+  "mismatches": 0,
+  "single_changes": {
+    "last_tie": 14215,
+    "no_action": 3998,
+    "no_tick": 14206,
+    "drop_timer": 11281
+  },
+  "examples": {
+    "no_action": {
+      "row": 1,
+      "expected": 2,
+      "changed": 1
+    },
+    "no_tick": {
+      "row": 2,
+      "expected": 1,
+      "changed": 2
+    },
+    "drop_timer": {
+      "row": 2,
+      "expected": 2,
+      "changed": 1
+    },
+    "last_tie": {
+      "row": 52,
+      "expected": 1,
+      "changed": 4
+    }
+  }
+}
