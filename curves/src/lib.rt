@@ -1,0 +1,225 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.exploration.specs as E };
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+/// Normalized hit/avoid inputs and hit chance in both bit-encoded and float forms.
+#[derive(Drop)]
+pub struct Breakdown {
+    pub hit: u64,
+    pub avoid: u64,
+    pub chance: u64,
+    pub value: F,
+}
+
+/// Complete hit breakdown, normalized roll, hit outcome, and RNG draw count.
+#[derive(Drop)]
+pub struct Hit {
+    pub hit: u64,
+    pub avoid: u64,
+    pub chance: u64,
+    pub roll: u64,
+    pub landed: u32,
+    pub used: u32,
+}
+
+/// Projected exploration cumulative probabilities and uncapped expected counts.
+#[derive(Drop)]
+pub struct Estimate {
+    pub turns: u32,
+    pub ambush: u64,
+    pub site: u64,
+    pub resource: u64,
+    pub cache: u64,
+    pub exit: u64,
+    pub expected_ambush: u64,
+    pub expected_site: u64,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ E.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn finite(raw: u64, fallback: F) -> F
+    ensures exact { result ≡ specs.finite raw fallback }
+{
+    if (raw % 0x8000_0000_0000_0000) < 0x7ff0_0000_0000_0000 {
+        MaybeNan::new(f64::from_bits(raw))
+    } else {
+        fallback
+    }
+}
+
+#[total]
+fn chosen(supplied: u32, draw: u64, generated: u64) -> u64
+    ensures exact { result ≡ specs.chosen supplied draw generated }
+{
+    if supplied == 0 {
+        generated
+    } else {
+        draw
+    }
+}
+
+#[total]
+fn draw_used(supplied: u32) -> u32
+    ensures exact { result ≡ specs.used supplied }
+    ensures bound { result ≤ 1 }
+{
+    if supplied == 0 { 1 } else { 0 }
+}
+
+#[total]
+fn factor(present: u32, value: F) -> F
+    ensures exact { result ≡ specs.factor present value }
+{
+    if present == 0 { fp(1) } else { value }
+}
+
+#[total]
+fn option_factor(numeric: u32, present: u32, value: F) -> F
+    ensures exact { result ≡ specs.option_factor numeric present value }
+{
+    if numeric == 0 { factor(present, value) } else { fp(1) }
+}
+
+#[total]
+fn selected_cache(numeric: u32, object_flag: u32, legacy_flag: u32) -> u32
+    ensures exact { result ≡ specs.selected_cache numeric object_flag legacy_flag }
+{
+    if numeric == 0 { object_flag } else { legacy_flag }
+}
+
+#[total]
+fn cache_value(numeric: u32, object_value: F, legacy_value: F) -> F
+    ensures exact { result ≡ specs.cache_value numeric object_value legacy_value }
+{
+    if numeric == 0 { object_value } else { legacy_value }
+}
+
+/// Normalize encoded hit/avoid scores and compute the mode-clamped hit chance.
+#[total]
+pub fn chance(mode: u32, h: u64, a: u64) -> Breakdown
+    ensures hit { result.hit ≡ specs.normalized_hit h }
+    ensures avoid { result.avoid ≡ specs.normalized_avoid a }
+    ensures chance { result.chance ≡ specs.as_bits (specs.chance mode h a) }
+    ensures value { result.value ≡ specs.chance mode h a }
+{
+    let safe_h = finite(h, fp(1));
+    let safe_a = finite(a, fp(0));
+    let prepared = accuracy::prepare(mode, safe_h, safe_a);
+    let pow = power::evaluate(
+        power::key_bits(prepared.ratio),
+        power::key_bits(prepared.exponent),
+    );
+    let decision = accuracy::finish(mode, pow, fp(0));
+    Breakdown {
+        hit: power::key_bits(prepared.hit),
+        avoid: power::key_bits(prepared.avoid),
+        chance: power::key_bits(decision.chance),
+        value: decision.chance,
+    }
+}
+
+/// Compute the hit breakdown, normalized roll, hit decision, and generator draw cost.
+#[total]
+pub fn hit(mode: u32, h: u64, a: u64, supplied: u32, draw: u64, generated: u64) -> Hit
+    ensures hit { result.hit ≡ specs.normalized_hit h }
+    ensures avoid { result.avoid ≡ specs.normalized_avoid a }
+    ensures chance { result.chance ≡ specs.as_bits (specs.chance mode h a) }
+    ensures roll { result.roll ≡ specs.as_bits (specs.roll supplied draw generated) }
+    ensures landed { result.landed ≡ specs.hit mode h a supplied draw generated }
+    ensures used { result.used ≡ specs.used supplied }
+    ensures landed_bound { result.landed ≤ 1 }
+    ensures used_bound { result.used ≤ 1 }
+{
+    let breakdown = chance(mode, h, a);
+    let raw_roll = chosen(supplied, draw, generated);
+    let used = draw_used(supplied);
+    let clamped = accuracy::clamp(finite(raw_roll, fp(0)), fp(0), fp(1));
+    let landed = if clamped < breakdown.value { 1 } else { 0 };
+    Hit {
+        hit: breakdown.hit,
+        avoid: breakdown.avoid,
+        chance: breakdown.chance,
+        roll: power::key_bits(clamped),
+        landed,
+        used,
+    }
+}
+
+/// Compute cumulative probability over `turns` using the verified power only on the active branch.
+#[total]
+pub fn cumulative(turns: u32, rate: F) -> u64
+    ensures exact { result ≡ specs.cumulative_bits turns rate }
+{
+    let pre = exploration::preview(turns, rate);
+    let value = if pre.kind == 2 {
+        power::evaluate(power::key_bits(pre.base), power::key_bits(pre.exponent))
+    } else {
+        fp(0)
+    };
+    power::key_bits(exploration::probability(pre.kind, value))
+}
+
+/// Project exploration cumulative probabilities and uncapped expected counts from raw options.
+#[total]
+pub fn estimate(
+    turns: u32,
+    exit: F,
+    numeric: u32,
+    sp: u32,
+    spawn: F,
+    sip: u32,
+    site: F,
+    rp: u32,
+    resource: F,
+    cp: u32,
+    cache: F,
+    lp: u32,
+    legacy: F,
+) -> Estimate
+    ensures turns { result.turns ≡ turns }
+    ensures ambush { result.ambush ≡ specs.cumulative_bits turns (specs.ambush_rate sp spawn) }
+    ensures site { result.site ≡ specs.cumulative_bits turns (specs.site_rate numeric sp spawn sip site) }
+    ensures resource { result.resource ≡ specs.cumulative_bits turns (specs.resource_rate numeric rp resource) }
+    ensures cache { result.cache ≡ specs.cumulative_bits turns (specs.cache_rate numeric cp cache lp legacy) }
+    ensures exit { result.exit ≡ specs.cumulative_bits turns (specs.exit_rate exit) }
+    ensures expected_ambush { result.expected_ambush ≡ specs.expected turns (specs.ambush_rate sp spawn) }
+    ensures expected_site { result.expected_site ≡ specs.expected turns (specs.site_rate numeric sp spawn sip site) }
+{
+    let spawn_factor = factor(sp, spawn);
+    let site_factor = option_factor(numeric, sip, site);
+    let resource_factor = option_factor(numeric, rp, resource);
+    let cache_present = selected_cache(numeric, cp, lp);
+    let cache_override = cache_value(numeric, cache, legacy);
+    let r = exploration::rates(
+        turns,
+        spawn_factor,
+        site_factor,
+        resource_factor,
+        cache_present,
+        cache_override,
+        exit,
+        fp(0),
+    );
+    Estimate {
+        turns,
+        ambush: cumulative(turns, r.ambush),
+        site: cumulative(turns, r.site),
+        resource: cumulative(turns, r.resource),
+        cache: cumulative(turns, r.cache),
+        exit: cumulative(turns, r.exit),
+        expected_ambush: power::key_bits(r.expected_ambush),
+        expected_site: power::key_bits(r.expected_site),
+    }
+}

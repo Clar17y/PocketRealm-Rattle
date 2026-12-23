@@ -1,0 +1,491 @@
+use core::num::MaybeNan;
+use super::{Breakdown, Estimate, F, Hit, chance, cumulative, estimate, hit};
+
+const ZERO: u64 = 0x0000_0000_0000_0000;
+const NEG_ZERO: u64 = 0x8000_0000_0000_0000;
+const ONE: u64 = 0x3ff0_0000_0000_0000;
+const NEG_ONE: u64 = 0xbff0_0000_0000_0000;
+const HALF: u64 = 0x3fe0_0000_0000_0000;
+const QUARTER: u64 = 0x3fd0_0000_0000_0000;
+const THREE_QUARTERS: u64 = 0x3fe8_0000_0000_0000;
+const ONE_POINT_FIVE: u64 = 0x3ff8_0000_0000_0000;
+const TWO: u64 = 0x4000_0000_0000_0000;
+const THREE: u64 = 0x4008_0000_0000_0000;
+const FIVE: u64 = 0x4014_0000_0000_0000;
+const SIX: u64 = 0x4018_0000_0000_0000;
+const SEVEN: u64 = 0x401c_0000_0000_0000;
+const TEN: u64 = 0x4024_0000_0000_0000;
+const TWENTY: u64 = 0x4034_0000_0000_0000;
+const THIRTY_SEVEN: u64 = 0x4042_8000_0000_0000;
+const HUNDRED: u64 = 0x4059_0000_0000_0000;
+const FOUR_HUNDRED: u64 = 0x4079_0000_0000_0000;
+const THOUSAND: u64 = 0x408f_4000_0000_0000;
+const FIFTEEN_HUNDRED: u64 = 0x4097_7000_0000_0000;
+const MILLION: u64 = 0x412e_8480_0000_0000;
+const NEG_MILLION: u64 = 0xc12e_8480_0000_0000;
+
+const POS_INF: u64 = 0x7ff0_0000_0000_0000;
+const NEG_INF: u64 = 0xfff0_0000_0000_0000;
+const QNAN: u64 = 0x7ff8_0000_0000_0000;
+const NEG_QNAN: u64 = 0xfff8_0000_0000_0001;
+const SNAN: u64 = 0x7ff0_0000_0000_0001;
+
+const FLOOR_M0: u64 = 0x3fb9_9999_9999_999a; // 0.10
+const FLOOR_M1: u64 = 0x3fd0_0000_0000_0000; // 0.25
+const FLOOR_M2: u64 = 0x3fc9_9999_9999_999a; // 0.20
+const FLOOR_M3: u64 = 0x3fd6_6666_6666_6666; // 0.35
+const CEIL_012: u64 = 0x3fee_6666_6666_6666; // 0.95
+const CEIL_M3: u64 = 0x3fef_5c28_f5c2_8f5c;  // 0.98
+
+const AMBUSH_BASE: u64 = 0x3f74_7ae1_47ae_147b;   // 0.005
+const SITE_BASE: u64 = 0x3f58_9374_bc6a_7efa;     // 0.0015
+const RESOURCE_BASE: u64 = 0x3f40_624d_d2f1_a9fc; // 0.0005
+const CACHE_BASE: u64 = 0x3f2a_36e2_eb1c_432d;    // 0.0002
+const POINT_ZERO_FIVE: u64 = 0x3fa9_9999_9999_999a;
+
+fn f(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_breakdown(b: &Breakdown, hit_bits: u64, avoid_bits: u64, chance_bits: u64) {
+    assert_eq!(b.hit, hit_bits);
+    assert_eq!(b.avoid, avoid_bits);
+    assert_eq!(b.chance, chance_bits);
+    assert_eq!(power::key_bits(b.value), chance_bits);
+}
+
+fn assert_hit(
+    r: &Hit,
+    hit_bits: u64,
+    avoid_bits: u64,
+    chance_bits: u64,
+    roll_bits: u64,
+    landed: u32,
+    used: u32,
+) {
+    assert_eq!(r.hit, hit_bits);
+    assert_eq!(r.avoid, avoid_bits);
+    assert_eq!(r.chance, chance_bits);
+    assert_eq!(r.roll, roll_bits);
+    assert_eq!(r.landed, landed);
+    assert_eq!(r.used, used);
+}
+
+#[test]
+fn chance_all_four_modes_interior_floor_ceiling_and_adjacent_scores() {
+    // Equal-ratio points give ratio = 1.0 -> power = 1.0 -> chance = 0.5 in all four modes.
+    assert_breakdown(&chance(0, TEN, FIVE), TEN, FIVE, HALF);
+    assert_breakdown(&chance(1, TEN, SEVEN), TEN, SEVEN, HALF);
+    assert_breakdown(&chance(2, TEN, SEVEN), TEN, SEVEN, HALF);
+    assert_breakdown(&chance(3, TEN, SIX), TEN, SIX, HALF);
+
+    // Adjacent scores around equal-ratio (hit = 10 +/- 1 ULP, avoid = 5 +/- 1 ULP in mode 0):
+    // Larger hit lowers ratio -> strictly higher chance; smaller hit raises ratio -> strictly lower chance.
+    let base0 = chance(0, TEN, FIVE);
+    let hi_hit = chance(0, TEN + 1, FIVE);
+    let lo_hit = chance(0, TEN - 1, FIVE);
+    let lo_avoid = chance(0, TEN, FIVE - 1);
+    let hi_avoid = chance(0, TEN, FIVE + 1);
+    assert!(hi_hit.value > base0.value);
+    assert!(lo_hit.value < base0.value);
+    assert!(lo_avoid.value > base0.value);
+    assert!(hi_avoid.value < base0.value);
+
+    // Floor saturation across all four modes when hit = 1.0 and avoid = 100.0.
+    assert_breakdown(&chance(0, ONE, HUNDRED), ONE, HUNDRED, FLOOR_M0);
+    assert_breakdown(&chance(1, ONE, HUNDRED), ONE, HUNDRED, FLOOR_M1);
+    assert_breakdown(&chance(2, ONE, HUNDRED), ONE, HUNDRED, FLOOR_M2);
+    assert_breakdown(&chance(3, ONE, HUNDRED), ONE, HUNDRED, FLOOR_M3);
+
+    // Ceiling saturation across all four modes when hit = 1_000_000 and avoid = 0.
+    assert_breakdown(&chance(0, MILLION, ZERO), MILLION, ZERO, CEIL_012);
+    assert_breakdown(&chance(1, MILLION, ZERO), MILLION, ZERO, CEIL_012);
+    assert_breakdown(&chance(2, MILLION, ZERO), MILLION, ZERO, CEIL_012);
+    assert_breakdown(&chance(3, MILLION, ZERO), MILLION, ZERO, CEIL_M3);
+
+    // Mode 1 exact algebraic interior/floor point: hit = 10, avoid = 37 -> ratio = 4.0, exp = 1.5 -> pow = 8.0 -> raw 1/9 -> floor 0.25.
+    assert_breakdown(&chance(1, TEN, THIRTY_SEVEN), TEN, THIRTY_SEVEN, FLOOR_M1);
+
+    // Mode 0/1/2/3 non-trivial interior point (hit = 7, avoid = 3):
+    // mode 3 has ratio (3 + 4)/7 = 1.0 -> exact 0.5; mode 1 has ratio 6/7 < 1 -> chance > 0.5;
+    // mode 0 has ratio 8/7 > 1 -> chance < 0.5; mode 2 has ratio 6/7 with steeper exponent 1.8 > 1.5 -> chance > mode 1.
+    let m0 = chance(0, SEVEN, THREE);
+    let m1 = chance(1, SEVEN, THREE);
+    let m2 = chance(2, SEVEN, THREE);
+    let m3 = chance(3, SEVEN, THREE);
+    assert_breakdown(&m3, SEVEN, THREE, HALF);
+    assert!(m0.value > f(FLOOR_M0) && m0.value < f(HALF));
+    assert!(m1.value > f(HALF) && m1.value < f(CEIL_012));
+    assert!(m2.value > m1.value && m2.value < f(CEIL_012));
+}
+
+#[test]
+fn chance_and_hit_nonfinite_scores_and_signed_zeros() {
+    // Nonfinite hit normalizes to 1.0; nonfinite avoid normalizes to 0.0.
+    // For hit=1.0, avoid=0.0:
+    // mode 0: ratio=5, pow=5^2.4 > 47 -> raw < 0.03 -> floor 0.10
+    // mode 1: ratio=3, pow=3^1.5 > 5.1 -> raw < 0.17 -> floor 0.25
+    // mode 2: ratio=3, pow=3^1.8 > 7.2 -> raw < 0.13 -> floor 0.20
+    // mode 3: ratio=4, pow=4^1.35 > 6.4 -> raw < 0.14 -> floor 0.35
+    let nonfinites: [u64; 5] = [POS_INF, NEG_INF, QNAN, NEG_QNAN, SNAN];
+    let mut i: usize = 0;
+    while i < 5 {
+        let bad = nonfinites[i];
+        assert_breakdown(&chance(0, bad, bad), ONE, ZERO, FLOOR_M0);
+        assert_breakdown(&chance(1, bad, bad), ONE, ZERO, FLOOR_M1);
+        assert_breakdown(&chance(2, bad, bad), ONE, ZERO, FLOOR_M2);
+        assert_breakdown(&chance(3, bad, bad), ONE, ZERO, FLOOR_M3);
+        // Nonfinite hit with finite avoid=5 -> hit becomes 1.0, avoid stays 5.0.
+        assert_breakdown(&chance(0, bad, FIVE), ONE, FIVE, FLOOR_M0);
+        // Finite hit=1_000_000 with nonfinite avoid -> avoid becomes 0.0 -> ceiling.
+        assert_breakdown(&chance(3, MILLION, bad), MILLION, ZERO, CEIL_M3);
+        i += 1;
+    }
+
+    // Both signed zeros for hit and avoid:
+    // hit = -0.0 and +0.0 both clamp to 1.0; avoid = -0.0 and +0.0 both clamp to +0.0.
+    assert_breakdown(&chance(0, ZERO, ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(0, NEG_ZERO, ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(0, ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(0, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(3, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M3);
+
+    // Below-floor negative finite scores also normalize to 1.0 and +0.0.
+    assert_breakdown(&chance(1, NEG_MILLION, NEG_MILLION), ONE, ZERO, FLOOR_M1);
+    assert_breakdown(&chance(2, HALF, NEG_ONE), ONE, ZERO, FLOOR_M2);
+
+    // Signed zeros in roll inputs clamp to +0.0 and hit against positive chance.
+    assert_hit(&hit(0, TEN, FIVE, 1, NEG_ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 0, HALF, NEG_ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, HALF, ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
+}
+
+#[test]
+fn hit_strict_cutoff_supplied_vs_absent_nonfinite_and_above_one_rolls() {
+    // Mode 0, hit=10, avoid=5 -> chance = 0.5 (0x3fe0_0000_0000_0000).
+    // Strict '<' at exact tie and +/- 1 ULP for both supplied (used=0) and generated (used=1).
+    assert_hit(&hit(0, TEN, FIVE, 1, HALF - 1, ONE), TEN, FIVE, HALF, HALF - 1, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, HALF, ZERO), TEN, FIVE, HALF, HALF, 0, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, HALF + 1, ZERO), TEN, FIVE, HALF, HALF + 1, 0, 0);
+
+    assert_hit(&hit(0, TEN, FIVE, 0, ONE, HALF - 1), TEN, FIVE, HALF, HALF - 1, 1, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, ZERO, HALF), TEN, FIVE, HALF, HALF, 0, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, ZERO, HALF + 1), TEN, FIVE, HALF, HALF + 1, 0, 1);
+
+    // Present nonfinite roll: consumes 0 draws (used=0) and normalizes to +0.0 -> hits.
+    assert_hit(&hit(0, TEN, FIVE, 1, QNAN, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, NEG_QNAN, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, SNAN, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, POS_INF, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, NEG_INF, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
+
+    // Absent/null roll (supplied=0) with nonfinite draw slot ignored: consumes 1 draw (used=1) and uses generated.
+    assert_hit(&hit(0, TEN, FIVE, 0, QNAN, THREE_QUARTERS), TEN, FIVE, HALF, THREE_QUARTERS, 0, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, POS_INF, QUARTER), TEN, FIVE, HALF, QUARTER, 1, 1);
+    // Absent roll whose generated draw itself is nonfinite: consumes 1 draw and normalizes to +0.0.
+    assert_hit(&hit(0, TEN, FIVE, 0, THREE_QUARTERS, QNAN), TEN, FIVE, HALF, ZERO, 1, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, THREE_QUARTERS, POS_INF), TEN, FIVE, HALF, ZERO, 1, 1);
+
+    // Legitimate finite rolls > 1.0 MUST clamp to 1.0 (NOT normalize to 0.0) and miss even at 0.98 ceiling.
+    assert_hit(&hit(3, MILLION, ZERO, 1, ONE, ZERO), MILLION, ZERO, CEIL_M3, ONE, 0, 0);
+    assert_hit(&hit(3, MILLION, ZERO, 1, ONE + 1, ZERO), MILLION, ZERO, CEIL_M3, ONE, 0, 0);
+    assert_hit(&hit(3, MILLION, ZERO, 1, ONE_POINT_FIVE, ZERO), MILLION, ZERO, CEIL_M3, ONE, 0, 0);
+    assert_hit(&hit(3, MILLION, ZERO, 1, TWO, ZERO), MILLION, ZERO, CEIL_M3, ONE, 0, 0);
+    assert_hit(&hit(3, MILLION, ZERO, 0, ZERO, TWO), MILLION, ZERO, CEIL_M3, ONE, 0, 1);
+
+    // Negative finite rolls clamp to +0.0 and hit even at 0.10 floor.
+    assert_hit(&hit(0, ONE, HUNDRED, 1, NEG_ONE, ONE), ONE, HUNDRED, FLOOR_M0, ZERO, 1, 0);
+    assert_hit(&hit(0, ONE, HUNDRED, 1, 0xc000_0000_0000_0000, ONE), ONE, HUNDRED, FLOOR_M0, ZERO, 1, 0);
+
+    // Strict cutoff at mode 3 ceiling (0.98) and mode 0 floor (0.10).
+    assert_hit(&hit(3, MILLION, ZERO, 1, CEIL_M3 - 1, ONE), MILLION, ZERO, CEIL_M3, CEIL_M3 - 1, 1, 0);
+    assert_hit(&hit(3, MILLION, ZERO, 1, CEIL_M3, ZERO), MILLION, ZERO, CEIL_M3, CEIL_M3, 0, 0);
+    assert_hit(&hit(0, ONE, HUNDRED, 1, FLOOR_M0 - 1, ONE), ONE, HUNDRED, FLOOR_M0, FLOOR_M0 - 1, 1, 0);
+    assert_hit(&hit(0, ONE, HUNDRED, 1, FLOOR_M0, ZERO), ONE, HUNDRED, FLOOR_M0, FLOOR_M0, 0, 0);
+}
+
+#[test]
+fn coupled_hit_sequence_tape_and_draw_consumption() {
+    // Sequence mixing absent rolls, present finite rolls, present NaN/Inf rolls, and above-one rolls.
+    let tape: [u64; 3] = [
+        HALF - 1,       // draw 0: hits mode 0 (chance 0.5)
+        HALF,           // draw 1: ties mode 0 -> misses
+        CEIL_M3 - 1,    // draw 2: hits mode 3 (chance 0.98)
+    ];
+    let mut cursor: usize = 0;
+
+    // Attack 1: absent roll -> consumes draw 0 (HALF - 1), lands.
+    let b1 = chance(0, TEN, FIVE);
+    let h1 = hit(0, TEN, FIVE, 0, POS_INF, tape[cursor]);
+    assert_hit(&h1, b1.hit, b1.avoid, b1.chance, HALF - 1, 1, 1);
+    cursor += h1.used as usize;
+    assert_eq!(cursor, 1);
+
+    // Attack 2: present QNAN roll -> consumes 0 draws, normalizes to 0.0, lands.
+    let h2 = hit(1, TEN, THIRTY_SEVEN, 1, QNAN, tape[cursor]);
+    assert_hit(&h2, TEN, THIRTY_SEVEN, FLOOR_M1, ZERO, 1, 0);
+    cursor += h2.used as usize;
+    assert_eq!(cursor, 1);
+
+    // Attack 3: present roll 1.5 -> consumes 0 draws, clamps to 1.0, misses.
+    let h3 = hit(3, MILLION, ZERO, 1, ONE_POINT_FIVE, tape[cursor]);
+    assert_hit(&h3, MILLION, ZERO, CEIL_M3, ONE, 0, 0);
+    cursor += h3.used as usize;
+    assert_eq!(cursor, 1);
+
+    // Attack 4: absent roll -> consumes draw 1 (HALF), exact tie -> misses.
+    let h4 = hit(0, TEN, FIVE, 0, ZERO, tape[cursor]);
+    assert_hit(&h4, TEN, FIVE, HALF, HALF, 0, 1);
+    cursor += h4.used as usize;
+    assert_eq!(cursor, 2);
+
+    // Attack 5: absent roll -> consumes draw 2 (CEIL_M3 - 1), lands.
+    let h5 = hit(3, MILLION, ZERO, 0, TWO, tape[cursor]);
+    assert_hit(&h5, MILLION, ZERO, CEIL_M3, CEIL_M3 - 1, 1, 1);
+    cursor += h5.used as usize;
+    assert_eq!(cursor, 3);
+}
+
+#[test]
+fn cumulative_inactive_active_tiny_over_one_and_turn_edges() {
+    // turns = 0 always returns +0.0 regardless of rate (including 1, >1, negative, NaN, Inf).
+    assert_eq!(cumulative(0, f(ZERO)), ZERO);
+    assert_eq!(cumulative(0, f(NEG_ZERO)), ZERO);
+    assert_eq!(cumulative(0, f(HALF)), ZERO);
+    assert_eq!(cumulative(0, f(ONE)), ZERO);
+    assert_eq!(cumulative(0, f(FIFTEEN_HUNDRED)), ZERO);
+    assert_eq!(cumulative(0, f(QNAN)), ZERO);
+    assert_eq!(cumulative(0, f(POS_INF)), ZERO);
+
+    // Nonpositive or NaN rates with positive turns bypass power and return +0.0.
+    assert_eq!(cumulative(1, f(ZERO)), ZERO);
+    assert_eq!(cumulative(2, f(NEG_ZERO)), ZERO);
+    assert_eq!(cumulative(2500, f(NEG_ONE)), ZERO);
+    assert_eq!(cumulative(2500, f(NEG_INF)), ZERO);
+    assert_eq!(cumulative(2500, f(QNAN)), ZERO);
+
+    // Rates >= 1.0 (including 1.0, 1.0+1ULP, 400, 1500, +Inf) with positive turns return 1.0.
+    assert_eq!(cumulative(1, f(ONE)), ONE);
+    assert_eq!(cumulative(2, f(ONE + 1)), ONE);
+    assert_eq!(cumulative(2500, f(ONE)), ONE);
+    assert_eq!(cumulative(2500, f(FOUR_HUNDRED)), ONE);
+    assert_eq!(cumulative(2500, f(FIFTEEN_HUNDRED)), ONE);
+    assert_eq!(cumulative(1, f(POS_INF)), ONE);
+
+    // Exact active turns = 1 (power identity shortcut) and turns = 2 (power square shortcut).
+    // p = 0.5: turns 1 -> 0.5, turns 2 -> 0.75, turns 3 -> 0.875, turns 10 -> 1023/1024, turns 2500 -> 1.0.
+    assert_eq!(cumulative(1, f(HALF)), HALF);
+    assert_eq!(cumulative(2, f(HALF)), THREE_QUARTERS);
+    assert_eq!(cumulative(3, f(HALF)), 0x3fec_0000_0000_0000); // 0.875
+    assert_eq!(cumulative(10, f(HALF)), 0x3fef_f800_0000_0000); // 1023/1024
+    assert_eq!(cumulative(2500, f(HALF)), ONE);
+
+    // p = 0.25: turns 1 -> 0.25, turns 2 -> 1 - 0.75^2 = 7/16 = 0.4375.
+    assert_eq!(cumulative(1, f(QUARTER)), QUARTER);
+    assert_eq!(cumulative(2, f(QUARTER)), 0x3fdc_0000_0000_0000);
+
+    // Tiny rates:
+    // 1) Subnormal 2^-1074 (bits = 1): 1 - p rounds to 1.0 -> 1.0^turns = 1.0 -> cumulative = 0.0.
+    assert_eq!(cumulative(1, f(1)), ZERO);
+    assert_eq!(cumulative(2, f(1)), ZERO);
+    assert_eq!(cumulative(2500, f(1)), ZERO);
+
+    // 2) 2^-53 (0x3ca0_0000_0000_0000): 1 - 2^-53 = ONE - 1.
+    // turns = 1 -> 1 - (ONE - 1) = 2^-53; turns = 2 -> 1 - (ONE - 1)^2 = 1 - (ONE - 2) = 2^-52 (0x3cb0...).
+    let tiny_ulp: u64 = 0x3ca0_0000_0000_0000;
+    assert_eq!(cumulative(1, f(tiny_ulp)), tiny_ulp);
+    assert_eq!(cumulative(2, f(tiny_ulp)), 0x3cb0_0000_0000_0000);
+    // turns = 2500: (1 - 2^-53)^2500 strictly below 1.0 -> positive cumulative probability.
+    let c_tiny_2500 = cumulative(2500, f(tiny_ulp));
+    assert!(f(c_tiny_2500) > f(ZERO) && f(c_tiny_2500) < f(0x3dc0_0000_0000_0000));
+
+    // 3) Near-one rate: p = ONE - 1 -> complement = 2^-53.
+    // turns = 1 -> ONE - 1; turns = 2 -> (2^-53)^2 = 2^-106 -> 1 - 2^-106 rounds to 1.0.
+    assert_eq!(cumulative(1, f(ONE - 1)), ONE - 1);
+    assert_eq!(cumulative(2, f(ONE - 1)), ONE);
+    assert_eq!(cumulative(2500, f(ONE - 1)), ONE);
+
+    // 4) Realistic 2500-turn probabilities for ambush (0.005) and cache (0.0002).
+    let c_amb = cumulative(100, f(AMBUSH_BASE));
+    assert_eq!(c_amb, 0x3fd9_3b0e_a298_e01c);
+    let c_cache_2500 = cumulative(2500, f(CACHE_BASE));
+    assert!(f(c_cache_2500) > f(0x3fd8_0000_0000_0000) && f(c_cache_2500) < f(0x3fda_0000_0000_0000));
+}
+
+#[test]
+fn estimate_all_five_rates_object_vs_numeric_conflicts_and_explicit_zero() {
+    // 1. All five rates active in one object-form estimate (turns = 100, default multipliers, absent cache override -> 0.0002, exit = 0.05 with NO second scaling).
+    // Conflicting legacy cache override (lp=1, legacy=0.5) must be ignored in object form (numeric=0).
+    let e_obj_default = estimate(
+        100,
+        f(POINT_ZERO_FIVE),
+        0, // object form
+        0, f(TEN),          // sp=0 -> default 1.0 (ignores TEN)
+        0, f(TEN),          // sip=0 -> default 1.0 (ignores TEN)
+        0, f(TEN),          // rp=0 -> default 1.0 (ignores TEN)
+        0, f(HALF),         // cp=0 -> default 0.0002 (ignores HALF)
+        1, f(THREE_QUARTERS), // lp=1 -> ignored because numeric=0
+    );
+    assert_eq!(e_obj_default.turns, 100);
+    assert_eq!(e_obj_default.ambush, cumulative(100, f(AMBUSH_BASE)));
+    assert_eq!(e_obj_default.site, cumulative(100, f(SITE_BASE)));
+    assert_eq!(e_obj_default.resource, cumulative(100, f(RESOURCE_BASE)));
+    assert_eq!(e_obj_default.cache, cumulative(100, f(CACHE_BASE)));
+    assert_eq!(e_obj_default.exit, cumulative(100, f(POINT_ZERO_FIVE)));
+    assert_eq!(e_obj_default.expected_ambush, HALF); // 100 * 0.005 = 0.5
+    assert_eq!(e_obj_default.expected_site, 0x3fc3_3333_3333_3333); // 100 * 0.0015 = 0.15
+
+    // 2. Object form with explicit zero cache (cp=1, cache=0.0) and conflicting legacy cache (lp=1, legacy=0.5):
+    // explicit zero must survive instead of falling back to 0.0002 or legacy.
+    let e_obj_zero = estimate(
+        100,
+        f(QUARTER),
+        0,
+        1, f(ZERO), // explicit spawn=0 -> ambush=0, site=0, expected_ambush=0, expected_site=0
+        1, f(TEN),
+        1, f(ZERO), // explicit resource=0
+        1, f(ZERO), // explicit cache=0
+        1, f(HALF), // ignored legacy
+    );
+    assert_eq!(e_obj_zero.turns, 100);
+    assert_eq!(e_obj_zero.ambush, ZERO);
+    assert_eq!(e_obj_zero.site, ZERO);
+    assert_eq!(e_obj_zero.resource, ZERO);
+    assert_eq!(e_obj_zero.cache, ZERO);
+    assert_eq!(e_obj_zero.exit, cumulative(100, f(QUARTER)));
+    assert_eq!(e_obj_zero.expected_ambush, ZERO);
+    assert_eq!(e_obj_zero.expected_site, ZERO);
+
+    // 3. Numeric form (numeric=1) ignores object site/resource/cache overrides even when present (sip=rp=cp=1),
+    // uses spawn when sp=1, and uses legacy cache when lp=1.
+    let e_num = estimate(
+        2,
+        f(HALF),
+        1, // numeric form
+        1, f(TWO),          // spawn=2 -> ambush=0.01, site=0.003 (object site=10 ignored!)
+        1, f(TEN),          // ignored in numeric form
+        1, f(TEN),          // ignored in numeric form -> resource=0.0005
+        1, f(THREE_QUARTERS), // ignored in numeric form
+        1, f(QUARTER),      // legacy cache=0.25 -> turns=2 gives 1 - 0.75^2 = 7/16
+    );
+    assert_eq!(e_num.turns, 2);
+    let r_num = exploration::rates(2, f(TWO), f(ONE), f(ONE), 1, f(QUARTER), f(HALF), f(ZERO));
+    assert_eq!(e_num.ambush, cumulative(2, r_num.ambush));
+    assert_eq!(e_num.site, cumulative(2, r_num.site));
+    assert_eq!(e_num.resource, cumulative(2, f(RESOURCE_BASE)));
+    assert_eq!(e_num.cache, 0x3fdc_0000_0000_0000); // 7/16
+    assert_eq!(e_num.exit, THREE_QUARTERS); // 1 - 0.5^2 = 0.75 (NO second scaling!)
+    assert_eq!(e_num.expected_ambush, power::key_bits(r_num.expected_ambush));
+    assert_eq!(e_num.expected_site, power::key_bits(r_num.expected_site));
+
+    // 4. Numeric form with missing spawn (sp=0 -> 1.0), absent legacy cache (lp=0 -> 0.0002),
+    // and conflicting object cache (cp=1, cache=0.5) ignored.
+    let e_num_missing = estimate(
+        1,
+        f(QUARTER),
+        1,
+        0, f(HUNDRED), // ignored -> spawn=1.0
+        1, f(HUNDRED), // ignored -> site=1.0
+        1, f(HUNDRED), // ignored -> resource=1.0
+        1, f(HALF),    // ignored -> cache uses lp=0 -> 0.0002
+        0, f(THREE_QUARTERS),
+    );
+    assert_eq!(e_num_missing.turns, 1);
+    assert_eq!(e_num_missing.ambush, cumulative(1, f(AMBUSH_BASE)));
+    assert_eq!(e_num_missing.site, cumulative(1, f(SITE_BASE)));
+    assert_eq!(e_num_missing.resource, cumulative(1, f(RESOURCE_BASE)));
+    assert_eq!(e_num_missing.cache, cumulative(1, f(CACHE_BASE)));
+    assert_eq!(e_num_missing.exit, QUARTER);
+    assert_eq!(e_num_missing.expected_ambush, AMBUSH_BASE);
+    assert_eq!(e_num_missing.expected_site, SITE_BASE);
+
+    // 5. Numeric form with explicit zero legacy cache (lp=1, legacy=0.0) and conflicting object cache (cp=1, cache=0.5).
+    let e_num_zero_cache = estimate(
+        100,
+        f(NEG_ONE), // negative exit -> 0.0
+        1,
+        1, f(ONE),
+        0, f(ONE),
+        0, f(ONE),
+        1, f(HALF), // ignored object cache
+        1, f(ZERO), // explicit zero legacy cache survives
+    );
+    assert_eq!(e_num_zero_cache.cache, ZERO);
+    assert_eq!(e_num_zero_cache.exit, ZERO);
+}
+
+#[test]
+fn estimate_high_multipliers_uncapped_expectations_and_zero_turns() {
+    // Combined high multiplier case:
+    // turns=2500, spawn=1000, site=1000, resource=1000, cache=20, exit=400.
+    // ambush_rate = 5.0 >= 1 -> chance 1.0, expected_ambush = 2500 * 5.0 = 12500.0 (0x40c8_6a00_0000_0000)
+    // site_rate = 1500.0 >= 1 -> chance 1.0, expected_site = 2500 * 1500.0 = 3_750_000.0 (0x414c_9c38_0000_0000)
+    // resource_rate = 0.5 -> cumulative(2500, 0.5) = 1.0
+    // cache_rate = 20.0 >= 1 -> chance 1.0
+    // exit_rate = 400.0 >= 1 -> chance 1.0
+    let e_high = estimate(
+        2500,
+        f(FOUR_HUNDRED),
+        0,
+        1, f(THOUSAND),
+        1, f(THOUSAND),
+        1, f(THOUSAND),
+        1, f(TWENTY),
+        0, f(ZERO),
+    );
+    assert_eq!(e_high.turns, 2500);
+    assert_eq!(e_high.ambush, ONE);
+    assert_eq!(e_high.site, ONE);
+    assert_eq!(e_high.resource, ONE);
+    assert_eq!(e_high.cache, ONE);
+    assert_eq!(e_high.exit, ONE);
+    assert_eq!(e_high.expected_ambush, 0x40c8_6a00_0000_0000); // 12500.0
+    assert_eq!(e_high.expected_site, 0x414c_9c38_0000_0000);   // 3750000.0
+
+    // Same high multipliers at turns = 0: every cumulative probability and expected count is +0.0.
+    let e_zero_turns = estimate(
+        0,
+        f(FOUR_HUNDRED),
+        0,
+        1, f(THOUSAND),
+        1, f(THOUSAND),
+        1, f(THOUSAND),
+        1, f(TWENTY),
+        0, f(ZERO),
+    );
+    assert_eq!(e_zero_turns.turns, 0);
+    assert_eq!(e_zero_turns.ambush, ZERO);
+    assert_eq!(e_zero_turns.site, ZERO);
+    assert_eq!(e_zero_turns.resource, ZERO);
+    assert_eq!(e_zero_turns.cache, ZERO);
+    assert_eq!(e_zero_turns.exit, ZERO);
+    assert_eq!(e_zero_turns.expected_ambush, ZERO);
+    assert_eq!(e_zero_turns.expected_site, ZERO);
+
+    // Non-dyadic multipliers at turns = 2500: verify exact composition with exploration::rates + cumulative.
+    let sp_val = f(0x3ff4_cccc_cccc_cccd); // 1.3
+    let si_val = f(0x3ffb_3333_3333_3333); // 1.7
+    let re_val = f(0x4002_6666_6666_6666); // 2.3
+    let ca_val = f(0x3f50_624d_d2f1_a9fc); // 0.001
+    let ex_val = f(0x3fb4_7ae1_47ae_147b); // 0.08
+    let e_mix = estimate(
+        2500,
+        ex_val,
+        0,
+        1, sp_val,
+        1, si_val,
+        1, re_val,
+        1, ca_val,
+        1, f(TWENTY), // ignored legacy
+    );
+    let r_mix = exploration::rates(2500, sp_val, si_val, re_val, 1, ca_val, ex_val, f(ZERO));
+    assert_eq!(e_mix.turns, 2500);
+    assert_eq!(e_mix.ambush, cumulative(2500, r_mix.ambush));
+    assert_eq!(e_mix.site, cumulative(2500, r_mix.site));
+    assert_eq!(e_mix.resource, cumulative(2500, r_mix.resource));
+    assert_eq!(e_mix.cache, cumulative(2500, r_mix.cache));
+    assert_eq!(e_mix.exit, cumulative(2500, r_mix.exit));
+    assert_eq!(e_mix.expected_ambush, 0x4030_4000_0000_0000);
+    assert_eq!(e_mix.expected_site, 0x4020_9333_3333_3334);
+}
