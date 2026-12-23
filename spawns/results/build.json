@@ -1,0 +1,29 @@
+{
+  "initial_kernel_commit": "a5954f904d123de1d335c02dfe4be33caafffa92",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 438.682,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 70.73,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 399.364,
+  "route_worker_model": "gemini-4-hydrogen-medium",
+  "route_worker_wall_s": 151.877,
+  "earlier_attempts": [
+    {"library_s": 18.82, "outcome": "staging omitted loop invariants"},
+    {"library_s": 21.38, "outcome": "test arithmetic proof failed"},
+    {"library_s": 15.92, "tests_s": 20.45, "outcome": "incorrect displacement test expectation"},
+    {"link_s": 17.97, "outcome": "three replays and smoke passed before simplifying the adapter"}
+  ],
+  "library_s": 12.19,
+  "tests_s": 17.45,
+  "link_s": 18.01,
+  "link_peak_kib": 1386308,
+  "action_us": {
+    "library_theorem": 3444858,
+    "test_theorem": 3980771,
+    "replay_theorem": 5044117,
+    "verdict": 5353266
+  },
+  "kernel_sha256": "4fde8d2d8346e5076735b43017a41343c400058faed2fae6ac2a5659ccb43ab4",
+  "binary_sha256": "ed47cb7db48dd679ff4b5dd6f011e3112e6a2c4f8da06fba2a31817692c37c4c"
+}

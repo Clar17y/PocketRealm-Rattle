@@ -1,0 +1,26 @@
+{
+  "pick": 100000,
+  "shift": 1176,
+  "pool": 50000,
+  "checksum": 540403,
+  "noDraw": 7664,
+  "zeroWeight": 1207,
+  "zeroDraw": 1160,
+  "nonzeroDraw": 47,
+  "changedByStrict": 12549,
+  "different": 23868,
+  "bothPicked": 25504,
+  "differentNonempty": 7063,
+  "eligibleRows": 100201,
+  "missingTop": 8920,
+  "examples": {
+    "nonzero": {
+      "weights": [
+        0,
+        5e-324
+      ],
+      "draw": 5e-324,
+      "index": 1
+    }
+  }
+}

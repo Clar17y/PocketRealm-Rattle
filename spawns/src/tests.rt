@@ -1,0 +1,363 @@
+use super::{Displacement, F, Pick, displace, eligible, mixed, peak, pick, select_band, weight};
+
+fn f(bits: u64) -> F {
+    F::new(f64::from_bits(bits))
+}
+
+fn num(v: f64) -> F {
+    F::new(v)
+}
+
+fn assert_disp(d: &Displacement, tier: u32, used: u32) {
+    assert_eq!(d.tier, tier);
+    assert_eq!(d.used, used);
+}
+
+fn assert_pick(p: &Pick, total_bits: u64, index: usize, used: u32) {
+    assert_eq!(p.total.to_bits(), total_bits);
+    assert_eq!(p.index, index);
+    assert_eq!(p.used, used);
+}
+
+#[test]
+fn eligible_threshold_ties_neighbors_and_disabled_slots() {
+    let t25 = num(25.0);
+    let t25_bits: u64 = 0x4039_0000_0000_0000;
+    assert_eq!(t25.to_bits(), t25_bits);
+
+    // Tie unlocks; 1 ULP below stays locked; 1 ULP above unlocks.
+    assert_eq!(eligible(2, f(t25_bits - 1), t25), 0);
+    assert_eq!(eligible(2, t25, t25), 2);
+    assert_eq!(eligible(2, f(t25_bits + 1), t25), 2);
+
+    // Zero threshold with negative, zero, and positive progress.
+    assert_eq!(eligible(1, num(-0.000_001), num(0.0)), 0);
+    assert_eq!(eligible(1, num(0.0), num(0.0)), 1);
+    assert_eq!(eligible(1, num(200.0), num(0.0)), 1);
+
+    // Negative threshold within [-100, 200] unlocks at exact tie and above.
+    let neg_thr = num(-50.0);
+    let neg_bits: u64 = 0xc049_0000_0000_0000;
+    assert_eq!(neg_thr.to_bits(), neg_bits);
+    // For negative binary64, larger magnitude bits = more negative (strictly smaller).
+    assert_eq!(eligible(3, f(neg_bits + 1), neg_thr), 0);
+    assert_eq!(eligible(3, neg_thr, neg_thr), 3);
+    assert_eq!(eligible(3, f(neg_bits - 1), neg_thr), 3);
+    assert_eq!(eligible(3, num(-100.0), num(-100.0)), 3);
+
+    // Disabled slot (tier == 0) always stays 0 even when threshold <= progress.
+    assert_eq!(eligible(0, num(100.0), num(0.0)), 0);
+
+    // Maximum tier number and non-finite total behavior.
+    assert_eq!(eligible(1_000_000, num(75.0), num(75.0)), 1_000_000);
+    assert_eq!(eligible(4, num(f64::NAN), num(0.0)), 0);
+    assert_eq!(eligible(4, num(100.0), num(f64::NAN)), 0);
+}
+
+#[test]
+fn peak_and_mixed_empty_duplicates_sentinels_and_missing_max() {
+    let empty: [u32; 0] = [];
+    assert_eq!(peak(1_000_000, &empty), 0);
+    assert_eq!(peak(0, &empty), 0);
+    assert_eq!(mixed(4, &empty), 0);
+    assert_eq!(mixed(0, &empty), 0);
+
+    // Zero sentinels only.
+    let zeros = [0u32, 0, 0];
+    assert_eq!(peak(1_000_000, &zeros), 0);
+    assert_eq!(mixed(1, &zeros), 0);
+    assert_eq!(mixed(0, &zeros), 0);
+
+    // Duplicate active tiers with zero sentinels do NOT count as mixed.
+    let single_active = [0u32, 3, 0, 3, 3, 0];
+    assert_eq!(peak(1_000_000, &single_active), 3);
+    assert_eq!(peak(3, &single_active), 3);
+    assert_eq!(peak(2, &single_active), 0);
+    assert_eq!(mixed(3, &single_active), 0);
+
+    // Highest unlocked tier missing from present mobs: mixed(4, &[0, 3, 3]) == 1,
+    // because 3 is a positive key different from highest=4.
+    assert_eq!(mixed(4, &single_active), 1);
+
+    // Multiple distinct tiers with duplicates and sentinels, plus limit filtering.
+    let multi = [0u32, 4, 2, 0, 4, 1, 7, 2];
+    assert_eq!(peak(1_000_000, &multi), 7);
+    assert_eq!(peak(6, &multi), 4);
+    assert_eq!(peak(4, &multi), 4);
+    assert_eq!(peak(3, &multi), 2);
+    assert_eq!(peak(1, &multi), 1);
+    assert_eq!(peak(0, &multi), 0);
+    assert_eq!(mixed(7, &multi), 1);
+    assert_eq!(mixed(4, &multi), 1);
+
+    // Single distinct tier matching max tier number.
+    let top_only = [1_000_000u32, 0, 1_000_000];
+    assert_eq!(peak(1_000_000, &top_only), 1_000_000);
+    assert_eq!(mixed(1_000_000, &top_only), 0);
+}
+
+#[test]
+fn weight_doubling_rules_disabled_and_negative_preservation() {
+    // Only doubles when tier != 0, tier == highest, and several > 0.
+    assert_eq!(weight(4, 4, 1, num(12.5)).to_bits(), num(25.0).to_bits());
+    assert_eq!(weight(4, 4, 0, num(12.5)).to_bits(), num(12.5).to_bits());
+
+    // Lower tier never doubles even when several == 1 (covers missing newest tier too).
+    assert_eq!(weight(3, 4, 1, num(12.5)).to_bits(), num(12.5).to_bits());
+    assert_eq!(weight(3, 4, 0, num(12.5)).to_bits(), num(12.5).to_bits());
+
+    // Disabled slot (tier == 0) always returns +0.0 even if highest == 0 and several == 1.
+    assert_eq!(weight(0, 0, 1, num(9.0)).to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(weight(0, 4, 1, num(-5.0)).to_bits(), 0x0000_0000_0000_0000);
+
+    // Negative weights are preserved (and doubled when eligible), never clamped here.
+    assert_eq!(weight(4, 4, 1, num(-3.5)).to_bits(), num(-7.0).to_bits());
+    assert_eq!(weight(4, 4, 0, num(-3.5)).to_bits(), num(-3.5).to_bits());
+    assert_eq!(weight(2, 4, 1, num(-3.5)).to_bits(), num(-3.5).to_bits());
+
+    // Boundary weight +/- 1_000_000 doubles to +/- 2_000_000.
+    assert_eq!(weight(4, 4, 1, num(1_000_000.0)).to_bits(), num(2_000_000.0).to_bits());
+    assert_eq!(weight(4, 4, 1, num(-1_000_000.0)).to_bits(), num(-2_000_000.0).to_bits());
+}
+
+#[test]
+fn displace_all_four_cutoffs_neighbors_clamps_gaps_and_no_tiers() {
+    // Exact binary64 running sum cutoffs:
+    // a = 1/10 = 0x3fb9_9999_9999_999a
+    // b = a + 3/20 = 0.25 = 0x3fd0_0000_0000_0000
+    // c = b + 1/2  = 0.75 = 0x3fe8_0000_0000_0000
+    // d = c + 3/20 rounds to the same binary64 value as 0.9.
+    let a: u64 = 0x3fb9_9999_9999_999a;
+    let b: u64 = 0x3fd0_0000_0000_0000;
+    let c: u64 = 0x3fe8_0000_0000_0000;
+    let d: u64 = 0x3fec_cccc_cccc_cccd;
+    assert_eq!((num(0.75) + num(0.15)).to_bits(), d);
+    assert_eq!(num(0.9).to_bits(), d);
+
+    // Interior selected=5 in [1, 10] hits all 5 shifts: -2, -1, 0, +1, +2.
+    assert_disp(&displace(5, 1, 10, num(0.0)), 3, 1);
+    assert_disp(&displace(5, 1, 10, f(a - 1)), 3, 1);
+    assert_disp(&displace(5, 1, 10, f(a)), 4, 1);
+    assert_disp(&displace(5, 1, 10, f(a + 1)), 4, 1);
+
+    assert_disp(&displace(5, 1, 10, f(b - 1)), 4, 1);
+    assert_disp(&displace(5, 1, 10, f(b)), 5, 1);
+    assert_disp(&displace(5, 1, 10, f(b + 1)), 5, 1);
+
+    assert_disp(&displace(5, 1, 10, f(c - 1)), 5, 1);
+    assert_disp(&displace(5, 1, 10, f(c)), 6, 1);
+    assert_disp(&displace(5, 1, 10, f(c + 1)), 6, 1);
+
+    assert_disp(&displace(5, 1, 10, f(d - 1)), 6, 1);
+    assert_disp(&displace(5, 1, 10, f(d)), 7, 1);
+    assert_disp(&displace(5, 1, 10, f(d + 1)), 7, 1);
+    assert_disp(&displace(5, 1, 10, f(0x3fef_ffff_ffff_ffff)), 7, 1);
+
+    // No configured tiers (high == 0): returns selected and takes 0 draws.
+    assert_disp(&displace(0, 0, 0, num(0.0)), 0, 0);
+    assert_disp(&displace(3, 0, 0, num(0.95)), 3, 0);
+    assert_disp(&displace(1_000_000, 0, 0, num(0.95)), 1_000_000, 0);
+
+    // Below minimum returns selected (not low):
+    // selected=1, low=1, high=4 with shift -2 or -1 -> biased < 3 -> selected=1.
+    assert_disp(&displace(1, 1, 4, num(0.0)), 1, 1);
+    assert_disp(&displace(1, 1, 4, f(a)), 1, 1);
+    // selected=2, low=1, high=4 with shift -2 -> biased=2 < low+2=3 -> selected=2!
+    assert_disp(&displace(2, 1, 4, num(0.0)), 2, 1);
+    assert_disp(&displace(2, 1, 4, f(a)), 1, 1);
+    // selected=0 (none unlocked), low=1, high=4:
+    // shift 0,1,2 give biased=0,1,2 < 3 -> selected=0; shift 3 gives biased=3 -> 1; shift 4 gives biased=4 -> 2!
+    assert_disp(&displace(0, 1, 4, f(b)), 0, 1);
+    assert_disp(&displace(0, 1, 4, f(c)), 1, 1);
+    assert_disp(&displace(0, 1, 4, f(d)), 2, 1);
+
+    // Above maximum clamps to high:
+    assert_disp(&displace(4, 1, 4, f(c)), 4, 1);
+    assert_disp(&displace(4, 1, 4, f(d)), 4, 1);
+    assert_disp(&displace(3, 1, 4, f(d)), 4, 1);
+
+    // Single configured tier (low == high == 3): always returns 3 when selected == 3.
+    assert_disp(&displace(3, 3, 3, num(0.0)), 3, 1);
+    assert_disp(&displace(3, 3, 3, f(b)), 3, 1);
+    assert_disp(&displace(3, 3, 3, f(d)), 3, 1);
+
+    // Internal gap: configured tiers {1, 5} => low=1, high=5.
+    // selected=1 with +2 lands on missing tier 3; selected=5 with -2 lands on missing tier 3.
+    assert_disp(&displace(1, 1, 5, f(d)), 3, 1);
+    assert_disp(&displace(5, 1, 5, num(0.0)), 3, 1);
+
+    // Max boundary (1_000_000): exercises biased = 1_000_004 and high + 2 = 1_000_002 in u32.
+    assert_disp(&displace(1_000_000, 1_000_000, 1_000_000, f(d)), 1_000_000, 1);
+    assert_disp(&displace(1_000_000, 1, 1_000_000, num(0.0)), 999_998, 1);
+}
+
+#[test]
+fn select_band_ordinary_and_direct_policies() {
+    // Ordinary ambush (direct == 0): always returns best (0 means all retained mobs).
+    assert_eq!(select_band(0, 3, 3, 2), 3);
+    assert_eq!(select_band(0, 3, 2, 4), 2);
+    assert_eq!(select_band(0, 3, 0, 4), 0);
+
+    // Direct combat (direct > 0): exact target match first, else current_match, else 0.
+    assert_eq!(select_band(1, 3, 3, 2), 3);
+    assert_eq!(select_band(1, 3, 2, 4), 4);
+    assert_eq!(select_band(1, 3, 2, 0), 0);
+    assert_eq!(select_band(1, 3, 0, 2), 2);
+    assert_eq!(select_band(1, 0, 0, 2), 0);
+}
+
+#[test]
+fn pick_empty_zero_negative_leading_zero_ties_and_long_mixed() {
+    let zero_bits = num(0.0).to_bits();
+
+    // Empty slice -> total=0, index=0, used=0.
+    let empty: [F; 0] = [];
+    assert_pick(&pick(&empty, num(0.5)), zero_bits, 0, 0);
+
+    // All zero or negative weights -> total=0, index=0, used=0 (no draw).
+    let nonpos = [num(0.0), num(-5.0), num(0.0), num(-0.1)];
+    assert_pick(&pick(&nonpos, num(0.0)), zero_bits, 0, 0);
+
+    // Leading zero and negative weights: draw=0.0 stops at position 1 (does NOT skip zero weight!).
+    let leading_zero = [num(0.0), num(-3.0), num(4.0), num(6.0)];
+    let total10 = num(10.0).to_bits();
+    assert_pick(&pick(&leading_zero, num(0.0)), total10, 1, 1);
+
+    // Smallest positive draw > 0 skips leading 0 and -3 (both clamp to 0) and lands on index 3 (weight 4).
+    assert_pick(&pick(&leading_zero, f(1)), total10, 3, 1);
+
+    // Exact boundary tie at 4/10 = 0.4: roll = 4.0, after index 3 left = 0.0 <= 0 -> index 3.
+    let d04: u64 = 0x3fd9_9999_9999_999a;
+    assert_eq!(num(0.4).to_bits(), d04);
+    assert_pick(&pick(&leading_zero, f(d04)), total10, 3, 1);
+    // 1 ULP above 0.4 crosses into index 4.
+    assert_pick(&pick(&leading_zero, f(d04 + 1)), total10, 4, 1);
+
+    // Near-one draw lands on last positive entry (index 4).
+    assert_pick(&pick(&leading_zero, f(0x3fef_ffff_ffff_ffff)), total10, 4, 1);
+
+    // Trailing zero weights with near-one draw:
+    // weights [1.0, 2.0, 0.0], draw = 1 - 2^-53 => roll = 3.0 * (1 - 2^-53) < 3.0 => index 2.
+    let trailing_zero = [num(1.0), num(2.0), num(0.0)];
+    assert_pick(&pick(&trailing_zero, f(0x3fef_ffff_ffff_ffff)), num(3.0).to_bits(), 2, 1);
+
+    // Floating-point rounding fallthrough to end:
+    // weights [0.1, 0.2, 0.3]:
+    // total = ((0.0 + 0.1) + 0.2) + 0.3 = 0.6000000000000001 (0x3fe3_3333_3333_3334).
+    // With draw = 1.0 (total check) roll = total; left after 0.1 is 0.5000000000000001,
+    // after 0.2 is 0.3000000000000001, after 0.3 is 1.1102230246251565e-16 > 0 -> falls off end -> returns 3!
+    let thirds = [num(0.1), num(0.2), num(0.3)];
+    let thirds_total_bits: u64 = 0x3fe3_3333_3333_3334;
+    assert_pick(&pick(&thirds, num(1.0)), thirds_total_bits, 3, 1);
+
+    // Long mixed list (10 elements with negatives, zeros, fractional and large values).
+    let long = [
+        num(-10.0),
+        num(0.0),
+        num(0.1),
+        num(-2.5),
+        num(0.2),
+        num(0.0),
+        num(1.7),
+        num(-100.0),
+        num(3.0),
+        num(5.0),
+    ];
+    // Total = ((((0 + 0.1) + 0.2) + 1.7) + 3.0) + 5.0 = 10.0 exact!
+    let p_zero = pick(&long, num(0.0));
+    assert_pick(&p_zero, total10, 1, 1);
+
+    // draw = 0.01 => roll = 0.1 => stops at index 3 (weight 0.1).
+    assert_pick(&pick(&long, num(0.01)), total10, 3, 1);
+    // draw = 0.03 => roll = 0.3 => 0.3 - 0.1 = 0.19999999999999998; - 0.2 = -2.77e-17 <= 0 => index 5!
+    assert_pick(&pick(&long, num(0.03)), total10, 5, 1);
+    // draw = 0.2 => roll = 2.0 => 2.0 - 0.1 - 0.2 - 1.7 = 0.0 <= 0 => index 7!
+    assert_pick(&pick(&long, num(0.2)), total10, 7, 1);
+    // draw = 0.5 => roll = 5.0 => stops at index 9 (weight 3.0).
+    assert_pick(&pick(&long, num(0.5)), total10, 9, 1);
+    // draw = 0.500000001 => stops at index 10 (weight 5.0).
+    assert_pick(&pick(&long, num(0.500_000_001)), total10, 10, 1);
+}
+
+#[test]
+fn coupled_ordinary_ambush_and_direct_combat_transitions() {
+    // Shared tier table: tiers 1, 2, 5 at thresholds 0, 25, 75 (internal gap at 3 and 4).
+    let progress = num(75.0);
+    let unlocked = [
+        eligible(1, progress, num(0.0)),
+        eligible(2, progress, num(25.0)),
+        eligible(5, progress, num(75.0)),
+    ];
+    let highest_unlocked = peak(1_000_000, &unlocked);
+    assert_eq!(highest_unlocked, 5);
+
+    // Scenario A (ordinary ambush): newest unlocked tier 5 has NO mobs present;
+    // retained mobs have tiers [1, 2, 2] with raw weights [10.0, 5.0, -2.0].
+    let retained_tiers = [1u32, 2, 2];
+    let several = mixed(highest_unlocked, &retained_tiers);
+    assert_eq!(several, 1);
+
+    // Displace highest_unlocked=5 with draw=0.0 (-2) -> lands on gap tier 3 (1 draw).
+    let disp = displace(highest_unlocked, 1, 5, num(0.0));
+    assert_disp(&disp, 3, 1);
+
+    // Ordinary ambush picks greatest retained tier <= 3, which is 2.
+    let best_below = peak(disp.tier, &retained_tiers);
+    assert_eq!(best_below, 2);
+    let band = select_band(0, disp.tier, best_below, 0);
+    assert_eq!(band, 2);
+
+    // Band 2 mobs are at tier 2 != highest_unlocked(5), so NEITHER is doubled!
+    let band_weights = [
+        weight(2, highest_unlocked, several, num(5.0)),
+        weight(2, highest_unlocked, several, num(-2.0)),
+    ];
+    assert_eq!(band_weights[0].to_bits(), num(5.0).to_bits());
+    assert_eq!(band_weights[1].to_bits(), num(-2.0).to_bits());
+
+    // Pick among band 2 candidates: negative weight clamped to 0, total=5.0, draw=0.99 -> index 1.
+    let chosen = pick(&band_weights, num(0.99));
+    assert_pick(&chosen, num(5.0).to_bits(), 1, 1);
+    assert_eq!(disp.used + chosen.used, 2);
+
+    // Scenario B (ordinary ambush fallback to all retained mobs):
+    // Retained mobs only at tier 4, displaced target = 2 -> peak(2, &[4]) = 0 -> select_band(0, 2, 0, 0) = 0.
+    let high_only = [4u32];
+    assert_eq!(select_band(0, 2, peak(2, &high_only), 0), 0);
+
+    // Scenario C (direct zone combat on the same gap config):
+    // Original mobs at tiers [1, 2, 5] with weights [10.0, 10.0, 10.0].
+    // Displace 5 with draw=0.0 (-2) -> target=3 (gap).
+    let orig_tiers = [1u32, 2, 5];
+    let exact_best = peak(disp.tier, &orig_tiers); // 2 != 3
+    let current_tier = 2u32;
+    let current_match = if peak(current_tier, &orig_tiers) == current_tier {
+        current_tier
+    } else {
+        0
+    };
+    let direct_band = select_band(1, disp.tier, exact_best, current_match);
+    assert_eq!(direct_band, 2);
+
+    // Now suppose current_tier=4 is also missing -> direct_band falls back to 0 (all mobs).
+    let direct_all = select_band(1, disp.tier, exact_best, 0);
+    assert_eq!(direct_all, 0);
+
+    // Direct caller treats all candidate tiers as unlocked when weighting:
+    // highest = peak(1_000_000, &orig_tiers) = 5, several = mixed(5, &orig_tiers) = 1.
+    let direct_high = peak(1_000_000, &orig_tiers);
+    let direct_several = mixed(direct_high, &orig_tiers);
+    assert_eq!((direct_high, direct_several), (5, 1));
+    let direct_weights = [
+        weight(1, direct_high, direct_several, num(10.0)),
+        weight(2, direct_high, direct_several, num(10.0)),
+        weight(5, direct_high, direct_several, num(10.0)),
+    ];
+    // Tier 5 doubles to 20.0; total = 40.0; draw = 0.5 => roll = 20.0 => index 2 (10 + 10 == 20).
+    let direct_pick = pick(&direct_weights, num(0.5));
+    assert_pick(&direct_pick, num(40.0).to_bits(), 2, 1);
+    // 1 ULP above 0.5 crosses into doubled tier 5 (index 3).
+    let direct_pick_top = pick(&direct_weights, f(0x3fe0_0000_0000_0001));
+    assert_pick(&direct_pick_top, num(40.0).to_bits(), 3, 1);
+    assert_eq!(disp.used + direct_pick_top.used, 2);
+}
