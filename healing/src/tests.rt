@@ -46,31 +46,20 @@ fn empty_party() {
 
 #[test]
 fn skipped_and_self_heal_preserve_prior_data_on_dirty_buffers() {
-    // 1: dead caster (hp=0), supportive=1, kind=2 -> skipped, keeps old target=9, gain=7, debit=0, prior=42
-    // 2: non-supportive (supportive=0), kind=2 -> skipped, keeps old target=8, gain=0, debit=5, prior=19
-    // 3: unsupported kind=0 -> skipped, keeps old target=7, gain=11, debit=0, prior=3
-    // 4: unsupported kind=3 -> skipped, keeps old target=6, gain=0, debit=2, prior=100
-    // 5: live self-heal (kind=1) with positive gain: overwrites gain/debit, retains old target=55
-    // 6: live self-heal (kind=1) at full cap (zero gain): overwrites old gain=13/debit=0 to 0/0, retains old target=77
+    // Four skipped actions preserve old fields. Both self-heals keep the old
+    // target, but even a heal at full HP must overwrite the previous amount.
     let actors = [
         actor(0, 100, 1, 2, 2, 50, 0.5, 1, 42, 9, 7, 0),
         actor(80, 100, 0, 2, 0, 50, 0.5, 1, 19, 8, 0, 5),
         actor(70, 100, 1, 0, 0, 50, 0.5, 1, 3, 7, 11, 0),
         actor(60, 100, 1, 3, 0, 50, 0.5, 0, 100, 6, 0, 2),
-        actor(40, 100, 1, 1, 2, 5, 0.3, 1, 10, 55, 99, 1),
+        actor(40, 100, 1, 1, 2, 5, 0.3, 1, 10, 55, 99, 0),
         actor(100, 100, 1, 1, 2, 20, 0.5, 1, 25, 77, 13, 0),
     ];
 
     // Pre-fill outputs with arbitrary dirty values.
     let mut hp = [999u32, 888, 777, 666, 555, 444];
-    let mut credits: [Credit; 6] = [
-        (111, 222, 333, 444, 555),
-        (111, 222, 333, 444, 555),
-        (111, 222, 333, 444, 555),
-        (111, 222, 333, 444, 555),
-        (111, 222, 333, 444, 555),
-        (111, 222, 333, 444, 555),
-    ];
+    let mut credits: [Credit; 6] = [(111, 222, 333, 444, 555); 6];
 
     party(&actors, &mut hp, &mut credits);
 
@@ -87,20 +76,9 @@ fn skipped_and_self_heal_preserve_prior_data_on_dirty_buffers() {
 
 #[test]
 fn coupled_order_newly_formed_tie_earlier_and_later_recipients_and_repeated_heals() {
-    // 4 participants demonstrating circularity between targets and later decisions:
-    // 1: HP 50/100, ally heal (no manual), flat 20, frac 0.0
-    //    Lowest other is 2 (HP 30 vs 3's 50 vs 4's 80) -> heals 2 from 30 to 50!
-    //    Now HP = [50, 50, 50, 80]: newly formed 3-way tie at 50!
-    // 2: HP 50/100 (after cast 1), ally heal (no manual), flat 15, frac 0.0
-    //    Skips self (2); tie between 1 (50) and 3 (50) -> picks FIRST position (1)!
-    //    Heals earlier participant 1 from 50 to 65! (1's final HP is NOT its turn-1 snapshot!)
-    //    Now HP = [65, 50, 50, 80].
-    // 3: HP 50/200, ally heal (no manual), flat 1, frac 0.1 -> floor(20.0)+1 = 21 (odd half-point!)
-    //    Skips self (3); lowest other is 2 (50 vs 1's 65 vs 4's 80) -> repeated heal on 2!
-    //    Heals 2 from 50 to 71! Now HP = [65, 71, 50, 80].
-    // 4: HP 80/100, ally heal (no manual), flat 30, frac 0.0
-    //    Skips self (4); lowest other is 3 (50) -> heals 3 from 50 to 80!
-    //    Final HP = [65, 71, 80, 80].
+    // The first heal ties the first three players at 50. Caster two must
+    // choose player one, who has already acted. Casters three and four then
+    // see the updated HP. Check the final HP even for the earlier recipients.
     let actors = [
         actor(50, 100, 1, 2, 0, 20, 0.0, 1, 5, 99, 1, 0),
         actor(30, 100, 1, 2, 0, 15, 0.0, 1, 7, 88, 2, 0),
@@ -144,14 +122,10 @@ fn manual_liveness_unknown_self_full_and_caster_alone_fallback() {
     assert_eq!(dead_cr[1], (2, 25, 0, 33, 0));
     assert_eq!(dead_cr[2], (30, 4, 0, 2, 0));
 
-    // Test 3: Manual targeting cases:
-    // 1: dead (HP 0/100)
-    // 2: full HP (100/100), ally heal with manual=2 (self + full!): wins, recorded=2, gain=0, debit=0
-    // 3: HP 50/100, ally heal with manual=2 (full ally!): wins, recorded=2, gain=0, debit=0 (does NOT fall back to 4!)
-    // 4: HP 20/100, ally heal with manual=1 (dead!): falls back to lowest live other (3 at HP 50)
-    // 5: HP 80/100, ally heal with manual=6 (unknown = len + 1): falls back to lowest live other (4 at HP 20)
-    // 6: HP 90/100, supportive=2 (nonzero truthy), ally heal with manual=3 (already healed from 50->65 by actor 4!):
-    //    manual=3 is live at entry, and heals against CURRENT HP (65 -> 85), recording 3.
+    // The dead request at position four and the unknown request at position
+    // five both trigger a scan. The last caster targets player three after
+    // that recipient gained 15 HP. A nonzero flag of 2 also exercises the
+    // total library rule beyond the wire format's zero or one.
     let actors = [
         actor(0, 100, 1, 2, 2, 50, 0.0, 1, 10, 1, 1, 0),
         actor(100, 100, 1, 2, 2, 50, 0.0, 1, 20, 99, 5, 0),
@@ -205,7 +179,7 @@ fn overcap_signed_threat_missing_entry_half_points_and_zero_amounts() {
 
 #[test]
 fn extreme_values_and_repeated_calls_on_same_buffers() {
-    // Extreme values: u32::MAX cap/flat/prior, 10.0 frac, over-cap u32::MAX -> cap 1, negative/NaN frac
+    // These also exercise the total function outside the game's input domain.
     let actors1 = [
         actor(100, u32::MAX, 1, 2, 1, u32::MAX, 10.0, 1, u32::MAX, 0, 0, 0),
         actor(u32::MAX, 1, 1, 2, 2, 1_000_000, 10.0, 1, 5, 0, 0, 0),
@@ -238,7 +212,7 @@ fn extreme_values_and_repeated_calls_on_same_buffers() {
     ];
     party(&actors2, &mut hp, &mut credits);
 
-    // 1: skipped -> HP stays 50, credit=(3,4,0,11,0)
+    // 1: skipped, then healed by player four, credit=(3,4,0,11,0)
     // 2: self heal +10 -> HP 50, credit=(5,10,0,32,0)
     // 3: ally fallback -> lowest other is 4 (HP 20) -> 4 becomes 30, credit=(4,10,0,43,0)
     // 4: ally manual=1 (alive at entry HP 50) -> 1 becomes 60, credit=(1,10,0,54,0)
@@ -273,11 +247,8 @@ fn max_party_4096_with_dirty_buffers_and_mixed_actions() {
 
     party(&actors, &mut hp, &mut credits);
 
-    // Pos 1 starts at 10, receives +1 from every even i in 2..=4094 -> 2047 casts, clamps at cap 1000.
-    // Specifically: first 990 manual casts give gain=1 (10 -> 1000), remaining 1057 casts give gain=0!
-    // Pos 2 (i=1) is a self-heal: 100 -> 105. All odd i in 1..=4093 have HP 105, all even i in 2..=4094 have HP 150.
-    // So when pos 4096 scans for lowest live other, lowest is 105, first position is 2 (i=1)!
-    // Pos 4096 heals pos 2 from 105 to 115!
+    // After 990 manual casts the first player is full. Player two is now
+    // the earliest at 105 HP and receives the last caster's ten points.
     assert_eq!(hp[0], 1000);
     assert_eq!(hp[1], 115);
     assert_eq!(hp[2], 150);
