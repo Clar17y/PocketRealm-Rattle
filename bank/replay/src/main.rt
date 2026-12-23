@@ -1,0 +1,215 @@
+//! Drive the verified one-attempt and retry functions over an offline trace.
+use bank::{decide, project, Decision, Step};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Snapshot {
+    present: u32,
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    matched: u32,
+    ghost flags: { (present ≤ 1) × (matched ≤ 1) },
+    ghost bounds: { (stored ≤ 95041) × (carry < 100) × (elapsed ≤ 31536000999) },
+}
+
+#[derive(Drop)]
+struct Request {
+    tier: u32,
+    refund: u32,
+    amount: u32,
+    first: Snapshot,
+    second: Snapshot,
+    third: Snapshot,
+    ghost valid: { (tier ≤ 1) × (refund ≤ 1) × (amount ≤ 95042) },
+}
+
+#[derive(Drop)]
+struct Output {
+    code: u32,
+    reads: u32,
+    updates: u32,
+    previous: u64,
+    balance: u64,
+    progress: u64,
+    reported: u32,
+    wait: i64,
+}
+
+fn snapshot(v: &[u64], offset: usize) -> Snapshot {
+    let present = *v.get(offset).unwrap();
+    let stored = *v.get(offset.wrapping_add(1)).unwrap();
+    let carry = *v.get(offset.wrapping_add(2)).unwrap();
+    let elapsed = *v.get(offset.wrapping_add(3)).unwrap();
+    let matched = *v.get(offset.wrapping_add(4)).unwrap();
+    assert!(present <= 1 && matched <= 1);
+    assert!(stored <= 95_041 && carry < 100 && elapsed <= 31_536_000_999);
+    Snapshot { present: present as u32, stored, carry, elapsed, matched: matched as u32 }
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let tier = fields.next().unwrap().parse::<u32>().unwrap();
+    let refund = fields.next().unwrap().parse::<u32>().unwrap();
+    let amount = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(tier <= 1 && refund <= 1 && amount <= 95_042);
+    let mut data = Vec::with_capacity(15);
+    for field in fields {
+        data.push(field.parse::<u64>().unwrap());
+    }
+    assert!(data.len() == 15);
+    Request { tier, refund, amount, first: snapshot(&data, 0),
+        second: snapshot(&data, 5), third: snapshot(&data, 10) }
+}
+
+fn attempt(r: &Request, s: &Snapshot) -> Step
+    ensures { result.code ≤ 4 }
+{
+    project(r.tier, r.refund, r.amount, s.present, s.stored, s.carry, s.elapsed, s.matched)
+}
+
+fn finish(d: Decision, s: Step) -> Output {
+    assert!(d.code == s.code);
+    let wait = match s.wait {
+        None => -1,
+        Some(ms) => {
+            assert!(ms <= 86_400_000);
+            ms as i64
+        }
+    };
+    Output { code: d.code, reads: d.reads, updates: d.updates, previous: s.previous,
+        balance: s.balance, progress: s.progress, reported: s.reported, wait }
+}
+
+fn run(r: &Request) -> Output {
+    let a = attempt(r, &r.first);
+    if a.code != 4 {
+        return finish(decide(a.code, 0, 0), a);
+    }
+    let b = attempt(r, &r.second);
+    if b.code != 4 {
+        return finish(decide(4, b.code, 0), b);
+    }
+    let c = attempt(r, &r.third);
+    finish(decide(4, 4, c.code), c)
+}
+
+fn write_output<W: Write>(out: &mut W, id: usize, o: &Output) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, o.code, o.reads, o.updates,
+        o.previous, o.balance, o.progress, o.reported, o.wait)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        let line = line?;
+        match mode {
+            "calls" => write_output(&mut out, id, &run(&parse(id, &line)))?,
+            "choices" => {
+                let mut fields = line.split('\t');
+                assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+                let a = fields.next().unwrap().parse::<u32>().unwrap();
+                let b = fields.next().unwrap().parse::<u32>().unwrap();
+                let c = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(a <= 4 && b <= 4 && c <= 4 && fields.next().is_none());
+                let d = decide(a, b, c);
+                writeln!(out, "{}\t{}\t{}\t{}", id, d.code, d.reads, d.updates)?;
+            }
+            "proposals" => {
+                // A failed comparison has no receipt. Project the exact data
+                // it tried to write by accepting that same eligible snapshot.
+                let mut fields = line.split('\t');
+                assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+                let tier = fields.next().unwrap().parse::<u32>().unwrap();
+                let refund = fields.next().unwrap().parse::<u32>().unwrap();
+                let amount = fields.next().unwrap().parse::<u32>().unwrap();
+                let stored = fields.next().unwrap().parse::<u64>().unwrap();
+                let carry = fields.next().unwrap().parse::<u64>().unwrap();
+                let elapsed = fields.next().unwrap().parse::<u64>().unwrap();
+                assert!(tier <= 1 && refund <= 1 && amount > 0 && amount <= 95_042);
+                assert!(stored <= 95_041 && carry < 100 && elapsed <= 31_536_000_999);
+                assert!(fields.next().is_none());
+                let s = project(tier, refund, amount, 1, stored, carry, elapsed, 1);
+                assert!(s.code == 0);
+                writeln!(out, "{}\t{}\t{}", id, s.balance, s.progress)?;
+            }
+            _ => panic!("Unknown replay mode"),
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], output: &mut [Output]) {
+    for (r, target) in rows.iter().zip(output.iter_mut()) {
+        *target = run(r);
+    }
+}
+
+fn checksum(output: &[Output]) -> i64 {
+    let mut sum = 0i64;
+    for o in output {
+        sum = sum.wrapping_add(o.code as i64).wrapping_add(o.reads as i64)
+            .wrapping_add(o.updates as i64).wrapping_add(o.previous.cast_signed())
+            .wrapping_add(o.balance.cast_signed()).wrapping_add(o.progress.cast_signed())
+            .wrapping_add(o.reported as i64).wrapping_add(o.wait).wrapping_add(8);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::new();
+    for (i, line) in BufReader::new(File::open("calls.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Output { code: 0, reads: 0, updates: 0, previous: 0, balance: 0,
+            progress: 0, reported: 0, wait: -1 });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("calls.rattle.tsv")?);
+                for (i, o) in output.iter().enumerate() {
+                    write_output(&mut out, i.wrapping_add(1), o)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

@@ -1,0 +1,184 @@
+/// Outcome of a single projected spend or refund attempt.
+#[derive(Drop)]
+pub struct Step {
+    pub code: u32,
+    pub previous: u64,
+    pub balance: u64,
+    pub progress: u64,
+    pub reported: u32,
+    pub wait: Option<u64>,
+}
+
+/// Terminal outcome and read/update counts across up to three attempts.
+#[derive(Drop)]
+pub struct Decision {
+    pub code: u32,
+    pub reads: u32,
+    pub updates: u32,
+}
+
+#[total]
+fn empty_step(code: u32) -> Step
+    requires nonzero { 0 < code }
+    requires bound { code ≤ 4 }
+    ensures code_eq { result.code ≡ code }
+    ensures previous_zero { result.previous ≡ 0 }
+    ensures balance_zero { result.balance ≡ 0 }
+    ensures progress_zero { result.progress ≡ 0 }
+    ensures reported_zero { result.reported ≡ 0 }
+    ensures wait_none { result.wait ≡ None }
+{
+    Step {
+        code,
+        previous: 0,
+        balance: 0,
+        progress: 0,
+        reported: 0,
+        wait: None,
+    }
+}
+
+#[total]
+fn display(tier: u32, stored: u64, carry: u64, elapsed: u64) -> u64
+    requires { tier ≤ 1 }
+    requires { stored ≤ 95041 }
+    requires { carry < 100 }
+    requires { elapsed ≤ 31536000999 }
+    ensures value { result ≡ specs.display tier stored carry elapsed }
+    ensures capped { result ≤ specs.cap tier }
+{
+    if tier == 0 {
+        let (whole, _, _) = regen::read_free(stored, carry, elapsed);
+        whole
+    } else {
+        let (whole, _, _) = regen::read_champion(stored, carry, elapsed);
+        whole
+    }
+}
+
+#[total]
+fn raw_fraction(tier: u32, carry: u64, elapsed: u64) -> u64
+    requires { tier ≤ 1 }
+    requires { carry < 100 }
+    requires { elapsed ≤ 31536000999 }
+    ensures value { result ≡ specs.generated tier carry elapsed % 100 }
+    ensures bound { result < 100 }
+{
+    if tier == 0 { carry } else { (carry + (elapsed / 1000) * 110) % 100 }
+}
+
+#[total]
+fn post_write_wait(tier: u32, after: u64, saved: u64) -> Option<u64>
+    requires { tier ≤ 1 }
+    requires { after ≤ specs.cap tier }
+    requires { saved < 100 }
+    requires { after ≡ specs.cap tier → saved ≡ 0 }
+    ensures waiting { specs.Waiting tier after saved result }
+{
+    // The stored row is already current. Use the checked minimum-wait
+    // guarantee on this row without crediting another tick.
+    if tier == 0 {
+        let (whole, frac, wait) = regen::read_free(after, saved, 0);
+        prove! { whole * 100 + frac ≡ after * 100 + saved };
+        wait
+    } else {
+        let (whole, frac, wait) = regen::read_champion(after, saved, 0);
+        prove! { whole * 100 + frac ≡ after * 100 + saved };
+        wait
+    }
+}
+
+/// Project a single spend or refund conditional-write attempt from a fresh snapshot.
+#[total]
+pub fn project(
+    tier: u32,
+    refund: u32,
+    amount: u32,
+    present: u32,
+    stored: u64,
+    carry: u64,
+    elapsed: u64,
+    matched: u32,
+) -> Step
+    requires tier_bound { tier ≤ 1 }
+    requires refund_bound { refund ≤ 1 }
+    requires amount_bound { amount ≤ 95042 }
+    requires present_bound { present ≤ 1 }
+    requires stored_bound { stored ≤ 95041 }
+    requires carry_bound { carry ≤ 99 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires matched_bound { matched ≤ 1 }
+    ensures status { result.code ≡ specs.status refund amount present (specs.display tier stored carry elapsed) matched }
+    ensures code_bound { result.code ≤ 4 }
+    ensures previous_ok { result.code ≡ 0 → result.previous ≡ specs.display tier stored carry elapsed }
+    ensures balance_ok { result.code ≡ 0 → result.balance ≡ specs.balance tier refund (specs.display tier stored carry elapsed) amount }
+    ensures progress_ok { result.code ≡ 0 → result.progress ≡ specs.fraction tier refund result.balance carry elapsed }
+    ensures reported_ok { result.code ≡ 0 → result.reported ≡ amount }
+    ensures wait_ok { result.code ≡ 0 → specs.Waiting tier result.balance result.progress result.wait }
+    ensures failure_empty {
+        0 < result.code →
+        (result.previous ≡ 0) × (result.balance ≡ 0) × (result.progress ≡ 0) ×
+        (result.reported ≡ 0) × (result.wait ≡ None)
+    }
+{
+    if amount == 0 {
+        return empty_step(1);
+    }
+    if present == 0 {
+        return empty_step(2);
+    }
+    let previous = display(tier, stored, carry, elapsed);
+    let cap: u64 = if tier == 0 { 64_800 } else { 95_040 };
+    let balance = if refund == 0 {
+        match turns::spend_turns(previous as u32, amount) {
+            None => return empty_step(3),
+            Some(remaining) => remaining as u64,
+        }
+    } else {
+        (previous + (amount as u64)).min(cap)
+    };
+    if matched == 0 {
+        return empty_step(4);
+    }
+
+    // Only a refund can finish at capacity. Spending can carry progress
+    // from the uncapped calculation even when the earlier read was full.
+    let progress = if balance == cap { 0 } else { raw_fraction(tier, carry, elapsed) };
+    let wait = post_write_wait(tier, balance, progress);
+    Step { code: 0, previous, balance, progress, reported: amount, wait }
+}
+
+/// Select the terminal outcome and exact read/update counts across up to three attempts.
+#[total]
+pub fn decide(a: u32, b: u32, c: u32) -> Decision
+    requires a_bound { a ≤ 4 }
+    requires b_bound { b ≤ 4 }
+    requires c_bound { c ≤ 4 }
+    ensures terminal_code { result.code ≡ specs.terminal a b c }
+    ensures read_count { result.reads ≡ specs.reads a b }
+    ensures update_count { result.updates ≡ specs.updates result.reads result.code }
+    ensures updates_le_reads { result.updates ≤ result.reads }
+    ensures reads_le_three { result.reads ≤ 3 }
+    ensures code_bound { result.code ≤ 4 }
+{
+    let (code, reads): (u32, u32) = if a < 4 {
+        if a == 1 {
+            (1, 0)
+        } else {
+            (a, 1)
+        }
+    } else if b < 4 {
+        (b, 2)
+    } else {
+        (c, 3)
+    };
+    let updates = if code == 0 || code == 4 { reads } else { reads.saturating_sub(1) };
+    Decision {
+        code,
+        reads,
+        updates,
+    }
+}
+
+#[cfg(test)]
+mod tests;
