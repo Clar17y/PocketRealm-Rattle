@@ -1,0 +1,564 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Action {
+    pub stamina: u32,
+    pub mana: u32,
+    pub family: u32,
+    pub offensive: u32,
+    pub heal: u32,
+    pub taunt: u32,
+    pub rate: F,
+}
+
+#[derive(Drop)]
+pub struct Attack {
+    pub checked_draw: u32,
+    pub hit: u32,
+    pub scaled: u32,
+    pub critical: u32,
+    pub armor: u32,
+}
+
+#[derive(Drop)]
+pub struct Buffs {
+    pub count: u32,
+    pub bonus: u32,
+}
+
+#[derive(Drop)]
+pub struct Reply {
+    pub target: u32,
+    pub used: u32,
+    pub scaled: u32,
+    pub defence: u32,
+}
+
+#[derive(Drop)]
+pub struct Finish {
+    pub taken: u32,
+    pub absorbed: u32,
+    pub after: u32,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> F
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn stamina_of(k: u32) -> u32
+    ensures exact { result ≡ specs.stamina k }
+    ensures bound { result ≤ 45 }
+{
+    if k == 1 {
+        20
+    } else if k == 3 {
+        35
+    } else if k == 4 {
+        35
+    } else if k == 8 {
+        20
+    } else if k == 9 {
+        15
+    } else if k == 10 {
+        25
+    } else if k == 12 {
+        45
+    } else if k == 13 {
+        5
+    } else {
+        0
+    }
+}
+
+#[total]
+fn mana_of(k: u32) -> u32
+    ensures exact { result ≡ specs.mana k }
+    ensures bound { result ≤ 35 }
+{
+    if k == 2 {
+        15
+    } else if k == 5 {
+        30
+    } else if k == 6 {
+        35
+    } else if k == 7 {
+        20
+    } else if k == 9 {
+        10
+    } else if k == 10 {
+        15
+    } else {
+        0
+    }
+}
+
+#[total]
+fn family_of(k: u32) -> u32
+    ensures exact { result ≡ specs.family k }
+    ensures bound { result ≤ 2 }
+{
+    if k == 11 {
+        0
+    } else if k == 13 {
+        2
+    } else {
+        1
+    }
+}
+
+#[total]
+fn factor_of(k: u32) -> u32
+    ensures exact { result ≡ specs.factor k }
+    ensures bound { result ≤ 25 }
+{
+    if k == 1 {
+        10
+    } else if k == 2 {
+        12
+    } else if k == 3 {
+        18
+    } else if k == 12 {
+        25
+    } else {
+        0
+    }
+}
+
+#[total]
+fn offensive_of(k: u32) -> u32
+    ensures exact { result ≡ specs.offensive k }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < factor_of(k) { 1 } else { 0 }
+}
+
+#[total]
+fn heal_of(k: u32) -> u32
+    ensures exact { result ≡ specs.heal k }
+    ensures bound { result ≤ 2 }
+{
+    if k == 6 {
+        2
+    } else if k == 7 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn taunt_of(k: u32) -> u32
+    ensures exact { result ≡ specs.taunt k }
+    ensures bound { result ≤ 2 }
+{
+    if k == 8 { 2 } else { 0 }
+}
+
+#[total]
+fn support_rate_of(k: u32) -> F
+    ensures exact { result ≡ specs.support_rate k }
+{
+    if k == 6 {
+        frac(3, 10)
+    } else if k == 7 {
+        frac(1, 5)
+    } else {
+        fp(0)
+    }
+}
+
+#[total]
+pub fn describe(k: u32) -> Action
+    ensures stamina { result.stamina ≡ specs.stamina k }
+    ensures mana { result.mana ≡ specs.mana k }
+    ensures family { result.family ≡ specs.family k }
+    ensures offensive { result.offensive ≡ specs.offensive k }
+    ensures heal { result.heal ≡ specs.heal k }
+    ensures taunt { result.taunt ≡ specs.taunt k }
+    ensures rate { result.rate ≡ specs.support_rate k }
+    ensures stamina_bound { result.stamina ≤ 45 }
+    ensures mana_bound { result.mana ≤ 35 }
+    ensures family_bound { result.family ≤ 2 }
+    ensures offensive_bound { result.offensive ≤ 1 }
+    ensures heal_bound { result.heal ≤ 2 }
+    ensures taunt_bound { result.taunt ≤ 2 }
+{
+    Action {
+        stamina: stamina_of(k),
+        mana: mana_of(k),
+        family: family_of(k),
+        offensive: offensive_of(k),
+        heal: heal_of(k),
+        taunt: taunt_of(k),
+        rate: support_rate_of(k),
+    }
+}
+
+#[total]
+fn check_draw_of(die: u32) -> u32
+    ensures exact { result ≡ specs.check_draw die }
+    ensures bound { result ≤ 1 }
+    ensures natural_one { die ≡ 1 → result ≡ 0 }
+    ensures natural_twenty { die ≡ 20 → result ≡ 0 }
+    ensures normal_roll { (1 < die) × (die < 20) → result ≡ 1 }
+{
+    if die == 1 {
+        0
+    } else if die == 20 {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+fn hit_of(die: u32, draw: F) -> u32
+    ensures exact { result ≡ specs.hit die draw }
+    ensures bound { result ≤ 1 }
+    ensures natural_one { die ≡ 1 → result ≡ 0 }
+    ensures natural_twenty { die ≡ 20 → result ≡ 1 }
+{
+    if die == 20 {
+        1
+    } else if die == 1 {
+        0
+    } else if draw < frac(1, 2) {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn attack_scale_of(k: u32, raw: u32, success: u32) -> u32
+    ensures exact { result ≡ specs.attack_scale k raw success }
+    ensures miss_zero { success ≡ 0 → result ≡ 0 }
+{
+    if success == 0 {
+        0
+    } else {
+        let product: F = fp(raw) * frac(factor_of(k), 10);
+        FloatCast::cast(product)
+    }
+}
+
+#[total]
+fn critical_of(success: u32, recorded: u32) -> u32
+    requires recorded_bounds { recorded ≤ 1 }
+    ensures exact { result ≡ specs.critical success recorded }
+    ensures bound { result ≤ 1 }
+    ensures miss_zero { success ≡ 0 → result ≡ 0 }
+    ensures hit_echo { success ≡ 1 → result ≡ recorded }
+{
+    if success == 0 { 0 } else { recorded }
+}
+
+#[total]
+fn armor_of(k: u32, magic: u32) -> u32
+    ensures exact { result ≡ specs.armor k magic }
+    ensures bound { result ≤ 50 }
+{
+    if k == 2 {
+        50
+    } else if magic == 1 {
+        50
+    } else {
+        20
+    }
+}
+
+#[total]
+pub fn attack(k: u32, magic: u32, die: u32, draw: F, raw: u32, crit: u32) -> Attack
+    requires crit_bounds { crit ≤ 1 }
+    ensures checked_draw { result.checked_draw ≡ specs.check_draw die }
+    ensures hit { result.hit ≡ specs.hit die draw }
+    ensures scaled { result.scaled ≡ specs.attack_scale k raw result.hit }
+    ensures critical { result.critical ≡ specs.critical result.hit crit }
+    ensures armor { result.armor ≡ specs.armor k magic }
+    ensures checked_draw_bound { result.checked_draw ≤ 1 }
+    ensures hit_bound { result.hit ≤ 1 }
+    ensures critical_bound { result.critical ≤ 1 }
+    ensures critical_le_hit { result.critical ≤ result.hit }
+    ensures miss_zero { result.hit ≡ 0 → (result.scaled ≡ 0) × (result.critical ≡ 0) }
+    ensures natural_one {
+        die ≡ 1
+            → (result.checked_draw ≡ 0)
+                × (result.hit ≡ 0)
+                × (result.scaled ≡ 0)
+                × (result.critical ≡ 0)
+    }
+    ensures natural_twenty {
+        die ≡ 20
+            → (result.checked_draw ≡ 0)
+                × (result.hit ≡ 1)
+                × (result.critical ≡ crit)
+    }
+    ensures normal_roll { (1 < die) × (die < 20) → result.checked_draw ≡ 1 }
+{
+    let checked_draw = check_draw_of(die);
+    let hit = hit_of(die, draw);
+    let scaled = attack_scale_of(k, raw, hit);
+    let critical = critical_of(hit, crit);
+    let armor = armor_of(k, magic);
+
+    Attack {
+        checked_draw,
+        hit,
+        scaled,
+        critical,
+        armor,
+    }
+}
+
+#[total]
+pub fn after(hp: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.after hp damage }
+    ensures bound { result ≤ hp }
+    ensures zero_stays_zero { hp ≡ 0 → result ≡ 0 }
+{
+    hp.saturating_sub(damage)
+}
+
+#[total]
+pub fn buffs(k: u32, rallies: u32, hp: u32) -> Buffs
+    requires rallies_bounds { rallies ≤ 8 }
+    ensures count { result.count ≡ specs.buffs k rallies hp }
+    ensures bonus { result.bonus ≡ specs.bonus k rallies hp }
+    ensures count_bound { result.count ≤ 9 }
+    ensures bonus_bound { result.bonus ≤ 150 }
+    ensures dead_zero { hp ≡ 0 → (result.count ≡ 0) × (result.bonus ≡ 0) }
+{
+    let count = if hp == 0 {
+        0
+    } else {
+        rallies + if k == 9 { 1 } else { 0 }
+    };
+    let bonus = if hp == 0 {
+        0
+    } else {
+        15 * rallies + if k == 9 { 30 } else { 0 }
+    };
+
+    Buffs { count, bonus }
+}
+
+#[total]
+fn area_of(code: u32) -> u32
+    ensures exact { result ≡ specs.area code }
+    ensures bound { result ≤ 1 }
+{
+    if code == 2 {
+        1
+    } else if code == 3 {
+        1
+    } else if code == 5 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn magic_attack_of(code: u32) -> u32
+    ensures exact { result ≡ specs.magic_attack code }
+    ensures bound { result ≤ 1 }
+{
+    if code == 1 {
+        1
+    } else if code == 3 {
+        1
+    } else if code == 4 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn target_of(boss_hp: u32, code: u32, hp: u32, holder: u32) -> u32
+    requires holder_bounds { holder ≤ 1 }
+    ensures exact { result ≡ specs.target boss_hp code hp holder }
+    ensures bound { result ≤ 1 }
+    ensures boss_dead_zero { boss_hp ≡ 0 → result ≡ 0 }
+    ensures player_dead_zero { hp ≡ 0 → result ≡ 0 }
+{
+    if boss_hp == 0 {
+        0
+    } else if hp == 0 {
+        0
+    } else if code < 6 {
+        if area_of(code) == 1 { 1 } else { holder }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn incoming_of(selected: u32, code: u32, action: u32) -> u32
+    requires selected_bounds { selected ≤ 1 }
+    ensures exact { result ≡ specs.incoming selected code action }
+    ensures bound { result ≤ 1 }
+    ensures le_selected { result ≤ selected }
+{
+    if selected == 0 {
+        0
+    } else if magic_attack_of(code) == 1 {
+        if action == 5 { 0 } else { 1 }
+    } else if action == 4 {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+fn reply_scale_of(code: u32, raw: u32) -> u32
+    requires raw_bounds { raw ≤ 100 }
+    ensures exact { result ≡ specs.reply_scale code raw }
+    ensures bound { result ≤ 200 }
+{
+    if code < 2 {
+        raw
+    } else if code < 4 {
+        2 * raw
+    } else {
+        0
+    }
+}
+
+#[total]
+fn defence_of(code: u32, physical: u32, ward: u32, added: u32) -> u32
+    requires physical_bounds { physical ≤ 200 }
+    requires ward_bounds { ward ≤ 200 }
+    requires added_bounds { added ≤ 150 }
+    ensures exact { result ≡ specs.defence code physical ward added }
+    ensures bound { result ≤ 350 }
+{
+    if magic_attack_of(code) == 1 {
+        ward
+    } else {
+        physical + added
+    }
+}
+
+#[total]
+pub fn reply(
+    boss_hp: u32,
+    code: u32,
+    action: u32,
+    hp: u32,
+    holder: u32,
+    raw: u32,
+    physical: u32,
+    ward: u32,
+    added: u32,
+) -> Reply
+    requires holder_bounds { holder ≤ 1 }
+    requires raw_bounds { raw ≤ 100 }
+    requires physical_bounds { physical ≤ 200 }
+    requires ward_bounds { ward ≤ 200 }
+    requires added_bounds { added ≤ 150 }
+    ensures target { result.target ≡ specs.target boss_hp code hp holder }
+    ensures used { result.used ≡ specs.incoming result.target code action }
+    ensures scaled { result.scaled ≡ specs.reply_scale code raw }
+    ensures defence { result.defence ≡ specs.defence code physical ward added }
+    ensures target_bound { result.target ≤ 1 }
+    ensures used_bound { result.used ≤ 1 }
+    ensures used_le_target { result.used ≤ result.target }
+    ensures scaled_bound { result.scaled ≤ 200 }
+    ensures defence_bound { result.defence ≤ 350 }
+{
+    let target = target_of(boss_hp, code, hp, holder);
+    let used = incoming_of(target, code, action);
+    let scaled = reply_scale_of(code, raw);
+    let defence = defence_of(code, physical, ward, added);
+
+    Reply {
+        target,
+        used,
+        scaled,
+        defence,
+    }
+}
+
+#[total]
+fn taken_of(used: u32, action: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.taken used action damage }
+    ensures unused_zero { used ≡ 0 → result ≡ 0 }
+    ensures defend_min_one { (0 < used) × (action ≡ 0) → 1 ≤ result }
+{
+    if used == 0 {
+        0
+    } else if action == 0 {
+        let factor: F = fp(1) - frac(35, 100);
+        let reduced: u32 = FloatCast::cast(fp(damage) * factor);
+        1u32.max(reduced)
+    } else {
+        damage
+    }
+}
+
+#[total]
+fn absorbed_of(holder: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.absorbed holder damage }
+    ensures bound { result ≤ damage }
+{
+    if holder == 1 { damage } else { 0 }
+}
+
+#[total]
+pub fn finish(used: u32, action: u32, hp: u32, damage: u32, holder: u32) -> Finish
+    ensures taken { result.taken ≡ specs.taken used action damage }
+    ensures absorbed { result.absorbed ≡ specs.absorbed holder result.taken }
+    ensures after { result.after ≡ specs.after hp result.taken }
+    ensures after_le_hp { result.after ≤ hp }
+    ensures absorbed_le_taken { result.absorbed ≤ result.taken }
+    ensures unused_zero {
+        used ≡ 0 → (result.taken ≡ 0) × (result.absorbed ≡ 0) × (result.after ≡ hp)
+    }
+    ensures defend_min_one { (0 < used) × (action ≡ 0) → 1 ≤ result.taken }
+{
+    let taken = taken_of(used, action, damage);
+    let absorbed = absorbed_of(holder, taken);
+    let remaining = after(hp, taken);
+
+    Finish {
+        taken,
+        absorbed,
+        after: remaining,
+    }
+}
+
+#[total]
+pub fn close(code: u32, hp: u32) -> u32
+    requires hp_bounds { hp ≤ 10000 }
+    ensures exact { result ≡ specs.close code hp }
+    ensures bound { result ≤ 10000 }
+    ensures dead_never_revived { hp ≡ 0 → result ≡ 0 }
+    ensures live_stays_live { 0 < hp → 0 < result }
+{
+    if hp == 0 {
+        0
+    } else if code == 6 {
+        10000u32.min(hp + 500)
+    } else {
+        hp
+    }
+}
