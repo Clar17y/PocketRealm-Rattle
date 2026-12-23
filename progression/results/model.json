@@ -1,0 +1,69 @@
+{
+  "curve": 1000502,
+  "grants": 200000,
+  "exact_percent_changes": 1832,
+  "threshold_probes": 2,
+  "skill_level_changes": 0,
+  "character_gain_changes": 838,
+  "first_change": {
+    "row": 5,
+    "base": 10000,
+    "guild": 13,
+    "shop": 0,
+    "actual": 11299,
+    "ideal": 11300
+  },
+  "lookups_at_most_10": 389635,
+  "lookups_at_100": 24164,
+  "witnesses": {
+    "charge-level-one": {
+      "row": 1,
+      "field": "threshold",
+      "expected": 0,
+      "changed": 10
+    },
+    "reject-equal": {
+      "row": 81,
+      "field": "level",
+      "expected": 2,
+      "changed": 1
+    },
+    "boost-window": {
+      "row": 1,
+      "field": "window_after",
+      "expected": 60,
+      "changed": 90
+    },
+    "skip-relevel": {
+      "row": 1,
+      "field": "level",
+      "expected": 2,
+      "changed": 1
+    },
+    "base-character": {
+      "row": 1,
+      "field": "character_gain",
+      "expected": 27,
+      "changed": 18
+    },
+    "floor-gain": {
+      "row": 2,
+      "field": "base_gain",
+      "expected": 3,
+      "changed": 2
+    },
+    "clamp-window": {
+      "row": 2,
+      "field": "window_after",
+      "expected": 7002,
+      "changed": 7000
+    },
+    "late-reset": {
+      "row": 21011,
+      "field": "reset",
+      "expected": 1,
+      "changed": 0
+    }
+  },
+  "mismatches": 0
+}

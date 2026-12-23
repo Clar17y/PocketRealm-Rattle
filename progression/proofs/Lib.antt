@@ -1,0 +1,15 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+pub sq_bound : (n : ℕ) → n ≤ 100 → n * n ≤ 10000
+sq_bound n h =
+    let p : n * n ≤ 100 * 100 = mul-le-mul h h in
+    omega only p
+
+pub threshold_bound : (f s : ℕ) → f ≤ 100 → s ≤ 10000 → f * s ≤ 1000000
+threshold_bound f s fh sh =
+    let p : f * s ≤ 100 * 10000 = mul-le-mul fh sh in
+    omega only p
+
+pub ruleset default_tactic = (auto, sq_bound, threshold_bound)

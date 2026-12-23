@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌<◌, ◌≤◌
+from Rattle.progression.crate.given use level_from_xp-given
+from Rattle.progression.specs use threshold
+
+-- The left endpoint is affordable. The right endpoint is unaffordable
+-- or the sentinel one past the maximum. Each step shortens the interval.
+abbrev pub level_from_xp {𝓁} : level_from_xp-given {𝓁, _}
+level_from_xp = record {
+  loop-level = λ now.
+    (1 ≤ now.level)
+    × (now.level < now.high)
+    × (now.high ≤ 101)
+    × (threshold now.level ≤ now.total)
+    × (now.high ≤ 100 → now.total < threshold now.high);
+  loop-level-measure = λ now. now.high - now.level;
+}

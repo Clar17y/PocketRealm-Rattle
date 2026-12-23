@@ -1,0 +1,32 @@
+{
+  "kernel_commit": "f5f30bd38e04231ad617dc681d2670d6de336f20",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 414.954,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 131.792,
+  "proof_attempts": {
+    "linear": 1,
+    "binary": 1
+  },
+  "initial_library_s": 21.28,
+  "initial_library_disk_hits": 42,
+  "initial_library_peak_kib": 948316,
+  "linear_tests_s": 19.35,
+  "binary_test_build_s": 19.71,
+  "combined_link_s": 22.48,
+  "combined_link_peak_kib": 1402236,
+  "initial_library_action_us": {
+    "contracts": 4327402,
+    "theorem": 3372516,
+    "typing": 2532321,
+    "test_theorem": 5184423
+  },
+  "combined_link_action_us": {
+    "binary_theorem": 3900675,
+    "linear_replay_verdict": 5602384
+  },
+  "kernel_sha256": "605409041c776f51400c6e3548de906e1754cad3d9f63b68a67a9eaef5dbbec7",
+  "alternate_sha256": "4c31a4b53c0aead77fd009393bd02eff711232fbe0dc2aebe906c685ec5af78f",
+  "linear_binary_sha256": "2b7ad6c6476635329af65a3b1f5eeb79c1496075397fe74eeb5e55d1008a4b3a",
+  "search_binary_sha256": "2ee482671f9c8d9df02203a4d09130d20c8c26b99de7761c4ae18afd2845a8ee"
+}

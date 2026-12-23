@@ -1,0 +1,57 @@
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub threshold : ℕ → ℕ
+threshold l = cond (ltb l 2) 0 (min 100 (10 * l) * (l * l))
+
+abbrev pub Level : ℕ → ℕ → Type 0
+Level xp l = (1 ≤ l) × (l ≤ 100) × (threshold l ≤ xp) × (l < 100 → xp < threshold (l + 1))
+
+abbrev pub gap : ℕ → ℕ → ℕ
+gap xp l = cond (ltb l 100) (threshold (l + 1) - xp) 0
+
+abbrev pub cap : ℕ → ℕ
+cap category = cond (ltb category 1) 7000 10000
+
+abbrev pub index : ℕ → ℕ
+index hour = hour / 12
+
+abbrev pub reset : ℕ → ℕ → ℕ
+reset last now = cond (ltb (now - last) 43200000) 0 1
+
+abbrev pub active : ℕ → ℕ → ℕ
+active window did_reset = cond (ltb 0 did_reset) 0 window
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub ratio : ℕ → ℕ → Float
+ratio n d = div binary64 (fp n) (fp d)
+
+abbrev pub efficiency : ℕ → ℕ → Float
+efficiency window limit =
+    let r = ratio window limit in
+    cond (ltb window limit) (greatest (fp 0) (sub binary64 (fp 1) (mul binary64 r r))) (fp 0)
+
+abbrev pub gain : ℕ → Float → ℕ
+gain raw factor = float_as_unsigned 32
+    (to_whole ties_away binary64 (mul binary64 (fp raw) factor))
+
+abbrev pub boosted : ℕ → ℕ → ℕ → ℕ
+boosted base guild shop =
+    let bonus = least (add binary64 (ratio guild 100) (ratio shop 100)) (ratio 1 2) in
+    cond (ltb 0 (guild + shop)) (float_as_unsigned 32
+        (mul binary64 (fp base) (add binary64 (fp 1) bonus))) base
+
+abbrev pub character : ℕ → ℕ
+character boosted_xp = float_as_unsigned 32 (mul binary64 (fp boosted_xp) (ratio 3 10))
+
+abbrev pub capped : ℕ → ℕ → ℕ
+capped total limit = cond (ltb total limit) 0 1
