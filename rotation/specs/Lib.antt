@@ -1,0 +1,123 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+use Rattle.templates.specs as T
+use Rattle.damage.specs as D
+
+abbrev pub Raw : Type 0
+Raw = ℕ × ℕ × ℕ × ℕ × ℕ × Float × ℕ
+
+abbrev pub Spell : Type 0
+Spell = ℕ × RefValue (List ℕ) × Raw
+
+abbrev pub Definition : Type 0
+Definition = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Alias : Type 0
+Alias = ℕ × ℕ × Definition
+
+abbrev pub Match : Type 0
+Match = ℕ × ℕ × Raw
+
+abbrev pub Slot : Type 0
+Slot = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub bytes : List ℕ → List ℕ
+bytes [] = []
+bytes (x ∷ rest) = T.byte x ∷ bytes rest
+
+abbrev pub identifier : List ℕ → List ℕ
+identifier name = 109 ∷ 111 ∷ 98 ∷ 95 ∷ 115 ∷ 112 ∷ 101 ∷ 108 ∷ 108 ∷ 95 ∷ bytes name
+
+abbrev pub same : List ℕ → List ℕ → ℕ
+same [] [] = 1
+same [] (_ ∷ _) = 0
+same (_ ∷ _) [] = 0
+same (a ∷ left) (b ∷ right) = cond (eqb (T.byte a) (T.byte b)) (same left right) 0
+
+abbrev pub define : Raw → Definition
+define s =
+    let present = T.yes s.1 in
+    let heal = T.optional present s.2 in
+    let damage = T.yes s.0 in
+    let effect = T.has_effect s.3 in
+    (T.kind s.0 heal, damage, damage, damage, present, heal,
+     T.channel s.0 heal s.3, effect, T.optional effect s.4, T.modifier s.3 s.5,
+     T.optional effect s.6, T.debuff s.3 s.5, 1, 0, 0)
+
+abbrev pub empty : Match
+empty = (0, 0, (0, 0, 0, 0, 0, T.zero, 0))
+
+-- Search the tail first to preserve the final definition, then set the first handle.
+abbrev pub search : List ℕ → ℕ → List Spell → Match → Match
+search _ _ [] fallback = fallback
+search name pos (s ∷ rest) fallback =
+    let tail = search name (pos + 1) rest fallback in
+    cond (eqb (same name s.1.now) 1)
+        (cond (eqb tail.1 0) (pos, pos, s.2) (pos, tail.1, tail.2)) tail
+
+abbrev pub alias : List ℕ → List Spell → List Spell → Alias
+alias name base extra =
+    let more = search name (length base + 1) extra empty in
+    let hit = search name 1 base more in
+    (hit.0, hit.1, define hit.2)
+
+abbrev pub table : List Spell → List Spell → List Spell → List Alias
+table _ _ [] = []
+table base extra (s ∷ rest) = alias s.1.now base extra ∷ table base extra rest
+
+abbrev pub largest : List Spell → ℕ
+largest [] = 0
+largest (s ∷ rest) = max s.0 (largest rest)
+
+abbrev pub size : List Spell → List Spell → ℕ
+size base extra = cond (eqb (length base + length extra) 0) 1 (max (largest base) (largest extra))
+
+abbrev pub locate : ℕ → ℕ → List Spell → List Alias → Slot → Slot
+locate _ _ [] _ fallback = fallback
+locate _ _ (_ ∷ _) [] fallback = fallback
+locate i pos (s ∷ rest) (d ∷ ds) fallback =
+    cond (eqb s.0 (i + 1)) (i, pos, d.0, d.1) (locate i (pos + 1) rest ds fallback)
+
+abbrev pub choice : ℕ → List Spell → List Spell → List Alias → List Alias → Slot
+choice i base extra left right =
+    let more = locate i (length base + 1) extra right (i, 0, 0, 0) in
+    locate i 1 base left more
+
+abbrev pub slots : ℕ → ℕ → List Spell → List Spell → List Alias → List Alias → List Slot → List Slot
+slots _ _ _ _ _ _ [] = []
+slots i n base extra left right (old ∷ rest) =
+    cond (ltb i n)
+        (choice i base extra left right ∷ slots (i + 1) n base extra left right rest) (old ∷ rest)
+
+abbrev pub Stats : Type 0
+Stats = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub combat : Stats → Stats
+combat s = (D.override_hp s.0 s.1 s.2, D.override_hp s.0 s.3 s.4, s.5, s.5, s.6, s.7, s.8, 0, s.9, s.10, 0, s.11)
+
+abbrev pub Resources : Type 0
+Resources = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub resources : Resources
+resources = (0x7ff0000000000000, 0x7ff0000000000000, 0, 0x7ff0000000000000, 0x7ff0000000000000, 0)
+
+abbrev pub assemble :
+    List Spell → List Spell → List Slot → ℕ × ℕ × List Alias × List Alias × List Slot
+assemble base extra prior =
+    let n = size base extra in
+    let left = table base extra base in
+    let right = table base extra extra in
+    let short = ltb (length prior) n in
+    (n, cond short 0 1, left, right, cond short prior (slots 0 n base extra left right prior))
+
+abbrev pub convert :
+    ℕ → ℕ → Stats → List Spell → List Spell → List Slot
+    → ℕ × ℕ × Stats × Resources × ℕ × ℕ × List Alias × List Alias × List Slot
+convert id name s base extra prior =
+    let t = assemble base extra prior in
+    (id, name, combat s, resources, t.0, t.1, t.2, t.3, t.4)
