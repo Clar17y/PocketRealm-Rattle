@@ -1,0 +1,716 @@
+{
+  "modes": {
+    "pvp": {
+      "rows": 50000,
+      "power": 25,
+      "chance": 6,
+      "mixed": 0,
+      "below": 2,
+      "equal": 4,
+      "above": 1,
+      "grid_pairs": 3,
+      "grid_rolls": 3
+    },
+    "pve_open_world": {
+      "rows": 50000,
+      "power": 6,
+      "chance": 1,
+      "mixed": 0,
+      "below": 1,
+      "equal": 0,
+      "above": 0,
+      "grid_pairs": 1,
+      "grid_rolls": 1
+    },
+    "pve_expedition": {
+      "rows": 50000,
+      "power": 31,
+      "chance": 10,
+      "mixed": 0,
+      "below": 3,
+      "equal": 7,
+      "above": 3,
+      "grid_pairs": 6,
+      "grid_rolls": 8
+    },
+    "pve_boss": {
+      "rows": 50000,
+      "power": 42,
+      "chance": 7,
+      "mixed": 0,
+      "below": 2,
+      "equal": 5,
+      "above": 4,
+      "grid_pairs": 6,
+      "grid_rolls": 7
+    }
+  },
+  "total": {
+    "rows": 200000,
+    "power": 104,
+    "chance": 24,
+    "mixed": 0,
+    "below": 8,
+    "equal": 16,
+    "above": 8,
+    "grid_pairs": 16,
+    "grid_rolls": 19
+  },
+  "nearest_at_differing_powers": {
+    "v8": 64,
+    "rattle": 40
+  },
+  "power_steps": {
+    "1": 104
+  },
+  "chance_examples": [
+    {
+      "id": 14493,
+      "mode": "pvp",
+      "hit": 72.0,
+      "avoid": 92.0,
+      "ratio": 1.3472222222222223,
+      "v8_power": 2.04481569915235,
+      "rattle_power": 2.0448156991523496,
+      "nearest_estimate": 2.04481569915235,
+      "v8_chance": 0.32842710324910346,
+      "rattle_chance": 0.3284271032491035,
+      "steps": 1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 2958208359622068,
+      "grid_end": 2958208359622068
+    },
+    {
+      "id": 19995,
+      "mode": "pvp",
+      "hit": 99.0,
+      "avoid": 194.0,
+      "ratio": 2.01010101010101,
+      "v8_power": 5.342234114690079,
+      "rattle_power": 5.34223411469008,
+      "nearest_estimate": 5.342234114690079,
+      "v8_chance": 0.15767314512779795,
+      "rattle_chance": 0.15767314512779793,
+      "steps": -1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 1420193435287770,
+      "grid_end": 1420193435287770
+    },
+    {
+      "id": 24364,
+      "mode": "pvp",
+      "hit": 121.0,
+      "avoid": 163.0,
+      "ratio": 1.3884297520661157,
+      "v8_power": 2.1981503157085838,
+      "rattle_power": 2.1981503157085833,
+      "nearest_estimate": 2.1981503157085833,
+      "v8_chance": 0.31268073770273663,
+      "rattle_chance": 0.3126807377027367,
+      "steps": 1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 2816377707607953,
+      "grid_end": 2816377707607954
+    },
+    {
+      "id": 25154,
+      "mode": "pvp",
+      "hit": 125.0,
+      "avoid": 153.0,
+      "ratio": 1.264,
+      "v8_power": 1.7546600066389424,
+      "rattle_power": 1.7546600066389426,
+      "nearest_estimate": 1.7546600066389426,
+      "v8_chance": 0.36302120682404476,
+      "rattle_chance": 0.3630212068240447,
+      "steps": -1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 3269804343560711,
+      "grid_end": 3269804343560712
+    },
+    {
+      "id": 28990,
+      "mode": "pvp",
+      "hit": 144.0,
+      "avoid": 189.0,
+      "ratio": 1.3472222222222223,
+      "v8_power": 2.04481569915235,
+      "rattle_power": 2.0448156991523496,
+      "nearest_estimate": 2.04481569915235,
+      "v8_chance": 0.32842710324910346,
+      "rattle_chance": 0.3284271032491035,
+      "steps": 1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 2958208359622068,
+      "grid_end": 2958208359622068
+    },
+    {
+      "id": 31586,
+      "mode": "pvp",
+      "hit": 157.0,
+      "avoid": 185.0,
+      "ratio": 1.2101910828025477,
+      "v8_power": 1.580700084485279,
+      "rattle_power": 1.5807000844852788,
+      "nearest_estimate": 1.580700084485279,
+      "v8_chance": 0.3874917531145236,
+      "rattle_chance": 0.3874917531145237,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 3490215429871418,
+      "grid_end": 3490215429871419
+    },
+    {
+      "id": 97866,
+      "mode": "pve_open_world",
+      "hit": 493878.5793793702,
+      "avoid": 923656.1106445206,
+      "ratio": 1.8702149662073455,
+      "v8_power": 2.5576274954031266,
+      "rattle_power": 2.557627495403127,
+      "nearest_estimate": 2.557627495403127,
+      "v8_chance": 0.2810862017712978,
+      "rattle_chance": 0.28108620177129773,
+      "steps": -1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 2531799427112409,
+      "grid_end": 2531799427112410
+    },
+    {
+      "id": 109871,
+      "mode": "pve_expedition",
+      "hit": 49.0,
+      "avoid": 70.0,
+      "ratio": 1.489795918367347,
+      "v8_power": 2.0494069476509424,
+      "rattle_power": 2.049406947650942,
+      "nearest_estimate": 2.0494069476509424,
+      "v8_chance": 0.32793261678974417,
+      "rattle_chance": 0.3279326167897442,
+      "steps": 1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 2953754421553847,
+      "grid_end": 2953754421553848
+    },
+    {
+      "id": 110907,
+      "mode": "pve_expedition",
+      "hit": 54.0,
+      "avoid": 106.0,
+      "ratio": 2.0185185185185186,
+      "v8_power": 3.540453775842033,
+      "rattle_power": 3.5404537758420327,
+      "nearest_estimate": 3.5404537758420327,
+      "v8_chance": 0.22024230382447813,
+      "rattle_chance": 0.22024230382447815,
+      "steps": 1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 1983766314870279,
+      "grid_end": 1983766314870279
+    },
+    {
+      "id": 119744,
+      "mode": "pve_expedition",
+      "hit": 98.0,
+      "avoid": 143.0,
+      "ratio": 1.489795918367347,
+      "v8_power": 2.0494069476509424,
+      "rattle_power": 2.049406947650942,
+      "nearest_estimate": 2.0494069476509424,
+      "v8_chance": 0.32793261678974417,
+      "rattle_chance": 0.3279326167897442,
+      "steps": 1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 2953754421553847,
+      "grid_end": 2953754421553848
+    },
+    {
+      "id": 122762,
+      "mode": "pve_expedition",
+      "hit": 113.0,
+      "avoid": 161.0,
+      "ratio": 1.4513274336283186,
+      "v8_power": 1.9551394022644877,
+      "rattle_power": 1.955139402264488,
+      "nearest_estimate": 1.955139402264488,
+      "v8_chance": 0.3383935117354234,
+      "rattle_chance": 0.33839351173542337,
+      "steps": -1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 3047977786712493,
+      "grid_end": 3047977786712493
+    },
+    {
+      "id": 123705,
+      "mode": "pve_expedition",
+      "hit": 118.0,
+      "avoid": 104.0,
+      "ratio": 0.9067796610169492,
+      "v8_power": 0.8385002311846346,
+      "rattle_power": 0.8385002311846345,
+      "nearest_estimate": 0.8385002311846345,
+      "v8_chance": 0.5439216068826119,
+      "rattle_chance": 0.543921606882612,
+      "steps": 1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 4899210292150585,
+      "grid_end": 4899210292150586
+    },
+    {
+      "id": 123939,
+      "mode": "pve_expedition",
+      "hit": 119.0,
+      "avoid": 138.0,
+      "ratio": 1.184873949579832,
+      "v8_power": 1.3570938183893284,
+      "rattle_power": 1.3570938183893282,
+      "nearest_estimate": 1.3570938183893282,
+      "v8_chance": 0.42425125050106377,
+      "rattle_chance": 0.4242512505010639,
+      "steps": 2,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 3821315547336116,
+      "grid_end": 3821315547336117
+    },
+    {
+      "id": 125057,
+      "mode": "pve_expedition",
+      "hit": 125.0,
+      "avoid": 56.0,
+      "ratio": 0.472,
+      "v8_power": 0.2588782699102656,
+      "rattle_power": 0.2588782699102655,
+      "nearest_estimate": 0.2588782699102656,
+      "v8_chance": 0.7943579803560206,
+      "rattle_chance": 0.7943579803560208,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 7154940608660308,
+      "grid_end": 7154940608660310
+    },
+    {
+      "id": 125791,
+      "mode": "pve_expedition",
+      "hit": 128.0,
+      "avoid": 190.0,
+      "ratio": 1.5078125,
+      "v8_power": 2.094234022863718,
+      "rattle_power": 2.0942340228637186,
+      "nearest_estimate": 2.094234022863718,
+      "v8_chance": 0.3231817608528842,
+      "rattle_chance": 0.32318176085288414,
+      "steps": -1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 2910962515499980,
+      "grid_end": 2910962515499980
+    },
+    {
+      "id": 132879,
+      "mode": "pve_expedition",
+      "hit": 164.0,
+      "avoid": 78.0,
+      "ratio": 0.49390243902439024,
+      "v8_power": 0.2809015318077116,
+      "rattle_power": 0.28090153180771155,
+      "nearest_estimate": 0.28090153180771155,
+      "v8_chance": 0.7807001359337272,
+      "rattle_chance": 0.7807001359337274,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 7031921682558459,
+      "grid_end": 7031921682558461
+    },
+    {
+      "id": 144751,
+      "mode": "pve_expedition",
+      "hit": 330916.6173523779,
+      "avoid": 458902.8251241266,
+      "ratio": 1.386771775910724,
+      "v8_power": 1.8013951514211786,
+      "rattle_power": 1.8013951514211788,
+      "nearest_estimate": 1.8013951514211786,
+      "v8_chance": 0.3569649927796473,
+      "rattle_chance": 0.35696499277964727,
+      "steps": -1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 3215254816933463,
+      "grid_end": 3215254816933463
+    },
+    {
+      "id": 163678,
+      "mode": "pve_boss",
+      "hit": 68.0,
+      "avoid": 77.0,
+      "ratio": 1.1911764705882353,
+      "v8_power": 1.266390789804381,
+      "rattle_power": 1.2663907898043807,
+      "nearest_estimate": 1.266390789804381,
+      "v8_chance": 0.4412301728804294,
+      "rattle_chance": 0.44123017288042954,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 3974248084337843,
+      "grid_end": 3974248084337844
+    },
+    {
+      "id": 171960,
+      "mode": "pve_boss",
+      "hit": 109.0,
+      "avoid": 159.0,
+      "ratio": 1.4954128440366972,
+      "v8_power": 1.7215811298084343,
+      "rattle_power": 1.7215811298084345,
+      "nearest_estimate": 1.7215811298084345,
+      "v8_chance": 0.3674334705834721,
+      "rattle_chance": 0.36743347058347203,
+      "steps": -1,
+      "v8_flags": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 3309546482406346,
+      "grid_end": 3309546482406346
+    },
+    {
+      "id": 172554,
+      "mode": "pve_boss",
+      "hit": 112.0,
+      "avoid": 153.0,
+      "ratio": 1.4017857142857142,
+      "v8_power": 1.5776846501431794,
+      "rattle_power": 1.5776846501431796,
+      "nearest_estimate": 1.5776846501431796,
+      "v8_chance": 0.38794504981222366,
+      "rattle_chance": 0.38794504981222355,
+      "steps": -2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "grid_start": 3494298363549117,
+      "grid_end": 3494298363549118
+    },
+    {
+      "id": 172646,
+      "mode": "pve_boss",
+      "hit": 113.0,
+      "avoid": 45.0,
+      "ratio": 0.4336283185840708,
+      "v8_power": 0.32367474113296674,
+      "rattle_power": 0.3236747411329667,
+      "nearest_estimate": 0.3236747411329667,
+      "v8_chance": 0.7554726013311054,
+      "rattle_chance": 0.7554726013311056,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 6804692251686771,
+      "grid_end": 6804692251686773
+    },
+    {
+      "id": 176974,
+      "mode": "pve_boss",
+      "hit": 134.0,
+      "avoid": 173.0,
+      "ratio": 1.3208955223880596,
+      "v8_power": 1.4560370691638185,
+      "rattle_power": 1.4560370691638183,
+      "nearest_estimate": 1.4560370691638183,
+      "v8_chance": 0.4071599783876469,
+      "rattle_chance": 0.407159978387647,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 3667371053893572,
+      "grid_end": 3667371053893573
+    },
+    {
+      "id": 177359,
+      "mode": "pve_boss",
+      "hit": 136.0,
+      "avoid": 158.0,
+      "ratio": 1.1911764705882353,
+      "v8_power": 1.266390789804381,
+      "rattle_power": 1.2663907898043807,
+      "nearest_estimate": 1.266390789804381,
+      "v8_chance": 0.4412301728804294,
+      "rattle_chance": 0.44123017288042954,
+      "steps": 2,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "grid_start": 3974248084337843,
+      "grid_end": 3974248084337844
+    },
+    {
+      "id": 185248,
+      "mode": "pve_boss",
+      "hit": 176.0,
+      "avoid": 47.0,
+      "ratio": 0.2897727272727273,
+      "v8_power": 0.18783548310691678,
+      "rattle_power": 0.18783548310691675,
+      "nearest_estimate": 0.18783548310691678,
+      "v8_chance": 0.8418674254320033,
+      "rattle_chance": 0.8418674254320034,
+      "steps": 1,
+      "v8_flags": [
+        1,
+        1,
+        0,
+        0
+      ],
+      "rattle_flags": [
+        1,
+        1,
+        1,
+        0
+      ],
+      "grid_start": 7582867646941858,
+      "grid_end": 7582867646941859
+    }
+  ]
+}

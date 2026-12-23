@@ -24,6 +24,7 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Threat and taunts](threat/README.md) | Restoring scores without timers can change the boss’s next target and keep the bonus after expiry. [Report](threat/results/REPORT.md) |
 | [Combat actions](actions/README.md) | A nominal 29% can trigger a below-29% rule. A named buff can also pass a debuff test. [Report](actions/results/REPORT.md) |
 | [Stats and damage](damage/README.md) | Changing the order of four glove bonus amounts can turn a 100-damage hit into a 150-damage critical on the same draw. [Report](damage/results/REPORT.md) |
+| [Hit probabilities](accuracy/README.md) | The native power operation passed its proof and changed 24 hit chances. Nineteen separating inputs lie on the pinned Node random grid. [Report](accuracy/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 
