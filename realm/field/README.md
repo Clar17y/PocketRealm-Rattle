@@ -12,7 +12,7 @@ A player can now **travel to Forest Edge, gather materials, gain levels, return 
 4. Return to Millbrook. Sell seven ore, then travel out again. Both moves are free because the destination is the previous location.
 5. Offer 319 turns at level two. With enough remaining capacity, the ten actions cost 300 turns and yield eleven ore.
 
-The local game starts with two connected zones and one known node of each kind on the first visit. Each starts with 80 units and decays with time. **Revisiting does not refill a node.** This version does not simulate finding replacements. Gem draws are deterministic for replay. The example assumes a new stream and enough capacity. A prior action can change later results.
+The local game starts with two connected zones and one known node of each kind on the first visit. Each starts with 80 units and decays with time. **Revisiting does not refill a node.** The [exploration update](../trail/README.md) lets you discover additional spots. Gem draws are deterministic for replay. The example assumes a new stream and enough capacity. A prior action can change later results.
 
 ## What carries forward
 

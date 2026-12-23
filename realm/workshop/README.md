@@ -11,7 +11,7 @@ You can now refine ore, logs and gems, brew two potions, sell crafted goods and 
 3. Brew two Minor Health Potions. The remaining two sage can make one Minor Stamina Potion. Both recipes consume the same stack.
 4. In Inventory, use a health potion if injured. It heals up to 50 HP. Stamina potions are reserved for combat. You can sell either potion for two gold in town.
 
-All seven outputs stack. The complete order must fit the materials and turn balance. A rejected order does not charge for the part you could afford. The new two skill records track refining and alchemy separately. A level increase in one changes neither the other’s reset clock nor its award.
+All seven outputs stack. The [stash](../pack/README.md) can supply ingredients. A new output requires a free slot before crafting starts. The complete order must fit the materials and turn balance. A rejected order does not charge for the part you could afford. The new two skill records track refining and alchemy separately. A level increase in one changes neither the other’s reset clock nor its award.
 
 ## Continuing a campaign
 
