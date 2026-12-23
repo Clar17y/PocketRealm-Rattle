@@ -64,7 +64,7 @@ def instance(binary, assets, directory, epoch):
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
     try:
-        yield ready(proc.stdout), proc.pid
+        yield ready(proc.stdout), proc
     finally:
         proc.stdout.close()
         proc.terminate()

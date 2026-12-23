@@ -32,7 +32,7 @@ The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool 
 
 ## Reproduce the evidence
 
-For saved evidence only, run the [offline reader](results/check.py). The optional source comparison is for [the measured inputs](https://github.com/Clar17y/PocketRealm-Rattle/tree/9882ab46e079a33ab373ca27bd8fe5b0bf582ec7). Five focused tests challenge the reader.
+For saved evidence only, run the [offline reader](results/check.py). The optional source comparison checks the 84 inputs listed in [the build record](results/build.json) against the current checkout. Five focused tests challenge the reader.
 
 ```sh
 python3 -B realm/results/check.py

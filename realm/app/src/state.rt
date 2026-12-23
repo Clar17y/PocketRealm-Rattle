@@ -106,7 +106,7 @@ impl Game {
         let last = if x[12] == 0 {
             None
         } else {
-            if x[0] == 0 || x[12] < FIRST || x[12] > time || x[13] > 2 || x[14] > 11 || x[15] > 11 {
+            if x[0] == 0 || x[12] < FIRST || x[12] >= END || x[13] > 2 || x[14] > 11 || x[15] > 11 {
                 return Err(BAD_SAVE);
             }
             Some(Bout {at:x[12], mob:as_u32(x[13])?, odd:as_u32(x[14])?,
@@ -129,6 +129,9 @@ impl Game {
     }
 
     pub fn view(&self, time: u64) -> Outcome<View> {
+        if let Some(bout) = self.last {
+            if bout.at > time { return Err("CLOCK_RANGE"); }
+        }
         camp::view(&self.hero, time)
     }
 

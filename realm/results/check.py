@@ -64,7 +64,7 @@ def evidence():
                        (battles, ("input_sha256", "output_sha256"))):
         require(all(digest(item[key]) for key in keys), "fixture digest")
     require(sorted(checks["passed"]) == sorted("recovery rest headers origin malformed unknown_target "
-            "stale simultaneous lost_response_restart invalid_save clock_range exclusive_owner "
+            "stale simultaneous lost_response_restart save_conflict save_failure invalid_save clock_range exclusive_owner "
             "revision_limit training replay cooldown_59999_60000".split()), "lifecycle")
 
 
