@@ -81,6 +81,7 @@ fn recipe(family: u32, word: u32) -> u32
 // all four strict comparisons against the integral cumulative weights.
 #[total]
 fn rarity(word: u32) -> u32
+    ensures exact { result ≡ specs.rarity (W.roll 0 100 word) }
     ensures common { W.roll 0 100 word < 50 → result ≡ 1 }
     ensures uncommon { (50 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 80) → result ≡ 2 }
     ensures rare { (80 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 95) → result ≡ 3 }

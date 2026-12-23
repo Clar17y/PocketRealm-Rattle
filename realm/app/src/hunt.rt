@@ -36,8 +36,7 @@ impl Log {
     }
 
     pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
-        escape::defeat(0, wilds::mob_level(self.mob), camp::MAX_HP, self.gold,
-                       wilds::draw(wilds::next(f.seed)))
+        flee(self.mob, self.gold, wilds::next(f.seed))
     }
 }
 
@@ -61,6 +60,15 @@ pub struct Hunt {
 }
 
 impl Hunt {
+    pub fn new(now: u64) -> Hunt {
+        let last = Log {
+            at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
+            seed:0, gold:0, skill_xp:0, character_xp:0,
+        };
+        Hunt { melee:field::Skill { xp:0, window:0, reset_at:now, points:0 },
+               stock:[0; 5], entries:[empty(); 11], last }
+    }
+
     pub fn encode(&self, text: &mut String) {
         encode_skill(text, &self.melee);
         for n in &self.stock { let _ = write!(text, " {}", n); }
@@ -75,8 +83,8 @@ impl Hunt {
                        b.enemy, b.seed, b.gold, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64], now: u64) -> Outcome<Hunt> {
-        if x.len() != WORDS || x[0] == 0 || x[19] == 0 { return Err(BAD_SAVE); }
+    pub fn decode(x: &[u64], now: u64, explored: bool) -> Outcome<Hunt> {
+        if x.len() != WORDS || x[0] == 0 || x[0] > u32::MAX as u64 || x[19] == 0 { return Err(BAD_SAVE); }
         let melee = decode_skill(x, 63)?;
         let mut stock = [0; 5];
         for i in 0..5 {
@@ -90,6 +98,7 @@ impl Hunt {
             let e = &mut entries[i];
             e.injury = spoils::Injury { hp:as_u32(x[j])?, maximum:as_u32(x[j+1])?, at:x[j+2] };
             spoils::validate(&e.injury, now)?;
+            if !explored && e.injury.maximum > 100 { return Err("INVALID_STATE"); }
             e.seen = as_u32(x[j+3])?;
             if e.seen >= 2048 || (e.injury.hp > 0 && e.seen == 0) { return Err(BAD_SAVE); }
             for p in 0..11 {
@@ -106,7 +115,14 @@ impl Hunt {
             enemy:as_u32(a[7])?, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
             skill_xp:as_u32(a[10])?, character_xp:as_u32(a[11])?,
         };
-        if kills > x[0] || last.mob >= 11 || last.prefix >= 11 || last.at < x[19]
+        // Exploration can record multiple kills in one accepted form. A
+        // zeroed direct log is valid before the player chooses a direct hunt.
+        if kills > x[0] * if explored { 2_500 } else { 1 } { return Err(BAD_SAVE); }
+        if explored && a.iter().all(|n| *n == 0) {
+            return Ok(Hunt { melee, stock, entries, last });
+        }
+        if last.mob >= 11 || last.prefix >= 11 || last.at < x[19]
+            || (!explored && last.enemy > 100)
             || last.gold > 2_147_483_647 || last.level > field::level(melee.xp)
             || last.skill_xp > melee.xp || last.character_xp as u64 > x[22]
         { return Err(BAD_SAVE); }
@@ -122,7 +138,7 @@ impl Hunt {
     }
 }
 
-fn deposit(stock: &mut u32, won: u32) -> Outcome<()> {
+pub fn deposit(stock: &mut u32, won: u32) -> Outcome<()> {
     if won > field::MAX_STOCK.saturating_sub(*stock) { return Err("STOCK_LIMIT"); }
     *stock += won;
     Ok(())
@@ -139,19 +155,57 @@ pub fn sell(g: &mut Game, item: u32, quantity: u32) -> Outcome<Receipt> {
     Ok(Receipt::LootSale(item, quantity, earned))
 }
 
+/// Credit one kill. Rewards use the current skill window, even when several
+/// fights use the same pre-journey combat stats.
+pub fn victory(
+    zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, mob: u32,
+    prefix: u32, f: &wilds::Fight, now: u64,
+) -> Outcome<([u32; 12], u32, u32)> {
+    let count = &mut h.entries[mob as usize].kills[prefix as usize];
+    *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
+    let (won, after) = spoils::drops(mob, f.seed)?;
+    zone.seed = after;
+    for i in 0..5 { deposit(&mut h.stock[i], won[i])?; }
+    for i in 0..6 { deposit(&mut zone.stock[i], won[5+i])?; }
+    deposit(&mut shop.stock[2], won[11])?;
+    if f.xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
+    let award = field::award(*zone, now, h.melee, field::level(h.melee.xp), 0, f.xp)?;
+    *zone = award.0;
+    h.melee = award.1;
+    Ok((won, award.2, award.3))
+}
+
+fn flee(mob: u32, gold: u32, word: u32) -> escape::Defeat {
+    escape::defeat(0, wilds::mob_level(mob), camp::MAX_HP, gold, wilds::draw(word))
+}
+
+pub fn defeat(
+    zone: &mut field::Field, hero: &mut camp::Player, row: &mut Entry,
+    mob: u32, f: &wilds::Fight, now: u64,
+) -> escape::Defeat {
+    zone.seed = wilds::next(f.seed);
+    let loss = flee(mob, zone.gold, zone.seed);
+    zone.gold = loss.remaining;
+    hero.hp = loss.hp;
+    hero.recovery = loss.cost;
+    if loss.outcome == 0 {
+        zone.zone = 0;
+        zone.previous = field::NO_RETURN;
+    }
+    row.injury = spoils::saved(f.enemy, f.maximum, now);
+    loss
+}
+
 pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     if g.hero.recovery > 0 { return Err("IS_RECOVERING"); }
     if g.field.zone != 1 { return Err("WRONG_ZONE"); }
     if mob >= 11 { return Err("INVALID_MOB"); }
     let v = camp::view(&g.hero, now)?;
     let mut hero = camp::charge(&g.hero, now, 50)?.player;
-    let (mut entries, mut melee, mut stock) = match g.hunt {
-        Some(h) => (h.entries, h.melee, h.stock),
-        None => ([empty(); 11], field::Skill { xp:0, window:0, reset_at:now, points:0 }, [0; 5]),
-    };
+    let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
     let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
     let mut zone = g.field;
-    let row = &mut entries[mob as usize];
+    let row = &mut h.entries[mob as usize];
     let word = wilds::next(zone.seed);
     let prefix = prefixes::roll(wilds::draw(word));
     let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
@@ -174,35 +228,17 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     }
     if f.outcome == 1 {
         if enemy != 0 { row.injury = empty().injury; }
-        let count = &mut row.kills[prefix as usize];
-        *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
-        let (won, after) = spoils::drops(mob, f.seed)?;
-        zone.seed = after;
-        for i in 0..5 { deposit(&mut stock[i], won[i])?; }
-        for i in 0..6 { deposit(&mut zone.stock[i], won[5+i])?; }
-        deposit(&mut shop.stock[2], won[11])?;
-        if f.xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
-        let award = field::award(zone, now, melee, field::level(melee.xp), 0, f.xp)?;
-        zone = award.0;
-        melee = award.1;
-        last.skill_xp = award.2;
-        last.character_xp = award.3;
-        hero.melee = field::level(melee.xp);
+        let (_, skill_xp, character_xp) = victory(&mut zone, &mut h, &mut shop, mob, prefix, &f, now)?;
+        last.skill_xp = skill_xp;
+        last.character_xp = character_xp;
+        hero.melee = field::level(h.melee.xp);
     } else if f.outcome == 2 {
-        let escape = last.flight(&f);
-        zone.seed = wilds::next(f.seed);
-        zone.gold = escape.remaining;
-        hero.hp = escape.hp;
-        hero.recovery = escape.cost;
-        if escape.outcome == 0 {
-            zone.zone = 0;
-            zone.previous = field::NO_RETURN;
-        }
-        row.injury = spoils::saved(f.enemy, f.maximum, now);
+        defeat(&mut zone, &mut hero, row, mob, &f, now);
     }
     g.hero = hero;
     g.field = zone;
     g.shop = Some(shop);
-    g.hunt = Some(Hunt { melee, stock, entries, last });
+    h.last = last;
+    g.hunt = Some(h);
     Ok(Receipt::Encounter)
 }

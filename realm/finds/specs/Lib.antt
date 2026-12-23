@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+-- Zero-luck weights in the cache service are 50, 30, 15, 5 and 1.
+abbrev pub rarity : ℕ → ℕ
+rarity roll = cond (ltb roll 50) 1 (cond (ltb roll 80) 2
+    (cond (ltb roll 95) 3 (cond (ltb roll 100) 4 5)))

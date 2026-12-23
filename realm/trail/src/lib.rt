@@ -28,6 +28,19 @@ pub fn unlocked(progress: u32) -> u32
     else { 4 }
 }
 
+/// Full debit and refund occur at the same instant. The aborting turn
+/// itself was played, so returning the unused turns cannot fill the bank.
+#[total]
+pub fn refund(after_payment: u64, offered: u32, spent: u32) -> u64
+    requires paid { after_payment ≤ 95040 }
+    requires used { (1 ≤ spent) × (spent ≤ offered) }
+    ensures balance { result + spent ≡ after_payment + offered }
+    ensures no_cap { result < after_payment + offered }
+    ensures completed { spent ≡ offered → result ≡ after_payment }
+{
+    after_payment + ((offered - spent) as u64)
+}
+
 /// Only the highest tier at departure earns progress, including an aborting turn.
 #[total]
 pub fn advance(progress: u32, tier: u32, spent: u32) -> u32

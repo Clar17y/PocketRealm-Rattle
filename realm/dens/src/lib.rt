@@ -58,6 +58,7 @@ pub fn cache_family(seed: u32) -> (u32, u32)
 // floor(draw(word) * 2) for both the size and the two-member pools.
 #[total]
 fn half(word: u32) -> u32
+    ensures exact { result ≡ specs.half word }
     ensures bound { result ≤ 1 }
     ensures lower { word < 2147483648 → result ≡ 0 }
     ensures upper { 2147483648 ≤ word → result ≡ 1 }

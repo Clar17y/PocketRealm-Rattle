@@ -2,7 +2,7 @@
 // draft spans all its transactions. HTTP, revisions, the PR4 representation
 // and atomic rollback (including RNG and local stack caps) belong to the port.
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { database, errors, pinned, revision, shared, stub } from '../../inventory/pinned.mjs';
 import { fight } from './wild-reference.mjs';
 
@@ -172,8 +172,12 @@ const { SKILL_POINT_CONSTANTS } = await import(urls.shared);
 const { levelFromXp, characterLevelFromXp, xpForLevel } = await import(urls.xp);
 const { startZoneCombat } = await import(urls.start);
 const { recover } = await import(urls.health);
-const { spendPlayerTurns } = await import(urls.bank);
-const { assertInTown } = await import(urls.routes);
+const { spendPlayerTurns, refundPlayerTurns } = await import(urls.bank);
+const { assertInTown, assertInZone, assertCanAct, handleCombatDefeat } = await import(urls.routes);
+const { preparePlayerForCombat, processCombatVictoryRewards } = await import(urls.orchestration);
+const { persistMobHp } = await import(urls.persist);
+const { setAllResources } = await import(urls.resources);
+const { getHasActivePremiumEntitlement } = await import(urls.premium);
 const { sellItem } = await import(urls.sale);
 close();
 
@@ -438,7 +442,7 @@ const hunt = (mob, code = null) => ['fight', {mob}, code];
 const retry = mob => hunt(mob, 'STALE_FORM');
 const games = [];
 
-async function submit(stored, [action, fields, expected]) {
+async function withDraft(stored, [action, fields, expected], run) {
   const form = {rev:stored.rev - Number(expected === 'STALE_FORM'), ...fields};
   const s = structuredClone(stored);
   open(s);
@@ -452,10 +456,28 @@ async function submit(stored, [action, fields, expected]) {
   };
   try {
     if (form.rev !== stored.rev) throw new AppError(409, 'Stale', 'STALE_FORM');
+    const result = await run(s, trace, form);
+    if ([...s.extra, ...s.stock, ...s.goods].some(n => n > 1000000)) throw new AppError(400, 'Stack overflow', 'STOCK_LIMIT');
+    s.rev++;
+    return {action, form, code:null, status:200, result, stored:s};
+  } catch (err) {
+    if (!(err instanceof AppError)) throw err;
+    if (err.code !== 'STOCK_LIMIT') assert.equal(trace.charges, 0);
+    else assert.ok(trace.charges > 0);
+    // Local HTTP maps WRONG_ZONE (403 in the API) to 400. Discard the draft
+    // even if the route already rolled combat or removed a healed enemy.
+    return {action, form, code:err.code, status:err.code === 'WRONG_ZONE' ? 400 : err.status, stored};
+  } finally {
+    Math.random = original;
+  }
+}
+
+async function submit(stored, request) {
+  const [action] = request;
+  return withDraft(stored, request, async (s, trace, form) => {
     let result;
     if (action === 'fight') {
       result = await encounter(s, form.mob, trace);
-      if ([...s.extra, ...s.stock, ...s.goods].some(n => n > 1000000)) throw new AppError(400, 'Stack overflow', 'STOCK_LIMIT');
     } else if (action === 'recover') {
       const {turnsSpent} = await recover(playerId);
       assert.equal(turnsSpent, 125);
@@ -473,17 +495,8 @@ async function submit(stored, [action, fields, expected]) {
       assert.equal(newGold, s.gold);
     }
     assert.equal(trace.charges, Number(action !== 'sell-loot'));
-    s.rev++;
-    return {action, form, code:null, status:200, result, stored:s};
-  } catch (err) {
-    if (!(err instanceof AppError)) throw err;
-    assert.equal(trace.charges, Number(err.code === 'STOCK_LIMIT'));
-    // Local HTTP maps WRONG_ZONE (403 in the API) to 400. Discard the draft
-    // even if the route already rolled combat or removed a healed enemy.
-    return {action, form, code:err.code, status:err.code === 'WRONG_ZONE' ? 400 : err.status, stored};
-  } finally {
-    Math.random = original;
-  }
+    return result;
+  });
 }
 
 async function observe(group, initial, requests) {
@@ -669,25 +682,38 @@ async function scenarios() {
   }
 }
 
-const Clock = Date;
-try {
-  globalThis.Date = class extends Clock {
-    constructor(...args) { super(...(args.length ? args : [epoch])); }
-    static now() { return epoch; }
-  };
-  await scenarios();
-} finally {
-  globalThis.Date = Clock;
-}
-const steps = games.flatMap(g => g.steps);
-const summary = {games:games.length, submissions:steps.length, accepted:{}, refused:{}, outcomes:{}};
-for (const {action, code, result} of steps) {
-  const counts = code ? summary.refused : summary.accepted;
-  const name = code ?? action;
-  counts[name] = (counts[name] ?? 0) + 1;
-  if (result) {
-    const outcome = result.flee ?? result.outcome;
-    summary.outcomes[outcome] = (summary.outcomes[outcome] ?? 0) + 1;
+async function fixedClock(run) {
+  const Clock = Date;
+  try {
+    globalThis.Date = class extends Clock {
+      constructor(...args) { super(...(args.length ? args : [epoch])); }
+      static now() { return epoch; }
+    };
+    return await run();
+  } finally {
+    globalThis.Date = Clock;
   }
 }
-console.log(JSON.stringify({revision, epoch, summary, games}));
+
+// Shared in-memory player and original game services. Importing this module
+// must not run the direct encounter transcript or change the caller's clock.
+export { AppError, epoch, playerId, zoneId, mobs, prisma, field, skill, xpForLevel,
+  characterLevelFromXp, withDraft, fixedClock, submit, assertInZone, assertCanAct,
+  spendPlayerTurns, refundPlayerTurns, getHasActivePremiumEntitlement, preparePlayerForCombat,
+  processCombatVictoryRewards, handleCombatDefeat, persistMobHp, setAllResources };
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  await fixedClock(scenarios);
+  const steps = games.flatMap(g => g.steps);
+  const summary = {games:games.length, submissions:steps.length, accepted:{}, refused:{}, outcomes:{}};
+  for (const {action, code, result} of steps) {
+    const counts = code ? summary.refused : summary.accepted;
+    const name = code ?? action;
+    counts[name] = (counts[name] ?? 0) + 1;
+    if (result) {
+      const outcome = result.flee ?? result.outcome;
+      summary.outcomes[outcome] = (summary.outcomes[outcome] ?? 0) + 1;
+    }
+  }
+  console.log(JSON.stringify({revision, epoch, summary, games}));
+}

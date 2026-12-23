@@ -19,6 +19,8 @@ IMAGES = {
     **{name: f"resources/resource_{name}-pixelated-128" for name in (
         "copper_ore", "oak_log", "forest_sage", "rough_ruby", "tree_resin", "raw_amber")},
     **{name: f"skills/skill_{name}-pixelated-128" for name in ("mining", "woodcutting", "foraging")},
+    **{name: f"items/item_{name}-pixelated-128" for name in (
+        "rat_hide_gloves", "spider_silk_belt", "boar_hide_boots", "boar_tusk_mace")},
     "training": "screens/screen_training",
     "workshop": "screens/screen_refining",
     "alchemy": "skills/skill_alchemy-pixelated-128",

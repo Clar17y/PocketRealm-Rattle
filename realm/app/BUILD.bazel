@@ -8,7 +8,10 @@ rattle_binary(
     deps = [
         "//escape:escape",
         "//prefixes:prefixes",
+        "//realm/dens:dens",
         "//realm/field:field",
+        "//realm/finds:finds",
+        "//realm/trail:trail",
         "//realm/gate:revision",
         "//realm/http:localhttp",
         "//realm/rest:camp",
