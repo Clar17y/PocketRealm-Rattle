@@ -221,9 +221,9 @@ fn base_and_amount_ordinary_fixed_and_half_ties() {
     assert_eq!(amount(1, 1_000_000, 0, near1).to_bits(), 0x4112_4f80_0000_0000);    // 300_000.0
     assert_eq!(amount(1, 1_000_000, 1, near1).to_bits(), 0x4112_4f80_0000_0000);    // 300_000.0
 
-    // Generated vs supplied clamping difference on ordinary half-tie at draw = 1.0:
-    // generated uses 1.0 -> 5 * (0.1 + (0.3 - 0.1)) > 1.5 -> 2.0;
-    // supplied clamps to 0.999999999 -> 5 * 0.2999999998... < 1.5 -> 1.0.
+    // Probe 1.0 outside the generator's half-open range. Without clipping,
+    // 5 * (0.1 + (0.3 - 0.1)) rounds to exactly 1.5 and the tie gives 2.
+    // The supplied path clips the draw to 0.999999999 and gives 1.
     assert_eq!(amount(1, 5, 0, MaybeNan::new(1.0)).to_bits(), 0x4000_0000_0000_0000);
     assert_eq!(amount(1, 5, 1, MaybeNan::new(1.0)).to_bits(), 0x3ff0_0000_0000_0000);
 

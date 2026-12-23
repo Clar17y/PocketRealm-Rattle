@@ -44,7 +44,7 @@ fn offense(a: u32, m: u32, r: u32, tail: u32) -> u32
         let step_m: u32 = prepend(m, 2, step_r);
         prepend(a, 1, step_m)
     } else {
-        801 + 4096 * tail
+        0x321 + 4096 * tail
     }
 }
 
@@ -55,40 +55,41 @@ fn defense(armor: u32, health: u32) -> u32
 {
     let sum: u64 = (armor as u64) + (health as u64);
     if 0 < sum {
-        let step_h: u32 = prepend(health, 5, 2166);
+        let step_h: u32 = prepend(health, 5, 0x876);
         prepend(armor, 4, step_h)
     } else {
-        84 + 256 * 2166
+        0x54 + 256 * 0x876
     }
 }
 
+// Read each hex digit from right to left in pool order. See CONTRACT.md.
 #[total]
 fn fixed(slot: u32) -> u32
     ensures exact { result ≡ specs.fixed slot }
     ensures bound { result < 268435456 }
 {
     if slot < 3 {
-        546452
+        0x85694
     } else if slot < 4 {
-        554388
+        0x87594
     } else if slot < 5 {
-        34196
+        0x8594
     } else if slot < 6 {
-        550292
+        0x86594
     } else if slot < 7 {
-        35142
+        0x8946
     } else if slot < 8 {
-        531322
+        0x81b7a
     } else if slot < 9 {
-        1925
+        0x785
     } else if slot < 10 {
-        820628
+        0xc8594
     } else if slot < 11 {
-        440952
+        0x6ba78
     } else if slot < 12 {
-        6006392
+        0x5ba678
     } else {
-        140
+        0x8c
     }
 }
 
@@ -109,12 +110,12 @@ pub fn pool(
         0
     } else if slot < 1 {
         if kind < 2 {
-            offense(a, m, r, 2166)
+            offense(a, m, r, 0x876)
         } else {
             defense(armor, health)
         }
     } else if slot < 2 {
-        offense(a, m, r, 34746)
+        offense(a, m, r, 0x87ba)
     } else {
         fixed(slot)
     }
@@ -331,13 +332,7 @@ fn credit(
 ) -> MaybeNan<f64>
     ensures exact { result ≡ specs.credit key picked value prior }
 {
-    if key < picked {
-        prior
-    } else if picked < key {
-        prior
-    } else {
-        prior + value
-    }
+    if key == picked { prior + value } else { prior }
 }
 
 #[total]

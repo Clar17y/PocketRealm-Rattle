@@ -14,6 +14,7 @@ Can an AI agent change how a game rule works internally while a verifier checks 
 | [Skill and character XP](progression/README.md) | Rounding a 15% boost can leave a player one XP short of a level-up. Binary search helped Rattle and slowed Rust in this [benchmark](progression/results/REPORT.md). |
 | [Gathering and crafting rolls](rolls/README.md) | A critical craft samples a bonus it discards. Keeping those draws matters when replaying the next item. |
 | [Equipment drops and forging](rarity/README.md) | The buff a forge response names can differ from what the service consumes. [Report and timings](rarity/results/REPORT.md) |
+| [Equipment bonuses](bonuses/README.md) | Repeated picks stack. Reordering their addition can change the stored bits. [Report and timings](bonuses/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

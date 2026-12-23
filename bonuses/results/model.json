@@ -1,0 +1,82 @@
+{
+  "rows": 100000,
+  "mismatches": 0,
+  "repeated": 47466,
+  "widths": [
+    4160,
+    0,
+    6008,
+    6546,
+    14318,
+    49123,
+    11960,
+    7885
+  ],
+  "empty": 17782,
+  "consumed": 247012,
+  "reverse_order_changes": 1099,
+  "re_rounded_changes": 1680,
+  "literal_span_changes": 3588,
+  "mixed": {
+    "order": 41,
+    "rounded": 271,
+    "span": 0
+  },
+  "witnesses": {
+    "one-draw": {
+      "row": 1,
+      "expected": 6,
+      "changed": 3
+    },
+    "extra-pick": {
+      "row": 1,
+      "expected": 0,
+      "changed": 1
+    },
+    "overwrite": {
+      "row": 1,
+      "expected": 4621256167635550208,
+      "changed": 4613937818241073152
+    },
+    "reorder-gloves": {
+      "row": 2,
+      "expected": 531322,
+      "changed": 531367
+    },
+    "reverse": {
+      "row": 2,
+      "expected": 4592590756007337002,
+      "changed": 4592590756007337001
+    },
+    "roll-empty": {
+      "row": 7,
+      "expected": 0,
+      "changed": 1
+    },
+    "omit-ranged": {
+      "row": 4165,
+      "expected": 8872737,
+      "changed": 554529
+    },
+    "zero-minimum": {
+      "row": 4167,
+      "expected": 4607182418800017408,
+      "changed": 0
+    },
+    "round-index": {
+      "row": 4173,
+      "expected": 2,
+      "changed": 3
+    },
+    "floor-fixed": {
+      "row": 4503,
+      "expected": 4587366580439587226,
+      "changed": 4585925428558828667
+    },
+    "literal-span": {
+      "row": 12825,
+      "expected": 4607182418800017408,
+      "changed": 4611686018427387904
+    }
+  }
+}
