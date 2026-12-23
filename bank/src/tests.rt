@@ -1,0 +1,386 @@
+use super::{decide, project, Decision, Step};
+
+fn assert_step(
+    s: &Step,
+    code: u32,
+    previous: u64,
+    balance: u64,
+    progress: u64,
+    reported: u32,
+    wait: Option<u64>,
+) {
+    assert_eq!(s.code, code);
+    assert_eq!(s.previous, previous);
+    assert_eq!(s.balance, balance);
+    assert_eq!(s.progress, progress);
+    assert_eq!(s.reported, reported);
+    assert_eq!(s.wait, wait);
+}
+
+fn assert_empty(s: &Step, code: u32) {
+    assert_step(s, code, 0, 0, 0, 0, None);
+}
+
+fn assert_decision(d: &Decision, code: u32, reads: u32, updates: u32) {
+    assert_eq!(d.code, code);
+    assert_eq!(d.reads, reads);
+    assert_eq!(d.updates, updates);
+    assert!(d.updates <= d.reads);
+    assert!(d.reads <= 3);
+}
+
+#[test]
+fn rejection_priority_and_empty_receipts() {
+    // Code 1 (invalid zero amount) precedes missing row, insufficient funds, and conflict.
+    assert_empty(&project(0, 0, 0, 0, 0, 0, 0, 0), 1);
+    assert_empty(&project(1, 1, 0, 0, 95_041, 99, 31_536_000_999, 1), 1);
+    assert_empty(&project(0, 0, 0, 1, 100, 50, 2000, 1), 1);
+    assert_empty(&project(1, 1, 0, 1, 100, 50, 2000, 0), 1);
+
+    // Code 2 (missing row) precedes insufficient funds and conflict for nonzero amounts.
+    assert_empty(&project(0, 0, 1, 0, 0, 0, 0, 0), 2);
+    assert_empty(&project(0, 0, 95_042, 0, 0, 0, 0, 1), 2);
+    assert_empty(&project(1, 1, 500, 0, 95_041, 99, 31_536_000_999, 0), 2);
+    assert_empty(&project(1, 1, 500, 0, 0, 0, 0, 1), 2);
+
+    // Code 3 (insufficient spend) precedes lost comparison (code 4).
+    assert_empty(&project(0, 0, 1, 1, 0, 99, 999, 0), 3);
+    assert_empty(&project(0, 0, 1, 1, 0, 99, 999, 1), 3);
+    assert_empty(&project(0, 0, 64_801, 1, 95_041, 99, 31_536_000_999, 0), 3);
+    assert_empty(&project(1, 0, 95_041, 1, 95_041, 99, 31_536_000_999, 0), 3);
+    assert_empty(&project(1, 0, 95_042, 1, 95_040, 0, 0, 1), 3);
+
+    // Code 4 (unmatched conditional write) for otherwise valid spend or refund.
+    assert_empty(&project(0, 0, 1, 1, 1, 0, 0, 0), 4);
+    assert_empty(&project(0, 0, 64_800, 1, 64_800, 42, 0, 0), 4);
+    assert_empty(&project(1, 0, 95_040, 1, 95_038, 90, 1000, 0), 4);
+    assert_empty(&project(0, 1, 1, 1, 0, 0, 0, 0), 4);
+    assert_empty(&project(1, 1, 95_042, 1, 0, 0, 0, 0), 4);
+}
+
+#[test]
+fn spend_exact_partial_and_time_boundaries() {
+    // 999 ms grants no tick; 1000 ms grants one tick.
+    assert_step(
+        &project(0, 0, 10, 1, 10, 99, 999, 1),
+        0,
+        10,
+        0,
+        99,
+        10,
+        Some(64_800_000),
+    );
+    assert_step(
+        &project(0, 0, 11, 1, 10, 99, 1000, 1),
+        0,
+        11,
+        0,
+        99,
+        11,
+        Some(64_800_000),
+    );
+    // Partial free spend below cap with nonzero carry and exact post-write wait.
+    assert_step(
+        &project(0, 0, 1, 1, 64_799, 1, 0, 1),
+        0,
+        64_799,
+        64_798,
+        1,
+        1,
+        Some(2000),
+    );
+    // Champion crossing zero carry and nonzero old carry at 999 ms vs 1000 ms.
+    assert_step(
+        &project(1, 0, 1, 1, 0, 0, 999, 1),
+        3,
+        0,
+        0,
+        0,
+        0,
+        None,
+    );
+    assert_step(
+        &project(1, 0, 1, 1, 0, 0, 1000, 1),
+        0,
+        1,
+        0,
+        10,
+        1,
+        Some(86_400_000),
+    );
+    // carry 90 + 110 = 200 -> +2 turns, 0 carry; exact depletion to 0.
+    assert_step(
+        &project(1, 0, 2, 1, 0, 90, 1000, 1),
+        0,
+        2,
+        0,
+        0,
+        2,
+        Some(86_400_000),
+    );
+    // carry 95 + 110 = 205 -> +2 turns, 5 carry; partial spend leaves 1 turn and 5 carry.
+    // Remaining to 9_504_000 is 9_503_895; ceil(9_503_895 / 110) = 86_400.
+    assert_step(
+        &project(1, 0, 1, 1, 0, 95, 1000, 1),
+        0,
+        2,
+        1,
+        5,
+        1,
+        Some(86_400_000),
+    );
+    // Max elapsed clamps display at cap; spend preserves uncapped raw carry.
+    // For Champion: elapsed/1000 = 31_536_000; 31_536_000 * 110 % 100 = 0; + 73 = 73.
+    assert_step(
+        &project(1, 0, 1, 1, 0, 73, 31_536_000_999, 1),
+        0,
+        95_040,
+        95_039,
+        73,
+        1,
+        Some(1000),
+    );
+    // For Free: elapsed/1000 = 31_536_000; * 100 % 100 = 0; + 47 = 47.
+    assert_step(
+        &project(0, 0, 1, 1, 0, 47, 31_536_000_999, 1),
+        0,
+        64_800,
+        64_799,
+        47,
+        1,
+        Some(1000),
+    );
+}
+
+#[test]
+fn spend_from_full_preserves_carry_and_tier_changes() {
+    // Free spend from freshly full bank preserves uncapped carry = 55.
+    assert_step(
+        &project(0, 0, 1, 1, 64_799, 55, 1000, 1),
+        0,
+        64_800,
+        64_799,
+        55,
+        1,
+        Some(1000),
+    );
+    // Champion spend from freshly full bank preserves uncapped carry = (95 + 110) % 100 = 5.
+    // Post-write hundredths = 9_503_905; remaining = 95 <= 110 -> wait = Some(1000).
+    assert_step(
+        &project(1, 0, 1, 1, 95_038, 95, 1000, 1),
+        0,
+        95_040,
+        95_039,
+        5,
+        1,
+        Some(1000),
+    );
+    // Champion spend leaving remaining = 111 hundredths -> requires 2 ticks (2000 ms).
+    // after = 95_038, saved = 89 -> hundredths = 9_503_889 -> remaining = 111 -> Some(2000).
+    assert_step(
+        &project(1, 0, 2, 1, 95_040, 89, 0, 1),
+        0,
+        95_040,
+        95_038,
+        89,
+        2,
+        Some(2000),
+    );
+    // Champion spend leaving remaining = 110 hundredths -> requires 1 tick (1000 ms).
+    assert_step(
+        &project(1, 0, 2, 1, 95_040, 90, 0, 1),
+        0,
+        95_040,
+        95_038,
+        90,
+        2,
+        Some(1000),
+    );
+    // Champion lapse: over-cap stored (95_041) under free tier clamps previous to 64_800,
+    // preserves uncapped carry on spend.
+    assert_step(
+        &project(0, 0, 100, 1, 95_041, 77, 0, 1),
+        0,
+        64_800,
+        64_700,
+        77,
+        100,
+        Some(100_000),
+    );
+    // Champion restoration: stored 80_000 under Champion tier stays below 95_040 cap.
+    assert_step(
+        &project(1, 0, 500, 1, 80_000, 10, 1000, 1),
+        0,
+        80_001,
+        79_501,
+        20,
+        500,
+        Some(14_127_000),
+    );
+}
+
+#[test]
+fn refund_partial_full_clamped_and_reporting() {
+    // Partial free refund below cap preserves raw carry and reports requested amount.
+    assert_step(
+        &project(0, 1, 50, 1, 64_700, 42, 1000, 1),
+        0,
+        64_701,
+        64_751,
+        42,
+        50,
+        Some(49_000),
+    );
+    // Free refund reaching cap exactly clears carry and returns None wait.
+    assert_step(
+        &project(0, 1, 1, 1, 64_799, 88, 0, 1),
+        0,
+        64_799,
+        64_800,
+        0,
+        1,
+        None,
+    );
+    // Free refund exceeding cap clamps balance, clears carry, still reports full requested amount.
+    assert_step(
+        &project(0, 1, 95_042, 1, 64_790, 88, 2000, 1),
+        0,
+        64_792,
+        64_800,
+        0,
+        95_042,
+        None,
+    );
+    // Partial Champion refund crossing carry boundary (90 + 110 -> +2 turns, 0 carry).
+    // after = 12, saved = 0 -> remaining = 9_502_800 -> ceil(9_502_800 / 110) = 86_390 -> 86_390_000 ms.
+    assert_step(
+        &project(1, 1, 10, 1, 0, 90, 1000, 1),
+        0,
+        2,
+        12,
+        0,
+        10,
+        Some(86_390_000),
+    );
+    // Partial Champion refund with nonzero carry (85 + 110 -> +1 turn, 95 carry).
+    // before = 95_038, after = 95_039, saved = 95 -> remaining = 5 -> Some(1000).
+    assert_step(
+        &project(1, 1, 1, 1, 95_037, 85, 1000, 1),
+        0,
+        95_038,
+        95_039,
+        95,
+        1,
+        Some(1000),
+    );
+    // Champion refund clamping at 95_040 clears carry and reports requested amount even when already full.
+    assert_step(
+        &project(1, 1, 500, 1, 95_041, 77, 1000, 1),
+        0,
+        95_040,
+        95_040,
+        0,
+        500,
+        None,
+    );
+    // Refund on free tier starting over-cap (Champion lapse) clamps to 64_800 and clears carry.
+    assert_step(
+        &project(0, 1, 1, 1, 95_041, 77, 0, 1),
+        0,
+        64_800,
+        64_800,
+        0,
+        1,
+        None,
+    );
+}
+
+#[test]
+fn decide_boundaries_and_coupled_retries() {
+    // Invalid input before first read: 0 reads, 0 updates regardless of later slots.
+    assert_decision(&decide(1, 0, 0), 1, 0, 0);
+    assert_decision(&decide(1, 4, 4), 1, 0, 0);
+
+    // First-attempt outcomes without retry.
+    assert_decision(&decide(0, 4, 4), 0, 1, 1);
+    assert_decision(&decide(2, 0, 0), 2, 1, 0);
+    assert_decision(&decide(3, 0, 0), 3, 1, 0);
+
+    // One conflict then terminal outcome.
+    assert_decision(&decide(4, 0, 4), 0, 2, 2);
+    assert_decision(&decide(4, 2, 0), 2, 2, 1);
+    assert_decision(&decide(4, 3, 0), 3, 2, 1);
+
+    // Two conflicts then terminal outcome or exhaustion.
+    assert_decision(&decide(4, 4, 0), 0, 3, 3);
+    assert_decision(&decide(4, 4, 2), 2, 3, 2);
+    assert_decision(&decide(4, 4, 3), 3, 3, 2);
+    assert_decision(&decide(4, 4, 4), 4, 3, 3);
+
+    // Coupled replay: 1 lost comparison, then fresh snapshot with elapsed tick succeeds.
+    let s1 = project(1, 0, 2, 1, 1, 90, 1000, 0);
+    let s2 = project(1, 0, 2, 1, 1, 90, 2000, 1);
+    assert_empty(&s1, 4);
+    assert_step(&s2, 0, 4, 2, 10, 2, Some(86_399_000));
+    assert_decision(&decide(s1.code, s2.code, 4), 0, 2, 2);
+
+    // Coupled replay: 2 lost comparisons, then concurrent spend leaves insufficient funds.
+    let r1 = project(0, 0, 10, 1, 15, 0, 0, 0);
+    let r2 = project(0, 0, 10, 1, 12, 0, 0, 0);
+    let r3 = project(0, 0, 10, 1, 5, 0, 0, 1);
+    assert_empty(&r1, 4);
+    assert_empty(&r2, 4);
+    assert_empty(&r3, 3);
+    assert_decision(&decide(r1.code, r2.code, r3.code), 3, 3, 2);
+
+    // Coupled replay: 3 consecutive conflicts exhaust retries.
+    let c1 = project(0, 1, 5, 1, 10, 0, 0, 0);
+    let c2 = project(0, 1, 5, 1, 11, 0, 0, 0);
+    let c3 = project(0, 1, 5, 1, 12, 0, 0, 0);
+    assert_decision(&decide(c1.code, c2.code, c3.code), 4, 3, 3);
+}
+
+#[test]
+fn decide_all_125_combinations() {
+    let mut checked: u32 = 0;
+    let mut a: u32 = 0;
+    while a <= 4 {
+        let mut b: u32 = 0;
+        while b <= 4 {
+            let mut c: u32 = 0;
+            while c <= 4 {
+                let d = decide(a, b, c);
+                let expected_code = if a < 4 {
+                    a
+                } else if b < 4 {
+                    b
+                } else {
+                    c
+                };
+                let expected_reads = if a == 1 {
+                    0
+                } else if a < 4 {
+                    1
+                } else if b < 4 {
+                    2
+                } else {
+                    3
+                };
+                let expected_updates = if expected_code == 0 || expected_code == 4 {
+                    expected_reads
+                } else if expected_reads == 0 {
+                    0
+                } else {
+                    expected_reads - 1
+                };
+                assert_decision(&d, expected_code, expected_reads, expected_updates);
+                assert!(checked < 125);
+                checked = checked + 1;
+                c = c + 1;
+            }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    assert_eq!(checked, 125);
+}

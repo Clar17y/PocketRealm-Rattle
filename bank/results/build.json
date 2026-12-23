@@ -1,0 +1,31 @@
+{
+  "initial_library_s": 240.48,
+  "initial_tests_s": 19.37,
+  "initial_link_s": 18.46,
+  "peak_initial_process_kib": 8936076,
+  "first_action_us": {
+    "Checking the contracts of //bank:bank": 1341768,
+    "Checking the theorem of //bank:bank": 2574321,
+    "Checking the typing of //bank:bank": 1048134,
+    "Checking the theorem of //bank:bank.tests": 3967085
+  },
+  "simplification_attempts": 2,
+  "first_simplification": "Receiver type of saturating_sub was not inferred",
+  "failed_compile_s": 6.26,
+  "final_wall_s": {
+    "library": 16.24,
+    "tests": 18.07,
+    "binary": 12.86
+  },
+  "final_action_us": {
+    "Checking the contracts of //bank:bank": 3390951,
+    "Checking the theorem of //bank:bank.tests": 4192714,
+    "Checking the theorem of //bank:bank": 3357623,
+    "Checking the typing of //bank:bank": 2524320,
+    "Checking the verdict of //bank/replay:replay": 5353531
+  },
+  "kernel_sha256": "4842d93c9f5a80581979a3d177115bfea68436bf5dd3a77642dd3c291259f447",
+  "binary_sha256": "f864fed8be1762f37994353f6adb3a587e55c0f5129a195f2d0bdac70516f910",
+  "worker_wall_s": 653.351,
+  "worker_model": "gemini-4-neon-high"
+}

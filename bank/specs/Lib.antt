@@ -1,0 +1,47 @@
+from Prim.Native.Nat use min, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.regen.specs use Earliest
+from native.Bool use ltb
+from std.Bool use cond
+from std.Option use Option
+
+abbrev pub cap : ℕ → ℕ
+cap tier = cond (ltb tier 1) 64800 95040
+
+abbrev pub rate : ℕ → ℕ
+rate tier = cond (ltb tier 1) 100 110
+
+abbrev pub generated : ℕ → ℕ → ℕ → ℕ
+generated tier carry elapsed = carry + (elapsed / 1000) * rate tier
+
+abbrev pub display : ℕ → ℕ → ℕ → ℕ → ℕ
+display tier stored carry elapsed =
+    min (stored + generated tier carry elapsed / 100) (cap tier)
+
+abbrev pub status : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+status refund amount present before matched =
+    cond (ltb amount 1) 1 (cond (ltb present 1) 2
+        (cond (ltb refund 1)
+            (cond (ltb before amount) 3 (cond (ltb matched 1) 4 0))
+            (cond (ltb matched 1) 4 0)))
+
+abbrev pub balance : ℕ → ℕ → ℕ → ℕ → ℕ
+balance tier refund before amount =
+    cond (ltb refund 1) (before - amount) (min (before + amount) (cap tier))
+
+abbrev pub fraction : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+fraction tier refund after carry elapsed =
+    cond (ltb refund 1) (generated tier carry elapsed % 100)
+        (cond (ltb after (cap tier)) (generated tier carry elapsed % 100) 0)
+
+abbrev pub Waiting : ℕ → ℕ → ℕ → Option ℕ → Type 0
+Waiting tier after saved wait =
+    Earliest (after * 100 + saved) (cap tier * 100) (rate tier) wait
+
+abbrev pub terminal : ℕ → ℕ → ℕ → ℕ
+terminal a b c = cond (ltb a 4) a (cond (ltb b 4) b c)
+
+abbrev pub reads : ℕ → ℕ → ℕ
+reads a b = cond (ltb a 1) 1 (cond (ltb a 2) 0 (cond (ltb a 4) 1 (cond (ltb b 4) 2 3)))
+
+abbrev pub updates : ℕ → ℕ → ℕ
+updates count final = cond (ltb final 1) count (cond (ltb final 4) (count - 1) count)
