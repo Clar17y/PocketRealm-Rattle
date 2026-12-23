@@ -1,0 +1,636 @@
+//! Checked replay and benchmark adapter for crafting crit and rarity bonus APIs.
+use craft::{bonus, crit, Bases, Bonus, Crit, Tape, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 100_000;
+const MAX_KIND: u32 = 2;
+const MAX_SLOT: u32 = 12;
+const MAX_BASE: u32 = 1_000_000;
+const MAX_LEVEL: u32 = 100;
+const MAX_LUCK: u32 = 1_000_000;
+const MAX_RANK: u32 = 4;
+const MAX_CRIT_MASK: u32 = 7;
+const MAX_BONUS_MASK: u32 = 255;
+
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
+const EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+const CHAMP_MULT_BITS: u64 = 0x3ff1_9999_9999_999a;
+const TWO_BITS: u64 = 0x4000_0000_0000_0000;
+const TEN_BITS: u64 = 0x4024_0000_0000_0000;
+
+#[derive(Drop)]
+struct ChainRequest {
+    kind: u32,
+    slot: u32,
+    bases: Bases,
+    skill: u32,
+    need: u32,
+    luck: u32,
+    champion: u32,
+    draws: [F; 9],
+    ghost valid: {
+        (bases.0 ≤ 1000000)
+            × (bases.1 ≤ 1000000)
+            × (bases.2 ≤ 1000000)
+            × (bases.3 ≤ 1000000)
+            × (bases.4 ≤ 1000000)
+            × (bases.5 ≤ 1000000)
+            × (bases.6 ≤ 1000000)
+            × (bases.7 ≤ 1000000)
+            × (bases.8 ≤ 1000000)
+            × (bases.9 ≤ 1000000)
+    },
+}
+
+#[derive(Drop)]
+struct ChainOutput {
+    tier: u32,
+    success: u32,
+    crit: F,
+    rare: F,
+    epic: F,
+    key: u32,
+    amount: F,
+    initial_draws: u32,
+    total_draws: u32,
+    slot_count: u32,
+    totals: [F; 12],
+}
+
+#[derive(Drop)]
+struct CritRequest {
+    kind: u32,
+    slot: u32,
+    bases: Bases,
+    skill: u32,
+    need: u32,
+    luck: u32,
+    present: u32,
+    value: u64,
+    override_present: u32,
+    override_value: u64,
+    mask: u32,
+    supplied: Tape,
+    generated: Tape,
+    ghost valid: {
+        (bases.0 ≤ 1000000)
+            × (bases.1 ≤ 1000000)
+            × (bases.2 ≤ 1000000)
+            × (bases.3 ≤ 1000000)
+            × (bases.4 ≤ 1000000)
+            × (bases.5 ≤ 1000000)
+            × (bases.6 ≤ 1000000)
+            × (bases.7 ≤ 1000000)
+            × (bases.8 ≤ 1000000)
+            × (bases.9 ≤ 1000000)
+    },
+}
+
+#[derive(Drop)]
+struct BonusRequest {
+    kind: u32,
+    slot: u32,
+    bases: Bases,
+    rank: u32,
+    mask: u32,
+    supplied: Tape,
+    generated: Tape,
+    ghost valid: {
+        (bases.0 ≤ 1000000)
+            × (bases.1 ≤ 1000000)
+            × (bases.2 ≤ 1000000)
+            × (bases.3 ≤ 1000000)
+            × (bases.4 ≤ 1000000)
+            × (bases.5 ≤ 1000000)
+            × (bases.6 ≤ 1000000)
+            × (bases.7 ≤ 1000000)
+            × (bases.8 ≤ 1000000)
+            × (bases.9 ≤ 1000000)
+            × (rank ≤ 4)
+    },
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u64(raw: &str) -> u64 {
+    check_digits(raw);
+    raw.parse::<u64>().unwrap()
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    check_digits(raw);
+    let value = raw.parse::<u32>().unwrap();
+    assert!(value <= max);
+    value
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn parse_unit(raw: &str) -> F {
+    let bits = canonical(parse_u64(raw));
+    assert!(bits < ONE_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_supplied(raw: &str) -> F {
+    let bits = canonical(parse_u64(raw));
+    assert!((bits & ABS_MASK) <= TWO_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_multiplier_bits(raw: &str) -> u64 {
+    let bits = parse_u64(raw);
+    let abs = bits & ABS_MASK;
+    assert!(abs >= EXP_MASK || abs <= TEN_BITS);
+    bits
+}
+
+fn parse_chain(id: usize, line: &str) -> ChainRequest {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let kind = parse_u32(fields.next().unwrap(), MAX_KIND);
+    let slot = parse_u32(fields.next().unwrap(), MAX_SLOT);
+    let b0 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b1 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b2 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b3 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b4 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b5 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b6 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b7 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b8 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b9 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let skill = parse_u32(fields.next().unwrap(), MAX_LEVEL);
+    let need = parse_u32(fields.next().unwrap(), MAX_LEVEL);
+    let luck = parse_u32(fields.next().unwrap(), MAX_LUCK);
+    let champion = parse_u32(fields.next().unwrap(), 1);
+    let draws = [
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+    ];
+    assert!(fields.next().is_none());
+    ChainRequest {
+        kind,
+        slot,
+        bases: (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+        skill,
+        need,
+        luck,
+        champion,
+        draws,
+    }
+}
+
+fn parse_crit(id: usize, line: &str) -> CritRequest {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let kind = parse_u32(fields.next().unwrap(), MAX_KIND);
+    let slot = parse_u32(fields.next().unwrap(), MAX_SLOT);
+    let b0 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b1 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b2 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b3 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b4 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b5 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b6 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b7 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b8 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b9 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let skill = parse_u32(fields.next().unwrap(), MAX_LEVEL);
+    let need = parse_u32(fields.next().unwrap(), MAX_LEVEL);
+    let luck = parse_u32(fields.next().unwrap(), MAX_LUCK);
+    let present = parse_u32(fields.next().unwrap(), 1);
+    let value = parse_multiplier_bits(fields.next().unwrap());
+    let override_present = parse_u32(fields.next().unwrap(), 1);
+    let override_value = parse_multiplier_bits(fields.next().unwrap());
+    let mask = parse_u32(fields.next().unwrap(), MAX_CRIT_MASK);
+    let z = F::new(0.0);
+    let supplied: Tape = (
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        z,
+        z,
+        z,
+        z,
+        z,
+    );
+    let generated: Tape = (
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        z,
+        z,
+        z,
+        z,
+        z,
+    );
+    assert!(fields.next().is_none());
+    CritRequest {
+        kind,
+        slot,
+        bases: (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+        skill,
+        need,
+        luck,
+        present,
+        value,
+        override_present,
+        override_value,
+        mask,
+        supplied,
+        generated,
+    }
+}
+
+fn parse_bonus(id: usize, line: &str) -> BonusRequest {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let kind = parse_u32(fields.next().unwrap(), MAX_KIND);
+    let slot = parse_u32(fields.next().unwrap(), MAX_SLOT);
+    let b0 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b1 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b2 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b3 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b4 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b5 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b6 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b7 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b8 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let b9 = parse_u32(fields.next().unwrap(), MAX_BASE);
+    let rank = parse_u32(fields.next().unwrap(), MAX_RANK);
+    let mask = parse_u32(fields.next().unwrap(), MAX_BONUS_MASK);
+    let supplied: Tape = (
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+        parse_supplied(fields.next().unwrap()),
+    );
+    let generated: Tape = (
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+        parse_unit(fields.next().unwrap()),
+    );
+    assert!(fields.next().is_none());
+    BonusRequest {
+        kind,
+        slot,
+        bases: (b0, b1, b2, b3, b4, b5, b6, b7, b8, b9),
+        rank,
+        mask,
+        supplied,
+        generated,
+    }
+}
+
+fn tape_from(draws: &[F; 9], start: u32) -> Tape
+    requires { start ≤ 3 }
+{
+    let s = start as usize;
+    let z = F::new(0.0);
+    (
+        draws[s],
+        draws[s + 1],
+        draws[s + 2],
+        draws[s + 3],
+        draws[s + 4],
+        draws[s + 5],
+        if s + 6 < 9 { draws[s + 6] } else { z },
+        if s + 7 < 9 { draws[s + 7] } else { z },
+    )
+}
+
+fn compute_chain(r: &ChainRequest) -> ChainOutput {
+    let mult_bits: u64 = if r.champion != 0 { CHAMP_MULT_BITS } else { ONE_BITS };
+    let z = F::new(0.0);
+    let zeros: Tape = (z, z, z, z, z, z, z, z);
+    let first_tape: Tape = (r.draws[0], r.draws[1], r.draws[2], z, z, z, z, z);
+    let c = crit(
+        r.kind,
+        r.slot,
+        r.bases,
+        r.skill,
+        r.need,
+        r.luck,
+        1,
+        mult_bits,
+        0,
+        0,
+        0,
+        zeros,
+        first_tape,
+    );
+    let second_tape = tape_from(&r.draws, c.used);
+    let b = bonus(
+        r.kind,
+        r.slot,
+        r.bases,
+        c.tier,
+        0,
+        zeros,
+        second_tape,
+    );
+    ChainOutput {
+        tier: c.tier,
+        success: c.success,
+        crit: c.crit,
+        rare: c.rare,
+        epic: c.epic,
+        key: c.key,
+        amount: c.amount,
+        initial_draws: c.used,
+        total_draws: c.used + b.used,
+        slot_count: b.count,
+        totals: [
+            b.attack,
+            b.magic_power,
+            b.ranged_power,
+            b.armor,
+            b.health,
+            b.dodge,
+            b.accuracy,
+            b.luck,
+            b.magic_defence,
+            b.crit_chance,
+            b.crit_damage,
+            b.inventory_slots,
+        ],
+    }
+}
+
+fn compute_crit(r: &CritRequest) -> Crit {
+    crit(
+        r.kind,
+        r.slot,
+        r.bases,
+        r.skill,
+        r.need,
+        r.luck,
+        r.present,
+        r.value,
+        r.override_present,
+        r.override_value,
+        r.mask,
+        r.supplied,
+        r.generated,
+    )
+}
+
+fn compute_bonus(r: &BonusRequest) -> Bonus {
+    bonus(
+        r.kind,
+        r.slot,
+        r.bases,
+        r.rank,
+        r.mask,
+        r.supplied,
+        r.generated,
+    )
+}
+
+fn write_chain<W: Write>(out: &mut W, id: usize, r: &ChainOutput) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        r.tier,
+        r.success,
+        r.crit.to_bits(),
+        r.rare.to_bits(),
+        r.epic.to_bits(),
+        r.key,
+        r.amount.to_bits(),
+        r.initial_draws,
+        r.total_draws,
+        r.slot_count,
+        r.totals[0].to_bits(),
+        r.totals[1].to_bits(),
+        r.totals[2].to_bits(),
+        r.totals[3].to_bits(),
+        r.totals[4].to_bits(),
+        r.totals[5].to_bits(),
+        r.totals[6].to_bits(),
+        r.totals[7].to_bits(),
+        r.totals[8].to_bits(),
+        r.totals[9].to_bits(),
+        r.totals[10].to_bits(),
+        r.totals[11].to_bits(),
+    )
+}
+
+fn write_crit<W: Write>(out: &mut W, id: usize, r: &Crit) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        r.pool,
+        r.multiplier.to_bits(),
+        r.crit.to_bits(),
+        r.rare.to_bits(),
+        r.epic.to_bits(),
+        r.tier,
+        r.success,
+        r.key,
+        r.amount.to_bits(),
+        r.used,
+    )
+}
+
+fn write_bonus<W: Write>(out: &mut W, id: usize, r: &Bonus) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        r.pool,
+        r.count,
+        r.used,
+        r.p0.key,
+        r.p0.value.to_bits(),
+        r.p1.key,
+        r.p1.value.to_bits(),
+        r.p2.key,
+        r.p2.value.to_bits(),
+        r.p3.key,
+        r.p3.value.to_bits(),
+        r.attack.to_bits(),
+        r.magic_power.to_bits(),
+        r.ranged_power.to_bits(),
+        r.armor.to_bits(),
+        r.health.to_bits(),
+        r.dodge.to_bits(),
+        r.accuracy.to_bits(),
+        r.luck.to_bits(),
+        r.magic_defence.to_bits(),
+        r.crit_chance.to_bits(),
+        r.crit_damage.to_bits(),
+        r.inventory_slots.to_bits(),
+    )
+}
+
+fn sentinel_output() -> ChainOutput {
+    let bad = F::new(f64::from_bits(u64::MAX));
+    ChainOutput {
+        tier: u32::MAX,
+        success: u32::MAX,
+        crit: bad,
+        rare: bad,
+        epic: bad,
+        key: u32::MAX,
+        amount: bad,
+        initial_draws: u32::MAX,
+        total_draws: u32::MAX,
+        slot_count: u32::MAX,
+        totals: [bad; 12],
+    }
+}
+
+fn batch(rows: &[ChainRequest], output: &mut [ChainOutput]) {
+    assert!(rows.len() == output.len());
+    for (row, result) in rows.iter().zip(output.iter_mut()) {
+        *result = compute_chain(row);
+    }
+}
+
+fn fold(value: F) -> u64 {
+    let bits = value.to_bits();
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(output: &[ChainOutput]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum
+            .wrapping_add(r.tier as u64)
+            .wrapping_add(r.success as u64)
+            .wrapping_add(fold(r.crit))
+            .wrapping_add(fold(r.rare))
+            .wrapping_add(fold(r.epic))
+            .wrapping_add(r.key as u64)
+            .wrapping_add(fold(r.amount))
+            .wrapping_add(r.initial_draws as u64)
+            .wrapping_add(r.total_draws as u64)
+            .wrapping_add(r.slot_count as u64);
+        for &value in &r.totals {
+            sum = sum.wrapping_add(fold(value));
+        }
+    }
+    sum
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.checked_add(1).unwrap();
+        match mode {
+            "chain" => {
+                let req = parse_chain(id, &line);
+                let res = compute_chain(&req);
+                write_chain(&mut out, id, &res)?;
+            }
+            "crit" => {
+                let req = parse_crit(id, &line);
+                let res = compute_crit(&req);
+                write_crit(&mut out, id, &res)?;
+            }
+            "bonus" => {
+                let req = parse_bonus(id, &line);
+                let res = compute_bonus(&req);
+                write_bonus(&mut out, id, &res)?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    for (i, line) in BufReader::new(File::open("chain.in")?).lines().enumerate() {
+        assert!(i < BENCH_ROWS);
+        rows.push(parse_chain(i + 1, &line?));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(BENCH_ROWS);
+    for _ in 0..BENCH_ROWS {
+        output.push(sentinel_output());
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("chain.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_chain(&mut out, i.checked_add(1).unwrap(), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        "chain" | "crit" | "bonus" => replay(mode.as_str()),
+        _ => panic!("Expected chain, crit, bonus or bench"),
+    }
+}
