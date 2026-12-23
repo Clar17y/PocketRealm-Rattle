@@ -1,0 +1,6 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌
+from std.Bool use Bool, cond
+
+-- Credit only the active tier, clipping the mathematical sum at completion.
+abbrev pub progress : ℕ → ℕ → Bool → ℕ → ℕ
+progress full prior active played = cond active (min full (prior + played)) prior

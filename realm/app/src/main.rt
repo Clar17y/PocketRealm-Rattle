@@ -2,6 +2,10 @@
 #![dialect(Rust)]
 
 mod api;
+mod art;
+mod goods;
+mod world;
+mod world_store;
 mod cargo;
 mod hunt;
 mod gear;
@@ -37,6 +41,9 @@ impl Server {
         let target = match &action {
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
             Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
+            Action::Travel(id) if self.game.world.is_some() || *id > 1 => "/travel-log",
+            Action::WorldAbandon(_) => "/sites",
+            Action::WorldSell(..) => "/inventory",
             Action::Room(_) => "/room-log",
             Action::Abandon(_) => "/sites",
             Action::Explore(_, _) => "/journey",
@@ -52,6 +59,11 @@ impl Server {
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
         if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        // The new world record links discoveries and historic encounters
+        // across zones. Never publish a file the restart reader will refuse.
+        if next.world.is_some() {
+            Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
+        }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
         let body = page::render(&next, target, time, Some(receipt))?;
         if unchanged { return Ok(body); }
@@ -65,21 +77,7 @@ impl Server {
         // Match the complete local path before touching the filesystem.
         let media = match path {
             "/style.css" => "text/css; charset=utf-8",
-            "/town.webp" | "/training.webp" | "/sword.webp" | "/turn.webp" |
-            "/attack.webp" | "/rest.webp" | "/hp.webp" | "/scroll.webp" |
-            "/copper_ingot.webp" | "/oak_plank.webp" | "/cut_ruby.webp" |
-            "/cut_resin.webp" | "/cut_amber.webp" | "/minor_health_potion.webp" |
-            "/minor_stamina_potion.webp" | "/workshop.webp" | "/refining.webp" | "/alchemy.webp" |
-            "/rat_hide_gloves.webp" | "/spider_silk_belt.webp" | "/boar_hide_boots.webp" |
-            "/boar_tusk_mace.webp" | "/field_mouse.webp" | "/giant_rat.webp" | "/rat_king.webp" | "/web_spinner.webp" |
-            "/venomous_spider.webp" | "/brood_mother.webp" | "/wild_boar.webp" |
-            "/tusked_boar.webp" | "/great_boar.webp" | "/rat_tail.webp" |
-            "/rat_pelt.webp" | "/spider_silk.webp" | "/boar_hide.webp" | "/boar_tusk.webp" |
-            "/forest.webp" | "/inventory.webp" | "/explore.webp" | "/gold.webp" | "/xp.webp" |
-            "/copper_ore.webp" | "/oak_log.webp" | "/forest_sage.webp" |
-            "/tree_resin.webp" | "/raw_amber.webp" | "/rough_ruby.webp" |
-            "/mining.webp" | "/woodcutting.webp" | "/foraging.webp" |
-            "/stamina.webp" | "/mana.webp" | "/rat.webp" | "/wolf.webp" | "/spider.webp" => "image/webp",
+            _ if art::allowed(path) => "image/webp",
             _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
         };
         match fs::read(format!("{}{}", self.assets, path)) {
@@ -107,7 +105,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -122,6 +120,7 @@ impl Server {
                     "NOT_IN_TOWN" => 403,
                     "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
                     "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
+                    "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" | "TIER_LOCKED" |
                     "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
                     "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |

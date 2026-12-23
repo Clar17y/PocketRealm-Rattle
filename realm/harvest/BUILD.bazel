@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "harvest",
+    deps = [
+        "//events:events",
+        "//realm/field:field",
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "harvest_test",
+    size = "small",
+    crate = ":harvest",
+)

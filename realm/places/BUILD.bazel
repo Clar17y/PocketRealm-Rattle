@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "places",
+    deps = [
+        "//assignment:assignment",
+        "//prefixes:prefixes",
+        "//realm/dens:dens",
+        "//realm/finds:finds",
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//roles:roles",
+        "//spawns:spawns",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "places_test",
+    size = "small",
+    crate = ":places",
+)

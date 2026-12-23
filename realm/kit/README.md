@@ -20,7 +20,7 @@ Armor has no sale price. To sell a mace, return to Millbrook and remove it first
 
 Back up the campaign while the server is stopped. Earlier saves open without a conversion step. The first saved equipment change writes PR7, which older programs cannot open. [Item identity and condition](../app/src/gear.rt) use the lifetime grant count for each template and rarity. Worn items, changes and removals take additional space. The local save has a 64 KiB limit. An update that cannot fit is refused. Your previous file is preserved.
 
-The [storage update](../pack/README.md) now enforces capacity and lets you move items into the stash or claim pending loot. Only the four Forest Edge templates are wearable here. Advanced recipes, the rest of the map and online play remain separate work.
+The [storage update](../pack/README.md) now enforces capacity and lets you move items into the stash or claim pending loot. Only the four Forest Edge templates are wearable here. You can carry and store the other equipment found on the [world map](../atlas/README.md). Advanced crafting and online play remain separate work.
 
 ## Reproduce
 

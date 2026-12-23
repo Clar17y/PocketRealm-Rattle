@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ, ◌*◌
+from native.Bool use ltb
+from std.Bool use Bool, cond, false
+
+-- A free boss slot and a strict 5% roll are both necessary.
+abbrev pub boss : Bool → ℕ → Bool
+boss free word = cond free (ltb (20 * word) 4294967296) false

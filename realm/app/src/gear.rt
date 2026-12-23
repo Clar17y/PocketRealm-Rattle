@@ -188,7 +188,7 @@ pub fn used(g: &Game) -> u32 {
             total -= q.edits.iter().filter(|e| e.maximum == 0).count() as u32;
         }
     }
-    total
+    total + crate::goods::occupied(g)
 }
 
 pub fn put_on(g: &mut Game, id: u32) -> Outcome<Receipt> {
@@ -236,7 +236,7 @@ pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {
 }
 
 pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
-    if g.field.zone != 0 { return Err("NOT_IN_TOWN"); }
+    if !crate::cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
     let item = lookup(g, id)?;
     if item.worn { return Err("ITEM_EQUIPPED"); }
     if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }

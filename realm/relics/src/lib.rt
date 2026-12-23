@@ -1,0 +1,199 @@
+//! Hidden caches at 49b2bb4, zero luck. Choose a family at discovery and
+//! open later at settlement. The game queries have no ORDER BY. We model
+//! them in filtered seed order, independently of the public catalog IDs.
+//! Run node realm/checks/relics.mjs [--write] [--game PATH] with Node 24.
+
+use core::num::casts::FloatCast;
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.wilds.specs as W };
+ghost { use Rattle.rolls.specs as R };
+
+mod data;
+pub use data::{GEM_COUNT, PIECE_COUNT, gem, piece};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy)]
+pub struct Gem {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    /// Roster item consumed by this gem's refining recipe.
+    pub raw: u32,
+}
+
+/// Template values before wear or rarity. Empty skill means a character
+/// level requirement. Percentages are whole points (3 represents 0.03).
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub slot: &'static str,
+    pub skill: &'static str,
+    pub family: u32,
+    pub required: u32,
+    pub durability: u32,
+    pub price: u32,
+    pub tier: u32,
+    pub weight_class: &'static str,
+    pub attack: u32,
+    pub armour: u32,
+    pub health: u32,
+    pub dodge: u32,
+    pub magic_defence: u32,
+    pub ranged_power: u32,
+    pub magic_power: u32,
+    pub accuracy: u32,
+    pub luck: u32,
+    pub crit_chance_percent: u32,
+    pub crit_damage_percent: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Cache {
+    /// Zero-based gem IDs in draw order, including repeated picks.
+    pub gems: Vec<u32>,
+    /// One-based piece ID, or zero. Overflow gear still counts as rolled.
+    pub gear: u32,
+    /// Zero for no gear, then common through legendary.
+    pub rarity: u32,
+    pub seed: u32,
+}
+
+#[total]
+pub fn family_recipe(family: u32, ordinal: u32) -> Option<u32>
+    ensures outside { 19 ≤ family → result ≡ None }
+    ensures past_end { 4 ≤ ordinal → result ≡ None }
+{
+    let (count, ids) = data::family_pool(family);
+    if ordinal >= count { return None; }
+    Some(ids[ordinal as usize])
+}
+
+// Every wilderness has exactly three links. Both discovery and settlement
+// use this same membership test, independent of tier and recipe availability.
+#[total]
+fn sites(zone: u32) -> Result<(roster::Site, roster::Site, roster::Site), &'static str> {
+    let (start, end) = roster::site_range(zone);
+    if end - start != 3 { return Err("INVALID_ZONE"); }
+    let a = match roster::site(start) { Some(s) => s, None => return Err("INVALID_STATE") };
+    let b = match roster::site(start + 1) { Some(s) => s, None => return Err("INVALID_STATE") };
+    let c = match roster::site(start + 2) { Some(s) => s, None => return Err("INVALID_STATE") };
+    Ok((a, b, c))
+}
+
+#[total]
+fn fp(n: u32) -> spawns::F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// Unmodified discovery weights, with the original <= tie comparison.
+#[total]
+pub fn family(zone: u32, seed: u32) -> Result<(u32, u32), &'static str> {
+    let (a, b, c) = sites(zone)?;
+    let word = next(seed);
+    let weights = [fp(a.weight), fp(b.weight), fp(c.weight)];
+    let id = match spawns::pick(&weights, draw(word)).index {
+        1 => a.family,
+        2 => b.family,
+        3 => c.family,
+        _ => return Err("EMPTY_POOL"),
+    };
+    Ok((id, word))
+}
+
+// ceil(base * 1.1) adds exactly one for 2, 3 and 4.
+#[total]
+fn count(champion: bool, word: u32) -> u32
+    ensures ordinary { champion ≡ false → result ≡ W.roll 2 4 word }
+    ensures bonus { champion ≡ true → result ≡ W.roll 2 4 word + 1 }
+    ensures bounds { (2 ≤ result) × (result ≤ 5) }
+{
+    let base = roll(2, 4, word);
+    if champion { base + 1 } else { base }
+}
+
+#[total]
+fn soulbound(word: u32) -> u32
+    ensures exact { result ≡ R.hit (R.frac 15 100) (W.draw word) }
+    ensures bound { result ≤ 1 }
+{
+    rolls::hit(fp(15) / fp(100), draw(word))
+}
+
+// At zero luck all cumulative weights are integers and sum to 101.
+#[total]
+fn rarity(word: u32) -> u32
+    ensures exact { result ≡ specs.rarity (W.roll 0 100 word) }
+    ensures common { W.roll 0 100 word < 50 → result ≡ 1 }
+    ensures uncommon { (50 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 80) → result ≡ 2 }
+    ensures rare { (80 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 95) → result ≡ 3 }
+    ensures epic { (95 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 100) → result ≡ 4 }
+    ensures legendary { 100 ≤ W.roll 0 100 word → result ≡ 5 }
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+{
+    let bucket = roll(0, 100, word);
+    if bucket < 50 { 1 }
+    else if bucket < 80 { 2 }
+    else if bucket < 95 { 3 }
+    else if bucket < 100 { 4 }
+    else { 5 }
+}
+
+// Even a singleton consumes both recipe and rarity draws.
+#[total]
+fn reward(size: u32, seed: u32) -> (u32, u32, u32)
+    requires nonempty { 0 < size }
+    ensures selection { result.0 ≡ W.roll 0 (size - 1) ((seed * 1664525 + 1013904223) % 4294967296) }
+    ensures ordinal { result.0 < size }
+    ensures rank { (1 ≤ result.1) × (result.1 ≤ 5) }
+    ensures two_draws {
+        result.2 ≡ (((seed * 1664525 + 1013904223) % 4294967296) * 1664525 + 1013904223) % 4294967296
+    }
+{
+    let pick = next(seed);
+    let end = next(pick);
+    (roll(0, size - 1, pick), rarity(end), end)
+}
+
+/// Roll before applying backpack limits. Empty family queries consume
+/// the chance word but neither a recipe nor a rarity draw.
+pub fn open(zone: u32, family: u32, champion: bool, seed: u32) -> Result<Cache, &'static str> {
+    let (a, b, c) = sites(zone)?;
+    if family != a.family && family != b.family && family != c.family {
+        return Err("INVALID_FAMILY");
+    }
+    let (size, pool) = data::gem_pool(zone);
+    if size == 0 { return Err("EMPTY_POOL"); }
+    let mut word = next(seed);
+    let draws = count(champion, word);
+    let mut gems: Vec<u32> = Vec::with_capacity(draws as usize);
+    for _ in 0..draws {
+        word = next(word);
+        gems.push(pool[roll(0, size - 1, word) as usize]);
+    }
+    let chance = next(word);
+    let (recipes, ids) = data::family_pool(family);
+    if soulbound(chance) == 0 || recipes == 0 {
+        return Ok(Cache { gems, gear: 0, rarity: 0, seed: chance });
+    }
+    let (index, rank, end) = reward(recipes, chance);
+    Ok(Cache { gems, gear: ids[index as usize], rarity: rank, seed: end })
+}
+
+/// Pass open's returned seed only if no gem was credited (including
+/// existing stacks) and no gear rolled. Returns piece, rarity and cursor.
+#[total]
+pub fn fallback(zone: u32, seed: u32) -> Result<(u32, u32, u32), &'static str> {
+    let (size, ids) = data::fallback_pool(zone);
+    if size == 0 { return Err("INVALID_ZONE"); }
+    let (index, rank, end) = reward(size, seed);
+    Ok((ids[index as usize], rank, end))
+}

@@ -1,0 +1,499 @@
+//! One local character. Keep exact map state independent of the old
+//! two-location field projection used for harvesting, camp and workshop.
+use crate::goods::Goods;
+use crate::state::{Game, Outcome, Receipt};
+use crate::{cargo, gear, goods, hunt};
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Clone)]
+pub struct World {
+    pub pos: atlas::Position,
+    pub progress: [u32; 11],
+    pub next_id: u32,
+    pub spots: Vec<Spot>,
+    pub sites: Vec<Found>,
+    pub entries: Vec<hunt::Entry>,
+    pub goods: Goods,
+    pub trip: Option<Trip>,
+    pub hunt: Option<HuntLog>,
+    pub journey: Option<Trip>,
+    pub recent: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Spot {
+    pub id: u32,
+    pub resource: u32,
+    pub at: u64,
+    pub node: field::Node,
+}
+
+#[derive(Clone)]
+pub struct Found {
+    pub id: u32,
+    pub zone: u32,
+    pub at: u64,
+    pub family: u32,
+    pub size: u32,
+    pub slots: Vec<dens::Slot>,
+}
+
+#[derive(Clone)]
+pub struct Trip {
+    pub at: u64,
+    pub from: u32,
+    pub to: u32,
+    pub end: u32,
+    pub offered: u32,
+    pub spent: u32,
+    pub level: u32,
+    pub tier: u32,
+    pub before: u32,
+    pub after: u32,
+    pub revealed: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+    pub lost: u32,
+    pub start_hp: u32,
+    pub end_hp: u32,
+    pub events: Vec<Event>,
+    pub drops: Vec<(u32,u32)>,
+    pub mask: u32,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event {
+    Combat(u32, u32, u32, u32, u32, u32, u32),
+    Resource(u32, u32, u32, u32),
+    Site(u32, u32, u32, u32, u32),
+    Cache(u32, u32),
+    Exit(u32, u32),
+    Local(u32, u32),
+}
+
+// The inputs share the original save layout. Replays here resolve
+// against the world roster, including its spells and status effects.
+#[derive(Clone, Copy)]
+pub struct HuntLog {
+    pub input: hunt::Log,
+}
+
+impl HuntLog {
+    pub fn fight(&self) -> Outcome<wilds::Fight> {
+        let b = self.input;
+        frontier::equipped(b.mob, b.prefix, b.hp, b.stamina, b.mana,
+            b.level, b.enemy, b.seed, b.mask).map_err(|_| "INVALID_STATE")
+    }
+
+    pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
+        let level = roster::mob(self.input.mob).map(|m| m.level).unwrap_or(1);
+        escape::defeat(0, level, camp::MAX_HP + kit::stats(self.input.mask).health,
+            self.input.gold, wilds::draw(wilds::next(f.seed)))
+    }
+}
+
+pub fn position(g: &Game) -> atlas::Position {
+    if let Some(w) = &g.world { return w.pos; }
+    let previous = if g.field.discovered_at == 0 || g.field.previous == field::NO_RETURN {
+        atlas::NO_RETURN
+    } else { g.field.previous };
+    let exits = g.journey.as_ref().map(|j| j.exits).unwrap_or(0);
+    atlas::Position { zone:g.field.zone, previous, home:0, known:atlas::START_KNOWN | (exits << 2) }
+}
+
+pub fn zone(g: &Game) -> u32 {
+    position(g).zone
+}
+
+pub fn current(g: &Game, id: u32) -> bool { zone(g) == id }
+
+pub fn progress(g: &Game, id: u32) -> u32 {
+    if id == 1 { return g.journey.as_ref().map(|j| j.progress).unwrap_or(0); }
+    g.world.as_ref().and_then(|w| w.progress.get(id as usize)).copied().unwrap_or(0)
+}
+
+impl World {
+    fn new(pos: atlas::Position) -> Self {
+        Self {
+            pos, progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
+            entries:vec![hunt::empty();roster::MOB_COUNT as usize], goods:Goods::empty(),
+            trip:None, hunt:None, journey:None, recent:0,
+        }
+    }
+
+    fn allocate(&mut self) -> Outcome<u32> {
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or("CAMPAIGN_LIMIT")?;
+        Ok(id)
+    }
+}
+
+fn map(g: &mut Game) -> Outcome<&mut World> {
+    g.world.as_mut().ok_or("INVALID_STATE")
+}
+
+// Old calculators only require town/wilderness context. Keep their checked
+// invariants, while the complete breadcrumb and home live on the world map.
+pub fn sync(g: &mut Game) {
+    if let Some(w) = &mut g.world {
+        if let Some(j) = &g.journey { w.pos.known |= j.exits << 2; }
+        if g.hero.recovery != 0 { w.pos = atlas::respawn(w.pos); }
+        g.field.zone = if atlas::town(w.pos.zone) { 0 } else { 1 };
+        g.field.previous = if w.pos.previous == atlas::NO_RETURN { field::NO_RETURN }
+            else { 1 - g.field.zone };
+    }
+}
+
+fn ready(g: &Game, time: u64) -> Outcome<camp::View> {
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    let v = camp::view(&g.hero, time)?;
+    if v.hp == 0 { return Err("NO_HP"); }
+    Ok(v)
+}
+
+pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> {
+    let here = zone(g);
+    if atlas::town(here) { return Err("WRONG_ZONE"); }
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    let w = map(g)?;
+    let i = w.spots.iter().position(|s| s.id == id).ok_or("NOT_FOUND")?;
+    let spot = w.spots[i];
+    let resource = roster::resource(spot.resource).ok_or("INVALID_NODE")?;
+    if resource.zone != here { return Err("WRONG_ZONE"); }
+    let key = goods::item(resource.item);
+    cargo::admit(g, time, 1, cargo::carried(g, key) > 0)?;
+    let index = resource.skill as usize;
+    let skill = g.field.skills[index];
+    let level = field::level(skill.xp);
+    let result = harvest::gather(spot.resource, here, spot.node, spot.at, time, offer,
+        level, g.hero.champion_until > time, g.field.seed)?;
+    g.hero = camp::charge(&g.hero, time, result.spent)?.player;
+    // harvest::batch_xp bounds this before constructing the result.
+    if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
+    let (mut f, updated, xp, character) = field::award(g.field, time, skill, level, 1, result.raw_xp)?;
+    f.seed = result.seed;
+    f.skills[index] = updated;
+    g.field = f;
+    cargo::credit(g, key, result.quantity)?;
+    if result.gems > 0 {
+        // As on Forest Edge, a second capacity check would lose earned gems.
+        cargo::credit(g, goods::item(resource.gem), result.gems)?;
+    }
+    let w = map(g)?;
+    if result.node.remaining == 0 { w.spots.remove(i); }
+    else { w.spots[i].node = result.node; }
+    Ok(Receipt::WorldHarvest(spot.resource, result, xp, character))
+}
+
+pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
+    let here = zone(g);
+    let w = g.world.as_mut().ok_or("NOT_FOUND")?;
+    let i = w.sites.iter().position(|s| s.id == id).ok_or("NOT_FOUND")?;
+    if w.sites[i].zone != here { return Err("WRONG_ZONE"); }
+    w.sites.remove(i);
+    Ok(())
+}
+
+// A paid trip from Forest Edge can meet the same creatures as a local hunt.
+// Keep their counters together, including when the player later returns.
+fn entry(g: &mut Game, id: u32) -> Outcome<&mut hunt::Entry> {
+    let index = id as usize;
+    if id < 11 { return Ok(&mut g.hunt.as_mut().ok_or("INVALID_STATE")?.entries[index]); }
+    map(g)?.entries.get_mut(index).ok_or("INVALID_MOB")
+}
+
+fn remember(drops: &mut Vec<(u32, u32)>, key: u32, number: u32) -> Outcome<()> {
+    if let Some(item) = drops.iter_mut().find(|d| d.0 == key) {
+        hunt::deposit(&mut item.1, number)
+    } else {
+        drops.push((key, number));
+        Ok(())
+    }
+}
+
+fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight,
+    awards: &mut cargo::Awards, drops: &mut Vec<(u32,u32)>,
+) -> Outcome<(u32,u32)> {
+    let count = &mut entry(g, mob)?.kills[prefix as usize];
+    *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
+    let (items, end) = harvest::drops(mob, f.seed)?;
+    g.field.seed = end;
+    for (id, n) in items {
+        let key = goods::item(id);
+        awards.receive(g, key, n)?;
+        remember(drops, key, n)?;
+    }
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    let grants = hunt::experience(&mut g.field, h, time, f.xp)?;
+    g.hero.melee = field::level(h.melee.xp);
+    Ok(grants)
+}
+
+fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, now: u64, injure: bool) -> Outcome<escape::Defeat> {
+    let m = roster::mob(mob).ok_or("INVALID_MOB")?;
+    let limit = camp::MAX_HP + kit::stats(mask).health;
+    g.field.seed = wilds::next(f.seed);
+    let loss = escape::defeat(0, m.level, limit, g.field.gold, wilds::draw(g.field.seed));
+    hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
+    if injure { entry(g, mob)?.injury = spoils::saved(f.enemy, f.maximum, now); }
+    Ok(loss)
+}
+
+fn pools(p: &mut camp::Player, time: u64, hp: u32, stamina: u32, mana: u32) {
+    p.hp = hp;
+    p.stamina = stamina;
+    p.mana = mana;
+    p.hp_at = time;
+    p.stamina_at = time;
+    p.mana_at = time;
+}
+
+pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
+    let v = ready(g, now)?;
+    let here = zone(g);
+    if atlas::town(here) { return Err("WRONG_ZONE"); }
+    let species = roster::mob(mob).ok_or("INVALID_MOB")?;
+    if species.zone != here { return Err("INVALID_MOB"); }
+    g.hero = camp::charge(&g.hero, now, 50)?.player;
+    let mut seed = wilds::next(g.field.seed);
+    let prefix = prefixes::roll(wilds::draw(seed));
+    let row = entry(g, mob)?;
+    row.seen |= 1 << prefix;
+    let old = row.injury;
+    let mut enemy = 0;
+    if old.hp != 0 {
+        if old.at > now { return Err("CLOCK_RANGE"); }
+        let word = wilds::next(seed);
+        let check = escape::encounter(1, old.hp, old.maximum, old.at, now, wilds::draw(word));
+        if check.deleted == 1 { row.injury = spoils::saved(0, 0, now); }
+        if check.used == 1 { seed = word; }
+        enemy = check.returned;
+    }
+    let mask = gear::mask(g);
+    let mut record = HuntLog { input:hunt::Log { at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+        level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0, mask } };
+    let f = record.fight()?;
+    if let Some(q) = &mut g.gear {
+        gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0)?;
+    }
+    g.field.seed = f.seed;
+    if f.outcome != 3 { pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
+    if f.outcome == 1 {
+        if enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
+        let mut awards = cargo::Awards::new(g, now);
+        let (xp, character) = victory(g, now, mob, prefix, &f, &mut awards, &mut Vec::new())?;
+        awards.flush(&mut g.bag, now)?;
+        record.input.skill_xp = xp;
+        record.input.character_xp = character;
+    } else if f.outcome == 2 {
+        lose(g, mob, &f, mask, now, true)?;
+    }
+    let w = map(g)?;
+    w.hunt = Some(record);
+    w.recent |= 2;
+    Ok(())
+}
+
+struct Party {
+    hp: u32,
+    stamina: MaybeNan<f64>,
+    mana: MaybeNan<f64>,
+    awards: cargo::Awards,
+}
+
+impl Party {
+    fn new(g: &Game, v: &camp::View, time: u64) -> Self {
+        Self { hp:v.hp, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
+            awards:cargo::Awards::new(g, time) }
+    }
+
+    fn resolve(&mut self, g: &mut Game, r: &mut Trip, turn: u32) -> Outcome<bool> {
+        let travel = r.tier == 0;
+        let (mob, prefix, elite, word) = if travel {
+            land::travel_mob(r.from, r.before, g.field.seed)?
+        } else {
+            land::ambush(r.from, r.before, r.tier, g.field.seed)?
+        };
+        entry(g, mob)?.seen |= 1 << prefix;
+        let (f, energy, magic) = frontier::equipped_ambush(
+            mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask,
+        ).map_err(|_| "INVALID_STATE")?;
+        if let Some(q) = &mut g.gear {
+            gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        }
+        self.stamina = energy;
+        self.mana = magic;
+        let result = if f.outcome == 1 {
+            self.hp = f.hp;
+            let (xp, character) = victory(g, r.at, mob, prefix, &f, &mut self.awards, &mut r.drops)?;
+            r.skill_xp += xp;
+            r.character_xp += character;
+            // Travel reports one combined group. An exploration win has its own.
+            if !travel { self.awards.flush(&mut g.bag, r.at)?; }
+            1
+        } else {
+            let loss = lose(g, mob, &f, r.mask, r.at, !travel)?;
+            self.hp = loss.hp;
+            r.lost = loss.lost;
+            r.spent = turn;
+            r.end = if loss.outcome == 0 { position(g).home } else { r.from };
+            2 + loss.outcome
+        };
+        r.end_hp = self.hp;
+        r.events.push(Event::Combat(turn, mob, prefix, elite, result, f.rounds, self.hp));
+        Ok(result == 1)
+    }
+
+    fn finish(&mut self, g: &mut Game, r: &Trip) -> Outcome<()> {
+        pools(&mut g.hero, r.at, self.hp, FloatCast::cast(self.stamina), FloatCast::cast(self.mana));
+        self.awards.flush(&mut g.bag, r.at)?;
+        Ok(())
+    }
+}
+
+impl Trip {
+    fn start(g: &Game, v: &camp::View, time: u64, to: u32, offered: u32, tier: u32) -> Self {
+        let from = zone(g);
+        let before = progress(g, from);
+        Trip {
+            at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
+            after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
+            end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g),
+        }
+    }
+
+    fn discover(&mut self, w: &mut World, turn: u32, mask: u32) {
+        let added = mask & !w.pos.known;
+        if added != 0 {
+            w.pos.known = mask;
+            self.revealed |= added;
+            self.events.push(Event::Exit(turn, added));
+        }
+    }
+
+    fn outcomes(&mut self, w: &mut World, turn: u32, flags: u32, seed: &mut u32) -> Outcome<()> {
+        if flags & 2 != 0 {
+            let s = places::discover(self.from, self.tier, *seed)?;
+            *seed = s.seed;
+            let id = w.allocate()?;
+            self.events.push(Event::Site(turn, id, s.family, s.size, s.slots.len() as u32));
+            w.sites.push(Found { id, zone:self.from, at:self.at, family:s.family, size:s.size, slots:s.slots });
+        }
+        if flags & 4 != 0 {
+            let (resource, remaining, end) = land::node(self.from, *seed)?;
+            *seed = end;
+            let id = w.allocate()?;
+            w.spots.push(Spot { id, resource, at:self.at, node:field::Node { remaining, decayed:0 } });
+            self.events.push(Event::Resource(turn, id, resource, remaining));
+        }
+        if flags & 8 != 0 {
+            let (family, end) = relics::family(self.from, *seed)?;
+            *seed = end;
+            self.events.push(Event::Cache(turn, family));
+        }
+        if flags & 16 != 0 {
+            let (known, end) = atlas::exit(self.from, self.before, w.pos.known, *seed);
+            *seed = end;
+            self.discover(w, turn, known);
+        }
+        if flags & 32 != 0 {
+            // Record what the character discovered. Shared encounter and
+            // event lifetimes belong to the future multiplayer service.
+            let (code, end) = places::event(self.from, true, *seed)?;
+            *seed = end;
+            self.events.push(Event::Local(turn, code));
+        }
+        Ok(())
+    }
+
+    fn caches(&mut self, g: &mut Game, awards: &mut cargo::Awards) -> Outcome<()> {
+        let champion = g.hero.champion_until > self.at;
+        for event in &self.events {
+            let Event::Cache(_, family) = *event else { continue };
+            let found = relics::open(self.from, family, champion, g.field.seed)?;
+            g.field.seed = found.seed;
+            let mut any = false;
+            for id in found.gems {
+                let key = goods::gem(id);
+                if awards.receive(g, key, 1)? { any = true; }
+                remember(&mut self.drops, key, 1)?;
+            }
+            let (kind, rarity) = if !any && found.gear == 0 {
+                let (kind, rarity, end) = relics::fallback(self.from, g.field.seed)?;
+                g.field.seed = end;
+                (kind, rarity)
+            } else { (found.gear, found.rarity) };
+            if kind != 0 {
+                let key = goods::piece(kind, rarity);
+                awards.receive(g, key, 1)?;
+                remember(&mut self.drops, key, 1)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
+    let v = ready(g, now)?;
+    let origin = position(g);
+    let plan = atlas::plan(origin, destination, true, v.turns as u32)?;
+    // A legacy campaign without a journey cannot know an exit from the forest.
+    if g.journey.is_none() || g.hunt.is_none() { return Err("ZONE_NOT_DISCOVERED"); }
+    if g.world.is_none() { g.world = Some(World::new(origin)); }
+    let mut r = Trip::start(g, &v, now, destination, plan.fare, 0);
+    if plan.fare != 0 { g.hero = camp::charge(&g.hero, now, plan.fare)?.player; }
+    let (turns, end) = land::travel(plan.ambush_turns, g.field.seed)?;
+    g.field.seed = end;
+    let mut arrival = plan.arrival;
+    if !turns.is_empty() {
+        let mut party = Party::new(g, &v, now);
+        for turn in turns {
+            if !party.resolve(g, &mut r, turn)? {
+                let (stop, refund) = atlas::defeat(plan, turn, g.hero.recovery != 0)?;
+                arrival = stop;
+                g.hero.turns += refund as u64;
+                break;
+            }
+        }
+        party.finish(g, &r)?;
+    }
+    let w = map(g)?;
+    w.pos = arrival;
+    r.end = arrival.zone;
+    r.revealed = arrival.known & !origin.known;
+    w.trip = Some(r);
+    Ok(())
+}
+
+pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
+    let v = ready(g, now)?;
+    let origin = position(g);
+    if atlas::town(origin.zone) { return Err("WRONG_ZONE"); }
+    let mut r = Trip::start(g, &v, now, origin.zone, offer, tier);
+    if offer < 100 || offer > 2_500 { return Err("INVALID_TURNS"); }
+    if tier == 0 || tier > land::unlocked(r.from, r.before) { return Err("INVALID_TIER"); }
+    g.hero = camp::charge(&g.hero, now, offer)?.player;
+    let tape = land::roll(r.from, r.before, origin.known, g.hero.champion_until > now, offer, g.field.seed)?;
+    g.field.seed = tape.seed;
+    let mut party = Party::new(g, &v, now);
+    for (i, &flags) in tape.masks.iter().enumerate() {
+        if flags == 0 { continue; }
+        let turn = i as u32+1;
+        if flags & 1 != 0 && !party.resolve(g, &mut r, turn)? { break; }
+        r.outcomes(g.world.as_mut().ok_or("INVALID_STATE")?, turn, flags, &mut g.field.seed)?;
+    }
+    r.after = land::advance(r.from, r.before, r.tier, r.spent);
+    let w = map(g)?;
+    w.progress[r.from as usize] = r.after;
+    let known = atlas::finish_exits(r.from, r.before, r.after, w.pos.known);
+    r.discover(w, offer, known);
+    r.caches(g, &mut party.awards)?;
+    party.finish(g, &r)?;
+    if g.hero.turns > 95_040 || r.spent == 0 || r.spent > offer { return Err("INVALID_STATE"); }
+    g.hero.turns = trail::refund(g.hero.turns, offer, r.spent);
+    let w = map(g)?;
+    w.journey = Some(r);
+    w.recent |= 1;
+    Ok(())
+}

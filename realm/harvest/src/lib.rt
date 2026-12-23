@@ -1,0 +1,170 @@
+//! Stateless proposals. The host owns the bank, inventory, XP settlement
+//! and deletion of empty nodes. Item and resource indices belong to roster.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use field::Node;
+use wilds::{draw, next};
+
+ghost { use Rattle.wilds.specs as W };
+ghost { use Rattle.rolls.specs as R };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Yield {
+    pub node: Node,
+    pub actions: u32,
+    pub spent: u32,
+    pub quantity: u32,
+    pub gems: u32,
+    pub raw_xp: u32,
+    pub seed: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn capacity(node: Node, target: u32) -> u32
+    ensures exact { result ≡ node.remaining - (target - node.decayed) }
+    ensures bound { result ≤ node.remaining }
+{
+    node.remaining.saturating_sub(target.saturating_sub(node.decayed))
+}
+
+// Keep the full elapsed interval. The field's representative old age
+// weathers 180 units, which would leave some Sunken Ruins nodes active.
+#[total]
+fn inspect(id: u32, node: Node, at: u64, now: u64) -> Result<(roster::Resource, u32), &'static str> {
+    let row = match roster::resource(id) {
+        Some(r) => r,
+        None => return Err("INVALID_NODE"),
+    };
+    if at < 946_684_800_000 || at > now || now >= 4_102_444_800_000 {
+        return Err("CLOCK_RANGE");
+    }
+    if node.remaining > row.max_capacity || node.decayed > row.max_capacity - node.remaining {
+        return Err("INVALID_STATE");
+    }
+    let ms: MaybeNan<f64> = FloatCast::cast(now - at);
+    let hours = ms / fp(3_600_000);
+    let target: u32 = FloatCast::cast(hours * (fp(65) / fp(100)));
+    if node.decayed > target { return Err("CLOCK_RANGE"); }
+    Ok((row, target))
+}
+
+#[total]
+pub fn available(id: u32, node: Node, at: u64, now: u64) -> Result<u32, &'static str> {
+    let (_, target) = inspect(id, node, at, now)?;
+    Ok(capacity(node, target))
+}
+
+#[total]
+fn batch_xp(actions: u32, required: u32) -> u32
+    requires batch { actions ≤ 200 }
+    requires skill { required ≤ 100 }
+    ensures exact { result ≡ specs.raw actions required }
+    ensures minimum { actions * 5 ≤ result }
+    ensures bound { result ≤ 6000 }
+{
+    let unit = 5 + required / 4;
+    prove! { unit ≤ 30 };
+    prove! { actions * unit ≤ 6000 };
+    actions * unit
+}
+
+#[total]
+fn bonus(seed: u32, actions: u32, chance: MaybeNan<f64>) -> (u32, u32)
+    ensures bound { result.1 ≤ actions }
+{
+    let mut word = seed;
+    let mut drawn: u32 = 0;
+    let mut gems: u32 = 0;
+    while drawn < actions {
+        word = next(word);
+        gems += rolls::hit(chance, draw(word));
+        drawn += 1;
+    }
+    (word, gems)
+}
+
+/// Use the selected skill's level at entry for the whole batch, including
+/// gem rolls that the service performs after granting XP. Luck is zero.
+#[total]
+pub fn gather(
+    id: u32, zone: u32, node: Node, at: u64, now: u64, offer: u32, level: u32,
+    champion: bool, seed: u32,
+) -> Result<Yield, &'static str> {
+    let (row, target) = inspect(id, node, at, now)?;
+    if node.remaining == 0 { return Err("NOT_FOUND"); }
+    let left = capacity(node, target);
+    if left == 0 { return Err("NODE_DEPLETED"); }
+    if level < row.level { return Err("INSUFFICIENT_LEVEL"); }
+    if level > 100 { return Err("INVALID_STATE"); }
+    if offer < 30 || offer > 95_040 { return Err("INVALID_TURNS"); }
+    if zone != row.zone { return Err("WRONG_ZONE"); }
+
+    let factor = fp(1) + fp(level - row.level) * (fp(1) / fp(10));
+    let multiplier = if champion { factor * (fp(11) / fp(10)) } else { factor };
+    let plan = events::gather(offer, left, fp(row.base_yield.max(1)) * multiplier, fp(1));
+    if plan.actions == 0 || plan.actions > left || plan.actions > 200 || plan.spent > offer as u64
+        || plan.quantity == 0 || plan.quantity > left
+    {
+        return Err("INVALID_STATE");
+    }
+    let chance = rolls::gem(level, row.level, 0, if champion { 1 } else { 0 });
+    let (word, gems) = bonus(seed, plan.actions, chance);
+    Ok(Yield {
+        node: Node { remaining: plan.remaining, decayed: target },
+        actions: plan.actions, spent: plan.spent as u32, quantity: plan.quantity,
+        gems, raw_xp: batch_xp(plan.actions, row.level), seed: word,
+    })
+}
+
+#[total]
+fn won(percent: u32, word: u32) -> u32
+    ensures exact { result ≡ R.hit (R.frac percent 100) (W.draw word) }
+    ensures bound { result ≤ 1 }
+{
+    rolls::hit(fp(percent) / fp(100), draw(word))
+}
+
+/// Original drop table order, including late gem rows. All seeded drops
+/// are stackable, so no rarity or equipment bonus rolls intervene.
+pub fn drops(mob: u32, seed: u32) -> Result<(Vec<(u32, u32)>, u32), &'static str> {
+    let species = roster::mob(mob).ok_or("INVALID_MOB")?;
+    let mut items: Vec<(u32, u32)> = Vec::with_capacity(species.drops as usize);
+    let mut word = seed;
+    for slot in 0..species.drops {
+        let row = roster::loot(mob, slot).ok_or("INVALID_DROP")?;
+        if row.chance_percent == 0 { continue; }
+        word = next(word);
+        if won(row.chance_percent, word) == 1 {
+            // randomIntInclusive advances even for a singleton.
+            word = next(word);
+            items.push((row.item, wilds::roll(row.low, row.high, word)));
+        }
+    }
+    Ok((items, word))
+}
+
+/// Common unit price, without durability. Only the roster's stackable
+/// resources and consumables participate in this projection.
+#[total]
+pub fn sale(id: u32) -> u32
+    ensures bound { result ≤ 10 }
+    ensures outside { 88 ≤ id → result ≡ 0 }
+{
+    let item = match roster::item(id) {
+        Some(t) => t,
+        None => return 0,
+    };
+    if item.tier > 5 { return 0; }
+    if item.consumable { item.tier * 2 } else { item.tier }
+}

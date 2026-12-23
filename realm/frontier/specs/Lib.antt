@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌
+from RattleIeee.Arithmetic use mul, div
+from RattleIeee.Float use binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
+
+-- Floor once after both multiplications, even on an offensive drain spell.
+abbrev pub channel : ℕ → ℕ
+channel raw =
+    let light = mul binary64 (W.fp raw) (div binary64 (W.fp 6) (W.fp 10)) in
+    float_as_unsigned 32 (mul binary64 light (div binary64 (W.fp 3) (W.fp 2)))
+
+abbrev pub heal : ℕ → ℕ → ℕ → ℕ
+heal hp amount cap = min cap (hp + amount)

@@ -1,0 +1,124 @@
+#![dialect(Rust)]
+
+use super::{discover, event, family, member};
+use dens::Slot;
+
+const ZONES: [u32; 9] = [1, 2, 3, 4, 5, 6, 8, 9, 10];
+
+#[test]
+fn reject_invalid_requests_and_empty_pools() {
+    for zone in [0, 7, 11, u32::MAX] {
+        assert_eq!(discover(zone, 1, 0), Err("INVALID_ZONE"));
+        for available in [false, true] {
+            assert_eq!(event(zone, available, 2000), Err("INVALID_ZONE"));
+        }
+    }
+    for tier in [0, 5, u32::MAX] {
+        assert_eq!(discover(2, tier, 0), Err("INVALID_TIER"));
+    }
+    assert!(matches!(family(9, 0, 0), Err("NO_FAMILY")));
+    assert_eq!(member(&[], 1, 0, 0), Err("NO_MEMBER"));
+}
+
+#[test]
+fn all_tiers_and_zones_keep_order_members_and_cursor() {
+    let mut seen = [false; 107];
+    let mut sizes = [false; 3];
+    for zone in ZONES {
+        for tier in 1..=4 {
+            for i in 0..96u32 {
+                let seed = i.wrapping_mul(0x9e37_79b1);
+                let site = discover(zone, tier, seed).unwrap();
+                sizes[site.size as usize] = true;
+                let mut rooms = 0;
+                for slot in &site.slots {
+                    let m = roster::mob(slot.mob).unwrap();
+                    assert_eq!((m.zone, m.family), (zone, site.family));
+                    assert!(m.tier <= tier && slot.prefix <= 10 && slot.role <= 2);
+                    assert!(slot.room > 0 && slot.room >= rooms && slot.room <= rooms + 1);
+                    rooms = slot.room;
+                    seen[slot.mob as usize] = true;
+                }
+                let n = site.slots.len() as u32;
+                assert!(n >= 2 && n <= 20);
+                let mut end = seed;
+                let extra = if site.size == 2 { 2 } else { 0 };
+                for _ in 0..2 + rooms + 4*n + extra { end = wilds::next(end); }
+                assert_eq!(site.seed, end);
+                if zone == 1 {
+                    let old = dens::discover(tier, seed).unwrap();
+                    assert_eq!((site.family, site.size, n, site.seed), (old.family, old.size, old.count, old.seed));
+                    assert_eq!(site.slots.as_slice(), &old.slots[..n as usize]);
+                }
+            }
+        }
+    }
+    assert!(seen.iter().all(|&yes| yes));
+    assert_eq!(sizes, [true; 3]);
+}
+
+fn check(zone: u32, tier: u32, seed: u32, family: u32, end: u32, rows: &[(u32,u32,u32,u32)]) {
+    let site = discover(zone, tier, seed).unwrap();
+    assert_eq!((site.family, site.size, site.seed), (family, 2, end));
+    assert_eq!(site.slots.len(), rows.len());
+    for (i, &(mob, role, prefix, room)) in rows.iter().enumerate() {
+        assert_eq!(site.slots[i], Slot { mob, role, prefix, room });
+    }
+}
+
+#[test]
+fn tier_gaps_and_whole_family_fallback() {
+    // Crystal Caverns has just one eligible family at tier one. Both
+    // selection draws still precede the roll for three or four rooms.
+    let single = discover(9, 1, 1000).unwrap();
+    assert_eq!((single.family, single.slots.len(), single.seed), (9, 15, 534_021_852));
+    assert!(single.slots.iter().all(|s| s.mob == 83));
+    // Bandits have no tier two. The search reaches both tier-one rows.
+    let gap = discover(2, 2, 1000).unwrap();
+    assert_eq!((gap.family, gap.slots[0].mob, gap.slots[1].mob), (4, 15, 16));
+    // Two displacements to tier one find no Golem. Both the elite and
+    // mini-boss fall back to the full family's two trash templates.
+    check(9, 3, 636, 10, 3_096_936_501, &[
+        (88,0,0,1), (89,0,0,1), (88,1,1,2), (89,0,0,2), (87,0,0,2),
+        (89,1,1,3), (87,2,1,3),
+    ]);
+}
+
+#[test]
+fn promotion_replaces_moves_and_reserves_in_original_order() {
+    // The reserved mini-boss replaces a rolled elite in the last slot.
+    check(2, 4, 18, 3, 638_414_183, &[
+        (14,0,0,1), (14,0,8,1), (14,0,0,1), (13,0,2,2), (14,0,0,2),
+        (14,1,1,2), (14,1,0,3), (12,2,0,3),
+    ]);
+    // A lone early elite moves instead of adding another one.
+    check(2, 4, 129, 3, 3_763_406_258, &[
+        (14,0,0,1), (14,0,1,1), (13,0,0,1), (13,0,0,2), (14,0,2,2),
+        (13,0,0,2), (14,0,1,3), (13,1,5,3),
+    ]);
+    // Only the latest two of three early elites fit after promotion.
+    check(2, 4, 294, 3, 3_479_300_435, &[
+        (14,1,0,1), (14,0,0,1), (14,0,0,1), (13,0,0,1), (14,0,0,2),
+        (14,0,3,2), (14,0,4,2), (13,1,0,3), (14,1,0,3), (14,1,3,3),
+    ]);
+    let minimum = discover(2, 4, 41).unwrap();
+    assert_eq!((minimum.slots[9].role, minimum.slots[10].role), (1, 1));
+    let full = discover(2, 4, 4625).unwrap();
+    assert_eq!((full.slots.len(), full.seed), (20, 2_987_582_633));
+    assert_eq!(full.slots[19], Slot { mob: 14, role: 2, prefix: 1, room: 4 });
+}
+
+#[test]
+fn boss_threshold_global_availability_and_cross_zone_family() {
+    // Adjacent first words 214748364 and 214748365 straddle the strict cut.
+    for zone in ZONES {
+        let hit = match zone { 2 | 6 => 24, 4 => 36, _ => 4 };
+        assert_eq!(event(zone, true, 5_621_985), Ok((hit, 2_086_314_427)));
+        assert_eq!(event(zone, false, 5_621_985), Ok((4, 2_086_314_427)));
+        assert_eq!(event(zone, true, 4_281_737_638), Ok((4, 2_087_978_952)));
+        for seed in [0, 1, 42, 2000, u32::MAX] {
+            let (code, end) = finds::event(seed);
+            assert_eq!(event(zone, false, seed), Ok((code - 1, end)));
+        }
+    }
+}

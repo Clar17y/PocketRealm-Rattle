@@ -1,0 +1,49 @@
+//! Independent requests. Operations 1 and 2 share a deposit and two UTC clocks.
+#![dialect(Rust)]
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 11];
+    let mut clocks = [0u64; 2];
+    let mut n = 0;
+    for raw in line.split_whitespace() {
+        if n == x.len() { return Err("extra field"); }
+        if n == 4 || n == 5 {
+            clocks[n-4] = raw.parse().map_err(|_| "bad clock")?;
+        } else {
+            x[n] = raw.parse().map_err(|_| "bad word")?;
+        }
+        n += 1;
+    }
+    let [op, id, remaining, decayed, _, _, zone, offer, level, champion, seed] = x;
+    let node = field::Node { remaining, decayed };
+    let [at, now] = clocks;
+    match (op, n) {
+        (1, 6) => Ok(format!("OK\t{}", harvest::available(id, node, at, now)?)),
+        (2, 11) if champion <= 1 => {
+            let y = harvest::gather(id, zone, node, at, now, offer, level, champion == 1, seed)?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", y.node.remaining, y.node.decayed,
+                y.actions, y.spent, y.quantity, y.gems, y.raw_xp, y.seed))
+        }
+        (3, 3) => {
+            let (items, word) = harvest::drops(id, x[2])?;
+            let mut out = format!("OK\t{}", word);
+            for (item, count) in items { let _ = write!(out, "\t{}\t{}", item, count); }
+            Ok(out)
+        }
+        (4, 2) => Ok(format!("OK\t{}", harvest::sale(id))),
+        _ => Err("bad query"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

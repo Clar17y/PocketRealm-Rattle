@@ -116,6 +116,14 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))
         }
+        "/play/abandon-world" => {
+            let a = fields(text, &["rev", "site"])?;
+            Ok((a[0], Action::WorldAbandon(a[1])))
+        }
+        "/play/sell-world" => {
+            let a = fields(text, &["rev", "item", "quantity"])?;
+            Ok((a[0], Action::WorldSell(a[1], a[2])))
+        }
         "/play/rest" => {
             let a = fields(text, &["rev", "pool", "turns"])?;
             if a[1] > 2 || a[2] == 0 || a[2] > 95_042 { return Err("INVALID_TURNS"); }
@@ -129,9 +137,11 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "destination"])?;
             Ok((a[0], Action::Travel(a[1])))
         }
-        "/play/gather" => {
+        "/play/gather" | "/play/gather-world" => {
             let a = fields(text, &["rev", "node", "turns"])?;
-            Ok((a[0], Action::Gather(a[1], a[2])))
+            let action = if path == "/play/gather" { Action::Gather(a[1], a[2]) }
+                else { Action::WorldGather(a[1], a[2]) };
+            Ok((a[0], action))
         }
         "/play/sell" => {
             let a = fields(text, &["rev", "item", "quantity"])?;

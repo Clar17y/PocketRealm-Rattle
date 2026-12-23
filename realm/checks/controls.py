@@ -235,6 +235,52 @@ def check_rooms():
         verify("realm/" + source, target, edits, alternate, expected)
 
 
+WORLD_CONTROLS = {
+    "atlas": (("fare", "if returning", "if returning == true"), {
+        "charge-breadcrumb": ("fare", "returning { 0 }", "returning { target }", "exact free"),
+        "charge-destination": ("fare", "else { origin }", "else { target }", "exact wilderness"),
+        "lose-origin": ("arrive", "previous:p.zone", "previous:target", "breadcrumb"),
+        "keep-unplayed-turns": ("refund", "price - turn", "0", "exact"),
+    }),
+    "land": (("credit", "spent.min(full - start)", "(full - start).min(spent)"), {
+        "explore-without-progress": ("credit", "start + spent.min(full - start)", "start",
+                                     "exact earned finished"),
+        "grant-lower-tier": ("credit", "else { start }", "else { full }", "exact paused"),
+    }),
+    "harvest": (("batch_xp", "5 + required / 4", "required / 4 + 5"), {
+        "forget-level": ("batch_xp", "5 + required / 4", "5u32", "exact"),
+        "lose-old-node": ("capacity", "target.saturating_sub(node.decayed)", "target", "exact"),
+    }),
+    "places": (("boss_roll", "word < 214_748_365", "word <= 214_748_364"), {
+        "occupied-boss-slot": ("boss_roll", "available && word", "word", "exact occupied"),
+        "rounded-boss-cutoff": ("boss_roll", "214_748_365", "214_748_364", "exact hit"),
+        "wrong-last-room": ("room", "else { 4 }", "else { 3 }", "fourth"),
+    }),
+    "frontier": (("heal", "amount == 0", "0 == amount"), {
+        "uncapped-heal": ("heal", "hp.saturating_add(amount).min(cap)", "hp.saturating_add(amount)", "capped"),
+        "wrong-channel": ("channel", "fp(6) / fp(10)", "fp(5) / fp(10)", "exact"),
+        "ignore-curse": ("incoming", "mob.armour.saturating_sub(active.curse)", "mob.armour", "physical"),
+    }),
+    "relics": (("rarity", "bucket < 50", "bucket <= 49"), {
+        "skip-champion-gem": ("count", "base + 1", "base", "bonus"),
+        "underpay-cache": ("soulbound", "fp(15)", "fp(14)", "exact"),
+        "exclude-top-grade": ("rarity", "bucket < 100", "bucket <= 100", "exact legendary"),
+    }),
+}
+
+
+def check_world():
+    for target, (alternate, changes) in WORLD_CONTROLS.items():
+        faults = {name: rule[:3] for name, rule in changes.items()}
+
+        def expected(name):
+            goals = ["returns-clause-" + field for field in changes[name][3].split()]
+            no_example = {"forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+            return goals, [] if name in no_example else goals
+
+        verify("realm/" + target, target, faults, alternate, expected)
+
+
 def verify(source, target, faults, alternate, expected):
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
@@ -254,3 +300,4 @@ if __name__ == "__main__":
     check_rooms()
     verify("realm/kit", "kit", GEAR_FAULTS, GEAR_ALTERNATE, gear_goals)
     verify("realm/pack", "pack", PACK_FAULTS, PACK_ALTERNATE, pack_goals)
+    check_world()

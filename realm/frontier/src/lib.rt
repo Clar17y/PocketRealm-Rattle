@@ -1,0 +1,439 @@
+//! One default melee fight against a filtered roster key. Selection, wear,
+//! rewards and any flee decision belong to the caller. A boss key exercises
+//! its numerical template only and grants no access to a boss encounter.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{Fight, Round, draw, next, roll};
+
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
+    ensures exact { result ≡ W.promoted raw percent minimum }
+    ensures floor_bound { minimum ≤ result }
+{
+    minimum.max(progression::compute_gain(raw, fp(percent) / fp(100)))
+}
+
+// The ordinary exploration roll chooses trash or elite independently of the
+// family role. Math.round applies to the already floored prefix numbers.
+#[total]
+fn stats(m: roster::Mob, prefix: u32, elite: u32) -> prefixes::Stats {
+    let magic = if m.magic { 1 } else { 0 };
+    let base = prefixes::apply(prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
+        m.evasion, m.low, m.high, m.xp, magic);
+    if elite == 0 { return base; }
+    let low = promoted(base.low, 115, 1);
+    prefixes::Stats {
+        hp: promoted(base.hp, 160, 1),
+        accuracy: promoted(base.accuracy, 108, 0),
+        defence: promoted(base.defence, 108, 0),
+        magic_defence: promoted(base.magic_defence, 108, 0),
+        evasion: base.evasion, low, high: promoted(base.high, 115, low),
+        xp: promoted(base.xp, 140, 1), magic: base.magic, drop_rate: base.drop_rate,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Effect {
+    remaining: u32,
+    attack: u32,
+    defence: u32,
+    evasion: u32,
+    weaken: u32,
+    blind: u32,
+    curse: u32,
+}
+
+#[total]
+fn clear() -> Effect
+    ensures expired { result.remaining ≡ 0 }
+{
+    Effect { remaining: 0, attack: 0, defence: 0, evasion: 0, weaken: 0, blind: 0, curse: 0 }
+}
+
+// Each seeded effect consumes its first round on application. No two live
+// effects survive the same end-of-round tick (checked across all merged
+// rotations in frontier-reference). Both can still matter during the turn.
+#[total]
+fn tick(active: Effect, applied: Effect) -> Effect
+    ensures applied_time { 0 < applied.remaining → result.remaining ≡ applied.remaining - 1 }
+    ensures aged { applied.remaining ≡ 0 → result.remaining ≡ active.remaining - 1 }
+{
+    let mut effect = if applied.remaining > 0 { applied } else { active };
+    if effect.remaining <= 1 { return clear(); }
+    effect.remaining -= 1;
+    effect
+}
+
+#[derive(Clone, Copy)]
+struct Action {
+    spell: u32,
+    support: bool,
+    channel: bool,
+    heal: u32,
+    effect: Effect,
+}
+
+#[total]
+fn attack(spell: u32) -> Action
+    ensures kind { result.spell ≡ spell }
+{
+    Action { spell, support: false, channel: false, heal: 0, effect: clear() }
+}
+
+// MobTemplateConverter makes damage + heal offensive and channeling. The
+// offensive executor ignores healFlat. Poison names have no seeded DOT.
+fn convert(id: u32, index: u32) -> (u32, Action) {
+    let s = match roster::spell(id, index) {
+        Some(s) => s,
+        None => return (0, attack(0)),
+    };
+    let mut effect = clear();
+    effect.remaining = s.duration;
+    if s.modifier > 0 {
+        let bonus = s.modifier as u32;
+        if s.stat == "attack" { effect.attack = bonus; }
+        if s.stat == "defence" { effect.defence = bonus; }
+        if s.stat == "evasion" { effect.evasion = bonus; }
+    } else if s.modifier < 0 {
+        let loss = (0i64 - (s.modifier as i64)) as u32;
+        if s.stat == "attack" { effect.weaken = loss; }
+        if s.stat == "accuracy" { effect.blind = loss; }
+        if s.stat == "defence" { effect.curse = loss; }
+        // Player evasion starts at zero and clamps there. Gear adds dodge.
+    }
+    (s.round, Action {
+        spell: 1, support: s.damage == 0, channel: s.heal > 0 || s.damage == 0,
+        heal: if s.damage == 0 { s.heal } else { 0 }, effect,
+    })
+}
+
+#[derive(Clone, Copy)]
+struct Rotation {
+    base: [u32; 4],
+    actions: [Action; 4],
+    first: u32,
+    gap: u32,
+    length: u32,
+}
+
+fn rotation(id: u32, prefix: u32) -> Rotation {
+    let (a, one) = convert(id, 0);
+    let (b, two) = convert(id, 1);
+    let (c, three) = convert(id, 2);
+    let (d, four) = convert(id, 3);
+    let base = [a, b, c, d];
+    let schedule = prefixes::schedule(prefix);
+    let first = schedule.first;
+    let gap = schedule.gap;
+    let end = if first > 0 && first <= 100 && gap > 0 {
+        100 - (100 - first) % gap
+    } else { 1 };
+    Rotation { base, actions: [one, two, three, four], first, gap,
+        length: templates::rotation(&base).max(end) }
+}
+
+#[total]
+fn action(pattern: &Rotation, turn: u32) -> Action {
+    let slot = templates::slot(pattern.length, turn);
+    let choice = prefixes::choose(pattern.first, pattern.gap, slot, &pattern.base);
+    if choice.generated == 1 { return attack(1); }
+    if choice.index == 0 { return attack(0); }
+    pattern.actions[choice.index - 1]
+}
+
+#[derive(Clone, Copy)]
+struct Attack {
+    low: u32,
+    high: u32,
+    chance: F,
+    armour: u32,
+    light: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Encounter {
+    player: Attack,
+    mob: Attack,
+    accuracy: u32,
+    avoid: u32,
+    maximum: u32,
+    first: u32,
+    pattern: Rotation,
+    max_stamina: u32,
+    stamina_regen: F,
+    mana_regen: F,
+}
+
+// Target stats are snapshotted before either actor moves. Per-action player
+// scaling reads active attack and accuracy effects again at execution time.
+#[total]
+fn outgoing(f: &Encounter, active: Effect, applied: Effect) -> Attack
+    ensures range { (1 ≤ result.low) × (result.low ≤ result.high) }
+{
+    let mut player = f.player;
+    let fresh = if f.first == 0 { applied } else { clear() };
+    let weak = active.weaken.saturating_add(fresh.weaken);
+    let blind = active.blind.saturating_add(fresh.blind);
+    player.low = player.low.saturating_sub(weak).max(1);
+    player.high = player.high.saturating_sub(weak).max(player.low);
+    player.armour = player.armour.saturating_add(active.defence);
+    if blind > 0 || active.evasion > 0 {
+        player.chance = wilds::chance(f.accuracy.saturating_sub(blind), f.avoid.saturating_add(active.evasion));
+    }
+    player
+}
+
+#[total]
+fn incoming(base: Attack, active: Effect, spell: u32) -> Attack
+    ensures magic { 0 < spell → result.armour ≡ 0 }
+    ensures physical { spell ≡ 0 → result.armour ≡ base.armour - active.curse }
+{
+    let mut mob = base;
+    mob.low = mob.low.saturating_add(active.attack);
+    mob.high = mob.high.saturating_add(active.attack);
+    // A normal_attack without per-action scaling defaults to physical even
+    // when the mob's own damageType is magic. Every spell selects magic.
+    mob.armour = wilds::resistance(mob.armour.saturating_sub(active.curse), spell);
+    mob
+}
+
+#[total]
+fn channel(raw: u32) -> u32
+    ensures exact { result ≡ specs.channel raw }
+{
+    FloatCast::cast(fp(raw) * (fp(6) / fp(10)) * (fp(3) / fp(2)))
+}
+
+#[total]
+fn strike(a: Attack, defend: u32, bonus: bool, seed: u32) -> (u32, u32, u32)
+    ensures draws { result.2 ≤ 4 }
+    ensures skipped { result.2 ≡ 0 → (result.0 ≡ 0) × (result.1 ≡ seed) }
+    ensures miss { result.0 ≡ 0 → result.2 ≤ 2 }
+    ensures hit { 0 < result.0 → 3 ≤ result.2 }
+{
+    if a.light && defend == 1 { return (0, seed, 0); }
+    let die = next(seed);
+    let face = roll(1, 20, die);
+    if face == 1 { return (0, die, 1); }
+    let (word, used) = if face == 20 {
+        (die, 1u32)
+    } else {
+        let check = next(die);
+        if draw(check) < a.chance { (check, 2u32) } else { return (0, check, 2); }
+    };
+    let damage_word = next(word);
+    let crit_word = next(damage_word);
+    let raw = roll(a.low, a.high, damage_word);
+    let scaled = if !a.light { raw } else if bonus { channel(raw) } else { wilds::light(raw) };
+    let hit = damage::mitigate_scaled(scaled, a.armour, draw(crit_word));
+    let dealt = if defend == 1 { wilds::guarded(hit) } else { hit };
+    (dealt, crit_word, used + 2)
+}
+
+#[total]
+fn heal(hp: u32, amount: u32, cap: u32) -> u32
+    ensures unchanged { amount ≡ 0 → result ≡ hp }
+    ensures capped { 0 < amount → result ≡ specs.heal hp amount cap }
+{
+    if amount == 0 { hp } else { hp.saturating_add(amount).min(cap) }
+}
+
+// Support actions consume no random words. A heal takes place on the mob's
+// own turn, so it can save the mob only if the preceding attack was nonlethal.
+#[total]
+fn exchange(
+    f: &Encounter, active: Effect, cast: Action, hp: u32, enemy: u32, defend: u32, seed: u32,
+) -> (u32, u32, u32, u32, u32)
+    ensures draws { result.4 ≤ 8 }
+    ensures lethal_player { f.now.first ≡ 1 → enemy ≤ result.0 → (result.1 ≡ 0) × (result.2 ≡ 0) }
+    ensures lethal_mob { f.now.first ≡ 0 → 0 < hp → hp ≤ result.1 → result.0 ≡ 0 }
+{
+    let player = outgoing(f, active, cast.effect);
+    if cast.support {
+        let before = if f.first == 0 { heal(enemy, cast.heal, f.maximum) } else { enemy };
+        let (hit, end, used) = strike(player, defend, cast.channel, seed);
+        let left = before.saturating_sub(hit);
+        let target = if f.first == 1 && left > 0 { heal(left, cast.heal, f.maximum) } else { left };
+        return (hit, 0, target, end, used);
+    }
+    let mob = incoming(f.mob, active, cast.spell);
+    let (a, b, target) = if f.first == 1 {
+        (player, mob, enemy)
+    } else {
+        (mob, player, hp)
+    };
+    let (one, word, used) = strike(a, defend, cast.channel, seed);
+    let (two, end, more) = if one >= target {
+        (0, word, 0)
+    } else {
+        strike(b, defend, cast.channel, word)
+    };
+    if f.first == 1 {
+        (one, two, enemy.saturating_sub(one), end, used + more)
+    } else {
+        (two, one, enemy.saturating_sub(two), end, used + more)
+    }
+}
+
+#[total]
+fn valid_pool(pool: F, cap: u32) -> u32
+    ensures exact { result ≡ W.valid_pool pool cap }
+{
+    if fp(0) <= pool && pool <= fp(cap) { 1 } else { 0 }
+}
+
+#[total]
+fn ready(turn: u32, pool: F, regen: F, cap: u32) -> F
+    ensures exact { result ≡ W.ready turn pool regen cap }
+{
+    if turn == 1 { pool } else { (pool + regen).min(fp(cap)) }
+}
+
+#[total]
+fn debit(pool: F) -> (u32, F)
+    ensures action { result.0 ≡ W.defend pool }
+    ensures stamina { result.1 ≡ W.debit pool }
+{
+    if pool < fp(10) { (1, pool) } else { (0, pool - fp(10)) }
+}
+
+#[total]
+fn landed(damage: u32) -> u32
+    ensures missed { damage ≡ 0 → result ≡ 0 }
+    ensures hit { 0 < damage → result ≡ 1 }
+    ensures flag { result ≤ 1 }
+{
+    if damage == 0 { 0 } else { 1 }
+}
+
+// Share the wilds pool specification, including the empty suffix at timeout.
+// The second actor still pays the resolved cost on a lethal first strike.
+#[total]
+fn run(
+    f: &Encounter, active: Effect, hp: u32, enemy: u32, stamina: F, mana: F,
+    seed: u32, out: &mut [Round],
+) -> (u32, u32, u32, F, F, u32, u32)
+    requires capacity { length out.old ≤ 100 }
+    ensures rounds { result.0 ≤ length out.old }
+    ensures started { 0 < length out.old → 1 ≤ result.0 }
+    ensures draws { result.1 ≤ 8 * result.0 }
+    ensures player_hits { result.5 ≤ result.0 }
+    ensures mob_hits { result.6 ≤ result.0 }
+    ensures preserved { length out.new ≡ length out.old }
+    ensures pools {
+        (result.3, result.4) ≡ W.pools result.0 (length out.old) stamina mana
+            f.now.stamina_regen f.now.mana_regen f.now.max_stamina
+    }
+{
+    let turn = 101 - out.len() as u32;
+    match out {
+        [] => (0, 0, seed, stamina, mana, 0, 0),
+        [row, rest @ ..] => {
+            let (defend, energy) = debit(ready(turn, stamina, f.stamina_regen, f.max_stamina));
+            let magic = ready(turn, mana, f.mana_regen, 53);
+            let cast = action(&f.pattern, turn);
+            let (player, mob, target, word, used) = exchange(f, active, cast, hp, enemy, defend, seed);
+            let remaining = hp.saturating_sub(mob);
+            *row = Round {
+                player, mob, hp: remaining, enemy: target, stamina: FloatCast::cast(energy),
+                mana: FloatCast::cast(magic), defend, spell: cast.spell,
+            };
+            if remaining == 0 || target == 0 {
+                (1, used, word, energy, magic, landed(player), landed(mob))
+            } else {
+                let effect = tick(active, cast.effect);
+                let (rounds, more, end, end_stamina, end_mana, player_hits, mob_hits) =
+                    run(f, effect, remaining, target, energy, magic, word, rest);
+                (1 + rounds, used + more, end, end_stamina, end_mana,
+                    landed(player) + player_hits, landed(mob) + mob_hits)
+            }
+        }
+    }
+}
+
+pub fn equipped(
+    mob: u32, prefix: u32, hp: u32, stamina: u32, mana: u32, level: u32, enemy: u32, seed: u32,
+    mask: u32,
+) -> Result<Fight, &'static str> {
+    if mob <= 10 {
+        return wilds::equipped(mob, prefix, hp, stamina, mana, level, enemy, seed, mask);
+    }
+    let (fight, _, _) = combat(mob, prefix, 0, hp, fp(stamina), fp(mana), level, enemy, seed, mask)?;
+    Ok(fight)
+}
+
+pub fn equipped_ambush(
+    mob: u32, prefix: u32, elite: u32, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    level: u32, seed: u32, mask: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    if mob <= 10 {
+        return wilds::equipped_ambush(mob, prefix, elite, hp, stamina, mana, level, seed, mask);
+    }
+    combat(mob, prefix, elite, hp, stamina, mana, level, 0, seed, mask)
+}
+
+fn combat(
+    mob: u32, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F, level: u32, enemy: u32,
+    seed: u32, mask: u32,
+) -> Result<(Fight, F, F), &'static str> {
+    if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
+    let species = roster::mob(mob).ok_or("invalid encounter")?;
+    let (hero, energy) = wilds::adventurer(hp, level, mask)?;
+    // Persisted HP may come from another prefix or an elite. The largest
+    // world template has 140 HP before the 2x prefix and 1.6x promotion.
+    if valid_pool(mana, 53) == 0 || enemy > 448 { return Err("invalid combat stats"); }
+    if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
+    let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
+    let foe = stats(species, prefix, elite);
+    let target = if enemy == 0 { foe.hp } else { enemy };
+    let a = next(seed);
+    let b = next(a);
+    let first = if roll(1, 20, a) >= roll(1, 20, b) { 1 } else { 0 };
+    let fight = Encounter {
+        player: Attack {
+            low: hero.low, high: hero.high, chance: wilds::chance(hero.accuracy, foe.evasion),
+            armour: foe.defence, light: true,
+        },
+        mob: Attack {
+            low: foe.low, high: foe.high, chance: wilds::chance(foe.accuracy, hero.dodge),
+            armour: hero.defence, light: false,
+        },
+        accuracy: hero.accuracy, avoid: foe.evasion, maximum: foe.hp, first,
+        pattern: rotation(mob, prefix), max_stamina: energy.maximum,
+        stamina_regen: energy.combat, mana_regen: magic.combat,
+    };
+    let empty = Round {
+        player: 0, mob: 0, hp: 0, enemy: 0, stamina: 0, mana: 0, defend: 0, spell: 0,
+    };
+    let mut log = vec![empty; 100];
+    // The engine deducts even a zero cost with Math.max(0, pool - cost).
+    // Preserve signed-zero inputs through validation, then start at +0.
+    let stamina = if stamina == fp(0) { fp(0) } else { stamina };
+    let mana = if mana == fp(0) { fp(0) } else { mana };
+    let (rounds, used, end, end_stamina, end_mana, player_hits, mob_hits) =
+        run(&fight, clear(), hp, target, stamina, mana, b, &mut log);
+    let last = log[(rounds - 1) as usize];
+    log.truncate(rounds as usize);
+    let outcome = if last.enemy == 0 { 1 } else if last.hp == 0 { 2 } else { 3 };
+    let result = Fight {
+        outcome, rounds, used: used + 2, seed: end,
+        hp: last.hp, stamina: last.stamina, mana: last.mana, enemy: last.enemy,
+        maximum: foe.hp, xp: foe.xp, first, player_hits, mob_hits, log,
+    };
+    Ok((result, end_stamina, end_mana))
+}

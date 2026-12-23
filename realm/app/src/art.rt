@@ -1,0 +1,106 @@
+//! Local WebP keys. Keep the original Millbrook and Forest Edge URLs.
+
+pub fn zone(id: u32) -> &'static str {
+    match id {
+        0 => "town",
+        1 => "forest",
+        2 => "deep_forest",
+        3 => "cave_entrance",
+        4 => "ancient_grove",
+        5 => "deep_mines",
+        6 => "whispering_plains",
+        7 => "thornwall",
+        8 => "haunted_marsh",
+        9 => "crystal_caverns",
+        10 => "sunken_ruins",
+        _ => "",
+    }
+}
+
+// Compare the entire unmodified key against trusted templates. No decoding,
+// path normalization or filesystem lookup participates in authorization.
+pub fn allowed(path: &str) -> bool {
+    let name = match path.strip_prefix("/") {
+        Some(name) => name,
+        None => return false,
+    };
+    let key = match name.split_once('.') {
+        Some((key, "webp")) => key,
+        _ => return false,
+    };
+    if matches!(key, "mining" | "woodcutting" | "foraging" | "rat_hide_gloves" |
+        "spider_silk_belt" | "boar_hide_boots" | "boar_tusk_mace" | "training" |
+        "workshop" | "alchemy" | "refining" | "copper_ingot" | "oak_plank" |
+        "cut_ruby" | "cut_resin" | "cut_amber" | "minor_stamina_potion" |
+        "sword" | "rest" | "turn" | "hp" | "attack" | "scroll" | "inventory" |
+        "explore" | "gold" | "xp" | "stamina" | "mana") {
+        return true;
+    }
+    for id in 0..atlas::ZONE_COUNT {
+        if zone(id) == key { return true; }
+    }
+    for id in 0..roster::MOB_COUNT {
+        if let Some(mob) = roster::mob(id) {
+            if mob.icon == key { return true; }
+        }
+    }
+    for id in 0..roster::ITEM_COUNT {
+        if let Some(item) = roster::item(id) {
+            if item.icon == key { return true; }
+        }
+    }
+    for id in 0..roster::FAMILY_COUNT {
+        if let Some(family) = roster::family(id) {
+            if family.icon == key { return true; }
+        }
+    }
+    for id in 3..relics::GEM_COUNT {
+        if relics::gem(id).is_some_and(|g| g.icon == key) { return true; }
+    }
+    for id in 5..=relics::PIECE_COUNT {
+        if relics::piece(id).is_some_and(|p| p.icon == key) { return true; }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{allowed, zone};
+
+    #[test]
+    fn staged_keys() {
+        assert_eq!(zone(0), "town");
+        assert_eq!(zone(1), "forest");
+        assert_eq!(zone(atlas::ZONE_COUNT), "");
+        for id in 0..atlas::ZONE_COUNT {
+            assert!(allowed(&format!("/{}.webp", zone(id))));
+        }
+        for id in 0..roster::MOB_COUNT {
+            assert!(allowed(&format!("/{}.webp", roster::mob(id).unwrap().icon)));
+        }
+        for id in 0..roster::ITEM_COUNT {
+            assert!(allowed(&format!("/{}.webp", roster::item(id).unwrap().icon)));
+        }
+        for id in 0..roster::FAMILY_COUNT {
+            assert!(allowed(&format!("/{}.webp", roster::family(id).unwrap().icon)));
+        }
+        for id in 0..relics::GEM_COUNT {
+            assert!(allowed(&format!("/{}.webp", relics::gem(id).unwrap().icon)));
+        }
+        for id in 1..=relics::PIECE_COUNT {
+            assert!(allowed(&format!("/{}.webp", relics::piece(id).unwrap().icon)));
+        }
+        assert!(allowed("/sword.webp"));
+    }
+
+    #[test]
+    fn only_exact_webp_paths() {
+        for path in ["", "/", "/.webp", "town.webp", "//town.webp", "/../town.webp",
+                     "/x/town.webp", "/x\\town.webp", "/%74own.webp", "/%2e%2e%2ftown.webp",
+                     "/town%2ewebp", "/Town.webp", "/town.WEBP", "/town.png", "/town",
+                     "/town.webp.webp", "/town.webp?x", "/town.webp#x", "/town.webp/",
+                     "/style.css", "/LICENSE", "/unknown.webp", "/forest_rat.webp"] {
+            assert!(!allowed(path));
+        }
+    }
+}

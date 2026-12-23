@@ -36,7 +36,10 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .hint {color:var(--muted); margin-left:.45rem}
 .scene,.arena {display:flex; align-items:flex-end; background-size:cover; background-repeat:no-repeat; background-position:50% 43%; padding:clamp(20px,3.7vw,40px); text-shadow:0 2px 8px #000}
 .scene {background-image:linear-gradient(10deg,#100d09ee 0%,#100d0966 24%,transparent 56%),url(/town.webp); height:clamp(310px,33vw,436px); border-color:#967145}
-.scene.forest {height:clamp(196px,23vw,290px); background-image:linear-gradient(12deg,#0a130df5,transparent 72%),url(/forest.webp); border-color:#6b8152}
+.scene.landscape {height:auto; min-height:clamp(215px,26vw,320px); background-image:linear-gradient(12deg,#0a130df5,transparent 78%),var(--place); border-color:#6b8152}
+.scene.settlement {min-height:clamp(270px,31vw,400px); border-color:#967145}
+.landscape.hunt {min-height:clamp(140px,17vw,208px)}
+.landscape h1 {text-wrap:balance}
 .scene.hunt {height:clamp(140px,17vw,208px); padding:clamp(17px,3vw,32px)}
 .scene.hunt small {font-size:.74rem}
 .scene.workshop {height:clamp(164px,21vw,252px); background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
@@ -51,7 +54,64 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .choices p {font-size:.86rem; margin:7px 0 0; line-height:1.48}
 .choices strong {margin-left:auto; color:var(--accent); font:2rem Georgia,serif}
 .journey,.entry,.balance,.entry form {display:flex; align-items:center; gap:14px; flex-wrap:wrap}
-.journey,.journey+.ledger {margin-top:18px}
+.routes,.routes+.ledger,.gazette {margin-top:18px}
+.routes .tools {margin-bottom:0}
+.routes h2 {margin-right:auto}
+.routes .tools a+a {margin-left:10px}
+.routes .journey {margin-top:10px; scroll-margin-top:16px}
+.routes .journey img {width:82px; height:66px; object-fit:cover; border-radius:6px; image-rendering:auto}
+.journey:target,.gazette article:target,.entry:target {outline:2px solid var(--accent); outline-offset:3px}
+.gazette article {border-top:1px solid var(--edge); margin-top:14px; padding-top:14px; scroll-margin-top:16px}
+.gazette p {font-size:.91rem; margin-bottom:0}
+.atlas {
+  --gap:clamp(16px,2.6vw,32px);
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--gap);
+  padding:clamp(12px,2vw,24px); border:1px solid #74603d; border-radius:14px;
+  background:radial-gradient(ellipse at 35% 45%,#3140328c,transparent 75%),
+    repeating-radial-gradient(ellipse at 100% 100%,transparent 0 17px,#c5b1780a 18px 19px),#161911;
+  box-shadow:inset 0 0 34px #0d0d08;
+}
+/* Each destination draws the short path to its parent, including the first
+   uncharted junction. Omitted destinations take up no extra rows. */
+.z0 {grid-area:1/1}
+.z1 {grid-area:1/2}
+.z2 {grid-area:2/2}
+.z3 {grid-area:1/3}
+.z4 {grid-area:2/1}
+.z5 {grid-area:2/3}
+.z6 {grid-area:3/2}
+.z7 {grid-area:4/2}
+.z8 {grid-area:4/1}
+.z9 {grid-area:4/3}
+.z10 {grid-area:5/1}
+.pin {
+  --trail:3px solid #c39a5f;
+  position:relative; isolation:isolate; display:flex; flex-direction:column;
+  justify-content:end; align-items:center; text-align:center; text-decoration:none;
+  min-height:clamp(106px,11vw,142px); padding:10px 5px; border-radius:9px;
+  color:var(--ink); background:#201d15; border:1px solid #988766;
+}
+.pin:not(.z0)::before {
+  content:""; position:absolute; bottom:100%; left:50%; height:calc(var(--gap) + 2px);
+  border-left:var(--trail); transform:translateX(-50%);
+}
+.pin:is(.z1,.z3,.z4,.z8,.z9)::before {
+  height:0; width:calc(var(--gap) + 2px); bottom:50%; left:auto; right:100%;
+  transform:none; border-left:0; border-bottom:var(--trail);
+}
+.pin:is(.z4,.z8)::before {left:100%; right:auto}
+.pin img,.pin::after {position:absolute; inset:0; width:100%; height:100%; z-index:-1; object-fit:cover; border-radius:inherit}
+.pin::after {content:""; background:linear-gradient(transparent,#100e0b99 40%,#100e0bfa 94%)}
+.pin b {font:600 clamp(.97rem,1.6vw,1.22rem)/1.1 Georgia,serif; text-shadow:0 1px 4px #000}
+.pin span {font-size:.82rem; margin-top:5px; color:#e1d6bc; line-height:1.2}
+.pin.near {border-color:var(--accent)}
+.pin.near span {color:#ffda89}
+.pin.current {border-color:#cceda4; box-shadow:0 0 0 3px #91b672,0 0 20px #abed7738}
+.pin.current span {color:#cceda4; font-weight:700}
+a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--accent)}
+.pin.hidden-path {--trail:3px dashed #928466; justify-content:center; background:#1d1f1799; border-style:dashed}
+.hidden-path::after {display:none}
+.hidden-path b {color:#b3a482; font-size:1.6rem}
 .journey {padding:16px; background:linear-gradient(110deg,#30291c,#1c1c15); border-color:#826438}
 .journey img,.entry img,.balance img {width:54px; image-rendering:pixelated}
 .journey h2 {margin-top:3px}
@@ -237,7 +297,7 @@ footer span {color:var(--accent); margin:0 7px}
   .choices {grid-template-columns:1fr}
   .stats {padding:18px}
 }
-@media(max-width:1020px) {
+@media(max-width:1180px) {
   .top {flex-direction:column; gap:7px; padding-top:12px}
   .wordmark {font-size:1.55rem}
   .wordmark img {width:38px; height:38px}
@@ -281,7 +341,7 @@ footer span {color:var(--accent); margin:0 7px}
   .recipes .entry strong {margin-left:56px}
 }
 @media(max-width:700px) {
-  nav {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; text-align:center}
+  nav {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:0; text-align:center}
   nav a {height:auto; font-size:clamp(.8rem,3.8vw,.91rem)}
 }
 @media(max-width:560px) {
@@ -290,5 +350,17 @@ footer span {color:var(--accent); margin:0 7px}
   .bestiary button {padding:9px}
   .opponent {gap:10px; padding:10px}
   .continue .primary {width:100%; text-align:center; margin-right:0}
-  .journey,.journey+.ledger {margin-top:13px}
+  .routes,.routes+.ledger {margin-top:13px}
+  .routes .journey img {width:58px; height:58px}
+  .journey>div {flex:1 1 9rem}
+  .routes h2 {flex-basis:100%}
+  .atlas {--gap:14px; padding:10px}
+  .pin {padding:8px 3px}
+  .pin b {font-size:clamp(.84rem,3.5vw,1.1rem)}
+  .pin span {font-size:.74rem}
+  .hidden-path b {font-size:1.4rem}
+  .landscape h1 {font-size:clamp(2.1rem,9vw,3.1rem)}
+  nav {grid-template-columns:repeat(4,minmax(0,1fr))}
+  nav a {font-size:clamp(.78rem,3.6vw,.91rem); min-height:40px; padding:6px 1px}
+  nav a:nth-last-child(-n+2) {grid-column:span 2}
 }

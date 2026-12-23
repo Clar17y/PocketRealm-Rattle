@@ -1,0 +1,54 @@
+//! One independent numeric operation per line, with no campaign state.
+#![dialect(Rust)]
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 7];
+    let mut n = 0;
+    for part in line.split_whitespace() {
+        if n == x.len() { return Err("extra field"); }
+        x[n] = part.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    let [op, a, b, c, d, e, f] = x;
+    match (op, n) {
+        (1, 5) => Ok(format!("OK\t{}\t{}", land::unlocked(a, b), land::advance(a, b, c, d))),
+        (2, 7) if d <= 1 => {
+            let tape = land::roll(a, b, c, d == 1, e, f)?;
+            let mut out = format!("OK\t{}\t{}", tape.seed, tape.used);
+            for mask in &tape.masks { let _ = write!(out, "\t{}", mask); }
+            Ok(out)
+        }
+        (3, 5) | (4, 4) => {
+            let (mob, prefix, elite, seed) = if op == 3 {
+                land::ambush(a, b, c, d)?
+            } else {
+                land::travel_mob(a, b, c)?
+            };
+            Ok(format!("OK\t{}\t{}\t{}\t{}", mob, prefix, elite, seed))
+        }
+        (5, 3) => {
+            let (hits, seed) = land::travel(a, b)?;
+            let mut out = format!("OK\t{}", seed);
+            for turn in &hits { let _ = write!(out, "\t{}", turn); }
+            Ok(out)
+        }
+        (6, 3) => {
+            let (id, capacity, seed) = land::node(a, b)?;
+            Ok(format!("OK\t{}\t{}\t{}", id, capacity, seed))
+        }
+        _ => Err("bad query"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

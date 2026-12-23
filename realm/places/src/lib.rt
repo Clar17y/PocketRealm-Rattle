@@ -1,0 +1,221 @@
+//! Resolve a single special discovery after the exploration tape. The caller
+//! supplies the selected unlocked tier, or availability of the global boss
+//! slot. No tracking, spawn modifiers, persistence or event effects.
+
+use core::num::casts::FloatCast;
+use dens::Slot;
+use wilds::{draw, next, roll};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Site {
+    pub family: u32,
+    pub size: u32,
+    pub slots: Vec<Slot>,
+    pub seed: u32,
+}
+
+#[total]
+fn eligible(zone: u32, family: u32, tier: u32) -> bool {
+    let (start, end) = roster::mob_range(zone);
+    for id in start..end {
+        if let Some(m) = roster::mob(id) {
+            if m.family == family && m.tier <= tier { return true; }
+        }
+    }
+    false
+}
+
+// Filter before summing weights. Leaving even a zero-weight row at the
+// front changes the original picker's answer at a draw of exactly zero.
+fn family(zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'static str> {
+    let (start, end) = roster::site_range(zone);
+    if start == end { return Err("INVALID_ZONE"); }
+    let mut choices = Vec::with_capacity(3);
+    let mut weights: Vec<spawns::F> = Vec::with_capacity(3);
+    for id in start..end {
+        let row = roster::site(id).ok_or("INVALID_SITE")?;
+        if eligible(zone, row.family, tier) {
+            choices.push(row);
+            weights.push(FloatCast::cast(row.weight));
+        }
+    }
+    if choices.len() == 0 { return Err("NO_FAMILY"); }
+    let word = next(seed);
+    let index = spawns::pick(&weights, draw(word)).index;
+    if index == 0 || index > choices.len() { return Err("NO_FAMILY"); }
+    Ok((choices[index - 1], word))
+}
+
+// Choose the highest occupied tier at or below the displaced target. Rank
+// zero for the tier means the whole eligible family is the fallback pool.
+// Within either pool prefer trash, then non-mini templates unless rolling
+// a mini-boss. Ties retain the original family member order.
+fn rank(m: &roster::Mob, target: u32, role: u32) -> u32
+    ensures bound { result ≤ 14 }
+    ensures fallback { target < m.now.tier → result ≤ 2 }
+{
+    let band = if m.tier <= target { m.tier.min(4) } else { 0 };
+    let priority = if m.role == "trash" { 2 }
+        else if role != 2 && m.role == "elite" { 1 }
+        else { 0 };
+    band * 3 + priority
+}
+
+fn member(pool: &[roster::Mob], target: u32, role: u32, word: u32) -> Result<u32, &'static str> {
+    let mut best = 0;
+    let mut count = 0u32;
+    for m in pool {
+        let score = rank(m, target, role);
+        if score > best {
+            best = score;
+            count = 1;
+        } else if score == best {
+            count = count.saturating_add(1);
+        }
+    }
+    if count == 0 { return Err("NO_MEMBER"); }
+    let mut skip = roll(0, count - 1, word);
+    for m in pool {
+        if rank(m, target, role) == best {
+            if skip == 0 { return Ok(m.id); }
+            skip -= 1;
+        }
+    }
+    Err("NO_MEMBER")
+}
+
+// Fixed room counts consume no draw. Pass the last consumed word in unused
+// positions of the layout kernel so that d is always the exact cursor.
+#[total]
+fn layout(size: u32, seed: u32) -> (roles::Layout, u32)
+    requires known { size ≤ 2 }
+    ensures rooms { (1 ≤ result.0.rooms) × (result.0.rooms ≤ 4) }
+    ensures capacity { result.0.total ≤ 20 }
+    ensures small { size ≡ 0 → result.1 ≡ (seed * 1664525 + 1013904223) % 4294967296 }
+{
+    let count = if size == 2 { next(seed) } else { seed };
+    let a = next(count);
+    let b = if size > 0 { next(a) } else { a };
+    let c = if size == 2 { next(b) } else { b };
+    let d = if size == 2 && count >= 2_147_483_648 { next(c) } else { c };
+    (roles::layout(size, draw(count), draw(a), draw(b), draw(c), draw(d)), d)
+}
+
+// One role draw per position, then the large site's single promotion roll.
+// assignment preserves original slot order, including late elite transfers.
+#[total]
+fn ordered_roles(rooms: u32, early: usize, seed: u32, out: &mut [u32]) -> u32
+    requires rooms_bound { rooms ≤ 4 }
+    requires split { early ≤ length out.old }
+    requires capacity { length out.old ≤ 20 }
+    ensures empty { length out.old ≡ 0 → result ≡ seed }
+{
+    let n = out.len();
+    if n == 0 { return seed; }
+    let mut rolls = [draw(0); 20];
+    let mut word = seed;
+    for i in 0..n {
+        word = next(word);
+        rolls[i] = draw(word);
+    }
+    if rooms >= 3 { word = next(word); }
+    let (used, _) = rolls.split_at(n);
+    let (first, last) = used.split_at(early);
+    let (prefix, suffix) = out.split_at_mut(early);
+    let one: assignment::F = FloatCast::cast(1u32);
+    let ten: assignment::F = FloatCast::cast(10u32);
+    let seven: assignment::F = FloatCast::cast(7u32);
+    let twenty: assignment::F = FloatCast::cast(20u32);
+    let _ = assignment::assign(rooms, one / ten, seven / twenty, draw(word),
+        first, last, prefix, suffix);
+    word
+}
+
+#[total]
+fn room(index: u32, a: u32, b: u32, c: u32) -> u32
+    ensures bounds { (1 ≤ result) × (result ≤ 4) }
+    ensures first { index < a → result ≡ 1 }
+    ensures second { (a ≤ index) × (index < a + b) → result ≡ 2 }
+    ensures third { (a + b ≤ index) × (index < a + b + c) → result ≡ 3 }
+    ensures fourth { a + b + c ≤ index → result ≡ 4 }
+{
+    if index < a { return 1; }
+    let rest = index - a;
+    if rest < b { 2 } else if rest - b < c { 3 } else { 4 }
+}
+
+pub fn discover(zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
+    if tier == 0 || tier > 4 { return Err("INVALID_TIER"); }
+    let (row, family_word) = family(zone, tier, seed)?;
+    let mut pool = Vec::with_capacity(4);
+    let (start, end) = roster::mob_range(zone);
+    for id in start..end {
+        let m = roster::mob(id).ok_or("NO_MEMBER")?;
+        if m.family == row.family && m.tier <= tier { pool.push(m); }
+    }
+    let size_word = next(family_word);
+    let size = roll(row.min_size, row.max_size, size_word);
+    if size > 2 { return Err("INVALID_SITE"); }
+    let (rooms, start_roles) = layout(size, size_word);
+    let last = match rooms.rooms { 1 => rooms.a, 2 => rooms.b, 3 => rooms.c, _ => rooms.d };
+    if last == 0 || last > rooms.total { return Err("INVALID_SITE"); }
+    let mut codes = [0u32; 20];
+    let (active, _) = codes.split_at_mut(rooms.total as usize);
+    let early = (rooms.total - last) as usize;
+    let mut word = ordered_roles(rooms.rooms, early, start_roles, active);
+
+    // Only after every role is final do we consume three draws per slot,
+    // including an unconditional choice even in single-template tiers.
+    let mut slots = Vec::with_capacity(rooms.total as usize);
+    for i in 0..rooms.total {
+        let role = codes[i as usize];
+        let room = room(i, rooms.a, rooms.b, rooms.c);
+        let bleed = next(word);
+        let target = spawns::displace(tier, 1, 4, draw(bleed)).tier;
+        let choice = next(bleed);
+        let mob = member(&pool, target, role, choice)?;
+        word = next(choice);
+        slots.push(Slot { mob, role, prefix: prefixes::roll(draw(word)), room });
+    }
+    Ok(Site { family: row.family, size, slots, seed: word })
+}
+
+// One global slot. A successful roll can still fall through to a regular
+// event. For u32 words the strict 5% cut is exactly 20 * word < 2^32.
+#[total]
+fn boss_roll(available: bool, word: u32) -> bool
+    ensures exact { result ≡ specs.boss available word }
+    ensures occupied { available ≡ false → result ≡ false }
+    ensures hit { (available ≡ true) × (20 * word < 4294967296) → result ≡ true }
+    ensures miss { 4294967296 ≤ 20 * word → result ≡ false }
+{
+    available && word < 214_748_365
+}
+
+/// Codes 0..9 are finds::event minus one. Boss codes are 10 + roster ID.
+pub fn event(zone: u32, boss_available: bool, seed: u32) -> Result<(u32, u32), &'static str> {
+    let (start, end) = roster::site_range(zone);
+    if start == end { return Err("INVALID_ZONE"); }
+    let chance = next(seed);
+    let choice = next(chance);
+    if boss_roll(boss_available, chance) {
+        // The cache joins *all* members of local families. In particular,
+        // Whispering Plains can discover Deep Forest's Alpha Wolf.
+        for id in 0..roster::MOB_COUNT {
+            let m = roster::mob(id).ok_or("NO_MEMBER")?;
+            if m.boss {
+                for link in start..end {
+                    let row = roster::site(link).ok_or("INVALID_SITE")?;
+                    if row.family == m.family {
+                        // At most one matching boss in every seeded zone.
+                        return Ok((finds::EVENT_COUNT + id, choice));
+                    }
+                }
+            }
+        }
+    }
+    Ok((roll(0, finds::EVENT_COUNT - 1, choice), choice))
+}

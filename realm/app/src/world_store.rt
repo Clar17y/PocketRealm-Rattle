@@ -1,0 +1,813 @@
+//! PR9 wraps the unchanged backpack and campaign. Leave the next tag for state.
+use crate::state::{Game, Outcome, BAD_SAVE, as_u32, number};
+use crate::world::{Event, Found, HuntLog, Spot, Trip, World};
+use crate::{goods, hunt};
+use std::fmt::Write;
+
+const TRACKS: [usize; 8] = [2, 3, 4, 5, 6, 8, 9, 10];
+
+// Strongest prefix doubles HP, then elite promotion rounds 160%.
+fn max_enemy(m: roster::Mob) -> u32 {
+    (m.hp * 16 + 2) / 5
+}
+
+fn write_trip(text: &mut String, log: &Option<Trip>) {
+    let Some(t) = log else { text.push_str(" 0"); return; };
+    let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        t.at, t.from, t.to, t.end, t.offered, t.spent, t.level, t.tier, t.before, t.after,
+        t.revealed, t.skill_xp, t.character_xp, t.lost, t.start_hp, t.end_hp, t.mask, t.drops.len());
+    for (key, n) in &t.drops { let _ = write!(text, " {} {}", key, n); }
+    let _ = write!(text, " {}", t.events.len());
+    for e in &t.events {
+        let _ = match *e {
+            Event::Combat(a,b,c,d,e,f,g) => write!(text, " 1 {} {} {} {} {} {} {}", a,b,c,d,e,f,g),
+            Event::Resource(a,b,c,d) => write!(text, " 2 {} {} {} {}", a,b,c,d),
+            Event::Site(a,b,c,d,e) => write!(text, " 3 {} {} {} {} {}", a,b,c,d,e),
+            Event::Cache(a,b) => write!(text, " 4 {} {}", a,b),
+            Event::Exit(a,b) => write!(text, " 5 {} {}", a,b),
+            Event::Local(a,b) => write!(text, " 6 {} {}", a,b),
+        };
+    }
+}
+
+pub fn encode(w: &World, text: &mut String) {
+    let p = w.pos;
+    let _ = write!(text, "PR9 {} {} {} {}", p.zone, p.previous, p.home, p.known);
+    for i in TRACKS { let _ = write!(text, " {}", w.progress[i]); }
+    let g = &w.goods;
+    let count = (0..goods::COUNT).filter(|&i| g.carried[i] != 0 || g.stored[i] != 0).count();
+    let _ = write!(text, " {} {} {}", w.next_id, w.recent, count);
+    for i in 0..goods::COUNT {
+        if g.carried[i] != 0 || g.stored[i] != 0 {
+            let _ = write!(text, " {} {} {}", i, g.carried[i], g.stored[i]);
+        }
+    }
+    // A present injury or kill always has a corresponding sighting.
+    let rows = w.entries.iter().skip(11).filter(|e| e.seen != 0).count();
+    let _ = write!(text, " {}", rows);
+    for (mob, e) in w.entries.iter().enumerate().skip(11) {
+        if e.seen == 0 { continue; }
+        let i = e.injury;
+        let _ = write!(text, " {} {} {} {} {}", mob, i.hp, i.maximum, i.at, e.seen);
+        for n in &e.kills { let _ = write!(text, " {}", n); }
+    }
+    let _ = write!(text, " {}", w.spots.len());
+    for s in &w.spots {
+        let _ = write!(text, " {} {} {} {} {}", s.id, s.resource, s.at, s.node.remaining, s.node.decayed);
+    }
+    let _ = write!(text, " {}", w.sites.len());
+    for s in &w.sites {
+        let _ = write!(text, " {} {} {} {} {} {}", s.id, s.zone, s.at, s.family, s.size, s.slots.len());
+        for v in &s.slots {
+            let _ = write!(text, " {} {} {} {}", v.mob, v.role, v.prefix, v.room);
+        }
+    }
+    if let Some(h) = w.hunt {
+        let b = h.input;
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {} {} {}", b.at, b.mob, b.prefix,
+            b.hp, b.stamina, b.mana, b.level, b.enemy, b.seed, b.gold, b.skill_xp, b.character_xp, b.mask);
+    } else { text.push_str(" 0"); }
+    write_trip(text, &w.trip);
+    write_trip(text, &w.journey);
+    text.push(' ');
+}
+
+struct Reader<'a, 'b> {
+    fields: &'a mut std::str::Split<'b, char>,
+    now: u64,
+}
+
+impl Reader<'_, '_> {
+    fn word(&mut self) -> Outcome<u64> {
+        number(self.fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
+    }
+
+    fn n(&mut self) -> Outcome<u32> {
+        as_u32(self.word()?)
+    }
+
+    fn stamp(&mut self) -> Outcome<u64> {
+        let at = self.word()?;
+        if at > self.now { return Err("CLOCK_RANGE"); }
+        if at != 0 && at < 946_684_800_000 { return Err(BAD_SAVE); }
+        Ok(at)
+    }
+
+    fn goods(&mut self) -> Outcome<goods::Goods> {
+        let mut g = goods::Goods::empty();
+        let count = self.n()? as usize;
+        if count > goods::COUNT { return Err(BAD_SAVE); }
+        let mut first = 0;
+        for _ in 0..count {
+            let i = self.n()? as usize;
+            let held = self.n()?;
+            let stored = self.n()?;
+            if i < first || i >= goods::COUNT || (held == 0 && stored == 0)
+                || held > field::MAX_STOCK || stored > field::MAX_STOCK { return Err(BAD_SAVE); }
+            g.carried[i] = held;
+            g.stored[i] = stored;
+            first = i + 1;
+        }
+        Ok(g)
+    }
+
+    fn entries(&mut self, known: u32) -> Outcome<Vec<hunt::Entry>> {
+        let count = self.n()?;
+        if count > roster::MOB_COUNT - 11 { return Err(BAD_SAVE); }
+        let mut entries = vec![hunt::empty(); roster::MOB_COUNT as usize];
+        let mut last = 10;
+        for _ in 0..count {
+            let id = self.n()?;
+            let mob = roster::mob(id).ok_or(BAD_SAVE)?;
+            if id <= last || !atlas::known(known, mob.zone) { return Err(BAD_SAVE); }
+            last = id;
+            let e = &mut entries[id as usize];
+            let hp = self.n()?;
+            let maximum = self.n()?;
+            let at = self.stamp()?;
+            if (hp, maximum, at) != (0, 0, 0) {
+                if hp == 0 || hp >= maximum || maximum > max_enemy(mob) || at == 0 {
+                    return Err(BAD_SAVE);
+                }
+                e.injury = spoils::Injury { hp, maximum, at };
+            }
+            e.seen = self.n()?;
+            if e.seen == 0 || e.seen >= 2048 { return Err(BAD_SAVE); }
+            for p in 0..11 {
+                e.kills[p] = self.n()?;
+                if e.kills[p] != 0 && e.seen & (1 << p) == 0 { return Err(BAD_SAVE); }
+            }
+        }
+        Ok(entries)
+    }
+
+    fn site(&mut self, known: u32, progress: &[u32; 11]) -> Outcome<Found> {
+        let id = self.n()?;
+        let zone = self.n()?;
+        let at = self.stamp()?;
+        let family = self.n()?;
+        let size = self.n()?;
+        let count = self.n()?;
+        if at == 0 || zone <= 1 || !atlas::known(known, zone)
+            || !site_shape(zone, family, size, count) { return Err(BAD_SAVE); }
+        let tier = land::unlocked(zone, progress[zone as usize]);
+        let mut slots = Vec::new();
+        let mut rooms = [0; 4];
+        let mut last = 0;
+        for i in 0..count {
+            let v = dens::Slot { mob:self.n()?, role:self.n()?, prefix:self.n()?, room:self.n()? };
+            let m = roster::mob(v.mob).ok_or(BAD_SAVE)?;
+            if m.zone != zone || m.family != family || m.tier > tier || v.prefix > 10
+                || v.role > 2 || (v.role == 2 && (size != 2 || i + 1 != count))
+                || v.room == 0 || v.room > 4 || v.room < last || v.room > last + 1 {
+                return Err(BAD_SAVE);
+            }
+            last = v.room;
+            rooms[(last - 1) as usize] += 1;
+            slots.push(v);
+        }
+        if !matches!((size, last), (0, 1) | (1, 2) | (2, 3..=4)) { return Err(BAD_SAVE); }
+        for &n in rooms.iter().take(last as usize) {
+            if !matches!((size, n), (0, 2..=4) | (1, 3..=5) | (2, 2..=5)) { return Err(BAD_SAVE); }
+        }
+        Ok(Found { id, zone, at, family, size, slots })
+    }
+
+    fn hunt(&mut self) -> Outcome<Option<HuntLog>> {
+        let at = self.stamp()?;
+        if at == 0 { return Ok(None); }
+        let input = hunt::Log {
+            at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
+            level:self.n()?, enemy:self.n()?, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
+            character_xp:self.n()?, mask:self.n()?,
+        };
+        let m = roster::mob(input.mob).ok_or(BAD_SAVE)?;
+        if input.mob < 11 || input.enemy > max_enemy(m) || input.prefix > 10
+            || input.mask > 15 || input.gold > 2_147_483_647 { return Err(BAD_SAVE); }
+        Ok(Some(HuntLog { input }))
+    }
+
+    fn event(&mut self) -> Outcome<Event> {
+        let kind = self.n()?;
+        let turn = self.n()?;
+        let a = self.n()?;
+        Ok(match kind {
+            1 => Event::Combat(turn, a, self.n()?, self.n()?, self.n()?, self.n()?, self.n()?),
+            2 => Event::Resource(turn, a, self.n()?, self.n()?),
+            3 => Event::Site(turn, a, self.n()?, self.n()?, self.n()?),
+            4 => Event::Cache(turn, a),
+            5 => Event::Exit(turn, a),
+            6 => Event::Local(turn, a),
+            _ => return Err(BAD_SAVE),
+        })
+    }
+
+    fn trip(&mut self) -> Outcome<Option<Trip>> {
+        let at = self.stamp()?;
+        if at == 0 { return Ok(None); }
+        let mut t = Trip {
+            at, from:self.n()?, to:self.n()?, end:self.n()?, offered:self.n()?, spent:self.n()?,
+            level:self.n()?, tier:self.n()?, before:self.n()?, after:self.n()?, revealed:self.n()?,
+            skill_xp:self.n()?, character_xp:self.n()?, lost:self.n()?, start_hp:self.n()?,
+            end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(),
+        };
+        let count = self.n()?;
+        if count > 38 + goods::COUNT as u32 { return Err(BAD_SAVE); }
+        for _ in 0..count {
+            let key = self.n()?;
+            let n = self.n()?;
+            if (!matches!(key, 1..=6 | 9 | 11..=38) && !goods::extra(key))
+                || n == 0 || n > field::MAX_STOCK || t.drops.iter().any(|d| d.0 == key) {
+                return Err(BAD_SAVE);
+            }
+            t.drops.push((key, n));
+        }
+        let events = self.n()?;
+        if events > 6 * 2500 + 1 { return Err(BAD_SAVE); }
+        for _ in 0..events { t.events.push(self.event()?); }
+        Ok(Some(t))
+    }
+}
+
+fn link(zone: u32, family: u32) -> Option<roster::Site> {
+    let (start, end) = roster::site_range(zone);
+    for id in start..end {
+        let row = roster::site(id)?;
+        if row.family == family { return Some(row); }
+    }
+    None
+}
+
+fn site_shape(zone: u32, family: u32, size: u32, count: u32) -> bool {
+    let Some(row) = link(zone, family) else { return false };
+    row.min_size <= size && size <= row.max_size
+        && matches!((size, count), (0, 2..=4) | (1, 6..=10) | (2, 6..=20))
+}
+
+pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64) -> Outcome<World> {
+    let mut r = Reader { fields, now:time };
+    let pos = atlas::Position { zone:r.n()?, previous:r.n()?, home:r.n()?, known:r.n()? };
+    if !atlas::valid(pos) || (pos.previous == atlas::NO_RETURN && pos.zone != pos.home) {
+        return Err(BAD_SAVE);
+    }
+    let mut progress = [0; 11];
+    for i in TRACKS {
+        let zone = i as u32;
+        let n = r.n()?;
+        if n > atlas::turns_to_explore(zone) || (n > 0 && !atlas::known(pos.known, zone))
+            || atlas::finish_exits(zone, 0, n, pos.known) != pos.known { return Err(BAD_SAVE); }
+        progress[i] = n;
+    }
+    let next_id = r.n()?;
+    let recent = r.n()?;
+    if next_id < 3 || recent > 3 { return Err(BAD_SAVE); }
+    let goods = r.goods()?;
+    let entries = r.entries(pos.known)?;
+    // Never reserve from a serialized count. Each push consumes a complete
+    // validated row from the caller's bounded payload.
+    let mut spots = Vec::new();
+    for _ in 0..r.n()? {
+        let id = r.n()?;
+        let resource = r.n()?;
+        let at = r.stamp()?;
+        let node = field::Node { remaining:r.n()?, decayed:r.n()? };
+        let row = roster::resource(resource).ok_or(BAD_SAVE)?;
+        if at == 0 || row.zone == 1 || !atlas::known(pos.known, row.zone) || node.remaining == 0 {
+            return Err(BAD_SAVE);
+        }
+        harvest::available(resource, node, at, time).map_err(|e| if e == "CLOCK_RANGE" { e } else { BAD_SAVE })?;
+        spots.push(Spot { id, resource, at, node });
+    }
+    let mut sites = Vec::new();
+    for _ in 0..r.n()? { sites.push(r.site(pos.known, &progress)?); }
+    let hunt = r.hunt()?;
+    let trip = r.trip()?;
+    let journey = r.trip()?;
+    if (recent & 1 != 0 && journey.is_none()) || (recent & 2 != 0 && hunt.is_none()) {
+        return Err(BAD_SAVE);
+    }
+    let w = World { pos, progress, next_id, recent, goods, entries, spots, sites, hunt, trip, journey };
+    if let Some(t) = &w.trip { report(&w, t, true)?; }
+    if let Some(t) = &w.journey { report(&w, t, false)?; }
+    discoveries(&w)?;
+    Ok(w)
+}
+
+// The last exploration allocated a contiguous suffix. Either type of row
+// may since have disappeared. Consume matching rows, then merge the older
+// survivors under a single decreasing ID and time bound.
+fn discoveries(w: &World) -> Outcome<()> {
+    let mut spots = w.spots.iter().rev().peekable();
+    let mut sites = w.sites.iter().rev().peekable();
+    let mut limit = w.next_id;
+    let Some(t) = &w.journey else {
+        if limit != 3 || !w.spots.is_empty() || !w.sites.is_empty() { return Err(BAD_SAVE); }
+        return Ok(());
+    };
+    for event in t.events.iter().rev() {
+        let id = match *event {
+            Event::Resource(_, id, resource, capacity) => {
+                if spots.peek().map(|s| s.id) == Some(id) {
+                    let s = spots.next().ok_or(BAD_SAVE)?;
+                    if s.at != t.at || s.resource != resource || s.node.remaining + s.node.decayed > capacity {
+                        return Err(BAD_SAVE);
+                    }
+                }
+                id
+            }
+            Event::Site(_, id, family, size, count) => {
+                if sites.peek().map(|s| s.id) == Some(id) {
+                    let s = sites.next().ok_or(BAD_SAVE)?;
+                    if s.at != t.at || s.zone != t.from || s.family != family || s.size != size
+                        || s.slots.len() != count as usize { return Err(BAD_SAVE); }
+                    for v in &s.slots {
+                        if roster::mob(v.mob).ok_or(BAD_SAVE)?.tier > t.tier { return Err(BAD_SAVE); }
+                    }
+                }
+                id
+            }
+            _ => continue,
+        };
+        if limit <= 3 || id != limit - 1 { return Err(BAD_SAVE); }
+        limit = id;
+    }
+    let mut latest = t.at;
+    loop {
+        let (id, at) = match (spots.peek(), sites.peek()) {
+            (None, None) => break,
+            (Some(n), Some(s)) if n.id > s.id => (n.id, n.at),
+            (Some(n), None) => (n.id, n.at),
+            (_, Some(s)) => (s.id, s.at),
+        };
+        if id < 3 || id >= limit || at > latest { return Err(BAD_SAVE); }
+        if spots.peek().map(|s| s.id) == Some(id) { spots.next(); } else { sites.next(); }
+        limit = id;
+        latest = at;
+    }
+    Ok(())
+}
+
+// The wire tags for resources and sites differ from the tape order.
+fn order(e: Event) -> (u32, u32) {
+    match e {
+        Event::Combat(t, ..) => (t, 1),
+        Event::Site(t, ..) => (t, 2),
+        Event::Resource(t, ..) => (t, 3),
+        Event::Cache(t, _) => (t, 4),
+        Event::Exit(t, _) => (t, 5),
+        Event::Local(t, _) => (t, 6),
+    }
+}
+
+// Reconstruct only the outgoing edges of this origin. Later town grants
+// can make the current atlas minus the report's exits a disconnected graph.
+fn exits(zone: u32, progress: u32) -> u32 {
+    let mut bits = 0;
+    for target in 2..atlas::ZONE_COUNT {
+        if let Some(gate) = atlas::threshold(zone, target) {
+            if gate != 0 && progress >= atlas::turns_to_explore(zone) / 100 * gate {
+                bits |= atlas::bit(target);
+            }
+        }
+    }
+    bits
+}
+
+fn route(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
+    let known = w.pos.known;
+    if !atlas::known(known, t.from) || !atlas::known(known, t.to) || !atlas::known(known, t.end)
+        || t.revealed & !known != 0 || t.before > atlas::turns_to_explore(t.from)
+        || t.spent > t.offered || (t.offered != 0 && t.spent == 0)
+        || t.mask > 15 || t.level == 0 || t.level > 100 || t.start_hp == 0
+        || t.start_hp > camp::MAX_HP + kit::stats(t.mask).health { return Err(BAD_SAVE); }
+    if travel {
+        let safe = atlas::town(t.from);
+        let fare = atlas::cost(if safe { t.to } else { t.from });
+        if atlas::threshold(t.from, t.to).is_none() || t.tier != 0 || t.after != t.before
+            || (t.offered != 0 && t.offered != fare) || (safe && !t.events.is_empty())
+            || (t.revealed != 0 && (t.to != atlas::THORNWALL || t.end != t.to
+                || t.revealed != (atlas::bit(8) | atlas::bit(9)))) { return Err(BAD_SAVE); }
+    } else {
+        if t.from <= 1 || t.to != t.from || !(100..=2500).contains(&t.offered)
+            || t.tier == 0 || t.tier > land::unlocked(t.from, t.before)
+            || t.after != land::advance(t.from, t.before, t.tier, t.spent)
+            || t.after != w.progress[t.from as usize] || t.revealed & !exits(t.from, t.after) != 0 {
+            return Err(BAD_SAVE);
+        }
+    }
+    Ok(())
+}
+
+// Accumulate upper bounds from the actual winning templates. Cache rewards
+// are separate rolls, including gear that may have gone to overflow.
+struct Rewards {
+    wins: u32,
+    xp: u32,
+    items: [u32; roster::ITEM_COUNT as usize],
+    caches: u32,
+}
+
+impl Rewards {
+    fn win(&mut self, mob: roster::Mob, prefix: u32, elite: u32) -> Outcome<()> {
+        self.wins += 1;
+        let xp = prefixes::apply(prefix, mob.hp, mob.accuracy, mob.defence, mob.magic_defence,
+            mob.evasion, mob.low, mob.high, mob.xp, mob.magic as u32).xp;
+        self.xp += if elite == 0 { xp } else { (xp * 7 + 2) / 5 };
+        for i in 0..mob.drops {
+            let row = roster::loot(mob.id, i).ok_or(BAD_SAVE)?;
+            if row.chance_percent > 0 { self.items[row.item as usize] += row.high; }
+        }
+        Ok(())
+    }
+
+    fn check(&self, t: &Trip) -> Outcome<()> {
+        let target = t.skill_xp as u64 * 3;
+        let paid = t.character_xp as u64 * 10;
+        if t.skill_xp > self.xp || paid > target || target - paid > self.wins as u64 * 9 {
+            return Err(BAD_SAVE);
+        }
+        let mut gems = 0;
+        let mut pieces = 0;
+        for &(key, n) in &t.drops {
+            if let Some(i) = (0..roster::ITEM_COUNT).find(|&i| goods::item(i) == key) {
+                // Combat rolls precede cache settlement, even if the cache
+                // discovery was earlier on the tape.
+                if gems != 0 || pieces != 0 || n > self.items[i as usize] { return Err(BAD_SAVE); }
+            } else if let Some(i) = (0..relics::GEM_COUNT).find(|&i| goods::gem(i) == key) {
+                let raw = relics::gem(i).ok_or(BAD_SAVE)?.raw;
+                let (a, b) = roster::resource_range(t.from);
+                if !(a..b).any(|id| roster::resource(id).map(|r| r.gem) == Some(raw)) { return Err(BAD_SAVE); }
+                gems += n;
+            } else {
+                let kind = if (19..=38).contains(&key) { 1 + (key - 19) / 5 }
+                    else if goods::extra(key) && key >= goods::BASE + 88 { 5 + (key - goods::BASE - 88) / 5 }
+                    else { return Err(BAD_SAVE); };
+                let family = relics::piece(kind).ok_or(BAD_SAVE)?.family;
+                if link(t.from, family).is_none() { return Err(BAD_SAVE); }
+                pieces += n;
+            }
+        }
+        if gems < 2 * self.caches || gems > 5 * self.caches || pieces > self.caches { return Err(BAD_SAVE); }
+        Ok(())
+    }
+}
+
+fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
+    route(w, t, travel)?;
+    let mut rewards = Rewards { wins:0, xp:0, items:[0; roster::ITEM_COUNT as usize], caches:0 };
+    let mut previous = (0, 0);
+    let mut hp = t.start_hp;
+    let mut aborted = false;
+    let mut local = false;
+    let mut revealed = 0;
+    let full = atlas::turns_to_explore(t.from);
+    for (i, &e) in t.events.iter().enumerate() {
+        let (turn, kind) = order(e);
+        if travel && kind != 1 { return Err(BAD_SAVE); }
+        // Settlement can follow another exit, a local event, or an earlier
+        // abort. Its timestamp is the offered turn, even after a refund.
+        if let Event::Exit(_, bits) = e {
+            if i + 1 == t.events.len() && turn == t.offered && t.before < full && t.after == full
+                && bits != 0 && bits == (t.revealed & !revealed) {
+                revealed |= bits;
+                continue;
+            }
+        }
+        if aborted || turn == 0 || turn > t.spent || (turn, kind) <= previous { return Err(BAD_SAVE); }
+        previous = (turn, kind);
+        match e {
+            Event::Combat(_, id, prefix, elite, result, rounds, left) => {
+                let m = roster::mob(id).ok_or(BAD_SAVE)?;
+                if m.zone != t.from || m.tier > land::unlocked(t.from, t.before)
+                    || (!travel && (m.tier > t.tier + 2 || t.tier > m.tier + 2))
+                    || prefix > 10 || elite > 1 || !(1..=100).contains(&rounds) { return Err(BAD_SAVE); }
+                if result == 1 {
+                    if left == 0 || left > hp { return Err(BAD_SAVE); }
+                    rewards.win(m, prefix, elite)?;
+                } else {
+                    let max = camp::MAX_HP + kit::stats(t.mask).health;
+                    let (remaining, rate) = match result {
+                        2 if atlas::town(t.end) => (0, 30),
+                        3 if t.end == t.from => (1, 15),
+                        4 if t.end == t.from => (max * 15 / 100, 5),
+                        _ => return Err(BAD_SAVE),
+                    };
+                    if left != remaining || turn != t.spent || t.lost as u64 > 2_147_483_647u64 * rate / 100 {
+                        return Err(BAD_SAVE);
+                    }
+                    aborted = true;
+                }
+                hp = left;
+            }
+            Event::Resource(_, _, id, capacity) => {
+                let r = roster::resource(id).ok_or(BAD_SAVE)?;
+                if r.zone != t.from || capacity < r.min_capacity || capacity > r.max_capacity { return Err(BAD_SAVE); }
+            }
+            Event::Site(_, _, family, size, count) => {
+                let (a, b) = roster::mob_range(t.from);
+                if !site_shape(t.from, family, size, count) || !(a..b).any(|id| {
+                    matches!(roster::mob(id), Some(m) if m.family == family && m.tier <= t.tier)
+                }) { return Err(BAD_SAVE); }
+            }
+            Event::Cache(_, family) => {
+                if link(t.from, family).is_none() { return Err(BAD_SAVE); }
+                rewards.caches += 1;
+            }
+            Event::Exit(_, bits) => {
+                if revealed != 0 || !bits.is_power_of_two() || bits & exits(t.from, t.before) == 0 {
+                    return Err(BAD_SAVE);
+                }
+                revealed = bits;
+            }
+            Event::Local(_, code) => {
+                if local { return Err(BAD_SAVE); }
+                local = true;
+                if code >= finds::EVENT_COUNT {
+                    let m = roster::mob(code - finds::EVENT_COUNT).ok_or(BAD_SAVE)?;
+                    if !m.boss || link(t.from, m.family).is_none() { return Err(BAD_SAVE); }
+                }
+            }
+        }
+    }
+    if (!travel && revealed != t.revealed) || hp != t.end_hp
+        || (!aborted && (t.end != t.to || t.spent != t.offered || t.lost != 0))
+        || (aborted && travel && t.revealed != 0) { return Err(BAD_SAVE); }
+    rewards.check(t)
+}
+
+fn snapshot(g: &Game, at: u64, level: u32, mask: u32) -> Outcome<()> {
+    let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
+    if at < g.field.discovered_at || level == 0 || level > g.hero.melee
+        || mask > 15 || (mask != 0 && g.gear.is_none()) { return Err(BAD_SAVE); }
+    // Grants are permanent even when a piece was later sold or broken.
+    for i in 0..4 {
+        if mask & (1 << i) != 0 && (!kit::eligible(i as u32 + 1, level)
+            || j.gear[5*i..5*i+5].iter().all(|n| *n == 0)) { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}
+
+fn sighting(h: &hunt::Hunt, w: &World, kills: &mut [[u32; 11]], id: u32, prefix: u32, won: bool) -> Outcome<()> {
+    let i = id as usize;
+    let e = if i < 11 { &h.entries[i] } else { w.entries.get(i).ok_or(BAD_SAVE)? };
+    if prefix > 10 || e.seen & (1 << prefix) == 0 { return Err(BAD_SAVE); }
+    if won {
+        let n = &mut kills[i][prefix as usize];
+        *n += 1;
+        if *n > e.kills[prefix as usize] { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}
+
+// Saved times can tie, in which case the selector alone records the order.
+fn newest(remote: bool, at: u64, old: u64) -> bool {
+    if remote { at != 0 && at >= old } else { old >= at }
+}
+
+pub fn validate(g: &Game, time: u64) -> Outcome<()> {
+    let Some(w) = &g.world else { return Ok(()) };
+    let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
+    let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
+    let p = w.pos;
+    let zone = if atlas::town(p.zone) { 0 } else { 1 };
+    let previous = if p.previous == atlas::NO_RETURN { field::NO_RETURN } else { 1 - zone };
+    if g.field.zone != zone || g.field.previous != previous || p.known & 12 != j.exits << 2
+        || (g.hero.recovery != 0 && (p.zone != p.home || p.previous != atlas::NO_RETURN))
+        || !newest(w.recent & 1 != 0, w.journey.as_ref().map(|t| t.at).unwrap_or(0), j.last.at)
+        || !newest(w.recent & 2 != 0, w.hunt.map(|b| b.input.at).unwrap_or(0), h.last.at)
+        || w.entries.len() != roster::MOB_COUNT as usize { return Err(BAD_SAVE); }
+    if let Some(t) = &w.trip {
+        // Only a later knockout can erase the last arrival breadcrumb.
+        // Neither a knockout nor any other non-travel action changes home.
+        if (atlas::town(t.end) && t.end != p.home) || (atlas::town(t.from) && t.from != p.home)
+            || (p.previous != atlas::NO_RETURN && (p.zone != t.end || t.end_hp == 0
+                || (t.end == t.to && p.previous != t.from))) { return Err(BAD_SAVE); }
+    }
+
+    let mut total = 0u64;
+    for e in h.entries.iter().chain(w.entries.iter().skip(11)) {
+        if e.injury.at > time { return Err("CLOCK_RANGE"); }
+        for &count in &e.kills { total += count as u64; }
+    }
+    if total > g.version as u64 * 2500 { return Err(BAD_SAVE); }
+    // Each retained report covers a different action, even at equal times.
+    let mut kills = vec![[0u32; 11]; roster::MOB_COUNT as usize];
+    let mut skill = 0u64;
+    let mut character = 0u64;
+    if let Some(log) = w.hunt {
+        let b = log.input;
+        snapshot(g, b.at, b.level, b.mask)?;
+        let f = log.fight().map_err(|_| BAD_SAVE)?;
+        sighting(h, w, &mut kills, b.mob, b.prefix, f.outcome == 1)?;
+        if b.skill_xp > f.xp || b.character_xp as u64 != b.skill_xp as u64 * 3 / 10
+            || (f.outcome != 1 && b.skill_xp != 0) { return Err(BAD_SAVE); }
+        skill += b.skill_xp as u64;
+        character += b.character_xp as u64;
+    }
+    for t in w.trip.iter().chain(w.journey.iter()) {
+        snapshot(g, t.at, t.level, t.mask)?;
+        // The player can explore, hunt, or be knocked out after travelling.
+        // Origin progress can only increase. The end need not be current.
+        if t.after > crate::world::progress(g, t.from) { return Err(BAD_SAVE); }
+        for &event in &t.events {
+            if let Event::Combat(_, id, prefix, _, result, _, _) = event {
+                sighting(h, w, &mut kills, id, prefix, result == 1)?;
+            }
+        }
+        skill += t.skill_xp as u64;
+        character += t.character_xp as u64;
+    }
+    if skill > h.melee.xp as u64 || character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const EMPTY: &str = "2 1 0 7 0 0 0 0 0 0 0 0 3 0 0 0 0 0 0 0 0";
+
+    fn read(body: &str) -> Outcome<World> {
+        let mut fields = body.split(' ');
+        let w = decode(&mut fields, NOW)?;
+        if fields.next().is_some() { return Err(BAD_SAVE); }
+        Ok(w)
+    }
+
+    fn roundtrip(w: &World) -> World {
+        let mut text = String::new();
+        encode(w, &mut text);
+        let stored = format!("{}PR8 1", text);
+        let mut fields = stored.split(' ');
+        assert_eq!(fields.next(), Some("PR9"));
+        let copy = decode(&mut fields, NOW).unwrap();
+        assert_eq!(fields.next(), Some("PR8"));
+        let mut again = String::new();
+        encode(&copy, &mut again);
+        assert_eq!(text, again);
+        copy
+    }
+
+    // Supply a real inner journal and direct hunt, including optional room,
+    // equipment and stash sections. The outer prefix must not consume them.
+    fn campaign(tag: &str, stash: bool) -> String {
+        let mut text = if stash { String::from("PR8 1 1 1 2 0 0 0 ") } else { String::new() };
+        text.push_str(tag);
+        let mut base = [0u64; 63];
+        base[0] = 100;
+        base[1] = 1000;
+        base[5] = 35;
+        base[7] = 18;
+        base[9] = 5;
+        base[17] = 1;
+        base[20] = 12345;
+        for i in [3, 6, 8, 10, 19, 32, 36, 40, 57, 61] { base[i] = NOW; }
+        for n in base { let _ = write!(text, " {}", n); }
+        let mut h = hunt::Hunt::new(NOW);
+        h.entries[0].seen = 1;
+        h.entries[0].kills[0] = 1;
+        h.last = hunt::Log { at:NOW, hp:35, stamina:18, mana:5, level:1, ..h.last };
+        h.encode(&mut text);
+        if tag == "PR7" { text.push_str(" 0 0 0 0 0 0 0 0"); }
+        if tag != "PR5" { text.push_str(" 0 0"); }
+        text.push_str(" 12100 1 3");
+        for _ in 0..22 { text.push_str(" 0"); } // Gear, nodes, sites.
+        if tag != "PR5" { text.push_str(" 0"); }
+        let _ = write!(text, " {} 100 100 2 12000 1 0 0 0 35 35", NOW);
+        for _ in 0..13 { text.push_str(" 0"); } // Drops and event count.
+        text.push('\n');
+        text
+    }
+
+    #[test]
+    fn preserve_inner_campaign_and_check_projection() {
+        for tag in ["PR5", "PR6", "PR7"] {
+            for stash in [false, true] {
+                let inner = campaign(tag, stash);
+                let original = Game::decode(inner.as_bytes(), NOW).unwrap();
+                assert!(original.world.is_none());
+                assert_eq!(original.encode().as_slice(), inner.as_bytes());
+                let mut w = read(EMPTY).unwrap();
+                w.trip = Some(Trip {
+                    at:NOW, from:1, to:2, end:2, offered:50, spent:50, level:1, tier:0,
+                    before:12100, after:12100, revealed:0, skill_xp:0, character_xp:0,
+                    lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
+                });
+                let mut text = String::new();
+                encode(&w, &mut text);
+                text.push_str(&inner);
+                let mut g = Game::decode(text.as_bytes(), NOW).unwrap();
+                assert_eq!(g.encode().as_slice(), text.as_bytes());
+                g.world.as_mut().unwrap().pos.known |= 8;
+                assert!(validate(&g, NOW).is_err());
+                g.world.as_mut().unwrap().pos.known = 7;
+                g.hero.hp = 0;
+                g.hero.recovery = 125;
+                assert!(validate(&g, NOW).is_err());
+                let w = g.world.as_mut().unwrap();
+                w.pos = atlas::respawn(w.pos);
+                g.field.zone = 0;
+                g.field.previous = field::NO_RETURN;
+                assert!(Game::decode(&g.encode(), NOW).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_edges_and_all_event_tags() {
+        let mut w = read(EMPTY).unwrap();
+        let mut text = String::new();
+        encode(&w, &mut text);
+        assert_eq!(text, format!("PR9 {} ", EMPTY));
+        w.pos.known = atlas::ALL_KNOWN;
+        w.goods.carried[0] = field::MAX_STOCK;
+        w.goods.stored[247] = 1;
+        w.entries[11].seen = 1;
+        w.entries[11].kills[0] = 1;
+        w.entries[106].seen = 1 << 4;
+        w.entries[106].injury = spoils::Injury { hp:447, maximum:448, at:NOW };
+        w.progress[2] = 22_600;
+        w.progress[10] = 100_000;
+        w.next_id = 5;
+        w.recent = 3;
+        w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0,
+            slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
+        w.spots.push(Spot { id:4, resource:3, at:NOW, node:field::Node { remaining:20, decayed:0 } });
+        w.hunt = Some(HuntLog { input:hunt::Log {
+            at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0,
+            seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0,
+        } });
+        w.journey = Some(Trip {
+            at:NOW, from:2, to:2, end:2, offered:100, spent:100, level:1, tier:3,
+            before:22_500, after:22_600, revealed:16, skill_xp:18, character_xp:5,
+            lost:0, start_hp:35, end_hp:30, mask:0,
+            drops:vec![(goods::item(33), 1), (goods::gem(3), 2), (goods::piece(5, 1), 1)],
+            events:vec![Event::Combat(1, 11, 0, 0, 1, 5, 30), Event::Site(2, 3, 3, 0, 2),
+                Event::Resource(2, 4, 3, 20), Event::Cache(3, 3), Event::Exit(4, 16), Event::Local(5, 24)],
+        });
+        let mut copy = roundtrip(&w);
+        assert_eq!(copy.entries[106].injury.maximum, 448);
+        assert_eq!(copy.goods.stored[247], 1);
+        copy.spots[0].id = 3;
+        assert!(discoveries(&copy).is_err());
+        copy.spots.clear();
+        copy.sites.clear();
+        roundtrip(&copy);
+        copy.next_id = 6;
+        assert!(discoveries(&copy).is_err());
+    }
+
+    #[test]
+    fn reject_bad_rows_and_clocks() {
+        let head = "2 1 0 7 0 0 0 0 0 0 0 0 3 0";
+        for tail in [
+            "4294967296", "18446744073709551616", "01", "1 248 1 0 0 0 0 0 0 0",
+            "1 0 0 0 0 0 0 0 0 0", "2 0 1 0 0 0 1 0 0 0 0 0 0",
+            "0 1 107", "0 1 11 1 449 1700000000000 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0",
+            "0 1 11 0 0 0 1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0",
+            "0 0 4294967295", "0 0 0 1 3 2 1700000000000 3 2 4294967295",
+            "0 0 0 0 0 0", "0 0 0 0 0 0 946684799999",
+        ] {
+            assert!(matches!(read(&format!("{} {}", head, tail)), Err(BAD_SAVE)));
+        }
+        for tail in ["0 0 1 3 3", "0 1 11 1 22", "0 0 0 0", "0 0 0 0 0", "0 0 0 0 0 0"] {
+            assert!(matches!(read(&format!("{} {} {}", head, tail, NOW + 1)), Err("CLOCK_RANGE")));
+        }
+    }
+
+    #[test]
+    fn paid_abort_free_return_and_completion_after_ko() {
+        let mut w = read(EMPTY).unwrap();
+        let mut t = Trip {
+            at:NOW, from:2, to:1, end:2, offered:150, spent:150, level:1, tier:0, before:0, after:0,
+            revealed:0, skill_xp:0, character_xp:0, lost:15, start_hp:35, end_hp:1, mask:0,
+            drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)],
+        };
+        w.trip = Some(t.clone());
+        roundtrip(&w);
+        t.offered = 0;
+        t.spent = 0;
+        assert!(report(&w, &t, true).is_err());
+        t.events.clear();
+        t.end = 1;
+        t.end_hp = 35;
+        t.lost = 0;
+        assert!(report(&w, &t, true).is_ok());
+        w.pos.known |= 80;
+        w.progress[2] = 45_000;
+        t.to = 2;
+        t.end = 0;
+        t.end_hp = 0;
+        t.tier = 4;
+        t.offered = 100;
+        t.spent = 5;
+        t.before = 44_995;
+        t.after = 45_000;
+        t.revealed = 80;
+        t.events = vec![Event::Combat(5, 12, 0, 0, 2, 4, 0), Event::Exit(100, 80)];
+        assert!(report(&w, &t, false).is_ok());
+        t.events[1] = Event::Exit(5, 80);
+        assert!(report(&w, &t, false).is_err());
+    }
+}

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "roster",
+    deps = [
+        "//realm/atlas:atlas",
+        "@rattle//library/std",
+    ],
+    test_deps = ["//realm/wilds:wilds"],
+)
+
+rattle_test(
+    name = "roster_test",
+    size = "small",
+    crate = ":roster",
+)

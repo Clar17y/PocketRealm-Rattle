@@ -1,0 +1,173 @@
+//! Draws for a single wilderness departure. Resolve outcomes in order
+//! from the cursor at the end of the entire tape, even on early abort.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next};
+pub use trail::Tape;
+
+#[cfg(test)]
+mod tests;
+
+/// Every wilderness length is divisible by four. Towns have no tiers.
+#[total]
+pub fn unlocked(zone: u32, progress: u32) -> u32
+    ensures bound { result ≤ 4 }
+    ensures starter { zone ≡ 0 → result ≡ 0 }
+    ensures frontier { zone ≡ 7 → result ≡ 0 }
+    ensures outside { 11 ≤ zone → result ≡ 0 }
+{
+    if zone >= atlas::ZONE_COUNT || atlas::town(zone) { return 0; }
+    let full = atlas::turns_to_explore(zone);
+    if progress < full / 4 { 1 }
+    else if progress < full / 2 { 2 }
+    else if progress < full - full / 4 { 3 }
+    else { 4 }
+}
+
+#[total]
+fn credit(full: u32, start: u32, active: bool, spent: u32) -> u32
+    requires valid_start { start ≤ full }
+    ensures exact { result ≡ specs.progress full start active spent }
+    ensures capped { (start ≤ result) × (result ≤ full) }
+    ensures paused { active ≡ false → result ≡ start }
+    ensures earned { (active ≡ true) × (start + spent ≤ full) → result ≡ start + spent }
+    ensures finished { (active ≡ true) × (full ≤ start + spent) → result ≡ full }
+{
+    if active { start + spent.min(full - start) } else { start }
+}
+
+/// Check the tier at departure once. Spent includes the aborting turn.
+#[total]
+pub fn advance(zone: u32, progress: u32, tier: u32, spent: u32) -> u32
+    ensures bounded { result ≤ 100000 }
+    ensures played { result ≤ progress + spent }
+{
+    let full = atlas::turns_to_explore(zone);
+    credit(full, progress.min(full), tier == unlocked(zone, progress), spent)
+}
+
+#[total]
+fn validate(zone: u32, progress: u32) -> Result<(), &'static str> {
+    let full = atlas::turns_to_explore(zone);
+    if full == 0 { return Err("INVALID_ZONE"); }
+    if progress > full { return Err("INVALID_STATE"); }
+    Ok(())
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64> {
+    FloatCast::cast(n)
+}
+
+pub fn roll(
+    zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
+) -> Result<Tape, &'static str> {
+    validate(zone, progress)?;
+    if !atlas::valid_known(known) || !atlas::known(known, zone) {
+        return Err("INVALID_STATE");
+    }
+    if exploration::validate(turns, 1) != 0 { return Err("INVALID_TURNS"); }
+
+    // A hidden neighbor keeps the slot active even below its discovery gate.
+    let base = atlas::exit_base(zone, known);
+    let percent = atlas::percent(zone, progress);
+    let cache = (fp(1) / fp(5_000)) * (fp(11) / fp(10));
+    let present = if champion { 1 } else { 0 };
+    let n = turns as usize;
+    let mut draws: Vec<MaybeNan<f64>> = Vec::with_capacity(6 * n);
+    let mut word = seed;
+    for _ in 0..6 * n {
+        word = next(word);
+        draws.push(draw(word));
+    }
+    if draws.len() != 6 * n { return Err("INVALID_STATE"); }
+    let mut masks = vec![0u32; n];
+    let end = traversal::simulate(
+        fp(1), fp(1), fp(1), present, cache, base, percent, &draws, &mut masks,
+    );
+    // Unused slots after a one-shot hit belong to subsequent draws.
+    let mut cursor = seed;
+    for _ in 0..end.used { cursor = next(cursor); }
+    Ok(Tape { masks, seed:cursor, used:end.used as u32 })
+}
+
+/// One check per paid turn. A zero fare preserves the cursor.
+pub fn travel(turns: u32, seed: u32) -> Result<(Vec<u32>, u32), &'static str> {
+    if turns > 600 { return Err("INVALID_TURNS"); }
+    let mut hits: Vec<u32> = Vec::with_capacity(turns as usize);
+    let mut word = seed;
+    for i in 0..turns {
+        word = next(word);
+        if exploration::travel(draw(word)) == 1 { hits.push(i + 1); }
+    }
+    Ok((hits, word))
+}
+
+#[total]
+fn pick(ids: &[u32], weights: &[MaybeNan<f64>], word: u32) -> Result<u32, &'static str> {
+    let index = spawns::pick(weights, draw(word)).index;
+    if index == 0 || index > ids.len() { return Err("EMPTY_POOL"); }
+    Ok(ids[index - 1])
+}
+
+// Preserve the original filtered order, including interleaved tiers.
+// Every seeded zone has positive weights in all four tiers. Zero-weight
+// expedition rows trail the ordinary rows and are absent from roster.
+fn choose(
+    zone: u32, highest: u32, band: u32, seed: u32,
+) -> Result<(u32, u32, u32, u32), &'static str> {
+    let (start, end) = roster::mob_range(zone);
+    let several = if highest > 1 { 1 } else { 0 };
+    let mut ids: Vec<u32> = Vec::with_capacity(12);
+    let mut weights: Vec<MaybeNan<f64>> = Vec::with_capacity(12);
+    for id in start..end {
+        let mob = roster::mob(id).ok_or("INVALID_STATE")?;
+        if mob.tier <= highest && (band == 0 || mob.tier == band) {
+            ids.push(id);
+            weights.push(spawns::weight(mob.tier, highest, several, fp(mob.weight)));
+        }
+    }
+    let selection = next(seed);
+    let mob = pick(&ids, &weights, selection)?;
+    let prefix = next(selection);
+    let role = next(prefix);
+    Ok((mob, prefixes::roll(draw(prefix)), roles::elite(0, draw(role)), role))
+}
+
+pub fn ambush(
+    zone: u32, progress: u32, tier: u32, seed: u32,
+) -> Result<(u32, u32, u32, u32), &'static str> {
+    validate(zone, progress)?;
+    let highest = unlocked(zone, progress);
+    if tier == 0 || tier > highest { return Err("TIER_LOCKED"); }
+    let shift = next(seed);
+    let target = spawns::displace(tier, 1, 4, draw(shift));
+    // With all four bands populated, searching downward stops at this cap.
+    choose(zone, highest, target.tier.min(highest), shift)
+}
+
+pub fn travel_mob(
+    zone: u32, progress: u32, seed: u32,
+) -> Result<(u32, u32, u32, u32), &'static str> {
+    validate(zone, progress)?;
+    choose(zone, unlocked(zone, progress), 0, seed)
+}
+
+/// No prospecting bias. Capacity is inclusive and independent of the pick.
+pub fn node(zone: u32, seed: u32) -> Result<(u32, u32, u32), &'static str> {
+    let (start, end) = roster::resource_range(zone);
+    if start == end { return Err("INVALID_ZONE"); }
+    let mut ids: Vec<u32> = Vec::with_capacity(3);
+    let mut weights: Vec<MaybeNan<f64>> = Vec::with_capacity(3);
+    for id in start..end {
+        let row = roster::resource(id).ok_or("INVALID_STATE")?;
+        ids.push(id);
+        weights.push(fp(row.weight));
+    }
+    let selection = next(seed);
+    let id = pick(&ids, &weights, selection)?;
+    let row = roster::resource(id).ok_or("INVALID_STATE")?;
+    let word = next(selection);
+    Ok((id, wilds::roll(row.min_capacity, row.max_capacity, word), word))
+}
