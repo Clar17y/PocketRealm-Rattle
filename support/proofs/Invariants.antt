@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.support.crate.given use lowest-given
+from Rattle.support.specs use lowest as spec_lowest
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub lowest {𝓁} : lowest-given {𝓁, _}
+lowest = record {
+  loop-hp = λ now.
+    (now.seen + length now.hp-iterator ≡ length now.hps.now)
+    × (now.winner ≤ now.seen)
+    × (spec_lowest now.caster now.seen now.best now.winner now.hp-iterator
+        ≡ spec_lowest now.caster 0 0 0 now.hps.now);
+}

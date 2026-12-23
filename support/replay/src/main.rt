@@ -1,0 +1,345 @@
+//! Checked replay and benchmark adapter for ordered group healing and signed threat.
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use support::{heal, lowest, select, F};
+
+const BENCH_GROUPS: usize = 30_000;
+const MAX_PARTICIPANTS: usize = 4096;
+const MAX_STAT: u32 = 1_000_000;
+const MAX_PRIOR: u32 = 1_000_000_000;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+
+#[derive(Drop)]
+struct Actor {
+    hp: u32,
+    cap: u32,
+    supportive: u32,
+    kind: u32,
+    manual: usize,
+    flat: u32,
+    fraction: F,
+    matched: u32,
+    prior: u32,
+    ghost valid: {
+        (hp ≤ 1000000)
+            × (1 ≤ cap)
+            × (cap ≤ 1000000)
+            × (supportive ≤ 1)
+            × (kind ≤ 3)
+            × (flat ≤ 1000000)
+            × (matched ≤ 1)
+            × (prior ≤ 1000000000)
+    },
+}
+
+#[derive(Drop)]
+struct Group {
+    start: usize,
+    len: usize,
+    ghost valid: { len ≤ 4096 },
+}
+
+#[derive(Drop)]
+struct ActorOut {
+    hp: u32,
+    recorded: usize,
+    gain: u32,
+    debit: u32,
+    credited: u64,
+    below_zero: u32,
+}
+
+fn sentinel_out() -> ActorOut {
+    ActorOut {
+        hp: u32::MAX,
+        recorded: usize::MAX,
+        gain: u32::MAX,
+        debit: u32::MAX,
+        credited: u64::MAX,
+        below_zero: u32::MAX,
+    }
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn bounded_u32(text: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let n = text.parse::<u32>().unwrap();
+    assert!(n <= max);
+    n
+}
+
+fn parse_cap(text: &str) -> u32
+    ensures { (1 ≤ result) × (result ≤ 1000000) }
+{
+    let cap = bounded_u32(text, MAX_STAT);
+    assert!(cap >= 1);
+    cap
+}
+
+fn parse_fraction(text: &str) -> F {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    assert!(bits <= (10.0_f64).to_bits());
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_group(id: usize, line: &str, actors: &mut Vec<Actor>) -> Group {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let len = bounded_u32(fields.next().unwrap(), MAX_PARTICIPANTS as u32) as usize;
+    let start = actors.len();
+    assert!(len <= usize::MAX - start);
+    for _ in 0..len {
+        let hp = bounded_u32(fields.next().unwrap(), MAX_STAT);
+        let cap = parse_cap(fields.next().unwrap());
+        let supportive = bounded_u32(fields.next().unwrap(), 1);
+        let kind = bounded_u32(fields.next().unwrap(), 3);
+        let manual = fields.next().unwrap().parse::<usize>().unwrap();
+        assert!(manual <= len + 1);
+        let flat = bounded_u32(fields.next().unwrap(), MAX_STAT);
+        let fraction = parse_fraction(fields.next().unwrap());
+        let matched = bounded_u32(fields.next().unwrap(), 1);
+        let prior = bounded_u32(fields.next().unwrap(), MAX_PRIOR);
+        actors.push(Actor {
+            hp,
+            cap,
+            supportive,
+            kind,
+            manual,
+            flat,
+            fraction,
+            matched,
+            prior,
+        });
+    }
+    assert!(fields.next().is_none());
+    Group { start, len }
+}
+
+// Positive caps keep alive/dead HP membership invariant across heals,
+// so current HP > 0 agrees with initial liveness for manual target validation.
+fn step_actor(
+    caster_idx: usize,
+    actors: &[Actor],
+    hps: &mut [u32],
+    out: &mut ActorOut,
+) {
+    let len = actors.len();
+    assert!(len <= MAX_PARTICIPANTS);
+    assert!(hps.len() == len);
+    assert!(caster_idx < len);
+
+    let a = &actors[caster_idx];
+    let caster = caster_idx + 1;
+    let caster_hp = hps[caster_idx];
+    let need_ally = caster_hp > 0 && a.supportive == 1 && a.kind == 2;
+    let manual = if need_ally && a.manual > 0 && a.manual <= len && hps[a.manual - 1] > 0 {
+        a.manual
+    } else {
+        0
+    };
+    let lowest_index = if need_ally && manual == 0 {
+        lowest(caster, hps)
+    } else {
+        0
+    };
+    let sel = select(caster_hp, a.supportive, a.kind, caster, manual, lowest_index);
+    if sel.target == 0 {
+        return;
+    }
+    assert!(sel.target <= len);
+    let target_idx = sel.target - 1;
+    let h = heal(
+        a.cap,
+        a.flat,
+        a.fraction,
+        hps[target_idx],
+        actors[target_idx].cap,
+        a.matched,
+        a.prior,
+    );
+    hps[target_idx] = h.after;
+    out.recorded = sel.recorded;
+    out.gain = h.gain;
+    out.debit = h.debit;
+    out.credited = h.credited;
+    out.below_zero = h.below_zero;
+}
+
+fn simulate_group(
+    group: &Group,
+    actors: &[Actor],
+    hps: &mut [u32],
+    outputs: &mut [ActorOut],
+) {
+    let start = group.start;
+    let len = group.len;
+    assert!(len <= MAX_PARTICIPANTS);
+    assert!(len <= hps.len());
+    assert!(start <= actors.len() && len <= actors.len() - start);
+    assert!(start <= outputs.len() && len <= outputs.len() - start);
+
+    let end = start + len;
+    let group_actors = &actors[start..end];
+    let group_out = &mut outputs[start..end];
+    let live_hps = &mut hps[0..len];
+
+    for i in 0..len {
+        let a = &group_actors[i];
+        live_hps[i] = a.hp;
+        group_out[i] = ActorOut {
+            hp: a.hp,
+            recorded: 0,
+            gain: 0,
+            debit: 0,
+            credited: a.prior as u64,
+            below_zero: 0,
+        };
+    }
+
+    for i in 0..len {
+        step_actor(i, group_actors, live_hps, &mut group_out[i]);
+    }
+
+    for i in 0..len {
+        group_out[i].hp = live_hps[i];
+    }
+}
+
+fn write_group<W: Write>(
+    out: &mut W,
+    id: usize,
+    group: &Group,
+    outputs: &[ActorOut],
+) -> io::Result<()> {
+    let start = group.start;
+    let len = group.len;
+    assert!(len <= MAX_PARTICIPANTS);
+    assert!(start <= outputs.len() && len <= outputs.len() - start);
+    write!(out, "{}\t{}", id, len)?;
+    for row in &outputs[start..start + len] {
+        write!(
+            out,
+            "\t{}\t{}\t{}\t{}\t{}\t{}",
+            row.hp,
+            row.recorded,
+            row.gain,
+            row.debit,
+            row.credited,
+            row.below_zero,
+        )?;
+    }
+    writeln!(out)
+}
+
+fn batch(groups: &[Group], actors: &[Actor], hps: &mut [u32], outputs: &mut [ActorOut]) {
+    for group in groups {
+        simulate_group(group, actors, hps, outputs);
+    }
+}
+
+fn checksum(groups: &[Group], outputs: &[ActorOut]) -> u64 {
+    let mut sum = 0u64;
+    for group in groups {
+        sum = sum.wrapping_add(group.len as u64);
+    }
+    for out in outputs {
+        sum = sum
+            .wrapping_add(out.hp as u64)
+            .wrapping_add(out.recorded as u64)
+            .wrapping_add(out.gain as u64)
+            .wrapping_add(out.debit as u64)
+            .wrapping_add(out.credited)
+            .wrapping_add(out.below_zero as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut actors = Vec::with_capacity(MAX_PARTICIPANTS);
+    let mut hps = Vec::with_capacity(MAX_PARTICIPANTS);
+    let mut outputs = Vec::with_capacity(MAX_PARTICIPANTS);
+    for _ in 0..MAX_PARTICIPANTS {
+        hps.push(u32::MAX);
+        outputs.push(sentinel_out());
+    }
+
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        actors.clear();
+        let group = parse_group(id, &line?, &mut actors);
+        simulate_group(&group, &actors, &mut hps, &mut outputs);
+        write_group(&mut out, id, &group, &outputs)?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut groups = Vec::with_capacity(BENCH_GROUPS);
+    let mut actors = Vec::with_capacity(1 << 18);
+
+    for (i, line) in BufReader::new(File::open("group.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_GROUPS);
+        groups.push(parse_group(id, &line?, &mut actors));
+    }
+    assert!(groups.len() == BENCH_GROUPS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut outputs = Vec::with_capacity(actors.len());
+    for _ in 0..actors.len() {
+        outputs.push(sentinel_out());
+    }
+    let mut hps = Vec::with_capacity(MAX_PARTICIPANTS);
+    for _ in 0..MAX_PARTICIPANTS {
+        hps.push(u32::MAX);
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&groups, &actors, &mut hps, &mut outputs);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&groups, &outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("group.rattle.tsv")?);
+                for (i, group) in groups.iter().enumerate() {
+                    write_group(&mut out, i.wrapping_add(1), group, &outputs)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "group" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected group or bench"),
+    }
+}
