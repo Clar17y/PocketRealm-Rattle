@@ -95,6 +95,13 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
 <b>{} <span>/ {}</span></b></div><div class="track"><i style="width:{}%"></i></div></div>"#,
             icon, icon, label, value, max, value * 100 / max);
     }
+    if path != "/character" {
+        let _ = write!(out, r#"<a class="kit-link" href="/character">Character · Level {}"#, field::level(g.field.character_xp));
+        if g.field.attributes > 0 {
+            let _ = write!(out, " · {} unspent", g.field.attributes);
+        }
+        out.push_str(" ›</a>");
+    }
     if path != "/equipment" {
         out.push_str(r#"<a class="kit-link" href="/equipment">Equipment ›</a>"#);
         // These are current warnings, independent of any battle being replayed.
@@ -567,16 +574,29 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
     out.push_str("</article>");
 }
 
-fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) {
-    let bonus = kit::stats(crate::gear::mask(g));
+fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+    let mask = crate::gear::mask(g);
+    // Attack and defence are independent of HP. Preview them even at zero
+    // without replacing the actual health displayed by the resource view.
+    let p = attributes::combat(&g.stats, v.hp.max(1), g.hero.melee, mask)?;
+    let bonus = kit::stats(mask);
+    let _ = write!(out, r#"<div class="bonuses"><span>Attack <b>{}</b></span><span>Accuracy <b>{}</b></span><span>Base damage <b>{}–{}</b></span><span>Armor <b>{}</b></span><span>Dodge <b>{}</b></span><span>HP bonus <b>+{}</b></span></div>
+<div class="bonuses"><span>Avoidance <b>{}</b></span><span>Speed <b>{}</b></span></div>
+<p>Attack combines Melee {} + Strength {} + gear {}. Avoidance combines Dodge {} + Evasion {}.</p>"#,
+        p.attack, p.accuracy, p.low, p.high, p.defence, p.dodge, bonus.health,
+        p.dodge + p.evasion, p.speed, g.hero.melee, g.stats.strength, bonus.attack, p.dodge, p.evasion);
+    Ok(())
+}
+
+fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {}</small><h1>Equipment</h1>
-<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/skills">Skills ›</a></div>
+<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
-<p><b>{} / {} HP</b> · {} / {} stamina · {} turns · {} gold</p>
-<div class="bonuses"><span>Attack <b>{}</b></span><span>Armor <b>{}</b></span><span>Dodge <b>{}</b></span><span>HP bonus <b>+{}</b></span></div>
-<p>Health bonuses raise your maximum without healing you. Broken gear gives no bonuses.</p></div>"##,
+<p><b>{} / {} HP</b> · {} / {} stamina · {} turns · {} gold</p>"##,
         here(g), g.hero.melee, v.hp, v.max_hp, v.stamina, v.max_stamina, amount(v.turns),
-        amount(g.field.gold as u64), g.hero.melee + bonus.attack, bonus.armour, bonus.dodge, bonus.health);
+        amount(g.field.gold as u64));
+    combat_stats(out, g, v)?;
+    out.push_str("<p>Health bonuses raise your maximum without healing you. Broken gear gives no bonuses.</p></div>");
     if g.version == u32::MAX {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
     } else if g.hero.recovery > 0 {
@@ -611,6 +631,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) {
         out.push_str(r#"<p>No spare equipment to wear. Find more in caches and site chests at <a href="/map">Forest Edge</a>. Check <a href="/inventory">Inventory</a> for other finds.</p>"#);
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots: u32) {
@@ -955,10 +976,101 @@ fn storage(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity, pe
     out.push_str("</section>");
 }
 
+fn character_progress(out: &mut String, g: &Game) {
+    let xp = g.field.character_xp;
+    let level = field::level(xp);
+    let points = g.field.attributes;
+    let _ = write!(out, r#"<div class="growth"><div class="row"><b>{} character XP · {} attribute point{} unspent</b>"#,
+        amount(xp as u64), points, if points == 1 { "" } else { "s" });
+    if level < 100 {
+        let start = progression::threshold(level);
+        let next = progression::threshold(level + 1);
+        let percent = (xp - start) * 100 / (next - start);
+        let _ = write!(out, r#"<span>Level {} at {} XP · {} XP to go</span></div>
+<div class="track"><i style="width:{}%"></i></div>"#, level + 1, amount(next as u64),
+            amount(progression::gap(xp as u64, level) as u64), percent);
+    } else {
+        out.push_str("<span>Maximum level reached</span></div>");
+    }
+    out.push_str("</div>");
+}
+
+fn health_preview(out: &mut String, g: &Game, time: u64) -> Outcome<()> {
+    let hp = camp::hp_info(&g.hero, time)?;
+    let _ = write!(out, r#"<p><b>{} / {} HP</b> · 100 base + {} from Vitality + {} from gear</p>"#,
+        hp.current, hp.maximum, 5 * hp.level, g.hero.health_bonus);
+    if g.hero.recovery > 0 {
+        let _ = write!(out, "<p>HP regeneration is paused. Recovery costs {} turns and returns you with {} of {} health. Raising Vitality keeps this cost fixed.</p>",
+            g.hero.recovery, hp.exit_hp, hp.maximum);
+    }
+    let _ = write!(out, "<p>{}{:.2} HP per second · {:.1} HP per rest turn. A new knockout would cost {} turns to recover.</p>",
+        if g.hero.recovery > 0 { "After recovery · " } else { "" },
+        f64::from_bits(hp.passive.to_bits()), f64::from_bits(hp.per_turn.to_bits()), hp.recovery_cost);
+    Ok(())
+}
+
+// Order is the allocation form's numeric ID, shared with the receipt.
+fn attribute_rows(s: &attributes::Stats) -> [(&'static str, u32, &'static str, &'static str); 6] {
+    [
+        ("Vitality", s.vitality, "hp", "Each point adds 5 maximum HP and increases passive regeneration and healing per rest turn. Spending points gives no instant heal."),
+        ("Strength", s.strength, "attack", "Each point adds 1 melee attack and 1 accuracy. Higher attack raises your damage range."),
+        ("Dexterity", s.dexterity, "explore", "Benefits ranged attacks. Your adventurer currently fights in melee, so this has no effect yet."),
+        ("Intelligence", s.intelligence, "scroll", "Benefits magic attacks. Your adventurer currently fights in melee, so this has no effect yet."),
+        ("Luck", s.luck, "cut_amber", "Improves equipment rarity in hidden caches. Mining and crafting use luck from gear only."),
+        ("Evasion", s.evasion, "boar_hide_boots", "Helps you avoid attacks and flee. Every 10 points adds 1 speed for initiative rolls."),
+    ]
+}
+
+fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let balance = g.field.attributes;
+    let _ = write!(out, r#"<section class="character"><div class="panel profile">
+<small>Adventurer · Level {}</small><div class="row"><h1>Character</h1><a href="/skills">Skills ›</a></div>"#,
+        field::level(g.field.character_xp));
+    character_progress(out, g);
+    out.push_str(r##"</div><div class="row tools"><h2>Attributes</h2><a href="#combat">Combat &amp; health ↓</a></div>
+<p>Your 5 starting points went into Vitality. Each character level gained earns one more point. Skill points are separate.</p>"##);
+    let can_spend = balance > 0 && g.version < u32::MAX;
+    if g.version == u32::MAX {
+        out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
+    } else if can_spend {
+        // Check the entire budget before generating up to 99 choices per stat.
+        attributes::grant(&g.stats, balance, 0, balance)?;
+        out.push_str(r#"<p class="spend-note">Allocations are permanent. You can save points for later.</p>"#);
+    }
+    out.push_str(r#"<div class="pieces">"#);
+    for (id, &(name, value, icon, effect)) in attribute_rows(&g.stats).iter().enumerate() {
+        let _ = write!(out, r#"<article class="piece"><div class="drop"><img alt="" src="/{}.webp">
+<h3>{}</h3><strong>{}</strong></div><p>{}</p>"#, icon, name, value, effect);
+        if can_spend {
+            let _ = write!(out, r#"<details><summary>Raise {}</summary>
+<form method="post" action="/play/allocate">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="attribute" value="{}">
+<label>Points to spend on {}<select name="points" required>
+<option value="" disabled selected>Choose amount</option>"#, name, g.version, id, name);
+            for n in 1..=balance {
+                let _ = write!(out, r#"<option value="{}">{} point{} → {} {}</option>"#,
+                    n, n, if n == 1 { "" } else { "s" }, value + n, name);
+            }
+            let _ = write!(out, r#"</select></label><p>This spend is permanent.</p>
+<button>Confirm {}</button></form></details>"#, name);
+        }
+        out.push_str("</article>");
+    }
+    out.push_str(r#"</div><section class="panel loadout" id="combat">
+<div class="row"><h2>Melee combat</h2><a href="/equipment">Equipment ›</a></div>"#);
+    combat_stats(out, g, v)?;
+    out.push_str(r#"<p>Light Attack uses these stats with working gear. Training uses a separate fighter.</p>
+<div class="row"><h2>Health</h2><a href="/rest">Visit camp ›</a></div>"#);
+    health_preview(out, g, time)?;
+    out.push_str("</section></section>");
+    Ok(())
+}
+
 fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     let f = &g.field;
-    let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>
-<p>{} character XP · {} attribute point{}</p>"#, field::level(f.character_xp), amount(f.character_xp as u64), amount(f.attributes as u64), if f.attributes == 1 { "" } else { "s" });
+    let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>"#, field::level(f.character_xp));
+    character_progress(out, g);
+    out.push_str(r#"<p><a href="/character">Character attributes ›</a></p>"#);
     for index in 0..5 {
         let s = if index < 3 { f.skills[index as usize] } else { shop.skills[(index - 3) as usize] };
         let (icon, name) = skill(index);
@@ -974,29 +1086,33 @@ fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, poin
 <p>{} XP · {} skill point{}</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64), if points == 1 { "" } else { "s" });
 }
 
-fn rest(out: &mut String, g: &Game, v: &View) {
-    let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small>"#, here(g));
+fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let full = v.hp == v.max_hp && v.mana == camp::MAX_MANA && v.stamina == v.max_stamina;
+    let title = if g.hero.recovery > 0 { "Recovery" } else if full { "Fully rested" } else { "Rest" };
+    let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small><h1>{}</h1>"#, here(g), title);
+    health_preview(out, g, time)?;
     if g.version == u32::MAX {
-        out.push_str("<h1>Rest</h1><p>This save has reached its limit for changes.</p>");
+        out.push_str("<p>This save has reached its limit for changes.</p>");
     } else if g.hero.recovery > 0 {
-        let _ = write!(out, r#"<h1>Recovery</h1><p>You were knocked out. Recover to return with {} of {} health. Your other resources keep regenerating.</p>
+        let _ = write!(out, r#"<p>You were knocked out. Your other resources keep regenerating.</p>
 <form action="/play/recover" method="post"><input type="hidden" name="rev" value="{}">
-<button>Recover for {} turns</button></form>"#, v.max_hp / 4, v.max_hp, g.version, g.hero.recovery);
-    } else if v.hp == v.max_hp && v.mana == camp::MAX_MANA && v.stamina == v.max_stamina {
-        out.push_str(r#"<h1>Fully rested</h1><p>All three resources are full.</p>"#);
+<button>Recover for {} turns</button></form>"#, g.version, g.hero.recovery);
+    } else if full {
+        out.push_str("<p>All three resources are full.</p>");
         if in_town(g) {
             out.push_str(r#"<a class="primary" href="/training">Visit the training grounds</a>"#);
         } else {
             let _ = write!(out, r#"<a class="primary" href="/">Back to {}</a>"#, here(g));
         }
     } else {
-        let _ = write!(out, r#"<h1>Rest</h1><p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
+        let _ = write!(out, r#"<p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
 <form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
 <label>Recover<select name="pool"><option value="0">All resources</option><option value="1">Stamina only</option><option value="2">Mana only</option></select></label>
 <label>Turns to offer<input type="number" name="turns" min="1" max="95042" value="10" required></label>
 <button>Rest at camp</button></form>"#, g.version);
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 fn creature(code: u32) -> (&'static str, &'static str, u32) {
@@ -1928,6 +2044,11 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
+        Receipt::Allocated(id, points) => {
+            let rows = attribute_rows(&g.stats);
+            let Some((name, value, _, _)) = rows.get(id as usize) else { return };
+            format!("+{} {} · New total {} · {} unspent", points, name, value, g.field.attributes)
+        }
         Receipt::WorldTravel | Receipt::WorldJourney | Receipt::WorldHunt | Receipt::WorldRoom => return,
         Receipt::WorldAbandon(id) => format!("Abandoned site #{} · No turns spent", id),
         Receipt::WorldSale(key, qty, earned) => format!("Sold {} × {} · +{} gold",
@@ -2006,6 +2127,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let local = saved.projected(time)?;
     let g = &local;
     let title = match path {
+        "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/storage" => "Storage",
         "/sites" => "Sites", "/room-log" => "Room log",
@@ -2015,6 +2137,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => here(g),
     };
     let tab = match path {
+        "/character" => "/skills",
         "/travel-log" => "/map",
         "/equipment" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/", _ => path,
@@ -2046,11 +2169,12 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/map" => world_map(&mut out, g, &v, blocked),
         "/travel-log" => travel_log(&mut out, g),
         "/inventory" => inventory(&mut out, g, &v, &shop, space.slots),
-        "/equipment" => equipment(&mut out, g, &v, space.slots),
+        "/equipment" => equipment(&mut out, g, &v, space.slots)?,
         "/storage" => storage(&mut out, g, &v, time, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
         "/skills" => skills(&mut out, g, &shop),
-        "/rest" => rest(&mut out, g, &v),
+        "/character" => character(&mut out, g, &v, time)?,
+        "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
         "/hunt" => hunt(&mut out, g, &v, blocked),
@@ -2070,6 +2194,9 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
 pub fn error(code: &str) -> String {
     let mut out = start("Action unavailable", "");
     let reason = match code {
+        "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
+        "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
+        "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,
         "STALE_FORM" => "This page is out of date. Check your latest save before trying again.",
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
@@ -2150,7 +2277,7 @@ mod tests {
             progress:100, exits:0, next_id:4, gear, nodes:Vec::new(),
             sites:vec![Den { id:3, at:NOW, site:dens::discover(1, 12345).unwrap(), status:sitegate::fresh() }],
             last:Report {
-                mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
+                stats:attributes::starter(), mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
                 drops:[0; 12], events:Vec::new(),
             },
@@ -2453,7 +2580,7 @@ mod tests {
             at:NOW, from:2, to:4, end:2, offered:150, spent:30, level:1, tier:0, before:0,
             after:0, revealed:0, skill_xp:2, character_xp:1, lost:3, start_hp:125, end_hp:1,
             events:vec![world::Event::Combat(30, 11, 0, 0, 3, 10, 1)],
-            drops:vec![(goods::BASE, 2)], mask:0,
+            drops:vec![(goods::BASE, 2)], mask:0, stats:attributes::starter(),
         };
         w.trip = Some(trip.clone());
         trip.to = 2;
@@ -2622,6 +2749,127 @@ mod tests {
         assert!(!recovering.contains("/play/unequip") && recovering.contains("/play/repair"));
         g.hero.turns = 112;
         assert!(!card(&g, mace).contains("/play/repair"));
+    }
+
+    #[test]
+    fn character_separates_skill_points_and_previews_the_next_level() {
+        let mut g = legacy();
+        g.field.skills[0].points = 3;
+        g.field.character_xp = 79;
+        let page = render(&g, "/character", NOW, None).unwrap();
+        assert!(page.contains(r#"href="/skills" aria-current="page""#));
+        assert!(page.contains("79 character XP · 0 attribute points unspent"));
+        assert!(page.contains("Level 2 at 80 XP · 1 XP to go") && !page.contains("/play/allocate"));
+        assert!(page.contains("Vitality</h3><strong>5") && page.contains("125 / 125 HP"));
+        assert!(page.contains("0.60 HP per second · 3.0 HP per rest turn"));
+        assert!(page.contains("Attack <b>1</b>") && page.contains("Accuracy <b>0</b>"));
+        let skills = render(&g, "/skills", NOW, None).unwrap();
+        assert!(skills.contains("3 skill points") && skills.contains("Character attributes"));
+        assert!(skills.contains("Level 2 at 80 XP") && skills.contains(r#"href="/character""#));
+        assert!(render(&g, "/", NOW, None).unwrap().contains("Character · Level 1"));
+        assert!(render(&g, "/equipment", NOW, None).unwrap().contains(r#"href="/character">Character</a>"#));
+    }
+
+    #[test]
+    fn each_choice_spends_the_last_point_on_the_named_attribute() {
+        let mut g = legacy();
+        g.field.character_xp = 80;
+        g.field.attributes = 1;
+        let page = render(&g, "/character", NOW, None).unwrap();
+        assert!(page.contains("Level 3 at 270 XP · 190 XP to go") && page.contains("1 attribute point unspent"));
+        assert_eq!(page.matches(r#"action="/play/allocate""#).count(), 6);
+        assert_eq!(page.matches(r#"name="rev" value="7""#).count(), 6);
+        assert_eq!(page.matches(r#"<select name="points" required>"#).count(), 6);
+        assert_eq!(page.matches(r#"<option value="1">"#).count(), 6);
+        assert!(!page.contains(r#"<option value="2">"#) && !page.contains("<script"));
+        assert!(page.contains("permanent") && page.contains("Mining and crafting use luck from gear only"));
+        for (id, name) in ["Vitality", "Strength", "Dexterity", "Intelligence", "Luck", "Evasion"].iter().enumerate() {
+            let control = format!("name=\"attribute\" value=\"{}\">\n<label>Points to spend on {}", id, name);
+            assert!(page.contains(control.as_str()));
+            let body = format!("rev=7&attribute={}&points=1", id);
+            let (rev, action) = crate::api::form("/play/allocate", &body).unwrap();
+            let (next, receipt) = g.change(rev, action, NOW).unwrap();
+            let after = render(&next, "/character", NOW, Some(receipt)).unwrap();
+            let saved = format!("Saved · +1 {} · New total {}", name, if id == 0 { 6 } else { 1 });
+            assert!(after.contains(saved.as_str()) && !after.contains("/play/allocate"));
+            if id == 0 {
+                assert!(after.contains("125 / 130 HP") && after.contains("0.64 HP per second · 3.2 HP per rest turn"));
+                assert!(render(&next, "/rest", NOW + 5_000, None).unwrap().contains("128 / 130 HP"));
+            } else if id != 1 {
+                assert!(after.contains("Attack <b>1</b>") && after.contains("Accuracy <b>0</b>"));
+            }
+        }
+        g.version = u32::MAX;
+        let locked = render(&g, "/character", NOW, None).unwrap();
+        assert!(locked.contains("limit for changes") && !locked.contains("/play/allocate"));
+    }
+
+    #[test]
+    fn allocation_during_recovery_preserves_the_bill_even_over_capacity() {
+        let mut g = with_gloves(25);
+        g.field.character_xp = 1_000_000;
+        g.field.attributes = 99;
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        let page = render(&g, "/character", NOW, None).unwrap();
+        assert!(page.contains("Backpack over capacity") && page.contains("HP regeneration is paused"));
+        assert!(page.contains("Maximum level reached") && !page.contains("Level 101"));
+        assert_eq!(page.matches(r#"<option value="99">"#).count(), 6);
+        assert!(page.contains("99 points → 104 Vitality") && !page.contains(r#"<option value="100">"#));
+        let (next, receipt) = g.change(7, Action::Allocate(0, 99), NOW).unwrap();
+        let after = render(&next, "/character", NOW, Some(receipt)).unwrap();
+        assert!(after.contains("+99 Vitality") && !after.contains("/play/allocate"));
+        let camp = render(&next, "/rest", NOW + 60_000, None).unwrap();
+        assert!(camp.contains("0 / 620 HP") && camp.contains("155 of 620 health"));
+        assert!(camp.contains("Recover for 125 turns") && camp.contains("new knockout would cost 620 turns"));
+        assert!(camp.contains("4.56 HP per second · 22.8 HP per rest turn"));
+        assert!(!camp.contains("/play/rest"));
+        let (awake, _) = next.change(8, Action::Rest(camp::ACT_RECOVER, 0), NOW).unwrap();
+        let rested = render(&awake, "/character", NOW, None).unwrap();
+        assert!(rested.contains("155 / 620 HP") && !rested.contains("regeneration is paused"));
+    }
+
+    #[test]
+    fn character_and_equipment_share_melee_totals_and_effective_health() {
+        let mut g = with_gloves(1);
+        for i in [5, 10, 15] { g.journey.as_mut().unwrap().gear[i] = 1; }
+        g.gear = Some(crate::gear::Equipment { slots:[1, 6, 11, 16], edits:Vec::new() });
+        g.hero.melee = 8;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(8);
+        g.hero.health_bonus = 5;
+        g.hero.hp = 130;
+        g.field.character_xp = progression::threshold(18);
+        g.field.attributes = 17;
+        let (strong, _) = g.change(7, Action::Allocate(1, 7), NOW).unwrap();
+        let (mut agile, _) = strong.change(8, Action::Allocate(5, 10), NOW).unwrap();
+        for path in ["/character", "/equipment"] {
+            let page = render(&agile, path, NOW, None).unwrap();
+            assert!(page.contains("130 / 130 HP") && page.contains("HP bonus <b>+5</b>"));
+            assert!(page.contains("Attack <b>27</b>") && page.contains("Accuracy <b>11</b>"));
+            assert!(page.contains("Base damage <b>6–18</b>") && page.contains("Armor <b>3</b>"));
+            assert!(page.contains("Dodge <b>3</b>") && page.contains("Avoidance <b>13</b>"));
+            assert!(page.contains("Speed <b>1</b>"));
+        }
+        agile.gear.as_mut().unwrap().edits.push(crate::gear::Condition { id:6, current:0, maximum:60 });
+        agile.hero.health_bonus = 2;
+        let broken = render(&agile, "/character", NOW, None).unwrap();
+        assert!(broken.contains("127 / 127 HP") && broken.contains("HP bonus <b>+2</b>"));
+        assert!(broken.contains("Avoidance <b>11</b>"));
+        g.field.character_xp = progression::threshold(100);
+        g.field.attributes = 99;
+        let (vital, _) = g.change(7, Action::Allocate(0, 99), NOW).unwrap();
+        let page = render(&vital, "/character", NOW, None).unwrap();
+        assert!(page.contains("130 / 625 HP") && page.contains("new knockout would cost 625 turns"));
+    }
+
+    #[test]
+    fn allocation_errors_link_back_and_escape_unknown_codes() {
+        for code in ["INVALID_ATTRIBUTE", "INVALID_POINTS", "INSUFFICIENT_ATTRIBUTE_POINTS"] {
+            let page = super::error(code);
+            assert!(page.contains(code) && page.contains(r#"href="/character""#));
+        }
+        let page = super::error("<script>&\"'");
+        assert!(page.contains("&lt;script&gt;&amp;&quot;&#39;") && !page.contains("<script>"));
     }
 
     #[test]

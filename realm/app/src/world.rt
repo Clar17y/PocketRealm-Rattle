@@ -42,6 +42,7 @@ pub struct Found {
 
 #[derive(Clone)]
 pub struct Trip {
+    pub stats: attributes::Stats,
     pub at: u64,
     pub from: u32,
     pub to: u32,
@@ -83,13 +84,13 @@ pub struct HuntLog {
 impl HuntLog {
     pub fn fight(&self) -> Outcome<wilds::Fight> {
         let b = self.input;
-        frontier::equipped(b.mob, b.prefix, b.hp, b.stamina, b.mana,
+        frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
             b.level, b.enemy, b.seed, b.mask).map_err(|_| "INVALID_STATE")
     }
 
     pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
         let level = roster::mob(self.input.mob).map(|m| m.level).unwrap_or(1);
-        escape::defeat(0, level, camp::MAX_HP + kit::stats(self.input.mask).health,
+        escape::defeat(self.input.stats.evasion, level, attributes::maximum(&self.input.stats, self.input.mask),
             self.input.gold, wilds::draw(wilds::next(f.seed)))
     }
 }
@@ -233,9 +234,9 @@ fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight,
 
 fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, now: u64, injure: bool) -> Outcome<escape::Defeat> {
     let m = roster::mob(mob).ok_or("INVALID_MOB")?;
-    let limit = camp::MAX_HP + kit::stats(mask).health;
+    let limit = attributes::maximum(&g.stats, mask);
     g.field.seed = wilds::next(f.seed);
-    let loss = escape::defeat(0, m.level, limit, g.field.gold, wilds::draw(g.field.seed));
+    let loss = escape::defeat(g.stats.evasion, m.level, limit, g.field.gold, wilds::draw(g.field.seed));
     hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
     if injure { entry(g, mob)?.injury = spoils::saved(f.enemy, f.maximum, now); }
     Ok(loss)
@@ -272,7 +273,7 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         enemy = check.returned;
     }
     let mask = gear::mask(g);
-    let mut record = HuntLog { input:hunt::Log { at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+    let mut record = HuntLog { input:hunt::Log { stats:g.stats, at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0, mask } };
     let f = record.fight()?;
     if let Some(q) = &mut g.gear {
@@ -317,8 +318,8 @@ impl Party {
             land::ambush(r.from, r.before, r.tier, g.field.seed)?
         };
         entry(g, mob)?.seen |= 1 << prefix;
-        let (f, energy, magic) = frontier::equipped_ambush(
-            mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask,
+        let (f, energy, magic) = frontier::profiled_ambush(
+            &r.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask,
         ).map_err(|_| "INVALID_STATE")?;
         if let Some(q) = &mut g.gear {
             gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
@@ -358,7 +359,7 @@ impl Trip {
         let from = zone(g);
         let before = progress(g, from);
         Trip {
-            at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
+            stats:g.stats, at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g),
         }
@@ -420,13 +421,13 @@ impl Trip {
                 if awards.receive(g, key, 1)? { any = true; }
                 remember(&mut self.drops, key, 1)?;
             }
-            let (kind, rarity) = if !any && found.gear == 0 {
-                let (kind, rarity, end) = relics::fallback(self.from, g.field.seed)?;
+            let kind = if !any && found.gear == 0 {
+                let (kind, _, end) = relics::fallback(self.from, g.field.seed)?;
                 g.field.seed = end;
-                (kind, rarity)
-            } else { (found.gear, found.rarity) };
+                kind
+            } else { found.gear };
             if kind != 0 {
-                let key = goods::piece(kind, rarity);
+                let key = goods::piece(kind, fortune::rarity(self.stats.luck, g.field.seed));
                 awards.receive(g, key, 1)?;
                 remember(&mut self.drops, key, 1)?;
             }

@@ -37,10 +37,21 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
         "/api/v1/turns" => Ok(format!(
             r#"{{"currentTurns":{},"timeToCapMs":{},"lastRegenAt":"{}"}}"#,
             v.turns, optional(v.wait), iso(p.turn_at))),
-        "/api/v1/hp" => Ok(format!(
-            r#"{{"currentHp":{},"maxHp":{},"regenPerSecond":0.6000000000000001,"lastHpRegenAt":"{}","isRecovering":{},"recoveryCost":{}}}"#,
-            v.hp, v.max_hp, iso(p.hp_at), p.recovery > 0,
-            optional(if p.recovery > 0 { Some(p.recovery as u64) } else { None }))),
+        "/api/v1/hp" => {
+            let pool = camp::hp_info(&bounded.hero, time)?;
+            Ok(format!(
+                r#"{{"currentHp":{},"maxHp":{},"regenPerSecond":{},"lastHpRegenAt":"{}","isRecovering":{},"recoveryCost":{}}}"#,
+                v.hp, v.max_hp, f64::from_bits(pool.passive.to_bits()), iso(p.hp_at), p.recovery > 0,
+                optional(if p.recovery > 0 { Some(p.recovery as u64) } else { None })))
+        }
+        "/api/v1/player/attributes" => {
+            let f = &game.field;
+            let a = game.stats;
+            Ok(format!(
+                r#"{{"characterXp":{},"characterLevel":{},"attributePoints":{},"attributes":{{"vitality":{},"strength":{},"dexterity":{},"intelligence":{},"luck":{},"evasion":{}}}}}"#,
+                f.character_xp, field::level(f.character_xp), f.attributes, a.vitality,
+                a.strength, a.dexterity, a.intelligence, a.luck, a.evasion))
+        }
         "/api/v1/resources" => {
             let pool = camp::stamina_info(&bounded.hero, time)?;
             Ok(format!(
@@ -127,6 +138,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/sell-world" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::WorldSell(a[1], a[2])))
+        }
+        "/play/allocate" => {
+            let a = fields(text, &["rev", "attribute", "points"])?;
+            Ok((a[0], Action::Allocate(a[1], a[2])))
         }
         "/play/rest" => {
             let a = fields(text, &["rev", "pool", "turns"])?;
