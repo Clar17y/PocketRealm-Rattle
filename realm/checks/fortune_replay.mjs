@@ -65,6 +65,12 @@ for (const luck of levels) {
   record(luck, fallback.at(-1), await grant(luck, fallback, 0, 'fallback'));
   await grant(luck, fallback.slice(0, 4), 1, null);
 }
+// Complete Forest Edge journeys in build_restart.py keep these exact
+// final draws while raising Luck between zero and the local maximum.
+for (const [word, low, high] of [[3823185702, 3, 4], [551264756, 1, 2]]) {
+  assert.equal(await rarity(0, word), low);
+  assert.equal(await rarity(99, word), high);
+}
 assert.equal(Math.random, original);
 for (const luck of [105, 0xffffffff]) {
   for (const word of [0, 0xffffffff]) record(luck, word, 0);

@@ -242,7 +242,7 @@ fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, now: u64, injure: b
     Ok(loss)
 }
 
-fn pools(p: &mut camp::Player, time: u64, hp: u32, stamina: u32, mana: u32) {
+pub fn pools(p: &mut camp::Player, time: u64, hp: u32, stamina: u32, mana: u32) {
     p.hp = hp;
     p.stamina = stamina;
     p.mana = mana;

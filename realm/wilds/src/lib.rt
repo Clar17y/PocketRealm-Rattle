@@ -115,7 +115,7 @@ pub fn mob_level(mob: u32) -> u32
 // Role scaling rounds the already floored prefix stats. For nonnegative
 // products the checked ties-away rounding agrees with Math.round.
 #[total]
-fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
+pub fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
     ensures exact { result ≡ specs.promoted raw percent minimum }
     ensures floor_bound { minimum ≤ result }
 {
