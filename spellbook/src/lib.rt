@@ -173,6 +173,7 @@ pub fn apply(k: u32, s: Stats, base: &[Base], out: &mut [Row]) -> (Stats, F, usi
     ensures exact { (result.0, result.1, result.2, result.3, out.new) ≡ specs.apply k s base.now out.old }
     ensures count_bound { result.2 ≤ length out.old }
     ensures complete_bound { result.3 ≤ 1 }
+    ensures complete { result.3 ≡ 1 }
 {
     let p = prefixes::apply(k, s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8);
     let scaled: Stats = (
