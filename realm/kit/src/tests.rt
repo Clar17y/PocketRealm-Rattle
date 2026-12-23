@@ -1,0 +1,139 @@
+#![dialect(Rust)]
+
+use super::{Bonus, Wear, eligible, initial, price, repair_cost, repaired, stats, wear};
+
+#[test]
+fn functioning_slot_combinations() {
+    for (mask, attack, armour, health, dodge) in [
+        (0, 0, 0, 0, 0),
+        (1, 2, 0, 0, 1),
+        (2, 0, 0, 3, 2),
+        (3, 2, 0, 3, 3),
+        (4, 0, 2, 2, 0),
+        (5, 2, 2, 2, 1),
+        (6, 0, 2, 5, 2),
+        (7, 2, 2, 5, 3),
+        (8, 10, 1, 0, 0),
+        (9, 12, 1, 0, 1),
+        (10, 10, 1, 3, 2),
+        (11, 12, 1, 3, 3),
+        (12, 10, 3, 2, 0),
+        (13, 12, 3, 2, 1),
+        (14, 10, 3, 5, 2),
+        (15, 12, 3, 5, 3),
+    ] {
+        assert_eq!(stats(mask), Bonus { attack, armour, health, dodge });
+    }
+    assert_eq!(125 + stats(15).health, 130);
+    // A broken belt stays in its slot but the caller clears bit 1.
+    assert_eq!(125 + stats(13).health, 127);
+}
+
+#[test]
+fn requirements_and_turn_costs() {
+    for kind in 1..4 {
+        assert!(eligible(kind, 1));
+        assert_eq!(initial(kind), 60);
+        assert_eq!(repair_cost(kind, false), 50);
+        assert_eq!(repair_cost(kind, true), 75);
+    }
+    assert!(!eligible(4, 7));
+    assert!(eligible(4, 8));
+    assert!(eligible(4, u32::MAX));
+    assert_eq!(initial(4), 90);
+    assert_eq!(repair_cost(4, false), 75);
+    assert_eq!(repair_cost(4, true), 113);
+}
+
+#[test]
+fn already_advanced_repair_words_and_destruction() {
+    for (rarity, limit) in [(1, 5), (2, 4), (3, 3), (4, 2), (5, 1)] {
+        assert_eq!(repaired(90, rarity, 0), 89);
+        assert_eq!(repaired(60, rarity, u32::MAX), 60 - limit);
+        assert_eq!(repaired(limit, rarity, u32::MAX), 0);
+        assert_eq!(repaired(limit + 1, rarity, u32::MAX), 1);
+        assert_eq!(repaired(1, rarity, u32::MAX), 0);
+    }
+    for (word, after) in [
+        (1_431_655_766, 58),
+        (2_147_483_648, 57),
+        (2_863_311_531, 56),
+        (3_579_139_414, 55),
+    ] {
+        assert_eq!(repaired(60, 1, word - 1), after + 1);
+        assert_eq!(repaired(60, 1, word), after);
+    }
+}
+
+#[test]
+fn wear_rounds_once_per_encounter_then_rounds_the_balance() {
+    for (hits, left) in [(0, 6000), (1, 5995), (3, 5986), (5, 5978),
+                         (11, 5951), (499, 3754), (500, 3750)] {
+        assert_eq!(wear(6000, 60, hits, true),
+            Wear { remaining: left, warning: false, broken: false });
+    }
+    assert_eq!(wear(9000, 90, 1, false).remaining, 8997);
+    assert_eq!(wear(9000, 90, 500, false).remaining, 7500);
+}
+
+#[test]
+fn warning_and_breakage_fire_only_on_crossing() {
+    let above = wear(606, 60, 1, false);
+    assert_eq!(above, Wear { remaining: 603, warning: false, broken: false });
+    let low = wear(above.remaining, 60, 1, false);
+    assert_eq!(low, Wear { remaining: 600, warning: true, broken: false });
+    let below = wear(low.remaining, 60, 1, false);
+    assert_eq!(below, Wear { remaining: 597, warning: false, broken: false });
+    let broken = wear(below.remaining, 60, 199, false);
+    assert_eq!(broken, Wear { remaining: 0, warning: false, broken: true });
+    assert_eq!(wear(broken.remaining, 60, 1, true),
+        Wear { remaining: 0, warning: false, broken: false });
+    assert_eq!(wear(601, 60, 200, true), broken);
+    let cap = repaired(60, 1, u32::MAX);
+    assert_eq!(wear(100 * cap, cap, 1, false).remaining, 5497);
+    assert_eq!(wear(555, cap, 1, true),
+        Wear { remaining: 550, warning: true, broken: false });
+    assert_eq!(wear(33, 3, 1, false), Wear { remaining: 30, warning: true, broken: false });
+}
+
+#[test]
+fn only_the_mace_has_a_price_and_half_is_full_price() {
+    for (rarity, full) in [(1, 20), (2, 40), (3, 80), (4, 160), (5, 320)] {
+        for kind in 1..4 {
+            assert_eq!(price(kind, rarity, 6000, 60), 0);
+        }
+        assert_eq!(price(4, rarity, 9000, 90), full);
+        assert_eq!(price(4, rarity, 4500, 90), full);
+        assert_eq!(price(4, rarity, 4499, 90), full / 2 - 1);
+        assert_eq!(price(4, rarity, 0, 90), 1);
+    }
+    // (0.15 / 3) * 320 is just below 16. Using 15 / 300 would give 16.
+    assert_eq!(price(4, 5, 15, 3), 15);
+    assert_eq!(price(4, 5, 16, 3), 17);
+}
+
+#[test]
+fn invalid_inputs_are_guarded_before_arithmetic() {
+    assert_eq!(stats(u32::MAX), stats(0));
+    for kind in [0, 5, u32::MAX] {
+        assert_eq!(initial(kind), 0);
+        assert!(!eligible(kind, 8));
+        assert_eq!(repair_cost(kind, true), 0);
+        assert_eq!(price(kind, 1, 1, 1), 0);
+    }
+    for rarity in [0, 6, u32::MAX] {
+        assert_eq!(repaired(90, rarity, 0), 0);
+        assert_eq!(price(4, rarity, 9000, 90), 0);
+    }
+    for maximum in [0, 91, u32::MAX] {
+        assert_eq!(repaired(maximum, 1, 0), 0);
+        assert_eq!(price(4, 1, 0, maximum), 0);
+        assert_eq!(wear(1, maximum, 1, false),
+            Wear { remaining: 1, warning: false, broken: false });
+    }
+    assert_eq!(price(4, 1, 9001, 90), 0);
+    for (current, hits) in [(6001, 1), (6000, 501), (u32::MAX, u32::MAX)] {
+        assert_eq!(wear(current, 60, hits, true),
+            Wear { remaining: current, warning: false, broken: false });
+    }
+}

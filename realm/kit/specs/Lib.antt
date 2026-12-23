@@ -1,0 +1,67 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false
+from RattleIeee.Arithmetic use mul, div, sub, to_whole, ties_away
+from RattleIeee.Compare use lt, le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+-- Only functioning pieces are included in the four-bit mask.
+abbrev pub active : ℕ → ℕ → ℕ
+active mask bit = cond (ltb mask 16) ((mask / bit) % 2) 0
+
+abbrev pub initial : ℕ → ℕ
+initial kind = cond (eqb kind 4) 90 (cond (ltb 0 kind) (cond (ltb kind 4) 60 0) 0)
+
+abbrev pub eligible : ℕ → ℕ → Bool
+eligible kind melee = cond (eqb kind 4) (ltb 7 melee) (cond (ltb 0 kind) (ltb kind 4) false)
+
+abbrev pub cost : ℕ → Bool → ℕ
+cost kind broken = cond (eqb kind 4) (cond broken 113 75)
+    (cond (ltb 0 kind) (cond (ltb kind 4) (cond broken 75 50) 0) 0)
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub decay : ℕ → ℕ → ℕ
+decay limit word =
+    let draw = div binary64 (fp word) (fp 4294967296) in
+    min limit (max 1 (float_as_unsigned 32 (mul binary64 draw (fp (limit + 1)))))
+
+abbrev pub units : ℕ → Float
+units n = div binary64 (fp n) (fp 100)
+
+-- Math.round on the nonnegative scaled values in round2.
+abbrev pub cents : Float → Float
+cents value = to_whole ties_away binary64 (mul binary64 value (fp 100))
+
+abbrev pub loss : ℕ → Bool → Float
+loss hits enhanced =
+    let base = mul binary64 (fp hits) (units 3) in
+    let factor = cond enhanced (div binary64 (fp 3) (fp 2)) (fp 1) in
+    div binary64 (cents (mul binary64 base factor)) (fp 100)
+
+abbrev pub remaining : ℕ → Float → ℕ
+remaining current amount =
+    let next = greatest (fp 0) (sub binary64 (units current) amount) in
+    min current (float_as_unsigned 32 (cents next))
+
+abbrev pub warning : ℕ → ℕ → ℕ → Bool
+warning current remaining maximum =
+    let threshold = mul binary64 (fp maximum) (div binary64 (fp 1) (fp 10)) in
+    cond (ltb 0 remaining)
+        (cond (lt threshold (units current)) (le (units remaining) threshold) false) false
+
+abbrev pub mace : ℕ → ℕ
+mace rarity = cond (ltb rarity 2) 20 (cond (ltb rarity 3) 40
+    (cond (ltb rarity 4) 80 (cond (ltb rarity 5) 160 320)))
+
+abbrev pub sale : ℕ → ℕ → ℕ → ℕ
+sale scaled current maximum =
+    let ratio = div binary64 (units current) (fp maximum) in
+    cond (lt ratio (div binary64 (fp 1) (fp 2)))
+        (min scaled (max 1 (float_as_unsigned 32 (mul binary64 (fp scaled) ratio))))
+        scaled

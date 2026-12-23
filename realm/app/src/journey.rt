@@ -30,6 +30,7 @@ pub struct Event {
 
 #[derive(Clone)]
 pub struct Report {
+    pub mask: u32,
     pub at: u64,
     pub offered: u32,
     pub spent: u32,
@@ -142,7 +143,12 @@ impl Party {
         shop: &mut workshop::Shop, turn: u32,
     ) -> Outcome<bool> {
         let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
-        let (f, energy, magic) = wilds::ambush(mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed)?;
+        let (f, energy, magic) = wilds::equipped_ambush(
+            mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed, trip.last.mask,
+        )?;
+        if let Some(q) = &mut g.gear {
+            crate::gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
+        }
         self.stamina = energy;
         self.mana = magic;
         h.entries[mob as usize].seen |= 1 << prefix;
@@ -179,7 +185,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     g.field.seed = tape.seed;
 
     let last = Report {
-        at:now, offered:offer, spent:offer, tier, before, prior_exits,
+        mask:crate::gear::mask(g), at:now, offered:offer, spent:offer, tier, before, prior_exits,
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
         drops:[0; 12], events:Vec::new(),
     };

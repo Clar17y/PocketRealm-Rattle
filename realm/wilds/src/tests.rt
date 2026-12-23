@@ -1,5 +1,6 @@
 use super::{
-    F, Fight, Round, ambush, combat, draw, mob_level, next, promote, roll, rotation, simulate, spell_at,
+    F, Fight, Round, adventurer, ambush, combat, draw, equipped, equipped_ambush, mob_level,
+    next, promote, roll, rotation, simulate, spell_at,
 };
 
 fn check_trace(f: &Fight, seed: u32, hp: u32, enemy: u32) {
@@ -14,12 +15,16 @@ fn check_trace(f: &Fight, seed: u32, hp: u32, enemy: u32) {
     assert_eq!(f.seed, word);
     let mut hero = hp;
     let mut foe = if enemy == 0 { f.maximum } else { enemy };
+    let mut player_hits = 0u32;
+    let mut mob_hits = 0u32;
     for row in f.log.iter() {
         assert!(hero > 0 && foe > 0);
         assert!(row.spell <= 1 && row.defend <= 1);
         if row.defend == 1 {
             assert_eq!(row.player, 0);
         }
+        if row.player > 0 { assert!(player_hits < 100); player_hits += 1; }
+        if row.mob > 0 { assert!(mob_hits < 100); mob_hits += 1; }
         hero = hero.saturating_sub(row.mob);
         foe = foe.saturating_sub(row.player);
         assert_eq!(row.hp, hero);
@@ -27,6 +32,7 @@ fn check_trace(f: &Fight, seed: u32, hp: u32, enemy: u32) {
         assert!(row.stamina <= 202 && row.mana <= 53);
     }
     let last = f.log[f.log.len() - 1];
+    assert_eq!((f.player_hits, f.mob_hits), (player_hits, mob_hits));
     assert_eq!(f.hp, hero);
     assert_eq!(f.enemy, foe);
     assert_eq!(f.stamina, last.stamina);
@@ -286,8 +292,70 @@ fn spectral_mouse_singleton_damage_timeout_and_fractional_pools() {
 
     // A fractional start with the same actions reaches the empty log suffix.
     let (drawn, stamina, mana) =
-        combat(1, 10, 0, 125, F::new(0.25), F::new(0.75), 1, 100, u32::MAX).unwrap();
+        combat(1, 10, 0, 125, F::new(0.25), F::new(0.75), 1, 100, u32::MAX, 0).unwrap();
     assert_eq!((drawn.outcome, drawn.rounds, drawn.seed), (3, 100, f.seed));
     assert_eq!(stamina.to_bits(), 0x4034_0ccc_cccc_ccb9);
     assert!(mana == F::new(53.0));
+}
+
+#[test]
+fn functioning_masks_preserve_current_hp_and_scale_only_melee_power() {
+    for mask in 0u32..16 {
+        let gloves = mask % 2;
+        let belt = (mask / 2) % 2;
+        let boots = (mask / 4) % 2;
+        let mace = mask / 8;
+        let cap = 125 + 3 * belt + 2 * boots;
+        for level in [1u32, 8, 100] {
+            assert!(level <= 100);
+            let (hero, energy) = adventurer(11, level, mask).unwrap();
+            let attack = level + 2 * gloves + 10 * mace;
+            assert_eq!((hero.hp, hero.cap, hero.accuracy), (11, cap, level / 2));
+            assert_eq!((hero.low, hero.high), (1 + attack / 5, 5 + attack / 2));
+            assert_eq!((hero.defence, hero.dodge), (2 * boots + mace, gloves + 2 * belt));
+            assert_eq!((hero.magic_defence, hero.speed, hero.evasion), (0, 0, 0));
+            assert_eq!(energy.maximum, 100 + 3 * ((level + 2) / 3));
+        }
+        let f = equipped(10, 0, cap, 10, 0, 100, 1, 1782, mask).unwrap();
+        check_trace(&f, 1782, cap, 1);
+        assert_eq!((f.hp, f.player_hits, f.mob_hits), (cap, 1, 0));
+        assert!(equipped(10, 0, cap + 1, 10, 0, 100, 1, 1782, mask).is_err());
+    }
+    assert!(equipped(0, 0, 1, 0, 0, 1, 0, 0, 16).is_err());
+    assert!(equipped_ambush(0, 0, 0, 1, F::new(0.0), F::new(0.0), 1, 0, u32::MAX).is_err());
+}
+
+#[test]
+fn equipped_critical_dodge_and_spectral_attacks_follow_the_action() {
+    // Roll 47, floor Light Attack to 28, critical to 42, then mitigate.
+    let win = equipped(10, 0, 129, 10, 0, 100, 1, 1782, 15).unwrap();
+    assert_eq!(win.log.len(), 1);
+    assert_eq!((win.hp, win.log[0].player, win.used), (129, 37, 5));
+
+    // The rat's 0.66787 check lands against two dodge but misses against three.
+    let belt = equipped(0, 0, 125, 10, 0, 100, 1, 0, 2).unwrap();
+    let both = equipped(0, 0, 125, 10, 0, 100, 1, 0, 3).unwrap();
+    assert_eq!((belt.mob_hits, belt.hp), (1, 123));
+    assert_eq!((both.mob_hits, both.hp), (0, 125));
+
+    // The opening normal attack crits for six before armour. Spectral
+    // Burst then bypasses armour and kills before the second Light Attack.
+    let loss = equipped(10, 10, 10, 20, 0, 100, 160, 28, 15).unwrap();
+    check_trace(&loss, 28, 10, 160);
+    assert_eq!((loss.rounds, loss.player_hits, loss.mob_hits), (2, 1, 2));
+    assert_eq!(loss.log.len(), 2);
+    assert_eq!((loss.log[0].spell, loss.log[0].mob), (0, 5));
+    assert_eq!((loss.log[1].spell, loss.log[1].mob), (1, 5));
+}
+
+#[test]
+fn equipped_elite_keeps_exact_pools_and_counts_the_lethal_spell_once() {
+    let (f, stamina, mana) =
+        equipped_ambush(7, 8, 1, 13, F::new(201.5), F::new(52.875), 100, 52, 4).unwrap();
+    check_trace(&f, 52, 13, 0);
+    assert_eq!(f.log.len(), 3);
+    assert_eq!((f.log[0].mob, f.log[1].mob, f.log[2].mob), (2, 5, 6));
+    assert_eq!((f.player_hits, f.mob_hits, f.outcome), (2, 3, 2));
+    assert_eq!((f.used, f.seed), (22, 3_473_790_698));
+    assert!(stamina == F::new(192.0) && mana == F::new(53.0));
 }

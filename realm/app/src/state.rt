@@ -2,7 +2,7 @@
 //! evaluated or included in HTML. Version checks happen before any spending.
 use camp::{self, Player, View};
 use crate::hunt::{self, Hunt};
-use crate::{journey, journal_store, site};
+use crate::{gear, journey, journal_store, site};
 use localsave::Store;
 use std::time::UNIX_EPOCH;
 use std::fmt::Write;
@@ -56,6 +56,7 @@ pub struct Game {
     pub hunt: Option<Hunt>,
     pub journey: Option<journey::Journey>,
     pub room: Option<site::Rooms>,
+    pub gear: Option<gear::Equipment>,
     pub version: u32,
     pub hero: Player,
     pub last: Option<Bout>,
@@ -63,6 +64,10 @@ pub struct Game {
 
 pub fn as_u32(n: u64) -> Outcome<u32> {
     u32::try_from(n).map_err(|_| BAD_SAVE)
+}
+
+fn word(token: Option<&str>) -> Outcome<u64> {
+    number(token.ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
 }
 
 pub fn encode_skill(text: &mut String, s: &field::Skill) {
@@ -81,7 +86,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            melee: 1, cleared_at_zero:false,
+            melee: 1, cleared_at_zero:false, health_bonus:0,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -97,13 +102,14 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, last: None, field:field::new_field(now), legacy:false, shop:None, hunt:None, journey:None, room:None })
+        Ok(Game { version: 0, hero, last: None, field:field::new_field(now), legacy:false, shop:None, hunt:None, journey:None, room:None, gear:None })
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let p = &self.hero;
         let b = self.last.unwrap_or(Bout { at:0, mob:0, odd:0, even:0, seed:0 });
-        let prefix = if self.legacy { "PR1" } else if self.room.is_some() { "PR6" }
+        let prefix = if self.legacy { "PR1" } else if self.gear.is_some() { "PR7" }
+            else if self.room.is_some() { "PR6" }
             else if self.journey.is_some() { "PR5" }
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
@@ -125,6 +131,14 @@ impl Game {
             for s in &shop.skills { encode_skill(&mut text, s); }
         }
         if let Some(h) = &self.hunt { h.encode(&mut text); }
+        if let Some(q) = &self.gear {
+            let hunt = self.hunt.as_ref().map(|h| h.last.mask).unwrap_or(0);
+            let room = self.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| b.mask).unwrap_or(0);
+            let trip = self.journey.as_ref().map(|j| j.last.mask).unwrap_or(0);
+            for id in &q.slots { let _ = write!(text, " {}", id); }
+            let _ = write!(text, " {} {} {} {}", hunt, room, trip, q.edits.len());
+            for e in &q.edits { let _ = write!(text, " {} {} {}", e.id, e.current, e.maximum); }
+        }
         if let Some(room) = &self.room { room.encode(&mut text); }
         if let Some(j) = &self.journey { journal_store::encode(j, &mut text, self.room.is_some()); }
         text.push('\n');
@@ -136,22 +150,23 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let tag = fields.next();
-        let played = tag == Some("PR6");
+        let equipped = tag == Some("PR7");
+        let played = equipped || tag == Some("PR6");
         let explored = played || tag == Some("PR5");
         let size = match tag {
             Some("PR1") => 17,
             Some("PR2") => 48,
             Some("PR3") => 63,
-            Some("PR4") | Some("PR5") | Some("PR6") => hunt::WORDS,
+            Some("PR4") | Some("PR5") | Some("PR6") | Some("PR7") => hunt::WORDS,
             _ => return Err(BAD_SAVE),
         };
         let legacy = size == 17;
         let mut x = [0u64; hunt::WORDS];
         for v in &mut x[..size] {
-            *v = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?;
+            *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false,
+            cleared_at_zero:false, health_bonus:0,
             melee:if size == hunt::WORDS { field::level(as_u32(x[63])?) } else { 1 },
             turns:x[1], carry:x[2], turn_at:x[3], champion_until:x[4],
             hp:as_u32(x[5])?, hp_at:x[6], stamina:as_u32(x[7])?, stamina_at:x[8],
@@ -194,8 +209,30 @@ impl Game {
             for i in 0..2 { shop.skills[i] = decode_skill(&x, 55 + 4*i)?; }
             Some(shop)
         } else { None };
+        // Do not trust counts in a save as allocation sizes. The bounded
+        // input supplies all fields before we consult any item or stat.
+        let mut masks = [0u32; 3];
+        let gear = if equipped {
+            let mut q = gear::empty();
+            for id in &mut q.slots { *id = as_u32(word(fields.next())?)?; }
+            for mask in &mut masks {
+                *mask = as_u32(word(fields.next())?)?;
+                if *mask > 15 { return Err(BAD_SAVE); }
+            }
+            let count = as_u32(word(fields.next())?)? as usize;
+            if count > raw.len() / 6 { return Err(BAD_SAVE); }
+            for _ in 0..count {
+                let mut row = [0u32; 3];
+                for n in &mut row { *n = as_u32(word(fields.next())?)?; }
+                q.edits.push(gear::Condition { id:row[0], current:row[1], maximum:row[2] });
+            }
+            Some(q)
+        } else {
+            if hero.hp > camp::MAX_HP { return Err("INVALID_STATE"); }
+            None
+        };
         let hunt = if size == hunt::WORDS {
-            Some(Hunt::decode(&x, time, explored)?)
+            Some(Hunt::decode(&x, time, explored, masks[0])?)
         } else {
             if field.previous == field::NO_RETURN { return Err(BAD_SAVE); }
             None
@@ -203,16 +240,26 @@ impl Game {
         let room = if played {
             let mut words = [0u64; site::WORDS];
             // A player who has only abandoned sites has no room replay.
-            for n in &mut words[..2] { *n = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?; }
+            for n in &mut words[..2] { *n = word(fields.next())?; }
             if words[1] != 0 {
-                for n in &mut words[2..] { *n = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?; }
+                for n in &mut words[2..] { *n = word(fields.next())?; }
             }
-            Some(site::Rooms::decode(&words, time)?)
+            Some(site::Rooms::decode(&words, time, masks[1])?)
         } else { None };
         let journey = if explored {
             let mut tail = Vec::new();
             for word in fields { tail.push(number(word).ok_or(BAD_SAVE)?); }
-            let j = journal_store::decode(&tail, time, played)?;
+            let j = journal_store::decode(&tail, time, played, masks[2])?;
+            if let Some(q) = &gear {
+                gear::validate(q, &j.gear, hero.melee)?;
+                let used = masks[0] | masks[1] | masks[2];
+                for i in 0..4 {
+                    if used & (1 << i) == 0 { continue; }
+                    if j.gear[5*i..5*i+5].iter().all(|n| *n == 0)
+                        || !kit::eligible(i as u32 + 1, hero.melee)
+                    { return Err(BAD_SAVE); }
+                }
+            }
             if let Some(rooms) = &room { rooms.validate(&j, &field, hero.melee)?; }
             if j.last.at < field.discovered_at { return Err(BAD_SAVE); }
             Some(j)
@@ -225,7 +272,8 @@ impl Game {
             if b.at != hero.hp_at || f.cleared != 1 || f.hp != 0 { return Err(BAD_SAVE); }
             hero.cleared_at_zero = true;
         }
-        let game = Game {version:as_u32(x[0])?, hero, last, legacy, field, shop, hunt, journey, room};
+        let mut game = Game {version:as_u32(x[0])?, hero, last, legacy, field, shop, hunt, journey, room, gear};
+        game.hero.health_bonus = kit::stats(gear::mask(&game)).health;
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         game.view(time)?;
         Ok(game)
@@ -322,6 +370,10 @@ impl Game {
             }
         }
         if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
+        if next.gear.is_some() && next.room.is_none() {
+            next.room = Some(site::Rooms { recipes:0, last:None });
+        }
+        next.hero.health_bonus = kit::stats(gear::mask(&next)).health;
         Ok((next, receipt))
     }
 
@@ -332,6 +384,23 @@ impl Game {
         next.legacy = false;
         let recovering = next.hero.recovery > 0;
         let update = match action {
+            Action::Equip(id) => {
+                let receipt = gear::put_on(&mut next, id)?;
+                return Ok((next, receipt));
+            }
+            Action::Remove(slot) => {
+                let receipt = gear::remove(&mut next, slot)?;
+                return Ok((next, receipt));
+            }
+            Action::Repair(id) => {
+                let receipt = gear::repair(&mut next, id, time)?;
+                if matches!(receipt, Receipt::Repaired(_, 0, _)) { next.version -= 1; }
+                return Ok((next, receipt));
+            }
+            Action::SellGear(id) => {
+                let receipt = gear::sell(&mut next, id)?;
+                return Ok((next, receipt));
+            }
             Action::Room(id) => {
                 site::play(&mut next, id, time)?;
                 return Ok((next, Receipt::Room));
@@ -404,6 +473,10 @@ impl Game {
 
 #[derive(Clone, Copy)]
 pub enum Action {
+    Equip(u32),
+    Remove(u32),
+    Repair(u32),
+    SellGear(u32),
     Room(u32),
     Abandon(u32),
     Explore(u32, u32),
@@ -421,6 +494,10 @@ pub enum Action {
 
 #[derive(Clone, Copy)]
 pub enum Receipt {
+    Equipped(u32),
+    Removed(u32),
+    Repaired(u32, u32, u32),
+    GearSold(u32, u32),
     Room,
     Abandoned(u32),
     Explored,

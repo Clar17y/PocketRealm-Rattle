@@ -148,21 +148,22 @@ for (const [code, mob] of roster.entries()) {
   }
 }
 
-// Default unarmed participant from buildParticipantForEncounterSite, without
-// equipment, guild, potion, unlocked action or explicit target lookups.
+// Default participant from buildParticipantForEncounterSite, without guild,
+// potion, unlocked action or explicit target lookups.
 const template = [{sortOrder:0, actionId:SKILL_POINT_CONSTANTS.DEFAULT_ACTION_ID}];
 const actionDefinitions = Object.fromEntries(Object.entries(BASE_ACTION_DEFINITIONS)
   .filter(([id]) => ALWAYS_AVAILABLE_ACTION_IDS.has(id)));
 const attributes = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
-const equipment = {attack:0, rangedPower:0, magicPower:0, accuracy:0, armor:0, magicDefence:0,
+const unarmed = {attack:0, rangedPower:0, magicPower:0, accuracy:0, armor:0, magicDefence:0,
   health:0, dodge:0, critChance:0, critDamage:0};
 
 function check(value, min, max) {
   assert.ok(Number.isInteger(value) && value >= min && value <= max, `Expected ${min}..${max}, got ${value}`);
 }
 
-function adventurer(hp, stamina, mana, level) {
-  check(hp, 1, 125);
+function adventurer(hp, stamina, mana, level, equipment) {
+  const maxHp = 125 + equipment.health;
+  check(hp, 1, maxHp);
   check(level, 1, 100);
   const maxStamina = calculateMaxStamina({
     meleeLevel:level, rangedLevel:1, evasionLevel:1, equipmentStaminaBonus:0,
@@ -172,15 +173,15 @@ function adventurer(hp, stamina, mana, level) {
   check(mana, 0, maxMana);
   return {
     playerId:'player', username:'Player', targetMobId:null, healTargetPlayerId:null,
-    stats:buildPlayerCombatStats(hp, 125, {attackStyle:'melee', skillLevel:level, attributes}, equipment),
+    stats:buildPlayerCombatStats(hp, maxHp, {attackStyle:'melee', skillLevel:level, attributes}, equipment),
     template, actionDefinitions, templateRound:1, activeEffects:[], availablePotions:[],
-    hp, maxHp:125, stamina, maxStamina, staminaRegenPerRound:calculateStaminaRegenPerRound(level,1,1),
+    hp, maxHp, stamina, maxStamina, staminaRegenPerRound:calculateStaminaRegenPerRound(level,1,1),
     mana, maxMana, manaRegenPerRound:calculateManaRegenPerRound(1),
   };
 }
 
-export function roomTrace(hp, stamina, mana, level, seed, party) {
-  const participant = adventurer(hp, stamina, mana, level);
+export function roomTrace(hp, stamina, mana, level, seed, party, equipment = unarmed) {
+  const participant = adventurer(hp, stamina, mana, level, equipment);
   check(seed, 0, 0xffffffff);
   assert.ok(Array.isArray(party));
   check(party.length, 1, 5);
@@ -230,6 +231,6 @@ export function roomTrace(hp, stamina, mana, level, seed, party) {
   return {words, rounds};
 }
 
-export function room(hp, stamina, mana, level, seed, party) {
-  return roomTrace(hp, stamina, mana, level, seed, party).words;
+export function room(hp, stamina, mana, level, seed, party, equipment = unarmed) {
+  return roomTrace(hp, stamina, mana, level, seed, party, equipment).words;
 }

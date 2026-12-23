@@ -38,8 +38,8 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
             r#"{{"currentTurns":{},"timeToCapMs":{},"lastRegenAt":"{}"}}"#,
             v.turns, optional(v.wait), iso(p.turn_at))),
         "/api/v1/hp" => Ok(format!(
-            r#"{{"currentHp":{},"maxHp":125,"regenPerSecond":0.6000000000000001,"lastHpRegenAt":"{}","isRecovering":{},"recoveryCost":{}}}"#,
-            v.hp, iso(p.hp_at), p.recovery > 0,
+            r#"{{"currentHp":{},"maxHp":{},"regenPerSecond":0.6000000000000001,"lastHpRegenAt":"{}","isRecovering":{},"recoveryCost":{}}}"#,
+            v.hp, v.max_hp, iso(p.hp_at), p.recovery > 0,
             optional(if p.recovery > 0 { Some(p.recovery as u64) } else { None }))),
         "/api/v1/resources" => {
             let pool = camp::stamina_info(&bounded.hero, time)?;
@@ -105,6 +105,19 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/sell-goods" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::SellGoods(a[1], a[2])))
+        }
+        "/play/equip" | "/play/repair" | "/play/sell-gear" => {
+            let a = fields(text, &["rev", "item"])?;
+            let action = match path {
+                "/play/equip" => Action::Equip(a[1]),
+                "/play/repair" => Action::Repair(a[1]),
+                _ => Action::SellGear(a[1]),
+            };
+            Ok((a[0], action))
+        }
+        "/play/unequip" => {
+            let a = fields(text, &["rev", "slot"])?;
+            Ok((a[0], Action::Remove(a[1])))
         }
         "/play/room" | "/play/abandon" => {
             let a = fields(text, &["rev", "site"])?;

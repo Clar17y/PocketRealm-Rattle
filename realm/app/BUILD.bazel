@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
 
 rattle_binary(
     name = "pocketrealm",
@@ -13,6 +13,7 @@ rattle_binary(
         "//realm/rooms:chamber",
         "//realm/sitegate:sitegate",
         "//realm/field:field",
+        "//realm/kit:kit",
         "//realm/finds:finds",
         "//realm/trail:trail",
         "//realm/gate:revision",
@@ -25,4 +26,10 @@ rattle_binary(
         "//realm/workshop:workshop",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "pocketrealm_test",
+    crate = ":pocketrealm",
+    size = "small",
 )
