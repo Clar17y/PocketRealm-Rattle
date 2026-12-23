@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "replay",
+    whole_program = True,
+    o3 = True,
+    fallback = False,
+    deps = [
+        "//power:power",
+        "//accuracy:accuracy",
+        "//exploration:exploration",
+        "@rattle//library/std",
+    ],
+)
