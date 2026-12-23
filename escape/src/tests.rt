@@ -1,0 +1,398 @@
+use core::num::MaybeNan;
+use super::{Defeat, Encounter, defeat, encounter, score};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_defeat(
+    d: &Defeat,
+    chance_bits: u64,
+    outcome: u32,
+    hp: u32,
+    cost: u32,
+    lost: u32,
+    remaining: u32,
+    trace: u32,
+) {
+    assert_eq!(d.chance.to_bits(), chance_bits);
+    assert_eq!(d.outcome, outcome);
+    assert_eq!(d.hp, hp);
+    assert_eq!(d.cost, cost);
+    assert_eq!(d.lost, lost);
+    assert_eq!(d.remaining, remaining);
+    assert_eq!(d.trace, trace);
+}
+
+fn assert_encounter(
+    e: &Encounter,
+    current: u32,
+    status: u32,
+    deleted: u32,
+    used: u32,
+    returned: u32,
+) {
+    assert_eq!(e.current, current);
+    assert_eq!(e.status, status);
+    assert_eq!(e.deleted, deleted);
+    assert_eq!(e.used, used);
+    assert_eq!(e.returned, returned);
+}
+
+#[test]
+fn observed_rounding_changes_outcome_and_next_draw() {
+    // Neighbors of the product 0.8 * 0.35. The game divides first.
+    let below = defeat(5, 10, 200, 100, f(0x3fd1_eb85_1eb8_51eb));
+    let above = defeat(5, 10, 200, 100, f(0x3fd1_eb85_1eb8_51ec));
+    assert_defeat(&below, 0x3fd6_6666_6666_6666, 1, 1, 0, 15, 85, 1234);
+    assert_defeat(&above, 0x3fd6_6666_6666_6666, 2, 30, 0, 5, 95, 1234);
+
+    // Integer arithmetic would already have healed 77 at the middle timestamp.
+    let draw = f(0x3fd3_3333_3333_3333);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_399_999, draw), 104, 3, 0, 1, 104);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_400_000, draw), 104, 3, 0, 1, 104);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_400_001, draw), 105, 1, 1, 0, 0);
+}
+
+#[test]
+fn defeat_chance_clamping_exact_bits_and_thresholds() {
+    let zero = MaybeNan::new(0.0);
+
+    // Equal levels -> exact 0.5.
+    assert_eq!(defeat(0, 0, 100, 100, zero).chance.to_bits(), 0x3fe0_0000_0000_0000);
+    assert_eq!(defeat(10, 10, 100, 100, zero).chance.to_bits(), 0x3fe0_0000_0000_0000);
+
+    // Floor boundary: delta = -15 rounds to 0.050000000000000044 (above 0.05),
+    // whereas delta = -16 clamps to exact 0.05.
+    let p_m15: u64 = 0x3fa9_9999_9999_99a0;
+    let p_floor: u64 = 0x3fa9_9999_9999_999a;
+    assert_eq!(defeat(0, 15, 100, 100, zero).chance.to_bits(), p_m15);
+    assert_eq!(defeat(0, 16, 100, 100, zero).chance.to_bits(), p_floor);
+    assert_eq!(defeat(0, 1_000_000, 100, 100, zero).chance.to_bits(), p_floor);
+
+    // Ceiling boundary: delta = +15 and above clamp to exact 0.95.
+    let p_ceil: u64 = 0x3fee_6666_6666_6666;
+    assert_eq!(defeat(15, 0, 100, 100, zero).chance.to_bits(), p_ceil);
+    assert_eq!(defeat(16, 0, 100, 100, zero).chance.to_bits(), p_ceil);
+    assert_eq!(defeat(1_000_000, 0, 100, 100, zero).chance.to_bits(), p_ceil);
+
+    // Interior level differences.
+    let p_plus3: u64 = 0x3fe2_e147_ae14_7ae1; // 0.59
+    let p_minus3: u64 = 0x3fda_3d70_a3d7_0a3e; // 0.41000000000000003
+    assert_eq!(defeat(10, 7, 100, 100, zero).chance.to_bits(), p_plus3);
+    assert_eq!(defeat(7, 10, 100, 100, zero).chance.to_bits(), p_minus3);
+
+    // Adjacent bits around p and around normalized 0.8 for equal levels (p = 0.5):
+    // p = 0x3fe0_0000_0000_0000, 0.8 * 0.5 = 0.4 = 0x3fd9_9999_9999_999a.
+    let p_half: u64 = 0x3fe0_0000_0000_0000;
+    let t80_half: u64 = 0x3fd9_9999_9999_999a;
+    assert_defeat(&defeat(10, 10, 100, 1000, zero), p_half, 1, 1, 0, 150, 850, 1234);
+    assert_defeat(&defeat(10, 10, 100, 1000, f(t80_half - 1)), p_half, 1, 1, 0, 150, 850, 1234);
+    assert_defeat(&defeat(10, 10, 100, 1000, f(t80_half)), p_half, 2, 15, 0, 50, 950, 1234);
+    assert_defeat(&defeat(10, 10, 100, 1000, f(p_half - 1)), p_half, 2, 15, 0, 50, 950, 1234);
+    assert_defeat(&defeat(10, 10, 100, 1000, f(p_half)), p_half, 0, 0, 100, 300, 700, 123567);
+    assert_defeat(&defeat(10, 10, 100, 1000, f(p_half + 1)), p_half, 0, 0, 100, 300, 700, 123567);
+
+    // Division vs product distinction: evasion=0, level=5 gives p = 0.35 (0x3fd6_6666_6666_6666).
+    // At draw = (4/5) * p = 0x3fd1_eb85_1eb8_51eb, draw / p = 0x3fe9_9999_9999_9999 < 4/5 -> wounded (1),
+    // whereas a product rewrite would misclassify it as clean (2).
+    // One ULP higher (0x3fd1_eb85_1eb8_51ec) reaches draw / p == 4/5 -> clean (2).
+    let p_m5: u64 = 0x3fd6_6666_6666_6666;
+    let d_prod: u64 = 0x3fd1_eb85_1eb8_51eb;
+    assert_defeat(&defeat(0, 5, 100, 1000, f(d_prod)), p_m5, 1, 1, 0, 150, 850, 1234);
+    assert_defeat(&defeat(0, 5, 100, 1000, f(d_prod + 1)), p_m5, 2, 15, 0, 50, 950, 1234);
+    assert_defeat(&defeat(0, 5, 100, 1000, f(p_m5 - 1)), p_m5, 2, 15, 0, 50, 950, 1234);
+    assert_defeat(&defeat(0, 5, 100, 1000, f(p_m5)), p_m5, 0, 0, 100, 300, 700, 123567);
+
+    // Adjacent bits at floor (0.05) and ceiling (0.95) boundaries.
+    let t80_floor: u64 = 0x3fa4_7ae1_47ae_147c;
+    assert_eq!(defeat(0, 16, 100, 100, f(t80_floor - 1)).outcome, 1);
+    assert_eq!(defeat(0, 16, 100, 100, f(t80_floor)).outcome, 2);
+    assert_eq!(defeat(0, 16, 100, 100, f(p_floor - 1)).outcome, 2);
+    assert_eq!(defeat(0, 16, 100, 100, f(p_floor)).outcome, 0);
+
+    let t80_ceil: u64 = 0x3fe8_51eb_851e_b852;
+    assert_eq!(defeat(15, 0, 100, 100, f(t80_ceil - 1)).outcome, 1);
+    assert_eq!(defeat(15, 0, 100, 100, f(t80_ceil)).outcome, 2);
+    assert_eq!(defeat(15, 0, 100, 100, f(p_ceil - 1)).outcome, 2);
+    assert_eq!(defeat(15, 0, 100, 100, f(p_ceil)).outcome, 0);
+}
+
+#[test]
+fn defeat_gold_hp_traces_and_full_domain() {
+    let p_half: u64 = 0x3fe0_0000_0000_0000;
+    let d_wound = MaybeNan::new(0.1);
+    let d_clean = MaybeNan::new(0.45);
+    let d_ko = MaybeNan::new(0.5);
+
+    // Bunched trace control: all 4 traces (124, 1234, 12567, 123567) are distinct.
+    let t_esc_no_debit = defeat(10, 10, 100, 0, d_clean).trace;
+    let t_esc_debit = defeat(10, 10, 100, 100, d_clean).trace;
+    let t_ko_no_debit = defeat(10, 10, 100, 0, d_ko).trace;
+    let t_ko_debit = defeat(10, 10, 100, 100, d_ko).trace;
+    assert_eq!((t_esc_no_debit, t_esc_debit, t_ko_no_debit, t_ko_debit), (124, 1234, 12567, 123567));
+    assert_ne!(t_esc_no_debit, t_esc_debit);
+    assert_ne!(t_esc_no_debit, t_ko_no_debit);
+    assert_ne!(t_esc_no_debit, t_ko_debit);
+    assert_ne!(t_esc_debit, t_ko_no_debit);
+    assert_ne!(t_esc_debit, t_ko_debit);
+    assert_ne!(t_ko_no_debit, t_ko_debit);
+
+    // Zero-debit vs first positive-debit thresholds across all three loss rates (30%, 15%, 5%).
+    assert_defeat(&defeat(10, 10, 100, 3, d_ko), p_half, 0, 0, 100, 0, 3, 12567);
+    assert_defeat(&defeat(10, 10, 100, 4, d_ko), p_half, 0, 0, 100, 1, 3, 123567);
+
+    assert_defeat(&defeat(10, 10, 100, 6, d_wound), p_half, 1, 1, 0, 0, 6, 124);
+    assert_defeat(&defeat(10, 10, 100, 7, d_wound), p_half, 1, 1, 0, 1, 6, 1234);
+
+    assert_defeat(&defeat(10, 10, 100, 19, d_clean), p_half, 2, 15, 0, 0, 19, 124);
+    assert_defeat(&defeat(10, 10, 100, 20, d_clean), p_half, 2, 15, 0, 1, 19, 1234);
+
+    // Health minimum and clean-escape floor(max_hp * 0.15) transitions.
+    assert_eq!(defeat(10, 10, 1, 0, d_clean).hp, 1);
+    assert_eq!(defeat(10, 10, 6, 0, d_clean).hp, 1);
+    assert_eq!(defeat(10, 10, 7, 0, d_clean).hp, 1);
+    assert_eq!(defeat(10, 10, 13, 0, d_clean).hp, 1);
+    assert_eq!(defeat(10, 10, 14, 0, d_clean).hp, 2);
+    assert_eq!(defeat(10, 10, 1_000_000, 0, d_clean).hp, 150_000);
+    assert_eq!(defeat(10, 10, 1_000_000, 0, d_wound).hp, 1);
+    assert_eq!(defeat(10, 10, 1_000_000, 0, d_ko).hp, 0);
+    assert_eq!(defeat(10, 10, 1_000_000, 0, d_ko).cost, 1_000_000);
+
+    // Contract maximum gold (2_147_483_647).
+    assert_defeat(
+        &defeat(10, 10, 1_000_000, 2_147_483_647, d_ko),
+        p_half,
+        0,
+        0,
+        1_000_000,
+        644_245_094,
+        1_503_238_553,
+        123567,
+    );
+    assert_defeat(
+        &defeat(10, 10, 1_000_000, 2_147_483_647, d_wound),
+        p_half,
+        1,
+        1,
+        0,
+        322_122_547,
+        1_825_361_100,
+        1234,
+    );
+    assert_defeat(
+        &defeat(10, 10, 1_000_000, 2_147_483_647, d_clean),
+        p_half,
+        2,
+        150_000,
+        0,
+        107_374_182,
+        2_040_109_465,
+        1234,
+    );
+
+    // Full-domain totality beyond contract ranges (u32::MAX, 0 max_hp, NaN/Inf draws).
+    assert_defeat(
+        &defeat(u32::MAX, 0, u32::MAX, u32::MAX, d_clean),
+        0x3fee_6666_6666_6666,
+        1,
+        1,
+        0,
+        644_245_094,
+        3_650_722_201,
+        1234,
+    );
+    assert_defeat(
+        &defeat(0, u32::MAX, 0, u32::MAX, d_ko),
+        0x3fa9_9999_9999_999a,
+        0,
+        0,
+        0,
+        1_288_490_188,
+        3_006_477_107,
+        123567,
+    );
+    assert_eq!(defeat(10, 10, 0, 0, d_clean).hp, 1);
+    assert_eq!(defeat(10, 10, 100, 100, MaybeNan::new(f64::NAN)).outcome, 1);
+    assert_eq!(defeat(10, 10, 100, 100, MaybeNan::new(f64::INFINITY)).outcome, 0);
+    assert_eq!(defeat(10, 10, 100, 100, MaybeNan::new(f64::NEG_INFINITY)).outcome, 1);
+}
+
+#[test]
+fn encounter_elapsed_regen_clamping_and_thresholds() {
+    let draw_hit = MaybeNan::new(0.1);
+    let draw_miss = MaybeNan::new(0.5);
+    let p30_bits: u64 = 0x3fd3_3333_3333_3333; // 0.30
+
+    // Backwards time saturates to 0 elapsed -> 0 gain.
+    assert_encounter(&encounter(1, 20, 50, 100_000, 50_000, draw_hit), 20, 3, 0, 1, 20);
+    assert_encounter(&encounter(1, 20, 50, 31_536_000_999, 0, draw_hit), 20, 3, 0, 1, 20);
+    assert_encounter(&encounter(1, 20, 50, u64::MAX, 0, draw_hit), 20, 3, 0, 1, 20);
+
+    // Low HP (cap = 50): 59,999ms gives 0; 60,000ms gives minimum 1;
+    // 119,999ms STILL gives 1 (minimum does NOT repeat per minute);
+    // 120,000ms gives raw 1.0 -> 1; 180,000ms gives raw 1.5 -> 1; 240,000ms gives raw 2.0 -> 2.
+    assert_encounter(&encounter(1, 10, 50, 0, 59_999, draw_hit), 10, 3, 0, 1, 10);
+    assert_encounter(&encounter(1, 10, 50, 0, 60_000, draw_hit), 11, 3, 0, 1, 11);
+    assert_encounter(&encounter(1, 10, 50, 0, 119_999, draw_hit), 11, 3, 0, 1, 11);
+    assert_encounter(&encounter(1, 10, 50, 0, 120_000, draw_hit), 11, 3, 0, 1, 11);
+    assert_encounter(&encounter(1, 10, 50, 0, 180_000, draw_hit), 11, 3, 0, 1, 11);
+    assert_encounter(&encounter(1, 10, 50, 0, 240_000, draw_hit), 12, 3, 0, 1, 12);
+
+    // High HP (cap = 1000): fractional minutes contribute directly (not whole minutes).
+    // 5,999ms -> raw 0.99983... < 1 and elapsed < 1 -> gain 0.
+    // 6,000ms -> raw 1.0 -> gain 1.
+    // 59,999ms -> raw 9.99983... -> gain 9 (would be 0 with whole minutes).
+    // 60,000ms -> raw 10.0 -> gain 10.
+    assert_encounter(&encounter(1, 100, 1000, 0, 5_999, draw_hit), 100, 3, 0, 1, 100);
+    assert_encounter(&encounter(1, 100, 1000, 0, 6_000, draw_hit), 101, 3, 0, 1, 101);
+    assert_encounter(&encounter(1, 100, 1000, 0, 59_999, draw_hit), 109, 3, 0, 1, 109);
+    assert_encounter(&encounter(1, 100, 1000, 0, 60_000, draw_hit), 110, 3, 0, 1, 110);
+
+    // Exact cap = 100 at 59,999ms vs 60,000ms.
+    assert_encounter(&encounter(1, 50, 100, 0, 59_999, draw_hit), 50, 3, 0, 1, 50);
+    assert_encounter(&encounter(1, 50, 100, 0, 60_000, draw_hit), 51, 3, 0, 1, 51);
+
+    // Max contract age (31_536_000_999 ms) with cap = 1_000_000: raw gain exceeds u32::MAX,
+    // clips safely and clamps to cap -> fully healed, status 1, deleted 1, used 0, returned 0.
+    assert_encounter(
+        &encounter(1, 0, 1_000_000, 0, 31_536_000_999, draw_hit),
+        1_000_000,
+        1,
+        1,
+        0,
+        0,
+    );
+    assert_encounter(
+        &encounter(1, 999_999, 1_000_000, 0, 31_536_000_999, draw_miss),
+        1_000_000,
+        1,
+        1,
+        0,
+        0,
+    );
+
+    // Missing row (exists = 0): still computes counterfactual current, status 0, deleted 0, used 0, returned 0.
+    assert_encounter(&encounter(0, 10, 100, 0, 600_000, draw_hit), 20, 0, 0, 0, 0);
+    assert_encounter(&encounter(0, 100, 100, 0, 0, draw_hit), 100, 0, 0, 0, 0);
+
+    // Existing row already at full HP: status 1, deleted 1, used 0, returned 0.
+    assert_encounter(&encounter(1, 100, 100, 0, 0, draw_hit), 100, 1, 1, 0, 0);
+
+    // Exact 0.30 boundary and adjacent ULPs:
+    // draw <= 0.30 -> status 3 (re-encounter, returned = current);
+    // draw > 0.30 -> status 2 (leave persisted, returned = 0).
+    assert_encounter(&encounter(1, 40, 100, 0, 60_000, f(p30_bits - 1)), 41, 3, 0, 1, 41);
+    assert_encounter(&encounter(1, 40, 100, 0, 60_000, f(p30_bits)), 41, 3, 0, 1, 41);
+    assert_encounter(&encounter(1, 40, 100, 0, 60_000, f(p30_bits + 1)), 41, 2, 0, 1, 0);
+
+    // Full-domain totality checks (u32::MAX cap/saved, u64::MAX now, NaN draw).
+    assert_encounter(&encounter(1, u32::MAX, u32::MAX, 0, u64::MAX, draw_hit), u32::MAX, 1, 1, 0, 0);
+    assert_encounter(&encounter(1, 0, u32::MAX, 0, 60_000, MaybeNan::new(f64::NAN)), 42_949_672, 3, 0, 1, 42_949_672);
+}
+
+#[test]
+fn coupled_defeat_and_persisted_enemy_reads() {
+    let p30_bits: u64 = 0x3fd3_3333_3333_3333;
+    // Shared draw tape:
+    // 0: player defeat draw (0.45 < 0.50, 0.45 / 0.50 = 0.90 >= 0.80 -> clean escape)
+    // 1: re-encounter miss (0.30 + 1 ULP)
+    // 2: re-encounter exact tie (0.30)
+    // 3: re-encounter hit (0.05) — must remain unconsumed when row is missing or healed!
+    let tape: [MaybeNan<f64>; 4] = [
+        MaybeNan::new(0.45),
+        f(p30_bits + 1),
+        f(p30_bits),
+        MaybeNan::new(0.05),
+    ];
+    let mut cursor: usize = 0;
+
+    // Synthetic persisted-enemy storage slot.
+    let mut exists: u32 = 0;
+    let mut saved: u32 = 0;
+    let mut cap: u32 = 50;
+    let mut injury: u64 = 0;
+
+    // 1. Read while no row exists: computes counterfactual current=8 without consuming tape[0].
+    let r_empty = encounter(exists, saved, cap, injury, 1_000_000, tape[cursor]);
+    assert_encounter(&r_empty, 8, 0, 0, 0, 0);
+    cursor += r_empty.used as usize;
+    assert_eq!(cursor, 0);
+
+    // 2. Player escapes combat (consumes tape[0]), saving a new injured enemy (saved=10, cap=50, t=1_000_000).
+    let d = defeat(10, 10, 100, 500, tape[cursor]);
+    assert_defeat(&d, 0x3fe0_0000_0000_0000, 2, 15, 0, 25, 475, 1234);
+    cursor += 1;
+    exists = 1;
+    saved = 10;
+    cap = 50;
+    injury = 1_000_000;
+
+    // 3. First read at +60,000ms with tape[1] (0.30 + 1 ULP): current=11, status=2 (miss),
+    // consumes 1 draw; row is NOT mutated (saved stays 10, injury stays 1_000_000).
+    let r1 = encounter(exists, saved, cap, injury, 1_060_000, tape[cursor]);
+    assert_encounter(&r1, 11, 2, 0, 1, 0);
+    cursor += r1.used as usize;
+    assert_eq!(cursor, 2);
+
+    // 4. Second read on the SAME injury at +119,999ms with tape[2] (exact 0.30):
+    // because saved and injury were NOT updated by r1, elapsed is 119,999ms (raw 0.99999 < 1),
+    // so current is STILL 11 (minimum 1 does not compound across reads) and tie triggers status=3.
+    let r2 = encounter(exists, saved, cap, injury, 1_119_999, tape[cursor]);
+    assert_encounter(&r2, 11, 3, 0, 1, 11);
+    cursor += r2.used as usize;
+    assert_eq!(cursor, 3);
+
+    // 5. Overwrite existing injury with a fresher, nearly-full injury (saved=49, injury=2_000_000).
+    // Read at 2_060_000ms heals to 50 == cap -> status=1, deleted=1, used=0!
+    // Synthetic storage deletes the row and tape[3] stays unconsumed.
+    saved = 49;
+    injury = 2_000_000;
+    let r3 = encounter(exists, saved, cap, injury, 2_060_000, tape[cursor]);
+    assert_encounter(&r3, 50, 1, 1, 0, 0);
+    cursor += r3.used as usize;
+    if r3.deleted == 1 {
+        exists = 0;
+    }
+    assert_eq!((cursor, exists), (3, 0));
+
+    // 6. Read after deletion sees missing row -> status=0, used=0, tape[3] still unconsumed.
+    let r4 = encounter(exists, saved, cap, injury, 2_120_000, tape[cursor]);
+    assert_encounter(&r4, 50, 0, 0, 0, 0);
+    cursor += r4.used as usize;
+    assert_eq!(cursor, 3);
+
+    // 7. A hypothetical pre-existing full-health row is deleted without taking tape[3].
+    // The service's separate full-health save path deletes the row at save time.
+    exists = 1;
+    saved = 50;
+    injury = 3_000_000;
+    let r5 = encounter(exists, saved, cap, injury, 3_000_000, tape[cursor]);
+    assert_encounter(&r5, 50, 1, 1, 0, 0);
+    cursor += r5.used as usize;
+    assert_eq!(cursor, 3);
+}
+
+#[test]
+fn score_exact_binary64_bits_and_extremes() {
+    // Zero inputs.
+    assert_eq!(score(0, 0, 0, 0).to_bits(), 0x0000_0000_0000_0000);
+
+    // Individual weights.
+    assert_eq!(score(1, 0, 0, 0).to_bits(), 0x3ff0_0000_0000_0000); // 1.0
+    assert_eq!(score(0, 1, 0, 0).to_bits(), 0x3ff0_0000_0000_0000); // 1.0
+    assert_eq!(score(0, 0, 1, 0).to_bits(), 0x3fec_cccc_cccc_cccd); // 0.9
+    assert_eq!(score(0, 0, 0, 1).to_bits(), 0x4024_0000_0000_0000); // 10.0
+
+    // Mixed non-integer scores with exact binary64 bits.
+    assert_eq!(score(1, 1, 3, 1).to_bits(), 0x402d_6666_6666_6666); // 14.7
+    assert_eq!(score(100, 50, 33, 7).to_bits(), 0x406f_3666_6666_6666); // 249.7
+    assert_eq!(score(1_000_000, 250_000, 333_333, 999).to_bits(), 0x4137_cdb5_b333_3333);
+    assert_eq!(score(123_456, 789_012, 34_567, 890).to_bits(), 0x412d_113c_9999_999a);
+
+    // All u32::MAX inputs.
+    assert_eq!(
+        score(u32::MAX, u32::MAX, u32::MAX, u32::MAX).to_bits(),
+        0x4229_cccc_ccb3_0000
+    );
+}

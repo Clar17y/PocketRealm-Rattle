@@ -1,0 +1,158 @@
+//! Player defeat, persisted-enemy and contribution score grids.
+use core::num::MaybeNan;
+use escape::{defeat, encounter, score, Defeat};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    evasion: u32,
+    level: u32,
+    hp: u32,
+    gold: u32,
+    draw: MaybeNan<f64>,
+}
+
+fn unit(value: &str) -> MaybeNan<f64> {
+    let bits = value.parse::<u64>().unwrap();
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let evasion = fields.next().unwrap().parse::<u32>().unwrap();
+    let level = fields.next().unwrap().parse::<u32>().unwrap();
+    let hp = fields.next().unwrap().parse::<u32>().unwrap();
+    let gold = fields.next().unwrap().parse::<u32>().unwrap();
+    let draw = unit(fields.next().unwrap());
+    assert!(fields.next().is_none());
+    assert!(evasion <= 1_000_000 && level <= 1_000_000 && hp >= 1 && hp <= 1_000_000);
+    assert!(gold <= 2_147_483_647);
+    Request { evasion, level, hp, gold, draw }
+}
+
+fn compute(r: &Request) -> Defeat {
+    defeat(r.evasion, r.level, r.hp, r.gold, r.draw)
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Defeat) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, r.chance.to_bits(), r.outcome,
+        r.hp, r.cost, r.lost, r.remaining, r.trace)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "defeat" {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "enemy" => {
+                let exists = fields.next().unwrap().parse::<u32>().unwrap();
+                let saved = fields.next().unwrap().parse::<u32>().unwrap();
+                let cap = fields.next().unwrap().parse::<u32>().unwrap();
+                let injury = fields.next().unwrap().parse::<u64>().unwrap();
+                let now = fields.next().unwrap().parse::<u64>().unwrap();
+                let draw = unit(fields.next().unwrap());
+                assert!(exists <= 1 && saved <= cap && cap > 0 && cap <= 1_000_000);
+                assert!(injury <= 31_536_000_999 && now <= 31_536_000_999);
+                let result = encounter(exists, saved, cap, injury, now, draw);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}", id, result.current, result.status,
+                    result.deleted, result.used, result.returned)?;
+            }
+            "score" => {
+                let damage = fields.next().unwrap().parse::<u32>().unwrap();
+                let healing = fields.next().unwrap().parse::<u32>().unwrap();
+                let absorbed = fields.next().unwrap().parse::<u32>().unwrap();
+                let rounds = fields.next().unwrap().parse::<u32>().unwrap();
+                writeln!(out, "{}\t{}", id, score(damage, healing, absorbed, rounds).to_bits())?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+        assert!(fields.next().is_none());
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Defeat]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn checksum(output: &[Defeat]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        let bits = r.chance.to_bits();
+        sum = sum.wrapping_add((bits >> 32) ^ (bits & 0xffff_ffff))
+            .wrapping_add(r.outcome as u64).wrapping_add(r.hp as u64)
+            .wrapping_add(r.cost as u64).wrapping_add(r.lost as u64)
+            .wrapping_add(r.remaining as u64).wrapping_add(r.trace as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(200_000);
+    for (i, line) in BufReader::new(File::open("defeat.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 200_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        let zero: MaybeNan<f64> = MaybeNan::new(0.0);
+        output.push(Defeat {
+            chance: zero, outcome: 0, hp: 0, cost: 0, lost: 0, remaining: 0, trace: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("defeat.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

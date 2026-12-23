@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 55 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Bounded | 60 | A checked rule covers the stated numerical behavior on a declared domain. |
 | Partial | 4 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 1 | A fixture checks behavior without a separate numeric proof. |
-| Open | 78 | No dedicated port is recorded for this name. |
+| Open | 73 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -19,7 +19,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 |---|---|---|---|
 | [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | Open | `calculatePayout`, `generateSpinResult`, `getNumberColor`, `isWinningBet`, `validateBet` | — |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | Open | `DEFEND_FALLBACK`, `resolveAction`, `resolveInteraction` | — |
-| [combat/bossContribution.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossContribution.ts) | Open | `calculateContributionScore` | — |
+| [combat/bossContribution.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossContribution.ts) | [Bounded](../escape/README.md) | `calculateContributionScore` | Four u32 counts, preserving binary64 operation order. Excludes distribution of loot. |
 | [combat/bossRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossRoundResolver.ts) | Open | `resolveBossRound` | — |
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | Open | `applyResourceCosts`, `resolveParticipantActions`, `resolveSupportiveActions` | — |
 | [combat/conditionEvaluator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/conditionEvaluator.ts) | Open | `evaluateCondition` | — |
@@ -27,7 +27,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/damageCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts) | [Partial](../raid/README.md) | `calculateFinalDamage` | Physical damage field only, raw 1–1,024, defence 0–1,024, default critical multiplier. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | Open | `applyMobPrefix`, `generatePrefixSpells`, `rollMobPrefix` | — |
 | [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | Open | `buildMobActionDefinitions`, `mobToTemplate`, `mobToTemplateCombatant` | — |
-| [combat/persistedMobRegen.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/persistedMobRegen.ts) | Open | `calculatePersistedMobHp` | — |
+| [combat/persistedMobRegen.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/persistedMobRegen.ts) | [Bounded](../escape/README.md) | `calculatePersistedMobHp` | Bounded damage and read times, fractional minutes and HP cap. |
 | [combat/raidRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidRoundResolver.ts) | [Partial](../raid/README.md) | `resolveRaidRound` | One recorded one-on-one configuration. No general action, targeting or effect engine. |
 | [combat/templateCombatEngine.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/templateCombatEngine.ts) | Open | `isMagicDot`, `isStatDebuff`, `runTemplateCombat` | — |
 | [combat/threatSystem.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/threatSystem.ts) | Open | `addDamageThreat`, `addHealThreat`, `applyTaunt`, `getSingleTarget`, `initThreatTable`, `tickTaunts` | — |
@@ -44,7 +44,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [exploration/roomGenerator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/roomGenerator.ts) | Open | `generateRoomAssignments` | — |
 | [exploration/zoneExitScaling.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/zoneExitScaling.ts) | Open | `getScaledZoneExitChance` | — |
 | [gathering/gatheringCrit.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/gathering/gatheringCrit.ts) | [Bounded](../rolls/README.md) | `calculateGemCritChance`, `rollGemCrit`, `rollGemCritBatch` | Resolved luck, fixed entitlement factors and complete random inputs. |
-| [hp/fleeMechanics.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/hp/fleeMechanics.ts) | Open | `calculateFleeChance`, `calculateFleeResult`, `determineFleeOutcome` | — |
+| [hp/fleeMechanics.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/hp/fleeMechanics.ts) | [Bounded](../escape/README.md) | `calculateFleeChance`, `calculateFleeResult`, `determineFleeOutcome` | PvE escape, bounded HP and gold, recorded roll and helper trace. The PvP path differs. |
 | [hp/hpCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/hp/hpCalculator.ts) | [Bounded](../resources/README.md) | `calculateCurrentHp`, `calculateHealPerTurn`, `calculateMaxHp`, `calculateRecoveryCost`, `calculateRecoveryExitHp`, `calculateRegenPerSecond`, `calculateRestHealing` | HP rate, bounded clock, recovery and rest arithmetic. |
 | [inventory/inventoryCapacity.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/inventory/inventoryCapacity.ts) | [Bounded](../inventory/README.md) | `getBackpackSlots`, `getInventoryCapacity` | Resolved tier, rarity, belt bonus and entitlement. Slot counting is external. |
 | [inventory/sellPrice.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/inventory/sellPrice.ts) | [Bounded](../sales/README.md) | `calculateSellPrice` | Item value, rarity and durability in the sale contract. |

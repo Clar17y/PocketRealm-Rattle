@@ -17,6 +17,7 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Gathering and crafting rolls](rolls/README.md) | A critical craft samples a bonus it discards. Keeping those draws matters when replaying the next item. |
 | [Equipment drops and forging](rarity/README.md) | The buff a forge response names can differ from what the service consumes. [Report and timings](rarity/results/REPORT.md) |
 | [Equipment bonuses](bonuses/README.md) | Repeated picks stack. Reordering their addition can change the stored bits. [Report and timings](bonuses/results/REPORT.md) |
+| [After combat](escape/README.md) | A one-HP rounding difference can consume another enemy draw. [Report and timings](escape/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

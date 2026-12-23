@@ -1,0 +1,118 @@
+{
+  "coverage": {
+    "defeat": 200000,
+    "enemy": 120000,
+    "score": 100000,
+    "healing": 290271,
+    "edge": 2
+  },
+  "mismatches": 0,
+  "product": 252,
+  "mixed_product": 0,
+  "witnesses": {
+    "no-deficit": {
+      "grid": "defeat",
+      "row": 1,
+      "expected": 4587366580439587226,
+      "changed": 4602678819172646912
+    },
+    "always-debit": {
+      "grid": "defeat",
+      "row": 1,
+      "expected": 124,
+      "changed": 1234
+    },
+    "escape-tie": {
+      "grid": "defeat",
+      "row": 6,
+      "expected": 0,
+      "changed": 2
+    },
+    "free-knockout": {
+      "grid": "defeat",
+      "row": 6,
+      "expected": 1,
+      "changed": 0
+    },
+    "minor-wound": {
+      "grid": "defeat",
+      "row": 33,
+      "expected": 1,
+      "changed": 0
+    },
+    "product": {
+      "grid": "defeat",
+      "row": 47883,
+      "expected": 1,
+      "changed": 2
+    },
+    "no-minimum": {
+      "grid": "enemy",
+      "row": 10,
+      "expected": 1,
+      "changed": 0
+    },
+    "draw-on-delete": {
+      "grid": "enemy",
+      "row": 100,
+      "expected": 0,
+      "changed": 1
+    },
+    "skip-tie": {
+      "grid": "enemy",
+      "row": 127,
+      "expected": 3,
+      "changed": 2
+    },
+    "truncate": {
+      "grid": "enemy",
+      "row": 9009,
+      "expected": 1,
+      "changed": 0
+    },
+    "full-absorb": {
+      "grid": "score",
+      "row": 11,
+      "expected": 4606281698874543309,
+      "changed": 4607182418800017408
+    },
+    "rearrange-gain": {
+      "grid": "healing",
+      "row": 128,
+      "expected": 15,
+      "changed": 14
+    }
+  },
+  "exact": {
+    "targets": 96757,
+    "missed": 2087,
+    "before": 0,
+    "after": 0
+  },
+  "whole_minutes": 44359,
+  "rational_hp": 0,
+  "score_once": 287,
+  "examples": {
+    "product": {
+      "row": 47883,
+      "actual": 1,
+      "changed": 2
+    },
+    "minutes": {
+      "row": 9009,
+      "actual": 1,
+      "changed": 0
+    },
+    "score": {
+      "row": 10647,
+      "actual": 4754726950252262196,
+      "changed": 4754726950252262195
+    },
+    "healing": {
+      "row": 3038,
+      "saved": 28,
+      "cap": 105,
+      "now": 4400000
+    }
+  }
+}

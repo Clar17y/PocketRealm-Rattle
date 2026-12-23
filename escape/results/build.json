@@ -1,0 +1,24 @@
+{
+  "initial_kernel_commit": "4c9ec9e93955a86e99071cab144c615c3db3afb0",
+  "simplification_commit": "50c3a78088719d9e47dce87975b98aedb5cb3a29",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 432.192,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 85.093,
+  "initial_library_s": 21.22,
+  "initial_tests_s": 20.74,
+  "initial_failure": "Incorrect counterfactual HP in a missing-row test",
+  "corrected_library_s": 14.48,
+  "corrected_tests_s": 17.88,
+  "final_library_s": 15.9,
+  "final_tests_s": 17.95,
+  "link_s": 18.87,
+  "link_process_peak_kib": 1373332,
+  "final_action_us": {
+    "library_theorem": 3376555,
+    "tests_theorem": 4077552,
+    "verdict": 5254594
+  },
+  "kernel_sha256": "8ee501115fb90c1b9c0d8eae2843a27d21b3ac9f74ec88ed0ba87c26d500282b",
+  "binary_sha256": "f8031cc82f4975c2dbbc5422d60a6598c6b07bb93cb1697a314c5eebc86c2191"
+}
