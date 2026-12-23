@@ -70,8 +70,9 @@ fn width(xs: &[u16]) -> usize
 }
 
 #[total]
-fn at(xs: &[u16], i: usize) -> u16
+pub fn at(xs: &[u16], i: usize) -> u16
     ensures exact { result ≡ specs.at xs.now i }
+    ensures nonzero_in_bounds { 0 < result → i < length xs.now }
 {
     if i < xs.len() {
         xs[i]

@@ -1,7 +1,7 @@
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 
-ghost { use Rattle.numerals.specs as N };
+use numerals::at;
 
 #[cfg(test)]
 mod tests;
@@ -20,18 +20,6 @@ pub fn stake(raw: u64) -> u32
         } else {
             0
         }
-    } else {
-        0
-    }
-}
-
-#[total]
-fn at(xs: &[u16], i: usize) -> u16
-    ensures exact { result ≡ N.at xs.now i }
-    ensures nonzero_in_bounds { 0 < result → i < length xs.now }
-{
-    if i < xs.len() {
-        xs[i]
     } else {
         0
     }
@@ -274,6 +262,12 @@ pub fn validate(kind: u32, raw: u64, xs: &[u16]) -> u32
     ensures bound { result ≤ 10 }
 {
     let amount = stake(raw);
+    if amount == 0 {
+        return 1;
+    }
+    if amount > 1000 {
+        return 2;
+    }
     let (shape, a, b, c, d) = decode(kind, xs);
     roulette::validate(kind, amount, 1, shape, a, b, c, d)
 }
