@@ -1,0 +1,100 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+-- Digits in base 16, least significant first. Only positive bases insert a digit.
+abbrev pub prepend : ℕ → ℕ → ℕ → ℕ
+prepend base key rest = cond (ltb 0 base) (key + 16 * rest) rest
+
+abbrev pub offense : ℕ → ℕ → ℕ → ℕ → ℕ
+offense a m r tail =
+    cond (ltb 0 (a + m + r)) (prepend a 1 (prepend m 2 (prepend r 3 tail))) (801 + 4096 * tail)
+
+abbrev pub defense : ℕ → ℕ → ℕ
+defense armor health =
+    cond (ltb 0 (armor + health)) (prepend armor 4 (prepend health 5 2166)) (84 + 256 * 2166)
+
+-- off_hand, head, chest, legs, boots, gloves, neck, belt, ring, charm, backpack
+abbrev pub fixed : ℕ → ℕ
+fixed slot =
+    cond (ltb slot 3) 546452 (cond (ltb slot 4) 554388 (cond (ltb slot 5) 34196
+    (cond (ltb slot 6) 550292 (cond (ltb slot 7) 35142 (cond (ltb slot 8) 531322
+    (cond (ltb slot 9) 1925 (cond (ltb slot 10) 820628 (cond (ltb slot 11) 440952
+    (cond (ltb slot 12) 6006392 140)))))))))
+
+abbrev pub pool : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+pool kind slot a m r armor health =
+    cond (ltb kind 1) 0 (cond (ltb slot 1)
+        (cond (ltb kind 2) (offense a m r 2166) (defense armor health))
+        (cond (ltb slot 2) (offense a m r 34746) (fixed slot)))
+
+abbrev pub width : ℕ → ℕ
+width code =
+    cond (ltb code 1) 0 (cond (ltb code 16) 1 (cond (ltb code 256) 2
+    (cond (ltb code 4096) 3 (cond (ltb code 65536) 4 (cond (ltb code 1048576) 5
+    (cond (ltb code 16777216) 6 7))))))
+
+abbrev pub count : ℕ → ℕ → ℕ
+count code tier = cond (ltb 0 code) tier 0
+
+abbrev pub used : ℕ → ℕ → ℕ
+used n supplied = cond (ltb 0 supplied) 0 (2 * n)
+
+abbrev pub unit : ℕ → Float → Float
+unit supplied draw = cond (ltb 0 supplied) (least (frac 999999999 1000000000) draw) draw
+
+abbrev pub divisor : ℕ → ℕ
+divisor i = cond (ltb i 1) 1 (cond (ltb i 2) 16 (cond (ltb i 3) 256 (cond (ltb i 4) 4096
+    (cond (ltb i 5) 65536 (cond (ltb i 6) 1048576 16777216)))))
+
+abbrev pub index : ℕ → ℕ → Float → ℕ
+index code supplied draw =
+    float_as_unsigned 32 (mul binary64 (unit supplied draw) (fp (width code)))
+
+abbrev pub selected : ℕ → ℕ → ℕ → ℕ → Float → ℕ
+selected code n position supplied draw =
+    cond (ltb position n) ((code / divisor (index code supplied draw)) % 16) 0
+
+abbrev pub base : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+base key a m r armor health dodge accuracy luck magic slots =
+    cond (ltb key 1) 0 (cond (ltb key 2) a (cond (ltb key 3) m (cond (ltb key 4) r
+    (cond (ltb key 5) armor (cond (ltb key 6) health (cond (ltb key 7) dodge (cond (ltb key 8) accuracy
+    (cond (ltb key 9) luck (cond (ltb key 10) magic (cond (ltb key 12) 0 slots))))))))))
+
+abbrev pub interpolate : Float → Float → Float → Float
+interpolate low high u = add binary64 low (mul binary64 u (sub binary64 high low))
+
+abbrev pub hundredths : Float → Float → Float → Float
+hundredths low high u = div binary64
+    (to_whole ties_away binary64 (mul binary64 (interpolate low high u) (fp 100))) (fp 100)
+
+abbrev pub scaled : ℕ → Float → Float
+scaled value u = greatest (fp 1) (to_whole ties_away binary64
+    (mul binary64 (fp value) (interpolate (frac 1 10) (frac 3 10) u)))
+
+abbrev pub amount : ℕ → ℕ → ℕ → Float → Float
+amount key value supplied draw =
+    let u = unit supplied draw in
+    cond (ltb key 1) (fp 0) (cond (ltb key 10) (scaled value u)
+        (cond (ltb key 11) (hundredths (frac 3 100) (frac 1 20) u)
+        (cond (ltb key 12) (hundredths (frac 1 10) (frac 1 5) u) (scaled value u))))
+
+abbrev pub credit : ℕ → ℕ → Float → Float → Float
+credit key picked value prior =
+    cond (ltb key picked) prior (cond (ltb picked key) prior (add binary64 prior value))
+
+abbrev pub total : ℕ → ℕ → Float → ℕ → Float → ℕ → Float → ℕ → Float → Float
+total key s0 v0 s1 v1 s2 v2 s3 v3 =
+    credit key s3 v3 (credit key s2 v2 (credit key s1 v1 (credit key s0 v0 (fp 0))))
