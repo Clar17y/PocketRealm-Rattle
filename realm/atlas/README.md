@@ -38,7 +38,7 @@ This release lets you discover and abandon sites throughout the world. Only [For
 
 ## Reproduce
 
-Use Python 3.11 or later for the offline checks. Check source bytes at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/b5f69ae77b34866df65746552808f305976a58d4). On later revisions omit `--verify-sources` to read the saved evidence without comparing current files.
+Use Python 3.11 or later for the offline checks. Check source bytes at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/1f359992749011d7d0da8340e67ca6b1722716f0). On later revisions omit `--verify-sources` to read the saved evidence without comparing current files.
 
 ```sh
 python3 -B realm/atlas/results/check.py --verify-sources
