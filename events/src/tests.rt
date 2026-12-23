@@ -1,0 +1,317 @@
+use core::num::MaybeNan;
+use super::{Mob, Plan, applies, cost, fold, gather, mob};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn encode(tag: u32, pct: u32) -> u32
+    requires { tag ≤ 1000 × pct ≤ 1000 }
+{
+    tag * 1001 + pct
+}
+
+fn assert_mob(m: &Mob, same: u32, hp: u32, low: u32, high: u32) {
+    assert_eq!(m.same, same);
+    assert_eq!(m.hp, hp);
+    assert_eq!(m.low, low);
+    assert_eq!(m.high, high);
+}
+
+fn assert_plan(
+    p: &Plan,
+    unit_cost: u32,
+    actions: u32,
+    status: u32,
+    spent: u64,
+    unclamped: u32,
+    raw: u32,
+    quantity: u32,
+    remaining: u32,
+    excess: u32,
+    depleted: u32,
+) {
+    assert_eq!(p.unit_cost, unit_cost);
+    assert_eq!(p.actions, actions);
+    assert_eq!(p.status, status);
+    assert_eq!(p.spent, spent);
+    assert_eq!(p.unclamped, unclamped);
+    assert_eq!(p.raw, raw);
+    assert_eq!(p.quantity, quantity);
+    assert_eq!(p.remaining, remaining);
+    assert_eq!(p.excess, excess);
+    assert_eq!(p.depleted, depleted);
+}
+
+#[test]
+fn applies_target_priority_and_boundaries() {
+    // Untargeted global event applies everywhere.
+    assert_eq!(applies(0, 0, 0, 0), 1);
+    assert_eq!(applies(0, 0, 5, 0), 1);
+    assert_eq!(applies(0, 0, 0, 9), 1);
+    assert_eq!(applies(0, 0, 65535, 65535), 1);
+
+    // Family target with family context: family equality decides even when resource disagrees.
+    assert_eq!(applies(4, 0, 4, 0), 1);
+    assert_eq!(applies(4, 0, 5, 0), 0);
+    assert_eq!(applies(4, 10, 4, 99), 1);
+    assert_eq!(applies(4, 10, 5, 10), 0);
+    assert_eq!(applies(4, 10, 4, 0), 1);
+
+    // Family target without family context falls back to resource match.
+    assert_eq!(applies(4, 0, 0, 0), 0);
+    assert_eq!(applies(4, 0, 0, 10), 0);
+    assert_eq!(applies(4, 10, 0, 10), 1);
+    assert_eq!(applies(4, 10, 0, 11), 0);
+    assert_eq!(applies(4, 10, 0, 0), 0);
+
+    // Resource-only target checks resource regardless of family context.
+    assert_eq!(applies(0, 10, 0, 10), 1);
+    assert_eq!(applies(0, 10, 4, 10), 1);
+    assert_eq!(applies(0, 10, 4, 11), 0);
+    assert_eq!(applies(0, 10, 4, 0), 0);
+
+    // Domain max and full u32 extremes.
+    assert_eq!(applies(65535, 65535, 65535, 1), 1);
+    assert_eq!(applies(65535, 65535, 65534, 65535), 0);
+    assert_eq!(applies(u32::MAX, 1, u32::MAX, 2), 1);
+    assert_eq!(applies(0, u32::MAX, 0, u32::MAX), 1);
+}
+
+#[test]
+fn fold_empty_unknown_identity_and_decrease_clamping() {
+    let empty: [u32; 0] = [];
+    assert_eq!(fold(0, &empty).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(1, &empty).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(2, &empty).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(3, &empty).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(4, &empty).to_bits(), 0x3ff0_0000_0000_0000);
+
+    // Rejected (0), unknown tags, and max u32 code leave multiplier at 1.0.
+    let unknown = [0u32, encode(11, 50), encode(100, 25), u32::MAX];
+    assert_eq!(fold(0, &unknown).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(1, &unknown).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(2, &unknown).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(3, &unknown).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(fold(4, &unknown).to_bits(), 0x3ff0_0000_0000_0000);
+
+    // Zero-percent increase and decrease are neutral identities.
+    let neutral = [encode(9, 0), encode(10, 0)];
+    assert_eq!(fold(4, &neutral).to_bits(), 0x3ff0_0000_0000_0000);
+
+    // Decrease clamping at 0.1: 89% stays 0.10999999999999999, 90%..1000% clamp to 0.1.
+    let d89 = [encode(10, 89)];
+    assert_eq!(fold(4, &d89).to_bits(), 0x3fbc_28f5_c28f_5c28);
+
+    let d90 = [encode(10, 90)];
+    let d95 = [encode(10, 95)];
+    let d100 = [encode(10, 100)];
+    let d250 = [encode(10, 250)];
+    let d1000 = [encode(10, 1000)];
+    assert_eq!(fold(4, &d90).to_bits(), 0x3fb9_9999_9999_999a);
+    assert_eq!(fold(4, &d95).to_bits(), 0x3fb9_9999_9999_999a);
+    assert_eq!(fold(4, &d100).to_bits(), 0x3fb9_9999_9999_999a);
+    assert_eq!(fold(4, &d250).to_bits(), 0x3fb9_9999_9999_999a);
+    assert_eq!(fold(4, &d1000).to_bits(), 0x3fb9_9999_9999_999a);
+}
+
+#[test]
+fn fold_all_five_channels_and_order_sensitivity() {
+    let mixed = [
+        encode(1, 25),
+        encode(2, 10),
+        encode(3, 50),
+        encode(4, 20),
+        encode(5, 100),
+        encode(6, 50),
+        encode(7, 15),
+        encode(8, 5),
+        encode(9, 40),
+        encode(10, 30),
+    ];
+    // Channel 0 (damage): 1.25 * 0.9 = 1.125
+    assert_eq!(fold(0, &mixed).to_bits(), 0x3ff2_0000_0000_0000);
+    // Channel 1 (HP): 1.5 * 0.8 = 1.2000000000000002
+    assert_eq!(fold(1, &mixed).to_bits(), 0x3ff3_3333_3333_3334);
+    // Channel 2 (spawn): 2.0 * 0.5 = 1.0
+    assert_eq!(fold(2, &mixed).to_bits(), 0x3ff0_0000_0000_0000);
+    // Channel 3 (drop): 1.15 * 0.95 = 1.0924999999999998
+    assert_eq!(fold(3, &mixed).to_bits(), 0x3ff1_7ae1_47ae_147a);
+    // Channel 4 (yield): 1.4 * 0.7 = 0.9799999999999999
+    assert_eq!(fold(4, &mixed).to_bits(), 0x3fef_5c28_f5c2_8f5b);
+
+    // Order sensitivity in binary64: (1 * 1.15 * 1.35 * 0.75) differs by 1 ULP from reversed order.
+    let a = encode(9, 15);
+    let b = encode(9, 35);
+    let c = encode(10, 25);
+    let forward = [a, b, c];
+    let reversed = [c, b, a];
+    let rotated = [b, c, a];
+    assert_eq!(fold(4, &forward).to_bits(), 0x3ff2_a147_ae14_7ae1);
+    assert_eq!(fold(4, &reversed).to_bits(), 0x3ff2_a147_ae14_7ae2);
+    assert_eq!(fold(4, &rotated).to_bits(), 0x3ff2_a147_ae14_7ae2);
+    assert_ne!(fold(4, &forward).to_bits(), fold(4, &reversed).to_bits());
+
+    // Second order-sensitive triple: +10%, +20%, -30%.
+    let p1 = [encode(9, 10), encode(9, 20), encode(10, 30)];
+    let p2 = [encode(10, 30), encode(9, 20), encode(9, 10)];
+    assert_eq!(fold(4, &p1).to_bits(), 0x3fed_9168_72b0_20c4);
+    assert_eq!(fold(4, &p2).to_bits(), 0x3fed_9168_72b0_20c5);
+}
+
+#[test]
+fn mob_identity_zero_floor_clamping_ties_and_scaling() {
+    let one = MaybeNan::new(1.0);
+
+    // Neutral identity: returns inputs unchanged including zeros.
+    assert_mob(&mob(0, 0, 0, one, one), 1, 0, 0, 0);
+    assert_mob(&mob(120, 0, 15, one, one), 1, 120, 0, 15);
+    assert_mob(&mob(1_000_000, 500_000, 1_000_000, one, one), 1, 1_000_000, 500_000, 1_000_000);
+
+    // Non-identity when only one multiplier differs from 1.0: zeros become floored to 1!
+    assert_mob(&mob(100, 0, 0, MaybeNan::new(1.5), one), 0, 150, 1, 1);
+    assert_mob(&mob(0, 10, 20, one, MaybeNan::new(1.5)), 0, 1, 15, 30);
+
+    // Adjacent ULPs around 1.0 clear the identity flag.
+    let one_minus = f(0x3fef_ffff_ffff_ffff);
+    let one_plus = f(0x3ff0_0000_0000_0001);
+    assert_mob(&mob(0, 0, 0, one_minus, one), 0, 1, 1, 1);
+    assert_mob(&mob(0, 0, 0, one, one_plus), 0, 1, 1, 1);
+
+    // Minimum multiplier floor at 0.1 (including 0.0 and 0.01).
+    assert_mob(&mob(100, 50, 15, MaybeNan::new(0.0), MaybeNan::new(0.01)), 0, 10, 5, 2);
+    assert_mob(&mob(4, 5, 15, MaybeNan::new(0.05), MaybeNan::new(0.09)), 0, 1, 1, 2);
+
+    // Positive half ties round up (ties away from zero, not ties-to-even).
+    // 1 * 1.5 = 1.5 -> 2; 2 * 1.25 = 2.5 -> 3; 3 * 1.5 = 4.5 -> 5.
+    assert_mob(&mob(1, 2, 3, MaybeNan::new(1.5), MaybeNan::new(1.25)), 0, 2, 3, 4);
+    assert_mob(&mob(3, 1, 3, MaybeNan::new(1.5), MaybeNan::new(1.5)), 0, 5, 2, 5);
+
+    // High multiplier at domain max: 1_000_000 * 16 = 16_000_000.
+    let sixteen = MaybeNan::new(16.0);
+    assert_mob(&mob(1_000_000, 500_000, 1_000_000, sixteen, sixteen), 0, 16_000_000, 8_000_000, 16_000_000);
+}
+
+#[test]
+fn cost_neutral_penalty_and_threshold_ulps() {
+    // At or above 1.0: exact 30.0.
+    assert_eq!(cost(MaybeNan::new(1.0)).to_bits(), 0x403e_0000_0000_0000);
+    assert_eq!(cost(f(0x3ff0_0000_0000_0001)).to_bits(), 0x403e_0000_0000_0000);
+    assert_eq!(cost(MaybeNan::new(1.5)).to_bits(), 0x403e_0000_0000_0000);
+    assert_eq!(cost(MaybeNan::new(16.0)).to_bits(), 0x403e_0000_0000_0000);
+
+    // Just below 1.0 (1 - ULP): 30 / (1 - ulp) = 30.000000000000004 -> ceil = 31.0.
+    assert_eq!(cost(f(0x3fef_ffff_ffff_ffff)).to_bits(), 0x403f_0000_0000_0000);
+
+    // Penalties below 1.0: exact and rounded-up ceilings.
+    assert_eq!(cost(MaybeNan::new(0.9)).to_bits(), 0x4041_0000_0000_0000); // 34
+    assert_eq!(cost(MaybeNan::new(0.7)).to_bits(), 0x4045_8000_0000_0000); // 43
+    assert_eq!(cost(MaybeNan::new(0.6)).to_bits(), 0x4049_0000_0000_0000); // 50
+    assert_eq!(cost(MaybeNan::new(0.5)).to_bits(), 0x404e_0000_0000_0000); // 60
+    assert_eq!(cost(MaybeNan::new(0.3)).to_bits(), 0x4059_0000_0000_0000); // 100
+    assert_eq!(cost(MaybeNan::new(0.29)).to_bits(), 0x405a_0000_0000_0000); // 104
+    assert_eq!(cost(MaybeNan::new(0.15)).to_bits(), 0x4069_0000_0000_0000); // 200
+    assert_eq!(cost(MaybeNan::new(0.14)).to_bits(), 0x406a_e000_0000_0000); // 215
+    assert_eq!(cost(MaybeNan::new(0.1)).to_bits(), 0x4072_c000_0000_0000); // 300
+    assert_eq!(cost(MaybeNan::new(0.07)).to_bits(), 0x407a_d000_0000_0000); // 429
+    assert_eq!(cost(MaybeNan::new(0.01)).to_bits(), 0x40a7_7000_0000_0000); // 3000
+}
+
+#[test]
+fn gather_unaffordable_exact_fractional_and_zero_actions() {
+    let one = MaybeNan::new(1.0);
+
+    // Unaffordable at neutral (29 < 30) and penalty (33 < 34).
+    assert_plan(&gather(29, 10, MaybeNan::new(2.0), one), 30, 0, 0, 0, 0, 0, 0, 10, 0, 0);
+    assert_plan(&gather(33, 10, MaybeNan::new(2.0), MaybeNan::new(0.9)), 34, 0, 0, 0, 0, 0, 0, 10, 0, 0);
+
+    // Exact price at neutral (30) and penalty (34).
+    assert_plan(&gather(30, 10, MaybeNan::new(2.0), one), 30, 1, 1, 30, 2, 2, 2, 8, 0, 0);
+    assert_plan(&gather(34, 10, MaybeNan::new(2.0), MaybeNan::new(0.9)), 34, 1, 1, 34, 2, 2, 2, 8, 0, 0);
+
+    // Fractional per-action: 1 * 0.1 = 0.1 floors to 0 then raised to 1; 10 * 0.1 = 1 depletes cap 1.
+    assert_plan(&gather(30, 5, MaybeNan::new(0.1), one), 30, 1, 1, 30, 1, 1, 1, 4, 0, 0);
+    assert_plan(&gather(300, 1, MaybeNan::new(0.1), one), 30, 10, 1, 300, 1, 1, 1, 0, 0, 1);
+
+    // Floor-once: 3 actions * 2.7 = 8.1 -> 8 (not 3 * floor(2.7) = 6).
+    assert_plan(&gather(100, 10, MaybeNan::new(2.7), one), 30, 3, 1, 90, 8, 8, 8, 2, 0, 0);
+
+    // Zero turns and zero capacity yield inactive status with no deletion.
+    assert_plan(&gather(0, 10, MaybeNan::new(2.0), MaybeNan::new(1.5)), 30, 0, 0, 0, 0, 0, 0, 10, 0, 0);
+    assert_plan(&gather(100, 0, MaybeNan::new(2.0), MaybeNan::new(1.5)), 30, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+}
+
+#[test]
+fn gather_capacity_ceiling_supercapacity_penalty_and_wide_product() {
+    let one = MaybeNan::new(1.0);
+
+    // Capacity ceiling at neutral: needed = ceil(10 / 3) = 4, unclamped = 12, raw = 10, depleted = 1.
+    assert_plan(&gather(95_040, 10, MaybeNan::new(3.0), one), 30, 4, 1, 120, 12, 10, 10, 0, 0, 1);
+
+    // After-clamp supercapacity: raw clamped to 10, then * 1.5 -> 15 (remaining = 0, excess = 5, depleted = 1).
+    assert_plan(&gather(95_040, 10, MaybeNan::new(3.0), MaybeNan::new(1.5)), 30, 4, 1, 120, 12, 10, 15, 0, 5, 1);
+    assert_plan(&gather(95_040, 1000, MaybeNan::new(50.0), MaybeNan::new(16.0)), 30, 20, 1, 600, 1000, 1000, 16_000, 0, 15_000, 1);
+
+    // Bonus below capacity vs crossing capacity without hitting raw clamp.
+    assert_plan(&gather(60, 20, MaybeNan::new(3.0), MaybeNan::new(1.5)), 30, 2, 1, 60, 6, 6, 9, 11, 0, 0);
+    assert_plan(&gather(90, 10, MaybeNan::new(3.0), MaybeNan::new(1.5)), 30, 3, 1, 90, 9, 9, 13, 0, 3, 1);
+
+    // Penalty increases unit cost (60) and does NOT scale quantity downward.
+    assert_plan(&gather(180, 10, MaybeNan::new(3.0), MaybeNan::new(0.5)), 60, 3, 1, 180, 9, 9, 9, 1, 0, 0);
+
+    // Extreme domain penalty: event = 0.01 -> unit_cost = 3000, turns = 95040 -> 31 actions, spent = 93000.
+    assert_plan(&gather(95_040, 1_000_000, MaybeNan::new(0.1), MaybeNan::new(0.01)), 3000, 31, 1, 93_000, 3, 3, 3, 999_997, 0, 0);
+
+    // Beyond-replay wide u64 spend and total behavior on event = 0.0.
+    assert_plan(
+        &gather(u32::MAX, u32::MAX, one, one),
+        30,
+        143_165_576,
+        1,
+        4_294_967_280,
+        143_165_576,
+        143_165_576,
+        143_165_576,
+        4_151_801_719,
+        0,
+        0,
+    );
+    assert_plan(&gather(100, 10, one, MaybeNan::new(0.0)), u32::MAX, 0, 0, 0, 0, 0, 0, 10, 0, 0);
+}
+
+#[test]
+fn coupled_selection_fold_to_gather_and_mob_transitions() {
+    // Filter zone events then world events for resource context (who = 0, what = 7).
+    let z1 = if applies(0, 7, 0, 7) == 1 { encode(9, 30) } else { 0 };
+    let z2 = if applies(2, 0, 0, 7) == 1 { encode(9, 50) } else { 0 };
+    let w1 = if applies(0, 0, 0, 7) == 1 { encode(9, 25) } else { 0 };
+    let w2 = if applies(3, 7, 0, 7) == 1 { encode(10, 10) } else { 0 };
+    let yield_events = [z1, z2, w1, w2];
+
+    let yield_mult = fold(4, &yield_events);
+    assert_eq!(yield_mult.to_bits(), 0x3ff7_6666_6666_6667); // 1.4625000000000001
+    assert_eq!(cost(yield_mult).to_bits(), 0x403e_0000_0000_0000);
+    // 5 actions * 2.5 = 12.5 -> 12, raw = 12, quantity = floor(12 * 1.4625...) = 17, excess = 5.
+    assert_plan(&gather(150, 12, MaybeNan::new(2.5), yield_mult), 30, 5, 1, 150, 12, 12, 17, 0, 5, 1);
+
+    // Coupled penalty chain: -40% zone then -20% world -> 0.48 -> cost = ceil(30/0.48) = 63.
+    let pen_events = [encode(10, 40), encode(10, 20)];
+    let pen_mult = fold(4, &pen_events);
+    assert_eq!(pen_mult.to_bits(), 0x3fde_b851_eb85_1eb8);
+    assert_eq!(cost(pen_mult).to_bits(), 0x404f_8000_0000_0000);
+    assert_plan(&gather(200, 10, MaybeNan::new(2.5), pen_mult), 63, 3, 1, 189, 7, 7, 7, 3, 0, 0);
+
+    // Coupled mob event filtering (family 5, resource 0) -> fold HP (ch 1) and damage (ch 0) -> mob.
+    let m1 = if applies(5, 99, 5, 1) == 1 { encode(3, 25) } else { 0 }; // family match overrides resource
+    let m2 = if applies(5, 0, 5, 1) == 1 { encode(4, 10) } else { 0 };
+    let m3 = if applies(6, 1, 5, 1) == 1 { encode(1, 500) } else { 0 }; // family mismatch overrides resource
+    let m4 = if applies(0, 0, 5, 1) == 1 { encode(2, 95) } else { 0 }; // clamped to 0.1
+    let mob_events = [m1, m2, m3, m4];
+
+    let hp_mult = fold(1, &mob_events);
+    let dmg_mult = fold(0, &mob_events);
+    assert_eq!(hp_mult.to_bits(), 0x3ff2_0000_0000_0000); // 1.125
+    assert_eq!(dmg_mult.to_bits(), 0x3fb9_9999_9999_999a); // 0.1
+    // 100 * 1.125 = 112.5 -> 113; 0 * 0.1 = 0 -> 1; 45 * 0.1 = 4.5 -> 5.
+    assert_mob(&mob(100, 0, 45, hp_mult, dmg_mult), 0, 113, 1, 5);
+}
