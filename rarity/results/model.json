@@ -1,0 +1,79 @@
+{
+  "coverage": {
+    "drop": 112884,
+    "select": 55372,
+    "price": 160056,
+    "forge": 200000
+  },
+  "distinct": {
+    "drop": 112884,
+    "select": 55344,
+    "price": 160056,
+    "forge": 200000
+  },
+  "mismatches": 0,
+  "witnesses": {
+    "open-common": {
+      "grid": "drop",
+      "row": 9,
+      "expected": 0,
+      "changed": 1
+    },
+    "early-shift": {
+      "grid": "drop",
+      "row": 110501,
+      "expected": 4611686018427387904,
+      "changed": 0
+    },
+    "draw-on-empty": {
+      "grid": "drop",
+      "row": 110841,
+      "expected": 0,
+      "changed": 1
+    },
+    "always-clip": {
+      "grid": "select",
+      "row": 13,
+      "expected": 4,
+      "changed": 0
+    },
+    "cap-at-rare": {
+      "grid": "price",
+      "row": 25,
+      "expected": 3,
+      "changed": 2
+    },
+    "no-epsilon": {
+      "grid": "price",
+      "row": 45,
+      "expected": 2,
+      "changed": 1
+    },
+    "win-on-tie": {
+      "grid": "forge",
+      "row": 4,
+      "expected": 3,
+      "changed": 1
+    },
+    "spend-protection": {
+      "grid": "forge",
+      "row": 6,
+      "expected": 0,
+      "changed": 2
+    },
+    "hide-protection": {
+      "grid": "forge",
+      "row": 6,
+      "expected": 2,
+      "changed": 0
+    },
+    "discount-unknown": {
+      "grid": "forge",
+      "row": 193,
+      "expected": 100,
+      "changed": 80
+    }
+  },
+  "discount_changes": 6,
+  "removing_epsilon_changes": 8006
+}
