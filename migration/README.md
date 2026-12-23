@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 74 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 4 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 76 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 5 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 1 | A fixture checks behavior without a separate numeric proof. |
-| Open | 59 | No dedicated port is recorded for this name. |
+| Open | 56 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -38,10 +38,11 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [expedition/roomGenerator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/expedition/roomGenerator.ts) | Open | `generateExpeditionRooms` | — |
 | [exploration/encounterChest.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterChest.ts) | [Bounded](../chests/README.md) | `getChestAdvancedItemChanceForRoomCount`, `getChestMaterialRollRangeForEncounterSize`, `getChestMaterialRollRangeForRoomCount`, `getChestRarityForEncounterSize`, `getChestRarityForRoomCount`, `getChestRecipeChanceForEncounterSize`, `getChestRecipeChanceForRoomCount`, `getUpgradedChestSize`, `rollChestMaterialRolls`, `rollChestMaterialRollsByRoomCount`, `rollEncounterChestRecipeDrop` | Legacy and room-based tables, bounded callback values and recorded counts. Actual loot granting is excluded. |
 | [exploration/encounterRaidMob.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRaidMob.ts) | Open | `buildEncounterRaidMob` | — |
-| [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | Open | `assignEncounterRolesToRooms`, `rollNormalExplorationMobRole` | — |
+| [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Partial](../roles/README.md) | `assignEncounterRolesToRooms` | Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay. |
+| [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Bounded](../roles/README.md) | `rollNormalExplorationMobRole` | Default 0.05 elite chance and one recorded draw below one. |
 | [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | Open | `filterAndWeightMobsByTier`, `selectTierWithBleedthrough` | — |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | Open | `cumulativeProbability`, `estimateExploration`, `simulateExploration`, `simulateTravelAmbushes`, `validateExplorationTurns` | — |
-| [exploration/roomGenerator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/roomGenerator.ts) | Open | `generateRoomAssignments` | — |
+| [exploration/roomGenerator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/roomGenerator.ts) | [Bounded](../roles/README.md) | `generateRoomAssignments` | Three fixed size definitions and recorded draws below one. |
 | [exploration/zoneExitScaling.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/zoneExitScaling.ts) | Open | `getScaledZoneExitChance` | — |
 | [gathering/gatheringCrit.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/gathering/gatheringCrit.ts) | [Bounded](../rolls/README.md) | `calculateGemCritChance`, `rollGemCrit`, `rollGemCritBatch` | Resolved luck, fixed entitlement factors and complete random inputs. |
 | [hp/fleeMechanics.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/hp/fleeMechanics.ts) | [Bounded](../escape/README.md) | `calculateFleeChance`, `calculateFleeResult`, `determineFleeOutcome` | PvE escape, bounded HP and gold, recorded roll and helper trace. The PvP path differs. |
