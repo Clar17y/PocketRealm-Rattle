@@ -265,5 +265,20 @@
       "wall_s": 31.57,
       "peak_kib": 1842544
     }
-  ]
+  ],
+  "probe_sha256": "621ba83f6b785c2d87b6b5ff72d49b3c8c15133e91fbfefe4eadac942ed250c3",
+  "observations": {
+    "wild_fights": {
+      "binary_sha256": "621ba83f6b785c2d87b6b5ff72d49b3c8c15133e91fbfefe4eadac942ed250c3",
+      "result_sha256": "61d63b3cee0b825dec844c7753f6a1f61350bd010618d33523bceb6494243928"
+    },
+    "hunt_compare": {
+      "binary_sha256": "90128161eec842c05d978be085a80b6946c725b978aa64fb10237491c9edf4ef",
+      "result_sha256": "55b63632758c93afe9aa9c8e56ac9bea1cffbb8a685b058c35ecc6bfcd2ef6b3"
+    },
+    "hunt_restart": {
+      "binary_sha256": "90128161eec842c05d978be085a80b6946c725b978aa64fb10237491c9edf4ef",
+      "result_sha256": "94b00175c5a03d279c9602863c12ad3db2e3be94a7beb45b73467a8deb969b08"
+    }
+  }
 }

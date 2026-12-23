@@ -1,5 +1,6 @@
 """Validate offline combat evidence and print both HTTP timing distributions."""
 import argparse
+from hashlib import sha256
 import json
 from math import ceil
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 REALM = HERE.parents[1]
 sys.path.insert(0, str(REALM.parent))
+from evidence.sources import unique_keys
 from realm.checks.build_inputs import verify_manifest
 from realm.field.results.check import digest, positive, read, require
 
@@ -121,6 +123,23 @@ def table(first, repeat):
     return lines
 
 
+def observations(build):
+    """Keep historical executable identities separate from future replay runs."""
+    entries = build.get("observations")
+    names = ("wild_fights", "hunt_compare", "hunt_restart")
+    require(isinstance(entries, dict) and set(entries) == set(names), "observation files")
+    data = []
+    for name in names:
+        record = entries[name]
+        require(isinstance(record, dict) and digest(record.get("binary_sha256")), "observation binary")
+        role = "probe_sha256" if name == "wild_fights" else "binary_sha256"
+        require(record["binary_sha256"] == build.get(role), "executable identity")
+        raw = (HERE / f"{name}.json").read_bytes()
+        require(sha256(raw).hexdigest() == record.get("result_sha256"), f"recorded {name}")
+        data.append(json.loads(raw, object_pairs_hook=unique_keys))
+    evidence(*data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timings", type=Path, default=HERE, help="Directory with timing.json and repeat.json")
@@ -134,7 +153,7 @@ def main():
         verify_build(build, args.verify_sources)
     if recorded:
         require(first["binary_sha256"] == build["binary_sha256"], "recorded binary")
-        evidence(read("wild_fights", HERE), read("hunt_compare", HERE), read("hunt_restart", HERE))
+        observations(build)
         report = (HERE / "REPORT.md").read_text(encoding="utf-8").splitlines()
         require(report.count(lines[0]) == 1, "missing or duplicate timing table")
         start = report.index(lines[0])

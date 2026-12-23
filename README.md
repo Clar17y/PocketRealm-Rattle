@@ -2,7 +2,7 @@
 
 **[Play the native game](realm/README.md)** · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
-Travel from Millbrook to [Forest Edge](realm/field/README.md), mine, cut wood, forage and earn XP. In the [workshop](realm/workshop/README.md), refine your finds, brew potions and sell finished goods. [See the five-action measurement](realm/workshop/results/REPORT.md). The same Rattle executable handles recovery, rest, training, replay and local saves. It runs on loopback with no Node process. [See the measured journey](realm/field/results/REPORT.md). The original game is unchanged.
+Travel from Millbrook to [Forest Edge](realm/field/README.md), mine, cut wood, forage and earn XP. [Hunt eleven creatures](realm/wilds/README.md) with the same adventurer and [see the combat comparisons](realm/wilds/results/REPORT.md). In the [workshop](realm/workshop/README.md), refine your finds, brew potions and sell finished goods. [See the five-action measurement](realm/workshop/results/REPORT.md). The same Rattle executable handles recovery, rest, training, replay and local saves. It runs on loopback with no Node process. [See the measured journey](realm/field/results/REPORT.md). The original game is unchanged.
 
 The goal is to run PocketRealm in Rattle, from the rules to the services, saved state and player screens. The [whole-game map](appmap/README.md) groups the work by feature. Its [HTTP index](appmap/HANDLERS.md) links all 278 method and path pairs to the original game source.
 

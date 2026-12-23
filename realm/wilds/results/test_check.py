@@ -29,8 +29,12 @@ def run_data(scale=1):
 
 
 def build_data():
-    return dict(binary_sha256="b" * 64, binary_bytes=1234, native_tests=10,
-                source_sha256={name: sha256(b"source").hexdigest() for name in check.SOURCES})
+    return dict(binary_sha256="b" * 64, binary_bytes=1234, native_tests=10, probe_sha256="e" * 64,
+                source_sha256={name: sha256(b"source").hexdigest() for name in check.SOURCES},
+                observations={name: dict(binary_sha256=("e" if name == "wild_fights" else "b") * 64,
+                                         result_sha256=sha256(json.dumps(data).encode()).hexdigest())
+                              for name, data in (("wild_fights", WILD), ("hunt_compare", COMPARE),
+                                                 ("hunt_restart", RESTART))})
 
 
 WILD = dict(check.WILD, input_sha256="e" * 64, output_sha256="f" * 64)
@@ -189,6 +193,20 @@ class Reader(unittest.TestCase):
                     dict(build, source_sha256={**build["source_sha256"], "../outside": "a" * 64})):
             with self.assertRaises(ValueError):
                 check.verify_build(bad)
+
+    def test_observations_are_bound_to_result_and_program(self):
+        files = dict(wild_fights=WILD, hunt_compare=COMPARE, hunt_restart=RESTART)
+        with patch.object(Path, "read_bytes", lambda p: json.dumps(files[p.stem]).encode()):
+            check.observations(build_data())
+            for name in files:
+                build = build_data()
+                build["observations"][name]["result_sha256"] = "0" * 64
+                with self.assertRaisesRegex(ValueError, "recorded " + name):
+                    check.observations(build)
+                build = build_data()
+                build["observations"][name]["binary_sha256"] = "f" * 64
+                with self.assertRaisesRegex(ValueError, "executable identity"):
+                    check.observations(build)
 
     def test_cli_and_report(self):
         first, repeat = run_data(), run_data(2)
