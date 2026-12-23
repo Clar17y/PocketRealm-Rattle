@@ -174,11 +174,7 @@ fn compute_branch(cond_kind: u32, met: u32, present: u32) -> u32
     ensures exact { result ≡ specs.branch cond_kind met present }
     ensures bound { result ≤ 1 }
 {
-    if 0 < cond_kind {
-        both(met, present)
-    } else {
-        0
-    }
+    both(cond_kind, both(met, present))
 }
 
 #[total]
@@ -229,14 +225,12 @@ fn compute_alternate(
     ensures bound { result ≤ 2 }
     ensures no_fallback { actual ≡ 2 → result ≡ 0 }
 {
-    if 0 < both(cond_kind, present) && actual < 2 {
-        if 0 < branch {
-            if a == 0 { 1 } else { 0 }
-        } else if b == 0 {
-            2
-        } else {
-            0
-        }
+    if cond_kind == 0 || present == 0 || actual >= 2 {
+        0
+    } else if branch > 0 {
+        if a == 0 { 1 } else { 0 }
+    } else if b == 0 {
+        2
     } else {
         0
     }
@@ -355,11 +349,7 @@ fn compute_debit(defined: u32, exhausted: u32, paid: u32) -> u32
     ensures exact { result ≡ specs.debit defined exhausted paid }
     ensures bound { result ≤ 1 }
 {
-    if 0 < defined {
-        if 0 < exhausted + paid { 0 } else { 1 }
-    } else {
-        0
-    }
+    if defined > 0 && exhausted == 0 && paid == 0 { 1 } else { 0 }
 }
 
 #[total]
