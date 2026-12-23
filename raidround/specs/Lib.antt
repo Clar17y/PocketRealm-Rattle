@@ -86,7 +86,7 @@ attacks (p ∷ rest) mobs tape hp c =
     let a = cond (eqb who 0) (0, 0, 0, 0) (strike who mobs (draw tape c)) in
     let i = who - 1 in
     let after = cond (eqb a.1 0) hp (set hp i (H.value hp i - a.3)) in
-    let next = (c.0 + live who, c.1 + a.1, c.2 + a.1) in
+    let next : Counts = (c.0 + live who, c.1 + a.1, c.2 + a.1) in
     let tail = attacks rest mobs tape after next in
     (tail.0, tail.1, a ∷ tail.2)
 
@@ -175,12 +175,12 @@ replies _ [] _ _ _ state c = (state, c, [], 0, 0)
 replies i (m ∷ rest) hp players tape state c =
     let before = H.value hp i in
     let r = respond m before players state.2 tape c in
-    let next = (c.0 + cond (ltb 3 r.0) 1 0, c.1 + cond (eqb r.0 5) 1 0, c.2) in
+    let next : Counts = (c.0 + cond (ltb 3 r.0) 1 0, c.1 + cond (eqb r.0 5) 1 0, c.2) in
     let tail = replies (i + 1) rest hp players tape (receive state r) next in
     let burn = R.tick before 0 m.4 in
     let left = before - burn in
     let killed = cond (eqb left 0) (live m.0) 0 in
-    let row = (r.0, r.1, r.2, burn, left) in
+    let row : MobRow = (r.0, r.1, r.2, burn, left) in
     (tail.0, tail.1, row ∷ tail.2, live left + tail.3, killed + tail.4)
 
 abbrev pub player_row : ℕ → ℕ → Player → Attack → H.Credit → ℕ → ℕ → PlayerRow
@@ -210,10 +210,10 @@ round turn players mobs tape =
     let offence = attacks players mobs tape (initial mobs) (0, 0, 0) in
     let heals = H.party (actors players) in
     let ready = prepare 0 players offence.2 heals.1 heals.0 in
-    let targets = (heals.0, ready.0, ready.1) in
+    let targets : Targets = (heals.0, ready.0, ready.1) in
     let defence = replies 0 mobs offence.0 players tape targets offence.1 in
     let party = finish turn 0 players offence.2 heals.1 defence.0 in
     let c = defence.1 in
-    let header = (length players, length mobs, party.1, defence.3, defence.4,
+    let header : Header = (length players, length mobs, party.1, defence.3, defence.4,
         1 - live defence.3, 1 - live party.1, c.0, c.1, c.2) in
     (header, party.0, defence.2)
