@@ -1,0 +1,294 @@
+//! Checked expedition replay and benchmark adapter for layout generation and boss phases.
+use expedition::{index, layout, member, phase, room, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 24_000;
+const MAX_DRAWS: usize = 36;
+const MAX_OUT: usize = 58;
+const MAX_STAT: u32 = 1_000_000;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+
+#[derive(Drop)]
+struct LayoutRow {
+    tier: u32,
+    draw_offset: usize,
+    draw_len: usize,
+    out_offset: usize,
+    out_len: usize,
+    ghost valid: { (tier ≤ 2) × (draw_len ≤ 36) × (2 ≤ out_len) × (out_len ≤ 58) },
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn bounded_u32(text: &str, min: u32, max: u32) -> u32
+    requires { min ≤ max }
+    ensures { (min ≤ result) × (result ≤ max) }
+{
+    let n = text.parse::<u32>().unwrap();
+    assert!(n >= min && n <= max);
+    n
+}
+
+fn unit_draw(text: &str) -> F {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    assert!(bits < ONE_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn expected_draws(tier: u32) -> usize
+    requires { tier ≤ 2 }
+    ensures { result ≤ 36 }
+{
+    if tier == 0 {
+        18
+    } else if tier == 1 {
+        26
+    } else {
+        36
+    }
+}
+
+fn expected_out_len(tier: u32) -> usize
+    requires { tier ≤ 2 }
+    ensures { (2 ≤ result) × (result ≤ 58) }
+{
+    if tier == 0 {
+        33
+    } else if tier == 1 {
+        44
+    } else {
+        58
+    }
+}
+
+fn parse_layout(
+    id: usize,
+    line: &str,
+    draws: &mut Vec<F>,
+    out_offset: usize,
+) -> LayoutRow {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let tier = bounded_u32(fields.next().unwrap(), 0, 2);
+    let _theme = bounded_u32(fields.next().unwrap(), 0, 3);
+    let draw_len = expected_draws(tier);
+    let out_len = expected_out_len(tier);
+    let draw_offset = draws.len();
+    for _ in 0..draw_len {
+        draws.push(unit_draw(fields.next().unwrap()));
+    }
+    assert!(fields.next().is_none());
+    LayoutRow {
+        tier,
+        draw_offset,
+        draw_len,
+        out_offset,
+        out_len,
+    }
+}
+
+fn shuffle_draw(top: u32, draws_needed: u32, tape: &[F], used: &mut usize) -> u32
+    requires { top ≤ 6 }
+    ensures { result ≤ top }
+{
+    if draws_needed >= top {
+        let pos = *used;
+        assert!(pos < tape.len());
+        *used = pos + 1;
+        index(top, tape[pos])
+    } else {
+        0
+    }
+}
+
+fn simulate_layout(row: &LayoutRow, draws: &[F], outputs: &mut [u32]) {
+    let tier = row.tier;
+    let draw_start = row.draw_offset;
+    let draw_len = row.draw_len;
+    let out_start = row.out_offset;
+    let out_len = row.out_len;
+    assert!(draw_start <= draws.len() && draw_len <= draws.len() - draw_start);
+    assert!(out_start <= outputs.len() && out_len <= outputs.len() - out_start);
+
+    let tape = &draws[draw_start..draw_start + draw_len];
+    let out = &mut outputs[out_start..out_start + out_len];
+
+    let lay = layout(tier);
+    let mut used: usize = 0;
+
+    let j6 = shuffle_draw(6, lay.draws, tape, &mut used);
+    let j5 = shuffle_draw(5, lay.draws, tape, &mut used);
+    let j4 = shuffle_draw(4, lay.draws, tape, &mut used);
+    let j3 = shuffle_draw(3, lay.draws, tape, &mut used);
+    let j2 = shuffle_draw(2, lay.draws, tape, &mut used);
+    let j1 = shuffle_draw(1, lay.draws, tape, &mut used);
+
+    out[0] = lay.size;
+    let mut out_pos: usize = 2;
+    let zero_draw = F::new(0.0);
+    let room_count = lay.size as usize;
+
+    for dest_idx in 0..room_count {
+        assert!(dest_idx <= 7);
+        let r = room(tier, dest_idx as u32, j1, j2, j3, j4, j5, j6);
+        assert!(out_pos <= out.len() && out.len() - out_pos >= 3);
+        out[out_pos] = r.kind;
+        out[out_pos + 1] = r.count;
+        out[out_pos + 2] = r.event;
+        out_pos += 3;
+
+        let mob_count = r.count as usize;
+        for slot_idx in 0..mob_count {
+            assert!(slot_idx <= 4);
+            let draw = if used < tape.len() {
+                tape[used]
+            } else {
+                zero_draw
+            };
+            let m = member(r.kind, slot_idx as u32, draw);
+            let step_used = m.used as usize;
+            assert!(step_used <= 1 && (step_used == 0 || used < tape.len()));
+            used += step_used;
+            assert!(out_pos < out.len());
+            out[out_pos] = m.code;
+            out_pos += 1;
+        }
+    }
+
+    assert!(used == tape.len() && used <= MAX_DRAWS);
+    assert!(out_pos == out.len());
+    out[1] = used as u32;
+}
+
+fn write_layout<W: Write>(
+    out: &mut W,
+    id: usize,
+    row: &LayoutRow,
+    outputs: &[u32],
+) -> io::Result<()> {
+    let o = row.out_offset;
+    let len = row.out_len;
+    assert!(o <= outputs.len() && len <= outputs.len() - o);
+    write!(out, "{}", id)?;
+    for k in 0..len {
+        write!(out, "\t{}", outputs[o + k])?;
+    }
+    writeln!(out)
+}
+
+fn batch(rows: &[LayoutRow], draws: &[F], outputs: &mut [u32]) {
+    for row in rows {
+        simulate_layout(row, draws, outputs);
+    }
+}
+
+fn checksum(outputs: &[u32]) -> u64 {
+    let mut sum = 0u64;
+    for &value in outputs {
+        sum = sum.wrapping_add(value as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    match mode {
+        "layout" | "phase" => {}
+        _ => panic!("Unknown mode"),
+    }
+    let mut out = BufWriter::new(io::stdout());
+    let mut draws = Vec::with_capacity(MAX_DRAWS);
+    let mut row_out = Vec::with_capacity(MAX_OUT);
+
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "layout" {
+            draws.clear();
+            let row = parse_layout(id, &line, &mut draws, 0);
+            row_out.clear();
+            for _ in 0..row.out_len {
+                row_out.push(u32::MAX);
+            }
+            simulate_layout(&row, &draws, &mut row_out);
+            write_layout(&mut out, id, &row, &row_out)?;
+        } else {
+            let mut fields = line.split('\t');
+            assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+            let hp = bounded_u32(fields.next().unwrap(), 1, MAX_STAT);
+            let cap = bounded_u32(fields.next().unwrap(), 1, MAX_STAT);
+            let current = bounded_u32(fields.next().unwrap(), 1, 3);
+            let linked = bounded_u32(fields.next().unwrap(), 0, 1);
+            assert!(fields.next().is_none());
+            writeln!(out, "{}\t{}", id, phase(hp, cap, current, linked))?;
+        }
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut draws = Vec::with_capacity(BENCH_ROWS * MAX_DRAWS);
+    let mut total_outputs: usize = 0;
+
+    for (i, line) in BufReader::new(File::open("layout.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_ROWS);
+        let row = parse_layout(id, &line?, &mut draws, total_outputs);
+        total_outputs = total_outputs.checked_add(row.out_len).unwrap();
+        rows.push(row);
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut outputs = Vec::with_capacity(total_outputs);
+    for _ in 0..total_outputs {
+        outputs.push(u32::MAX);
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &draws, &mut outputs);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("layout.rattle.tsv")?);
+                for (i, row) in rows.iter().enumerate() {
+                    write_layout(&mut out, i.wrapping_add(1), row, &outputs)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

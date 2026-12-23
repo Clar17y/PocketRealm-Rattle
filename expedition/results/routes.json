@@ -1,0 +1,394 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "limits": [
+    "Synthetic eligible leadership, guild treasury, and expedition state; no database, timers, notifications, or network.",
+    "launchExpedition and handleWipe stop at the first mocked prisma.$transaction via a unique sentinel.",
+    "Fixed deterministic tapes drive Math.random; Math.random is restored and guarded against unexpected draws."
+  ],
+  "tapes": {
+    "launchTape": [
+      0.25,
+      0.1,
+      0.9,
+      0.9,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1
+    ],
+    "wipeTape": [
+      0.4,
+      0.4,
+      0.4,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8,
+      0.1,
+      0.8
+    ]
+  },
+  "cases": {
+    "tier0": {
+      "outcome": "error",
+      "error": {
+        "status": 400,
+        "code": "INVALID_TIER",
+        "message": "Tier must be 1, 2, or 3"
+      },
+      "drawsConsumed": 0,
+      "transactionReached": false,
+      "calls": [],
+      "generatorCall": null
+    },
+    "tier1": {
+      "outcome": "stopped_at_transaction",
+      "error": null,
+      "drawsConsumed": 19,
+      "transactionReached": true,
+      "calls": [
+        {
+          "fn": "prisma.guildMember.findUnique",
+          "playerId": "player-1"
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        },
+        {
+          "fn": "prisma.expeditionCooldown.findUnique",
+          "playerId": "player-1",
+          "tier": 1
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        },
+        {
+          "fn": "buildTemplateIdMap",
+          "themeId": "wolf_pack"
+        }
+      ],
+      "generatorCall": {
+        "tierIndex": 0,
+        "themeId": "wolf_pack",
+        "themeTier": 1,
+        "roomCount": 5,
+        "roomTypes": [
+          "elite",
+          "trash",
+          "trash",
+          "trash",
+          "final_boss"
+        ],
+        "templateIds": {
+          "expTimberWolf": "tpl:expTimberWolf",
+          "expSnarler": "tpl:expSnarler",
+          "expDireWolfExp": "tpl:expDireWolfExp",
+          "expShadowWolf": "tpl:expShadowWolf",
+          "expPackAlphaExp": "tpl:expPackAlphaExp",
+          "expFrenziedWolf": "tpl:expFrenziedWolf",
+          "expHowlingSpirit": "tpl:expHowlingSpirit",
+          "expFenris": "tpl:expFenris"
+        },
+        "rooms": [
+          {
+            "roomIndex": 0,
+            "roomType": "elite",
+            "mobCount": 3,
+            "mobNames": [
+              "Dire Wolf",
+              "Shadow Wolf",
+              "Dire Wolf"
+            ],
+            "templateIds": [
+              "tpl:expDireWolfExp",
+              "tpl:expShadowWolf",
+              "tpl:expDireWolfExp"
+            ]
+          },
+          {
+            "roomIndex": 1,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Snarler",
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf"
+            ],
+            "templateIds": [
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf"
+            ]
+          },
+          {
+            "roomIndex": 2,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Snarler",
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf"
+            ],
+            "templateIds": [
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf"
+            ]
+          },
+          {
+            "roomIndex": 3,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Snarler",
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf"
+            ],
+            "templateIds": [
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf"
+            ]
+          },
+          {
+            "roomIndex": 4,
+            "roomType": "final_boss",
+            "mobCount": 1,
+            "mobNames": [
+              "Fenris, the Ancient"
+            ],
+            "templateIds": [
+              "tpl:expFenris"
+            ]
+          }
+        ]
+      }
+    },
+    "tier2": {
+      "outcome": "error",
+      "error": {
+        "status": 500,
+        "code": "NO_THEMES",
+        "message": "No themes available for this tier"
+      },
+      "drawsConsumed": 0,
+      "transactionReached": false,
+      "calls": [
+        {
+          "fn": "prisma.guildMember.findUnique",
+          "playerId": "player-1"
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        },
+        {
+          "fn": "prisma.expeditionCooldown.findUnique",
+          "playerId": "player-1",
+          "tier": 2
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        }
+      ],
+      "generatorCall": null
+    },
+    "tier3": {
+      "outcome": "error",
+      "error": {
+        "status": 500,
+        "code": "NO_THEMES",
+        "message": "No themes available for this tier"
+      },
+      "drawsConsumed": 0,
+      "transactionReached": false,
+      "calls": [
+        {
+          "fn": "prisma.guildMember.findUnique",
+          "playerId": "player-1"
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        },
+        {
+          "fn": "prisma.expeditionCooldown.findUnique",
+          "playerId": "player-1",
+          "tier": 3
+        },
+        {
+          "fn": "prisma.guildExpedition.findFirst"
+        }
+      ],
+      "generatorCall": null
+    },
+    "tier4": {
+      "outcome": "error",
+      "error": {
+        "status": 400,
+        "code": "INVALID_TIER",
+        "message": "Tier must be 1, 2, or 3"
+      },
+      "drawsConsumed": 0,
+      "transactionReached": false,
+      "calls": [],
+      "generatorCall": null
+    },
+    "wipeRetry": {
+      "outcome": "stopped_at_transaction",
+      "error": null,
+      "drawsConsumed": 18,
+      "transactionReached": true,
+      "calls": [
+        {
+          "fn": "prisma.guildExpedition.findUnique",
+          "id": "exp-1"
+        },
+        {
+          "fn": "clearRoomSnapshots",
+          "expeditionId": "exp-1",
+          "currentRoom": 0
+        },
+        {
+          "fn": "buildUpdatedAttemptLogs",
+          "expeditionId": "exp-1",
+          "wipeCount": 0
+        },
+        {
+          "fn": "buildTemplateIdMap",
+          "themeId": "wolf_pack"
+        },
+        {
+          "fn": "prisma.guildExpeditionMember.findMany",
+          "expeditionId": "exp-1"
+        }
+      ],
+      "generatorCall": {
+        "tierIndex": 0,
+        "themeId": "wolf_pack",
+        "themeTier": 1,
+        "roomCount": 5,
+        "roomTypes": [
+          "trash",
+          "trash",
+          "elite",
+          "trash",
+          "final_boss"
+        ],
+        "templateIds": {
+          "expTimberWolf": "tpl:expTimberWolf",
+          "expSnarler": "tpl:expSnarler",
+          "expDireWolfExp": "tpl:expDireWolfExp",
+          "expShadowWolf": "tpl:expShadowWolf",
+          "expPackAlphaExp": "tpl:expPackAlphaExp",
+          "expFrenziedWolf": "tpl:expFrenziedWolf",
+          "expHowlingSpirit": "tpl:expHowlingSpirit",
+          "expFenris": "tpl:expFenris"
+        },
+        "rooms": [
+          {
+            "roomIndex": 0,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Snarler",
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf"
+            ],
+            "templateIds": [
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf"
+            ]
+          },
+          {
+            "roomIndex": 1,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Snarler",
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf"
+            ],
+            "templateIds": [
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf"
+            ]
+          },
+          {
+            "roomIndex": 2,
+            "roomType": "elite",
+            "mobCount": 3,
+            "mobNames": [
+              "Shadow Wolf",
+              "Dire Wolf",
+              "Shadow Wolf"
+            ],
+            "templateIds": [
+              "tpl:expShadowWolf",
+              "tpl:expDireWolfExp",
+              "tpl:expShadowWolf"
+            ]
+          },
+          {
+            "roomIndex": 3,
+            "roomType": "trash",
+            "mobCount": 4,
+            "mobNames": [
+              "Timber Wolf",
+              "Snarler",
+              "Timber Wolf",
+              "Snarler"
+            ],
+            "templateIds": [
+              "tpl:expTimberWolf",
+              "tpl:expSnarler",
+              "tpl:expTimberWolf",
+              "tpl:expSnarler"
+            ]
+          },
+          {
+            "roomIndex": 4,
+            "roomType": "final_boss",
+            "mobCount": 1,
+            "mobNames": [
+              "Fenris, the Ancient"
+            ],
+            "templateIds": [
+              "tpl:expFenris"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
