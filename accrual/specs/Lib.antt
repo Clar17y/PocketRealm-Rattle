@@ -1,0 +1,42 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use cond
+from std.Path use ◌≡◌
+from RattleIeee.Arithmetic use mul, to_whole, ties_away, toward_negative
+from RattleIeee.Compare use eq, le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub scaled : Float → ℕ
+scaled rate = float_as_unsigned 32
+    (to_whole ties_away binary64 (mul binary64 rate (of_int binary64 (pos 100))))
+
+abbrev pub ticks : ℕ → ℕ → ℕ
+ticks backward elapsed = cond (eqb backward 0) (elapsed / 1000) ((elapsed + 999) / 1000)
+
+abbrev pub positive : ℕ → ℕ → ℕ → ℕ
+positive backward carry amount = cond (eqb backward 0) (carry + amount) (carry - amount)
+
+abbrev pub negative : ℕ → ℕ → ℕ → ℕ
+negative backward carry amount = cond (eqb backward 0) 0 (amount - carry)
+
+abbrev pub credit : ℕ → ℕ
+credit pos_part = pos_part / 100
+
+abbrev pub debt : ℕ → ℕ
+debt neg_part = (neg_part + 99) / 100
+
+abbrev pub progress : ℕ → ℕ → ℕ
+progress pos_part neg_part = pos_part % 100 + (debt neg_part * 100 - neg_part)
+
+abbrev pub Balance : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Balance backward carry amount plus minus remain =
+    (remain < 100) ×
+    (plus * 100 + remain + cond (eqb backward 0) 0 amount ≡
+        minus * 100 + carry + cond (eqb backward 0) amount 0)
+
+abbrev pub valid : Float → Float → Float → ℕ
+valid amount low high = cond (eq amount (to_whole toward_negative binary64 amount))
+    (cond (le low amount) (cond (le amount high) 1 0) 0) 0
