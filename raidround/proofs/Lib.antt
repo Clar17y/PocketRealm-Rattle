@@ -1,0 +1,4 @@
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use get_elem?-eq-none, get_or-set-ne, get_or-set_same
+
+pub ruleset default_tactic = (with_elements, get_elem?-eq-none, get_or-set-ne, get_or-set_same)
