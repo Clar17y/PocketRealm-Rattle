@@ -1,4 +1,33 @@
-use super::{read_pool, rest, tax};
+use super::{read_at_level, read_pool, rest, rest_at_level, tax};
+
+#[test]
+fn vitality_above_the_skill_cap_preserves_binary64_rates_and_costs() {
+    let hp = read_at_level(0, 101, 5, 50, 226, 0);
+    assert_eq!(hp.level, 101);
+    assert_eq!(hp.maximum, 610);
+    assert_eq!(hp.current, 51);
+    assert_eq!(hp.passive.to_bits(), 0x4011_c28f_5c28_f5c3);
+    assert_eq!(hp.combat.to_bits(), 0);
+    assert_eq!(hp.per_turn.to_bits(), 0x4036_3333_3333_3334);
+    assert_eq!(hp.recovery_cost, 610);
+    assert_eq!(hp.exit_hp, 152);
+
+    // Binary64 division lands just above seven, so the service owes eight turns.
+    let healed = rest_at_level(0, 101, 610, 50, 7);
+    assert_eq!(healed.used, 8);
+    assert_eq!(healed.credit.to_bits(), 0x4063_6ccc_cccc_ccce);
+    assert_eq!(healed.restored.to_bits(), 0x4069_accc_cccc_ccce);
+
+    let cap = read_at_level(0, 104, 65535, 0, 31_536_000_999, 0);
+    assert_eq!(cap.maximum, 66155);
+    assert_eq!(cap.current, 66155);
+    assert_eq!(cap.passive.to_bits(), 0x4012_3d70_a3d7_0a3e);
+    assert_eq!(cap.per_turn.to_bits(), 0x4036_cccc_cccc_cccd);
+    assert_eq!(cap.recovery_cost, 66155);
+    assert_eq!(cap.exit_hp, 16538);
+    let recovering = read_at_level(0, 104, 0, 1_000_000, 31_536_000_999, 1);
+    assert_eq!(recovering.current, 1_000_000);
+}
 
 #[test]
 fn read_pool_rates_levels_and_recovery_fields() {

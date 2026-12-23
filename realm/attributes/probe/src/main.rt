@@ -1,0 +1,51 @@
+//! One fixed-width unsigned request per line. No persistent state.
+#![dialect(Rust)]
+
+use attributes::Stats;
+use std::io::{self, BufWriter, Write};
+
+fn fields(s: Stats) -> String {
+    format!("{}\t{}\t{}\t{}\t{}\t{}",
+        s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion)
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 10];
+    let mut n = 0;
+    for word in line.split_whitespace() {
+        if n == x.len() { return Err("extra fields"); }
+        x[n] = word.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    let s = Stats {
+        vitality: x[1], strength: x[2], dexterity: x[3],
+        intelligence: x[4], luck: x[5], evasion: x[6],
+    };
+    match (x[0], n) {
+        (1, 10) => {
+            let (next, left) = attributes::grant(&s, x[7], x[8], x[9])?;
+            Ok(format!("OK\t{}\t{}", fields(next), left))
+        }
+        (2, 10) => {
+            let p = attributes::combat(&s, x[7], x[8], x[9])?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                p.skill, p.hp, p.cap, p.attack, p.accuracy, p.defence, p.magic_defence,
+                p.dodge, p.evasion, p.low, p.high, p.speed, p.magical,
+                p.crit_chance.to_bits(), p.crit_damage.to_bits(), p.dodge + p.evasion))
+        }
+        (3, 8) => Ok(format!("OK\t{}\t{}", attributes::valid(&s) as u32, attributes::maximum(&s, x[7]))),
+        (4, 1) => Ok(format!("OK\t{}", fields(attributes::starter()))),
+        _ => Err("unknown request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

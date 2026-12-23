@@ -10,7 +10,7 @@ const LIMIT: u32 = 1_000_000_000;
 
 fn hero() -> Player {
     Player {
-        melee: 1, health_bonus: 0, cleared_at_zero: false,
+        melee: 1, vitality: 5, health_bonus: 0, cleared_at_zero: false,
         turns: 100, carry: 23, turn_at: NOW, champion_until: 0,
         hp: 50, hp_at: NOW, stamina: 1, stamina_at: NOW - 981,
         mana: 12, mana_at: NOW - 1_942, recovery: 0,
@@ -232,6 +232,33 @@ fn repeated_potions_recheck_gear_and_passive_hp_before_consuming_one() {
     let both = Player { health_bonus: 5, ..second.hero };
     let last = consume(&f, &both, &second.shop, later, 2).unwrap();
     assert_eq!((last.hero.hp, last.healed, last.shop.stock[2]), (130, 2, 0));
+}
+
+#[test]
+fn potion_uses_live_vitality_after_passive_healing_and_gear_loss() {
+    let f = new_field(NOW);
+    let mut s = new_shop(NOW);
+    s.stock[2] = 2;
+    let p = Player { vitality: 100, hp: 600, hp_at: NOW - 225, ..hero() };
+    assert_eq!(consume(&f, &p, &s, NOW, 2), Err("FULL_HP"));
+    let raised = Player { vitality: 101, health_bonus: 5, ..p };
+    let preview = consume(&f, &raised, &s, NOW + 1, 2).unwrap();
+    assert_eq!((preview.healed, preview.shop.stock[2]), (9, 1));
+    assert_eq!(preview.hero, Player { hp: 610, hp_at: NOW + 1, ..raised });
+    assert_eq!(s.stock[2], 2);
+
+    let broken = Player { health_bonus: 0, ..preview.hero };
+    assert_eq!(consume(&f, &broken, &preview.shop, NOW + 1, 2), Err("FULL_HP"));
+    let high = Player { vitality: 104, ..broken };
+    let last = consume(&f, &high, &preview.shop, NOW + 221, 2).unwrap();
+    assert_eq!((last.healed, last.shop.stock[2]), (9, 0));
+    assert_eq!(last.hero, Player { hp: 620, hp_at: NOW + 221, ..high });
+
+    let win = Player { hp: 0, cleared_at_zero: true, ..high };
+    let healed = consume(&f, &win, &s, NOW + 1, 2).unwrap();
+    assert_eq!((healed.healed, healed.hero.hp, healed.shop.stock[2]), (50, 50, 1));
+    let ko = Player { hp: 0, recovery: 610, ..high };
+    assert_eq!(consume(&f, &ko, &s, NOW + 221, 2), Err("IS_RECOVERING"));
 }
 
 #[test]

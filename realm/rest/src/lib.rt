@@ -2,7 +2,8 @@
 //!
 //! Calls the verified `regen`, `bank`, and `resources` kernels directly under
 //! the original adventurer profile, with melee level from earned XP.
-//! Ranged, evasion and magic stay at one. Vitality stays at five.
+//! Ranged, evasion and magic stay at one. Vitality starts at five and can
+//! receive all 99 character points without resetting any resource clock.
 //!
 //! Verification boundary:
 //! - Kernel arithmetic is formally proved against AnTT specs in `regen`,
@@ -31,6 +32,7 @@ pub const MAX_ELAPSED_MS: u64 = 31_536_000_999;
 pub const MAX_REQUEST_TURNS: u32 = 95_042;
 pub const MAX_RECOVERY_COST: u32 = 95_042;
 
+/// Unequipped starter maximum retained for legacy fixtures.
 pub const MAX_HP: u32 = 125;
 const MAX_HEALTH_BONUS: u32 = 5;
 #[cfg(test)]
@@ -38,12 +40,13 @@ pub const MAX_STAMINA: u32 = 103;
 pub const MAX_MANA: u32 = 53;
 pub const RECOVERY_EXIT_HP: u32 = 31;
 
-const VITALITY_LEVEL: u32 = 5;
+const MAX_VITALITY: u32 = 104;
 const SKILL_LEVEL: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
     pub melee: u32,
+    pub vitality: u32,
     // The application reconstructs this exception from a confirmed room win.
     pub cleared_at_zero: bool,
     pub turns: u64,
@@ -82,6 +85,7 @@ pub struct Change {
 #[derive(Clone, Copy)]
 struct Validated {
     melee: u32,
+    vitality: u32,
     turns: u64,
     carry: u64,
     health_bonus: u32,
@@ -98,7 +102,9 @@ struct Validated {
         (turns ≤ 95041)
         × (carry < 100)
         × (health_bonus ≤ 5)
-        × (hp ≤ 130)
+        × (5 ≤ vitality)
+        × (vitality ≤ 104)
+        × (hp ≤ 100 + 5 * vitality + 5)
         × (stamina ≤ 202)
         × (melee ≤ 100)
         × (mana ≤ 53)
@@ -132,7 +138,10 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         return Err("INVALID_STATE");
     }
     // Gear loss may leave more HP stored than the current pool can display.
-    if player.health_bonus > MAX_HEALTH_BONUS || player.hp > MAX_HP + MAX_HEALTH_BONUS {
+    if player.vitality < 5 || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
+    if player.health_bonus > MAX_HEALTH_BONUS
+        || player.hp > resources::base_hp(player.vitality) + MAX_HEALTH_BONUS
+    {
         return Err("INVALID_STATE");
     }
     if player.recovery == 0 {
@@ -166,6 +175,7 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
 
     Ok(Validated {
         melee: player.melee,
+        vitality: player.vitality,
         turns: player.turns,
         carry: player.carry,
         health_bonus: player.health_bonus,
@@ -195,7 +205,14 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 #[total]
 fn read_hp(v: &Validated) -> resources::Pool {
     let recovering: u32 = if v.recovery > 0 { 1 } else { 0 };
-    resources::read_pool(0, VITALITY_LEVEL, 0, 0, v.health_bonus, v.hp, v.hp_elapsed, recovering)
+    resources::read_at_level(0, v.vitality, v.health_bonus, v.hp, v.hp_elapsed, recovering)
+}
+
+/// Current HP and rates. The pool quotes a new knockout at the current cap.
+/// Recovery from an existing knockout still charges player.recovery.
+#[total]
+pub fn hp_info(player: &Player, now: u64) -> Result<resources::Pool, &'static str> {
+    Ok(read_hp(&validate(player, now)?))
 }
 
 #[total]
@@ -226,7 +243,8 @@ fn read_mana(v: &Validated) -> resources::Pool {
 #[total]
 fn rest_pool(kind: u32, pool: &resources::Pool, amount: u32) -> Result<(u32, u32), &'static str> {
     if kind > 2
-        || pool.level > 100
+        || pool.level > MAX_VITALITY
+        || (kind > 0 && pool.level > 100)
         || pool.maximum == 0
         || pool.maximum > 1_000_000
         || pool.current > pool.maximum
@@ -235,7 +253,8 @@ fn rest_pool(kind: u32, pool: &resources::Pool, amount: u32) -> Result<(u32, u32
     {
         return Err("INVALID_STATE");
     }
-    let res = resources::rest(kind, pool.level, pool.maximum, pool.current, amount);
+    let res = resources::rest_at_level(kind, pool.level, pool.maximum, pool.current, amount);
+    // Keep fractional HP through the calculator and convert only on the local integer write.
     let raw: u32 = FloatCast::cast(res.restored);
     let restored = if raw < pool.maximum { raw } else { pool.maximum };
     Ok((res.used, restored))
@@ -320,7 +339,7 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
     } else if kind == ACT_RECOVER {
         if amount != 0 { return Err("INVALID_TURNS"); }
         if v.recovery == 0 { return Err("NOT_RECOVERING"); }
-        // Gear may have broken at knockout. Only exit HP uses the current cap.
+        // Gear or vitality may have changed. Only exit HP uses the current cap.
         next.hp = read_hp(&v).exit_hp;
         next.hp_at = now;
         next.recovery = 0;

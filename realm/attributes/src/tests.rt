@@ -1,0 +1,100 @@
+#![dialect(Rust)]
+
+use super::{Stats, combat, grant, maximum, starter, valid};
+
+#[test]
+fn one_stat_per_debit() {
+    let mut s = starter();
+    assert_eq!(s, Stats { vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 });
+    assert_eq!(grant(&s, 0, 0, 1), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+    let mut balance = 21;
+    let mut expected = [5, 0, 0, 0, 0, 0];
+    for attr in 0..6 {
+        let quantity = attr + 1;
+        let (next, left) = grant(&s, balance, attr, quantity).unwrap();
+        expected[attr as usize] += quantity;
+        assert_eq!([next.vitality, next.strength, next.dexterity, next.intelligence,
+                    next.luck, next.evasion], expected);
+        assert_eq!(left + quantity, balance);
+        assert!(valid(&next));
+        s = next;
+        balance = left;
+    }
+    assert_eq!(balance, 0);
+    assert_eq!(grant(&s, balance, 5, 6), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+}
+
+#[test]
+fn refusals_and_impossible_campaigns() {
+    let s = starter();
+    assert_eq!(grant(&s, 1, 0, 0), Err("INVALID_POINTS"));
+    assert_eq!(grant(&s, 1, 6, 1), Err("INVALID_ATTRIBUTE"));
+    assert_eq!(grant(&s, 1, u32::MAX, 1), Err("INVALID_ATTRIBUTE"));
+    for quantity in [2, u32::MAX] {
+        assert_eq!(grant(&s, 1, 1, quantity), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+    }
+    for balance in [100, u32::MAX] {
+        assert_eq!(grant(&s, balance, 0, 1), Err("INVALID_STATE"));
+    }
+    for bad in [
+        Stats { vitality: 4, strength: 1, ..s },
+        Stats { vitality: 105, ..s },
+        Stats { strength: 50, luck: 50, ..s },
+        Stats { strength: u32::MAX, evasion: 1, ..s },
+        Stats { vitality: u32::MAX, luck: u32::MAX, ..s },
+    ] {
+        assert!(!valid(&bad));
+        assert_eq!(grant(&bad, 1, 0, 1), Err("INVALID_STATE"));
+        assert_eq!(maximum(&bad, 15), 0);
+        assert!(combat(&bad, 1, 1, 0).is_err());
+    }
+    let (full, left) = grant(&s, 99, 1, 99).unwrap();
+    assert_eq!((full.strength, left), (99, 0));
+    assert!(valid(&full));
+    assert_eq!(grant(&full, 1, 5, 1), Err("INVALID_STATE"));
+    assert_eq!(grant(&full, left, 5, 1), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+    let p = combat(&full, 1, 100, 15).unwrap();
+    assert_eq!((p.attack, p.accuracy, p.low, p.high), (211, 149, 43, 110));
+}
+
+#[test]
+fn vitality_can_cross_one_hundred_without_healing() {
+    for (vitality, base) in [(5, 125), (99, 595), (100, 600), (101, 605), (104, 620)] {
+        let s = Stats { vitality, ..starter() };
+        assert!(valid(&s));
+        assert_eq!(maximum(&s, 0), base);
+        assert_eq!(maximum(&s, 15), base + 5);
+        let p = combat(&s, 125, 1, 15).unwrap();
+        assert_eq!((p.hp, p.cap), (125, base + 5));
+        assert!(combat(&s, base + 5, 100, 15).is_ok());
+        assert!(combat(&s, base + 6, 100, 15).is_err());
+    }
+    let s = starter();
+    for mask in [16, u32::MAX] {
+        assert_eq!(maximum(&s, mask), 0);
+        assert!(combat(&s, 1, 1, mask).is_err());
+    }
+    for (hp, level) in [(0, 1), (126, 1), (1, 0), (1, 101), (u32::MAX, u32::MAX)] {
+        assert!(combat(&s, hp, level, 0).is_err());
+    }
+}
+
+#[test]
+fn mixed_melee_separates_dodge_and_evasion() {
+    for (evasion, speed) in [(9, 0), (10, 1), (11, 1), (20, 2)] {
+        let s = Stats { vitality: 12, strength: 7, dexterity: 13, intelligence: 8, luck: 3, evasion };
+        for mask in 0..16 {
+            let gear = kit::stats(mask);
+            for level in 1..=100 {
+                let p = combat(&s, 1, level, mask).unwrap();
+                let power = level + gear.attack + 7;
+                assert_eq!((p.skill, p.magical, p.hp, p.cap), (0, 0, 1, 160 + gear.health));
+                assert_eq!((p.attack, p.accuracy), (power, level / 2 + 7));
+                assert_eq!((p.low, p.high), (1 + power / 5, 5 + power / 2));
+                assert_eq!((p.defence, p.magic_defence), (gear.armour, 0));
+                assert_eq!((p.dodge, p.evasion, p.speed), (gear.dodge, evasion, speed));
+                assert_eq!((p.crit_chance.to_bits(), p.crit_damage.to_bits()), (0, 0));
+            }
+        }
+    }
+}
