@@ -93,6 +93,13 @@ type Row = (usize, u32, u32, u32);
 
 #[total]
 pub fn drops(mob: u32, seed: u32) -> Result<([u32; 12], u32), &'static str> {
+    let (stacks, word, _) = ordered(mob, seed)?;
+    Ok((stacks, word))
+}
+
+/// Stack totals, final word and one-based slots in first-hit order, padded with zeros.
+#[total]
+pub fn ordered(mob: u32, seed: u32) -> Result<([u32; 12], u32, [u32; 5]), &'static str> {
     let none: Row = (0, 0, 0, 0);
     let table: [Row; 5] = match mob {
         0 => [(0, 60, 1, 2), (1, 40, 1, 1), (5, 15, 1, 2), none, none],
@@ -110,6 +117,8 @@ pub fn drops(mob: u32, seed: u32) -> Result<([u32; 12], u32), &'static str> {
     };
     let rows: &[Row] = &table;
     let mut stacks = [0u32; 12];
+    let mut order = [0u32; 5];
+    let mut used: usize = 0;
     let mut word = seed;
     for &row in rows {
         let (slot, percent, low, high) = row;
@@ -121,9 +130,13 @@ pub fn drops(mob: u32, seed: u32) -> Result<([u32; 12], u32), &'static str> {
                 word = wilds::next(word);
                 let count = quantity(low, high, wilds::draw(word));
                 if count > high as u64 { return Err("INVALID_DROP"); }
+                if stacks[slot] == 0 && used < 5 {
+                    order[used] = (slot as u32) + 1;
+                    used += 1;
+                }
                 stacks[slot] = count as u32;
             }
         }
     }
-    Ok((stacks, word))
+    Ok((stacks, word, order))
 }

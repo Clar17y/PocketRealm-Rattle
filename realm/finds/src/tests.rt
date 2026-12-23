@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Cache, EVENT_COUNT, event, event_name, index, open, rarity, recipe, soulbound};
+use super::{Cache, EVENT_COUNT, event, event_name, fallback, index, open, ordered, rarity, recipe, soulbound};
 
 #[test]
 fn counts_replacement_and_workshop_order() {
@@ -21,6 +21,39 @@ fn counts_replacement_and_workshop_order() {
     }
     assert_eq!(open(3, false, 0), Err("INVALID_FAMILY"));
     assert_eq!(open(u32::MAX, true, 1), Err("INVALID_FAMILY"));
+}
+
+#[test]
+fn first_gem_draws_use_workshop_indices_and_skip_repeats() {
+    for (seed, champion, order) in [
+        (1, false, [3, 0, 0]),
+        (500, true, [3, 1, 0]),
+        (1_200, true, [1, 3, 2]),
+        // Same totals and a gear hit in each case, different first appearances.
+        (13, true, [3, 2, 1]),
+        (22, true, [1, 2, 3]),
+        (34, true, [3, 1, 2]),
+    ] {
+        let cache = open(2, champion, seed).unwrap();
+        assert_eq!(ordered(2, champion, seed), Ok((cache, order)));
+    }
+    assert_eq!(ordered(3, false, 0), Err("INVALID_FAMILY"));
+}
+
+#[test]
+fn all_pending_gems_and_no_gear_use_two_more_words_from_the_zone_pool() {
+    for (seed, after_open, gear, tier, end) in [
+        (1, 3_027_450_565, 1, 1, 1_587_069_247),
+        (0, 2_868_466_484, 2, 2, 2_670_642_822),
+        (23, 2_230_133_051, 3, 3, 3_518_254_373),
+        (368, 2_764_499_635, 4, 4, 4_146_163_037),
+        (324, 1_370_716_855, 4, 5, 4_293_783_553),
+    ] {
+        let (cache, _) = ordered(0, false, seed).unwrap();
+        assert_eq!((cache.gear, cache.seed), (0, after_open));
+        assert_eq!(fallback(cache.seed), (gear, tier, end));
+        assert_eq!(end, wilds::next(wilds::next(after_open)));
+    }
 }
 
 #[test]

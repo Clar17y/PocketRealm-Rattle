@@ -48,8 +48,12 @@ impl Attempt {
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
+        Ok(self.ordered_chest(f)?.0)
+    }
+
+    fn ordered_chest(&self, f: &chamber::Battle) -> Outcome<(coffer::Chest, [u32;3])> {
         if self.complete != 1 || f.cleared != 1 { return Err("INVALID_STATE"); }
-        coffer::open(self.party[0].mob / 4, self.total, self.automatic, self.elites, self.known, f.seed)
+        coffer::ordered(self.party[0].mob / 4, self.total, self.automatic, self.elites, self.known, f.seed)
     }
 }
 
@@ -151,6 +155,7 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
 
 pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let mask = crate::gear::mask(g);
+    let mut awards = crate::cargo::Awards::new(g, now);
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
@@ -197,14 +202,15 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         g.hero.melee = field::level(h.melee.xp);
         if status.killed & p.live == p.live {
             b.complete = 1;
-            let c = b.chest(&f)?;
+            let (c, order) = b.ordered_chest(&f)?;
             g.field.seed = c.seed;
             let shop = g.shop.as_mut().ok_or("INVALID_STATE")?;
-            hunt::credit(&mut g.field, h, shop, &c.stacks)?;
+            hunt::credit(&mut g.field, h, shop, &awards.stacks(&c.stacks, &order)?)?;
             recipes = unlocked(known, c.recipe);
             if c.gear > 0 {
-                hunt::deposit(&mut j.gear[((c.gear - 1) * 5) as usize], 1)?;
+                awards.gear(&mut j.gear, c.gear, 1)?;
             }
+            awards.flush(&mut g.bag, now)?;
         }
     } else {
         g.field.seed = wilds::next(f.seed);

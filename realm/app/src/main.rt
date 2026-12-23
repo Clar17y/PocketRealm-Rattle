@@ -2,6 +2,7 @@
 #![dialect(Rust)]
 
 mod api;
+mod cargo;
 mod hunt;
 mod gear;
 mod journey;
@@ -33,8 +34,8 @@ struct Server {
 impl Server {
     fn submit(&mut self, req: &Request, time: u64) -> Outcome<String> {
         let (version, action) = api::form(&req.target, &req.body)?;
-        let (next, receipt) = self.game.change(version, action, time)?;
-        let target = match action {
+        let target = match &action {
+            Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
             Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
             Action::Room(_) => "/room-log",
             Action::Abandon(_) => "/sites",
@@ -46,12 +47,14 @@ impl Server {
             Action::Craft(_, _) => "/workshop",
             _ => "/",
         };
+        let (next, receipt) = self.game.change(version, action, time)?;
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
         if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
         let body = page::render(&next, target, time, Some(receipt))?;
-        if matches!(receipt, state::Receipt::Repaired(_, 0, _)) { return Ok(body); }
+        if unchanged { return Ok(body); }
         let previous = self.game.encode();
         if !self.save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
         self.game = next;
@@ -104,7 +107,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -115,8 +118,9 @@ impl Server {
             Err(code) => {
                 let status = match code {
                     "NOT_FOUND" => 404,
-                    "SITE_DECAYED" => 410,
+                    "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" => 403,
+                    "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
                     "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
                     "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |

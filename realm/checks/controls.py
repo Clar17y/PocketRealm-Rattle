@@ -135,6 +135,28 @@ def gear_goals(name):
     return goals, goals if name in witnesses else []
 
 
+PACK_FAULTS = {
+    "pass-over-limit": ("admission", "return c.blocked;", "return 0;"),
+    "reuse-expired": ("active", "now - created < 600_000", "now - created <= 600_000"),
+    "early-expiry": ("active", "now - created < 600_000", "now - created < 599_999"),
+    "lose-debit": ("moved", "source - quantity", "source"),
+    "lose-credit": ("moved", "destination + quantity)", "destination)"),
+    "double-charge-slot": ("grant", "(true, free)", "(true, free.saturating_sub(1))"),
+    "grant-full": ("grant", "(false, 0)", "(true, 0)"),
+    "free-new-stack": ("grant", "(true, free - 1)", "(true, free)"),
+}
+PACK_ALTERNATE = ("active", "now >= created", "created <= now")
+
+
+def pack_goals(name):
+    if name == "pass-over-limit":
+        return ["returns-then-action-eq0-clause-exact"], ["returns-then-action-eq0-clause-exact"]
+    clauses = {"lose-debit":["debit", "conserved"], "lose-credit":["credit", "conserved"],
+               "double-charge-slot":["merge"], "grant-full":["pending"], "free-new-stack":["spend"]}
+    goals = ["returns-clause-" + key for key in clauses.get(name, ["window"])]
+    return goals, [] if name in ("grant-full", "free-new-stack") else goals
+
+
 def check_hunts():
     verify("realm/wilds", "wilds", COMBAT_FAULTS, COMBAT_ALTERNATE, combat_goals)
     verify("realm/spoils", "spoils", LOOT_FAULTS, LOOT_ALTERNATE, loot_goals)
@@ -231,3 +253,4 @@ if __name__ == "__main__":
     check_journeys()
     check_rooms()
     verify("realm/kit", "kit", GEAR_FAULTS, GEAR_ALTERNATE, gear_goals)
+    verify("realm/pack", "pack", PACK_FAULTS, PACK_ALTERNATE, pack_goals)

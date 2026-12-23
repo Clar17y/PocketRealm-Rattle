@@ -89,6 +89,7 @@ const local = stub(`
   export const routeJson = x => x, mapTemplateCombatLog = x => x;
   export const logger = {info() {}};
   export const cachedQuery = (key, fetch) => fetch();
+  export const storePendingLoot = (...args) => prisma.pending(...args);
   export const normalizePlayerAttributes = a => a;
   export const getPlayerProgressionState = id => prisma.player.findUnique({where: {id}});
   export const getEquipmentStats = () => ({attack:0, rangedPower:0, magicPower:0, accuracy:0,
@@ -114,7 +115,7 @@ const local = stub(`
   export {none as buildCombatBuffBadges, none as computeEventSummaries};
   const excluded = () => {throw Error('Unexpected direct encounter dependency');};
   export {excluded as calculateTreasuryCap, excluded as addGuildXp, excluded as consumeCombatBuffs,
-    excluded as emitAchievementNotifications, excluded as storePendingLoot, excluded as buildPotionPool,
+    excluded as emitAchievementNotifications, excluded as buildPotionPool,
     excluded as filterEventModifiers, excluded as getCachedMobTemplatesByZone, excluded as pickWeighted};
 `);
 const aliases = {
@@ -170,6 +171,7 @@ const { getAllItemTemplates } = await import(urls.items);
 const { getAllDropTables } = await import(urls.drops);
 const { SKILL_POINT_CONSTANTS } = await import(urls.shared);
 const { levelFromXp, characterLevelFromXp, xpForLevel } = await import(urls.xp);
+const { rollAndGrantLootWithCapacity } = await import(urls.loot);
 const { startZoneCombat } = await import(urls.start);
 const { recover } = await import(urls.health);
 const { spendPlayerTurns, refundPlayerTurns } = await import(urls.bank);
@@ -242,6 +244,35 @@ function inventory(s) {
       delete: ({where}) => set(where.id, 0),
     },
   };
+}
+
+// The native inventory comparison supplies the free-slot snapshot. The
+// original service still chooses drops, rolls quantities and writes each row.
+export async function limitedLoot(mob, seed, stock, free) {
+  const counts = {stock:stock.slice(0,6), goods:stock.slice(6,13), extra:stock.slice(13)};
+  let waiting = [];
+  const pending = (id, items) => {
+    assert.equal(id, playerId);
+    waiting = items;
+    return 'pending';
+  };
+  Object.assign(prisma, inventory(counts), {pending});
+  const original = Math.random;
+  try {
+    Math.random = () => (seed = next(seed)) / 2**32;
+    const r = await rollAndGrantLootWithCapacity(playerId, mobs[mob].id, mobs[mob].level, 1, free);
+    assert.deepEqual(waiting, r.overflow);
+    const templates = Object.values(stacks).flat();
+    const overflow = waiting.map(item => {
+      const slot = templates.findIndex(t => t.id === item.templateId);
+      assert.ok(slot >= 0 && item.rarity === 'common');
+      return [slot+1, item.quantity];
+    });
+    return {seed, stock:[...counts.stock, ...counts.goods, ...counts.extra], overflow};
+  } finally {
+    Math.random = original;
+    delete prisma.pending;
+  }
 }
 
 function encounters(s, trace) {

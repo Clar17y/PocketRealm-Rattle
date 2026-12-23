@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Chest, budget, choice, ends, open, pick, quantity};
+use super::{Chest, budget, choice, ends, open, ordered, pick, quantity};
 use wilds::draw;
 
 #[test]
@@ -110,6 +110,24 @@ fn uncommon_ordinary_then_resource_only_with_replacement() {
         seed: 1_838_275_619, rolls: 14, recipe: 0, gear: 0,
         stacks: [0, 0, 151, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     }));
+}
+
+#[test]
+fn first_grants_span_signatures_ordinary_and_role_bonus() {
+    for (family, rooms, automatic, elite, known, seed, order) in [
+        (2, 1, 1, 1, 15, 500, [4, 0, 0]),
+        (1, 2, 2, 10, 15, 1200, [3, 12, 0]),
+        // Pelt repeats, then potions. Only the role bonus adds Tail.
+        (0, 2, 1, 1, 0, 301, [2, 12, 1]),
+        (2, 2, 1, 3, 0, 700, [4, 12, 5]),
+        // Learning a recipe or rolling gear leaves the stack order intact.
+        (2, 2, 2, 2, 0, 59, [4, 12, 5]),
+        (2, 2, 2, 2, 15, 2, [4, 5, 0]),
+    ] {
+        let chest = open(family, rooms, automatic, elite, known, seed).unwrap();
+        assert_eq!(ordered(family, rooms, automatic, elite, known, seed), Ok((chest, order)));
+    }
+    assert_eq!(ordered(0, 2, 2, 11, 0, 0), Err("INVALID_ELITE"));
 }
 
 #[test]

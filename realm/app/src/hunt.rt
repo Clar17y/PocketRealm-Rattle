@@ -161,13 +161,13 @@ pub fn sell(g: &mut Game, item: u32, quantity: u32) -> Outcome<Receipt> {
 /// fights use the same pre-journey combat stats.
 pub fn victory(
     zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, mob: u32,
-    prefix: u32, f: &wilds::Fight, now: u64,
+    prefix: u32, f: &wilds::Fight, now: u64, awards: &mut crate::cargo::Awards,
 ) -> Outcome<([u32; 12], u32, u32)> {
     let count = &mut h.entries[mob as usize].kills[prefix as usize];
     *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
-    let (won, after) = spoils::drops(mob, f.seed)?;
+    let (won, after, order) = spoils::ordered(mob, f.seed)?;
     zone.seed = after;
-    credit(zone, h, shop, &won)?;
+    credit(zone, h, shop, &awards.stacks(&won, &order)?)?;
     let (skill, character) = experience(zone, h, now, f.xp)?;
     Ok((won, skill, character))
 }
@@ -251,7 +251,9 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     }
     if f.outcome == 1 {
         if enemy != 0 { row.injury = empty().injury; }
-        let (_, skill_xp, character_xp) = victory(&mut zone, &mut h, &mut shop, mob, prefix, &f, now)?;
+        let mut awards = crate::cargo::Awards::new(g, now);
+        let (_, skill_xp, character_xp) = victory(&mut zone, &mut h, &mut shop, mob, prefix, &f, now, &mut awards)?;
+        awards.flush(&mut g.bag, now)?;
         last.skill_xp = skill_xp;
         last.character_xp = character_xp;
         hero.melee = field::level(h.melee.xp);

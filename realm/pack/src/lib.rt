@@ -18,6 +18,7 @@ pub fn capacity(used: u32, champion: bool) -> inventory::Capacity
 /// Return 0 for admission, 1 for over capacity, 2 for full and 3 for unknown.
 #[total]
 pub fn admission(used: u32, champion: bool, action: u32, carried: bool) -> u32
+    ensures exact { result ≡ specs.admission used champion action carried }
     ensures bound { result ≤ 3 }
     ensures unknown { result ≡ 3 ↔ 5 < action }
     ensures gather_merge { (action ≡ 1) × (carried ≡ true) → result ≡ 0 }

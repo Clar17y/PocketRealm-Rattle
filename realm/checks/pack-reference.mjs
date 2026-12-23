@@ -670,6 +670,22 @@ async function caches({cache, stock, inventory, fill}) {
   return {granted:stock()[0], overflow:saved.map(x => [x.templateId,x.quantity])};
 }
 
+// Use the pinned pending service to fold a real stream of overflow
+// rows, keeping distinct equipment in its original position.
+export async function grouped(drops) {
+  if (!drops.length) return [];
+  return isolated(async () => {
+    const entries = drops.map(([code, quantity]) => {
+      const row = loot(String(code), quantity);
+      if (code > 18) row.currentDurability = row.maxDurability = code > 33 ? 90 : 60;
+      return row;
+    });
+    const id = await storePendingLoot(playerId, entries);
+    const result = await getPendingLoot(playerId, id);
+    return result.map(row => [Number(row.templateId), row.quantity]);
+  });
+}
+
 export async function packScenarios() {
   return {transfers:await isolated(transfers), batch:await isolated(batch), work:await isolated(work),
     pending:await isolated(pending), caches:await isolated(caches)};
