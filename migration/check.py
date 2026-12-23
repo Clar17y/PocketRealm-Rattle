@@ -127,6 +127,16 @@ GROUPS = [
      "Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations."),
     ("Partial", "support", "resolveSupportiveActions",
      "Per-caster live-target selection, ordered lowest-HP scan, capped heal and signed threat adjustment. Repeated party updates and potion fallback are replay evidence."),
+    ("Bounded", "roulette", "generateSpinResult",
+     "One recorded binary64 draw, rounded product with 37 and integer slot."),
+    ("Bounded", "roulette", "getNumberColor",
+     "Green zero and the red or black partitions of slots 1–36."),
+    ("Bounded", "roulette", "calculatePayout",
+     "Gross amount on accepted virtual wagers. Includes the original stake."),
+    ("Bounded", "roulette", "isWinningBet",
+     "Membership on valid decoded selections with a supplied result from zero through 36."),
+    ("Partial", "roulette", "validateBet",
+     "Amount and layout reasons are checked on decoded fields. JavaScript string parsing and numeric classification remain in the caller."),
 ]
 
 
