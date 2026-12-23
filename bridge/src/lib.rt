@@ -1,0 +1,190 @@
+#[derive(Drop)]
+pub struct Bytes {
+    pub a: u8,
+    pub b: u8,
+    pub c: u8,
+    pub d: u8,
+}
+
+#[total]
+pub fn read16(a: u8, b: u8) -> u32
+    ensures exact { result ≡ specs.little16 a b }
+    ensures bound { result ≤ 65535 }
+{
+    (a as u32) + 256 * (b as u32)
+}
+
+#[total]
+pub fn read32(a: u8, b: u8, c: u8, d: u8) -> u32
+    ensures exact { result ≡ specs.little32 a b c d }
+{
+    read16(a, b) + 65536 * read16(c, d)
+}
+
+#[total]
+fn digit_byte(value: u32, divisor: u32) -> u8
+    requires divisor_pos { 0 < divisor }
+    ensures exact { result ≡ specs.digit value divisor }
+{
+    ((value / divisor) % 256) as u8
+}
+
+#[total]
+pub fn encode(value: u32) -> Bytes
+    ensures a { result.a ≡ specs.digit value 1 }
+    ensures b { result.b ≡ specs.digit value 256 }
+    ensures c { result.c ≡ specs.digit value 65536 }
+    ensures d { result.d ≡ specs.digit value 16777216 }
+    ensures roundtrip { specs.little32 result.a result.b result.c result.d ≡ value }
+{
+    let a = digit_byte(value, 1);
+    let b = digit_byte(value, 256);
+    let c = digit_byte(value, 65536);
+    let d = digit_byte(value, 16777216);
+    Bytes { a, b, c, d }
+}
+
+#[total]
+pub fn payload(magic: u32, sequence: u32, count: u32, mode: u32) -> u32
+    ensures exact { result ≡ specs.payload magic sequence count mode }
+    ensures bound { result ≤ 210432 }
+{
+    if magic == 0x314c5544 && 0 < sequence && 0 < count && count < 129 && mode < 2 {
+        1644 * count
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn minimum(count: u32, mode: u32) -> u32
+    requires count_bounds { (1 ≤ count) × (count ≤ 128) }
+    requires mode_bounds { mode ≤ 1 }
+    ensures exact { result ≡ specs.minimum count mode }
+    ensures bound { result ≤ 719360 }
+{
+    let per_fight: u32 = if mode == 0 { 44 } else { 76 };
+    count * per_fight
+}
+
+#[total]
+pub fn maximum(count: u32, mode: u32) -> u32
+    requires count_bounds { (1 ≤ count) × (count ≤ 128) }
+    requires mode_bounds { mode ≤ 1 }
+    ensures exact { result ≡ specs.maximum count mode }
+    ensures bound { result ≤ 719360 }
+{
+    let per_fight: u32 = if mode == 0 { 44 } else { 5620 };
+    count * per_fight
+}
+
+#[total]
+pub fn accepted(
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+    speed: u32,
+    armor: u32,
+    magic: u32,
+    low: u32,
+    high: u32,
+    a: u32,
+    b: u32,
+) -> u32
+    ensures exact { result ≡ specs.accepted hp stamina mana speed armor magic low high a b }
+    ensures flag { result ≤ 1 }
+    ensures bounds {
+        result ≡ 1
+            → (1 ≤ hp)
+                × (hp ≤ 100)
+                × (stamina ≤ 100)
+                × (mana ≤ 100)
+                × (speed ≤ 30)
+                × (armor ≤ 100)
+                × (magic ≤ 100)
+                × (1 ≤ low)
+                × (low ≤ high)
+                × (high ≤ 60)
+                × (a ≤ 14)
+                × (b ≤ 14)
+    }
+{
+    if 0 < hp
+        && hp < 101
+        && stamina < 101
+        && mana < 101
+        && speed < 31
+        && armor < 101
+        && magic < 101
+        && 0 < low
+        && low <= high
+        && high < 61
+        && a < 15
+        && b < 15
+    {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn tape(x: u32) -> u32
+    ensures exact { result ≡ specs.tape x }
+    ensures flag { result ≤ 1 }
+    ensures bound { result ≡ 1 → x ≤ 999 }
+{
+    if x < 1000 { 1 } else { 0 }
+}
+
+#[total]
+fn full_words(rounds: u32) -> u32
+    requires rounds_bounds { (1 ≤ rounds) × (rounds ≤ 100) }
+    ensures exact { result ≡ specs.full rounds }
+    ensures bounds { (18 ≤ result) × (result ≤ 1404) }
+{
+    4 + 14 * rounds
+}
+
+#[total]
+pub fn words(rounds: u32, mode: u32) -> u32
+    requires rounds_bounds { (1 ≤ rounds) × (rounds ≤ 100) }
+    requires mode_bounds { mode ≤ 1 }
+    ensures exact { result ≡ specs.words rounds mode }
+    ensures bounds { (10 ≤ result) × (result ≤ 1404) }
+{
+    if mode == 0 {
+        10
+    } else {
+        full_words(rounds)
+    }
+}
+
+#[total]
+pub fn frame(rounds: u32, mode: u32) -> u32
+    requires rounds_bounds { (1 ≤ rounds) × (rounds ≤ 100) }
+    requires mode_bounds { mode ≤ 1 }
+    ensures exact { result ≡ specs.frame rounds mode }
+    ensures bounds { (44 ≤ result) × (result ≤ 5620) }
+{
+    4 * (1 + words(rounds, mode))
+}
+
+#[total]
+pub fn source(rounds: u32, mode: u32, i: u32) -> u32
+    requires rounds_bounds { (1 ≤ rounds) × (rounds ≤ 100) }
+    requires mode_bounds { mode ≤ 1 }
+    requires index_bounds { i < specs.words rounds mode }
+    ensures exact { result ≡ specs.source rounds mode i }
+    ensures within_full { result < specs.full rounds }
+    ensures bound { result < 1404 }
+{
+    if mode == 0 && 3 < i {
+        (full_words(rounds) - 10) + i
+    } else {
+        i
+    }
+}
+
+#[cfg(test)]
+mod tests;
