@@ -1,5 +1,8 @@
 from Prim.Native.Nat use ℕ, min, ◌/◌, ◌-◌
 
--- The site can hold no more than ten living or removed occupants.
+-- Forest Edge holds at most ten occupants. A four-room site holds twenty.
 abbrev pub due : ℕ → ℕ → ℕ
 due elapsed counted = min 10 (elapsed / 14400000) - counted
+
+abbrev pub worldDue : ℕ → ℕ → ℕ
+worldDue elapsed counted = min 20 (elapsed / 14400000) - counted

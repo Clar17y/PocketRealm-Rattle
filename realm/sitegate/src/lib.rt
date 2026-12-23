@@ -35,6 +35,16 @@ fn age_due(age: u64, accounted: u32) -> u32
 }
 
 #[total]
+fn world_due(age: u64, accounted: u32) -> u32
+    ensures exact { result ≡ specs.worldDue age accounted }
+    ensures bound { result ≤ 20 }
+    ensures remaining { accounted ≤ 20 → result + accounted ≤ 20 }
+{
+    let capped = (age / 14_400_000).min(20);
+    (capped as u32).saturating_sub(accounted)
+}
+
+#[total]
 fn charge(n: u32) -> u32
     requires limit { n ≤ 5 }
     ensures exact { result ≡ 50 * n }
@@ -103,18 +113,99 @@ pub fn plan(s: &dens::Site, status: Status, at: u64, now: u64) -> Result<Plan, &
         if p.room == 0 { p.room = room; }
     }
     if status.automatic == 1 && !first_kill { return Err("INVALID_STATE"); }
-    ordered(s, p)
+    let (slots, _) = s.slots.split_at(n as usize);
+    ordered(slots, p, 2)
+}
+
+// Validate the stored state *before* projecting new decay. Otherwise a
+// clock advance could hide kills in a room the player could not yet enter.
+#[total]
+fn history(slots: &[dens::Slot], status: Status) -> Result<u32, &'static str> {
+    if slots.len() == 0 || slots.len() > 20 { return Err("INVALID_STATE"); }
+    let n = slots.len() as u32;
+    let limit = 1u32 << n;
+    if limit == 0 || status.killed & status.decayed != 0 || (status.killed | status.decayed) >= limit - 1 {
+        return Err("INVALID_STATE");
+    }
+    let mut prior = 0u32;
+    let mut room = 0u32;
+    let mut size = 0u32;
+    let mut first_open = 0u32;
+    let mut last_killed = false;
+    let mut has_decay = false;
+    let mut required = 0u32;
+    let mut possible = 0u32;
+    for i in 0..n {
+        let slot = &slots[i as usize];
+        if slot.role > 2 || slot.room == 0 || slot.room > 4 { return Err("INVALID_STATE"); }
+        if slot.room != room {
+            if room != slot.room - 1 { return Err("INVALID_STATE"); }
+            // Without decay, a closed room had to be cleared. If its
+            // last slot decayed, all earlier slots were already gone.
+            // A mixed room ending in a kill admits either history.
+            if room != 0 && first_open == 0 {
+                if !has_decay { required += 1; }
+                if last_killed { possible += 1; }
+            }
+            room = slot.room;
+            size = 0;
+            has_decay = false;
+        }
+        if size >= 5 { return Err("INVALID_STATE"); }
+        size += 1;
+        let bit = 1u32 << i;
+        last_killed = status.killed & bit != 0;
+        if status.decayed & bit != 0 {
+            if first_open != 0 { return Err("INVALID_STATE"); }
+            prior += 1;
+            has_decay = true;
+        } else if last_killed {
+            if first_open != 0 && first_open != room { return Err("INVALID_STATE"); }
+        } else if first_open == 0 {
+            first_open = room;
+        }
+    }
+    if status.automatic < required || status.automatic > possible { return Err("INVALID_STATE"); }
+    Ok(prior)
+}
+
+/// The caller validates template eligibility and the configured group sizes.
+/// A fully weathered projection has no active room and cannot be applied.
+#[total]
+pub fn world_plan(slots: &[dens::Slot], status: Status, at: u64, now: u64) -> Result<Plan, &'static str> {
+    if at > now { return Err("CLOCK_RANGE"); }
+    if slots.len() > 20 { return Err("INVALID_STATE"); }
+    let prior = match history(slots, status) {
+        Ok(n) => n,
+        Err(code) => return Err(code),
+    };
+    if prior > world_due(now - at, 0) { return Err("CLOCK_RANGE"); }
+    let mut left = world_due(now - at, prior);
+    let mut p = Plan { room:0, count:0, price:0, decayed:status.decayed, live:0, positions:[0; 5] };
+    let n = slots.len() as u32;
+    for i in 0..n {
+        let bit = 1u32 << i;
+        let dead = status.killed & bit != 0;
+        let (remove, remaining) = expired(dead, status.decayed & bit != 0, left);
+        left = remaining;
+        if remove { p.decayed |= bit; }
+        if remove || dead { continue; }
+        p.live |= bit;
+        if p.room == 0 { p.room = slots[i as usize].room; }
+    }
+    ordered(slots, p, 3)
 }
 
 // getAllAliveMobsInRoom groups ordinary occupants first. Keep the slot
 // number as a map back to discovery order for accounting and future decay.
 #[total]
-fn ordered(s: &dens::Site, mut p: Plan) -> Result<Plan, &'static str> {
-    if s.count > 10 { return Err("INVALID_STATE"); }
-    for role in 0..2 {
-        for i in 0..s.count {
-            let slot = &s.slots[i as usize];
-            if slot.role > 1 { return Err("INVALID_STATE"); }
+fn ordered(slots: &[dens::Slot], mut p: Plan, roles: u32) -> Result<Plan, &'static str> {
+    if slots.len() > 20 { return Err("INVALID_STATE"); }
+    let n = slots.len() as u32;
+    for role in 0..roles {
+        for i in 0..n {
+            let slot = &slots[i as usize];
+            if slot.role >= roles { return Err("INVALID_STATE"); }
             if slot.role == role && slot.room == p.room && p.live & (1 << i) != 0 {
                 if p.count >= 5 { return Err("INVALID_STATE"); }
                 p.positions[p.count as usize] = i;
@@ -131,22 +222,82 @@ fn ordered(s: &dens::Site, mut p: Plan) -> Result<Plan, &'static str> {
 /// kills back to persistent positions before the next decay or attempt.
 #[total]
 pub fn apply(p: &Plan, status: Status, killed: u32, cleared: u32) -> Result<Status, &'static str> {
-    if p.count == 0 || p.count > 5 || status.automatic > 1 || cleared > 1 {
+    if status.automatic > 1 { return Err("INVALID_STATE"); }
+    settle(p, status, killed, cleared, 10)
+}
+
+#[total]
+pub fn world_apply(p: &Plan, status: Status, killed: u32, cleared: u32) -> Result<Status, &'static str> {
+    if p.room == 0 || p.room > 4 || status.automatic >= p.room || p.count > 5 || p.live == 0 {
+        return Err("INVALID_STATE");
+    }
+    if p.price != charge(p.count) { return Err("INVALID_STATE"); }
+    let removed = status.killed | p.decayed;
+    let all = removed | p.live;
+    if status.killed & p.decayed != 0 || status.decayed & p.decayed != status.decayed
+        || removed & p.live != 0 || all >= (1u32 << 20)
+    {
+        return Err("INVALID_STATE");
+    }
+    // Every discovered position is accounted for, and all weathered
+    // positions must precede the lowest surviving bit.
+    if all & (all + 1) != 0 || p.decayed & (p.live - 1) != p.decayed {
+        return Err("INVALID_STATE");
+    }
+    settle(p, status, killed, cleared, 20)
+}
+
+#[total]
+fn credit(previous: u32, cleared: u32) -> u32
+    requires history_bound { previous ≤ 3 }
+    requires flag { cleared ≤ 1 }
+    ensures defeat { cleared ≡ 0 → result ≡ previous }
+    ensures victory { cleared ≡ 1 → result ≡ previous + 1 }
+    ensures bound { result ≤ 4 }
+{
+    previous + cleared
+}
+
+#[total]
+fn settle(p: &Plan, status: Status, killed: u32, cleared: u32, capacity: u32) -> Result<Status, &'static str> {
+    if p.count == 0 || p.count > 5 || status.automatic > 3 || cleared > 1 || capacity > 20 {
         return Err("INVALID_STATE");
     }
     let limit = 1u32 << p.count;
     if killed >= limit || (killed == limit - 1) != (cleared == 1) { return Err("INVALID_STATE"); }
     let mut updated = status.killed;
     let mut used = 0u32;
+    let mut later = p.live;
     for i in 0..p.count {
         let pos = p.positions[i as usize];
-        if pos >= 10 { return Err("INVALID_STATE"); }
+        if pos >= capacity { return Err("INVALID_STATE"); }
         let bit = 1u32 << pos;
         if p.live & bit == 0 || used & bit != 0 { return Err("INVALID_STATE"); }
         used |= bit;
+        if later != 0 { later = later & (later - 1); }
         if killed & (1 << i) != 0 { updated |= bit; }
     }
-    Ok(Status { killed:updated, decayed:p.decayed, automatic:status.automatic + cleared })
+    // Role order only permutes the first count living slots.
+    if capacity == 20 && used & later != 0 { return Err("INVALID_STATE"); }
+    Ok(Status { killed:updated, decayed:p.decayed, automatic:credit(status.automatic, cleared) })
+}
+
+#[total]
+pub fn defeated_roles(slots: &[dens::Slot], killed: u32) -> (u32, u32)
+    ensures bound { result.0 + result.1 ≤ 20 }
+    ensures occupants { result.0 + result.1 ≤ length slots.now }
+{
+    let mut elites = 0u32;
+    let mut minis = 0u32;
+    let n = slots.len().min(20) as u32;
+    for i in 0..n {
+        if killed & (1 << i) != 0 {
+            let role = slots[i as usize].role;
+            if role == 1 { elites += 1; }
+            if role == 2 { minis += 1; }
+        }
+    }
+    (elites, minis)
 }
 
 #[total]

@@ -1,0 +1,180 @@
+#![dialect(Rust)]
+
+use super::{Chest, budget, choice, data, open, ordered, valid_roles};
+use wilds::draw;
+
+const KNOWN: u64 = (1u64 << 36) - 1;
+
+#[test]
+fn reject_impossible_inputs_before_drawing() {
+    for zone in [0, 7, 11, u32::MAX] {
+        assert_eq!(open(zone, 0, 1, 1, 0, 0, 0, 0), Err("INVALID_ZONE"));
+    }
+    for family in [3, 19, u32::MAX] {
+        assert_eq!(open(1, family, 1, 1, 0, 0, 0, 0), Err("INVALID_FAMILY"));
+    }
+    for rooms in [0, 5, u32::MAX] {
+        assert_eq!(open(2, 3, rooms, 0, 0, 0, 0, 0), Err("INVALID_ROOMS"));
+    }
+    for known in [KNOWN + 1, u64::MAX] {
+        assert_eq!(open(2, 3, 4, 4, 0, 0, known, 0), Err("INVALID_KNOWN"));
+    }
+    assert_eq!(open(2, 3, 4, u32::MAX, 0, 0, 0, 0), Err("INVALID_AUTOMATIC"));
+    for (rooms, elites, minis) in [(1,5,0),(2,0,1),(2,11,0),(3,15,1),(4,0,2),
+        (4,20,1),(4,u32::MAX,1),(4,1,u32::MAX)] {
+        assert_eq!(open(2, 3, rooms, rooms, elites, minis, 0, 0), Err("INVALID_ROLES"));
+    }
+    assert!(!valid_roles(u32::MAX, 0, 0));
+}
+
+#[test]
+fn catalog_and_site_eligibility() {
+    for row in 1..=453 {
+        let (item, weight, lo, hi) = data::row(row);
+        assert!(roster::item(item).is_some());
+        assert!((1..=100).contains(&weight) && lo > 0 && lo <= hi && hi <= 24);
+    }
+    let mut count = 0;
+    for id in 0..roster::SITE_COUNT {
+        let s = roster::site(id).unwrap();
+        for rooms in 1u32..=4 {
+            let size = (rooms - 1).min(2);
+            let result = open(s.zone, s.family, rooms, 0, 0, 0, KNOWN, u32::MAX);
+            if size < s.min_size || size > s.max_size {
+                assert_eq!(result, Err("INVALID_ROOMS"));
+                continue;
+            }
+            count += 1;
+            let c = result.unwrap();
+            assert_eq!(c.recipe, 0);
+            let (sig, random, bonus) = data::pools(id, rooms);
+            assert_ne!(sig[0], 0);
+            assert_eq!(c.stacks.len(), 1 + if random[0] == 0 { 0 } else { c.rolls as usize });
+            for pool in [sig, bonus] {
+                for &row in &pool {
+                    if row == 0 { continue; }
+                    assert!(!roster::item(data::row(row).0).unwrap().consumable);
+                }
+            }
+        }
+    }
+    assert_eq!(count, 94);
+}
+
+#[test]
+fn prior_forest_rewards_and_first_grants() {
+    for family in 0..3 {
+        for rooms in 1..=2 {
+            for automatic in 1..=rooms {
+                for elite in [0, 1, if rooms == 1 { 4 } else { 10 }] {
+                    for seed in [0, 2, 59, 301, 700, 1200, 3575, u32::MAX] {
+                        for mask in [0u32, 4, 8, 15] {
+                            let (old, order) = coffer::ordered(family, rooms, automatic, elite, mask, seed).unwrap();
+                            let chest = open(1, family, rooms, automatic, elite, 0, mask as u64, seed).unwrap();
+                            let mut totals = [0u32; 12];
+                            let mut first = Vec::new();
+                            for &(id, qty) in &chest.stacks {
+                                if totals[id as usize] == 0 { first.push(id + 1); }
+                                totals[id as usize] += qty;
+                            }
+                            first.resize(3, 0);
+                            assert_eq!(first, order);
+                            assert_eq!(totals, old.stacks);
+                            assert_eq!((chest.seed, chest.rolls, chest.recipe, chest.gear),
+                                (old.seed, old.rolls, old.recipe, old.gear));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn zone_overrides_and_empty_ordinary_pool() {
+    for (zone, item) in [(2, 33), (6, 50)] {
+        assert_eq!(open(zone, 3, 1, 0, 0, 0, 0, 0), Ok(Chest {
+            stacks: vec![(item, 3), (35, 1)], gear: 0, recipe: 0, seed: 1_476_291_629, rolls: 1,
+        }));
+    }
+    // Forest Edge common skips the potion-only pool. Signature comes from uncommon.
+    assert_eq!(ordered(1, 0, 1, 1, 0, 0, 0, 0), Ok((Chest {
+        stacks: vec![(0, 5)], gear: 0, recipe: 0, seed: 1_649_599_747, rolls: 2,
+    }, 1, 1)));
+}
+
+#[test]
+fn material_phase_boundaries_and_maximum() {
+    // Goblin Gold signatures, then two potions at the ordinary phase's
+    // end. Only resources in the bonus. Common equipment follows all 14.
+    assert_eq!(ordered(9, 9, 3, 1, 2, 1, 0, 42), Ok((Chest {
+        stacks: vec![(60,8),(60,7),(60,8),(60,10),(60,10),
+            (59,4),(16,5),(60,6),(75,2),(75,2),(60,8),(60,10),(16,3),(16,4)],
+        gear: 11, recipe: 0, seed: 3_630_673_804, rolls: 9,
+    }, 5, 10)));
+    let (c, first, second) = ordered(2, 3, 4, 4, 19, 1, 0, 1500).unwrap();
+    assert_eq!((first, second, c.stacks.len(), c.rolls, c.seed), (22, 36, 75, 53, 2_055_935_523));
+}
+
+#[test]
+fn level_then_seed_order_and_all_masks() {
+    assert_eq!(data::recipes(3), [5, 33, 34, 17]);
+    assert_eq!(data::recipes(6), [12, 35, 36, 0]);
+    let mut seen = 0u64;
+    for family in 0..roster::FAMILY_COUNT {
+        let ids: Vec<_> = data::recipes(family).iter().copied().filter(|&id| id != 0).collect();
+        for &id in &ids {
+            let bit = 1u64 << (id - 1);
+            assert_eq!(relics::piece(id).unwrap().family, family);
+            assert_eq!(seen & bit, 0);
+            seen |= bit;
+        }
+        for mask in 0..(1usize << ids.len()) {
+            let mut known = KNOWN;
+            let mut remaining = Vec::new();
+            for (i, &id) in ids.iter().enumerate() {
+                if mask & (1 << i) == 0 {
+                    known ^= 1u64 << (id - 1);
+                    remaining.push(id);
+                }
+            }
+            for word in [0, 1_073_741_823, 1_073_741_824, 1_431_655_765, 1_431_655_766,
+                2_147_483_647, 2_147_483_648, 2_863_311_530, 2_863_311_531, 3_221_225_472, u32::MAX] {
+                let ordinal = (word as u64 * remaining.len() as u64) >> 32;
+                assert_eq!(choice(family, known, word), remaining.get(ordinal as usize).copied().unwrap_or(0));
+            }
+        }
+    }
+    assert_eq!(seen, KNOWN);
+}
+
+#[test]
+fn learning_suppresses_gear_only_when_new() {
+    let spirits = |known, seed| open(4, 6, 4, 4, 1, 1, known, seed).unwrap();
+    assert_eq!(spirits(0, 12).recipe, 36);
+    assert_eq!(spirits(1u64 << 35, 12).recipe, 35);
+    let fresh = spirits((1u64 << 11) | (1u64 << 34), 29);
+    let full = spirits(KNOWN, 29);
+    assert_eq!(fresh.stacks, full.stacks);
+    assert_eq!((fresh.recipe, fresh.gear, fresh.seed), (36, 0, 135_536_702));
+    assert_eq!((full.recipe, full.gear, full.seed), (0, 36, 3_799_262_975));
+    for family in [17,18] {
+        let empty = open(10, family, 4, 4, 1, 1, 0, 29).unwrap();
+        assert_eq!((empty.recipe, empty.gear, empty.seed), (0, 0, 135_536_702));
+    }
+}
+
+#[test]
+fn strict_chances_with_partial_automatic_credit() {
+    for (rooms, automatic, recipe, gear) in [
+        (1,0,17_179_870,42_949_673), (1,1,25_769_804,64_424_510),
+        (2,1,80_530_637,161_061_274), (3,1,200_431_808,400_863_615),
+        (3,2,229_064_923,458_129_845), (4,3,354_334_802,708_669_604),
+        (4,4,386_547_057,773_094_114),
+    ] {
+        assert!(automatic <= rooms);
+        let b = budget(rooms, automatic, 1, if rooms >= 3 { 1 } else { 0 }, 0);
+        assert!(draw(recipe - 1) < b.recipe && b.recipe <= draw(recipe));
+        assert!(draw(gear - 1) < b.advanced && b.advanced <= draw(gear));
+    }
+}
