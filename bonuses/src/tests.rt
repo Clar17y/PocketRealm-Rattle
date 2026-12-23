@@ -1,0 +1,409 @@
+use core::num::MaybeNan;
+use super::{amount, base, count, pool, selected, total, used, width};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+#[test]
+fn pool_empty_fixed_slots_subsets_and_unusual_combinations() {
+    // Non-equipment (kind = 0) yields empty pool (0) for every slot regardless of bases.
+    for slot in 0u32..=12u32 {
+        let code = pool(0, slot, 100, 200, 300, 400, 500);
+        assert_eq!(code, 0);
+        assert_eq!(width(code), 0);
+    }
+
+    // Every fixed slot 2..=12 with exact packed codes and widths, for both weapon (1) and armor (2),
+    // including unusual kind/slot combinations (e.g. weapon in chest/boots/backpack, armor in gloves).
+    let fixed_cases: [(u32, u32, u32); 11] = [
+        (2, 546_452, 5),    // off_hand:  4,9,6,5,8       (0x85694)
+        (3, 554_388, 5),    // head:      4,9,5,7,8       (0x87594)
+        (4, 34_196, 4),     // chest:     4,9,5,8         (0x8594)
+        (5, 550_292, 5),    // legs:      4,9,5,6,8       (0x86594)
+        (6, 35_142, 4),     // boots:     6,4,9,8         (0x8946)
+        (7, 531_322, 5),    // gloves:    10,7,11,1,8     (0x81b7a)
+        (8, 1_925, 3),      // neck:      5,8,7           (0x785)
+        (9, 820_628, 5),    // belt:      4,9,5,8,12      (0xc8594)
+        (10, 440_952, 5),   // ring:      8,7,10,11,6     (0x6ba78)
+        (11, 6_006_392, 6), // charm:     8,7,6,10,11,5   (0x5ba678)
+        (12, 140, 2),       // backpack:  12,8            (0x8c)
+    ];
+    for &(slot, expected_code, expected_width) in &fixed_cases {
+        let w_code = pool(1, slot, 1_000_000, 0, 0, 0, 0);
+        let a_code = pool(2, slot, 0, 0, 0, 1_000_000, 1_000_000);
+        assert_eq!(w_code, expected_code);
+        assert_eq!(a_code, expected_code);
+        assert_eq!(width(w_code), expected_width);
+    }
+
+    // Offensive subset for weapon fallback (slot = 0, kind = 1, tail = 6,7,8 = 0x876 = 2166).
+    let off_fallback: [(u32, u32, u32, u32, u32); 8] = [
+        (0, 0, 0, 0x0087_6321, 6),           // no positives -> all [1,2,3] + [6,7,8]
+        (1, 0, 0, 0x0000_8761, 4),           // [1,6,7,8]
+        (0, 1, 0, 0x0000_8762, 4),           // [2,6,7,8]
+        (0, 0, 1, 0x0000_8763, 4),           // [3,6,7,8]
+        (1, 1, 0, 0x0008_7621, 5),           // [1,2,6,7,8]
+        (1, 0, 1, 0x0008_7631, 5),           // [1,3,6,7,8]
+        (0, 1, 1, 0x0008_7632, 5),           // [2,3,6,7,8]
+        (1_000_000, 50, 9, 0x0087_6321, 6),  // [1,2,3,6,7,8]
+    ];
+    for &(a, m, r, expected_code, expected_width) in &off_fallback {
+        let code = pool(1, 0, a, m, r, 999, 999);
+        assert_eq!(code, expected_code);
+        assert_eq!(width(code), expected_width);
+    }
+
+    // Offensive subset for main_hand (slot = 1, tail = 10,11,7,8 = 0x87ba = 34746),
+    // tested for both weapon (kind = 1) and unusual armor-in-main_hand (kind = 2).
+    let off_main_hand: [(u32, u32, u32, u32, u32); 8] = [
+        (0, 0, 0, 0x087b_a321, 7),
+        (5, 0, 0, 0x0008_7ba1, 5),
+        (0, 5, 0, 0x0008_7ba2, 5),
+        (0, 0, 5, 0x0008_7ba3, 5),
+        (5, 5, 0, 0x0087_ba21, 6),
+        (5, 0, 5, 0x0087_ba31, 6),
+        (0, 5, 5, 0x0087_ba32, 6),
+        (1_000_000, 1_000_000, 1_000_000, 0x087b_a321, 7),
+    ];
+    for &(a, m, r, expected_code, expected_width) in &off_main_hand {
+        let w_code = pool(1, 1, a, m, r, 0, 0);
+        let unusual_armor_code = pool(2, 1, a, m, r, 100, 100);
+        assert_eq!(w_code, expected_code);
+        assert_eq!(unusual_armor_code, expected_code);
+        assert_eq!(width(w_code), expected_width);
+    }
+
+    // Defensive subset for armor fallback (slot = 0, kind = 2, tail = 6,7,8 = 0x876 = 2166).
+    assert_eq!(pool(2, 0, 500, 500, 500, 0, 0), 0x0008_7654); // no positives -> [4,5,6,7,8]
+    assert_eq!(width(pool(2, 0, 0, 0, 0, 0, 0)), 5);
+    assert_eq!(pool(2, 0, 0, 0, 0, 10, 0), 0x0000_8764);      // [4,6,7,8]
+    assert_eq!(width(pool(2, 0, 0, 0, 0, 10, 0)), 4);
+    assert_eq!(pool(2, 0, 0, 0, 0, 0, 20), 0x0000_8765);      // [5,6,7,8]
+    assert_eq!(width(pool(2, 0, 0, 0, 0, 0, 20)), 4);
+    assert_eq!(pool(2, 0, 0, 0, 0, 1_000_000, 1_000_000), 0x0008_7654); // [4,5,6,7,8]
+
+    // Width boundaries up to maximum 7-nibble code 268_435_455 (0x0fff_ffff).
+    assert_eq!(width(0), 0);
+    assert_eq!(width(1), 1);
+    assert_eq!(width(15), 1);
+    assert_eq!(width(16), 2);
+    assert_eq!(width(255), 2);
+    assert_eq!(width(256), 3);
+    assert_eq!(width(4_095), 3);
+    assert_eq!(width(4_096), 4);
+    assert_eq!(width(65_535), 4);
+    assert_eq!(width(65_536), 5);
+    assert_eq!(width(1_048_575), 5);
+    assert_eq!(width(1_048_576), 6);
+    assert_eq!(width(16_777_215), 6);
+    assert_eq!(width(16_777_216), 7);
+    assert_eq!(width(268_435_455), 7);
+}
+
+fn assert_tier_counts(code: u32, tier: u32)
+    requires tier_bound { tier ≤ 4 }
+{
+    assert_eq!(count(0, tier), 0);
+    let n = count(code, tier);
+    assert_eq!(n, tier);
+    assert_eq!(used(n, 0), 2 * tier);
+    assert_eq!(used(n, 1), 0);
+}
+
+#[test]
+fn count_used_and_padding_behavior() {
+    let code = pool(1, 1, 10, 0, 0, 0, 0); // 0x87ba1
+    assert_eq!(code, 0x0008_7ba1);
+
+    // Empty pool always yields 0 picks regardless of tier 0..=4;
+    // nonempty pool yields tier picks, generated consumes 2 * tier, supplied consumes 0.
+    assert_tier_counts(code, 0);
+    assert_tier_counts(code, 1);
+    assert_tier_counts(code, 2);
+    assert_tier_counts(code, 3);
+    assert_tier_counts(code, 4);
+
+    // Unused pick positions (position >= n) pad with key 0 and amount 0.0.
+    let d0 = MaybeNan::new(0.0);
+    assert_eq!(selected(code, 0, 0, 0, d0), 0);
+    assert_eq!(selected(code, 2, 0, 0, d0), 1);
+    assert_eq!(selected(code, 2, 1, 0, d0), 1);
+    assert_eq!(selected(code, 2, 2, 0, d0), 0);
+    assert_eq!(selected(code, 2, 3, 0, d0), 0);
+    assert_eq!(amount(0, 100, 0, MaybeNan::new(0.5)).to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(amount(0, 100, 1, MaybeNan::new(0.5)).to_bits(), 0x0000_0000_0000_0000);
+}
+
+#[test]
+fn selected_boundary_draws_and_supplied_clamping() {
+    // 7-element main_hand pool: [1, 2, 3, 10, 11, 7, 8] -> 0x087b_a321.
+    let code = pool(1, 1, 0, 0, 0, 0, 0);
+    assert_eq!(code, 0x087b_a321);
+    assert_eq!(width(code), 7);
+
+    // Zero and smallest positive subnormal select index 0 (key 1).
+    assert_eq!(selected(code, 4, 0, 0, MaybeNan::new(0.0)), 1);
+    assert_eq!(selected(code, 4, 0, 0, f(1)), 1);
+    assert_eq!(selected(code, 4, 0, 1, f(1)), 1);
+
+    // Exact ULP thresholds k/7 for k = 1..=6.
+    let thresholds: [(u64, u64, u32, u32); 6] = [
+        (0x3fc2_4924_9249_2491, 0x3fc2_4924_9249_2492, 1, 2),   // 1/7: idx 0 -> 1, idx 1 -> 2
+        (0x3fd2_4924_9249_2491, 0x3fd2_4924_9249_2492, 2, 3),   // 2/7: idx 1 -> 2, idx 2 -> 3
+        (0x3fdb_6db6_db6d_b6da, 0x3fdb_6db6_db6d_b6db, 3, 10),  // 3/7: idx 2 -> 3, idx 3 -> 10
+        (0x3fe2_4924_9249_2491, 0x3fe2_4924_9249_2492, 10, 11), // 4/7: idx 3 -> 10, idx 4 -> 11
+        (0x3fe6_db6d_b6db_6db6, 0x3fe6_db6d_b6db_6db7, 11, 7),  // 5/7: idx 4 -> 11, idx 5 -> 7
+        (0x3feb_6db6_db6d_b6da, 0x3feb_6db6_db6d_b6db, 7, 8),   // 6/7: idx 5 -> 7, idx 6 -> 8
+    ];
+    for &(below_bits, at_bits, below_key, at_key) in &thresholds {
+        assert_eq!(selected(code, 4, 0, 0, f(below_bits)), below_key);
+        assert_eq!(selected(code, 4, 0, 0, f(at_bits)), at_key);
+        assert_eq!(selected(code, 4, 0, 1, f(below_bits)), below_key);
+        assert_eq!(selected(code, 4, 0, 1, f(at_bits)), at_key);
+    }
+
+    // Near 1 (0x3fef_ffff_ffff_ffff) and 0.999999999 select last element (idx 6 -> key 8).
+    let near1 = f(0x3fef_ffff_ffff_ffff);
+    let clamp = f(0x3fef_ffff_ff76_8fa1); // 0.999999999
+    assert_eq!(selected(code, 4, 3, 0, near1), 8);
+    assert_eq!(selected(code, 4, 3, 1, near1), 8);
+    assert_eq!(selected(code, 4, 3, 0, clamp), 8);
+    assert_eq!(selected(code, 4, 3, 1, clamp), 8);
+
+    // At draw = 1.0 on a 5-element pool (off_hand = 0x85694):
+    // generated leaves draw unclamped (index 5 -> nibble 5 = 0),
+    // whereas supplied clamps to 0.999999999 (index 4 -> last key 8).
+    let off_hand = pool(2, 2, 0, 0, 0, 0, 0);
+    assert_eq!(selected(off_hand, 4, 0, 0, MaybeNan::new(1.0)), 0);
+    assert_eq!(selected(off_hand, 4, 0, 1, MaybeNan::new(1.0)), 8);
+}
+
+#[test]
+fn base_and_amount_ordinary_fixed_and_half_ties() {
+    // base dispatch across keys 0..=15.
+    assert_eq!(base(0, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 0);
+    assert_eq!(base(1, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 11);
+    assert_eq!(base(2, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 22);
+    assert_eq!(base(3, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 33);
+    assert_eq!(base(4, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 44);
+    assert_eq!(base(5, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 55);
+    assert_eq!(base(6, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 66);
+    assert_eq!(base(7, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 77);
+    assert_eq!(base(8, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 88);
+    assert_eq!(base(9, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 99);
+    assert_eq!(base(10, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 0);
+    assert_eq!(base(11, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 0);
+    assert_eq!(base(12, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 1_000_000);
+    assert_eq!(base(15, 11, 22, 33, 44, 55, 66, 77, 88, 99, 1_000_000), 1_000_000);
+
+    let d0 = MaybeNan::new(0.0);
+    let sub = f(1);
+    let near1 = f(0x3fef_ffff_ffff_ffff);
+    let clamp = f(0x3fef_ffff_ff76_8fa1);
+
+    // Ordinary minimum of 1.0 even at base 0 or tiny bases, for both keys 1..=9 and key 12.
+    assert_eq!(amount(1, 0, 0, d0).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(amount(8, 0, 0, near1).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(amount(12, 0, 1, d0).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(amount(4, 1, 0, d0).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(amount(5, 2, 0, sub).to_bits(), 0x3ff0_0000_0000_0000);
+
+    // Ordinary half-ties round up (ties_away): 0.5 -> 1.0, 1.5 -> 2.0, 2.5 -> 3.0.
+    assert_eq!(amount(1, 5, 0, d0).to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(amount(1, 15, 0, d0).to_bits(), 0x4000_0000_0000_0000);
+    assert_eq!(amount(1, 25, 0, d0).to_bits(), 0x4008_0000_0000_0000);
+    assert_eq!(amount(12, 10, 0, MaybeNan::new(0.25)).to_bits(), 0x4000_0000_0000_0000);
+    assert_eq!(amount(12, 10, 0, MaybeNan::new(0.75)).to_bits(), 0x4008_0000_0000_0000);
+
+    // Ordinary maximum base 1_000_000 at low and high draws.
+    assert_eq!(amount(1, 1_000_000, 0, d0).to_bits(), 0x40f8_6a00_0000_0000);       // 100_000.0
+    assert_eq!(amount(1, 1_000_000, 0, near1).to_bits(), 0x4112_4f80_0000_0000);    // 300_000.0
+    assert_eq!(amount(1, 1_000_000, 1, near1).to_bits(), 0x4112_4f80_0000_0000);    // 300_000.0
+
+    // Generated vs supplied clamping difference on ordinary half-tie at draw = 1.0:
+    // generated uses 1.0 -> 5 * (0.1 + (0.3 - 0.1)) > 1.5 -> 2.0;
+    // supplied clamps to 0.999999999 -> 5 * 0.2999999998... < 1.5 -> 1.0.
+    assert_eq!(amount(1, 5, 0, MaybeNan::new(1.0)).to_bits(), 0x4000_0000_0000_0000);
+    assert_eq!(amount(1, 5, 1, MaybeNan::new(1.0)).to_bits(), 0x3ff0_0000_0000_0000);
+
+    // Fixed range: critChance (key 10, 0.03..0.05), ignores base value.
+    assert_eq!(amount(10, 0, 0, d0).to_bits(), 0x3f9e_b851_eb85_1eb8);                // 0.03
+    assert_eq!(amount(10, 999_999, 0, sub).to_bits(), 0x3f9e_b851_eb85_1eb8);         // 0.03
+    assert_eq!(amount(10, 0, 0, MaybeNan::new(0.25)).to_bits(), 0x3fa4_7ae1_47ae_147b); // 0.04
+    assert_eq!(amount(10, 0, 0, MaybeNan::new(0.5)).to_bits(), 0x3fa4_7ae1_47ae_147b);  // 0.04
+    assert_eq!(amount(10, 0, 0, MaybeNan::new(0.75)).to_bits(), 0x3fa9_9999_9999_999a); // exact 4.5 -> 0.05
+    assert_eq!(amount(10, 0, 1, clamp).to_bits(), 0x3fa9_9999_9999_999a);             // 0.05
+    assert_eq!(amount(10, 0, 0, near1).to_bits(), 0x3fa9_9999_9999_999a);             // 0.05
+
+    // Fixed range: critDamage (key 11, 0.10..0.20), ignores base value; exact half ties round up.
+    assert_eq!(amount(11, 0, 0, d0).to_bits(), 0x3fb9_9999_9999_999a);                // 0.10
+    assert_eq!(amount(11, 500, 0, MaybeNan::new(0.15)).to_bits(), 0x3fbe_b851_eb85_1eb8); // 11.5 -> 0.12
+    assert_eq!(amount(11, 0, 0, MaybeNan::new(0.25)).to_bits(), 0x3fc0_a3d7_0a3d_70a4);   // 12.5 -> 0.13
+    assert_eq!(amount(11, 0, 0, MaybeNan::new(0.75)).to_bits(), 0x3fc7_0a3d_70a3_d70a);   // 17.5 -> 0.18
+    assert_eq!(amount(11, 0, 0, MaybeNan::new(0.95)).to_bits(), 0x3fc9_9999_9999_999a);   // 19.5 -> 0.20
+    assert_eq!(amount(11, 0, 1, near1).to_bits(), 0x3fc9_9999_9999_999a);             // 0.20
+}
+
+#[test]
+fn total_duplicate_picks_and_left_to_right_order() {
+    let v03 = amount(10, 0, 0, MaybeNan::new(0.0));  // 0.03
+    let v04 = amount(10, 0, 0, MaybeNan::new(0.5));  // 0.04
+    let v05 = amount(10, 0, 0, MaybeNan::new(0.75)); // 0.05
+
+    // Left-to-right binary64 sum is order-sensitive and is NOT rounded to hundredths:
+    // (((0 + 0.03) + 0.03) + 0.04) + 0.05 = 0.15000000000000002 (0x3fc3_3333_3333_3334)
+    // (((0 + 0.05) + 0.04) + 0.03) + 0.03 = 0.15                (0x3fc3_3333_3333_3333)
+    let fwd_cc = total(10, 10, v03, 10, v03, 10, v04, 10, v05);
+    let rev_cc = total(10, 10, v05, 10, v04, 10, v03, 10, v03);
+    assert_eq!(fwd_cc.to_bits(), 0x3fc3_3333_3333_3334);
+    assert_eq!(rev_cc.to_bits(), 0x3fc3_3333_3333_3333);
+    assert_ne!(fwd_cc.to_bits(), rev_cc.to_bits());
+
+    // Same order-sensitivity check for critDamage (key 11):
+    // (((0 + 0.10) + 0.10) + 0.10) + 0.15 vs reversed.
+    let d10 = amount(11, 0, 0, MaybeNan::new(0.0)); // 0.10
+    let d15 = amount(11, 0, 0, MaybeNan::new(0.5)); // 0.15
+    let fwd_cd = total(11, 11, d10, 11, d10, 11, d10, 11, d15);
+    let rev_cd = total(11, 11, d15, 11, d10, 11, d10, 11, d10);
+    assert_eq!(fwd_cd.to_bits(), 0x3fdc_cccc_cccc_ccce);
+    assert_eq!(rev_cd.to_bits(), 0x3fdc_cccc_cccc_cccc);
+    assert_ne!(fwd_cd.to_bits(), rev_cd.to_bits());
+
+    // Absent keys return exact +0.0 bits.
+    for key in 1u32..=12u32 {
+        if key != 10 {
+            assert_eq!(
+                total(key, 10, v03, 10, v03, 10, v04, 10, v05).to_bits(),
+                0x0000_0000_0000_0000
+            );
+        }
+    }
+}
+
+#[test]
+fn linked_four_pick_and_coupled_craft_with_discarded_first_bonus() {
+    // 1. Linked native four-pick legendary weapon (main_hand, attack=100, ranged=40, accuracy=25).
+    // Eligible pool: [1, 3, 10, 11, 7, 8] -> 0x0087_ba31 (width = 6).
+    let code = pool(1, 1, 100, 0, 40, 0, 0);
+    assert_eq!(code, 0x0087_ba31);
+    assert_eq!(width(code), 6);
+
+    let n = count(code, 4);
+    assert_eq!(n, 4);
+    assert_eq!(used(n, 0), 8);
+    assert_eq!(used(n, 1), 0);
+
+    let stat_draws = [
+        MaybeNan::new(0.35), // floor(0.35 * 6) = 2 -> key 10 (critChance)
+        MaybeNan::new(0.05), // floor(0.05 * 6) = 0 -> key 1  (attack)
+        MaybeNan::new(0.85), // floor(0.85 * 6) = 5 -> key 8  (luck, base 0 -> min 1)
+        MaybeNan::new(0.40), // floor(0.40 * 6) = 2 -> key 10 (critChance duplicate)
+    ];
+    let amt_draws = [
+        MaybeNan::new(0.75), // critChance: exact 4.5 -> 0.05
+        MaybeNan::new(0.25), // attack: 100 * 0.15 = 15.0
+        MaybeNan::new(0.50), // luck: 0 * 0.20 -> min 1.0
+        MaybeNan::new(0.00), // critChance: 0.03
+    ];
+
+    let s0 = selected(code, n, 0, 0, stat_draws[0]);
+    let s1 = selected(code, n, 1, 0, stat_draws[1]);
+    let s2 = selected(code, n, 2, 0, stat_draws[2]);
+    let s3 = selected(code, n, 3, 0, stat_draws[3]);
+    assert_eq!((s0, s1, s2, s3), (10, 1, 8, 10));
+
+    let v0 = amount(s0, base(s0, 100, 0, 40, 0, 0, 0, 25, 0, 0, 0), 0, amt_draws[0]);
+    let v1 = amount(s1, base(s1, 100, 0, 40, 0, 0, 0, 25, 0, 0, 0), 0, amt_draws[1]);
+    let v2 = amount(s2, base(s2, 100, 0, 40, 0, 0, 0, 25, 0, 0, 0), 0, amt_draws[2]);
+    let v3 = amount(s3, base(s3, 100, 0, 40, 0, 0, 0, 25, 0, 0, 0), 0, amt_draws[3]);
+    assert_eq!(v0.to_bits(), 0x3fa9_9999_9999_999a); // 0.05
+    assert_eq!(v1.to_bits(), 0x402e_0000_0000_0000); // 15.0
+    assert_eq!(v2.to_bits(), 0x3ff0_0000_0000_0000); // 1.0
+    assert_eq!(v3.to_bits(), 0x3f9e_b851_eb85_1eb8); // 0.03
+
+    let expected_totals: [u64; 12] = [
+        0x402e_0000_0000_0000, // 1: attack = 15.0
+        0x0000_0000_0000_0000, // 2: magicPower
+        0x0000_0000_0000_0000, // 3: rangedPower
+        0x0000_0000_0000_0000, // 4: armor
+        0x0000_0000_0000_0000, // 5: health
+        0x0000_0000_0000_0000, // 6: dodge
+        0x0000_0000_0000_0000, // 7: accuracy
+        0x3ff0_0000_0000_0000, // 8: luck = 1.0
+        0x0000_0000_0000_0000, // 9: magicDefence
+        0x3fb4_7ae1_47ae_147b, // 10: critChance = 0.05 + 0.03 = 0.08
+        0x0000_0000_0000_0000, // 11: critDamage
+        0x0000_0000_0000_0000, // 12: inventorySlots
+    ];
+    for idx in 0usize..12usize {
+        let key = (idx as u32) + 1;
+        assert_eq!(total(key, s0, v0, s1, v1, s2, v2, s3, v3).to_bits(), expected_totals[idx]);
+    }
+
+    // 2. Coupled craft transition following rolls/CONTRACT.md:
+    // Same eligible pool for initial discarded bonus (draws 1..2) and kept epic picks (draws 3..8).
+    // main_hand weapon with attack=55, accuracy=15 -> [1, 10, 11, 7, 8] -> 0x0008_7ba1 (width = 5).
+    let craft_code = pool(1, 1, 55, 0, 0, 0, 0);
+    assert_eq!(craft_code, 0x0008_7ba1);
+    assert_eq!(width(craft_code), 5);
+
+    let tape: [MaybeNan<f64>; 9] = [
+        MaybeNan::new(0.0001), // 0: tier roll -> epic (tier = 3, initial = 3, total draws = 9)
+        MaybeNan::new(0.40),   // 1: discarded initial stat -> floor(0.4 * 5) = 2 -> key 11 (critDamage)
+        MaybeNan::new(0.25),   // 2: discarded initial amt  -> 0.13
+        MaybeNan::new(0.00),   // 3: kept pick 0 stat -> key 1 (attack)
+        MaybeNan::new(0.50),   // 4: kept pick 0 amt  -> 55 * 0.2 = 11.0
+        MaybeNan::new(0.20),   // 5: kept pick 1 stat -> key 10 (critChance)
+        MaybeNan::new(0.25),   // 6: kept pick 1 amt  -> 0.04
+        MaybeNan::new(0.00),   // 7: kept pick 2 stat -> key 1 (attack duplicate)
+        MaybeNan::new(0.00),   // 8: kept pick 2 amt  -> 55 * 0.1 = 5.5 -> 6.0
+    ];
+
+    // Step A: Non-equipment item before the craft consumes 0 bonus draws.
+    let non_eq_code = pool(0, 1, 55, 0, 0, 0, 0);
+    assert_eq!(used(count(non_eq_code, 3), 0), 0);
+
+    // Step B: Common roll (tier = 0) on eligible weapon consumes 0 bonus draws.
+    assert_eq!(used(count(craft_code, 0), 0), 0);
+
+    // Step C: Epic roll (tier = 3) consumes draw 0 for tier, draws 1..2 for discarded initial bonus,
+    // then used(3, 0) = 6 draws (draws 3..8) for the three kept bonuses (total 9 draws).
+    let mut cursor: usize = 1; // after draw 0 (tier roll)
+    let discarded_key = selected(craft_code, 1, 0, 0, tape[cursor]);
+    let discarded_amt = amount(
+        discarded_key,
+        base(discarded_key, 55, 0, 0, 0, 0, 0, 15, 0, 0, 0),
+        0,
+        tape[cursor + 1],
+    );
+    assert_eq!(discarded_key, 11);
+    assert_eq!(discarded_amt.to_bits(), 0x3fc0_a3d7_0a3d_70a4); // 0.13 (observed and discarded)
+    cursor += used(1, 0) as usize;
+    assert_eq!(cursor, 3);
+
+    let kept_n = count(craft_code, 3);
+    assert_eq!(kept_n, 3);
+    let k0 = selected(craft_code, kept_n, 0, 0, tape[cursor]);
+    let a0 = amount(k0, base(k0, 55, 0, 0, 0, 0, 0, 15, 0, 0, 0), 0, tape[cursor + 1]);
+    let k1 = selected(craft_code, kept_n, 1, 0, tape[cursor + 2]);
+    let a1 = amount(k1, base(k1, 55, 0, 0, 0, 0, 0, 15, 0, 0, 0), 0, tape[cursor + 3]);
+    let k2 = selected(craft_code, kept_n, 2, 0, tape[cursor + 4]);
+    let a2 = amount(k2, base(k2, 55, 0, 0, 0, 0, 0, 15, 0, 0, 0), 0, tape[cursor + 5]);
+    // Padded 4th pick (position = 3 >= kept_n = 3)
+    let k3 = selected(craft_code, kept_n, 3, 0, MaybeNan::new(0.0));
+    let a3 = amount(k3, 0, 0, MaybeNan::new(0.0));
+    cursor += used(kept_n, 0) as usize;
+    assert_eq!(cursor, 9);
+
+    assert_eq!((k0, k1, k2, k3), (1, 10, 1, 0));
+    assert_eq!(a0.to_bits(), 0x4026_0000_0000_0000); // 11.0
+    assert_eq!(a1.to_bits(), 0x3fa4_7ae1_47ae_147b); // 0.04
+    assert_eq!(a2.to_bits(), 0x4018_0000_0000_0000); // 6.0
+    assert_eq!(a3.to_bits(), 0x0000_0000_0000_0000); // 0.0
+
+    // Final totals accumulate kept picks only; discarded critDamage (key 11) is absent (0.0).
+    assert_eq!(total(1, k0, a0, k1, a1, k2, a2, k3, a3).to_bits(), 0x4031_0000_0000_0000); // 17.0
+    assert_eq!(total(10, k0, a0, k1, a1, k2, a2, k3, a3).to_bits(), 0x3fa4_7ae1_47ae_147b); // 0.04
+    assert_eq!(total(11, k0, a0, k1, a1, k2, a2, k3, a3).to_bits(), 0x0000_0000_0000_0000); // discarded!
+}
