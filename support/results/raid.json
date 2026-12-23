@@ -1,0 +1,258 @@
+[
+  {
+    "mode": "ordinary",
+    "mana": 34,
+    "action": "defend",
+    "after": [
+      60,
+      10
+    ],
+    "staminaAfter": 50,
+    "manaAfter": 39,
+    "nextRound": 2,
+    "healed": 0,
+    "target": null,
+    "threat": 0,
+    "potions": 0
+  },
+  {
+    "mode": "empty",
+    "mana": 34,
+    "action": "use_hp_potion",
+    "after": [
+      60,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 39,
+    "nextRound": 2,
+    "healed": 0,
+    "target": null,
+    "threat": 0,
+    "potions": 0
+  },
+  {
+    "mode": "sick",
+    "mana": 34,
+    "action": "use_hp_potion",
+    "after": [
+      60,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 39,
+    "nextRound": 2,
+    "healed": 0,
+    "target": null,
+    "threat": 0,
+    "potions": 0
+  },
+  {
+    "mode": "available",
+    "mana": 34,
+    "action": "use_hp_potion",
+    "after": [
+      80,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 39,
+    "nextRound": 2,
+    "healed": 20,
+    "target": "A",
+    "threat": 0,
+    "potions": 1
+  },
+  {
+    "mode": "ordinary",
+    "mana": 35,
+    "action": "heal_ally",
+    "after": [
+      60,
+      40
+    ],
+    "staminaAfter": 50,
+    "manaAfter": 5,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "B",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "empty",
+    "mana": 35,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 0,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "sick",
+    "mana": 35,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 0,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "available",
+    "mana": 35,
+    "action": "use_hp_potion",
+    "after": [
+      80,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 40,
+    "nextRound": 2,
+    "healed": 20,
+    "target": "A",
+    "threat": 0,
+    "potions": 1
+  },
+  {
+    "mode": "ordinary",
+    "mana": 50,
+    "action": "heal_ally",
+    "after": [
+      60,
+      40
+    ],
+    "staminaAfter": 50,
+    "manaAfter": 20,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "B",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "empty",
+    "mana": 50,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 0,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "sick",
+    "mana": 50,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 0,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "available",
+    "mana": 50,
+    "action": "use_hp_potion",
+    "after": [
+      80,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 55,
+    "nextRound": 2,
+    "healed": 20,
+    "target": "A",
+    "threat": 0,
+    "potions": 1
+  },
+  {
+    "mode": "ordinary",
+    "mana": 100,
+    "action": "heal_ally",
+    "after": [
+      60,
+      40
+    ],
+    "staminaAfter": 50,
+    "manaAfter": 70,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "B",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "empty",
+    "mana": 100,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 40,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "sick",
+    "mana": 100,
+    "action": "heal_ally",
+    "after": [
+      90,
+      10
+    ],
+    "staminaAfter": 60,
+    "manaAfter": 40,
+    "nextRound": 2,
+    "healed": 30,
+    "target": "A",
+    "threat": 15,
+    "potions": 0
+  },
+  {
+    "mode": "available",
+    "mana": 100,
+    "action": "use_hp_potion",
+    "after": [
+      80,
+      10
+    ],
+    "staminaAfter": 45,
+    "manaAfter": 100,
+    "nextRound": 2,
+    "healed": 20,
+    "target": "A",
+    "threat": 0,
+    "potions": 1
+  }
+]
