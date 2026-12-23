@@ -1,0 +1,745 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "tree": "dcc022b2adaf7b03eb587ac0ff8ee89b1c87c99e",
+  "files": [
+    "casino/roulette.ts",
+    "combat/actionResolver.ts",
+    "combat/bossContribution.ts",
+    "combat/bossRoundResolver.ts",
+    "combat/combatHelpers.ts",
+    "combat/conditionEvaluator.ts",
+    "combat/damageCalculator.ts",
+    "combat/mobPrefixes.ts",
+    "combat/mobTemplateConverter.ts",
+    "combat/persistedMobRegen.ts",
+    "combat/potionSelection.ts",
+    "combat/raidMobPhase.ts",
+    "combat/raidPlayerPhase.ts",
+    "combat/raidRoundResolver.ts",
+    "combat/raidRoundResolver/outcomePhases.ts",
+    "combat/templateActions.ts",
+    "combat/templateActions/dispatch.ts",
+    "combat/templateActions/offensive.ts",
+    "combat/templateActions/potions.ts",
+    "combat/templateActions/shared.ts",
+    "combat/templateActions/supportive.ts",
+    "combat/templateCombatEngine.ts",
+    "combat/templateCombatTypes.ts",
+    "combat/templateEffects.ts",
+    "combat/threatSystem.ts",
+    "crafting/craftingCrit.ts",
+    "events/applyEventModifiers.ts",
+    "expedition/roomGenerator.ts",
+    "exploration/encounterChest.ts",
+    "exploration/encounterRaidMob.ts",
+    "exploration/encounterRolePromotion.ts",
+    "exploration/mobTierFilter.ts",
+    "exploration/probabilityModel.ts",
+    "exploration/roomGenerator.ts",
+    "exploration/zoneExitScaling.ts",
+    "gathering/gatheringCrit.ts",
+    "hp/fleeMechanics.ts",
+    "hp/hpCalculator.ts",
+    "index.ts",
+    "inventory/inventoryCapacity.ts",
+    "inventory/sellPrice.ts",
+    "items/itemRarity.ts",
+    "resources/manaCalculator.ts",
+    "resources/staminaCalculator.ts",
+    "skills/xpCalculator.ts",
+    "turns/turnCalculator.ts",
+    "utils/math.ts"
+  ],
+  "exports": [
+    {
+      "name": "DEFEND_FALLBACK",
+      "kind": "constant",
+      "module": "combat/actionResolver.ts"
+    },
+    {
+      "name": "addDamageThreat",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "addHealThreat",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "applyDefenceReduction",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "applyMobEventModifiers",
+      "kind": "function",
+      "module": "events/applyEventModifiers.ts"
+    },
+    {
+      "name": "applyMobPrefix",
+      "kind": "function",
+      "module": "combat/mobPrefixes.ts"
+    },
+    {
+      "name": "applyResourceCosts",
+      "kind": "function",
+      "module": "combat/combatHelpers.ts"
+    },
+    {
+      "name": "applyTaunt",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "applyXpGain",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "assignEncounterRolesToRooms",
+      "kind": "function",
+      "module": "exploration/encounterRolePromotion.ts"
+    },
+    {
+      "name": "buildEncounterRaidMob",
+      "kind": "function",
+      "module": "exploration/encounterRaidMob.ts"
+    },
+    {
+      "name": "buildMobActionDefinitions",
+      "kind": "function",
+      "module": "combat/mobTemplateConverter.ts"
+    },
+    {
+      "name": "buildPlayerCombatStats",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "calculateAccruedTurns",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "calculateAvoidScore",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "calculateCharacterXpGain",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "calculateContributionScore",
+      "kind": "function",
+      "module": "combat/bossContribution.ts"
+    },
+    {
+      "name": "calculateCraftingCrit",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "calculateCraftingTurnDiscount",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "calculateCritChance",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "calculateCurrentHp",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateCurrentMana",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateCurrentStamina",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculateCurrentTurns",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "calculateDefenceReduction",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "calculateDropRarityWeights",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "calculateEfficiency",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "calculateEpicCraftChance",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "calculateFinalDamage",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "calculateFleeChance",
+      "kind": "function",
+      "module": "hp/fleeMechanics.ts"
+    },
+    {
+      "name": "calculateFleeResult",
+      "kind": "function",
+      "module": "hp/fleeMechanics.ts"
+    },
+    {
+      "name": "calculateForgeUpgradeSuccessChance",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "calculateGemCritChance",
+      "kind": "function",
+      "module": "gathering/gatheringCrit.ts"
+    },
+    {
+      "name": "calculateHealPerTurn",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateHitChance",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "calculateManaRegenPerRound",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateManaRegenPerSecond",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateManaRestHealPerTurn",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateManaRestHealing",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateMaxHp",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateMaxMana",
+      "kind": "function",
+      "module": "resources/manaCalculator.ts"
+    },
+    {
+      "name": "calculateMaxStamina",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculatePayout",
+      "kind": "function",
+      "module": "casino/roulette.ts"
+    },
+    {
+      "name": "calculatePersistedMobHp",
+      "kind": "function",
+      "module": "combat/persistedMobRegen.ts"
+    },
+    {
+      "name": "calculateRareCraftChance",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "calculateRecoveryCost",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateRecoveryExitHp",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateRegenPerSecond",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateRestHealing",
+      "kind": "function",
+      "module": "hp/hpCalculator.ts"
+    },
+    {
+      "name": "calculateSellPrice",
+      "kind": "function",
+      "module": "inventory/sellPrice.ts"
+    },
+    {
+      "name": "calculateStaminaRegenPerRound",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculateStaminaRegenPerSecond",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculateStaminaRestHealPerTurn",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculateStaminaRestHealing",
+      "kind": "function",
+      "module": "resources/staminaCalculator.ts"
+    },
+    {
+      "name": "calculateTimeToCapMs",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "calculateTurnProgress",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "characterLevelFromXp",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "clamp",
+      "kind": "function",
+      "module": "utils/math.ts"
+    },
+    {
+      "name": "computeEventTurnCost",
+      "kind": "function",
+      "module": "events/applyEventModifiers.ts"
+    },
+    {
+      "name": "computeResourceYieldMultiplier",
+      "kind": "function",
+      "module": "events/applyEventModifiers.ts"
+    },
+    {
+      "name": "cumulativeProbability",
+      "kind": "function",
+      "module": "exploration/probabilityModel.ts"
+    },
+    {
+      "name": "determineFleeOutcome",
+      "kind": "function",
+      "module": "hp/fleeMechanics.ts"
+    },
+    {
+      "name": "estimateExploration",
+      "kind": "function",
+      "module": "exploration/probabilityModel.ts"
+    },
+    {
+      "name": "evaluateCondition",
+      "kind": "function",
+      "module": "combat/conditionEvaluator.ts"
+    },
+    {
+      "name": "filterAndWeightMobsByTier",
+      "kind": "function",
+      "module": "exploration/mobTierFilter.ts"
+    },
+    {
+      "name": "generateExpeditionRooms",
+      "kind": "function",
+      "module": "expedition/roomGenerator.ts"
+    },
+    {
+      "name": "generatePrefixSpells",
+      "kind": "function",
+      "module": "combat/mobPrefixes.ts"
+    },
+    {
+      "name": "generateRoomAssignments",
+      "kind": "function",
+      "module": "exploration/roomGenerator.ts"
+    },
+    {
+      "name": "generateSpinResult",
+      "kind": "function",
+      "module": "casino/roulette.ts"
+    },
+    {
+      "name": "getBackpackSlots",
+      "kind": "function",
+      "module": "inventory/inventoryCapacity.ts"
+    },
+    {
+      "name": "getBonusSlotCount",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "getChestAdvancedItemChanceForRoomCount",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestMaterialRollRangeForEncounterSize",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestMaterialRollRangeForRoomCount",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestRarityForEncounterSize",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestRarityForRoomCount",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestRecipeChanceForEncounterSize",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getChestRecipeChanceForRoomCount",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getEligibleBonusStats",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "getForgeRerollCost",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "getForgeUpgradeCost",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "getInventoryCapacity",
+      "kind": "function",
+      "module": "inventory/inventoryCapacity.ts"
+    },
+    {
+      "name": "getNextRarity",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "getNumberColor",
+      "kind": "reexport",
+      "module": "casino/roulette.ts"
+    },
+    {
+      "name": "getScaledZoneExitChance",
+      "kind": "function",
+      "module": "exploration/zoneExitScaling.ts"
+    },
+    {
+      "name": "getSingleTarget",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "getUpgradedChestSize",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "getWindowCap",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "getWindowIndex",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "getWindowsPerDay",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "guaranteedHitResult",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "initThreatTable",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "isCriticalHit",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "isMagicDot",
+      "kind": "reexport",
+      "module": "combat/templateCombatEngine.ts"
+    },
+    {
+      "name": "isStatDebuff",
+      "kind": "reexport",
+      "module": "combat/templateCombatEngine.ts"
+    },
+    {
+      "name": "isValidTurnAmount",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "isWinningBet",
+      "kind": "function",
+      "module": "casino/roulette.ts"
+    },
+    {
+      "name": "levelFromXp",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "mobToCombatantStats",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "mobToTemplate",
+      "kind": "function",
+      "module": "combat/mobTemplateConverter.ts"
+    },
+    {
+      "name": "mobToTemplateCombatant",
+      "kind": "function",
+      "module": "combat/mobTemplateConverter.ts"
+    },
+    {
+      "name": "randomUnit",
+      "kind": "function",
+      "module": "utils/math.ts"
+    },
+    {
+      "name": "rarityFromBonusSlotCount",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "resolveAction",
+      "kind": "function",
+      "module": "combat/actionResolver.ts"
+    },
+    {
+      "name": "resolveActionDamageStats",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "resolveBossRound",
+      "kind": "function",
+      "module": "combat/bossRoundResolver.ts"
+    },
+    {
+      "name": "resolveHitCheck",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "resolveInteraction",
+      "kind": "function",
+      "module": "combat/actionResolver.ts"
+    },
+    {
+      "name": "resolveParticipantActions",
+      "kind": "function",
+      "module": "combat/combatHelpers.ts"
+    },
+    {
+      "name": "resolveRaidRound",
+      "kind": "function",
+      "module": "combat/raidRoundResolver.ts"
+    },
+    {
+      "name": "resolveScalingStat",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "resolveSupportiveActions",
+      "kind": "function",
+      "module": "combat/combatHelpers.ts"
+    },
+    {
+      "name": "rollBonusStat",
+      "kind": "function",
+      "module": "crafting/craftingCrit.ts"
+    },
+    {
+      "name": "rollBonusStatsForRarity",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "rollChestMaterialRolls",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "rollChestMaterialRollsByRoomCount",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "rollD20",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "rollDamage",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "rollDropRarity",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "rollEncounterChestRecipeDrop",
+      "kind": "function",
+      "module": "exploration/encounterChest.ts"
+    },
+    {
+      "name": "rollForgeUpgradeSuccess",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "rollGemCrit",
+      "kind": "function",
+      "module": "gathering/gatheringCrit.ts"
+    },
+    {
+      "name": "rollGemCritBatch",
+      "kind": "function",
+      "module": "gathering/gatheringCrit.ts"
+    },
+    {
+      "name": "rollInitiative",
+      "kind": "function",
+      "module": "combat/damageCalculator.ts"
+    },
+    {
+      "name": "rollMobPrefix",
+      "kind": "function",
+      "module": "combat/mobPrefixes.ts"
+    },
+    {
+      "name": "rollNormalExplorationMobRole",
+      "kind": "function",
+      "module": "exploration/encounterRolePromotion.ts"
+    },
+    {
+      "name": "rollRarityByWeights",
+      "kind": "function",
+      "module": "items/itemRarity.ts"
+    },
+    {
+      "name": "runTemplateCombat",
+      "kind": "function",
+      "module": "combat/templateCombatEngine.ts"
+    },
+    {
+      "name": "selectTierWithBleedthrough",
+      "kind": "function",
+      "module": "exploration/mobTierFilter.ts"
+    },
+    {
+      "name": "shouldResetWindowCap",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "simulateExploration",
+      "kind": "function",
+      "module": "exploration/probabilityModel.ts"
+    },
+    {
+      "name": "simulateTravelAmbushes",
+      "kind": "function",
+      "module": "exploration/probabilityModel.ts"
+    },
+    {
+      "name": "spendTurns",
+      "kind": "function",
+      "module": "turns/turnCalculator.ts"
+    },
+    {
+      "name": "tickTaunts",
+      "kind": "function",
+      "module": "combat/threatSystem.ts"
+    },
+    {
+      "name": "validateBet",
+      "kind": "function",
+      "module": "casino/roulette.ts"
+    },
+    {
+      "name": "validateExplorationTurns",
+      "kind": "function",
+      "module": "exploration/probabilityModel.ts"
+    },
+    {
+      "name": "xpForLevel",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    },
+    {
+      "name": "xpToNextLevel",
+      "kind": "function",
+      "module": "skills/xpCalculator.ts"
+    }
+  ]
+}
