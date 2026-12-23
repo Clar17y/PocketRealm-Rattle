@@ -57,6 +57,12 @@ GROUPS = [
      "getBonusSlotCount getForgeRerollCost getForgeUpgradeCost getNextRarity rarityFromBonusSlotCount "
      "rollDropRarity rollForgeUpgradeSuccess rollRarityByWeights",
      "Rank tables, price and success arithmetic, resolved multipliers and nonnegative weights."),
+    ("Bounded", "escape", "calculateFleeChance determineFleeOutcome calculateFleeResult",
+     "PvE escape, bounded HP and gold, recorded roll and helper trace. The PvP path differs."),
+    ("Bounded", "escape", "calculatePersistedMobHp",
+     "Bounded damage and read times, fractional minutes and HP cap."),
+    ("Bounded", "escape", "calculateContributionScore",
+     "Four u32 counts, preserving binary64 operation order. Excludes distribution of loot."),
 ]
 
 

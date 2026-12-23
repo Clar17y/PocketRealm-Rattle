@@ -1,0 +1,285 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Defeat {
+    pub chance: MaybeNan<f64>,
+    pub outcome: u32,
+    pub hp: u32,
+    pub cost: u32,
+    pub lost: u32,
+    pub remaining: u32,
+    pub trace: u32,
+}
+
+#[derive(Drop)]
+pub struct Encounter {
+    pub current: u32,
+    pub status: u32,
+    pub deleted: u32,
+    pub used: u32,
+    pub returned: u32,
+}
+
+#[total]
+fn fp_u32(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn fp_u64(n: u64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac_u32(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp_u32(n) / fp_u32(d)
+}
+
+#[total]
+fn compute_chance(evasion: u32, level: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.chance evasion level }
+{
+    let delta: MaybeNan<f64> = fp_u32(evasion) - fp_u32(level);
+    let raw: MaybeNan<f64> = frac_u32(1, 2) + delta * frac_u32(3, 100);
+    frac_u32(1, 20).max(frac_u32(19, 20).min(raw))
+}
+
+#[total]
+fn compute_outcome(p: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.outcome p draw }
+    ensures bound { result ≤ 2 }
+{
+    if p <= draw {
+        0
+    } else if frac_u32(4, 5) <= draw / p {
+        2
+    } else {
+        1
+    }
+}
+
+#[total]
+fn compute_player_hp(code: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.player_hp code cap }
+    ensures knockout { code < 1 → result ≡ 0 }
+    ensures escape_positive { 0 < code → 1 ≤ result }
+{
+    if code < 1 {
+        0
+    } else if code < 2 {
+        1
+    } else {
+        let scaled: u32 = FloatCast::cast(fp_u32(cap) * frac_u32(3, 20));
+        scaled.max(1)
+    }
+}
+
+#[total]
+fn compute_cost(code: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.cost code cap }
+    ensures bound { result ≤ cap }
+{
+    if code < 1 { cap } else { 0 }
+}
+
+#[total]
+fn compute_loss(code: u32, gold: u32) -> u32
+    ensures exact { result ≡ specs.loss code gold }
+{
+    let rate: MaybeNan<f64> = if code < 1 {
+        frac_u32(3, 10)
+    } else if code < 2 {
+        frac_u32(3, 20)
+    } else {
+        frac_u32(1, 20)
+    };
+    FloatCast::cast(fp_u32(gold) * rate)
+}
+
+#[total]
+fn compute_trace(code: u32, debit: u32) -> u32
+    ensures exact { result ≡ specs.trace code debit }
+    ensures bounds { (124 ≤ result) × (result ≤ 123567) }
+{
+    let prefix: u32 = if 0 < debit { 123 } else { 12 };
+    if code < 1 {
+        prefix * 1000 + 567
+    } else {
+        prefix * 10 + 4
+    }
+}
+
+#[total]
+pub fn defeat(
+    evasion: u32,
+    level: u32,
+    max_hp: u32,
+    gold: u32,
+    draw: MaybeNan<f64>,
+) -> Defeat
+    ensures chance { result.chance ≡ specs.chance evasion level }
+    ensures outcome { result.outcome ≡ specs.outcome result.chance draw }
+    ensures hp { result.hp ≡ specs.player_hp result.outcome max_hp }
+    ensures cost { result.cost ≡ specs.cost result.outcome max_hp }
+    ensures lost { result.lost ≡ specs.loss result.outcome gold }
+    ensures remaining { result.remaining ≡ gold - result.lost }
+    ensures trace { result.trace ≡ specs.trace result.outcome result.lost }
+    ensures outcome_bound { result.outcome ≤ 2 }
+    ensures cost_bound { result.cost ≤ max_hp }
+    ensures remaining_bound { result.remaining ≤ gold }
+    ensures trace_bounds { (124 ≤ result.trace) × (result.trace ≤ 123567) }
+    ensures knockout_hp { result.outcome ≡ 0 → result.hp ≡ 0 }
+    ensures escape_hp { 0 < result.outcome → 1 ≤ result.hp }
+{
+    let chance = compute_chance(evasion, level);
+    let outcome = compute_outcome(chance, draw);
+    let hp = compute_player_hp(outcome, max_hp);
+    let cost = compute_cost(outcome, max_hp);
+    let lost = compute_loss(outcome, gold);
+    let remaining = gold.saturating_sub(lost);
+    let trace = compute_trace(outcome, lost);
+
+    Defeat {
+        chance,
+        outcome,
+        hp,
+        cost,
+        lost,
+        remaining,
+        trace,
+    }
+}
+
+#[total]
+fn compute_minutes(injury: u64, now: u64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.minutes injury now }
+{
+    let elapsed: u64 = now.saturating_sub(injury);
+    fp_u64(elapsed) / fp_u64(60000)
+}
+
+#[total]
+fn compute_gain(cap: u32, elapsed: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.gain cap elapsed }
+{
+    let raw: MaybeNan<f64> = (fp_u32(cap) * (elapsed * fp_u32(1))) / fp_u32(100);
+    if fp_u32(1) <= raw {
+        FloatCast::cast(raw)
+    } else if fp_u32(1) <= elapsed {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn clamp_added(saved: u32, gained: u32, cap: u32) -> u32
+    ensures exact { result ≡ min cap (saved + gained) }
+    ensures bound { result ≤ cap }
+{
+    saved.saturating_add(gained).min(cap)
+}
+
+#[total]
+fn compute_current(saved: u32, cap: u32, injury: u64, now: u64) -> u32
+    ensures exact { result ≡ specs.current saved cap injury now }
+    ensures bound { result ≤ cap }
+{
+    let elapsed = compute_minutes(injury, now);
+    let gained = compute_gain(cap, elapsed);
+    clamp_added(saved, gained, cap)
+}
+
+#[total]
+fn compute_status(exists: u32, hp: u32, cap: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.status exists hp cap draw }
+    ensures bound { result ≤ 3 }
+{
+    if exists < 1 {
+        0
+    } else if hp < cap {
+        if frac_u32(3, 10) < draw { 2 } else { 3 }
+    } else {
+        1
+    }
+}
+
+#[total]
+fn compute_deleted(code: u32) -> u32
+    ensures exact { result ≡ specs.deleted code }
+    ensures bound { result ≤ 1 }
+{
+    if code == 1 { 1 } else { 0 }
+}
+
+#[total]
+fn compute_used(code: u32) -> u32
+    ensures exact { result ≡ specs.used code }
+    ensures bound { result ≤ 1 }
+{
+    if code < 2 { 0 } else { 1 }
+}
+
+#[total]
+fn compute_returned(code: u32, hp: u32) -> u32
+    ensures exact { result ≡ specs.returned code hp }
+    ensures bound { result ≤ hp }
+{
+    if code < 3 { 0 } else { hp }
+}
+
+#[total]
+pub fn encounter(
+    exists: u32,
+    saved: u32,
+    cap: u32,
+    injury: u64,
+    now: u64,
+    draw: MaybeNan<f64>,
+) -> Encounter
+    ensures current { result.current ≡ specs.current saved cap injury now }
+    ensures status { result.status ≡ specs.status exists result.current cap draw }
+    ensures deleted { result.deleted ≡ specs.deleted result.status }
+    ensures used { result.used ≡ specs.used result.status }
+    ensures returned { result.returned ≡ specs.returned result.status result.current }
+    ensures current_bound { result.current ≤ cap }
+    ensures status_bound { result.status ≤ 3 }
+    ensures deleted_bound { result.deleted ≤ 1 }
+    ensures used_bound { result.used ≤ 1 }
+    ensures returned_bound { result.returned ≤ result.current }
+{
+    let current = compute_current(saved, cap, injury, now);
+    let status = compute_status(exists, current, cap, draw);
+    let deleted = compute_deleted(status);
+    let used = compute_used(status);
+    let returned = compute_returned(status, current);
+
+    Encounter {
+        current,
+        status,
+        deleted,
+        used,
+        returned,
+    }
+}
+
+#[total]
+pub fn score(damage: u32, healing: u32, absorbed: u32, rounds: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.score damage healing absorbed rounds }
+{
+    let base: MaybeNan<f64> = fp_u32(damage) + fp_u32(healing);
+    let scaled: MaybeNan<f64> = fp_u32(absorbed) * frac_u32(9, 10);
+    let subtotal: MaybeNan<f64> = base + scaled;
+    let round_bonus: MaybeNan<f64> = fp_u32(rounds) * fp_u32(10);
+    subtotal + round_bonus
+}
