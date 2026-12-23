@@ -1,0 +1,65 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub index : ℕ → Float → ℕ
+index top draw = min top (float_as_unsigned 32
+    (mul binary64 draw (of_int binary64 (pos (top + 1)))))
+
+abbrev pub size : ℕ → ℕ
+size tier = cond (eqb tier 0) 5 (cond (eqb tier 1) 6 8)
+
+abbrev pub draws : ℕ → ℕ
+draws tier = size tier - 2
+
+abbrev pub swap : ℕ → ℕ → ℕ → ℕ
+swap p i j = cond (eqb p i) j (cond (eqb p j) i p)
+
+abbrev pub source : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+source tier dest j1 j2 j3 j4 j5 j6 =
+    let a = swap dest 1 j1 in
+    let b = swap a 2 j2 in
+    let c = swap b 3 j3 in
+    let d = cond (ltb 0 tier) (swap c 4 j4) c in
+    cond (ltb 1 tier) (swap (swap d 5 j5) 6 j6) d
+
+abbrev pub room : ℕ → ℕ → ℕ
+room tier origin = cond (eqb (origin + 1) (size tier)) 4
+    (cond (ltb origin 3) 0 (cond (eqb origin 3) 1
+        (cond (eqb tier 1) 2 (cond (eqb origin 4) 1 (cond (eqb origin 5) 2 3)))))
+
+abbrev pub extra : ℕ → ℕ
+extra tier = cond (eqb tier 0) 0 1
+
+abbrev pub choices : ℕ → ℕ → ℕ
+choices tier kind = cond (eqb kind 4) 0
+    ((cond (eqb kind 0) 4 (cond (eqb kind 2) 2 3)) + extra tier)
+
+abbrev pub fixed : ℕ → ℕ
+fixed kind = cond (eqb kind 2) 1 (cond (eqb kind 4) 1 0)
+
+abbrev pub event : ℕ → ℕ
+event kind = cond (eqb kind 3) 1 0
+
+abbrev pub uses : ℕ → ℕ → ℕ
+uses kind slot = cond (eqb kind 4) 0 (cond (ltb slot (fixed kind)) 0 1)
+
+abbrev pub member : ℕ → ℕ → Float → ℕ
+member kind slot draw =
+    let x = index 1 draw in
+    cond (eqb kind 4) 7 (cond (eqb kind 2) (cond (eqb slot 0) 4 (5 + x))
+        (cond (eqb kind 1) (2 + x) x))
+
+abbrev pub same : ℕ → ℕ → ℕ → ℕ
+same current linked phase = cond (eqb linked 0) 0 (cond (eqb current phase) 1 0)
+
+abbrev pub change : ℕ → ℕ → ℕ → ℕ → ℕ
+change hp cap current linked =
+    let second = cond (ltb cap (2 * hp)) current
+        (cond (eqb (same current linked 2) 1) current 2) in
+    cond (ltb cap (4 * hp)) second (cond (eqb (same current linked 3) 1) second 3)
