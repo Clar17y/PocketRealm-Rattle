@@ -1114,10 +1114,7 @@ fn occupant(slot: &dens::Slot, m: &roster::Mob) -> String {
 
 fn room_hp(slot: &dens::Slot, m: &roster::Mob) -> u32 {
     if m.zone == 1 { return wilds::encounter_stats(slot.mob, slot.prefix, slot.role).hp; }
-    let base = prefixes::apply(slot.prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
-        m.evasion, m.low, m.high, m.xp, if m.magic { 1 } else { 0 });
-    // Arena rounds the prefixed HP to the nearest whole point at 160% or 240%.
-    match slot.role { 1 => (base.hp * 8 + 2) / 5, 2 => (base.hp * 12 + 2) / 5, _ => base.hp }
+    arena::opponent(m, slot.prefix, slot.role).hp
 }
 
 fn live_foe(out: &mut String, slot: &dens::Slot, target: bool, leaving: bool) -> Outcome<()> {

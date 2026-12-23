@@ -208,6 +208,9 @@ SITE_CONTROLS = {
         "xp-on-loss": ("outcome", "(0, 0)", "(0, total)", "xp defeat"),
     }),
     "sitegate": ("sitegate", ("charge", "n * 50", "50 * n"), {
+        "miss-last-ten": ("world_due", ").min(20)", ").min(10)", "exact"),
+        "ignore-clear": ("credit", "previous + cleared", "previous", "victory"),
+        "count-defeat": ("credit", "previous + cleared", "previous + 1", "defeat"),
         "age-twice": ("age_due", ".saturating_sub(accounted)", "", "exact"),
         "early-weathering": ("age_due", "14_400_000", "14_399_999", "exact"),
         "undercharge-room": ("charge", "n * 50", "n * 49", "exact payable"),
@@ -236,6 +239,19 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "arena": (("outcome", "alive == 0", "0 == alive"), {
+        "mini-reward": ("promote", "promoted(base.xp, 200, 1)", "promoted(base.xp, 140, 1)", "mini_xp"),
+        "mini-health": ("promote", "promoted(base.hp, 240, 1)", "promoted(base.hp, 160, 1)", "mini_hp"),
+        "skip-poison": ("tick", ".saturating_sub(older)", "", "exact"),
+        "paid-defeat": ("outcome", "(0, 0)", "(0, total)", "xp defeat"),
+        "wrong-scale": ("spike", "fp(scale) / fp(100)", "fp(scale) / fp(90)", "exact"),
+    }),
+    "vault": (("valid_roles", "rooms == 1", "1 == rooms"), {
+        "early-mini": ("valid_roles", "rooms < 3", "rooms < 2", "early"),
+        "too-many-elites": ("valid_roles", "{ 4 } else { 5 * rooms }", "{ 5 } else { 5 * rooms }", "small"),
+        "lost-quantity-word": ("material", ".index, next(word)", ".index, word", "pair"),
+        "wrong-weight": ("weight", "cast(100u32)", "cast(99u32)", "exact"),
+    }),
     "atlas": (("fare", "if returning", "if returning == true"), {
         "charge-breadcrumb": ("fare", "returning { 0 }", "returning { target }", "exact free"),
         "charge-destination": ("fare", "else { origin }", "else { target }", "exact wilderness"),
@@ -275,7 +291,8 @@ def check_world():
 
         def expected(name):
             goals = ["returns-clause-" + field for field in changes[name][3].split()]
-            no_example = {"forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+            no_example = {"mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
