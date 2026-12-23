@@ -1,0 +1,438 @@
+use super::{Row, Slot, State, Stats, fallback, party, update};
+
+const THIS_ACTOR: u32 = 1;
+const SAME_NAME: u32 = 2;
+const POS_MOD: u32 = 4;
+const NEG_MOD: u32 = 8;
+const POTION_SICKNESS: u32 = 16;
+const PINNED_STAT: u32 = 32;
+const POS_ROUNDS: u32 = 64;
+const POS_DOT: u32 = 128;
+const MAGIC_DMG: u32 = 256;
+
+const DEFEND_REDUCTION_BITS: u64 = 0x3fd6_6666_6666_6666;
+
+fn assert_state(actual: State, expected: State) {
+    assert_eq!(actual.0, expected.0);
+    assert_eq!(actual.1, expected.1);
+    assert_eq!(actual.2, expected.2);
+    assert_eq!(actual.3, expected.3);
+    assert_eq!(actual.4, expected.4);
+    assert_eq!(actual.5, expected.5);
+    assert_eq!(actual.6, expected.6);
+}
+
+#[test]
+fn update_preserves_old_on_dead_zero_round_and_invalid_template_lengths() {
+    let stale: State = (901, 902, 903, 904, 905, 906, 907);
+    let slot: Slot = (0, 0, 0, 10, 1, 0, 0, 0, 0, 0, 0);
+    let one_slot = [slot];
+    let empty_slots: [Slot; 0] = [];
+    let too_many_slots = [slot; 65];
+    let no_fx: [u32; 0] = [];
+
+    // Dead actor (hp == 0) preserves all seven stale fields unchanged.
+    let dead: Stats = (1, 0, 100, 100, 100, 100, 100);
+    assert_state(update(dead, &one_slot, &no_fx, stale), stale);
+
+    // Zero round preserves old state unchanged.
+    let zero_round: Stats = (0, 100, 100, 100, 100, 100, 100);
+    assert_state(update(zero_round, &one_slot, &no_fx, stale), stale);
+
+    // Empty template (0 slots) preserves old state unchanged.
+    let alive: Stats = (1, 100, 100, 100, 100, 100, 100);
+    assert_state(update(alive, &empty_slots, &no_fx, stale), stale);
+
+    // Overlong template (65 slots > 64) preserves old state unchanged.
+    assert_state(update(alive, &too_many_slots, &no_fx, stale), stale);
+
+    // Living actor with valid template overwrites ALL seven stale fields, including zeros.
+    assert_state(update(alive, &one_slot, &no_fx, stale), (10, 0, 10, 10, 10, 0, 0));
+}
+
+#[test]
+fn update_round_modulo_for_single_and_longest_64_slot_templates() {
+    let stale: State = (77, 1, 77, 88, 88, 4, 99);
+    let no_fx: [u32; 0] = [];
+
+    // Length 1 template always picks index 0 even at u32::MAX.
+    let single = [(0, 0, 0, 42, 1, 5, 5, 0, 0, 0, 0)];
+    assert_state(
+        update((1, 10, 10, 5, 5, 5, 5), &single, &no_fx, stale),
+        (42, 0, 42, 42, 42, 0, 0),
+    );
+    assert_state(
+        update((u32::MAX, 10, 10, 5, 5, 5, 5), &single, &no_fx, stale),
+        (42, 0, 42, 42, 42, 0, 0),
+    );
+
+    // Length 64 template with distinct base IDs (100 + idx) at every index.
+    let mut slots: [Slot; 64] = [(0, 0, 0, 100, 1, 0, 0, 0, 0, 0, 0); 64];
+    let mut i: usize = 0;
+    while i < 64 {
+        slots[i] = (0, 0, 0, 100 + (i as u32), 1, 0, 0, 0, 0, 0, 0);
+        i += 1;
+    }
+
+    // Round 1 -> idx 0 (id 100)
+    assert_state(
+        update((1, 50, 100, 50, 100, 50, 100), &slots, &no_fx, stale),
+        (100, 0, 100, 100, 100, 0, 0),
+    );
+    // Round 64 -> idx 63 (id 163)
+    assert_state(
+        update((64, 50, 100, 50, 100, 50, 100), &slots, &no_fx, stale),
+        (163, 0, 163, 163, 163, 0, 0),
+    );
+    // Round 65 -> wraps to idx 0 (id 100)
+    assert_state(
+        update((65, 50, 100, 50, 100, 50, 100), &slots, &no_fx, stale),
+        (100, 0, 100, 100, 100, 0, 0),
+    );
+    // Round u32::MAX (4_294_967_295) -> (4_294_967_294) % 64 = 62 (id 162)
+    assert_state(
+        update((u32::MAX, 50, 100, 50, 100, 50, 100), &slots, &no_fx, stale),
+        (162, 0, 162, 162, 162, 0, 0),
+    );
+}
+
+#[test]
+fn update_all_three_resources_and_conditional_failures() {
+    let old: State = (0, 0, 0, 0, 0, 0, 0);
+    let no_fx: [u32; 0] = [];
+
+    // Resource 0 (HP): 29/100 < 29% in binary64! Below succeeds -> then(21), alt=base(11).
+    let hp_below = [(1, 0, 29, 11, 1, 0, 0, 21, 1, 0, 0)];
+    assert_state(
+        update((1, 29, 100, 50, 100, 50, 100), &hp_below, &no_fx, old),
+        (21, 0, 21, 21, 21, 0, 11),
+    );
+    // Above 29% fails on 29/100 -> base(11), alt=then(21).
+    let hp_above = [(2, 0, 29, 11, 1, 0, 0, 21, 1, 0, 0)];
+    assert_state(
+        update((1, 29, 100, 50, 100, 50, 100), &hp_above, &no_fx, old),
+        (11, 0, 11, 11, 11, 0, 21),
+    );
+
+    // Resource 1 (Stamina): 20/100 < 25% -> then(22); 25/100 < 25% fails -> base(12).
+    let stam_below = [(1, 1, 25, 12, 1, 0, 0, 22, 1, 0, 0)];
+    assert_state(
+        update((1, 100, 100, 20, 100, 100, 100), &stam_below, &no_fx, old),
+        (22, 0, 22, 22, 22, 0, 12),
+    );
+    assert_state(
+        update((1, 100, 100, 25, 100, 100, 100), &stam_below, &no_fx, old),
+        (12, 0, 12, 12, 12, 0, 22),
+    );
+
+    // Resource 2 (Mana): 75/100 > 70% -> then(23); 70/100 > 70% fails -> base(13); cap=0 -> 0% fails > 0.
+    let mana_above = [(2, 2, 70, 13, 1, 0, 0, 23, 1, 0, 0)];
+    assert_state(
+        update((1, 100, 100, 100, 100, 75, 100), &mana_above, &no_fx, old),
+        (23, 0, 23, 23, 23, 0, 13),
+    );
+    assert_state(
+        update((1, 100, 100, 100, 100, 70, 100), &mana_above, &no_fx, old),
+        (13, 0, 13, 13, 13, 0, 23),
+    );
+    let mana_above_zero = [(2, 2, 0, 13, 1, 0, 0, 23, 1, 0, 0)];
+    assert_state(
+        update((1, 100, 100, 100, 100, 75, 0), &mana_above_zero, &no_fx, old),
+        (13, 0, 13, 13, 13, 0, 23),
+    );
+
+    // Condition 0 (absent) ignores met-like state and exposes no alternate.
+    let cond_none = [(0, 0, 100, 14, 1, 0, 0, 24, 1, 0, 0)];
+    assert_state(
+        update((1, 1, 100, 100, 100, 100, 100), &cond_none, &no_fx, old),
+        (14, 0, 14, 14, 14, 0, 0),
+    );
+
+    // Positive named buff matches BOTH kind 3 (has buff) AND kind 4 (has named debuff),
+    // and causes kind 5 (no buff) and kind 6 (no named debuff) to fail!
+    let named_pos_buff = [THIS_ACTOR + SAME_NAME + POS_MOD];
+    let has_buff = [(3, 0, 0, 15, 1, 0, 0, 25, 1, 0, 0)];
+    let has_named_debuff = [(4, 0, 0, 15, 1, 0, 0, 25, 1, 0, 0)];
+    let no_buff = [(5, 0, 0, 15, 1, 0, 0, 25, 1, 0, 0)];
+    let no_named_debuff = [(6, 0, 0, 15, 1, 0, 0, 25, 1, 0, 0)];
+    let s: Stats = (1, 100, 100, 100, 100, 100, 100);
+    assert_state(update(s, &has_buff, &named_pos_buff, old), (25, 0, 25, 25, 25, 0, 15));
+    assert_state(update(s, &has_named_debuff, &named_pos_buff, old), (25, 0, 25, 25, 25, 0, 15));
+    assert_state(update(s, &no_buff, &named_pos_buff, old), (15, 0, 15, 15, 15, 0, 25));
+    assert_state(update(s, &no_named_debuff, &named_pos_buff, old), (15, 0, 15, 15, 15, 0, 25));
+
+    // Condition 7 (stat debuff or magic DoT) & Condition 8 (magic DoT):
+    // Potion sickness debuff and physical DoT fail both 7 and 8; foreign effects fail both.
+    let non_qualifying_fx = [
+        THIS_ACTOR + NEG_MOD + POTION_SICKNESS,
+        THIS_ACTOR + POS_DOT,
+        u32::MAX - THIS_ACTOR,
+    ];
+    let has_debuff_or_dot = [(7, 0, 0, 16, 1, 0, 0, 26, 1, 0, 0)];
+    let has_magic_dot = [(8, 0, 0, 16, 1, 0, 0, 26, 1, 0, 0)];
+    assert_state(update(s, &has_debuff_or_dot, &non_qualifying_fx, old), (16, 0, 16, 16, 16, 0, 26));
+    assert_state(update(s, &has_magic_dot, &non_qualifying_fx, old), (16, 0, 16, 16, 16, 0, 26));
+
+    // Stat debuff triggers 7 but not 8; magic DoT triggers both 7 and 8.
+    let stat_debuff_fx = [THIS_ACTOR + NEG_MOD];
+    let magic_dot_fx = [THIS_ACTOR + POS_DOT + MAGIC_DMG];
+    assert_state(update(s, &has_debuff_or_dot, &stat_debuff_fx, old), (26, 0, 26, 26, 26, 0, 16));
+    assert_state(update(s, &has_magic_dot, &stat_debuff_fx, old), (16, 0, 16, 16, 16, 0, 26));
+    assert_state(update(s, &has_debuff_or_dot, &magic_dot_fx, old), (26, 0, 26, 26, 26, 0, 16));
+    assert_state(update(s, &has_magic_dot, &magic_dot_fx, old), (26, 0, 26, 26, 26, 0, 16));
+}
+
+#[test]
+fn update_missing_vs_unrecognized_ids_pin_potions_and_alternates() {
+    let stale: State = (500, 1, 500, 501, 501, 3, 502);
+    let no_fx: [u32; 0] = [];
+    let pin_fx = [THIS_ACTOR + PINNED_STAT + POS_ROUNDS];
+    let expired_pin_fx = [THIS_ACTOR + PINNED_STAT];
+
+    // Missing `then` (then_id == 0): condition met still chooses base (10), no alternate.
+    let missing_then = [(1, 0, 50, 10, 1, 5, 5, 0, 0, 0, 0)];
+    assert_state(
+        update((1, 20, 100, 20, 100, 20, 100), &missing_then, &no_fx, stale),
+        (10, 0, 10, 10, 10, 0, 0),
+    );
+
+    // Unrecognized `then` (then_id == 30, then_kind == 0): condition met requests 30,
+    // intended_def falls back to 1, actual falls back to 1, exhausted=1, reason=4, alternate=0!
+    let unknown_then = [(1, 0, 50, 10, 1, 5, 5, 30, 0, 0, 0)];
+    assert_state(
+        update((1, 20, 100, 20, 100, 20, 100), &unknown_then, &no_fx, stale),
+        (1, 1, 1, 30, 1, 4, 0),
+    );
+
+    // Missing/invalid base definition (base_id == 19, base_kind == 0) unpinned:
+    // intended=19 preserved, intended_def=1, actual=1, exhausted=1, reason=4, alternate=0.
+    let unknown_base = [(1, 0, 50, 19, 0, 0, 0, 29, 1, 0, 0)];
+    assert_state(
+        update((1, 80, 100, 20, 100, 20, 100), &unknown_base, &no_fx, stale),
+        (1, 1, 1, 19, 1, 4, 0),
+    );
+
+    // Pinned invalid definition: fallback 1, NOT exhausted (0), reason 0, no alternate (0),
+    // intended retains requested ID (19), intended_def falls back to 1.
+    assert_state(
+        update((1, 80, 100, 20, 100, 20, 100), &unknown_base, &pin_fx, stale),
+        (1, 0, 1, 19, 1, 0, 0),
+    );
+
+    // Pinned valid definition (even if unaffordable): fallback 1, NOT exhausted (0), reason 0,
+    // no alternate (0), intended=29 and intended_def=29.
+    let expensive_then = [(1, 0, 50, 10, 1, 0, 0, 29, 1, 90, 90)];
+    assert_state(
+        update((1, 20, 100, 5, 100, 5, 100), &expensive_then, &pin_fx, stale),
+        (1, 0, 1, 29, 29, 0, 0),
+    );
+
+    // Expired pin (0 rounds remaining) does NOT pin -> fails affordability with reason 3 (both).
+    assert_state(
+        update((1, 20, 100, 5, 100, 5, 100), &expensive_then, &expired_pin_fx, stale),
+        (1, 1, 1, 29, 29, 3, 0),
+    );
+
+    // Ordinary (kind 1) vs Stamina potion (kind 2):
+    // Stamina=5, Mana=20; cost=(50 stam, 20 mana):
+    // Ordinary fails with reason 1 (stamina); Stamina potion waives stamina and succeeds!
+    let ordinary_then = [(1, 0, 50, 10, 1, 5, 0, 40, 1, 50, 20)];
+    let potion_then = [(1, 0, 50, 10, 1, 5, 0, 41, 2, 50, 20)];
+    let low_stam: Stats = (1, 20, 100, 5, 100, 20, 100);
+    assert_state(update(low_stam, &ordinary_then, &no_fx, stale), (1, 1, 1, 40, 40, 1, 0));
+    assert_state(update(low_stam, &potion_then, &no_fx, stale), (41, 0, 41, 41, 41, 0, 10));
+
+    // Stamina potion fails with reason 3 when BOTH mana and stamina short, and reason 2 when only mana short.
+    let low_both: Stats = (1, 20, 100, 5, 100, 10, 100);
+    let low_mana: Stats = (1, 20, 100, 60, 100, 10, 100);
+    assert_state(update(low_both, &potion_then, &no_fx, stale), (1, 1, 1, 41, 41, 3, 0));
+    assert_state(update(low_mana, &potion_then, &no_fx, stale), (1, 1, 1, 41, 41, 2, 0));
+
+    // Affordable vs unaffordable alternate:
+    // Condition false -> base (10) succeeds. With potion_then at low_stam (mana=20), potion alternate (41) IS affordable.
+    // With ordinary_then at low_stam, ordinary alternate (40) is NOT affordable -> alternate=0.
+    let high_hp_low_stam: Stats = (1, 80, 100, 5, 100, 20, 100);
+    assert_state(update(high_hp_low_stam, &potion_then, &no_fx, stale), (10, 0, 10, 10, 10, 0, 41));
+    assert_state(update(high_hp_low_stam, &ordinary_then, &no_fx, stale), (10, 0, 10, 10, 10, 0, 0));
+}
+
+#[test]
+fn party_empty_all_dead_mixed_rows_and_max_32_ordering() {
+    // Empty party succeeds cleanly.
+    let empty_rows: [Row<'_>; 0] = [];
+    let mut empty_states: [State; 0] = [];
+    party(&empty_rows, &mut empty_states);
+
+    // All-dead party preserves distinct prior states untouched.
+    let s1 = [(0, 0, 0, 10, 1, 0, 0, 0, 0, 0, 0)];
+    let no_fx: [u32; 0] = [];
+    let dead_rows: [Row<'_>; 2] = [
+        ((1, 0, 100, 50, 50, 50, 50), &s1, &no_fx),
+        ((2, 0, 100, 50, 50, 50, 50), &s1, &no_fx),
+    ];
+    let dead_init: [State; 2] = [(11, 0, 11, 12, 12, 0, 13), (21, 1, 1, 22, 1, 4, 0)];
+    let mut dead_states = dead_init;
+    party(&dead_rows, &mut dead_states);
+    assert_state(dead_states[0], dead_init[0]);
+    assert_state(dead_states[1], dead_init[1]);
+
+    // Mixed living, dead, pinned, invalid-template, and exhausted rows in one party call.
+    let tpl_a = [
+        (1, 0, 50, 100, 1, 10, 0, 101, 2, 50, 10),
+        (4, 0, 0, 102, 1, 0, 0, 103, 0, 0, 0),
+    ];
+    let tpl_empty: [Slot; 0] = [];
+    let fx_pin = [THIS_ACTOR + PINNED_STAT + POS_ROUNDS];
+    let fx_named_pos = [THIS_ACTOR + SAME_NAME + POS_MOD];
+
+    let rows: [Row<'_>; 5] = [
+        // 0: alive, round 1 -> slot 0, HP 40/100 < 50 -> stamina potion 101 succeeds, alt=100
+        ((1, 40, 100, 10, 100, 20, 100), &tpl_a, &no_fx),
+        // 1: dead -> preserves prior state verbatim
+        ((1, 0, 100, 100, 100, 100, 100), &tpl_a, &no_fx),
+        // 2: alive, round 2 -> slot 1, named positive buff matches debuff(4) -> unknown then 103 (exhausted, reason=4)
+        ((2, 100, 100, 100, 100, 100, 100), &tpl_a, &fx_named_pos),
+        // 3: alive, pinned on slot 1 with unknown then 103 -> fallback 1, NOT exhausted, intended=103, intended_def=1
+        ((2, 100, 100, 100, 100, 100, 100), &tpl_a, &fx_pin),
+        // 4: alive, empty template -> preserves prior state verbatim
+        ((1, 50, 100, 50, 100, 50, 100), &tpl_empty, &no_fx),
+    ];
+    let mut states: [State; 5] = [
+        (900, 1, 900, 901, 901, 3, 902),
+        (333, 1, 1, 334, 334, 2, 0),
+        (800, 0, 800, 800, 800, 0, 801),
+        (700, 1, 700, 701, 701, 4, 702),
+        (555, 0, 555, 556, 556, 0, 557),
+    ];
+
+    party(&rows, &mut states);
+
+    assert_state(states[0], (101, 0, 101, 101, 101, 0, 100));
+    assert_state(states[1], (333, 1, 1, 334, 334, 2, 0));
+    assert_state(states[2], (1, 1, 1, 103, 1, 4, 0));
+    // Note: actor 3 has fx_pin (no named effect), so cond 4 is false -> base 102 is intended, pinned -> actual=1, intended=102, intended_def=102.
+    assert_state(states[3], (1, 0, 1, 102, 102, 0, 0));
+    assert_state(states[4], (555, 0, 555, 556, 556, 0, 557));
+
+    // Max party size = 32: alternating living and dead entries with unique base IDs.
+    let mut big_slots: [Slot; 32] = [(0, 0, 0, 200, 1, 0, 0, 0, 0, 0, 0); 32];
+    let mut k: usize = 0;
+    while k < 32 {
+        big_slots[k] = (0, 0, 0, 200 + (k as u32), 1, 0, 0, 0, 0, 0, 0);
+        k += 1;
+    }
+    let big_rows: [Row<'_>; 32] = [
+        ((1, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((2, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((3, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((4, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((5, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((6, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((7, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((8, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((9, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((10, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((11, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((12, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((13, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((14, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((15, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((16, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((17, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((18, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((19, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((20, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((21, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((22, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((23, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((24, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((25, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((26, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((27, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((28, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((29, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((30, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((31, 10, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+        ((32, 0, 10, 10, 10, 10, 10), &big_slots, &no_fx),
+    ];
+    let mut big_states: [State; 32] = [(999, 1, 999, 998, 998, 4, 997); 32];
+    party(&big_rows, &mut big_states);
+
+    let mut j: usize = 0;
+    while j < 32 {
+        if j % 2 == 0 {
+            let id = 200 + (j as u32);
+            assert_state(big_states[j], (id, 0, id, id, id, 0, 0));
+        } else {
+            assert_state(big_states[j], (999, 1, 999, 998, 998, 4, 997));
+        }
+        j += 1;
+    }
+}
+
+#[test]
+fn coupled_multi_round_party_transitions() {
+    // Two-member party over three rounds:
+    // Member 0: 2-slot template (slot 0: if HP < 50% drink stamina potion 11 else strike 10;
+    //                            slot 1: if magic DoT cleanse 13 else guard 12).
+    // Member 1: 1-slot template (if mana > 50% cast 21 else wand 20).
+    let tpl_0 = [
+        (1, 0, 50, 10, 1, 15, 0, 11, 2, 40, 10),
+        (8, 0, 0, 12, 1, 5, 5, 13, 1, 0, 20),
+    ];
+    let tpl_1 = [(2, 2, 50, 20, 1, 0, 0, 21, 1, 0, 30)];
+
+    let no_fx: [u32; 0] = [];
+    let dot_fx = [THIS_ACTOR + POS_DOT + MAGIC_DMG];
+    let pin_fx = [THIS_ACTOR + PINNED_STAT + POS_ROUNDS];
+    let mut states: [State; 2] = [(0, 0, 0, 0, 0, 0, 0); 2];
+
+    // Round 1: both healthy -> member 0 uses strike 10 (alt=potion 11), member 1 casts 21 (alt=wand 20).
+    let r1: [Row<'_>; 2] = [
+        ((1, 90, 100, 20, 100, 30, 100), &tpl_0, &no_fx),
+        ((1, 80, 100, 50, 100, 60, 100), &tpl_1, &no_fx),
+    ];
+    party(&r1, &mut states);
+    assert_state(states[0], (10, 0, 10, 10, 10, 0, 11));
+    assert_state(states[1], (21, 0, 21, 21, 21, 0, 20));
+
+    // Round 2: member 0 gets magic DoT and enough mana -> cleanses 13 (alt=12);
+    // member 1 dies (hp=0) -> preserves round 1 state (21, 0, 21, 21, 21, 0, 20)!
+    let r2: [Row<'_>; 2] = [
+        ((2, 60, 100, 5, 100, 30, 100), &tpl_0, &dot_fx),
+        ((2, 0, 100, 50, 100, 30, 100), &tpl_1, &no_fx),
+    ];
+    party(&r2, &mut states);
+    assert_state(states[0], (13, 0, 13, 13, 13, 0, 12));
+    assert_state(states[1], (21, 0, 21, 21, 21, 0, 20));
+
+    // Round 3: member 0 wraps back to slot 0, drops to 30 HP with 5 stamina and 10 mana ->
+    // pinned! Forces fallback 1 without exhaustion, intended=11, intended_def=11, alt=0.
+    // Member 1 remains dead -> still preserves round 1 state!
+    let r3: [Row<'_>; 2] = [
+        ((3, 30, 100, 5, 100, 10, 100), &tpl_0, &pin_fx),
+        ((3, 0, 100, 0, 100, 0, 100), &tpl_1, &pin_fx),
+    ];
+    party(&r3, &mut states);
+    assert_state(states[0], (1, 0, 1, 11, 11, 0, 0));
+    assert_state(states[1], (21, 0, 21, 21, 21, 0, 20));
+}
+
+#[test]
+fn fallback_matches_exact_ascii_bytes_costs_and_binary64_reduction() {
+    let f = fallback();
+
+    assert_eq!(&f.id, b"defend");
+    assert_eq!(&f.name, b"Defend");
+    assert_eq!(
+        &f.description,
+        b"Brace for impact. Reduces incoming damage. Free fallback when out of resources."
+    );
+    assert_eq!(&f.action_type, b"defend");
+    assert_eq!(&f.category, b"defensive");
+    assert_eq!(&f.scaling_stat, b"weapon");
+
+    assert_eq!(f.stamina, 0);
+    assert_eq!(f.mana, 0);
+    assert_eq!(f.reduction.to_bits(), DEFEND_REDUCTION_BITS);
+}
