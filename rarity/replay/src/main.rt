@@ -1,0 +1,189 @@
+//! Recorded drops, price tables and the pure projection of an upgrade request.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rarity::{discounted, drop_roll, forge, rank, select, Forge};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    k: u32,
+    luck: u32,
+    skill: u32,
+    need: u32,
+    known: u32,
+    buff: u32,
+    protected: u32,
+    draw: MaybeNan<f64>,
+    ghost valid: { (k ≤ 4) × (protected ≤ 1) },
+}
+
+fn unit(value: &str) -> MaybeNan<f64> {
+    let bits = value.parse::<u64>().unwrap();
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn weight(value: &str) -> MaybeNan<f64> {
+    FloatCast::cast(value.parse::<u32>().unwrap())
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let k = fields.next().unwrap().parse::<u32>().unwrap();
+    let luck = fields.next().unwrap().parse::<u32>().unwrap();
+    let skill = fields.next().unwrap().parse::<u32>().unwrap();
+    let need = fields.next().unwrap().parse::<u32>().unwrap();
+    let known = fields.next().unwrap().parse::<u32>().unwrap();
+    let buff = fields.next().unwrap().parse::<u32>().unwrap();
+    let protected = fields.next().unwrap().parse::<u32>().unwrap();
+    let draw = unit(fields.next().unwrap());
+    assert!(fields.next().is_none());
+    assert!(k <= 4 && luck <= 1_000_000 && skill <= 100 && need <= 100);
+    assert!(known <= 1 && buff <= 1000 && protected <= 1);
+    Request { k, luck, skill, need, known, buff, protected, draw }
+}
+
+fn compute(r: &Request) -> Forge {
+    forge(r.k, r.luck, r.skill, r.need, r.known, r.buff, r.protected, r.draw)
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Forge) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.slots, r.next, r.upgrade, r.reroll, r.price, r.chance.to_bits(),
+        r.adjusted.to_bits(), r.status, r.after, r.sacrifice, r.draws, r.consumed, r.reported)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "forge" {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "drop" => {
+                let level = fields.next().unwrap().parse::<u32>().unwrap();
+                let multiplier = fields.next().unwrap().parse::<u32>().unwrap();
+                let supplied = fields.next().unwrap().parse::<u32>().unwrap();
+                let draw = unit(fields.next().unwrap());
+                assert!(level <= 1_000_000 && multiplier <= 1000 && supplied <= 1);
+                let d = drop_roll(level, multiplier, supplied, draw);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, d.common.to_bits(),
+                    d.uncommon.to_bits(), d.rare.to_bits(), d.epic.to_bits(), d.legendary.to_bits(),
+                    d.total.to_bits(), d.tier, d.used)?;
+            }
+            "select" => {
+                let a = weight(fields.next().unwrap());
+                let b = weight(fields.next().unwrap());
+                let c = weight(fields.next().unwrap());
+                let d = weight(fields.next().unwrap());
+                let e = weight(fields.next().unwrap());
+                let supplied = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(supplied <= 1);
+                let draw = unit(fields.next().unwrap());
+                let choice = select(a, b, c, d, e, supplied, draw);
+                writeln!(out, "{}\t{}\t{}\t{}", id, choice.total.to_bits(), choice.tier, choice.used)?;
+            }
+            "price" => {
+                let base = fields.next().unwrap().parse::<u32>().unwrap();
+                let skill = fields.next().unwrap().parse::<u32>().unwrap();
+                let need = fields.next().unwrap().parse::<u32>().unwrap();
+                let slots = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(base <= 1_000_000_000 && skill <= 100 && need <= 100);
+                writeln!(out, "{}\t{}\t{}", id, discounted(base, skill, need), rank(slots))?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+        assert!(fields.next().is_none());
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Forge]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn folded(bits: u64) -> u64 {
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(output: &[Forge]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.slots as u64).wrapping_add(r.next as u64)
+            .wrapping_add(r.upgrade as u64).wrapping_add(r.reroll as u64)
+            .wrapping_add(r.price as u64).wrapping_add(folded(r.chance.to_bits()))
+            .wrapping_add(folded(r.adjusted.to_bits())).wrapping_add(r.status as u64)
+            .wrapping_add(r.after as u64).wrapping_add(r.sacrifice as u64)
+            .wrapping_add(r.draws as u64).wrapping_add(r.consumed as u64)
+            .wrapping_add(r.reported as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(200_000);
+    for (i, line) in BufReader::new(File::open("forge.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 200_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        let zero: MaybeNan<f64> = MaybeNan::new(0.0);
+        output.push(Forge {
+            slots: 0, next: 0, upgrade: 0, reroll: 0, price: 0, chance: zero,
+            adjusted: zero, status: 0, after: 0, sacrifice: 0, draws: 0, consumed: 0, reported: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("forge.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}
