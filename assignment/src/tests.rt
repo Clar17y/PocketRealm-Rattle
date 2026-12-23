@@ -321,7 +321,19 @@ fn strict_thresholds_custom_chances_zero_one_and_special_floats() {
         &[0, 1],
     );
 
-    // Chance = 1.0: NEAR_ONE hits, exact 1.0 misses; promotion draw still consumed!
+    // Exercise signed thresholds and promotion directly, before wire normalization.
+    check_case(
+        3, mf(NEG_ZERO), mf(NEG_ZERO), mf(NEG_ZERO),
+        &[mf(NEG_ZERO)], &[mf(ZERO), mf(NEG_ZERO)],
+        4, 0, 1, 0, &[0], &[0, 1],
+    );
+    check_case(
+        3, mf(1), mf(1), mf(NEG_ZERO),
+        &[mf(NEG_ZERO)], &[mf(ZERO), mf(NEG_ZERO)],
+        4, 1, 1, 1, &[1], &[1, 2],
+    );
+
+    // One is above every valid draw. The total function also handles equality.
     check_case(
         3, mf(ONE), mf(ONE), mf(NEAR_ONE),
         &[mf(NEAR_ONE), mf(ONE)],

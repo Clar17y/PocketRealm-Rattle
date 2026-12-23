@@ -69,8 +69,6 @@ GROUPS = [
      "Three fixed size definitions and recorded draws below one."),
     ("Bounded", "roles", "rollNormalExplorationMobRole",
      "Default 0.05 elite chance and one recorded draw below one."),
-    ("Partial", "roles", "assignEncounterRolesToRooms",
-     "Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay."),
     ("Bounded", "threat", "initThreatTable addDamageThreat addHealThreat applyTaunt getSingleTarget tickTaunts",
      "Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof."),
     ("Bounded", "actions", "evaluateCondition",
@@ -147,6 +145,8 @@ GROUPS = [
      "All 112 ASCII bytes across six fields, both zero costs and the exact binary64 damage reduction. Shared object identity is observed in the game."),
     ("Bounded", "healing", "resolveSupportiveActions",
      "Ordered updates for up to 4,096 actors, including prior targets, current HP, signed healing and half-point threat. Caller supplies player indices and threat membership."),
+    ("Bounded", "assignment", "assignEncounterRolesToRooms",
+     "All ordered role codes, section counts and draws for up to four rooms and twenty mobs, including custom chances. The caller groups positions by ascending room ID."),
 ]
 
 
