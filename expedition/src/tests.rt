@@ -1,0 +1,448 @@
+use core::num::MaybeNan;
+use super::{F, index, layout, member, phase, room};
+
+fn draw(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+#[test]
+fn layout_all_tiers_and_out_of_range() {
+    let t0 = layout(0);
+    assert_eq!(t0.size, 5);
+    assert_eq!(t0.draws, 3);
+
+    let t1 = layout(1);
+    assert_eq!(t1.size, 6);
+    assert_eq!(t1.draws, 4);
+
+    let t2 = layout(2);
+    assert_eq!(t2.size, 8);
+    assert_eq!(t2.draws, 6);
+
+    // Total beyond tier 2 without narrowing layout's domain.
+    let t3 = layout(3);
+    assert_eq!(t3.size, 8);
+    assert_eq!(t3.draws, 6);
+
+    let t99 = layout(99);
+    assert_eq!(t99.size, 8);
+    assert_eq!(t99.draws, 6);
+}
+
+#[test]
+fn index_zero_top_half_adjacent_and_clamped_bits() {
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+    let neg_zero_bits: u64 = 0x8000_0000_0000_0000;
+    let half_bits: u64 = 0x3fe0_0000_0000_0000;
+    let before_half_bits: u64 = half_bits - 1;
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let near_one_bits: u64 = one_bits - 1;
+    let two_bits: u64 = 0x4000_0000_0000_0000;
+    let pos_inf_bits: u64 = 0x7ff0_0000_0000_0000;
+    let neg_one_bits: u64 = 0xbff0_0000_0000_0000;
+    let neg_inf_bits: u64 = 0xfff0_0000_0000_0000;
+    let nan_bits: u64 = 0x7ff8_0000_0000_0000;
+
+    // Zero, -0.0, negative, -Inf and NaN map to 0 across tops.
+    assert_eq!(index(0, draw(zero_bits)), 0);
+    assert_eq!(index(1, draw(zero_bits)), 0);
+    assert_eq!(index(6, draw(zero_bits)), 0);
+    assert_eq!(index(6, draw(neg_zero_bits)), 0);
+    assert_eq!(index(6, draw(neg_one_bits)), 0);
+    assert_eq!(index(6, draw(neg_inf_bits)), 0);
+    assert_eq!(index(6, draw(nan_bits)), 0);
+
+    // Near-one (1 - 2^-53), exact 1.0, 2.0 and +Inf reach/clamp at top for all top <= 6.
+    assert_eq!(index(0, draw(near_one_bits)), 0);
+    assert_eq!(index(1, draw(near_one_bits)), 1);
+    assert_eq!(index(2, draw(near_one_bits)), 2);
+    assert_eq!(index(3, draw(near_one_bits)), 3);
+    assert_eq!(index(4, draw(near_one_bits)), 4);
+    assert_eq!(index(5, draw(near_one_bits)), 5);
+    assert_eq!(index(6, draw(near_one_bits)), 6);
+
+    assert_eq!(index(0, draw(one_bits)), 0);
+    assert_eq!(index(1, draw(one_bits)), 1);
+    assert_eq!(index(6, draw(one_bits)), 6);
+    assert_eq!(index(6, draw(two_bits)), 6);
+    assert_eq!(index(6, draw(pos_inf_bits)), 6);
+
+    // Exact 0.5 vs preceding binary64 ULP across even scales (top = 1, 3, 5).
+    assert_eq!(index(1, draw(before_half_bits)), 0);
+    assert_eq!(index(1, draw(half_bits)), 1);
+    assert_eq!(index(3, draw(before_half_bits)), 1);
+    assert_eq!(index(3, draw(half_bits)), 2);
+    assert_eq!(index(5, draw(before_half_bits)), 2);
+    assert_eq!(index(5, draw(half_bits)), 3);
+
+    // Adjacent selector bit boundaries for non-power-of-two scales.
+    // top = 2 (scale 3): 1/3 and 2/3.
+    let one_third: u64 = 0x3fd5_5555_5555_5555;
+    let two_thirds: u64 = 0x3fe5_5555_5555_5555;
+    assert_eq!(index(2, draw(one_third - 1)), 0);
+    assert_eq!(index(2, draw(one_third)), 1);
+    assert_eq!(index(2, draw(two_thirds - 1)), 1);
+    assert_eq!(index(2, draw(two_thirds)), 2);
+
+    // top = 3 (scale 4): 1/4 and 3/4.
+    let one_quarter: u64 = 0x3fd0_0000_0000_0000;
+    let three_quarters: u64 = 0x3fe8_0000_0000_0000;
+    assert_eq!(index(3, draw(one_quarter - 1)), 0);
+    assert_eq!(index(3, draw(one_quarter)), 1);
+    assert_eq!(index(3, draw(three_quarters - 1)), 2);
+    assert_eq!(index(3, draw(three_quarters)), 3);
+
+    // top = 4 (scale 5): 1/5, 3/5 and 4/5.
+    let one_fifth: u64 = 0x3fc9_9999_9999_999a;
+    let three_fifths: u64 = 0x3fe3_3333_3333_3333;
+    let four_fifths: u64 = 0x3fe9_9999_9999_999a;
+    assert_eq!(index(4, draw(one_fifth - 1)), 0);
+    assert_eq!(index(4, draw(one_fifth)), 1);
+    assert_eq!(index(4, draw(three_fifths - 1)), 2);
+    assert_eq!(index(4, draw(three_fifths)), 3);
+    assert_eq!(index(4, draw(four_fifths - 1)), 3);
+    assert_eq!(index(4, draw(four_fifths)), 4);
+
+    // top = 5 (scale 6): 1/6 and 5/6.
+    let one_sixth: u64 = 0x3fc5_5555_5555_5555;
+    let five_sixths: u64 = 0x3fea_aaaa_aaaa_aaaa;
+    assert_eq!(index(5, draw(one_sixth - 1)), 0);
+    assert_eq!(index(5, draw(one_sixth)), 1);
+    assert_eq!(index(5, draw(five_sixths - 1)), 4);
+    assert_eq!(index(5, draw(five_sixths)), 5);
+
+    // top = 6 (scale 7): 1/7, 3/7, 5/7 and 6/7.
+    let one_seventh: u64 = 0x3fc2_4924_9249_2492;
+    let three_sevenths: u64 = 0x3fdb_6db6_db6d_b6db;
+    let five_sevenths: u64 = 0x3fe6_db6d_b6db_6db7;
+    let six_sevenths: u64 = 0x3feb_6db6_db6d_b6db;
+    assert_eq!(index(6, draw(one_seventh - 1)), 0);
+    assert_eq!(index(6, draw(one_seventh)), 1);
+    assert_eq!(index(6, draw(three_sevenths - 1)), 2);
+    assert_eq!(index(6, draw(three_sevenths)), 3);
+    assert_eq!(index(6, draw(five_sevenths - 1)), 4);
+    assert_eq!(index(6, draw(five_sevenths)), 5);
+    assert_eq!(index(6, draw(six_sevenths - 1)), 5);
+    assert_eq!(index(6, draw(six_sevenths)), 6);
+}
+
+#[test]
+fn room_identity_all_tiers_extra_rounding_event_and_sentinels() {
+    // Tier 0 (size 5): 3 trash (4 each), 1 elite (3), 1 final boss (0 choices, 1 total) -> 15 draws, 16 mobs.
+    let t0_0 = room(0, 0, 1, 2, 3, 4, 5, 6);
+    let t0_1 = room(0, 1, 1, 2, 3, 4, 5, 6);
+    let t0_2 = room(0, 2, 1, 2, 3, 4, 5, 6);
+    let t0_3 = room(0, 3, 1, 2, 3, 4, 5, 6);
+    let t0_4 = room(0, 4, 1, 2, 3, 4, 5, 6);
+    assert_eq!((t0_0.origin, t0_0.kind, t0_0.choices, t0_0.count, t0_0.event), (0, 0, 4, 4, 0));
+    assert_eq!((t0_1.origin, t0_1.kind, t0_1.choices, t0_1.count, t0_1.event), (1, 0, 4, 4, 0));
+    assert_eq!((t0_2.origin, t0_2.kind, t0_2.choices, t0_2.count, t0_2.event), (2, 0, 4, 4, 0));
+    assert_eq!((t0_3.origin, t0_3.kind, t0_3.choices, t0_3.count, t0_3.event), (3, 1, 3, 3, 0));
+    assert_eq!((t0_4.origin, t0_4.kind, t0_4.choices, t0_4.count, t0_4.event), (4, 4, 0, 1, 0));
+    assert_eq!(t0_0.choices + t0_1.choices + t0_2.choices + t0_3.choices + t0_4.choices, 15);
+    assert_eq!(t0_0.count + t0_1.count + t0_2.count + t0_3.count + t0_4.count, 16);
+
+    // Tier 1 (size 6): midpoint extra rounds up (+1) -> trash 5, elite 4, mini 3+1=4, final 0+1=1 -> 22 draws, 24 mobs.
+    let t1_0 = room(1, 0, 1, 2, 3, 4, 5, 6);
+    let t1_1 = room(1, 1, 1, 2, 3, 4, 5, 6);
+    let t1_2 = room(1, 2, 1, 2, 3, 4, 5, 6);
+    let t1_3 = room(1, 3, 1, 2, 3, 4, 5, 6);
+    let t1_4 = room(1, 4, 1, 2, 3, 4, 5, 6);
+    let t1_5 = room(1, 5, 1, 2, 3, 4, 5, 6);
+    assert_eq!((t1_0.origin, t1_0.kind, t1_0.choices, t1_0.count, t1_0.event), (0, 0, 5, 5, 0));
+    assert_eq!((t1_1.origin, t1_1.kind, t1_1.choices, t1_1.count, t1_1.event), (1, 0, 5, 5, 0));
+    assert_eq!((t1_2.origin, t1_2.kind, t1_2.choices, t1_2.count, t1_2.event), (2, 0, 5, 5, 0));
+    assert_eq!((t1_3.origin, t1_3.kind, t1_3.choices, t1_3.count, t1_3.event), (3, 1, 4, 4, 0));
+    assert_eq!((t1_4.origin, t1_4.kind, t1_4.choices, t1_4.count, t1_4.event), (4, 2, 3, 4, 0));
+    assert_eq!((t1_5.origin, t1_5.kind, t1_5.choices, t1_5.count, t1_5.event), (5, 4, 0, 1, 0));
+    assert_eq!(t1_0.choices + t1_1.choices + t1_2.choices + t1_3.choices + t1_4.choices + t1_5.choices, 22);
+    assert_eq!(t1_0.count + t1_1.count + t1_2.count + t1_3.count + t1_4.count + t1_5.count, 24);
+
+    // Tier 2 (size 8): 3 trash (5), 2 elite (4), 1 mini (3+1), 1 event (4, event=1), 1 final (0+1) -> 30 draws, 32 mobs.
+    let t2_0 = room(2, 0, 1, 2, 3, 4, 5, 6);
+    let t2_1 = room(2, 1, 1, 2, 3, 4, 5, 6);
+    let t2_2 = room(2, 2, 1, 2, 3, 4, 5, 6);
+    let t2_3 = room(2, 3, 1, 2, 3, 4, 5, 6);
+    let t2_4 = room(2, 4, 1, 2, 3, 4, 5, 6);
+    let t2_5 = room(2, 5, 1, 2, 3, 4, 5, 6);
+    let t2_6 = room(2, 6, 1, 2, 3, 4, 5, 6);
+    let t2_7 = room(2, 7, 1, 2, 3, 4, 5, 6);
+    assert_eq!((t2_0.origin, t2_0.kind, t2_0.choices, t2_0.count, t2_0.event), (0, 0, 5, 5, 0));
+    assert_eq!((t2_1.origin, t2_1.kind, t2_1.choices, t2_1.count, t2_1.event), (1, 0, 5, 5, 0));
+    assert_eq!((t2_2.origin, t2_2.kind, t2_2.choices, t2_2.count, t2_2.event), (2, 0, 5, 5, 0));
+    assert_eq!((t2_3.origin, t2_3.kind, t2_3.choices, t2_3.count, t2_3.event), (3, 1, 4, 4, 0));
+    assert_eq!((t2_4.origin, t2_4.kind, t2_4.choices, t2_4.count, t2_4.event), (4, 1, 4, 4, 0));
+    assert_eq!((t2_5.origin, t2_5.kind, t2_5.choices, t2_5.count, t2_5.event), (5, 2, 3, 4, 0));
+    assert_eq!((t2_6.origin, t2_6.kind, t2_6.choices, t2_6.count, t2_6.event), (6, 3, 4, 4, 1));
+    assert_eq!((t2_7.origin, t2_7.kind, t2_7.choices, t2_7.count, t2_7.event), (7, 4, 0, 1, 0));
+    assert_eq!(
+        t2_0.choices + t2_1.choices + t2_2.choices + t2_3.choices
+            + t2_4.choices + t2_5.choices + t2_6.choices + t2_7.choices,
+        30,
+    );
+    assert_eq!(
+        t2_0.count + t2_1.count + t2_2.count + t2_3.count
+            + t2_4.count + t2_5.count + t2_6.count + t2_7.count,
+        32,
+    );
+
+    // Out-of-tier sentinel destinations remain total within independent domain dest <= 7.
+    let s0_5 = room(0, 5, 0, 0, 0, 0, 0, 0);
+    assert_eq!((s0_5.origin, s0_5.kind, s0_5.choices, s0_5.count, s0_5.event), (5, 2, 2, 3, 0));
+    let s0_7 = room(0, 7, 0, 0, 0, 0, 0, 0);
+    assert_eq!((s0_7.origin, s0_7.kind, s0_7.choices, s0_7.count, s0_7.event), (7, 3, 3, 3, 1));
+    let s1_7 = room(1, 7, 0, 0, 0, 0, 0, 0);
+    assert_eq!((s1_7.origin, s1_7.kind, s1_7.choices, s1_7.count, s1_7.event), (7, 2, 3, 4, 0));
+}
+
+#[test]
+fn room_inverse_permutation_index_movement_and_final_lock() {
+    // Tier 0 cyclic shift (j3=0, j2=0, j1=0): forward [0,1,2,3,4] -> [1,2,3,0,4].
+    // Unused j4, j5, j6 values must not affect tier 0.
+    assert_eq!(room(0, 0, 0, 0, 0, 0, 0, 0).origin, 1);
+    assert_eq!(room(0, 1, 0, 0, 0, 1, 2, 3).origin, 2);
+    assert_eq!(room(0, 2, 0, 0, 0, 4, 5, 6).origin, 3);
+    assert_eq!(room(0, 3, 0, 0, 0, 2, 1, 0).origin, 0);
+    let t0_final = room(0, 4, 0, 0, 0, 0, 0, 0);
+    assert_eq!((t0_final.origin, t0_final.kind, t0_final.choices, t0_final.count, t0_final.event), (4, 4, 0, 1, 0));
+
+    // Tier 0 nontrivial swaps (j3=1, j2=0, j1=1): [0,1,2,3,4] -> [2,3,0,1,4].
+    let m0_0 = room(0, 0, 1, 0, 1, 0, 0, 0);
+    let m0_1 = room(0, 1, 1, 0, 1, 0, 0, 0);
+    let m0_2 = room(0, 2, 1, 0, 1, 0, 0, 0);
+    let m0_3 = room(0, 3, 1, 0, 1, 0, 0, 0);
+    let m0_4 = room(0, 4, 1, 0, 1, 0, 0, 0);
+    assert_eq!((m0_0.origin, m0_0.kind), (2, 0));
+    assert_eq!((m0_1.origin, m0_1.kind), (3, 1));
+    assert_eq!((m0_2.origin, m0_2.kind), (0, 0));
+    assert_eq!((m0_3.origin, m0_3.kind), (1, 0));
+    assert_eq!((m0_4.origin, m0_4.kind), (4, 4));
+
+    // Tier 1 nontrivial swaps (j4=1, j3=0, j2=2, j1=0): [0,1,2,3,4,5] -> [4,3,2,0,1,5].
+    // Unused j5, j6 must not affect tier 1.
+    let m1_0 = room(1, 0, 0, 2, 0, 1, 0, 0);
+    let m1_1 = room(1, 1, 0, 2, 0, 1, 5, 6);
+    let m1_2 = room(1, 2, 0, 2, 0, 1, 3, 2);
+    let m1_3 = room(1, 3, 0, 2, 0, 1, 1, 4);
+    let m1_4 = room(1, 4, 0, 2, 0, 1, 2, 1);
+    let m1_5 = room(1, 5, 0, 2, 0, 1, 0, 0);
+    assert_eq!((m1_0.origin, m1_0.kind, m1_0.choices, m1_0.count), (4, 2, 3, 4));
+    assert_eq!((m1_1.origin, m1_1.kind, m1_1.choices, m1_1.count), (3, 1, 4, 4));
+    assert_eq!((m1_2.origin, m1_2.kind, m1_2.choices, m1_2.count), (2, 0, 5, 5));
+    assert_eq!((m1_3.origin, m1_3.kind, m1_3.choices, m1_3.count), (0, 0, 5, 5));
+    assert_eq!((m1_4.origin, m1_4.kind, m1_4.choices, m1_4.count), (1, 0, 5, 5));
+    assert_eq!((m1_5.origin, m1_5.kind, m1_5.choices, m1_5.count, m1_5.event), (5, 4, 0, 1, 0));
+
+    // Tier 2 nontrivial swaps (j6=0, j5=2, j4=4, j3=1, j2=0, j1=1):
+    // Forward descending FY: [0,1,2,3,4,5,6,7] -> [5,3,6,1,4,2,0,7].
+    let m2_0 = room(2, 0, 1, 0, 1, 4, 2, 0);
+    let m2_1 = room(2, 1, 1, 0, 1, 4, 2, 0);
+    let m2_2 = room(2, 2, 1, 0, 1, 4, 2, 0);
+    let m2_3 = room(2, 3, 1, 0, 1, 4, 2, 0);
+    let m2_4 = room(2, 4, 1, 0, 1, 4, 2, 0);
+    let m2_5 = room(2, 5, 1, 0, 1, 4, 2, 0);
+    let m2_6 = room(2, 6, 1, 0, 1, 4, 2, 0);
+    let m2_7 = room(2, 7, 1, 0, 1, 4, 2, 0);
+    assert_eq!((m2_0.origin, m2_0.kind, m2_0.event), (5, 2, 0));
+    assert_eq!((m2_1.origin, m2_1.kind, m2_1.event), (3, 1, 0));
+    assert_eq!((m2_2.origin, m2_2.kind, m2_2.event), (6, 3, 1));
+    assert_eq!((m2_3.origin, m2_3.kind, m2_3.event), (1, 0, 0));
+    assert_eq!((m2_4.origin, m2_4.kind, m2_4.event), (4, 1, 0));
+    assert_eq!((m2_5.origin, m2_5.kind, m2_5.event), (2, 0, 0));
+    assert_eq!((m2_6.origin, m2_6.kind, m2_6.event), (0, 0, 0));
+    assert_eq!((m2_7.origin, m2_7.kind, m2_7.choices, m2_7.count, m2_7.event), (7, 4, 0, 1, 0));
+}
+
+#[test]
+fn member_all_roles_miniboss_add_order_and_half_bits() {
+    let zero = draw(0x0000_0000_0000_0000);
+    let half_bits: u64 = 0x3fe0_0000_0000_0000;
+    let before_half = draw(half_bits - 1);
+    let half = draw(half_bits);
+    let near_one = draw(0x3ff0_0000_0000_0000u64 - 1);
+
+    // Trash (kind 0): all slots draw from 0..=1.
+    let tr0 = member(0, 0, before_half);
+    let tr1 = member(0, 4, half);
+    assert_eq!((tr0.code, tr0.used), (0, 1));
+    assert_eq!((tr1.code, tr1.used), (1, 1));
+
+    // Elite (kind 1): all slots draw from 2..=3.
+    let el0 = member(1, 0, zero);
+    let el1 = member(1, 1, before_half);
+    let el2 = member(1, 2, half);
+    let el3 = member(1, 3, near_one);
+    assert_eq!((el0.code, el0.used), (2, 1));
+    assert_eq!((el1.code, el1.used), (2, 1));
+    assert_eq!((el2.code, el2.used), (3, 1));
+    assert_eq!((el3.code, el3.used), (3, 1));
+
+    // Miniboss (kind 2): slot 0 is fixed miniboss (code 4, used 0); slots 1..=3 draw ordinary (5) or caster (6).
+    let mb0_lo = member(2, 0, before_half);
+    let mb0_hi = member(2, 0, half);
+    assert_eq!((mb0_lo.code, mb0_lo.used), (4, 0));
+    assert_eq!((mb0_hi.code, mb0_hi.used), (4, 0));
+
+    let mb1 = member(2, 1, before_half);
+    let mb2 = member(2, 2, half);
+    let mb3 = member(2, 3, zero);
+    assert_eq!((mb1.code, mb1.used), (5, 1));
+    assert_eq!((mb2.code, mb2.used), (6, 1));
+    assert_eq!((mb3.code, mb3.used), (5, 1));
+
+    // Event (kind 3): uses trash roster (codes 0..=1, used 1).
+    let ev0 = member(3, 0, before_half);
+    let ev1 = member(3, 3, half);
+    assert_eq!((ev0.code, ev0.used), (0, 1));
+    assert_eq!((ev1.code, ev1.used), (1, 1));
+
+    // Final boss (kind 4): fixed code 7, no RNG draw used regardless of slot or draw.
+    let fb0 = member(4, 0, zero);
+    let fb1 = member(4, 0, near_one);
+    let fb2 = member(4, 1, half);
+    assert_eq!((fb0.code, fb0.used), (7, 0));
+    assert_eq!((fb1.code, fb1.used), (7, 0));
+    assert_eq!((fb2.code, fb2.used), (7, 0));
+}
+
+#[test]
+fn phase_thresholds_linked_alternation_and_copied_arrays() {
+    // Above 50% keeps current phase for both linked and copied arrays.
+    assert_eq!(phase(51, 100, 1, 0), 1);
+    assert_eq!(phase(51, 100, 2, 0), 2);
+    assert_eq!(phase(51, 100, 3, 0), 3);
+    assert_eq!(phase(51, 100, 1, 1), 1);
+    assert_eq!(phase(51, 100, 2, 1), 2);
+    assert_eq!(phase(51, 100, 3, 1), 3);
+
+    // HP above cap also keeps current phase.
+    assert_eq!(phase(150, 100, 1, 1), 1);
+    assert_eq!(phase(1_000_000, 1, 2, 0), 2);
+
+    // Exact 50% tie (cap = 100, hp = 50) and strictly between 25% and 50% (hp = 26).
+    assert_eq!(phase(50, 100, 1, 0), 2);
+    assert_eq!(phase(50, 100, 2, 0), 2);
+    assert_eq!(phase(50, 100, 3, 0), 2);
+    assert_eq!(phase(50, 100, 1, 1), 2);
+    assert_eq!(phase(50, 100, 2, 1), 2);
+    assert_eq!(phase(50, 100, 3, 1), 2);
+    assert_eq!(phase(26, 100, 1, 1), 2);
+    assert_eq!(phase(26, 100, 3, 1), 2);
+
+    // Exact 25% tie (cap = 100, hp = 25): copied stays at 3, linked skips phase 3 -> falls back to phase 2!
+    assert_eq!(phase(25, 100, 1, 0), 3);
+    assert_eq!(phase(25, 100, 2, 0), 3);
+    assert_eq!(phase(25, 100, 3, 0), 3);
+    assert_eq!(phase(25, 100, 1, 1), 3);
+    assert_eq!(phase(25, 100, 2, 1), 3);
+    assert_eq!(phase(25, 100, 3, 1), 2);
+
+    // Odd cap cutoffs (cap = 101): 50% is 50 vs 51, 25% is 25 vs 26.
+    assert_eq!(phase(51, 101, 1, 1), 1);
+    assert_eq!(phase(50, 101, 1, 1), 2);
+    assert_eq!(phase(26, 101, 1, 1), 2);
+    assert_eq!(phase(25, 101, 1, 1), 3);
+    assert_eq!(phase(25, 101, 3, 1), 2);
+    assert_eq!(phase(25, 101, 3, 0), 3);
+
+    // Zero cap and maximum domain (1_000_000) boundaries.
+    assert_eq!(phase(0, 0, 1, 1), 3);
+    assert_eq!(phase(0, 0, 3, 1), 2);
+    assert_eq!(phase(0, 0, 3, 0), 3);
+    assert_eq!(phase(1, 0, 2, 1), 2);
+    assert_eq!(phase(500_001, 1_000_000, 1, 1), 1);
+    assert_eq!(phase(500_000, 1_000_000, 1, 1), 2);
+    assert_eq!(phase(250_001, 1_000_000, 1, 1), 2);
+    assert_eq!(phase(250_000, 1_000_000, 1, 1), 3);
+    assert_eq!(phase(250_000, 1_000_000, 3, 1), 2);
+    assert_eq!(phase(250_000, 1_000_000, 3, 0), 3);
+
+    // Repeated selection at <= 25% without damage: linked alternates 3 -> 2 -> 3 -> 2.
+    let l1 = phase(20, 100, 1, 1);
+    let l2 = phase(20, 100, l1, 1);
+    let l3 = phase(20, 100, l2, 1);
+    let l4 = phase(20, 100, l3, 1);
+    assert_eq!((l1, l2, l3, l4), (3, 2, 3, 2));
+
+    // Repeated selection at <= 25% with copied arrays (JSON round trip): stays on phase 3.
+    let c1 = phase(20, 100, 1, 0);
+    let c2 = phase(20, 100, c1, 0);
+    let c3 = phase(20, 100, c2, 0);
+    let c4 = phase(20, 100, c3, 0);
+    assert_eq!((c1, c2, c3, c4), (3, 3, 3, 3));
+}
+
+#[test]
+fn coupled_draws_inverse_permutation_rooms_members_and_phases() {
+    // Tier 2 layout -> 8 rooms, 6 shuffle draws.
+    let lay = layout(2);
+    assert_eq!((lay.size, lay.draws), (8, 6));
+
+    // Convert binary64 tape draws into Fisher-Yates swap targets j6..j1.
+    let half_bits: u64 = 0x3fe0_0000_0000_0000;
+    let before_half = draw(half_bits - 1);
+    let half = draw(half_bits);
+
+    let j6 = index(6, draw(0x3fc2_4924_9249_2491)); // below 1/7 -> 0
+    let j5 = index(5, draw(0x3fd5_5555_5555_5555)); // at 2/6 -> 2
+    let j4 = index(4, draw(0x3fe9_9999_9999_999a)); // at 4/5 -> 4
+    let j3 = index(3, draw(0x3fd0_0000_0000_0000)); // at 1/4 -> 1
+    let j2 = index(2, draw(0x3fd5_5555_5555_5554)); // below 1/3 -> 0
+    let j1 = index(1, half); // at 1/2 -> 1
+    assert_eq!((j1, j2, j3, j4, j5, j6), (1, 0, 1, 4, 2, 0));
+
+    // Resolve all 8 rooms via inverse permutation queries.
+    let r0 = room(2, 0, j1, j2, j3, j4, j5, j6); // miniboss (origin 5)
+    let r1 = room(2, 1, j1, j2, j3, j4, j5, j6); // elite (origin 3)
+    let r2 = room(2, 2, j1, j2, j3, j4, j5, j6); // event (origin 6)
+    let r3 = room(2, 3, j1, j2, j3, j4, j5, j6); // trash (origin 1)
+    let r4 = room(2, 4, j1, j2, j3, j4, j5, j6); // elite (origin 4)
+    let r5 = room(2, 5, j1, j2, j3, j4, j5, j6); // trash (origin 2)
+    let r6 = room(2, 6, j1, j2, j3, j4, j5, j6); // trash (origin 0)
+    let r7 = room(2, 7, j1, j2, j3, j4, j5, j6); // final boss (origin 7)
+
+    assert_eq!((r0.origin, r0.kind, r0.choices, r0.count, r0.event), (5, 2, 3, 4, 0));
+    assert_eq!((r1.origin, r1.kind, r1.choices, r1.count, r1.event), (3, 1, 4, 4, 0));
+    assert_eq!((r2.origin, r2.kind, r2.choices, r2.count, r2.event), (6, 3, 4, 4, 1));
+    assert_eq!((r3.origin, r3.kind, r3.choices, r3.count, r3.event), (1, 0, 5, 5, 0));
+    assert_eq!((r4.origin, r4.kind, r4.choices, r4.count, r4.event), (4, 1, 4, 4, 0));
+    assert_eq!((r5.origin, r5.kind, r5.choices, r5.count, r5.event), (2, 0, 5, 5, 0));
+    assert_eq!((r6.origin, r6.kind, r6.choices, r6.count, r6.event), (0, 0, 5, 5, 0));
+    assert_eq!((r7.origin, r7.kind, r7.choices, r7.count, r7.event), (7, 4, 0, 1, 0));
+
+    // Populate room 0 (miniboss): fixed slot 0 + 3 drawn adds -> total used == r0.choices == 3.
+    let mb0 = member(r0.kind, 0, half);
+    let mb1 = member(r0.kind, 1, before_half);
+    let mb2 = member(r0.kind, 2, half);
+    let mb3 = member(r0.kind, 3, before_half);
+    assert_eq!((mb0.code, mb1.code, mb2.code, mb3.code), (4, 5, 6, 5));
+    assert_eq!(mb0.used + mb1.used + mb2.used + mb3.used, r0.choices);
+
+    // Populate room 2 (event): 4 trash draws -> total used == r2.choices == 4.
+    let ev0 = member(r2.kind, 0, before_half);
+    let ev1 = member(r2.kind, 1, half);
+    let ev2 = member(r2.kind, 2, half);
+    let ev3 = member(r2.kind, 3, before_half);
+    assert_eq!((ev0.code, ev1.code, ev2.code, ev3.code), (0, 1, 1, 0));
+    assert_eq!(ev0.used + ev1.used + ev2.used + ev3.used, r2.choices);
+
+    // Populate room 7 (final boss): single fixed slot, 0 RNG draws used.
+    let boss = member(r7.kind, 0, half);
+    assert_eq!((boss.code, boss.used), (7, r7.choices));
+
+    // Final boss combat phase progression under linked (in-memory) vs copied (JSON) handoff.
+    let cap: u32 = 4000;
+    let p_linked_0 = phase(4000, cap, 1, 1);
+    let p_linked_1 = phase(2000, cap, p_linked_0, 1);
+    let p_linked_2 = phase(1000, cap, p_linked_1, 1);
+    let p_linked_3 = phase(1000, cap, p_linked_2, 1);
+    let p_linked_4 = phase(999, cap, p_linked_3, 1);
+    assert_eq!((p_linked_0, p_linked_1, p_linked_2, p_linked_3, p_linked_4), (1, 2, 3, 2, 3));
+
+    let p_copy_0 = phase(4000, cap, 1, 0);
+    let p_copy_1 = phase(2000, cap, p_copy_0, 0);
+    let p_copy_2 = phase(1000, cap, p_copy_1, 0);
+    let p_copy_3 = phase(1000, cap, p_copy_2, 0);
+    let p_copy_4 = phase(999, cap, p_copy_3, 0);
+    assert_eq!((p_copy_0, p_copy_1, p_copy_2, p_copy_3, p_copy_4), (1, 2, 3, 3, 3));
+}

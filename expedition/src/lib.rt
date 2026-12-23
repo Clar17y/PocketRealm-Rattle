@@ -1,0 +1,321 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Layout {
+    pub size: u32,
+    pub draws: u32,
+}
+
+#[derive(Drop)]
+pub struct Room {
+    pub origin: u32,
+    pub kind: u32,
+    pub choices: u32,
+    pub count: u32,
+    pub event: u32,
+}
+
+#[derive(Drop)]
+pub struct Member {
+    pub code: u32,
+    pub used: u32,
+}
+
+#[total]
+pub fn layout(tier: u32) -> Layout
+    ensures size { result.size ≡ specs.size tier }
+    ensures draws { result.draws ≡ specs.draws tier }
+    ensures size_bound { result.size ≤ 8 }
+    ensures draws_bound { result.draws ≤ 6 }
+{
+    let size: u32 = if tier == 0 {
+        5
+    } else if tier == 1 {
+        6
+    } else {
+        8
+    };
+    let draws: u32 = size - 2;
+    Layout { size, draws }
+}
+
+#[total]
+pub fn index(top: u32, draw: F) -> u32
+    requires top_bounds { top ≤ 6 }
+    ensures value { result ≡ specs.index top draw }
+    ensures bound { result ≤ top }
+{
+    let scale: F = FloatCast::cast(top + 1);
+    let product: F = draw * scale;
+    let chosen: u32 = FloatCast::cast(product);
+    if top < chosen { top } else { chosen }
+}
+
+#[total]
+fn swap_pos(p: u32, i: u32, j: u32) -> u32
+    requires { p ≤ 7 }
+    requires { i ≤ 7 }
+    requires { j ≤ 7 }
+    ensures exact { result ≡ specs.swap p i j }
+    ensures bound { result ≤ 7 }
+    ensures fixed_above { (i < p) × (j < p) → result ≡ p }
+{
+    if p == i {
+        j
+    } else if p == j {
+        i
+    } else {
+        p
+    }
+}
+
+#[total]
+fn compute_source(
+    tier: u32,
+    dest: u32,
+    j1: u32,
+    j2: u32,
+    j3: u32,
+    j4: u32,
+    j5: u32,
+    j6: u32,
+) -> u32
+    requires { tier ≤ 2 }
+    requires { dest ≤ 7 }
+    requires { j1 ≤ 1 }
+    requires { j2 ≤ 2 }
+    requires { j3 ≤ 3 }
+    requires { j4 ≤ 4 }
+    requires { j5 ≤ 5 }
+    requires { j6 ≤ 6 }
+    ensures exact { result ≡ specs.source tier dest j1 j2 j3 j4 j5 j6 }
+    ensures bound { result ≤ 7 }
+    ensures final_fixed { dest + 1 ≡ specs.size tier → result ≡ dest }
+{
+    let a = swap_pos(dest, 1, j1);
+    let b = swap_pos(a, 2, j2);
+    let c = swap_pos(b, 3, j3);
+    let d = if 0 < tier { swap_pos(c, 4, j4) } else { c };
+    if 1 < tier {
+        let e = swap_pos(d, 5, j5);
+        swap_pos(e, 6, j6)
+    } else {
+        d
+    }
+}
+
+#[total]
+fn compute_room_kind(tier: u32, origin: u32) -> u32
+    requires { tier ≤ 2 }
+    requires { origin ≤ 7 }
+    ensures exact { result ≡ specs.room tier origin }
+    ensures bound { result ≤ 4 }
+    ensures final_kind { origin + 1 ≡ specs.size tier → result ≡ 4 }
+{
+    let size = layout(tier).size;
+    if origin + 1 == size {
+        4
+    } else if origin < 3 {
+        0
+    } else if origin == 3 {
+        1
+    } else if tier == 1 {
+        2
+    } else if origin == 4 {
+        1
+    } else if origin == 5 {
+        2
+    } else {
+        3
+    }
+}
+
+#[total]
+fn compute_choices(tier: u32, kind: u32) -> u32
+    requires { kind ≤ 4 }
+    ensures exact { result ≡ specs.choices tier kind }
+    ensures bound { result ≤ 5 }
+    ensures count_bound { result + specs.fixed kind ≤ 5 }
+    ensures final_zero { kind ≡ 4 → result ≡ 0 }
+{
+    if kind == 4 {
+        0
+    } else {
+        let base: u32 = if kind == 0 {
+            4
+        } else if kind == 2 {
+            2
+        } else {
+            3
+        };
+        let extra: u32 = if tier == 0 { 0 } else { 1 };
+        base + extra
+    }
+}
+
+#[total]
+fn compute_fixed(kind: u32) -> u32
+    ensures exact { result ≡ specs.fixed kind }
+    ensures bound { result ≤ 1 }
+    ensures final_one { kind ≡ 4 → result ≡ 1 }
+{
+    if kind == 2 {
+        1
+    } else if kind == 4 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_event(kind: u32) -> u32
+    ensures exact { result ≡ specs.event kind }
+    ensures bound { result ≤ 1 }
+    ensures final_zero { kind ≡ 4 → result ≡ 0 }
+{
+    if kind == 3 { 1 } else { 0 }
+}
+
+#[total]
+pub fn room(
+    tier: u32,
+    dest: u32,
+    j1: u32,
+    j2: u32,
+    j3: u32,
+    j4: u32,
+    j5: u32,
+    j6: u32,
+) -> Room
+    requires tier_bounds { tier ≤ 2 }
+    requires dest_bounds { dest ≤ 7 }
+    requires j1_bounds { j1 ≤ 1 }
+    requires j2_bounds { j2 ≤ 2 }
+    requires j3_bounds { j3 ≤ 3 }
+    requires j4_bounds { j4 ≤ 4 }
+    requires j5_bounds { j5 ≤ 5 }
+    requires j6_bounds { j6 ≤ 6 }
+    ensures origin { result.origin ≡ specs.source tier dest j1 j2 j3 j4 j5 j6 }
+    ensures kind { result.kind ≡ specs.room tier result.origin }
+    ensures choices { result.choices ≡ specs.choices tier result.kind }
+    ensures count { result.count ≡ result.choices + specs.fixed result.kind }
+    ensures event { result.event ≡ specs.event result.kind }
+    ensures origin_bound { result.origin ≤ 7 }
+    ensures kind_bound { result.kind ≤ 4 }
+    ensures choices_bound { result.choices ≤ 5 }
+    ensures count_bound { result.count ≤ 5 }
+    ensures event_bound { result.event ≤ 1 }
+    ensures final_room {
+        dest + 1 ≡ specs.size tier
+            → (result.origin ≡ dest)
+            × (result.kind ≡ 4)
+            × (result.choices ≡ 0)
+            × (result.count ≡ 1)
+            × (result.event ≡ 0)
+    }
+{
+    let origin = compute_source(tier, dest, j1, j2, j3, j4, j5, j6);
+    let kind = compute_room_kind(tier, origin);
+    let choices = compute_choices(tier, kind);
+    let fixed = compute_fixed(kind);
+    let count = choices + fixed;
+    let event = compute_event(kind);
+    Room {
+        origin,
+        kind,
+        choices,
+        count,
+        event,
+    }
+}
+
+#[total]
+fn compute_uses(kind: u32, slot: u32) -> u32
+    ensures exact { result ≡ specs.uses kind slot }
+    ensures bound { result ≤ 1 }
+{
+    if kind == 4 {
+        0
+    } else {
+        let fixed = compute_fixed(kind);
+        if slot < fixed { 0 } else { 1 }
+    }
+}
+
+#[total]
+fn compute_member_code(kind: u32, slot: u32, draw: F) -> u32
+    ensures exact { result ≡ specs.member kind slot draw }
+    ensures bound { result ≤ 7 }
+{
+    let x = index(1, draw);
+    if kind == 4 {
+        7
+    } else if kind == 2 {
+        if slot == 0 { 4 } else { 5 + x }
+    } else if kind == 1 {
+        2 + x
+    } else {
+        x
+    }
+}
+
+#[total]
+pub fn member(kind: u32, slot: u32, draw: F) -> Member
+    requires kind_bounds { kind ≤ 4 }
+    requires slot_bounds { slot ≤ 4 }
+    ensures code { result.code ≡ specs.member kind slot draw }
+    ensures used { result.used ≡ specs.uses kind slot }
+    ensures code_bound { result.code ≤ 7 }
+    ensures used_bound { result.used ≤ 1 }
+{
+    let code = compute_member_code(kind, slot, draw);
+    let used = compute_uses(kind, slot);
+    Member { code, used }
+}
+
+#[total]
+fn compute_same(current: u32, linked: u32, target: u32) -> u32
+    ensures exact { result ≡ specs.same current linked target }
+    ensures bound { result ≤ 1 }
+{
+    if linked == 0 {
+        0
+    } else if current == target {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn phase(hp: u32, cap: u32, current: u32, linked: u32) -> u32
+    requires hp_bounds { hp ≤ 1000000 }
+    requires cap_bounds { cap ≤ 1000000 }
+    requires current_bounds { (1 ≤ current) × (current ≤ 3) }
+    requires linked_bounds { linked ≤ 1 }
+    ensures value { result ≡ specs.change hp cap current linked }
+    ensures lower { 1 ≤ result }
+    ensures upper { result ≤ 3 }
+{
+    let second: u32 = if cap < 2 * hp {
+        current
+    } else if compute_same(current, linked, 2) == 1 {
+        current
+    } else {
+        2
+    };
+    if cap < 4 * hp {
+        second
+    } else if compute_same(current, linked, 3) == 1 {
+        second
+    } else {
+        3
+    }
+}
+
+#[cfg(test)]
+mod tests;

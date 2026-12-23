@@ -141,6 +141,8 @@ GROUPS = [
      "Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt."),
     ("Bounded", "accrual", "isValidTurnAmount",
      "Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints."),
+    ("Partial", "expedition", "generateExpeditionRooms",
+     "Shuffle indices, inverse positions, roster choices and draw costs are checked. Layout traversal, object assembly and full raid handoff are replay evidence."),
 ]
 
 
