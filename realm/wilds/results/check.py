@@ -1,5 +1,6 @@
 """Validate offline combat evidence and print both HTTP timing distributions."""
 import argparse
+from hashlib import sha256
 import json
 from math import ceil
 from pathlib import Path
@@ -9,6 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 REALM = HERE.parents[1]
 sys.path.insert(0, str(REALM.parent))
+from evidence.sources import unique_keys
 from realm.checks.build_inputs import verify_manifest
 from realm.field.results.check import digest, positive, read, require
 
@@ -21,8 +23,10 @@ SAVE_STREAM = "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60"
 COUNTS = dict(fights=20, replays=20, rounds=516, rests=19, rest_turns=255)
 WILD = dict(fights=8474, rounds=150110, draws=911926,
             counts=dict(victory=3719, defeat=4696, draw=59))
+SOURCE_COUNT = 218
 SOURCES = ("realm/app/src/state.rt", "realm/app/src/hunt.rt", "realm/wilds/src/lib.rt",
-           "realm/checks/hunt_bench.py")
+           "realm/spoils/src/lib.rt", "realm/checks/hunt_bench.py", "realm/checks/hunt_compare.py",
+           "realm/checks/hunt-reference.mjs", "realm/checks/wild-reference.mjs")
 
 
 def exact(actual, expected, label):
@@ -39,24 +43,19 @@ def evidence(wild, compare, restart):
                 require(digest(value), key)
     exact({key: wild.get(key) for key in WILD}, WILD, "wild fight counts")
     require(digest(wild.get("input_sha256")) and digest(wild.get("output_sha256")), "wild hashes")
-    if "revision" in compare:
-        require(compare["revision"] == "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31", "oracle revision")
+    require(set(compare) == {"revision", "games", "submissions", "accepted", "refused",
+                             "outcomes", "oracle_sha256", "replay_sha256"}, "service fields")
+    require(compare["revision"] == "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31", "oracle revision")
     for key in ("accepted", "refused", "outcomes"):
-        if key in compare:
-            counts = compare[key]
-            require(isinstance(counts, dict) and counts and all(positive(n) for n in counts.values()), key)
-    for key in ("games", "submissions"):
-        if key in compare:
-            require(positive(compare[key]), key)
-    if {"accepted", "refused", "submissions"} <= compare.keys():
-        require(sum(compare["accepted"].values()) + sum(compare["refused"].values())
-                == compare["submissions"], "submission count")
-    if {"accepted", "outcomes"} <= compare.keys():
-        require(sum(compare["outcomes"].values()) == compare["accepted"].get("fight"), "fight count")
-    if "passed" in restart:
-        passed = restart["passed"]
-        require(isinstance(passed, list) and passed and all(isinstance(s, str) and s for s in passed)
-                and len(set(passed)) == len(passed), "restart cases")
+        counts = compare[key]
+        require(isinstance(counts, dict) and counts and all(positive(n) for n in counts.values()), key)
+    require(positive(compare["games"]) and positive(compare["submissions"]), "campaign counts")
+    require(sum(compare["accepted"].values()) + sum(compare["refused"].values())
+            == compare["submissions"], "submission count")
+    require(sum(compare["outcomes"].values()) == compare["accepted"].get("fight"), "fight count")
+    passed = restart.get("passed")
+    require(isinstance(passed, list) and passed and all(isinstance(s, str) and s for s in passed)
+            and len(set(passed)) == len(passed), "restart cases")
 
 
 def verify_build(build, verify_sources=False):
@@ -67,7 +66,7 @@ def verify_build(build, verify_sources=False):
         digest(value) and name != "." and Path(name).as_posix() == name
         for name, value in sources.items()
     ), "source manifest")
-    verify_manifest(build, len(sources), SOURCES, verify_sources)
+    verify_manifest(build, SOURCE_COUNT, SOURCES, verify_sources)
 
 
 def validate(run):
@@ -124,6 +123,23 @@ def table(first, repeat):
     return lines
 
 
+def observations(build):
+    """Keep historical executable identities separate from future replay runs."""
+    entries = build.get("observations")
+    names = ("wild_fights", "hunt_compare", "hunt_restart")
+    require(isinstance(entries, dict) and set(entries) == set(names), "observation files")
+    data = []
+    for name in names:
+        record = entries[name]
+        require(isinstance(record, dict) and digest(record.get("binary_sha256")), "observation binary")
+        role = "probe_sha256" if name == "wild_fights" else "binary_sha256"
+        require(record["binary_sha256"] == build.get(role), "executable identity")
+        raw = (HERE / f"{name}.json").read_bytes()
+        require(sha256(raw).hexdigest() == record.get("result_sha256"), f"recorded {name}")
+        data.append(json.loads(raw, object_pairs_hook=unique_keys))
+    evidence(*data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timings", type=Path, default=HERE, help="Directory with timing.json and repeat.json")
@@ -137,7 +153,7 @@ def main():
         verify_build(build, args.verify_sources)
     if recorded:
         require(first["binary_sha256"] == build["binary_sha256"], "recorded binary")
-        evidence(read("wild_fights", HERE), read("hunt_compare", HERE), read("hunt_restart", HERE))
+        observations(build)
         report = (HERE / "REPORT.md").read_text(encoding="utf-8").splitlines()
         require(report.count(lines[0]) == 1, "missing or duplicate timing table")
         start = report.index(lines[0])

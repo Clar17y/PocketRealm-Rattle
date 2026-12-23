@@ -31,7 +31,8 @@ fn optional(n: Option<u64>) -> String {
 
 pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
     let p = &game.hero;
-    let v = game.view(time)?;
+    let bounded = game.projected(time)?;
+    let v = camp::view(&bounded.hero, time)?;
     match path {
         "/api/v1/turns" => Ok(format!(
             r#"{{"currentTurns":{},"timeToCapMs":{},"lastRegenAt":"{}"}}"#,
@@ -41,7 +42,7 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
             v.hp, iso(p.hp_at), p.recovery > 0,
             optional(if p.recovery > 0 { Some(p.recovery as u64) } else { None }))),
         "/api/v1/resources" => {
-            let pool = camp::stamina_info(&game.projected(time)?.hero, time)?;
+            let pool = camp::stamina_info(&bounded.hero, time)?;
             Ok(format!(
             r#"{{"stamina":{{"current":{},"max":{},"regenPerRound":{},"regenPerSecond":{},"restHealPerTurn":{}}},"mana":{{"current":{},"max":53,"regenPerRound":5.15,"regenPerSecond":0.515,"restHealPerTurn":3.2}},"lastStaminaRegenAt":"{}","lastManaRegenAt":"{}"}}"#,
             v.stamina, v.max_stamina, f64::from_bits(pool.combat.to_bits()),

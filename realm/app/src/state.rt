@@ -62,6 +62,10 @@ pub fn as_u32(n: u64) -> Outcome<u32> {
     u32::try_from(n).map_err(|_| BAD_SAVE)
 }
 
+pub fn encode_skill(text: &mut String, s: &field::Skill) {
+    let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points);
+}
+
 pub fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
     Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
@@ -108,12 +112,12 @@ impl Game {
             let _ = write!(text, " {} {} {} {} {} {} {}", f.zone, f.previous, f.discovered_at,
                            f.seed, f.gold, f.character_xp, f.attributes);
             for n in &f.nodes { let _ = write!(text, " {} {}", n.remaining, n.decayed); }
-            for s in &f.skills { let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points); }
+            for s in &f.skills { encode_skill(&mut text, s); }
             for v in &f.stock { let _ = write!(text, " {}", v); }
         }
         if let Some(shop) = &self.shop {
             for count in &shop.stock { let _ = write!(text, " {}", count); }
-            for s in &shop.skills { let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points); }
+            for s in &shop.skills { encode_skill(&mut text, s); }
         }
         if let Some(h) = &self.hunt { h.encode(&mut text); }
         text.push('\n');
