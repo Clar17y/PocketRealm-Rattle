@@ -1,0 +1,89 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, mul, div, to_whole, toward_negative, toward_positive
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub tier : ℕ → ℕ
+tier rooms = cond (ltb rooms 2) 0 (cond (ltb rooms 3) 1 (cond (ltb rooms 4) 2 3))
+
+abbrev pub upgraded : ℕ → ℕ
+upgraded size = cond (ltb size 1) 1 2
+
+abbrev pub low : ℕ → ℕ
+low k = cond (ltb k 1) 1 (cond (ltb k 2) 2 (cond (ltb k 3) 3 5))
+
+abbrev pub high : ℕ → ℕ
+high k = cond (ltb k 1) 2 (cond (ltb k 2) 4 (cond (ltb k 3) 6 9))
+
+abbrev pub recipe : ℕ → Float
+recipe k = cond (ltb k 1) (frac 1 250) (cond (ltb k 2) (frac 3 200)
+    (cond (ltb k 3) (frac 1 25) (frac 3 50)))
+
+abbrev pub advanced : ℕ → Float
+advanced k = cond (ltb k 1) (frac 1 100) (cond (ltb k 2) (frac 3 100)
+    (cond (ltb k 3) (frac 2 25) (frac 3 25)))
+
+abbrev pub material : ℕ → Float → ℕ
+material k draw =
+    let roll = greatest (fp 0) (least (fp 1) draw) in
+    let width = high k - low k + 1 in
+    let offset = to_whole toward_negative binary64 (mul binary64 roll (fp width)) in
+    float_as_unsigned 32 (add binary64 offset (fp (low k)))
+
+abbrev pub hit : Float → Float → ℕ
+hit chance draw = cond (lt draw chance) 1 0
+
+abbrev pub auto_factor : ℕ → ℕ → Float
+auto_factor rooms bonus =
+    let part = cond (ltb 0 rooms) (frac bonus rooms) (fp 0) in
+    add binary64 (fp 1) (mul binary64 part (frac 1 2))
+
+abbrev pub promoted : ℕ → ℕ → Float
+promoted elites bosses =
+    add binary64 (mul binary64 (fp elites) (frac 1 5)) (mul binary64 (fp bosses) (frac 1 2))
+
+abbrev pub attempts : ℕ → Float → ℕ
+attempts rolls factor = float_as_unsigned 32
+    (to_whole toward_positive binary64 (mul binary64 (fp rolls) factor))
+
+abbrev pub adjusted : Float → Float → Float
+adjusted chance factor = mul binary64 chance factor
+
+abbrev pub combined : Float → ℕ → ℕ → Float
+combined factor elites bosses = add binary64 factor (promoted elites bosses)
+
+abbrev pub signature : ℕ → ℕ → ℕ → ℕ
+signature enabled elites bosses = cond (ltb 0 enabled) (1 + (elites + 2 * bosses)) 0
+
+abbrev pub extra : ℕ → ℕ → ℕ → ℕ
+extra enabled reported base = cond (ltb 0 enabled) (reported - base) 0
+
+abbrev pub unlocked : ℕ → ℕ → ℕ → ℕ
+unlocked passed count known = cond (ltb 0 passed) (cond (ltb known count) 1 0) 0
+
+abbrev pub grant : ℕ → ℕ → Float → Float → ℕ
+grant unlock count chance draw =
+    cond (ltb 0 unlock) 1 (cond (lt draw chance) (cond (ltb 0 count) 2 0) 0)
+
+abbrev pub offset : ℕ → Float → ℕ
+offset count draw = float_as_unsigned 32 (mul binary64 draw (fp count))
+
+abbrev pub picked : ℕ → ℕ → ℕ → Float → ℕ
+picked code count known draw =
+    cond (ltb code 1) 0 (cond (eqb code 1)
+        (1 + known + offset (count - known) draw) (1 + offset count draw))
+
+abbrev pub trace : ℕ → ℕ
+trace code = cond (ltb code 1) 124 (cond (eqb code 1) 123 1245)

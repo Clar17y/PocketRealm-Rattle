@@ -1,0 +1,407 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Lookup {
+    pub legacy: u32,
+    pub upgraded: u32,
+    pub legacy_low: u32,
+    pub legacy_high: u32,
+    pub legacy_recipe: MaybeNan<f64>,
+    pub legacy_rolls: u32,
+    pub legacy_hit: u32,
+    pub tier: u32,
+    pub low: u32,
+    pub high: u32,
+    pub recipe: MaybeNan<f64>,
+    pub advanced: MaybeNan<f64>,
+    pub rolls: u32,
+}
+
+#[derive(Drop)]
+pub struct Reward {
+    pub tier: u32,
+    pub rolls: u32,
+    pub factor: MaybeNan<f64>,
+    pub base: u32,
+    pub reported: u32,
+    pub extra: u32,
+    pub signature: u32,
+    pub recipe: MaybeNan<f64>,
+    pub advanced: MaybeNan<f64>,
+    pub passed: u32,
+    pub unlocked: u32,
+    pub grant: u32,
+    pub picked: u64,
+    pub trace: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn compute_tier(rooms: u32) -> u32
+    ensures exact { result ≡ specs.tier rooms }
+    ensures bound { result ≤ 3 }
+{
+    rooms.saturating_sub(1).min(3)
+}
+
+#[total]
+fn compute_upgraded(size: u32) -> u32
+    ensures exact { result ≡ specs.upgraded size }
+    ensures bound { result ≤ 2 }
+{
+    if size < 1 { 1 } else { 2 }
+}
+
+#[total]
+fn compute_low(k: u32) -> u32
+    ensures exact { result ≡ specs.low k }
+    ensures bound { (1 ≤ result) × (result ≤ 5) }
+{
+    if k < 1 {
+        1
+    } else if k < 2 {
+        2
+    } else if k < 3 {
+        3
+    } else {
+        5
+    }
+}
+
+#[total]
+fn compute_high(k: u32) -> u32
+    ensures exact { result ≡ specs.high k }
+    ensures ordered { specs.low k ≤ result }
+    ensures bound { result ≤ 9 }
+{
+    if k < 1 {
+        2
+    } else if k < 2 {
+        4
+    } else if k < 3 {
+        6
+    } else {
+        9
+    }
+}
+
+#[total]
+fn compute_recipe(k: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.recipe k }
+{
+    if k < 1 {
+        frac(1, 250)
+    } else if k < 2 {
+        frac(3, 200)
+    } else if k < 3 {
+        frac(1, 25)
+    } else {
+        frac(3, 50)
+    }
+}
+
+#[total]
+fn compute_advanced(k: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.advanced k }
+{
+    if k < 1 {
+        frac(1, 100)
+    } else if k < 2 {
+        frac(3, 100)
+    } else if k < 3 {
+        frac(2, 25)
+    } else {
+        frac(3, 25)
+    }
+}
+
+#[total]
+fn compute_material(k: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.material k draw }
+{
+    let roll: MaybeNan<f64> = fp(0).max(fp(1).min(draw));
+    let lo: u32 = compute_low(k);
+    let hi: u32 = compute_high(k);
+    let width: u32 = (hi - lo) + 1;
+    let offset: MaybeNan<f64> = (roll * fp(width)).floor();
+    FloatCast::cast(offset + fp(lo))
+}
+
+#[total]
+fn compute_hit(chance: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.hit chance draw }
+    ensures bound { result ≤ 1 }
+{
+    if draw < chance { 1 } else { 0 }
+}
+
+#[total]
+fn compute_auto_factor(rooms: u32, bonus: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.auto_factor rooms bonus }
+{
+    let part: MaybeNan<f64> = if 0 < rooms { frac(bonus, rooms) } else { fp(0) };
+    fp(1) + part * frac(1, 2)
+}
+
+#[total]
+fn compute_promoted(elites: u32, bosses: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.promoted elites bosses }
+{
+    fp(elites) * frac(1, 5) + fp(bosses) * frac(1, 2)
+}
+
+#[total]
+fn compute_attempts(rolls: u32, factor: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.attempts rolls factor }
+{
+    let scaled: MaybeNan<f64> = fp(rolls) * factor;
+    let ceiled: MaybeNan<f64> = scaled.ceil();
+    FloatCast::cast(ceiled)
+}
+
+#[total]
+fn compute_adjusted(chance: MaybeNan<f64>, factor: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.adjusted chance factor }
+{
+    chance * factor
+}
+
+#[total]
+fn compute_combined(factor: MaybeNan<f64>, elites: u32, bosses: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.combined factor elites bosses }
+{
+    factor + compute_promoted(elites, bosses)
+}
+
+#[total]
+fn compute_signature(enabled: u32, elites: u32, bosses: u32) -> u32
+    requires elites_bounds { elites ≤ 1000 }
+    requires bosses_bounds { bosses ≤ 1000 }
+    ensures exact { result ≡ specs.signature enabled elites bosses }
+{
+    if 0 < enabled {
+        1 + (elites + 2 * bosses)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_extra(enabled: u32, reported: u32, base: u32) -> u32
+    ensures exact { result ≡ specs.extra enabled reported base }
+{
+    if 0 < enabled {
+        reported.saturating_sub(base)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_unlocked(passed: u32, count: u32, known: u32) -> u32
+    ensures exact { result ≡ specs.unlocked passed count known }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < passed && known < count { 1 } else { 0 }
+}
+
+#[total]
+fn compute_grant(
+    unlock: u32,
+    count: u32,
+    chance: MaybeNan<f64>,
+    draw: MaybeNan<f64>,
+) -> u32
+    ensures exact { result ≡ specs.grant unlock count chance draw }
+    ensures bound { result ≤ 2 }
+{
+    if 0 < unlock {
+        1
+    } else if draw < chance && 0 < count {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_offset(count: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.offset count draw }
+{
+    FloatCast::cast(draw * fp(count))
+}
+
+#[total]
+fn compute_picked(code: u32, count: u32, known: u32, draw: MaybeNan<f64>) -> u64
+    requires known_bounds { known ≤ count }
+    ensures exact { result ≡ specs.picked code count known draw }
+{
+    if code < 1 {
+        0
+    } else if code == 1 {
+        let idx: u32 = compute_offset(count - known, draw);
+        1u64 + (known as u64) + (idx as u64)
+    } else {
+        let idx: u32 = compute_offset(count, draw);
+        1u64 + (idx as u64)
+    }
+}
+
+#[total]
+fn compute_trace(code: u32) -> u32
+    ensures exact { result ≡ specs.trace code }
+{
+    if code < 1 {
+        124
+    } else if code == 1 {
+        123
+    } else {
+        1245
+    }
+}
+
+#[total]
+pub fn lookup(
+    size: u32,
+    rooms: u32,
+    draw: MaybeNan<f64>,
+    recipe_draw: MaybeNan<f64>,
+) -> Lookup
+    requires size_bounds { size ≤ 2 }
+    ensures legacy { result.legacy ≡ size }
+    ensures upgraded { result.upgraded ≡ specs.upgraded size }
+    ensures legacy_low { result.legacy_low ≡ specs.low size }
+    ensures legacy_high { result.legacy_high ≡ specs.high size }
+    ensures legacy_recipe { result.legacy_recipe ≡ specs.recipe size }
+    ensures legacy_rolls { result.legacy_rolls ≡ specs.material size draw }
+    ensures legacy_hit { result.legacy_hit ≡ specs.hit result.legacy_recipe recipe_draw }
+    ensures tier { result.tier ≡ specs.tier rooms }
+    ensures low { result.low ≡ specs.low result.tier }
+    ensures high { result.high ≡ specs.high result.tier }
+    ensures recipe { result.recipe ≡ specs.recipe result.tier }
+    ensures advanced { result.advanced ≡ specs.advanced result.tier }
+    ensures rolls { result.rolls ≡ specs.material result.tier draw }
+    ensures upgraded_bound { result.upgraded ≤ 2 }
+    ensures legacy_hit_bound { result.legacy_hit ≤ 1 }
+    ensures tier_bound { result.tier ≤ 3 }
+{
+    let legacy = size;
+    let upgraded = compute_upgraded(size);
+    let legacy_low = compute_low(size);
+    let legacy_high = compute_high(size);
+    let legacy_recipe = compute_recipe(size);
+    let legacy_rolls = compute_material(size, draw);
+    let legacy_hit = compute_hit(legacy_recipe, recipe_draw);
+
+    let tier = compute_tier(rooms);
+    let low = compute_low(tier);
+    let high = compute_high(tier);
+    let recipe = compute_recipe(tier);
+    let advanced = compute_advanced(tier);
+    let rolls = compute_material(tier, draw);
+
+    Lookup {
+        legacy,
+        upgraded,
+        legacy_low,
+        legacy_high,
+        legacy_recipe,
+        legacy_rolls,
+        legacy_hit,
+        tier,
+        low,
+        high,
+        recipe,
+        advanced,
+        rolls,
+    }
+}
+
+#[total]
+pub fn rewards(
+    rooms: u32,
+    bonus: u32,
+    elites: u32,
+    bosses: u32,
+    signature: u32,
+    eligible: u32,
+    count: u32,
+    known: u32,
+    material_draw: MaybeNan<f64>,
+    recipe_draw: MaybeNan<f64>,
+    advanced_draw: MaybeNan<f64>,
+    choice_draw: MaybeNan<f64>,
+) -> Reward
+    requires bonus_bounds { bonus ≤ rooms }
+    requires elites_bounds { elites ≤ 1000 }
+    requires bosses_bounds { bosses ≤ 1000 }
+    requires known_bounds { known ≤ count }
+    ensures tier { result.tier ≡ specs.tier rooms }
+    ensures rolls { result.rolls ≡ specs.material result.tier material_draw }
+    ensures factor { result.factor ≡ specs.auto_factor rooms bonus }
+    ensures base { result.base ≡ specs.attempts result.rolls result.factor }
+    ensures reported { result.reported ≡ specs.attempts result.rolls (specs.combined result.factor elites bosses) }
+    ensures extra { result.extra ≡ specs.extra eligible result.reported result.base }
+    ensures signature_calls { result.signature ≡ specs.signature signature elites bosses }
+    ensures recipe { result.recipe ≡ specs.adjusted (specs.recipe result.tier) result.factor }
+    ensures advanced { result.advanced ≡ specs.adjusted (specs.advanced result.tier) result.factor }
+    ensures passed { result.passed ≡ specs.hit result.recipe recipe_draw }
+    ensures unlocked { result.unlocked ≡ specs.unlocked result.passed count known }
+    ensures grant { result.grant ≡ specs.grant result.unlocked count result.advanced advanced_draw }
+    ensures picked { result.picked ≡ specs.picked result.grant count known choice_draw }
+    ensures trace { result.trace ≡ specs.trace result.grant }
+    ensures tier_bound { result.tier ≤ 3 }
+    ensures passed_bound { result.passed ≤ 1 }
+    ensures unlocked_bound { result.unlocked ≤ 1 }
+    ensures grant_bound { result.grant ≤ 2 }
+{
+    let tier = compute_tier(rooms);
+    let rolls = compute_material(tier, material_draw);
+    let factor = compute_auto_factor(rooms, bonus);
+    let base = compute_attempts(rolls, factor);
+    let total_factor = compute_combined(factor, elites, bosses);
+    let reported = compute_attempts(rolls, total_factor);
+    let extra = compute_extra(eligible, reported, base);
+    let sig = compute_signature(signature, elites, bosses);
+    let recipe = compute_adjusted(compute_recipe(tier), factor);
+    let advanced = compute_adjusted(compute_advanced(tier), factor);
+    let passed = compute_hit(recipe, recipe_draw);
+    let unlocked = compute_unlocked(passed, count, known);
+    let grant = compute_grant(unlocked, count, advanced, advanced_draw);
+    let picked = compute_picked(grant, count, known, choice_draw);
+    let trace = compute_trace(grant);
+
+    Reward {
+        tier,
+        rolls,
+        factor,
+        base,
+        reported,
+        extra,
+        signature: sig,
+        recipe,
+        advanced,
+        passed,
+        unlocked,
+        grant,
+        picked,
+        trace,
+    }
+}

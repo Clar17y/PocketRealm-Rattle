@@ -1,0 +1,103 @@
+{
+  "coverage": {
+    "lookup": 100000,
+    "rewards": 120000
+  },
+  "mismatches": 0,
+  "above_range": 180,
+  "reported_gap": 55007,
+  "all_known_advanced": 1885,
+  "passed_without_candidates": 2999,
+  "exact_material_changes": 224,
+  "traces": {
+    "123": 9544,
+    "124": 91949,
+    "1245": 18507
+  },
+  "examples": {
+    "ceiling": {
+      "row": 40158,
+      "inputs": [
+        3,
+        1,
+        0,
+        2,
+        1,
+        1,
+        15,
+        6
+      ],
+      "rolls": 6,
+      "reported": 14,
+      "exact": 13
+    }
+  },
+  "witnesses": {
+    "inclusive-recipe": {
+      "grid": "lookup",
+      "row": 2,
+      "expected": 0,
+      "changed": 1
+    },
+    "exclude-high": {
+      "grid": "lookup",
+      "row": 10,
+      "expected": 2,
+      "changed": 1
+    },
+    "cap-rare": {
+      "grid": "lookup",
+      "row": 397,
+      "expected": 3,
+      "changed": 2
+    },
+    "all-bonus": {
+      "grid": "rewards",
+      "row": 1,
+      "expected": 4608308318706860032,
+      "changed": 4609434218613702656
+    },
+    "floor-attempts": {
+      "grid": "rewards",
+      "row": 1,
+      "expected": 8,
+      "changed": 7
+    },
+    "one-signature": {
+      "grid": "rewards",
+      "row": 1,
+      "expected": 4,
+      "changed": 3
+    },
+    "ignore-pool": {
+      "grid": "rewards",
+      "row": 1,
+      "expected": 0,
+      "changed": 4
+    },
+    "extra-draw": {
+      "grid": "rewards",
+      "row": 1,
+      "expected": 123,
+      "changed": 1234
+    },
+    "forget-prefix": {
+      "grid": "rewards",
+      "row": 2,
+      "expected": 2,
+      "changed": 1
+    },
+    "unlock-known": {
+      "grid": "rewards",
+      "row": 3,
+      "expected": 0,
+      "changed": 1
+    },
+    "advanced-tie": {
+      "grid": "rewards",
+      "row": 17,
+      "expected": 0,
+      "changed": 2
+    }
+  }
+}

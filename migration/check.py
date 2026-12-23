@@ -65,6 +65,8 @@ GROUPS = [
      "Four u32 counts, preserving binary64 operation order. Excludes distribution of loot."),
     ("Bounded", "events", "applyMobEventModifiers computeResourceYieldMultiplier computeEventTurnCost",
      "Resolved mob stats, ordered yield effects encoded as integer percentages 0–1,000, and turn costs. Object identity and service calls are replayed separately."),
+    ("Bounded", "chests", "getChestAdvancedItemChanceForRoomCount getChestMaterialRollRangeForEncounterSize getChestMaterialRollRangeForRoomCount getChestRarityForEncounterSize getChestRarityForRoomCount getChestRecipeChanceForEncounterSize getChestRecipeChanceForRoomCount getUpgradedChestSize rollChestMaterialRolls rollChestMaterialRollsByRoomCount rollEncounterChestRecipeDrop",
+     "Legacy and room-based tables, bounded callback values and recorded counts. Actual loot granting is excluded."),
 ]
 
 
