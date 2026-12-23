@@ -43,8 +43,7 @@ impl Attempt {
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
-        // The original site service uses level one for a group defeat.
-        escape::defeat(0, 1, camp::MAX_HP + kit::stats(self.mask).health, self.gold, wilds::draw(wilds::next(f.seed)))
+        flight(self.mask, self.gold, f.seed)
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
@@ -153,7 +152,27 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
+pub fn flight(mask: u32, gold: u32, seed: u32) -> escape::Defeat {
+    // The original site service uses level one for a group defeat.
+    escape::defeat(0, 1, camp::MAX_HP + kit::stats(mask).health, gold, wilds::draw(wilds::next(seed)))
+}
+
+pub fn after_battle(
+    hero: &mut camp::Player, gear: &mut Option<crate::gear::Equipment>, f: &chamber::Battle, now: u64,
+) -> Outcome<()> {
+    if let Some(q) = gear { crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?; }
+    hero.hp = f.hp;
+    hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
+    hero.stamina = f.stamina;
+    hero.mana = f.mana;
+    hero.hp_at = now;
+    hero.stamina_at = now;
+    hero.mana_at = now;
+    Ok(())
+}
+
 pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
+    let known = (crate::ruins::learned(g) & 15) as u32;
     let mask = crate::gear::mask(g);
     let mut awards = crate::cargo::Awards::new(g, now);
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
@@ -171,7 +190,6 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     for i in 0..p.count as usize {
         party.push(den.site.slots[p.positions[i] as usize]);
     }
-    let known = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
     let mut b = Attempt {
         mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
@@ -179,19 +197,10 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         elites:0, known, skill_xp:0, character_xp:0,
     };
     let f = b.battle()?;
-    if let Some(q) = &mut g.gear {
-        crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?;
-    }
+    after_battle(&mut g.hero, &mut g.gear, &f, now)?;
     let status = sitegate::apply(&p, den.status, f.killed, f.cleared)?;
     b.automatic = status.automatic;
     b.elites = sitegate::defeated_elites(&den.site, status.killed);
-    g.hero.hp = f.hp;
-    g.hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
-    g.hero.stamina = f.stamina;
-    g.hero.mana = f.mana;
-    g.hero.hp_at = now;
-    g.hero.stamina_at = now;
-    g.hero.mana_at = now;
     g.field.seed = f.seed;
     let mut recipes = known;
     if f.cleared == 1 {
@@ -218,5 +227,6 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     }
     if b.complete == 1 { j.sites.remove(pos); } else { j.sites[pos].status = status; }
     g.room = Some(Rooms { recipes, last:Some(b) });
+    if let Some(r) = &mut g.ruins { r.latest = false; }
     Ok(())
 }
