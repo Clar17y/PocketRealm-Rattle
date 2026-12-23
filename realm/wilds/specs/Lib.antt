@@ -1,16 +1,23 @@
-from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌
+from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌
 from native.Bool use eqb
 from std.Bool use cond
 from RattleIeee.Arithmetic use add, sub, mul, div
-from RattleIeee.Compare use lt
+from RattleIeee.Compare use lt, le
 from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 from Rattle.core.specs.Numbers.F64.Plain use least
+use Rattle.progression.specs as P
 
 abbrev pub fp : ℕ → Float
 fp n = of_int binary64 (pos n)
+
+abbrev pub promoted : ℕ → ℕ → ℕ → ℕ
+promoted raw percent minimum = max minimum (P.gain raw (P.ratio percent 100))
+
+abbrev pub valid_pool : Float → ℕ → ℕ
+valid_pool pool cap = cond (le (fp 0) pool) (cond (le pool (fp cap)) 1 0) 0
 
 abbrev pub draw : ℕ → Float
 draw word = div binary64 (fp word) (fp 4294967296)
@@ -36,3 +43,12 @@ defend pool = cond (lt pool (fp 10)) 1 0
 
 abbrev pub debit : Float → Float
 debit pool = cond (lt pool (fp 10)) pool (sub binary64 pool (fp 10))
+
+-- Replay just the resource transitions for the number of rounds actually fought.
+abbrev pub pools : ℕ → ℕ → Float → Float → Float → Float → ℕ → Float × Float
+pools zero _ stamina mana _ _ _ = (stamina, mana)
+pools (suc n) space stamina mana energy_regen magic_regen cap =
+    let turn = 101 - space in
+    let energy = debit (ready turn stamina energy_regen cap) in
+    let magic = ready turn mana magic_regen 53 in
+    pools n (space - 1) energy magic energy_regen magic_regen cap

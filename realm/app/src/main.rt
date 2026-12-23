@@ -3,6 +3,8 @@
 
 mod api;
 mod hunt;
+mod journey;
+mod journal_store;
 mod page;
 mod state;
 
@@ -31,6 +33,7 @@ impl Server {
         let (version, action) = api::form(&req.target, &req.body)?;
         let (next, receipt) = self.game.change(version, action, time)?;
         let target = match action {
+            Action::Explore(_, _) => "/journey",
             Action::Fight(_) => "/encounter",
             Action::Train(_, _, _) => "/log",
             Action::Rest(_, _) => "/rest",
@@ -40,9 +43,10 @@ impl Server {
         };
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
+        let bytes = next.encode();
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
         let body = page::render(&next, target, time, Some(receipt))?;
         let previous = self.game.encode();
-        let bytes = next.encode();
         if !self.save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
         self.game = next;
         Ok(body)
@@ -57,7 +61,8 @@ impl Server {
             "/copper_ingot.webp" | "/oak_plank.webp" | "/cut_ruby.webp" |
             "/cut_resin.webp" | "/cut_amber.webp" | "/minor_health_potion.webp" |
             "/minor_stamina_potion.webp" | "/workshop.webp" | "/refining.webp" | "/alchemy.webp" |
-            "/field_mouse.webp" | "/giant_rat.webp" | "/rat_king.webp" | "/web_spinner.webp" |
+            "/rat_hide_gloves.webp" | "/spider_silk_belt.webp" | "/boar_hide_boots.webp" |
+            "/boar_tusk_mace.webp" | "/field_mouse.webp" | "/giant_rat.webp" | "/rat_king.webp" | "/web_spinner.webp" |
             "/venomous_spider.webp" | "/brood_mother.webp" | "/wild_boar.webp" |
             "/tusked_boar.webp" | "/great_boar.webp" | "/rat_tail.webp" |
             "/rat_pelt.webp" | "/spider_silk.webp" | "/boar_hide.webp" | "/boar_tusk.webp" |
@@ -93,7 +98,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -105,7 +110,7 @@ impl Server {
                 let status = match code {
                     "NOT_FOUND" => 404,
                     "NOT_IN_TOWN" => 403,
-                    "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+                    "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
                     "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
                     "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |

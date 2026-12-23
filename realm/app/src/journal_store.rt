@@ -1,0 +1,308 @@
+//! PR5 exploration tail. The caller owns the tag, fixed campaign fields and newline.
+use crate::journey::{Den, Event, Journey, Report, Spot};
+use crate::state::{Outcome, BAD_SAVE, as_u32};
+use std::fmt::Write;
+
+pub fn encode(j: &Journey, text: &mut String) {
+    let _ = write!(text, " {} {} {}", j.progress, j.exits, j.next_id);
+    for n in &j.gear { let _ = write!(text, " {}", n); }
+    let _ = write!(text, " {}", j.nodes.len());
+    for s in &j.nodes {
+        let _ = write!(text, " {} {} {} {} {}", s.id, s.kind, s.at, s.node.remaining, s.node.decayed);
+    }
+    let _ = write!(text, " {}", j.sites.len());
+    for den in &j.sites {
+        let s = &den.site;
+        let _ = write!(text, " {} {} {} {} {}", den.id, den.at, s.family, s.size, s.count);
+        for slot in s.slots.iter().take(s.count as usize) {
+            let _ = write!(text, " {} {} {} {}", slot.mob, slot.role, slot.prefix, slot.room);
+        }
+    }
+    let r = &j.last;
+    let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {}", r.at, r.offered, r.spent,
+                   r.tier, r.before, r.prior_exits, r.skill_xp, r.character_xp, r.lost,
+                   r.start_hp, r.end_hp);
+    for n in &r.drops { let _ = write!(text, " {}", n); }
+    let _ = write!(text, " {}", r.events.len());
+    for e in &r.events {
+        let _ = write!(text, " {} {}", e.turn, e.kind);
+        for n in &e.data { let _ = write!(text, " {}", n); }
+    }
+}
+
+struct Words<'a> {
+    rest: &'a [u64],
+}
+
+impl Words<'_> {
+    fn word(&mut self) -> Outcome<u64> {
+        let (&n, rest) = self.rest.split_first().ok_or(BAD_SAVE)?;
+        self.rest = rest;
+        Ok(n)
+    }
+
+    fn number(&mut self) -> Outcome<u32> {
+        as_u32(self.word()?)
+    }
+
+    fn time(&mut self, now: u64) -> Outcome<u64> {
+        let at = self.word()?;
+        if at < 946_684_800_000 || at > now { return Err("CLOCK_RANGE"); }
+        Ok(at)
+    }
+
+    // Bound each allocation by the remaining input before consuming any rows.
+    fn count(&mut self, minimum_words: usize) -> Outcome<usize> {
+        let n = self.number()? as usize;
+        if n > self.rest.len() / minimum_words { return Err(BAD_SAVE); }
+        Ok(n)
+    }
+
+    fn site(&mut self) -> Outcome<dens::Site> {
+        let family = self.number()?;
+        let size = self.number()?;
+        let count = self.number()?;
+        if family > 2 || !matches!((size, count), (0, 2..=4) | (1, 6..=10)) {
+            return Err(BAD_SAVE);
+        }
+        let mut slots = [dens::Slot { mob:0, role:0, prefix:0, room:0 }; 10];
+        let mut first = 0;
+        let mut second = 0;
+        for slot in slots.iter_mut().take(count as usize) {
+            *slot = dens::Slot {
+                mob:self.number()?, role:self.number()?, prefix:self.number()?, room:self.number()?,
+            };
+            if slot.mob > 10 || slot.mob / 4 != family || slot.role > 1 || slot.prefix > 10 {
+                return Err(BAD_SAVE);
+            }
+            match slot.room {
+                1 if second == 0 => first += 1,
+                2 if size == 1 => second += 1,
+                _ => return Err(BAD_SAVE),
+            }
+        }
+        // Small sites have one room. Medium sites have two runs of 3–5 members.
+        if size == 1 && (!(3..=5).contains(&first) || !(3..=5).contains(&second)) {
+            return Err(BAD_SAVE);
+        }
+        Ok(dens::Site { family, size, count, slots, seed:0 })
+    }
+
+    fn report(&mut self, now: u64) -> Outcome<Report> {
+        let mut r = Report {
+            at:self.time(now)?, offered:self.number()?, spent:self.number()?, tier:self.number()?,
+            before:self.number()?, prior_exits:self.number()?, skill_xp:self.number()?,
+            character_xp:self.number()?, lost:self.number()?, start_hp:self.number()?,
+            end_hp:self.number()?, drops:[0; 12], events:Vec::new(),
+        };
+        for n in &mut r.drops { *n = self.number()?; }
+        let count = self.count(8)?;
+        if self.rest.len() != count * 8 { return Err(BAD_SAVE); }
+        for _ in 0..count {
+            let turn = self.number()?;
+            let kind = self.number()?;
+            let mut data = [0; 6];
+            for n in &mut data { *n = self.number()?; }
+            r.events.push(Event { turn, kind, data });
+        }
+        Ok(r)
+    }
+}
+
+pub fn decode(words: &[u64], now: u64) -> Outcome<Journey> {
+    let mut input = Words { rest:words };
+    let progress = input.number()?;
+    let exits = input.number()?;
+    let next_id = input.number()?;
+    if progress > 30_000 || exits > 3 || next_id < 3 { return Err(BAD_SAVE); }
+    let mut gear = [0; 20];
+    for n in &mut gear {
+        *n = input.number()?;
+        if *n > field::MAX_STOCK { return Err(BAD_SAVE); }
+    }
+    let count = input.count(5)?;
+    let mut nodes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = input.number()?;
+        let kind = input.number()?;
+        let at = input.time(now)?;
+        let node = field::Node { remaining:input.number()?, decayed:input.number()? };
+        if kind > 2 || node.remaining == 0 { return Err(BAD_SAVE); }
+        // Weathering may leave no available units even on a retained row.
+        field::available_one(node, at, now).map_err(|e| if e == "CLOCK_RANGE" { e } else { BAD_SAVE })?;
+        nodes.push(Spot { id, kind, at, node });
+    }
+    let count = input.count(13)?; // Five header words and at least two slots.
+    let mut sites = Vec::with_capacity(count);
+    for _ in 0..count {
+        sites.push(Den { id:input.number()?, at:input.time(now)?, site:input.site()? });
+    }
+    let last = input.report(now)?;
+    let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
+    validate_discoveries(&j)?;
+    validate_report(&j)?;
+    Ok(j)
+}
+
+// Discoveries in the last report form a contiguous suffix of the shared ID
+// stream, even if gathering subsequently removed some of its deposits.
+fn validate_discoveries(j: &Journey) -> Outcome<()> {
+    let r = &j.last;
+    let mut nodes = j.nodes.iter().rev();
+    let mut sites = j.sites.iter().rev();
+    let mut node = nodes.next();
+    let mut limit = j.next_id;
+    for e in r.events.iter().rev() {
+        if e.kind != 2 && e.kind != 3 { continue; }
+        let [id, b, c, d, x, y] = e.data;
+        if limit <= 3 || id != limit - 1 || x != 0 || y != 0 { return Err(BAD_SAVE); }
+        limit = id;
+        if e.kind == 2 {
+            let den = sites.next().ok_or(BAD_SAVE)?;
+            let s = &den.site;
+            if den.id != id || den.at != r.at || (s.family, s.size, s.count) != (b, c, d)
+                || s.slots.iter().take(s.count as usize).any(|slot| wilds::mob_level(slot.mob) > r.tier) {
+                return Err(BAD_SAVE);
+            }
+        } else {
+            if b > 2 || !(15..=80).contains(&c) || d != 0 { return Err(BAD_SAVE); }
+            if let Some(spot) = node {
+                if spot.id == id {
+                    let stored = spot.node.remaining as u64 + spot.node.decayed as u64;
+                    if spot.at != r.at || spot.kind != b || stored > c as u64 {
+                        return Err(BAD_SAVE);
+                    }
+                    node = nodes.next();
+                }
+            }
+        }
+    }
+
+    // Merge older rows newest first. A strict upper bound catches duplicates
+    // across both lists without allocating an index or requiring gapless IDs.
+    let mut latest = r.at;
+    let mut site = sites.next();
+    loop {
+        let (id, at) = match (node, site) {
+            (None, None) => break,
+            (Some(n), Some(s)) if s.id > n.id => {
+                site = sites.next();
+                (s.id, s.at)
+            }
+            (Some(n), _) => {
+                node = nodes.next();
+                (n.id, n.at)
+            }
+            (None, Some(s)) => {
+                site = sites.next();
+                (s.id, s.at)
+            }
+        };
+        if id < 3 || id >= limit || at > latest { return Err(BAD_SAVE); }
+        limit = id;
+        latest = at;
+    }
+    Ok(())
+}
+
+fn cache(data: [u32; 6], gear: &mut [u32; 20]) -> Outcome<()> {
+    let [family, ruby, resin, amber, item, rarity] = data;
+    let gems = ruby as u64 + resin as u64 + amber as u64;
+    if family > 2 || !(2..=5).contains(&gems) { return Err(BAD_SAVE); }
+    if item == 0 && rarity == 0 { return Ok(()); }
+    if !matches!((family, item), (0, 1) | (1, 2) | (2, 3..=4)) || !(1..=5).contains(&rarity) {
+        return Err(BAD_SAVE);
+    }
+    // Finds are retained. Several caches may pay the same recipe and rarity.
+    let slot = &mut gear[((item - 1) * 5 + (rarity - 1)) as usize];
+    *slot = slot.checked_sub(1).ok_or(BAD_SAVE)?;
+    Ok(())
+}
+
+fn validate_report(j: &Journey) -> Outcome<()> {
+    let r = &j.last;
+    let highest = trail::unlocked(r.before);
+    if !(100..=2500).contains(&r.offered) || r.spent == 0 || r.spent > r.offered
+        || r.before > 30_000 || r.prior_exits > 3 || r.tier == 0 || r.tier > highest
+        || trail::advance(r.before, r.tier, r.spent) != j.progress
+        || r.start_hp == 0 || r.start_hp > camp::MAX_HP {
+        return Err(BAD_SAVE);
+    }
+    let mut exits = r.prior_exits;
+    let mut gear = j.gear;
+    let mut rolled_exit = false;
+    let mut world = false;
+    let mut previous = (0, 0);
+    let mut hp = r.start_hp;
+    let mut wins = 0u32;
+    let mut aborted = false;
+    for (i, e) in r.events.iter().enumerate() {
+        let code = e.data[0];
+        // Completion is settled after the tape, even after a failed ambush.
+        if e.kind == 5 && e.data[1] == 1 {
+            let settled = trail::finish_exits(r.before, j.progress, exits);
+            if i + 1 != r.events.len() || e.turn != r.offered || code == 0 || code != (settled ^ exits)
+                || e.data[2..] != [0; 4] { return Err(BAD_SAVE); }
+            exits = settled;
+            continue;
+        }
+        if aborted || e.turn == 0 || e.turn > r.spent || (e.turn, e.kind) <= previous {
+            return Err(BAD_SAVE);
+        }
+        previous = (e.turn, e.kind);
+        match e.kind {
+            1 => {
+                let [mob, prefix, elite, result, rounds, after] = e.data;
+                if mob > 10 || wilds::mob_level(mob) > highest || prefix > 10 || elite > 1
+                    || !(1..=100).contains(&rounds) { return Err(BAD_SAVE); }
+                if result == 1 {
+                    if after == 0 || after > hp { return Err(BAD_SAVE); }
+                    wins += 1;
+                } else {
+                    let (remaining, percent) = match result {
+                        2 => (0, 30),
+                        3 => (1, 15),
+                        4 => (camp::MAX_HP * 15 / 100, 5),
+                        _ => return Err(BAD_SAVE),
+                    };
+                    if e.turn != r.spent || after != remaining
+                        || r.lost as u64 > 2_147_483_647u64 * percent / 100 { return Err(BAD_SAVE); }
+                    aborted = true;
+                }
+                hp = after;
+            }
+            2 | 3 => {} // Checked with their corresponding discoveries.
+            4 => cache(e.data, &mut gear)?,
+            5 => {
+                let eligible = if r.before >= 18_000 { 3 } else if r.before >= 12_000 { 1 } else { 0 };
+                if rolled_exit || (code != 1 && code != 2) || code & eligible == 0 || code & exits != 0
+                    || e.data[1..] != [0; 5] { return Err(BAD_SAVE); }
+                exits |= code;
+                rolled_exit = true;
+            }
+            6 => {
+                if world || code == 0 || code > finds::EVENT_COUNT || e.data[1..] != [0; 5] {
+                    return Err(BAD_SAVE);
+                }
+                world = true;
+            }
+            _ => return Err(BAD_SAVE),
+        }
+    }
+    if exits != j.exits || exits != trail::finish_exits(r.before, j.progress, exits)
+        || hp != r.end_hp || (!aborted && (r.spent != r.offered || r.lost != 0)) {
+        return Err(BAD_SAVE);
+    }
+    // At most one victory per turn. The maximum raw XP is 40 × 2 × 1.4,
+    // and each separate 30% character award discards at most nine tenths.
+    let tenths = r.skill_xp as u64 * 3;
+    let awarded = r.character_xp as u64 * 10;
+    if r.skill_xp > 112 * wins || awarded > tenths || tenths - awarded > wins as u64 * 9 {
+        return Err(BAD_SAVE);
+    }
+    let maxima = [5, 3, 6, 3, 4, 4, 2, 2, 1, 1, 1, 1];
+    for (i, n) in r.drops.iter().enumerate() {
+        if *n > maxima[i] * wins { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}

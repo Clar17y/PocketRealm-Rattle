@@ -1,0 +1,170 @@
+//! Forest Edge discovery after the exploration tape has selected a site or cache.
+
+use core::num::casts::FloatCast;
+use wilds::{draw, next};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub mob: u32,
+    pub role: u32,
+    pub prefix: u32,
+    pub room: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub family: u32,
+    pub size: u32,
+    pub count: u32,
+    pub slots: [Slot; 10],
+    pub seed: u32,
+}
+
+// getAllZoneMobFamilies order. Wild Boar is the first eligible Boar at tier 2.
+#[total]
+fn pick_family(tier: u32, word: u32) -> u32
+    ensures known { result ≤ 2 }
+    ensures gated { tier ≡ 1 → result ≤ 1 }
+{
+    let vermin: spawns::F = FloatCast::cast(110u32);
+    let spiders: spawns::F = FloatCast::cast(90u32);
+    if tier == 1 {
+        let weights = [vermin, spiders];
+        if spawns::pick(&weights, draw(word)).index == 1 { 0 } else { 1 }
+    } else {
+        let boars: spawns::F = FloatCast::cast(80u32);
+        let weights = [vermin, spiders, boars];
+        match spawns::pick(&weights, draw(word)).index {
+            1 => 0,
+            2 => 1,
+            _ => 2,
+        }
+    }
+}
+
+/// Caches use all three unmodified weights regardless of the selected tier.
+#[total]
+pub fn cache_family(seed: u32) -> (u32, u32)
+    ensures known { result.0 ≤ 2 }
+    ensures one_draw { result.1 ≡ (seed * 1664525 + 1013904223) % 4294967296 }
+{
+    let word = next(seed);
+    (pick_family(4, word), word)
+}
+
+// floor(draw(word) * 2) for both the size and the two-member pools.
+#[total]
+fn half(word: u32) -> u32
+    ensures exact { result ≡ specs.half word }
+    ensures bound { result ≤ 1 }
+    ensures lower { word < 2147483648 → result ≡ 0 }
+    ensures upper { 2147483648 ≤ word → result ≡ 1 }
+{
+    if word < 2_147_483_648 { 0 } else { 1 }
+}
+
+// Permanent Forest Edge members in families.ts order. Both rolled roles prefer
+// trash, then non-mini-bosses, then any member of the chosen tier. Above the
+// base tier every pool is a singleton, including the legacy mini-boss rows.
+#[total]
+fn member(family: u32, tier: u32, target: u32, word: u32) -> u32
+    requires known { family ≤ 2 }
+    requires selected { (1 ≤ tier) × (tier ≤ 4) }
+    requires eligible { family ≡ 2 → 2 ≤ tier }
+    ensures vermin { family ≡ 0 → result ≤ 3 }
+    ensures spiders { family ≡ 1 → (4 ≤ result) × (result ≤ 7) }
+    ensures boars { family ≡ 2 → (8 ≤ result) × (result ≤ 10) }
+    ensures first_tier { tier ≡ 1 → result ≤ 5 }
+    ensures fallback { family ≡ 2 → target < 2 → result ≡ 8 }
+{
+    // Each family's tiers are contiguous. Search down from the displaced
+    // tier, capped by eligibility. Below tier 2 the all-Boars fallback
+    // prefers its sole trash template, Wild Boar.
+    let band = target.min(tier);
+    if family == 2 {
+        if band >= 4 { 10 } else if band == 3 { 9 } else { 8 }
+    } else if family == 1 {
+        // Forest Spider, Web Spinner, Venomous Spider, Brood Mother.
+        if band >= 3 { 7 } else if band == 2 { 6 } else { 4 + half(word) }
+    } else {
+        // Forest Rat, Field Mouse, Giant Rat, Rat King.
+        if band >= 3 { 3 } else if band == 2 { 2 } else { half(word) }
+    }
+}
+
+// One or two rooms never trigger the three-room promotion pass. Roll every
+// role before consuming the first member draw, even when no elites result.
+#[total]
+fn assign(first_left: u32, seed: u32, slots: &mut [Slot]) -> u32
+    ensures preserved { length slots.new ≡ length slots.old }
+    ensures empty { length slots.old ≡ 0 → result ≡ seed }
+{
+    match slots {
+        [] => seed,
+        [slot, rest @ ..] => {
+            let word = next(seed);
+            let role = roles::elite(1, draw(word));
+            let room = if first_left > 0 { 1 } else { 2 };
+            *slot = Slot { mob: 0, role, prefix: 0, room };
+            assign(first_left.saturating_sub(1), word, rest)
+        }
+    }
+}
+
+#[total]
+fn populate(family: u32, tier: u32, seed: u32, slots: &mut [Slot]) -> u32
+    requires known { family ≤ 2 }
+    requires selected { (1 ≤ tier) × (tier ≤ 4) }
+    requires eligible { family ≡ 2 → 2 ≤ tier }
+    ensures preserved { length slots.new ≡ length slots.old }
+    ensures empty { length slots.old ≡ 0 → result ≡ seed }
+{
+    match slots {
+        [] => seed,
+        [slot, rest @ ..] => {
+            let bleed = next(seed);
+            let target = spawns::displace(tier, 1, 4, draw(bleed)).tier;
+            let choice = next(bleed); // randomIntInclusive draws even for a singleton.
+            let prefix = next(choice);
+            slot.mob = member(family, tier, target, choice);
+            slot.prefix = prefixes::roll(draw(prefix));
+            populate(family, tier, prefix, rest)
+        }
+    }
+}
+
+#[total]
+fn generate(tier: u32, seed: u32) -> Site
+    requires selected { (1 ≤ tier) × (tier ≤ 4) }
+    ensures known { result.family ≤ 2 }
+    ensures gated { tier ≡ 1 → result.family ≤ 1 }
+    ensures size { result.size ≤ 1 }
+    ensures capacity { result.count ≤ 10 }
+{
+    let family_word = next(seed);
+    let family = pick_family(tier, family_word);
+    let size_word = next(family_word);
+    let size = half(size_word);
+    // Fixed room count consumes no draw. Only medium needs a second room.
+    let first = next(size_word);
+    let last = if size == 0 { first } else { next(first) };
+    let unused = draw(0);
+    let layout = roles::layout(size, unused, draw(first), draw(last), unused, unused);
+    let count = layout.a + layout.b;
+    let empty = Slot { mob: 0, role: 0, prefix: 0, room: 0 };
+    let mut slots = [empty; 10];
+    let buffer: &mut [Slot] = &mut slots;
+    let (active, _) = buffer.split_at_mut(count as usize);
+    let assigned = assign(layout.a, last, active);
+    let end = populate(family, tier, assigned, active);
+    Site { family, size, count, slots, seed: end }
+}
+
+#[total]
+pub fn discover(tier: u32, seed: u32) -> Result<Site, &'static str> {
+    if tier == 0 || tier > 4 { return Err("INVALID_TIER"); }
+    Ok(generate(tier, seed))
+}

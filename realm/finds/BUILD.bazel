@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "finds",
+    deps = [
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "finds_test",
+    size = "small",
+    crate = ":finds",
+)

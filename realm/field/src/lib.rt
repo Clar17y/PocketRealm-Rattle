@@ -100,9 +100,14 @@ pub fn represented_age(ms: u64) -> u64
 }
 
 #[total]
-fn elapsed(start: u64, now: u64) -> Result<u64, &'static str> {
+fn raw_age(start: u64, now: u64) -> Result<u64, &'static str> {
     if start < FIRST || start > now || now >= END { return Err("CLOCK_RANGE"); }
-    let age = now - start;
+    Ok(now - start)
+}
+
+#[total]
+fn elapsed(start: u64, now: u64) -> Result<u64, &'static str> {
+    let age = raw_age(start, now)?;
     if age > MAX_ELAPSED { return Err("CLOCK_RANGE"); }
     Ok(age)
 }
@@ -121,8 +126,31 @@ fn fp(n: u32) -> MaybeNan<f64> {
     FloatCast::cast(n)
 }
 
-// Zero means never discovered. Otherwise keep fractional hours right up
-// to the final truncation, as in calculateNodeDecay.
+// Keep fractional hours right up to the final truncation, as in calculateNodeDecay.
+#[total]
+fn decay_target(age: u64) -> u32 {
+    let ms: MaybeNan<f64> = FloatCast::cast(age);
+    let hours = ms / fp(3_600_000);
+    FloatCast::cast(hours * (fp(65) / fp(100)))
+}
+
+#[total]
+fn validate_node(node: &Node, target: u32) -> Result<(), &'static str> {
+    if node.remaining > CAPACITY || node.decayed > CAPACITY - node.remaining {
+        return Err("INVALID_STATE");
+    }
+    if node.decayed > target { return Err("CLOCK_RANGE"); }
+    Ok(())
+}
+
+#[total]
+fn checked_one(node: Node, at: u64, now: u64) -> Result<u32, &'static str> {
+    let target = decay_target(represented_age(raw_age(at, now)?));
+    validate_node(&node, target)?;
+    Ok(target)
+}
+
+// Only the starter nodes use zero to mean never discovered.
 #[total]
 fn checked_decay(f: &Field, now: u64) -> Result<u32, &'static str> {
     if f.zone > 1 || f.previous > NO_RETURN || (f.previous == NO_RETURN && f.zone != 0)
@@ -136,18 +164,14 @@ fn checked_decay(f: &Field, now: u64) -> Result<u32, &'static str> {
         0
     } else {
         if f.zone == f.previous { return Err("INVALID_STATE"); }
-        let ms: MaybeNan<f64> = FloatCast::cast(elapsed(f.discovered_at, now)?);
-        let hours = ms / fp(3_600_000);
-        FloatCast::cast(hours * (fp(65) / fp(100)))
+        decay_target(elapsed(f.discovered_at, now)?)
     };
     let nodes: &[Node] = &f.nodes;
     for node in nodes {
-        if node.remaining > CAPACITY || node.decayed > CAPACITY - node.remaining
-            || (f.discovered_at == 0 && (node.remaining != 0 || node.decayed != 0))
-        {
+        if f.discovered_at == 0 && (node.remaining != 0 || node.decayed != 0) {
             return Err("INVALID_STATE");
         }
-        if node.decayed > target { return Err("CLOCK_RANGE"); }
+        validate_node(node, target)?;
     }
     let skills: &[Skill] = &f.skills;
     for skill in skills {
@@ -180,6 +204,13 @@ pub fn available(f: &Field, now: u64, index: u32) -> Result<u32, &'static str> {
     let target = checked_decay(f, now)?;
     if index >= 3 { return Err("INVALID_NODE"); }
     Ok(capacity(f.nodes[index as usize], target))
+}
+
+/// Read a separate deposit using its original discovery timestamp.
+#[total]
+pub fn available_one(node: Node, at: u64, now: u64) -> Result<u32, &'static str> {
+    let target = checked_one(node, at, now)?;
+    Ok(capacity(node, target))
 }
 
 /// Cost, new location and return destination for the two-zone route.
@@ -281,10 +312,38 @@ pub fn gather(
     if recovering { return Err("IS_RECOVERING"); }
     if index >= 3 { return Err("INVALID_NODE"); }
     let i = index as usize;
+    let (mut change, updated) = gather_batch(f, now, i, f.nodes[i], target, offer, champion)?;
+    change.field.nodes[i] = updated;
+    validate(&change.field, now)?;
+    Ok(change)
+}
+
+/// The host supplies a projected field and the deposit's original timestamp.
+/// On commit, replace just that deposit or remove it if remaining is zero.
+#[total]
+pub fn gather_one(
+    f: &Field, now: u64, index: u32, node: Node, at: u64, offer: u32, champion: bool, recovering: bool,
+) -> Result<(Change, Node), &'static str> {
+    validate(f, now)?;
+    let target = checked_one(node, at, now)?;
+    if recovering { return Err("IS_RECOVERING"); }
+    if index >= 3 { return Err("INVALID_NODE"); }
+    let (change, updated) = gather_batch(f, now, index as usize, node, target, offer, champion)?;
+    validate(&change.field, now)?;
+    validate_node(&updated, target)?;
+    Ok((change, updated))
+}
+
+#[total]
+fn gather_batch(
+    f: &Field, now: u64, i: usize, node: Node, target: u32, offer: u32, champion: bool,
+) -> Result<(Change, Node), &'static str>
+    requires slot { i < 3 }
+{
     // Zero stored units denote an absent row. Elapsed decay may instead
     // exhaust a still-present node between visits.
-    if f.nodes[i].remaining == 0 { return Err("NOT_FOUND"); }
-    let remaining = capacity(f.nodes[i], target);
+    if node.remaining == 0 { return Err("NOT_FOUND"); }
+    let remaining = capacity(node, target);
     if remaining == 0 { return Err("NODE_DEPLETED"); }
     if offer < 30 || offer > 95_040 { return Err("INVALID_TURNS"); }
     if f.zone != 1 { return Err("WRONG_ZONE"); }
@@ -306,16 +365,15 @@ pub fn gather(
     }
 
     let (mut next, updated, skill_xp, character_xp) = award(*f, now, skill, before, 1, plan.actions * 5)?;
-    next.nodes[i] = Node { remaining: plan.remaining, decayed: target };
     next.stock[i] = material as u32;
     next.stock[i + 3] = bonus as u32;
     next.seed = seed;
     next.skills[i] = updated;
-    validate(&next, now)?;
-    Ok(Change {
+    let change = Change {
         field: next, spent: plan.spent as u32, actions: plan.actions,
         yielded: plan.quantity, gems, skill_xp, character_xp, earned: 0,
-    })
+    };
+    Ok((change, Node { remaining: plan.remaining, decayed: target }))
 }
 
 /// Return remaining stock, new gold and earnings for a common backpack stack.

@@ -6,7 +6,7 @@ import {pinned, shared, stub} from '../../inventory/pinned.mjs';
 process.env.GIT_NO_LAZY_FETCH = '1';
 process.env.GIT_ALLOW_PROTOCOL = 'none';
 const {converter, damage, runTemplateCombat} = await import('../../measure/combat.mjs');
-const {applyMobPrefix, keys} = await import('../../prefixes/game.mjs');
+const {applyEncounterRoleModifiers, applyMobPrefix, keys} = await import('../../prefixes/game.mjs');
 const source = pinned(fileURLToPath(new URL('../../game/', import.meta.url)), {
   shared,
   actions: ['packages/shared/src/constants/combatActionDefinitions.ts',
@@ -61,9 +61,7 @@ function adventurer(hp, stamina, mana, level) {
   };
 }
 
-export function fight(mob, prefix, hp, stamina, mana, level, enemy, seed) {
-  const player = adventurer(hp, stamina, mana, level);
-  const scaled = applyMobPrefix(mobs[mob], keys[prefix]);
+function combat(player, scaled, enemy, seed) {
   const opponent = converter.mobToTemplateCombatant({...scaled, currentHp:enemy || scaled.hp});
   const original = Math.random;
   let used = 0, result;
@@ -79,13 +77,28 @@ export function fight(mob, prefix, hp, stamina, mana, level, enemy, seed) {
   }
 
   const {outcome, totalRounds, log} = result;
-  const finalHp = result.combatantAHpRemaining;
-  const finalEnemy = result.combatantBHpRemaining;
-  const finalStamina = Math.floor(result.combatantAStaminaRemaining);
-  const finalMana = Math.floor(result.combatantAManaRemaining);
   const first = log.find(entry => entry.combatantAAction).actor === 'combatantA';
   const out = [{victory:1, defeat:2, draw:3}[outcome], totalRounds, used, seed,
-    finalHp, finalStamina, finalMana, finalEnemy, scaled.hp, scaled.xpReward, Number(first)];
+    result.combatantAHpRemaining, result.combatantAStaminaRemaining, result.combatantAManaRemaining,
+    result.combatantBHpRemaining, scaled.hp, scaled.xpReward, Number(first)];
+  return {out, log};
+}
+
+export function ambushFight(mob, prefix, elite, hp, stamina, mana, level, seed) {
+  const player = adventurer(hp, stamina, mana, level);
+  const prefixed = applyMobPrefix(mobs[mob], keys[prefix]);
+  const scaled = applyEncounterRoleModifiers(prefixed, elite ? 'elite' : 'trash');
+  return combat(player, scaled, scaled.hp, seed).out;
+}
+
+export function fight(mob, prefix, hp, stamina, mana, level, enemy, seed) {
+  const player = adventurer(hp, stamina, mana, level);
+  const scaled = applyMobPrefix(mobs[mob], keys[prefix]);
+  const {out, log} = combat(player, scaled, enemy, seed);
+  // Only direct hunts persist integer pools at the end of this fight.
+  out[5] = Math.floor(out[5]);
+  out[6] = Math.floor(out[6]);
+  const [, totalRounds, , , finalHp, finalStamina, finalMana, finalEnemy] = out;
 
   // Every action carries both resolved IDs, even when the second actor dies.
   // Accumulate full damage across hits and the separate defeat message.

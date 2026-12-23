@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.dens.crate.given as given
+from native.List use length
+
+abbrev pub assign-size {𝓁} : given.assign-size-type {𝓁}
+assign-size _ _ slots = length slots.old
+
+abbrev pub populate-size {𝓁} : given.populate-size-type {𝓁}
+populate-size _ _ _ slots = length slots.old

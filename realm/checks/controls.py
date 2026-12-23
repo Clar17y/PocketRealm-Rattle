@@ -75,6 +75,8 @@ def shop_goals(name):
 
 
 COMBAT_FAULTS = {
+    "elite-hp": ("promote", "promoted(foe.hp, 160, 1)", "promoted(foe.hp, 150, 1)"),
+    "elite-xp": ("promote", "promoted(foe.xp, 140, 1)", "promoted(foe.xp, 130, 1)"),
     "wrong-stream": ("next", "1_013_904_223", "1_013_904_224"),
     "weaker-light": ("light", "fp(6)", "fp(5)"),
     "unguarded": ("guarded", "fp(35)", "fp(0)"),
@@ -86,7 +88,8 @@ COMBAT_ALTERNATE = ("exchange", "one >= target", "target <= one")
 
 
 def combat_goals(name):
-    names = {"wrong-stream": ["step"], "early-defend": ["action", "stamina"],
+    names = {"elite-hp": ["hp"], "elite-xp": ["xp"],
+             "wrong-stream": ["step"], "early-defend": ["action", "stamina"],
              "posthumous-hit": ["lethal_player", "lethal_mob"]}
     expected = ["returns-clause-" + key for key in names.get(name, ["exact"])]
     return expected, expected if name == "wrong-stream" else []
@@ -112,6 +115,43 @@ def check_hunts():
     verify("realm/spoils", "spoils", LOOT_FAULTS, LOOT_ALTERNATE, loot_goals)
 
 
+JOURNEY_CONTROLS = {
+    "trail": (("advance", "tier == unlocked(progress)", "unlocked(progress) == tier"), {
+        "early-tier": ("unlocked", "progress < 7_500", "progress < 7_499", "exact"),
+        "paused-tier-credit": ("advance", "tier == unlocked(progress)", "tier <= unlocked(progress)", "exact"),
+        "missed-refund": ("refund", "after_payment + ((offered - spent) as u64)", "after_payment", "balance"),
+        "early-exit": ("finish_exits", "after >= FULL", "after >= FULL - 1", "exact"),
+        "premature-exit-roll": ("exit", "progress < 12_000", "progress < 11_999", "early"),
+    }),
+    "dens": (("half", "word < 2_147_483_648", "word <= 2_147_483_647"), {
+        "boars-too-soon": ("pick_family", "tier == 1", "tier == 0", "gated"),
+        "upper-as-lower": ("half", "word < 2_147_483_648", "word <= 2_147_483_648", "upper"),
+        "no-fallback": ("member", "else { 8 }", "else { 9 }", "fallback"),
+        "repeat-cache": ("cache_family", "(pick_family(4, word), word)", "(pick_family(4, word), seed)", "one_draw"),
+    }),
+    "finds": (("recipe", "family == 2", "2 == family"), {
+        "wrong-family": ("recipe", "family + 1", "1", "singleton"),
+        "wrong-boar": ("recipe", "3 + index(1, word)", "3", "boars"),
+        "half-soulbound": ("soulbound", "cast(100u32)", "cast(200u32)", "exact"),
+        "no-legendary": ("rarity", "else { 5 }", "else { 4 }", "legendary"),
+    }),
+}
+
+
+def check_journeys():
+    for crate, (alternate, changes) in JOURNEY_CONTROLS.items():
+        faults = {name: change[:3] for name, change in changes.items()}
+
+        def expected(name):
+            goals = ["returns-clause-" + changes[name][3]]
+            if name in ("upper-as-lower", "no-legendary"):
+                goals.append("returns-clause-exact")
+            return goals, [] if name in ("early-tier", "boars-too-soon", "no-fallback",
+                                          "wrong-boar", "half-soulbound", "no-legendary") else goals
+
+        verify("realm/" + crate, crate, faults, alternate, expected)
+
+
 def verify(source, target, faults, alternate, expected):
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
@@ -127,3 +167,4 @@ if __name__ == "__main__":
     verify("realm/field", "field", FIELD_FAULTS, FIELD_ALTERNATE, field_goals)
     verify("realm/workshop", "workshop", SHOP_FAULTS, SHOP_ALTERNATE, shop_goals)
     check_hunts()
+    check_journeys()

@@ -1,0 +1,15 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+
+abbrev pub unlocked : ℕ → ℕ
+unlocked progress = cond (ltb progress 7500) 1
+    (cond (ltb progress 15000) 2 (cond (ltb progress 22500) 3 4))
+
+abbrev pub advance : ℕ → ℕ → ℕ → ℕ
+advance progress tier spent =
+    min 30000 (cond (eqb tier (unlocked progress)) (progress + spent) progress)
+
+abbrev pub finish_exits : ℕ → ℕ → ℕ → ℕ
+finish_exits before after exits =
+    cond (ltb before 30000) (cond (ltb after 30000) exits 3) exits

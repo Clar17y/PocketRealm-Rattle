@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+-- Each of the two possible slots has exactly half the generator words.
+abbrev pub half : ℕ → ℕ
+half word = cond (ltb word 2147483648) 0 1

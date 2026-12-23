@@ -1,7 +1,8 @@
 #![dialect(Rust)]
 
 use super::{
-    Change, Field, Node, Skill, available, gather, level, new_field, sell, travel, validate,
+    Change, Field, Node, Skill, available, available_one, gather, gather_one, level, new_field, sell,
+    travel, validate,
 };
 
 const NOW: u64 = 1_700_000_000_000;
@@ -129,6 +130,119 @@ fn fractional_hours_and_incremental_decay_only_on_selected_node() {
 }
 
 #[test]
+fn same_material_deposits_weather_and_run_out_independently() {
+    let mut f = forest();
+    f.discovered_at = NOW - super::represented_age(YEAR + 1);
+    assert_eq!(available(&f, NOW, 0), Ok(0));
+    let older = Node { remaining: 15, decayed: 0 };
+    let fresh = Node { remaining: 23, decayed: 0 };
+    let at = NOW - 10_800_000;
+    let (first, left) = gather_one(&f, NOW, 0, older, at, 89, false, false).unwrap();
+    assert_eq!((first.actions, first.spent, first.yielded), (2, 60, 2));
+    assert_eq!(left, Node { remaining: 12, decayed: 1 });
+    assert_eq!(available_one(left, at, NOW), Ok(12));
+    assert_eq!(available_one(fresh, NOW, NOW), Ok(23));
+    // Replaying an uncommitted request produces the same proposal, including draws.
+    assert_eq!(gather_one(&f, NOW, 0, older, at, 89, false, false), Ok((first, left)));
+
+    let later = NOW + 3_600_000;
+    assert_eq!(available_one(left, at, later), Ok(11));
+    let (last, empty) = gather_one(&first.field, later, 0, left, at, 95_040, false, false).unwrap();
+    assert_eq!((last.actions, last.spent, last.yielded), (11, 330, 11));
+    assert_eq!(empty, Node { remaining: 0, decayed: 2 });
+    assert_eq!(available_one(empty, at, later), Ok(0));
+    assert_eq!(gather_one(&last.field, later, 0, empty, at, 30, false, false), Err("NOT_FOUND"));
+    let (next, other) = gather_one(&last.field, later, 0, fresh, NOW, 30, false, false).unwrap();
+    assert_eq!(other, Node { remaining: 22, decayed: 0 });
+    assert_eq!(next.field.stock[0], 14);
+    assert_eq!(next.field.nodes, f.nodes);
+    assert_eq!(next.field.discovered_at, f.discovered_at);
+}
+
+#[test]
+fn simultaneous_finds_share_skill_and_draws_across_window_reset() {
+    let mut f = forest();
+    f.skills[1].xp = 75;
+    f.skills[1].window = 10_000;
+    let at = NOW + WINDOW - 1;
+    let twin = Node { remaining: 15, decayed: 0 };
+    let (capped, first) = gather_one(&f, at, 1, twin, at, 30, false, false).unwrap();
+    assert_eq!((capped.skill_xp, first.remaining), (0, 14));
+    let (reset, second) = gather_one(&capped.field, at + 1, 1, twin, at, 30, false, false).unwrap();
+    assert_eq!(second.remaining, 14);
+    assert_eq!(reset.field.seed, 71_072_467);
+    assert_eq!(reset.field.skills[1], Skill { xp: 80, window: 5, reset_at: at + 1, points: 1 });
+    let (active, left) = gather_one(&reset.field, at + 1, 1, first, at, 329, true, false).unwrap();
+    assert_eq!((active.actions, active.spent, active.yielded), (10, 300, 12));
+    assert_eq!((left.remaining, available_one(second, at, at + 1)), (2, Ok(14)));
+    assert_eq!(active.field.stock[1], 14);
+    assert_eq!(active.field.nodes, f.nodes);
+    assert_eq!(active.field.discovered_at, NOW);
+}
+
+#[test]
+fn separate_deposits_match_starter_awards_without_writing_starter_slots() {
+    let f = forest();
+    let now = NOW + 5_538_462;
+    for index in 0..3u32 {
+        for champion in [false, true] {
+            let i = index as usize;
+            let mut expected = batch(&f, now, index, 95_040, champion);
+            let depleted = expected.field.nodes[i];
+            assert_eq!(depleted, Node { remaining: 0, decayed: 1 });
+            expected.field.nodes = f.nodes;
+            let result = gather_one(&f, now, index, f.nodes[i], NOW, 95_040, champion, false);
+            assert_eq!(result, Ok((expected, depleted)));
+        }
+    }
+}
+
+#[test]
+fn separate_deposit_dates_and_capacity_bounds() {
+    let f = forest();
+    let full = Node { remaining: 80, decayed: 0 };
+    let at = NOW - 443_076_923;
+    assert_eq!(available_one(full, at, NOW), Ok(1));
+    let (_, last) = gather_one(&f, NOW, 2, full, at, 95_040, true, false).unwrap();
+    assert_eq!(last, Node { remaining: 0, decayed: 79 });
+    let weathered = Node { remaining: 0, decayed: 80 };
+    assert_eq!(available_one(weathered, at, NOW), Err("CLOCK_RANGE"));
+    assert_eq!(available_one(weathered, at - 1, NOW), Ok(0));
+    for date in [at - 1, NOW - YEAR, NOW - YEAR - 1, super::FIRST] {
+        assert_eq!(available_one(full, date, NOW), Ok(0));
+        assert_eq!(gather_one(&f, NOW, 2, full, date, 0, false, false), Err("NODE_DEPLETED"));
+    }
+    for date in [0, super::FIRST - 1, NOW + 1, u64::MAX] {
+        assert_eq!(available_one(full, date, NOW), Err("CLOCK_RANGE"));
+        assert_eq!(gather_one(&f, NOW, 2, full, date, 30, false, false), Err("CLOCK_RANGE"));
+    }
+    assert_eq!(available_one(full, NOW, super::END), Err("CLOCK_RANGE"));
+    assert_eq!(available_one(last, NOW, NOW), Err("CLOCK_RANGE"));
+    for bad in [Node { remaining: 81, decayed: 0 }, Node { remaining: 79, decayed: 2 }] {
+        assert_eq!(available_one(bad, NOW, NOW), Err("INVALID_STATE"));
+        assert_eq!(gather_one(&f, NOW, 0, bad, NOW, 30, false, false), Err("INVALID_STATE"));
+    }
+}
+
+#[test]
+fn separate_deposits_keep_gather_error_precedence() {
+    let f = forest();
+    let node = Node { remaining: 15, decayed: 0 };
+    let town = travel(&f, NOW, 0, false).unwrap().field;
+    let empty = Node { remaining: 0, decayed: 0 };
+    assert_eq!(gather_one(&town, NOW, 3, empty, NOW, 0, false, true), Err("IS_RECOVERING"));
+    assert_eq!(gather_one(&town, NOW, 3, empty, NOW, 0, false, false), Err("INVALID_NODE"));
+    assert_eq!(gather_one(&town, NOW, 0, empty, NOW, 0, false, false), Err("NOT_FOUND"));
+    for offer in [29, 95_041] {
+        assert_eq!(gather_one(&town, NOW, 0, node, NOW, offer, false, false), Err("INVALID_TURNS"));
+    }
+    assert_eq!(gather_one(&town, NOW, 0, node, NOW, 30, false, false), Err("WRONG_ZONE"));
+    let mut bad = f;
+    bad.nodes[2].remaining = 81;
+    assert_eq!(gather_one(&bad, NOW, 0, node, NOW, 30, false, true), Err("INVALID_STATE"));
+}
+
+#[test]
 fn window_efficiency_reset_boundary_and_independent_clocks() {
     let mut f = forest();
     f.skills[1].window = 5_000;
@@ -226,6 +340,7 @@ fn refused_batch(f: &Field, error: &'static str) {
     let snapshot = *f;
     validate(f, NOW).unwrap();
     assert_eq!(gather(f, NOW, 0, 30, false, false), Err(error));
+    assert_eq!(gather_one(f, NOW, 0, f.nodes[0], NOW, 30, false, false), Err(error));
     assert_eq!(*f, snapshot);
 }
 

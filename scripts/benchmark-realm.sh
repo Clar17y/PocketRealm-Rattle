@@ -12,21 +12,16 @@ for run in timing repeat; do
         bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/$run.json"
 done
 python3 -B realm/results/check.py --timings "$out"
-mkdir -p "$out/field"
-for run in timing repeat; do
-    taskset -c "${REALM_CPUS:-14,15}" python3 -B realm/checks/field_bench.py \
-        bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/field/$run.json"
-done
-python3 -B realm/field/results/check.py --timings "$out/field"
-mkdir -p "$out/workshop"
-for run in timing repeat; do
-    taskset -c "${REALM_CPUS:-14,15}" python3 -B realm/checks/work_bench.py \
-        bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/workshop/$run.json"
-done
-python3 -B realm/workshop/results/check.py --timings "$out/workshop"
-mkdir -p "$out/wilds"
-for run in timing repeat; do
-    taskset -c "${REALM_CPUS:-14,15}" python3 -B realm/checks/hunt_bench.py \
-        bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/wilds/$run.json"
-done
-python3 -B realm/wilds/results/check.py --timings "$out/wilds"
+measure_campaign() {
+    local area=$1 driver=$2 run
+    mkdir -p "$out/$area"
+    for run in timing repeat; do
+        taskset -c "${REALM_CPUS:-14,15}" python3 -B "realm/checks/$driver.py" \
+            bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/$area/$run.json"
+    done
+    python3 -B "realm/$area/results/check.py" --timings "$out/$area"
+}
+measure_campaign field field_bench
+measure_campaign workshop work_bench
+measure_campaign wilds hunt_bench
+measure_campaign trail journey_bench

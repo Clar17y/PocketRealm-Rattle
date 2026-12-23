@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "dens",
+    deps = [
+        "//prefixes:prefixes",
+        "//realm/wilds:wilds",
+        "//roles:roles",
+        "//spawns:spawns",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "dens_test",
+    size = "small",
+    crate = ":dens",
+)

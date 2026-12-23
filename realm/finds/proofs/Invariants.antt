@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌≤◌
+from std.Path use ◌≡◌
+from Rattle.finds.crate.given use materials-given
+
+abbrev pub materials {𝓁} : materials-given {𝓁, _}
+materials = record {
+  loop-drawn = λ now.
+    (now.ruby + now.resin + now.amber ≡ now.drawn) × (now.drawn ≤ now.count);
+  loop-drawn-measure = λ now. now.count - now.drawn;
+}

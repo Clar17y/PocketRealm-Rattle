@@ -1,0 +1,243 @@
+//! A journey uses one revision and one private proposal. Pay for the full
+//! request before rolling. Settle caches only after resolving the events.
+use crate::hunt::{self, Hunt};
+use crate::state::{Game, Outcome, Receipt};
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Clone)]
+pub struct Spot {
+    pub id: u32,
+    pub kind: u32,
+    pub at: u64,
+    pub node: field::Node,
+}
+
+#[derive(Clone)]
+pub struct Den {
+    pub id: u32,
+    pub at: u64,
+    pub site: dens::Site,
+}
+
+#[derive(Clone)]
+pub struct Event {
+    pub turn: u32,
+    pub kind: u32,
+    pub data: [u32; 6],
+}
+
+#[derive(Clone)]
+pub struct Report {
+    pub at: u64,
+    pub offered: u32,
+    pub spent: u32,
+    pub tier: u32,
+    pub before: u32,
+    pub prior_exits: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+    pub lost: u32,
+    pub start_hp: u32,
+    pub end_hp: u32,
+    pub drops: [u32; 12],
+    pub events: Vec<Event>,
+}
+
+#[derive(Clone)]
+pub struct Journey {
+    pub progress: u32,
+    pub exits: u32,
+    pub next_id: u32,
+    pub gear: [u32; 20],
+    pub nodes: Vec<Spot>,
+    pub sites: Vec<Den>,
+    pub last: Report,
+}
+
+impl Journey {
+    fn allocate(&mut self) -> Outcome<u32> {
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or("CAMPAIGN_LIMIT")?;
+        Ok(id)
+    }
+
+    fn record(&mut self, turn: u32, kind: u32, data: [u32; 6]) {
+        self.last.events.push(Event { turn, kind, data });
+    }
+
+    fn discover(&mut self, turn: u32, exits: u32, automatic: u32) {
+        if exits != self.exits {
+            self.record(turn, 5, [exits ^ self.exits, automatic, 0, 0, 0, 0]);
+            self.exits = exits;
+        }
+    }
+
+    fn finds(&mut self, turn: u32, mask: u32, zone: &mut field::Field) -> Outcome<()> {
+        if mask & 2 != 0 {
+            let site = dens::discover(self.last.tier, zone.seed)?;
+            zone.seed = site.seed;
+            let id = self.allocate()?;
+            self.sites.push(Den { id, at:self.last.at, site });
+            self.record(turn, 2, [id, site.family, site.size, site.count, 0, 0]);
+        }
+        if mask & 4 != 0 {
+            let (kind, remaining, seed) = trail::node(zone.seed);
+            zone.seed = seed;
+            let id = self.allocate()?;
+            let node = field::Node { remaining, decayed:0 };
+            self.nodes.push(Spot { id, kind, at:self.last.at, node });
+            self.record(turn, 3, [id, kind, remaining, 0, 0, 0]);
+        }
+        if mask & 8 != 0 {
+            let (family, seed) = dens::cache_family(zone.seed);
+            zone.seed = seed;
+            self.record(turn, 4, [family, 0, 0, 0, 0, 0]);
+        }
+        if mask & 16 != 0 {
+            let (exits, seed) = trail::exit(self.last.before, self.exits, zone.seed);
+            self.discover(turn, exits, 0);
+            zone.seed = seed;
+        }
+        if mask & 32 != 0 {
+            let (code, seed) = finds::event(zone.seed);
+            zone.seed = seed;
+            self.record(turn, 6, [code, 0, 0, 0, 0, 0]);
+        }
+        Ok(())
+    }
+
+    fn caches(&mut self, shop: &mut workshop::Shop, champion: bool, zone: &mut field::Field) -> Outcome<()> {
+        for entry in &mut self.last.events {
+            if entry.kind != 4 { continue; }
+            let family = entry.data[0];
+            let c = finds::open(family, champion, zone.seed)?;
+            zone.seed = c.seed;
+            for i in 0..3 {
+                hunt::deposit(&mut shop.stock[4+i], c.gems[i])?;
+            }
+            if c.gear != 0 {
+                let i = (c.gear - 1) * 5 + c.rarity - 1;
+                hunt::deposit(&mut self.gear[i as usize], 1)?;
+            }
+            entry.data = [family, c.gems[0], c.gems[1], c.gems[2], c.gear, c.rarity];
+        }
+        Ok(())
+    }
+}
+
+// The role, combat attributes and pool rates use the departure snapshot.
+// Only XP awards use the changing skill level within this trip.
+struct Party {
+    hp: u32,
+    stamina: MaybeNan<f64>,
+    mana: MaybeNan<f64>,
+    level: u32,
+}
+
+impl Party {
+    fn ambush(
+        &mut self, g: &mut Game, trip: &mut Journey, h: &mut Hunt,
+        shop: &mut workshop::Shop, turn: u32,
+    ) -> Outcome<bool> {
+        let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
+        let (f, energy, magic) = wilds::ambush(mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed)?;
+        self.stamina = energy;
+        self.mana = magic;
+        h.entries[mob as usize].seen |= 1 << prefix;
+        let result = if f.outcome == 1 {
+            self.hp = f.hp;
+            let (items, skill, character) = hunt::victory(&mut g.field, h, shop, mob, prefix, &f, trip.last.at)?;
+            trip.last.skill_xp += skill;
+            trip.last.character_xp += character;
+            for i in 0..12 { trip.last.drops[i] += items[i]; }
+            1
+        } else {
+            let loss = hunt::defeat(&mut g.field, &mut g.hero, &mut h.entries[mob as usize], mob, &f, trip.last.at);
+            self.hp = loss.hp;
+            trip.last.lost = loss.lost;
+            trip.last.spent = turn;
+            2 + loss.outcome
+        };
+        trip.record(turn, 1, [mob, prefix, elite, result, f.rounds, self.hp]);
+        Ok(result == 1)
+    }
+}
+
+pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
+    if g.hero.recovery > 0 { return Err("IS_RECOVERING"); }
+    if g.field.zone != 1 { return Err("WRONG_ZONE"); }
+    if offer < 100 || offer > 2_500 { return Err("INVALID_TURNS"); }
+    let champion = g.hero.champion_until > now;
+    let v = camp::view(&g.hero, now)?;
+    let (before, prior_exits) = g.journey.as_ref().map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
+    if tier == 0 || tier > trail::unlocked(before) { return Err("INVALID_TIER"); }
+    g.hero = camp::charge(&g.hero, now, offer)?.player;
+    let tape = trail::roll(before, prior_exits, champion, offer, g.field.seed)?;
+    g.field.seed = tape.seed;
+
+    let last = Report {
+        at:now, offered:offer, spent:offer, tier, before, prior_exits,
+        skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
+        drops:[0; 12], events:Vec::new(),
+    };
+    let mut trip = match g.journey.take() {
+        Some(mut j) => { j.last = last; j }
+        None => Journey {
+            progress:0, exits:0, next_id:3, gear:[0; 20],
+            nodes:Vec::new(), sites:Vec::new(), last,
+        },
+    };
+    let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
+    let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
+    let mut party = Party {
+        hp:v.hp, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana), level:g.hero.melee,
+    };
+    for (i, &mask) in tape.masks.iter().enumerate() {
+        if mask == 0 { continue; }
+        let turn = i as u32 + 1;
+        if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn)? {
+            break;
+        }
+        trip.finds(turn, mask, &mut g.field)?;
+    }
+    trip.last.end_hp = party.hp;
+    trip.progress = trail::advance(before, tier, trip.last.spent);
+    trip.discover(offer, trail::finish_exits(before, trip.progress, trip.exits), 1);
+    trip.caches(&mut shop, champion, &mut g.field)?;
+
+    // At this one fixed instant the refund is smaller than the posted
+    // charge, so it cannot hit the cap or discard a fractional carry.
+    if g.hero.turns > 95_040 || trip.last.spent == 0 || trip.last.spent > offer {
+        return Err("INVALID_STATE");
+    }
+    g.hero.turns = trail::refund(g.hero.turns, offer, trip.last.spent);
+    g.hero.melee = field::level(h.melee.xp);
+    g.hero.hp = party.hp;
+    g.hero.stamina = FloatCast::cast(party.stamina);
+    g.hero.mana = FloatCast::cast(party.mana);
+    g.hero.hp_at = now;
+    g.hero.stamina_at = now;
+    g.hero.mana_at = now;
+    g.shop = Some(shop);
+    g.hunt = Some(h);
+    g.journey = Some(trip);
+    Ok(())
+}
+
+pub fn gather(g: &mut Game, now: u64, id: u32, offer: u32) -> Outcome<Receipt> {
+    let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
+    let i = j.nodes.iter().position(|spot| spot.id == id).ok_or("NOT_FOUND")?;
+    let spot = &j.nodes[i];
+    let kind = spot.kind;
+    let (update, node) = field::gather_one(&g.field, now, kind, spot.node, spot.at,
+                                           offer, g.hero.champion_until > now, g.hero.recovery > 0)?;
+    g.hero = camp::charge(&g.hero, now, update.spent)?.player;
+    if node.remaining == 0 {
+        j.nodes.remove(i);
+    } else {
+        j.nodes[i].node = node;
+    }
+    g.field = update.field;
+    Ok(Receipt::Gather(kind, update))
+}

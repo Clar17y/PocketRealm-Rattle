@@ -55,7 +55,7 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .journey {padding:16px; background:linear-gradient(110deg,#30291c,#1c1c15); border-color:#826438}
 .journey img,.entry img,.balance img {width:54px; image-rendering:pixelated}
 .journey h2 {margin-top:3px}
-.journey form,.journey a,.entry form,.entry strong {margin-left:auto}
+.journey form,.journey>.primary,.entry form,.entry strong {margin-left:auto}
 .journey button,.entry button {margin-right:0}
 .entry {border-top:1px solid var(--edge); padding:16px 0}
 .entry:last-child {padding-bottom:0}
@@ -138,6 +138,30 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .drop img {width:32px; height:32px}
 .continue {flex-wrap:wrap; margin:16px 0 24px; row-gap:4px}
 .continue a:not(.primary) {padding:10px 0}
+.scout {--bar:#92b975; background:linear-gradient(140deg,#25291e,var(--surface) 55%)}
+.scout .row {gap:8px; flex-wrap:wrap}
+.scout .row b,.milestones,.discoveries {font-variant-numeric:tabular-nums}
+.scout .track {margin:14px 0 8px}
+.milestones {display:grid; grid-template-columns:repeat(4,1fr); font-size:.85rem; color:var(--muted)}
+.milestones span {padding-left:8px; border-left:1px solid var(--edge)}
+.milestones .open {color:#cce3a7; border-color:var(--bar)}
+.scout form {display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap}
+.scout label {flex:1 1 8rem; margin:0 0 4px; min-width:0}
+.scout input[type=number] {max-width:none}
+.scout button {margin-right:0}
+.borders,.discoveries li {border-top:1px solid var(--edge); padding-top:16px}
+.borders {margin-top:20px}
+.borders p,.sites .log,.sites>p {margin-bottom:0}
+.sites {margin-top:18px}
+.sites h3 {margin-bottom:8px}
+.sites details p {margin:0 0 6px 12px}
+.sites details[open] {padding-bottom:10px}
+.sites details:target {border-color:var(--accent)}
+.discoveries {list-style:none; padding:0; margin-bottom:0}
+.discoveries li {display:grid; grid-template-columns:50px minmax(0,1fr); gap:14px; margin-top:16px}
+.discoveries li>img {width:100%; image-rendering:pixelated}
+.discoveries h3 {margin:4px 0}
+.discoveries p {font-size:.92rem; margin:4px 0 0}
 footer.wrap {text-align:center; color:#a29887; padding:38px 0; font-size:.78rem}
 footer span {color:var(--accent); margin:0 7px}
 @media(max-width:960px) {
@@ -171,7 +195,11 @@ footer span {color:var(--accent); margin:0 7px}
 @media(max-width:560px), (min-width:761px) and (max-width:960px) {
   .journey,.entry {gap:12px}
   .journey form,.journey button,.entry form,.entry input {width:100%}
-  .journey a {width:100%; margin-right:0; text-align:center}
+  .journey>.primary,.scout button {width:100%; margin-right:0; text-align:center}
+  .scout,.sites {padding:18px}
+  .scout form {gap:10px}
+  .scout label {font-size:1rem}
+  .discoveries li {grid-template-columns:38px minmax(0,1fr); gap:10px}
   .ledger {padding:18px}
   .entry>img {width:44px}
   .detail {flex-basis:calc(100% - 56px)}
