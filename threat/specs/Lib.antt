@@ -1,0 +1,35 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+
+abbrev pub find : ℕ → ℕ → ℕ → List ℕ → ℕ
+find _ _ found [] = found
+find player seen found (x ∷ xs) =
+    let next = cond (ltb 0 found) found (cond (eqb x player) (seen + 1) 0) in
+    find player (seen + 1) next xs
+
+abbrev pub choose : ℕ → ℕ → ℕ → List ℕ → ℕ
+choose _ _ selected [] = selected
+choose seen best selected (x ∷ xs) =
+    let higher = ltb best x in
+    choose (seen + 1) (cond higher x best) (cond higher (seen + 1) selected) xs
+
+abbrev pub delta : ℕ → ℕ → ℕ
+delta action amount =
+    cond (eqb action 1) (2 * amount) (cond (eqb action 2) amount (cond (eqb action 3) 1000 0))
+
+abbrev pub updated : ℕ → ℕ → ℕ → ℕ → ℕ
+updated prior matched action amount =
+    prior + cond (ltb 0 matched) (delta action amount) 0
+
+abbrev pub duration : ℕ → ℕ → ℕ → ℕ → ℕ
+duration prior matched action amount =
+    cond (ltb 0 matched) (cond (eqb action 3) amount prior) prior
+
+abbrev pub ticked : ℕ → ℕ → ℕ
+ticked half duration = cond (eqb duration 1) (half - 1000) half
+
+abbrev pub priority : ℕ → ℕ → ℕ → ℕ
+priority half timer alive =
+    cond (ltb 0 alive) (1 + half + cond (ltb 0 timer) 17179869184 0) 0
