@@ -263,7 +263,7 @@ def synthetic():
                              games=262, submissions=542, actions=dict(hunt=132, journey=80, room=50),
                              sessions=90, gear=20, materials=100, claimed=70, discarded=30, fallback=2),
         "pack_restart": dict(passed=["legacy", "fifo", "batch", "champion", "wilderness", "identity",
-                                     "selection", "expiry", "claim_once", "rollback", "forms", "invalid"],
+                                     "selection", "expiry", "claim_once", "rollback", "forms", "boundaries", "invalid"],
                              rejected=36),
     }
 

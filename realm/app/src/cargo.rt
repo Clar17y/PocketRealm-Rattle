@@ -97,9 +97,10 @@ impl Bag {
             let id = as_u32(word()?)?;
             let at = word()?;
             let size = as_u32(word()?)?;
-            if id <= last || id >= b.next || at < 946_684_800_000 || at < last_at || at > time || size == 0 {
+            if id <= last || id >= b.next || at < 946_684_800_000 || at < last_at || size == 0 {
                 return Err(BAD_SAVE);
             }
+            if at > time { return Err("CLOCK_RANGE"); }
             let mut items = Vec::new();
             let mut stacks = [false; 18];
             for _ in 0..size {

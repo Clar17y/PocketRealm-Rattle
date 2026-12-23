@@ -11,6 +11,8 @@ from gear_compare import encode
 from gear_restart import dressed, supplies
 from hunt_bench import mouse
 from hunt_compare import compare_bytes
+from hunt_restart import patch
+from site_restart import crowded
 from journey_bench import word
 from lifecycle import (HERO, MAX_REV, NOW, error, fixture, frame, ok, preserved,
                        refused_start, reject)
@@ -491,6 +493,30 @@ def forms(binary, assets):
         reject(port, save, "/play/claim", dict(rev=MAX_REV, session=1), 409, "REVISION_LIMIT")
 
 
+def boundaries(binary, assets):
+    # A clock behind a valid save must be distinguished from corruption.
+    raw = packed(dressed(), next_id=2, sessions=[(1, NOW+1, [(18, 1)])])
+    with fixture(raw) as save:
+        refused_start(binary, assets, save, NOW, "CLOCK_RANGE")
+        with resume(binary, assets, save, NOW+1) as port:
+            storage(port, save, 1, sessions=[1])
+    # Gear removals retain an ID. A nearly full file can refuse that extra
+    # record. Release one site first, then retry and make a free return.
+    raw, site = crowded()
+    with fixture(patch(raw, {252:25})) as save:
+        with resume(binary, assets, save, NOW) as port:
+            storage(port, save, 25)
+            discard = dict(rev=37, item=19, quantity=1, stash=0)
+            reject(port, save, "/play/discard", discard, 400, "CAMPAIGN_LIMIT")
+            ok(request(port, "/play/abandon", dict(rev=37, site=site)))
+            discard["rev"] += 1
+            ok(request(port, "/play/discard", discard))
+            storage(port, save, 24)
+        with resume(binary, assets, save, NOW, ("/play/discard", discard)) as port:
+            ok(request(port, "/play/travel", dict(rev=39, destination=0)))
+            storage(port, save, 24)
+
+
 def invalid(binary, assets):
     s = dressed([[21, 0, 0]])
     s["journey"]["gear"][0] = 3
@@ -519,7 +545,7 @@ def invalid(binary, assets):
     row = (1, NOW, [(18, 1)])
     for sessions in [
         [(0, NOW, [(18, 1)])], [(3, NOW, [(18, 1)])], [row, row],
-        [(2, NOW, [(14, 1)]), row], [(1, NOW+1, [(18, 1)])],
+        [(2, NOW, [(14, 1)]), row], [(1, NOW-1, [(18, 1)]), (2, NOW-2, [(18, 1)])],
         [(1, NOW, [])], [(1, NOW, [(0, 1)])], [(1, NOW, [(39, 1)])],
         [(1, NOW, [(9, 0)])], [(1, NOW, [(14, 1_000_001)])],
         [(1, NOW, [(18, 1), (18, 2)])], [(1, NOW, [(19, 2)])],
@@ -536,7 +562,7 @@ def invalid(binary, assets):
 
 def run(binary, assets):
     groups = (legacy, fifo, batch, champion, wilderness, identity, selection, expiry,
-              claim_once, rollback, forms)
+              claim_once, rollback, forms, boundaries)
     for group in groups:
         group(binary, assets)
     rejected = invalid(binary, assets)

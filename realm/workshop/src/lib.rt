@@ -125,7 +125,7 @@ pub fn craft(
     if (cost as u64) > camp::CHAMPION_CAP || (cost as u64) > available.turns {
         return Err("INSUFFICIENT_TURNS");
     }
-    // All thirteen stacks fit the base backpack. Only the count can overflow.
+    // The caller admits the output slot. Check the stack quantity here.
     let count = (s.stock[output] as u64) + (quantity as u64);
     if count > (field::MAX_STOCK as u64) { return Err("STOCK_LIMIT"); }
     let paid = camp::charge(p, now, cost)?;
