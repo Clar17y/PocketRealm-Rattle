@@ -1,0 +1,353 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Drop)]
+pub struct Pool {
+    pub level: u32,
+    pub maximum: u32,
+    pub passive: MaybeNan<f64>,
+    pub combat: MaybeNan<f64>,
+    pub per_turn: MaybeNan<f64>,
+    pub current: u32,
+    pub recovery_cost: u32,
+    pub exit_hp: u32,
+}
+
+#[derive(Drop)]
+pub struct Rest {
+    pub used: u32,
+    pub credit: MaybeNan<f64>,
+    pub restored: MaybeNan<f64>,
+}
+
+#[total]
+fn fp_u32(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn fp_u64(n: u64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac_u32(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp_u32(n) / fp_u32(d)
+}
+
+#[total]
+fn linear(base: MaybeNan<f64>, slope: MaybeNan<f64>, level: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.linear base slope level }
+{
+    let scaled: MaybeNan<f64> = fp_u32(level) * slope;
+    base + scaled
+}
+
+#[total]
+fn compute_level(kind: u32, a: u32, b: u32, c: u32) -> u32
+    requires { kind ≤ 2 }
+    requires { a ≤ 100 }
+    requires { b ≤ 100 }
+    requires { c ≤ 100 }
+    ensures exact { result ≡ specs.level kind a b c }
+    ensures bound { result ≤ 100 }
+{
+    if kind == 1 { (a + b + c) / 3 } else { a }
+}
+
+#[total]
+fn compute_limit(kind: u32, level: u32, bonus: u32) -> u32
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    requires { bonus ≤ 65535 }
+    ensures exact { result ≡ specs.limit kind level bonus }
+    ensures bound { result ≤ 66135 }
+{
+    let base: u32 = if kind < 1 {
+        100 + 5 * level
+    } else if kind < 2 {
+        100 + 3 * level
+    } else {
+        50 + 3 * level
+    };
+    base + bonus
+}
+
+#[total]
+fn compute_passive(kind: u32, level: u32) -> MaybeNan<f64>
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    ensures exact { result ≡ specs.passive kind level }
+{
+    if kind < 1 {
+        linear(frac_u32(2, 5), frac_u32(1, 25), level)
+    } else if kind < 2 {
+        linear(fp_u32(1), frac_u32(1, 50), level)
+    } else {
+        linear(frac_u32(1, 2), frac_u32(3, 200), level)
+    }
+}
+
+#[total]
+fn compute_combat(kind: u32, level: u32) -> MaybeNan<f64>
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    ensures exact { result ≡ specs.combat kind level }
+{
+    if kind < 1 {
+        fp_u32(0)
+    } else if kind < 2 {
+        linear(fp_u32(10), frac_u32(1, 5), level)
+    } else {
+        linear(fp_u32(5), frac_u32(3, 20), level)
+    }
+}
+
+#[total]
+fn compute_heal(kind: u32, level: u32) -> MaybeNan<f64>
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    ensures exact { result ≡ specs.heal kind level }
+{
+    if kind < 1 {
+        linear(fp_u32(2), frac_u32(1, 5), level)
+    } else if kind < 2 {
+        linear(fp_u32(5), frac_u32(3, 10), level)
+    } else {
+        linear(fp_u32(3), frac_u32(1, 5), level)
+    }
+}
+
+#[total]
+fn compute_gain(elapsed: u64, rate: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.gain elapsed rate }
+{
+    let seconds: MaybeNan<f64> = fp_u64(elapsed) / fp_u64(1000);
+    let product: MaybeNan<f64> = seconds * rate;
+    FloatCast::cast(product)
+}
+
+#[total]
+fn clamp_added(stored: u32, gain: u32, cap: u32) -> u32
+    ensures exact { result ≡ min (stored + gain) cap }
+{
+    let total: u64 = (stored as u64) + (gain as u64);
+    let limit: u64 = cap as u64;
+    let clamped: u64 = if total < limit { total } else { limit };
+    clamped as u32
+}
+
+#[total]
+fn compute_current(
+    kind: u32,
+    stored: u32,
+    elapsed: u64,
+    recovering: u32,
+    rate: MaybeNan<f64>,
+    cap: u32,
+) -> u32
+    requires { kind ≤ 2 }
+    requires { recovering ≤ 1 }
+    ensures exact { result ≡ specs.current kind stored elapsed recovering rate cap }
+{
+    if kind == 0 && recovering == 1 {
+        stored
+    } else {
+        clamp_added(stored, compute_gain(elapsed, rate), cap)
+    }
+}
+
+#[total]
+fn compute_cost(kind: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.cost kind cap }
+{
+    if kind < 1 { cap } else { 0 }
+}
+
+#[total]
+fn compute_exit_hp(kind: u32, cap: u32) -> u32
+    ensures exact { result ≡ specs.exit_hp kind cap }
+{
+    if kind < 1 { cap / 4 } else { 0 }
+}
+
+#[total]
+pub fn read_pool(
+    kind: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    bonus: u32,
+    stored: u32,
+    elapsed: u64,
+    recovering: u32,
+) -> Pool
+    requires kind_bounds { kind ≤ 2 }
+    requires a_bounds { a ≤ 100 }
+    requires b_bounds { b ≤ 100 }
+    requires c_bounds { c ≤ 100 }
+    requires bonus_bounds { bonus ≤ 65535 }
+    requires stored_bounds { stored ≤ 1000000 }
+    requires elapsed_bounds { elapsed ≤ 31536000999 }
+    requires recovering_bounds { recovering ≤ 1 }
+    ensures level { result.level ≡ specs.level kind a b c }
+    ensures maximum { result.maximum ≡ specs.limit kind result.level bonus }
+    ensures passive { result.passive ≡ specs.passive kind result.level }
+    ensures combat { result.combat ≡ specs.combat kind result.level }
+    ensures per_turn { result.per_turn ≡ specs.heal kind result.level }
+    ensures current { result.current ≡ specs.current kind stored elapsed recovering result.passive result.maximum }
+    ensures recovery_cost { result.recovery_cost ≡ specs.cost kind result.maximum }
+    ensures exit_hp { result.exit_hp ≡ specs.exit_hp kind result.maximum }
+{
+    let level = compute_level(kind, a, b, c);
+    let maximum = compute_limit(kind, level, bonus);
+    let passive = compute_passive(kind, level);
+    let combat = compute_combat(kind, level);
+    let per_turn = compute_heal(kind, level);
+    let current = compute_current(kind, stored, elapsed, recovering, passive, maximum);
+    let recovery_cost = compute_cost(kind, maximum);
+    let exit_hp = compute_exit_hp(kind, maximum);
+
+    Pool {
+        level,
+        maximum,
+        passive,
+        combat,
+        per_turn,
+        current,
+        recovery_cost,
+        exit_hp,
+    }
+}
+
+#[total]
+fn compute_credit(
+    kind: u32,
+    level: u32,
+    maximum: u32,
+    current: u32,
+    turns: u32,
+    rate: MaybeNan<f64>,
+) -> MaybeNan<f64>
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    requires { current ≤ maximum }
+    requires { rate ≡ specs.heal kind level }
+    ensures exact { result ≡ specs.credit kind level maximum current turns }
+{
+    let missing: u32 = maximum - current;
+    let potential: MaybeNan<f64> = rate * fp_u32(turns);
+    let amount: MaybeNan<f64> = fp_u32(missing).min(potential);
+    if kind < 1 {
+        amount
+    } else {
+        amount.floor()
+    }
+}
+
+#[total]
+fn compute_used(
+    kind: u32,
+    level: u32,
+    turns: u32,
+    credit: MaybeNan<f64>,
+    rate: MaybeNan<f64>,
+) -> u32
+    requires { kind ≤ 2 }
+    requires { level ≤ 100 }
+    requires { rate ≡ specs.heal kind level }
+    ensures exact { result ≡ specs.used kind level turns credit }
+{
+    let ratio: MaybeNan<f64> = credit / rate;
+    let ceiled: MaybeNan<f64> = ratio.ceil();
+    let needed: u32 = FloatCast::cast(ceiled);
+    let floor_used: u32 = if 0 < turns { 1 } else { 0 };
+    if needed < floor_used { floor_used } else { needed }
+}
+
+#[total]
+fn compute_restored(maximum: u32, current: u32, credit: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.restored maximum current credit }
+{
+    let sum: MaybeNan<f64> = fp_u32(current) + credit;
+    sum.min(fp_u32(maximum))
+}
+
+#[total]
+pub fn rest(kind: u32, level: u32, maximum: u32, current: u32, turns: u32) -> Rest
+    requires kind_bounds { kind ≤ 2 }
+    requires level_bounds { level ≤ 100 }
+    requires maximum_bounds { (1 ≤ maximum) × (maximum ≤ 1000000) }
+    requires current_bounds { current ≤ maximum }
+    requires turns_bounds { turns ≤ 95042 }
+    ensures credit { result.credit ≡ specs.credit kind level maximum current turns }
+    ensures used { result.used ≡ specs.used kind level turns result.credit }
+    ensures restored { result.restored ≡ specs.restored maximum current result.credit }
+{
+    let rate = compute_heal(kind, level);
+    let credit = compute_credit(kind, level, maximum, current, turns, rate);
+    let used = compute_used(kind, level, turns, credit, rate);
+    let restored = compute_restored(maximum, current, credit);
+
+    Rest {
+        used,
+        credit,
+        restored,
+    }
+}
+
+#[total]
+fn tax_factor(rate: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.factor rate }
+{
+    fp_u32(1) - frac_u32(rate, 100)
+}
+
+#[total]
+fn compute_effective(turns: u32, rate: u32, factor: MaybeNan<f64>) -> u32
+    requires { factor ≡ specs.factor rate }
+    ensures exact { result ≡ specs.effective turns rate }
+{
+    if 0 < rate {
+        let product: MaybeNan<f64> = fp_u32(turns) * factor;
+        FloatCast::cast(product)
+    } else {
+        turns
+    }
+}
+
+#[total]
+fn compute_inflated(turns: u32, rate: u32, factor: MaybeNan<f64>) -> u32
+    requires { factor ≡ specs.factor rate }
+    ensures exact { result ≡ specs.inflated turns rate }
+{
+    if 0 < rate {
+        let quotient: MaybeNan<f64> = fp_u32(turns) / factor;
+        let ceiled: MaybeNan<f64> = quotient.ceil();
+        FloatCast::cast(ceiled)
+    } else {
+        turns
+    }
+}
+
+#[total]
+pub fn tax(turns: u32, rate: u32) -> (u32, u32)
+    requires turns_bounds { turns ≤ 1000000 }
+    requires rate_bounds { rate ≤ 20 }
+    ensures effective { result.0 ≡ specs.effective turns rate }
+    ensures inflated { result.1 ≡ specs.inflated turns rate }
+{
+    let factor = tax_factor(rate);
+    let eff = compute_effective(turns, rate, factor);
+    let inf = compute_inflated(turns, rate, factor);
+    (eff, inf)
+}
+
+#[cfg(test)]
+mod tests;

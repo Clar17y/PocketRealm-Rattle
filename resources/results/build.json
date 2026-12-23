@@ -1,0 +1,40 @@
+{
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 557.421,
+  "initial_kernel_commit": "c88addda7ab01217c1611edc3d1ba1557d917636",
+  "library_s": 241.74,
+  "tests_s": 19.31,
+  "initial_library_process_peak_kib": 9071160,
+  "adapter_attempts": [
+    {
+      "wall_s": 6.49,
+      "process_peak_kib": 754044,
+      "exit": 1
+    },
+    {
+      "wall_s": 18.96,
+      "process_peak_kib": 1405192,
+      "exit": 0
+    },
+    {
+      "wall_s": 21.89,
+      "process_peak_kib": 1401912,
+      "exit": 0
+    }
+  ],
+  "initial_library_action_us": {
+    "Checking the contracts of //resources:resources": 931463,
+    "Checking the theorem of //resources:resources": 1495259,
+    "Checking the typing of //resources:resources": 3575120,
+    "Checking the theorem of //resources:resources.tests": 3452841
+  },
+  "final_link_action_us": {
+    "Checking the contracts of //resources:resources": 3402126,
+    "Checking the theorem of //resources:resources.tests": 4318041,
+    "Checking the theorem of //resources:resources": 3423835,
+    "Checking the typing of //resources:resources": 2534997,
+    "Checking the verdict of //resources/replay:replay": 5071710
+  },
+  "kernel_sha256": "41601a1662f5715fe253e8dede7d068f82e340abafc83f6dcae2ca8c0332b457",
+  "binary_sha256": "9171f751463c34d577cce378c7a810f7a5d73ab6a45d02f595d71dc5669a7035"
+}

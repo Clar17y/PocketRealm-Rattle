@@ -1,0 +1,120 @@
+{
+  "pools": 1161197,
+  "rest": 362994,
+  "tax": 1995924,
+  "sweepPerKind": 101000,
+  "ceiling": [
+    5058,
+    614,
+    312
+  ],
+  "examples": [
+    {
+      "level": 1,
+      "turns": 63,
+      "rate": 2.2,
+      "healed": 138.60000000000002,
+      "charged": 64
+    },
+    {
+      "level": 2,
+      "turns": 15,
+      "rate": 5.6,
+      "healed": 84,
+      "charged": 16
+    },
+    {
+      "level": 8,
+      "turns": 15,
+      "rate": 4.6,
+      "healed": 69,
+      "charged": 16
+    }
+  ],
+  "fractional": 72585,
+  "floorChanges": 298,
+  "ceilChanges": 270,
+  "floorExample": {
+    "turns": 2150,
+    "rate": 6,
+    "net": 2020,
+    "idealNet": 2021
+  },
+  "ceilExample": {
+    "turns": 3807,
+    "rate": 6,
+    "price": 4051,
+    "idealPrice": 4050
+  },
+  "probes": {
+    "stamina": {
+      "turns": 15,
+      "charged": 16,
+      "proposed": [
+        105,
+        94,
+        53
+      ],
+      "turnsLeft": 84
+    },
+    "mana": {
+      "turns": 15,
+      "charged": 16,
+      "proposed": [
+        105,
+        106,
+        70
+      ],
+      "turnsLeft": 84
+    },
+    "exactBank": {
+      "turns": 15,
+      "code": "INSUFFICIENT_TURNS",
+      "proposedCharge": null,
+      "proposed": null,
+      "turnsLeft": 15
+    },
+    "lostUpdate": {
+      "turns": 15,
+      "code": "HP_STATE_CHANGED",
+      "proposedCharge": 16,
+      "proposed": [
+        105,
+        94,
+        53
+      ],
+      "turnsLeft": 100
+    },
+    "hp": {
+      "turns": 1,
+      "charged": 1,
+      "proposed": [
+        12.2,
+        106,
+        53
+      ],
+      "turnsLeft": 99
+    },
+    "full": {
+      "turns": 1,
+      "code": "FULLY_RESTED",
+      "proposedCharge": null,
+      "proposed": null,
+      "turnsLeft": 100
+    },
+    "invalid": {
+      "turns": 0,
+      "code": "INVALID_TURNS",
+      "proposedCharge": null,
+      "proposed": null,
+      "turnsLeft": 100
+    },
+    "recovery": {
+      "turns": 5,
+      "code": "IS_RECOVERING",
+      "proposedCharge": null,
+      "proposed": null,
+      "turnsLeft": 100
+    }
+  }
+}
