@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "roster",
+    deps = ["//spawns:spawns"],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "roster_test",
+    size = "small",
+    crate = ":roster",
+)

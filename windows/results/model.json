@@ -1,0 +1,28 @@
+{
+  "rows": 12000,
+  "events": 74687,
+  "late": 34320,
+  "no_base_reasons": {
+    "zero_raw": 3931,
+    "capped_nonzero": 4799,
+    "rounded_nonzero": 796
+  },
+  "uses": 33621,
+  "noBase": 9526,
+  "zeroRaw": 3931,
+  "zeroEfficiency": 5374,
+  "reset": 39204,
+  "overshoot": 10174,
+  "noExtra": 14251,
+  "mismatches": 0,
+  "different": {
+    "calendar": 4619,
+    "aligned": 9850,
+    "keep": 5819
+  },
+  "credited_totals": {
+    "calendar": 2865,
+    "aligned": 1216,
+    "keep": 2281
+  }
+}

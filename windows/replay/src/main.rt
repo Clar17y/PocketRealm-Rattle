@@ -1,0 +1,348 @@
+//! Checked replay and benchmark adapter for rolling skill XP windows and shared boost uses.
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use windows::{grants, limit, per_day, Config, Credit, Event, F, State};
+
+const BENCH_ROWS: usize = 12_000;
+const MAX_EVENTS: usize = 256;
+const MAX_CATEGORY: u32 = 3;
+const MAX_PERCENT: u32 = 100;
+const MAX_USES: u32 = 4_096;
+const MAX_TS: u64 = 31_536_000_999;
+const MAX_BALANCE: u64 = 1_000_000_000;
+const MAX_RAW: u32 = 1_000_000;
+
+#[derive(Drop)]
+struct History {
+    ca: u32,
+    cb: u32,
+    guild: u32,
+    shop: u32,
+    initial: State,
+    start: usize,
+    len: usize,
+    ghost valid: {
+        (ca ≤ 3) × (cb ≤ 3) × (guild ≤ 100) × (shop ≤ 100) × (len ≤ 256)
+    },
+}
+
+#[derive(Drop)]
+struct RowOut {
+    windows_per_day: u32,
+    cap_a: u32,
+    cap_b: u32,
+    n: usize,
+    final_state: State,
+}
+
+fn sentinel_credit() -> Credit {
+    (
+        u32::MAX,
+        u64::MAX,
+        u64::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        F::new(f64::from_bits(u64::MAX)),
+    )
+}
+
+fn sentinel_row_out() -> RowOut {
+    RowOut {
+        windows_per_day: u32::MAX,
+        cap_a: u32::MAX,
+        cap_b: u32::MAX,
+        n: usize::MAX,
+        final_state: ((u64::MAX, u64::MAX), (u64::MAX, u64::MAX), u32::MAX),
+    }
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    check_digits(raw);
+    let value = raw.parse::<u32>().unwrap();
+    assert!(value <= max);
+    value
+}
+
+fn parse_u64(raw: &str, max: u64) -> u64
+    ensures { result ≤ max }
+{
+    check_digits(raw);
+    let value = raw.parse::<u64>().unwrap();
+    assert!(value <= max);
+    value
+}
+
+fn parse_history(id: usize, line: &str, events: &mut Vec<Event>) -> History {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let ca = parse_u32(fields.next().unwrap(), MAX_CATEGORY);
+    let cb = parse_u32(fields.next().unwrap(), MAX_CATEGORY);
+    let guild = parse_u32(fields.next().unwrap(), MAX_PERCENT);
+    let shop = parse_u32(fields.next().unwrap(), MAX_PERCENT);
+    let uses = parse_u32(fields.next().unwrap(), MAX_USES);
+    let anchor_a = parse_u64(fields.next().unwrap(), MAX_TS);
+    let balance_a = parse_u64(fields.next().unwrap(), MAX_BALANCE);
+    let anchor_b = parse_u64(fields.next().unwrap(), MAX_TS);
+    let balance_b = parse_u64(fields.next().unwrap(), MAX_BALANCE);
+    let len = parse_u32(fields.next().unwrap(), MAX_EVENTS as u32) as usize;
+    let start = events.len();
+    assert!(len <= usize::MAX - start);
+    for _ in 0..len {
+        let which = parse_u32(fields.next().unwrap(), 1);
+        let now = parse_u64(fields.next().unwrap(), MAX_TS);
+        let raw = parse_u32(fields.next().unwrap(), MAX_RAW);
+        events.push((which, now, raw));
+    }
+    assert!(fields.next().is_none());
+    History {
+        ca,
+        cb,
+        guild,
+        shop,
+        initial: ((anchor_a, balance_a), (anchor_b, balance_b), uses),
+        start,
+        len,
+    }
+}
+
+fn simulate_history(
+    row: &History,
+    events: &[Event],
+    row_out: &mut RowOut,
+    credits: &mut [Credit],
+) {
+    let start = row.start;
+    let len = row.len;
+    assert!(len <= MAX_EVENTS);
+    assert!(start <= events.len() && len <= events.len() - start);
+    assert!(start <= credits.len() && len <= credits.len() - start);
+    let end = start + len;
+
+    let windows_per_day = per_day();
+    let cap_a = limit(row.ca);
+    let cap_b = limit(row.cb);
+    let config: Config = (row.ca, row.cb, row.guild, row.shop);
+    let final_state = grants(
+        config,
+        row.initial,
+        &events[start..end],
+        &mut credits[start..end],
+    );
+
+    *row_out = RowOut {
+        windows_per_day,
+        cap_a,
+        cap_b,
+        n: len,
+        final_state,
+    };
+}
+
+fn write_row<W: Write>(
+    out: &mut W,
+    id: usize,
+    row: &History,
+    row_out: &RowOut,
+    credits: &[Credit],
+) -> io::Result<()> {
+    let start = row.start;
+    let len = row.len;
+    assert!(row_out.n == len);
+    assert!(start <= credits.len() && len <= credits.len() - start);
+    let slice = &credits[start..start + len];
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}",
+        id,
+        row_out.windows_per_day,
+        row_out.cap_a,
+        row_out.cap_b,
+        row_out.n,
+    )?;
+    for c in slice {
+        write!(
+            out,
+            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            c.0,
+            c.1,
+            c.2,
+            c.3,
+            c.4,
+            c.5,
+            c.6,
+            c.7,
+            c.8,
+            c.9.to_bits(),
+        )?;
+    }
+    let final_a = row_out.final_state.0;
+    let final_b = row_out.final_state.1;
+    let final_uses = row_out.final_state.2;
+    writeln!(
+        out,
+        "\t{}\t{}\t{}\t{}\t{}",
+        final_a.0,
+        final_a.1,
+        final_b.0,
+        final_b.1,
+        final_uses,
+    )
+}
+
+fn batch(
+    rows: &[History],
+    events: &[Event],
+    row_outs: &mut [RowOut],
+    credits: &mut [Credit],
+) {
+    assert!(rows.len() == row_outs.len());
+    assert!(events.len() == credits.len());
+    for (row, row_out) in rows.iter().zip(row_outs.iter_mut()) {
+        simulate_history(row, events, row_out, credits);
+    }
+}
+
+fn fold(value: F) -> u64 {
+    let bits = value.to_bits();
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn add_u64(acc: u64, value: u64) -> u64 {
+    acc.checked_add(value).unwrap()
+}
+
+fn checksum(row_outs: &[RowOut], credits: &[Credit]) -> u64 {
+    let mut sum = 0u64;
+    for r in row_outs {
+        let final_a = r.final_state.0;
+        let final_b = r.final_state.1;
+        sum = add_u64(sum, r.windows_per_day as u64);
+        sum = add_u64(sum, r.cap_a as u64);
+        sum = add_u64(sum, r.cap_b as u64);
+        sum = add_u64(sum, r.n as u64);
+        sum = add_u64(sum, final_a.0);
+        sum = add_u64(sum, final_a.1);
+        sum = add_u64(sum, final_b.0);
+        sum = add_u64(sum, final_b.1);
+        sum = add_u64(sum, r.final_state.2 as u64);
+    }
+    for c in credits {
+        sum = add_u64(sum, c.0 as u64);
+        sum = add_u64(sum, c.1);
+        sum = add_u64(sum, c.2);
+        sum = add_u64(sum, c.3 as u64);
+        sum = add_u64(sum, c.4 as u64);
+        sum = add_u64(sum, c.5 as u64);
+        sum = add_u64(sum, c.6 as u64);
+        sum = add_u64(sum, c.7 as u64);
+        sum = add_u64(sum, c.8 as u64);
+        sum = add_u64(sum, fold(c.9));
+    }
+    sum
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut events = Vec::with_capacity(MAX_EVENTS);
+    let mut credits = Vec::with_capacity(MAX_EVENTS);
+    for _ in 0..MAX_EVENTS {
+        credits.push(sentinel_credit());
+    }
+    let mut row_out = sentinel_row_out();
+
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.checked_add(1).unwrap();
+        events.clear();
+        let row = parse_history(id, &line?, &mut events);
+        simulate_history(&row, &events, &mut row_out, &mut credits);
+        write_row(&mut out, id, &row, &row_out, &credits)?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut events = Vec::with_capacity(1 << 17);
+
+    for (i, line) in BufReader::new(File::open("grants.in")?).lines().enumerate() {
+        assert!(i < BENCH_ROWS);
+        let id = i.checked_add(1).unwrap();
+        rows.push(parse_history(id, &line?, &mut events));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut row_outs = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        row_outs.push(sentinel_row_out());
+    }
+    let mut credits = Vec::with_capacity(events.len());
+    for _ in 0..events.len() {
+        credits.push(sentinel_credit());
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &events, &mut row_outs, &mut credits);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&row_outs, &credits));
+            }
+            "DUMP" => {
+                assert!(rows.len() == row_outs.len());
+                let mut out = BufWriter::new(File::create("grants.rattle.tsv")?);
+                for i in 0..rows.len() {
+                    let id = i.checked_add(1).unwrap();
+                    write_row(&mut out, id, &rows[i], &row_outs[i], &credits)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "grants" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected grants or bench"),
+    }
+}

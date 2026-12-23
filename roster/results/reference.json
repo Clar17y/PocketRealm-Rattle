@@ -1,0 +1,139 @@
+{
+  "trips": 50000,
+  "retained": 100201,
+  "empty": 19527,
+  "firstFallback": 2182,
+  "missingHighest": 8920,
+  "nonpositivePick": 0,
+  "checksum": 178056738767569,
+  "pairs": 65536,
+  "changed": 10923,
+  "before": [
+    21845,
+    43691
+  ],
+  "after": [
+    32768,
+    32768
+  ],
+  "examples": {
+    "before": {
+      "id": 131073,
+      "progress": 49.99999999999999,
+      "draw": 0.4,
+      "top": 2,
+      "hit": 2,
+      "chosen": 2,
+      "used": 1,
+      "positions": [
+        1,
+        2
+      ],
+      "weightBits": [
+        "4607182418800017408",
+        "4611686018427387904"
+      ]
+    },
+    "after": {
+      "id": 131074,
+      "progress": 50,
+      "draw": 0.4,
+      "top": 3,
+      "hit": 1,
+      "chosen": 1,
+      "used": 1,
+      "positions": [
+        1,
+        2
+      ],
+      "weightBits": [
+        "4607182418800017408",
+        "4607182418800017408"
+      ]
+    },
+    "fallback": {
+      "id": 131075,
+      "progress": 50,
+      "draw": 0.4,
+      "top": 3,
+      "hit": 0,
+      "chosen": 2,
+      "used": 0,
+      "positions": [
+        2,
+        3
+      ],
+      "weightBits": [
+        "13837309855095848960",
+        "0"
+      ]
+    },
+    "zeroDraw": {
+      "id": 131076,
+      "progress": 25,
+      "draw": 0,
+      "top": 2,
+      "hit": 1,
+      "chosen": 1,
+      "used": 1,
+      "positions": [
+        1,
+        2
+      ],
+      "weightBits": [
+        "9223372036854775808",
+        "4611686018427387904"
+      ]
+    },
+    "negativeZero": {
+      "id": 131077,
+      "progress": 25,
+      "draw": 0.5,
+      "top": 2,
+      "hit": 0,
+      "chosen": 1,
+      "used": 0,
+      "positions": [
+        1,
+        2
+      ],
+      "weightBits": [
+        "9223372036854775808",
+        "9223372036854775808"
+      ]
+    },
+    "empty": {
+      "id": 131078,
+      "progress": 0,
+      "draw": 0.5,
+      "top": 0,
+      "hit": 0,
+      "chosen": 0,
+      "used": 0,
+      "positions": [],
+      "weightBits": []
+    },
+    "duplicateId": {
+      "id": 131079,
+      "progress": 0,
+      "draw": 0.5,
+      "top": 1,
+      "hit": 3,
+      "chosen": 3,
+      "used": 1,
+      "positions": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "weightBits": [
+        "4607182418800017408",
+        "0",
+        "4607182418800017408",
+        "4607182418800017408"
+      ]
+    }
+  },
+  "edges": 131118
+}

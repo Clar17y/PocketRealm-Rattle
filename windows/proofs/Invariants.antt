@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.windows.specs use Config, Credit, Event, State
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub grants-size : Config → State → RefValue (List Event) → MutValue (List Credit) → ℕ
+grants-size _ _ _ out = length out.old

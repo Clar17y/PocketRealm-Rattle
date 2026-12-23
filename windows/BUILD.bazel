@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "windows",
+    deps = ["//progression:progression"],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "windows_test",
+    size = "small",
+    crate = ":windows",
+)
