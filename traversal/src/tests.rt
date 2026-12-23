@@ -1,0 +1,531 @@
+use core::num::MaybeNan;
+use std::vec::Vec;
+use super::{F, Rates, resume, simulate, travel};
+
+fn mf(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+const ZERO: u64 = 0x0000_0000_0000_0000;
+const NEG_ZERO: u64 = 0x8000_0000_0000_0000;
+const ONE: u64 = 0x3ff0_0000_0000_0000;
+const NEG_ONE: u64 = 0xbff0_0000_0000_0000;
+const HALF: u64 = 0x3fe0_0000_0000_0000;
+const FIFTY: u64 = 0x4049_0000_0000_0000;
+const HUNDRED: u64 = 0x4059_0000_0000_0000;
+const POINT_ZERO_FIVE: u64 = 0x3fa9_9999_9999_999a;
+
+const AMBUSH_BASE: u64 = 0x3f74_7ae1_47ae_147b;   // 1 / 200 = 0.005
+const SITE_BASE: u64 = 0x3f58_9374_bc6a_7efa;     // 3 / 2000 = 0.0015
+const RESOURCE_BASE: u64 = 0x3f40_624d_d2f1_a9fc; // 1 / 2000 = 0.0005
+const CACHE_BASE: u64 = 0x3f2a_36e2_eb1c_432d;    // 1 / 5000 = 0.0002
+const EVENT_RATE: u64 = 0x3f1a_36e2_eb1c_432d;    // 1 / 10000 = 0.0001
+const TRAVEL_RATE: u64 = 0x3fa4_7ae1_47ae_147b;   // 1 / 25 = 0.04
+
+const SENTINEL: u32 = 0xDEAD_BEEF;
+
+fn base_rates() -> Rates {
+    (
+        mf(AMBUSH_BASE),
+        mf(SITE_BASE),
+        mf(RESOURCE_BASE),
+        mf(CACHE_BASE),
+        mf(POINT_ZERO_FIVE),
+    )
+}
+
+#[test]
+fn zero_and_single_turn_all_flags_and_thresholds() {
+    let r = base_rates();
+    let empty_draws: [F; 0] = [];
+    let padded_draws: [F; 3] = [mf(ZERO), mf(HALF), mf(ONE)];
+
+    // Zero turns preserves every legal flag pair, with empty or padded draw tape.
+    for x in 0u32..2u32 {
+        for e in 0u32..2u32 {
+            let mut out_a: [u32; 0] = [];
+            let end_a = resume(r, x, e, &empty_draws, &mut out_a);
+            assert_eq!(end_a.used, 0);
+            assert_eq!(end_a.exit, x);
+            assert_eq!(end_a.event, e);
+
+            let mut out_b: [u32; 0] = [];
+            let end_b = resume(r, x, e, &padded_draws, &mut out_b);
+            assert_eq!(end_b.used, 0);
+            assert_eq!(end_b.exit, x);
+            assert_eq!(end_b.event, e);
+        }
+    }
+
+    // Zero turns via simulate: positive exit -> (1, 1), nonpositive exit -> (0, 1).
+    let mut out0: [u32; 0] = [];
+    let sim0_pos = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        &padded_draws, &mut out0,
+    );
+    assert_eq!(sim0_pos.used, 0);
+    assert_eq!(sim0_pos.exit, 1);
+    assert_eq!(sim0_pos.event, 1);
+
+    let sim0_zero = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(ZERO), mf(HUNDRED),
+        &empty_draws, &mut out0,
+    );
+    assert_eq!(sim0_zero.used, 0);
+    assert_eq!(sim0_zero.exit, 0);
+    assert_eq!(sim0_zero.event, 1);
+
+    // Exact equality at all 6 thresholds misses (strict '<') and overwrites nonzero sentinel with 0.
+    let eq_draws = [
+        mf(AMBUSH_BASE),
+        mf(SITE_BASE),
+        mf(RESOURCE_BASE),
+        mf(CACHE_BASE),
+        mf(POINT_ZERO_FIVE),
+        mf(EVENT_RATE),
+        mf(ZERO), // unused padding
+    ];
+    let mut out1 = [SENTINEL];
+    let end_eq = resume(r, 1, 1, &eq_draws, &mut out1);
+    assert_eq!(out1[0], 0);
+    assert_eq!(end_eq.used, 6);
+    assert_eq!(end_eq.exit, 1);
+    assert_eq!(end_eq.event, 1);
+
+    // 1 ULP above misses as well.
+    let above_draws = [
+        mf(AMBUSH_BASE + 1),
+        mf(SITE_BASE + 1),
+        mf(RESOURCE_BASE + 1),
+        mf(CACHE_BASE + 1),
+        mf(POINT_ZERO_FIVE + 1),
+        mf(EVENT_RATE + 1),
+    ];
+    out1[0] = SENTINEL;
+    let end_above = resume(r, 1, 1, &above_draws, &mut out1);
+    assert_eq!(out1[0], 0);
+    assert_eq!(end_above.used, 6);
+    assert_eq!(end_above.exit, 1);
+    assert_eq!(end_above.event, 1);
+
+    // 1 ULP below hits all 6 channels simultaneously (mask = 63, both one-time flags clear).
+    let below_draws = [
+        mf(AMBUSH_BASE - 1),
+        mf(SITE_BASE - 1),
+        mf(RESOURCE_BASE - 1),
+        mf(CACHE_BASE - 1),
+        mf(POINT_ZERO_FIVE - 1),
+        mf(EVENT_RATE - 1),
+    ];
+    out1[0] = SENTINEL;
+    let end_below = resume(r, 1, 1, &below_draws, &mut out1);
+    assert_eq!(out1[0], 63);
+    assert_eq!(end_below.used, 6);
+    assert_eq!(end_below.exit, 0);
+    assert_eq!(end_below.event, 0);
+
+    // Disabled exit (0, 1): event reads index 4, ignores index 5, used = 5.
+    let draws_01_hit = [mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(EVENT_RATE - 1), mf(ONE)];
+    out1[0] = SENTINEL;
+    let end_01_hit = resume(r, 0, 1, &draws_01_hit, &mut out1);
+    assert_eq!(out1[0], 32);
+    assert_eq!(end_01_hit.used, 5);
+    assert_eq!(end_01_hit.exit, 0);
+    assert_eq!(end_01_hit.event, 0);
+
+    let draws_01_miss = [mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(EVENT_RATE), mf(ZERO)];
+    out1[0] = SENTINEL;
+    let end_01_miss = resume(r, 0, 1, &draws_01_miss, &mut out1);
+    assert_eq!(out1[0], 0);
+    assert_eq!(end_01_miss.used, 5);
+    assert_eq!(end_01_miss.exit, 0);
+    assert_eq!(end_01_miss.event, 1);
+
+    // Disabled event (1, 0): exit reads index 4, ignores index 5, used = 5.
+    let draws_10 = [mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(POINT_ZERO_FIVE - 1), mf(ZERO)];
+    out1[0] = SENTINEL;
+    let end_10 = resume(r, 1, 0, &draws_10, &mut out1);
+    assert_eq!(out1[0], 16);
+    assert_eq!(end_10.used, 5);
+    assert_eq!(end_10.exit, 0);
+    assert_eq!(end_10.event, 0);
+
+    // Both disabled (0, 0): reads only indices 0..4, used = 4.
+    let draws_00 = [mf(ZERO), mf(ONE), mf(ZERO), mf(ONE), mf(ZERO), mf(ZERO)];
+    out1[0] = SENTINEL;
+    let end_00 = resume(r, 0, 0, &draws_00, &mut out1);
+    assert_eq!(out1[0], 1 + 4);
+    assert_eq!(end_00.used, 4);
+    assert_eq!(end_00.exit, 0);
+    assert_eq!(end_00.event, 0);
+}
+
+#[test]
+fn both_discovery_orders_simultaneous_and_no_exit_zone() {
+    let r = base_rates();
+
+    // Order A: exit discovered turn 1 (6 draws), event turn 2 via slot 5 (5 draws), turn 3 (4 draws).
+    // 18 draws supplied (3 unused suffix draws).
+    let tape_a = [
+        // Turn 1 (6 draws): exit hits, event misses.
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(HALF),
+        // Turn 2 (5 draws): ambush hits, slot 5 hits event.
+        mf(ZERO), mf(ONE), mf(ONE), mf(ONE), mf(ZERO),
+        // Turn 3 (4 draws): site and cache hit.
+        mf(ONE), mf(ZERO), mf(ONE), mf(ZERO),
+        // Unused suffix (3 draws).
+        mf(ZERO), mf(ZERO), mf(ZERO),
+    ];
+    let mut out_a = [SENTINEL; 3];
+    let end_a = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        &tape_a, &mut out_a,
+    );
+    assert_eq!(out_a[0], 16);
+    assert_eq!(out_a[1], 1 + 32);
+    assert_eq!(out_a[2], 2 + 8);
+    assert_eq!(end_a.used, 15);
+    assert_eq!(end_a.exit, 0);
+    assert_eq!(end_a.event, 0);
+
+    // Order B: event discovered turn 1 (6 draws), exit turn 2 via slot 5 (5 draws), turn 3 (4 draws).
+    let tape_b = [
+        // Turn 1 (6 draws): event hits, exit misses.
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(HALF), mf(ZERO),
+        // Turn 2 (5 draws): resource hits, slot 5 hits exit.
+        mf(ONE), mf(ONE), mf(ZERO), mf(ONE), mf(ZERO),
+        // Turn 3 (4 draws): all miss -> 0 overwrites sentinel.
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE),
+        // Unused suffix (4 draws).
+        mf(ZERO), mf(ZERO), mf(ZERO), mf(ZERO),
+    ];
+    let mut out_b = [SENTINEL; 3];
+    let end_b = resume(r, 1, 1, &tape_b, &mut out_b);
+    assert_eq!(out_b[0], 32);
+    assert_eq!(out_b[1], 4 + 16);
+    assert_eq!(out_b[2], 0);
+    assert_eq!(end_b.used, 15);
+    assert_eq!(end_b.exit, 0);
+    assert_eq!(end_b.event, 0);
+
+    // Simultaneous discovery on turn 1 (6 draws), then 4 + 4 draws on turns 2 and 3 = 14 draws.
+    let tape_sim = [
+        // Turn 1 (6 draws): exit and event both hit.
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(ZERO),
+        // Turn 2 (4 draws): ambush and cache hit.
+        mf(ZERO), mf(ONE), mf(ONE), mf(ZERO),
+        // Turn 3 (4 draws): site hits.
+        mf(ONE), mf(ZERO), mf(ONE), mf(ONE),
+        // Unused suffix (4 draws).
+        mf(ZERO), mf(ZERO), mf(ZERO), mf(ZERO),
+    ];
+    let mut out_sim = [SENTINEL; 3];
+    let end_sim = resume(r, 1, 1, &tape_sim, &mut out_sim);
+    assert_eq!(out_sim[0], 16 + 32);
+    assert_eq!(out_sim[1], 1 + 8);
+    assert_eq!(out_sim[2], 2);
+    assert_eq!(end_sim.used, 14);
+    assert_eq!(end_sim.exit, 0);
+    assert_eq!(end_sim.event, 0);
+
+    // No-exit zone (exit = -1.0 or -0.0 -> scaled exit = +0.0, active = 0): 5 + 4 = 9 draws.
+    let tape_no_exit = [
+        // Turn 1 (5 draws): slot 5 hits event.
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO),
+        // Turn 2 (4 draws): ambush hits.
+        mf(ZERO), mf(ONE), mf(ONE), mf(ONE),
+        // Unused suffix (3 draws).
+        mf(ZERO), mf(ZERO), mf(ZERO),
+    ];
+    let mut out_ne = [SENTINEL; 2];
+    let end_ne = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(NEG_ONE), mf(HUNDRED),
+        &tape_no_exit, &mut out_ne,
+    );
+    assert_eq!(out_ne[0], 32);
+    assert_eq!(out_ne[1], 1);
+    assert_eq!(end_ne.used, 9);
+    assert_eq!(end_ne.exit, 0);
+    assert_eq!(end_ne.event, 0);
+
+    out_ne = [SENTINEL; 2];
+    let end_nz = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(NEG_ZERO), mf(HUNDRED),
+        &tape_no_exit, &mut out_ne,
+    );
+    assert_eq!(out_ne[0], 32);
+    assert_eq!(out_ne[1], 1);
+    assert_eq!(end_nz.used, 9);
+    assert_eq!(end_nz.exit, 0);
+    assert_eq!(end_nz.event, 0);
+}
+
+#[test]
+fn split_batch_resume_matches_whole_and_differs_from_fresh_restart() {
+    let r = base_rates();
+    // 5 turns:
+    // Turn 1 (6): miss all -> flags (1, 1)
+    // Turn 2 (6): exit hits -> flags (0, 1)
+    // Turn 3 (5): resource hits, event misses -> flags (0, 1)
+    // Turn 4 (5): event hits -> flags (0, 0)
+    // Turn 5 (4): ambush + cache hit -> flags (0, 0)
+    // Total used = 6 + 6 + 5 + 5 + 4 = 26, provide 32 draws (6 unused suffix).
+    let tape = [
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(HALF), mf(HALF), // turn 1 (6)
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(HALF), // turn 2 (6)
+        mf(ONE), mf(ONE), mf(ZERO), mf(ONE), mf(HALF),          // turn 3 (5)
+        mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO),           // turn 4 (5)
+        mf(ZERO), mf(ONE), mf(ONE), mf(ZERO),                   // turn 5 (4)
+        mf(ZERO), mf(ZERO), mf(ZERO), mf(ZERO), mf(ZERO), mf(ZERO), // padding (6)
+    ];
+
+    let mut whole_out = [SENTINEL; 5];
+    let whole_end = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        &tape, &mut whole_out,
+    );
+    assert_eq!(whole_out[0], 0);
+    assert_eq!(whole_out[1], 16);
+    assert_eq!(whole_out[2], 4);
+    assert_eq!(whole_out[3], 32);
+    assert_eq!(whole_out[4], 1 + 8);
+    assert_eq!(whole_end.used, 26);
+    assert_eq!(whole_end.exit, 0);
+    assert_eq!(whole_end.event, 0);
+
+    // Split into 2 + 2 + 1 using resume and cursor offset.
+    let mut b1 = [SENTINEL; 2];
+    let e1 = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        &tape, &mut b1,
+    );
+    assert_eq!(e1.used, 12);
+    assert_eq!(e1.exit, 0);
+    assert_eq!(e1.event, 1);
+
+    let (_, rem1) = tape.split_at(e1.used);
+    let mut b2 = [SENTINEL; 2];
+    let e2 = resume(r, e1.exit, e1.event, rem1, &mut b2);
+    assert_eq!(e2.used, 10);
+    assert_eq!(e2.exit, 0);
+    assert_eq!(e2.event, 0);
+
+    let (_, rem2) = rem1.split_at(e2.used);
+    let mut b3 = [SENTINEL; 1];
+    let e3 = resume(r, e2.exit, e2.event, rem2, &mut b3);
+    assert_eq!(e3.used, 4);
+    assert_eq!(e3.exit, 0);
+    assert_eq!(e3.event, 0);
+
+    assert_eq!(b1[0], whole_out[0]);
+    assert_eq!(b1[1], whole_out[1]);
+    assert_eq!(b2[0], whole_out[2]);
+    assert_eq!(b2[1], whole_out[3]);
+    assert_eq!(b3[0], whole_out[4]);
+    assert_eq!(e1.used + e2.used + e3.used, whole_end.used);
+
+    // Compare proper continuation on rem2 (flags 0, 0) against a fresh simulate (flags 1, 1):
+    // Fresh simulate reads 6 draws and triggers exit and event on the zero padding!
+    let mut fresh_out = [SENTINEL; 1];
+    let fresh_end = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        rem2, &mut fresh_out,
+    );
+    assert_eq!(fresh_end.used, 6);
+    assert_eq!(fresh_out[0], 1 + 8 + 16 + 32);
+    assert!(fresh_end.used != e3.used);
+    assert!(fresh_out[0] != b3[0]);
+}
+
+#[test]
+fn simulate_cache_override_and_exit_progress_scaling() {
+    // Explicit present = 1, cache = 0.0 keeps cache rate at 0.0 (even draw 0.0 misses).
+    // Progress = 100.0 scales exit 0.05 by 20x to 1.0, so draw 0.5 hits exit!
+    let tape = [
+        mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(HALF), mf(ONE),
+    ];
+    let mut out = [SENTINEL; 1];
+    let end = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 1, mf(ZERO), mf(POINT_ZERO_FIVE), mf(HUNDRED),
+        &tape, &mut out,
+    );
+    assert_eq!(out[0], 16); // cache missed despite draw=0.0; scaled exit hit despite draw=0.5
+    assert_eq!(end.used, 6);
+    assert_eq!(end.exit, 0);
+    assert_eq!(end.event, 1);
+
+    // Absent cache (present = 0) ignores cache = 0.0 and uses default 1/5000, so draw 0.0 hits cache.
+    // Progress = 50.0 leaves exit at 0.05, so draw 0.5 misses exit.
+    out[0] = SENTINEL;
+    let end_def = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        &tape, &mut out,
+    );
+    assert_eq!(out[0], 8);
+    assert_eq!(end_def.used, 6);
+    assert_eq!(end_def.exit, 1);
+    assert_eq!(end_def.event, 1);
+}
+
+#[test]
+fn travel_empty_boundaries_sentinels_and_full_length() {
+    let empty_d: [F; 0] = [];
+    let mut empty_o: [u32; 0] = [];
+    assert_eq!(travel(&empty_d, &mut empty_o), 0);
+
+    let boundary_d = [
+        mf(ZERO),
+        mf(NEG_ZERO),
+        mf(TRAVEL_RATE - 1),
+        mf(TRAVEL_RATE),
+        mf(TRAVEL_RATE + 1),
+        mf(ONE - 1),
+    ];
+    let mut boundary_o = [SENTINEL; 6];
+    let count = travel(&boundary_d, &mut boundary_o);
+    assert_eq!(count, 6);
+    assert_eq!(boundary_o[0], 1);
+    assert_eq!(boundary_o[1], 1);
+    assert_eq!(boundary_o[2], 1);
+    assert_eq!(boundary_o[3], 0);
+    assert_eq!(boundary_o[4], 0);
+    assert_eq!(boundary_o[5], 0);
+
+    // Full maximum length 2500.
+    let mut full_d: Vec<F> = Vec::new();
+    let mut full_o: Vec<u32> = Vec::new();
+    for i in 0usize..2500usize {
+        if i % 3 == 0 {
+            full_d.push(mf(TRAVEL_RATE - 1));
+        } else if i % 3 == 1 {
+            full_d.push(mf(TRAVEL_RATE));
+        } else {
+            full_d.push(mf(HALF));
+        }
+        full_o.push(SENTINEL);
+    }
+    assert!(full_d.len() == 2500);
+    assert!(full_o.len() == 2500);
+    let full_count = travel(full_d.as_slice(), full_o.as_mut_slice());
+    assert_eq!(full_count, 2500);
+    assert!(full_o.len() == 2500);
+    for i in 0usize..2500usize {
+        let expected = if i % 3 == 0 { 1u32 } else { 0u32 };
+        assert_eq!(full_o[i], expected);
+    }
+}
+
+#[test]
+fn long_sequence_2500_turns_with_variable_cursor_and_resume() {
+    let r = base_rates();
+    // Construct a 2500-turn tape:
+    // - Turns 0..50 (50 turns): 6 draws each, miss exit & event (300 draws)
+    // - Turn 50 (1 turn): 6 draws, hits exit (6 draws) -> exit becomes 0
+    // - Turns 51..120 (69 turns): 5 draws each, miss event (345 draws)
+    // - Turn 120 (1 turn): 5 draws, hits event (5 draws) -> event becomes 0
+    // - Turns 121..2500 (2379 turns): 4 draws each (9516 draws)
+    // Total used = 300 + 6 + 345 + 5 + 9516 = 10172.
+    // Pad up to 15005 draws (>= 6 * 2500 = 15000).
+    let mut draws: Vec<F> = Vec::new();
+    let mut expected_masks: Vec<u32> = Vec::new();
+
+    for t in 0usize..2500usize {
+        let mut mask = 0u32;
+        if t % 7 == 0 {
+            draws.push(mf(ZERO));
+            mask += 1;
+        } else {
+            draws.push(mf(ONE));
+        }
+        if t % 11 == 0 {
+            draws.push(mf(ZERO));
+            mask += 2;
+        } else {
+            draws.push(mf(ONE));
+        }
+        if t % 13 == 0 {
+            draws.push(mf(ZERO));
+            mask += 4;
+        } else {
+            draws.push(mf(ONE));
+        }
+        if t % 17 == 0 {
+            draws.push(mf(ZERO));
+            mask += 8;
+        } else {
+            draws.push(mf(ONE));
+        }
+
+        if t < 50 {
+            draws.push(mf(HALF)); // exit miss
+            draws.push(mf(HALF)); // event miss
+        } else if t == 50 {
+            draws.push(mf(ZERO)); // exit hit
+            draws.push(mf(HALF)); // event miss
+            mask += 16;
+        } else if t < 120 {
+            draws.push(mf(HALF)); // event miss (slot 5)
+        } else if t == 120 {
+            draws.push(mf(ZERO)); // event hit (slot 5)
+            mask += 32;
+        }
+        expected_masks.push(mask);
+    }
+    while draws.len() < 15005 {
+        draws.push(mf(ZERO));
+    }
+
+    let mut out: Vec<u32> = Vec::new();
+    for _ in 0usize..2500usize {
+        out.push(SENTINEL);
+    }
+    assert!(draws.len() == 15005);
+    assert!(expected_masks.len() == 2500);
+    assert!(out.len() == 2500);
+
+    let end = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        draws.as_slice(), out.as_mut_slice(),
+    );
+    assert_eq!(end.used, 10172);
+    assert_eq!(end.exit, 0);
+    assert_eq!(end.event, 0);
+    assert!(out.len() == 2500);
+    for t in 0usize..2500usize {
+        assert_eq!(out[t], expected_masks[t]);
+    }
+
+    // Also split 2500 turns into 100 + 2400 via resume.
+    let mut part1: Vec<u32> = Vec::new();
+    let mut part2: Vec<u32> = Vec::new();
+    for _ in 0usize..100usize {
+        part1.push(SENTINEL);
+    }
+    for _ in 0usize..2400usize {
+        part2.push(SENTINEL);
+    }
+    assert!(part1.len() == 100);
+    assert!(part2.len() == 2400);
+    let e1 = simulate(
+        mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_ZERO_FIVE), mf(FIFTY),
+        draws.as_slice(), part1.as_mut_slice(),
+    );
+    assert_eq!(e1.used, 51 * 6 + 49 * 5); // 551
+    assert_eq!(e1.exit, 0);
+    assert_eq!(e1.event, 1);
+
+    let (_, tail_draws) = draws.as_slice().split_at(e1.used);
+    // Remaining length = 15005 - 551 = 14454 >= 6 * 2400 = 14400.
+    let e2 = resume(r, e1.exit, e1.event, tail_draws, part2.as_mut_slice());
+    assert_eq!(e1.used + e2.used, 10172);
+    assert_eq!(e2.exit, 0);
+    assert_eq!(e2.event, 0);
+    assert!(part1.len() == 100);
+    assert!(part2.len() == 2400);
+    for t in 0usize..100usize {
+        assert_eq!(part1[t], expected_masks[t]);
+    }
+    for t in 0usize..2400usize {
+        assert_eq!(part2[t], expected_masks[100 + t]);
+    }
+}
