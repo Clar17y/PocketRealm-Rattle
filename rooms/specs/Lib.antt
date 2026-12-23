@@ -1,0 +1,72 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use length, get_elem?
+from std.Bool use cond, ◌||◌
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float, binary64
+from RattleIeee.Convert use of_int
+from RattleIntegers.Integer use pos
+use Rattle.expedition.specs as E
+
+abbrev pub Entry : Type 0
+Entry = ℕ × ℕ
+
+abbrev pub Member : Type 0
+Member = ℕ × ℕ × ℕ
+
+abbrev pub Frame : Type 0
+Frame = ℕ × ℕ × ℕ × Member × Member × Member × Member × Member
+
+abbrev pub Swaps : Type 0
+Swaps = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub need : ℕ → ℕ
+need t = cond (eqb t 0) 18 (cond (eqb t 1) 26 36)
+
+abbrev pub draw : List Float → ℕ → Float
+draw tape i = get_or (get_elem? tape i) (of_int binary64 (pos 0))
+
+abbrev pub swap_index : ℕ → ℕ → List Float → ℕ
+swap_index top n tape = cond (ltb n top) 0 (E.index top (draw tape (n - top)))
+
+abbrev pub swaps : ℕ → List Float → Swaps
+swaps n tape =
+    (swap_index 1 n tape, swap_index 2 n tape, swap_index 3 n tape,
+     swap_index 4 n tape, swap_index 5 n tape, swap_index 6 n tape)
+
+abbrev pub kind : ℕ → ℕ → Swaps → ℕ
+kind tier i j = E.room tier (E.source tier i j.0 j.1 j.2 j.3 j.4 j.5)
+
+abbrev pub lookup : List Entry → ℕ → Member
+lookup roster code =
+    let item = get_or (get_elem? roster code) (0, 0) in
+    (code, item.0, item.1)
+
+abbrev pub slot : ℕ → ℕ → ℕ → ℕ → List Float → List Entry → Member
+slot kind count at cursor tape roster =
+    let offset = cursor + (at - E.fixed kind) in
+    let roll = cond (eqb (E.uses kind at) 0) (of_int binary64 (pos 0)) (draw tape offset) in
+    cond (ltb at count) (lookup roster (E.member kind at roll)) (8, 0, 0)
+
+abbrev pub frame : ℕ → ℕ → ℕ → List Float → List Entry → Frame
+frame k n c tape r =
+    (k, n, E.event k, slot k n 0 c tape r, slot k n 1 c tape r, slot k n 2 c tape r,
+     slot k n 3 c tape r, slot k n 4 c tape r)
+
+abbrev pub walk :
+    ℕ → ℕ → ℕ → Swaps → List Float → List Entry → List Frame → ℕ × List Frame
+walk _ _ cursor _ _ _ [] = (cursor, [])
+walk tier i cursor j tape r (old ∷ rest) =
+    let k = kind tier i j in
+    let choices = E.choices tier k in
+    let f = frame k (choices + E.fixed k) cursor tape r in
+    let tail = walk tier (i + 1) (cursor + choices) j tape r rest in
+    cond (ltb i (E.size tier)) (tail.0, f ∷ tail.1) (cursor, old ∷ rest)
+
+abbrev pub generate : ℕ → List Float → List Entry → List Frame → ℕ × ℕ × List Frame
+generate tier tape roster old =
+    let n = E.draws tier in
+    let trace = walk tier 0 n (swaps n tape) tape roster old in
+    cond (ltb 2 tier || ltb (length tape) (need tier)) (0, 0, old)
+        (E.size tier, trace.0, trace.1)
