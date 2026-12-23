@@ -1,0 +1,314 @@
+use super::{read_pool, rest, tax};
+
+#[test]
+fn read_pool_rates_levels_and_recovery_fields() {
+    // HP (kind 0): level = a (b, c ignored), combat = 0.0, recovery_cost = max, exit_hp = max / 4.
+    let hp0 = read_pool(0, 0, 99, 88, 0, 50, 0, 0);
+    assert_eq!(hp0.level, 0);
+    assert_eq!(hp0.maximum, 100);
+    assert_eq!(hp0.passive.to_bits(), 0x3fd9_9999_9999_999a);
+    assert_eq!(hp0.combat.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(hp0.per_turn.to_bits(), 0x4000_0000_0000_0000);
+    assert_eq!(hp0.current, 50);
+    assert_eq!(hp0.recovery_cost, 100);
+    assert_eq!(hp0.exit_hp, 25);
+
+    let hp1 = read_pool(0, 1, 100, 100, 3, 10, 0, 0);
+    assert_eq!(hp1.level, 1);
+    assert_eq!(hp1.maximum, 108);
+    assert_eq!(hp1.passive.to_bits(), 0x3fdc_28f5_c28f_5c29);
+    assert_eq!(hp1.combat.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(hp1.per_turn.to_bits(), 0x4001_9999_9999_999a);
+    assert_eq!(hp1.recovery_cost, 108);
+    assert_eq!(hp1.exit_hp, 27);
+
+    // HP level 7 has non-exact binary64 heal rate 3.4000000000000004.
+    let hp7 = read_pool(0, 7, 0, 0, 2, 0, 0, 0);
+    assert_eq!(hp7.level, 7);
+    assert_eq!(hp7.maximum, 137);
+    assert_eq!(hp7.passive.to_bits(), 0x3fe5_c28f_5c28_f5c3);
+    assert_eq!(hp7.per_turn.to_bits(), 0x400b_3333_3333_3334);
+    assert_eq!(hp7.recovery_cost, 137);
+    assert_eq!(hp7.exit_hp, 34);
+
+    // Stamina (kind 1): level = floor((a + b + c) / 3), recovery fields are 0.
+    let stam0 = read_pool(1, 0, 1, 1, 0, 10, 0, 0);
+    assert_eq!(stam0.level, 0);
+    assert_eq!(stam0.maximum, 100);
+    assert_eq!(stam0.passive.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(stam0.combat.to_bits(), 0x4024_0000_0000_0000);
+    assert_eq!(stam0.per_turn.to_bits(), 0x4014_0000_0000_0000);
+    assert_eq!(stam0.recovery_cost, 0);
+    assert_eq!(stam0.exit_hp, 0);
+
+    // Average remainder check: (1 + 2 + 2) / 3 = 1, (100 + 100 + 99) / 3 = 99.
+    let stam1 = read_pool(1, 1, 2, 2, 0, 0, 0, 0);
+    assert_eq!(stam1.level, 1);
+    assert_eq!(stam1.maximum, 103);
+    assert_eq!(stam1.passive.to_bits(), 0x3ff0_51eb_851e_b852);
+    assert_eq!(stam1.combat.to_bits(), 0x4024_6666_6666_6666);
+    assert_eq!(stam1.per_turn.to_bits(), 0x4015_3333_3333_3333);
+
+    let stam7 = read_pool(1, 7, 7, 9, 0, 0, 0, 0);
+    assert_eq!(stam7.level, 7);
+    assert_eq!(stam7.maximum, 121);
+    assert_eq!(stam7.passive.to_bits(), 0x3ff2_3d70_a3d7_0a3e);
+    assert_eq!(stam7.combat.to_bits(), 0x4026_cccc_cccc_cccd);
+    assert_eq!(stam7.per_turn.to_bits(), 0x401c_6666_6666_6666);
+
+    let stam99 = read_pool(1, 100, 100, 99, 65535, 0, 0, 0);
+    assert_eq!(stam99.level, 99);
+    assert_eq!(stam99.maximum, 65932);
+    assert_eq!(stam99.recovery_cost, 0);
+    assert_eq!(stam99.exit_hp, 0);
+
+    // Mana (kind 2): level = a (b, c ignored), recovery fields are 0.
+    let mana0 = read_pool(2, 0, 100, 100, 0, 0, 0, 0);
+    assert_eq!(mana0.level, 0);
+    assert_eq!(mana0.maximum, 50);
+    assert_eq!(mana0.passive.to_bits(), 0x3fe0_0000_0000_0000);
+    assert_eq!(mana0.combat.to_bits(), 0x4014_0000_0000_0000);
+    assert_eq!(mana0.per_turn.to_bits(), 0x4008_0000_0000_0000);
+    assert_eq!(mana0.recovery_cost, 0);
+    assert_eq!(mana0.exit_hp, 0);
+
+    let mana1 = read_pool(2, 1, 50, 75, 0, 0, 0, 0);
+    assert_eq!(mana1.level, 1);
+    assert_eq!(mana1.maximum, 53);
+    assert_eq!(mana1.passive.to_bits(), 0x3fe0_7ae1_47ae_147b);
+    assert_eq!(mana1.combat.to_bits(), 0x4014_9999_9999_999a);
+    assert_eq!(mana1.per_turn.to_bits(), 0x4009_9999_9999_999a);
+
+    let mana100 = read_pool(2, 100, 0, 0, 65535, 0, 0, 0);
+    assert_eq!(mana100.level, 100);
+    assert_eq!(mana100.maximum, 65885);
+    assert_eq!(mana100.passive.to_bits(), 0x4000_0000_0000_0000);
+    assert_eq!(mana100.combat.to_bits(), 0x4034_0000_0000_0000);
+    assert_eq!(mana100.per_turn.to_bits(), 0x4037_0000_0000_0000);
+}
+
+#[test]
+fn read_pool_partial_seconds_rounding_clamping_and_recovery() {
+    // Partial seconds included in product: at 0.4 HP/s, 2.499s gives 0, 2.500s gives 1.
+    let hp_before = read_pool(0, 0, 0, 0, 0, 50, 2499, 0);
+    assert_eq!(hp_before.current, 50);
+    let hp_at = read_pool(0, 0, 0, 0, 0, 50, 2500, 0);
+    assert_eq!(hp_at.current, 51);
+
+    // Binary64 passive gain rounds below exact rational for all three kinds.
+    // HP l=48: exact 25 * 2.32 = 58, binary64 = 57.
+    let hp_round = read_pool(0, 48, 0, 0, 0, 0, 25000, 0);
+    assert_eq!(hp_round.current, 57);
+    // Stamina l=8: exact 25 * 1.16 = 29, binary64 = 28.
+    let stam_round = read_pool(1, 8, 8, 8, 0, 0, 25000, 0);
+    assert_eq!(stam_round.current, 28);
+    // Mana l=5: exact 200 * 0.575 = 115, binary64 = 114.
+    let mana_round = read_pool(2, 5, 0, 0, 100, 0, 200000, 0);
+    assert_eq!(mana_round.current, 114);
+
+    // HP recovering returns stored verbatim even when stored > maximum and elapsed is maximal.
+    let hp_rec_over = read_pool(0, 0, 0, 0, 0, 150, 10000, 1);
+    assert_eq!(hp_rec_over.maximum, 100);
+    assert_eq!(hp_rec_over.current, 150);
+
+    let hp_rec_max = read_pool(0, 0, 0, 0, 0, 1_000_000, 31_536_000_999, 1);
+    assert_eq!(hp_rec_max.current, 1_000_000);
+
+    // HP not recovering clamps above-cap stored even with elapsed = 0.
+    let hp_no_rec_over = read_pool(0, 0, 0, 0, 0, 1_000_000, 0, 0);
+    assert_eq!(hp_no_rec_over.current, 100);
+
+    // Stamina and mana ignore recovering = 1: they still regen and clamp at maximum.
+    let stam_rec = read_pool(1, 1, 2, 2, 0, 0, 1000, 1);
+    assert_eq!(stam_rec.current, 1);
+    let stam_over = read_pool(1, 100, 100, 99, 65535, 1_000_000, 31_536_000_999, 1);
+    assert_eq!(stam_over.current, 65932);
+
+    let mana_rec = read_pool(2, 7, 100, 100, 10, 0, 200000, 1);
+    assert_eq!(mana_rec.maximum, 81);
+    assert_eq!(mana_rec.current, 81);
+
+    // Max elapsed and max bonus across all three kinds without overflow.
+    let hp_max = read_pool(0, 100, 0, 0, 65535, 0, 31_536_000_999, 0);
+    assert_eq!(hp_max.maximum, 66135);
+    assert_eq!(hp_max.current, 66135);
+    assert_eq!(hp_max.recovery_cost, 66135);
+    assert_eq!(hp_max.exit_hp, 16533);
+
+    let stam_max = read_pool(1, 100, 100, 100, 65535, 0, 31_536_000_999, 0);
+    assert_eq!(stam_max.level, 100);
+    assert_eq!(stam_max.maximum, 65935);
+    assert_eq!(stam_max.current, 65935);
+    assert_eq!(stam_max.passive.to_bits(), 0x4008_0000_0000_0000);
+    assert_eq!(stam_max.combat.to_bits(), 0x403e_0000_0000_0000);
+    assert_eq!(stam_max.per_turn.to_bits(), 0x4041_8000_0000_0000);
+
+    let mana_max = read_pool(2, 100, 0, 0, 65535, 0, 31_536_000_999, 0);
+    assert_eq!(mana_max.maximum, 65885);
+    assert_eq!(mana_max.current, 65885);
+}
+
+#[test]
+fn rest_zero_full_near_max_and_fractional_vs_floored() {
+    // Zero requested turns: 0 used, 0 credit, unchanged restored.
+    let hp_zero = rest(0, 0, 100, 100, 0);
+    assert_eq!(hp_zero.used, 0);
+    assert_eq!(hp_zero.credit.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(hp_zero.restored.to_bits(), 0x4059_0000_0000_0000);
+
+    let stam_zero = rest(1, 0, 100, 100, 0);
+    assert_eq!(stam_zero.used, 0);
+    assert_eq!(stam_zero.credit.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(stam_zero.restored.to_bits(), 0x4059_0000_0000_0000);
+
+    // Full pool with positive request uses minimum 1 turn in the pure calculators.
+    let hp_full = rest(0, 0, 100, 100, 5);
+    assert_eq!(hp_full.used, 1);
+    assert_eq!(hp_full.credit.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(hp_full.restored.to_bits(), 0x4059_0000_0000_0000);
+
+    let stam_full = rest(1, 0, 100, 100, 3);
+    assert_eq!(stam_full.used, 1);
+    assert_eq!(stam_full.credit.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(stam_full.restored.to_bits(), 0x4059_0000_0000_0000);
+
+    let mana_full = rest(2, 0, 50, 50, 1);
+    assert_eq!(mana_full.used, 1);
+    assert_eq!(mana_full.credit.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(mana_full.restored.to_bits(), 0x4049_0000_0000_0000);
+
+    // HP preserves fractional credit (2.2), whereas stamina (5.3 -> 5) and mana (3.2 -> 3) floor it.
+    let hp_frac = rest(0, 1, 105, 100, 1);
+    assert_eq!(hp_frac.used, 1);
+    assert_eq!(hp_frac.credit.to_bits(), 0x4001_9999_9999_999a);
+    assert_eq!(hp_frac.restored.to_bits(), 0x4059_8ccc_cccc_cccd);
+
+    let stam_floor = rest(1, 1, 103, 90, 1);
+    assert_eq!(stam_floor.used, 1);
+    assert_eq!(stam_floor.credit.to_bits(), 0x4014_0000_0000_0000);
+    assert_eq!(stam_floor.restored.to_bits(), 0x4057_c000_0000_0000);
+
+    let mana_floor = rest(2, 1, 53, 40, 1);
+    assert_eq!(mana_floor.used, 1);
+    assert_eq!(mana_floor.credit.to_bits(), 0x4008_0000_0000_0000);
+    assert_eq!(mana_floor.restored.to_bits(), 0x4045_8000_0000_0000);
+
+    // Near maximum: missing = 1 with excess turns requested -> credit = 1, used = 1, restored = max.
+    let hp_near = rest(0, 1, 105, 104, 10);
+    assert_eq!(hp_near.used, 1);
+    assert_eq!(hp_near.credit.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(hp_near.restored.to_bits(), 0x405a_4000_0000_0000);
+
+    let stam_near = rest(1, 1, 103, 102, 10);
+    assert_eq!(stam_near.used, 1);
+    assert_eq!(stam_near.credit.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(stam_near.restored.to_bits(), 0x4059_c000_0000_0000);
+}
+
+#[test]
+fn rest_coupled_binary64_rounding_and_large_requests() {
+    // Surprising HP rounding: credit = (2.4 * 7) = 16.8, and 16.8 / 2.4 = 7.000000000000001 -> ceil = 8 > 7!
+    let hp_extra_7 = rest(0, 2, 1000, 0, 7);
+    assert_eq!(hp_extra_7.used, 8);
+    assert_eq!(hp_extra_7.credit.to_bits(), 0x4030_cccc_cccc_cccd);
+    assert_eq!(hp_extra_7.restored.to_bits(), 0x4030_cccc_cccc_cccd);
+
+    // HP level 4, turns 15: 2.8 * 15 = 42.0, and 42.0 / 2.8 = 15.000000000000002 -> ceil = 16 > 15!
+    let hp_extra_15 = rest(0, 4, 1000, 0, 15);
+    assert_eq!(hp_extra_15.used, 16);
+    assert_eq!(hp_extra_15.credit.to_bits(), 0x4045_0000_0000_0000);
+    assert_eq!(hp_extra_15.restored.to_bits(), 0x4045_0000_0000_0000);
+
+    // Stamina floor drop below exact rational: 5.6 * 45 = 251.99999999999997 -> floor = 251, used = 45.
+    let stam_drop = rest(1, 2, 1000, 0, 45);
+    assert_eq!(stam_drop.used, 45);
+    assert_eq!(stam_drop.credit.to_bits(), 0x406f_6000_0000_0000);
+    assert_eq!(stam_drop.restored.to_bits(), 0x406f_6000_0000_0000);
+
+    // Mana floor drop below exact rational: 4.6 * 25 = 114.99999999999999 -> floor = 114, used = 25.
+    let mana_drop = rest(2, 8, 1000, 0, 25);
+    assert_eq!(mana_drop.used, 25);
+    assert_eq!(mana_drop.credit.to_bits(), 0x405c_8000_0000_0000);
+    assert_eq!(mana_drop.restored.to_bits(), 0x405c_8000_0000_0000);
+
+    // Whole credit matching exact turns.
+    let stam_whole = rest(1, 1, 1000, 0, 10);
+    assert_eq!(stam_whole.used, 10);
+    assert_eq!(stam_whole.credit.to_bits(), 0x404a_8000_0000_0000);
+    assert_eq!(stam_whole.restored.to_bits(), 0x404a_8000_0000_0000);
+
+    // Maximum domain requests (maximum = 1_000_000, turns = 95_042).
+    let hp_max_0 = rest(0, 0, 1_000_000, 0, 95_042);
+    assert_eq!(hp_max_0.used, 95_042);
+    assert_eq!(hp_max_0.credit.to_bits(), 0x4107_3420_0000_0000);
+    assert_eq!(hp_max_0.restored.to_bits(), 0x4107_3420_0000_0000);
+
+    let hp_max_100 = rest(0, 100, 1_000_000, 0, 95_042);
+    assert_eq!(hp_max_100.used, 45_455);
+    assert_eq!(hp_max_100.credit.to_bits(), 0x412e_8480_0000_0000);
+    assert_eq!(hp_max_100.restored.to_bits(), 0x412e_8480_0000_0000);
+
+    let stam_max = rest(1, 100, 1_000_000, 0, 95_042);
+    assert_eq!(stam_max.used, 28_572);
+    assert_eq!(stam_max.credit.to_bits(), 0x412e_8480_0000_0000);
+    assert_eq!(stam_max.restored.to_bits(), 0x412e_8480_0000_0000);
+
+    let mana_max = rest(2, 100, 1_000_000, 0, 95_042);
+    assert_eq!(mana_max.used, 43_479);
+    assert_eq!(mana_max.credit.to_bits(), 0x412e_8480_0000_0000);
+    assert_eq!(mana_max.restored.to_bits(), 0x412e_8480_0000_0000);
+}
+
+#[test]
+fn tax_boundaries_binary64_rounding_and_non_inverses() {
+    // Rate 0 returns input unchanged.
+    assert_eq!(tax(0, 0), (0, 0));
+    assert_eq!(tax(100, 0), (100, 100));
+    assert_eq!(tax(1_000_000, 0), (1_000_000, 1_000_000));
+
+    // Zero turns returns (0, 0) at max tax.
+    assert_eq!(tax(0, 20), (0, 0));
+
+    // Small turns at rates 1 and 20: floor drops to 0, ceil rises to 2.
+    assert_eq!(tax(1, 1), (0, 2));
+    assert_eq!(tax(1, 20), (0, 2));
+
+    // Binary64 factor 1 - 7/100 = 0.9299999999999999 diverges from exact rational 93/100:
+    // effective(1000, 7) = 929 (not 930), effective(1_000_000, 7) = 929_999 (not 930_000).
+    assert_eq!(tax(1000, 7), (929, 1076));
+    assert_eq!(tax(1_000_000, 7), (929_999, 1_075_269));
+    // inflated(465, 7) = 501 (not 500) because 465 / 0.9299999999999999 = 500.00000000000006.
+    assert_eq!(tax(465, 7), (432, 501));
+
+    // Non-inverse round trips.
+    let (eff_1000, inf_1000) = tax(1000, 7);
+    assert_eq!(tax(eff_1000, 7).1, 999);
+    assert_eq!(tax(inf_1000, 7).0, 1000);
+    assert_eq!(tax(100, 7), (93, 108));
+    assert_eq!(tax(93, 7), (86, 100));
+
+    // Maxima across rates 1, 14, 20.
+    assert_eq!(tax(1_000_000, 1), (990_000, 1_010_102));
+    assert_eq!(tax(1_000_000, 14), (860_000, 1_162_791));
+    assert_eq!(tax(1_000_000, 20), (800_000, 1_250_000));
+}
+
+#[test]
+fn coupled_pool_rest_and_tax_flow() {
+    // Read HP pool at vitality 2, 0 bonus, stored 10, 5000ms elapsed -> passive=0.48, gain=2, current=12.
+    let pool = read_pool(0, 2, 0, 0, 0, 10, 5000, 0);
+    assert_eq!(pool.level, 2);
+    assert_eq!(pool.maximum, 110);
+    assert_eq!(pool.current, 12);
+    assert_eq!(pool.recovery_cost, 110);
+    assert_eq!(pool.exit_hp, 27);
+
+    // Rest 7 turns from pool.current: HP extra-turn rounding yields used=8, credit=16.8, restored=28.8.
+    let rested = rest(0, pool.level, pool.maximum, pool.current, 7);
+    assert_eq!(rested.used, 8);
+    assert_eq!(rested.credit.to_bits(), 0x4030_cccc_cccc_cccd);
+    assert_eq!(rested.restored.to_bits(), 0x403c_cccc_cccc_cccd);
+
+    // Tax conversion on rested.used = 8 at 15% guild tax: effective=6, inflated=10.
+    assert_eq!(tax(rested.used, 15), (6, 10));
+}
