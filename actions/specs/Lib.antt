@@ -1,0 +1,86 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use div, mul, sub, add
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub bit : ℕ → ℕ → ℕ
+bit mask place = (mask / place) % 2
+
+abbrev pub both : ℕ → ℕ → ℕ
+both a b = cond (ltb 0 a) (cond (ltb 0 b) 1 0) 0
+
+abbrev pub matches : ℕ → ℕ → ℕ
+matches mode x =
+    cond (eqb (bit x 1) 0) 0
+        (cond (ltb mode 1) (bit x 2)
+        (cond (ltb mode 2) (both (bit x 2) (bit x 4))
+        (cond (ltb mode 3) (cond (ltb 0 (bit x 16 + bit x 128)) 0 (bit x 8))
+        (cond (ltb mode 4) (both (bit x 128) (bit x 256)) (both (bit x 32) (bit x 64))))))
+
+abbrev pub any_hit : ℕ → List ℕ → ℕ
+any_hit _ [] = 0
+any_hit mode (x ∷ xs) = cond (ltb 0 (matches mode x)) 1 (any_hit mode xs)
+
+abbrev pub percentage : ℕ → ℕ → Float
+percentage current cap =
+    cond (ltb 0 cap) (mul binary64 (div binary64 (fp current) (fp cap)) (fp 100)) (fp 0)
+
+abbrev pub test : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+test kind current cap threshold named buff debuff dot =
+    let pct = percentage current cap in
+    cond (eqb kind 0) 0
+      (cond (eqb kind 1) (cond (lt pct (fp threshold)) 1 0)
+      (cond (eqb kind 2) (cond (lt (fp threshold) pct) 1 0)
+      (cond (eqb kind 3) buff (cond (eqb kind 4) named
+      (cond (eqb kind 5) (1 - buff) (cond (eqb kind 6) (1 - named)
+      (cond (eqb kind 7) (cond (ltb 0 (debuff + dot)) 1 0) dot)))))))
+
+abbrev pub index : ℕ → ℕ → ℕ
+index round count = (round - 1) % count
+
+abbrev pub reason : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+reason kind s m cs cm =
+    cond (eqb kind 0) 4
+        (cond (ltb m cm) (cond (ltb s cs) 3 2)
+        (cond (eqb kind 2) 0 (cond (ltb s cs) 1 0)))
+
+abbrev pub branch : ℕ → ℕ → ℕ → ℕ
+branch condition met present = cond (ltb 0 condition) (both met present) 0
+
+abbrev pub why : ℕ → ℕ → ℕ → ℕ → ℕ
+why pin branch a b = cond (ltb 0 pin) 0 (cond (ltb 0 branch) b a)
+
+abbrev pub exhausted : ℕ → ℕ
+exhausted reason = cond (ltb 0 reason) 1 0
+
+abbrev pub picked : ℕ → ℕ → ℕ → ℕ
+picked pin exhausted branch = cond (ltb 0 (pin + exhausted)) 2 branch
+
+abbrev pub alternate : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+alternate condition present actual branch a b =
+    cond (ltb 0 (both condition present))
+        (cond (ltb actual 2) (cond (ltb 0 branch) (cond (eqb a 0) 1 0) (cond (eqb b 0) 2 0)) 0) 0
+
+abbrev pub miss : ℕ → ℕ → ℕ → ℕ → ℕ
+miss attack magic avoid ward = cond (ltb 0 magic) ward (both attack avoid)
+
+abbrev pub bonus : ℕ → ℕ → Float
+bonus attack channel = cond (ltb 0 (both attack channel)) (div binary64 (fp 3) (fp 2)) (fp 1)
+
+abbrev pub debit : ℕ → ℕ → ℕ → ℕ
+debit defined exhausted paid =
+    cond (ltb 0 defined) (cond (ltb 0 (exhausted + paid)) 0 1) 0
+
+abbrev pub restored : ℕ → ℕ → ℕ → Float → ℕ → Float
+restored current cap cost regen charge =
+    let post = cond (ltb 0 charge) (sub binary64 (fp current) (fp cost)) (fp current) in
+    least (fp cap) (add binary64 post regen)

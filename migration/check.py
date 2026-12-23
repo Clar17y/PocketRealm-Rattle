@@ -75,6 +75,18 @@ GROUPS = [
      "Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay."),
     ("Bounded", "threat", "initThreatTable addDamageThreat addHealThreat applyTaunt getSingleTarget tickTaunts",
      "Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof."),
+    ("Bounded", "actions", "evaluateCondition",
+     "Eight condition types, actor and name flags, bounded resource values and integer thresholds."),
+    ("Bounded", "actions", "isStatDebuff isMagicDot",
+     "Actor match, modifier sign, potion sickness, nonnegative periodic damage and magic type."),
+    ("Bounded", "actions", "resolveAction resolveInteraction",
+     "Resolved slot descriptors and condition values, default defend fallback, symmetric hit and multiplier fields."),
+    ("Observed", "actions", "DEFEND_FALLBACK",
+     "Reference checks the shared defend object, zero costs and 35% reduction."),
+    ("Bounded", "actions", "applyResourceCosts",
+     "Individual integral current and cost, binary64 regeneration and unconditional round increment."),
+    ("Partial", "actions", "resolveParticipantActions",
+     "Living actor decisions replayed with a representative HP condition. Participant object mutation is outside the kernel."),
 ]
 
 
