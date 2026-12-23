@@ -1,0 +1,36 @@
+-- When the highest unlocked configured tier is zero, no tier key is unlocked.
+pub highest_zero_unlocked : (p : Float) (k : ℕ) (tiers : List Tier)
+    → highest p tiers ≡ 0
+    → unlocked p k tiers ≡ 0
+highest_zero_unlocked _ _ [] _ = refl
+highest_zero_unlocked p k (t ∷ rest) zero_top =
+    let step : max (eligible t.0 p t.1) (highest p rest) ≡ 0 = zero_top in
+    let head_zero : eligible t.0 p t.1 ≡ 0 = omega only step in
+    let rest_zero : highest p rest ≡ 0 = omega only step in
+    let tail_zero : unlocked p k rest ≡ 0 = highest_zero_unlocked p k rest rest_zero in
+    unfold unlocked in grind only (head_zero, tail_zero)
+
+-- When no configured tier is unlocked, fill returns zero and leaves both slices unchanged.
+pub fill_highest_zero : (p : Float) (top other : ℕ) (tiers : List Tier) (pos : ℕ)
+    (mobs : List Mob) (ids : List ℕ) (weights : List Float)
+    → highest p tiers ≡ 0
+    → fill p top other tiers pos mobs ids weights ≡ (0, ids, weights)
+fill_highest_zero _ _ _ _ _ [] _ _ _ = refl
+fill_highest_zero _ _ _ _ _ (_ ∷ _) [] _ _ = refl
+fill_highest_zero _ _ _ _ _ (_ ∷ _) (_ ∷ _) [] _ = refl
+fill_highest_zero p top other tiers pos (m ∷ ms) (i ∷ ids) (w ∷ weights) zero_top =
+    let eq0 : unlocked p m.0 tiers ≡ 0 = highest_zero_unlocked p m.0 tiers zero_top in
+    let rest : fill p top other tiers (pos + 1) ms (i ∷ ids) (w ∷ weights)
+        ≡ (0, i ∷ ids, w ∷ weights) =
+        fill_highest_zero p top other tiers (pos + 1) ms (i ∷ ids) (w ∷ weights) zero_top in
+    unfold fill in grind only (eq0, rest)
+
+-- Filtered inherits the zero-top shortcut directly from fill_highest_zero.
+pub filtered_highest_zero : (p : Float) (tiers : List Tier) (mobs : List Mob)
+    (ids : List ℕ) (weights : List Float)
+    → highest p tiers ≡ 0
+    → filtered p tiers mobs ids weights ≡ (0, ids, weights)
+filtered_highest_zero p tiers mobs ids weights zero_top =
+    unfold filtered in
+        fill_highest_zero p (highest p tiers) (different p (highest p tiers) tiers mobs)
+            tiers 1 mobs ids weights zero_top

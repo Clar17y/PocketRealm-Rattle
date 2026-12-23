@@ -4,8 +4,8 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 127 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 10 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 128 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 9 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 1 | A fixture checks behavior without a separate numeric proof. |
 | Open | 0 | No dedicated port is recorded for this name. |
 
@@ -55,7 +55,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [exploration/encounterRaidMob.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRaidMob.ts) | [Bounded](../prefixes/README.md) | `buildEncounterRaidMob` | Numeric combat fields and optional critical values. The fixture checks IDs, role, template identity and initial effects. |
 | [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Bounded](../assignment/README.md) | `assignEncounterRolesToRooms` | All ordered role codes, section counts and draws for up to four rooms and twenty mobs, including custom chances. The caller groups positions by ascending room ID. |
 | [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Bounded](../roles/README.md) | `rollNormalExplorationMobRole` | Default 0.05 elite chance and one recorded draw below one. |
-| [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | [Partial](../spawns/README.md) | `filterAndWeightMobsByTier` | Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay. |
+| [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | [Bounded](../roster/README.md) | `filterAndWeightMobsByTier` | Full ordered positions and binary64 weights for up to 4,096 mobs and 64 configured keys, plus the travel pick and original fallback position. Object copying and identity are replay evidence. |
 | [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | [Bounded](../spawns/README.md) | `selectTierWithBleedthrough` | Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers. |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | [Bounded](../curves/README.md) | `cumulativeProbability`, `estimateExploration` | One checked composition from numeric options to all five probabilities and both expectations. Includes active power and early returns. JavaScript decoding and [simulations](../exploration/README.md) are separate. |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | [Bounded](../traversal/README.md) | `simulateExploration` | Ordered masks for the full tape, draw count and continuing flags with resolved options and up to 2,500 turns. Object translation is replay evidence. |
