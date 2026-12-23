@@ -1,0 +1,26 @@
+{
+  "frozen_commit": "fb45975365e410118c89bdde14e79360ce35e6c9",
+  "initial_kernel_commit": "25c436e2ea54dc190922b74329b67d60529445ef",
+  "formal_model_worker": "gpt-6.3-astra",
+  "formal_model_wall_s": 169.949,
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 446.582,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 252.647,
+  "failed_library_s": 17.35,
+  "initial_library_s": 17.2,
+  "initial_tests_s": 22.4,
+  "library_s": 18.52,
+  "tests_s": 23.42,
+  "link_s": 20.45,
+  "link_peak_kib": 1399096,
+  "action_us": {
+    "library_theorem": 5584674,
+    "test_theorem": 7126197,
+    "replay_theorem": 5520956,
+    "verdict": 5880786
+  },
+  "kernel_sha256": "5bb768bd444fb472bcb93117250ce10708bae0032738f717c9ec1a9901674bee",
+  "replay_sha256": "463538efa1b7368cf2cae084488d5473ef22f93428961d4b5757f93f3c64be77",
+  "binary_sha256": "3993bb9543b1e9304e0be28d5d42f07ad559c33bf96c69131d06444683beeece"
+}
