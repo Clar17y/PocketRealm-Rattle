@@ -550,7 +550,7 @@ fn coupled_drop_and_forge_progression() {
     let mut prot: u32 = 1;
 
     // Step 2: Free known upgrade Common -> Uncommon with both buffs active -> success.
-    // Consumes only luck buff (mask 1), preserves protection, charges 0 gold, 1 sacrifice, 3 draws.
+    // Consumes only luck buff (mask 1), preserves protection, charges 0 turns, 1 sacrifice, 3 draws.
     let s1 = forge(tier, 50, 25, 20, 1, luck_buff, prot, tape[cursor]);
     assert_eq!((s1.upgrade, s1.price), (100, 0));
     assert_eq!(s1.adjusted.to_bits(), 0x3fea_0000_0000_0000); // 0.8125
@@ -574,7 +574,7 @@ fn coupled_drop_and_forge_progression() {
     assert_eq!((cursor, tier, luck_buff, prot), (5, 1, 0, 0));
 
     // Step 4: Re-apply protection only; Uncommon -> Rare succeeds at adj - 1 ULP.
-    // Protection NOT consumed (mask 0) yet reported (code 2)!
+    // Protection remains active (mask 0), while the response names it (code 2).
     prot = 1;
     let s3 = forge(tier, 50, 23, 20, 1, luck_buff, prot, tape[cursor]);
     assert_forge_outcome(&s3, 1, 2, 1, 3, 0, 2);

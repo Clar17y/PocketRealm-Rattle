@@ -59,7 +59,7 @@ pub fn rank(slots: u32) -> u32
     ensures exact { result ≡ specs.rank slots }
     ensures bound { result ≤ 4 }
 {
-    if slots < 4 { slots } else { 4 }
+    slots.min(4)
 }
 
 #[total]
@@ -75,7 +75,7 @@ fn shift_amount(level: u32) -> u32
 }
 
 #[total]
-fn weighted_weight(
+fn weight(
     base: u32,
     share: MaybeNan<f64>,
     moved: u32,
@@ -204,10 +204,10 @@ pub fn drop_roll(
 {
     let moved = shift_amount(level);
     let common = fp(650 - moved);
-    let uncommon = weighted_weight(250, fp(2), moved, multiplier);
-    let rare = weighted_weight(80, frac(6, 5), moved, multiplier);
-    let epic = weighted_weight(18, frac(3, 5), moved, multiplier);
-    let legendary = weighted_weight(2, frac(1, 5), moved, multiplier);
+    let uncommon = weight(250, fp(2), moved, multiplier);
+    let rare = weight(80, frac(6, 5), moved, multiplier);
+    let epic = weight(18, frac(3, 5), moved, multiplier);
+    let legendary = weight(2, frac(1, 5), moved, multiplier);
     let choice = select(common, uncommon, rare, epic, legendary, supplied, draw);
 
     DropRoll {
@@ -268,18 +268,6 @@ fn reroll_price(k: u32) -> u32
         300
     } else {
         600
-    }
-}
-
-#[total]
-fn forge_price(k: u32, skill: u32, need: u32, known: u32) -> u32
-    ensures exact { result ≡ specs.price k skill need known }
-{
-    let base = upgrade_price(k);
-    if 0 < known {
-        discounted(base, skill, need)
-    } else {
-        base
     }
 }
 
@@ -362,8 +350,9 @@ fn after_rank(k: u32, code: u32) -> u32
 }
 
 #[total]
-fn attempted(code: u32) -> u32
-    ensures exact { result ≡ specs.attempted code }
+fn present(code: u32) -> u32
+    ensures attempted { result ≡ specs.attempted code }
+    ensures lucky { result ≡ specs.lucky code }
     ensures bound { result ≤ 1 }
 {
     if 0 < code { 1 } else { 0 }
@@ -384,14 +373,6 @@ fn forge_draws(code: u32) -> u32
 }
 
 #[total]
-fn lucky_flag(buff: u32) -> u32
-    ensures exact { result ≡ specs.lucky buff }
-    ensures bound { result ≤ 1 }
-{
-    if 0 < buff { 1 } else { 0 }
-}
-
-#[total]
 fn consumed_buffs(code: u32, buff: u32, protected: u32) -> u32
     requires protected_bounds { protected ≤ 1 }
     ensures exact { result ≡ specs.consumed code buff protected }
@@ -400,9 +381,9 @@ fn consumed_buffs(code: u32, buff: u32, protected: u32) -> u32
     if code < 1 {
         0
     } else if code < 2 {
-        lucky_flag(buff)
+        present(buff)
     } else {
-        lucky_flag(buff) + 2 * protected
+        present(buff) + 2 * protected
     }
 }
 
@@ -419,7 +400,7 @@ fn reported_buff(code: u32, buff: u32, protected: u32) -> u32
     } else if 0 < protected {
         2
     } else {
-        lucky_flag(buff)
+        present(buff)
     }
 }
 
@@ -459,12 +440,12 @@ pub fn forge(
     let next = k + 1;
     let upgrade = upgrade_price(k);
     let reroll = reroll_price(k);
-    let price = forge_price(k, skill, need, known);
+    let price = if 0 < known { discounted(upgrade, skill, need) } else { upgrade };
     let chance = upgrade_chance(k, luck);
     let adjusted = adjusted_chance(chance, buff);
     let status = forge_status(k, adjusted, draw, protected);
     let after = after_rank(k, status);
-    let sacrifice = attempted(status);
+    let sacrifice = present(status);
     let draws = forge_draws(status);
     let consumed = consumed_buffs(status, buff, protected);
     let reported = reported_buff(status, buff, protected);
