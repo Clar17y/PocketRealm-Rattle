@@ -79,12 +79,8 @@ GROUPS = [
      "Actor match, modifier sign, potion sickness, nonnegative periodic damage and magic type."),
     ("Bounded", "actions", "resolveAction resolveInteraction",
      "Resolved slot descriptors and condition values, default defend fallback, symmetric hit and multiplier fields."),
-    ("Observed", "actions", "DEFEND_FALLBACK",
-     "Reference checks the shared defend object, zero costs and 35% reduction."),
     ("Bounded", "actions", "applyResourceCosts",
      "Individual integral current and cost, binary64 regeneration and unconditional round increment."),
-    ("Partial", "actions", "resolveParticipantActions",
-     "Living actor decisions replayed with a representative HP condition. Participant object mutation is outside the kernel."),
     ("Bounded", "damage", "resolveScalingStat resolveActionDamageStats buildPlayerCombatStats mobToCombatantStats",
      "Encoded styles, equipment, attributes and optional HP overrides. The caller resolves strings and defaults."),
     ("Bounded", "damage", "rollD20 rollDamage rollInitiative isCriticalHit",
@@ -147,6 +143,10 @@ GROUPS = [
      "One to eight players with one slot each, 14 player choices and nine boss replies at 0.5 hit probability. Per-action rules proved. Phase order, targets, carried state and callback counts replayed."),
     ("Partial", "duel", "runTemplateCombat",
      "Complete two-slot battles, 15 choices and recorded draws through knockout or timeout. Numerical steps checked. Loop and effect order replayed at a fixed hit score pair with empty inventory."),
+    ("Bounded", "participants", "resolveParticipantActions",
+     "Complete ordered updates to seven fields for up to 32 participants using encoded slots, effects and interned action handles. Definition lookup and object identity are replay evidence."),
+    ("Bounded", "participants", "DEFEND_FALLBACK",
+     "All 112 ASCII bytes across six fields, both zero costs and the exact binary64 damage reduction. Shared object identity is observed in the game."),
 ]
 
 

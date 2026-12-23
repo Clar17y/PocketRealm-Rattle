@@ -1,0 +1,344 @@
+//! Checked replay and benchmark adapter for ordered party action assignments and fallback.
+use participants::{fallback, party, Fallback, Row, Slot, State, Stats};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_GROUPS: usize = 20_000;
+const MAX_MEMBERS: usize = 32;
+const MAX_SLOTS: usize = 64;
+const MAX_EFFECTS: usize = 64;
+const MAX_STAT: u32 = 1_000_000;
+const MAX_EFFECT_MASK: u32 = 511;
+
+#[derive(Drop)]
+struct ActorInput {
+    stats: Stats,
+    slot_start: usize,
+    slot_len: usize,
+    effect_start: usize,
+    effect_len: usize,
+}
+
+#[derive(Drop)]
+struct Group {
+    start: usize,
+    len: usize,
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u32(raw: &str) -> u32 {
+    check_digits(raw);
+    raw.parse::<u32>().unwrap()
+}
+
+fn parse_bounded(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let v = parse_u32(raw);
+    assert!(v <= max);
+    v
+}
+
+fn parse_range(raw: &str, min: u32, max: u32) -> u32
+    ensures { (min ≤ result) × (result ≤ max) }
+{
+    let v = parse_u32(raw);
+    assert!(v >= min && v <= max);
+    v
+}
+
+fn parse_action_id(raw: &str, allow_zero: bool) -> u32 {
+    let v = parse_u32(raw);
+    if allow_zero {
+        assert!(v != 1);
+    } else {
+        assert!(v >= 2);
+    }
+    v
+}
+
+fn parse_group(
+    id: usize,
+    line: &str,
+    actors: &mut Vec<ActorInput>,
+    slots: &mut Vec<Slot>,
+    effects: &mut Vec<u32>,
+    states: &mut Vec<State>,
+) -> Group {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let len = parse_bounded(fields.next().unwrap(), MAX_MEMBERS as u32) as usize;
+    let start = actors.len();
+    assert!(start == states.len());
+    assert!(len <= usize::MAX - start);
+
+    for _ in 0..len {
+        let round = parse_range(fields.next().unwrap(), 1, u32::MAX);
+        let hp = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let max_hp = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let stamina = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let max_stamina = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let mana = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let max_mana = parse_bounded(fields.next().unwrap(), MAX_STAT);
+        let stats: Stats = (round, hp, max_hp, stamina, max_stamina, mana, max_mana);
+
+        let old: State = (
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+            parse_u32(fields.next().unwrap()),
+        );
+
+        let slot_len = parse_range(fields.next().unwrap(), 1, MAX_SLOTS as u32) as usize;
+        let effect_len = parse_bounded(fields.next().unwrap(), MAX_EFFECTS as u32) as usize;
+
+        let slot_start = slots.len();
+        assert!(slot_len <= usize::MAX - slot_start);
+        for _ in 0..slot_len {
+            let slot: Slot = (
+                parse_bounded(fields.next().unwrap(), 8),
+                parse_bounded(fields.next().unwrap(), 2),
+                parse_bounded(fields.next().unwrap(), 100),
+                parse_action_id(fields.next().unwrap(), false),
+                parse_bounded(fields.next().unwrap(), 2),
+                parse_bounded(fields.next().unwrap(), MAX_STAT),
+                parse_bounded(fields.next().unwrap(), MAX_STAT),
+                parse_action_id(fields.next().unwrap(), true),
+                parse_bounded(fields.next().unwrap(), 2),
+                parse_bounded(fields.next().unwrap(), MAX_STAT),
+                parse_bounded(fields.next().unwrap(), MAX_STAT),
+            );
+            slots.push(slot);
+        }
+
+        let effect_start = effects.len();
+        assert!(effect_len <= usize::MAX - effect_start);
+        for _ in 0..effect_len {
+            effects.push(parse_bounded(fields.next().unwrap(), MAX_EFFECT_MASK));
+        }
+
+        actors.push(ActorInput {
+            stats,
+            slot_start,
+            slot_len,
+            effect_start,
+            effect_len,
+        });
+        states.push(old);
+    }
+
+    assert!(fields.next().is_none());
+    Group { start, len }
+}
+
+fn build_rows<'a>(
+    actors: &[ActorInput],
+    slots: &'a [Slot],
+    effects: &'a [u32],
+) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row<'a>> = Vec::with_capacity(actors.len());
+    for a in actors {
+        assert!(a.slot_start <= slots.len() && a.slot_len <= slots.len() - a.slot_start);
+        assert!(a.effect_start <= effects.len() && a.effect_len <= effects.len() - a.effect_start);
+        let slot_end = a.slot_start + a.slot_len;
+        let effect_end = a.effect_start + a.effect_len;
+        rows.push((a.stats, &slots[a.slot_start..slot_end], &effects[a.effect_start..effect_end]));
+    }
+    rows
+}
+
+fn batch(groups: &[Group], rows: &[Row<'_>], states: &mut [State]) {
+    assert!(rows.len() == states.len());
+    for g in groups {
+        let start = g.start;
+        let len = g.len;
+        assert!(len <= MAX_MEMBERS);
+        assert!(start <= rows.len() && len <= rows.len() - start);
+        let end = start + len;
+        party(&rows[start..end], &mut states[start..end]);
+    }
+}
+
+fn checksum(groups: &[Group], states: &[State]) -> u64 {
+    let mut sum = 0u64;
+    for g in groups {
+        sum = sum.wrapping_add(g.len as u64);
+    }
+    for s in states {
+        sum = sum
+            .wrapping_add(s.0 as u64)
+            .wrapping_add(s.1 as u64)
+            .wrapping_add(s.2 as u64)
+            .wrapping_add(s.3 as u64)
+            .wrapping_add(s.4 as u64)
+            .wrapping_add(s.5 as u64)
+            .wrapping_add(s.6 as u64);
+    }
+    sum
+}
+
+fn write_group<W: Write>(
+    out: &mut W,
+    id: usize,
+    group: &Group,
+    states: &[State],
+) -> io::Result<()> {
+    let start = group.start;
+    let len = group.len;
+    assert!(len <= MAX_MEMBERS);
+    assert!(start <= states.len() && len <= states.len() - start);
+    write!(out, "{}\t{}", id, len)?;
+    for s in &states[start..start + len] {
+        write!(
+            out,
+            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            s.0, s.1, s.2, s.3, s.4, s.5, s.6,
+        )?;
+    }
+    writeln!(out)
+}
+
+fn write_bytes<W: Write>(out: &mut W, bytes: &[u8]) -> io::Result<()> {
+    for &b in bytes {
+        write!(out, "\t{}", b)?;
+    }
+    Ok(())
+}
+
+fn write_fallback<W: Write>(out: &mut W, id: usize, f: &Fallback) -> io::Result<()> {
+    write!(out, "{}", id)?;
+    write_bytes(out, &f.id)?;
+    write_bytes(out, &f.name)?;
+    write_bytes(out, &f.description)?;
+    write_bytes(out, &f.action_type)?;
+    write_bytes(out, &f.category)?;
+    write_bytes(out, &f.scaling_stat)?;
+    writeln!(out, "\t{}\t{}\t{}", f.stamina, f.mana, f.reduction.to_bits())
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    match mode {
+        "party" => {
+            let mut actors = Vec::with_capacity(MAX_MEMBERS);
+            let mut slots = Vec::with_capacity(MAX_MEMBERS * MAX_SLOTS);
+            let mut effects = Vec::with_capacity(MAX_MEMBERS * MAX_EFFECTS);
+            let mut states = Vec::with_capacity(MAX_MEMBERS);
+            for (i, line) in io::stdin().lines().enumerate() {
+                let id = i.wrapping_add(1);
+                actors.clear();
+                slots.clear();
+                effects.clear();
+                states.clear();
+                let group = parse_group(
+                    id,
+                    &line?,
+                    &mut actors,
+                    &mut slots,
+                    &mut effects,
+                    &mut states,
+                );
+                let rows = build_rows(&actors, &slots, &effects);
+                assert!(rows.len() == states.len() && rows.len() <= MAX_MEMBERS);
+                party(&rows, &mut states);
+                write_group(&mut out, id, &group, &states)?;
+            }
+        }
+        "fallback" => {
+            for (i, line) in io::stdin().lines().enumerate() {
+                let line = line?;
+                let id = i.wrapping_add(1);
+                let mut fields = line.split('\t');
+                assert!(parse_usize(fields.next().unwrap()) == id);
+                assert!(parse_bounded(fields.next().unwrap(), 0) == 0);
+                assert!(fields.next().is_none());
+                let f = fallback();
+                write_fallback(&mut out, id, &f)?;
+            }
+        }
+        _ => panic!("Expected party, fallback or bench"),
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut groups = Vec::with_capacity(BENCH_GROUPS);
+    let mut actors = Vec::with_capacity(BENCH_GROUPS * 5);
+    let mut slots = Vec::with_capacity(BENCH_GROUPS * 20);
+    let mut effects = Vec::with_capacity(BENCH_GROUPS * 10);
+    let mut states = Vec::with_capacity(BENCH_GROUPS * 5);
+
+    for (i, line) in BufReader::new(File::open("party.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_GROUPS);
+        groups.push(parse_group(
+            id,
+            &line?,
+            &mut actors,
+            &mut slots,
+            &mut effects,
+            &mut states,
+        ));
+    }
+    assert!(groups.len() == BENCH_GROUPS);
+    let rows = build_rows(&actors, &slots, &effects);
+    let parse_ns = start.elapsed().as_nanos();
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&groups, &rows, &mut states);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&groups, &states));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("party.rattle.tsv")?);
+                for (i, group) in groups.iter().enumerate() {
+                    write_group(&mut out, i.wrapping_add(1), group, &states)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}
