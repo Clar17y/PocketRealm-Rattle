@@ -1,0 +1,116 @@
+{
+  "rolls": 240000,
+  "directed": 129319,
+  "linkedStart": 129320,
+  "linkedCount": 4096,
+  "linkedDraws": 6618,
+  "checksum": 3307324167197714,
+  "usage": {
+    "0": 118638,
+    "1": 64816,
+    "5": 37199,
+    "7": 12105,
+    "9": 7242
+  },
+  "counts": {
+    "gem": 106321,
+    "eligible": 121362,
+    "champion": 119949,
+    "common": 183454,
+    "uncommon": 37199,
+    "rare": 12105,
+    "epic": 7242
+  },
+  "equal": {
+    "gem": 10452,
+    "crit": 5227,
+    "rare": 5226,
+    "epic": 5226
+  },
+  "examples": {
+    "0": {
+      "row": 5,
+      "skill": 10,
+      "need": 10,
+      "luck": 0,
+      "champion": 0,
+      "eligible": 0,
+      "draw": 0,
+      "rarity": "common",
+      "initial": 0,
+      "consumed": 0,
+      "firstStat": null,
+      "firstValue": null,
+      "stored": null
+    },
+    "1": {
+      "row": 4,
+      "skill": 10,
+      "need": 10,
+      "luck": 0,
+      "champion": 0,
+      "eligible": 1,
+      "draw": 0.05,
+      "rarity": "common",
+      "initial": 1,
+      "consumed": 1,
+      "firstStat": null,
+      "firstValue": null,
+      "stored": null
+    },
+    "5": {
+      "row": 1,
+      "skill": 10,
+      "need": 10,
+      "luck": 0,
+      "champion": 0,
+      "eligible": 1,
+      "draw": 0.02,
+      "rarity": "uncommon",
+      "initial": 3,
+      "consumed": 5,
+      "firstStat": "attack",
+      "firstValue": 7,
+      "stored": {
+        "luck": 3
+      }
+    },
+    "7": {
+      "row": 2,
+      "skill": 10,
+      "need": 10,
+      "luck": 0,
+      "champion": 0,
+      "eligible": 1,
+      "draw": 0.002,
+      "rarity": "rare",
+      "initial": 3,
+      "consumed": 7,
+      "firstStat": "attack",
+      "firstValue": 7,
+      "stored": {
+        "luck": 6
+      }
+    },
+    "9": {
+      "row": 3,
+      "skill": 10,
+      "need": 10,
+      "luck": 0,
+      "champion": 0,
+      "eligible": 1,
+      "draw": 0.0002,
+      "rarity": "epic",
+      "initial": 3,
+      "consumed": 9,
+      "firstStat": "attack",
+      "firstValue": 7,
+      "stored": {
+        "luck": 9
+      }
+    }
+  },
+  "batches": 4096,
+  "actions": 326032,
+  "gems": 65422
+}

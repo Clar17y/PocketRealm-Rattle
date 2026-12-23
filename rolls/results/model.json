@@ -1,0 +1,235 @@
+{
+  "rolls": 240000,
+  "linked_draws": 6618,
+  "batches": 4096,
+  "actions": 326032,
+  "gems": 65422,
+  "eligible_threshold_ties": 13985,
+  "changed_cutoffs": 95305,
+  "changed_gems": 608,
+  "changed_tiers": 2620,
+  "by_source": {
+    "directed": [
+      129319,
+      608,
+      2620
+    ],
+    "linked": [
+      4096,
+      0,
+      0
+    ],
+    "mixed": [
+      106585,
+      0,
+      0
+    ]
+  },
+  "witnesses": {
+    "skip-discard": {
+      "row": 1,
+      "expected": 5,
+      "changed": 3
+    },
+    "closed-critical": {
+      "row": 4,
+      "expected": 0,
+      "changed": 1
+    },
+    "ignore-eligibility": {
+      "row": 5,
+      "expected": 0,
+      "changed": 3
+    },
+    "unsigned-gap": {
+      "row": 6,
+      "expected": 4576918229304087675,
+      "changed": 4587366580439587226
+    },
+    "closed-epic": {
+      "row": 7,
+      "expected": 1,
+      "changed": 3
+    },
+    "closed-rare": {
+      "row": 7,
+      "expected": 1,
+      "changed": 2
+    },
+    "closed-gem": {
+      "row": 12,
+      "expected": 0,
+      "changed": 1
+    },
+    "uncapped-boost": {
+      "row": 486,
+      "expected": 4602678819172646912,
+      "changed": 4603129179135383962
+    },
+    "ignore-surplus": {
+      "row": 56538,
+      "expected": 4585204852618449387,
+      "changed": 4584304132692975288
+    },
+    "closed-batch": {
+      "row": 3,
+      "expected": 1,
+      "changed": 2
+    }
+  },
+  "examples": {
+    "crit_equal": {
+      "row": 4,
+      "input": [
+        10,
+        10,
+        0,
+        0,
+        1,
+        4587366580439587226
+      ],
+      "actual": [
+        0,
+        0
+      ],
+      "rounded_once": [
+        0,
+        0
+      ]
+    },
+    "ineligible": {
+      "row": 5,
+      "input": [
+        10,
+        10,
+        0,
+        0,
+        0,
+        0
+      ],
+      "actual": [
+        1,
+        0
+      ],
+      "rounded_once": [
+        1,
+        0
+      ]
+    },
+    "gem_equal": {
+      "row": 12,
+      "input": [
+        0,
+        100,
+        0,
+        0,
+        0,
+        4584304132692975288
+      ],
+      "actual": [
+        0,
+        0
+      ],
+      "rounded_once": [
+        0,
+        0
+      ]
+    },
+    "floor_then_boost": {
+      "row": 24,
+      "input": [
+        0,
+        100,
+        0,
+        1,
+        0,
+        0
+      ],
+      "actual": [
+        1,
+        0
+      ],
+      "rounded_once": [
+        1,
+        0
+      ]
+    },
+    "changed_tier": {
+      "row": 35,
+      "input": [
+        0,
+        100,
+        0,
+        1,
+        1,
+        4577494690056391098
+      ],
+      "actual": [
+        1,
+        1
+      ],
+      "rounded_once": [
+        1,
+        0
+      ]
+    },
+    "changed_gem": {
+      "row": 64,
+      "input": [
+        0,
+        100,
+        1,
+        1,
+        0,
+        4585392202362948000
+      ],
+      "actual": [
+        1,
+        0
+      ],
+      "rounded_once": [
+        0,
+        0
+      ]
+    },
+    "rare_equal": {
+      "row": 421,
+      "input": [
+        0,
+        100,
+        225,
+        0,
+        1,
+        4580701252991078892
+      ],
+      "actual": [
+        1,
+        0
+      ],
+      "rounded_once": [
+        1,
+        0
+      ]
+    },
+    "epic_equal": {
+      "row": 427,
+      "input": [
+        0,
+        100,
+        225,
+        0,
+        1,
+        4565713273431189888
+      ],
+      "actual": [
+        1,
+        2
+      ],
+      "rounded_once": [
+        1,
+        2
+      ]
+    }
+  },
+  "mismatches": 0
+}
