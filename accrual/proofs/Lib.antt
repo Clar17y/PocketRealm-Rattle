@@ -1,0 +1,11 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+pub accrual_product_bound : (ticks scaled : ℕ) → ticks ≤ 31536001 → scaled < 4294967296 → ticks * scaled ≤ 135446092910087295
+accrual_product_bound ticks scaled ticks_le scaled_lt =
+    let scaled_le : scaled ≤ 4294967295 = omega only scaled_lt in
+    let prod : ticks * scaled ≤ 31536001 * 4294967295 = mul-le-mul ticks_le scaled_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, accrual_product_bound)

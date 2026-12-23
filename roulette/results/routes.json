@@ -1,0 +1,490 @@
+{
+  "sweep": {
+    "calls": 14400,
+    "accepted": 768
+  },
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "mockCoverage": {
+    "pinnedSource": "apps/api/src/services/casinoService.ts",
+    "pinnedEngine": "packages/game-engine/src/casino/roulette.ts",
+    "pinnedConstants": "packages/shared/src/constants/gameConstants.ts",
+    "mockedCollaborators": [
+      "prisma (in-memory players, rounds, bets, $transaction, $executeRaw)",
+      "redis (in-memory key-value map)",
+      "socket (getIo returning null)",
+      "logger (fail-fast stub)",
+      "achievementService (checkAchievements returning [], fail-fast emitAchievementNotifications)",
+      "turnBankService (fail-fast stub)",
+      "jsonColumnSchemas & validateEnum (in-process stubs)",
+      "Date.now & Math.random (controlled and restored after checks)"
+    ],
+    "globalsRestored": true
+  },
+  "round": {
+    "roundId": "round-1",
+    "bettingWindowMs": 50000,
+    "roundDurationMs": 60000,
+    "maxBetsPerRound": 12
+  },
+  "validationChecks": [
+    {
+      "label": "amount_below_min",
+      "elapsedMs": 100,
+      "playerId": "p1",
+      "betType": "straight",
+      "betValue": "12",
+      "amount": 0,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    },
+    {
+      "label": "amount_above_max",
+      "elapsedMs": 200,
+      "playerId": "p1",
+      "betType": "straight",
+      "betValue": "12",
+      "amount": 1001,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    },
+    {
+      "label": "amount_non_integer",
+      "elapsedMs": 300,
+      "playerId": "p1",
+      "betType": "straight",
+      "betValue": "12",
+      "amount": 1.5,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    },
+    {
+      "label": "value_invalid_straight",
+      "elapsedMs": 400,
+      "playerId": "p1",
+      "betType": "straight",
+      "betValue": "37",
+      "amount": 10,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    },
+    {
+      "label": "value_nonadjacent_split",
+      "elapsedMs": 500,
+      "playerId": "p1",
+      "betType": "split",
+      "betValue": "1,5",
+      "amount": 10,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    },
+    {
+      "label": "value_invalid_dozen",
+      "elapsedMs": 600,
+      "playerId": "p1",
+      "betType": "dozen",
+      "betValue": "invalid",
+      "amount": 10,
+      "accepted": false,
+      "code": "INVALID_BET",
+      "status": 400,
+      "preBalance": 10000,
+      "postBalance": 10000,
+      "storedValue": null
+    }
+  ],
+  "conversionAndMixedBets": [
+    {
+      "label": "atypical_straight_decimal",
+      "elapsedMs": 1000,
+      "playerId": "p1",
+      "betType": "straight",
+      "betValue": "12.9",
+      "amount": 10,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 10000,
+      "postBalance": 9990,
+      "storedValue": "12.9"
+    },
+    {
+      "label": "atypical_split_empty_token",
+      "elapsedMs": 2000,
+      "playerId": "p2",
+      "betType": "split",
+      "betValue": ",1",
+      "amount": 20,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 500,
+      "postBalance": 480,
+      "storedValue": ",1"
+    },
+    {
+      "label": "p1_red_win",
+      "elapsedMs": 3000,
+      "playerId": "p1",
+      "betType": "red",
+      "betValue": "",
+      "amount": 25,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 9990,
+      "postBalance": 9965,
+      "storedValue": ""
+    },
+    {
+      "label": "p1_odd_lose",
+      "elapsedMs": 4000,
+      "playerId": "p1",
+      "betType": "odd",
+      "betValue": "",
+      "amount": 15,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 9965,
+      "postBalance": 9950,
+      "storedValue": ""
+    },
+    {
+      "label": "p2_dozen_win",
+      "elapsedMs": 5000,
+      "playerId": "p2",
+      "betType": "dozen",
+      "betValue": "1-12",
+      "amount": 30,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 480,
+      "postBalance": 450,
+      "storedValue": "1-12"
+    },
+    {
+      "label": "p3_black_lose",
+      "elapsedMs": 6000,
+      "playerId": "p3",
+      "betType": "black",
+      "betValue": "",
+      "amount": 40,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 1000,
+      "postBalance": 960,
+      "storedValue": ""
+    }
+  ],
+  "limitAndBalanceChecks": [
+    {
+      "label": "p4_fill_11",
+      "elapsedMs": 7110,
+      "playerId": "p4",
+      "betType": "black",
+      "betValue": "",
+      "amount": 1,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 40,
+      "postBalance": 39,
+      "storedValue": ""
+    },
+    {
+      "label": "p4_twelfth_accepted",
+      "elapsedMs": 8000,
+      "playerId": "p4",
+      "betType": "black",
+      "betValue": "",
+      "amount": 1,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 39,
+      "postBalance": 38,
+      "storedValue": ""
+    },
+    {
+      "label": "p4_thirteenth_bet_limit",
+      "elapsedMs": 8100,
+      "playerId": "p4",
+      "betType": "straight",
+      "betValue": "0",
+      "amount": 5,
+      "accepted": false,
+      "code": "BET_LIMIT",
+      "status": 400,
+      "preBalance": 38,
+      "postBalance": 38,
+      "storedValue": null
+    },
+    {
+      "label": "p4_insufficient_before_limit",
+      "elapsedMs": 8200,
+      "playerId": "p4",
+      "betType": "straight",
+      "betValue": "0",
+      "amount": 40,
+      "accepted": false,
+      "code": "INSUFFICIENT_GOLD",
+      "status": 400,
+      "preBalance": 38,
+      "postBalance": 38,
+      "storedValue": null
+    },
+    {
+      "label": "p5_insufficient_gold",
+      "elapsedMs": 8300,
+      "playerId": "p5",
+      "betType": "straight",
+      "betValue": "12",
+      "amount": 51,
+      "accepted": false,
+      "code": "INSUFFICIENT_GOLD",
+      "status": 400,
+      "preBalance": 50,
+      "postBalance": 50,
+      "storedValue": null
+    }
+  ],
+  "boundaryChecks": [
+    {
+      "label": "boundary_49999ms_accepted",
+      "elapsedMs": 49999,
+      "playerId": "p1",
+      "betType": "even",
+      "betValue": "",
+      "amount": 10,
+      "accepted": true,
+      "code": "OK",
+      "preBalance": 9950,
+      "postBalance": 9940,
+      "storedValue": ""
+    },
+    {
+      "label": "boundary_50000ms_rejected",
+      "elapsedMs": 50000,
+      "playerId": "p1",
+      "betType": "even",
+      "betValue": "",
+      "amount": 10,
+      "accepted": false,
+      "code": "BETTING_CLOSED",
+      "status": 400,
+      "preBalance": 9940,
+      "postBalance": 9940,
+      "storedValue": null
+    }
+  ],
+  "settlement": {
+    "spinningElapsedMs": 59999,
+    "spinningPhase": "spinning",
+    "settledElapsedMs": 60000,
+    "settledPhase": "result",
+    "draw": 0.33,
+    "drawCount": 1,
+    "result": 12,
+    "totalSpinCalls": 1,
+    "creditCalls": [
+      {
+        "playerId": "p1",
+        "amount": 430
+      },
+      {
+        "playerId": "p2",
+        "amount": 90
+      }
+    ],
+    "preSettlementBalances": {
+      "p1": 9940,
+      "p2": 450,
+      "p3": 960,
+      "p4": 38,
+      "p5": 50
+    },
+    "postSettlementBalances": {
+      "p1": 10370,
+      "p2": 540,
+      "p3": 960,
+      "p4": 38,
+      "p5": 50
+    },
+    "storedBets": [
+      {
+        "id": "bet-1",
+        "playerId": "p1",
+        "betType": "straight",
+        "betValue": "12.9",
+        "amount": 10,
+        "payout": 360
+      },
+      {
+        "id": "bet-2",
+        "playerId": "p2",
+        "betType": "split",
+        "betValue": ",1",
+        "amount": 20,
+        "payout": 0
+      },
+      {
+        "id": "bet-3",
+        "playerId": "p1",
+        "betType": "red",
+        "betValue": "",
+        "amount": 25,
+        "payout": 50
+      },
+      {
+        "id": "bet-4",
+        "playerId": "p1",
+        "betType": "odd",
+        "betValue": "",
+        "amount": 15,
+        "payout": 0
+      },
+      {
+        "id": "bet-5",
+        "playerId": "p2",
+        "betType": "dozen",
+        "betValue": "1-12",
+        "amount": 30,
+        "payout": 90
+      },
+      {
+        "id": "bet-6",
+        "playerId": "p3",
+        "betType": "black",
+        "betValue": "",
+        "amount": 40,
+        "payout": 0
+      },
+      {
+        "id": "bet-7",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-8",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-9",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-10",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-11",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-12",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-13",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-14",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-15",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-16",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-17",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-18",
+        "playerId": "p4",
+        "betType": "black",
+        "betValue": "",
+        "amount": 1,
+        "payout": 0
+      },
+      {
+        "id": "bet-19",
+        "playerId": "p1",
+        "betType": "even",
+        "betValue": "",
+        "amount": 10,
+        "payout": 20
+      }
+    ],
+    "repeatedDisplay": {
+      "elapsedMs": 60500,
+      "phase": "result",
+      "result": 12,
+      "totalSpinCallsAfterRepeat": 1,
+      "creditCallsAfterRepeat": 2,
+      "balancesUnchanged": true
+    }
+  }
+}

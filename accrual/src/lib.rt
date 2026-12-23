@@ -1,0 +1,142 @@
+use core::num::casts::FloatCast;
+
+pub type F = core::num::MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Credit {
+    pub ticks: u64,
+    pub scaled: u32,
+    pub credit: u64,
+    pub debt: u64,
+    pub progress: u64,
+}
+
+#[total]
+fn scale_rate(rate: F) -> u32
+    ensures exact { result ≡ specs.scaled rate }
+{
+    let hundred: F = FloatCast::cast(100u32);
+    let product: F = rate * hundred;
+    let rounded: F = product.round();
+    FloatCast::cast(rounded)
+}
+
+#[total]
+fn count_ticks(backward: u32, elapsed: u64) -> u64
+    requires { backward ≤ 1 }
+    requires { elapsed ≤ 31536000999 }
+    ensures exact { result ≡ specs.ticks backward elapsed }
+    ensures bound { result ≤ 31536001 }
+{
+    if backward == 0 {
+        elapsed / 1000
+    } else {
+        (elapsed + 999) / 1000
+    }
+}
+
+#[total]
+fn hundredths_amount(ticks: u64, scaled: u32) -> u64
+    requires { ticks ≤ 31536001 }
+    ensures exact { result ≡ ticks * scaled }
+    ensures bound { result ≤ 135446092910087295 }
+{
+    let rate_u64: u64 = scaled as u64;
+    prove! { ticks * rate_u64 ≤ 135446092910087295 };
+    ticks * rate_u64
+}
+
+#[total]
+fn split_signed(backward: u32, carry: u32, amount: u64) -> (u64, u64)
+    requires { backward ≤ 1 }
+    requires { carry < 100 }
+    requires { amount ≤ 135446092910087295 }
+    ensures pos_exact { result.0 ≡ specs.positive backward carry amount }
+    ensures neg_exact { result.1 ≡ specs.negative backward carry amount }
+    ensures pos_bound { result.0 ≤ 135446092910087394 }
+    ensures neg_bound { result.1 ≤ 135446092910087295 }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+    ensures forward_sum { backward ≡ 0 → (result.0 ≡ carry + amount) × (result.1 ≡ 0) }
+    ensures backward_sum { backward ≡ 1 → result.0 + amount ≡ result.1 + carry }
+{
+    let carry_u64: u64 = carry as u64;
+    if backward == 0 {
+        (carry_u64 + amount, 0)
+    } else if amount <= carry_u64 {
+        (carry_u64 - amount, 0)
+    } else {
+        (0, amount - carry_u64)
+    }
+}
+
+#[total]
+fn decompose_hundredths(pos_part: u64, neg_part: u64) -> (u64, u64, u64)
+    requires { pos_part ≤ 135446092910087394 }
+    requires { neg_part ≤ 135446092910087295 }
+    requires { (0 < pos_part → neg_part ≡ 0) × (0 < neg_part → pos_part ≡ 0) }
+    ensures credit_exact { result.0 ≡ specs.credit pos_part }
+    ensures debt_exact { result.1 ≡ specs.debt neg_part }
+    ensures progress_exact { result.2 ≡ specs.progress pos_part neg_part }
+    ensures progress_bound { result.2 < 100 }
+    ensures signed_sum { result.0 * 100 + result.2 + neg_part ≡ result.1 * 100 + pos_part }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+{
+    let credit = pos_part / 100;
+    let debt = (neg_part + 99) / 100;
+    let progress = pos_part % 100 + (debt * 100 - neg_part);
+    (credit, debt, progress)
+}
+
+#[total]
+pub fn accrue(backward: u32, elapsed: u64, carry: u32, rate: F) -> Credit
+    requires backward_bound { backward ≤ 1 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires carry_bound { carry < 100 }
+    ensures ticks { result.ticks ≡ specs.ticks backward elapsed }
+    ensures scaled { result.scaled ≡ specs.scaled rate }
+    ensures credit { result.credit ≡ specs.credit (specs.positive backward carry (result.ticks * result.scaled)) }
+    ensures debt { result.debt ≡ specs.debt (specs.negative backward carry (result.ticks * result.scaled)) }
+    ensures progress {
+        result.progress ≡ specs.progress
+            (specs.positive backward carry (result.ticks * result.scaled))
+            (specs.negative backward carry (result.ticks * result.scaled))
+    }
+    ensures balance {
+        specs.Balance backward carry (result.ticks * result.scaled) result.credit result.debt result.progress
+    }
+    ensures progress_bound { result.progress < 100 }
+    ensures exclusive { (0 < result.credit → result.debt ≡ 0) × (0 < result.debt → result.credit ≡ 0) }
+{
+    let ticks = count_ticks(backward, elapsed);
+    let scaled = scale_rate(rate);
+    let amount = hundredths_amount(ticks, scaled);
+    let (pos_part, neg_part) = split_signed(backward, carry, amount);
+    let (credit, debt, progress) = decompose_hundredths(pos_part, neg_part);
+
+    Credit {
+        ticks,
+        scaled,
+        credit,
+        debt,
+        progress,
+    }
+}
+
+#[total]
+pub fn valid(amount: F, low: F, high: F) -> u32
+    ensures exact { result ≡ specs.valid amount low high }
+    ensures bound { result ≤ 1 }
+{
+    if amount == amount.floor() {
+        if low <= amount {
+            if amount <= high { 1 } else { 0 }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests;

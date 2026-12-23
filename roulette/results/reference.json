@@ -1,0 +1,258 @@
+{
+  "bet": 120000,
+  "spin": 100000,
+  "ledger": 19200,
+  "checksum": 50122215,
+  "canonical": 129,
+  "admitted": 76673,
+  "won": 21941,
+  "splits": 60,
+  "corners": 22,
+  "reason": [
+    76673,
+    11738,
+    103,
+    218,
+    791,
+    8005,
+    3233,
+    3186,
+    801,
+    7154,
+    8098
+  ],
+  "slots": [
+    2683,
+    2778,
+    2691,
+    2769,
+    2729,
+    2682,
+    2748,
+    2773,
+    2703,
+    2736,
+    2753,
+    2700,
+    2783,
+    2732,
+    2694,
+    2627,
+    2666,
+    2768,
+    2650,
+    2728,
+    2681,
+    2639,
+    2627,
+    2709,
+    2582,
+    2689,
+    2639,
+    2707,
+    2691,
+    2712,
+    2720,
+    2649,
+    2677,
+    2749,
+    2709,
+    2702,
+    2725
+  ],
+  "observed": [
+    {
+      "type": "straight",
+      "value": "12.9",
+      "slot": 12,
+      "reason": 0,
+      "won": 1,
+      "payout": 360
+    },
+    {
+      "type": "straight",
+      "value": "  +12 points",
+      "slot": 12,
+      "reason": 0,
+      "won": 1,
+      "payout": 360
+    },
+    {
+      "type": "straight",
+      "value": "1e2",
+      "slot": 1,
+      "reason": 0,
+      "won": 1,
+      "payout": 360
+    },
+    {
+      "type": "straight",
+      "value": "0x10",
+      "slot": 0,
+      "reason": 0,
+      "won": 1,
+      "payout": 360
+    },
+    {
+      "type": "straight",
+      "value": "",
+      "slot": 0,
+      "reason": 3,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "split",
+      "value": ",1",
+      "slot": 0,
+      "reason": 0,
+      "won": 1,
+      "payout": 180
+    },
+    {
+      "type": "split",
+      "value": "1,",
+      "slot": 1,
+      "reason": 0,
+      "won": 1,
+      "payout": 180
+    },
+    {
+      "type": "split",
+      "value": "0x1,2",
+      "slot": 2,
+      "reason": 0,
+      "won": 1,
+      "payout": 180
+    },
+    {
+      "type": "split",
+      "value": " 1 , 4 ",
+      "slot": 4,
+      "reason": 0,
+      "won": 1,
+      "payout": 180
+    },
+    {
+      "type": "split",
+      "value": "2,,1",
+      "slot": 2,
+      "reason": 4,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "split",
+      "value": "1.5,2",
+      "slot": 2,
+      "reason": 5,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "split",
+      "value": "Infinity,0",
+      "slot": 0,
+      "reason": 5,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "split",
+      "value": "3,4",
+      "slot": 3,
+      "reason": 5,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "red",
+      "value": "ignored",
+      "slot": 3,
+      "reason": 0,
+      "won": 1,
+      "payout": 20
+    },
+    {
+      "type": "odd",
+      "value": "anything",
+      "slot": 0,
+      "reason": 0,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "dozen",
+      "value": "1-12 ",
+      "slot": 12,
+      "reason": 6,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "column",
+      "value": "col01",
+      "slot": 1,
+      "reason": 7,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "column",
+      "value": "1",
+      "slot": 1,
+      "reason": 7,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "corner",
+      "value": "1,02,4.0,5",
+      "slot": 5,
+      "reason": 0,
+      "won": 1,
+      "payout": 90
+    },
+    {
+      "type": "corner",
+      "value": "5,4,2,1",
+      "slot": 4,
+      "reason": 0,
+      "won": 1,
+      "payout": 90
+    },
+    {
+      "type": "corner",
+      "value": "1,,4,5",
+      "slot": 1,
+      "reason": 9,
+      "won": 0,
+      "payout": 0
+    },
+    {
+      "type": "other",
+      "value": "0",
+      "slot": 0,
+      "reason": 10,
+      "won": 0,
+      "payout": 0
+    }
+  ],
+  "limits": [
+    768,
+    11200,
+    1600,
+    0,
+    320,
+    0,
+    0,
+    0,
+    320,
+    0,
+    640,
+    2560,
+    1024,
+    768
+  ],
+  "permutationRows": 25715
+}

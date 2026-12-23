@@ -30,6 +30,8 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Monster prefixes](prefixes/README.md) | Applying an event before a prefix can leave 76 HP instead of 77. The same order change can affect generated spells. [Report](prefixes/results/REPORT.md) |
 | [Monster spell templates](templates/README.md) | A one-character rename can replace an attack with a heal and reverse the winner. [Full battle probes](templates/results/REPORT.md) |
 | [Group healing](support/README.md) | After an unavailable potion, Heal Ally can heal its caster and apply the resource adjustment twice. [Raid probe](support/results/REPORT.md) |
+| [Virtual wheel](roulette/README.md) | The game stores `12.9` and interprets it as 12. A rejected placement can also trigger settlement of the prior round. [Report](roulette/results/REPORT.md) |
+| [Signed time and valid amounts](accrual/README.md) | A timestamp one millisecond ahead can yield −2 Champion turns. A mock refund then proposed −1. [Report](accrual/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

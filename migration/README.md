@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 109 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 17 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 115 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 18 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 10 | No dedicated port is recorded for this name. |
+| Open | 3 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -17,7 +17,11 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 
 | Source module | Evidence | Public names | Scope |
 |---|---|---|---|
-| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | Open | `calculatePayout`, `generateSpinResult`, `getNumberColor`, `isWinningBet`, `validateBet` | — |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `calculatePayout` | Gross amount on accepted virtual wagers. Includes the original stake. |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `generateSpinResult` | One recorded binary64 draw, rounded product with 37 and integer slot. |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `getNumberColor` | Green zero and the red or black partitions of slots 1–36. |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `isWinningBet` | Membership on valid decoded selections with a supplied result from zero through 36. |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Partial](../roulette/README.md) | `validateBet` | Amount and layout reasons are checked on decoded fields. JavaScript string parsing and numeric classification remain in the caller. |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Observed](../actions/README.md) | `DEFEND_FALLBACK` | Reference checks the shared defend object, zero costs and 35% reduction. |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Bounded](../actions/README.md) | `resolveAction`, `resolveInteraction` | Resolved slot descriptors and condition values, default defend fallback, symmetric hit and multiplier fields. |
 | [combat/bossContribution.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossContribution.ts) | [Bounded](../escape/README.md) | `calculateContributionScore` | Four u32 counts, preserving binary64 operation order. Excludes distribution of loot. |
@@ -70,9 +74,10 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [resources/staminaCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/resources/staminaCalculator.ts) | [Bounded](../resources/README.md) | `calculateCurrentStamina`, `calculateMaxStamina`, `calculateStaminaRegenPerRound`, `calculateStaminaRegenPerSecond`, `calculateStaminaRestHealPerTurn`, `calculateStaminaRestHealing` | Stamina pool and rest with floored average level. |
 | [skills/xpCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/skills/xpCalculator.ts) | [Bounded](../progression/README.md) | `applyXpGain`, `calculateCharacterXpGain`, `calculateEfficiency`, `characterLevelFromXp`, `getWindowCap`, `getWindowIndex`, `levelFromXp`, `shouldResetWindowCap`, `xpForLevel`, `xpToNextLevel` | Resolved categories, local hour, elapsed reset and grant fields. Derived flags are checked in the fixture. |
 | [skills/xpCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/skills/xpCalculator.ts) | [Observed](../progression/README.md) | `getWindowsPerDay` | The reference asserts two windows. There is no separately checked function for this constant. |
-| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | Open | `calculateAccruedTurns`, `isValidTurnAmount` | — |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../accrual/README.md) | `calculateAccruedTurns` | Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../regen/README.md) | `calculateCurrentTurns`, `calculateTimeToCapMs` | Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths. |
-| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../bank/README.md) | `calculateTurnProgress` | Raw fractional carry in successful write proposals, including a newly full bank. |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../bank/README.md) | `calculateTurnProgress` | Raw fractional carry in successful write proposals, including a newly full bank. See also [signed-time progress](../accrual/README.md). |
+| [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../accrual/README.md) | `isValidTurnAmount` | Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints. |
 | [turns/turnCalculator.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) | [Bounded](../README.md) | `spendTurns` | Positive u32 cost and u32 displayed balance. |
 | [utils/math.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/utils/math.ts) | [Bounded](../accuracy/README.md) | `clamp`, `randomUnit` | Finite limits, normalized zero and an explicit presence flag. The caller classifies missing or nonfinite values and supplies generated draws. |
 

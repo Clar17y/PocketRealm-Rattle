@@ -1,0 +1,261 @@
+use core::num::MaybeNan;
+use super::{Credit, F, accrue, valid};
+
+fn f(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_credit(
+    c: &Credit,
+    ticks: u64,
+    scaled: u32,
+    credit: u64,
+    debt: u64,
+    progress: u64,
+) {
+    assert_eq!(c.ticks, ticks);
+    assert_eq!(c.scaled, scaled);
+    assert_eq!(c.credit, credit);
+    assert_eq!(c.debt, debt);
+    assert_eq!(c.progress, progress);
+    assert!(c.progress < 100);
+    assert!(c.credit == 0 || c.debt == 0);
+}
+
+#[test]
+fn signed_millisecond_boundaries_forward_and_backward() {
+    let one = MaybeNan::new(1.0);
+
+    // Forward: floor(elapsed / 1000) across 0, 1, 999, 1000, 1001 ms.
+    assert_credit(&accrue(0, 0, 0, one), 0, 100, 0, 0, 0);
+    assert_credit(&accrue(0, 1, 0, one), 0, 100, 0, 0, 0);
+    assert_credit(&accrue(0, 999, 0, one), 0, 100, 0, 0, 0);
+    assert_credit(&accrue(0, 1000, 0, one), 1, 100, 1, 0, 0);
+    assert_credit(&accrue(0, 1001, 0, one), 1, 100, 1, 0, 0);
+
+    // Backward: -ceil(elapsed / 1000) across 0, 1, 999, 1000, 1001 ms.
+    // 0 ms stays 0 ticks; 1..=1000 ms is 1 full negative tick; 1001 ms is 2 negative ticks.
+    assert_credit(&accrue(1, 0, 0, one), 0, 100, 0, 0, 0);
+    assert_credit(&accrue(1, 1, 0, one), 1, 100, 0, 1, 0);
+    assert_credit(&accrue(1, 999, 0, one), 1, 100, 0, 1, 0);
+    assert_credit(&accrue(1, 1000, 0, one), 1, 100, 0, 1, 0);
+    assert_credit(&accrue(1, 1001, 0, one), 2, 100, 0, 2, 0);
+}
+
+#[test]
+fn carry_boundaries_and_champion_negative_tick() {
+    let one = MaybeNan::new(1.0);
+    let champ = MaybeNan::new(1.1);
+    let half = MaybeNan::new(0.5);
+
+    // Forward carry at 0 and 99.
+    assert_credit(&accrue(0, 0, 99, one), 0, 100, 0, 0, 99);
+    assert_credit(&accrue(0, 999, 99, one), 0, 100, 0, 0, 99);
+    assert_credit(&accrue(0, 1000, 99, one), 1, 100, 1, 0, 99);
+    assert_credit(&accrue(0, 1000, 99, champ), 1, 110, 2, 0, 9);
+
+    // Backward carry at 0 and 99 with rate 1.0:
+    // carry 99 - 100 = -1 hundredths = -1 turn + 99 hundredths progress.
+    assert_credit(&accrue(1, 0, 99, one), 0, 100, 0, 0, 99);
+    assert_credit(&accrue(1, 1, 99, one), 1, 100, 0, 1, 99);
+    assert_credit(&accrue(1, 1001, 99, one), 2, 100, 0, 2, 99);
+
+    // Backward carry absorbing negative half tick without debt.
+    assert_credit(&accrue(1, 1, 99, half), 1, 50, 0, 0, 49);
+    assert_credit(&accrue(1, 1, 50, half), 1, 50, 0, 0, 0);
+    assert_credit(&accrue(1, 1, 49, half), 1, 50, 0, 1, 99);
+    assert_credit(&accrue(1, 1, 0, half), 1, 50, 0, 1, 50);
+
+    // Champion 1.1 rate negative one tick across carry boundaries:
+    // -110 hundredths -> debt 2, progress 90; carry 9 -> -101 -> debt 2, progress 99;
+    // carry 10 -> -100 -> debt 1, progress 0; carry 99 -> -11 -> debt 1, progress 89.
+    assert_credit(&accrue(1, 1, 0, champ), 1, 110, 0, 2, 90);
+    assert_credit(&accrue(1, 1000, 0, champ), 1, 110, 0, 2, 90);
+    assert_credit(&accrue(1, 1, 9, champ), 1, 110, 0, 2, 99);
+    assert_credit(&accrue(1, 1, 10, champ), 1, 110, 0, 1, 0);
+    assert_credit(&accrue(1, 1, 99, champ), 1, 110, 0, 1, 89);
+    assert_credit(&accrue(1, 1001, 99, champ), 2, 110, 0, 2, 79);
+}
+
+#[test]
+fn rate_rounding_ties_away_and_adjacent_binary64_bits() {
+    // Zero and negative zero both scale to 0 and leave carry intact.
+    assert_credit(&accrue(0, 1000, 42, MaybeNan::new(0.0)), 1, 0, 0, 0, 42);
+    assert_credit(&accrue(1, 1, 42, f(0x8000_0000_0000_0000)), 1, 0, 0, 0, 42);
+
+    // Half-rate exact binary64 products:
+    // 0.005 * 100 == 0.5 exactly -> ties away rounds to 1 (not ties-to-even 0).
+    // 0.005 - 1 ULP -> 0.49999999999999994 (< 0.5) -> rounds to 0 (not buggy floor(x + 0.5)).
+    let r_005_down = f(0x3f74_7ae1_47ae_147a);
+    let r_005 = f(0x3f74_7ae1_47ae_147b);
+    assert_credit(&accrue(0, 1000, 0, r_005_down), 1, 0, 0, 0, 0);
+    assert_credit(&accrue(0, 1000, 0, r_005), 1, 1, 0, 0, 1);
+    assert_credit(&accrue(1, 1, 0, r_005), 1, 1, 0, 1, 99);
+
+    // 0.015 * 100 == 1.5 -> 2; 0.015 - 1 ULP -> 1.4999999999999998 -> 1.
+    let r_015_down = f(0x3f8e_b851_eb85_1eb7);
+    let r_015 = f(0x3f8e_b851_eb85_1eb8);
+    let r_015_up = f(0x3f8e_b851_eb85_1eb9);
+    assert_credit(&accrue(0, 1000, 0, r_015_down), 1, 1, 0, 0, 1);
+    assert_credit(&accrue(0, 1000, 0, r_015), 1, 2, 0, 0, 2);
+    assert_credit(&accrue(0, 1000, 0, r_015_up), 1, 2, 0, 0, 2);
+
+    // 0.025 * 100 == 2.5 -> ties away rounds to 3 (not ties-to-even 2).
+    let r_025 = f(0x3f99_9999_9999_999a);
+    let r_045 = f(0x3fa7_0a3d_70a3_d70a);
+    assert_credit(&accrue(0, 1000, 0, r_025), 1, 3, 0, 0, 3);
+    assert_credit(&accrue(0, 1000, 0, r_045), 1, 5, 0, 0, 5);
+
+    // 1.005 in binary64 is slightly below 1.005: 1.005 * 100 == 100.49999999999999 -> 100.
+    // Adjacent ULP up gives 100.50000000000001 -> 101.
+    let r_1005 = f(0x3ff0_147a_e147_ae14);
+    let r_1005_up = f(0x3ff0_147a_e147_ae15);
+    assert_credit(&accrue(0, 1000, 0, r_1005), 1, 100, 1, 0, 0);
+    assert_credit(&accrue(0, 1000, 0, r_1005_up), 1, 101, 1, 0, 1);
+    assert_credit(&accrue(1, 1, 0, r_1005), 1, 100, 0, 1, 0);
+    assert_credit(&accrue(1, 1, 0, r_1005_up), 1, 101, 0, 2, 99);
+}
+
+#[test]
+fn annual_limit_and_wide_product_bounds() {
+    let one = MaybeNan::new(1.0);
+    let champ = MaybeNan::new(1.1);
+    let max_rate = MaybeNan::new(1000.0);
+
+    // Forward at year limit: 31_536_000_999 ms -> 31_536_000 ticks.
+    assert_credit(&accrue(0, 31_536_000_999, 0, one), 31_536_000, 100, 31_536_000, 0, 0);
+    assert_credit(&accrue(0, 31_536_000_999, 99, champ), 31_536_000, 110, 34_689_600, 0, 99);
+    assert_credit(&accrue(0, 31_536_000_999, 99, max_rate), 31_536_000, 100_000, 31_536_000_000, 0, 99);
+
+    // Backward at year limit: 31_536_000_999 ms -> 31_536_001 ticks.
+    assert_credit(&accrue(1, 31_536_000_999, 0, one), 31_536_001, 100, 0, 31_536_001, 0);
+    assert_credit(&accrue(1, 31_536_000_999, 99, one), 31_536_001, 100, 0, 31_536_001, 99);
+    assert_credit(&accrue(1, 31_536_000_999, 0, champ), 31_536_001, 110, 0, 34_689_602, 90);
+    assert_credit(&accrue(1, 31_536_000_999, 99, max_rate), 31_536_001, 100_000, 0, 31_536_001_000, 99);
+
+    // Raw huge float saturates scaled to u32::MAX (4_294_967_295) without u64 overflow:
+    // 31_536_001 * 4_294_967_295 = 135_446_092_910_087_295.
+    let huge = MaybeNan::new(1.0e20);
+    assert_credit(
+        &accrue(0, 31_536_000_999, 99, huge),
+        31_536_000,
+        u32::MAX,
+        1_354_460_886_151_200,
+        0,
+        99,
+    );
+    assert_credit(
+        &accrue(1, 31_536_000_999, 0, huge),
+        31_536_001,
+        u32::MAX,
+        0,
+        1_354_460_929_100_873,
+        5,
+    );
+}
+
+#[test]
+fn valid_integer_fractional_negative_inverted_and_bit_boundaries() {
+    let zero = MaybeNan::new(0.0);
+    let neg_zero = f(0x8000_0000_0000_0000);
+
+    // Inclusive integer bounds and zero / -0.0 equivalence.
+    assert_eq!(valid(zero, zero, zero), 1);
+    assert_eq!(valid(neg_zero, zero, zero), 1);
+    assert_eq!(valid(zero, neg_zero, neg_zero), 1);
+    assert_eq!(valid(MaybeNan::new(1.0), MaybeNan::new(1.0), MaybeNan::new(10.0)), 1);
+    assert_eq!(valid(MaybeNan::new(10.0), MaybeNan::new(1.0), MaybeNan::new(10.0)), 1);
+    assert_eq!(valid(MaybeNan::new(0.0), MaybeNan::new(1.0), MaybeNan::new(10.0)), 0);
+    assert_eq!(valid(MaybeNan::new(11.0), MaybeNan::new(1.0), MaybeNan::new(10.0)), 0);
+
+    // Fractional amounts rejected even when strictly inside bounds.
+    assert_eq!(valid(MaybeNan::new(2.5), MaybeNan::new(0.0), MaybeNan::new(10.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-0.5), MaybeNan::new(-5.0), MaybeNan::new(5.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-2.25), MaybeNan::new(-5.0), MaybeNan::new(5.0)), 0);
+
+    // Fractional bounds accept only integers within [low, high].
+    assert_eq!(valid(MaybeNan::new(1.0), MaybeNan::new(1.5), MaybeNan::new(3.2)), 0);
+    assert_eq!(valid(MaybeNan::new(2.0), MaybeNan::new(1.5), MaybeNan::new(3.2)), 1);
+    assert_eq!(valid(MaybeNan::new(3.0), MaybeNan::new(1.5), MaybeNan::new(3.2)), 1);
+    assert_eq!(valid(MaybeNan::new(4.0), MaybeNan::new(1.5), MaybeNan::new(3.2)), 0);
+    assert_eq!(valid(MaybeNan::new(2.5), MaybeNan::new(1.5), MaybeNan::new(3.2)), 0);
+
+    // Negative integer and fractional bounds.
+    assert_eq!(valid(MaybeNan::new(-10.0), MaybeNan::new(-10.0), MaybeNan::new(-2.0)), 1);
+    assert_eq!(valid(MaybeNan::new(-2.0), MaybeNan::new(-10.0), MaybeNan::new(-2.0)), 1);
+    assert_eq!(valid(MaybeNan::new(-11.0), MaybeNan::new(-10.0), MaybeNan::new(-2.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-1.0), MaybeNan::new(-10.0), MaybeNan::new(-2.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-4.0), MaybeNan::new(-3.7), MaybeNan::new(-0.2)), 0);
+    assert_eq!(valid(MaybeNan::new(-3.0), MaybeNan::new(-3.7), MaybeNan::new(-0.2)), 1);
+    assert_eq!(valid(MaybeNan::new(-1.0), MaybeNan::new(-3.7), MaybeNan::new(-0.2)), 1);
+    assert_eq!(valid(MaybeNan::new(0.0), MaybeNan::new(-3.7), MaybeNan::new(-0.2)), 0);
+
+    // Inverted bounds (low > high) reject every value including endpoints.
+    assert_eq!(valid(MaybeNan::new(5.0), MaybeNan::new(10.0), MaybeNan::new(0.0)), 0);
+    assert_eq!(valid(MaybeNan::new(10.0), MaybeNan::new(10.0), MaybeNan::new(5.0)), 0);
+    assert_eq!(valid(MaybeNan::new(5.0), MaybeNan::new(10.0), MaybeNan::new(5.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-5.0), MaybeNan::new(-1.0), MaybeNan::new(-10.0)), 0);
+
+    // Adjacent float bits around integers and +-2^53 safe integer limits.
+    let one_minus_ulp = f(0x3fef_ffff_ffff_ffff);
+    let one_plus_ulp = f(0x3ff0_0000_0000_0001);
+    let neg_one_plus_ulp = f(0xbfef_ffff_ffff_ffff);
+    let neg_one_minus_ulp = f(0xbff0_0000_0000_0001);
+    assert_eq!(valid(one_minus_ulp, MaybeNan::new(0.0), MaybeNan::new(2.0)), 0);
+    assert_eq!(valid(one_plus_ulp, MaybeNan::new(0.0), MaybeNan::new(2.0)), 0);
+    assert_eq!(valid(neg_one_plus_ulp, MaybeNan::new(-2.0), MaybeNan::new(0.0)), 0);
+    assert_eq!(valid(neg_one_minus_ulp, MaybeNan::new(-2.0), MaybeNan::new(0.0)), 0);
+
+    let max_safe = MaybeNan::new(9_007_199_254_740_992.0);
+    let min_safe = MaybeNan::new(-9_007_199_254_740_992.0);
+    let half_below_2_52 = MaybeNan::new(4_503_599_627_370_495.5);
+    assert_eq!(valid(max_safe, min_safe, max_safe), 1);
+    assert_eq!(valid(min_safe, min_safe, max_safe), 1);
+    assert_eq!(valid(half_below_2_52, min_safe, max_safe), 0);
+}
+
+#[test]
+fn coupled_signed_clock_transitions_and_validity() {
+    let champ = MaybeNan::new(1.1);
+    let one = MaybeNan::new(1.0);
+
+    // Step 1: Forward 3500 ms at Champion 1.1 from carry 25 -> 3 ticks * 110 + 25 = 355 -> +3, carry 55.
+    let s1 = accrue(0, 3500, 25, champ);
+    assert_credit(&s1, 3, 110, 3, 0, 55);
+    assert_eq!(s1.credit * 100 + s1.progress, 25 + s1.ticks * (s1.scaled as u64));
+
+    // Step 2: Clock jumps backward by 1 ms from carry 55 at Champion 1.1 -> -1 tick (-110).
+    // 55 - 110 = -55 -> debt 1, carry 45. Net whole turns across s1+s2: +3 - 1 = +2.
+    let s2 = accrue(1, 1, s1.progress as u32, champ);
+    assert_credit(&s2, 1, 110, 0, 1, 45);
+    assert_eq!(s2.credit * 100 + s2.progress + s2.ticks * (s2.scaled as u64), s2.debt * 100 + s1.progress);
+
+    // Step 3: Clock jumps backward another 2001 ms (3 ticks = -330) from carry 45 -> 45 - 330 = -285 -> debt 3, carry 15.
+    let s3 = accrue(1, 2001, s2.progress as u32, champ);
+    assert_credit(&s3, 3, 110, 0, 3, 15);
+    assert_eq!(s3.credit * 100 + s3.progress + s3.ticks * (s3.scaled as u64), s3.debt * 100 + s2.progress);
+
+    // Step 4: Forward 1000 ms (+1 tick = +110) from carry 15 -> 125 -> +1, carry 25 (back to starting carry!).
+    let s4 = accrue(0, 1000, s3.progress as u32, champ);
+    assert_credit(&s4, 1, 110, 1, 0, 25);
+    assert_eq!(s4.credit * 100 + s4.progress, s3.progress + s4.ticks * (s4.scaled as u64));
+
+    // Exact signed round-trip: total ticks = +3 - 1 - 3 + 1 = 0, total whole delta = +3 - 1 - 3 + 1 = 0, carry 25 -> 25!
+    let total_credit = s1.credit + s2.credit + s3.credit + s4.credit;
+    let total_debt = s1.debt + s2.debt + s3.debt + s4.debt;
+    assert_eq!(total_credit, 4);
+    assert_eq!(total_debt, 4);
+    assert_eq!(s4.progress, 25);
+
+    // Coupled validity check: negative signed credit from a backward interval vs nonnegative and signed bounds.
+    let back = accrue(1, 1, 0, one);
+    assert_credit(&back, 1, 100, 0, 1, 0);
+    let signed_back = MaybeNan::new(-1.0);
+    assert_eq!(valid(signed_back, MaybeNan::new(0.0), MaybeNan::new(64_800.0)), 0);
+    assert_eq!(valid(signed_back, MaybeNan::new(-10.0), MaybeNan::new(64_800.0)), 1);
+
+    let fwd = accrue(0, 5000, 0, one);
+    assert_credit(&fwd, 5, 100, 5, 0, 0);
+    assert_eq!(valid(MaybeNan::new(5.0), MaybeNan::new(1.0), MaybeNan::new(64_800.0)), 1);
+    assert_eq!(valid(MaybeNan::new(5.0), MaybeNan::new(6.0), MaybeNan::new(64_800.0)), 0);
+}
