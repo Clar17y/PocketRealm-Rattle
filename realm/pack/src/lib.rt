@@ -1,0 +1,118 @@
+//! Backpack admission and settlement for a single adventurer.
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+pub fn capacity(used: u32, champion: bool) -> inventory::Capacity
+    ensures ordinary { champion ≡ false → result.slots ≡ 24 }
+    ensures champion_slots { champion ≡ true → result.slots ≡ 32 }
+    ensures available { result.available ≡ result.slots - used }
+    ensures blocked_bound { result.blocked ≤ 1 }
+    ensures within { used ≤ result.slots → result.blocked ≡ 0 }
+    ensures over { result.slots < used → result.blocked ≡ 1 }
+{
+    inventory::capacity(0, 0, 0, if champion { 1 } else { 0 }, used)
+}
+
+/// Return 0 for admission, 1 for over capacity, 2 for full and 3 for unknown.
+#[total]
+pub fn admission(used: u32, champion: bool, action: u32, carried: bool) -> u32
+    ensures bound { result ≤ 3 }
+    ensures unknown { result ≡ 3 ↔ 5 < action }
+    ensures gather_merge { (action ≡ 1) × (carried ≡ true) → result ≡ 0 }
+    ensures reward_merge { (4 ≤ action) × (action ≤ 5) × (carried ≡ true) → result ≡ 0 }
+    ensures general { action ≡ 0 → result ≤ 1 }
+    ensures craft_over {
+        (action ≡ 2) × (((champion ≡ false) × (24 < used)) ⊎ ((champion ≡ true) × (32 < used)))
+            → result ≡ 1
+    }
+    ensures single_full {
+        (action ≡ 3) × (((champion ≡ false) × (24 ≤ used)) ⊎ ((champion ≡ true) × (32 ≤ used)))
+            → result ≡ 2
+    }
+{
+    if action > 5 { return 3; }
+    let c = capacity(used, champion);
+    if action == 0 { return c.blocked; }
+    // Gathering checks for a carried stack before encumbrance. Crafting
+    // checks encumbrance even when the output can merge.
+    if action == 1 && carried { return 0; }
+    if action <= 2 && c.blocked == 1 { return 1; }
+    if action != 3 && carried { return 0; }
+    if c.available == 0 { 2 } else { 0 }
+}
+
+/// Plan oldest first, then restore the caller's (carried, stored) order.
+#[total]
+pub fn consume(carried: u32, stored: u32, stash_first: bool, quantity: u32)
+    -> Result<(u32, u32), &'static str>
+{
+    let (first, second) = if stash_first { (stored, carried) } else { (carried, stored) };
+    let stacks = [first, second];
+    let p = inventory::plan(&stacks, quantity, 1);
+    if p.status == 1 { return Err("INVALID_QUANTITY"); }
+    if p.status != 0 { return Err("INSUFFICIENT_ITEMS"); }
+    // An exact first-stack debit deletes it but leaves the second untouched.
+    let (older, newer) = if quantity <= first { (p.partial_left, second) } else { (0, p.partial_left) };
+    if stash_first { Ok((newer, older)) } else { Ok((older, newer)) }
+}
+
+#[total]
+fn moved(source: u32, destination: u32, quantity: u32) -> (u32, u32)
+    requires stock { quantity ≤ source }
+    requires room { destination + quantity ≤ 1000000 }
+    ensures debit { result.0 + quantity ≡ source }
+    ensures credit { result.1 ≡ destination + quantity }
+    ensures conserved { result.0 + result.1 ≡ source + destination }
+    ensures limit { result.1 ≤ 1000000 }
+{
+    (source - quantity, destination + quantity)
+}
+
+#[total]
+pub fn transfer(from: u32, to: u32, quantity: u32) -> Result<(u32, u32), &'static str> {
+    if quantity == 0 || quantity > from { return Err("INVALID_QUANTITY"); }
+    if from > 1_000_000 || to > 1_000_000 || quantity > 1_000_000 - to {
+        return Err("STOCK_LIMIT");
+    }
+    Ok(moved(from, to, quantity))
+}
+
+#[total]
+pub fn active(created: u64, now: u64) -> bool
+    ensures window { result ≡ true ↔ ((created ≤ now) × (now - created < 600000)) }
+{
+    now >= created && now - created < 600_000
+}
+
+#[total]
+fn picked(indices: &[u32], pick: u32) -> bool {
+    for &index in indices {
+        if index == pick { return true; }
+    }
+    false
+}
+
+/// A claim reserves a slot per selected entry, including potential merges.
+pub fn selection(count: u32, free: u32, picks: &[u32]) -> Vec<u32> {
+    let mut selected: Vec<u32> = Vec::new();
+    for &pick in picks {
+        if selected.len() >= free as usize { return selected; }
+        if pick < count && !picked(&selected, pick) {
+            selected.push(pick);
+        }
+    }
+    selected
+}
+
+/// Ordinary loot uses a slot only for a new stack or a piece of gear.
+#[total]
+pub fn grant(free: u32, carried: bool) -> (bool, u32)
+    ensures merge { carried ≡ true → (result.0 ≡ true) × (result.1 ≡ free) }
+    ensures pending { (carried ≡ false) × (free ≡ 0) → (result.0 ≡ false) × (result.1 ≡ 0) }
+    ensures spend { (carried ≡ false) × (0 < free) → (result.0 ≡ true) × (result.1 + 1 ≡ free) }
+    ensures bound { result.1 ≤ free }
+{
+    if carried { (true, free) } else if free == 0 { (false, 0) } else { (true, free - 1) }
+}
