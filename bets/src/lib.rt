@@ -1,0 +1,279 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.numerals.specs as N };
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+pub fn stake(raw: u64) -> u32
+    ensures exact { result ≡ specs.stake raw }
+    ensures bound { result ≤ 1001 }
+{
+    let x = MaybeNan::new(f64::from_bits(raw));
+    if raw < 0x7ff0_0000_0000_0000 {
+        if x == x.floor() {
+            let n: u32 = FloatCast::cast(x);
+            let cap: u32 = 1001;
+            cap.min(n)
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn at(xs: &[u16], i: usize) -> u16
+    ensures exact { result ≡ N.at xs.now i }
+    ensures nonzero_in_bounds { 0 < result → i < length xs.now }
+{
+    if i < xs.len() {
+        xs[i]
+    } else {
+        0
+    }
+}
+
+#[total]
+fn digits(n: u32, xs: &[u16]) -> u32
+    requires acc_bound { n ≤ 37 }
+    ensures exact { result ≡ specs.digits n xs.now }
+    ensures bound { result ≤ 37 }
+{
+    match xs {
+        [] => n,
+        [first, rest @ ..] => {
+            let d = numerals::digit(*first);
+            if d < 10 {
+                let raw = 10 * n + d;
+                let cap: u32 = 37;
+                digits(cap.min(raw), rest)
+            } else {
+                n
+            }
+        }
+    }
+}
+
+#[total]
+fn prefix(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.prefix xs.now }
+    ensures bound { result ≤ 37 }
+{
+    let sign = at(xs, 0);
+    let skip: usize = if sign == 43 || sign == 45 { 1 } else { 0 };
+    let (_, rest) = xs.split_at(skip);
+    let n = digits(0, rest);
+    if numerals::digit(at(rest, 0)) < 10 {
+        if sign == 45 {
+            if n == 0 { 0 } else { 37 }
+        } else {
+            n
+        }
+    } else {
+        37
+    }
+}
+
+#[total]
+fn straight(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.straight xs.now }
+    ensures bound { result ≤ 37 }
+{
+    let (_, rest) = xs.split_at(numerals::leading(xs));
+    prefix(rest)
+}
+
+#[total]
+fn comma(xs: &[u16]) -> usize
+    ensures exact { result ≡ specs.comma xs.now }
+    ensures bound { result ≤ length xs.now }
+{
+    match xs {
+        [] => 0,
+        [first, rest @ ..] => {
+            if *first == 44 {
+                0
+            } else {
+                1 + comma(rest)
+            }
+        }
+    }
+}
+
+#[total]
+fn part<'a>(xs: &'a [u16]) -> (u32, u32, &'a [u16])
+    requires max_len { length xs.now ≤ 32 }
+    ensures val { result.0 ≡ (specs.part xs.now).0 }
+    ensures more { result.1 ≡ (specs.part xs.now).1 }
+    ensures rest { result.2.now ≡ (specs.part xs.now).2 }
+    ensures val_bound { result.0 ≤ 38 }
+    ensures more_bound { result.1 ≤ 1 }
+    ensures rest_len { length result.2.now ≤ length xs.now }
+{
+    let n = comma(xs);
+    let (token, _) = xs.split_at(n);
+    let more: usize = if n < xs.len() { 1 } else { 0 };
+    let (_, rest) = xs.split_at(n + more);
+    (numerals::number(token), more as u32, rest)
+}
+
+#[total]
+fn pair_shape(a: u32, b: u32, m: u32, n: u32) -> u32
+    ensures exact { result ≡ specs.pair_shape a b m n }
+    ensures bound { result ≤ 1 }
+{
+    if a == 38 || b == 38 || m == 0 || n == 1 {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+fn corner_shape(
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    i: u32,
+    j: u32,
+    k: u32,
+    l: u32,
+) -> u32
+    ensures exact { result ≡ specs.corner_shape a b c d i j k l }
+    ensures bound { result ≤ 1 }
+{
+    if a == 38 || b == 38 || i == 0 || j == 0 {
+        0
+    } else {
+        pair_shape(c, d, k, l)
+    }
+}
+
+#[total]
+fn parts(kind: u32, xs: &[u16]) -> (u32, u32, u32, u32, u32)
+    requires max_len { length xs.now ≤ 32 }
+    ensures exact { result ≡ specs.parts kind xs.now }
+    ensures shape_bound { result.0 ≤ 1 }
+    ensures a_bound { result.1 ≤ 37 }
+    ensures b_bound { result.2 ≤ 37 }
+    ensures c_bound { result.3 ≤ 37 }
+    ensures d_bound { result.4 ≤ 37 }
+{
+    let (a_val, a_more, a_rest) = part(xs);
+    let (b_val, b_more, b_rest) = part(a_rest);
+    let cap: u32 = 37;
+    let a_num = cap.min(a_val);
+    let b_num = cap.min(b_val);
+    if kind == 1 {
+        (pair_shape(a_val, b_val, a_more, b_more), a_num, b_num, 0, 0)
+    } else {
+        let (c_val, c_more, c_rest) = part(b_rest);
+        let (d_val, d_more, _) = part(c_rest);
+        let c_num = cap.min(c_val);
+        let d_num = cap.min(d_val);
+        (
+            corner_shape(a_val, b_val, c_val, d_val, a_more, b_more, c_more, d_more),
+            a_num,
+            b_num,
+            c_num,
+            d_num,
+        )
+    }
+}
+
+#[total]
+fn dozen(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.dozen xs.now }
+    ensures bound { result ≤ 3 }
+{
+    let a = at(xs, 0);
+    let b = at(xs, 1);
+    let c = at(xs, 2);
+    let d = at(xs, 3);
+    let e = at(xs, 4);
+    if xs.len() == 4 {
+        if a == 49 && b == 45 && c == 49 && d == 50 {
+            1
+        } else {
+            0
+        }
+    } else if xs.len() == 5 {
+        if c == 45 {
+            if a == 49 && b == 51 && d == 50 && e == 52 {
+                2
+            } else if a == 50 && b == 53 && d == 51 && e == 54 {
+                3
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn column(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.column xs.now }
+    ensures bound { result ≤ 3 }
+{
+    let n = at(xs, 3);
+    if xs.len() == 4 {
+        if at(xs, 0) == 99 && at(xs, 1) == 111 && at(xs, 2) == 108 {
+            if 48 < n && n < 52 {
+                (n - 48) as u32
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn decode(kind: u32, xs: &[u16]) -> (u32, u32, u32, u32, u32)
+    requires max_len { length xs.now ≤ 32 }
+    ensures exact { result ≡ specs.decode kind xs.now }
+    ensures shape_bound { result.0 ≤ 1 }
+    ensures a_bound { result.1 ≤ 37 }
+    ensures b_bound { result.2 ≤ 37 }
+    ensures c_bound { result.3 ≤ 37 }
+    ensures d_bound { result.4 ≤ 37 }
+{
+    if kind == 1 || kind == 8 {
+        parts(kind, xs)
+    } else {
+        let a = if kind == 0 {
+            straight(xs)
+        } else if kind == 6 {
+            dozen(xs)
+        } else if kind == 7 {
+            column(xs)
+        } else {
+            0
+        };
+        (1, a, 0, 0, 0)
+    }
+}
+
+#[total]
+pub fn validate(kind: u32, raw: u64, xs: &[u16]) -> u32
+    requires kind_bound { kind ≤ 9 }
+    requires max_len { length xs.now ≤ 32 }
+    ensures exact { result ≡ specs.validate kind raw xs.now }
+    ensures bound { result ≤ 10 }
+{
+    let amount = stake(raw);
+    let (shape, a, b, c, d) = decode(kind, xs);
+    roulette::validate(kind, amount, 1, shape, a, b, c, d)
+}
