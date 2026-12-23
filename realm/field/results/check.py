@@ -30,7 +30,7 @@ FIELD = {
                 "IS_RECOVERING": 2, "INVALID_TURNS": 6, "NODE_DEPLETED": 1, "GOLD_LIMIT": 2},
 }
 UPGRADE = {"passed": ["fresh_pr2", "pr1_battle", "restart_retries", "travel_gather_sale",
-                      "skill_reset", "invalid_saves"]}
+                      "skill_reset", "long_saves", "invalid_saves"]}
 
 
 def read(name, root=HERE):
@@ -121,7 +121,7 @@ def main():
     lines = table(first, repeat)
     if args.timings == HERE or args.verify_sources:
         build = read("build")
-        verify_manifest(build, 126, ["realm/app/src/state.rt", "realm/field/src/lib.rt",
+        verify_manifest(build, 128, ["realm/app/src/state.rt", "realm/field/src/lib.rt",
                         "realm/checks/field_bench.py"], args.verify_sources)
         if args.timings == HERE:
             require(first["binary_sha256"] == build["binary_sha256"], "recorded binary")

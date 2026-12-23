@@ -93,8 +93,9 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     travel(out, g, 0);
     let _ = write!(out, r#"<div class="panel ledger"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
+    let local = g.projected(time)?;
     for node in 0..3 {
-        let remaining = field::available(&g.field, time, node)?;
+        let remaining = field::available(&local.field, time, node)?;
         let (icon, name) = item(node);
         let (_, trade) = skill(node);
         let level = field::level(g.field.skills[node as usize].xp);

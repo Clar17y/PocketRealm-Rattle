@@ -272,6 +272,17 @@ fn rejected(f: Field, now: u64, error: &'static str) {
 }
 
 #[test]
+fn representative_age_preserves_the_subsecond_and_ten_tick_phase() {
+    assert_eq!(super::represented_age(0), 0);
+    assert_eq!(super::represented_age(YEAR), YEAR);
+    for ms in [YEAR + 1, YEAR + 999, YEAR + 9_000, 1_700_000_000_001, u64::MAX] {
+        let bounded = super::represented_age(ms);
+        assert!(bounded >= 1_000_000_000 && bounded <= YEAR);
+        assert_eq!(bounded % 10_000, ms % 10_000);
+    }
+}
+
+#[test]
 fn wall_bounds_and_elapsed_limits_apply_to_each_clock() {
     let first = 946_684_800_000u64;
     let end = 4_102_444_800_000u64;

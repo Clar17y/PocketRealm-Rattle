@@ -16,13 +16,15 @@ The local game starts with two connected zones and one known node of each kind o
 
 ## What carries forward
 
+An [old-save adapter](LONG_SAVES.md) keeps campaigns usable when a discovery or skill clock is older than the one-year input limit of the numerical libraries. A clock running backwards still causes a refusal. The game preserves the actual timestamps on reads and on clocks untouched by a write.
+
 The new snapshot format adds locations, the previous zone, discovery time, node balances, draw state, inventory, gold, XP and skill clocks. Opening a previous save does not change it. The first successful write upgrades the same campaign. The [restart checks](../checks/upgrade.py) include a saved battle, repeated old forms, a twelve-hour XP reset and malformed snapshots.
 
 Use a separate directory for each campaign. A newer save cannot be opened by the earlier binary. Stop the game before manually copying a save, and keep a backup when testing an older build. The application still serves one synthetic character on loopback. There is no production data or deployment.
 
 ## Reproduce
 
-Use the [Linux game setup](../README.md). The first two commands read the saved evidence and run its tests offline. For the original source comparison, run the first at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/9603498ad30d204e4d80ee6a888c1cdab3324c6a). Omit `--verify-sources` when inspecting the report from a newer checkout.
+Use the [Linux game setup](../README.md). The first two commands read the saved evidence and run its tests offline. For the original source comparison, run the first at the revision that contains this report. Omit `--verify-sources` when inspecting the report from a newer checkout.
 
 ```sh
 python3 -B realm/field/results/check.py --verify-sources
