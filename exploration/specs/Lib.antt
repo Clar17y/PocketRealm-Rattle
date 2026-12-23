@@ -1,0 +1,80 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use ltb, eqb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Elementary.Models.Power use powf
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub validation : ℕ → ℕ → ℕ
+validation turns integral = cond (eqb integral 0) 1
+    (cond (ltb turns 100) 2 (cond (ltb 2500 turns) 3 0))
+
+abbrev pub scaled_exit : Float → Float → Float
+scaled_exit base percent =
+    let x = least (div binary64 (sub binary64 percent (fp 50)) (fp 50)) (fp 1) in
+    let bonus = mul binary64 (mul binary64 (fp 19) x) x in
+    cond (lt (fp 0) base)
+        (cond (lt (fp 50) percent) (mul binary64 base (add binary64 (fp 1) bonus)) base) (fp 0)
+
+abbrev pub enabled : Float → ℕ
+enabled chance = cond (lt (fp 0) chance) 1 0
+
+abbrev pub ambush : Float → Float
+ambush spawn = mul binary64 (frac 1 200) spawn
+
+abbrev pub site : Float → Float → Float
+site spawn factor = mul binary64 (mul binary64 (frac 3 2000) spawn) factor
+
+abbrev pub resource : Float → Float
+resource factor = mul binary64 (frac 1 2000) factor
+
+abbrev pub cache : ℕ → Float → Float
+cache present value = cond (ltb 0 present) value (frac 1 5000)
+
+abbrev pub expected : ℕ → Float → Float
+expected turns rate = mul binary64 (fp turns) rate
+
+abbrev pub hit : Float → Float → ℕ
+hit chance draw = cond (lt draw chance) 1 0
+
+abbrev pub optional_hit : ℕ → Float → Float → ℕ
+optional_hit active chance draw = cond (ltb 0 active) (hit chance draw) 0
+
+abbrev pub event : ℕ → ℕ → Float → Float → ℕ
+event exit_active event_active fifth sixth =
+    optional_hit event_active (frac 1 10000) (cond (ltb 0 exit_active) sixth fifth)
+
+abbrev pub flags : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+flags a s r c x e = a + 2 * s + 4 * r + 8 * c + 16 * x + 32 * e
+
+abbrev pub remaining : ℕ → ℕ → ℕ
+remaining active success = active - success
+
+abbrev pub used : ℕ → ℕ → ℕ
+used exit_active event_active = 4 + exit_active + event_active
+
+abbrev pub travel : Float → ℕ
+travel draw = hit (frac 1 25) draw
+
+-- 0 returns zero, 1 returns one, 2 uses the power intermediate.
+abbrev pub branch : ℕ → Float → ℕ
+branch turns p = cond (eqb turns 0) 0 (cond (lt (fp 0) p) (cond (lt p (fp 1)) 2 1) 0)
+
+abbrev pub complement : Float → Float
+complement p = sub binary64 (fp 1) p
+
+abbrev pub native_power : Float → Float → Float
+native_power base exponent = powf base exponent
+
+abbrev pub probability : ℕ → Float → Float
+probability kind power = cond (eqb kind 0) (fp 0) (cond (eqb kind 1) (fp 1) (complement power))

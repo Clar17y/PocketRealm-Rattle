@@ -1,0 +1,351 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[derive(Drop)]
+pub struct Rates {
+    pub ambush: MaybeNan<f64>,
+    pub site: MaybeNan<f64>,
+    pub resource: MaybeNan<f64>,
+    pub cache: MaybeNan<f64>,
+    pub exit: MaybeNan<f64>,
+    pub expected_ambush: MaybeNan<f64>,
+    pub expected_site: MaybeNan<f64>,
+    pub active: u32,
+}
+
+#[derive(Drop)]
+pub struct Step {
+    pub ambush: u32,
+    pub site: u32,
+    pub resource: u32,
+    pub cache: u32,
+    pub exit: u32,
+    pub event: u32,
+    pub mask: u32,
+    pub next_exit: u32,
+    pub next_event: u32,
+    pub used: u32,
+}
+
+#[derive(Drop)]
+pub struct Preview {
+    pub kind: u32,
+    pub base: MaybeNan<f64>,
+    pub exponent: MaybeNan<f64>,
+}
+
+#[total]
+fn fp_u32(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac_u32(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp_u32(n) / fp_u32(d)
+}
+
+#[total]
+fn compute_ambush(spawn: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.ambush spawn }
+{
+    frac_u32(1, 200) * spawn
+}
+
+#[total]
+fn compute_site(spawn: MaybeNan<f64>, factor: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.site spawn factor }
+{
+    let base: MaybeNan<f64> = frac_u32(3, 2000) * spawn;
+    base * factor
+}
+
+#[total]
+fn compute_resource(factor: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.resource factor }
+{
+    frac_u32(1, 2000) * factor
+}
+
+#[total]
+fn compute_cache(present: u32, value: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.cache present value }
+{
+    if 0 < present { value } else { frac_u32(1, 5000) }
+}
+
+#[total]
+fn compute_scaled_exit(base: MaybeNan<f64>, percent: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.scaled_exit base percent }
+{
+    if fp_u32(0) < base {
+        if fp_u32(50) < percent {
+            let x: MaybeNan<f64> = ((percent - fp_u32(50)) / fp_u32(50)).min(fp_u32(1));
+            let bonus: MaybeNan<f64> = (fp_u32(19) * x) * x;
+            base * (fp_u32(1) + bonus)
+        } else {
+            base
+        }
+    } else {
+        fp_u32(0)
+    }
+}
+
+#[total]
+fn compute_expected(turns: u32, rate: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.expected turns rate }
+{
+    fp_u32(turns) * rate
+}
+
+#[total]
+fn compute_enabled(chance: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.enabled chance }
+    ensures bound { result ≤ 1 }
+{
+    if fp_u32(0) < chance { 1 } else { 0 }
+}
+
+#[total]
+fn compute_hit(chance: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.hit chance draw }
+    ensures bound { result ≤ 1 }
+{
+    if draw < chance { 1 } else { 0 }
+}
+
+#[total]
+fn compute_optional_hit(active: u32, chance: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.optional_hit active chance draw }
+    ensures bound { result ≤ 1 }
+    ensures le_active { result ≤ active }
+{
+    if 0 < active {
+        compute_hit(chance, draw)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_event(
+    exit_active: u32,
+    event_active: u32,
+    fifth: MaybeNan<f64>,
+    sixth: MaybeNan<f64>,
+) -> u32
+    ensures exact { result ≡ specs.event exit_active event_active fifth sixth }
+    ensures bound { result ≤ 1 }
+    ensures le_active { result ≤ event_active }
+{
+    let draw = if 0 < exit_active { sixth } else { fifth };
+    compute_optional_hit(event_active, frac_u32(1, 10000), draw)
+}
+
+#[total]
+fn compute_branch(turns: u32, p: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.branch turns p }
+    ensures bound { result ≤ 2 }
+{
+    if turns == 0 {
+        0
+    } else if fp_u32(0) < p {
+        if p < fp_u32(1) { 2 } else { 1 }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_complement(p: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.complement p }
+{
+    fp_u32(1) - p
+}
+
+#[total]
+pub fn validate(turns: u32, integral: u32) -> u32
+    ensures exact { result ≡ specs.validation turns integral }
+    ensures bound { result ≤ 3 }
+{
+    if integral == 0 {
+        1
+    } else if turns < 100 {
+        2
+    } else if 2500 < turns {
+        3
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn rates(
+    turns: u32,
+    spawn: MaybeNan<f64>,
+    site_factor: MaybeNan<f64>,
+    resource_factor: MaybeNan<f64>,
+    present: u32,
+    override_value: MaybeNan<f64>,
+    exit_base: MaybeNan<f64>,
+    percent: MaybeNan<f64>,
+) -> Rates
+    ensures ambush { result.ambush ≡ specs.ambush spawn }
+    ensures site { result.site ≡ specs.site spawn site_factor }
+    ensures resource { result.resource ≡ specs.resource resource_factor }
+    ensures cache { result.cache ≡ specs.cache present override_value }
+    ensures exit { result.exit ≡ specs.scaled_exit exit_base percent }
+    ensures expected_ambush { result.expected_ambush ≡ specs.expected turns result.ambush }
+    ensures expected_site { result.expected_site ≡ specs.expected turns result.site }
+    ensures active { result.active ≡ specs.enabled result.exit }
+    ensures active_bound { result.active ≤ 1 }
+{
+    let ambush = compute_ambush(spawn);
+    let site = compute_site(spawn, site_factor);
+    let resource = compute_resource(resource_factor);
+    let cache = compute_cache(present, override_value);
+    let exit = compute_scaled_exit(exit_base, percent);
+    let expected_ambush = compute_expected(turns, ambush);
+    let expected_site = compute_expected(turns, site);
+    let active = compute_enabled(exit);
+
+    Rates {
+        ambush,
+        site,
+        resource,
+        cache,
+        exit,
+        expected_ambush,
+        expected_site,
+        active,
+    }
+}
+
+#[total]
+pub fn step(
+    ambush: MaybeNan<f64>,
+    site: MaybeNan<f64>,
+    resource: MaybeNan<f64>,
+    cache: MaybeNan<f64>,
+    exit: MaybeNan<f64>,
+    exit_active: u32,
+    event_active: u32,
+    a: MaybeNan<f64>,
+    b: MaybeNan<f64>,
+    c: MaybeNan<f64>,
+    d: MaybeNan<f64>,
+    e: MaybeNan<f64>,
+    f: MaybeNan<f64>,
+) -> Step
+    requires exit_active_bounds { exit_active ≤ 1 }
+    requires event_active_bounds { event_active ≤ 1 }
+    ensures ambush { result.ambush ≡ specs.hit ambush a }
+    ensures site { result.site ≡ specs.hit site b }
+    ensures resource { result.resource ≡ specs.hit resource c }
+    ensures cache { result.cache ≡ specs.hit cache d }
+    ensures exit { result.exit ≡ specs.optional_hit exit_active exit e }
+    ensures event { result.event ≡ specs.event exit_active event_active e f }
+    ensures mask {
+        result.mask ≡ specs.flags
+            result.ambush
+            result.site
+            result.resource
+            result.cache
+            result.exit
+            result.event
+    }
+    ensures next_exit { result.next_exit ≡ specs.remaining exit_active result.exit }
+    ensures next_event { result.next_event ≡ specs.remaining event_active result.event }
+    ensures used { result.used ≡ specs.used exit_active event_active }
+    ensures ambush_bound { result.ambush ≤ 1 }
+    ensures site_bound { result.site ≤ 1 }
+    ensures resource_bound { result.resource ≤ 1 }
+    ensures cache_bound { result.cache ≤ 1 }
+    ensures exit_bound { result.exit ≤ 1 }
+    ensures event_bound { result.event ≤ 1 }
+    ensures next_exit_bound { result.next_exit ≤ 1 }
+    ensures next_event_bound { result.next_event ≤ 1 }
+    ensures mask_bound { result.mask ≤ 63 }
+    ensures used_bounds { (4 ≤ result.used) × (result.used ≤ 6) }
+{
+    let ambush_hit = compute_hit(ambush, a);
+    let site_hit = compute_hit(site, b);
+    let resource_hit = compute_hit(resource, c);
+    let cache_hit = compute_hit(cache, d);
+    let exit_hit = compute_optional_hit(exit_active, exit, e);
+    let event_hit = compute_event(exit_active, event_active, e, f);
+    let mask = ambush_hit
+        + 2 * site_hit
+        + 4 * resource_hit
+        + 8 * cache_hit
+        + 16 * exit_hit
+        + 32 * event_hit;
+    let next_exit = exit_active - exit_hit;
+    let next_event = event_active - event_hit;
+    let used = 4 + exit_active + event_active;
+
+    Step {
+        ambush: ambush_hit,
+        site: site_hit,
+        resource: resource_hit,
+        cache: cache_hit,
+        exit: exit_hit,
+        event: event_hit,
+        mask,
+        next_exit,
+        next_event,
+        used,
+    }
+}
+
+#[total]
+pub fn travel(draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.travel draw }
+    ensures bound { result ≤ 1 }
+{
+    compute_hit(frac_u32(1, 25), draw)
+}
+
+#[total]
+pub fn preview(turns: u32, p: MaybeNan<f64>) -> Preview
+    ensures kind { result.kind ≡ specs.branch turns p }
+    ensures kind_bound { result.kind ≤ 2 }
+    ensures base { result.base ≡ specs.complement p }
+    ensures exponent { result.exponent ≡ specs.fp turns }
+{
+    let kind = compute_branch(turns, p);
+    let base = compute_complement(p);
+    let exponent = fp_u32(turns);
+
+    Preview {
+        kind,
+        base,
+        exponent,
+    }
+}
+
+#[total]
+pub fn probability(kind: u32, power: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.probability kind power }
+{
+    if kind == 0 {
+        fp_u32(0)
+    } else if kind == 1 {
+        fp_u32(1)
+    } else {
+        compute_complement(power)
+    }
+}
+
+#[total]
+pub fn native_power(base: f64, exponent: f64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.native_power base exponent }
+{
+    MaybeNan::new(base.powf(exponent))
+}
+
+#[cfg(test)]
+mod tests;

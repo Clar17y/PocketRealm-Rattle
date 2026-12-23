@@ -1,0 +1,717 @@
+use core::num::MaybeNan;
+use super::{native_power, preview, probability, rates, step, travel, validate};
+
+fn mf(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn read_slot(tape: &[u64], idx: usize) -> MaybeNan<f64> {
+    if idx < tape.len() { mf(tape[idx]) } else { mf(ZERO) }
+}
+
+const ZERO: u64 = 0x0000_0000_0000_0000;
+const NEG_ZERO: u64 = 0x8000_0000_0000_0000;
+const ONE: u64 = 0x3ff0_0000_0000_0000;
+const NEG_ONE: u64 = 0xbff0_0000_0000_0000;
+const HALF: u64 = 0x3fe0_0000_0000_0000;
+const QUARTER: u64 = 0x3fd0_0000_0000_0000;
+const THREE_QUARTERS: u64 = 0x3fe8_0000_0000_0000;
+const FIFTY: u64 = 0x4049_0000_0000_0000;
+const SEVENTY_FIVE: u64 = 0x4052_c000_0000_0000;
+const HUNDRED: u64 = 0x4059_0000_0000_0000;
+const ONE_FIFTY: u64 = 0x4062_c000_0000_0000;
+const TWO_HUNDRED: u64 = 0x4069_0000_0000_0000;
+const NEG_HUNDRED: u64 = 0xc059_0000_0000_0000;
+const TWENTY: u64 = 0x4034_0000_0000_0000;
+const POINT_ZERO_FIVE: u64 = 0x3fa9_9999_9999_999a;
+const POINT_TWO: u64 = 0x3fc9_9999_9999_999a;
+
+const AMBUSH_BASE: u64 = 0x3f74_7ae1_47ae_147b;   // 1 / 200 = 0.005
+const SITE_BASE: u64 = 0x3f58_9374_bc6a_7efa;     // 3 / 2000 = 0.0015
+const RESOURCE_BASE: u64 = 0x3f40_624d_d2f1_a9fc; // 1 / 2000 = 0.0005
+const CACHE_BASE: u64 = 0x3f2a_36e2_eb1c_432d;    // 1 / 5000 = 0.0002
+const EVENT_RATE: u64 = 0x3f1a_36e2_eb1c_432d;    // 1 / 10000 = 0.0001
+const TRAVEL_RATE: u64 = 0x3fa4_7ae1_47ae_147b;   // 1 / 25 = 0.04
+
+#[test]
+fn validate_boundaries_and_noninteger_precedence() {
+    // Noninteger (integral == 0) always returns 1 before checking turn bounds.
+    assert_eq!(validate(0, 0), 1);
+    assert_eq!(validate(99, 0), 1);
+    assert_eq!(validate(100, 0), 1);
+    assert_eq!(validate(2500, 0), 1);
+    assert_eq!(validate(2501, 0), 1);
+    assert_eq!(validate(u32::MAX, 0), 1);
+
+    // Integral values below 100 return 2.
+    assert_eq!(validate(0, 1), 2);
+    assert_eq!(validate(1, 1), 2);
+    assert_eq!(validate(99, 1), 2);
+
+    // Inclusive [100, 2500] returns 0.
+    assert_eq!(validate(100, 1), 0);
+    assert_eq!(validate(101, 1), 0);
+    assert_eq!(validate(1000, 1), 0);
+    assert_eq!(validate(2499, 1), 0);
+    assert_eq!(validate(2500, 1), 0);
+
+    // Above 2500 returns 3.
+    assert_eq!(validate(2501, 1), 3);
+    assert_eq!(validate(u32::MAX, 1), 3);
+}
+
+#[test]
+fn rates_defaults_overrides_and_exit_scaling_bits() {
+    // Default multipliers = 1.0, absent cache override (present = 0 ignores 0.5), exit at 50% unchanged.
+    let r1 = rates(
+        100,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        0,
+        mf(HALF),
+        mf(POINT_ZERO_FIVE),
+        mf(FIFTY),
+    );
+    assert_eq!(r1.ambush.to_bits(), AMBUSH_BASE);
+    assert_eq!(r1.site.to_bits(), SITE_BASE);
+    assert_eq!(r1.resource.to_bits(), RESOURCE_BASE);
+    assert_eq!(r1.cache.to_bits(), CACHE_BASE);
+    assert_eq!(r1.exit.to_bits(), POINT_ZERO_FIVE);
+    assert_eq!(r1.expected_ambush.to_bits(), HALF); // 100 * 0.005 = 0.5
+    assert_eq!(r1.expected_site.to_bits(), 0x3fc3_3333_3333_3333); // 100 * 0.0015 = 0.15
+    assert_eq!(r1.active, 1);
+
+    // Explicit zero cache override (present = 1, override = 0.0) stays 0.0 instead of 0.0002.
+    // Non-dyadic multipliers and percent = 73.0 test exact binary64 rounding order.
+    let r2 = rates(
+        2500,
+        mf(0x3ff4_cccc_cccc_cccd), // 1.3
+        mf(0x3ffb_3333_3333_3333), // 1.7
+        mf(0x4002_6666_6666_6666), // 2.3
+        1,
+        mf(ZERO),
+        mf(0x3fb4_7ae1_47ae_147b), // 0.08
+        mf(0x4052_4000_0000_0000), // 73.0
+    );
+    assert_eq!(r2.ambush.to_bits(), 0x3f7a_9fbe_76c8_b43a);
+    assert_eq!(r2.site.to_bits(), 0x3f6b_280f_12c2_7a64);
+    assert_eq!(r2.resource.to_bits(), 0x3f52_d773_18fc_5048);
+    assert_eq!(r2.cache.to_bits(), ZERO);
+    assert_eq!(r2.exit.to_bits(), 0x3fd9_b456_b441_bb8d);
+    assert_eq!(r2.expected_ambush.to_bits(), 0x4030_4000_0000_0000);
+    assert_eq!(r2.expected_site.to_bits(), 0x4020_9333_3333_3334);
+    assert_eq!(r2.active, 1);
+
+    // Explicit non-zero cache override is returned verbatim.
+    let r_cache = rates(
+        0,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        1,
+        mf(POINT_ZERO_FIVE),
+        mf(ZERO),
+        mf(HUNDRED),
+    );
+    assert_eq!(r_cache.cache.to_bits(), POINT_ZERO_FIVE);
+    assert_eq!(r_cache.exit.to_bits(), ZERO);
+    assert_eq!(r_cache.expected_ambush.to_bits(), ZERO);
+    assert_eq!(r_cache.expected_site.to_bits(), ZERO);
+    assert_eq!(r_cache.active, 0);
+
+    // Nonpositive exit bases (-1.0, -0.0, 0.0) always produce +0.0 and active = 0 even at 200%.
+    let r_neg = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(NEG_ONE), mf(TWO_HUNDRED));
+    assert_eq!(r_neg.exit.to_bits(), ZERO);
+    assert_eq!(r_neg.active, 0);
+
+    let r_nzero = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(NEG_ZERO), mf(TWO_HUNDRED));
+    assert_eq!(r_nzero.exit.to_bits(), ZERO);
+    assert_eq!(r_nzero.active, 0);
+
+    // Negative percent leaves positive exit unchanged.
+    let r_neg_pct = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(QUARTER), mf(NEG_HUNDRED));
+    assert_eq!(r_neg_pct.exit.to_bits(), QUARTER);
+    assert_eq!(r_neg_pct.active, 1);
+
+    // Just above 50%: percent = 50.5 -> x = 0.01 -> 0.25 * (1 + 19 * 0.01 * 0.01) = 0.250475.
+    let r_50_5 = rates(
+        100,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        0,
+        mf(ZERO),
+        mf(QUARTER),
+        mf(0x4049_4000_0000_0000), // 50.5
+    );
+    assert_eq!(r_50_5.exit.to_bits(), 0x3fd0_07c8_4b5d_cc64);
+    assert_eq!(r_50_5.active, 1);
+
+    // Progress 75% (x = 0.5 -> 1 + 4.75 = 5.75): base 0.5 -> 2.875 (> 1, uncapped).
+    let r_75 = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(HALF), mf(SEVENTY_FIVE));
+    assert_eq!(r_75.exit.to_bits(), 0x4007_0000_0000_0000);
+    assert_eq!(r_75.active, 1);
+
+    // Progress 100% and >100% clamp progress to 1.0 -> 20x multiplier, uncapped > 1 up to 400.
+    let r_100 = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_TWO), mf(HUNDRED));
+    assert_eq!(r_100.exit.to_bits(), 0x4010_0000_0000_0000); // 4.0
+    assert_eq!(r_100.active, 1);
+
+    let r_150 = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(POINT_TWO), mf(ONE_FIFTY));
+    assert_eq!(r_150.exit.to_bits(), 0x4010_0000_0000_0000); // 4.0
+    assert_eq!(r_150.active, 1);
+
+    let r_max = rates(100, mf(ONE), mf(ONE), mf(ONE), 0, mf(ZERO), mf(TWENTY), mf(TWO_HUNDRED));
+    assert_eq!(r_max.exit.to_bits(), 0x4079_0000_0000_0000); // 400.0
+    assert_eq!(r_max.active, 1);
+}
+
+#[test]
+fn step_strict_inequality_boundaries_and_all_four_active_states() {
+    let amb = mf(AMBUSH_BASE);
+    let sit = mf(SITE_BASE);
+    let res = mf(RESOURCE_BASE);
+    let cac = mf(CACHE_BASE);
+    let ext = mf(POINT_ZERO_FIVE);
+
+    // Exact equality on every channel must NOT hit (strict '<').
+    let eq_all = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        1,
+        1,
+        mf(AMBUSH_BASE),
+        mf(SITE_BASE),
+        mf(RESOURCE_BASE),
+        mf(CACHE_BASE),
+        mf(POINT_ZERO_FIVE),
+        mf(EVENT_RATE),
+    );
+    assert_eq!(eq_all.ambush, 0);
+    assert_eq!(eq_all.site, 0);
+    assert_eq!(eq_all.resource, 0);
+    assert_eq!(eq_all.cache, 0);
+    assert_eq!(eq_all.exit, 0);
+    assert_eq!(eq_all.event, 0);
+    assert_eq!(eq_all.mask, 0);
+    assert_eq!(eq_all.next_exit, 1);
+    assert_eq!(eq_all.next_event, 1);
+    assert_eq!(eq_all.used, 6);
+
+    // 1 ULP above every channel must NOT hit.
+    let above_all = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        1,
+        1,
+        mf(AMBUSH_BASE + 1),
+        mf(SITE_BASE + 1),
+        mf(RESOURCE_BASE + 1),
+        mf(CACHE_BASE + 1),
+        mf(POINT_ZERO_FIVE + 1),
+        mf(EVENT_RATE + 1),
+    );
+    assert_eq!(above_all.mask, 0);
+    assert_eq!(above_all.next_exit, 1);
+    assert_eq!(above_all.next_event, 1);
+    assert_eq!(above_all.used, 6);
+
+    // 1 ULP below every channel hits all 6: mask = 1+2+4+8+16+32 = 63, both one-time flags clear.
+    let below_all = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        1,
+        1,
+        mf(AMBUSH_BASE - 1),
+        mf(SITE_BASE - 1),
+        mf(RESOURCE_BASE - 1),
+        mf(CACHE_BASE - 1),
+        mf(POINT_ZERO_FIVE - 1),
+        mf(EVENT_RATE - 1),
+    );
+    assert_eq!(below_all.ambush, 1);
+    assert_eq!(below_all.site, 1);
+    assert_eq!(below_all.resource, 1);
+    assert_eq!(below_all.cache, 1);
+    assert_eq!(below_all.exit, 1);
+    assert_eq!(below_all.event, 1);
+    assert_eq!(below_all.mask, 63);
+    assert_eq!(below_all.next_exit, 0);
+    assert_eq!(below_all.next_event, 0);
+    assert_eq!(below_all.used, 6);
+
+    // Individual bit positions: 1, 2, 4, 8, 16, 32.
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ZERO), mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ONE)).mask,
+        1
+    );
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ONE), mf(ZERO), mf(ONE), mf(ONE), mf(ONE), mf(ONE)).mask,
+        2
+    );
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ONE), mf(ONE), mf(ZERO), mf(ONE), mf(ONE), mf(ONE)).mask,
+        4
+    );
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(ONE), mf(ONE)).mask,
+        8
+    );
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO), mf(ONE)).mask,
+        16
+    );
+    assert_eq!(
+        step(amb, sit, res, cac, ext, 1, 1, mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ONE), mf(ZERO)).mask,
+        32
+    );
+
+    // State (exit_active = 0, event_active = 1): event reads slot 5 (e), ignores slot 6 (f), used = 5.
+    let s01_hit = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        0,
+        1,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(EVENT_RATE - 1), // slot 5 hits event (exit is disabled)
+        mf(ONE),            // slot 6 unused padding
+    );
+    assert_eq!(s01_hit.exit, 0);
+    assert_eq!(s01_hit.event, 1);
+    assert_eq!(s01_hit.mask, 32);
+    assert_eq!(s01_hit.next_exit, 0);
+    assert_eq!(s01_hit.next_event, 0);
+    assert_eq!(s01_hit.used, 5);
+
+    let s01_miss = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        0,
+        1,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(EVENT_RATE), // slot 5 equals event cutoff -> miss
+        mf(ZERO),       // slot 6 would hit if wrongly read
+    );
+    assert_eq!(s01_miss.exit, 0);
+    assert_eq!(s01_miss.event, 0);
+    assert_eq!(s01_miss.mask, 0);
+    assert_eq!(s01_miss.next_exit, 0);
+    assert_eq!(s01_miss.next_event, 1);
+    assert_eq!(s01_miss.used, 5);
+
+    // State (exit_active = 1, event_active = 0): exit reads slot 5 (e), event disabled, used = 5.
+    let s10 = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        1,
+        0,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        mf(ZERO), // hits exit
+        mf(ZERO), // ignored because event disabled
+    );
+    assert_eq!(s10.exit, 1);
+    assert_eq!(s10.event, 0);
+    assert_eq!(s10.mask, 16);
+    assert_eq!(s10.next_exit, 0);
+    assert_eq!(s10.next_event, 0);
+    assert_eq!(s10.used, 5);
+
+    // State (exit_active = 0, event_active = 0): both disabled, used = 4.
+    let s00 = step(
+        amb,
+        sit,
+        res,
+        cac,
+        ext,
+        0,
+        0,
+        mf(ZERO),
+        mf(ONE),
+        mf(ZERO),
+        mf(ONE),
+        mf(ZERO), // ignored
+        mf(ZERO), // ignored
+    );
+    assert_eq!(s00.ambush, 1);
+    assert_eq!(s00.resource, 1);
+    assert_eq!(s00.exit, 0);
+    assert_eq!(s00.event, 0);
+    assert_eq!(s00.mask, 5);
+    assert_eq!(s00.next_exit, 0);
+    assert_eq!(s00.next_event, 0);
+    assert_eq!(s00.used, 4);
+}
+
+#[test]
+fn coupled_multi_turn_tape_both_discovery_orders() {
+    let r = rates(
+        100,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        0,
+        mf(ZERO),
+        mf(POINT_ZERO_FIVE),
+        mf(FIFTY),
+    );
+    assert_eq!(r.active, 1);
+
+    // Order A: exit discovered on turn 1, then event discovered on turn 2 via slot 5, then turn 3 consumes 4.
+    // Tape length = 6 + 5 + 4 = 15 draws, padded at end when reading 6 slots.
+    let tape_a: [u64; 15] = [
+        // Turn 1 (6 draws): miss a,s,r,c; exit hits (0.0 < 0.05); event misses (0.5 >= 0.0001).
+        ONE, ONE, ONE, ONE, ZERO, HALF,
+        // Turn 2 (5 draws): ambush hits; s,r,c miss; slot 5 hits event (0.0 < 0.0001).
+        ZERO, ONE, ONE, ONE, ZERO,
+        // Turn 3 (4 draws): site and cache hit.
+        ONE, ZERO, ONE, ZERO,
+    ];
+    let mut cursor: usize = 0;
+    let mut exit_active = r.active;
+    let mut event_active: u32 = 1;
+
+    let t1 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_a, cursor),
+        read_slot(&tape_a, cursor + 1),
+        read_slot(&tape_a, cursor + 2),
+        read_slot(&tape_a, cursor + 3),
+        read_slot(&tape_a, cursor + 4),
+        read_slot(&tape_a, cursor + 5),
+    );
+    assert_eq!(t1.mask, 16);
+    assert_eq!(t1.next_exit, 0);
+    assert_eq!(t1.next_event, 1);
+    assert_eq!(t1.used, 6);
+    cursor += t1.used as usize;
+    exit_active = t1.next_exit;
+    event_active = t1.next_event;
+
+    let t2 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_a, cursor),
+        read_slot(&tape_a, cursor + 1),
+        read_slot(&tape_a, cursor + 2),
+        read_slot(&tape_a, cursor + 3),
+        read_slot(&tape_a, cursor + 4),
+        read_slot(&tape_a, cursor + 5),
+    );
+    assert_eq!(t2.mask, 1 + 32);
+    assert_eq!(t2.next_exit, 0);
+    assert_eq!(t2.next_event, 0);
+    assert_eq!(t2.used, 5);
+    cursor += t2.used as usize;
+    exit_active = t2.next_exit;
+    event_active = t2.next_event;
+
+    let t3 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_a, cursor),
+        read_slot(&tape_a, cursor + 1),
+        read_slot(&tape_a, cursor + 2),
+        read_slot(&tape_a, cursor + 3),
+        read_slot(&tape_a, cursor + 4),
+        read_slot(&tape_a, cursor + 5),
+    );
+    assert_eq!(t3.mask, 2 + 8);
+    assert_eq!(t3.next_exit, 0);
+    assert_eq!(t3.next_event, 0);
+    assert_eq!(t3.used, 4);
+    cursor += t3.used as usize;
+    assert_eq!(cursor, 15);
+
+    // Order B: event discovered on turn 1, exit still active on turn 2 and discovered via slot 5, turn 3 consumes 4.
+    let tape_b: [u64; 15] = [
+        // Turn 1 (6 draws): miss a,s,r,c; exit misses (0.5); event hits (0.0).
+        ONE, ONE, ONE, ONE, HALF, ZERO,
+        // Turn 2 (5 draws): resource hits; slot 5 hits exit (0.0).
+        ONE, ONE, ZERO, ONE, ZERO,
+        // Turn 3 (4 draws): all miss.
+        ONE, ONE, ONE, ONE,
+    ];
+    cursor = 0;
+    exit_active = r.active;
+    event_active = 1;
+
+    let b1 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_b, cursor),
+        read_slot(&tape_b, cursor + 1),
+        read_slot(&tape_b, cursor + 2),
+        read_slot(&tape_b, cursor + 3),
+        read_slot(&tape_b, cursor + 4),
+        read_slot(&tape_b, cursor + 5),
+    );
+    assert_eq!(b1.mask, 32);
+    assert_eq!(b1.next_exit, 1);
+    assert_eq!(b1.next_event, 0);
+    assert_eq!(b1.used, 6);
+    cursor += b1.used as usize;
+    exit_active = b1.next_exit;
+    event_active = b1.next_event;
+
+    let b2 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_b, cursor),
+        read_slot(&tape_b, cursor + 1),
+        read_slot(&tape_b, cursor + 2),
+        read_slot(&tape_b, cursor + 3),
+        read_slot(&tape_b, cursor + 4),
+        read_slot(&tape_b, cursor + 5),
+    );
+    assert_eq!(b2.mask, 4 + 16);
+    assert_eq!(b2.next_exit, 0);
+    assert_eq!(b2.next_event, 0);
+    assert_eq!(b2.used, 5);
+    cursor += b2.used as usize;
+    exit_active = b2.next_exit;
+    event_active = b2.next_event;
+
+    let b3 = step(
+        r.ambush,
+        r.site,
+        r.resource,
+        r.cache,
+        r.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_b, cursor),
+        read_slot(&tape_b, cursor + 1),
+        read_slot(&tape_b, cursor + 2),
+        read_slot(&tape_b, cursor + 3),
+        read_slot(&tape_b, cursor + 4),
+        read_slot(&tape_b, cursor + 5),
+    );
+    assert_eq!(b3.mask, 0);
+    assert_eq!(b3.next_exit, 0);
+    assert_eq!(b3.next_event, 0);
+    assert_eq!(b3.used, 4);
+    cursor += b3.used as usize;
+    assert_eq!(cursor, 15);
+
+    // Order C: zone without exit (exit_base = 0 -> r_no_exit.active == 0) consumes 5 then 4.
+    let r_no_exit = rates(
+        100,
+        mf(ONE),
+        mf(ONE),
+        mf(ONE),
+        0,
+        mf(ZERO),
+        mf(ZERO),
+        mf(HUNDRED),
+    );
+    assert_eq!(r_no_exit.active, 0);
+    let tape_c: [u64; 9] = [
+        // Turn 1 (5 draws): miss a,s,r,c; slot 5 hits event (0.0 < 0.0001).
+        ONE, ONE, ONE, ONE, ZERO,
+        // Turn 2 (4 draws): ambush hits; s,r,c miss.
+        ZERO, ONE, ONE, ONE,
+    ];
+    cursor = 0;
+    exit_active = r_no_exit.active;
+    event_active = 1;
+
+    let c1 = step(
+        r_no_exit.ambush,
+        r_no_exit.site,
+        r_no_exit.resource,
+        r_no_exit.cache,
+        r_no_exit.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_c, cursor),
+        read_slot(&tape_c, cursor + 1),
+        read_slot(&tape_c, cursor + 2),
+        read_slot(&tape_c, cursor + 3),
+        read_slot(&tape_c, cursor + 4),
+        read_slot(&tape_c, cursor + 5),
+    );
+    assert_eq!(c1.mask, 32);
+    assert_eq!(c1.next_exit, 0);
+    assert_eq!(c1.next_event, 0);
+    assert_eq!(c1.used, 5);
+    cursor += c1.used as usize;
+    exit_active = c1.next_exit;
+    event_active = c1.next_event;
+
+    let c2 = step(
+        r_no_exit.ambush,
+        r_no_exit.site,
+        r_no_exit.resource,
+        r_no_exit.cache,
+        r_no_exit.exit,
+        exit_active,
+        event_active,
+        read_slot(&tape_c, cursor),
+        read_slot(&tape_c, cursor + 1),
+        read_slot(&tape_c, cursor + 2),
+        read_slot(&tape_c, cursor + 3),
+        read_slot(&tape_c, cursor + 4),
+        read_slot(&tape_c, cursor + 5),
+    );
+    assert_eq!(c2.mask, 1);
+    assert_eq!(c2.next_exit, 0);
+    assert_eq!(c2.next_event, 0);
+    assert_eq!(c2.used, 4);
+    cursor += c2.used as usize;
+    assert_eq!(cursor, 9);
+}
+
+#[test]
+fn preview_probability_native_power_and_travel() {
+    // Zero turns overrides p >= 1 (including scaled exit > 1).
+    let pr_zero = preview(0, mf(ONE));
+    assert_eq!(pr_zero.kind, 0);
+    assert_eq!(pr_zero.base.to_bits(), ZERO);
+    assert_eq!(pr_zero.exponent.to_bits(), ZERO);
+    assert_eq!(probability(pr_zero.kind, mf(HALF)).to_bits(), ZERO);
+
+    let pr_zero_huge = preview(0, mf(0x4079_0000_0000_0000)); // 400.0
+    assert_eq!(pr_zero_huge.kind, 0);
+    assert_eq!(probability(pr_zero_huge.kind, mf(ZERO)).to_bits(), ZERO);
+
+    // Nonpositive p (-1.0, -0.0, 0.0) with positive turns -> kind 0 -> probability 0.0.
+    let pr_neg = preview(100, mf(NEG_ONE));
+    assert_eq!(pr_neg.kind, 0);
+    assert_eq!(probability(pr_neg.kind, mf(ZERO)).to_bits(), ZERO);
+
+    let pr_nz = preview(100, mf(NEG_ZERO));
+    assert_eq!(pr_nz.kind, 0);
+    assert_eq!(probability(pr_nz.kind, mf(ZERO)).to_bits(), ZERO);
+
+    let pr_z = preview(100, mf(ZERO));
+    assert_eq!(pr_z.kind, 0);
+    assert_eq!(probability(pr_z.kind, mf(ZERO)).to_bits(), ZERO);
+
+    // Positive turns and p >= 1.0 (1.0, 1.0 + 1 ULP, 4.0) -> kind 1 -> probability 1.0.
+    let pr_one = preview(1, mf(ONE));
+    assert_eq!(pr_one.kind, 1);
+    assert_eq!(probability(pr_one.kind, mf(HALF)).to_bits(), ONE);
+
+    let pr_over = preview(100, mf(0x4010_0000_0000_0000)); // 4.0
+    assert_eq!(pr_over.kind, 1);
+    assert_eq!(probability(pr_over.kind, mf(ONE)).to_bits(), ONE);
+
+    // Normal full preview sequence with native_power: p = 0.5, turns = 10 -> 1 - 0.5^10 = 1023/1024.
+    let pr_half = preview(10, mf(HALF));
+    assert_eq!(pr_half.kind, 2);
+    assert_eq!(pr_half.base.to_bits(), HALF);
+    assert_eq!(pr_half.exponent.to_bits(), 0x4024_0000_0000_0000); // 10.0
+    let pw_half = native_power(
+        f64::from_bits(pr_half.base.to_bits()),
+        f64::from_bits(pr_half.exponent.to_bits()),
+    );
+    assert_eq!(pw_half.to_bits(), 0x3f50_0000_0000_0000); // 2^-10
+    assert_eq!(probability(pr_half.kind, pw_half).to_bits(), 0x3fef_f800_0000_0000);
+
+    // Realistic ambush preview: p = 0.005, turns = 100.
+    let pr_amb = preview(100, mf(AMBUSH_BASE));
+    assert_eq!(pr_amb.kind, 2);
+    assert_eq!(pr_amb.base.to_bits(), 0x3fef_d70a_3d70_a3d7); // 0.995
+    assert_eq!(pr_amb.exponent.to_bits(), HUNDRED);
+    let pw_amb = native_power(
+        f64::from_bits(pr_amb.base.to_bits()),
+        f64::from_bits(pr_amb.exponent.to_bits()),
+    );
+    assert_eq!(pw_amb.to_bits(), 0x3fe3_6278_aeb3_8ff2);
+    assert_eq!(probability(pr_amb.kind, pw_amb).to_bits(), 0x3fd9_3b0e_a298_e01c);
+
+    // Realistic event preview: p = 0.0001, turns = 2500.
+    let pr_evt = preview(2500, mf(EVENT_RATE));
+    assert_eq!(pr_evt.kind, 2);
+    assert_eq!(pr_evt.base.to_bits(), 0x3fef_ff2e_48e8_a71e); // 0.9999
+    assert_eq!(pr_evt.exponent.to_bits(), 0x40a3_8800_0000_0000); // 2500.0
+    let pw_evt = native_power(
+        f64::from_bits(pr_evt.base.to_bits()),
+        f64::from_bits(pr_evt.exponent.to_bits()),
+    );
+    assert_eq!(pw_evt.to_bits(), 0x3fe8_ebdb_33ea_1cc0);
+    assert_eq!(probability(pr_evt.kind, pw_evt).to_bits(), 0x3fcc_5093_3057_8d00);
+
+    // Near-one power and near-one probability:
+    // p = 1 - 1 ULP -> base = 1.1102230246251565e-16, turns = 1 -> power = base, prob = next_down(1.0).
+    let near_one: u64 = ONE - 1;
+    let pr_near_one_p = preview(1, mf(near_one));
+    assert_eq!(pr_near_one_p.kind, 2);
+    assert_eq!(pr_near_one_p.base.to_bits(), 0x3ca0_0000_0000_0000);
+    let pw_near_one_p = native_power(
+        f64::from_bits(pr_near_one_p.base.to_bits()),
+        f64::from_bits(pr_near_one_p.exponent.to_bits()),
+    );
+    assert_eq!(pw_near_one_p.to_bits(), 0x3ca0_0000_0000_0000);
+    assert_eq!(probability(pr_near_one_p.kind, pw_near_one_p).to_bits(), near_one);
+
+    // Near-one power intermediate: base = next_down(1.0), exponent = 2.0 -> power = 1 - 2 ULP.
+    let pw_near_one = native_power(f64::from_bits(near_one), 2.0);
+    assert_eq!(pw_near_one.to_bits(), 0x3fef_ffff_ffff_fffe);
+    assert_eq!(probability(2, pw_near_one).to_bits(), 0x3cb0_0000_0000_0000);
+
+    // Exact native_power with exponent 1.0 and 0.0.
+    assert_eq!(native_power(f64::from_bits(THREE_QUARTERS), 1.0).to_bits(), THREE_QUARTERS);
+    assert_eq!(native_power(f64::from_bits(THREE_QUARTERS), 0.0).to_bits(), ONE);
+
+    // Travel ambush cutoff at exact 1/25 = 0.04 (strict '<').
+    assert_eq!(travel(mf(ZERO)), 1);
+    assert_eq!(travel(mf(TRAVEL_RATE - 1)), 1);
+    assert_eq!(travel(mf(TRAVEL_RATE)), 0);
+    assert_eq!(travel(mf(TRAVEL_RATE + 1)), 0);
+    assert_eq!(travel(mf(near_one)), 0);
+}
