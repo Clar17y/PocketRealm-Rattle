@@ -1,0 +1,20 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.roster.specs use Mob, Tier, fill, unlocked
+from RattleIeee.Float use Float
+from native.List use length
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+pub fill_skip : (p : Float) (top other : ℕ) (tiers : List Tier) (pos : ℕ)
+    (m : Mob) (ms : List Mob) (ids : List ℕ) (weights : List Float)
+    → 1 ≤ length ids → 1 ≤ length weights
+    → unlocked p m.0 tiers ≡ 0
+    → fill p top other tiers pos (m ∷ ms) ids weights
+      ≡ fill p top other tiers (pos + 1) ms ids weights
+fill_skip _ _ _ _ _ _ _ [] _ ids_pos _ _ = absurd (omega only ids_pos)
+fill_skip _ _ _ _ _ _ _ (_ ∷ _) [] _ weights_pos _ = absurd (omega only weights_pos)
+fill_skip p top other tiers pos m ms (i ∷ ids) (w ∷ weights) _ _ eq0 =
+    unfold fill in grind only eq0
+
+pub ruleset default_tactic = (with_elements, fill_skip)

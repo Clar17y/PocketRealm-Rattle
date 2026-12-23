@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.roster.specs use Mob, Tier
+from RattleIeee.Float use Float
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub highest-size : Float → RefValue (List Tier) → ℕ
+highest-size _ tiers = length tiers.now
+
+abbrev pub unlocked-size : Float → ℕ → RefValue (List Tier) → ℕ
+unlocked-size _ _ tiers = length tiers.now
+
+abbrev pub different-size : Float → ℕ → RefValue (List Tier) → RefValue (List Mob) → ℕ
+different-size _ _ _ mobs = length mobs.now
+
+abbrev pub fill-size :
+    Float → ℕ → ℕ → RefValue (List Tier) → ℕ → RefValue (List Mob)
+    → MutValue (List ℕ) → MutValue (List Float) → ℕ
+fill-size _ _ _ _ _ mobs _ _ = length mobs.now

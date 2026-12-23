@@ -1,0 +1,417 @@
+use super::{F, Mob, Tier, filter, travel};
+
+fn f(bits: u64) -> F {
+    F::new(f64::from_bits(bits))
+}
+
+fn num(v: f64) -> F {
+    F::new(v)
+}
+
+fn assert_weights_bits(actual: &[F], expected: &[u64]) {
+    assert_eq!(actual.len(), expected.len());
+    let mut i = 0;
+    while i < actual.len() {
+        assert_eq!(actual[i].to_bits(), expected[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn empty_and_all_skipped_preserve_dirty_buffers() {
+    let tiers_default: [Tier; 4] = [
+        (1, num(0.0)),
+        (2, num(25.0)),
+        (3, num(50.0)),
+        (4, num(75.0)),
+    ];
+    let empty_tiers: [Tier; 0] = [];
+    let empty_mobs: [Mob; 0] = [];
+    let mut empty_ids: [usize; 0] = [];
+    let mut empty_weights: [F; 0] = [];
+
+    assert_eq!(
+        filter(num(50.0), &tiers_default, &empty_mobs, &mut empty_ids, &mut empty_weights),
+        (3, 0)
+    );
+    let r0 = travel(num(50.0), num(0.5), &tiers_default, &empty_mobs, &mut empty_ids, &mut empty_weights);
+    assert_eq!(r0.0, 3);
+    assert_eq!(r0.1, 0);
+    assert_eq!(r0.2.to_bits(), num(0.0).to_bits());
+    assert_eq!(r0.3, 0);
+    assert_eq!(r0.4, 0);
+    assert_eq!(r0.5, 0);
+
+    // Empty configured tiers: nothing unlocks, dirty buffers stay untouched.
+    let mobs: [Mob; 3] = [(1, num(10.0)), (2, num(20.0)), (3, num(30.0))];
+    let sentinel_w = [0xdead_beef_0000_0001u64, 0x8000_0000_0000_0000u64, num(-99.5).to_bits()];
+    let mut ids = [901usize, 902, 903];
+    let mut weights = [f(sentinel_w[0]), f(sentinel_w[1]), f(sentinel_w[2])];
+
+    assert_eq!(filter(num(200.0), &empty_tiers, &mobs, &mut ids, &mut weights), (0, 0));
+    assert_eq!(ids, [901, 902, 903]);
+    assert_weights_bits(&weights, &sentinel_w);
+
+    let r_empty = travel(num(200.0), num(0.25), &empty_tiers, &mobs, &mut ids, &mut weights);
+    assert_eq!((r_empty.0, r_empty.1, r_empty.2.to_bits(), r_empty.3, r_empty.4, r_empty.5), (0, 0, num(0.0).to_bits(), 0, 0, 0));
+    assert_eq!(ids, [901, 902, 903]);
+    assert_weights_bits(&weights, &sentinel_w);
+
+    // Configured tiers exist, but progress unlocks none of the mobs (progress < 0).
+    let r_none = travel(num(-0.0001), num(0.5), &tiers_default, &mobs, &mut ids, &mut weights);
+    assert_eq!((r_none.0, r_none.1, r_none.2.to_bits(), r_none.3, r_none.4, r_none.5), (0, 0, num(0.0).to_bits(), 0, 0, 0));
+    assert_eq!(ids, [901, 902, 903]);
+    assert_weights_bits(&weights, &sentinel_w);
+
+    // Configured tier 1 unlocked, but all mobs belong to locked/unconfigured tiers (2, 3, 99).
+    let locked_mobs: [Mob; 3] = [(2, num(5.0)), (3, num(6.0)), (99, num(7.0))];
+    let r_gone = travel(num(10.0), num(0.5), &tiers_default, &locked_mobs, &mut ids, &mut weights);
+    assert_eq!((r_gone.0, r_gone.1, r_gone.2.to_bits(), r_gone.3, r_gone.4, r_gone.5), (1, 0, num(0.0).to_bits(), 0, 0, 0));
+    assert_eq!(ids, [901, 902, 903]);
+    assert_weights_bits(&weights, &sentinel_w);
+}
+
+#[test]
+fn stable_order_noncontiguous_ids_and_shrinking_dirty_reuse() {
+    let tiers: [Tier; 4] = [
+        (1, num(0.0)),
+        (2, num(25.0)),
+        (3, num(50.0)),
+        (4, num(75.0)),
+    ];
+    let mobs: [Mob; 7] = [
+        (4, num(5.0)),   // pos 1
+        (1, num(2.0)),   // pos 2
+        (3, num(3.0)),   // pos 3
+        (9, num(100.0)), // pos 4 (unconfigured)
+        (2, num(4.0)),   // pos 5
+        (3, num(6.0)),   // pos 6 (repeated tier 3)
+        (1, num(1.0)),   // pos 7 (repeated tier 1)
+    ];
+
+    let s_w = num(-777.25).to_bits();
+    let mut ids = [701usize, 702, 703, 704, 705, 706, 707];
+    let mut weights = [f(s_w), f(s_w), f(s_w), f(s_w), f(s_w), f(s_w), f(s_w)];
+
+    // Pass 1: progress = 75 -> all 4 tiers unlocked, 6 mobs retained (pos 4 skipped).
+    // Highest is 4, multiple tiers present -> only pos 1 (tier 4) doubles to 10.0.
+    let (top1, cnt1) = filter(num(75.0), &tiers, &mobs, &mut ids, &mut weights);
+    assert_eq!((top1, cnt1), (4, 6));
+    assert_eq!(ids, [1, 2, 3, 5, 6, 7, 707]);
+    assert_weights_bits(
+        &weights,
+        &[
+            num(10.0).to_bits(),
+            num(2.0).to_bits(),
+            num(3.0).to_bits(),
+            num(4.0).to_bits(),
+            num(6.0).to_bits(),
+            num(1.0).to_bits(),
+            s_w,
+        ],
+    );
+
+    // Pass 2 on the SAME dirty buffers: progress = 50 -> tiers 1..=3 unlocked, 5 mobs retained.
+    // Pos 1 (tier 4) and pos 4 (tier 9) skipped -> retained IDs [2, 3, 5, 6, 7].
+    // Highest is 3, multiple tiers present -> pos 3 (3->6) and pos 6 (6->12) double.
+    // Unused suffix indices 5 and 6 must retain Pass 1's values (7 and 707; 1.0 and s_w)!
+    let r2 = travel(num(50.0), num(0.5), &tiers, &mobs, &mut ids, &mut weights);
+    // Retained weights: [2.0, 6.0, 4.0, 12.0, 1.0], total = 25.0.
+    // draw = 0.5 -> roll = 12.5: 12.5 - 2 = 10.5, - 6 = 4.5, - 4 = 0.5, - 12 = -11.5 <= 0 -> hit 4 -> orig 6.
+    assert_eq!((r2.0, r2.1, r2.2.to_bits(), r2.3, r2.4, r2.5), (3, 5, num(25.0).to_bits(), 4, 6, 1));
+    assert_eq!(ids, [2, 3, 5, 6, 7, 7, 707]);
+    assert_weights_bits(
+        &weights,
+        &[
+            num(2.0).to_bits(),
+            num(6.0).to_bits(),
+            num(4.0).to_bits(),
+            num(12.0).to_bits(),
+            num(1.0).to_bits(),
+            num(1.0).to_bits(),
+            s_w,
+        ],
+    );
+
+    // Pass 3 on the SAME dirty buffers: progress = 0 -> only tier 1 unlocked, 2 mobs retained (pos 2, 7).
+    // Only one distinct tier present -> NO doubling!
+    // Unused suffix indices 2..7 must remain untouched from Pass 2!
+    let r3 = travel(num(0.0), num(0.9), &tiers, &mobs, &mut ids, &mut weights);
+    // Retained weights: [2.0, 1.0], total = 3.0. draw = 0.9 -> roll = 2.7 -> hit 2 -> orig 7.
+    assert_eq!((r3.0, r3.1, r3.2.to_bits(), r3.3, r3.4, r3.5), (1, 2, num(3.0).to_bits(), 2, 7, 1));
+    assert_eq!(ids, [2, 7, 5, 6, 7, 7, 707]);
+    assert_weights_bits(
+        &weights,
+        &[
+            num(2.0).to_bits(),
+            num(1.0).to_bits(),
+            num(4.0).to_bits(),
+            num(12.0).to_bits(),
+            num(1.0).to_bits(),
+            num(1.0).to_bits(),
+            s_w,
+        ],
+    );
+
+    // Pass 4 on the SAME dirty buffers: progress = -1 -> 0 retained, everything disappears, all 7 entries untouched.
+    let r4 = travel(num(-1.0), num(0.0), &tiers, &mobs, &mut ids, &mut weights);
+    assert_eq!((r4.0, r4.1, r4.2.to_bits(), r4.3, r4.4, r4.5), (0, 0, num(0.0).to_bits(), 0, 0, 0));
+    assert_eq!(ids, [2, 7, 5, 6, 7, 7, 707]);
+    assert_weights_bits(
+        &weights,
+        &[
+            num(2.0).to_bits(),
+            num(1.0).to_bits(),
+            num(4.0).to_bits(),
+            num(12.0).to_bits(),
+            num(1.0).to_bits(),
+            num(1.0).to_bits(),
+            s_w,
+        ],
+    );
+}
+
+#[test]
+fn tier_comparison_nonmonotone_missing_top_order_ties_and_singleton() {
+    // Non-monotone thresholds and unsorted tier keys:
+    // tier 4 unlocks at -50, tier 1 at 25, tier 5 at 75, tier 2 at 0.
+    let tiers_a: [Tier; 4] = [
+        (4, num(-50.0)),
+        (1, num(25.0)),
+        (5, num(75.0)),
+        (2, num(0.0)),
+    ];
+    let tiers_b: [Tier; 4] = [
+        (2, num(0.0)),
+        (5, num(75.0)),
+        (1, num(25.0)),
+        (4, num(-50.0)),
+    ];
+    let mobs: [Mob; 3] = [(1, num(3.0)), (2, num(5.0)), (4, num(7.0))];
+
+    // Progress = 75 unlocks tier 5 (highest=5), but NO mob has tier 5 -> nothing doubles!
+    let mut ids_a = [0usize; 3];
+    let mut w_a = [num(0.0); 3];
+    let mut ids_b = [0usize; 3];
+    let mut w_b = [num(0.0); 3];
+    assert_eq!(filter(num(75.0), &tiers_a, &mobs, &mut ids_a, &mut w_a), (5, 3));
+    assert_eq!(filter(num(75.0), &tiers_b, &mobs, &mut ids_b, &mut w_b), (5, 3));
+    assert_eq!(ids_a, [1, 2, 3]);
+    assert_eq!(ids_b, [1, 2, 3]);
+    assert_weights_bits(&w_a, &[num(3.0).to_bits(), num(5.0).to_bits(), num(7.0).to_bits()]);
+    assert_weights_bits(&w_b, &[num(3.0).to_bits(), num(5.0).to_bits(), num(7.0).to_bits()]);
+
+    // Paired experiment: 1 ULP below 75 keeps tier 5 locked -> highest=4, tier 4 IS present with other tiers -> tier 4 doubles!
+    let t75_bits: u64 = 0x4052_c000_0000_0000;
+    assert_eq!(num(75.0).to_bits(), t75_bits);
+    let r_below = travel(f(t75_bits - 1), num(0.5), &tiers_a, &mobs, &mut ids_a, &mut w_a);
+    // Weights become [3.0, 5.0, 14.0], total = 22.0. draw=0.5 -> roll=11.0 -> 11-3=8, 8-5=3, 3-14=-11 -> hit 3, orig 3.
+    assert_eq!((r_below.0, r_below.1, r_below.2.to_bits(), r_below.3, r_below.4, r_below.5), (4, 3, num(22.0).to_bits(), 3, 3, 1));
+    assert_weights_bits(&w_a, &[num(3.0).to_bits(), num(5.0).to_bits(), num(14.0).to_bits()]);
+
+    // Exact tie at 75 unlocks empty tier 5 -> doubling disappears! Total drops from 22.0 to 15.0!
+    // draw=0.5 -> roll=7.5 -> 7.5-3=4.5, 4.5-5=-0.5 <= 0 -> hit 2, orig 2!
+    let r_at = travel(f(t75_bits), num(0.5), &tiers_a, &mobs, &mut ids_a, &mut w_a);
+    assert_eq!((r_at.0, r_at.1, r_at.2.to_bits(), r_at.3, r_at.4, r_at.5), (5, 3, num(15.0).to_bits(), 2, 2, 1));
+    assert_weights_bits(&w_a, &[num(3.0).to_bits(), num(5.0).to_bits(), num(7.0).to_bits()]);
+
+    // Negative threshold exact tie and 1-ULP neighbors at -50.0.
+    // For negative binary64, bits + 1 is strictly more negative (locked); bits - 1 is less negative (unlocked).
+    let neg50_bits: u64 = 0xc049_0000_0000_0000;
+    assert_eq!(num(-50.0).to_bits(), neg50_bits);
+    assert_eq!(filter(f(neg50_bits + 1), &tiers_a, &mobs, &mut ids_a, &mut w_a), (0, 0));
+    assert_eq!(filter(f(neg50_bits), &tiers_a, &mobs, &mut ids_a, &mut w_a), (4, 1));
+    assert_eq!(ids_a[0], 3);
+    assert_eq!(w_a[0].to_bits(), num(7.0).to_bits()); // Singleton tier 4 -> no doubling!
+    assert_eq!(filter(f(neg50_bits - 1), &tiers_a, &mobs, &mut ids_a, &mut w_a), (4, 1));
+
+    // Singleton tier config with max tier key 1_000_000 and two mobs of that tier -> no doubling.
+    let single_tier: [Tier; 1] = [(1_000_000, num(-100.0))];
+    let dup_mobs: [Mob; 2] = [(1_000_000, num(4.5)), (1_000_000, num(5.5))];
+    let mut ids_s = [0usize; 2];
+    let mut w_s = [num(0.0); 2];
+    assert_eq!(filter(num(-100.0), &single_tier, &dup_mobs, &mut ids_s, &mut w_s), (1_000_000, 2));
+    assert_eq!(ids_s, [1, 2]);
+    assert_weights_bits(&w_s, &[num(4.5).to_bits(), num(5.5).to_bits()]);
+
+    // Two distinct keys in either mob order: both double only the highest key.
+    let two_tiers: [Tier; 2] = [(2, num(0.0)), (7, num(0.0))];
+    let order_ab: [Mob; 2] = [(2, num(3.0)), (7, num(4.0))];
+    let order_ba: [Mob; 2] = [(7, num(4.0)), (2, num(3.0))];
+    assert_eq!(filter(num(0.0), &two_tiers, &order_ab, &mut ids_s, &mut w_s), (7, 2));
+    assert_weights_bits(&w_s, &[num(3.0).to_bits(), num(8.0).to_bits()]);
+    assert_eq!(filter(num(0.0), &two_tiers, &order_ba, &mut ids_s, &mut w_s), (7, 2));
+    assert_weights_bits(&w_s, &[num(8.0).to_bits(), num(3.0).to_bits()]);
+}
+
+#[test]
+fn travel_fallback_draw_boundaries_signed_zero_and_subnormals() {
+    let tiers: [Tier; 2] = [(1, num(0.0)), (2, num(10.0))];
+
+    // First mob is skipped (locked tier 3), retained mobs have non-positive weights (0, -0.0, -5.0).
+    // Travel must take 0 draws, report hit=0, and fall back to the FIRST RETAINED original index (pos 2)!
+    let neg_zero_bits: u64 = 0x8000_0000_0000_0000;
+    let nonpos_mobs: [Mob; 4] = [
+        (3, num(100.0)),      // pos 1 skipped
+        (2, f(neg_zero_bits)), // pos 2 retained, tier 2 doubled -> -0.0 * 2.0 = -0.0!
+        (1, num(0.0)),        // pos 3 retained, +0.0
+        (2, num(-5.0)),       // pos 4 retained, tier 2 doubled -> -10.0
+    ];
+    let sentinel = num(123.0).to_bits();
+    let mut ids = [81usize, 82, 83, 84];
+    let mut weights = [f(sentinel); 4];
+
+    let r_fallback = travel(num(10.0), num(0.99), &tiers, &nonpos_mobs, &mut ids, &mut weights);
+    assert_eq!(
+        (r_fallback.0, r_fallback.1, r_fallback.2.to_bits(), r_fallback.3, r_fallback.4, r_fallback.5),
+        (2, 3, num(0.0).to_bits(), 0, 2, 0)
+    );
+    assert_eq!(ids, [2, 3, 4, 84]);
+    assert_weights_bits(
+        &weights,
+        &[neg_zero_bits, num(0.0).to_bits(), num(-10.0).to_bits(), sentinel],
+    );
+
+    // Leading zero/negative weight with positive later weight:
+    // draw = 0.0 picks position 1 in retained prefix (orig pos 2, even though weight is -0.0!).
+    // Smallest positive draw skips -0.0 and -2.0 and picks retained index 3 (orig pos 4, weight 4.0).
+    let mixed_mobs: [Mob; 5] = [
+        (9, num(50.0)),        // pos 1 skipped
+        (1, f(neg_zero_bits)), // pos 2 retained, -0.0 (preserved unchanged)
+        (1, num(-2.0)),        // pos 3 retained, -2.0
+        (1, num(4.0)),         // pos 4 retained, 4.0
+        (2, num(3.0)),         // pos 5 retained, tier 2 doubled -> 6.0
+    ];
+    let mut ids5 = [51usize, 52, 53, 54, 55];
+    let mut w5 = [f(sentinel); 5];
+    let total10 = num(10.0).to_bits();
+
+    let r_zero_draw = travel(num(10.0), num(0.0), &tiers, &mixed_mobs, &mut ids5, &mut w5);
+    assert_eq!(
+        (r_zero_draw.0, r_zero_draw.1, r_zero_draw.2.to_bits(), r_zero_draw.3, r_zero_draw.4, r_zero_draw.5),
+        (2, 4, total10, 1, 2, 1)
+    );
+    assert_eq!(ids5, [2, 3, 4, 5, 55]);
+    assert_weights_bits(&w5, &[neg_zero_bits, num(-2.0).to_bits(), num(4.0).to_bits(), num(6.0).to_bits(), sentinel]);
+
+    // Smallest positive subnormal draw > 0 lands on retained index 3 (orig pos 4).
+    let r_tiny_draw = travel(num(10.0), f(1), &tiers, &mixed_mobs, &mut ids5, &mut w5);
+    assert_eq!((r_tiny_draw.3, r_tiny_draw.4, r_tiny_draw.5), (3, 4, 1));
+
+    // Exact boundary draw = 0.4 -> roll = 4.0 -> after index 3 left = 0.0 <= 0 -> retained 3 (orig 4).
+    // 1 ULP above 0.4 crosses into retained 4 (orig 5).
+    let d04: u64 = 0x3fd9_9999_9999_999a;
+    assert_eq!(num(0.4).to_bits(), d04);
+    let r_tie = travel(num(10.0), f(d04), &tiers, &mixed_mobs, &mut ids5, &mut w5);
+    assert_eq!((r_tie.3, r_tie.4, r_tie.5), (3, 4, 1));
+    let r_above = travel(num(10.0), f(d04 + 1), &tiers, &mixed_mobs, &mut ids5, &mut w5);
+    assert_eq!((r_above.3, r_above.4, r_above.5), (4, 5, 1));
+
+    // Floating-point rounding fallthrough to the last retained mob:
+    // weights [0.1, 0.2, 0.3] with a skipped mob in between.
+    let round_mobs: [Mob; 4] = [
+        (1, num(0.1)),
+        (9, num(100.0)), // skipped
+        (1, num(0.2)),
+        (1, num(0.3)),
+    ];
+    let mut ids_r = [41usize, 42, 43, 44];
+    let mut w_r = [f(sentinel); 4];
+    let r_fall = travel(num(0.0), num(1.0), &tiers, &round_mobs, &mut ids_r, &mut w_r);
+    assert_eq!(
+        (r_fall.0, r_fall.1, r_fall.2.to_bits(), r_fall.3, r_fall.4, r_fall.5),
+        (1, 3, 0x3fe3_3333_3333_3334u64, 3, 4, 1)
+    );
+    assert_eq!(ids_r, [1, 3, 4, 44]);
+    assert_weights_bits(&w_r, &[num(0.1).to_bits(), num(0.2).to_bits(), num(0.3).to_bits(), sentinel]);
+
+    // Subnormal weights: positive subnormal 1 and negative subnormal -1 doubled at highest tier.
+    let pos_sub: u64 = 0x0000_0000_0000_0001;
+    let neg_sub: u64 = 0x8000_0000_0000_0001;
+    let sub_mobs: [Mob; 3] = [
+        (1, f(pos_sub)), // retained, weight = 1 ULP
+        (2, f(pos_sub)), // retained, doubled = 2 ULPs
+        (2, f(neg_sub)), // retained, doubled = -2 ULPs
+    ];
+    let mut ids3 = [0usize; 3];
+    let mut w3 = [num(0.0); 3];
+    let r_sub = travel(num(10.0), num(0.5), &tiers, &sub_mobs, &mut ids3, &mut w3);
+    // total = 1 ULP + 2 ULPs + 0 = 3 ULPs (bits = 3).
+    // roll = 0.5 * 3 ULPs = 1.5 ULPs -> rounds to nearest even = 2 ULPs!
+    // 2 ULPs - 1 ULP = 1 ULP > 0; 1 ULP - 2 ULPs = -1 ULP <= 0 -> hit 2, orig 2.
+    assert_eq!((r_sub.0, r_sub.1, r_sub.2.to_bits(), r_sub.3, r_sub.4, r_sub.5), (2, 3, 3u64, 2, 2, 1));
+    assert_weights_bits(&w3, &[1u64, 2u64, 0x8000_0000_0000_0002u64]);
+}
+
+#[test]
+fn max_bounds_64_tiers_and_4096_mobs_selected_at_end() {
+    let mut tiers: [Tier; 64] = [(1, num(0.0)); 64];
+    let mut t = 0usize;
+    while t < 64 {
+        // Non-monotone thresholds in [-100, 200]; tier 64 has threshold 100.0.
+        let key = (t as u32) + 1;
+        let thr = if key == 64 {
+            num(100.0)
+        } else if key % 2 == 0 {
+            num(-50.0)
+        } else {
+            num(50.0)
+        };
+        tiers[t] = (key, thr);
+        t += 1;
+    }
+
+    let mut mobs: [Mob; 4096] = [(1, num(0.0)); 4096];
+    let mut i = 0usize;
+    while i < 4096 {
+        let key = ((i % 64) as u32) + 1;
+        // Put positive weight only on the very last mob (pos 4096, tier 64) and pos 1 (tier 1).
+        let w = if i == 0 {
+            num(1.0)
+        } else if i == 4095 {
+            num(2.0)
+        } else {
+            num(0.0)
+        };
+        mobs[i] = (key, w);
+        i += 1;
+    }
+
+    let mut ids = [9999usize; 4096];
+    let mut weights = [num(-1.0); 4096];
+
+    // All 64 tiers unlocked (progress = 100.0), all 4096 mobs retained.
+    // Tier 64 doubles: last mob weight 2.0 -> 4.0, total = 1.0 + 4.0 = 5.0.
+    // Near-1 draw selects the final mob (hit = 4096, orig = 4096).
+    let r_full = travel(
+        num(100.0),
+        f(0x3fef_ffff_ffff_ffff),
+        &tiers,
+        &mobs,
+        &mut ids,
+        &mut weights,
+    );
+    assert_eq!(
+        (r_full.0, r_full.1, r_full.2.to_bits(), r_full.3, r_full.4, r_full.5),
+        (64, 4096, num(5.0).to_bits(), 4096, 4096, 1)
+    );
+    assert_eq!(ids[0], 1);
+    assert_eq!(ids[4095], 4096);
+    assert_eq!(weights[0].to_bits(), num(1.0).to_bits());
+    assert_eq!(weights[4095].to_bits(), num(4.0).to_bits());
+
+    // Now shrink on the same dirty 4096-element buffers: progress = 0.0 unlocks only even tiers < 64
+    // (31 even tiers: 2, 4, ..., 62 -> highest = 62). Each appears 64 times -> 31 * 64 = 1984 retained!
+    // Every retained mob has weight 0.0 -> total = 0.0, hit = 0, used = 0, orig = first even mob (pos 2)!
+    // Unused suffix 1984..4096 must keep old values from r_full!
+    let r_shrunk = travel(num(0.0), num(0.5), &tiers, &mobs, &mut ids, &mut weights);
+    assert_eq!(
+        (r_shrunk.0, r_shrunk.1, r_shrunk.2.to_bits(), r_shrunk.3, r_shrunk.4, r_shrunk.5),
+        (62, 1984, num(0.0).to_bits(), 0, 2, 0)
+    );
+    assert_eq!(ids[0], 2);
+    assert_eq!(ids[1983], 4094);
+    assert_eq!(ids[1984], 1985);
+    assert_eq!(ids[4095], 4096);
+    assert_eq!(weights[4095].to_bits(), num(4.0).to_bits());
+}
