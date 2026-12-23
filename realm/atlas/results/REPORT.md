@@ -53,7 +53,7 @@ The full script ran for 1,131.30 seconds and reached the catalog check after all
 
 We also separated the two gathering form paths. Forest Edge and the later map each allocate local discovery numbers starting at three. A submitted ID from one namespace must never select a resource from the other.
 
-The first successful integrated build took 139.84 seconds. A later build took 69.70 seconds and peaked at 3,029,432 KiB for the measured command. These are incremental builds with shared cached actions. The native game occupied 1,189,784 bytes. All 219 tests across 25 native targets passed. Workers handled separate catalogs, kernels, original comparisons, screens, storage and measurements. No human corrections were needed. Proof time, build time and engineering effort are distinct.
+The first successful integrated build took 139.84 seconds. A later build took 69.70 seconds and peaked at 3,029,432 KiB for the measured command. These are incremental builds with shared cached actions. After review we shared the event count and the empty bestiary entry with the underlying libraries, and explained why the wider map replays fights separately. The resulting build took 89.00 seconds, peaked at 3,022,228 KiB and occupied 1,189,784 bytes. We repeated the six comparisons, new and earlier campaign tests and both timing runs. All 219 tests across 25 native targets passed. Workers handled separate catalogs, kernels, original comparisons, screens, storage and measurements. No human corrections were needed. Proof time, build time and engineering effort are distinct.
 
 ## Local map timing
 
@@ -61,14 +61,14 @@ The first successful integrated build took 139.84 seconds. A later build took 69
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Paid departure (ms) | 128 | 3.2504 | 3.4229 | 3.2410 | 4.0627 |
-| Travel log (ms) | 128 | 0.2618 | 0.3590 | 0.2684 | 0.3690 |
-| Free return (ms) | 128 | 3.2528 | 3.5231 | 3.2198 | 4.4649 |
-| Map (ms) | 128 | 0.3016 | 0.4042 | 0.3049 | 0.3814 |
-| Ready (ms) | 8 | 0.6981 | 0.8785 | 0.6846 | 0.9124 |
-| First map response (ms) | 8 | 1.0672 | 2.1369 | 1.0555 | 2.2030 |
-| Process elapsed (ms) | 8 | 152.0669 | 158.4908 | 151.3424 | 202.7936 |
-| Server peak (KiB) | 8 | 1316.0 | 1324 | 1316.0 | 1324 |
+| Paid departure (ms) | 128 | 3.1456 | 3.4116 | 3.0549 | 3.2646 |
+| Travel log (ms) | 128 | 0.2632 | 0.3358 | 0.2719 | 0.3511 |
+| Free return (ms) | 128 | 3.1604 | 3.3433 | 3.0810 | 3.3576 |
+| Map (ms) | 128 | 0.3048 | 0.3799 | 0.2968 | 0.3596 |
+| Ready (ms) | 8 | 0.7177 | 0.7797 | 0.6911 | 0.8406 |
+| First map response (ms) | 8 | 1.0807 | 2.0481 | 1.0612 | 2.1763 |
+| Process elapsed (ms) | 8 | 147.5650 | 152.4905 | 145.2126 | 149.3139 |
+| Server peak (KiB) | 8 | 1318.0 | 1324 | 1314.0 | 1316 |
 
 Each run started eight local processes on CPUs 14 and 15. Each process paid for twenty departures from Thornwall, alternating between Haunted Marsh and Whispering Plains. It read the travel log, immediately returned for free, then read the map. The first four cycles were warmups. Every run finished at revision 77 with 57,500 turns, 119 gold and the original random state. The driver checked 41 snapshots per process. These routes measure map handling and local durable saves. They contain no ambushes.
 

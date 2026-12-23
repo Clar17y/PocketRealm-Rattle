@@ -114,8 +114,7 @@ impl Reader<'_, '_> {
     fn entries(&mut self, known: u32) -> Outcome<Vec<hunt::Entry>> {
         let count = self.n()?;
         if count > roster::MOB_COUNT - 11 { return Err(BAD_SAVE); }
-        let empty = hunt::Entry { injury:spoils::Injury { hp:0, maximum:0, at:0 }, seen:0, kills:[0; 11] };
-        let mut entries = vec![empty; roster::MOB_COUNT as usize];
+        let mut entries = vec![hunt::empty(); roster::MOB_COUNT as usize];
         let mut last = 10;
         for _ in 0..count {
             let id = self.n()?;

@@ -48,7 +48,7 @@ pub struct Entry {
     pub kills: [u32; 11],
 }
 
-fn empty() -> Entry {
+pub fn empty() -> Entry {
     Entry { injury: spoils::Injury { hp:0, maximum:0, at:0 }, seen:0, kills:[0; 11] }
 }
 
