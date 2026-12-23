@@ -1,0 +1,211 @@
+//! Single-room auto resolution. Work only on a revision-checked private Game.
+//! The caller renders the result and commits all or none of these changes.
+use crate::hunt;
+use crate::journey::Journey;
+use crate::state::{as_u32, Game, Outcome, BAD_SAVE};
+use std::fmt::Write;
+
+pub const WORDS: usize = 33;
+
+#[derive(Clone)]
+pub struct Rooms {
+    pub recipes: u32,
+    pub last: Option<Attempt>,
+}
+
+/// Capture battle inputs. Later decay, leveling, a new journey or removal
+/// of the site must not change the last replay or reroll the final chest.
+#[derive(Clone)]
+pub struct Attempt {
+    pub at: u64,
+    pub id: u32,
+    pub room: u32,
+    pub total: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub level: u32,
+    pub seed: u32,
+    pub gold: u32,
+    pub party: Vec<dens::Slot>,
+    pub complete: u32,
+    pub automatic: u32,
+    pub elites: u32,
+    pub known: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+}
+
+impl Attempt {
+    pub fn battle(&self) -> Outcome<chamber::Battle> {
+        chamber::resolve(self.hp, self.stamina, self.mana, self.level, self.seed, &self.party)
+    }
+
+    pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
+        // The original site service uses level one for a group defeat.
+        escape::defeat(0, 1, camp::MAX_HP, self.gold, wilds::draw(wilds::next(f.seed)))
+    }
+
+    pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
+        if self.complete != 1 || f.cleared != 1 { return Err("INVALID_STATE"); }
+        coffer::open(self.party[0].mob / 4, self.total, self.automatic, self.elites, self.known, f.seed)
+    }
+}
+
+fn unlocked(previous: u32, reward: u32) -> u32 {
+    if reward == 0 { previous } else { previous | (1 << (reward - 1)) }
+}
+
+impl Rooms {
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, " {}", self.recipes);
+        let Some(b) = &self.last else {
+            text.push_str(" 0");
+            return;
+        };
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {}", b.at, b.id, b.room, b.total,
+                       b.hp, b.stamina, b.mana, b.level, b.seed, b.gold, b.party.len());
+        for slot in &b.party {
+            let _ = write!(text, " {} {} {}", slot.mob, slot.prefix, slot.role);
+        }
+        for _ in b.party.len()..5 { text.push_str(" 0 0 0"); }
+        let _ = write!(text, " {} {} {} {} {} {}", b.complete, b.automatic, b.elites,
+                       b.known, b.skill_xp, b.character_xp);
+    }
+
+    pub fn decode(x: &[u64; WORDS], now: u64) -> Outcome<Rooms> {
+        let recipes = as_u32(x[0])?;
+        if recipes > 15 { return Err(BAD_SAVE); }
+        if x[1] == 0 {
+            if recipes != 0 { return Err(BAD_SAVE); }
+            return Ok(Rooms { recipes, last:None });
+        }
+        if x[1] > now { return Err("CLOCK_RANGE"); }
+        let room = as_u32(x[3])?;
+        let total = as_u32(x[4])?;
+        let n = as_u32(x[11])?;
+        if x[1] < 946_684_800_000 || x[2] < 3 || room == 0 || room > total || total > 2
+            || x[10] > 2_147_483_647 || n == 0 || n > 5 || (total == 1 && n > 4)
+        { return Err(BAD_SAVE); }
+        let mut party = Vec::new();
+        for i in 0..n as usize {
+            let j = 12 + 3*i;
+            party.push(dens::Slot {
+                mob:as_u32(x[j])?, prefix:as_u32(x[j+1])?, role:as_u32(x[j+2])?, room,
+            });
+        }
+        let b = Attempt {
+            at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
+            mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
+            party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
+            known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?,
+        };
+        if b.known > 15 || b.complete > 1 || b.automatic > room
+            || b.elites > if total == 1 { 4 } else { 10 }
+        { return Err(BAD_SAVE); }
+        let f = b.battle().map_err(|_| BAD_SAVE)?;
+        if b.skill_xp > f.xp || b.character_xp != b.skill_xp * 3 / 10
+            || b.complete != (f.cleared == 1 && room == total) as u32
+            || b.automatic < f.cleared || b.automatic >= room + f.cleared
+        { return Err(BAD_SAVE); }
+        let expected = if b.complete == 1 {
+            let reward = b.chest(&f).map_err(|_| BAD_SAVE)?;
+            unlocked(b.known, reward.recipe)
+        } else { b.known };
+        if recipes != expected { return Err(BAD_SAVE); }
+        Ok(Rooms { recipes, last:Some(b) })
+    }
+
+    pub fn validate(&self, j: &Journey, field: &field::Field, melee: u32) -> Outcome<()> {
+        if self.last.is_none() && j.sites.iter().any(|den| den.status != sitegate::fresh()) {
+            return Err(BAD_SAVE);
+        }
+        if let Some(b) = &self.last {
+            if b.at < field.discovered_at || b.id >= j.next_id || b.level > melee
+                || b.character_xp > field.character_xp || j.nodes.iter().any(|spot| spot.id == b.id)
+            { return Err(BAD_SAVE); }
+            // The player can abandon an unfinished site after the battle.
+            if let Some(d) = j.sites.iter().find(|d| d.id == b.id) {
+                if b.complete != 0 || b.total != d.site.size + 1 || b.at < d.at
+                    || d.status.automatic != b.automatic || d.site.family != b.party[0].mob / 4
+                    || sitegate::defeated_elites(&d.site, d.status.killed) != b.elites
+                { return Err(BAD_SAVE); }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn locate(j: &Journey, id: u32) -> Outcome<usize> {
+    j.sites.iter().position(|d| d.id == id).ok_or("NOT_FOUND")
+}
+
+pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
+    let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
+    let pos = locate(j, id)?;
+    j.sites.remove(pos);
+    if g.room.is_none() { g.room = Some(Rooms { recipes:0, last:None }); }
+    Ok(())
+}
+
+pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
+    let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
+    let pos = locate(j, id)?;
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    let v = camp::view(&g.hero, now)?;
+    if v.hp == 0 { return Err("NO_HP"); }
+    if g.field.zone != 1 { return Err("WRONG_ZONE"); }
+    let den = &j.sites[pos];
+    let p = sitegate::plan(&den.site, den.status, den.at, now)?;
+    if p.count == 0 { return Err("SITE_DECAYED"); }
+
+    g.hero = camp::charge(&g.hero, now, p.price)?.player;
+    let mut party = Vec::new();
+    for i in 0..p.count as usize {
+        party.push(den.site.slots[p.positions[i] as usize]);
+    }
+    let known = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
+    let mut b = Attempt {
+        at:now, id, room:p.room, total:den.site.size + 1,
+        hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
+        seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
+        elites:0, known, skill_xp:0, character_xp:0,
+    };
+    let f = b.battle()?;
+    let status = sitegate::apply(&p, den.status, f.killed, f.cleared)?;
+    b.automatic = status.automatic;
+    b.elites = sitegate::defeated_elites(&den.site, status.killed);
+    g.hero.hp = f.hp;
+    g.hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
+    g.hero.stamina = f.stamina;
+    g.hero.mana = f.mana;
+    g.hero.hp_at = now;
+    g.hero.stamina_at = now;
+    g.hero.mana_at = now;
+    g.field.seed = f.seed;
+    let mut recipes = known;
+    if f.cleared == 1 {
+        let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+        let (skill, character) = hunt::experience(&mut g.field, h, now, f.xp)?;
+        b.skill_xp = skill;
+        b.character_xp = character;
+        g.hero.melee = field::level(h.melee.xp);
+        if status.killed & p.live == p.live {
+            b.complete = 1;
+            let c = b.chest(&f)?;
+            g.field.seed = c.seed;
+            let shop = g.shop.as_mut().ok_or("INVALID_STATE")?;
+            hunt::credit(&mut g.field, h, shop, &c.stacks)?;
+            recipes = unlocked(known, c.recipe);
+            if c.gear > 0 {
+                hunt::deposit(&mut j.gear[((c.gear - 1) * 5) as usize], 1)?;
+            }
+        }
+    } else {
+        g.field.seed = wilds::next(f.seed);
+        hunt::apply_loss(&mut g.field, &mut g.hero, &b.flight(&f));
+    }
+    if b.complete == 1 { j.sites.remove(pos); } else { j.sites[pos].status = status; }
+    g.room = Some(Rooms { recipes, last:Some(b) });
+    Ok(())
+}

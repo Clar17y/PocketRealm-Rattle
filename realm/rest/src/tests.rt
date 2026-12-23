@@ -9,6 +9,7 @@ use super::{
 fn base_player(now: u64) -> Player {
     Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 1_000,
         carry: 0,
         turn_at: now,
@@ -66,6 +67,7 @@ fn independent_pool_clocks_and_timestamp_granularity() {
     let now = t0 + 10_000;
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 100,
         carry: 25,
         turn_at: now - 999,       // < 1s => 0 turns accrued (whole-second tick)
@@ -114,6 +116,7 @@ fn combined_rest_passive_plus_active_and_coupled_max_cost() {
     // Mana: stored 48, elapsed 10_000 ms => +5 passive (5.15 -> 5) => current 53 (FULL! 0 turns)
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 50,
         carry: 17,
         turn_at: now - 5_000, // +5 turns => 55 displayed
@@ -150,6 +153,7 @@ fn combined_rest_partial_healing_and_one_pool_driving_cost() {
     let now = 1_700_000_100_000u64;
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 100,
         carry: 0,
         turn_at: now,
@@ -183,6 +187,7 @@ fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
     let now = 1_700_000_200_000u64;
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 20,
         carry: 55,
         turn_at: now - 2_000,
@@ -230,6 +235,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     let now = 1_700_000_300_000u64;
     let full = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 100,
         carry: 0,
         turn_at: now,
@@ -250,6 +256,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     // Pools stored below max, but passive regen fills all three by `now`.
     let passive_full = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 100,
         carry: 0,
         turn_at: now,
@@ -288,6 +295,7 @@ fn clock_bounds_and_reversals_on_every_timestamp() {
     let now = 50_000_000_000u64;
     let exact_max = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 0,
         carry: 0,
         turn_at: now - MAX_ELAPSED_MS,
@@ -353,6 +361,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     let now = 1_700_000_500_000u64;
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 100,
         carry: 90,
         turn_at: now - 1_000, // 1s elapsed
@@ -393,6 +402,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     // Spending 1 turn as champion when 1s pushes freshly to cap preserves uncapped carry = 10.
     let p_cap_carry = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 95_039,
         carry: 0,
         turn_at: now - 1_000,
@@ -425,6 +435,7 @@ fn excess_grant_clamping_without_write_and_carry_on_spend() {
     // Free player holding 86_400 starter/lapsed turns above 64_800 cap.
     let granted = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 86_400,
         carry: 37,
         turn_at: now - 5_000,
@@ -517,6 +528,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     // HP 115 -> missing 10 -> needs 4 turns.
     let p = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 3,
         carry: 45,
         turn_at: now,
@@ -548,6 +560,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     // Recovery cost at exact Champion cap (95_040) succeeds; 95_041 and 95_042 fail with INSUFFICIENT_TURNS.
     let ko_cap = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: CHAMPION_CAP,
         carry: 12,
         turn_at: now,
@@ -585,6 +598,7 @@ fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() 
     let now = 1_700_000_900_000u64;
     let ko = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 124,
         carry: 50,
         turn_at: now - 1_000, // +1 free turn => 125 displayed
@@ -647,6 +661,7 @@ fn repeated_back_to_back_writes_and_reads_sequence() {
     let t0 = 1_700_001_000_000u64;
     let ko = Player {
         melee: 1,
+        cleared_at_zero: false,
         turns: 200,
         carry: 0,
         turn_at: t0,
@@ -737,4 +752,17 @@ fn melee_changes_rest_cap_and_passive_clock_together() {
     ] {
         assert_eq!(view(&bad, now), Err("INVALID_STATE"));
     }
+}
+
+#[test]
+fn last_hit_at_zero_is_distinct_from_a_knockout() {
+    let now = 1_700_000_000_000;
+    let p = Player { hp:0, cleared_at_zero:true, ..base_player(now) };
+    assert_eq!(view(&p, now).unwrap().hp, 0);
+    assert_eq!(view(&p, now + 1_666).unwrap().hp, 0);
+    assert_eq!(view(&p, now + 1_667).unwrap().hp, 1);
+    assert_eq!(act(&p, now, ACT_RECOVER, 0), Err("NOT_RECOVERING"));
+    let rested = act(&p, now, ACT_REST, 1).unwrap();
+    assert_eq!((rested.player.hp, rested.spent), (3, 1));
+    assert_eq!(view(&Player { cleared_at_zero:false, ..p }, now), Err("INVALID_STATE"));
 }

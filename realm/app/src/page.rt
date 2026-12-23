@@ -1,6 +1,6 @@
 //! Server-rendered pages. All variable text is fixed, numeric, or an internal
 //! error label. No raw request body, player-supplied markup or file path is echoed.
-use crate::journey::{Event, Journey};
+use crate::journey::{Den, Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
 use std::fmt::Write;
@@ -12,7 +12,7 @@ fn start(title: &str, tab: &str) -> String {
 <link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
 <a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>
 <nav aria-label="Game">"#, title);
-    for (path, label) in [("/", "Location"), ("/hunt", "Hunt"), ("/inventory", "Inventory"), ("/workshop", "Workshop"),
+    for (path, label) in [("/", "Location"), ("/hunt", "Hunt"), ("/sites", "Sites"), ("/inventory", "Inventory"), ("/workshop", "Workshop"),
                           ("/skills", "Skills"), ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
         let active = if tab == path { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
@@ -80,17 +80,19 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
     let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
 }
 
-fn travel(out: &mut String, g: &Game, destination: u32) {
+fn travel(out: &mut String, g: &Game, v: &View, destination: u32) {
     let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
     let hint = if destination == 0 {
         "Craft, sell items and train"
     } else {
-        r#"<a href="/explore">Explore</a>, hunt or gather ore, logs and sage"#
+        r#"<a href="/explore">Explore</a>, visit <a href="/sites">discovered sites</a>, hunt or gather supplies"#
     };
     let _ = write!(out, r#"<div class="panel journey"><img src="/explore.webp" alt="">
 <div><small>Travel · {}</small><h2>{}</h2><p>{}</p></div>"#, cost, location(destination), hint);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
+    } else if v.hp == 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Rest before traveling</a>"#);
     } else {
         let verb = if destination == 0 { "Return to" } else { "Travel to" };
         let _ = write!(out, r#"<form method="post" action="/play/travel">
@@ -100,14 +102,14 @@ fn travel(out: &mut String, g: &Game, destination: u32) {
     out.push_str("</div>");
 }
 
-fn town(out: &mut String, game: &Game) {
+fn town(out: &mut String, game: &Game, v: &View) {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
     } else {
         ("Rest", "Spend turns to restore health, stamina and mana.")
     };
     out.push_str(r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>"#);
-    travel(out, game, 1);
+    travel(out, game, v, 1);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions with supplies from Forest Edge.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
@@ -120,8 +122,10 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(r#"<div class="choices"><a href="/explore"><img alt="" src="/explore.webp">
 <div><h2>Explore</h2><p>Scout for gathering spots, hidden caches and new paths. Watch for ambushes.</p></div><strong>›</strong></a>
 <a href="/hunt"><img alt="" src="/rat.webp">
-<div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a></div>"#);
-    travel(out, g, 0);
+<div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a>
+<a class="wide" href="/sites"><img alt="" src="/sword.webp">
+<div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#);
+    travel(out, g, v, 0);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
     for node in 0..3 {
@@ -229,20 +233,31 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
     out.push_str("</section>");
 }
 
-// Cache events use one-based codes. The inventory packs five rarities per item.
-fn cache_gear(out: &mut String, code: u32, rarity: u32, count: u32) {
-    let (icon, name) = match code {
-        1 => ("rat_hide_gloves", "Rat Hide Gloves"),
-        2 => ("spider_silk_belt", "Spider Silk Belt"),
-        3 => ("boar_hide_boots", "Boar Hide Boots"),
-        4 => ("boar_tusk_mace", "Boar Tusk Mace"),
-        _ => return,
-    };
+// Caches, chests and recipes share one-based gear codes.
+fn gear_info(code: u32) -> Option<(&'static str, &'static str, &'static str, u32)> {
+    Some(match code {
+        1 => ("rat_hide_gloves", "Rat Hide Gloves", "Leatherworking", 1),
+        2 => ("spider_silk_belt", "Spider Silk Belt", "Tailoring", 1),
+        3 => ("boar_hide_boots", "Boar Hide Boots", "Leatherworking", 1),
+        4 => ("boar_tusk_mace", "Boar Tusk Mace", "Weaponsmithing", 8),
+        _ => return None,
+    })
+}
+
+fn learned_recipe(out: &mut String, code: u32) {
+    if let Some((_, name, trade, level)) = gear_info(code) {
+        let _ = write!(out, r#"<div class="drop"><img alt="" src="/scroll.webp"><span>Recipe learned · <b>{}</b><br>{} · Level {}</span></div>"#,
+            name, trade, level);
+    }
+}
+
+fn gear(out: &mut String, code: u32, rarity: u32, count: u32) {
+    let (icon, name, _, level) = match gear_info(code) { Some(info) => info, None => return };
     let grade = match rarity {
         1 => "Common", 2 => "Uncommon", 3 => "Rare", 4 => "Epic", 5 => "Legendary", _ => return,
     };
-    let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp"><span>{} × {} · <b>{}</b></span></div>"#,
-        icon, amount(count as u64), name, grade);
+    let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp"><span>{} × {} · <b>{}</b> · Level {}</span></div>"#,
+        icon, amount(count as u64), name, grade, level);
 }
 
 fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
@@ -274,10 +289,17 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
     stacks(out, g, v, &loot, Stock::Loot);
     if let Some(j) = &g.journey {
         if j.gear.iter().any(|n| *n > 0) {
-            out.push_str("<h2>Cache gear</h2><p>Soulbound finds from hidden caches. You can’t equip or sell them yet.</p>");
+            out.push_str("<h2>Gear from caches and chests</h2><p>You can’t equip or sell this gear yet.</p>");
             for (i, &count) in j.gear.iter().enumerate() {
-                if count > 0 { cache_gear(out, i as u32 / 5 + 1, i as u32 % 5 + 1, count); }
+                if count > 0 { gear(out, i as u32 / 5 + 1, i as u32 % 5 + 1, count); }
             }
+        }
+    }
+    let known = g.room.as_ref().map(|rooms| rooms.recipes).unwrap_or(0);
+    if known != 0 {
+        out.push_str("<h2>Unlocked recipes</h2><p>Site chests teach gear recipes. Crafting this gear isn’t available yet.</p>");
+        for i in 0..4 {
+            if known & (1u32 << i) != 0 { learned_recipe(out, i + 1); }
         }
     }
     out.push_str("</section>");
@@ -472,36 +494,110 @@ fn exits(bits: u32) -> &'static str {
     match bits { 1 => "Deep Forest", 2 => "Cave Entrance", 3 => "Deep Forest and Cave Entrance", _ => "None" }
 }
 
-fn sites(out: &mut String, journal: &Journey) {
-    if journal.sites.is_empty() { return; }
-    let _ = write!(out, r#"<section class="panel sites"><h2>Discovered sites · {}</h2>
-<p>Open a site to see its original members. Site battles aren’t available yet.</p>
-<div class="log">"#, journal.sites.len());
-    for den in journal.sites.iter().rev() {
-        let s = &den.site;
-        let _ = write!(out, r#"<details id="site-{}"><summary>{} · Site #{} · {} · {} members</summary>"#,
-            den.id, family(s.family), den.id, site_size(s.size), s.count);
-        let mut room = 0;
-        for slot in s.slots.iter().take(s.count as usize) {
-            if room != slot.room {
-                room = slot.room;
-                let _ = write!(out, "<h3>Room {}</h3>", room);
-            }
-            let _ = write!(out, "<p>{} · {}{}</p>", creature(slot.mob).1, variant(slot.prefix),
-                if slot.role == 1 { " · Elite" } else { "" });
-        }
-        out.push_str("</details>");
-    }
-    out.push_str("</div></section>");
+fn occupant(slot: &dens::Slot) -> String {
+    format!("{} · {} · {} · Level {}", creature(slot.mob).1, variant(slot.prefix),
+        if slot.role == 1 { "Elite" } else { "Ordinary" }, wilds::mob_level(slot.mob))
 }
 
-fn explore(out: &mut String, g: &Game, v: &View) {
+fn site_card(out: &mut String, den: &Den, plan: &sitegate::Plan, rev: u32, turns: u64, ready: bool) {
+    let s = &den.site;
+    let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
+<h3>{} · Site #{}</h3><div class="rooms">"#, den.id, site_size(s.size), family(s.family), den.id);
+    for room in 1..=(s.size + 1) {
+        let label = if room == plan.room { "Next" } else if room <= den.status.automatic { "Cleared" }
+            else if plan.count == 0 || room < plan.room { "Expired" } else { "Waiting" };
+        let _ = write!(out, "<section><h4>Room {} · {}</h4><ul>", room, label);
+        for (i, slot) in s.slots.iter().take(s.count as usize).enumerate() {
+            if slot.room != room { continue; }
+            let bit = 1u32 << i;
+            if plan.live & bit != 0 {
+                let hp = wilds::encounter_stats(slot.mob, slot.prefix, slot.role).hp;
+                let _ = write!(out, r#"<li class="live"><img alt="" src="/{}.webp"><span>{} · <b>{} HP</b></span></li>"#,
+                    creature(slot.mob).0, occupant(slot), hp);
+            } else {
+                let state = if den.status.killed & bit != 0 { "Defeated" } else { "Decayed" };
+                let _ = write!(out, "<li>{} · {}</li>", occupant(slot), state);
+            }
+        }
+        out.push_str("</ul></section>");
+    }
+    out.push_str("</div>");
+    if plan.count == 0 {
+        out.push_str("<p>Site expired. No opponents or rewards remain.</p>");
+    } else {
+        let _ = write!(out, "<p>Room {} · {} opponent{} · {} turns</p>",
+            plan.room, plan.count, if plan.count == 1 { "" } else { "s" }, plan.price);
+        if ready && turns >= plan.price as u64 {
+            let _ = write!(out, r#"<form method="post" action="/play/room">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
+<button aria-label="Auto-fight room {} at site #{} for {} turns">Auto-fight room {} · {} turns</button></form>"#,
+                rev, den.id, plan.room, den.id, plan.price, plan.room, plan.price);
+        } else if ready {
+            let _ = write!(out, r#"<p>Need {} more turns. <a href="/sites">Check again</a></p>"#,
+                plan.price as u64 - turns);
+        }
+    }
+    if rev != u32::MAX {
+        let _ = write!(out, r#"<details class="abandon"><summary>Abandon site #{}</summary>
+<p>This permanently removes the site. You spend no turns and receive no rewards.</p>
+<form method="post" action="/play/abandon">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
+<button>Confirm abandonment of site #{}</button></form></details>"#, den.id, rev, den.id, den.id);
+    }
+    out.push_str("</article>");
+}
+
+fn sites(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let n = g.journey.as_ref().map(|j| j.sites.len()).unwrap_or(0);
+    let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, n);
+    if n == 0 {
+        out.push_str(r#"<p>No sites to visit. <a href="/explore">Explore Forest Edge</a> to discover one.</p></section>"#);
+        return Ok(());
+    }
+    out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
+<p>Every 4 hours after discovery, one living opponent leaves in order. Empty rooms are skipped. Survivors start each fight at full health.</p>");
+    let locked = if g.version == u32::MAX {
+        "This save has reached its limit for changes."
+    } else if g.hero.recovery > 0 {
+        r#"<a href="/rest">Recover at camp</a> before fighting."#
+    } else if g.field.zone != 1 {
+        r#"<a href="/">Travel to Forest Edge</a> to fight."#
+    } else if v.hp == 0 {
+        r#"<a href="/rest">Rest at camp</a> to restore health before fighting."#
+    } else {
+        ""
+    };
+    if locked.is_empty() {
+        let _ = write!(out, r#"<p><b>{} HP · {} stamina · {} turns available</b> · <a href="/rest">Visit camp</a></p>"#,
+            v.hp, v.stamina, amount(v.turns));
+    } else {
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
+    }
+    if let Some(j) = &g.journey {
+        for den in j.sites.iter().rev() {
+            let plan = sitegate::plan(&den.site, den.status, den.at, time)?;
+            site_card(out, den, &plan, g.version, v.turns, locked.is_empty());
+        }
+    }
+    out.push_str("</section>");
+    Ok(())
+}
+
+fn sites_page(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    out.push_str(r#"<section><div class="scene forest hunt"><div><small>Forest Edge</small><h1>Sites</h1></div></div>
+<div class="row tools"><a href="/explore">‹ Explore</a><a href="/journey">Last journey</a><a href="/room-log">Room log ›</a></div>"#);
+    sites(out, g, v, time)?;
+    out.push_str("</section>");
+    Ok(())
+}
+
+fn explore(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     let journal = g.journey.as_ref();
     let (progress, known) = journal.map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
     let highest = trail::unlocked(progress);
     let percent = format!("{}.{:02}%", progress / 300, progress % 300 / 3);
     let _ = write!(out, r#"<section><div class="scene forest hunt"><div><small>Forest Edge · Wilderness</small><h1>Explore</h1></div></div>
-<div class="row tools"><a href="/">‹ {}</a><a href="/journey">Last journey ›</a></div>
+<div class="row tools"><a href="/">‹ {}</a><a href="/sites">Sites</a><a href="/journey">Last journey ›</a></div>
 <section class="panel scout"><div class="row"><h2>Explored · {}</h2><b>{} / 30,000 turns</b></div>
 <div class="track"><i style="width:{}"></i></div>
 <div class="milestones">"#, location(g.field.zone), percent, amount(progress as u64), percent);
@@ -548,15 +644,16 @@ fn explore(out: &mut String, g: &Game, v: &View) {
     }
     let _ = write!(out, r#"<div class="borders"><h3>Known exits · {}</h3>
 <p>Set out with 40% progress to look for Deep Forest or 60% for Cave Entrance. At 100% both paths are revealed. Travel beyond Forest Edge isn’t available yet.</p></div></section>"#, exits(known));
-    if let Some(j) = journal { sites(out, j); }
+    if journal.is_some() { sites(out, g, v, time)?; }
     out.push_str("</section>");
+    Ok(())
 }
 
 fn ambush_result(code: u32) -> &'static str {
     match code { 1 => "Victory", 2 => "Knocked out", 3 => "Wounded escape", _ => "Clean escape" }
 }
 
-fn discovery(out: &mut String, event: &Event) {
+fn discovery(out: &mut String, event: &Event, j: &Journey) {
     let [a, b, c, d, e, f] = event.data;
     let (icon, title) = match event.kind {
         1 => (creature(a).0, "Ambush"),
@@ -575,8 +672,12 @@ fn discovery(out: &mut String, event: &Event) {
                 ambush_result(d), e, if e == 1 { "" } else { "s" }, f);
         }
         2 => {
-            let _ = write!(out, r#"<p><a href="/explore#site-{}">{} · Site #{}</a><br>{} · {} members</p>"#,
-                a, family(b), a, site_size(c), d);
+            if j.sites.iter().any(|den| den.id == a) {
+                let _ = write!(out, r#"<p><a href="/sites#site-{}">{} · Site #{}</a>"#, a, family(b), a);
+            } else {
+                let _ = write!(out, "<p>{} · Site #{} · No longer listed", family(b), a);
+            }
+            let _ = write!(out, "<br>{} · {} members at discovery</p>", site_size(c), d);
         }
         3 => {
             let _ = write!(out, "<p>{} · Spot #{}<br>{} units at discovery</p>", item(b).1, a, c);
@@ -588,7 +689,7 @@ fn discovery(out: &mut String, event: &Event) {
                     let _ = write!(out, "<div>{} × {}</div>", count, goods(index).1);
                 }
             }
-            if e != 0 { cache_gear(out, e, f, 1); }
+            if e != 0 { gear(out, e, f, 1); }
         }
         5 => {
             let _ = write!(out, "<p>{}{} · Travel unavailable</p>", exits(a),
@@ -643,12 +744,12 @@ fn journey(out: &mut String, g: &Game) {
     } else {
         out.push_str(r#"<a class="primary" href="/explore">Explore again</a><a href="/#gather">Gather</a><a href="/rest">Visit camp</a>"#);
     }
-    out.push_str(r#"<a href="/inventory">Inventory</a></div><h2>Journey log</h2>"#);
+    out.push_str(r#"<a href="/sites">Sites</a><a href="/inventory">Inventory</a></div><h2>Journey log</h2>"#);
     if r.events.is_empty() {
         out.push_str("<p>The forest was quiet. No encounters or discoveries this time.</p>");
     } else {
         out.push_str(r#"<ol class="discoveries">"#);
-        for event in &r.events { discovery(out, event); }
+        for event in &r.events { discovery(out, event, j); }
         out.push_str("</ol>");
     }
     out.push_str("</section>");
@@ -709,7 +810,8 @@ fn training(out: &mut String, g: &Game, time: u64) {
 }
 
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
-    out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>"#);
+    out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>
+<div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a></div>"#);
     let bout = match g.last {
         Some(b) => b,
         None => {
@@ -733,6 +835,82 @@ fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
         out.push_str("</details>");
     }
     out.push_str(r#"</div><a class="primary" href="/training">Training grounds</a></section>"#);
+    Ok(())
+}
+
+fn defeat(out: &mut String, escape: escape::Defeat) {
+    let how = match escape.outcome { 0 => "Knocked out", 1 => "Wounded escape", _ => "Clean escape" };
+    let _ = write!(out, "<p><b>{} · {} HP</b><br>Lost {} gold · {} gold remaining. No rewards.</p>",
+        how, escape.hp, amount(escape.lost as u64), amount(escape.remaining as u64));
+    if escape.outcome == 0 {
+        let _ = write!(out, r#"<p class="notice">You returned to Millbrook. Recovery at camp costs {} turns.</p>"#, escape.cost);
+    }
+}
+
+fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
+    out.push_str(r#"<section class="panel content"><small>Forest Edge · Room log</small>"#);
+    let last = match g.room.as_ref().and_then(|rooms| rooms.last.as_ref()) {
+        Some(attempt) => attempt,
+        None => {
+            out.push_str(r#"<h1>No room battles yet</h1><p>Fight a room to record the result here.</p>
+<a class="primary" href="/sites">View sites</a></section>"#);
+            return Ok(());
+        }
+    };
+    // Replay from the original party and rewards context, even after the site has gone.
+    let fight = last.battle()?;
+    let result = if last.complete == 1 { "Site cleared" } else if fight.cleared == 1 { "Room cleared" } else { "Defeat" };
+    let _ = write!(out, r#"<h1>{}</h1><h2>Site #{} · Room {} of {}</h2>
+<p>Automatic battle · {} round{} · Spent {} turns<br>Rooms cleared automatically · {} · Elites defeated · {}</p>"#,
+        result, last.id, last.room, last.total, fight.rounds, if fight.rounds == 1 { "" } else { "s" },
+        last.party.len() * 50, last.automatic, last.elites);
+    if fight.cleared == 1 {
+        let _ = write!(out, r#"<div class="notice">+{} Melee XP · +{} character XP"#,
+            amount(last.skill_xp as u64), amount(last.character_xp as u64));
+        if fight.hp == 0 {
+            out.push_str(r#"<p>You cleared the room as poison took your last HP. Health still regenerates. <a href="/rest">Rest at camp</a> or use a health potion.</p>"#);
+        }
+        if last.complete == 1 {
+            let chest = last.chest(&fight)?;
+            out.push_str("<h3>Site chest · Added to inventory</h3>");
+            drops(out, &chest.stacks);
+            if chest.recipe != 0 { learned_recipe(out, chest.recipe); }
+            if chest.gear != 0 { gear(out, chest.gear, 1, 1); }
+        } else {
+            out.push_str("<br>The chest opens when you clear the site.");
+        }
+        out.push_str("</div>");
+    } else {
+        if fight.rounds == 100 && fight.hp > 0 { out.push_str("<p>Reached the 100-round limit.</p>"); }
+        defeat(out, last.flight(&fight));
+    }
+    out.push_str(r#"<div class="continue">"#);
+    if g.hero.recovery > 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
+    } else if g.journey.as_ref().map(|j| j.sites.iter().any(|den| den.id == last.id)).unwrap_or(false) {
+        let _ = write!(out, r#"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"#, last.id, last.id);
+    } else {
+        out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);
+    }
+    out.push_str(r#"<a href="/inventory">Inventory</a><a href="/journey">Last journey</a></div>"#);
+    let _ = write!(out, r#"<h2>Combat summary</h2><p>Melee level {} · Hits dealt {} · Hits taken {}<br>
+Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p><ol class="opponents">"#,
+        last.level, fight.player_hits, fight.mob_hits, last.hp, fight.hp, last.stamina, fight.stamina, last.mana, fight.mana);
+    for (i, slot) in last.party.iter().enumerate() {
+        let state = if fight.killed & (1u32 << i) != 0 { "Defeated" } else { "Survived" };
+        let _ = write!(out, "<li>{} · <b>{}</b></li>", occupant(slot), state);
+    }
+    out.push_str(r#"</ol><h2>Round history</h2><div class="log">"#);
+    for (i, row) in fight.log.iter().enumerate() {
+        let _ = write!(out, r#"<details><summary>Round {} <span>{} HP</span></summary>
+<p><b>You</b> · {} HP · {} stamina · {} mana</p><ol class="opponents">"#,
+            i + 1, row.hp, row.hp, row.stamina, row.mana);
+        for (index, slot) in last.party.iter().enumerate() {
+            let _ = write!(out, "<li>{} · <b>{} HP</b></li>", creature(slot.mob).1, row.enemies[index]);
+        }
+        out.push_str("</ol></details>");
+    }
+    out.push_str(r#"</div><a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())
 }
 
@@ -772,15 +950,7 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
             drops(out, &rewards);
             out.push_str("</div>");
         }
-        2 => {
-            let escape = last.flight(&fight);
-            let how = match escape.outcome { 0 => "Knocked out", 1 => "Wounded escape", _ => "Clean escape" };
-            let _ = write!(out, "<p><b>{} · {} HP</b><br>Lost {} gold · {} gold remaining. No rewards.</p>",
-                how, escape.hp, amount(escape.lost as u64), amount(escape.remaining as u64));
-            if escape.outcome == 0 {
-                let _ = write!(out, r#"<p class="notice">You returned to Millbrook. Recovery at camp costs {} turns.</p>"#, escape.cost);
-            }
-        }
+        2 => defeat(out, last.flight(&fight)),
         _ => out.push_str("<p>Time ran out. No rewards. Your health, stamina and mana stayed unchanged.</p>"),
     }
     out.push_str(r#"<div class="continue">"#);
@@ -811,7 +981,8 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
-        Receipt::Rest(0) | Receipt::Training | Receipt::Encounter | Receipt::Explored => return,
+        Receipt::Rest(0) | Receipt::Training | Receipt::Encounter | Receipt::Explored | Receipt::Room => return,
+        Receipt::Abandoned(id) => format!("Abandoned site #{} · No turns spent", id),
         Receipt::LootSale(index, qty, earned) => format!("Sold {} × {} · +{} gold",
             amount(qty as u64), drop_item(index).1, amount(earned as u64)),
         Receipt::Rest(cost) => format!("Spent {} turns · {} remaining", cost, amount(v.turns)),
@@ -857,12 +1028,13 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let local = saved.projected(time)?;
     let g = &local;
     let title = match path {
+        "/sites" => "Sites", "/room-log" => "Room log",
         "/explore" => "Explore", "/journey" => "Last journey",
         "/hunt" => "Hunt", "/encounter" => "Last encounter",
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => location(g.field.zone),
     };
-    let tab = match path { "/encounter" => "/hunt", "/explore" | "/journey" => "/", _ => path };
+    let tab = match path { "/room-log" => "/sites", "/encounter" => "/hunt", "/explore" | "/journey" => "/", _ => path };
     let mut out = start(title, tab);
     let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
@@ -870,7 +1042,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/" => {
-            if g.field.zone == 0 { town(&mut out, g); } else { forest(&mut out, g, &v, time)?; }
+            if g.field.zone == 0 { town(&mut out, g, &v); } else { forest(&mut out, g, &v, time)?; }
         }
         "/inventory" => inventory(&mut out, g, &v, &shop),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time),
@@ -879,7 +1051,9 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
         "/hunt" => hunt(&mut out, g, &v),
-        "/explore" => explore(&mut out, g, &v),
+        "/explore" => explore(&mut out, g, &v, time)?,
+        "/sites" => sites_page(&mut out, g, &v, time)?,
+        "/room-log" => room_log(&mut out, g)?,
         "/journey" => journey(&mut out, g),
         "/encounter" => encounter(&mut out, g)?,
         _ => return Err("NOT_FOUND"),
@@ -897,9 +1071,11 @@ pub fn error(code: &str) -> String {
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
+        "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",
         "NOT_IN_TOWN" => "Return to Millbrook to train or sell items.",
-        "WRONG_ZONE" => "Travel to Forest Edge to explore, hunt or gather resources.",
+        "WRONG_ZONE" => "Travel to Forest Edge to explore, fight, hunt or gather resources.",
+        "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier you’ve unlocked at Forest Edge.",
         "CAMPAIGN_LIMIT" => "This action would exceed the campaign’s save limit.",
         "INVALID_MOB" => "Choose a creature from the Forest Edge bestiary.",

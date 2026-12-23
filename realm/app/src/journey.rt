@@ -18,6 +18,7 @@ pub struct Den {
     pub id: u32,
     pub at: u64,
     pub site: dens::Site,
+    pub status: sitegate::Status,
 }
 
 #[derive(Clone)]
@@ -78,7 +79,7 @@ impl Journey {
             let site = dens::discover(self.last.tier, zone.seed)?;
             zone.seed = site.seed;
             let id = self.allocate()?;
-            self.sites.push(Den { id, at:self.last.at, site });
+            self.sites.push(Den { id, at:self.last.at, site, status:sitegate::fresh() });
             self.record(turn, 2, [id, site.family, site.size, site.count, 0, 0]);
         }
         if mask & 4 != 0 {
@@ -166,10 +167,11 @@ impl Party {
 
 pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     if g.hero.recovery > 0 { return Err("IS_RECOVERING"); }
+    let v = camp::view(&g.hero, now)?;
+    if v.hp == 0 { return Err("NO_HP"); }
     if g.field.zone != 1 { return Err("WRONG_ZONE"); }
     if offer < 100 || offer > 2_500 { return Err("INVALID_TURNS"); }
     let champion = g.hero.champion_until > now;
-    let v = camp::view(&g.hero, now)?;
     let (before, prior_exits) = g.journey.as_ref().map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
     if tier == 0 || tier > trail::unlocked(before) { return Err("INVALID_TIER"); }
     g.hero = camp::charge(&g.hero, now, offer)?.player;

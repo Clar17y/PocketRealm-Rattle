@@ -1,0 +1,150 @@
+#![dialect(Rust)]
+
+use super::{Chest, budget, choice, ends, open, pick, quantity};
+use wilds::draw;
+
+#[test]
+fn reject_invalid_histories_and_masks() {
+    assert_eq!(open(3, 1, 1, 0, 0, 0), Err("INVALID_FAMILY"));
+    assert_eq!(open(0, 0, 0, 0, 0, 0), Err("INVALID_ROOMS"));
+    assert_eq!(open(0, 3, 1, 0, 0, 0), Err("INVALID_ROOMS"));
+    assert_eq!(open(0, 2, 0, 0, 0, 0), Err("INVALID_AUTOMATIC"));
+    assert_eq!(open(0, 1, 2, 0, 0, 0), Err("INVALID_AUTOMATIC"));
+    assert_eq!(open(0, 2, 2, 11, 0, 0), Err("INVALID_ELITE"));
+    assert_eq!(open(0, 2, 2, 10, 16, 0), Err("INVALID_KNOWN"));
+}
+
+#[test]
+fn every_material_budget_and_elite_count() {
+    // First and last word for each possible unscaled roll count.
+    for (rooms, automatic, lo, hi, raw, expected) in [
+        (1, 1, 0, 2_147_483_647, 1, [2,2,2,3,3,3,3,3,4,4,4]),
+        (1, 1, 2_147_483_648, u32::MAX, 2, [3,4,4,5,5,5,6,6,7,7,7]),
+        (2, 1, 0, 1_431_655_765, 2, [3,3,4,4,5,5,5,6,6,7,7]),
+        (2, 1, 1_431_655_766, 2_863_311_530, 3, [4,5,5,6,7,7,8,8,9,10,10]),
+        (2, 1, 2_863_311_531, u32::MAX, 4, [5,6,7,8,9,9,10,11,12,13,13]),
+        (2, 2, 0, 1_431_655_765, 2, [3,4,4,5,5,5,6,6,7,7,7]),
+        (2, 2, 1_431_655_766, 2_863_311_530, 3, [5,6,6,7,7,8,9,9,10,10,11]),
+        (2, 2, 2_863_311_531, u32::MAX, 4, [6,7,8,9,10,10,11,12,13,14,14]),
+    ] {
+        assert!(rooms >= 1 && rooms <= 2 && automatic <= rooms);
+        for word in [lo, hi] {
+            for elite in 0u32..11 {
+                let b = budget(rooms, automatic, elite, word);
+                let total = expected[elite as usize];
+                assert_eq!(b.tier, rooms - 1);
+                assert_eq!(b.rolls, raw);
+                assert_eq!(b.signature, 1 + elite);
+                assert_eq!(b.base, expected[0]);
+                assert_eq!(b.reported, total);
+                assert!(b.signature <= 11 && b.base <= total && total <= 14);
+                let (normal, all) = ends(rooms, b.signature, b.base, total);
+                assert_eq!(normal, b.signature + if rooms == 1 { 0 } else { expected[0] });
+                assert_eq!(all - normal, b.extra);
+            }
+        }
+    }
+}
+
+#[test]
+fn probability_and_weight_boundaries() {
+    for (rooms, automatic, recipe, gear) in [
+        (1, 1, 25_769_804u32, 64_424_510u32),
+        (2, 1, 80_530_637, 161_061_274),
+        (2, 2, 96_636_765, 193_273_529),
+    ] {
+        assert!(rooms >= 1 && rooms <= 2 && automatic <= rooms);
+        let b = budget(rooms, automatic, 10, 0);
+        assert!(draw(recipe - 1) < b.recipe && b.recipe <= draw(recipe));
+        assert!(draw(gear - 1) < b.advanced && b.advanced <= draw(gear));
+    }
+    for (family, phase) in [(0, 0), (0, 2), (2, 2)] {
+        assert_eq!(pick(family, phase, 2_312_674_697), 0);
+        assert_eq!(pick(family, phase, 2_312_674_698), 1);
+    }
+    for family in [0, 2] {
+        assert_eq!(pick(family, 1, 1_670_265_059), 0);
+        assert_eq!(pick(family, 1, 1_670_265_060), 1);
+        assert_eq!(pick(family, 1, 3_101_920_824), 1);
+        assert_eq!(pick(family, 1, 3_101_920_825), 2);
+    }
+    assert_eq!(pick(1, 1, 2_576_980_377), 0);
+    assert_eq!(pick(1, 1, 2_576_980_378), 2);
+    assert_eq!(pick(1, 2, u32::MAX), 0);
+    assert_eq!(pick(2, 0, 0), 1);
+    for (family, row, low, high) in [
+        (0, 0, 3, 5), (0, 1, 2, 4), (1, 0, 4, 8),
+        (2, 0, 3, 5), (2, 1, 2, 4), (2, 2, 1, 2),
+    ] {
+        assert_eq!(quantity(family, row, 0), low);
+        assert_eq!(quantity(family, row, u32::MAX), high);
+    }
+}
+
+#[test]
+fn common_only_rolls_uncommon_signatures() {
+    for (family, elite, seed, end, rolls, stacks) in [
+        (0, 0, 0, 1_649_599_747u32, 2, [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (1, 2, u32::MAX, 4_290_942_778, 2, [0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (2, 1, 500, 3_703_301_489, 2, [0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0]),
+        (0, 10, 1200, 3_821_158_375, 7, [25, 18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ] {
+        assert_eq!(open(family, 1, 1, elite, 15, seed),
+            Ok(Chest { seed: end, rolls, recipe: 0, gear: 0, stacks }));
+    }
+}
+
+#[test]
+fn uncommon_ordinary_then_resource_only_with_replacement() {
+    // Four Hide signatures, four ordinary (including both potion amounts),
+    // then a Hide and a Tusk. Only one of the two rooms earned auto credit.
+    assert_eq!(open(2, 2, 1, 3, 0, 700), Ok(Chest {
+        seed: 2_418_911_977, rolls: 6, recipe: 0, gear: 0,
+        stacks: [0, 0, 0, 14, 12, 0, 0, 0, 0, 0, 0, 3],
+    }));
+    assert_eq!(open(0, 2, 1, 10, 15, u32::MAX), Ok(Chest {
+        seed: 335_666_024, rolls: 7, recipe: 0, gear: 0,
+        stacks: [28, 34, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3],
+    }));
+    assert_eq!(open(1, 2, 2, 10, 15, 1200), Ok(Chest {
+        seed: 1_838_275_619, rolls: 14, recipe: 0, gear: 0,
+        stacks: [0, 0, 151, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    }));
+}
+
+#[test]
+fn filter_before_selection_without_reordering() {
+    for known in 0..16 {
+        assert_eq!(choice(0, known, 0), if known & 1 == 0 { 1 } else { 0 });
+        assert_eq!(choice(1, known, 0), if known & 2 == 0 { 2 } else { 0 });
+        let low = [3, 4, 3, 0][(known >> 2) as usize];
+        let high = [4, 4, 3, 0][(known >> 2) as usize];
+        assert_eq!(choice(2, known, 2_147_483_647), low);
+        assert_eq!(choice(2, known, 2_147_483_648), high);
+        assert_eq!(open(2, 2, 2, 2, known, 59), Ok(Chest {
+            seed: 3_194_731_566, rolls: 4, recipe: high, gear: 0,
+            stacks: [0, 0, 0, 13, 7, 0, 0, 0, 0, 0, 0, 2],
+        }));
+    }
+}
+
+#[test]
+fn successful_recipe_test_only_skips_gear_on_unlock() {
+    // Both chance words pass. A known family consumes three extra words
+    // for equipment selection, singleton drop and singleton quantity.
+    for (family, mask, recipe, gear) in [(0, 1, 1, 1), (1, 2, 2, 2), (2, 12, 3, 4)] {
+        let fresh = open(family, 1, 1, 0, 0, 3575).unwrap();
+        let known = open(family, 1, 1, 0, mask, 3575).unwrap();
+        assert_eq!((fresh.recipe, fresh.gear, fresh.seed), (recipe, 0, 4_075_454));
+        assert_eq!((known.recipe, known.gear, known.seed), (0, gear, 3_809_094_783));
+        assert_eq!(fresh.stacks, known.stacks);
+    }
+    // Recipe misses. Gear uses the complete family pool for any known mask.
+    for known in [0, 4, 8, 12] {
+        assert_eq!(open(2, 2, 2, 2, known, 2), Ok(Chest {
+            seed: 1_796_326_438, rolls: 4, recipe: 0, gear: 3,
+            stacks: [0, 0, 0, 18, 4, 0, 0, 0, 0, 0, 0, 0],
+        }));
+        assert_eq!(open(2, 2, 1, 1, known, 25).unwrap().gear, 4);
+    }
+}

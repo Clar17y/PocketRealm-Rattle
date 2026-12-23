@@ -152,6 +152,42 @@ def check_journeys():
         verify("realm/" + crate, crate, faults, alternate, expected)
 
 
+SITE_CONTROLS = {
+    "chamber": ("rooms", ("rotation", "role == 0", "0 == role"), {
+        "ignore-venom-name": ("rotation", " || prefix == 8", "", "venom"),
+        "skip-root": ("defend", "rooted != 0 || ", "", "exact"),
+        "overcharge-attack": ("recover", "pool - fp(10)", "pool - fp(11)", "exact"),
+        "kill-after-venom": ("tick", "hp.saturating_sub(venom)", "hp", "exact"),
+        "xp-on-loss": ("outcome", "(0, 0)", "(0, total)", "xp defeat"),
+    }),
+    "sitegate": ("sitegate", ("charge", "n * 50", "50 * n"), {
+        "age-twice": ("age_due", ".saturating_sub(accounted)", "", "exact"),
+        "early-weathering": ("age_due", "14_400_000", "14_399_999", "exact"),
+        "undercharge-room": ("charge", "n * 50", "n * 49", "exact payable"),
+        "decay-dead": ("expired", "dead || gone", "gone", "skip"),
+    }),
+    "coffer": ("coffer", ("ends", "rooms == 1", "1 == rooms"), {
+        "forget-elite-bonus": ("ends", "signature + reported", "signature + base", "uncommon bonus"),
+        "short-silk": ("quantity", "inclusive(4, 8, word)", "inclusive(4, 7, word)", "exact"),
+        "miss-boar-tie": ("choice", "word >= 2_147_483_648", "word > 2_147_483_648", "exact"),
+        "reuse-pick": ("material", "let word = next(selected)", "let word = selected", "draws"),
+    }),
+}
+
+
+def check_rooms():
+    for target, (source, alternate, changes) in SITE_CONTROLS.items():
+        edits = {name: change[:3] for name, change in changes.items()}
+
+        def expected(name):
+            keys = ["returns-clause-" + goal for goal in changes[name][3].split()]
+            without_example = {"ignore-venom-name", "skip-root", "overcharge-attack",
+                               "short-silk", "miss-boar-tie", "reuse-pick"}
+            return keys, [] if name in without_example else keys
+
+        verify("realm/" + source, target, edits, alternate, expected)
+
+
 def verify(source, target, faults, alternate, expected):
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
@@ -168,3 +204,4 @@ if __name__ == "__main__":
     verify("realm/workshop", "workshop", SHOP_FAULTS, SHOP_ALTERNATE, shop_goals)
     check_hunts()
     check_journeys()
+    check_rooms()

@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌≤◌
+from Rattle.sitegate.crate.given use plan-given, defeated_elites-given
+
+abbrev pub plan {𝓁} : plan-given {𝓁, _}
+plan = record {
+  loop-i = λ now. now.prior ≤ now.i;
+  loop-i-2 = λ now. now.p.count ≤ 5;
+}
+
+abbrev pub defeated_elites {𝓁} : defeated_elites-given {𝓁, _}
+defeated_elites = record {
+  loop-i = λ now. now.count ≤ now.i;
+}

@@ -4,6 +4,7 @@
 mod api;
 mod hunt;
 mod journey;
+mod site;
 mod journal_store;
 mod page;
 mod state;
@@ -33,6 +34,8 @@ impl Server {
         let (version, action) = api::form(&req.target, &req.body)?;
         let (next, receipt) = self.game.change(version, action, time)?;
         let target = match action {
+            Action::Room(_) => "/room-log",
+            Action::Abandon(_) => "/sites",
             Action::Explore(_, _) => "/journey",
             Action::Fight(_) => "/encounter",
             Action::Train(_, _, _) => "/log",
@@ -98,7 +101,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -109,6 +112,7 @@ impl Server {
             Err(code) => {
                 let status = match code {
                     "NOT_FOUND" => 404,
+                    "SITE_DECAYED" => 410,
                     "NOT_IN_TOWN" => 403,
                     "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
@@ -117,7 +121,7 @@ impl Server {
                     "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
                     "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
-                    "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
+                    "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
                     "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
                     "CLOCK_RANGE" | "INVALID_STATE" => 503,
                     _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,

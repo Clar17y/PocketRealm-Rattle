@@ -62,7 +62,7 @@ pub fn draw(word: u32) -> MaybeNan<f64>
 }
 
 #[total]
-fn roll(low: u32, high: u32, word: u32) -> u32
+pub fn roll(low: u32, high: u32, word: u32) -> u32
     ensures exact { result ≡ specs.roll low high word }
     ensures lower { low ≤ result }
     ensures upper { low ≤ high → result ≤ high }
@@ -145,6 +145,14 @@ fn promote(foe: prefixes::Stats) -> prefixes::Stats
     }
 }
 
+/// Fresh Forest Edge template, with the prefix applied before the role.
+#[total]
+pub fn encounter_stats(mob: u32, prefix: u32, elite: u32) -> prefixes::Stats {
+    let (_, base_hp, acc, armour, ward, evade, low, high, xp) = species(mob);
+    let prefixed = prefixes::apply(prefix, base_hp, acc, armour, ward, evade, low, high, xp, 0);
+    if elite == 1 { promote(prefixed) } else { prefixed }
+}
+
 #[derive(Clone, Copy)]
 struct Rotation {
     base: [u32; 2],
@@ -197,19 +205,19 @@ struct Attack {
 }
 
 #[total]
-fn chance(accuracy: u32, avoid: u32) -> F {
+pub fn chance(accuracy: u32, avoid: u32) -> F {
     curves::chance(1, power::key_bits(fp(accuracy)), power::key_bits(fp(avoid))).value
 }
 
 #[total]
-fn light(raw: u32) -> u32
+pub fn light(raw: u32) -> u32
     ensures exact { result ≡ specs.light raw }
 {
     FloatCast::cast(fp(raw) * (fp(6) / fp(10)))
 }
 
 #[total]
-fn guarded(damage: u32) -> u32
+pub fn guarded(damage: u32) -> u32
     ensures exact { result ≡ specs.guarded damage }
     ensures minimum { 1 ≤ result }
 {
@@ -387,9 +395,7 @@ fn combat(
         return Err("invalid stamina");
     }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
-    let (_, base_hp, acc, armour, ward, evade, low, high, xp) = species(mob);
-    let prefixed = prefixes::apply(prefix, base_hp, acc, armour, ward, evade, low, high, xp, 0);
-    let foe = if elite == 1 { promote(prefixed) } else { prefixed };
+    let foe = encounter_stats(mob, prefix, elite);
     let target = if enemy == 0 { foe.hp } else { enemy };
     let hero = damage::player(
         3, 3, level, 1, 1, 0, 0, 0, 0, 0, 0, 0, hp, 125, 0, 0, 0, 0, fp(0), fp(0),

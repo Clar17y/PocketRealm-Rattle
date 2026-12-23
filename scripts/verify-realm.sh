@@ -12,10 +12,11 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
 "${bazel_cmd[@]}" test --test_output=errors //realm/gate:revision_test //realm/http:localhttp_test \
     //realm/rest:camp_test //realm/save:localsave_test //realm/training:spar_test //realm/field:field_test //realm/workshop:workshop_test \
     //realm/wilds:wilds_test //realm/spoils:spoils_test \
-    //realm/trail:trail_test //realm/dens:dens_test //realm/finds:finds_test
+    //realm/trail:trail_test //realm/dens:dens_test //realm/finds:finds_test \
+    //realm/sitegate:sitegate_test //realm/rooms:chamber_test //realm/coffer:coffer_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
-    //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail}/probe/probe; do
+    //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -40,10 +41,17 @@ check_campaign workshop work_compare work_restart
 node realm/checks/wild_fights.mjs > "$out/wild_fights.json"
 cmp realm/wilds/results/wild_fights.json "$out/wild_fights.json"
 check_campaign wilds hunt_compare hunt_restart
-for report in trail_replay ambush_replay finds_replay; do
-    node "realm/checks/$report.mjs" bazel-bin/realm/trail/probe/probe > "$out/$report.json"
-    cmp "realm/trail/results/$report.json" "$out/$report.json"
-done
+check_probe() {
+    local area=$1 report
+    shift
+    for report in "$@"; do
+        node "realm/checks/$report.mjs" "bazel-bin/realm/$area/probe/probe" > "$out/$report.json"
+        cmp "realm/$area/results/$report.json" "$out/$report.json"
+    done
+}
+check_probe trail trail_replay ambush_replay finds_replay
 check_campaign trail journey_compare journey_restart
+check_probe rooms room_replay coffer_replay
+check_campaign rooms site_compare site_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'
