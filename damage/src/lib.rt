@@ -1,0 +1,430 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Player {
+    pub skill: u32,
+    pub hp: u32,
+    pub cap: u32,
+    pub attack: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub dodge: u32,
+    pub evasion: u32,
+    pub low: u32,
+    pub high: u32,
+    pub speed: u32,
+    pub magical: u32,
+    pub crit_chance: MaybeNan<f64>,
+    pub crit_damage: MaybeNan<f64>,
+}
+
+#[derive(Drop)]
+pub struct Mob {
+    pub hp: u32,
+    pub cap: u32,
+    pub attack: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub dodge: u32,
+    pub evasion: u32,
+    pub low: u32,
+    pub high: u32,
+    pub speed: u32,
+    pub magical: u32,
+}
+
+#[derive(Drop)]
+pub struct Strike {
+    pub die: u64,
+    pub initiative: u64,
+    pub raw: u64,
+    pub critical: u32,
+    pub multiplier: MaybeNan<f64>,
+    pub reduction: MaybeNan<f64>,
+    pub avoid: u32,
+    pub normal: u32,
+    pub damage: u32,
+}
+
+#[total]
+fn fp_u32(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn fp_u64(n: u64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp_u32(n) / fp_u32(d)
+}
+
+#[total]
+fn select_skill(mode: u32, weapon: u32, melee: u32, ranged: u32, magic: u32) -> u32
+    ensures exact { result ≡ specs.skill mode weapon melee ranged magic }
+    ensures bound { result ≤ 2 }
+{
+    if mode < 3 {
+        mode
+    } else if weapon < 3 {
+        weapon
+    } else if melee < ranged.max(magic) {
+        if ranged < magic { 2 } else { 1 }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn pick_stat(k: u32, a: u32, b: u32, c: u32) -> u32
+    ensures exact { result ≡ specs.pick k a b c }
+    ensures bound { (a ≤ 1000000) × (b ≤ 1000000) × (c ≤ 1000000) → result ≤ 1000000 }
+{
+    if k == 0 {
+        a
+    } else if k == 1 {
+        b
+    } else {
+        c
+    }
+}
+
+#[total]
+fn compute_low(attack: u32) -> u32
+    requires attack_bounds { attack ≤ 3000000 }
+    ensures exact { result ≡ specs.low attack }
+{
+    1 + attack / 5
+}
+
+#[total]
+fn compute_high(attack: u32) -> u32
+    requires attack_bounds { attack ≤ 3000000 }
+    ensures exact { result ≡ specs.high attack }
+{
+    5 + attack / 2
+}
+
+#[total]
+fn compute_accuracy(level: u32, equipment: u32, attribute: u32) -> u32
+    requires level_bounds { level ≤ 1000000 }
+    requires equipment_bounds { equipment ≤ 1000000 }
+    requires attribute_bounds { attribute ≤ 1000000 }
+    ensures exact { result ≡ specs.accuracy level equipment attribute }
+{
+    level / 2 + equipment + attribute
+}
+
+#[total]
+fn is_magical(skill: u32) -> u32
+    ensures exact { result ≡ specs.magic skill }
+    ensures bound { result ≤ 1 }
+{
+    if skill == 2 { 1 } else { 0 }
+}
+
+#[total]
+fn override_hp(hp: u32, flag: u32, value: u32) -> u32
+    ensures exact { result ≡ specs.override_hp hp flag value }
+{
+    if 0 < flag { value } else { hp }
+}
+
+#[total]
+fn roll_range(low: u32, high: u32, draw: MaybeNan<f64>) -> u64
+    requires low_le_high { low ≤ high }
+    requires high_bounds { high ≤ 1000000 }
+    ensures exact { result ≡ specs.roll low high draw }
+    ensures bound { result ≤ 4295967295 }
+{
+    let width: u32 = high - low + 1;
+    let offset: u32 = FloatCast::cast(draw * fp_u32(width));
+    (low as u64) + (offset as u64)
+}
+
+#[total]
+fn compute_critical(bonus: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.critical bonus draw }
+    ensures bound { result ≤ 1 }
+{
+    let chance: MaybeNan<f64> = fp_u32(0).max(fp_u32(1).min(frac(1, 20) + bonus));
+    if draw < chance { 1 } else { 0 }
+}
+
+#[total]
+fn compute_reduction(defence: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.reduction defence }
+{
+    let safe: MaybeNan<f64> = fp_u32(0).max(defence);
+    safe / (safe + fp_u32(100))
+}
+
+#[total]
+fn compute_multiplier(crit: u32, bonus: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.multiplier crit bonus }
+{
+    if 0 < crit {
+        fp_u32(0).max(frac(3, 2) + bonus)
+    } else {
+        fp_u32(1)
+    }
+}
+
+#[total]
+fn scale_raw(raw: u64, crit: u32, factor: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.scaled raw crit factor }
+{
+    let base: MaybeNan<f64> = fp_u64(raw);
+    if 0 < crit {
+        (base * factor).floor()
+    } else {
+        base
+    }
+}
+
+#[total]
+fn mitigate_damage(amount: MaybeNan<f64>, reduction: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.mitigate amount reduction }
+    ensures min_one { 1 ≤ result }
+{
+    let factor: MaybeNan<f64> = fp_u32(1) - reduction;
+    let truncated: u32 = FloatCast::cast(amount * factor);
+    if truncated < 1 { 1 } else { truncated }
+}
+
+#[total]
+pub fn player(
+    mode: u32,
+    weapon: u32,
+    melee: u32,
+    ranged: u32,
+    magic: u32,
+    attack_power: u32,
+    ranged_power: u32,
+    magic_power: u32,
+    strength: u32,
+    dexterity: u32,
+    intelligence: u32,
+    equipment_accuracy: u32,
+    hp: u32,
+    cap: u32,
+    armor: u32,
+    magic_defence: u32,
+    dodge: u32,
+    evasion: u32,
+    crit_chance: MaybeNan<f64>,
+    crit_damage: MaybeNan<f64>,
+) -> Player
+    requires mode_bounds { mode ≤ 3 }
+    requires weapon_bounds { weapon ≤ 3 }
+    requires melee_bounds { melee ≤ 1000000 }
+    requires ranged_bounds { ranged ≤ 1000000 }
+    requires magic_bounds { magic ≤ 1000000 }
+    requires attack_power_bounds { attack_power ≤ 1000000 }
+    requires ranged_power_bounds { ranged_power ≤ 1000000 }
+    requires magic_power_bounds { magic_power ≤ 1000000 }
+    requires strength_bounds { strength ≤ 1000000 }
+    requires dexterity_bounds { dexterity ≤ 1000000 }
+    requires intelligence_bounds { intelligence ≤ 1000000 }
+    requires equipment_accuracy_bounds { equipment_accuracy ≤ 1000000 }
+    requires hp_bounds { hp ≤ 1000000 }
+    requires cap_bounds { cap ≤ 1000000 }
+    requires armor_bounds { armor ≤ 1000000 }
+    requires magic_defence_bounds { magic_defence ≤ 1000000 }
+    requires dodge_bounds { dodge ≤ 1000000 }
+    requires evasion_bounds { evasion ≤ 1000000 }
+    ensures skill { result.skill ≡ specs.skill mode weapon melee ranged magic }
+    ensures hp { result.hp ≡ min hp cap }
+    ensures cap { result.cap ≡ cap }
+    ensures attack {
+        result.attack
+            ≡ specs.pick result.skill melee ranged magic
+            + specs.pick result.skill attack_power ranged_power magic_power
+            + specs.pick result.skill strength dexterity intelligence
+    }
+    ensures accuracy {
+        result.accuracy
+            ≡ specs.accuracy
+                (specs.pick result.skill melee ranged magic)
+                equipment_accuracy
+                (specs.pick result.skill strength dexterity intelligence)
+    }
+    ensures defence { result.defence ≡ armor }
+    ensures magic_defence { result.magic_defence ≡ magic_defence }
+    ensures dodge { result.dodge ≡ dodge }
+    ensures evasion { result.evasion ≡ evasion }
+    ensures low { result.low ≡ specs.low result.attack }
+    ensures high { result.high ≡ specs.high result.attack }
+    ensures speed { result.speed ≡ evasion / 10 }
+    ensures magical { result.magical ≡ specs.magic result.skill }
+    ensures crit_chance { result.crit_chance ≡ crit_chance }
+    ensures crit_damage { result.crit_damage ≡ crit_damage }
+    ensures skill_bound { result.skill ≤ 2 }
+    ensures damage_order { result.low ≤ result.high }
+    ensures hp_bound { result.hp ≤ result.cap }
+    ensures magical_bound { result.magical ≤ 1 }
+{
+    let skill = select_skill(mode, weapon, melee, ranged, magic);
+    let level = pick_stat(skill, melee, ranged, magic);
+    let power = pick_stat(skill, attack_power, ranged_power, magic_power);
+    let attribute = pick_stat(skill, strength, dexterity, intelligence);
+    let attack = level + power + attribute;
+    let accuracy = compute_accuracy(level, equipment_accuracy, attribute);
+    let clamped_hp = hp.min(cap);
+    let low = compute_low(attack);
+    let high = compute_high(attack);
+    let speed = evasion / 10;
+    let magical = is_magical(skill);
+
+    Player {
+        skill,
+        hp: clamped_hp,
+        cap,
+        attack,
+        accuracy,
+        defence: armor,
+        magic_defence,
+        dodge,
+        evasion,
+        low,
+        high,
+        speed,
+        magical,
+        crit_chance,
+        crit_damage,
+    }
+}
+
+#[total]
+pub fn mob(
+    hp: u32,
+    has_current: u32,
+    current: u32,
+    has_cap: u32,
+    cap: u32,
+    accuracy: u32,
+    armour: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    magical: u32,
+) -> Mob
+    requires hp_bounds { hp ≤ 1000000 }
+    requires has_current_bounds { has_current ≤ 1 }
+    requires current_bounds { current ≤ 1000000 }
+    requires has_cap_bounds { has_cap ≤ 1 }
+    requires cap_bounds { cap ≤ 1000000 }
+    requires accuracy_bounds { accuracy ≤ 1000000 }
+    requires armour_bounds { armour ≤ 1000000 }
+    requires magic_defence_bounds { magic_defence ≤ 1000000 }
+    requires evasion_bounds { evasion ≤ 1000000 }
+    requires low_bounds { low ≤ 1000000 }
+    requires high_bounds { high ≤ 1000000 }
+    requires magical_bounds { magical ≤ 1 }
+    ensures hp { result.hp ≡ specs.override_hp hp has_current current }
+    ensures cap { result.cap ≡ specs.override_hp hp has_cap cap }
+    ensures attack { result.attack ≡ accuracy }
+    ensures accuracy { result.accuracy ≡ accuracy }
+    ensures defence { result.defence ≡ armour }
+    ensures magic_defence { result.magic_defence ≡ magic_defence }
+    ensures dodge { result.dodge ≡ evasion }
+    ensures evasion { result.evasion ≡ 0 }
+    ensures low { result.low ≡ low }
+    ensures high { result.high ≡ high }
+    ensures speed { result.speed ≡ 0 }
+    ensures magical { result.magical ≡ magical }
+    ensures magical_bound { result.magical ≤ 1 }
+{
+    let current_hp = override_hp(hp, has_current, current);
+    let max_hp = override_hp(hp, has_cap, cap);
+
+    Mob {
+        hp: current_hp,
+        cap: max_hp,
+        attack: accuracy,
+        accuracy,
+        defence: armour,
+        magic_defence,
+        dodge: evasion,
+        evasion: 0,
+        low,
+        high,
+        speed: 0,
+        magical,
+    }
+}
+
+#[total]
+pub fn strike(
+    low: u32,
+    high: u32,
+    speed: u32,
+    dodge: u32,
+    evasion: u32,
+    defence: MaybeNan<f64>,
+    chance_bonus: MaybeNan<f64>,
+    damage_bonus: MaybeNan<f64>,
+    die_draw: MaybeNan<f64>,
+    initiative_draw: MaybeNan<f64>,
+    damage_draw: MaybeNan<f64>,
+    crit_draw: MaybeNan<f64>,
+) -> Strike
+    requires low_le_high { low ≤ high }
+    requires high_bounds { high ≤ 1000000 }
+    requires speed_bounds { speed ≤ 1000000 }
+    requires dodge_bounds { dodge ≤ 1000000 }
+    requires evasion_bounds { evasion ≤ 1000000 }
+    ensures die { result.die ≡ specs.roll 1 20 die_draw }
+    ensures initiative { result.initiative ≡ speed + specs.roll 1 20 initiative_draw }
+    ensures raw { result.raw ≡ specs.roll low high damage_draw }
+    ensures critical { result.critical ≡ specs.critical chance_bonus crit_draw }
+    ensures multiplier { result.multiplier ≡ specs.multiplier result.critical damage_bonus }
+    ensures reduction { result.reduction ≡ specs.reduction defence }
+    ensures avoid { result.avoid ≡ dodge + evasion }
+    ensures normal { result.normal ≡ specs.mitigate (specs.fp result.raw) result.reduction }
+    ensures damage {
+        result.damage ≡ specs.mitigate (specs.scaled result.raw result.critical result.multiplier) result.reduction
+    }
+    ensures raw_bound { result.raw ≤ 4295967295 }
+    ensures critical_bound { result.critical ≤ 1 }
+    ensures normal_min { 1 ≤ result.normal }
+    ensures damage_min { 1 ≤ result.damage }
+{
+    let die = roll_range(1, 20, die_draw);
+    let initiative = (speed as u64) + roll_range(1, 20, initiative_draw);
+    let raw = roll_range(low, high, damage_draw);
+    let critical = compute_critical(chance_bonus, crit_draw);
+    let multiplier = compute_multiplier(critical, damage_bonus);
+    let reduction = compute_reduction(defence);
+    let avoid = dodge + evasion;
+    let normal = mitigate_damage(fp_u64(raw), reduction);
+    let scaled = scale_raw(raw, critical, multiplier);
+    let damage = mitigate_damage(scaled, reduction);
+
+    Strike {
+        die,
+        initiative,
+        raw,
+        critical,
+        multiplier,
+        reduction,
+        avoid,
+        normal,
+        damage,
+    }
+}
