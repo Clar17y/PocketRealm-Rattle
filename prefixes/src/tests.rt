@@ -417,15 +417,14 @@ fn coupled_full_pipeline_and_caller_order_difference() {
     assert_eq!(r.chance.to_bits(), num(0.15).to_bits());
     assert_eq!(r.crit_damage.to_bits(), num(1.75).to_bits());
 
-    // Caller order sensitivity (event scaling before vs after prefix):
-    // e.g., an event scaling HP by 1.25 (floor) before vs after frail (0.8) on HP = 15:
-    // Order A (event then prefix): floor(15 * 1.25) = 18 -> apply(frail): floor(18 * 0.8) = 14.
-    // Order B (prefix then event): apply(frail) on 15: floor(15 * 0.8) = 12 -> floor(12 * 1.25) = 15.
-    let order_a = apply(2, 18, 10, 10, 10, 10, 10, 10, 10, 0);
-    let order_b_pre = apply(2, 15, 10, 10, 10, 10, 10, 10, 10, 0);
-    let order_b_hp_f: F = FloatCast::cast(order_b_pre.hp);
-    let order_b_hp: u32 = FloatCast::cast(order_b_hp_f * num(1.25));
-    assert_eq!(order_a.hp, 14);
-    assert_eq!(order_b_hp, 15);
-    assert_ne!(order_a.hp, order_b_hp);
+    // The event rounds these two exact positive halves up. Weak floors.
+    let event_hp: u32 = FloatCast::cast(num(85.0) * num(1.5) + num(0.5));
+    assert_eq!(event_hp, 128);
+    let direct = apply(1, event_hp, 40, 10, 4, 1, 8, 20, 25, 0);
+    let room = apply(1, 85, 40, 10, 4, 1, 5, 13, 25, 0);
+    assert_eq!(room.hp, 51);
+    let room_hp: F = FloatCast::cast(room.hp);
+    let boosted: u32 = FloatCast::cast(room_hp * num(1.5) + num(0.5));
+    assert_eq!(direct.hp, 76);
+    assert_eq!(boosted, 77);
 }
