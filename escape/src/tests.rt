@@ -362,7 +362,8 @@ fn coupled_defeat_and_persisted_enemy_reads() {
     cursor += r4.used as usize;
     assert_eq!(cursor, 3);
 
-    // 7. Saving a full-health row (saved == cap) immediately deletes on read without consuming tape[3].
+    // 7. A hypothetical pre-existing full-health row is deleted without taking tape[3].
+    // The service's separate full-health save path deletes the row at save time.
     exists = 1;
     saved = 50;
     injury = 3_000_000;
