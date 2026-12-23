@@ -61,7 +61,7 @@ npm install --prefix ordered/raid-tools --no-save --no-audit --no-fund --ignore-
 bash scripts/prepare-raid.sh ordered/raid-tools/node_modules
 bash scripts/verify-raid.sh
 bash scripts/benchmark-raid.sh
-python3 raid/results/check.py ordered/raid/timing.json
+python3 raid/results/check.py ordered/raid/timing.json --verify-sources
 ```
 
 The benchmark needs Rust. No server, database, live player record or game checkout edit is required. To inspect the measurements without compiling, run `python3 raid/results/check.py` from the repository root. See the [timing report](results/REPORT.md).

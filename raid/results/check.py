@@ -1,14 +1,12 @@
 """Recompute the raid comparison and reject damaged or unbalanced samples."""
+import argparse
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
 import re
 from statistics import median, quantiles
-import sys
 
-ROOT = Path(__file__).resolve().parents[2]
-HERE = Path(__file__).resolve().parent
 ENGINES = ("game", "numeric", "rust", "rattle")
 SOURCES = {"raid/bench.mjs", "raid/bench.rs", "raid/measure.py", "raid/game.mjs", "raid/bundle.mjs",
            "raid/src/lib.rt", "raid/specs/Lib.antt", "raid/replay/src/main.rt", "raid/replay/BUILD.bazel"}
@@ -41,22 +39,26 @@ def validate(rows, count, fresh=False):
         raise ValueError("Unbalanced neighbours")
 
 
-def check(data):
+def check(data, *, verify_files=False):
     for key, expected in dict(rows=100000, checksum=48_942_277_825, seed=20261222, blocks=8, warmups=8,
                               rounds=16, fresh_count=12, fresh_columns=FIELDS, node="v24.24.0").items():
         if data[key] != expected:
             raise ValueError(f"Unexpected {key}")
     sources = data["source_sha256"]
-    if set(sources) != SOURCES:
-        raise ValueError("Missing or unexpected source hash")
-    for path in SOURCES:
-        if hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != sources[path]:
-            raise ValueError(f"Source differs: {path}")
+    if not isinstance(sources, dict) or set(sources) != SOURCES:
+        raise ValueError("Incomplete or unexpected source set")
     binaries = data["binary_sha256"]
     if set(binaries) != set(ENGINES) or binaries["game"] != binaries["numeric"]:
         raise ValueError("Missing executable or unmatched Node runtimes")
-    if any(not re.fullmatch("[0-9a-f]{64}", h) for h in [*binaries.values(), data["compiler_sha256"]]):
-        raise ValueError("Malformed digest")
+    for digest in [data["compiler_sha256"], *binaries.values(), *sources.values()]:
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Malformed checksum")
+    if verify_files:
+        root = Path(__file__).resolve().parents[2]
+        for filename, expected in sources.items():
+            path = (root / filename).resolve()
+            if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError(f"Measurement source differs from recorded run for {filename}")
     if data["game_sha256"] != "083c87ed54f5c608d15359d9c3ec8a0e1e8f7681875c80e5817a3d024b5e2cba":
         raise ValueError("Unexpected reference bundle")
     for name, hashes in GRIDS.items():
@@ -104,7 +106,10 @@ def report(data):
 
 
 if __name__ == "__main__":
-    source = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "samples.json"
-    data = json.loads(source.read_text(encoding="utf-8"))
-    check(data)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", nargs="?", type=Path, default=Path(__file__).with_name("samples.json"))
+    parser.add_argument("--verify-sources", action="store_true", help="Compare local sources with recorded hashes")
+    args = parser.parse_args()
+    data = json.loads(args.source.read_text(encoding="utf-8"))
+    check(data, verify_files=args.verify_sources)
     report(data)
