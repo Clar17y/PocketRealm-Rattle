@@ -12,20 +12,6 @@ pub type Signed = (u64, u64);
 pub type Answer = (u32, u64, u64);
 
 #[total]
-fn count_ticks(back: u32, elapsed: u64) -> u64
-    requires { back ≤ 1 }
-    requires { elapsed ≤ 31536000999 }
-    ensures exact { result ≡ A.ticks back elapsed }
-    ensures bound { result ≤ 31536001 }
-{
-    if back == 0 {
-        elapsed / 1000
-    } else {
-        (elapsed + 999) / 1000
-    }
-}
-
-#[total]
 fn scaled_amount(back: u32, elapsed: u64, tier: u32) -> u64
     requires { back ≤ 1 }
     requires { elapsed ≤ 31536000999 }
@@ -33,55 +19,12 @@ fn scaled_amount(back: u32, elapsed: u64, tier: u32) -> u64
     ensures exact { result ≡ specs.amount back elapsed tier }
     ensures bound { result ≤ 3468960110 }
 {
-    let ticks = count_ticks(back, elapsed);
+    let ticks = accrual::count_ticks(back, elapsed);
     if tier == 0 {
         ticks * 100
     } else {
         ticks * 110
     }
-}
-
-#[total]
-fn split_signed(back: u32, carry: u32, scaled: u64) -> (u64, u64)
-    requires { back ≤ 1 }
-    requires { carry < 100 }
-    requires { scaled ≤ 3468960110 }
-    ensures pos_exact { result.0 ≡ A.positive back carry scaled }
-    ensures neg_exact { result.1 ≡ A.negative back carry scaled }
-    ensures pos_bound { result.0 ≤ 3468960209 }
-    ensures neg_bound { result.1 ≤ 3468960110 }
-    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
-    ensures forward_sum { back ≡ 0 → (result.0 ≡ carry + scaled) × (result.1 ≡ 0) }
-    ensures backward_sum { back ≡ 1 → result.0 + scaled ≡ result.1 + carry }
-{
-    let carry_u64: u64 = carry as u64;
-    if back == 0 {
-        (carry_u64 + scaled, 0)
-    } else if scaled <= carry_u64 {
-        (carry_u64 - scaled, 0)
-    } else {
-        (0, scaled - carry_u64)
-    }
-}
-
-#[total]
-fn decompose_hundredths(plus: u64, minus: u64) -> (u64, u64, u64)
-    requires { plus ≤ 3468960209 }
-    requires { minus ≤ 3468960110 }
-    requires { (0 < plus → minus ≡ 0) × (0 < minus → plus ≡ 0) }
-    ensures credit_exact { result.0 ≡ A.credit plus }
-    ensures debt_exact { result.1 ≡ A.debt minus }
-    ensures progress_exact { result.2 ≡ A.progress plus minus }
-    ensures credit_bound { result.0 ≤ 34689602 }
-    ensures debt_bound { result.1 ≤ 34689602 }
-    ensures progress_bound { result.2 < 100 }
-    ensures signed_sum { result.0 * 100 + result.2 + minus ≡ result.1 * 100 + plus }
-    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
-{
-    let credit = plus / 100;
-    let debt = (minus + 99) / 100;
-    let progress = plus % 100 + (debt * 100 - minus);
-    (credit, debt, progress)
 }
 
 /// Uncapped whole credit, debt, and nonnegative carry over a signed interval.
@@ -101,8 +44,8 @@ pub fn interval(back: u32, elapsed: u64, tier: u32, carry: u32) -> (u64, u64, u6
     }
 {
     let scaled = scaled_amount(back, elapsed, tier);
-    let (plus, minus) = split_signed(back, carry, scaled);
-    decompose_hundredths(plus, minus)
+    let (plus, minus) = accrual::split_signed(back, carry, scaled);
+    accrual::decompose_hundredths(plus, minus)
 }
 
 /// Operation 1: uncapped signed accrued turns `(credit, debt)`.

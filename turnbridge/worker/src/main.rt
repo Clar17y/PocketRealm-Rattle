@@ -1,6 +1,6 @@
 //! Synchronous line-oriented TSV worker for the verified turnbridge calculator.
 
-use std::io::{self, BufRead, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Read, Write};
 use turnbridge::{F, accrued, current, progress, spend, valid, wait};
 
 const MAX_U32: u64 = 4_294_967_295;
@@ -262,24 +262,34 @@ fn main() -> u8 {
     }
 
     let stdin = io::stdin();
-    let mut reader = stdin.lock();
+    let mut reader = BufReader::new(stdin.lock());
     let mut out = BufWriter::new(io::stdout());
-    let mut buf: Vec<u8> = Vec::new();
+    // At most nine 20-digit words and eight tab separators.
+    let mut buf = [0u8; 188];
+    let mut byte = [0u8; 1];
     let mut seen = false;
 
     loop {
-        buf.clear();
-        let n = match reader.read_until(b'\n', &mut buf) {
-            Ok(n) => n,
-            Err(_) => return 1,
-        };
-        if n == 0 {
-            break;
+        let mut len: usize = 0;
+        loop {
+            match reader.read(&mut byte) {
+                Ok(0) => return if seen && len == 0 { 0 } else { 1 },
+                Ok(_) => {}
+                Err(_) => return 1,
+            }
+            if byte[0] == b'\n' {
+                break;
+            }
+            if len >= buf.len() {
+                return 1;
+            }
+            buf[len] = byte[0];
+            len += 1;
         }
-        if buf.len() != n || buf[n - 1] != b'\n' {
+        if len > buf.len() {
             return 1;
         }
-        let req = match decode(&buf[..n - 1]) {
+        let req = match decode(&buf[..len]) {
             Some(req) => req,
             None => return 1,
         };
@@ -292,6 +302,4 @@ fn main() -> u8 {
         }
         seen = true;
     }
-
-    if seen { 0 } else { 1 }
 }
