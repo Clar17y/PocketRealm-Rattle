@@ -1,0 +1,202 @@
+//! Verified PocketRealm turn calculator covering all six operations.
+
+pub use accrual::F;
+
+ghost { use Rattle.accrual.specs as A };
+
+/// Signed whole value represented as `(positive, negative)` with at most one nonzero.
+pub type Signed = (u64, u64);
+
+/// Wire-compatible response `(status, positive, negative)`.
+/// `0` = value, `1` = null, `2` = nonpositive spend error.
+pub type Answer = (u32, u64, u64);
+
+#[total]
+fn scaled_amount(back: u32, elapsed: u64, tier: u32) -> u64
+    requires { back ≤ 1 }
+    requires { elapsed ≤ 31536000999 }
+    requires { tier ≤ 1 }
+    ensures exact { result ≡ specs.amount back elapsed tier }
+    ensures bound { result ≤ 3468960110 }
+{
+    let ticks = accrual::count_ticks(back, elapsed);
+    if tier == 0 {
+        ticks * 100
+    } else {
+        ticks * 110
+    }
+}
+
+/// Uncapped whole credit, debt, and nonnegative carry over a signed interval.
+#[total]
+pub fn interval(back: u32, elapsed: u64, tier: u32, carry: u32) -> (u64, u64, u64)
+    requires back_bound { back ≤ 1 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires tier_bound { tier ≤ 1 }
+    requires carry_bound { carry < 100 }
+    ensures exact { result ≡ specs.interval back elapsed tier carry }
+    ensures credit_bound { result.0 ≤ 34689602 }
+    ensures debt_bound { result.1 ≤ 34689602 }
+    ensures progress_bound { result.2 < 100 }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+    ensures balance {
+        A.Balance back carry (specs.amount back elapsed tier) result.0 result.1 result.2
+    }
+{
+    let scaled = scaled_amount(back, elapsed, tier);
+    let (plus, minus) = accrual::split_signed(back, carry, scaled);
+    accrual::decompose_hundredths(plus, minus)
+}
+
+/// Operation 1: uncapped signed accrued turns `(credit, debt)`.
+#[total]
+pub fn accrued(back: u32, elapsed: u64, tier: u32, carry: u32) -> Signed
+    requires back_bound { back ≤ 1 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires tier_bound { tier ≤ 1 }
+    requires carry_bound { carry < 100 }
+    ensures credit_exact { result.0 ≡ (specs.interval back elapsed tier carry).0 }
+    ensures debt_exact { result.1 ≡ (specs.interval back elapsed tier carry).1 }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+{
+    let (credit, debt, _) = interval(back, elapsed, tier, carry);
+    (credit, debt)
+}
+
+/// Operation 2: uncapped nonnegative turn progress in `0..100`.
+#[total]
+pub fn progress(back: u32, elapsed: u64, tier: u32, carry: u32) -> u64
+    requires back_bound { back ≤ 1 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires tier_bound { tier ≤ 1 }
+    requires carry_bound { carry < 100 }
+    ensures exact { result ≡ (specs.interval back elapsed tier carry).2 }
+    ensures bound { result < 100 }
+{
+    let (_, _, remain) = interval(back, elapsed, tier, carry);
+    remain
+}
+
+#[total]
+fn apply_offset(pos: u32, neg: u32, credit: u64, debt: u64, cap: u32) -> Signed
+    requires pos_neg_sep { (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) }
+    requires credit_debt_sep { (0 < credit → debt ≡ 0) × (0 < debt → credit ≡ 0) }
+    requires credit_bound { credit ≤ 34689602 }
+    requires debt_bound { debt ≤ 34689602 }
+    requires cap_positive { 0 < cap }
+    ensures exact { result ≡ specs.offset pos neg credit debt cap }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+    ensures capped { result.0 ≤ cap }
+    ensures saturated_shortcut { cap ≤ pos → (result.0 ≡ cap) × (result.1 ≡ 0) }
+{
+    let cap_u64: u64 = cap as u64;
+    if pos < cap {
+        let high: u64 = (pos as u64) + credit;
+        let low: u64 = (neg as u64) + debt;
+        if low <= high {
+            let diff = high - low;
+            let clamped = if diff < cap_u64 { diff } else { cap_u64 };
+            (clamped, 0)
+        } else {
+            (0, low - high)
+        }
+    } else {
+        (cap_u64, 0)
+    }
+}
+
+/// Operation 3: current balance after applying signed accrual and cap clamp.
+#[total]
+pub fn current(
+    pos: u32,
+    neg: u32,
+    back: u32,
+    elapsed: u64,
+    tier: u32,
+    cap: u32,
+    carry: u32,
+) -> Signed
+    requires pos_neg_sep { (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) }
+    requires back_bound { back ≤ 1 }
+    requires elapsed_bound { elapsed ≤ 31536000999 }
+    requires tier_bound { tier ≤ 1 }
+    requires cap_positive { 0 < cap }
+    requires carry_bound { carry < 100 }
+    ensures exact { result ≡ specs.current pos neg back elapsed tier cap carry }
+    ensures exclusive { (0 < result.0 → result.1 ≡ 0) × (0 < result.1 → result.0 ≡ 0) }
+    ensures capped { result.0 ≤ cap }
+    ensures saturated_shortcut { cap ≤ pos → (result.0 ≡ cap) × (result.1 ≡ 0) }
+{
+    let (credit, debt, _) = interval(back, elapsed, tier, carry);
+    apply_offset(pos, neg, credit, debt, cap)
+}
+
+/// Operation 4: earliest whole-tick wait in milliseconds to reach `cap`, or null if already full.
+#[total]
+pub fn wait(pos: u32, neg: u32, tier: u32, cap: u32, carry: u32) -> Answer
+    requires pos_neg_sep { (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) }
+    requires tier_bound { tier ≤ 1 }
+    requires cap_positive { 0 < cap }
+    requires carry_bound { carry < 100 }
+    ensures exact { result ≡ specs.wait pos neg tier cap carry }
+    ensures status_bound { result.0 ≤ 1 }
+    ensures neg_zero { result.2 ≡ 0 }
+    ensures null_zero { result.0 ≡ 1 → (result.1 ≡ 0) × (result.2 ≡ 0) }
+    ensures present_earliest {
+        pos < cap →
+        (result.0 ≡ 0) ×
+        specs.Earliest (specs.missing pos neg cap carry) (specs.rate tier) result.1
+    }
+    ensures full_null { cap ≤ pos → result ≡ (1, 0, 0) }
+{
+    if pos < cap {
+        let gap: u64 = (cap as u64) + (neg as u64) - (pos as u64);
+        let need: u64 = gap * 100 - (carry as u64);
+        let ms: u64 = if tier == 0 {
+            ((need + 99) / 100) * 1000
+        } else {
+            ((need + 109) / 110) * 1000
+        };
+        (0, ms, 0)
+    } else {
+        (1, 0, 0)
+    }
+}
+
+/// Operation 5: spend `cost` from signed balance using verified `turns::spend_turns`.
+#[total]
+pub fn spend(pos: u32, neg: u32, cost: u32) -> Answer
+    requires pos_neg_sep { (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) }
+    ensures exact { result ≡ specs.spend pos neg cost }
+    ensures status_bound { result.0 ≤ 2 }
+    ensures neg_zero { result.2 ≡ 0 }
+    ensures nonzero_status_zero { 0 < result.0 → (result.1 ≡ 0) × (result.2 ≡ 0) }
+    ensures invalid_cost { cost ≡ 0 → result ≡ (2, 0, 0) }
+    ensures insufficient { (0 < cost) × (pos - neg < cost) → result ≡ (1, 0, 0) }
+    ensures paid {
+        (0 < cost) × (cost ≤ pos - neg) →
+        (result.0 ≡ 0) × (result.1 + cost ≡ pos - neg) × (result.2 ≡ 0)
+    }
+{
+    if cost == 0 {
+        (2, 0, 0)
+    } else {
+        let available: u32 = if neg > 0 { 0 } else { pos };
+        match turns::spend_turns(available, cost) {
+            None => (1, 0, 0),
+            Some(remaining) => (0, remaining as u64, 0),
+        }
+    }
+}
+
+/// Operation 6: finite IEEE 754 binary64 inclusive integer check via verified `accrual::valid`.
+#[total]
+pub fn valid(amount: F, low: F, high: F) -> u32
+    ensures exact { result ≡ A.valid amount low high }
+    ensures bound { result ≤ 1 }
+{
+    accrual::valid(amount, low, high)
+}
+
+#[cfg(test)]
+mod tests;

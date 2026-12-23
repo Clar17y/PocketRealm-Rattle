@@ -16,4 +16,4 @@ bash scripts/benchmark-accrual.sh
 python3 -B accrual/results/check.py ordered/accrual --verify-sources
 ```
 
-The verifier checks the contract, reproduces the [grids](grids.sha256) and mock calls, compares the independent model and two checked O3 programs, then checks eleven proof failures. To audit saved timing tables and selected counts without a compiler, run `python3 -B accrual/results/check.py`. At this revision add `--verify-sources` to compare measured inputs.
+The verifier checks the contract, reproduces the [grids](grids.sha256) and mock calls, compares the independent model and two checked O3 programs, then checks eleven proof failures. To audit saved timing tables and selected counts without a compiler, run `python3 -B accrual/results/check.py`. For the original measurements, add `--verify-sources` at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/173a9b1a3b32ed8efa85b32c83fc45c53232146c). The [calculator substitution](../turnbridge/README.md) later exposed three existing helpers to another Rattle crate. The [historical audit](../evidence/README.md) can still check the original bytes.

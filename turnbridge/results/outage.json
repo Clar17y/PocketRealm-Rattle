@@ -1,0 +1,130 @@
+[
+  {
+    "mode": "oneshot",
+    "kind": "spend",
+    "afterWrite": false,
+    "accepted": 0,
+    "stored": 10,
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 7
+  },
+  {
+    "mode": "oneshot",
+    "kind": "spend",
+    "afterWrite": true,
+    "accepted": 1,
+    "stored": 7,
+    "counts": [
+      0,
+      1,
+      1,
+      0,
+      1,
+      0
+    ],
+    "afterRetry": 4
+  },
+  {
+    "mode": "oneshot",
+    "kind": "refund",
+    "afterWrite": false,
+    "accepted": 0,
+    "stored": 10,
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 13
+  },
+  {
+    "mode": "oneshot",
+    "kind": "refund",
+    "afterWrite": true,
+    "accepted": 1,
+    "stored": 13,
+    "counts": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 16
+  },
+  {
+    "mode": "persistent",
+    "kind": "spend",
+    "afterWrite": false,
+    "accepted": 0,
+    "stored": 10,
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 7
+  },
+  {
+    "mode": "persistent",
+    "kind": "spend",
+    "afterWrite": true,
+    "accepted": 1,
+    "stored": 7,
+    "counts": [
+      0,
+      1,
+      1,
+      0,
+      1,
+      0
+    ],
+    "afterRetry": 4
+  },
+  {
+    "mode": "persistent",
+    "kind": "refund",
+    "afterWrite": false,
+    "accepted": 0,
+    "stored": 10,
+    "counts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 13
+  },
+  {
+    "mode": "persistent",
+    "kind": "refund",
+    "afterWrite": true,
+    "accepted": 1,
+    "stored": 13,
+    "counts": [
+      0,
+      1,
+      1,
+      0,
+      0,
+      0
+    ],
+    "afterRetry": 16
+  }
+]
