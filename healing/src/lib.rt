@@ -1,0 +1,113 @@
+#[cfg(test)]
+mod tests;
+
+pub type Actor = (u32, u32, u32, u32, usize, u32, support::F, u32, u32, usize, u32, u32);
+pub type Credit = (usize, u32, u32, u64, u32);
+
+#[total]
+fn init_hp(actors: &[Actor], hp: &mut [u32])
+    requires { length actors.now ≡ length hp.old }
+    ensures exact { hp.new ≡ specs.start actors.now }
+    ensures len { length hp.new ≡ length actors.now }
+{
+    if let Some((actor, rest_actors)) = actors.split_first() {
+        if let Some((slot, rest_hp)) = hp.split_first_mut() {
+            *slot = actor.0;
+            init_hp(rest_actors, rest_hp);
+        }
+    }
+}
+
+#[total]
+fn manual_target(all: &[Actor], req: usize) -> usize
+    ensures exact { result ≡ specs.manual all.now req }
+    ensures bound { result ≤ length all.now }
+{
+    if req == 0 || req > all.len() {
+        0
+    } else if 0 < all[req - 1].0 {
+        req
+    } else {
+        0
+    }
+}
+
+#[total]
+fn pick_destination(caster: usize, actor: &Actor, all: &[Actor], hp: &[u32]) -> usize
+    requires { (1 ≤ caster) × (caster ≤ length all.now) × (length hp.now ≡ length all.now) }
+    ensures exact { result ≡ specs.destination caster actor.now all.now hp.now }
+    ensures bound { result ≤ length all.now }
+{
+    let caster_hp = hp[caster - 1];
+    let (manual, fallback) = if caster_hp > 0 && actor.2 != 0 && actor.3 == 2 {
+        let m = manual_target(all, actor.4);
+        let f = if m == 0 {
+            support::lowest(caster, hp)
+        } else {
+            0
+        };
+        (m, f)
+    } else {
+        (0, 0)
+    };
+    let sel = support::select(caster_hp, actor.2, actor.3, caster, manual, fallback);
+    sel.target
+}
+
+#[total]
+fn cast_step(caster: usize, actor: &Actor, all: &[Actor], hp: &mut [u32]) -> Credit
+    requires { (1 ≤ caster) × (caster ≤ length all.now) × (length hp.old ≡ length all.now) }
+    ensures exact { (hp.new, result) ≡ specs.cast caster actor.now all.now hp.old }
+    ensures len { length hp.new ≡ length all.now }
+{
+    let who = pick_destination(caster, actor, all, &*hp);
+    if who == 0 {
+        (actor.9, actor.10, actor.11, actor.8 as u64, 0)
+    } else {
+        let i = who - 1;
+        let before = hp[i];
+        let cap = all[i].1;
+        let h = support::heal(actor.1, actor.5, actor.6, before, cap, actor.7, actor.8);
+        hp[i] = h.after;
+        let recorded = if actor.3 == 2 { who } else { actor.9 };
+        (recorded, h.gain, h.debit, h.credited, h.below_zero)
+    }
+}
+
+#[total]
+fn run_phase(
+    caster: usize,
+    all: &[Actor],
+    rest: &[Actor],
+    hp: &mut [u32],
+    credits: &mut [Credit],
+)
+    requires {
+        (1 ≤ caster)
+            × (caster + length rest.now ≡ length all.now + 1)
+            × (length all.now ≤ 4096)
+            × (length hp.old ≡ length all.now)
+            × (length credits.old ≡ length rest.now)
+    }
+    ensures exact { (hp.new, credits.new) ≡ specs.phase caster all.now rest.now hp.old }
+{
+    if let Some((actor, tail_actors)) = rest.split_first() {
+        if let Some((credit_slot, tail_credits)) = credits.split_first_mut() {
+            *credit_slot = cast_step(caster, actor, all, hp);
+            run_phase(caster + 1, all, tail_actors, hp, tail_credits);
+        }
+    }
+}
+
+#[total]
+pub fn party(actors: &[Actor], hp: &mut [u32], credits: &mut [Credit])
+    requires {
+        (length actors.now ≡ length hp.old)
+            × (length actors.now ≡ length credits.old)
+            × (length actors.now ≤ 4096)
+    }
+    ensures { (hp.new, credits.new) ≡ specs.party actors.now }
+{
+    init_hp(actors, hp);
+    run_phase(1, actors, actors, hp, credits);
+}

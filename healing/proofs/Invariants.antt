@@ -1,0 +1,12 @@
+from Prim.Native.Nat use ℕ
+from Rattle.healing.specs use Actor, Credit
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub init_hp-size : RefValue (List Actor) → MutValue (List ℕ) → ℕ
+init_hp-size actors _ = length actors.now
+
+abbrev pub run_phase-size :
+    ℕ → RefValue (List Actor) → RefValue (List Actor) → MutValue (List ℕ) → MutValue (List Credit) → ℕ
+run_phase-size _ _ rest _ _ = length rest.now

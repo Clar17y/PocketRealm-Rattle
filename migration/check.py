@@ -17,7 +17,7 @@ GROUPS = [
     ("Bounded", "bank", "calculateTurnProgress",
      "Raw fractional carry in successful write proposals, including a newly full bank. See also [signed-time progress](../accrual/README.md)."),
     ("Partial", "raid", "resolveRaidRound",
-     "Checked one-on-one configuration and [two-player potion fallback replay](../support/results/REPORT.md). General raid composition remains open."),
+     "Checked one-on-one configuration with [two-player potion fallback](../support/results/REPORT.md) and [four-player healing](../healing/results/REPORT.md) replays. General raid composition remains open."),
     ("Bounded", "inventory", "getBackpackSlots getInventoryCapacity",
      "Resolved tier, rarity, belt bonus and entitlement. Slot counting is external."),
     ("Bounded", "sales", "calculateSellPrice",
@@ -121,8 +121,6 @@ GROUPS = [
      "Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay."),
     ("Partial", "templates", "mobToTemplateCombatant",
      "Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations."),
-    ("Partial", "support", "resolveSupportiveActions",
-     "Per-caster live-target selection, ordered lowest-HP scan, capped heal and signed threat adjustment. Repeated party updates and potion fallback are replay evidence."),
     ("Bounded", "roulette", "generateSpinResult",
      "One recorded binary64 draw, rounded product with 37 and integer slot."),
     ("Bounded", "roulette", "getNumberColor",
@@ -147,6 +145,8 @@ GROUPS = [
      "Complete ordered updates to seven fields for up to 32 participants using encoded slots, effects and interned action handles. Definition lookup and object identity are replay evidence."),
     ("Bounded", "participants", "DEFEND_FALLBACK",
      "All 112 ASCII bytes across six fields, both zero costs and the exact binary64 damage reduction. Shared object identity is observed in the game."),
+    ("Bounded", "healing", "resolveSupportiveActions",
+     "Ordered updates for up to 4,096 actors, including prior targets, current HP, signed healing and half-point threat. Caller supplies player indices and threat membership."),
 ]
 
 

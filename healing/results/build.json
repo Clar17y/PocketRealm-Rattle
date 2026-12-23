@@ -1,0 +1,26 @@
+{
+  "frozen_commit": "c5a9b9284e22faddbb9b590979ccc691183254a8",
+  "initial_kernel_commit": "802dc6399e3e62de2dee1af7b911d57cc1cc293c",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 492.736,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 444.955,
+  "failed_library_s": 19.83,
+  "failed_library_goal": "max-party test vector bounds",
+  "library_s": 17.1,
+  "tests_s": 23.07,
+  "first_replay_launcher": "Shell syntax error before build",
+  "failed_link_s": 14.1,
+  "failed_link_goal": "overflow_add-i in bench dump",
+  "link_s": 18,
+  "link_peak_kib": 1391920,
+  "action_us": {
+    "library_theorem": 3996775,
+    "test_theorem": 6676884,
+    "replay_theorem": 4921200,
+    "verdict": 5640858
+  },
+  "kernel_sha256": "9d8d3114a254cc78aa14cc297ca5d4bab17b1ff5a113672e448ab49654e956ee",
+  "replay_sha256": "2ee4ac2d49ec7d41b11ef5c19240b331e65eed415330172114f69cccfe31adc8",
+  "binary_sha256": "9c58b46397365a9f13dfc1cec85689b2f23c04016f2a932e99c127d6c11c59a2"
+}
