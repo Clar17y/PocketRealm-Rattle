@@ -1,0 +1,126 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use mul, div, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub rate : ℕ → Float
+rate n = div binary64 (fp n) (fp 100)
+
+abbrev pub roll : Float → ℕ
+roll draw =
+    let r0 = sub binary64 (mul binary64 draw (fp 156)) (fp 100) in
+    let r1 = sub binary64 r0 (fp 15) in
+    let r2 = sub binary64 r1 (fp 8) in
+    let r3 = sub binary64 r2 (fp 8) in
+    let r4 = sub binary64 r3 (fp 4) in
+    let r5 = sub binary64 r4 (fp 6) in
+    let r6 = sub binary64 r5 (fp 5) in
+    let r7 = sub binary64 r6 (fp 3) in
+    let r8 = sub binary64 r7 (fp 4) in
+    let r9 = sub binary64 r8 (fp 1) in
+    cond (lt r0 (fp 0)) 0
+    (cond (lt r1 (fp 0)) 1
+    (cond (lt r2 (fp 0)) 2
+    (cond (lt r3 (fp 0)) 3
+    (cond (lt r4 (fp 0)) 4
+    (cond (lt r5 (fp 0)) 5
+    (cond (lt r6 (fp 0)) 6
+    (cond (lt r7 (fp 0)) 7
+    (cond (lt r8 (fp 0)) 8
+    (cond (lt r9 (fp 0)) 9
+    (10))))))))))
+
+abbrev pub at_key : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+at_key k a b c d e f g h i j =
+    cond (eqb k 1) a
+    (cond (eqb k 2) b
+    (cond (eqb k 3) c
+    (cond (eqb k 4) d
+    (cond (eqb k 5) e
+    (cond (eqb k 6) f
+    (cond (eqb k 7) g
+    (cond (eqb k 8) h
+    (cond (eqb k 9) i
+    (cond (eqb k 10) j
+    (100))))))))))
+
+abbrev pub hp_rate : ℕ → ℕ
+hp_rate k = at_key k 60 80 150 200 80 120 100 110 150 70
+
+abbrev pub accuracy_rate : ℕ → ℕ
+accuracy_rate k = at_key k 80 100 100 100 100 140 80 100 130 100
+
+abbrev pub defence_rate : ℕ → ℕ
+defence_rate k = at_key k 70 50 130 120 80 90 80 100 130 50
+
+abbrev pub magic_defence_rate : ℕ → ℕ
+magic_defence_rate k = at_key k 70 50 130 120 80 90 130 100 130 150
+
+abbrev pub evasion_rate : ℕ → ℕ
+evasion_rate k = at_key k 100 50 100 50 200 100 100 100 130 300
+
+abbrev pub damage_rate : ℕ → ℕ
+damage_rate k = at_key k 70 100 110 130 95 140 80 100 130 60
+
+abbrev pub xp_rate : ℕ → ℕ
+xp_rate k = at_key k 60 90 130 160 120 140 150 130 200 170
+
+abbrev pub drop_rate : ℕ → ℕ
+drop_rate k = at_key k 80 100 120 130 100 120 130 120 200 150
+
+abbrev pub scaled : ℕ → Float → ℕ → ℕ
+scaled raw factor floor = max floor (float_as_unsigned 32 (mul binary64 (fp raw) factor))
+
+abbrev pub stat : ℕ → ℕ → ℕ → ℕ → ℕ
+stat k raw percent floor = cond (eqb k 0) raw (scaled raw (rate percent) floor)
+
+abbrev pub upper : ℕ → ℕ → ℕ → ℕ
+upper k low high = cond (eqb k 0) high (max low high)
+
+abbrev pub magic : ℕ → ℕ → ℕ
+magic k raw = cond (eqb k 7) 1 (cond (eqb k 10) 1 raw)
+
+abbrev pub start : ℕ → ℕ
+start k = cond (eqb k 7) 3 (cond (eqb k 8) 2 (cond (eqb k 10) 2 0))
+
+abbrev pub interval : ℕ → ℕ
+interval k = cond (eqb k 7) 3 (cond (eqb k 8) 4 (cond (eqb k 10) 2 0))
+
+-- Formula codes: 0 minimum, 1 maximum, 2 mean.
+abbrev pub formula : ℕ → ℕ
+formula k = cond (eqb k 8) 1 2
+
+abbrev pub spell_rate : ℕ → ℕ
+spell_rate k = cond (eqb k 7) 120 (cond (eqb k 8) 90 (cond (eqb k 10) 80 0))
+
+abbrev pub base : ℕ → ℕ → ℕ → ℕ
+base kind low high = cond (eqb kind 0) low (cond (eqb kind 1) high ((low + high) / 2))
+
+abbrev pub count : ℕ → ℕ → ℕ
+count first gap = cond (eqb first 0) 0 (cond (eqb gap 0) 0 (cond (ltb 100 first) 0 (1 + (100 - first) / gap)))
+
+abbrev pub position : ℕ → ℕ → ℕ → ℕ
+position first gap i = cond (ltb i (count first gap)) (first + i * gap) 0
+
+abbrev pub due : ℕ → ℕ → ℕ → ℕ
+due first gap q = cond (eqb first 0) 0 (cond (eqb gap 0) 0 (cond (ltb 100 q) 0
+    (cond (ltb q first) 0 (cond (eqb ((q - first) % gap) 0) 1 0))))
+
+abbrev pub find : ℕ → ℕ → List ℕ → ℕ
+find _ _ [] = 0
+find q seen (r ∷ rest) = cond (eqb q r) (seen + 1) (find q (seen + 1) rest)
+
+abbrev pub keep : ℕ → ℕ → ℕ
+keep generated base_index = cond (eqb generated 0) base_index 0
+
+abbrev pub optional : ℕ → Float → Float
+optional flag value = cond (eqb flag 0) (fp 0) value

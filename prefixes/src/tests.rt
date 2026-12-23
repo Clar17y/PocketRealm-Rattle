@@ -1,0 +1,430 @@
+use core::num::casts::FloatCast;
+use super::{Choice, F, Raid, Schedule, Spell, Stats, apply, choose, raid, roll, schedule, spell};
+
+fn f(bits: u64) -> F {
+    F::new(f64::from_bits(bits))
+}
+
+fn num(v: f64) -> F {
+    F::new(v)
+}
+
+fn assert_stats(
+    s: &Stats,
+    hp: u32,
+    accuracy: u32,
+    defence: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    xp: u32,
+    magic: u32,
+    drop_rate_bits: u64,
+) {
+    assert_eq!(s.hp, hp);
+    assert_eq!(s.accuracy, accuracy);
+    assert_eq!(s.defence, defence);
+    assert_eq!(s.magic_defence, magic_defence);
+    assert_eq!(s.evasion, evasion);
+    assert_eq!(s.low, low);
+    assert_eq!(s.high, high);
+    assert_eq!(s.xp, xp);
+    assert_eq!(s.magic, magic);
+    assert_eq!(s.drop_rate.to_bits(), drop_rate_bits);
+}
+
+fn assert_schedule(sc: &Schedule, first: u32, gap: u32, kind: u32, factor_bits: u64) {
+    assert_eq!(sc.first, first);
+    assert_eq!(sc.gap, gap);
+    assert_eq!(sc.kind, kind);
+    assert_eq!(sc.factor.to_bits(), factor_bits);
+}
+
+fn assert_spell(sp: &Spell, count: u32, round: u32, damage: u32) {
+    assert_eq!(sp.count, count);
+    assert_eq!(sp.round, round);
+    assert_eq!(sp.damage, damage);
+}
+
+fn assert_choice(ch: &Choice, generated: u32, index: usize) {
+    assert_eq!(ch.generated, generated);
+    assert_eq!(ch.index, index);
+}
+
+fn assert_roll_cut(k: u32, cut: u64)
+    requires { 1 ≤ cut }
+    requires { cut < 18446744073709551615 }
+    requires { k < 10 }
+{
+    assert_eq!(roll(f(cut - 1)), k);
+    assert_eq!(roll(f(cut)), k + 1);
+    assert_eq!(roll(f(cut + 1)), k + 1);
+}
+
+#[test]
+fn roll_all_adjacent_boundary_bits_and_extremes() {
+    // Exact binary64 transition bit patterns for sequential subtractions
+    // from draw * 156.0: weights [100, 15, 8, 8, 4, 6, 5, 3, 4, 1, 2].
+    // Notably boundaries 4->5 (135/156), 7->8 (149/156) and 9->10 (154/156)
+    // transition 1 ULP below (cum / 156.0) due to binary64 rounding in subtraction.
+
+    // Zero draw and smallest positive subnormal select 0.
+    assert_eq!(roll(num(0.0)), 0);
+    assert_eq!(roll(num(-0.0)), 0);
+    assert_eq!(roll(f(1)), 0);
+
+    assert_roll_cut(0, 0x3fe4_8348_3483_4835);
+    assert_roll_cut(1, 0x3fe7_96f9_6f96_f970);
+    assert_roll_cut(2, 0x3fe9_3b13_b13b_13b1);
+    assert_roll_cut(3, 0x3fea_df2d_f2df_2df3);
+    assert_roll_cut(4, 0x3feb_b13b_13b1_3b13);
+    assert_roll_cut(5, 0x3fec_ec4e_c4ec_4ec5);
+    assert_roll_cut(6, 0x3fed_f2df_2df2_df2e);
+    assert_roll_cut(7, 0x3fee_9069_0690_6906);
+    assert_roll_cut(8, 0x3fef_6276_2762_7627);
+    assert_roll_cut(9, 0x3fef_96f9_6f96_f96f);
+
+    // Verify exact 1 ULP below division quotient on the three shifted boundaries.
+    let d135: u64 = 0x3feb_b13b_13b1_3b14;
+    assert_eq!(num(135.0 / 156.0).to_bits(), d135);
+    assert_eq!(roll(f(d135)), 5);
+    assert_eq!(roll(f(d135 - 1)), 5);
+    assert_eq!(roll(f(d135 - 2)), 4);
+
+    let d149: u64 = 0x3fee_9069_0690_6907;
+    assert_eq!(num(149.0 / 156.0).to_bits(), d149);
+    assert_eq!(roll(f(d149)), 8);
+    assert_eq!(roll(f(d149 - 1)), 8);
+    assert_eq!(roll(f(d149 - 2)), 7);
+
+    let d154: u64 = 0x3fef_96f9_6f96_f970;
+    assert_eq!(num(154.0 / 156.0).to_bits(), d154);
+    assert_eq!(roll(f(d154)), 10);
+    assert_eq!(roll(f(d154 - 1)), 10);
+    assert_eq!(roll(f(d154 - 2)), 9);
+
+    // Highest draw < 1.0, 1.0 itself, and NaN all fall through to last entry (10).
+    assert_eq!(roll(f(0x3fef_ffff_ffff_ffff)), 10);
+    assert_eq!(roll(num(1.0)), 10);
+    assert_eq!(roll(num(f64::NAN)), 10);
+}
+
+#[test]
+fn apply_all_eleven_keys_exact_tables_and_binary64_rounding() {
+    // Baseline stats 100 each (low=100, high=200) across all keys 0..=10.
+    // Also checks magic override only for shaman (7) and spectral (10).
+    assert_stats(&apply(0, 100, 100, 100, 100, 100, 100, 200, 100, 0), 100, 100, 100, 100, 100, 100, 200, 100, 0, num(1.0).to_bits());
+    assert_stats(&apply(1, 100, 100, 100, 100, 100, 100, 200, 100, 0), 60, 80, 70, 70, 100, 70, 140, 60, 0, num(0.8).to_bits());
+    assert_stats(&apply(2, 100, 100, 100, 100, 100, 100, 200, 100, 0), 80, 100, 50, 50, 50, 100, 200, 90, 0, num(1.0).to_bits());
+    assert_stats(&apply(3, 100, 100, 100, 100, 100, 100, 200, 100, 0), 150, 100, 130, 130, 100, 110, 220, 130, 0, num(1.2).to_bits());
+    assert_stats(&apply(4, 100, 100, 100, 100, 100, 100, 200, 100, 0), 200, 100, 120, 120, 50, 130, 260, 160, 0, num(1.3).to_bits());
+    assert_stats(&apply(5, 100, 100, 100, 100, 100, 100, 200, 100, 0), 80, 100, 80, 80, 200, 95, 190, 120, 0, num(1.0).to_bits());
+    assert_stats(&apply(6, 100, 100, 100, 100, 100, 100, 200, 100, 0), 120, 140, 90, 90, 100, 140, 280, 140, 0, num(1.2).to_bits());
+    assert_stats(&apply(7, 100, 100, 100, 100, 100, 100, 200, 100, 0), 100, 80, 80, 130, 100, 80, 160, 150, 1, num(1.3).to_bits());
+    assert_stats(&apply(8, 100, 100, 100, 100, 100, 100, 200, 100, 0), 110, 100, 100, 100, 100, 100, 200, 130, 0, num(1.2).to_bits());
+    assert_stats(&apply(9, 100, 100, 100, 100, 100, 100, 200, 100, 0), 150, 130, 130, 130, 130, 130, 260, 200, 0, num(2.0).to_bits());
+    assert_stats(&apply(10, 100, 100, 100, 100, 100, 100, 200, 100, 0), 70, 100, 50, 150, 300, 60, 120, 170, 1, num(1.5).to_bits());
+
+    // Incoming magic = 1 is preserved for non-shaman/non-spectral prefixes and k = 0.
+    assert_eq!(apply(0, 10, 10, 10, 10, 10, 10, 10, 10, 1).magic, 1);
+    assert_eq!(apply(6, 10, 10, 10, 10, 10, 10, 10, 10, 1).magic, 1);
+    assert_eq!(apply(8, 10, 10, 10, 10, 10, 10, 10, 10, 1).magic, 1);
+
+    // IEEE-754 binary64 floor differences vs exact integer arithmetic:
+    // 90 * (70/100) = 62.99999999999999 -> floor 62 (not 63).
+    // 45 * (140/100) = 62.99999999999999 -> floor 62 (not 63).
+    let weak_fp = apply(1, 10, 10, 90, 90, 10, 90, 170, 10, 0);
+    assert_eq!(weak_fp.defence, 62);
+    assert_eq!(weak_fp.magic_defence, 62);
+    assert_eq!(weak_fp.low, 62);
+    assert_eq!(weak_fp.high, 118);
+
+    let ferocious_fp = apply(6, 10, 45, 10, 10, 10, 45, 85, 45, 0);
+    assert_eq!(ferocious_fp.accuracy, 62);
+    assert_eq!(ferocious_fp.low, 62);
+    assert_eq!(ferocious_fp.high, 118);
+    assert_eq!(ferocious_fp.xp, 62);
+
+    // Swift 0.95 damage multiplier on small values and max stats (1_000_000).
+    let swift_small = apply(5, 1, 1, 1, 1, 1, 1, 2, 1, 0);
+    assert_stats(&swift_small, 1, 1, 0, 0, 2, 1, 1, 1, 0, num(1.0).to_bits());
+
+    let spectral_max = apply(
+        10, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000, 0,
+    );
+    assert_stats(
+        &spectral_max,
+        700_000,
+        1_000_000,
+        500_000,
+        1_500_000,
+        3_000_000,
+        600_000,
+        600_000,
+        1_700_000,
+        1,
+        num(1.5).to_bits(),
+    );
+}
+
+#[test]
+fn apply_zero_stats_inverted_damage_and_unprefixed_identity() {
+    // k = 0 (unprefixed / unknown normalized to 0): leaves zero HP, zero XP,
+    // and inverted damage range (low > high) untouched.
+    let unprefixed = apply(0, 0, 0, 0, 0, 0, 25, 10, 0, 0);
+    assert_stats(&unprefixed, 0, 0, 0, 0, 0, 25, 10, 0, 0, num(1.0).to_bits());
+
+    // Known prefix with all zeros: floors HP, low, high, xp to 1; others stay 0.
+    let prefixed_zeros = apply(1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert_stats(&prefixed_zeros, 1, 0, 0, 0, 0, 1, 1, 1, 0, num(0.8).to_bits());
+
+    // Known prefix with inverted damage range (low=25, high=10):
+    // frail (k=2) has damage_rate=100%, so low=25, raw_high=10 -> high raised to 25.
+    let prefixed_inverted = apply(2, 10, 0, 1, 1, 1, 25, 10, 0, 0);
+    assert_stats(&prefixed_inverted, 8, 0, 0, 0, 0, 25, 25, 1, 0, num(1.0).to_bits());
+}
+
+#[test]
+fn schedule_and_spell_bounds_first_last_out_of_range_and_invalid() {
+    // Only shaman (7), venomous (8), and spectral (10) have nonzero schedules.
+    for k in [0u32, 1, 2, 3, 4, 5, 6, 9] {
+        assert_schedule(&schedule(k), 0, 0, 2, num(0.0).to_bits());
+    }
+    assert_schedule(&schedule(7), 3, 3, 2, num(1.2).to_bits());
+    assert_schedule(&schedule(8), 2, 4, 1, num(0.9).to_bits());
+    assert_schedule(&schedule(10), 2, 2, 2, num(0.8).to_bits());
+
+    // Shaman: starts at 3, every 3 -> 3, 6, ..., 99 (count = 33).
+    assert_spell(&spell(3, 3, 2, 10, 21, num(1.2), 0), 33, 3, 18); // mean floor((10+21)/2)=15, 15*1.2=18
+    assert_spell(&spell(3, 3, 2, 10, 21, num(1.2), 32), 33, 99, 18);
+    // Out-of-range slot still returns exact scaled damage and round 0.
+    assert_spell(&spell(3, 3, 2, 10, 21, num(1.2), 33), 33, 0, 18);
+    assert_spell(&spell(3, 3, 2, 10, 21, num(1.2), 100), 33, 0, 18);
+
+    // Venomous: starts at 2, every 4 -> 2, 6, ..., 98 (count = 25), max * 0.9.
+    assert_spell(&spell(2, 4, 1, 10, 21, num(0.9), 0), 25, 2, 18); // 21 * 0.9 = 18.9 -> 18
+    assert_spell(&spell(2, 4, 1, 10, 21, num(0.9), 24), 25, 98, 18);
+    assert_spell(&spell(2, 4, 1, 10, 21, num(0.9), 25), 25, 0, 18);
+
+    // Spectral: starts at 2, every 2 -> 2, 4, ..., 100 inclusive (count = 50), mean * 0.8.
+    assert_spell(&spell(2, 2, 2, 10, 20, num(0.8), 0), 50, 2, 12);
+    assert_spell(&spell(2, 2, 2, 10, 20, num(0.8), 49), 50, 100, 12);
+    assert_spell(&spell(2, 2, 2, 10, 20, num(0.8), 50), 50, 0, 12);
+
+    // Full 1..=100 coverage: first=1, gap=1 -> count=100, slot 0->1, slot 99->100, slot 100->0.
+    assert_spell(&spell(1, 1, 0, 7, 20, num(1.0), 0), 100, 1, 7);
+    assert_spell(&spell(1, 1, 0, 7, 20, num(1.0), 99), 100, 100, 7);
+    assert_spell(&spell(1, 1, 0, 7, 20, num(1.0), 100), 100, 0, 7);
+
+    // Exact round 100 start -> single spell at round 100; start 101 -> none.
+    assert_spell(&spell(100, 1_000_000, 0, 0, 0, num(0.0), 0), 1, 100, 1);
+    assert_spell(&spell(100, 1_000_000, 0, 0, 0, num(0.0), 1), 1, 0, 1);
+    assert_spell(&spell(101, 1, 0, 5, 10, num(1.0), 0), 0, 0, 5);
+
+    // Invalid schedules (first == 0 or gap == 0) emit 0 count and 0 round, still compute damage.
+    assert_spell(&spell(0, 3, 1, 4, 9, num(2.0), 0), 0, 0, 18);
+    assert_spell(&spell(3, 0, 1, 4, 9, num(2.0), 0), 0, 0, 18);
+    assert_spell(&spell(0, 0, 2, 0, 0, num(0.0), 0), 0, 0, 1);
+
+    // Large bounds: low = high = 3_000_000, factor = 10.0 -> 30_000_000.
+    assert_spell(&spell(1, 1_000_000, 2, 3_000_000, 3_000_000, num(10.0), 0), 1, 1, 30_000_000);
+}
+
+#[test]
+fn choose_collision_precedence_duplicates_placeholders_and_bounds() {
+    // Base rounds with zero placeholders (invalid rounds) and duplicates.
+    let rounds = [0u32, 3, 5, 3, 6, 0, 100, 102];
+
+    // Shaman schedule (first=3, gap=3): due at 3, 6, ..., 99.
+    // Round 3: generated wins over base duplicate at position 2!
+    assert_choice(&choose(3, 3, 3, &rounds), 1, 0);
+    // Round 6: generated wins over base at position 5!
+    assert_choice(&choose(3, 3, 6, &rounds), 1, 0);
+    // Round 99: generated due even with no base match.
+    assert_choice(&choose(3, 3, 99, &rounds), 1, 0);
+    // Round 5: not generated -> picks base position 3.
+    assert_choice(&choose(3, 3, 5, &rounds), 0, 3);
+    // Round 100: not generated (99 was last) -> picks base position 7.
+    assert_choice(&choose(3, 3, 100, &rounds), 0, 7);
+    // Round 102: > 100 so never generated even though (102-3)%3 == 0 -> picks base position 8!
+    assert_choice(&choose(3, 3, 102, &rounds), 0, 8);
+    // Round 1: < first (3), no base match -> (0, 0).
+    assert_choice(&choose(3, 3, 1, &rounds), 0, 0);
+
+    // Spectral schedule (first=2, gap=2): round 100 inclusive wins over base position 7!
+    assert_choice(&choose(2, 2, 100, &rounds), 1, 0);
+    // Round 102 > 100 -> base position 8 wins.
+    assert_choice(&choose(2, 2, 102, &rounds), 0, 8);
+
+    // Invalid schedule (first=0 or gap=0): base first duplicate wins (position 2, not 4).
+    assert_choice(&choose(0, 3, 3, &rounds), 0, 2);
+    assert_choice(&choose(3, 0, 3, &rounds), 0, 2);
+
+    // Empty slice: generated still fires on due rounds, returns 0 otherwise.
+    let empty: [u32; 0] = [];
+    assert_choice(&choose(3, 3, 3, &empty), 1, 0);
+    assert_choice(&choose(3, 3, 4, &empty), 0, 0);
+
+    // Large boundary query q = 1_000_000 and large first/gap.
+    let big_rounds = [0u32, 1_000_000];
+    assert_choice(&choose(1_000_000, 1_000_000, 1_000_000, &big_rounds), 0, 2);
+}
+
+#[test]
+fn raid_mapping_constants_and_optional_crit_presence_vs_zero() {
+    // Present explicit zero crit chance and crit multiplier vs absent fields.
+    let explicit_zero: Raid = raid(
+        250,
+        80,
+        40,
+        65,
+        120,
+        15,
+        30,
+        1,
+        1,
+        num(0.0),
+        1,
+        num(0.0),
+    );
+    assert_eq!(explicit_zero.hp, 250);
+    assert_eq!(explicit_zero.cap, 250);
+    assert_eq!(explicit_zero.stat_hp, 250);
+    assert_eq!(explicit_zero.stat_cap, 250);
+    assert_eq!(explicit_zero.attack, 80);
+    assert_eq!(explicit_zero.accuracy, 80);
+    assert_eq!(explicit_zero.defence, 40);
+    assert_eq!(explicit_zero.magic_defence, 65);
+    assert_eq!(explicit_zero.dodge, 0);
+    assert_eq!(explicit_zero.evasion, 120);
+    assert_eq!(explicit_zero.low, 15);
+    assert_eq!(explicit_zero.high, 30);
+    assert_eq!(explicit_zero.speed, 10);
+    assert_eq!(explicit_zero.magic, 1);
+    assert_eq!(explicit_zero.has_chance, 1);
+    assert_eq!(explicit_zero.has_damage, 1);
+    assert_eq!(explicit_zero.chance.to_bits(), num(0.0).to_bits());
+    assert_eq!(explicit_zero.crit_damage.to_bits(), num(0.0).to_bits());
+
+    // Absent flags force +0.0 even when underlying float payload is non-zero or -0.0.
+    let absent: Raid = raid(
+        3_000_000,
+        3_000_000,
+        0,
+        3_000_000,
+        3_000_000,
+        3_000_000,
+        3_000_000,
+        0,
+        0,
+        num(-0.0),
+        0,
+        num(-10.0),
+    );
+    assert_eq!(absent.hp, 3_000_000);
+    assert_eq!(absent.cap, 3_000_000);
+    assert_eq!(absent.stat_hp, 3_000_000);
+    assert_eq!(absent.stat_cap, 3_000_000);
+    assert_eq!(absent.attack, 3_000_000);
+    assert_eq!(absent.accuracy, 3_000_000);
+    assert_eq!(absent.dodge, 0);
+    assert_eq!(absent.speed, 10);
+    assert_eq!(absent.has_chance, 0);
+    assert_eq!(absent.has_damage, 0);
+    assert_eq!(absent.chance.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(absent.crit_damage.to_bits(), 0x0000_0000_0000_0000);
+
+    // Mixed presence with negative and positive finite values in [-10, 10],
+    // plus one-enabled / one-disabled combinations.
+    let mixed: Raid = raid(10, 20, 30, 40, 50, 5, 9, 0, 1, num(0.25), 1, num(-1.5));
+    assert_eq!(mixed.has_chance, 1);
+    assert_eq!(mixed.has_damage, 1);
+    assert_eq!(mixed.chance.to_bits(), num(0.25).to_bits());
+    assert_eq!(mixed.crit_damage.to_bits(), num(-1.5).to_bits());
+
+    let chance_only: Raid = raid(10, 20, 30, 40, 50, 5, 9, 0, 1, num(0.5), 0, num(2.0));
+    assert_eq!(chance_only.has_chance, 1);
+    assert_eq!(chance_only.has_damage, 0);
+    assert_eq!(chance_only.chance.to_bits(), num(0.5).to_bits());
+    assert_eq!(chance_only.crit_damage.to_bits(), 0x0000_0000_0000_0000);
+
+    let damage_only: Raid = raid(10, 20, 30, 40, 50, 5, 9, 0, 0, num(0.5), 1, num(2.0));
+    assert_eq!(damage_only.has_chance, 0);
+    assert_eq!(damage_only.has_damage, 1);
+    assert_eq!(damage_only.chance.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(damage_only.crit_damage.to_bits(), num(2.0).to_bits());
+}
+
+#[test]
+fn coupled_full_pipeline_and_caller_order_difference() {
+    // Roll spectral (k = 10) right at boundary 9->10.
+    let k = roll(f(0x3fef_96f9_6f96_f96f));
+    assert_eq!(k, 10);
+
+    // Apply spectral to a physical mob template.
+    let s = apply(k, 200, 100, 80, 60, 50, 20, 40, 150, 0);
+    assert_stats(&s, 140, 100, 40, 90, 150, 12, 24, 255, 1, num(1.5).to_bits());
+    assert_eq!(s.low, 12);
+    assert_eq!(s.high, 24);
+
+    // Build spectral schedule and spell using SCALED damage bounds (12..24).
+    let sc = schedule(k);
+    assert_schedule(&sc, 2, 2, 2, num(0.8).to_bits());
+    // Mean of (12, 24) = 18; 18 * 0.8 = 14.4 -> 14.
+    let first_sp = spell(sc.first, sc.gap, sc.kind, s.low, s.high, sc.factor, 0);
+    let last_sp = spell(sc.first, sc.gap, sc.kind, s.low, s.high, sc.factor, 49);
+    let past_sp = spell(sc.first, sc.gap, sc.kind, s.low, s.high, sc.factor, 50);
+    assert_spell(&first_sp, 50, 2, 14);
+    assert_spell(&last_sp, 50, 100, 14);
+    assert_spell(&past_sp, 50, 0, 14);
+
+    // Resolve round choices against base actions [0, 2, 3, 3, 100].
+    let base_rounds = [0u32, 2, 3, 3, 100];
+    assert_choice(&choose(sc.first, sc.gap, 2, &base_rounds), 1, 0);
+    assert_choice(&choose(sc.first, sc.gap, 3, &base_rounds), 0, 3);
+    assert_choice(&choose(sc.first, sc.gap, 100, &base_rounds), 1, 0);
+
+    // Project prefixed stats into raid encounter.
+    let r = raid(
+        s.hp,
+        s.accuracy,
+        s.defence,
+        s.magic_defence,
+        s.evasion,
+        s.low,
+        s.high,
+        s.magic,
+        1,
+        num(0.15),
+        1,
+        num(1.75),
+    );
+    assert_eq!(r.hp, 140);
+    assert_eq!(r.cap, 140);
+    assert_eq!(r.stat_hp, 140);
+    assert_eq!(r.stat_cap, 140);
+    assert_eq!(r.attack, 100);
+    assert_eq!(r.accuracy, 100);
+    assert_eq!(r.defence, 40);
+    assert_eq!(r.magic_defence, 90);
+    assert_eq!(r.dodge, 0);
+    assert_eq!(r.evasion, 150);
+    assert_eq!(r.low, 12);
+    assert_eq!(r.high, 24);
+    assert_eq!(r.speed, 10);
+    assert_eq!(r.magic, 1);
+    assert_eq!(r.chance.to_bits(), num(0.15).to_bits());
+    assert_eq!(r.crit_damage.to_bits(), num(1.75).to_bits());
+
+    // The event rounds these two exact positive halves up. Weak floors.
+    let event_hp: u32 = FloatCast::cast(num(85.0) * num(1.5) + num(0.5));
+    assert_eq!(event_hp, 128);
+    let direct = apply(1, event_hp, 40, 10, 4, 1, 8, 20, 25, 0);
+    let room = apply(1, 85, 40, 10, 4, 1, 5, 13, 25, 0);
+    assert_eq!(room.hp, 51);
+    let room_hp: F = FloatCast::cast(room.hp);
+    let boosted: u32 = FloatCast::cast(room_hp * num(1.5) + num(0.5));
+    assert_eq!(direct.hp, 76);
+    assert_eq!(boosted, 77);
+}

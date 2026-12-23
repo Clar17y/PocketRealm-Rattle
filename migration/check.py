@@ -111,6 +111,20 @@ GROUPS = [
      "Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers."),
     ("Partial", "spawns", "filterAndWeightMobsByTier",
      "Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay."),
+    ("Bounded", "prefixes", "rollMobPrefix",
+     "One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback."),
+    ("Partial", "prefixes", "applyMobPrefix",
+     "Exact numeric stat fields and first spell per queried round. String resolution, list sorting and assembly are compared by replay."),
+    ("Bounded", "prefixes", "generatePrefixSpells",
+     "Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof."),
+    ("Bounded", "prefixes", "buildEncounterRaidMob",
+     "Numeric combat fields and optional critical values. The fixture checks IDs, role, template identity and initial effects."),
+    ("Partial", "templates", "mobToTemplate",
+     "ASCII conversion, rotation length, cycle index and first matching position. Slot construction and string assembly use replay."),
+    ("Partial", "templates", "buildMobActionDefinitions",
+     "Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay."),
+    ("Partial", "templates", "mobToTemplateCombatant",
+     "Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations."),
 ]
 
 

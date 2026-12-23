@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.templates.crate.given use first-given, last-given, rotation-given
+from Rattle.templates.specs use
+    first as spec_first,
+    largest as spec_largest,
+    last as spec_last,
+    length_of as spec_length_of
+from native.List use length
+from std.Bool use cond, false
+from std.Path use ◌≡◌
+
+abbrev pub rotation {𝓁} : rotation-given {𝓁, _}
+rotation = record {
+  loop-r = λ now.
+    (cond now.nonempty (spec_largest now.best now.r-iterator) (spec_length_of now.r-iterator)
+      ≡ spec_length_of now.rounds.now)
+    × (now.nonempty ≡ false → now.best ≡ 0);
+}
+
+abbrev pub first {𝓁} : first-given {𝓁, _}
+first = record {
+  loop-r = λ now.
+    (spec_first now.q now.seen now.r-iterator ≡ spec_first now.q 0 now.rounds.now)
+    × (now.seen + length now.r-iterator ≡ length now.rounds.now);
+}
+
+abbrev pub last {𝓁} : last-given {𝓁, _}
+last = record {
+  loop-k = λ now.
+    (spec_last now.key now.seen now.found now.k-iterator ≡ spec_last now.key 0 0 now.keys.now)
+    × (now.seen + length now.k-iterator ≡ length now.keys.now)
+    × (now.found ≤ now.seen);
+}

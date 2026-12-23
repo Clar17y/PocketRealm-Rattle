@@ -1,0 +1,536 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Stats {
+    pub hp: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub evasion: u32,
+    pub low: u32,
+    pub high: u32,
+    pub xp: u32,
+    pub magic: u32,
+    pub drop_rate: F,
+}
+
+#[derive(Drop)]
+pub struct Schedule {
+    pub first: u32,
+    pub gap: u32,
+    pub kind: u32,
+    pub factor: F,
+}
+
+#[derive(Drop)]
+pub struct Spell {
+    pub count: u32,
+    pub round: u32,
+    pub damage: u32,
+}
+
+#[derive(Drop)]
+pub struct Choice {
+    pub generated: u32,
+    pub index: usize,
+}
+
+#[derive(Drop)]
+pub struct Raid {
+    pub hp: u32,
+    pub cap: u32,
+    pub stat_hp: u32,
+    pub stat_cap: u32,
+    pub attack: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub dodge: u32,
+    pub evasion: u32,
+    pub low: u32,
+    pub high: u32,
+    pub speed: u32,
+    pub magic: u32,
+    pub has_chance: u32,
+    pub has_damage: u32,
+    pub chance: F,
+    pub crit_damage: F,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn rate(n: u32) -> F
+    ensures exact { result ≡ specs.rate n }
+{
+    fp(n) / fp(100)
+}
+
+#[total]
+fn at_key(
+    k: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    e: u32,
+    f: u32,
+    g: u32,
+    h: u32,
+    i: u32,
+    j: u32,
+) -> u32
+    ensures exact { result ≡ specs.at_key k a b c d e f g h i j }
+{
+    if k == 1 {
+        a
+    } else if k == 2 {
+        b
+    } else if k == 3 {
+        c
+    } else if k == 4 {
+        d
+    } else if k == 5 {
+        e
+    } else if k == 6 {
+        f
+    } else if k == 7 {
+        g
+    } else if k == 8 {
+        h
+    } else if k == 9 {
+        i
+    } else if k == 10 {
+        j
+    } else {
+        100
+    }
+}
+
+#[total]
+fn scaled(raw: u32, factor: F, floor: u32) -> u32
+    ensures exact { result ≡ specs.scaled raw factor floor }
+    ensures floor_bound { floor ≤ result }
+{
+    let product: F = fp(raw) * factor;
+    let truncated: u32 = FloatCast::cast(product);
+    floor.max(truncated)
+}
+
+#[total]
+fn compute_stat(k: u32, raw: u32, percent: u32, floor: u32) -> u32
+    ensures exact { result ≡ specs.stat k raw percent floor }
+{
+    if k == 0 {
+        raw
+    } else {
+        scaled(raw, rate(percent), floor)
+    }
+}
+
+#[total]
+fn compute_upper(k: u32, low: u32, high: u32) -> u32
+    ensures exact { result ≡ specs.upper k low high }
+    ensures ordered { 0 < k → low ≤ result }
+{
+    if k == 0 {
+        high
+    } else {
+        low.max(high)
+    }
+}
+
+#[total]
+fn compute_magic(k: u32, raw: u32) -> u32
+    ensures exact { result ≡ specs.magic k raw }
+    ensures bound { raw ≤ 1 → result ≤ 1 }
+{
+    if k == 7 {
+        1
+    } else if k == 10 {
+        1
+    } else {
+        raw
+    }
+}
+
+#[total]
+fn compute_start(k: u32) -> u32
+    ensures exact { result ≡ specs.start k }
+    ensures bound { result ≤ 1000000 }
+{
+    if k == 7 {
+        3
+    } else if k == 8 {
+        2
+    } else if k == 10 {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_interval(k: u32) -> u32
+    ensures exact { result ≡ specs.interval k }
+    ensures bound { result ≤ 1000000 }
+{
+    if k == 7 {
+        3
+    } else if k == 8 {
+        4
+    } else if k == 10 {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_formula(k: u32) -> u32
+    ensures exact { result ≡ specs.formula k }
+    ensures bound { result ≤ 2 }
+{
+    if k == 8 { 1 } else { 2 }
+}
+
+#[total]
+fn compute_spell_rate(k: u32) -> u32
+    ensures exact { result ≡ specs.spell_rate k }
+{
+    if k == 7 {
+        120
+    } else if k == 8 {
+        90
+    } else if k == 10 {
+        80
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_base(kind: u32, low: u32, high: u32) -> u32
+    requires low_bounds { low ≤ 3000000 }
+    requires high_bounds { high ≤ 3000000 }
+    ensures exact { result ≡ specs.base kind low high }
+{
+    if kind == 0 {
+        low
+    } else if kind == 1 {
+        high
+    } else {
+        (low + high) / 2
+    }
+}
+
+#[total]
+fn compute_count(first: u32, gap: u32) -> u32
+    ensures exact { result ≡ specs.count first gap }
+{
+    if first == 0 {
+        0
+    } else if gap == 0 {
+        0
+    } else if 100 < first {
+        0
+    } else {
+        1 + (100 - first) / gap
+    }
+}
+
+#[total]
+fn compute_position(first: u32, gap: u32, i: u32, cnt: u32) -> u32
+    requires first_bounds { first ≤ 1000000 }
+    requires gap_bounds { gap ≤ 1000000 }
+    requires i_bounds { i ≤ 100 }
+    requires cnt_exact { cnt ≡ specs.count first gap }
+    ensures exact { result ≡ specs.position first gap i }
+{
+    if i < cnt {
+        prove! { i * gap ≤ 100000000 };
+        first + i * gap
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_due(first: u32, gap: u32, q: u32) -> u32
+    ensures exact { result ≡ specs.due first gap q }
+    ensures bound { result ≤ 1 }
+{
+    if first == 0 {
+        0
+    } else if gap == 0 {
+        0
+    } else if 100 < q {
+        0
+    } else if q < first {
+        0
+    } else if (q - first) % gap == 0 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn find_round(q: u32, rounds: &[u32]) -> usize
+    ensures exact { result ≡ specs.find q 0 rounds.now }
+    ensures bound { result ≤ length rounds.now }
+{
+    let mut seen: usize = 0;
+    for &r in rounds {
+        if q == r {
+            return seen + 1;
+        }
+        seen += 1;
+    }
+    0
+}
+
+#[total]
+fn optional_float(flag: u32, value: F) -> F
+    ensures exact { result ≡ specs.optional flag value }
+    ensures disabled { flag ≡ 0 → result ≡ specs.fp 0 }
+{
+    if flag == 0 { fp(0) } else { value }
+}
+
+#[total]
+pub fn roll(draw: F) -> u32
+    ensures exact { result ≡ specs.roll draw }
+    ensures bound { result ≤ 10 }
+{
+    let zero: F = fp(0);
+    let r0: F = draw * fp(156) - fp(100);
+    let r1: F = r0 - fp(15);
+    let r2: F = r1 - fp(8);
+    let r3: F = r2 - fp(8);
+    let r4: F = r3 - fp(4);
+    let r5: F = r4 - fp(6);
+    let r6: F = r5 - fp(5);
+    let r7: F = r6 - fp(3);
+    let r8: F = r7 - fp(4);
+    let r9: F = r8 - fp(1);
+    if r0 < zero {
+        0
+    } else if r1 < zero {
+        1
+    } else if r2 < zero {
+        2
+    } else if r3 < zero {
+        3
+    } else if r4 < zero {
+        4
+    } else if r5 < zero {
+        5
+    } else if r6 < zero {
+        6
+    } else if r7 < zero {
+        7
+    } else if r8 < zero {
+        8
+    } else if r9 < zero {
+        9
+    } else {
+        10
+    }
+}
+
+#[total]
+pub fn apply(
+    k: u32,
+    hp: u32,
+    accuracy: u32,
+    defence: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    xp: u32,
+    magic: u32,
+) -> Stats
+    ensures hp { result.hp ≡ specs.stat k hp (specs.hp_rate k) 1 }
+    ensures accuracy { result.accuracy ≡ specs.stat k accuracy (specs.accuracy_rate k) 0 }
+    ensures defence { result.defence ≡ specs.stat k defence (specs.defence_rate k) 0 }
+    ensures magic_defence { result.magic_defence ≡ specs.stat k magic_defence (specs.magic_defence_rate k) 0 }
+    ensures evasion { result.evasion ≡ specs.stat k evasion (specs.evasion_rate k) 0 }
+    ensures low { result.low ≡ specs.stat k low (specs.damage_rate k) 1 }
+    ensures high { result.high ≡ specs.upper k result.low (specs.stat k high (specs.damage_rate k) 1) }
+    ensures xp { result.xp ≡ specs.stat k xp (specs.xp_rate k) 1 }
+    ensures magic { result.magic ≡ specs.magic k magic }
+    ensures magic_bound { magic ≤ 1 → result.magic ≤ 1 }
+    ensures drop_rate { result.drop_rate ≡ specs.rate (specs.drop_rate k) }
+{
+    let hp_out = compute_stat(k, hp, at_key(k, 60, 80, 150, 200, 80, 120, 100, 110, 150, 70), 1);
+    let accuracy_out = compute_stat(k, accuracy, at_key(k, 80, 100, 100, 100, 100, 140, 80, 100, 130, 100), 0);
+    let defence_out = compute_stat(k, defence, at_key(k, 70, 50, 130, 120, 80, 90, 80, 100, 130, 50), 0);
+    let magic_defence_out = compute_stat(k, magic_defence, at_key(k, 70, 50, 130, 120, 80, 90, 130, 100, 130, 150), 0);
+    let evasion_out = compute_stat(k, evasion, at_key(k, 100, 50, 100, 50, 200, 100, 100, 100, 130, 300), 0);
+    let dmg_pct = at_key(k, 70, 100, 110, 130, 95, 140, 80, 100, 130, 60);
+    let low_out = compute_stat(k, low, dmg_pct, 1);
+    let raw_high = compute_stat(k, high, dmg_pct, 1);
+    let high_out = compute_upper(k, low_out, raw_high);
+    let xp_out = compute_stat(k, xp, at_key(k, 60, 90, 130, 160, 120, 140, 150, 130, 200, 170), 1);
+    let magic_out = compute_magic(k, magic);
+    let drop_rate = rate(at_key(k, 80, 100, 120, 130, 100, 120, 130, 120, 200, 150));
+
+    Stats {
+        hp: hp_out,
+        accuracy: accuracy_out,
+        defence: defence_out,
+        magic_defence: magic_defence_out,
+        evasion: evasion_out,
+        low: low_out,
+        high: high_out,
+        xp: xp_out,
+        magic: magic_out,
+        drop_rate,
+    }
+}
+
+#[total]
+pub fn schedule(k: u32) -> Schedule
+    ensures first { result.first ≡ specs.start k }
+    ensures gap { result.gap ≡ specs.interval k }
+    ensures kind { result.kind ≡ specs.formula k }
+    ensures factor { result.factor ≡ specs.rate (specs.spell_rate k) }
+    ensures first_bound { result.first ≤ 1000000 }
+    ensures gap_bound { result.gap ≤ 1000000 }
+    ensures kind_bound { result.kind ≤ 2 }
+{
+    let first = compute_start(k);
+    let gap = compute_interval(k);
+    let kind = compute_formula(k);
+    let factor = rate(compute_spell_rate(k));
+
+    Schedule {
+        first,
+        gap,
+        kind,
+        factor,
+    }
+}
+
+#[total]
+pub fn spell(
+    first: u32,
+    gap: u32,
+    kind: u32,
+    low: u32,
+    high: u32,
+    factor: F,
+    i: u32,
+) -> Spell
+    requires first_bounds { first ≤ 1000000 }
+    requires gap_bounds { gap ≤ 1000000 }
+    requires low_bounds { low ≤ 3000000 }
+    requires high_bounds { high ≤ 3000000 }
+    requires i_bounds { i ≤ 100 }
+    ensures count { result.count ≡ specs.count first gap }
+    ensures round { result.round ≡ specs.position first gap i }
+    ensures damage { result.damage ≡ specs.scaled (specs.base kind low high) factor 1 }
+    ensures damage_min { 1 ≤ result.damage }
+{
+    let count = compute_count(first, gap);
+    let round = compute_position(first, gap, i, count);
+    let base_damage = compute_base(kind, low, high);
+    let damage = scaled(base_damage, factor, 1);
+
+    Spell {
+        count,
+        round,
+        damage,
+    }
+}
+
+#[total]
+pub fn choose(first: u32, gap: u32, q: u32, rounds: &[u32]) -> Choice
+    ensures generated { result.generated ≡ specs.due first gap q }
+    ensures generated_bound { result.generated ≤ 1 }
+    ensures index { result.index ≡ specs.keep result.generated (specs.find q 0 rounds.now) }
+    ensures index_bound { result.index ≤ length rounds.now }
+{
+    let generated = compute_due(first, gap, q);
+    let index = if generated == 0 {
+        find_round(q, rounds)
+    } else {
+        0
+    };
+
+    Choice { generated, index }
+}
+
+#[total]
+pub fn raid(
+    hp: u32,
+    accuracy: u32,
+    defence: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    magic: u32,
+    has_chance: u32,
+    chance: F,
+    has_damage: u32,
+    crit_multiplier: F,
+) -> Raid
+    ensures hp { result.hp ≡ hp }
+    ensures cap { result.cap ≡ hp }
+    ensures stat_hp { result.stat_hp ≡ hp }
+    ensures stat_cap { result.stat_cap ≡ hp }
+    ensures attack { result.attack ≡ accuracy }
+    ensures accuracy { result.accuracy ≡ accuracy }
+    ensures defence { result.defence ≡ defence }
+    ensures magic_defence { result.magic_defence ≡ magic_defence }
+    ensures dodge { result.dodge ≡ 0 }
+    ensures evasion { result.evasion ≡ evasion }
+    ensures low { result.low ≡ low }
+    ensures high { result.high ≡ high }
+    ensures speed { result.speed ≡ 10 }
+    ensures magic { result.magic ≡ magic }
+    ensures has_chance { result.has_chance ≡ has_chance }
+    ensures has_damage { result.has_damage ≡ has_damage }
+    ensures chance { result.chance ≡ specs.optional has_chance chance }
+    ensures crit_damage { result.crit_damage ≡ specs.optional has_damage crit_multiplier }
+    ensures chance_disabled { has_chance ≡ 0 → result.chance ≡ specs.fp 0 }
+    ensures crit_damage_disabled { has_damage ≡ 0 → result.crit_damage ≡ specs.fp 0 }
+{
+    let chance_out = optional_float(has_chance, chance);
+    let crit_damage_out = optional_float(has_damage, crit_multiplier);
+
+    Raid {
+        hp,
+        cap: hp,
+        stat_hp: hp,
+        stat_cap: hp,
+        attack: accuracy,
+        accuracy,
+        defence,
+        magic_defence,
+        dodge: 0,
+        evasion,
+        low,
+        high,
+        speed: 10,
+        magic,
+        has_chance,
+        has_damage,
+        chance: chance_out,
+        crit_damage: crit_damage_out,
+    }
+}

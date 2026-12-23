@@ -1,0 +1,367 @@
+//! Replay and benchmark adapter for monster prefixes, spells and raid stats.
+use prefixes::{apply, choose, raid, roll, schedule, spell, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 100_000;
+const MAX_BASE_STAT: u32 = 1_000_000;
+const MAX_SCALED_STAT: u32 = 3_000_000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
+
+#[derive(Drop)]
+struct StatsRequest {
+    draw: F,
+    hp: u32,
+    accuracy: u32,
+    defence: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    xp: u32,
+    magic: u32,
+}
+
+#[derive(Drop)]
+struct StatsOutcome {
+    k: u32,
+    hp: u32,
+    accuracy: u32,
+    defence: u32,
+    magic_defence: u32,
+    evasion: u32,
+    low: u32,
+    high: u32,
+    xp: u32,
+    magic: u32,
+    drop_rate: F,
+    spell_count: u32,
+    first_round: u32,
+    last_round: u32,
+    spell_damage: u32,
+}
+
+fn bits(x: F) -> u64 {
+    let raw = x.to_bits();
+    if (raw & ABS_MASK) == 0 { 0 } else { raw }
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let v = raw.parse::<u32>().unwrap();
+    assert!(v <= max);
+    v
+}
+
+fn parse_unit_draw(raw: &str) -> F {
+    let raw_bits = raw.parse::<u64>().unwrap();
+    let norm = if (raw_bits & ABS_MASK) == 0 { 0 } else { raw_bits };
+    assert!(norm < ONE_BITS);
+    F::new(f64::from_bits(norm))
+}
+
+fn parse_nonneg_float(raw: &str, limit: f64) -> F {
+    let raw_bits = raw.parse::<u64>().unwrap();
+    let norm = if (raw_bits & ABS_MASK) == 0 { 0 } else { raw_bits };
+    assert!(norm <= limit.to_bits());
+    F::new(f64::from_bits(norm))
+}
+
+fn parse_signed_float(raw: &str, limit: f64) -> F {
+    let raw_bits = raw.parse::<u64>().unwrap();
+    let abs = raw_bits & ABS_MASK;
+    assert!(abs <= limit.to_bits());
+    F::new(f64::from_bits(if abs == 0 { 0 } else { raw_bits }))
+}
+
+fn parse_stats(id: usize, line: &str) -> StatsRequest {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let draw = parse_unit_draw(fields.next().unwrap());
+    let hp = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let accuracy = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let defence = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let magic_defence = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let evasion = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let low = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let high = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let xp = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+    let magic = parse_u32(fields.next().unwrap(), 1);
+    assert!(fields.next().is_none());
+    StatsRequest {
+        draw,
+        hp,
+        accuracy,
+        defence,
+        magic_defence,
+        evasion,
+        low,
+        high,
+        xp,
+        magic,
+    }
+}
+
+fn compute_stats(row: &StatsRequest) -> StatsOutcome {
+    let k = roll(row.draw);
+    let s = apply(
+        k,
+        row.hp,
+        row.accuracy,
+        row.defence,
+        row.magic_defence,
+        row.evasion,
+        row.low,
+        row.high,
+        row.xp,
+        row.magic,
+    );
+    let sc = schedule(k);
+    assert!(s.low <= MAX_SCALED_STAT && s.high <= MAX_SCALED_STAT);
+    let first_spell = spell(sc.first, sc.gap, sc.kind, s.low, s.high, sc.factor, 0);
+    let mut first_round = 0u32;
+    let mut last_round = 0u32;
+    let mut spell_damage = 0u32;
+    if first_spell.count > 0 {
+        assert!(first_spell.count <= 100);
+        let last_spell = spell(
+            sc.first,
+            sc.gap,
+            sc.kind,
+            s.low,
+            s.high,
+            sc.factor,
+            first_spell.count - 1,
+        );
+        first_round = first_spell.round;
+        last_round = last_spell.round;
+        spell_damage = first_spell.damage;
+    }
+    StatsOutcome {
+        k,
+        hp: s.hp,
+        accuracy: s.accuracy,
+        defence: s.defence,
+        magic_defence: s.magic_defence,
+        evasion: s.evasion,
+        low: s.low,
+        high: s.high,
+        xp: s.xp,
+        magic: s.magic,
+        drop_rate: s.drop_rate,
+        spell_count: first_spell.count,
+        first_round,
+        last_round,
+        spell_damage,
+    }
+}
+
+fn write_stats_row<W: Write>(out: &mut W, id: usize, r: &StatsOutcome) -> io::Result<()> {
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.k, r.hp, r.accuracy, r.defence, r.magic_defence, r.evasion, r.low, r.high, r.xp, r.magic
+    )?;
+    writeln!(
+        out,
+        "\t{}\t{}\t{}\t{}\t{}",
+        bits(r.drop_rate), r.spell_count, r.first_round, r.last_round, r.spell_damage
+    )
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut rounds: Vec<u32> = Vec::new();
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "stats" {
+            let req = parse_stats(id, &line);
+            let res = compute_stats(&req);
+            write_stats_row(&mut out, id, &res)?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "spell" => {
+                let first = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+                let gap = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+                let kind = parse_u32(fields.next().unwrap(), 2);
+                let low = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let high = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let factor = parse_nonneg_float(fields.next().unwrap(), 10.0);
+                let index = parse_u32(fields.next().unwrap(), 100);
+                assert!(fields.next().is_none());
+                let sp = spell(first, gap, kind, low, high, factor, index);
+                let damage = if sp.round == 0 { 0 } else { sp.damage };
+                writeln!(out, "{}\t{}\t{}\t{}", id, sp.count, sp.round, damage)?;
+            }
+            "query" => {
+                let k = parse_u32(fields.next().unwrap(), 10);
+                let round = parse_u32(fields.next().unwrap(), MAX_BASE_STAT);
+                assert!(round > 0);
+                let n = fields.next().unwrap().parse::<usize>().unwrap();
+                rounds.clear();
+                for _ in 0..n {
+                    let r = fields.next().unwrap().parse::<u32>().unwrap();
+                    rounds.push(r);
+                }
+                assert!(fields.next().is_none());
+                let sc = schedule(k);
+                let ch = choose(sc.first, sc.gap, round, &rounds);
+                writeln!(out, "{}\t{}\t{}", id, ch.generated, ch.index)?;
+            }
+            "raid" => {
+                let hp = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let acc = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let defence = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let magic_defence = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let evasion = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let low = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let high = parse_u32(fields.next().unwrap(), MAX_SCALED_STAT);
+                let magic = parse_u32(fields.next().unwrap(), 1);
+                let has_chance = parse_u32(fields.next().unwrap(), 1);
+                let chance = parse_signed_float(fields.next().unwrap(), 10.0);
+                let has_damage = parse_u32(fields.next().unwrap(), 1);
+                let multiplier = parse_signed_float(fields.next().unwrap(), 10.0);
+                assert!(fields.next().is_none());
+                let r = raid(
+                    hp,
+                    acc,
+                    defence,
+                    magic_defence,
+                    evasion,
+                    low,
+                    high,
+                    magic,
+                    has_chance,
+                    chance,
+                    has_damage,
+                    multiplier,
+                );
+                write!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    id, r.hp, r.cap, r.stat_hp, r.stat_cap, r.attack, r.accuracy,
+                    r.defence, r.magic_defence, r.dodge, r.evasion
+                )?;
+                writeln!(
+                    out,
+                    "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    r.low, r.high, r.speed, r.magic, r.has_chance, bits(r.chance),
+                    r.has_damage, bits(r.crit_damage)
+                )?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[StatsRequest], results: &mut [StatsOutcome]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute_stats(row);
+    }
+}
+
+fn fold(x: F) -> u64 {
+    let raw = bits(x);
+    (raw >> 32) ^ (raw & 0xffff_ffff)
+}
+
+fn checksum(output: &[StatsOutcome]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum
+            .wrapping_add(r.k as u64)
+            .wrapping_add(r.hp as u64)
+            .wrapping_add(r.accuracy as u64)
+            .wrapping_add(r.defence as u64)
+            .wrapping_add(r.magic_defence as u64)
+            .wrapping_add(r.evasion as u64)
+            .wrapping_add(r.low as u64)
+            .wrapping_add(r.high as u64)
+            .wrapping_add(r.xp as u64)
+            .wrapping_add(r.magic as u64)
+            .wrapping_add(fold(r.drop_rate))
+            .wrapping_add(r.spell_count as u64)
+            .wrapping_add(r.first_round as u64)
+            .wrapping_add(r.last_round as u64)
+            .wrapping_add(r.spell_damage as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    for (i, line) in BufReader::new(File::open("stats.in")?).lines().enumerate() {
+        rows.push(parse_stats(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(StatsOutcome {
+            k: 1,
+            hp: 1,
+            accuracy: 1,
+            defence: 1,
+            magic_defence: 1,
+            evasion: 1,
+            low: 1,
+            high: 1,
+            xp: 1,
+            magic: 1,
+            drop_rate: F::new(1.0),
+            spell_count: 1,
+            first_round: 1,
+            last_round: 1,
+            spell_damage: 1,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("stats.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_stats_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}
