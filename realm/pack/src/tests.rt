@@ -1,0 +1,112 @@
+#![dialect(Rust)]
+
+use super::{active, admission, capacity, consume, grant, selection, transfer};
+
+#[test]
+fn admission_at_both_limits_and_after_champion_expiry() {
+    // Columns are general, gather, craft, single, batch, loot and unknown.
+    let open = [0, 0, 0, 0, 0, 0, 3];
+    let full = [0, 2, 2, 2, 2, 2, 3];
+    let full_merge = [0, 0, 0, 2, 0, 0, 3];
+    let over = [1, 1, 1, 2, 2, 2, 3];
+    let over_merge = [1, 0, 1, 2, 0, 0, 3];
+    for (champion, slots) in [(false, 24u32), (true, 32)] {
+        for used in [0, 23, 24, 25, 31, 32, 33, u32::MAX] {
+            let c = capacity(used, champion);
+            assert_eq!(c.backpack, 0);
+            assert_eq!(c.slots, slots);
+            assert_eq!(c.available, slots.saturating_sub(used));
+            assert_eq!(c.blocked, (used > slots) as u32);
+            let (new, merge) = if used < slots { (open, open) }
+                else if used == slots { (full, full_merge) } else { (over, over_merge) };
+            for i in 0..7 {
+                assert_eq!(admission(used, champion, i as u32, false), new[i]);
+                assert_eq!(admission(used, champion, i as u32, true), merge[i]);
+            }
+            assert_eq!(admission(used, champion, u32::MAX, true), 3);
+        }
+    }
+}
+
+#[test]
+fn fifo_returns_carried_then_stored_across_both_orders() {
+    for (quantity, carried_first, stash_first) in [
+        (1, (2, 5), (3, 4)),
+        (3, (0, 5), (3, 2)),
+        (4, (0, 4), (3, 1)),
+        (5, (0, 3), (3, 0)),
+        (6, (0, 2), (2, 0)),
+        (8, (0, 0), (0, 0)),
+    ] {
+        assert_eq!(consume(3, 5, false, quantity), Ok(carried_first));
+        assert_eq!(consume(3, 5, true, quantity), Ok(stash_first));
+    }
+    for older_stash in [false, true] {
+        assert_eq!(consume(0, 5, older_stash, 2), Ok((0, 3)));
+        assert_eq!(consume(5, 0, older_stash, 5), Ok((0, 0)));
+        assert!(consume(3, 5, older_stash, 0).is_err());
+        assert!(consume(0, 0, older_stash, 1).is_err());
+        assert!(consume(3, 5, older_stash, 9).is_err());
+    }
+    assert_eq!(consume(1, u32::MAX, false, u32::MAX), Ok((0, 1)));
+    assert_eq!(consume(1, u32::MAX, true, u32::MAX), Ok((1, 0)));
+}
+
+#[test]
+fn split_merge_and_consume_preserve_the_older_destination() {
+    let (carried, stored) = transfer(9, 0, 5).unwrap();
+    assert_eq!((carried, stored), (4, 5));
+    let (stored, carried) = transfer(stored, carried, 2).unwrap();
+    assert_eq!((carried, stored), (6, 3));
+    assert!(consume(carried, stored, false, 10).is_err());
+    assert_eq!(consume(carried, stored, false, 7), Ok((0, 2)));
+}
+
+#[test]
+fn transfers_validate_both_balances_before_moving() {
+    assert_eq!(transfer(1_000_000, 0, 1_000_000), Ok((0, 1_000_000)));
+    assert_eq!(transfer(7, 999_997, 3), Ok((4, 1_000_000)));
+    for (from, to, quantity) in [
+        (0, 0, 1), (1, 0, 0), (2, 0, 3), (7, 999_997, 4),
+        (1_000_001, 0, 1), (1, 1_000_001, 1), (1, u32::MAX, 1),
+        (u32::MAX, 1, u32::MAX), (1, 2, u32::MAX),
+    ] {
+        assert!(transfer(from, to, quantity).is_err());
+    }
+}
+
+#[test]
+fn claim_window_is_half_open_even_at_the_clock_limit() {
+    for created in [1, 1_800_000_000_000, u64::MAX - 600_001] {
+        assert!(!active(created, created - 1));
+        assert!(active(created, created));
+        assert!(active(created, created + 599_999));
+        assert!(!active(created, created + 600_000));
+        assert!(!active(created, created + 600_001));
+    }
+    assert!(active(u64::MAX, u64::MAX));
+    assert!(!active(u64::MAX, 0));
+    assert!(!active(0, u64::MAX));
+}
+
+#[test]
+fn claims_spend_provisional_slots_in_first_valid_order() {
+    let picks = [u32::MAX, 4, 2, 2, 0, 2, 3, 1];
+    assert_eq!(selection(4, 2, &picks), vec![2, 0]);
+    assert_eq!(selection(4, 5, &picks), vec![2, 0, 3, 1]);
+    assert!(selection(4, 0, &picks).is_empty());
+    assert!(selection(0, 3, &picks).is_empty());
+    assert!(selection(4, 3, &[]).is_empty());
+    assert_eq!(selection(u32::MAX, u32::MAX, &[u32::MAX, 9, 9]), vec![9]);
+}
+
+#[test]
+fn normal_grants_merge_after_the_last_slot_is_taken() {
+    let (give, left) = grant(1, false);
+    assert!(give);
+    assert_eq!(left, 0);
+    assert_eq!(grant(left, false), (false, 0));
+    assert_eq!(grant(left, true), (true, 0));
+    assert_eq!(grant(2, true), (true, 2));
+    assert_eq!(grant(u32::MAX, false), (true, u32::MAX - 1));
+}

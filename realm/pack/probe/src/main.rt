@@ -1,0 +1,57 @@
+#![dialect(Rust)]
+
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn balances(result: Result<(u32, u32), &'static str>) -> String {
+    match result {
+        Ok((a, b)) => format!("0\t{}\t{}", a, b),
+        Err(_) => String::from("1\t0\t0"),
+    }
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split_whitespace();
+    let op: u32 = fields.next().ok_or("missing op")?.parse().map_err(|_| "bad op")?;
+    if op == 3 {
+        let created = fields.next().ok_or("missing created")?.parse().map_err(|_| "bad created")?;
+        let now = fields.next().ok_or("missing now")?.parse().map_err(|_| "bad now")?;
+        if fields.next().is_some() { return Err("extra fields"); }
+        return Ok(format!("{}", pack::active(created, now) as u32));
+    }
+    let mut x: Vec<u32> = Vec::new();
+    for raw in fields {
+        x.push(raw.parse().map_err(|_| "bad word")?);
+    }
+    match (op, x.len()) {
+        (0, 4) if x[1] <= 1 && x[3] <= 1 => {
+            let c = pack::capacity(x[0], x[1] == 1);
+            let code = pack::admission(x[0], x[1] == 1, x[2], x[3] == 1);
+            Ok(format!("{}\t{}\t{}\t{}", c.slots, c.available, c.blocked, code))
+        }
+        (1, 4) if x[2] <= 1 => Ok(balances(pack::consume(x[0], x[1], x[2] == 1, x[3]))),
+        (2, 3) => Ok(balances(pack::transfer(x[0], x[1], x[2]))),
+        (4, n) if n >= 3 && n - 3 == x[2] as usize => {
+            let selected = pack::selection(x[0], x[1], &x[3..]);
+            let mut out = format!("{}", selected.len());
+            for index in selected { let _ = write!(out, "\t{}", index); }
+            Ok(out)
+        }
+        (5, 2) if x[1] <= 1 => {
+            let (give, left) = pack::grant(x[0], x[1] == 1);
+            Ok(format!("{}\t{}", give as u32, left))
+        }
+        _ => Err("invalid request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

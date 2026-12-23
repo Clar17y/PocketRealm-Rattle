@@ -120,7 +120,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64, played: bool, mask: u32) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -166,7 +166,7 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32) -> Outcome<Journ
     let last = input.report(now, mask)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
     validate_discoveries(&j, played)?;
-    validate_report(&j)?;
+    validate_report(&j, overflow)?;
     Ok(j)
 }
 
@@ -237,11 +237,14 @@ fn validate_discoveries(j: &Journey, played: bool) -> Outcome<()> {
     Ok(())
 }
 
-fn cache(data: [u32; 6], gear: &mut [u32; 20]) -> Outcome<()> {
+fn cache(data: [u32; 6], gear: &mut [u32; 20], overflow: bool) -> Outcome<()> {
     let [family, ruby, resin, amber, item, rarity] = data;
     let gems = ruby as u64 + resin as u64 + amber as u64;
     if family > 2 || !(2..=5).contains(&gems) { return Err(BAD_SAVE); }
     if item == 0 && rarity == 0 { return Ok(()); }
+    // A deferred roll can come from the zone fallback pool. Its original
+    // entry stays visible after the session expires or the player claims it.
+    if overflow && (5..=8).contains(&item) && (1..=5).contains(&rarity) { return Ok(()); }
     if !matches!((family, item), (0, 1) | (1, 2) | (2, 3..=4)) || !(1..=5).contains(&rarity) {
         return Err(BAD_SAVE);
     }
@@ -251,7 +254,7 @@ fn cache(data: [u32; 6], gear: &mut [u32; 20]) -> Outcome<()> {
     Ok(())
 }
 
-fn validate_report(j: &Journey) -> Outcome<()> {
+fn validate_report(j: &Journey, overflow: bool) -> Outcome<()> {
     let r = &j.last;
     let highest = trail::unlocked(r.before);
     let max_hp = camp::MAX_HP + kit::stats(r.mask).health;
@@ -305,7 +308,7 @@ fn validate_report(j: &Journey) -> Outcome<()> {
                 hp = after;
             }
             2 | 3 => {} // Checked with their corresponding discoveries.
-            4 => cache(e.data, &mut gear)?,
+            4 => cache(e.data, &mut gear, overflow)?,
             5 => {
                 let eligible = if r.before >= 18_000 { 3 } else if r.before >= 12_000 { 1 } else { 0 };
                 if rolled_exit || (code != 1 && code != 2) || code & eligible == 0 || code & exits != 0

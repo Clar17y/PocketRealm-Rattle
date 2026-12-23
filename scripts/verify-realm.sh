@@ -14,11 +14,11 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/wilds:wilds_test //realm/spoils:spoils_test \
     //realm/trail:trail_test //realm/dens:dens_test //realm/finds:finds_test \
     //realm/sitegate:sitegate_test //realm/rooms:chamber_test //realm/coffer:coffer_test \
-    //realm/kit:kit_test //realm/app:pocketrealm_test
+    //realm/kit:kit_test //realm/pack:pack_test //realm/app:pocketrealm_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
-    //realm/kit/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit}/probe/probe; do
+    //realm/kit/probe:probe //realm/pack/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -57,5 +57,7 @@ check_probe rooms room_replay coffer_replay
 check_campaign rooms site_compare site_restart
 check_probe kit kit_replay armed_replay
 check_campaign kit gear_compare gear_restart
+check_probe pack pack_replay
+check_campaign pack pack_compare pack_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

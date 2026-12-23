@@ -6,7 +6,7 @@ HERE = Path(__file__).resolve().parent
 REALM = HERE.parents[1]
 sys.path.insert(0, str(REALM.parent))
 sys.path.insert(0, str(REALM / "checks"))
-from gear_bench import CYCLES, GROUPS, WARMUPS, schedule
+import gear_bench
 from realm.results import recorded
 from realm.field.results.check import digest, positive, read, require
 from realm.rooms.results.check import REVISION, counts
@@ -26,37 +26,7 @@ SOURCES = ("realm/kit/src/lib.rt", "realm/kit/probe/src/main.rt", "realm/rest/sr
 
 
 def validate(run):
-    require(isinstance(run, dict) and set(run) == {"binary_sha256", "warmups", "processes"}
-            and digest(run["binary_sha256"]), "run shape or binary")
-    exact(run["warmups"], WARMUPS, "warmups")
-    groups = run["processes"]
-    require(isinstance(groups, list) and len(groups) == GROUPS, "process count")
-    expected = schedule()[2]
-    samples = {key: [] for key in (*MODES, *METRICS)}
-    require(isinstance(groups[0], dict) and digest(groups[0].get("responses_sha256")), "response hash")
-    identity = groups[0]["responses_sha256"]
-
-    def collect(row, keys):
-        for key in keys:
-            require(positive(row[key]) and row[key] < 2**63, key)
-            samples[key].append(row[key])
-
-    for i, group in enumerate(groups, 1):
-        require(isinstance(group, dict) and set(METRICS) <= group.keys(), "process metrics")
-        history = {k: v for k, v in group.items() if k not in METRICS and k != "samples_ns"}
-        exact(history, dict(expected, process=i, responses_sha256=identity), "process history or order")
-        collect(group, METRICS)
-        total = group["first_equipment_ns"]
-        require(group["ready_ns"] < total, "startup order")
-        rows = group.get("samples_ns")
-        require(isinstance(rows, list) and len(rows) == CYCLES - WARMUPS, "incomplete process")
-        for cycle, row in enumerate(rows, WARMUPS + 1):
-            require(isinstance(row, dict) and list(row) == ["cycle", *MODES], "request order")
-            exact(row["cycle"], cycle, "cycle order")
-            collect(row, MODES)
-            total += sum(row[k] for k in MODES)
-        require(total < group["elapsed_ns"], "elapsed time excludes requests")
-    return samples, (run["binary_sha256"], identity)
+    return recorded.validate(run, gear_bench, MODES, METRICS, "first_equipment_ns")
 
 
 def table(first, repeat):

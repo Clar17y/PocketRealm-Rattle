@@ -1,0 +1,20 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+
+abbrev pub limit : Bool → ℕ
+limit champion = cond champion 32 24
+
+-- A new row needs one free slot. A general action can use the last slot.
+abbrev pub space : ℕ → Bool → ℕ
+space used champion = cond (ltb used (limit champion)) 0 2
+
+abbrev pub admission : ℕ → Bool → ℕ → Bool → ℕ
+admission used champion action carried =
+    cond (eqb action 0) (cond (ltb (limit champion) used) 1 0)
+    (cond (eqb action 1) (cond carried 0
+        (cond (ltb (limit champion) used) 1 (space used champion)))
+    (cond (eqb action 2) (cond (ltb (limit champion) used) 1
+        (cond carried 0 (space used champion)))
+    (cond (eqb action 3) (space used champion)
+    (cond (ltb 5 action) 3 (cond carried 0 (space used champion))))))

@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Injury, drops, encounter, fp, quantity, saved, validate, won};
+use super::{Injury, drops, encounter, fp, ordered, quantity, saved, validate, won};
 
 const NOW: u64 = 1_700_000_000_000;
 const FIRST: u64 = 946_684_800_000;
@@ -97,6 +97,30 @@ fn all_seeded_rows_can_win_their_upper_endpoint_in_order() {
     }
     assert_eq!(drops(11, 0), Err("INVALID_MOB"));
     assert_eq!(drops(u32::MAX, 0), Err("INVALID_MOB"));
+}
+
+#[test]
+fn first_hits_follow_seed_rows_including_gems_after_potions() {
+    for (mob, seed, order) in [
+        (0, 40, [1, 2, 6, 0, 0]),
+        (1, 2, [1, 2, 0, 0, 0]),
+        (2, 52, [1, 2, 12, 0, 0]),
+        (3, 8_263, [1, 2, 6, 12, 9]),
+        (4, 50, [3, 8, 0, 0, 0]),
+        (5, 15, [3, 8, 0, 0, 0]),
+        (6, 50, [3, 12, 0, 0, 0]),
+        (7, 3_050, [3, 8, 12, 11, 0]),
+        (8, 31, [4, 5, 7, 0, 0]),
+        (9, 52, [4, 5, 6, 0, 0]),
+        (10, 2_354, [4, 5, 6, 12, 10]),
+        (1, 2_782_269_413, [0; 5]),
+        (1, 1_001, [2, 0, 0, 0, 0]),
+        (3, 12_345, [1, 2, 12, 0, 0]),
+    ] {
+        let (stacks, end) = drops(mob, seed).unwrap();
+        assert_eq!(ordered(mob, seed), Ok((stacks, end, order)));
+    }
+    assert_eq!(ordered(11, 0), Err("INVALID_MOB"));
 }
 
 #[test]

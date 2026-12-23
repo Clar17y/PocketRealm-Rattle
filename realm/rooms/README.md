@@ -5,9 +5,9 @@
 1. Travel to Forest Edge, [explore](../trail/README.md) and open **Sites**. A small site has one room. A medium site has two.
 2. Check your HP and the price on the button. Auto-fight resolves one room. Every living opponent at entry costs 50 turns, even on defeat. The ordinary creatures act in slot order before the elites in the raid roster. One living opponent leaves every four hours, starting at discovery.
 3. Open the room log to inspect the player and enemy HP after each round. A successful room earns Melee and character XP. A failed attempt keeps the kills without granting XP. The survivors return at full health on a retry.
-4. Clear the final room to open the site chest. It can contain family materials, potions, an advanced recipe or a piece of gear. The log shows the result and Inventory retains it. [Wear or repair your equipment](../kit/README.md). Recipe finds are recorded for later use.
+4. Clear the final room to open the site chest. It can contain family materials, potions, an advanced recipe or a piece of gear. Check [Storage](../pack/README.md) for items that did not fit. [Wear or repair your equipment](../kit/README.md). Recipe finds are recorded for later use.
 
-The game offers automatic battles for a single adventurer. Manual round controls, advanced crafting, capacity overflow and shared activities are separate work. Once the final opponent has decayed the site cannot pay a chest. Use **Abandon site** to discard an unwanted listing without spending turns. This removes it permanently. There is a separate confirmation button.
+The game offers automatic battles for a single adventurer. Manual round controls, advanced crafting and shared activities are separate work. Once the final opponent has decayed the site cannot pay a chest. Use **Abandon site** to discard an unwanted listing without spending turns. This removes it permanently. There is a separate confirmation button.
 
 ## Save history
 

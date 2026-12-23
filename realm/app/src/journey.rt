@@ -109,20 +109,26 @@ impl Journey {
         Ok(())
     }
 
-    fn caches(&mut self, shop: &mut workshop::Shop, champion: bool, zone: &mut field::Field) -> Outcome<()> {
+    fn caches(
+        &mut self, shop: &mut workshop::Shop, champion: bool, zone: &mut field::Field,
+        awards: &mut crate::cargo::Awards,
+    ) -> Outcome<()> {
         for entry in &mut self.last.events {
             if entry.kind != 4 { continue; }
             let family = entry.data[0];
-            let c = finds::open(family, champion, zone.seed)?;
-            zone.seed = c.seed;
-            for i in 0..3 {
-                hunt::deposit(&mut shop.stock[4+i], c.gems[i])?;
+            let (c, order) = finds::ordered(family, champion, zone.seed)?;
+            let any = awards.gems(shop, &c.gems, &order)?;
+            // The original tests actual grants here. If every gem went to
+            // overflow, even a full pack can trigger two more gear draws.
+            let (mut kind, rarity, seed) = if !any && c.gear == 0 {
+                finds::fallback(c.seed)
+            } else { (c.gear, c.rarity, c.seed) };
+            zone.seed = seed;
+            if kind != 0 && !awards.gear(&mut self.gear, kind, rarity)? {
+                // Mark a deferred roll separately from lifetime grants.
+                kind += 4;
             }
-            if c.gear != 0 {
-                let i = (c.gear - 1) * 5 + c.rarity - 1;
-                hunt::deposit(&mut self.gear[i as usize], 1)?;
-            }
-            entry.data = [family, c.gems[0], c.gems[1], c.gems[2], c.gear, c.rarity];
+            entry.data = [family, c.gems[0], c.gems[1], c.gems[2], kind, rarity];
         }
         Ok(())
     }
@@ -140,7 +146,7 @@ struct Party {
 impl Party {
     fn ambush(
         &mut self, g: &mut Game, trip: &mut Journey, h: &mut Hunt,
-        shop: &mut workshop::Shop, turn: u32,
+        shop: &mut workshop::Shop, turn: u32, awards: &mut crate::cargo::Awards,
     ) -> Outcome<bool> {
         let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
         let (f, energy, magic) = wilds::equipped_ambush(
@@ -154,7 +160,8 @@ impl Party {
         h.entries[mob as usize].seen |= 1 << prefix;
         let result = if f.outcome == 1 {
             self.hp = f.hp;
-            let (items, skill, character) = hunt::victory(&mut g.field, h, shop, mob, prefix, &f, trip.last.at)?;
+            let (items, skill, character) = hunt::victory(&mut g.field, h, shop, mob, prefix, &f, trip.last.at, awards)?;
+            awards.flush(&mut g.bag, trip.last.at)?;
             trip.last.skill_xp += skill;
             trip.last.character_xp += character;
             for i in 0..12 { trip.last.drops[i] += items[i]; }
@@ -189,6 +196,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
         drops:[0; 12], events:Vec::new(),
     };
+    let mut awards = crate::cargo::Awards::new(g, now);
     let mut trip = match g.journey.take() {
         Some(mut j) => { j.last = last; j }
         None => Journey {
@@ -204,7 +212,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     for (i, &mask) in tape.masks.iter().enumerate() {
         if mask == 0 { continue; }
         let turn = i as u32 + 1;
-        if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn)? {
+        if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn, &mut awards)? {
             break;
         }
         trip.finds(turn, mask, &mut g.field)?;
@@ -212,7 +220,8 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     trip.last.end_hp = party.hp;
     trip.progress = trail::advance(before, tier, trip.last.spent);
     trip.discover(offer, trail::finish_exits(before, trip.progress, trip.exits), 1);
-    trip.caches(&mut shop, champion, &mut g.field)?;
+    trip.caches(&mut shop, champion, &mut g.field, &mut awards)?;
+    awards.flush(&mut g.bag, now)?;
 
     // At this one fixed instant the refund is smaller than the posted
     // charge, so it cannot hit the cap or discard a fractional carry.
