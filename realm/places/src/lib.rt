@@ -187,6 +187,7 @@ pub fn discover(zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
 // event. For u32 words the strict 5% cut is exactly 20 * word < 2^32.
 #[total]
 fn boss_roll(available: bool, word: u32) -> bool
+    ensures exact { result ≡ specs.boss available word }
     ensures occupied { available ≡ false → result ≡ false }
     ensures hit { (available ≡ true) × (20 * word < 4294967296) → result ≡ true }
     ensures miss { 4294967296 ≤ 20 * word → result ≡ false }

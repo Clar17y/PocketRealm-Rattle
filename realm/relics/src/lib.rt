@@ -131,6 +131,7 @@ fn soulbound(word: u32) -> u32
 // At zero luck all cumulative weights are integers and sum to 101.
 #[total]
 fn rarity(word: u32) -> u32
+    ensures exact { result ≡ specs.rarity (W.roll 0 100 word) }
     ensures common { W.roll 0 100 word < 50 → result ≡ 1 }
     ensures uncommon { (50 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 80) → result ≡ 2 }
     ensures rare { (80 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 95) → result ≡ 3 }

@@ -1,0 +1,218 @@
+//! Only templates without an earlier campaign slot live here. The last
+//! 160 counters group identical pristine pieces for display and storage.
+use crate::state::{Game, Outcome, Receipt};
+
+pub const BASE: u32 = 100_000_000;
+pub const COUNT: usize = 248;
+const GEMS: u32 = BASE + 76;
+const PIECES: u32 = GEMS + 12;
+
+#[derive(Clone)]
+pub struct Goods {
+    pub carried: [u32; COUNT],
+    pub stored: [u32; COUNT],
+}
+
+impl Goods {
+    pub fn empty() -> Self {
+        Goods { carried:[0; COUNT], stored:[0; COUNT] }
+    }
+
+    pub fn balances(&mut self, key: u32) -> Outcome<(&mut u32, &mut u32)> {
+        if !extra(key) { return Err("NOT_FOUND"); }
+        let i = (key - BASE) as usize;
+        Ok((&mut self.carried[i], &mut self.stored[i]))
+    }
+
+    fn slots(&self) -> u32 {
+        let mut used = 0;
+        for (i, &n) in self.carried.iter().enumerate() {
+            used += if stackable(BASE + i as u32) { n.min(1) } else { n };
+        }
+        used
+    }
+}
+
+// Zero is never a valid cargo key. Check the domain before doing arithmetic
+// so an invalid input cannot wrap into an old stack or a different template.
+pub fn item(id: u32) -> u32 {
+    match id {
+        0..=4 => 14 + id,
+        5..=10 => id - 4,
+        11 => 9,
+        12..=87 => BASE + (id - 12),
+        _ => 0,
+    }
+}
+
+pub fn gem(id: u32) -> u32 {
+    match id {
+        0..=2 => 11 + id,
+        3..=14 => GEMS + (id - 3),
+        _ => 0,
+    }
+}
+
+// Old pieces use pending bucket codes here. Once granted they have IDs.
+pub fn piece(kind: u32, rarity: u32) -> u32 {
+    if rarity == 0 || rarity > 5 { return 0; }
+    match kind {
+        1..=4 => 18 + (kind - 1) * 5 + rarity,
+        5..=36 => PIECES + (kind - 5) * 5 + (rarity - 1),
+        _ => 0,
+    }
+}
+
+pub fn extra(key: u32) -> bool {
+    key >= BASE && key < BASE + COUNT as u32
+}
+
+pub fn stackable(key: u32) -> bool {
+    (key > 0 && key <= 18) || (key >= BASE && key < PIECES)
+}
+
+fn template(key: u32) -> Option<(&'static str, &'static str)> {
+    if !extra(key) { return None; }
+    if key < GEMS {
+        let t = roster::item(12 + (key - BASE))?;
+        Some((t.name, t.icon))
+    } else if key < PIECES {
+        let t = relics::gem(3 + (key - GEMS))?;
+        Some((t.name, t.icon))
+    } else {
+        let t = relics::piece(5 + (key - PIECES) / 5)?;
+        Some((t.name, t.icon))
+    }
+}
+
+pub fn label(key: u32) -> String {
+    let Some((name, _)) = template(key) else { return String::new() };
+    if key < PIECES { return name.to_string(); }
+    let grades = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
+    format!("{} {}", grades[((key - PIECES) % 5) as usize], name)
+}
+
+pub fn icon(key: u32) -> &'static str {
+    template(key).map(|t| t.1).unwrap_or("")
+}
+
+pub fn price(key: u32) -> u32 {
+    if !extra(key) { return 0; }
+    if key < GEMS { return harvest::sale(12 + (key - BASE)); }
+    // The 49b2bb4 cutGems seed prices each resource at its tier.
+    // In relics order mining, foraging and woodcutting each run from 2 to 5.
+    if key < PIECES { return 2 + (key - GEMS) % 4; }
+    0
+}
+
+pub fn count(g: &Game, key: u32, stash: bool) -> u32 {
+    if !extra(key) { return 0; }
+    let Some(w) = &g.world else { return 0 };
+    let i = (key - BASE) as usize;
+    if stash { w.goods.stored[i] } else { w.goods.carried[i] }
+}
+
+pub fn occupied(g: &Game) -> u32 {
+    g.world.as_ref().map(|w| w.goods.slots()).unwrap_or(0)
+}
+
+pub fn sell(g: &mut Game, key: u32, quantity: u32) -> Outcome<Receipt> {
+    if !crate::cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
+    let goods = &mut g.world.as_mut().ok_or("NOT_FOUND")?.goods;
+    sale(goods, &mut g.field.gold, key, quantity)
+}
+
+fn sale(goods: &mut Goods, gold: &mut u32, key: u32, quantity: u32) -> Outcome<Receipt> {
+    let (stock, _) = goods.balances(key)?;
+    let unit = price(key);
+    if unit == 0 { return Err("NOT_SELLABLE"); }
+    if *stock == 0 { return Err("NOT_FOUND"); }
+    if quantity == 0 || quantity > *stock || quantity > field::MAX_STOCK {
+        return Err("INVALID_QUANTITY");
+    }
+    // field::sell_stack only accepts prices 1 and 2. Here the maximum
+    // is 10 gold per unit, with at most a million units in a stack.
+    let earned = unit * quantity;
+    if *gold > 2_147_483_647 - earned { return Err("GOLD_LIMIT"); }
+    *stock -= quantity;
+    *gold += earned;
+    Ok(Receipt::WorldSale(key, quantity, earned))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BASE, COUNT, Goods, Receipt, extra, gem, icon, item, label, piece, price, sale, stackable};
+
+    #[test]
+    fn catalog_preserves_aliases_and_fills_each_extra_index_once() {
+        let old = [14, 15, 16, 17, 18, 1, 2, 3, 4, 5, 6, 9];
+        for id in 0..12 { assert_eq!(item(id), old[id as usize]); }
+        for id in 0..3 { assert_eq!(gem(id), 11 + id); }
+        for key in 1..=18 { assert!(stackable(key) && !extra(key)); }
+        for i in 0..20 { assert_eq!(piece(i / 5 + 1, i % 5 + 1), 19 + i); }
+        let mut next = BASE;
+        for id in 12..roster::ITEM_COUNT {
+            assert_eq!(item(id), next);
+            assert_eq!(price(next), harvest::sale(id));
+            assert_eq!(icon(next), roster::item(id).unwrap().icon);
+            next += 1;
+        }
+        for id in 3..relics::GEM_COUNT {
+            assert_eq!(gem(id), next);
+            let cut = relics::gem(id).unwrap();
+            assert_eq!(price(next), roster::item(cut.raw).unwrap().tier);
+            assert_eq!(icon(next), cut.icon);
+            next += 1;
+        }
+        for kind in 5..=relics::PIECE_COUNT {
+            for rarity in 1..=5 {
+                assert_eq!(piece(kind, rarity), next);
+                assert_eq!(icon(next), relics::piece(kind).unwrap().icon);
+                assert_eq!(price(next), 0);
+                next += 1;
+            }
+        }
+        assert_eq!(next, BASE + COUNT as u32);
+        for key in BASE..next {
+            assert!(extra(key) && !label(key).is_empty());
+            assert_eq!(stackable(key), key < BASE + 88);
+        }
+        assert_eq!(label(BASE + 88), "Common Wolf Fang Necklace");
+        assert_eq!(label(next - 1), "Legendary Ethereal Robes");
+    }
+
+    #[test]
+    fn invalid_keys_never_wrap_into_stock() {
+        let mut goods = Goods::empty();
+        for key in [0, 19, 38, BASE - 1, BASE + 248, u32::MAX] {
+            assert!(!extra(key) && !stackable(key));
+            assert!(icon(key).is_empty() && label(key).is_empty());
+            assert_eq!(price(key), 0);
+            assert!(goods.balances(key).is_err());
+        }
+        for id in [88, u32::MAX] { assert_eq!(item(id), 0); }
+        for id in [15, u32::MAX] { assert_eq!(gem(id), 0); }
+        for kind in [0, 37, u32::MAX] { assert_eq!(piece(kind, 1), 0); }
+        for rarity in [0, 6, u32::MAX] { assert_eq!(piece(4, rarity), 0); }
+    }
+
+    #[test]
+    fn sale_only_debits_carried_stacks_and_checks_gold_before_mutating() {
+        let mut goods = Goods::empty();
+        let mut gold = 2_147_483_637;
+        let key = gem(14);
+        goods.stored[87] = 9;
+        goods.carried[88] = 3;
+        assert_eq!(goods.slots(), 3);
+        assert!(sale(&mut goods, &mut gold, key, 1).is_err());
+        assert!(sale(&mut goods, &mut gold, piece(5, 1), 1).is_err());
+        goods.carried[87] = 3;
+        for n in [0, 3, 4, u32::MAX] {
+            assert!(sale(&mut goods, &mut gold, key, n).is_err());
+        }
+        assert_eq!((goods.carried[87], gold, goods.slots()), (3, 2_147_483_637, 4));
+        let receipt = sale(&mut goods, &mut gold, key, 2).unwrap();
+        assert!(matches!(receipt, Receipt::WorldSale(k, 2, 10) if k == key));
+        assert_eq!((goods.carried[87], goods.stored[87], gold), (1, 9, 2_147_483_647));
+    }
+}

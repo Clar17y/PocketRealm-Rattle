@@ -230,6 +230,7 @@ pub struct Plan {
 
 #[total]
 fn fare(from_town: bool, returning: bool, origin: u32, target: u32) -> u32
+    ensures exact { result ≡ specs.fare from_town returning origin target }
     ensures free { returning ≡ true → result ≡ 0 }
     ensures outward { (returning ≡ false) × (from_town ≡ true) → result ≡ target }
     ensures wilderness { (returning ≡ false) × (from_town ≡ false) → result ≡ origin }

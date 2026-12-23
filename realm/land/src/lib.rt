@@ -28,6 +28,7 @@ pub fn unlocked(zone: u32, progress: u32) -> u32
 #[total]
 fn credit(full: u32, start: u32, active: bool, spent: u32) -> u32
     requires valid_start { start ≤ full }
+    ensures exact { result ≡ specs.progress full start active spent }
     ensures capped { (start ≤ result) × (result ≤ full) }
     ensures paused { active ≡ false → result ≡ start }
     ensures earned { (active ≡ true) × (start + spent ≤ full) → result ≡ start + spent }

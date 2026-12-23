@@ -1,0 +1,5 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌
+
+-- Round the level contribution per action, before multiplying by the batch.
+abbrev pub raw : ℕ → ℕ → ℕ
+raw actions level = actions * (5 + level / 4)

@@ -1,13 +1,43 @@
 //! Persistent additions to earlier campaigns. Stack codes 1..=18 refer to
 //! materials, workshop items and hunting loot, in that order. A form uses
 //! 18 + instance ID for equipment. A pending grant has no instance yet and
-//! instead uses 18 + the one-based template and rarity bucket.
+//! instead uses 18 + the one-based template and rarity bucket. World
+//! goods keep their high keys in both forms and pending grants.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, number, as_u32};
-use crate::{gear, hunt};
+use crate::{gear, goods, hunt};
 use std::fmt::Write;
 
 const STACKS: u32 = 18;
 const HEALTH: usize = 8;
+const ALL_STACKS: usize = 18 + 76 + 12;
+
+fn stack_index(code: u32) -> Option<usize> {
+    if !goods::stackable(code) { return None; }
+    let index = if code <= STACKS { code - 1 } else { STACKS + (code - goods::BASE) };
+    Some(index as usize)
+}
+
+fn valid_drop(code: u32, quantity: u32) -> bool {
+    quantity > 0 && quantity <= field::MAX_STOCK
+        && ((code > 0 && code <= 38) || goods::extra(code))
+        && (quantity == 1 || goods::stackable(code))
+}
+
+// A pending entry must have a destination when it is claimed.
+fn has_destination(g: &Game, code: u32) -> bool {
+    match code {
+        1..=6 => true,
+        7..=13 => g.shop.is_some(),
+        14..=18 => g.hunt.is_some(),
+        19..=38 => g.journey.is_some(),
+        _ => goods::extra(code) && g.world.is_some(),
+    }
+}
+
+fn can_defer(g: &Game, code: u32) -> bool {
+    // The old campaign only rolled resources, health, gems, hunt loot and gear.
+    g.world.is_some() || (g.journey.is_some() && matches!(code, 1..=6 | 9 | 11..=38))
+}
 
 #[derive(Clone)]
 pub struct Drop {
@@ -102,19 +132,14 @@ impl Bag {
             }
             if at > time { return Err("CLOCK_RANGE"); }
             let mut items = Vec::new();
-            let mut stacks = [false; 18];
+            let mut stacks = [false; ALL_STACKS];
             for _ in 0..size {
                 let code = as_u32(word()?)?;
                 let quantity = as_u32(word()?)?;
-                if quantity == 0 || quantity > field::MAX_STOCK { return Err(BAD_SAVE); }
-                match code {
-                    1..=6 | 9 | 11..=18 => {
-                        let seen = &mut stacks[(code-1) as usize];
-                        if *seen { return Err(BAD_SAVE); }
-                        *seen = true;
-                    }
-                    19..=38 if quantity == 1 => {}
-                    _ => return Err(BAD_SAVE),
+                if !valid_drop(code, quantity) { return Err(BAD_SAVE); }
+                if let Some(i) = stack_index(code) {
+                    if stacks[i] { return Err(BAD_SAVE); }
+                    stacks[i] = true;
                 }
                 items.push(Drop { code, quantity });
             }
@@ -132,7 +157,12 @@ impl Bag {
                 || (i >= 13 && g.hunt.is_none()) { return Err(BAD_SAVE); }
         }
         for &id in &self.gear { gear::lookup(g, id).map_err(|_| BAD_SAVE)?; }
-        if self.next > 1 && g.journey.is_none() { return Err(BAD_SAVE); }
+        if self.next > 1 && g.journey.is_none() && g.world.is_none() { return Err(BAD_SAVE); }
+        for session in &self.pending {
+            for item in &session.items {
+                if !can_defer(g, item.code) || !has_destination(g, item.code) { return Err(BAD_SAVE); }
+            }
+        }
         Ok(())
     }
 
@@ -152,17 +182,19 @@ pub fn carried(g: &Game, key: u32) -> u32 {
         1..=6 => g.field.stock[(key-1) as usize],
         7..=13 => g.shop.as_ref().map(|s| s.stock[(key-7) as usize]).unwrap_or(0),
         14..=18 => g.hunt.as_ref().map(|h| h.stock[(key-14) as usize]).unwrap_or(0),
-        _ => 0,
+        _ => goods::count(g, key, false),
     }
 }
 
-fn stack(g: &mut Game, key: u32) -> Outcome<&mut u32> {
-    match key {
-        1..=6 => Ok(&mut g.field.stock[(key-1) as usize]),
-        7..=13 => Ok(&mut g.shop.as_mut().ok_or("NOT_FOUND")?.stock[(key-7) as usize]),
-        14..=18 => Ok(&mut g.hunt.as_mut().ok_or("NOT_FOUND")?.stock[(key-14) as usize]),
-        _ => Err("NOT_FOUND"),
-    }
+// Old equipment has an identity and never uses these counters.
+fn balances(g: &mut Game, key: u32) -> Outcome<(&mut u32, &mut u32)> {
+    let held = match key {
+        1..=6 => &mut g.field.stock[(key-1) as usize],
+        7..=13 => &mut g.shop.as_mut().ok_or("NOT_FOUND")?.stock[(key-7) as usize],
+        14..=18 => &mut g.hunt.as_mut().ok_or("NOT_FOUND")?.stock[(key-14) as usize],
+        _ => return g.world.as_mut().ok_or("NOT_FOUND")?.goods.balances(key),
+    };
+    Ok((held, &mut g.bag.stored[(key-1) as usize]))
 }
 
 pub fn capacity(g: &Game, time: u64) -> inventory::Capacity {
@@ -196,6 +228,7 @@ pub fn settle(before: &Game, after: &mut Game, claim: bool, now: u64) {
 
 fn quantity(g: &Game, item: u32, stash: bool) -> Outcome<u32> {
     if item == 0 { return Err("NOT_FOUND"); }
+    if goods::extra(item) { return Ok(goods::count(g, item, stash)); }
     if item <= STACKS {
         return Ok(if stash { g.bag.stored[(item-1) as usize] } else { carried(g, item) });
     }
@@ -212,43 +245,52 @@ fn transfer(g: &mut Game, deposit: bool, item: u32, count: u32) -> Outcome<()> {
         return Err(if deposit { "ALREADY_STASHED" } else { "NOT_STASHED" });
     }
     if count == 0 || count > available { return Err("INVALID_QUANTITY"); }
-    if item > STACKS {
+    if item > STACKS && !goods::extra(item) {
         let id = item - STACKS;
         if deposit {
             let at = g.bag.gear.binary_search(&id).err().ok_or("ALREADY_STASHED")?;
             g.bag.gear.insert(at, id);
         } else { g.bag.unstore(id); }
     } else {
-        let i = (item-1) as usize;
-        let to = if deposit { g.bag.stored[i] } else { carried(g, item) };
-        let (left, moved) = pack::transfer(available, to, count)?;
-        *stack(g, item)? = if deposit { left } else { moved };
-        g.bag.stored[i] = if deposit { moved } else { left };
+        if !goods::stackable(item) && count != 1 { return Err("INVALID_QUANTITY"); }
+        let (held, stored) = balances(g, item)?;
+        let (from, to) = if deposit { (held, stored) } else { (stored, held) };
+        let (left, moved) = pack::transfer(*from, *to, count)?;
+        *from = left;
+        *to = moved;
     }
     Ok(())
 }
 
+pub fn in_town(g: &Game) -> bool {
+    match &g.world {
+        Some(w) => atlas::town(w.pos.zone),
+        None => g.field.zone == 0,
+    }
+}
+
 pub fn single(g: &mut Game, now: u64, deposit: bool, item: u32, count: u32) -> Outcome<Receipt> {
-    if g.field.zone != 0 { return Err("NOT_IN_TOWN"); }
+    if !in_town(g) { return Err("NOT_IN_TOWN"); }
     if !deposit { admit(g, now, 3, false)?; }
     transfer(g, deposit, item, count)?;
     Ok(Receipt::Moved(deposit, item, count))
 }
 
 pub fn batch(g: &mut Game, time: u64, deposit: bool, items: &[u32]) -> Outcome<Receipt> {
-    if g.field.zone != 0 { return Err("NOT_IN_TOWN"); }
+    if !in_town(g) { return Err("NOT_IN_TOWN"); }
     let mut free = capacity(g, time).available;
     let mut moved = 0;
     for (i, &item) in items.iter().enumerate() {
         if items[..i].contains(&item) { continue; }
         let Ok(q) = quantity(g, item, !deposit) else { continue };
         if q == 0 { continue; }
+        let stack = goods::stackable(item);
         if !deposit {
-            let (give, left) = pack::grant(free, carried(g, item) > 0);
+            let (give, left) = pack::grant(free, stack && carried(g, item) > 0);
             if !give { break; }
             free = left;
         }
-        transfer(g, deposit, item, q)?;
+        transfer(g, deposit, item, if stack { q } else { 1 })?;
         moved += 1;
     }
     Ok(Receipt::Batch(deposit, moved))
@@ -258,13 +300,12 @@ pub fn discard(g: &mut Game, item: u32, amount: u32, stash: bool) -> Outcome<Rec
     let available = quantity(g, item, stash)?;
     if available == 0 { return Err("NOT_FOUND"); }
     if amount == 0 { return Err("INVALID_QUANTITY"); }
-    let removed = available.min(amount);
-    if item > STACKS {
+    let removed = if goods::stackable(item) { available.min(amount) } else { 1 };
+    if item > STACKS && !goods::extra(item) {
         gear::discard(g, item-STACKS)?;
-    } else if stash {
-        g.bag.stored[(item-1) as usize] -= removed;
     } else {
-        *stack(g, item)? -= removed;
+        let (held, stored) = balances(g, item)?;
+        if stash { *stored -= removed; } else { *held -= removed; }
     }
     Ok(Receipt::Discarded(item, removed))
 }
@@ -316,6 +357,17 @@ pub fn craft(
     Ok(change)
 }
 
+// Pending codes 19..=38 name buckets, never existing gear IDs. Only an
+// actual grant or accepted claim advances the bucket's lifetime count.
+pub fn credit(g: &mut Game, code: u32, quantity: u32) -> Outcome<()> {
+    if !valid_drop(code, quantity) { return Err("INVALID_STATE"); }
+    if code > STACKS && code <= 38 {
+        let j = g.journey.as_mut().ok_or("INVALID_STATE")?;
+        return hunt::deposit(&mut j.gear[(code - STACKS - 1) as usize], 1);
+    }
+    hunt::deposit(balances(g, code)?.0, quantity)
+}
+
 pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt> {
     let i = g.bag.pending.iter().position(|s| s.id == id).ok_or("LOOT_EXPIRED")?;
     let session = g.bag.pending.remove(i);
@@ -324,12 +376,7 @@ pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt
     let selected = pack::selection(count, capacity(g, time).available, picks);
     for &slot in &selected {
         let entry = &session.items[slot as usize];
-        if entry.code <= STACKS {
-            hunt::deposit(stack(g, entry.code)?, entry.quantity)?;
-        } else {
-            let j = g.journey.as_mut().ok_or("INVALID_STATE")?;
-            hunt::deposit(&mut j.gear[(entry.code - STACKS - 1) as usize], 1)?;
-        }
+        credit(g, entry.code, entry.quantity)?;
     }
     let accepted = selected.len() as u32;
     Ok(Receipt::Claimed(accepted, count-accepted))
@@ -339,29 +386,33 @@ pub fn claim(g: &mut Game, time: u64, id: u32, picks: &[u32]) -> Outcome<Receipt
 // victory and once after all caches, without resetting the remaining slots.
 pub struct Awards {
     free: u32,
-    seen: [bool; 18],
+    seen: [bool; ALL_STACKS],
     overflow: Vec<Drop>,
 }
 
 impl Awards {
     pub fn new(g: &Game, time: u64) -> Self {
-        let mut seen = [false; 18];
-        for (i, flag) in seen.iter_mut().enumerate() {
+        let mut seen = [false; ALL_STACKS];
+        for (i, flag) in seen[..18].iter_mut().enumerate() {
             *flag = carried(g, i as u32+1) != 0;
+        }
+        if let Some(w) = &g.world {
+            for (i, flag) in seen[18..].iter_mut().enumerate() {
+                *flag = w.goods.carried[i] != 0;
+            }
         }
         Awards { free:capacity(g, time).available, seen, overflow:Vec::new() }
     }
 
     fn offer(&mut self, code: u32, amount: u32) -> Outcome<bool> {
-        if code == 0 || code > 38 || amount == 0 { return Err("INVALID_STATE"); }
-        let stack = code <= STACKS;
-        let i = (code-1) as usize;
-        let (give, left) = pack::grant(self.free, stack && self.seen[i]);
+        if !valid_drop(code, amount) { return Err("INVALID_STATE"); }
+        let stack = stack_index(code);
+        let (give, left) = pack::grant(self.free, stack.map(|i| self.seen[i]).unwrap_or(false));
         self.free = left;
         if give {
-            if stack { self.seen[i] = true; }
+            if let Some(i) = stack { self.seen[i] = true; }
         } else {
-            if stack {
+            if stack.is_some() {
                 if let Some(item) = self.overflow.iter_mut().find(|d| d.code == code) {
                     hunt::deposit(&mut item.quantity, amount)?;
                     return Ok(false);
@@ -370,6 +421,17 @@ impl Awards {
             self.overflow.push(Drop { code, quantity:amount });
         }
         Ok(give)
+    }
+
+    pub fn receive(&mut self, g: &mut Game, key: u32, quantity: u32) -> Outcome<bool> {
+        if !has_destination(g, key) { return Err("INVALID_STATE"); }
+        if self.free == 0 && !can_defer(g, key) {
+            let merging = stack_index(key).map(|i| self.seen[i]).unwrap_or(false);
+            if !merging { return Err("INVALID_STATE"); }
+        }
+        if !self.offer(key, quantity)? { return Ok(false); }
+        credit(g, key, quantity)?;
+        Ok(true)
     }
 
     // Drop slots are the five mob materials, the six field resources and
@@ -388,9 +450,10 @@ impl Awards {
     }
 
     pub fn gear(&mut self, stock: &mut [u32; 20], kind: u32, rarity: u32) -> Outcome<bool> {
-        let bucket = (kind-1)*5+rarity;
-        if !self.offer(STACKS + bucket, 1)? { return Ok(false); }
-        hunt::deposit(&mut stock[(bucket-1) as usize], 1)?;
+        let code = goods::piece(kind, rarity);
+        if code == 0 || code > 38 { return Err("INVALID_STATE"); }
+        if !self.offer(code, 1)? { return Ok(false); }
+        hunt::deposit(&mut stock[(code - STACKS - 1) as usize], 1)?;
         Ok(true)
     }
 
@@ -398,6 +461,7 @@ impl Awards {
         let mut any = false;
         for &slot in order {
             if slot == 0 { break; }
+            if slot > 3 { return Err("INVALID_STATE"); }
             let amount = gems[(slot-1) as usize];
             if self.offer(10+slot, amount)? {
                 hunt::deposit(&mut shop.stock[(3+slot) as usize], amount)?;
@@ -409,5 +473,153 @@ impl Awards {
 
     pub fn flush(&mut self, bag: &mut Bag, now: u64) -> Outcome<()> {
         bag.defer(now, std::mem::take(&mut self.overflow))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Awards, Bag, Game, Receipt, batch, capacity, carried, claim, discard, gear, goods, single};
+    use crate::journey::{Journey, Report};
+    use crate::state::Action;
+    use crate::world::World;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn campaign(gloves: u32) -> Game {
+        let mut g = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        g.shop = Some(workshop::new_shop(NOW));
+        let hunt = crate::hunt::Hunt::new(NOW);
+        g.hunt = Some(hunt);
+        let mut gear = [0; 20];
+        gear[0] = gloves;
+        g.journey = Some(Journey {
+            progress:100, exits:0, next_id:3, gear, nodes:Vec::new(), sites:Vec::new(),
+            last:Report {
+                mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
+                skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
+                drops:[0; 12], events:Vec::new(),
+            },
+        });
+        g.world = Some(World {
+            pos:atlas::start(), progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
+            entries:vec![hunt.entries[0]; roster::MOB_COUNT as usize], goods:goods::Goods::empty(),
+            trip:None, hunt:None, journey:None, recent:0,
+        });
+        g
+    }
+
+    #[test]
+    fn one_budget_across_aliases_overflow_flush_and_claim() {
+        let mut g = campaign(23);
+        gear::put_on(&mut g, 1).unwrap();
+        single(&mut g, NOW, true, 18 + 21, 1).unwrap();
+        assert_eq!(capacity(&g, NOW).available, 3);
+        let gem = goods::gem(14);
+        let necklace = goods::piece(5, 1);
+        let ore = goods::item(12);
+        let mut a = Awards::new(&g, NOW);
+        for key in [goods::item(0), gem, necklace, gem, 14] {
+            assert!(a.receive(&mut g, key, 1).unwrap());
+        }
+        assert_eq!((carried(&g, gem), carried(&g, 14), gear::used(&g)), (2, 2, 24));
+        for (key, n) in [(ore, 2), (38, 1), (necklace, 1), (ore, 3), (necklace, 1)] {
+            assert!(!a.receive(&mut g, key, n).unwrap());
+        }
+        a.flush(&mut g.bag, NOW).unwrap();
+        assert_eq!((carried(&g, ore), carried(&g, necklace), gear::held(&g, 19)), (0, 1, 0));
+        let items = &g.bag.pending[0].items;
+        assert_eq!(items.len(), 4);
+        assert_eq!((items[0].code, items[0].quantity), (ore, 5));
+        assert_eq!((items[1].code, items[2].code, items[3].code), (38, necklace, necklace));
+        assert!(!a.receive(&mut g, ore, 1).unwrap());
+        a.flush(&mut g.bag, NOW).unwrap();
+        assert!(matches!(claim(&mut g, NOW, 2, &[]), Ok(Receipt::Claimed(0, 1))));
+        single(&mut g, NOW, true, gem, 2).unwrap();
+        discard(&mut g, 14, 2, false).unwrap();
+        let result = claim(&mut g, NOW, 1, &[u32::MAX, 2, 2, 1, 0]);
+        assert!(matches!(result, Ok(Receipt::Claimed(2, 2))));
+        assert_eq!((carried(&g, necklace), gear::held(&g, 19), gear::used(&g)), (2, 1, 24));
+        assert!(g.bag.pending.is_empty() && claim(&mut g, NOW, 1, &[0]).is_err());
+    }
+
+    #[test]
+    fn stash_and_discard_move_one_piece_even_with_duplicate_keys() {
+        let mut g = campaign(21);
+        let key = goods::piece(36, 5);
+        let gem = goods::gem(3);
+        let mut a = Awards::new(&g, NOW);
+        for k in [key, key, gem, gem] { assert!(a.receive(&mut g, k, 1).unwrap()); }
+        assert!(gear::put_on(&mut g, key).is_err());
+        assert!(single(&mut g, NOW, true, key, 2).is_err());
+        batch(&mut g, NOW, true, &[key, key]).unwrap();
+        single(&mut g, NOW, true, gem, 1).unwrap();
+        assert_eq!((goods::count(&g, key, true), carried(&g, key), gear::used(&g)), (1, 1, 23));
+        let mut a = Awards::new(&g, NOW);
+        assert!(a.receive(&mut g, goods::item(12), 1).unwrap());
+        assert!(!a.receive(&mut g, key, 1).unwrap());
+        assert!(single(&mut g, NOW, false, gem, 1).is_err());
+        let r = batch(&mut g, NOW, false, &[gem, key]);
+        assert!(matches!(r, Ok(Receipt::Batch(false, 1))));
+        assert_eq!((carried(&g, gem), goods::count(&g, key, true), gear::used(&g)), (2, 1, 24));
+        discard(&mut g, gem, 2, false).unwrap();
+        single(&mut g, NOW, false, key, 1).unwrap();
+        assert!(matches!(discard(&mut g, key, 99, false), Ok(Receipt::Discarded(_, 1))));
+        assert_eq!(carried(&g, key), 1);
+        g.world.as_mut().unwrap().pos.zone = atlas::THORNWALL;
+        single(&mut g, NOW, true, key, 1).unwrap();
+        g.world.as_mut().unwrap().pos.zone = atlas::DEEP_FOREST;
+        assert!(single(&mut g, NOW, false, key, 1).is_err());
+        assert!(goods::sell(&mut g, goods::item(12), 1).is_err());
+        discard(&mut g, key, 1, true).unwrap();
+        assert_eq!(goods::count(&g, key, true), 0);
+    }
+
+    #[test]
+    fn pending_codes_are_bounded_unique_for_stacks_and_gated_by_world() {
+        let mut g = campaign(25);
+        let key = goods::BASE;
+        let mut a = Awards::new(&g, NOW);
+        for (code, n) in [(0, 1), (39, 1), (key - 1, 1), (key + 248, 1), (u32::MAX, 1),
+                          (key, 0), (key, u32::MAX), (38, 2), (key + 88, 2)] {
+            assert!(a.receive(&mut g, code, n).is_err());
+        }
+        assert!(!a.receive(&mut g, key, field::MAX_STOCK).unwrap());
+        assert!(a.receive(&mut g, key, 1).is_err());
+        a.flush(&mut g.bag, NOW).unwrap();
+        let mut encoded = String::new();
+        g.bag.encode(&mut encoded);
+        assert_eq!(encoded, "PR8 2 0 0 1 1 1700000000000 1 100000000 1000000 ");
+        let mut fields = encoded.split(' ');
+        assert_eq!(fields.next(), Some("PR8"));
+        let bag = Bag::decode(&mut fields, NOW).unwrap();
+        assert!(bag.validate(&g).is_ok());
+        g.world = None;
+        assert!(bag.validate(&g).is_err());
+        assert_eq!(goods::occupied(&g), 0);
+        assert!(a.receive(&mut g, key, 1).is_err());
+        for suffix in ["1 100000248 1", "1 100000088 2", "2 100000000 1 100000000 2"] {
+            let text = format!("2 0 0 1 1 1700000000000 {}", suffix);
+            assert!(Bag::decode(&mut text.split(' '), NOW).is_err());
+        }
+    }
+
+    #[test]
+    fn failed_claim_cannot_spend_the_session_or_partially_credit_stock() {
+        let mut g = campaign(24);
+        let key = goods::BASE;
+        let mut a = Awards::new(&g, NOW);
+        assert!(!a.receive(&mut g, 19, 1).unwrap());
+        assert!(!a.receive(&mut g, key, 1).unwrap());
+        a.flush(&mut g.bag, NOW).unwrap();
+        for id in [1, 21, 41] { single(&mut g, NOW, true, 18 + id, 1).unwrap(); }
+        g.world.as_mut().unwrap().goods.carried[0] = field::MAX_STOCK;
+        assert_eq!(capacity(&g, NOW).available, 2);
+        let action = Action::Claim(1, vec![0, 1]);
+        assert!(matches!(g.change(g.version, action, NOW), Err("STOCK_LIMIT")));
+        assert_eq!((g.bag.pending.len(), gear::held(&g, 0), carried(&g, key)), (1, 21, field::MAX_STOCK));
+        let (next, receipt) = g.change(g.version, Action::Claim(1, vec![0]), NOW).unwrap();
+        assert!(matches!(receipt, Receipt::Claimed(1, 1)));
+        assert!(next.bag.pending.is_empty());
+        assert_eq!(gear::held(&next, 0), 22);
     }
 }
