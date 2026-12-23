@@ -1,0 +1,221 @@
+//! The low bit is the earliest mob. Boss and elite masks encode all slots.
+use core::num::MaybeNan;
+use roles::{elite, layout, place, plan};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    count: u32,
+    early: u32,
+    last: u32,
+    initial: u32,
+    draw: MaybeNan<f64>,
+    ghost valid: { (count ≤ 4) × (early + last ≤ 20) },
+}
+
+#[derive(Drop)]
+struct Assignment {
+    used: u32,
+    elites: u32,
+    bosses: u32,
+    early: u32,
+    last: u32,
+    total: u32,
+}
+
+fn unit(text: &str) -> MaybeNan<f64> {
+    let bits = text.parse::<u64>().unwrap();
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let count = fields.next().unwrap().parse::<u32>().unwrap();
+    let a = fields.next().unwrap().parse::<u32>().unwrap();
+    let b = fields.next().unwrap().parse::<u32>().unwrap();
+    let c = fields.next().unwrap().parse::<u32>().unwrap();
+    let d = fields.next().unwrap().parse::<u32>().unwrap();
+    let initial = fields.next().unwrap().parse::<u32>().unwrap();
+    let draw = unit(fields.next().unwrap());
+    assert!(fields.next().is_none() && count <= 4);
+    assert!(a <= 20 && b <= 20 && c <= 20 && d <= 20);
+    assert!((count > 0 || a == 0) && (count > 1 || b == 0));
+    assert!((count > 2 || c == 0) && (count > 3 || d == 0));
+    let n = a + b + c + d;
+    assert!(n <= 20 && initial < (1u32 << n));
+    let last = match count { 0 => 0, 1 => a, 2 => b, 3 => c, _ => d };
+    assert!(last <= n);
+    Request { count, early: n - last, last, initial, draw }
+}
+
+// Count members of the same original class strictly to the right. The
+// caller has already removed the reserved boss and applied the clear flag.
+fn section(mut mask: u32, size: u32, before: u32, after: u32) -> u32
+    requires { (size ≤ 20) × (before ≤ 20) × (after ≤ 20) }
+{
+    if before == after {
+        return mask;
+    }
+    let mut later_elites: u32 = 0;
+    let mut later_trash: u32 = 0;
+    let mut index = size;
+    while index > 0 {
+        index -= 1;
+        assert!(index < 20);
+        let bit = 1u32 << index;
+        let original = if mask & bit == 0 { 0 } else { 1 };
+        let later = if original > 0 { later_elites } else { later_trash };
+        assert!(later < 20);
+        if place(original, later, before, after, 0) == 1 {
+            mask |= bit;
+        } else {
+            mask &= !bit;
+        }
+        if original > 0 {
+            later_elites = later + 1;
+        } else {
+            later_trash = later + 1;
+        }
+    }
+    mask
+}
+
+fn compute(row: &Request) -> Assignment {
+    let prefix = (1u32 << row.early).wrapping_sub(1);
+    let early_mask = row.initial & prefix;
+    let early_elites = early_mask.count_ones();
+    let rest = row.initial >> row.early;
+    let last_pos = row.last.saturating_sub(1);
+    let last = if row.last > 0 { (rest >> last_pos) & 1 } else { 0 };
+    let others = (rest & (1u32 << last_pos).wrapping_sub(1)).count_ones();
+    assert!(early_elites <= row.early && last <= 1 && last <= row.last);
+    assert!(others <= last_pos && others + last <= row.last);
+    let p = plan(row.count, row.early, row.last, early_elites, others, last, row.draw);
+    assert!(p.before_early <= row.early && p.after_early <= row.early);
+    assert!(p.mini <= row.last && p.before_final <= row.last && p.after_final <= row.last);
+    let available = row.last - p.mini;
+    let end_mask = rest & (1u32 << available).wrapping_sub(1);
+    let old = if p.clear > 0 { 0 } else { early_mask };
+    let first = section(old, row.early, p.before_early, p.after_early);
+    let end = section(end_mask, available, p.before_final, p.after_final);
+    let bosses = if p.mini > 0 { 1u32 << (row.early + available) } else { 0 };
+    Assignment {
+        used: p.used, elites: first | (end << row.early), bosses,
+        early: p.after_early, last: p.after_final, total: p.total,
+    }
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Assignment) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}", id, r.used, r.elites, r.bosses, r.early, r.last, r.total)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "site" {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "single" => {
+                let draw = unit(fields.next().unwrap());
+                writeln!(out, "{}\t{}\t{}", id, elite(0, draw), elite(1, draw))?;
+            }
+            "layout" => {
+                let size = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(size <= 2);
+                let count = unit(fields.next().unwrap());
+                let a = unit(fields.next().unwrap());
+                let b = unit(fields.next().unwrap());
+                let c = unit(fields.next().unwrap());
+                let d = unit(fields.next().unwrap());
+                let result = layout(size, count, a, b, c, d);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, result.rooms, result.a,
+                    result.b, result.c, result.d, result.total, result.used)?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+        assert!(fields.next().is_none());
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Assignment]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn checksum(output: &[Assignment]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.used as u64).wrapping_add(r.elites as u64)
+            .wrapping_add(r.bosses as u64).wrapping_add(r.early as u64)
+            .wrapping_add(r.last as u64).wrapping_add(r.total as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(50_000);
+    for (i, line) in BufReader::new(File::open("site.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 50_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Assignment {
+            used: 0, elites: 0, bosses: 0, early: 0, last: 0, total: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("site.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

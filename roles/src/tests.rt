@@ -1,0 +1,485 @@
+use core::num::MaybeNan;
+use super::{Layout, Plan, elite, layout, place, plan};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+const CHANCE_05: u64 = 0x3fa9_9999_9999_999a; // 1.0 / 20.0 = 0.05
+const CHANCE_10: u64 = 0x3fb9_9999_9999_999a; // 1.0 / 10.0 = 0.10
+const QUARTER: u64 = 0x3fd0_0000_0000_0000;   // 0.25
+const THIRD: u64 = 0x3fd5_5555_5555_5555;     // 1.0 / 3.0
+const CHANCE_35: u64 = 0x3fd6_6666_6666_6666; // 7.0 / 20.0 = 0.35
+const HALF: u64 = 0x3fe0_0000_0000_0000;      // 0.5
+const TWO_THIRDS: u64 = 0x3fe5_5555_5555_5555; // 2.0 / 3.0
+const THREE_QUARTERS: u64 = 0x3fe8_0000_0000_0000; // 0.75
+const NEAR_ONE: u64 = 0x3fef_ffff_ffff_ffff;  // largest binary64 < 1.0
+
+fn assert_layout(
+    l: &Layout,
+    rooms: u32,
+    a: u32,
+    b: u32,
+    c: u32,
+    d: u32,
+    total: u32,
+    used: u32,
+) {
+    assert_eq!(l.rooms, rooms);
+    assert_eq!(l.a, a);
+    assert_eq!(l.b, b);
+    assert_eq!(l.c, c);
+    assert_eq!(l.d, d);
+    assert_eq!(l.total, total);
+    assert_eq!(l.used, used);
+}
+
+fn assert_plan(
+    p: &Plan,
+    active: u32,
+    used: u32,
+    mini: u32,
+    clear: u32,
+    before_early: u32,
+    before_final: u32,
+    after_early: u32,
+    after_final: u32,
+    total: u32,
+) {
+    assert_eq!(p.active, active);
+    assert_eq!(p.used, used);
+    assert_eq!(p.mini, mini);
+    assert_eq!(p.clear, clear);
+    assert_eq!(p.before_early, before_early);
+    assert_eq!(p.before_final, before_final);
+    assert_eq!(p.after_early, after_early);
+    assert_eq!(p.after_final, after_final);
+    assert_eq!(p.total, total);
+}
+
+fn reconstruct_section(
+    orig: &[u32],
+    before: u32,
+    after: u32,
+    has_mini_last: u32,
+) -> std::vec::Vec<u32> {
+    let n = orig.len();
+    let active_len = if has_mini_last > 0 && n > 0 { n - 1 } else { n };
+    let mut out = std::vec::Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        if has_mini_last > 0 && i + 1 == n {
+            out.push(place(orig[i], 0, before, after, 1));
+        } else {
+            let mut later: u32 = 0;
+            let mut j: usize = i + 1;
+            while j < active_len {
+                if orig[j] == orig[i] {
+                    assert!(later < 20);
+                    later += 1;
+                }
+                j += 1;
+            }
+            out.push(place(orig[i], later, before, after, 0));
+        }
+        i += 1;
+    }
+    out
+}
+
+fn run_coupled_roles(
+    count: u32,
+    early_len: usize,
+    final_len: usize,
+    tape: &[MaybeNan<f64>],
+) -> (Plan, std::vec::Vec<u32>, std::vec::Vec<u32>)
+    ensures used_bound { result.0.used ≤ 21 }
+{
+    assert!(count <= 4);
+    assert!(early_len <= 20);
+    assert!(final_len <= 20);
+    assert!(early_len + final_len <= 20);
+    assert!(early_len + final_len <= tape.len());
+
+    let mut cursor: usize = 0;
+    let mut early_orig = std::vec::Vec::new();
+    let mut early_elites: u32 = 0;
+    let mut i: usize = 0;
+    while i < early_len {
+        assert!(cursor < tape.len());
+        assert!(cursor < 20);
+        let e = elite(1, tape[cursor]);
+        cursor += 1;
+        early_orig.push(e);
+        assert!(early_elites < 20);
+        early_elites += e;
+        i += 1;
+    }
+
+    let mut final_orig = std::vec::Vec::new();
+    let mut other_elites: u32 = 0;
+    let mut last: u32 = 0;
+    let mut j: usize = 0;
+    while j < final_len {
+        assert!(cursor < tape.len());
+        assert!(cursor < 20);
+        let e = elite(1, tape[cursor]);
+        cursor += 1;
+        final_orig.push(e);
+        if j + 1 == final_len {
+            last = e;
+        } else {
+            assert!(other_elites < 20);
+            other_elites += e;
+        }
+        j += 1;
+    }
+
+    let promo_draw = if cursor < tape.len() {
+        tape[cursor]
+    } else {
+        MaybeNan::new(0.0)
+    };
+    let early_u32 = early_len as u32;
+    let final_u32 = final_len as u32;
+    assert!(early_elites <= early_u32);
+    assert!(last <= 1);
+    assert!(last <= final_u32);
+    assert!(other_elites <= final_u32.saturating_sub(1));
+
+    let p = plan(
+        count,
+        early_u32,
+        final_u32,
+        early_elites,
+        other_elites,
+        last,
+        promo_draw,
+    );
+    assert!(cursor <= 20);
+    cursor += p.active as usize;
+    assert_eq!(cursor as u32, p.used);
+
+    let mut early_post_clear = std::vec::Vec::new();
+    let mut k: usize = 0;
+    while k < early_len {
+        assert!(k < early_orig.len());
+        early_post_clear.push(if p.clear > 0 { 0 } else { early_orig[k] });
+        k += 1;
+    }
+
+    let early_roles = reconstruct_section(&early_post_clear, p.before_early, p.after_early, 0);
+    let final_roles = reconstruct_section(&final_orig, p.before_final, p.after_final, p.mini);
+
+    let mut early_count: u32 = 0;
+    let mut m: usize = 0;
+    while m < early_roles.len() {
+        assert!(early_roles[m] <= 1);
+        if early_roles[m] == 1 {
+            assert!(early_count < 20);
+            early_count += 1;
+        }
+        m += 1;
+    }
+    let mut final_elites: u32 = 0;
+    let mut final_minis: u32 = 0;
+    let mut q: usize = 0;
+    while q < final_roles.len() {
+        if final_roles[q] == 1 {
+            assert!(final_elites < 20);
+            final_elites += 1;
+        } else if final_roles[q] == 2 {
+            assert!(final_minis < 20);
+            final_minis += 1;
+        }
+        q += 1;
+    }
+
+    assert_eq!(early_count, p.after_early);
+    assert_eq!(final_elites, p.after_final);
+    assert_eq!(early_count + final_elites, p.total);
+    assert_eq!(final_minis, p.mini);
+
+    (p, early_roles, final_roles)
+}
+
+#[test]
+fn elite_strict_cutoffs_and_totality() {
+    let zero = MaybeNan::new(0.0);
+
+    // Normal exploration (site=0): strict < 0.05.
+    assert_eq!(elite(0, zero), 1);
+    assert_eq!(elite(0, f(CHANCE_05 - 1)), 1);
+    assert_eq!(elite(0, f(CHANCE_05)), 0);
+    assert_eq!(elite(0, f(CHANCE_05 + 1)), 0);
+    assert_eq!(elite(0, f(CHANCE_10 - 1)), 0);
+    assert_eq!(elite(0, f(NEAR_ONE)), 0);
+    assert_eq!(elite(0, MaybeNan::new(1.0)), 0);
+
+    // Encounter site (site>0): strict < 0.10.
+    assert_eq!(elite(1, zero), 1);
+    assert_eq!(elite(1, f(CHANCE_05)), 1);
+    assert_eq!(elite(1, f(CHANCE_10 - 1)), 1);
+    assert_eq!(elite(1, f(CHANCE_10)), 0);
+    assert_eq!(elite(1, f(CHANCE_10 + 1)), 0);
+    assert_eq!(elite(1, f(NEAR_ONE)), 0);
+    assert_eq!(elite(1, MaybeNan::new(1.0)), 0);
+
+    // Natural extension for site > 1.
+    assert_eq!(elite(2, f(CHANCE_10 - 1)), 1);
+    assert_eq!(elite(u32::MAX, f(CHANCE_10)), 0);
+
+    // Total IEEE behavior beyond [0, 1).
+    assert_eq!(elite(0, MaybeNan::new(f64::NAN)), 0);
+    assert_eq!(elite(1, MaybeNan::new(f64::NAN)), 0);
+    assert_eq!(elite(1, MaybeNan::new(f64::INFINITY)), 0);
+    assert_eq!(elite(0, MaybeNan::new(f64::NEG_INFINITY)), 1);
+}
+
+#[test]
+fn layout_sizes_cutoffs_and_draw_consumption() {
+    let zero = MaybeNan::new(0.0);
+    let near1 = f(NEAR_ONE);
+    let one = MaybeNan::new(1.0);
+
+    // Size 0 (small): 1 room of 2..4 mobs, 1 draw used, room_draw and d1..d3 unused.
+    assert_layout(&layout(0, near1, zero, near1, near1, near1), 1, 2, 0, 0, 0, 2, 1);
+    assert_layout(&layout(0, zero, f(THIRD - 1), zero, zero, zero), 1, 2, 0, 0, 0, 2, 1);
+    assert_layout(&layout(0, zero, f(THIRD), zero, zero, zero), 1, 3, 0, 0, 0, 3, 1);
+    assert_layout(&layout(0, zero, f(TWO_THIRDS - 1), zero, zero, zero), 1, 3, 0, 0, 0, 3, 1);
+    assert_layout(&layout(0, zero, f(TWO_THIRDS), zero, zero, zero), 1, 4, 0, 0, 0, 4, 1);
+    assert_layout(&layout(0, zero, near1, zero, zero, zero), 1, 4, 0, 0, 0, 4, 1);
+    assert_layout(&layout(0, zero, one, zero, zero, zero), 1, 4, 0, 0, 0, 4, 1);
+
+    // Size 1 (medium): 2 rooms of 3..5 mobs each, 2 draws used, room_draw and d2..d3 unused.
+    assert_layout(&layout(1, near1, zero, f(THIRD - 1), near1, near1), 2, 3, 3, 0, 0, 6, 2);
+    assert_layout(&layout(1, zero, f(THIRD), f(TWO_THIRDS - 1), zero, zero), 2, 4, 4, 0, 0, 8, 2);
+    assert_layout(&layout(1, zero, f(TWO_THIRDS), near1, zero, zero), 2, 5, 5, 0, 0, 10, 2);
+
+    // Size 2 (large): room_draw cutoffs around 0.5 (3 vs 4 rooms), width-4 mob cutoffs at 0.25/0.5/0.75/near1.
+    assert_layout(
+        &layout(2, zero, zero, f(QUARTER - 1), f(QUARTER), near1),
+        3, 2, 2, 3, 0, 7, 4,
+    );
+    assert_layout(
+        &layout(2, f(HALF - 1), f(HALF - 1), f(HALF), f(THREE_QUARTERS - 1), near1),
+        3, 3, 4, 4, 0, 11, 4,
+    );
+    assert_layout(
+        &layout(2, f(HALF), f(QUARTER - 1), f(QUARTER), f(HALF), f(THREE_QUARTERS)),
+        4, 2, 3, 4, 5, 14, 5,
+    );
+    assert_layout(
+        &layout(2, f(HALF + 1), near1, near1, near1, near1),
+        4, 5, 5, 5, 5, 20, 5,
+    );
+    assert_layout(
+        &layout(2, near1, zero, zero, zero, zero),
+        4, 2, 2, 2, 2, 8, 5,
+    );
+    // Out-of-domain draw >= 1.0 still caps at max valid choice (4 rooms, 5 mobs each).
+    assert_layout(
+        &layout(2, one, one, one, one, one),
+        4, 5, 5, 5, 5, 20, 5,
+    );
+}
+
+#[test]
+fn plan_inactive_empty_singleton_and_boss_cutoffs() {
+    let zero = MaybeNan::new(0.0);
+
+    // Empty site: inactive for all room counts 0..4, 0 draws used.
+    let mut c: u32 = 0;
+    while c <= 4 {
+        assert_plan(&plan(c, 0, 0, 0, 0, 0, zero), 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        c += 1;
+    }
+
+    // Fewer than 3 rooms: inactive, retains initial elites, no extra draw.
+    assert_plan(&plan(1, 0, 4, 0, 1, 1, zero), 0, 4, 0, 0, 0, 2, 0, 2, 2);
+    assert_plan(&plan(2, 4, 5, 1, 0, 0, zero), 0, 9, 0, 0, 1, 0, 1, 0, 1);
+
+    // Empty final room (final_size=0) with 3 or 4 rooms: active=1, consumes promotion draw, no mini,
+    // promotes latest earlier trash even when earlier elites already exist.
+    assert_plan(&plan(3, 4, 0, 0, 0, 0, zero), 1, 5, 0, 0, 0, 0, 1, 0, 1);
+    assert_plan(&plan(3, 4, 0, 2, 0, 0, zero), 1, 5, 0, 0, 2, 0, 3, 0, 3);
+    assert_plan(&plan(3, 2, 0, 2, 0, 0, zero), 1, 3, 0, 0, 2, 0, 2, 0, 2);
+    assert_plan(&plan(4, 1, 0, 0, 0, 0, zero), 1, 2, 0, 0, 0, 0, 1, 0, 1);
+    assert_plan(&plan(4, 3, 0, 0, 0, 0, zero), 1, 4, 0, 0, 0, 0, 2, 0, 2);
+
+    // Singleton final room (final_size=1): consumes promotion draw even though no mini fits.
+    assert_plan(&plan(3, 3, 1, 0, 0, 0, zero), 1, 5, 0, 0, 0, 0, 0, 1, 1);
+    assert_plan(&plan(3, 3, 1, 1, 0, 0, zero), 1, 5, 0, 1, 0, 0, 0, 1, 1);
+    assert_plan(&plan(4, 3, 1, 1, 0, 0, zero), 1, 5, 0, 1, 0, 0, 1, 1, 2);
+    assert_plan(&plan(4, 0, 1, 0, 0, 0, zero), 1, 2, 0, 0, 0, 0, 0, 1, 1);
+    assert_plan(&plan(4, 2, 1, 0, 0, 1, zero), 1, 4, 0, 0, 0, 1, 1, 1, 2);
+
+    // Boss threshold exact and adjacent ULPs at 0.35 (7/20), plus near 1.0.
+    assert_plan(&plan(3, 4, 2, 0, 0, 0, f(CHANCE_35 - 1)), 1, 7, 1, 0, 0, 0, 0, 1, 1);
+    assert_plan(&plan(3, 4, 2, 0, 0, 0, f(CHANCE_35)), 1, 7, 0, 0, 0, 0, 0, 1, 1);
+    assert_plan(&plan(3, 4, 2, 0, 0, 0, f(CHANCE_35 + 1)), 1, 7, 0, 0, 0, 0, 0, 1, 1);
+    assert_plan(&plan(3, 4, 2, 0, 0, 0, f(NEAR_ONE)), 1, 7, 0, 0, 0, 0, 0, 1, 1);
+}
+
+#[test]
+fn plan_clear_vs_ordinary_promotion_and_mini_overwrite() {
+    let no_mini = f(CHANCE_35);
+    let yes_mini = f(CHANCE_35 - 1);
+
+    // Sole early elite cleared (3 rooms, no mini): moves into final rather than adding a second elite.
+    assert_plan(&plan(3, 5, 3, 1, 0, 0, no_mini), 1, 9, 0, 1, 0, 0, 0, 1, 1);
+
+    // Sole early elite cleared BEFORE 4-room quota: cleared to 0, then 4-room minimum raises target to 2.
+    assert_plan(&plan(4, 5, 3, 1, 0, 0, no_mini), 1, 9, 0, 1, 0, 0, 0, 2, 2);
+
+    // Contrast: 2 earlier elites in 4 rooms do NOT clear -> pressure = 2 + 1 = 3 elites total.
+    assert_plan(&plan(4, 5, 3, 2, 0, 0, no_mini), 1, 9, 0, 0, 2, 0, 0, 3, 3);
+
+    // Contrast: sole early elite WITH mini-boss does NOT clear -> before_early stays 1, target = 1 + 1 = 2.
+    assert_plan(&plan(3, 5, 3, 1, 0, 0, yes_mini), 1, 9, 1, 0, 1, 0, 0, 2, 2);
+
+    // Mini-boss replaces last elite: before_final drops last=1 to 0, clear stays 0 (mini=1),
+    // final has final_size - 1 = 1 ordinary slot so 1 elite stays early.
+    assert_plan(&plan(3, 4, 2, 1, 0, 1, yes_mini), 1, 7, 1, 0, 1, 0, 1, 1, 2);
+
+    // No space in final room beyond mini + existing other_elites: all remaining slots stay capped.
+    assert_plan(&plan(3, 0, 2, 0, 1, 1, yes_mini), 1, 3, 1, 0, 0, 1, 0, 1, 1);
+    assert_plan(&plan(4, 1, 2, 1, 1, 1, yes_mini), 1, 4, 1, 0, 1, 1, 1, 1, 2);
+
+    // Multiple earlier elites exceeding final capacity move as many as fit into final, keeping surplus early.
+    assert_plan(&plan(3, 6, 2, 3, 0, 0, no_mini), 1, 9, 0, 0, 3, 0, 2, 2, 4);
+
+    // Maximum 20-mob 4-room encounter consumes 21 role draws and respects all upper bounds.
+    assert_plan(&plan(4, 15, 5, 15, 4, 1, yes_mini), 1, 21, 1, 0, 15, 4, 15, 4, 19);
+}
+
+#[test]
+fn place_demotion_promotion_and_mini_precedence() {
+    // Mini-boss flag always maps to code 2.
+    assert_eq!(place(0, 0, 0, 0, 1), 2);
+    assert_eq!(place(1, 0, 3, 1, 1), 2);
+    assert_eq!(place(0, 5, 0, 3, 2), 2);
+
+    // Original elite with surplus (before=3, after=1 -> rightmost 2 demoted: later=0,1 -> 0; later>=2 -> 1).
+    assert_eq!(place(1, 0, 3, 1, 0), 0);
+    assert_eq!(place(1, 1, 3, 1, 0), 0);
+    assert_eq!(place(1, 2, 3, 1, 0), 1);
+    assert_eq!(place(1, 3, 3, 1, 0), 1);
+
+    // Original elite without surplus (before <= after) stays elite.
+    assert_eq!(place(1, 0, 2, 2, 0), 1);
+    assert_eq!(place(1, 0, 1, 3, 0), 1);
+
+    // Original trash with deficit (before=1, after=3 -> rightmost 2 promoted: later=0,1 -> 1; later>=2 -> 0).
+    assert_eq!(place(0, 0, 1, 3, 0), 1);
+    assert_eq!(place(0, 1, 1, 3, 0), 1);
+    assert_eq!(place(0, 2, 1, 3, 0), 0);
+
+    // Original trash without deficit (after <= before) stays trash.
+    assert_eq!(place(0, 0, 2, 2, 0), 0);
+    assert_eq!(place(0, 0, 3, 1, 0), 0);
+}
+
+#[test]
+fn coupled_ordered_layouts_and_slot_transitions() {
+    let hit = f(CHANCE_10 - 1);
+    let miss = f(CHANCE_10);
+    let no_mini = f(CHANCE_35);
+    let yes_mini = f(CHANCE_35 - 1);
+
+    // 1. Small site (size=0 -> 1 room of 3 mobs): layout uses 1 draw, roles use 3 draws, no promotion draw.
+    let l0 = layout(0, f(NEAR_ONE), f(THIRD), f(NEAR_ONE), f(NEAR_ONE), f(NEAR_ONE));
+    assert_layout(&l0, 1, 3, 0, 0, 0, 3, 1);
+    let (p0, e0, f0) = run_coupled_roles(l0.rooms, 0, l0.a as usize, &[hit, miss, hit]);
+    assert_plan(&p0, 0, 3, 0, 0, 0, 2, 0, 2, 2);
+    assert_eq!(e0.len(), 0);
+    assert_eq!(f0.as_slice(), &[1, 0, 1]);
+
+    // 2. Medium site (size=1 -> 2 rooms of 3 + 4 mobs): inactive promotion, exact initial rolls retained.
+    let l1 = layout(1, f(NEAR_ONE), f(THIRD - 1), f(THIRD), f(NEAR_ONE), f(NEAR_ONE));
+    assert_layout(&l1, 2, 3, 4, 0, 0, 7, 2);
+    let (p1, e1, f1) = run_coupled_roles(
+        l1.rooms,
+        l1.a as usize,
+        l1.b as usize,
+        &[miss, hit, miss, hit, miss, miss, hit],
+    );
+    assert_plan(&p1, 0, 7, 0, 0, 1, 2, 1, 2, 3);
+    assert_eq!(e1.as_slice(), &[0, 1, 0]);
+    assert_eq!(f1.as_slice(), &[1, 0, 0, 1]);
+
+    // 3. Large 3-room site from one sequential tape (4 layout draws + 7 mob draws + 1 promo draw = 12 draws):
+    // sole early elite at index 1 cleared and moved to rightmost final slot.
+    let tape3: [MaybeNan<f64>; 12] = [
+        f(HALF - 1),        // room_draw -> 3 rooms
+        MaybeNan::new(0.0), // d0 -> 2
+        f(QUARTER - 1),     // d1 -> 2
+        f(QUARTER),         // d2 -> 3
+        miss,               // room 0 mob 0
+        hit,                // room 0 mob 1 (sole early elite)
+        miss,               // room 1 mob 0
+        miss,               // room 1 mob 1
+        miss,               // room 2 mob 0
+        miss,               // room 2 mob 1
+        miss,               // room 2 mob 2
+        no_mini,            // promotion draw = 0.35 (exact -> no mini)
+    ];
+    let l2 = layout(2, tape3[0], tape3[1], tape3[2], tape3[3], f(NEAR_ONE));
+    assert_layout(&l2, 3, 2, 2, 3, 0, 7, 4);
+    let (p2, e2, f2) = run_coupled_roles(
+        l2.rooms,
+        (l2.a + l2.b) as usize,
+        l2.c as usize,
+        &tape3[4..],
+    );
+    assert_plan(&p2, 1, 8, 0, 1, 0, 0, 0, 1, 1);
+    assert_eq!(l2.used + p2.used, 12);
+    assert_eq!(e2.as_slice(), &[0, 0, 0, 0]);
+    assert_eq!(f2.as_slice(), &[0, 0, 1]);
+
+    // 4. Four-room site with singleton final room (early=3, final=1) and sole early elite at index 0:
+    // Clear resets early prefix to all-trash, then 4-room quota promotes final[0] and rightmost early[2] (not index 0!).
+    let (p3, e3, f3) = run_coupled_roles(4, 3, 1, &[hit, miss, miss, miss, yes_mini]);
+    assert_plan(&p3, 1, 5, 0, 1, 0, 0, 1, 1, 2);
+    assert_eq!(e3.as_slice(), &[0, 0, 1]);
+    assert_eq!(f3.as_slice(), &[1]);
+
+    // 5. Large 4-room site (2+2+2+3=9 mobs) where mini-boss overwrites last elite in final room:
+    // early=[E,T,T,T,T,T], final=[T,T,E], draw=prev(0.35) -> mini overwrites final[2], clear=0,
+    // pressure = 1 + max(0,1) = 2, both elites fit in final's 2 non-boss slots, demoting early[0] and promoting final[0..2].
+    let l4 = layout(2, f(HALF), MaybeNan::new(0.0), MaybeNan::new(0.0), MaybeNan::new(0.0), f(QUARTER));
+    assert_layout(&l4, 4, 2, 2, 2, 3, 9, 5);
+    let (p4, e4, f4) = run_coupled_roles(
+        l4.rooms,
+        (l4.a + l4.b + l4.c) as usize,
+        l4.d as usize,
+        &[hit, miss, miss, miss, miss, miss, miss, miss, hit, yes_mini],
+    );
+    assert_plan(&p4, 1, 10, 1, 0, 1, 0, 0, 2, 2);
+    assert_eq!(e4.as_slice(), &[0, 0, 0, 0, 0, 0]);
+    assert_eq!(f4.as_slice(), &[1, 1, 2]);
+
+    // 6. Three-room site with empty final room (early=4, final=0): consumes draw, promotes rightmost early trash.
+    let (p5, e5, f5) = run_coupled_roles(3, 4, 0, &[hit, miss, hit, miss, yes_mini]);
+    assert_plan(&p5, 1, 5, 0, 0, 2, 0, 3, 0, 3);
+    assert_eq!(e5.as_slice(), &[1, 0, 1, 1]);
+    assert_eq!(f5.len(), 0);
+
+    // 7. Three-room site with multiple early elites moving into final room, demoting rightmost early elite first.
+    let (p6, e6, f6) = run_coupled_roles(3, 4, 2, &[hit, hit, hit, miss, miss, miss, no_mini]);
+    assert_plan(&p6, 1, 7, 0, 0, 3, 0, 2, 2, 4);
+    assert_eq!(e6.as_slice(), &[1, 1, 0, 0]);
+    assert_eq!(f6.as_slice(), &[1, 1]);
+
+    // 8. Four-room site where final already has an elite and mini overwrites last elite ([E, E] -> [1, 2]).
+    let (p7, e7, f7) = run_coupled_roles(4, 2, 2, &[miss, miss, hit, hit, yes_mini]);
+    assert_plan(&p7, 1, 5, 1, 0, 0, 1, 1, 1, 2);
+    assert_eq!(e7.as_slice(), &[0, 1]);
+    assert_eq!(f7.as_slice(), &[1, 2]);
+
+    // 9. Empty 4-room site consumes 0 draws and produces empty role slices.
+    let (p8, e8, f8) = run_coupled_roles(4, 0, 0, &[]);
+    assert_plan(&p8, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert_eq!(e8.len(), 0);
+    assert_eq!(f8.len(), 0);
+}
