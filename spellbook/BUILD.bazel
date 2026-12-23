@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "spellbook",
+    deps = ["//prefixes:prefixes"],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "spellbook_test",
+    size = "small",
+    crate = ":spellbook",
+)

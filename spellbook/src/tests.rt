@@ -1,0 +1,588 @@
+use super::{Base, F, Row, Stats, apply};
+
+fn num(v: f64) -> F {
+    F::new(v)
+}
+
+fn bits(v: u64) -> F {
+    F::new(f64::from_bits(v))
+}
+
+fn dirty_row(i: usize) -> Row
+    requires { i ≤ 1000 }
+{
+    (900_000 + (i as u32), 700 + i, 800_000 + (i as u32))
+}
+
+fn assert_suffix_untouched(out: &[Row], count: usize)
+    requires { length out.now ≤ 1000 }
+{
+    let mut i: usize = count;
+    while i < out.len() {
+        assert_eq!(out[i], dirty_row(i));
+        i += 1;
+    }
+}
+
+fn fill_dirty(out: &mut [Row])
+    requires { length out.old ≤ 1000 }
+{
+    let mut i: usize = 0;
+    while i < out.len() {
+        out[i] = dirty_row(i);
+        i += 1;
+    }
+}
+
+fn assert_rows_and_suffix(out: &[Row], count: usize, expected: &[Row])
+    requires { length out.now ≤ 1000 }
+    requires { length expected.now ≤ length out.now }
+{
+    assert_eq!(count, expected.len());
+    let mut i: usize = 0;
+    while i < expected.len() {
+        assert_eq!(out[i], expected[i]);
+        i += 1;
+    }
+    assert_suffix_untouched(out, count);
+}
+
+fn assert_zero_floor_spell(k: u32, expected_count: usize, first_round: u32, last_round: u32)
+    requires { k ≤ 10 }
+    requires { 1 ≤ expected_count }
+    requires { expected_count ≤ 50 }
+{
+    let base: [Base; 0] = [];
+    let mut out: [Row; 50] = [(0, 0, 0); 50];
+    let zero_s: Stats = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    fill_dirty(&mut out);
+    let (stats, _, cnt, done) = apply(k, zero_s, &base, &mut out);
+    assert_eq!(stats.0, 1);
+    assert_eq!(stats.5, 1);
+    assert_eq!(stats.6, 1);
+    assert_eq!(stats.7, 1);
+    assert_eq!(cnt, expected_count);
+    assert_eq!(done, 1);
+    assert_eq!(out[0], (first_round, 0, 1));
+    assert_eq!(out[expected_count - 1], (last_round, 0, 1));
+    assert_suffix_untouched(&out, cnt);
+}
+
+#[test]
+fn unprefixed_copies_verbatim_including_zeros_duplicates_and_inverted_stats() {
+    // k = 0: preserves inverted damage bounds, zero HP/XP, level, zero placeholders,
+    // repeated rounds, unsorted order, and leaves inactive suffix untouched.
+    let s: Stats = (0, 12, 34, 56, 78, 25, 10, 0, 0, 42);
+    let base: [Base; 6] = [
+        (0, 99),
+        (7, 15),
+        (3, 20),
+        (7, 30),
+        (0, 0),
+        (1_000_000, 500),
+    ];
+    let mut out: [Row; 56] = [(0, 0, 0); 56];
+    fill_dirty(&mut out);
+
+    let (stats, drop_rate, count, complete) = apply(0, s, &base, &mut out);
+    assert_eq!(stats, s);
+    assert_eq!(drop_rate.to_bits(), num(1.0).to_bits());
+    assert_eq!(complete, 1);
+
+    let expected: [Row; 6] = [
+        (0, 1, 99),
+        (7, 2, 15),
+        (3, 3, 20),
+        (7, 4, 30),
+        (0, 5, 0),
+        (1_000_000, 6, 500),
+    ];
+    assert_rows_and_suffix(&out, count, &expected);
+}
+
+#[test]
+fn recognized_no_spell_prefixes_filter_sort_deduplicate_and_normalize_stats() {
+    // All recognized no-spell prefixes (1..=6, 9) filter zeros, sort ascending,
+    // keep earliest source position on ties, normalize high = max(low, high),
+    // and floor HP/XP to 1.
+    let s: Stats = (0, 100, 100, 100, 100, 25, 10, 0, 1, 77);
+    let base: [Base; 8] = [
+        (0, 111),
+        (10, 20),
+        (4, 30),
+        (10, 40),
+        (0, 0),
+        (4, 50),
+        (100, 60),
+        (1, 70),
+    ];
+    let expected: [Row; 4] = [
+        (1, 8, 70),
+        (4, 3, 30),
+        (10, 2, 20),
+        (100, 7, 60),
+    ];
+    let mut out: [Row; 58] = [(0, 0, 0); 58];
+
+    // Detailed check for k = 2 (Frail): damage_rate = 100%, inverted (25, 10) -> (25, 25).
+    fill_dirty(&mut out);
+    let (stats, drop_rate, count, complete) = apply(2, s, &base, &mut out);
+    assert_eq!(stats, (1, 100, 50, 50, 50, 25, 25, 1, 1, 77));
+    assert_eq!(drop_rate.to_bits(), num(1.0).to_bits());
+    assert_eq!(complete, 1);
+    assert_rows_and_suffix(&out, count, &expected);
+
+    // Every other no-spell prefix produces the same filtered, sorted, deduplicated base list.
+    let mut k: u32 = 1;
+    while k <= 9 {
+        if k != 7 && k != 8 {
+            fill_dirty(&mut out);
+            let (ks, _, kcnt, kdone) = apply(k, s, &base, &mut out);
+            assert!(ks.5 <= ks.6);
+            assert_eq!(ks.8, 1);
+            assert_eq!(ks.9, 77);
+            assert_eq!(kdone, 1);
+            assert_rows_and_suffix(&out, kcnt, &expected);
+        }
+        k += 1;
+    }
+
+    // All-zero base list: k = 0 copies all 3 zero placeholders; k = 1 filters all to 0 entries.
+    let zeros: [Base; 3] = [(0, 5), (0, 0), (0, 9)];
+    let mut zout: [Row; 53] = [(0, 0, 0); 53];
+    fill_dirty(&mut zout);
+    let (_, _, z0_cnt, z0_done) = apply(0, s, &zeros, &mut zout);
+    assert_eq!(z0_done, 1);
+    let z0_exp: [Row; 3] = [(0, 1, 5), (0, 2, 0), (0, 3, 9)];
+    assert_rows_and_suffix(&zout, z0_cnt, &z0_exp);
+
+    fill_dirty(&mut zout);
+    let (_, _, z1_cnt, z1_done) = apply(1, s, &zeros, &mut zout);
+    assert_eq!(z1_cnt, 0);
+    assert_eq!(z1_done, 1);
+    assert_suffix_untouched(&zout, 0);
+}
+
+#[test]
+fn all_eleven_prefixes_stats_magic_level_and_binary64_rounding() {
+    let base: [Base; 0] = [];
+    let mut out: [Row; 50] = [(0, 0, 0); 50];
+
+    let s: Stats = (100, 100, 100, 100, 100, 100, 200, 100, 0, 999_999);
+    let expected_stats: [Stats; 11] = [
+        (100, 100, 100, 100, 100, 100, 200, 100, 0, 999_999),
+        (60, 80, 70, 70, 100, 70, 140, 60, 0, 999_999),
+        (80, 100, 50, 50, 50, 100, 200, 90, 0, 999_999),
+        (150, 100, 130, 130, 100, 110, 220, 130, 0, 999_999),
+        (200, 100, 120, 120, 50, 130, 260, 160, 0, 999_999),
+        (80, 100, 80, 80, 200, 95, 190, 120, 0, 999_999),
+        (120, 140, 90, 90, 100, 140, 280, 140, 0, 999_999),
+        (100, 80, 80, 130, 100, 80, 160, 150, 1, 999_999),
+        (110, 100, 100, 100, 100, 100, 200, 130, 0, 999_999),
+        (150, 130, 130, 130, 130, 130, 260, 200, 0, 999_999),
+        (70, 100, 50, 150, 300, 60, 120, 170, 1, 999_999),
+    ];
+    let expected_drop: [u64; 11] = [
+        num(1.0).to_bits(),
+        num(0.8).to_bits(),
+        num(1.0).to_bits(),
+        num(1.2).to_bits(),
+        num(1.3).to_bits(),
+        num(1.0).to_bits(),
+        num(1.2).to_bits(),
+        num(1.3).to_bits(),
+        num(1.2).to_bits(),
+        num(2.0).to_bits(),
+        num(1.5).to_bits(),
+    ];
+    let expected_counts: [usize; 11] = [0, 0, 0, 0, 0, 0, 0, 33, 25, 0, 50];
+
+    let mut k: usize = 0;
+    while k <= 10 {
+        fill_dirty(&mut out);
+        let (stats, drop_rate, count, complete) = apply(k as u32, s, &base, &mut out);
+        assert_eq!(stats, expected_stats[k]);
+        assert_eq!(drop_rate.to_bits(), expected_drop[k]);
+        assert_eq!(count, expected_counts[k]);
+        assert_eq!(complete, 1);
+        assert_suffix_untouched(&out, count);
+
+        // Incoming magic = 1 is preserved across all keys 0..=10.
+        let s_magic: Stats = (100, 100, 100, 100, 100, 100, 200, 100, 1, 0);
+        let (mstats, _, _, mdone) = apply(k as u32, s_magic, &base, &mut out);
+        assert_eq!(mstats.8, 1);
+        assert_eq!(mstats.9, 0);
+        assert_eq!(mdone, 1);
+        k += 1;
+    }
+
+    // Binary64 rounding differences vs exact rational arithmetic:
+    // Weak (k=1): 90 * (70/100) = 62.99999999999999 -> floor 62.
+    // Ferocious (k=6): 45 * (140/100) = 62.99999999999999 -> floor 62.
+    fill_dirty(&mut out);
+    let (weak_s, _, weak_cnt, weak_done) =
+        apply(1, (10, 10, 90, 90, 10, 90, 170, 10, 0, 0), &base, &mut out);
+    assert_eq!(weak_s, (6, 8, 62, 62, 10, 62, 118, 6, 0, 0));
+    assert_eq!(weak_cnt, 0);
+    assert_eq!(weak_done, 1);
+    assert_suffix_untouched(&out, 0);
+
+    fill_dirty(&mut out);
+    let (fer_s, _, fer_cnt, fer_done) =
+        apply(6, (10, 45, 10, 10, 10, 45, 85, 45, 1, 1_000_000), &base, &mut out);
+    assert_eq!(fer_s, (12, 62, 9, 9, 10, 62, 118, 62, 1, 1_000_000));
+    assert_eq!(fer_cnt, 0);
+    assert_eq!(fer_done, 1);
+    assert_suffix_untouched(&out, 0);
+}
+
+#[test]
+fn shaman_venomous_spectral_schedules_ties_formulas_and_past_100() {
+    // Base spells with:
+    // - zeros at pos 1 and 7
+    // - ties with Shaman (3, 99), Venomous (2, 6, 98), Spectral (2, 4, 100)
+    // - duplicate base rounds (5 at pos 4 and 8; 102 at pos 9 and 10)
+    // - rounds past 100 that are congruent to schedule (102) and 1_000_000
+    let base: [Base; 11] = [
+        (0, 1),
+        (99, 200),
+        (2, 300),
+        (5, 400),
+        (100, 500),
+        (3, 600),
+        (0, 700),
+        (5, 800),
+        (102, 900),
+        (102, 950),
+        (1_000_000, 1_000_000),
+    ];
+    let mut out: [Row; 61] = [(0, 0, 0); 61];
+
+    // 1) Shaman (k = 7): damage_rate = 80%, spell = floor(mean(low, high) * 1.2)
+    // Input low = 13, high = 27 -> scaled low = floor(13 * 0.8) = 10, high = floor(27 * 0.8) = 21.
+    // mean(10, 21) = 15; floor(15 * 1.2) = 18.
+    // Generated: 3, 6, ..., 99 (33 entries). Ties at 3 (pos 6) and 99 (pos 2) go to generated.
+    // Surviving base: 2 (pos 3), 5 (pos 4, beating pos 8), 100 (pos 5), 102 (pos 9, beating pos 10), 1_000_000 (pos 11).
+    // Total = 33 + 5 = 38.
+    fill_dirty(&mut out);
+    let (sh_s, sh_drop, sh_cnt, sh_done) =
+        apply(7, (100, 50, 40, 30, 20, 13, 27, 80, 0, 12), &base, &mut out);
+    assert_eq!(sh_s.5, 10);
+    assert_eq!(sh_s.6, 21);
+    assert_eq!(sh_s.8, 1);
+    assert_eq!(sh_s.9, 12);
+    assert_eq!(sh_drop.to_bits(), num(1.3).to_bits());
+    assert_eq!(sh_cnt, 38);
+    assert_eq!(sh_done, 1);
+    assert_eq!(out[0], (2, 3, 300));
+    assert_eq!(out[1], (3, 0, 18));
+    assert_eq!(out[2], (5, 4, 400));
+    assert_eq!(out[3], (6, 0, 18));
+    assert_eq!(out[34], (99, 0, 18));
+    assert_eq!(out[35], (100, 5, 500));
+    assert_eq!(out[36], (102, 9, 900));
+    assert_eq!(out[37], (1_000_000, 11, 1_000_000));
+    assert_suffix_untouched(&out, sh_cnt);
+
+    // 2) Venomous (k = 8): damage_rate = 100%, spell = floor(max(low, high) * 0.9)
+    // Input low = 10, high = 21 -> scaled low = 10, high = 21.
+    // max formula uses high = 21 (NOT mean 15): floor(21 * 0.9) = 18.
+    // Generated: 2, 6, 10, ..., 98 (25 entries). Tie at 2 (pos 3) goes to generated.
+    // Surviving base: 3 (pos 6), 5 (pos 4), 99 (pos 2), 100 (pos 5), 102 (pos 9), 1_000_000 (pos 11).
+    // Total = 25 + 6 = 31.
+    fill_dirty(&mut out);
+    let (vn_s, vn_drop, vn_cnt, vn_done) =
+        apply(8, (100, 50, 40, 30, 20, 10, 21, 80, 0, 15), &base, &mut out);
+    assert_eq!(vn_s.5, 10);
+    assert_eq!(vn_s.6, 21);
+    assert_eq!(vn_s.8, 0);
+    assert_eq!(vn_drop.to_bits(), num(1.2).to_bits());
+    assert_eq!(vn_cnt, 31);
+    assert_eq!(vn_done, 1);
+    assert_eq!(out[0], (2, 0, 18));
+    assert_eq!(out[1], (3, 6, 600));
+    assert_eq!(out[2], (5, 4, 400));
+    assert_eq!(out[3], (6, 0, 18));
+    assert_eq!(out[26], (98, 0, 18));
+    assert_eq!(out[27], (99, 2, 200));
+    assert_eq!(out[28], (100, 5, 500));
+    assert_eq!(out[29], (102, 9, 900));
+    assert_eq!(out[30], (1_000_000, 11, 1_000_000));
+    assert_suffix_untouched(&out, vn_cnt);
+
+    // 3) Spectral (k = 10): damage_rate = 60%, spell = floor(mean(low, high) * 0.8)
+    // Input low = 20, high = 40 -> scaled low = 12, high = 24 -> mean = 18 -> floor(18 * 0.8) = 14.
+    // Generated: 2, 4, ..., 100 (50 entries). Ties at 2 (pos 3) and 100 (pos 5) go to generated!
+    // Round 102 > 100 is NOT generated, so base pos 9 wins!
+    // Surviving base: 3 (pos 6), 5 (pos 4), 99 (pos 2), 102 (pos 9), 1_000_000 (pos 11).
+    // Total = 50 + 5 = 55.
+    fill_dirty(&mut out);
+    let (sp_s, sp_drop, sp_cnt, sp_done) =
+        apply(10, (200, 100, 80, 60, 50, 20, 40, 150, 0, 20), &base, &mut out);
+    assert_eq!(sp_s, (140, 100, 40, 90, 150, 12, 24, 255, 1, 20));
+    assert_eq!(sp_drop.to_bits(), num(1.5).to_bits());
+    assert_eq!(sp_cnt, 55);
+    assert_eq!(sp_done, 1);
+    assert_eq!(out[0], (2, 0, 14));
+    assert_eq!(out[1], (3, 6, 600));
+    assert_eq!(out[2], (4, 0, 14));
+    assert_eq!(out[3], (5, 4, 400));
+    assert_eq!(out[51], (99, 2, 200));
+    assert_eq!(out[52], (100, 0, 14));
+    assert_eq!(out[53], (102, 9, 900));
+    assert_eq!(out[54], (1_000_000, 11, 1_000_000));
+    assert_suffix_untouched(&out, sp_cnt);
+}
+
+#[test]
+fn spell_damage_floors_and_u32_max_widened_mean_extremes() {
+    // Zero damage input: scaled low = 1, high = 1.
+    // Venomous: 1 * 0.9 = 0.9 -> floor 0 -> min 1.
+    // Spectral: 1 * 0.8 = 0.8 -> floor 0 -> min 1.
+    // Shaman: 1 * 1.2 = 1.2 -> floor 1 -> 1.
+    assert_zero_floor_spell(7, 33, 3, 99);
+    assert_zero_floor_spell(8, 25, 2, 98);
+    assert_zero_floor_spell(10, 50, 2, 100);
+
+    let base: [Base; 0] = [];
+    let mut out: [Row; 50] = [(0, 0, 0); 50];
+
+    // Inverted input where normalized high lifts low..high before spell formula:
+    // Venomous (k=8): damage_rate=100%, input (low=50, high=10) -> scaled (50, 50) -> 50 * 0.9 = 45.
+    fill_dirty(&mut out);
+    let (inv_s, _, inv_cnt, inv_done) =
+        apply(8, (10, 10, 10, 10, 10, 50, 10, 10, 0, 5), &base, &mut out);
+    assert_eq!(inv_s.5, 50);
+    assert_eq!(inv_s.6, 50);
+    assert_eq!(inv_cnt, 25);
+    assert_eq!(inv_done, 1);
+    assert_eq!(out[0], (2, 0, 45));
+    assert_eq!(out[24], (98, 0, 45));
+    assert_suffix_untouched(&out, inv_cnt);
+
+    // Inverted input with Spectral (k=10): damage_rate=60%, input (low=100, high=10) -> scaled (60, 60) -> mean 60 -> 60 * 0.8 = 48.
+    fill_dirty(&mut out);
+    let (inv_sp, _, inv_sp_cnt, inv_sp_done) =
+        apply(10, (10, 10, 10, 10, 10, 100, 10, 10, 0, 5), &base, &mut out);
+    assert_eq!(inv_sp.5, 60);
+    assert_eq!(inv_sp.6, 60);
+    assert_eq!(inv_sp_cnt, 50);
+    assert_eq!(inv_sp_done, 1);
+    assert_eq!(out[0], (2, 0, 48));
+    assert_eq!(out[49], (100, 0, 48));
+
+    // Arbitrary u32 extremes: u32::MAX damage exercises u64 widened mean safely without overflow!
+    // Shaman (k=7): damage_rate=80%, floor(4294967295 * 0.8) = 3435973836 -> mean = 3435973836,
+    // 3435973836 * 1.2 = 4123168603.2 -> floor 4123168603.
+    let huge_s: Stats = (
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+        0,
+        u32::MAX,
+    );
+    fill_dirty(&mut out);
+    let (huge_sh, _, huge_cnt, huge_done) = apply(7, huge_s, &base, &mut out);
+    assert_eq!(huge_sh.5, 3_435_973_836);
+    assert_eq!(huge_sh.6, 3_435_973_836);
+    assert_eq!(huge_sh.9, u32::MAX);
+    assert_eq!(huge_cnt, 33);
+    assert_eq!(huge_done, 1);
+    assert_eq!(out[0], (3, 0, 4_123_168_603));
+    assert_eq!(out[32], (99, 0, 4_123_168_603));
+    assert_suffix_untouched(&out, huge_cnt);
+
+    // Odd sum at u32::MAX scale for Spectral (k=10):
+    // low = u32::MAX - 2 -> floor(4294967293 * 0.6) = 2576980375,
+    // high = u32::MAX    -> floor(4294967295 * 0.6) = 2576980377 -> mean = 2576980376,
+    // 2576980376 * 0.8 = 2061584300.8 -> floor 2061584300.
+    let huge_odd: Stats = (1, 1, 1, 1, 1, u32::MAX - 2, u32::MAX, 1, 0, 1);
+    fill_dirty(&mut out);
+    let (odd_sp, _, odd_cnt, odd_done) = apply(10, huge_odd, &base, &mut out);
+    assert_eq!(odd_sp.5, 2_576_980_375);
+    assert_eq!(odd_sp.6, 2_576_980_377);
+    assert_eq!(odd_cnt, 50);
+    assert_eq!(odd_done, 1);
+    assert_eq!(out[0], (2, 0, 2_061_584_300));
+    assert_eq!(out[49], (100, 0, 2_061_584_300));
+
+    // Spectral (k=10) at max documented stats 1_000_000:
+    // scaled low = high = 600_000, mean = 600_000, 600_000 * 0.8 = 480_000.
+    let max_doc: Stats = (
+        1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000,
+        1_000_000, 1_000_000, 1_000_000, 0, 1_000_000,
+    );
+    fill_dirty(&mut out);
+    let (doc_sp, doc_drop, doc_cnt, doc_done) = apply(10, max_doc, &base, &mut out);
+    assert_eq!(
+        doc_sp,
+        (700_000, 1_000_000, 500_000, 1_500_000, 3_000_000, 600_000, 600_000, 1_700_000, 1, 1_000_000)
+    );
+    assert_eq!(doc_drop.to_bits(), num(1.5).to_bits());
+    assert_eq!(doc_cnt, 50);
+    assert_eq!(doc_done, 1);
+    assert_eq!(out[0], (2, 0, 480_000));
+    assert_eq!(out[49], (100, 0, 480_000));
+}
+
+#[test]
+fn maximal_128_base_with_50_generated_full_capacity_and_sparse_reversed() {
+    // 128 distinct base spells in reversed, extremely sparse order past 100 (up to 1_000_000),
+    // none colliding with Spectral's 50 generated rounds (2, 4, ..., 100) -> exact 178/178 fill!
+    let mut base: [Base; 128] = [(0, 0); 128];
+    let mut i: usize = 0;
+    while i < 128 {
+        let r: u32 = 1_000_000 - (i as u32) * 7812;
+        base[i] = (r, (i as u32) * 10 + 1);
+        i += 1;
+    }
+
+    let s: Stats = (100, 100, 100, 100, 100, 50, 100, 100, 0, 50);
+    let mut out: [Row; 178] = [(0, 0, 0); 178];
+
+    // 1) Spectral (k = 10): 50 generated + 128 sparse base = 178 (100% buffer capacity), complete = 1!
+    // scaled low = 30, high = 60 -> mean = 45 -> floor(45 * 0.8) = 36.
+    fill_dirty(&mut out);
+    let (_, _, sp_cnt, sp_done) = apply(10, s, &base, &mut out);
+    assert_eq!(sp_cnt, 178);
+    assert_eq!(sp_done, 1);
+
+    let mut g: usize = 0;
+    while g < 50 {
+        assert_eq!(out[g], (((g as u32) + 1) * 2, 0, 36));
+        g += 1;
+    }
+    let mut b: usize = 0;
+    while b < 128 {
+        let orig_idx: usize = 127 - b;
+        let expected_round: u32 = 1_000_000 - (orig_idx as u32) * 7812;
+        let expected_dmg: u32 = (orig_idx as u32) * 10 + 1;
+        assert_eq!(out[50 + b], (expected_round, orig_idx + 1, expected_dmg));
+        b += 1;
+    }
+
+    // 2) Shaman (k = 7): 33 generated + 128 sparse base = 161, complete = 1, last 17 slots untouched!
+    fill_dirty(&mut out);
+    let (_, _, sh_cnt, sh_done) = apply(7, s, &base, &mut out);
+    assert_eq!(sh_cnt, 161);
+    assert_eq!(sh_done, 1);
+    assert_eq!(out[0].0, 3);
+    assert_eq!(out[32].0, 99);
+    assert_eq!(out[33], (1_000_000 - 127 * 7812, 128, 1271));
+    assert_eq!(out[160], (1_000_000, 1, 1));
+    assert_suffix_untouched(&out, sh_cnt);
+
+    // 3) Unprefixed (k = 0): copies all 128 in original (decreasing) order, complete = 1, last 50 untouched!
+    fill_dirty(&mut out);
+    let (_, _, z_cnt, z_done) = apply(0, s, &base, &mut out);
+    assert_eq!(z_cnt, 128);
+    assert_eq!(z_done, 1);
+    assert_eq!(out[0], (1_000_000, 1, 1));
+    assert_eq!(out[127], (1_000_000 - 127 * 7812, 128, 1271));
+    assert_suffix_untouched(&out, z_cnt);
+
+    // 4) Interleaved maximal 128 base: odd rounds 1, 3, ..., 255 in reversed order + Spectral (2, 4, ..., 100)!
+    // First 100 output entries alternate 1, 2, 3, 4, ..., 100; then odd 101, 103, ..., 255 (total 178)!
+    let mut odd_base: [Base; 128] = [(0, 0); 128];
+    let mut j: usize = 0;
+    while j < 128 {
+        let rev: u32 = (127 - j) as u32;
+        odd_base[j] = (2 * rev + 1, rev + 500);
+        j += 1;
+    }
+    fill_dirty(&mut out);
+    let (_, _, mix_cnt, mix_done) = apply(10, s, &odd_base, &mut out);
+    assert_eq!(mix_cnt, 178);
+    assert_eq!(mix_done, 1);
+    let mut r: usize = 0;
+    while r < 100 {
+        let round: u32 = (r as u32) + 1;
+        if round % 2 == 0 {
+            assert_eq!(out[r], (round, 0, 36));
+        } else {
+            let rev: usize = ((round - 1) / 2) as usize;
+            let orig_idx: usize = 127 - rev;
+            assert_eq!(out[r], (round, orig_idx + 1, (rev as u32) + 500));
+        }
+        r += 1;
+    }
+    assert_eq!(out[100], (101, 128 - 50, 550));
+    assert_eq!(out[177], (255, 1, 627));
+
+    // 5) 128 identical base rounds at round 5: deduplicates to 1 base entry (pos 1) + 50 generated = 51!
+    let mut dup_base: [Base; 128] = [(5, 0); 128];
+    let mut d: usize = 0;
+    while d < 128 {
+        dup_base[d] = (5, (d as u32) + 10);
+        d += 1;
+    }
+    fill_dirty(&mut out);
+    let (_, _, dup_cnt, dup_done) = apply(10, s, &dup_base, &mut out);
+    assert_eq!(dup_cnt, 51);
+    assert_eq!(dup_done, 1);
+    assert_eq!(out[0], (2, 0, 36));
+    assert_eq!(out[1], (4, 0, 36));
+    assert_eq!(out[2], (5, 1, 10));
+    assert_eq!(out[3], (6, 0, 36));
+    assert_eq!(out[50], (100, 0, 36));
+    assert_suffix_untouched(&out, dup_cnt);
+}
+
+#[test]
+fn coupled_roll_to_spellbook_transition_across_prefix_boundaries() {
+    let s: Stats = (200, 100, 80, 60, 50, 20, 40, 150, 0, 33);
+    let base: [Base; 4] = [(0, 10), (2, 25), (3, 35), (1_000_000, 45)];
+    let mut out: [Row; 54] = [(0, 0, 0); 54];
+
+    // Boundary 9 -> 10 (Champion -> Spectral): 1 ULP apart at 0x3fef_96f9_6f96_f96f.
+    let k_champ = prefixes::roll(bits(0x3fef_96f9_6f96_f96e));
+    let k_spec = prefixes::roll(bits(0x3fef_96f9_6f96_f96f));
+    assert_eq!(k_champ, 9);
+    assert_eq!(k_spec, 10);
+
+    // Champion (k = 9): no generated spells, filters zero at pos 1, keeps 2, 3, 1_000_000.
+    fill_dirty(&mut out);
+    let (cs, cdrop, ccnt, cdone) = apply(k_champ, s, &base, &mut out);
+    assert_eq!(cs, (300, 130, 104, 78, 65, 26, 52, 300, 0, 33));
+    assert_eq!(cdrop.to_bits(), num(2.0).to_bits());
+    assert_eq!(cdone, 1);
+    let c_exp: [Row; 3] = [(2, 2, 25), (3, 3, 35), (1_000_000, 4, 45)];
+    assert_rows_and_suffix(&out, ccnt, &c_exp);
+
+    // Spectral (k = 10): 50 generated spells (round 2 overrides base pos 2), keeps 3 and 1_000_000.
+    fill_dirty(&mut out);
+    let (ss, sdrop, scnt, sdone) = apply(k_spec, s, &base, &mut out);
+    assert_eq!(ss, (140, 100, 40, 90, 150, 12, 24, 255, 1, 33));
+    assert_eq!(sdrop.to_bits(), num(1.5).to_bits());
+    assert_eq!(scnt, 52);
+    assert_eq!(sdone, 1);
+    assert_eq!(out[0], (2, 0, 14));
+    assert_eq!(out[1], (3, 3, 35));
+    assert_eq!(out[2], (4, 0, 14));
+    assert_eq!(out[50], (100, 0, 14));
+    assert_eq!(out[51], (1_000_000, 4, 45));
+    assert_suffix_untouched(&out, scnt);
+
+    // Boundary 0 -> 1 (None -> Weak): 0x3fe4_8348_3483_4834 vs 0x3fe4_8348_3483_4835.
+    let k_none = prefixes::roll(bits(0x3fe4_8348_3483_4834));
+    let k_weak = prefixes::roll(bits(0x3fe4_8348_3483_4835));
+    assert_eq!(k_none, 0);
+    assert_eq!(k_weak, 1);
+
+    fill_dirty(&mut out);
+    let (_, _, ncnt, ndone) = apply(k_none, s, &base, &mut out);
+    assert_eq!(ndone, 1);
+    let n_exp: [Row; 4] = [(0, 1, 10), (2, 2, 25), (3, 3, 35), (1_000_000, 4, 45)];
+    assert_rows_and_suffix(&out, ncnt, &n_exp);
+
+    fill_dirty(&mut out);
+    let (_, _, wcnt, wdone) = apply(k_weak, s, &base, &mut out);
+    assert_eq!(wdone, 1);
+    let w_exp: [Row; 3] = [(2, 2, 25), (3, 3, 35), (1_000_000, 4, 45)];
+    assert_rows_and_suffix(&out, wcnt, &w_exp);
+}
