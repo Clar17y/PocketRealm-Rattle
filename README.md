@@ -41,6 +41,7 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Hit and preview composition](curves/README.md) | The first test revision accepted the wrong sign of zero. Corrected proofs cover caller inputs through all returned numerical fields. [Report](curves/results/REPORT.md) |
 | [Node to native battle worker](bridge/README.md) | A single full trace across the binary pipe took about 33 µs. Batching 64 lowered this to about 5 µs per fight. In-process numeric Node remained faster. [Report](bridge/results/REPORT.md) |
 | [Craft and stored bonuses](craft/README.md) | Removing a discarded pair of draws can turn the next common item into an epic one. Skipping unused slots saved 15.5–18.7% across the warm comparisons. [Report](craft/results/REPORT.md) |
+| [Full exploration sequences](traversal/README.md) | Restarting halfway can preserve every visible event but change the next draw. The checked continuation keeps both discovery flags and the cursor. [Report](traversal/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

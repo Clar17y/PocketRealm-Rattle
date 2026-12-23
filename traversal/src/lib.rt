@@ -1,0 +1,116 @@
+use core::num::MaybeNan;
+
+pub type F = MaybeNan<f64>;
+pub type Rates = (F, F, F, F, F);
+
+#[derive(Drop)]
+pub struct End {
+    pub used: usize,
+    pub exit: u32,
+    pub event: u32,
+}
+
+#[total]
+pub fn resume(r: Rates, x: u32, e: u32, draws: &[F], out: &mut [u32]) -> End
+    requires exit_active_bounds { x ≤ 1 }
+    requires event_active_bounds { e ≤ 1 }
+    requires turns_bound { length out.old ≤ 2500 }
+    requires draws_capacity { 6 * length out.old ≤ length draws.now }
+    ensures exact {
+        (out.new, result.used, result.exit, result.event)
+            ≡ specs.explore (length out.old) r x e draws.now
+    }
+    ensures used_bounds {
+        (4 * length out.old ≤ result.used) × (result.used ≤ 6 * length out.old)
+    }
+    ensures exit_bound { result.exit ≤ 1 }
+    ensures event_bound { result.event ≤ 1 }
+{
+    carry(r, x, e, draws, out, 0)
+}
+
+// Pass the draw count forward so no addition remains after the recursive call.
+#[total]
+fn carry(r: Rates, x: u32, e: u32, draws: &[F], out: &mut [u32], prior: usize) -> End
+    requires exit_active_bounds { x ≤ 1 }
+    requires event_active_bounds { e ≤ 1 }
+    requires turns_bound { length out.old ≤ 2500 }
+    requires draw_room { prior + 6 * length out.old ≤ 15000 }
+    requires draws_capacity { 6 * length out.old ≤ length draws.now }
+    ensures exact {
+        (out.new, result.used - prior, result.exit, result.event)
+            ≡ specs.explore (length out.old) r x e draws.now
+    }
+    ensures used_bounds {
+        (prior + 4 * length out.old ≤ result.used) × (result.used ≤ prior + 6 * length out.old)
+    }
+    ensures exit_bound { result.exit ≤ 1 }
+    ensures event_bound { result.event ≤ 1 }
+{
+    match out {
+        [] => End { used: prior, exit: x, event: e },
+        [first, rest @ ..] => {
+            let s = exploration::step(
+                r.0, r.1, r.2, r.3, r.4, x, e,
+                draws[0], draws[1], draws[2], draws[3], draws[4], draws[5],
+            );
+            *first = s.mask;
+            let step_used = s.used as usize;
+            let (_, next_draws) = draws.split_at(step_used);
+            carry(r, s.next_exit, s.next_event, next_draws, rest, prior + step_used)
+        }
+    }
+}
+
+#[total]
+pub fn simulate(
+    spawn: F,
+    site: F,
+    resource: F,
+    present: u32,
+    cache: F,
+    exit: F,
+    progress: F,
+    draws: &[F],
+    out: &mut [u32],
+) -> End
+    requires turns_bound { length out.old ≤ 2500 }
+    requires draws_capacity { 6 * length out.old ≤ length draws.now }
+    ensures exact {
+        (out.new, result.used, result.exit, result.event)
+            ≡ specs.initial (length out.old) spawn site resource present cache exit progress draws.now
+    }
+    ensures used_bounds {
+        (4 * length out.old ≤ result.used) × (result.used ≤ 6 * length out.old)
+    }
+    ensures exit_bound { result.exit ≤ 1 }
+    ensures event_bound { result.event ≤ 1 }
+{
+    let r = exploration::rates(0, spawn, site, resource, present, cache, exit, progress);
+    resume(
+        (r.ambush, r.site, r.resource, r.cache, r.exit),
+        r.active,
+        1,
+        draws,
+        out,
+    )
+}
+
+#[total]
+pub fn travel(draws: &[F], out: &mut [u32]) -> usize
+    requires same_len { length draws.now ≡ length out.old }
+    requires turns_bound { length draws.now ≤ 2500 }
+    ensures exact { out.new ≡ specs.travel draws.now }
+    ensures count { result ≡ length draws.now }
+{
+    match (draws, out) {
+        ([d, rest_draws @ ..], [first, rest_out @ ..]) => {
+            *first = exploration::travel(*d);
+            1 + travel(rest_draws, rest_out)
+        }
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests;

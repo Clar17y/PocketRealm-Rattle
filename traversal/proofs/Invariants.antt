@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.traversal.specs use Rates
+from RattleIeee.Float use Float
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub carry-size : Rates → ℕ → ℕ → RefValue (List Float) → MutValue (List ℕ) → ℕ → ℕ
+carry-size _ _ _ _ out _ = length out.old
+
+abbrev pub travel-size : RefValue (List Float) → MutValue (List ℕ) → ℕ
+travel-size _ out = length out.old

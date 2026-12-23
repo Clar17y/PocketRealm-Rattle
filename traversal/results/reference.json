@@ -1,0 +1,99 @@
+{
+  "rows": 2363,
+  "turns": 359954,
+  "states": [
+    114,
+    1169,
+    188,
+    892
+  ],
+  "groups": {
+    "directed": {
+      "rows": 827,
+      "masks": 1,
+      "cursors": 460,
+      "extraDraws": 15968,
+      "duplicateExit": 1,
+      "duplicateEvent": 1
+    },
+    "absent": {
+      "rows": 512,
+      "masks": 4,
+      "cursors": 4,
+      "extraDraws": 400,
+      "duplicateExit": 0,
+      "duplicateEvent": 0
+    },
+    "ordinary": {
+      "rows": 512,
+      "masks": 33,
+      "cursors": 46,
+      "extraDraws": 4521,
+      "duplicateExit": 3,
+      "duplicateEvent": 0
+    },
+    "high": {
+      "rows": 512,
+      "masks": 430,
+      "cursors": 443,
+      "extraDraws": 19799,
+      "duplicateExit": 391,
+      "duplicateEvent": 0
+    }
+  },
+  "examples": {
+    "restart": {
+      "id": 1,
+      "turns": 200,
+      "cut": 100,
+      "exit": 0.001,
+      "prefix": [
+        402,
+        0,
+        0
+      ],
+      "whole": {
+        "used": 802,
+        "events": [
+          {
+            "type": "zone_exit",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          },
+          {
+            "type": "ambush",
+            "turnOccurred": 102
+          },
+          {
+            "type": "encounter_site",
+            "turnOccurred": 102
+          }
+        ]
+      },
+      "fresh": {
+        "used": 804,
+        "events": [
+          {
+            "type": "zone_exit",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          },
+          {
+            "type": "zone_exit",
+            "turnOccurred": 101
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 101
+          }
+        ]
+      }
+    }
+  }
+}
