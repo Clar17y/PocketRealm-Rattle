@@ -1,0 +1,138 @@
+//! World templates in filtered seed order. From the repository root run
+//! node realm/checks/roster.mjs --write with Node 24 to regenerate data.rt.
+//! Omit --write to check bytes. Use --game PATH for an alternate Git checkout.
+//! No seed or JS runtime is used in play.
+//!
+//! All slots are zero-based. Zone ranges are half-open and empty for towns
+//! and unknown zones. Keys are paths within the original IDS object, whose
+//! UUID values change on each seed. Never join by display name alone.
+
+mod data;
+pub use data::{
+    MOB_COUNT, RESOURCE_COUNT, FAMILY_COUNT, SITE_COUNT, ITEM_COUNT,
+    GEM_BASE_CHANCE_PER_MILLE, GEM_LEVEL_BONUS_PER_MILLE,
+    GEM_LUCK_BONUS_PER_MILLE, GEM_MAX_CHANCE_PER_MILLE,
+    mob, mob_range, resource, resource_range, family, site, site_range, item, spell, loot,
+};
+
+#[cfg(test)]
+mod tests;
+
+pub const MINING: u32 = 0;
+pub const WOODCUTTING: u32 = 1;
+pub const FORAGING: u32 = 2;
+
+#[total]
+pub fn skill_name(skill: u32) -> &'static str {
+    match skill {
+        0 => "mining",
+        1 => "woodcutting",
+        2 => "foraging",
+        _ => "",
+    }
+}
+
+/// Base template before prefix and role scaling. Family role is independent
+/// of the boss flag. Boss-only values are zero for ordinary mobs.
+#[derive(Clone, Copy)]
+pub struct Mob {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub zone: u32,
+    pub difficulty: u32,
+    pub family: u32,
+    pub role: &'static str,
+    pub tier: u32,
+    pub weight: u32,
+    pub level: u32,
+    pub hp: u32,
+    pub accuracy: u32,
+    pub defence: u32,
+    pub magic_defence: u32,
+    pub evasion: u32,
+    pub low: u32,
+    pub high: u32,
+    pub xp: u32,
+    pub magic: bool,
+    pub boss: bool,
+    pub boss_aoe: u32,
+    pub boss_hp: u32,
+    pub spells: u32,
+    pub drops: u32,
+}
+
+/// Fetch with spell(mob_id, slot). Round is one-based. Each seeded spell
+/// has at most one effect. An empty stat and zero duration mean no effect.
+#[derive(Clone, Copy)]
+pub struct Spell {
+    pub round: u32,
+    pub name: &'static str,
+    pub damage: u32,
+    pub heal: u32,
+    pub stat: &'static str,
+    pub modifier: i32,
+    pub duration: u32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Family {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub small: &'static str,
+    pub medium: &'static str,
+    pub large: &'static str,
+}
+
+/// A zone-family link. Size codes 0, 1, 2 select small, medium, large.
+#[derive(Clone, Copy)]
+pub struct Site {
+    pub id: u32,
+    pub zone: u32,
+    pub difficulty: u32,
+    pub family: u32,
+    pub weight: u32,
+    pub min_size: u32,
+    pub max_size: u32,
+}
+
+/// Node IDs are independent of item IDs. Use item(row.item) and
+/// item(row.gem) for names, seed keys, icons and tiers.
+#[derive(Clone, Copy)]
+pub struct Resource {
+    pub id: u32,
+    pub zone: u32,
+    pub difficulty: u32,
+    pub item: u32,
+    pub gem: u32,
+    pub skill: u32,
+    pub level: u32,
+    pub base_yield: u32,
+    pub min_capacity: u32,
+    pub max_capacity: u32,
+    pub weight: u32,
+    pub chance_percent: u32,
+}
+
+/// IDs 0 through 11 retain the original realm/spoils stack order.
+#[derive(Clone, Copy)]
+pub struct Item {
+    pub id: u32,
+    pub key: &'static str,
+    pub name: &'static str,
+    pub icon: &'static str,
+    pub tier: u32,
+    pub consumable: bool,
+}
+
+/// Fetch with loot(mob_id, slot) in roll order, including trailing gems.
+#[derive(Clone, Copy)]
+pub struct Loot {
+    pub item: u32,
+    pub chance_percent: u32,
+    pub low: u32,
+    pub high: u32,
+}

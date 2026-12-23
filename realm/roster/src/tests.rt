@@ -1,0 +1,123 @@
+#![dialect(Rust)]
+
+use super::{
+    FAMILY_COUNT, ITEM_COUNT, MOB_COUNT, RESOURCE_COUNT, SITE_COUNT,
+    family, item, loot, mob, mob_range, resource, resource_range, site, site_range,
+    skill_name, spell,
+};
+
+#[test]
+fn forest_edge_keeps_existing_slots() {
+    assert_eq!(mob_range(atlas::FOREST_EDGE), (0, 11));
+    for id in 0..11 {
+        let m = mob(id).unwrap();
+        let base = wilds::encounter_stats(id, 0, 0);
+        assert_eq!(m.level, wilds::mob_level(id));
+        assert_eq!((m.hp, m.accuracy, m.evasion), (base.hp, base.accuracy, base.evasion));
+        assert_eq!((m.defence, m.magic_defence), (base.defence, base.magic_defence));
+        assert_eq!((m.low, m.high, m.xp), (base.low, base.high, base.xp));
+        assert!(!m.magic && !m.boss);
+    }
+    assert_eq!(mob(0).unwrap().icon, "rat");
+    assert_eq!(mob(10).unwrap().name, "Great Boar");
+    assert_eq!(loot(3, 4).unwrap().item, 8);
+    for id in 0..3 {
+        let n = resource(id).unwrap();
+        assert_eq!((n.skill, n.item, n.gem), (id, id + 5, id + 8));
+    }
+}
+
+#[test]
+fn every_wild_zone_has_complete_rows() {
+    let mut totals = (0, 0, 0, 0, 0);
+    for zone in 0..atlas::ZONE_COUNT {
+        let (a, b) = mob_range(zone);
+        let (c, d) = resource_range(zone);
+        let (e, f) = site_range(zone);
+        if atlas::town(zone) {
+            assert_eq!((a, b, c, d, e, f), (0, 0, 0, 0, 0, 0));
+            continue;
+        }
+        assert!(a < b && c < d && f == e + 3);
+        for id in e..f {
+            let s = site(id).unwrap();
+            assert_eq!(s.zone, zone);
+            assert!(s.weight > 0 && s.min_size <= s.max_size && s.max_size <= 2);
+            assert!(family(s.family).is_some());
+            totals.0 += 1;
+        }
+        for id in a..b {
+            let m = mob(id).unwrap();
+            assert_eq!((m.id, m.zone, m.difficulty), (id, zone, atlas::difficulty(zone)));
+            assert!(family(m.family).is_some());
+            assert!(m.tier >= 1 && m.tier <= 4 && m.weight > 0);
+            assert!(m.level > 0 && m.hp > 0 && m.low > 0 && m.low <= m.high && m.xp > 0);
+            assert_eq!(m.boss, id == 14 || id == 26);
+            for slot in 0..m.spells {
+                assert!(spell(id, slot).unwrap().round > 0);
+                totals.1 += 1;
+            }
+            assert!(spell(id, m.spells).is_none());
+            for slot in 0..m.drops {
+                let row = loot(id, slot).unwrap();
+                assert!(item(row.item).is_some());
+                assert!(row.low > 0 && row.low <= row.high && row.chance_percent <= 100);
+                totals.2 += 1;
+            }
+            assert!(loot(id, m.drops).is_none());
+            totals.3 += 1;
+        }
+        for id in c..d {
+            let n = resource(id).unwrap();
+            assert_eq!((n.id, n.zone, n.difficulty), (id, zone, atlas::difficulty(zone)));
+            assert_eq!(item(n.item).unwrap().tier, n.difficulty);
+            assert_eq!(item(n.gem).unwrap().tier, n.difficulty);
+            assert!(skill_name(n.skill) != "" && n.base_yield > 0 && n.weight > 0);
+            assert!(n.min_capacity > 0 && n.min_capacity <= n.max_capacity);
+            totals.4 += 1;
+        }
+    }
+    assert_eq!(totals, (27, 125, 318, 107, 25));
+}
+
+#[test]
+fn identity_and_upper_bounds() {
+    assert_eq!(mob(21).unwrap().name, mob(27).unwrap().name);
+    assert_ne!(mob(21).unwrap().key, mob(27).unwrap().key);
+    assert_eq!(resource(3).unwrap().item, resource(6).unwrap().item);
+    let wolf = mob(14).unwrap();
+    let spirit = mob(26).unwrap();
+    assert_eq!((wolf.magic, wolf.boss_hp, wolf.boss_aoe), (false, 650, 25));
+    assert_eq!((spirit.magic, spirit.boss_hp, spirit.boss_aoe), (true, 1400, 35));
+    let last = mob(106).unwrap();
+    assert_eq!((last.zone, last.level, last.hp, last.xp), (atlas::SUNKEN_RUINS, 36, 140, 120));
+    assert_eq!(last.role, "mini_boss");
+    assert!(!last.boss && last.magic);
+    assert_eq!(spell(106, 0).unwrap().modifier, -5);
+    assert_eq!(spell(106, 3).unwrap().damage, 28);
+    assert_eq!(item(loot(106, 4).unwrap().item).unwrap().name, "Ancient Amber");
+    let kelp = resource(24).unwrap();
+    assert_eq!((kelp.level, kelp.max_capacity, kelp.chance_percent), (30, 200, 12));
+    assert_eq!(item(kelp.item).unwrap().key, "res.abyssalKelp");
+    assert_eq!(item(kelp.gem).unwrap().icon, "raw_starcrystal");
+    assert_eq!(family(18).unwrap().name, "Abominations");
+    assert_eq!(site(26).unwrap().family, 18);
+}
+
+#[test]
+fn rejects_out_of_range_ids_and_slots() {
+    for zone in [atlas::ZONE_COUNT, u32::MAX] {
+        assert_eq!(mob_range(zone), (0, 0));
+        assert_eq!(resource_range(zone), (0, 0));
+        assert_eq!(site_range(zone), (0, 0));
+    }
+    for id in [MOB_COUNT, u32::MAX] {
+        assert!(mob(id).is_none() && loot(id, 0).is_none() && spell(id, 0).is_none());
+    }
+    assert!(spell(106, u32::MAX).is_none() && loot(26, u32::MAX).is_none());
+    assert!(resource(RESOURCE_COUNT).is_none() && resource(u32::MAX).is_none());
+    assert!(item(ITEM_COUNT).is_none() && item(u32::MAX).is_none());
+    assert!(family(FAMILY_COUNT).is_none() && family(u32::MAX).is_none());
+    assert!(site(SITE_COUNT).is_none() && site(u32::MAX).is_none());
+    assert_eq!(skill_name(3), "");
+}
