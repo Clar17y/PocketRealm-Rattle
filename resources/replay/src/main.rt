@@ -1,0 +1,154 @@
+//! Keep floating outputs in their original binary64 representations.
+use core::num::MaybeNan;
+use resources::{read_pool, rest, tax, Rest};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    kind: u32,
+    level: u32,
+    maximum: u32,
+    current: u32,
+    turns: u32,
+    ghost valid: {
+        (kind ≤ 2) × (level ≤ 100) × (1 ≤ maximum) × (maximum ≤ 1000000)
+        × (current ≤ maximum) × (turns ≤ 95042)
+    },
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let kind = fields.next().unwrap().parse::<u32>().unwrap();
+    let level = fields.next().unwrap().parse::<u32>().unwrap();
+    let maximum = fields.next().unwrap().parse::<u32>().unwrap();
+    let current = fields.next().unwrap().parse::<u32>().unwrap();
+    let turns = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(fields.next().is_none());
+    assert!(kind <= 2 && level <= 100 && maximum > 0 && maximum <= 1_000_000);
+    assert!(current <= maximum && turns <= 95042);
+    Request { kind, level, maximum, current, turns }
+}
+
+fn compute(r: &Request) -> Rest {
+    rest(r.kind, r.level, r.maximum, r.current, r.turns)
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, result: &Rest) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}", id, result.used, result.credit.to_bits(), result.restored.to_bits())
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        match mode {
+            "pools" => {
+                let mut fields = line.split('\t');
+                assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+                let kind = fields.next().unwrap().parse::<u32>().unwrap();
+                let a = fields.next().unwrap().parse::<u32>().unwrap();
+                let b = fields.next().unwrap().parse::<u32>().unwrap();
+                let c = fields.next().unwrap().parse::<u32>().unwrap();
+                let bonus = fields.next().unwrap().parse::<u32>().unwrap();
+                let stored = fields.next().unwrap().parse::<u32>().unwrap();
+                let elapsed = fields.next().unwrap().parse::<u64>().unwrap();
+                let recovering = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(fields.next().is_none());
+                assert!(kind <= 2 && a <= 100 && b <= 100 && c <= 100 && bonus <= 65535);
+                assert!(stored <= 1_000_000 && elapsed <= 31_536_000_999 && recovering <= 1);
+                let p = read_pool(kind, a, b, c, bonus, stored, elapsed, recovering);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, p.level, p.maximum,
+                    p.passive.to_bits(), p.combat.to_bits(), p.per_turn.to_bits(),
+                    p.current, p.recovery_cost, p.exit_hp)?;
+            }
+            "rest" => write_row(&mut out, id, &compute(&parse(id, &line)))?,
+            "tax" => {
+                let mut fields = line.split('\t');
+                assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+                let turns = fields.next().unwrap().parse::<u32>().unwrap();
+                let rate = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(fields.next().is_none() && turns <= 1_000_000 && rate <= 20);
+                let (effective, inflated) = tax(turns, rate);
+                writeln!(out, "{}\t{}\t{}", id, effective, inflated)?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Rest]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn folded(bits: u64) -> u64 {
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(output: &[Rest]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.used as u64).wrapping_add(folded(r.credit.to_bits()))
+            .wrapping_add(folded(r.restored.to_bits()));
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::new();
+    for (i, line) in BufReader::new(File::open("rest.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Rest { used: 0, credit: MaybeNan::new(0.0), restored: MaybeNan::new(0.0) });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("rest.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}
