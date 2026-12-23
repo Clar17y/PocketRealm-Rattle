@@ -1,0 +1,298 @@
+use super::{
+    accepted, encode, frame, maximum, minimum, payload, read16, read32, source, tape, words,
+};
+
+#[test]
+fn little_endian_codec_and_roundtrip() {
+    // 16-bit decoding across byte positions and bounds.
+    assert_eq!(read16(0, 0), 0);
+    assert_eq!(read16(1, 0), 1);
+    assert_eq!(read16(0, 1), 256);
+    assert_eq!(read16(0x34, 0x12), 0x1234);
+    assert_eq!(read16(0xff, 0xff), 65535);
+
+    // Zero, all four individual byte positions, distinct byte order, high bit, and u32::MAX.
+    let z = encode(0);
+    assert_eq!((z.a, z.b, z.c, z.d), (0, 0, 0, 0));
+    assert_eq!(read32(z.a, z.b, z.c, z.d), 0);
+
+    let b0 = encode(0x0000_0001);
+    assert_eq!((b0.a, b0.b, b0.c, b0.d), (1, 0, 0, 0));
+    assert_eq!(read32(b0.a, b0.b, b0.c, b0.d), 1);
+
+    let b1 = encode(0x0000_0100);
+    assert_eq!((b1.a, b1.b, b1.c, b1.d), (0, 1, 0, 0));
+    assert_eq!(read32(b1.a, b1.b, b1.c, b1.d), 256);
+
+    let b2 = encode(0x0001_0000);
+    assert_eq!((b2.a, b2.b, b2.c, b2.d), (0, 0, 1, 0));
+    assert_eq!(read32(b2.a, b2.b, b2.c, b2.d), 65536);
+
+    let b3 = encode(0x0100_0000);
+    assert_eq!((b3.a, b3.b, b3.c, b3.d), (0, 0, 0, 1));
+    assert_eq!(read32(b3.a, b3.b, b3.c, b3.d), 16_777_216);
+
+    let ordered = encode(0x7856_3412);
+    assert_eq!((ordered.a, ordered.b, ordered.c, ordered.d), (0x12, 0x34, 0x56, 0x78));
+    assert_eq!(read32(ordered.a, ordered.b, ordered.c, ordered.d), 0x7856_3412);
+
+    let high_bit = encode(0x8000_0000);
+    assert_eq!((high_bit.a, high_bit.b, high_bit.c, high_bit.d), (0x00, 0x00, 0x00, 0x80));
+    assert_eq!(read32(high_bit.a, high_bit.b, high_bit.c, high_bit.d), 0x8000_0000);
+
+    let max_u32 = encode(0xffff_ffff);
+    assert_eq!((max_u32.a, max_u32.b, max_u32.c, max_u32.d), (0xff, 0xff, 0xff, 0xff));
+    assert_eq!(read32(max_u32.a, max_u32.b, max_u32.c, max_u32.d), 0xffff_ffff);
+
+    // Wire magics DUL1 (0x314c5544) and ANS1 (0x31534e41) in little-endian byte order.
+    let req_magic = encode(0x314c_5544);
+    assert_eq!((req_magic.a, req_magic.b, req_magic.c, req_magic.d), (0x44, 0x55, 0x4c, 0x31));
+    assert_eq!(read32(req_magic.a, req_magic.b, req_magic.c, req_magic.d), 0x314c_5544);
+
+    let rep_magic = encode(0x3153_4e41);
+    assert_eq!((rep_magic.a, rep_magic.b, rep_magic.c, rep_magic.d), (0x41, 0x4e, 0x53, 0x31));
+    assert_eq!(read32(rep_magic.a, rep_magic.b, rep_magic.c, rep_magic.d), 0x3153_4e41);
+}
+
+#[test]
+fn request_payload_and_response_bounds() {
+    let dul1: u32 = 0x314c_5544;
+
+    // Legal min/max counts, both modes, nonzero sequence including high bit and u32::MAX.
+    assert_eq!(payload(dul1, 1, 1, 0), 1644);
+    assert_eq!(payload(dul1, 1, 1, 1), 1644);
+    assert_eq!(payload(dul1, 0x8000_0000, 128, 0), 210_432);
+    assert_eq!(payload(dul1, 0xffff_ffff, 128, 1), 210_432);
+
+    // Adjacent invalid magic, sequence, count, and mode values.
+    assert_eq!(payload(0, 1, 1, 0), 0);
+    assert_eq!(payload(0x314c_5543, 1, 1, 0), 0);
+    assert_eq!(payload(0x314c_5545, 1, 1, 0), 0);
+    assert_eq!(payload(0x4455_4c31, 1, 1, 0), 0); // Big-endian DUL1 rejected
+    assert_eq!(payload(0x3153_4e41, 1, 1, 0), 0); // Reply magic ANS1 rejected
+    assert_eq!(payload(0xffff_ffff, 1, 1, 0), 0);
+
+    assert_eq!(payload(dul1, 0, 1, 0), 0);
+    assert_eq!(payload(dul1, 1, 0, 0), 0);
+    assert_eq!(payload(dul1, 1, 129, 0), 0);
+    assert_eq!(payload(dul1, 1, 0xffff_ffff, 0), 0);
+    assert_eq!(payload(dul1, 1, 1, 2), 0);
+    assert_eq!(payload(dul1, 1, 1, 0xffff_ffff), 0);
+
+    // Body length bounds across summary (mode 0) and full trace (mode 1).
+    assert_eq!(minimum(1, 0), 44);
+    assert_eq!(maximum(1, 0), 44);
+    assert_eq!(minimum(1, 1), 76);
+    assert_eq!(maximum(1, 1), 5620);
+
+    assert_eq!(minimum(128, 0), 5632);
+    assert_eq!(maximum(128, 0), 5632);
+    assert_eq!(minimum(128, 1), 9728);
+    assert_eq!(maximum(128, 1), 719_360);
+
+    assert_eq!(minimum(17, 0), 748);
+    assert_eq!(maximum(17, 0), 748);
+    assert_eq!(minimum(17, 1), 1292);
+    assert_eq!(maximum(17, 1), 95_540);
+}
+
+#[test]
+fn fighter_and_tape_validation_boundaries() {
+    // Legal extreme fighters (minimum, maximum, and a legal duel pair).
+    assert_eq!(accepted(1, 0, 0, 0, 0, 0, 1, 1, 0, 0), 1);
+    assert_eq!(accepted(100, 100, 100, 30, 100, 100, 60, 60, 14, 14), 1);
+    assert_eq!(accepted(55, 40, 25, 12, 30, 20, 8, 16, 3, 9), 1);
+    assert_eq!(accepted(70, 60, 80, 18, 15, 45, 12, 12, 0, 14), 1);
+
+    // Adjacent invalid single-field mutations around a valid baseline (50,50,50,15,50,50,10,20,7,7).
+    assert_eq!(accepted(0, 50, 50, 15, 50, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(101, 50, 50, 15, 50, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(0xffff_ffff, 50, 50, 15, 50, 50, 10, 20, 7, 7), 0);
+
+    assert_eq!(accepted(50, 101, 50, 15, 50, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 0xffff_ffff, 50, 15, 50, 50, 10, 20, 7, 7), 0);
+
+    assert_eq!(accepted(50, 50, 101, 15, 50, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 0xffff_ffff, 15, 50, 50, 10, 20, 7, 7), 0);
+
+    assert_eq!(accepted(50, 50, 50, 31, 50, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 0xffff_ffff, 50, 50, 10, 20, 7, 7), 0);
+
+    assert_eq!(accepted(50, 50, 50, 15, 101, 50, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 0xffff_ffff, 50, 10, 20, 7, 7), 0);
+
+    assert_eq!(accepted(50, 50, 50, 15, 50, 101, 10, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 0xffff_ffff, 10, 20, 7, 7), 0);
+
+    // Damage low/high bounds, reversed pairs, and u32::MAX overflow guard.
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 0, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 1, 0, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 21, 20, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 60, 59, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 10, 61, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 61, 61, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 1, 0xffff_ffff, 7, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 0xffff_ffff, 0xffff_ffff, 7, 7), 0);
+
+    // Slot codes a and b boundaries.
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 10, 20, 15, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 10, 20, 0xffff_ffff, 7), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 10, 20, 7, 15), 0);
+    assert_eq!(accepted(50, 50, 50, 15, 50, 50, 10, 20, 7, 0xffff_ffff), 0);
+
+    // Tape roll boundaries (0..999 legal, >=1000 rejected).
+    assert_eq!(tape(0), 1);
+    assert_eq!(tape(1), 1);
+    assert_eq!(tape(999), 1);
+    assert_eq!(tape(1000), 0);
+    assert_eq!(tape(1001), 0);
+    assert_eq!(tape(65535), 0);
+    assert_eq!(tape(0xffff_ffff), 0);
+}
+
+#[test]
+fn layout_words_frame_and_source_selection() {
+    // Min and max rounds across summary (0) and full trace (1).
+    assert_eq!(words(1, 0), 10);
+    assert_eq!(frame(1, 0), 44);
+    assert_eq!(words(1, 1), 18);
+    assert_eq!(frame(1, 1), 76);
+
+    assert_eq!(words(2, 0), 10);
+    assert_eq!(frame(2, 0), 44);
+    assert_eq!(words(2, 1), 32);
+    assert_eq!(frame(2, 1), 132);
+
+    assert_eq!(words(100, 0), 10);
+    assert_eq!(frame(100, 0), 44);
+    assert_eq!(words(100, 1), 1404);
+    assert_eq!(frame(100, 1), 5620);
+
+    // Summary mode (mode 0): header indices 0..3 stay identity, indices 4..9 select the last six words.
+    assert_eq!(source(1, 0, 0), 0);
+    assert_eq!(source(1, 0, 1), 1);
+    assert_eq!(source(1, 0, 2), 2);
+    assert_eq!(source(1, 0, 3), 3);
+    assert_eq!(source(1, 0, 4), 12);
+    assert_eq!(source(1, 0, 5), 13);
+    assert_eq!(source(1, 0, 6), 14);
+    assert_eq!(source(1, 0, 7), 15);
+    assert_eq!(source(1, 0, 8), 16);
+    assert_eq!(source(1, 0, 9), 17);
+
+    assert_eq!(source(2, 0, 3), 3);
+    assert_eq!(source(2, 0, 4), 26);
+    assert_eq!(source(2, 0, 9), 31);
+
+    assert_eq!(source(100, 0, 0), 0);
+    assert_eq!(source(100, 0, 3), 3);
+    assert_eq!(source(100, 0, 4), 1398);
+    assert_eq!(source(100, 0, 5), 1399);
+    assert_eq!(source(100, 0, 8), 1402);
+    assert_eq!(source(100, 0, 9), 1403);
+
+    // Full trace mode (mode 1): identity mapping from first word to last word.
+    assert_eq!(source(1, 1, 0), 0);
+    assert_eq!(source(1, 1, 3), 3);
+    assert_eq!(source(1, 1, 4), 4);
+    assert_eq!(source(1, 1, 17), 17);
+
+    assert_eq!(source(100, 1, 0), 0);
+    assert_eq!(source(100, 1, 3), 3);
+    assert_eq!(source(100, 1, 4), 4);
+    assert_eq!(source(100, 1, 1398), 1398);
+    assert_eq!(source(100, 1, 1403), 1403);
+}
+
+#[test]
+fn coupled_codec_validation_and_reply_layout() {
+    // Compose and decode a full 2-fight request header with sequence at u32::MAX.
+    let m_bytes = encode(0x314c_5544);
+    let seq_max_bytes = encode(0xffff_ffff);
+    let cnt_bytes = encode(2);
+    let mode_summary_bytes = encode(0);
+    let mode_trace_bytes = encode(1);
+
+    let magic = read32(m_bytes.a, m_bytes.b, m_bytes.c, m_bytes.d);
+    let seq_max = read32(seq_max_bytes.a, seq_max_bytes.b, seq_max_bytes.c, seq_max_bytes.d);
+    let count = read32(cnt_bytes.a, cnt_bytes.b, cnt_bytes.c, cnt_bytes.d);
+    let mode_summary = read32(
+        mode_summary_bytes.a,
+        mode_summary_bytes.b,
+        mode_summary_bytes.c,
+        mode_summary_bytes.d,
+    );
+    let mode_trace = read32(
+        mode_trace_bytes.a,
+        mode_trace_bytes.b,
+        mode_trace_bytes.c,
+        mode_trace_bytes.d,
+    );
+
+    assert_eq!(payload(magic, seq_max, count, mode_summary), 3288);
+    assert_eq!(payload(magic, seq_max, count, mode_trace), 3288);
+
+    // Truncation-resistant header selection: zeroing or corrupting any header byte rejects the frame.
+    let truncated_magic = read32(m_bytes.a, m_bytes.b, m_bytes.c, 0);
+    assert_eq!(payload(truncated_magic, seq_max, count, mode_summary), 0);
+
+    // Sequence wrap transition: u32::MAX -> 0 (invalid) -> 1 (valid nonzero wrap).
+    let seq_zero = read32(0, 0, 0, 0);
+    assert_eq!(payload(magic, seq_zero, count, mode_summary), 0);
+    let seq_next_bytes = encode(1);
+    let seq_next = read32(seq_next_bytes.a, seq_next_bytes.b, seq_next_bytes.c, seq_next_bytes.d);
+    assert_eq!(payload(magic, seq_next, count, mode_summary), 3288);
+
+    // Decode 16-bit wire fields for a legal duel pair and boundary draw rolls.
+    let a_hp = read16(80, 0);
+    let a_stam = read16(100, 0);
+    let a_mana = read16(0, 0);
+    let a_spd = read16(30, 0);
+    let a_arm = read16(45, 0);
+    let a_mag = read16(20, 0);
+    let a_low = read16(12, 0);
+    let a_high = read16(24, 0);
+    let a_s0 = read16(0, 0);
+    let a_s1 = read16(14, 0);
+    assert_eq!(
+        accepted(a_hp, a_stam, a_mana, a_spd, a_arm, a_mag, a_low, a_high, a_s0, a_s1),
+        1
+    );
+
+    // Encode a draw roll 999 (0x03e7) and adjacent invalid 1000 (0x03e8) via little-endian 16-bit wire bytes.
+    let roll_ok_wire = encode(999);
+    let roll_bad_wire = encode(1000);
+    assert_eq!(tape(read16(roll_ok_wire.a, roll_ok_wire.b)), 1);
+    assert_eq!(tape(read16(roll_bad_wire.a, roll_bad_wire.b)), 0);
+
+    // Coupled reply body lengths across a 2-fight batch (1-round fight + 100-round fight).
+    let summary_body = frame(1, mode_summary) + frame(100, mode_summary);
+    assert_eq!(summary_body, 88);
+    assert_eq!(summary_body, minimum(count, mode_summary));
+    assert_eq!(summary_body, maximum(count, mode_summary));
+
+    let trace_body = frame(1, mode_trace) + frame(100, mode_trace);
+    assert_eq!(trace_body, 5696);
+    assert!(minimum(count, mode_trace) <= trace_body);
+    assert!(trace_body <= maximum(count, mode_trace));
+
+    // Round-trip reply header body length and per-fight word counts, and check last-six summary offsets.
+    let body_wire = encode(trace_body);
+    assert_eq!(read32(body_wire.a, body_wire.b, body_wire.c, body_wire.d), 5696);
+
+    let w100_sum = words(100, mode_summary);
+    let w100_full = words(100, mode_trace);
+    let w100_sum_wire = encode(w100_sum);
+    let w100_full_wire = encode(w100_full);
+    assert_eq!(
+        read32(w100_sum_wire.a, w100_sum_wire.b, w100_sum_wire.c, w100_sum_wire.d),
+        10
+    );
+    assert_eq!(
+        read32(w100_full_wire.a, w100_full_wire.b, w100_full_wire.c, w100_full_wire.d),
+        1404
+    );
+    assert_eq!(source(100, mode_summary, 3), source(100, mode_trace, 3));
+    assert_eq!(source(100, mode_summary, 4), 1398);
+    assert_eq!(source(100, mode_summary, 9) + 1, w100_full);
+}

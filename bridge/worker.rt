@@ -1,0 +1,194 @@
+use std::io::{self, ErrorKind, Read, Write};
+
+const REQ_HDR_BYTES: usize = 16;
+const ANS_HDR_BYTES: usize = 20;
+const ANS_MAGIC: u32 = 0x3153_4e41;
+const FIGHT_BYTES: usize = 1644;
+const MAX_REQ_BYTES: usize = 128 * FIGHT_BYTES;
+const MAX_ANS_BODY: usize = 128 * 5620;
+const MAX_ANS_BYTES: usize = ANS_HDR_BYTES + MAX_ANS_BODY;
+
+fn read_header<R: Read>(reader: &mut R, buf: &mut [u8]) -> io::Result<bool> {
+    assert!(buf.len() == REQ_HDR_BYTES);
+    let mut pos: usize = 0;
+    while pos < REQ_HDR_BYTES {
+        match reader.read(&mut buf[pos..REQ_HDR_BYTES]) {
+            Ok(0) => {
+                if pos == 0 {
+                    return Ok(false);
+                }
+                return Err(io::Error::from(ErrorKind::UnexpectedEof));
+            }
+            Ok(n) => {
+                if n > REQ_HDR_BYTES - pos {
+                    return Err(io::Error::from(ErrorKind::InvalidData));
+                }
+                pos += n;
+            }
+            Err(err) => {
+                if err.kind() != ErrorKind::Interrupted {
+                    return Err(err);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn push_u32(out: &mut Vec<u8>, value: u32) {
+    let b = bridge::encode(value);
+    out.push(b.a);
+    out.push(b.b);
+    out.push(b.c);
+    out.push(b.d);
+}
+
+fn put_u32(out: &mut [u8], offset: usize, value: u32) {
+    assert!(offset <= out.len() && out.len() - offset >= 4);
+    let b = bridge::encode(value);
+    out[offset] = b.a;
+    out[offset + 1] = b.b;
+    out[offset + 2] = b.c;
+    out[offset + 3] = b.d;
+}
+
+fn decode_fighter(bytes: &[u8]) -> io::Result<Fighter> {
+    assert!(bytes.len() == 20);
+    let mut values = [0u32; 10];
+    let mut i: usize = 0;
+    while i < 10 {
+        let off = i * 2;
+        values[i] = bridge::read16(bytes[off], bytes[off + 1]);
+        i += 1;
+    }
+    if bridge::accepted(
+        values[0], values[1], values[2], values[3], values[4],
+        values[5], values[6], values[7], values[8], values[9],
+    ) == 0 {
+        return Err(io::Error::from(ErrorKind::InvalidData));
+    }
+    Ok(fighter(&values[0..10]))
+}
+
+fn decode_fight(bytes: &[u8], battle: &mut Battle) -> io::Result<()> {
+    assert!(bytes.len() == FIGHT_BYTES && battle.tape.len() == DRAWS);
+    let a = decode_fighter(&bytes[0..20])?;
+    let b = decode_fighter(&bytes[20..40])?;
+    let tape: &mut [u32] = &mut battle.tape;
+    assert!(tape.len() == DRAWS);
+    let mut i: usize = 0;
+    while i < DRAWS {
+        let off = 40 + i * 2;
+        let draw = bridge::read16(bytes[off], bytes[off + 1]);
+        if bridge::tape(draw) == 0 {
+            return Err(io::Error::from(ErrorKind::InvalidData));
+        }
+        tape[i] = draw;
+        i += 1;
+    }
+    battle.a = a;
+    battle.b = b;
+    Ok(())
+}
+
+fn append_result(result: &[u32], mode: u32, out: &mut Vec<u8>) {
+    assert!(result.len() == STRIDE && mode <= 1);
+    let rounds = result[1];
+    assert!(rounds >= 1 && rounds <= 100);
+    let count = bridge::words(rounds, mode);
+    let expected = bridge::frame(rounds, mode) as usize;
+    let start = out.len();
+    push_u32(out, count);
+    let mut i: u32 = 0;
+    while i < count {
+        let idx = bridge::source(rounds, mode, i) as usize;
+        assert!(idx < STRIDE);
+        push_u32(out, result[idx]);
+        i += 1;
+    }
+    assert!(out.len() >= start && out.len() - start == expected);
+}
+
+fn default_fighter() -> Fighter {
+    Fighter {
+        hp: 1,
+        stamina: 0,
+        mana: 0,
+        speed: 0,
+        physical: 0,
+        magic: 0,
+        low: 1,
+        high: 1,
+        first: 0,
+        second: 0,
+    }
+}
+
+fn empty_battle() -> Battle {
+    Battle {
+        a: default_fighter(),
+        b: default_fighter(),
+        tape: vec![0u32; DRAWS],
+    }
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut reader = stdin.lock();
+    let mut writer = stdout.lock();
+
+    let mut header = [0u8; REQ_HDR_BYTES];
+    let mut input = vec![0u8; MAX_REQ_BYTES];
+    let mut output = Vec::with_capacity(MAX_ANS_BYTES);
+    let mut battle = empty_battle();
+    let mut result = buffer();
+
+    while read_header(&mut reader, &mut header)? {
+        let magic = bridge::read32(header[0], header[1], header[2], header[3]);
+        let seq = bridge::read32(header[4], header[5], header[6], header[7]);
+        let count = bridge::read32(header[8], header[9], header[10], header[11]);
+        let mode = bridge::read32(header[12], header[13], header[14], header[15]);
+
+        let body_bytes = bridge::payload(magic, seq, count, mode) as usize;
+        if body_bytes == 0 || count == 0 || count > 128 || mode > 1 {
+            return Err(io::Error::from(ErrorKind::InvalidData));
+        }
+        let fights = count as usize;
+        if body_bytes > MAX_REQ_BYTES || body_bytes != fights * FIGHT_BYTES {
+            return Err(io::Error::from(ErrorKind::InvalidData));
+        }
+        assert!(input.len() == MAX_REQ_BYTES);
+        reader.read_exact(&mut input[0..body_bytes])?;
+
+        output.clear();
+        push_u32(&mut output, ANS_MAGIC);
+        push_u32(&mut output, seq);
+        push_u32(&mut output, count);
+        push_u32(&mut output, mode);
+        push_u32(&mut output, 0);
+
+        let mut idx: usize = 0;
+        while idx < fights {
+            let off = idx * FIGHT_BYTES;
+            assert!(off + FIGHT_BYTES <= body_bytes && body_bytes <= input.len());
+            decode_fight(&input[off..off + FIGHT_BYTES], &mut battle)?;
+            play(&battle, &mut result);
+            append_result(&result, mode, &mut output);
+            idx += 1;
+        }
+
+        assert!(output.len() >= ANS_HDR_BYTES);
+        let body_len = output.len() - ANS_HDR_BYTES;
+        let min_body = bridge::minimum(count, mode) as usize;
+        let max_body = bridge::maximum(count, mode) as usize;
+        assert!(body_len >= min_body && body_len <= max_body);
+        put_u32(&mut output, 16, body_len as u32);
+
+        writer.write_all(&output)?;
+        writer.flush()?;
+    }
+
+    Ok(())
+}

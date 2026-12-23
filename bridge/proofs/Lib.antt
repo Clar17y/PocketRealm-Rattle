@@ -1,0 +1,22 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌
+from Rattle.bridge.specs use little32, digit
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use div-div-eq-div-mul, div-one, mod-add-div, mod-eq_of_lt
+from std.Path use ◌≡◌
+
+pub little32_digits : (v : ℕ) → v < 4294967296
+    → little32 (digit v 1) (digit v 256) (digit v 65536) (digit v 16777216) ≡ v
+little32_digits v lt =
+    let d1 : v / 1 ≡ v = div-one v in
+    let a_eq : (v / 1) % 256 ≡ v % 256 = λ i. (d1 i) % 256 in
+    let h0 : v % 256 + 256 * (v / 256) ≡ v = mod-add-div v 256 in
+    let h1 : (v / 256) % 256 + 256 * ((v / 256) / 256) ≡ v / 256 = mod-add-div (v / 256) 256 in
+    let q2 : (v / 256) / 256 ≡ v / 65536 = div-div-eq-div-mul v 256 256 in
+    let h2 : (v / 65536) % 256 + 256 * ((v / 65536) / 256) ≡ v / 65536 = mod-add-div (v / 65536) 256 in
+    let q3 : (v / 65536) / 256 ≡ v / 16777216 = div-div-eq-div-mul v 65536 256 in
+    let h4 : v % 16777216 + 16777216 * (v / 16777216) ≡ v = mod-add-div v 16777216 in
+    let q3_lt : v / 16777216 < 256 = omega only (h4, lt) in
+    let h3 : (v / 16777216) % 256 ≡ v / 16777216 = mod-eq_of_lt q3_lt in
+    omega only (a_eq, h0, h1, q2, h2, q3, h3)
+
+pub ruleset default_tactic = (auto, little32_digits)
