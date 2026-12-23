@@ -35,6 +35,7 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Expedition generation](expedition/README.md) | Copying boss state through JSON changes the phase sequence at quarter HP. Only tier one has a theme in the pinned game. [Report](expedition/results/REPORT.md) |
 | [World boss rounds](boss/README.md) | A verified potion rule failed 183 rounds. A corrected rule matched the unchanged grid. At a damage tie, historical row order changed kill credit. [Report](boss/results/REPORT.md) |
 | [Complete duels](duel/README.md) | A fighter can pay for an action that never executes. The order of poison and healing can reverse the winner. [Battle traces and timings](duel/results/REPORT.md) |
+| [Native power compatibility](power/README.md) | A verified calculation matched 885,248 powers on the pinned Linux runtime. Matching it cost 54–57% more warm time than built-in Rattle in the hit benchmark. [Report](power/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 
