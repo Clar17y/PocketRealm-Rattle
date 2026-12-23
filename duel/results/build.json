@@ -1,0 +1,24 @@
+{
+  "initial_kernel_commit": "7b1f74646fd25091498954217f1c9a918eeb3f01",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 360.008,
+  "worker_status": "quota reached after successful library and tests",
+  "benchmark_worker_model": "gpt-6.3-astra",
+  "benchmark_worker_effort": "medium",
+  "benchmark_worker_wall_s": 225.251,
+  "replay_worker_model": "gpt-6.3-astra",
+  "replay_worker_effort": "high",
+  "replay_worker_wall_s": 236.494,
+  "library_s": 21.15,
+  "tests_s": 20.69,
+  "link_s": 17.9,
+  "link_peak_kib": 1419492,
+  "action_us": {
+    "library_theorem": 3556390,
+    "test_theorem": 5675907,
+    "replay_theorem": 4636615,
+    "verdict": 5213198
+  },
+  "kernel_sha256": "863b5acb1b337c9d027384803fb47e071dd464ccede616a2435e39e299010311",
+  "binary_sha256": "07f38eb24e8cf948995fb846cadafc59e246c10df0addc6d858068d2c195ebbb"
+}

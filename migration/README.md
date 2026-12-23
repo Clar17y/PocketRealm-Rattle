@@ -5,9 +5,9 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 | Evidence | Names | Meaning |
 |---|---:|---|
 | Bounded | 115 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 20 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Partial | 21 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 1 | No dedicated port is recorded for this name. |
+| Open | 0 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -44,7 +44,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/persistedMobRegen.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/persistedMobRegen.ts) | [Bounded](../escape/README.md) | `calculatePersistedMobHp` | Bounded damage and read times, fractional minutes and HP cap. |
 | [combat/raidRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidRoundResolver.ts) | [Partial](../raid/README.md) | `resolveRaidRound` | Checked one-on-one configuration and [two-player potion fallback replay](../support/results/REPORT.md). General raid composition remains open. |
 | [combat/templateCombatEngine.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/templateCombatEngine.ts) | [Bounded](../actions/README.md) | `isMagicDot`, `isStatDebuff` | Actor match, modifier sign, potion sickness, nonnegative periodic damage and magic type. |
-| [combat/templateCombatEngine.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/templateCombatEngine.ts) | Open | `runTemplateCombat` | — |
+| [combat/templateCombatEngine.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/templateCombatEngine.ts) | [Partial](../duel/README.md) | `runTemplateCombat` | Complete two-slot battles, 15 choices and recorded draws through knockout or timeout. Numerical steps checked. Loop and effect order replayed at a fixed hit score pair with empty inventory. |
 | [combat/threatSystem.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/threatSystem.ts) | [Bounded](../threat/README.md) | `addDamageThreat`, `addHealThreat`, `applyTaunt`, `getSingleTarget`, `initThreatTable`, `tickTaunts` | Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof. |
 | [crafting/craftingCrit.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/crafting/craftingCrit.ts) | [Partial](../rolls/README.md) | `calculateCraftingCrit` | Tier, chances and draw count. The bonus components are checked separately, with no combined API theorem. |
 | [crafting/craftingCrit.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/crafting/craftingCrit.ts) | [Bounded](../rolls/README.md) | `calculateCritChance`, `calculateEpicCraftChance`, `calculateRareCraftChance` | Signed level gap and bounded integer luck. |
