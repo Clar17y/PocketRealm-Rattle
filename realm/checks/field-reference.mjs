@@ -166,8 +166,8 @@ function fixture(s) {
   function nodeRow(id) {
     const i = skills.indexOf(id);
     const row = s.nodes[i];
-    // PR2 retains a known node at zero capacity, even after a service delete.
-    if (!row || !s.discovered_at) return null;
+    // A stored zero represents a deleted node. Decay is calculated after lookup.
+    if (!row || !s.discovered_at || !row.remaining) return null;
     return { id, playerId, resourceNode: nodes[i], discoveredAt: new Date(s.discovered_at),
       remainingCapacity: row.remaining, decayedCapacity: row.decayed };
   }
@@ -364,7 +364,7 @@ async function observe(group, initial, requests, format = 'PR2') {
     const rev = stored.rev - Number(expected === 'STALE_FORM');
     let outcome = null, code = null, status = 200;
     // Match the inventory route's assertInTown guard. Revisions and the
-      // explicit refusal of signed storage overflow are local.
+    // explicit refusal of signed storage overflow are local.
     // Zod is bypassed, so zero turns observes the service minimum guard.
     try {
       if (rev !== stored.rev) throw new AppError(409, 'Stale', 'STALE_FORM');
@@ -400,9 +400,9 @@ async function scenarios() {
   assert.equal(journey.at(-1).stored.gold, 28);
 
   await observe('short-departure', start({ zone: 0, turns: 49, turn_at: epoch }),
-    [travel(1, 'INSUFFICIENT_TURNS')]);
+    [mine(0, 30, 'NOT_FOUND'), travel(1, 'INSUFFICIENT_TURNS')]);
   await observe('recovering', start({ hp: 0, recovery: 125 }),
-    [travel(0, 'IS_RECOVERING'), mine(1, 30, 'IS_RECOVERING')]);
+    [travel(1, 'ALREADY_IN_ZONE'), travel(0, 'IS_RECOVERING'), mine(1, 30, 'IS_RECOVERING')]);
   await observe('free-with-empty-bank', start({ turns: 0, turn_at: epoch - 999 }),
     [travel(0), travel(1), mine(0, 30, 'INSUFFICIENT_TURNS')]);
   await observe('spend-limit', start({ turns: 59, turn_at: epoch }),
@@ -413,8 +413,8 @@ async function scenarios() {
   for (const i of nodes.keys()) {
     const steps = await observe('threshold-' + skills[i], start(), [
       mine(i, 0, 'INVALID_TURNS'), mine(i, 29, 'INVALID_TURNS'), mine(i, 30), mine(i, 59),
-      mine(i, 95040), mine(i, 30, 'NODE_DEPLETED'), travel(0),
-      sell(i, 0, 'INVALID_QUANTITY'), sell(i, 80), sell(i + 3, 2),
+      mine(i, 95040), mine(i, 30, 'NOT_FOUND'), travel(0),
+      sell(i, 0, 'INVALID_QUANTITY'), sell(i, 80), sell(i, 1, 'NOT_FOUND'), sell(i + 3, 2),
     ]);
     assert.equal(steps[2].outcome.gems, 1);
     assert.equal(steps[3].outcome.gems, 1);

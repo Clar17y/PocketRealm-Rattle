@@ -164,9 +164,9 @@ pub fn available(f: &Field, now: u64, index: u32) -> Result<u32, &'static str> {
 #[total]
 pub fn travel(f: &Field, now: u64, destination: u32, recovering: bool) -> Result<Change, &'static str> {
     validate(f, now)?;
-    if recovering { return Err("IS_RECOVERING"); }
     if destination > 1 { return Err("INVALID_ZONE"); }
     if destination == f.zone { return Err("ALREADY_IN_ZONE"); }
+    if recovering { return Err("IS_RECOVERING"); }
 
     let mut change = proposal(f);
     change.spent = if destination == f.previous { 0 } else { 50 };
@@ -224,12 +224,15 @@ pub fn gather(
 ) -> Result<Change, &'static str> {
     let target = checked_decay(f, now)?;
     if recovering { return Err("IS_RECOVERING"); }
-    if f.zone != 1 { return Err("WRONG_ZONE"); }
     if index >= 3 { return Err("INVALID_NODE"); }
-    if offer < 30 || offer > 95_040 { return Err("INVALID_TURNS"); }
     let i = index as usize;
+    // Zero stored units denote an absent row. Elapsed decay may instead
+    // exhaust a still-present node between visits.
+    if f.nodes[i].remaining == 0 { return Err("NOT_FOUND"); }
     let remaining = capacity(f.nodes[i], target);
     if remaining == 0 { return Err("NODE_DEPLETED"); }
+    if offer < 30 || offer > 95_040 { return Err("INVALID_TURNS"); }
+    if f.zone != 1 { return Err("WRONG_ZONE"); }
 
     let skill = f.skills[i];
     let before = level(skill.xp);
@@ -279,10 +282,11 @@ pub fn gather(
 #[total]
 pub fn sell(f: &Field, now: u64, item: u32, quantity: u32) -> Result<Change, &'static str> {
     validate(f, now)?;
-    if f.zone != 0 { return Err("WRONG_ZONE"); }
+    if f.zone != 0 { return Err("NOT_IN_TOWN"); }
     if item >= 6 { return Err("INVALID_ITEM"); }
     let i = item as usize;
     let stock = f.stock[i];
+    if stock == 0 { return Err("NOT_FOUND"); }
     if stock > MAX_STOCK || quantity > MAX_STOCK { return Err("INVALID_QUANTITY"); }
     // Owned common stack, no equipment, stash, binding or durability.
     let sale = sales::sale(1, 0, 0, 0, 1, 0, 65_536, 0, stock, quantity, 0, f.gold as u64);

@@ -1,6 +1,6 @@
 """Replay the pinned service observations against the Linux loopback game.
 
-Compare the three read projections, action decisions and complete PR1 writes.
+Compare the three read projections, action decisions and complete PR1 to PR2 upgrades.
 The local app owns form revisions and HTTP status codes. The service has no
 stale-form, transport, file durability, training or browser UI counterpart.
 """
@@ -25,11 +25,23 @@ ROOT = Path(__file__).resolve().parents[2]
 FIELDS = ("turns", "carry", "turn_at", "champion_until", "hp", "hp_at",
           "stamina", "stamina_at", "mana", "mana_at", "recovery")
 POOLS = {"rest": 0, "stamina": 1, "mana": 2}
+# The service inputs and observations are unchanged from realm/results/compare.json.
+ORACLE_SHA256 = "310b7808f96cb7e2a9e1c615fb3302d2244d70344b1e35ef9268a603753bb72a"
 
 
-def encode(rev, stored):
-    hero = " ".join(str(stored[key]) for key in FIELDS)
-    return f"PR1 {rev} {hero} 0 0 0 0 0\n".encode("ascii")
+def encode(rev, stored, *, epoch=None, bout=(0, 0, 0, 0, 0)):
+    """PR1 fixture by default. Supply the field creation time for a town PR2."""
+    fields = [rev, *(stored[key] for key in FIELDS), *bout]
+    check("legacy fields", len(fields), 17)
+    version = "PR1"
+    if epoch is not None:
+        version = "PR2"
+        fields.extend((0, 0, 0, 12345, 0, 0, 0))  # location, seed and awards
+        fields.extend([0, 0] * 3)                # undiscovered nodes
+        fields.extend([0, 0, epoch, 0] * 3)      # skill windows start on load
+        fields.extend([0] * 6)
+        check("extended fields", len(fields), 48)
+    return (version + " " + " ".join(map(str, fields)) + "\n").encode("ascii")
 
 
 def canonical(value):
@@ -115,7 +127,7 @@ def snapshot(port, save, expected, reads, digest):
         digest.update(actual.encode())
     unchanged(save, previous)
     raw = save.read_bytes()
-    check("PR1 after reads", raw, expected)
+    check("save after reads", raw, expected)
     digest.update(raw)
 
 
@@ -141,7 +153,9 @@ def replay(binary, assets, epoch, game, rev, digest, accepted, refused):
     with TemporaryDirectory() as directory:
         save = Path(directory) / "realm.save"
         save.write_bytes(expected)
+        previous = save.stat()
         with server(binary, assets, directory, epoch) as port:
+            unchanged(save, previous)
             # The post-action projection is also the precondition for the
             # next step. All requests for this game see the same instant.
             snapshot(port, save, expected, game["before"], digest)
@@ -157,8 +171,8 @@ def replay(binary, assets, epoch, game, rev, digest, accepted, refused):
                     else:
                         accepted[action] += 1
                         rev += 1
-                        expected = encode(rev, step["stored"])
-                    check("PR1 after submission", save.read_bytes(), expected)
+                        expected = encode(rev, step["stored"], epoch=epoch)
+                    check("save after submission", save.read_bytes(), expected)
                     digest.update((code or action).encode())
                     snapshot(port, save, expected, step["after"], digest)
                 except AssertionError as error:
@@ -171,10 +185,11 @@ def compare(binary, assets):
         env={"PATH": os.environ["PATH"]}, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, timeout=60,
     ).stdout
+    oracle_sha256 = sha256(raw.strip()).hexdigest()
+    check("pinned service observations", oracle_sha256, ORACLE_SHA256)
     oracle = json.loads(raw)
     games = oracle["games"]
-    if not 150 <= len(games) <= 300:
-        raise AssertionError("unexpected service case count")
+    check("service case count", len(games), 276)
     accepted, refused = Counter(), Counter()
     digest = sha256()
     for index, game in enumerate(games):
@@ -191,7 +206,7 @@ def compare(binary, assets):
         "accepted": accepted, "refused": refused,
         "groups": Counter(game["group"] for game in games),
         "tiers": Counter(game["tier"] for game in games),
-        "oracle_sha256": sha256(raw.strip()).hexdigest(), "replay_sha256": digest.hexdigest(),
+        "oracle_sha256": oracle_sha256, "replay_sha256": digest.hexdigest(),
     }
 
 

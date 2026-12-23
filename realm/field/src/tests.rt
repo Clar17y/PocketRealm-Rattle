@@ -67,7 +67,7 @@ fn batch_rounding_capacity_and_awards_use_actual_actions() {
     assert_eq!(all.field.seed, 1_596_807_433);
     assert_eq!(all.field.skills[2], Skill { xp: 400, window: 400, reset_at: NOW, points: 2 });
     assert_eq!((all.character_xp, all.field.attributes), (120, 1));
-    assert_eq!(gather(&all.field, NOW, 2, 30, false, false), Err("NODE_DEPLETED"));
+    assert_eq!(gather(&all.field, NOW, 2, 30, false, false), Err("NOT_FOUND"));
     let clipped = batch(&f, NOW, 2, 95_040, true);
     assert_eq!((clipped.actions, clipped.yielded, clipped.spent), (73, 80, 2_190));
     assert_eq!((clipped.skill_xp, clipped.character_xp, clipped.field.seed), (365, 109, 3_756_161_452));
@@ -183,8 +183,8 @@ fn bad_requests_and_recovery_leave_both_locations_unchanged() {
     assert_eq!(travel(&town, NOW, 1, true), Err("IS_RECOVERING"));
     assert_eq!(travel(&f, NOW, 0, true), Err("IS_RECOVERING"));
     assert_eq!(gather(&f, NOW, 1, 30, true, true), Err("IS_RECOVERING"));
-    assert_eq!(gather(&town, NOW, 0, 30, false, false), Err("WRONG_ZONE"));
-    assert_eq!(sell(&f, NOW, 0, 1), Err("WRONG_ZONE"));
+    assert_eq!(gather(&town, NOW, 0, 30, false, false), Err("NOT_FOUND"));
+    assert_eq!(sell(&f, NOW, 0, 1), Err("NOT_IN_TOWN"));
     for index in [3u32, u32::MAX] {
         assert_eq!(available(&f, NOW, index), Err("INVALID_NODE"));
         assert_eq!(gather(&f, NOW, index, 30, false, false), Err("INVALID_NODE"));
@@ -199,7 +199,7 @@ fn bad_requests_and_recovery_leave_both_locations_unchanged() {
 #[test]
 fn common_stack_prices_and_signed_gold_limit() {
     let mut town = travel(&forest(), NOW, 0, false).unwrap().field;
-    assert_eq!(sell(&town, NOW, 0, 1), Err("INVALID_QUANTITY"));
+    assert_eq!(sell(&town, NOW, 0, 1), Err("NOT_FOUND"));
     town.stock = [1_000_000; 6];
     for item in 0..6u32 {
         let sale = sell(&town, NOW, item, 1_000_000).unwrap();

@@ -210,10 +210,7 @@ impl Game {
                 let champion = self.hero.champion_until > time;
                 field::gather(&self.field, time, i, offer, champion, recovering)?
             }
-            Action::Sell(item, count) => {
-                if self.field.zone != 0 { return Err("NOT_IN_TOWN"); }
-                field::sell(&self.field, time, item, count)?
-            }
+            Action::Sell(item, count) => field::sell(&self.field, time, item, count)?,
         };
         if update.spent != 0 {
             next.hero = camp::charge(&self.hero, time, update.spent)?.player;
