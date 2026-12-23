@@ -1,0 +1,270 @@
+#![dialect(Rust)]
+
+use super::{Change, consume, craft, material, new_shop, price, raw_xp, sell, skill, validate};
+use camp::Player;
+use field::{Skill, gather, new_field, travel};
+
+const NOW: u64 = 1_700_000_000_000;
+const WINDOW: u64 = 43_200_000;
+const LIMIT: u32 = 1_000_000_000;
+
+fn hero() -> Player {
+    Player {
+        turns: 100, carry: 23, turn_at: NOW, champion_until: 0,
+        hp: 50, hp_at: NOW, stamina: 1, stamina_at: NOW - 981,
+        mana: 12, mana_at: NOW - 1_942, recovery: 0,
+    }
+}
+
+fn check(change: &Change, now: u64) {
+    validate(&change.shop, now).unwrap();
+    field::validate(&change.field, now).unwrap();
+    camp::view(&change.hero, now).unwrap();
+}
+
+#[test]
+fn every_recipe_stacks_pays_once_and_sells_at_its_own_price() {
+    let mut f = new_field(NOW);
+    f.stock = [5; 6];
+    let p = Player { turns: 9, turn_at: NOW - 1_000, ..hero() };
+    let mut s = new_shop(NOW);
+    assert_eq!(s.stock, [0; 7]);
+    assert_eq!(s.skills, [Skill { xp: 0, window: 0, reset_at: NOW, points: 0 }; 2]);
+    s.stock = [1; 7];
+    for (id, input, slot, xp, unit) in [
+        (0u32, 0u32, 0u32, 8u32, 1u32), (1, 1, 0, 8, 1),
+        (2, 2, 1, 6, 2), (3, 2, 1, 6, 2),
+        (4, 3, 0, 6, 1), (5, 4, 0, 6, 1), (6, 5, 0, 6, 1),
+    ] {
+        assert_eq!((material(id), skill(id), raw_xp(id), price(id)), (input, slot, xp, unit));
+        let mut next = f;
+        next.stock[input as usize] = 1;
+        next.character_xp = if xp == 8 { 4 } else { 3 };
+        let mut shop = s;
+        shop.stock[id as usize] = 3;
+        shop.skills[slot as usize] = Skill { xp: xp * 2, window: xp * 2, reset_at: NOW, points: 0 };
+        let paid = Player { turns: 0, turn_at: NOW, ..p };
+        let made = craft(&f, &p, &s, NOW, id, 2).unwrap();
+        check(&made, NOW);
+        assert_eq!(made, Change {
+            shop, field: next, hero: paid, spent: 10, skill_xp: xp * 2,
+            character_xp: next.character_xp, earned: 0, healed: 0,
+        });
+        let sold = sell(&made.field, &made.hero, &made.shop, NOW, id, 3).unwrap();
+        shop.stock[id as usize] = 0;
+        next.gold = 3 * unit;
+        assert_eq!(sold, Change {
+            shop, field: next, hero: paid, spent: 0, skill_xp: 0,
+            character_xp: 0, earned: next.gold, healed: 0,
+        });
+    }
+}
+
+#[test]
+fn gathered_sage_feeds_both_potions_and_amber_keeps_the_draw_stream() {
+    let forest = travel(&new_field(NOW), NOW, 1, false).unwrap().field;
+    let found = gather(&forest, NOW, 2, 300, false, false).unwrap();
+    assert_eq!((found.yielded, found.gems, found.skill_xp, found.character_xp), (10, 2, 50, 15));
+    let town = travel(&found.field, NOW, 0, false).unwrap().field;
+    let a = craft(&town, &hero(), &new_shop(NOW), NOW, 2, 2).unwrap();
+    let b = craft(&a.field, &a.hero, &a.shop, NOW, 3, 3).unwrap();
+    let c = craft(&b.field, &b.hero, &b.shop, NOW, 6, 1).unwrap();
+    check(&c, NOW);
+    assert_eq!(c.shop.stock, [0, 0, 2, 3, 0, 0, 1]);
+    assert_eq!((c.shop.skills[0].xp, c.shop.skills[1].xp, c.hero.turns), (6, 30, 70));
+    assert_eq!(c.field, field::Field { stock: [0; 6], character_xp: 24, ..town });
+    assert_eq!(craft(&c.field, &c.hero, &c.shop, NOW, 3, 1), Err("INSUFFICIENT_ITEMS"));
+}
+
+#[test]
+fn fatigue_precedes_character_share_and_only_the_due_skill_resets() {
+    let mut f = new_field(NOW);
+    f.stock = [4; 6];
+    f.character_xp = 78;
+    let mut s = new_shop(NOW);
+    s.skills[0].window = 10_000;
+    s.skills[1].xp = 71;
+    s.skills[1].window = 5_000;
+    let edge = NOW + WINDOW;
+    let a = craft(&f, &hero(), &s, edge - 1, 2, 2).unwrap();
+    assert_eq!((a.skill_xp, a.character_xp, a.field.character_xp, a.field.attributes), (9, 2, 80, 1));
+    assert_eq!(a.shop.skills[1], Skill { xp: 80, window: 5_009, reset_at: NOW, points: 1 });
+    let b = craft(&a.field, &a.hero, &a.shop, edge - 1, 0, 1).unwrap();
+    assert_eq!((b.skill_xp, b.character_xp, b.spent, b.shop.stock[0]), (0, 0, 5, 1));
+    assert_eq!(b.shop.skills, a.shop.skills);
+    let c = craft(&b.field, &b.hero, &b.shop, edge, 0, 1).unwrap();
+    assert_eq!(c.shop.skills[0], Skill { xp: 8, window: 8, reset_at: edge, points: 0 });
+    assert_eq!(c.shop.skills[1], a.shop.skills[1]);
+    assert_eq!(c.field.skills, f.skills);
+    assert_eq!((c.character_xp, c.field.stock[0], c.shop.stock[0]), (2, 0, 2));
+}
+
+#[test]
+fn craft_checks_the_whole_order_in_service_order() {
+    let mut f = new_field(NOW);
+    f.stock[0] = 3;
+    let forest = travel(&f, NOW, 1, false).unwrap().field;
+    let p = Player { turns: 4, ..hero() };
+    let knocked = Player { hp: 0, recovery: 125, ..p };
+    let s = new_shop(NOW);
+    let snapshot = (f, p, s);
+    for qty in [0u32, 100_000, u32::MAX] {
+        assert_eq!(craft(&forest, &knocked, &s, NOW, 0, qty), Err("INVALID_QUANTITY"));
+    }
+    assert_eq!(craft(&forest, &knocked, &s, NOW, 0, 1), Err("IS_RECOVERING"));
+    assert_eq!(craft(&forest, &p, &s, NOW, 0, 1), Err("NO_CRAFTING_FACILITY"));
+    assert_eq!(craft(&f, &p, &s, NOW, 7, 1), Err("NOT_FOUND"));
+    assert_eq!(craft(&f, &p, &s, NOW, 0, 2), Err("INSUFFICIENT_ITEMS"));
+    assert_eq!(craft(&f, &p, &s, NOW, 0, 1), Err("INSUFFICIENT_TURNS"));
+    assert_eq!((f, p, s), snapshot);
+}
+
+#[test]
+fn champion_limit_exact_payment_and_expiry() {
+    let mut f = new_field(NOW);
+    f.stock[1] = 199_998;
+    let p = Player { turns: 95_041, champion_until: NOW + 1, ..hero() };
+    let s = new_shop(NOW);
+    for qty in [19_009u32, 99_999] {
+        assert_eq!(craft(&f, &p, &s, NOW, 1, qty), Err("INSUFFICIENT_TURNS"));
+    }
+    assert_eq!(craft(&f, &p, &s, NOW + 1, 1, 19_008), Err("INSUFFICIENT_TURNS"));
+    let c = craft(&f, &p, &s, NOW, 1, 19_008).unwrap();
+    check(&c, NOW);
+    assert_eq!((c.spent, c.hero.turns, c.field.stock[1], c.shop.stock[1]), (95_040, 0, 161_982, 19_008));
+    assert_eq!((c.skill_xp, c.character_xp, c.shop.skills[0].window), (152_064, 45_619, 152_064));
+}
+
+#[test]
+fn stock_and_progress_limits_refuse_the_entire_change() {
+    let mut f = new_field(NOW);
+    f.stock[4] = 2;
+    let p = hero();
+    let mut s = new_shop(NOW);
+    s.stock[5] = 1_000_000;
+    assert_eq!(craft(&f, &p, &s, NOW, 5, 1), Err("STOCK_LIMIT"));
+    s.stock[5] -= 1;
+    s.skills[0].xp = LIMIT;
+    assert_eq!(craft(&f, &p, &s, NOW, 5, 1), Err("PROGRESS_LIMIT"));
+    s.skills[0].xp = LIMIT - 6;
+    f.character_xp = LIMIT;
+    assert_eq!(craft(&f, &p, &s, NOW, 5, 1), Err("PROGRESS_LIMIT"));
+    f.character_xp -= 1;
+    let c = craft(&f, &p, &s, NOW, 5, 1).unwrap();
+    assert_eq!((c.shop.stock[5], c.shop.skills[0].xp, c.field.character_xp), (1_000_000, LIMIT, LIMIT));
+    s.skills[0].xp = 79;
+    s.skills[0].points = LIMIT;
+    f.character_xp = 79;
+    assert_eq!(craft(&f, &p, &s, NOW, 5, 1), Err("PROGRESS_LIMIT"));
+    s.skills[0].points -= 1;
+    f.attributes = LIMIT;
+    assert_eq!(craft(&f, &p, &s, NOW, 5, 1), Err("PROGRESS_LIMIT"));
+    f.attributes -= 1;
+    let both = craft(&f, &p, &s, NOW, 5, 1).unwrap();
+    assert_eq!((both.shop.skills[0].points, both.field.attributes), (LIMIT, LIMIT));
+}
+
+#[test]
+fn repeat_health_use_in_either_zone_clips_after_regen_and_only_resets_hp() {
+    let town = new_field(NOW);
+    let forest = travel(&town, NOW, 1, false).unwrap().field;
+    let p = Player { turn_at: NOW - 3_000, hp_at: NOW - 1_667, ..hero() };
+    let mut s = new_shop(NOW);
+    s.stock[2] = 2;
+    for f in [town, forest] {
+        let first = consume(&f, &p, &s, NOW, 2).unwrap();
+        let mut expected = s;
+        expected.stock[2] = 1;
+        assert_eq!(first, Change {
+            shop: expected, field: f, hero: Player { hp: 101, hp_at: NOW, ..p },
+            healed: 50, spent: 0, skill_xp: 0, character_xp: 0, earned: 0,
+        });
+        let later = NOW + 1_667;
+        let last = consume(&first.field, &first.hero, &first.shop, later, 2).unwrap();
+        check(&last, later);
+        assert_eq!(last.hero, Player { hp: 125, hp_at: later, ..p });
+        assert_eq!((last.healed, last.shop.stock[2]), (23, 0));
+        assert_eq!(consume(&f, &last.hero, &last.shop, later, 2), Err("NOT_FOUND"));
+        assert_eq!(consume(&f, &last.hero, &s, later, 2), Err("FULL_HP"));
+    }
+}
+
+#[test]
+fn missing_type_combat_and_knockout_guards_precede_healing() {
+    let f = new_field(NOW);
+    let p = Player { hp: 124, hp_at: NOW - 1_667, ..hero() };
+    let knocked = Player { hp: 0, recovery: 125, ..p };
+    let mut s = new_shop(NOW);
+    assert_eq!(consume(&f, &knocked, &s, NOW, 3), Err("NOT_FOUND"));
+    s.stock = [1; 7];
+    let snapshot = (f, p, s);
+    for item in [0u32, 1, 4, 5, 6] {
+        assert_eq!(consume(&f, &p, &s, NOW, item), Err("INVALID_ITEM_TYPE"));
+    }
+    assert_eq!(consume(&f, &p, &s, NOW, u32::MAX), Err("NOT_FOUND"));
+    assert_eq!(consume(&f, &p, &s, NOW, 3), Err("COMBAT_ONLY"));
+    assert_eq!(consume(&f, &knocked, &s, NOW, 3), Err("COMBAT_ONLY"));
+    assert_eq!(consume(&f, &knocked, &s, NOW, 2), Err("IS_RECOVERING"));
+    assert_eq!(consume(&f, &p, &s, NOW, 2), Err("FULL_HP"));
+    assert_eq!((f, p, s), snapshot);
+}
+
+#[test]
+fn sale_checks_town_and_signed_gold_before_consuming_any_units() {
+    let mut f = new_field(NOW);
+    let forest = travel(&f, NOW, 1, false).unwrap().field;
+    let p = Player { hp: 0, recovery: 125, ..hero() };
+    let mut s = new_shop(NOW);
+    assert_eq!(sell(&forest, &p, &s, NOW, 3, 1), Err("NOT_IN_TOWN"));
+    assert_eq!(sell(&f, &p, &s, NOW, 3, 1), Err("NOT_FOUND"));
+    assert_eq!(sell(&f, &p, &s, NOW, 7, 1), Err("NOT_FOUND"));
+    s.stock[3] = 1_000_000;
+    let all = sell(&f, &p, &s, NOW, 3, 1_000_000).unwrap();
+    assert_eq!((all.earned, all.shop.stock[3]), (2_000_000, 0));
+    s.stock[3] = 2;
+    f.gold = 2_147_483_645;
+    let snapshot = (f, p, s);
+    for qty in [0u32, 3, 1_000_001, u32::MAX] {
+        assert_eq!(sell(&f, &p, &s, NOW, 3, qty), Err("INVALID_QUANTITY"));
+    }
+    assert_eq!(sell(&f, &p, &s, NOW, 3, 2), Err("GOLD_LIMIT"));
+    assert_eq!((f, p, s), snapshot);
+    let part = sell(&f, &p, &s, NOW, 3, 1).unwrap();
+    assert_eq!((part.field.gold, part.earned, part.shop.stock[3], part.hero), (2_147_483_647, 2, 1, p));
+    assert_eq!(sell(&part.field, &p, &part.shop, NOW, 3, 1), Err("GOLD_LIMIT"));
+}
+
+#[test]
+fn validate_all_slots_and_clocks_even_when_unused() {
+    let year = 31_536_000_999;
+    let first = 946_684_800_000;
+    let end = 4_102_444_800_000;
+    validate(&new_shop(first), first).unwrap();
+    assert_eq!(validate(&new_shop(first - 1), first), Err("CLOCK_RANGE"));
+    assert_eq!(validate(&new_shop(end - 1), end), Err("CLOCK_RANGE"));
+    let s = new_shop(NOW);
+    validate(&s, NOW + year).unwrap();
+    assert_eq!(validate(&s, NOW + year + 1), Err("CLOCK_RANGE"));
+    let mut bad = s;
+    bad.stock[6] = 1_000_001;
+    assert_eq!(validate(&bad, NOW), Err("INVALID_STATE"));
+    for record in [
+        Skill { xp: LIMIT + 1, ..s.skills[1] },
+        Skill { window: LIMIT + 1, ..s.skills[1] },
+        Skill { points: LIMIT + 1, ..s.skills[1] },
+    ] {
+        bad = s;
+        bad.skills[1] = record;
+        assert_eq!(validate(&bad, NOW), Err("INVALID_STATE"));
+    }
+    let f = new_field(NOW);
+    let p = hero();
+    bad = s;
+    bad.skills[1].reset_at = NOW + 1;
+    assert_eq!(craft(&f, &p, &bad, NOW, 0, 1), Err("CLOCK_RANGE"));
+    let future = Player { mana_at: NOW + 1, ..p };
+    assert_eq!(consume(&f, &future, &s, NOW, 2), Err("CLOCK_RANGE"));
+    assert_eq!(sell(&f, &future, &s, NOW, 0, 1), Err("CLOCK_RANGE"));
+    let invalid = field::Field { stock: [1_000_001; 6], ..f };
+    assert_eq!(craft(&invalid, &p, &s, NOW, 0, 1), Err("INVALID_STATE"));
+}

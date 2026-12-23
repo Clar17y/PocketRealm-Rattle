@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "workshop",
+    deps = [
+        "//inventory:inventory",
+        "//realm/field:field",
+        "//realm/rest:camp",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "workshop_test",
+    size = "small",
+    crate = ":workshop",
+)

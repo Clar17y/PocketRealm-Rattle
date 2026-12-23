@@ -12,6 +12,7 @@ rattle_binary(
         "//realm/rest:camp",
         "//realm/save:localsave",
         "//realm/training:spar",
+        "//realm/workshop:workshop",
         "@rattle//library/std",
     ],
 )
