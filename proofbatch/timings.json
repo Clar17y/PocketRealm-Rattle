@@ -1,0 +1,64 @@
+{
+  "runs": [
+    {
+      "mode": "serial",
+      "wall_ns": 371053341042
+    },
+    {
+      "mode": "one",
+      "wall_ns": 318098921176
+    },
+    {
+      "mode": "three",
+      "wall_ns": 134336938601
+    },
+    {
+      "mode": "three",
+      "wall_ns": 132578979805
+    },
+    {
+      "mode": "one",
+      "wall_ns": 322587315261
+    },
+    {
+      "mode": "serial",
+      "wall_ns": 363991552437
+    }
+  ],
+  "source_sha256": {
+    "bossround/BUILD.bazel": "9846f14e4468b9cf3d43b2beb00abaa08df80daf0a0330c24c070d8aa7d796e5",
+    "bossround/controls.py": "46ec0cecb671af0bc43c044b8d21b8e84e9a8105b87c5b620d521d43c0a3b16b",
+    "bossround/proofs/Invariants.antt": "c6bd20e23f9cb057c7261750b735db4c0196ae1881ca3c654e1e73eea5380377",
+    "bossround/proofs/Lib.antt": "2a85d8664a56f1713d0a98a1dde00ab02d6c87303a27f226ee2548b066a0b5dc",
+    "bossround/specs/Lib.antt": "e6b36cbd1420ee0ea7e2788da97a6c0a8df15718a603bc9ce182a30039e67abc",
+    "bossround/src/lib.rt": "4d757160719dad5347d20e67e313c59d077bf62d5f11bf283de541f7c0ff1148",
+    "bossround/src/tests.rt": "b7fa084181917484ae66dc78c6bca7be3814f449499accd6531e80d328308292",
+    "measure/batch.py": "3fe7d63a4328866f21095a67b99c5737d8451dc52c517a8892c8d1f43de3bcaa",
+    "measure/diagnostics.py": "eadfa57c9889eb44c39498c8d853a034af3400ed77514a875ac12586a54bfc73",
+    "measure/mutations.py": "1966a7aab33fd18a6eb425a4e924ad45b3e14bf0fd8cd5523da14021e80690f9",
+    "proofbatch/trial.py": "02abee826a5eb0123b18dc19d3527b48d015e85a3381f736bff82cc3b2b085fe"
+  },
+  "faults": [
+    "health-waiver",
+    "dead-exhausted",
+    "swap-crit",
+    "force-magic",
+    "lose-crit",
+    "ignore-manual",
+    "attack-by-player",
+    "missed-rally",
+    "constant-ordinal",
+    "stop-on-lethal",
+    "ignore-heal-threat",
+    "early-expiry",
+    "stale-credit",
+    "dead-can-tank",
+    "lose-boost",
+    "wrong-absorption",
+    "short-regen",
+    "permanent-taunt",
+    "stale-result",
+    "drop-holder",
+    "reply-before-hits"
+  ]
+}

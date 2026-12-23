@@ -5,8 +5,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "measure"))
+from batch import batch_options, reject_batch
 from diagnostics import challenge_logs
-from mutations import package, prove_and_replay, reject
+from mutations import package, prove_and_replay
 
 FAULTS = {
     "health-waiver": ("resolve", "act.family,", "if k == 13 { 2 } else { act.family },"),
@@ -43,15 +44,15 @@ def goals(_name):
     return ["returns-clause-exact"], []
 
 
-def main():
+def main(argv=None):
+    options = batch_options(argv)
     with tempfile.TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         folder = Path(tmp)
         alt = package(folder, "bossround", "alternate", ALTERNATE, replay=True)
         modes = {g: "round" for g in ("round", "potion", "limits", "order")}
         prove_and_replay([Path("boss")], "boss", modes)
         prove_and_replay([Path("bossround"), alt], "bossround", modes)
-        for name, edit in FAULTS.items():
-            reject(folder, "bossround", name, edit, *goals(name))
+        reject_batch(folder, "bossround", FAULTS, goals, **options)
         challenge_logs(ROOT / "ordered/bossround/controls", FAULTS, goals)
 
 
