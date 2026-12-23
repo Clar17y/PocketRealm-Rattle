@@ -1,6 +1,6 @@
 # PocketRealm in Rattle
 
-Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
+The goal is to run PocketRealm in Rattle, from the rules to the services, saved state and player screens. The [whole-game map](appmap/README.md) groups the work by feature. Its [HTTP index](appmap/HANDLERS.md) links all 278 method and path pairs to the original game source.
 
 **[What the later studies found](synthesis/README.md)** · [Results and evidence for PRs #32–48](synthesis/RESULTS.md#study-links) · [Index for PRs #1–42](reports/README.md)
 
