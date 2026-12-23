@@ -1,0 +1,147 @@
+"""Render or audit the mapping of pinned public names to bounded experiments."""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+
+# One row per group with the same evidence and limitation. A helper called
+# inside a replay does not automatically earn its own coverage entry.
+GROUPS = [
+    ("Bounded", ".", "spendTurns",
+     "Positive u32 cost and u32 displayed balance."),
+    ("Bounded", "regen", "calculateCurrentTurns calculateTimeToCapMs",
+     "Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths."),
+    ("Bounded", "bank", "calculateTurnProgress",
+     "Raw fractional carry in successful write proposals, including a newly full bank."),
+    ("Partial", "raid", "calculateFinalDamage",
+     "Physical damage field only, raw 1–1,024, defence 0–1,024, default critical multiplier."),
+    ("Partial", "raid", "resolveRaidRound",
+     "One recorded one-on-one configuration. No general action, targeting or effect engine."),
+    ("Bounded", "inventory", "getBackpackSlots getInventoryCapacity",
+     "Resolved tier, rarity, belt bonus and entitlement. Slot counting is external."),
+    ("Bounded", "sales", "calculateSellPrice",
+     "Item value, rarity and durability in the sale contract."),
+    ("Bounded", "resources",
+     "calculateCurrentHp calculateHealPerTurn calculateMaxHp calculateRecoveryCost "
+     "calculateRecoveryExitHp calculateRegenPerSecond calculateRestHealing",
+     "HP rate, bounded clock, recovery and rest arithmetic."),
+    ("Bounded", "resources",
+     "calculateCurrentMana calculateManaRegenPerRound calculateManaRegenPerSecond "
+     "calculateManaRestHealPerTurn calculateManaRestHealing calculateMaxMana",
+     "Mana pool and rest with rates derived from the declared levels."),
+    ("Bounded", "resources",
+     "calculateCurrentStamina calculateMaxStamina calculateStaminaRegenPerRound "
+     "calculateStaminaRegenPerSecond calculateStaminaRestHealPerTurn calculateStaminaRestHealing",
+     "Stamina pool and rest with floored average level."),
+    ("Bounded", "progression",
+     "applyXpGain calculateCharacterXpGain calculateEfficiency characterLevelFromXp "
+     "getWindowCap getWindowIndex levelFromXp shouldResetWindowCap xpForLevel xpToNextLevel",
+     "Resolved categories, local hour, elapsed reset and grant fields. Derived flags are checked in the fixture."),
+    ("Observed", "progression", "getWindowsPerDay",
+     "The reference asserts two windows. There is no separately checked function for this constant."),
+    ("Bounded", "rolls", "calculateGemCritChance rollGemCrit rollGemCritBatch",
+     "Resolved luck, fixed entitlement factors and complete random inputs."),
+    ("Bounded", "rolls", "calculateCritChance calculateRareCraftChance calculateEpicCraftChance",
+     "Signed level gap and bounded integer luck."),
+    ("Partial", "rolls", "calculateCraftingCrit",
+     "Tier, chances and draw count. The bonus components are checked separately, with no combined API theorem."),
+    ("Bounded", "bonuses", "getEligibleBonusStats rollBonusStat",
+     "Ordered eligibility, selected key and per-pick amount rules for normalized bases and complete roll pairs."),
+    ("Partial", "bonuses", "rollBonusStatsForRarity",
+     "Per-key accumulation is checked. Wiring four picks into all twelve totals is tested only by replay."),
+    ("Bounded", "rarity",
+     "calculateCraftingTurnDiscount calculateDropRarityWeights calculateForgeUpgradeSuccessChance "
+     "getBonusSlotCount getForgeRerollCost getForgeUpgradeCost getNextRarity rarityFromBonusSlotCount "
+     "rollDropRarity rollForgeUpgradeSuccess rollRarityByWeights",
+     "Rank tables, price and success arithmetic, resolved multipliers and nonnegative weights."),
+]
+
+
+def mapping(exports):
+    evidence = {}
+    for state, area, group, scope in GROUPS:
+        if state not in {"Bounded", "Partial", "Observed"} or not group.split() or not scope:
+            raise ValueError(f"Incomplete or unknown evidence group for {area}")
+        path = ROOT / area
+        for file in ("CONTRACT.md", "specs/Lib.antt", "src/lib.rt", "README.md"):
+            if not (path / file).is_file():
+                raise ValueError(f"Missing evidence file {area}/{file}")
+        for name in group.split():
+            if name in evidence or name not in exports:
+                raise ValueError(f"Duplicate or unknown public name {name}")
+            evidence[name] = state, area, scope
+    return evidence
+
+
+def render(data):
+    exports = {entry["name"]: entry for entry in data["exports"]}
+    if len(exports) != len(data["exports"]):
+        raise ValueError("Duplicate public name")
+    mapped = mapping(exports)
+    modules = defaultdict(list)
+    counts = Counter()
+    for name, entry in exports.items():
+        if entry["module"] not in data["files"]:
+            raise ValueError(f"Missing source module for {name}")
+        state, area, scope = mapped.get(name, ("Open", None, ""))
+        counts[state] += 1
+        modules[entry["module"]].append((name, state, area, scope))
+    prefix = f"https://github.com/Clar17y/PocketRealm/blob/{data['revision']}/packages/game-engine/src"
+    rows = [
+        "# Game engine migration ledger", "",
+        f"The pinned [entry point]({prefix}/index.ts) exposes **{len(exports)} runtime names** "
+        f"through {len(modules)} modules. The tree contains {len(data['files'])} non-test TypeScript files "
+        "including the entry point and internal helpers.", "",
+        "| Evidence | Names | Meaning |", "|---|---:|---|",
+        f"| Bounded | {counts['Bounded']} | A checked rule covers the stated numerical behavior on a declared domain. |",
+        f"| Partial | {counts['Partial']} | A specific output, configuration or component is checked. Composition or other behavior remains open. |",
+        f"| Observed | {counts['Observed']} | A fixture checks behavior without a separate numeric proof. |",
+        f"| Open | {counts['Open']} | No dedicated port is recorded for this name. |", "",
+        "These counts track names, which vary greatly in complexity. They cannot measure the percentage "
+        "of the application migrated. No entry certifies production replacement, storage, route validation "
+        "or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.", "",
+        "The [inventory](engine.json) includes constants and re-exports, and excludes type-only declarations. "
+        "Service work such as [conditional writes](../bank/README.md), [FIFO consumption](../inventory/README.md) "
+        "and [guild tax](../resources/README.md) adds evidence outside the exported engine surface. "
+        "It creates no extra names here.", "",
+        "## Evidence by module", "",
+        "| Source module | Evidence | Public names | Scope |", "|---|---|---|---|",
+    ]
+    for module, entries in sorted(modules.items()):
+        grouped = defaultdict(list)
+        for name, state, area, scope in entries:
+            grouped[state, area, scope].append(name)
+        for (state, area, scope), names in grouped.items():
+            target = "../README.md" if area == "." else f"../{area}/README.md"
+            label = f"[{state}]({target})" if area else state
+            public = ", ".join(f"`{name}`" for name in sorted(names))
+            rows.append(f"| [{module}]({prefix}/{module}) | {label} | {public} | {scope or '—'} |")
+    rows.extend([
+        "", "## Reproduce and update", "",
+        "From the repository root, run `python3 -B scripts/engine_surface.py` with the pinned game in "
+        "`game`, or pass `--game PATH`. This checks the recorded source tree and public names from Git "
+        "objects without executing the game. The extractor recognizes only the syntax used by this revision. "
+        "A different source tree needs a new audit.", "",
+        "Run `python3 -B migration/check.py` for the offline consistency check. When adding evidence, update "
+        "the groups in [check.py](check.py) and regenerate this page with `python3 -B migration/check.py --write`. "
+        "Unmapped names remain open. The check detects stale rendered text, missing linked experiment files "
+        "and duplicate or unknown assignments. The mapping itself is a source review judgment. Re-run each "
+        "experiment to check its actual proof and replay.",
+    ])
+    return "\n".join(rows) + "\n"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    report = render(json.loads((HERE / "engine.json").read_text(encoding="utf-8")))
+    path = HERE / "README.md"
+    if args.write:
+        path.write_bytes(report.encode())
+    elif path.read_bytes() != report.encode():
+        raise SystemExit("The migration ledger is stale")
+    print("\n".join(report.splitlines()[:10]))
