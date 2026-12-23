@@ -8,6 +8,41 @@ from statistics import median
 from evidence.sources import unique_keys
 from realm.checks.build_inputs import verify_manifest
 from realm.field.results.check import digest, positive, read, require
+from realm.wilds.results.check import exact
+
+
+def validate(run, driver, modes, metrics, first_response):
+    require(isinstance(run, dict) and set(run) == {"binary_sha256", "warmups", "processes"}
+            and digest(run["binary_sha256"]), "run shape or binary")
+    exact(run["warmups"], driver.WARMUPS, "warmups")
+    groups = run["processes"]
+    require(isinstance(groups, list) and len(groups) == driver.GROUPS, "process count")
+    expected = driver.schedule()[2]
+    samples = {key: [] for key in (*modes, *metrics)}
+    require(isinstance(groups[0], dict) and digest(groups[0].get("responses_sha256")), "response hash")
+    identity = groups[0]["responses_sha256"]
+
+    def collect(row, keys):
+        for key in keys:
+            require(positive(row[key]) and row[key] < 2**63, key)
+            samples[key].append(row[key])
+
+    for i, group in enumerate(groups, 1):
+        require(isinstance(group, dict) and set(metrics) <= group.keys(), "process metrics")
+        history = {k: v for k, v in group.items() if k not in metrics and k != "samples_ns"}
+        exact(history, dict(expected, process=i, responses_sha256=identity), "process history or order")
+        collect(group, metrics)
+        total = group[first_response]
+        require(group["ready_ns"] < total, "startup order")
+        rows = group.get("samples_ns")
+        require(isinstance(rows, list) and len(rows) == driver.CYCLES - driver.WARMUPS, "incomplete process")
+        for cycle, row in enumerate(rows, driver.WARMUPS + 1):
+            require(isinstance(row, dict) and list(row) == ["cycle", *modes], "request order")
+            exact(row["cycle"], cycle, "cycle order")
+            collect(row, modes)
+            total += sum(row[k] for k in modes)
+        require(total < group["elapsed_ns"], "elapsed time excludes requests")
+    return samples, (run["binary_sha256"], identity)
 
 
 def table(first, repeat, validate, modes, metrics):

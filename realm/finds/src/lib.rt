@@ -1,6 +1,6 @@
 //! Forest Edge cache settlement and local event selection at 49b2bb4.
 //! The caller supplies the family chosen during exploration and opens each
-//! cache after combat, with room for all rewards and zero luck.
+//! cache after combat with zero luck, then settles the rolled rewards.
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
@@ -34,7 +34,7 @@ fn index(top: u32, word: u32) -> u32
 }
 
 #[total]
-fn materials(count: u32, seed: u32) -> (u32, u32, u32, u32)
+fn materials(count: u32, seed: u32) -> (u32, u32, u32, u32, [u32; 3])
     ensures total_gems { result.0 + result.1 + result.2 ≡ count }
 {
     let mut word = seed;
@@ -42,17 +42,23 @@ fn materials(count: u32, seed: u32) -> (u32, u32, u32, u32)
     let mut ruby: u32 = 0;
     let mut resin: u32 = 0;
     let mut amber: u32 = 0;
+    let mut order = [0u32; 3];
+    let mut used: usize = 0;
     while drawn < count {
         word = next(word);
         // cacheLootService filters refining recipes in recipes.ts order.
-        match index(2, word) {
-            0 => ruby += 1,
-            1 => amber += 1,
-            _ => resin += 1,
+        let (slot, total) = match index(2, word) {
+            0 => { ruby += 1; (1, ruby) }
+            1 => { amber += 1; (3, amber) }
+            _ => { resin += 1; (2, resin) }
+        };
+        if total == 1 && used < 3 {
+            order[used] = slot;
+            used += 1;
         }
         drawn += 1;
     }
-    (ruby, resin, amber, word)
+    (ruby, resin, amber, word, order)
 }
 
 #[total]
@@ -99,22 +105,42 @@ fn rarity(word: u32) -> u32
 
 #[total]
 pub fn open(family: u32, champion: bool, seed: u32) -> Result<Cache, &'static str> {
+    let (cache, _) = ordered(family, champion, seed)?;
+    Ok(cache)
+}
+
+/// One-based indices into Cache.gems in first-draw order, padded with zeros.
+#[total]
+pub fn ordered(family: u32, champion: bool, seed: u32) -> Result<(Cache, [u32; 3]), &'static str> {
     if family > 2 { return Err("INVALID_FAMILY"); }
     let first = next(seed);
     // ceil(n * 1.1) is exactly n + 1 for all three base counts.
     let base = 2 + index(2, first);
     let count = if champion { base + 1 } else { base };
-    let (ruby, resin, amber, last) = materials(count, first);
+    let (ruby, resin, amber, last, order) = materials(count, first);
     let gems = [ruby, resin, amber];
     let chance = next(last);
     if soulbound(chance) == 0 {
-        return Ok(Cache { gems, gear: 0, rarity: 0, seed: chance });
+        return Ok((Cache { gems, gear: 0, rarity: 0, seed: chance }, order));
     }
     // randomIntInclusive consumes a draw even for a single recipe.
     let choice = next(chance);
     let gear = recipe(family, choice);
     let end = next(choice);
-    Ok(Cache { gems, gear, rarity: rarity(end), seed: end })
+    Ok((Cache { gems, gear, rarity: rarity(end), seed: end }, order))
+}
+
+/// Use the cache's final seed only if no gems were granted and no gear rolled.
+/// The zone-wide recipe order is Gloves, Belt, Boots, Mace, even on overflow.
+#[total]
+pub fn fallback(seed: u32) -> (u32, u32, u32)
+    ensures gear { (1 ≤ result.0) × (result.0 ≤ 4) }
+    ensures tier { result.1 ≡ specs.rarity (W.roll 0 100 result.2) }
+    ensures bounds { (1 ≤ result.1) × (result.1 ≤ 5) }
+{
+    let choice = next(seed);
+    let end = next(choice);
+    (1 + index(3, choice), rarity(end), end)
 }
 
 pub const EVENT_COUNT: u32 = 10;

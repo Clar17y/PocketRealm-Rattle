@@ -124,11 +124,11 @@ function transaction(known, rows, learned) {
 
 // Await grants serially. The original code calls Math.random across async writes.
 let active = false;
-export async function chest(family, rooms, automatic, elite, known, seed) {
+async function opened(family, rooms, automatic, elite, known, seed, rows, availableSlots) {
   assert.ok([family, rooms, automatic, elite, known, seed].every(x => x === (x >>> 0)));
   assert.ok(family < 3 && rooms >= 1 && rooms <= 2 && automatic >= 1 && automatic <= rooms);
   assert.ok(elite <= 10 && known <= 15);
-  const rows = new Map(), learned = [];
+  const learned = [];
   const original = Math.random;
   let result, draws = 0;
   assert.ok(!active, 'Await the previous chest before starting another');
@@ -141,12 +141,45 @@ export async function chest(family, rooms, automatic, elite, known, seed) {
     };
     result = await grantEncounterSiteChestRewardsTx(transaction(known, rows, learned), {
       playerId:'fixture', zoneId, mobFamilyId:families[family], totalRooms:rooms,
-      autoResolvedBonusRooms:automatic, defeatedPromotedRoleCounts:{elite}, availableSlots:stacks.length + 1,
+      autoResolvedBonusRooms:automatic, defeatedPromotedRoleCounts:{elite}, availableSlots,
     });
   } finally {
     Math.random = original;
     active = false;
   }
+  return {result, learned, seed, draws};
+}
+
+export async function limitedChest(family, seed, stock, free) {
+  const rows = new Map();
+  const codes = [14,15,16,17,18,1,2,3,4,5,6,9];
+  const slots = [...templates.values()].filter(t => stacks.includes(t.name));
+  const codeFor = t => codes[stacks.indexOf(t.name)];
+  for (const t of slots) {
+    const quantity = stock[codeFor(t)-1];
+    if (quantity) rows.set(t.id, {id:t.id, templateId:t.id, quantity, rarity:'common'});
+  }
+  const {result, seed:end} = await opened(family, 1, 1, 0, 0, seed, rows, free);
+  const granted = [...stock];
+  for (const t of slots) granted[codeFor(t)-1] = rows.get(t.id)?.quantity ?? 0;
+  const waiting = result.overflow.map(item => {
+    const t = templates.get(item.templateId);
+    const key = t.stackable ? codeFor(t) : 19 + 5*gear.indexOf(t.name);
+    assert.ok((t.stackable || gear.includes(t.name)) && key && item.rarity === 'common');
+    return [key, item.quantity];
+  });
+  // The original accumulator lists rolled non-stackables even if no row
+  // was created. Count ownership from the transaction, never from the log.
+  const piece = result.loot.map(d => templates.get(d.itemTemplateId)).find(t => !t.stackable && rows.has(t.id));
+  const recipe = result.recipeUnlocked ? 1 << gear.indexOf(result.recipeUnlocked.recipeName) : 0;
+  return {seed:end, stock:granted, waiting, granted:piece ? 5*gear.indexOf(piece.name) : -1, recipe};
+}
+
+export async function chest(family, rooms, automatic, elite, known, seed) {
+  const rows = new Map();
+  const openedChest = await opened(family, rooms, automatic, elite, known, seed, rows, stacks.length + 1);
+  const {result, learned, draws} = openedChest;
+  seed = openedChest.seed;
   const {materialRolls, recipeUnlocked:recipe, loot} = result;
   assert.equal(result.chestRarity, rooms === 1 ? 'common' : 'uncommon');
   assert.deepEqual(result.overflow, []);

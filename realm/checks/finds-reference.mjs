@@ -75,6 +75,10 @@ function transaction(champion, rows) {
     craftingRecipe: {findMany({where}) {
       if (where.skillType === 'refining') return refining;
       assert.equal(where.soulbound, true);
+      if (where.mobFamily) {
+        assert.equal(where.mobFamily.zoneMappings.some.zoneId, zoneId);
+        return recipes.filter(r => r.soulbound && families.includes(r.mobFamilyId));
+      }
       return soulbound[families.indexOf(where.mobFamilyId)];
     }},
     item: {
@@ -107,20 +111,47 @@ function stream(seed) {
 
 // Await each cache before starting the next one. The original service draws
 // on both sides of asynchronous stack writes.
-export async function cache(family, champion, seed) {
+async function opened(family, champion, seed, availableSlots, rows) {
   assert.ok([0,1,2].includes(family) && [0,1].includes(champion));
-  const rows = new Map();
   const rng = stream(seed);
   const original = Math.random;
   let result;
   try {
     Math.random = rng.random;
     result = await grantCacheLootTx(transaction(champion, rows), {
-      playerId:'fixture', zoneId, mobFamilyId:families[family], luck:0, availableSlots:4,
+      playerId:'fixture', zoneId, mobFamilyId:families[family], luck:0, availableSlots,
     });
   } finally {
     Math.random = original;
   }
+  return {result, rng};
+}
+
+export async function limitedCache(family, champion, seed, counts, free) {
+  const rows = new Map();
+  gems.forEach((id, i) => {
+    if (counts[i]) rows.set(id, {id, templateId:id, quantity:counts[i], rarity:'common'});
+  });
+  const {result, rng} = await opened(family, champion, seed, free, rows);
+  const waiting = result.overflow.map(item => {
+    const slot = gems.indexOf(item.templateId);
+    if (slot >= 0) return [11 + slot, item.quantity];
+    const kind = gear.indexOf(item.templateName);
+    const tier = ITEM_RARITY_CONSTANTS.ORDER.indexOf(item.rarity);
+    assert.ok(kind >= 0 && tier >= 0 && item.quantity === 1);
+    return [19 + 5*kind + tier, 1];
+  });
+  const worn = result.soulboundItem;
+  const granted = worn && rows.has(worn.itemTemplateId)
+    ? 5*gear.indexOf(worn.name) + ITEM_RARITY_CONSTANTS.ORDER.indexOf(worn.rarity) : -1;
+  const normal = await cache(family, champion, seed);
+  return {seed:rng.seed, counts:gems.map(id => rows.get(id)?.quantity ?? 0), granted, waiting,
+    fallback:normal[3] === 0 && !!worn};
+}
+
+export async function cache(family, champion, seed) {
+  const rows = new Map();
+  const {rng, result} = await opened(family, champion, seed, 4, rows);
   const {materials, soulboundItem:item, slotsConsumed, overflow} = result;
   assert.deepEqual(overflow, []);
   assert.equal(slotsConsumed, rows.size);

@@ -71,8 +71,51 @@ fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     Ok(filled)
 }
 
+// Only the item/pick field can repeat. Its order is the requested priority.
+// Keep all submitted indices until selection so invalid picks and duplicates
+// do not crowd out a later valid pick.
+fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
+    let claim = path == "/play/claim";
+    let mut rev = None;
+    let mut session = None;
+    let mut ids = Vec::new();
+    for pair in text.split('&') {
+        let (key, raw) = pair.split_once('=').ok_or("INVALID_FORM")?;
+        let n = number(raw).and_then(|v| u32::try_from(v).ok()).ok_or("INVALID_FORM")?;
+        match key {
+            "rev" if rev.is_none() => rev = Some(n),
+            "session" if claim && session.is_none() => session = Some(n),
+            "pick" if claim => ids.push(n),
+            "item" if !claim && ids.len() < 50 => ids.push(n),
+            _ => return Err("INVALID_FORM"),
+        }
+    }
+    let submitted = rev.ok_or("INVALID_FORM")?;
+    if claim {
+        Ok((submitted, Action::Claim(session.ok_or("INVALID_FORM")?, ids)))
+    } else if ids.is_empty() {
+        Err("INVALID_FORM")
+    } else {
+        Ok((submitted, Action::Batch(path == "/play/deposit-batch", ids)))
+    }
+}
+
 pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
     match path {
+        "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" => selection(path, text),
+        "/play/deposit" | "/play/withdraw" => {
+            let a = fields(text, &["rev", "item", "quantity"])?;
+            Ok((a[0], Action::Move(path == "/play/deposit", a[1], a[2])))
+        }
+        "/play/discard" => {
+            let a = fields(text, &["rev", "item", "quantity", "stash"])?;
+            if a[3] > 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::Discard(a[1], a[2], a[3] != 0)))
+        }
+        "/play/use-stored" => {
+            let a = fields(text, &["rev"])?;
+            Ok((a[0], Action::DrinkStored))
+        }
         "/play/rest" => {
             let a = fields(text, &["rev", "pool", "turns"])?;
             if a[1] > 2 || a[2] == 0 || a[2] > 95_042 { return Err("INVALID_TURNS"); }

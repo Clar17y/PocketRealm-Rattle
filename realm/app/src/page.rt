@@ -1,9 +1,11 @@
 //! Server-rendered pages. All variable text is fixed, numeric, or an internal
 //! error label. No raw request body, player-supplied markup or file path is echoed.
+use crate::cargo;
 use crate::gear::Item;
 use crate::journey::{Den, Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
+use inventory::Capacity;
 use std::fmt::Write;
 
 fn start(title: &str, tab: &str) -> String {
@@ -94,7 +96,9 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
     let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
 }
 
-fn travel(out: &mut String, g: &Game, v: &View, destination: u32) {
+const PACK_LOCK: &str = r#"<a href="/storage#backpack">Free up backpack space</a> to continue."#;
+
+fn travel(out: &mut String, g: &Game, v: &View, destination: u32, blocked: bool) {
     let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
     let hint = if destination == 0 {
         "Craft, sell items and train"
@@ -107,6 +111,10 @@ fn travel(out: &mut String, g: &Game, v: &View, destination: u32) {
         out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
     } else if v.hp == 0 {
         out.push_str(r#"<a class="primary" href="/rest">Rest before traveling</a>"#);
+    } else if blocked {
+        out.push_str(r#"<a class="primary" href="/storage#backpack">Free up backpack space</a>"#);
+    } else if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p>");
     } else {
         let verb = if destination == 0 { "Return to" } else { "Travel to" };
         let _ = write!(out, r#"<form method="post" action="/play/travel">
@@ -116,14 +124,14 @@ fn travel(out: &mut String, g: &Game, v: &View, destination: u32) {
     out.push_str("</div>");
 }
 
-fn town(out: &mut String, game: &Game, v: &View) {
+fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
     } else {
         ("Rest", "Spend turns to restore health, stamina and mana.")
     };
     out.push_str(r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>"#);
-    travel(out, game, v, 1);
+    travel(out, game, v, 1, blocked);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions with supplies from Forest Edge.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
@@ -131,7 +139,8 @@ fn town(out: &mut String, game: &Game, v: &View) {
 <p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
 }
 
-fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+fn forest(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity) -> Outcome<()> {
+    let full = space.available == 0;
     out.push_str(r#"<section><div class="scene forest"><div><small>Wilderness</small><h1>Forest Edge</h1></div></div>"#);
     out.push_str(r#"<div class="choices"><a href="/explore"><img alt="" src="/explore.webp">
 <div><h2>Explore</h2><p>Scout for gathering spots, hidden caches and new paths. Watch for ambushes.</p></div><strong>›</strong></a>
@@ -139,11 +148,11 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
 <div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a>
 <a class="wide" href="/sites"><img alt="" src="/sword.webp">
 <div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#);
-    travel(out, g, v, 0);
+    travel(out, g, v, 0, space.blocked != 0);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
     for node in 0..3 {
-        gathering_spot(out, g, node, node, field::available(&g.field, time, node)?);
+        gathering_spot(out, g, node, node, field::available(&g.field, time, node)?, full);
     }
     if let Some(j) = &g.journey {
         if !j.nodes.is_empty() {
@@ -151,14 +160,14 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         }
         for spot in j.nodes.iter().rev() {
             let remaining = field::available_one(spot.node, spot.at, time)?;
-            gathering_spot(out, g, spot.id, spot.kind, remaining);
+            gathering_spot(out, g, spot.id, spot.kind, remaining, full);
         }
     }
     out.push_str("</div></section>");
     Ok(())
 }
 
-fn gathering_spot(out: &mut String, g: &Game, id: u32, kind: u32, remaining: u32) {
+fn gathering_spot(out: &mut String, g: &Game, id: u32, kind: u32, remaining: u32, full: bool) {
     let (icon, name) = item(kind);
     let label = if id < 3 { name.to_string() } else { format!("{} · Spot #{}", name, id) };
     let level = field::level(g.field.skills[kind as usize].xp);
@@ -166,6 +175,10 @@ fn gathering_spot(out: &mut String, g: &Game, id: u32, kind: u32, remaining: u32
 <div><h2>{}</h2><p>{} · Level {}<br>{} remaining</p></div>"#, id, icon, label, skill(kind).1, level, remaining);
     if remaining == 0 {
         out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
+    } else if g.field.stock[kind as usize] == field::MAX_STOCK {
+        out.push_str(r#"<a href="/storage#backpack">Stack full</a>"#);
+    } else if full && g.field.stock[kind as usize] == 0 {
+        out.push_str(r#"<a href="/storage#backpack">Needs a free slot</a>"#);
     } else if g.hero.recovery == 0 && g.version != u32::MAX {
         let _ = write!(out, r#"<form method="post" action="/play/gather">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
@@ -181,7 +194,7 @@ fn batch_limit(g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, mut high
     let mut low = 0;
     let mut qty = high;
     while low < high {
-        if workshop::craft(&g.field, &g.hero, shop, time, recipe, qty).is_ok() {
+        if cargo::craft_preview(g, shop, time, recipe, qty).is_ok() {
             low = qty;
         } else {
             high = qty - 1;
@@ -191,7 +204,7 @@ fn batch_limit(g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, mut high
     low
 }
 
-fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64) {
+fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64, space: &Capacity) {
     let _ = write!(out, r#"<section><div class="scene workshop"><div><small>Millbrook</small><h1>Workshop</h1></div></div>
 <div class="row tools"><a href="/">‹ {}</a><a href="/inventory">Inventory ›</a></div>"#, location(g.field.zone));
     let locked = if g.version == u32::MAX {
@@ -200,13 +213,15 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
         r#"<a href="/rest">Recover at camp</a> before crafting."#
     } else if g.field.zone != 0 {
         r#"Return to Millbrook to craft. <a href="/">Back to Forest Edge</a>"#
+    } else if space.blocked != 0 {
+        PACK_LOCK
     } else if v.turns < 5 {
         r#"You need 5 turns to craft. <a href="/workshop">Check turns</a>"#
     } else {
         ""
     };
     if locked.is_empty() {
-        let _ = write!(out, "<p>{} turns available. Travel from Millbrook to Forest Edge to gather supplies.</p>", amount(v.turns));
+        let _ = write!(out, r#"<p>{} turns available. Crafting uses the oldest materials first across your backpack and <a href="/storage#stash">stash</a>.</p>"#, amount(v.turns));
     } else {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     }
@@ -219,13 +234,16 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             let (art, name) = goods(recipe);
             let input = workshop::material(recipe);
             let (material, label) = item(input);
-            let stock = g.field.stock[input as usize];
+            let carried = g.field.stock[input as usize];
+            let stored = g.bag.stored[input as usize];
+            let stock = carried + stored;
             let room = field::MAX_STOCK - shop.stock[recipe as usize];
             let limit = (stock / 2).min(room).min((v.turns / 5) as u32);
             let max = if locked.is_empty() { batch_limit(g, shop, time, recipe, limit) } else { 0 };
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
-<h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack</p>
-<p>5 turns · {} base XP each</p>"#, art, name, material, label, amount(stock as u64), workshop::raw_xp(recipe));
+<h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack"#, art, name, material, label, amount(carried as u64));
+            if stored > 0 { let _ = write!(out, " · {} in stash", amount(stored as u64)); }
+            let _ = write!(out, "</p><p>5 turns · {} base XP each</p>", workshop::raw_xp(recipe));
             if recipe == 2 { out.push_str("<p>Restores up to 50 HP</p>"); }
             if recipe == 3 { out.push_str("<p>Combat only</p>"); }
             out.push_str("</div>");
@@ -236,6 +254,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
 <button aria-label="Craft {}">Craft</button></form>"#, g.version, recipe, amount(max as u64), name, max, name);
             } else {
                 let reason = if !locked.is_empty() { "" } else if room == 0 { " · Stack full" }
+                    else if space.available == 0 && shop.stock[recipe as usize] == 0 { " · Needs a free slot" }
                     else if stock == 0 { " · Need 2 more" } else if stock == 1 { " · Need 1 more" }
                     else { " · Progress limit" };
                 let _ = write!(out, "<strong>Max 0{}</strong>", reason);
@@ -290,15 +309,13 @@ fn gear_label(id: u32) -> String {
     format!("{} {} #{}", grade(bucket % 5 + 1), name, id)
 }
 
-fn pack_usage(out: &mut String, g: &Game, v: &View) {
-    // No backpack upgrade or belt slot bonus in the Forest Edge set.
-    let capacity = if v.cap == camp::CHAMPION_CAP { 32 } else { 24 };
+fn pack_usage(out: &mut String, g: &Game, capacity: u32) {
     let used = crate::gear::used(g);
     let _ = write!(out, "<p>Backpack · <b>{} / {} slots used</b>", amount(used as u64), capacity);
     if used > capacity {
         let _ = write!(out, r#" · <b class="wear-alert">{} over capacity</b>"#, amount((used - capacity) as u64));
     }
-    out.push_str("<br>Each stack and each unworn piece takes one slot.</p>");
+    out.push_str("<br>Each carried stack and each unworn piece in your backpack takes one slot.</p>");
 }
 
 fn gear_form(out: &mut String, rev: u32, path: &str, field: &str, value: u32, label: &str) {
@@ -360,12 +377,18 @@ fn wear_warning(current: u32, maximum: u32) -> Option<&'static str> {
 }
 
 fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
+    let stored = g.bag.stowed(piece.id);
     let (icon, name, _, level) = match gear_info(piece.kind) { Some(info) => info, None => return };
     let bonus = kit::stats(1 << (piece.kind - 1));
     let requirement = if piece.kind == 4 { "Melee" } else { "Character" };
     let _ = write!(out, r#"<article class="piece"><div class="drop"><img alt="" src="/{}.webp">
 <div><small>{} · {}</small><h3>{} #{}</h3></div></div>"#,
         icon, slot_name(piece.kind), grade(piece.rarity), name, piece.id);
+    if stored {
+        out.push_str(if piece.worn { "<p>Equipped from stash · Removing leaves it in the stash.</p>" }
+            else if piece.kind == 4 { "<p>In stash · Withdraw before selling.</p>" }
+            else { "<p>In stash</p>" });
+    }
     if piece.copies > 1 {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
@@ -389,20 +412,21 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
             out.push_str(r#"<p><a href="/hunt">Hunt</a> to reach Melee 8 before equipping.</p>"#);
         } else {
             if previous != 0 {
-                let _ = write!(out, "<p>Returns #{} to your backpack.</p>", previous);
+                let place = if g.bag.stowed(previous) { "stash" } else { "backpack" };
+                let _ = write!(out, "<p>Returns #{} to your {}.</p>", previous, place);
             }
             gear_form(out, g.version, "/play/equip", "item", piece.id, &format!("Equip #{}", piece.id));
         }
         repair_option(out, g, v, piece);
-        sale_option(out, g, piece);
+        if !stored { sale_option(out, g, piece); }
     }
     out.push_str("</article>");
 }
 
-fn equipment(out: &mut String, g: &Game, v: &View) {
+fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) {
     let bonus = kit::stats(crate::gear::mask(g));
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {}</small><h1>Equipment</h1>
-<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/skills">Skills ›</a></div>
+<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
 <p><b>{} / {} HP</b> · {} / {} stamina · {} turns · {} gold</p>
 <div class="bonuses"><span>Attack <b>{}</b></span><span>Armor <b>{}</b></span><span>Dodge <b>{}</b></span><span>HP bonus <b>+{}</b></span></div>
@@ -426,23 +450,30 @@ fn equipment(out: &mut String, g: &Game, v: &View) {
         }
     }
     out.push_str(r#"</div><h2 id="backpack">Backpack</h2>"#);
-    pack_usage(out, g, v);
+    pack_usage(out, g, slots);
     out.push_str(r#"<div class="pieces">"#);
     for &piece in &items {
         if !piece.worn { gear_card(out, g, v, piece, worn[(piece.kind - 1) as usize]); }
     }
     out.push_str("</div>");
-    if items.iter().all(|p| p.worn) {
+    let stored = crate::gear::stored(g);
+    if stored.iter().any(|p| !p.worn) {
+        out.push_str(r#"<h2 id="stash">Stashed equipment</h2><div class="pieces">"#);
+        for &piece in &stored {
+            if !piece.worn { gear_card(out, g, v, piece, worn[(piece.kind - 1) as usize]); }
+        }
+        out.push_str("</div>");
+    } else if items.iter().all(|p| p.worn) {
         out.push_str(r#"<p>No spare equipment. <a href="/explore">Search hidden caches</a> or <a href="/sites">clear sites</a> in Forest Edge to find gear.</p>"#);
     }
     out.push_str("</section>");
 }
 
-fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
+fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots: u32) {
     let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
 <div class="row tools"><div class="balance"><img alt="" src="/gold.webp">{} gold</div>
-<a href="/equipment">Equipment</a><a href="/workshop">Workshop ›</a></div>"#, location(g.field.zone), amount(g.field.gold as u64));
-    pack_usage(out, g, v);
+<a href="/equipment">Equipment</a><a href="/storage">Storage</a><a href="/workshop">Workshop ›</a></div>"#, location(g.field.zone), amount(g.field.gold as u64));
+    pack_usage(out, g, slots);
     if g.version == u32::MAX {
         out.push_str("<p>This save has reached its limit for changes.</p>");
     } else if g.field.zone == 0 {
@@ -471,7 +502,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
         let count = crate::gear::held(g, i);
         if count == 0 { continue; }
         if !listed {
-            out.push_str(r#"<h2>Gear from caches and chests</h2><p>Counts include worn items. <a href="/equipment">Manage equipment</a></p>"#);
+            out.push_str(r#"<h2>Gear from caches and chests</h2><p>Counts include worn and stashed items. <a href="/equipment">Manage equipment</a></p>"#);
             listed = true;
         }
         gear(out, i as u32 / 5 + 1, i as u32 % 5 + 1, count);
@@ -501,16 +532,8 @@ fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
         };
         let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
 <div class="detail"><h3>{}</h3><p>{} in pack · {} gold each</p>"#, icon, name, amount(count as u64), price);
-        if crafted && index == 2 && g.version != u32::MAX {
-            if g.hero.recovery > 0 {
-                out.push_str(r#"<p><a href="/rest">Recover at camp</a> before use.</p>"#);
-            } else if v.hp == v.max_hp {
-                out.push_str("<p>Health is full.</p>");
-            } else {
-                let _ = write!(out, r#"<form method="post" action="/play/use">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
-<button aria-label="Use {}">Use · +{} HP</button></form>"#, g.version, index, name, (v.max_hp - v.hp).min(50));
-            }
+        if crafted && index == 2 {
+            potion(out, g, v, false);
         } else if crafted && index == 3 {
             out.push_str("<p>Combat only</p>");
         }
@@ -528,6 +551,216 @@ fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
         }
         out.push_str("</div>");
     }
+}
+
+fn potion(out: &mut String, g: &Game, v: &View, stored: bool) {
+    if g.version == u32::MAX { return; }
+    if g.hero.recovery > 0 {
+        out.push_str(r#"<p><a href="/rest">Recover at camp</a> before use.</p>"#);
+    } else if v.hp >= v.max_hp {
+        out.push_str("<p>Health is full.</p>");
+    } else {
+        let path = if stored { "/play/use-stored" } else { "/play/use" };
+        let _ = write!(out, r#"<form method="post" action="{}">
+<input type="hidden" name="rev" value="{}">"#, path, g.version);
+        if !stored { out.push_str(r#"<input type="hidden" name="item" value="2">"#); }
+        let _ = write!(out, r#"<button aria-label="Use {}Minor Health Potion">Use · +{} HP</button></form>"#,
+            if stored { "stored " } else { "" }, (v.max_hp - v.hp).min(50));
+    }
+}
+
+// Only stack keys have the same meaning in pending drops and item actions.
+fn stack_info(key: u32) -> (&'static str, &'static str) {
+    match key {
+        1..=6 => item(key - 1),
+        7..=13 => goods(key - 7),
+        14..=18 => drop_item(key - 14),
+        _ => ("sword", "Unknown item"),
+    }
+}
+
+fn item_label(key: u32) -> String {
+    if key > 18 { gear_label(key - 18) } else { stack_info(key).1.to_string() }
+}
+
+fn pending_loot(out: &mut String, g: &Game, time: u64, free: u32) {
+    out.push_str(r#"<section class="panel" id="pending"><div class="row tools"><h2>Pending loot</h2>
+<a href="/storage">Refresh time</a></div>"#);
+    let _ = write!(out, "<p><b>Free slots · {}</b> Each pick needs one slot, even if it joins a stack. Picks are taken from top to bottom.</p>", free);
+    if free == 0 {
+        out.push_str(r##"<p class="wear-alert">Nothing fits. <a href="#backpack">Make room</a> before claiming or you’ll lose everything in the session.</p>"##);
+    }
+    for session in &g.bag.pending {
+        if !pack::active(session.at, time) { continue; }
+        let seconds = (600_000 - (time - session.at)).div_ceil(1000);
+        let _ = write!(out, r#"<article class="cache"><h3>Session #{} · {}:{:02} left at refresh</h3>"#,
+            session.id, seconds / 60, seconds % 60);
+        let locked = g.version == u32::MAX;
+        if !locked {
+            let _ = write!(out, r#"<form method="post" action="/play/claim">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="session" value="{}">"#,
+                g.version, session.id);
+        }
+        for (i, drop) in session.items.iter().enumerate() {
+            let (icon, label, room) = if drop.code > 18 {
+                let bucket = drop.code - 19;
+                let (art, name, _, _) = match gear_info(bucket / 5 + 1) { Some(info) => info, None => continue };
+                let granted = g.journey.as_ref().map(|j| j.gear[bucket as usize]).unwrap_or(0);
+                (art, format!("{} {}", grade(bucket % 5 + 1), name), field::MAX_STOCK - granted)
+            } else {
+                let (art, name) = stack_info(drop.code);
+                (art, name.to_string(), field::MAX_STOCK - cargo::carried(g, drop.code))
+            };
+            let disabled = if free == 0 || locked || drop.quantity > room { " disabled" } else { "" };
+            let _ = write!(out, r#"<label class="drop"><input type="checkbox" name="pick" value="{}"{}><img alt="" src="/{}.webp">{} × {}{}</label>"#,
+                i, disabled, icon, amount(drop.quantity as u64), label, if drop.quantity > room { " · Stock limit" } else { "" });
+        }
+        if !locked {
+            let _ = write!(out, r#"<details class="abandon"><summary>Review claim for session #{}</summary>
+<p><b>Claim once only.</b> All unselected items and picks that don’t fit are permanently discarded. Selecting nothing discards the entire session.</p>
+<button>Confirm claim for session #{}</button></details></form>"#, session.id, session.id);
+        }
+        out.push_str("</article>");
+    }
+    out.push_str("</section>");
+}
+
+struct StorageRow {
+    key: u32,
+    count: u32,
+    piece: Option<Item>,
+}
+
+fn storage_rows(g: &Game, stored: bool) -> Vec<StorageRow> {
+    let mut rows = Vec::new();
+    for key in 1..=18 {
+        let count = if stored { g.bag.stored[(key - 1) as usize] } else { cargo::carried(g, key) };
+        if count > 0 { rows.push(StorageRow { key, count, piece:None }); }
+    }
+    let pieces = if stored { crate::gear::stored(g) } else { crate::gear::list(g) };
+    for piece in pieces {
+        if !stored && piece.worn { continue; }
+        // A pristine group exposes one existing ID at a time. A gear action
+        // always moves or discards exactly that instance.
+        rows.push(StorageRow { key:18 + piece.id, count:1, piece:Some(piece) });
+    }
+    rows
+}
+
+fn storage_form(out: &mut String, rev: u32, key: u32, label: &str, max: u32, stored: bool, discard: bool) {
+    let (path, verb) = if discard { ("/play/discard", "Confirm discard") }
+        else if stored { ("/play/withdraw", "Withdraw") } else { ("/play/deposit", "Deposit") };
+    let _ = write!(out, r#"<form method="post" action="{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">"#, path, rev, key);
+    if discard {
+        let _ = write!(out, r#"<input type="hidden" name="stash" value="{}">
+<p>Permanently discard {} from your {}? You receive no gold.</p>"#, if stored { 1 } else { 0 },
+            label, if stored { "stash" } else { "backpack" });
+    }
+    if key <= 18 {
+        let _ = write!(out, r#"<label>Quantity<input type="number" name="quantity" aria-label="{} quantity of {}" min="1" max="{}" value="{}" required></label>"#,
+            verb, label, max, if discard { 1 } else { max });
+    } else {
+        out.push_str(r#"<input type="hidden" name="quantity" value="1">"#);
+    }
+    let _ = write!(out, r#"<button aria-label="{} {}">{}</button></form>"#, verb, label, verb);
+}
+
+fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: bool, full: bool, batch: &str) -> bool {
+    let key = row.key;
+    let destination = if key > 18 { 0 } else if stored { cargo::carried(g, key) }
+        else { g.bag.stored[(key - 1) as usize] };
+    let max = row.count.min(field::MAX_STOCK - destination);
+    let town = g.field.zone == 0 && g.version != u32::MAX;
+    let single = town && max > 0 && (!stored || !full);
+    let selectable = town && max == row.count && (!stored || !full || destination > 0);
+    let label = item_label(key);
+    let icon = match row.piece {
+        Some(piece) => gear_info(piece.kind).map(|info| info.0).unwrap_or("sword"),
+        None => stack_info(key).0,
+    };
+    out.push_str(r#"<div class="cargo"><div class="drop">"#);
+    // Associate only this checkbox with the batch. Each quantity and
+    // confirmation belongs to its own independent form.
+    if selectable {
+        let _ = write!(out, r#"<input type="checkbox" form="{}" name="item" value="{}" aria-label="Select {} for {}">"#,
+            batch, key, label, if stored { "withdrawal" } else { "deposit" });
+    }
+    let _ = write!(out, r#"<img alt="" src="/{}.webp"><div><h3>{}</h3>"#, icon, label);
+    let mut worn = false;
+    if let Some(piece) = row.piece {
+        worn = piece.worn;
+        let _ = write!(out, "<p>Durability {}.{:02} / {}</p>", piece.current / 100, piece.current % 100, piece.maximum);
+        if worn { out.push_str(r#"<p>Equipped · <a href="/equipment">Remove before discarding</a></p>"#); }
+        if piece.copies > 1 {
+            let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
+        }
+    } else {
+        let _ = write!(out, "<p>× {} · {} in {}</p>", amount(row.count as u64), amount(destination as u64),
+            if stored { "backpack" } else { "stash" });
+    }
+    out.push_str("</div></div>");
+    if key == 9 { potion(out, g, v, stored); }
+    if single {
+        storage_form(out, g.version, key, &label, max, stored, false);
+    } else if town {
+        out.push_str(if max == 0 { "<p>Destination stack full</p>" }
+            else if selectable { "<p>Batch merge only</p>" } else { "<p>Needs a free slot</p>" });
+    }
+    if !worn && g.version != u32::MAX {
+        out.push_str(r#"<details class="abandon"><summary>Discard</summary>"#);
+        storage_form(out, g.version, key, &label, row.count, stored, true);
+        out.push_str("</details>");
+    }
+    out.push_str("</div>");
+    selectable
+}
+
+fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: bool) {
+    let (id, title, path, verb) = if stored { ("stash", "Stash", "/play/withdraw-batch", "Withdraw") }
+        else { ("backpack", "Backpack", "/play/deposit-batch", "Deposit") };
+    let rows = storage_rows(g, stored);
+    let _ = write!(out, r#"<section class="panel" id="{}"><h2>{}</h2>"#, id, title);
+    if rows.is_empty() {
+        out.push_str("<p>Nothing here.</p>");
+    } else if g.field.zone == 0 && g.version != u32::MAX {
+        if stored {
+            out.push_str("<p>Single withdrawals need a free slot. Batches can merge into a full backpack and stop at the first new item that won’t fit.</p>");
+        } else {
+            out.push_str("<p>Deposit a quantity or select whole stacks and individual pieces to move together.</p>");
+        }
+    }
+    // Keep each batch within the repeated-field limit, in visible order.
+    for (index, group) in rows.chunks(50).enumerate() {
+        let batch = format!("{}-{}", id, index);
+        let mut selectable = false;
+        out.push_str(r#"<div class="batch">"#);
+        for row in group {
+            if storage_row(out, g, v, row, stored, full, &batch) { selectable = true; }
+        }
+        if selectable {
+            let _ = write!(out, r#"<form id="{}" method="post" action="{}">
+<input type="hidden" name="rev" value="{}"><button>{} selected</button></form>"#, batch, path, g.version, verb);
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</section>");
+}
+
+fn storage(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity, pending: usize) {
+    let _ = write!(out, r##"<section class="storage"><small>{}</small><h1>Storage</h1>
+<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a>
+<a href="#stash">Stash ↓</a><a href="/equipment">Equipment ›</a></div>"##, location(g.field.zone));
+    pack_usage(out, g, space.slots);
+    if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p>");
+    } else if g.field.zone != 0 {
+        out.push_str(r#"<p>Move items in <a href="/">Millbrook</a>. Here you can still equip gear, use health potions or discard items. Discard a whole carried stack to free its slot.</p>"#);
+    }
+    if pending > 0 { pending_loot(out, g, time, space.available); }
+    storage_section(out, g, v, false, space.available == 0);
+    storage_section(out, g, v, true, space.available == 0);
+    out.push_str("</section>");
 }
 
 fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
@@ -622,7 +855,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
     out.push_str("<p>Not yet encountered · 0 kills</p>");
 }
 
-fn hunt(out: &mut String, g: &Game, v: &View) {
+fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) {
     out.push_str(r#"<section><div class="scene forest hunt"><div><small>Forest Edge · 50 turns per fight</small><h1>Hunt</h1></div></div>"#);
     let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/encounter">Last encounter ›</a></div>"#,
         location(g.field.zone));
@@ -636,6 +869,8 @@ fn hunt(out: &mut String, g: &Game, v: &View) {
         r#"<a href="/rest">Rest at camp</a> to restore health before hunting."#
     } else if v.turns < 50 {
         r#"You need 50 turns to fight. Wait for turns to refill, then <a href="/hunt">check again</a>."#
+    } else if blocked {
+        PACK_LOCK
     } else {
         ""
     };
@@ -728,7 +963,7 @@ fn site_card(out: &mut String, den: &Den, plan: &sitegate::Plan, rev: u32, turns
     out.push_str("</article>");
 }
 
-fn sites(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
     let n = g.journey.as_ref().map(|j| j.sites.len()).unwrap_or(0);
     let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, n);
     if n == 0 {
@@ -745,6 +980,8 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         r#"<a href="/">Travel to Forest Edge</a> to fight."#
     } else if v.hp == 0 {
         r#"<a href="/rest">Rest at camp</a> to restore health before fighting."#
+    } else if blocked {
+        PACK_LOCK
     } else {
         ""
     };
@@ -764,15 +1001,15 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
-fn sites_page(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+fn sites_page(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
     out.push_str(r#"<section><div class="scene forest hunt"><div><small>Forest Edge</small><h1>Sites</h1></div></div>
 <div class="row tools"><a href="/explore">‹ Explore</a><a href="/equipment">Equipment</a><a href="/journey">Last journey</a><a href="/room-log">Room log ›</a></div>"#);
-    sites(out, g, v, time)?;
+    sites(out, g, v, time, blocked)?;
     out.push_str("</section>");
     Ok(())
 }
 
-fn explore(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
     let journal = g.journey.as_ref();
     let (progress, known) = journal.map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
     let highest = trail::unlocked(progress);
@@ -807,6 +1044,8 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
         r#"<a href="/">Travel to Forest Edge</a> to start a journey."#
     } else if v.turns < 100 {
         r#"Wait until you have 100 turns, then <a href="/explore">check again</a>."#
+    } else if blocked {
+        PACK_LOCK
     } else {
         ""
     };
@@ -825,7 +1064,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     }
     let _ = write!(out, r#"<div class="borders"><h3>Known exits · {}</h3>
 <p>Set out with 40% progress to look for Deep Forest or 60% for Cave Entrance. At 100% both paths are revealed. Travel beyond Forest Edge isn’t available yet.</p></div></section>"#, exits(known));
-    if journal.is_some() { sites(out, g, v, time)?; }
+    if journal.is_some() { sites(out, g, v, time, blocked)?; }
     out.push_str("</section>");
     Ok(())
 }
@@ -864,13 +1103,16 @@ fn discovery(out: &mut String, event: &Event, j: &Journey) {
             let _ = write!(out, "<p>{} · Spot #{}<br>{} units at discovery</p>", item(b).1, a, c);
         }
         4 => {
-            let _ = write!(out, "<p>{} · Opened after the journey</p>", family(a));
+            let _ = write!(out, "<p>{} · Opened after the journey · Loot rolled</p>", family(a));
             for (index, count) in [(4, b), (5, c), (6, d)] {
                 if count > 0 {
                     let _ = write!(out, "<div>{} × {}</div>", count, goods(index).1);
                 }
             }
-            if e != 0 { gear(out, e, f, 1); }
+            if e > 4 {
+                gear(out, e - 4, f, 1);
+                out.push_str(r#"<p>Sent to <a href="/storage">pending loot</a> at discovery.</p>"#);
+            } else if e != 0 { gear(out, e, f, 1); }
         }
         5 => {
             let _ = write!(out, "<p>{}{} · Travel unavailable</p>", exits(a),
@@ -916,7 +1158,14 @@ fn journey(out: &mut String, g: &Game) {
     let _ = write!(out, r#"<br>Known exits · {} → {}</p>
 <div class="notice">+{} Melee XP · +{} character XP"#,
         exits(r.prior_exits), exits(j.exits), amount(r.skill_xp as u64), amount(r.character_xp as u64));
-    drops(out, &r.drops);
+    let ambush_loot = r.drops.iter().any(|n| *n != 0);
+    if ambush_loot {
+        out.push_str("<h3>Ambush loot rolled</h3>");
+        drops(out, &r.drops);
+    }
+    if ambush_loot || r.events.iter().any(|ev| ev.kind == 4) {
+        overflow_hint(out);
+    }
     out.push_str(r#"</div><div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a><a href="/explore">Explore</a>"#);
@@ -934,6 +1183,10 @@ fn journey(out: &mut String, g: &Game) {
         out.push_str("</ol>");
     }
     out.push_str("</section>");
+}
+
+fn overflow_hint(out: &mut String) {
+    out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
 }
 
 fn drops(out: &mut String, rewards: &[u32]) {
@@ -1053,10 +1306,11 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
         }
         if last.complete == 1 {
             let chest = last.chest(&fight)?;
-            out.push_str("<h3>Site chest · Added to inventory</h3>");
+            out.push_str("<h3>Site chest · Loot rolled</h3>");
             drops(out, &chest.stacks);
             if chest.recipe != 0 { learned_recipe(out, chest.recipe); }
             if chest.gear != 0 { gear(out, chest.gear, 1, 1); }
+            overflow_hint(out);
         } else {
             out.push_str("<br>The chest opens when you clear the site.");
         }
@@ -1127,8 +1381,13 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
             let rewards = last.rewards(&fight)?;
             let _ = write!(out, r#"<div class="notice">+{} Melee XP · +{} character XP"#,
                 last.skill_xp, last.character_xp);
-            if rewards.iter().all(|n| *n == 0) { out.push_str("<br>No items dropped."); }
-            drops(out, &rewards);
+            if rewards.iter().all(|n| *n == 0) {
+                out.push_str("<br>No items dropped.");
+            } else {
+                out.push_str("<h3>Loot rolled</h3>");
+                drops(out, &rewards);
+                overflow_hint(out);
+            }
             out.push_str("</div>");
         }
         2 => defeat(out, last.flight(&fight)),
@@ -1163,6 +1422,14 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Rest(0) | Receipt::Training | Receipt::Encounter | Receipt::Explored | Receipt::Room => return,
+        Receipt::Moved(deposit, key, qty) => format!("{} {} × {}",
+            if deposit { "Deposited" } else { "Withdrew" }, amount(qty as u64), item_label(key)),
+        Receipt::Batch(deposit, count) => format!("{} · {} moved",
+            if deposit { "Deposit" } else { "Withdrawal" }, count),
+        Receipt::Discarded(key, qty) => format!("Discarded {} × {}", amount(qty as u64), item_label(key)),
+        Receipt::Claimed(taken, discarded) => format!("Pending loot · {} claimed · {} discarded", taken, discarded),
+        Receipt::DrankStored(healed) => format!("Used {} from stash · +{} HP · {} / {} HP",
+            goods(2).1, healed, v.hp, v.max_hp),
         Receipt::Equipped(id) => format!("Equipped {}", gear_label(id)),
         Receipt::Removed(kind) => format!("Removed equipment · {} slot empty", slot_name(kind)),
         Receipt::Repaired(id, 0, _) => {
@@ -1219,7 +1486,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let local = saved.projected(time)?;
     let g = &local;
     let title = match path {
-        "/equipment" => "Equipment",
+        "/equipment" => "Equipment", "/storage" => "Storage",
         "/sites" => "Sites", "/room-log" => "Room log",
         "/explore" => "Explore", "/journey" => "Last journey",
         "/hunt" => "Hunt", "/encounter" => "Last encounter",
@@ -1227,28 +1494,44 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => location(g.field.zone),
     };
     let tab = match path {
-        "/equipment" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
+        "/equipment" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/", _ => path,
     };
     let mut out = start(title, tab);
     let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
+    let space = cargo::capacity(g, time);
+    let blocked = space.blocked != 0;
+    let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
+    if blocked || pending != 0 {
+        out.push_str(r#"<div class="notice pack-alert">"#);
+        if blocked {
+            let excess = crate::gear::used(g) - space.slots;
+            let _ = write!(out, r#"<div><b>Backpack over capacity</b> · Free up {} slot{} before travel, combat, exploration or crafting. <a href="/storage#backpack">Manage or discard items</a></div>"#,
+                amount(excess as u64), if excess == 1 { "" } else { "s" });
+        }
+        if pending != 0 {
+            let _ = write!(out, r#"<div><a href="/storage#pending">Pending loot ({})</a> · Expires 10 minutes after the drop.</div>"#, pending);
+        }
+        out.push_str("</div>");
+    }
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/" => {
-            if g.field.zone == 0 { town(&mut out, g, &v); } else { forest(&mut out, g, &v, time)?; }
+            if g.field.zone == 0 { town(&mut out, g, &v, blocked); } else { forest(&mut out, g, &v, time, &space)?; }
         }
-        "/inventory" => inventory(&mut out, g, &v, &shop),
-        "/equipment" => equipment(&mut out, g, &v),
-        "/workshop" => workshop_page(&mut out, g, &v, &shop, time),
+        "/inventory" => inventory(&mut out, g, &v, &shop, space.slots),
+        "/equipment" => equipment(&mut out, g, &v, space.slots),
+        "/storage" => storage(&mut out, g, &v, time, &space, pending),
+        "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
         "/skills" => skills(&mut out, g, &shop),
         "/rest" => rest(&mut out, g, &v),
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
-        "/hunt" => hunt(&mut out, g, &v),
-        "/explore" => explore(&mut out, g, &v, time)?,
-        "/sites" => sites_page(&mut out, g, &v, time)?,
+        "/hunt" => hunt(&mut out, g, &v, blocked),
+        "/explore" => explore(&mut out, g, &v, time, blocked)?,
+        "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
         "/room-log" => room_log(&mut out, g)?,
         "/journey" => journey(&mut out, g),
         "/encounter" => encounter(&mut out, g)?,
@@ -1269,7 +1552,13 @@ pub fn error(code: &str) -> String {
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
         "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",
-        "NOT_IN_TOWN" => "Return to Millbrook to train or sell items.",
+        "NOT_IN_TOWN" => "Return to Millbrook to train, sell or move items.",
+        "OVER_ENCUMBERED" => PACK_LOCK,
+        "INVENTORY_FULL" => r#"You need a free backpack slot. <a href="/storage">Manage storage</a>."#,
+        "ALREADY_STASHED" => r#"That item is already in your <a href="/storage#stash">stash</a>."#,
+        "NOT_STASHED" => r#"That item is no longer in your <a href="/storage#stash">stash</a>."#,
+        "ITEM_IN_STASH" => r#"<a href="/storage#stash">Withdraw this item</a> before selling it."#,
+        "LOOT_EXPIRED" => r#"This loot has expired or was already claimed. <a href="/storage">Check storage</a>."#,
         "WRONG_ZONE" => "Travel to Forest Edge to explore, fight, hunt or gather resources.",
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier you’ve unlocked at Forest Edge.",
@@ -1281,7 +1570,7 @@ pub fn error(code: &str) -> String {
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
         "INVALID_SLOT" => "Choose one of the four equipment slots.",
-        "ITEM_EQUIPPED" => "Remove the item before selling it.",
+        "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before selling, depositing or discarding it."#,
         "NOT_SELLABLE" => "This item cannot be sold.",
         "INSUFFICIENT_LEVEL" => "Reach Melee level 8 to equip the Boar Tusk Mace.",
         "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
@@ -1312,6 +1601,8 @@ pub fn error(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Game, Item, Receipt, gear_card, render};
+    use crate::cargo;
+    use crate::journey::{Den, Journey, Report};
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -1323,6 +1614,138 @@ mod tests {
         let mut out = String::new();
         gear_card(&mut out, g, &g.view(NOW).unwrap(), piece, 0);
         out
+    }
+
+    fn with_gloves(count: u32) -> Game {
+        let mut g = legacy();
+        let mut gear = [0; 20];
+        gear[0] = count;
+        g.journey = Some(Journey {
+            progress:100, exits:0, next_id:4, gear, nodes:Vec::new(),
+            sites:vec![Den { id:3, at:NOW, site:dens::discover(1, 12345).unwrap(), status:sitegate::fresh() }],
+            last:Report {
+                mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
+                skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
+                drops:[0; 12], events:Vec::new(),
+            },
+        });
+        g.hero.turns = 1000;
+        g.shop = Some(workshop::new_shop(NOW));
+        g.hunt = Some(crate::hunt::Hunt::new(NOW));
+        g
+    }
+
+    #[test]
+    fn expired_champion_can_discard_and_gather_into_an_existing_stack() {
+        let mut g = with_gloves(24);
+        g.field = field::travel(&g.field, NOW, 1, false).unwrap().field;
+        g.hero.champion_until = NOW + 1;
+        g.field.stock[0] = 2;
+        assert!(render(&g, "/", NOW, None).unwrap().contains("/play/travel"));
+        let forest = render(&g, "/", NOW + 1, None).unwrap();
+        assert!(forest.contains("/storage#backpack") && !forest.contains("/play/travel"));
+        assert!(forest.contains("Gather Copper Ore") && !forest.contains("Gather Oak Log"));
+        let page = render(&g, "/storage", NOW + 1, None).unwrap();
+        assert!(page.contains("25 / 24 slots used") && page.contains("24 pristine copies"));
+        assert!(page.contains("Confirm discard") && page.contains(r#"name="stash" value="0""#));
+        assert!(!page.contains("/play/deposit") && !page.contains("/play/withdraw"));
+        for (path, action) in [("/hunt", "/play/fight"), ("/sites", "/play/room"), ("/explore", "/play/explore")] {
+            assert!(!render(&g, path, NOW + 1, None).unwrap().contains(action));
+        }
+        g.field.stock[0] = 0;
+        for (path, action) in [("/", "/play/travel"), ("/hunt", "/play/fight"), ("/sites", "/play/room"), ("/explore", "/play/explore")] {
+            assert!(render(&g, path, NOW + 1, None).unwrap().contains(action));
+        }
+    }
+
+    #[test]
+    fn full_pack_allows_only_batch_merges_and_existing_craft_outputs() {
+        let mut g = with_gloves(23);
+        g.field.stock[0] = 1;
+        g.bag.stored[0] = 3;
+        g.bag.stored[1] = 2;
+        let page = render(&g, "/storage", NOW, None).unwrap();
+        assert!(page.contains("/play/deposit-batch") && page.contains("/play/withdraw-batch"));
+        assert!(page.contains(r#"form="stash-0" name="item" value="1""#));
+        assert!(!page.contains(r#"form="stash-0" name="item" value="2""#));
+        assert!(!page.contains(r#"action="/play/withdraw""#));
+        assert!(!render(&g, "/workshop", NOW, None).unwrap().contains("/play/craft"));
+        g.field.stock[0] = 0;
+        let partial = render(&g, "/storage", NOW, None).unwrap();
+        assert!(partial.contains(r#"action="/play/withdraw""#) && partial.contains(r#"max="3" value="3""#));
+        let mut shop = workshop::new_shop(NOW);
+        shop.stock[0] = 1;
+        g.shop = Some(shop);
+        let work = render(&g, "/workshop", NOW, None).unwrap();
+        assert!(work.contains("0 in pack · 3 in stash") && work.contains("Craft Copper Ingot"));
+        assert!(!work.contains("Craft Oak Plank"));
+        g.field.stock[0] = 1;
+        assert!(!render(&g, "/workshop", NOW, None).unwrap().contains("/play/craft"));
+    }
+
+    #[test]
+    fn stored_instances_use_separate_batches_and_stay_readable_at_revision_limit() {
+        let mut g = with_gloves(51);
+        for i in 0..51 { g.bag.gear.push(1 + 20 * i); }
+        let page = render(&g, "/storage", NOW, None).unwrap();
+        assert!(page.contains(r#"form="stash-0" name="item" value="999""#));
+        assert!(page.contains(r#"form="stash-1" name="item" value="1019""#));
+        assert!(page.contains(r#"id="stash-1" method="post" action="/play/withdraw-batch""#));
+        g.version = u32::MAX;
+        let locked = render(&g, "/storage", NOW, None).unwrap();
+        assert!(locked.contains("Rat Hide Gloves #1001") && !locked.contains("<form"));
+    }
+
+    #[test]
+    fn claim_warns_about_partial_and_empty_selections_then_expires() {
+        let mut g = with_gloves(23);
+        g.bag.pending.push(cargo::Session { id:4, at:NOW, items:vec![
+            cargo::Drop { code:18, quantity:2 }, cargo::Drop { code:38, quantity:1 },
+        ] });
+        let page = render(&g, "/storage", NOW + 599_999, None).unwrap();
+        assert!(page.contains("0:01 left") && page.contains(r#"name="session" value="4""#));
+        assert!(page.contains(r#"name="pick" value="0""#) && page.contains(r#"name="pick" value="1""#));
+        assert!(page.contains("2 × Boar Tusk") && page.contains("Legendary Boar Tusk Mace"));
+        assert!(page.contains("unselected items") && page.contains("Selecting nothing discards"));
+        assert!(page.contains("<summary>Review claim") && page.contains("Confirm claim for session #4"));
+        g.field.stock[1] = 1;
+        let full = render(&g, "/storage", NOW, None).unwrap();
+        assert!(full.contains("Nothing fits") && full.contains(r#"name="pick" value="0" disabled"#));
+        assert!(full.contains("/play/claim"));
+        assert!(render(&g, "/rest", NOW, None).unwrap().contains("/storage#pending"));
+        let expired = render(&g, "/storage", NOW + 600_000, None).unwrap();
+        assert!(!expired.contains("/play/claim") && !expired.contains("/storage#pending"));
+    }
+
+    #[test]
+    fn stash_preserves_gear_identity_and_potion_rules_away_from_town() {
+        let mut g = with_gloves(2);
+        g.journey.as_mut().unwrap().gear[15] = 1;
+        g.bag.gear = vec![1, 16];
+        g.bag.stored[8] = 1;
+        g.hero.melee = 8;
+        let mut q = crate::gear::empty();
+        q.slots[0] = 1;
+        q.edits.push(crate::gear::Condition { id:16, current:4000, maximum:90 });
+        g.gear = Some(q);
+        let kit = render(&g, "/equipment", NOW, None).unwrap();
+        assert!(kit.contains("Equipped from stash") && kit.contains("Remove #1"));
+        assert!(kit.contains("Equip #16") && kit.contains("/play/repair") && !kit.contains("/play/sell-gear"));
+        let town = render(&g, "/storage", NOW, None).unwrap();
+        assert!(town.contains("1 / 24 slots used") && town.contains(r#"name="item" value="39""#));
+        assert!(town.contains(r#"name="item" value="34""#) && town.contains(r#"name="stash" value="1""#));
+        assert!(!town.contains("Confirm discard Common Rat Hide Gloves #1"));
+        assert!(!town.contains("/play/use-stored"));
+        g.field = field::travel(&g.field, NOW, 1, false).unwrap().field;
+        g.hero.hp = 100;
+        let forest = render(&g, "/storage", NOW, None).unwrap();
+        assert!(forest.contains("/play/use-stored") && forest.contains("Use · +25 HP"));
+        assert!(!forest.contains("/play/withdraw") && forest.contains("/play/discard"));
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        assert!(!render(&g, "/storage", NOW, None).unwrap().contains("/play/use-stored"));
+        let recovery = render(&g, "/equipment", NOW, None).unwrap();
+        assert!(recovery.contains("/play/repair") && !recovery.contains("/play/unequip"));
     }
 
     #[test]
