@@ -36,4 +36,6 @@ export const conditions = await import(source.urls.conditions);
 export const helpers = await import(source.urls.helpers);
 export const effects = await import(source.urls.effects);
 export const damage = await import(source.urls.damage);
+export const math = await import(source.urls.math);
+export const {HIT_CURVE_CONSTANTS} = await import(source.urls.shared);
 source.close();
