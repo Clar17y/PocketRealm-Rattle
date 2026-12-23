@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use length, get_elem?, set
+from std.Bool use cond
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+use Rattle.support.specs as S
+
+abbrev pub Actor : Type 0
+Actor = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Credit : Type 0
+Credit = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub start : List Actor → List ℕ
+start [] = []
+start (a ∷ rest) = a.0 ∷ start rest
+
+abbrev pub entry : List Actor → ℕ → Actor
+entry all i = get_or (get_elem? all i) (0,0,0,0,0,0,S.fp 0,0,0,0,0,0)
+
+abbrev pub value : List ℕ → ℕ → ℕ
+value hp i = get_or (get_elem? hp i) 0
+
+abbrev pub manual : List Actor → ℕ → ℕ
+manual all m =
+    cond (eqb m 0) 0 (cond (ltb (length all) m) 0
+        (cond (ltb 0 (entry all (m - 1)).0) m 0))
+
+abbrev pub destination : ℕ → Actor → List Actor → List ℕ → ℕ
+destination caster a all hp =
+    let action = S.mode (value hp (caster - 1)) a.2 a.3 in
+    S.target action caster (manual all a.4) (S.lowest caster 0 0 0 hp)
+
+abbrev pub skipped : Actor → Credit
+skipped a = (a.9, a.10, a.11, a.8, 0)
+
+abbrev pub applied : ℕ → Actor → List Actor → List ℕ → List ℕ × Credit
+applied who a all hp =
+    let i = who - 1 in
+    let before = value hp i in
+    let after = S.after before (entry all i).1 (S.amount a.1 a.5 a.6) in
+    let gain = S.gain before after in
+    let debit = S.debit before after in
+    let recorded = cond (eqb a.3 2) who a.9 in
+    (set hp i after, (recorded, gain, debit,
+        S.credited a.7 a.8 gain debit, S.below_zero a.7 a.8 gain debit))
+
+abbrev pub cast : ℕ → Actor → List Actor → List ℕ → List ℕ × Credit
+cast caster a all hp =
+    let who = destination caster a all hp in
+    cond (eqb who 0) (hp, skipped a) (applied who a all hp)
+
+abbrev pub phase : ℕ → List Actor → List Actor → List ℕ → List ℕ × List Credit
+phase _ _ [] hp = (hp, [])
+phase caster all (a ∷ rest) hp =
+    let step = cast caster a all hp in
+    let result = phase (caster + 1) all rest step.0 in
+    (result.0, step.1 ∷ result.1)
+
+abbrev pub party : List Actor → List ℕ × List Credit
+party all = phase 1 all all (start all)

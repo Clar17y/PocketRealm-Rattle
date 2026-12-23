@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "healing",
+    deps = ["//support:support"],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "healing_test",
+    size = "small",
+    crate = ":healing",
+)
