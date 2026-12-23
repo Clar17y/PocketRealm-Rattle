@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from mutations import BAZEL, ROOT
+from mutations import BAZEL, BUILD_WITH_VERDICT, ROOT
 
 
 def verify(path, expected):
@@ -18,7 +18,7 @@ def reproduce(history, snapshot, crate, grid, differences, first):
     evidence = json.loads((ROOT / crate / "results/v1.json").read_text())
     verify(data / f"{grid}.in", evidence["input_sha256"])
     verify(data / f"{grid}.expected", evidence["expected_sha256"])
-    with TemporaryDirectory(dir=ROOT, prefix="historical_") as tmp:
+    with TemporaryDirectory(dir=ROOT, prefix="proof_controls_history_") as tmp:
         folder = Path(tmp)
         target = folder.name
         for path in ("BUILD.bazel", "CONTRACT.md", "specs/Lib.antt", "proofs/Lib.antt",
@@ -38,7 +38,7 @@ def reproduce(history, snapshot, crate, grid, differences, first):
             raise ValueError("Missing historical library dependency")
         rule.write_text(definition.replace(label, f"//{target}:{crate}"))
         subprocess.run([*BAZEL, "test", "--test_output=errors", f"//{target}:{crate}_test"], cwd=ROOT, check=True)
-        subprocess.run([*BAZEL, "build", f"//{target}/replay:replay"], cwd=ROOT, check=True)
+        subprocess.run([*BUILD_WITH_VERDICT, f"//{target}/replay:replay"], cwd=ROOT, check=True)
         binary = ROOT / "bazel-bin" / target / "replay/replay"
         subprocess.run(["cmp", binary, binary.with_suffix(".verdict")], check=True)
         if binary.with_suffix(".verdict.axioms").exists():
