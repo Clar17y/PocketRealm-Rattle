@@ -112,15 +112,9 @@ fn mana_of(k: u32) -> u32
 #[total]
 fn family_of(k: u32) -> u32
     ensures exact { result ≡ specs.family k }
-    ensures bound { result ≤ 2 }
+    ensures bound { result ≤ 1 }
 {
-    if k == 11 {
-        0
-    } else if k == 13 {
-        2
-    } else {
-        1
-    }
+    if k == 11 { 0 } else { 1 }
 }
 
 #[total]
@@ -195,7 +189,8 @@ pub fn describe(k: u32) -> Action
     ensures rate { result.rate ≡ specs.support_rate k }
     ensures stamina_bound { result.stamina ≤ 45 }
     ensures mana_bound { result.mana ≤ 35 }
-    ensures family_bound { result.family ≤ 2 }
+    ensures family_bound { result.family ≤ 1 }
+    ensures health_cost { k ≡ 13 → (result.family ≡ 1) × (result.stamina ≡ 5) }
     ensures offensive_bound { result.offensive ≤ 1 }
     ensures heal_bound { result.heal ≤ 2 }
     ensures taunt_bound { result.taunt ≤ 2 }

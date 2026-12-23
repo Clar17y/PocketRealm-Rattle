@@ -89,7 +89,7 @@ fn describe_all_fourteen_player_codes_and_fallback() {
     // 12: death_mark
     assert_action(&describe(12), 45, 0, 1, 1, 0, 0, zero);
     // 13: use_hp_potion
-    assert_action(&describe(13), 5, 0, 2, 0, 0, 0, zero);
+    assert_action(&describe(13), 5, 0, 1, 0, 0, 0, zero);
     // Out-of-range fallback matches default branch
     assert_action(&describe(14), 0, 0, 1, 0, 0, 0, zero);
 }
