@@ -11,7 +11,7 @@
     14,
     15
   ],
-  "binary_sha256": "cbc53badefcd7d36a25011f60a7f93bdabff6e2ed0cd4d17355aded550c67fc3",
+  "binary_sha256": "5902b9824390fcb8843ab1c4035b18c5c7f3873e1296e9c9adb6d5dc7c9c55b4",
   "binary_bytes": 789816,
   "source_sha256": {
     ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
@@ -124,7 +124,7 @@
     "realm/app/BUILD.bazel": "7898134637c8d94b479c3d2ad66536e4715f9c0f952715648eae814880e3a0ad",
     "realm/app/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
     "realm/app/src/api.rt": "03bfc50d62accbdf8d30457aeb4b94bcc91580b0d24137ecc3cc27f15302e00d",
-    "realm/app/src/gear.rt": "d2ad009cde4dc7a1870c3d5ce17839b90dd6fddbb3d90fe146e08566bc85e77c",
+    "realm/app/src/gear.rt": "35a7ff02213e3fe9cb86ef2d87c68de14f20bfad8a6adb21df2cf1f41657a576",
     "realm/app/src/hunt.rt": "6b65545e242a406ed93b9b5f81d2b24acda25315b76e74fab52512200f119c33",
     "realm/app/src/journal_store.rt": "327cce5790aaf067e658c791c4ce7e1c813ba619ef53f08acfebaaf378e1d556",
     "realm/app/src/journey.rt": "ed994a745cc58057b2914cc39bc934da4177661f52cafdb35ec53f6f753f2423",
@@ -134,7 +134,7 @@
     "realm/app/src/state.rt": "40a0833b01820ef92613fba7b697b284f63dba529d437b6821df3b04c4df1271",
     "realm/assets.py": "fae7aa659054e4c223fcd604ff493e14d41e04a97005e2d2d81f6e4efca193d3",
     "realm/checks/ambush_replay.mjs": "44b23fc6dfd772622239a0defafb1d7e16a8f957b4a562fe2259653b37a2a469",
-    "realm/checks/armed_replay.mjs": "c53fa468c5d51ed491c5e75b81f5aa80089f29631937df09ea8142175f6fa62d",
+    "realm/checks/armed_replay.mjs": "2a9b4ccf56ce4517c67d165acfdf2dc0fbb643acaf294ff77294a6372d6c4487",
     "realm/checks/bench.py": "de6c75e0188556d6e553ec4eaffbc0ed21d9d13dc37a47a963ec89630423cf95",
     "realm/checks/build_inputs.py": "c77f27e635ff7ba85a7b09d99ca6ef00b211865710086c753177a65995b7cbac",
     "realm/checks/coffer-reference.mjs": "d390b9e6e9a01a3cf412c478a9d76dfc36998d534e29ed1378c68f7984d5f813",
@@ -149,7 +149,7 @@
     "realm/checks/gear-reference.mjs": "1cddd233281519c4f8654fe12e5c0fe9993bb365dc66ce2aee0a7f538d09fcb0",
     "realm/checks/gear_bench.py": "9a57eaeb4e73adb59c44b5f4210ca74e0479e01e3c5e44cd02fd368d1cbebff6",
     "realm/checks/gear_compare.py": "678df506ea4850a28e7900224790e7282667ff5c2e2e0565c9a3e90820185b9a",
-    "realm/checks/gear_restart.py": "4469bcc1ddf852cedb565fd3b7ac053da3df68a919ba650f74a453f251675f68",
+    "realm/checks/gear_restart.py": "5af37111a4da6e23ea7c2e8819ac0408157a26b85099501e31f12f1884a29304",
     "realm/checks/hunt-reference.mjs": "e10500cea7eb2a390d1dd393138f4fd8db9a09461fe0abb57ef288cd2dc1790f",
     "realm/checks/hunt_bench.py": "879a8dd70868fe82616482cd70c8d84ca5110f0abb32f937c4f1781b2ca7ba08",
     "realm/checks/hunt_compare.py": "282b40ca66526c0e88922af16e8ec4f697ec19fb836c62a1e58f27ba36893e52",
@@ -358,12 +358,12 @@
       "result_sha256": "17c8ceb87a38ac68facf68dcd063e705d884e048e7a40464c82ef953d1704192"
     },
     "gear_compare": {
-      "binary_sha256": "cbc53badefcd7d36a25011f60a7f93bdabff6e2ed0cd4d17355aded550c67fc3",
+      "binary_sha256": "5902b9824390fcb8843ab1c4035b18c5c7f3873e1296e9c9adb6d5dc7c9c55b4",
       "result_sha256": "70f6f8c0d5835dfa0b072a1cec8a8bcf2b42bc05e3d2674f674a1bdd20179561"
     },
     "gear_restart": {
-      "binary_sha256": "cbc53badefcd7d36a25011f60a7f93bdabff6e2ed0cd4d17355aded550c67fc3",
-      "result_sha256": "ad971176d4d210d4f0a7ad7b777d181cf33c29cedf02a403b629408f16fc373c"
+      "binary_sha256": "5902b9824390fcb8843ab1c4035b18c5c7f3873e1296e9c9adb6d5dc7c9c55b4",
+      "result_sha256": "2ae1d807d08c033be075fd5719e71eab3b50b49ec5c0b6d15c010fdd684464e5"
     }
   },
   "successful_builds": [
@@ -396,6 +396,11 @@
       "run": "gear-02",
       "wall_s": 45.99,
       "peak_kib": 2142560
+    },
+    {
+      "run": "gear-03",
+      "wall_s": 56.53,
+      "peak_kib": 2160316
     }
   ]
 }

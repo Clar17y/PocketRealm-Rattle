@@ -17,7 +17,7 @@ At a 360-pixel viewport we took the belt off and put it back on. Maximum HP went
 | [Equipment grid](kit_replay.json) · [reference](../../checks/kit-reference.mjs) | All 16 combinations of working slots, 64 eligibility decisions, 4,095 repair cases, 14,414 wear cases and 13,465 prices. The grid includes five rarities, all four templates, broken items, decay boundaries, all hit counts from zero through 500 and both wear multipliers. |
 | [Equipped combat](armed_replay.json) · [driver](../../checks/armed_replay.mjs) | 1,978 direct fights, 3,925 ambushes and 3,909 room battles. The original and native resolvers agreed over 107,248 rounds and 615,640 random draws, including five draws in battle and 616 partial room defeats. |
 | [Campaigns](gear_compare.json) · [service fixture](../../checks/gear-reference.mjs) | 23 games starting from two PR5, one PR6 and twenty PR7 saves. 132 accepted requests included 27 equips, 25 removals, 26 sales, five hunts, one recovery and 48 repairs. Of 75 refusals, 21 were stale submissions and 13 lacked turns. |
-| [Persistence checks](gear_restart.json) · [driver](../../checks/gear_restart.py) | Twelve groups covered migration, duplicates, clipped HP, potions, equipment breakage during all three battle modes, retained replays, repair while recovering, concurrent submissions, a lost reply and destruction. The game rejected 24 malformed states. |
+| [Persistence checks](gear_restart.json) · [driver](../../checks/gear_restart.py) | Fourteen groups covered precise room and ambush wear, migration, duplicates, clipped HP, potions, equipment breakage during all three battle modes, retained replays, repair while recovering, concurrent submissions, a lost reply and destruction. The game rejected 24 malformed states. |
 
 The [application driver](../../checks/gear_compare.py) checks the response, displayed revision, health and saved state against a projection of the original service effects. It uses a fixed clock, in-memory data and controlled draws. Local form revisions, file limits and numeric identities are specific to this game. The server and [probe](../probe/src/main.rt) each matched their own verifier output byte for byte. The [build record](build.json) binds each comparison to its executable and raw result.
 
@@ -35,7 +35,13 @@ The [deliberate faults](../../checks/controls.py) cover two stat changes, early 
 
 The first combined-rest test omitted two updated pool timestamps. We fixed that expectation. The first combat build needed a direct standard-library dependency, and the next needed explicit bounds in tests. An initial PR6 fixture claimed a learned recipe without a qualifying room. We replaced it with a legitimate two-mouse history. The first mutation run expected examples on the wrong rejected goals. We corrected the diagnostic classifications while retaining the obligations. The first offline report check preceded the report file and correctly failed on the missing file.
 
-The integrated build took 79.74 seconds. A later build with the simplified reader for saved campaigns and application tests took 45.99 seconds and peaked at 2,142,560 KiB for the timed command. Both reused earlier build work. The latter produced a 789,816-byte executable. All 146 native tests across 17 targets passed, including seven equipment tests and six application tests. Agents worked on the kernels, application, comparisons and checks in parallel where ownership allowed. No human correction was needed for this increment. These timings do not estimate engineering labor or a cold compiler build.
+The integrated build took 79.74 seconds. A later build with the simplified reader for saved campaigns and application tests took 45.99 seconds and peaked at 2,142,560 KiB for the timed command. Both reused earlier build work. After review we removed two unused masks from the application wear loop. The shipping build took 56.53 seconds, peaked at 2,160,316 KiB and produced a 789,816-byte executable. All 146 native tests across 17 targets passed, including seven equipment tests and six application tests. Agents worked on the kernels, application, comparisons and checks in parallel where ownership allowed. No human correction was needed for this increment. These timings do not estimate engineering labor or a cold compiler build.
+
+### An extra check after review
+
+The first breakage test started items at just 0.01 durability. Any positive wear would break them, so it could miss a wrong multiplier. The [site service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts) counts raid hits and uses the [default multiplier of one](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/durabilityService.ts). An elite ambush uses 1.5 even with no prefix.
+
+We added two full-durability saves. An unprefixed elite on turn 87 hit once and took one hit. Armor finished at 59.95 and the mace at 89.95. In a two-mouse room the player hit twice and took one hit. Armor finished at 59.97 and the mace at 89.94. The [original log and wear checks](../../checks/armed_replay.mjs) and [native save checks](../../checks/gear_restart.py) assert the same hundredths. We reran the affected builds, both comparison grids, current and earlier campaigns and timings. The prior full run took 673.74 seconds and rejected 68 deliberate faults. The review changes left the proof controls and their targets intact.
 
 ## Local HTTP performance
 
@@ -43,14 +49,14 @@ The integrated build took 79.74 seconds. A later build with the simplified reade
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Swap belt (ms) | 128 | 2.9752 | 3.2804 | 3.0613 | 3.3069 |
-| Repair mace (ms) | 128 | 2.9889 | 3.2957 | 3.0351 | 3.2433 |
-| Sell mace (ms) | 128 | 2.9483 | 3.2160 | 3.0440 | 3.2399 |
-| Equipment (ms) | 128 | 0.2971 | 0.3645 | 0.3000 | 0.3669 |
-| Ready (ms) | 8 | 0.6359 | 0.9053 | 0.6429 | 0.8463 |
-| First equipment response (ms) | 8 | 1.0384 | 2.3025 | 1.0669 | 2.2543 |
-| Process elapsed (ms) | 8 | 211.5281 | 214.9194 | 216.0108 | 219.6446 |
-| Server peak (KiB) | 8 | 1000.0 | 1004 | 998.0 | 1004 |
+| Swap belt (ms) | 128 | 3.0734 | 3.3087 | 3.3104 | 3.5649 |
+| Repair mace (ms) | 128 | 3.0605 | 3.3103 | 3.3248 | 3.6399 |
+| Sell mace (ms) | 128 | 3.0603 | 3.3686 | 3.3061 | 3.5178 |
+| Equipment (ms) | 128 | 0.2959 | 0.3901 | 0.3125 | 0.3677 |
+| Ready (ms) | 8 | 0.6615 | 0.8681 | 0.6417 | 0.7598 |
+| First equipment response (ms) | 8 | 1.1111 | 2.4398 | 1.0480 | 2.0583 |
+| Process elapsed (ms) | 8 | 216.0636 | 225.1610 | 231.8613 | 238.9435 |
+| Server peak (KiB) | 8 | 1000.0 | 1008 | 1002.0 | 1004 |
 
 Each run started eight new local processes on CPUs 14 and 15. Every process swapped between two belts, repaired and sold one mace, then read the equipment page. We repeated this sequence twenty times and excluded four warmup cycles from request statistics. All processes ended at revision 97 with 62,500 turns and 519 gold. The driver checked the intermediate saves, rendered receipts and unchanged reads.
 
