@@ -1,0 +1,625 @@
+use core::num::MaybeNan;
+use super::{DropRoll, Forge, discounted, drop_roll, forge, rank, select};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_drop_bits(
+    r: &DropRoll,
+    common: u64,
+    uncommon: u64,
+    rare: u64,
+    epic: u64,
+    legendary: u64,
+    total: u64,
+) {
+    assert_eq!(r.common.to_bits(), common);
+    assert_eq!(r.uncommon.to_bits(), uncommon);
+    assert_eq!(r.rare.to_bits(), rare);
+    assert_eq!(r.epic.to_bits(), epic);
+    assert_eq!(r.legendary.to_bits(), legendary);
+    assert_eq!(r.total.to_bits(), total);
+}
+
+fn assert_forge_outcome(
+    r: &Forge,
+    status: u32,
+    after: u32,
+    sacrifice: u32,
+    draws: u32,
+    consumed: u32,
+    reported: u32,
+) {
+    assert_eq!(r.status, status);
+    assert_eq!(r.after, after);
+    assert_eq!(r.sacrifice, sacrifice);
+    assert_eq!(r.draws, draws);
+    assert_eq!(r.consumed, consumed);
+    assert_eq!(r.reported, reported);
+}
+
+#[test]
+fn rank_tiers_and_slot_saturation() {
+    assert_eq!(rank(0), 0);
+    assert_eq!(rank(1), 1);
+    assert_eq!(rank(2), 2);
+    assert_eq!(rank(3), 3);
+    assert_eq!(rank(4), 4);
+    assert_eq!(rank(5), 4);
+    assert_eq!(rank(100), 4);
+    assert_eq!(rank(u32::MAX), 4);
+}
+
+#[test]
+fn discounted_surplus_epsilon_and_high_base() {
+    // Zero base always yields 0.
+    assert_eq!(discounted(0, 0, 0), 0);
+    assert_eq!(discounted(0, 10, 10), 0);
+    assert_eq!(discounted(0, 15, 10), 0);
+
+    // Skill below need saturates to surplus 0 (no discount).
+    assert_eq!(discounted(100, 0, 100), 100);
+    assert_eq!(discounted(250, 9, 10), 250);
+    assert_eq!(discounted(1000, 50, 99), 1000);
+
+    // +0..5 rule on exact upgrade base prices and small bases where +1e-9 rescues binary64 rounding.
+    assert_eq!(discounted(5, 10, 10), 5);
+    assert_eq!(discounted(5, 11, 10), 4);
+    assert_eq!(discounted(5, 12, 10), 3);
+    assert_eq!(discounted(5, 13, 10), 2); // 5*(1-0.6) = 1.9999999999999996, +1e-9 -> 2
+    assert_eq!(discounted(5, 14, 10), 1); // 5*(1-0.8) = 0.9999999999999998, +1e-9 -> 1
+    assert_eq!(discounted(5, 15, 10), 0);
+    assert_eq!(discounted(5, 100, 0), 0);
+
+    assert_eq!(discounted(1, 0, 0), 1);
+    assert_eq!(discounted(1, 1, 0), 0);
+    assert_eq!(discounted(1, 4, 0), 0);
+    assert_eq!(discounted(1, 5, 0), 0);
+
+    assert_eq!(discounted(100, 10, 10), 100);
+    assert_eq!(discounted(100, 11, 10), 80);
+    assert_eq!(discounted(100, 12, 10), 60);
+    assert_eq!(discounted(100, 13, 10), 40);
+    assert_eq!(discounted(100, 14, 10), 20);
+    assert_eq!(discounted(100, 15, 10), 0);
+
+    assert_eq!(discounted(250, 20, 20), 250);
+    assert_eq!(discounted(250, 21, 20), 200);
+    assert_eq!(discounted(250, 22, 20), 150);
+    assert_eq!(discounted(250, 23, 20), 100);
+    assert_eq!(discounted(250, 24, 20), 50);
+    assert_eq!(discounted(250, 25, 20), 0);
+
+    assert_eq!(discounted(500, 30, 30), 500);
+    assert_eq!(discounted(500, 33, 30), 200);
+    assert_eq!(discounted(500, 34, 30), 100);
+    assert_eq!(discounted(500, 35, 30), 0);
+
+    assert_eq!(discounted(1000, 40, 40), 1000);
+    assert_eq!(discounted(1000, 43, 40), 400);
+    assert_eq!(discounted(1000, 44, 40), 200);
+    assert_eq!(discounted(1000, 45, 40), 0);
+
+    // Medium base where epsilon still rescues exact integer.
+    assert_eq!(discounted(1_000_000, 3, 0), 400_000);
+    assert_eq!(discounted(1_000_000, 4, 0), 200_000);
+
+    // Maximum domain base (1,000,000,000): at surplus 3 and 4, binary64 rounding deficit exceeds 1e-9.
+    assert_eq!(discounted(1_000_000_000, 0, 0), 1_000_000_000);
+    assert_eq!(discounted(1_000_000_000, 1, 0), 800_000_000);
+    assert_eq!(discounted(1_000_000_000, 2, 0), 600_000_000);
+    assert_eq!(discounted(1_000_000_000, 3, 0), 399_999_999);
+    assert_eq!(discounted(1_000_000_000, 4, 0), 199_999_999);
+    assert_eq!(discounted(1_000_000_000, 5, 0), 0);
+}
+
+#[test]
+fn select_order_inclusivity_consumption_and_clamping() {
+    let z = MaybeNan::new(0.0);
+
+    // Zero total chooses common without consuming a draw regardless of supplied flag.
+    let zero_gen = select(z, z, z, z, z, 0, MaybeNan::new(0.9));
+    assert_eq!(zero_gen.total.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(zero_gen.tier, 0);
+    assert_eq!(zero_gen.used, 0);
+
+    let zero_sup = select(z, z, z, z, z, 1, MaybeNan::new(0.9));
+    assert_eq!(zero_sup.tier, 0);
+    assert_eq!(zero_sup.used, 0);
+
+    // Negative total also chooses common and consumes 0 draws.
+    let neg_tot = select(MaybeNan::new(-5.0), z, z, z, z, 0, MaybeNan::new(0.5));
+    assert_eq!(neg_tot.tier, 0);
+    assert_eq!(neg_tot.used, 0);
+
+    // Draw 0 with zero first weight: equality belongs to the earlier rank (tier 0), still consumes draw.
+    let c0 = select(
+        z,
+        MaybeNan::new(10.0),
+        MaybeNan::new(20.0),
+        MaybeNan::new(30.0),
+        MaybeNan::new(40.0),
+        0,
+        z,
+    );
+    assert_eq!(c0.total.to_bits(), 0x4059_0000_0000_0000); // 100.0
+    assert_eq!(c0.tier, 0);
+    assert_eq!(c0.used, 1);
+
+    // Smallest positive subnormal draw (1 ULP above 0) moves past zero first weight to tier 1.
+    let c1 = select(
+        z,
+        MaybeNan::new(10.0),
+        MaybeNan::new(20.0),
+        MaybeNan::new(30.0),
+        MaybeNan::new(40.0),
+        0,
+        f(1),
+    );
+    assert_eq!(c1.tier, 1);
+    assert_eq!(c1.used, 1);
+
+    // Zero middle and trailing weights (10, 0, 0, 10, 0):
+    // draw = 0.5 hits r0 = 0 <= 0 -> tier 0; draw = 0.5 + 1 ULP skips 0-weight tiers 1 and 2 -> tier 3;
+    // draw = 1.0 hits r3 = 0 <= 0 -> tier 3 (not 4).
+    let half_bits: u64 = 0x3fe0_0000_0000_0000;
+    let w10 = MaybeNan::new(10.0);
+    assert_eq!(select(w10, z, z, w10, z, 0, f(half_bits)).tier, 0);
+    assert_eq!(select(w10, z, z, w10, z, 0, f(half_bits + 1)).tier, 3);
+    assert_eq!(select(w10, z, z, w10, z, 0, MaybeNan::new(1.0)).tier, 3);
+
+    // Supplied draw clamping at 0.999999999 vs generated draw left unchanged:
+    // weights (0, 0, 0, 999_999_999.2, 0.8), total = 1_000_000_000.0.
+    // draw = 0.999_999_999_5 -> generated gives 999_999_999.5 > d (tier 4, used 1),
+    // supplied clamps to 0.999_999_999 -> 999_999_999.0 <= d (tier 3, used 0).
+    let d_w = f(0x41cd_cd64_ff99_999a);
+    let e_w = f(0x3fe9_9999_9999_999a);
+    let draw_hi = f(0x3fef_ffff_ffbb_47d0); // 0.9999999995
+    let gen_hi = select(z, z, z, d_w, e_w, 0, draw_hi);
+    assert_eq!(gen_hi.total.to_bits(), 0x41cd_cd65_0000_0000);
+    assert_eq!(gen_hi.tier, 4);
+    assert_eq!(gen_hi.used, 1);
+
+    let sup_hi = select(z, z, z, d_w, e_w, 1, draw_hi);
+    assert_eq!(sup_hi.total.to_bits(), 0x41cd_cd65_0000_0000);
+    assert_eq!(sup_hi.tier, 3);
+    assert_eq!(sup_hi.used, 0);
+
+    // Supplied draw = 1.0 also clamps to 0.999999999.
+    let sup_one = select(z, z, z, d_w, e_w, 1, MaybeNan::new(1.0));
+    assert_eq!(sup_one.tier, 3);
+    assert_eq!(sup_one.used, 0);
+
+    // Total IEEE behavior on NaN / infinities (no finiteness precondition required).
+    let nan = MaybeNan::new(f64::NAN);
+    let nan_res = select(w10, w10, w10, w10, w10, 0, nan);
+    assert_eq!(nan_res.tier, 4);
+    assert_eq!(nan_res.used, 1);
+
+    let nan_w = select(nan, z, z, z, z, 0, MaybeNan::new(0.5));
+    assert_eq!(nan_w.tier, 4);
+    assert_eq!(nan_w.used, 1);
+}
+
+#[test]
+fn drop_roll_levels_multipliers_and_exact_bits() {
+    let d0 = MaybeNan::new(0.0);
+
+    // Level 0 and level 1 produce identical unshifted base weights (650, 250, 80, 18, 2; total 1000).
+    let l0 = drop_roll(0, 100, 0, d0);
+    let l1 = drop_roll(1, 100, 0, d0);
+    assert_drop_bits(
+        &l0,
+        0x4084_5000_0000_0000,
+        0x406f_4000_0000_0000,
+        0x4054_0000_0000_0000,
+        0x4032_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0x408f_4000_0000_0000,
+    );
+    assert_drop_bits(
+        &l1,
+        0x4084_5000_0000_0000,
+        0x406f_4000_0000_0000,
+        0x4054_0000_0000_0000,
+        0x4032_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0x408f_4000_0000_0000,
+    );
+    assert_eq!(l0.tier, 0);
+    assert_eq!(l0.used, 1);
+
+    // Level 2 shifts 2 units from common.
+    let l2 = drop_roll(2, 100, 0, d0);
+    assert_drop_bits(
+        &l2,
+        0x4084_4000_0000_0000,
+        0x406f_6000_0000_0000,
+        0x4054_2666_6666_6666,
+        0x4032_4ccc_cccc_cccd,
+        0x4000_cccc_cccc_cccd,
+        0x408f_4000_0000_0000,
+    );
+
+    // All six pinned prefix multipliers at level 10: 0.8, 1.0, 1.2, 1.3, 1.5, 2.0.
+    assert_drop_bits(
+        &drop_roll(10, 80, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4069_e666_6666_6667,
+        0x4051_147a_e147_ae15,
+        0x4030_8f5c_28f5_c28f,
+        0x4002_8f5c_28f5_c28f,
+        0x408c_f333_3333_3334,
+    );
+    assert_drop_bits(
+        &drop_roll(10, 100, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4070_3000_0000_0000,
+        0x4055_5999_9999_999a,
+        0x4034_b333_3333_3333,
+        0x4007_3333_3333_3333,
+        0x408f_4000_0000_0000,
+    );
+    assert_drop_bits(
+        &drop_roll(10, 120, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4073_6ccc_cccc_cccd,
+        0x4059_9eb8_51eb_851f,
+        0x4038_d70a_3d70_a3d7,
+        0x400b_d70a_3d70_a3d7,
+        0x4090_c666_6666_6666,
+    );
+    assert_drop_bits(
+        &drop_roll(10, 130, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4075_0b33_3333_3333,
+        0x405b_c147_ae14_7ae2,
+        0x403a_e8f5_c28f_5c29,
+        0x400e_28f5_c28f_5c29,
+        0x4091_5999_9999_999a,
+    );
+    assert_drop_bits(
+        &drop_roll(10, 150, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4078_4800_0000_0000,
+        0x4060_0333_3333_3334,
+        0x403f_0ccc_cccc_cccc,
+        0x4011_6666_6666_6666,
+        0x4092_7fff_ffff_ffff,
+    );
+    assert_drop_bits(
+        &drop_roll(10, 200, 0, d0),
+        0x4083_c000_0000_0000,
+        0x4080_3000_0000_0000,
+        0x4065_5999_9999_999a,
+        0x4044_b333_3333_3333,
+        0x4017_3333_3333_3333,
+        0x4095_6000_0000_0000,
+    );
+
+    // Zero multiplier at level 50: common retains 552, non-common weights are 0 -> tier 0, used 1.
+    let m0_50 = drop_roll(50, 0, 0, MaybeNan::new(0.999_999_999));
+    assert_drop_bits(
+        &m0_50,
+        0x4081_4000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x4081_4000_0000_0000,
+    );
+    assert_eq!(m0_50.tier, 0);
+    assert_eq!(m0_50.used, 1);
+
+    // Shift saturation boundary: level 325 (shift 648, common=2) vs level 326 (shift 650, common=0).
+    let l325 = drop_roll(325, 100, 0, d0);
+    assert_drop_bits(
+        &l325,
+        0x4000_0000_0000_0000,
+        0x4081_f000_0000_0000,
+        0x4071_2666_6666_6666,
+        0x405c_cccc_cccc_cccd,
+        0x4041_3333_3333_3333,
+        0x408f_4000_0000_0000,
+    );
+
+    let l326 = drop_roll(326, 100, 0, d0);
+    assert_drop_bits(
+        &l326,
+        0x0000_0000_0000_0000,
+        0x4081_f800_0000_0000,
+        0x4071_3000_0000_0000,
+        0x405c_e000_0000_0000,
+        0x4041_4000_0000_0000,
+        0x408f_4000_0000_0000,
+    );
+    // Common weight is 0, yet draw=0.0 selects tier 0 (inclusive equality); draw=1 ULP selects tier 1.
+    assert_eq!(l326.tier, 0);
+    assert_eq!(l326.used, 1);
+    assert_eq!(drop_roll(326, 100, 0, f(1)).tier, 1);
+
+    // Saturated level 326 + multiplier 0 -> all weights 0, total 0 -> tier 0, used 0!
+    let l326_zero = drop_roll(326, 0, 0, MaybeNan::new(0.5));
+    assert_drop_bits(&l326_zero, 0, 0, 0, 0, 0, 0);
+    assert_eq!(l326_zero.tier, 0);
+    assert_eq!(l326_zero.used, 0);
+
+    // High levels saturate identically (level 326, 1_000_000, u32::MAX) and max multiplier 1000.
+    let l326_maxm = drop_roll(326, 1000, 0, d0);
+    assert_drop_bits(
+        &l326_maxm,
+        0x0000_0000_0000_0000,
+        0x40b6_7600_0000_0000,
+        0x40a5_7c00_0000_0000,
+        0x4092_0c00_0000_0000,
+        0x4075_9000_0000_0000,
+        0x40c3_8800_0000_0000,
+    );
+
+    let l_mil = drop_roll(1_000_000, 150, 1, MaybeNan::new(0.999_999_999));
+    let l_max = drop_roll(u32::MAX, 150, 1, MaybeNan::new(0.999_999_999));
+    assert_drop_bits(
+        &l_mil,
+        0x0000_0000_0000_0000,
+        0x408a_f400_0000_0000,
+        0x4079_c800_0000_0000,
+        0x4065_a800_0000_0000,
+        0x4049_e000_0000_0000,
+        0x4097_7000_0000_0000,
+    );
+    assert_eq!(l_mil.total.to_bits(), l_max.total.to_bits());
+    assert_eq!(l_mil.tier, 4);
+    assert_eq!(l_mil.used, 0);
+}
+
+#[test]
+fn drop_roll_exact_adjacent_thresholds() {
+    // level=17, multiplier=130: non-trivial binary64 weights and total.
+    let sample = drop_roll(17, 130, 0, MaybeNan::new(0.0));
+    assert_drop_bits(
+        &sample,
+        0x4083_5000_0000_0000,
+        0x4075_9ccc_cccc_cccd,
+        0x405d_1eb8_51eb_851e,
+        0x403d_a3d7_0a3d_70a4,
+        0x4012_b851_eb85_1eb9,
+        0x4091_6a66_6666_6667,
+    );
+
+    // Adjacent ULP transitions across all 4 boundaries (0->1, 1->2, 2->3, 3->4).
+    let b01: u64 = 0x3fe1_be20_cc52_8029;
+    let b12: u64 = 0x3feb_aba9_74ff_9629;
+    let b23: u64 = 0x3fef_03c1_ee7d_41f3;
+    let b34: u64 = 0x3fef_dd9a_71f9_cece;
+
+    assert_eq!(drop_roll(17, 130, 0, f(b01)).tier, 0);
+    assert_eq!(drop_roll(17, 130, 0, f(b01 + 1)).tier, 1);
+
+    assert_eq!(drop_roll(17, 130, 0, f(b12)).tier, 1);
+    assert_eq!(drop_roll(17, 130, 0, f(b12 + 1)).tier, 2);
+
+    assert_eq!(drop_roll(17, 130, 0, f(b23)).tier, 2);
+    assert_eq!(drop_roll(17, 130, 0, f(b23 + 1)).tier, 3);
+
+    assert_eq!(drop_roll(17, 130, 0, f(b34)).tier, 3);
+    assert_eq!(drop_roll(17, 130, 0, f(b34 + 1)).tier, 4);
+
+    // Supplied flag leaves tier identical below cap, with used = 0.
+    let s3 = drop_roll(17, 130, 1, f(b34));
+    let s4 = drop_roll(17, 130, 1, f(b34 + 1));
+    assert_eq!(s3.tier, 3);
+    assert_eq!(s3.used, 0);
+    assert_eq!(s4.tier, 4);
+    assert_eq!(s4.used, 0);
+}
+
+#[test]
+fn forge_quotes_chances_strict_thresholds_and_legendary() {
+    let d0 = MaybeNan::new(0.0);
+
+    // Quote table across all 5 ranks without known recipe (known=0 ignores skill surplus).
+    let q0 = forge(0, 0, 100, 0, 0, 0, 0, d0);
+    assert_eq!((q0.slots, q0.next, q0.upgrade, q0.reroll, q0.price), (0, 1, 100, 0, 100));
+    assert_eq!(q0.chance.to_bits(), 0x3fe3_3333_3333_3333); // 0.6
+    assert_eq!(q0.adjusted.to_bits(), 0x3fe3_3333_3333_3333);
+
+    let q1 = forge(1, 0, 100, 0, 0, 0, 0, d0);
+    assert_eq!((q1.slots, q1.next, q1.upgrade, q1.reroll, q1.price), (1, 2, 250, 75, 250));
+    assert_eq!(q1.chance.to_bits(), 0x3fd6_6666_6666_6666); // 0.35
+
+    let q2 = forge(2, 0, 100, 0, 0, 0, 0, d0);
+    assert_eq!((q2.slots, q2.next, q2.upgrade, q2.reroll, q2.price), (2, 3, 500, 150, 500));
+    assert_eq!(q2.chance.to_bits(), 0x3fc3_3333_3333_3333); // 0.15
+
+    let q3 = forge(3, 0, 100, 0, 0, 0, 0, d0);
+    assert_eq!((q3.slots, q3.next, q3.upgrade, q3.reroll, q3.price), (3, 4, 1000, 300, 1000));
+    assert_eq!(q3.chance.to_bits(), 0x3fa9_9999_9999_999a); // 0.05
+
+    // Legendary (k=4) is unavailable: next=5, upgrade=0, reroll=600, price=0, probabilities=0, no effects.
+    let q4 = forge(4, 1_000_000, 100, 0, 1, 1000, 1, d0);
+    assert_eq!((q4.slots, q4.next, q4.upgrade, q4.reroll, q4.price), (4, 5, 0, 600, 0));
+    assert_eq!(q4.chance.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(q4.adjusted.to_bits(), 0x0000_0000_0000_0000);
+    assert_forge_outcome(&q4, 0, 4, 0, 0, 0, 0);
+
+    // Free-priced available upgrade (known=1, surplus >= 5): price=0, yet sacrifice=1 and draws consumed.
+    let free_hit = forge(2, 50, 25, 20, 1, 0, 0, d0);
+    assert_eq!((free_hit.upgrade, free_hit.reroll, free_hit.price), (500, 150, 0));
+    assert_forge_outcome(&free_hit, 1, 3, 1, 3, 0, 0);
+
+    let free_miss = forge(2, 50, 25, 20, 1, 0, 0, MaybeNan::new(0.9));
+    assert_eq!(free_miss.price, 0);
+    assert_forge_outcome(&free_miss, 3, 5, 1, 1, 0, 0);
+
+    // Luck cap at 100 (+0.10) across luck=99, 100, 101, 1_000_000.
+    assert_eq!(forge(0, 99, 0, 0, 0, 0, 0, d0).chance.to_bits(), 0x3fe6_5e35_3f7c_ed91);
+    assert_eq!(forge(0, 100, 0, 0, 0, 0, 0, d0).chance.to_bits(), 0x3fe6_6666_6666_6666);
+    assert_eq!(forge(0, 101, 0, 0, 0, 0, 0, d0).chance.to_bits(), 0x3fe6_6666_6666_6666);
+    assert_eq!(forge(0, 1_000_000, 0, 0, 0, 0, 0, d0).chance.to_bits(), 0x3fe6_6666_6666_6666);
+
+    // Buff multiplier < 100 lowers adjusted probability; large buff caps adjusted at 1.0.
+    let nerf = forge(0, 50, 0, 0, 0, 50, 0, d0);
+    assert_eq!(nerf.chance.to_bits(), 0x3fe4_cccc_cccc_cccd); // 0.65
+    assert_eq!(nerf.adjusted.to_bits(), 0x3fd4_cccc_cccc_cccd); // 0.325
+
+    let cap1 = forge(0, 50, 0, 0, 0, 200, 0, MaybeNan::new(0.999_999_999));
+    assert_eq!(cap1.adjusted.to_bits(), 0x3ff0_0000_0000_0000); // 1.0
+    assert_forge_outcome(&cap1, 1, 1, 1, 3, 1, 1);
+    // Strict < at adjusted=1.0: draw=1.0 misses.
+    let cap1_eq = forge(0, 50, 0, 0, 0, 200, 0, MaybeNan::new(1.0));
+    assert_forge_outcome(&cap1_eq, 3, 5, 1, 1, 1, 1);
+
+    // Binary64 rounding edge: k=1, luck=50, buff=125 -> chance=0.39999999999999997,
+    // adjusted = 0.49999999999999994 (1 ULP below 0.5).
+    let adj_bits: u64 = 0x3fdf_ffff_ffff_ffff;
+    let below = forge(1, 50, 10, 10, 1, 125, 0, f(adj_bits - 1));
+    assert_eq!(below.chance.to_bits(), 0x3fd9_9999_9999_9999);
+    assert_eq!(below.adjusted.to_bits(), adj_bits);
+    assert_forge_outcome(&below, 1, 2, 1, 3, 1, 1);
+
+    let exact = forge(1, 50, 10, 10, 1, 125, 0, f(adj_bits));
+    assert_forge_outcome(&exact, 3, 5, 1, 1, 1, 1);
+
+    let half = forge(1, 50, 10, 10, 1, 125, 1, MaybeNan::new(0.5));
+    assert_forge_outcome(&half, 2, 1, 1, 1, 3, 2);
+}
+
+#[test]
+fn forge_buff_accounting_and_reporting_matrix() {
+    let hit_draw = MaybeNan::new(0.0);
+    let miss_draw = MaybeNan::new(0.99);
+
+    // 1. Neither buff (buff=0, protected=0)
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 0, 0, hit_draw), 1, 2, 1, 3, 0, 0);
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 0, 0, miss_draw), 3, 5, 1, 1, 0, 0);
+    assert_forge_outcome(&forge(4, 0, 0, 0, 0, 0, 0, hit_draw), 0, 4, 0, 0, 0, 0);
+
+    // 2. Luck buff only (buff=125, protected=0)
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 125, 0, hit_draw), 1, 2, 1, 3, 1, 1);
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 125, 0, miss_draw), 3, 5, 1, 1, 1, 1);
+    assert_forge_outcome(&forge(4, 0, 0, 0, 0, 125, 0, hit_draw), 0, 4, 0, 0, 0, 0);
+
+    // 3. Protection only (buff=0, protected=1):
+    // On success: consumed=0 (not needed), yet reported=2!
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 0, 1, hit_draw), 1, 2, 1, 3, 0, 2);
+    // On failure: protected failure (status 2, keeps tier), consumed=2, reported=2.
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 0, 1, miss_draw), 2, 1, 1, 1, 2, 2);
+    assert_forge_outcome(&forge(4, 0, 0, 0, 0, 0, 1, hit_draw), 0, 4, 0, 0, 0, 0);
+
+    // 4. Both buffs combined (buff=125, protected=1):
+    // On success: only luck consumed (1), luck reported first (1).
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 125, 1, hit_draw), 1, 2, 1, 3, 1, 1);
+    // On failure: both consumed (3), protection takes precedence in reporting (2).
+    assert_forge_outcome(&forge(1, 0, 0, 0, 0, 125, 1, miss_draw), 2, 1, 1, 1, 3, 2);
+    assert_forge_outcome(&forge(4, 0, 0, 0, 0, 125, 1, hit_draw), 0, 4, 0, 0, 0, 0);
+}
+
+#[test]
+fn coupled_drop_and_forge_progression() {
+    // End-to-end tape: 1 drop draw + 13 forge draws across 6 coupled forge steps.
+    let filler = MaybeNan::new(0.5);
+    let tape: [MaybeNan<f64>; 14] = [
+        f(0x3fe1_be20_cc52_8029), // 0: drop lvl=17 mult=130 -> exact tier 0 (Common), 1 draw
+        f(0x3fe9_ffff_ffff_fffe), // 1: k=0 luck=50 buff=125 -> adj=0.8125, hit -> tier 1, 3 draws
+        filler,                   // 2: bonus stat
+        filler,                   // 3: bonus pct
+        f(0x3fd9_9999_9999_9999), // 4: k=1 luck=50 buff=0 -> exact adj=0.39999999999999997, miss (protected), 1 draw
+        f(0x3fd9_9999_9999_9998), // 5: k=1 luck=50 buff=0 -> adj - 1 ULP, hit -> tier 2, 3 draws
+        filler,                   // 6: bonus stat
+        filler,                   // 7: bonus pct
+        f(0x3fd3_3333_3333_3333), // 8: k=2 luck=50 buff=150 -> adj=0.30000000000000004 (0x3fd3..34), hit -> tier 3, 3 draws
+        filler,                   // 9: bonus stat
+        filler,                   // 10: bonus pct
+        f(0x3fcc_cccc_cccc_cccd), // 11: k=3 luck=100 buff=150 -> adj=0.22500000000000003 (0x3fcc..ce), hit -> tier 4, 3 draws
+        filler,                   // 12: bonus stat
+        filler,                   // 13: bonus pct
+    ];
+
+    let mut cursor: usize = 0;
+
+    // Step 1: Equipment drop at level 17, 1.3x multiplier, generated draw -> Common (rank 0).
+    let d = drop_roll(17, 130, 0, tape[cursor]);
+    assert_eq!(d.tier, 0);
+    assert_eq!(d.used, 1);
+    cursor += d.used as usize;
+    assert_eq!(cursor, 1);
+
+    let mut tier: u32 = rank(d.tier);
+    let mut luck_buff: u32 = 125;
+    let mut prot: u32 = 1;
+
+    // Step 2: Free known upgrade Common -> Uncommon with both buffs active -> success.
+    // Consumes only luck buff (mask 1), preserves protection, charges 0 gold, 1 sacrifice, 3 draws.
+    let s1 = forge(tier, 50, 25, 20, 1, luck_buff, prot, tape[cursor]);
+    assert_eq!((s1.upgrade, s1.price), (100, 0));
+    assert_eq!(s1.adjusted.to_bits(), 0x3fea_0000_0000_0000); // 0.8125
+    assert_forge_outcome(&s1, 1, 1, 1, 3, 1, 1);
+    cursor += s1.draws as usize;
+    if (s1.consumed & 1) != 0 { luck_buff = 0; }
+    if (s1.consumed & 2) != 0 { prot = 0; }
+    tier = s1.after;
+    assert_eq!((cursor, tier, luck_buff, prot), (4, 1, 0, 1));
+
+    // Step 3: Discounted (+3 surplus -> 40% of 250 = 100) Uncommon -> Rare with remaining protection.
+    // Exact draw == adjusted -> protected failure; tier stays 1, protection consumed (mask 2), 1 draw.
+    let s2 = forge(tier, 50, 23, 20, 1, luck_buff, prot, tape[cursor]);
+    assert_eq!((s2.upgrade, s2.reroll, s2.price), (250, 75, 100));
+    assert_eq!(s2.adjusted.to_bits(), 0x3fd9_9999_9999_9999);
+    assert_forge_outcome(&s2, 2, 1, 1, 1, 2, 2);
+    cursor += s2.draws as usize;
+    if (s2.consumed & 1) != 0 { luck_buff = 0; }
+    if (s2.consumed & 2) != 0 { prot = 0; }
+    tier = s2.after;
+    assert_eq!((cursor, tier, luck_buff, prot), (5, 1, 0, 0));
+
+    // Step 4: Re-apply protection only; Uncommon -> Rare succeeds at adj - 1 ULP.
+    // Protection NOT consumed (mask 0) yet reported (code 2)!
+    prot = 1;
+    let s3 = forge(tier, 50, 23, 20, 1, luck_buff, prot, tape[cursor]);
+    assert_forge_outcome(&s3, 1, 2, 1, 3, 0, 2);
+    cursor += s3.draws as usize;
+    if (s3.consumed & 1) != 0 { luck_buff = 0; }
+    if (s3.consumed & 2) != 0 { prot = 0; }
+    tier = s3.after;
+    assert_eq!((cursor, tier, luck_buff, prot), (8, 2, 0, 1));
+
+    // Step 5: Apply 150% luck buff alongside carried protection; Rare -> Epic succeeds.
+    // Unknown recipe (known=0) charges full 500 despite skill surplus.
+    luck_buff = 150;
+    let s4 = forge(tier, 50, 50, 20, 0, luck_buff, prot, tape[cursor]);
+    assert_eq!((s4.upgrade, s4.reroll, s4.price), (500, 150, 500));
+    assert_eq!(s4.adjusted.to_bits(), 0x3fd3_3333_3333_3334);
+    assert_forge_outcome(&s4, 1, 3, 1, 3, 1, 1);
+    cursor += s4.draws as usize;
+    if (s4.consumed & 1) != 0 { luck_buff = 0; }
+    if (s4.consumed & 2) != 0 { prot = 0; }
+    tier = s4.after;
+    assert_eq!((cursor, tier, luck_buff, prot), (11, 3, 0, 1));
+
+    // Step 6: Apply 150% luck buff with capped luck (100); Epic -> Legendary succeeds.
+    luck_buff = 150;
+    let s5 = forge(tier, 100, 24, 20, 1, luck_buff, prot, tape[cursor]);
+    assert_eq!((s5.upgrade, s5.reroll, s5.price), (1000, 300, 200));
+    assert_eq!(s5.chance.to_bits(), 0x3fc3_3333_3333_3334);
+    assert_eq!(s5.adjusted.to_bits(), 0x3fcc_cccc_cccc_ccce);
+    assert_forge_outcome(&s5, 1, 4, 1, 3, 1, 1);
+    cursor += s5.draws as usize;
+    if (s5.consumed & 1) != 0 { luck_buff = 0; }
+    if (s5.consumed & 2) != 0 { prot = 0; }
+    tier = s5.after;
+    assert_eq!((cursor, tier, luck_buff, prot), (14, 4, 0, 1));
+
+    // Step 7: Legendary upgrade unavailable; 0 draws, 0 sacrifice, buffs untouched, cursor stays 14.
+    luck_buff = 150;
+    let s6 = forge(tier, 100, 50, 20, 1, luck_buff, prot, MaybeNan::new(0.0));
+    assert_eq!((s6.next, s6.upgrade, s6.reroll, s6.price), (5, 0, 600, 0));
+    assert_forge_outcome(&s6, 0, 4, 0, 0, 0, 0);
+    cursor += s6.draws as usize;
+    assert_eq!(cursor, 14);
+
+    // Alternate branch from Epic (k=3) without protection at exact adjusted -> destroyed (after=5).
+    let destroyed = forge(3, 100, 24, 20, 1, 150, 0, f(0x3fcc_cccc_cccc_ccce));
+    assert_forge_outcome(&destroyed, 3, 5, 1, 1, 1, 1);
+    assert_eq!(rank(destroyed.after), 4);
+}

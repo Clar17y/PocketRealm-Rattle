@@ -1,0 +1,487 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Choice {
+    pub total: MaybeNan<f64>,
+    pub tier: u32,
+    pub used: u32,
+}
+
+#[derive(Drop)]
+pub struct DropRoll {
+    pub common: MaybeNan<f64>,
+    pub uncommon: MaybeNan<f64>,
+    pub rare: MaybeNan<f64>,
+    pub epic: MaybeNan<f64>,
+    pub legendary: MaybeNan<f64>,
+    pub total: MaybeNan<f64>,
+    pub tier: u32,
+    pub used: u32,
+}
+
+#[derive(Drop)]
+pub struct Forge {
+    pub slots: u32,
+    pub next: u32,
+    pub upgrade: u32,
+    pub reroll: u32,
+    pub price: u32,
+    pub chance: MaybeNan<f64>,
+    pub adjusted: MaybeNan<f64>,
+    pub status: u32,
+    pub after: u32,
+    pub sacrifice: u32,
+    pub draws: u32,
+    pub consumed: u32,
+    pub reported: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+pub fn rank(slots: u32) -> u32
+    ensures exact { result ≡ specs.rank slots }
+    ensures bound { result ≤ 4 }
+{
+    if slots < 4 { slots } else { 4 }
+}
+
+#[total]
+fn shift_amount(level: u32) -> u32
+    ensures exact { result ≡ specs.shift level }
+    ensures bound { result ≤ 650 }
+{
+    if level < 326 {
+        2 * level.saturating_sub(1)
+    } else {
+        650
+    }
+}
+
+#[total]
+fn weighted_weight(
+    base: u32,
+    share: MaybeNan<f64>,
+    moved: u32,
+    multiplier: u32,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.weighted base share moved multiplier }
+{
+    let delta: MaybeNan<f64> = fp(moved) * (share / fp(4));
+    let scaled: MaybeNan<f64> = (fp(base) + delta) * frac(multiplier, 100);
+    fp(0).max(scaled)
+}
+
+#[total]
+fn total_weight(
+    a: MaybeNan<f64>,
+    b: MaybeNan<f64>,
+    c: MaybeNan<f64>,
+    d: MaybeNan<f64>,
+    e: MaybeNan<f64>,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.total a b c d e }
+{
+    (((a + b) + c) + d) + e
+}
+
+#[total]
+fn unit_draw(supplied: u32, draw: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.unit supplied draw }
+{
+    if 0 < supplied {
+        frac(999_999_999, 1_000_000_000).min(draw)
+    } else {
+        draw
+    }
+}
+
+#[total]
+fn choose_tier(
+    a: MaybeNan<f64>,
+    b: MaybeNan<f64>,
+    c: MaybeNan<f64>,
+    d: MaybeNan<f64>,
+    sum: MaybeNan<f64>,
+    draw: MaybeNan<f64>,
+) -> u32
+    ensures exact { result ≡ specs.choose a b c d sum draw }
+    ensures bound { result ≤ 4 }
+{
+    let zero = fp(0);
+    if sum <= zero {
+        0
+    } else {
+        let r0 = draw * sum - a;
+        if r0 <= zero {
+            0
+        } else {
+            let r1 = r0 - b;
+            if r1 <= zero {
+                1
+            } else {
+                let r2 = r1 - c;
+                if r2 <= zero {
+                    2
+                } else {
+                    let r3 = r2 - d;
+                    if r3 <= zero { 3 } else { 4 }
+                }
+            }
+        }
+    }
+}
+
+#[total]
+fn draws_used(supplied: u32, sum: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.used supplied sum }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < supplied {
+        0
+    } else if sum <= fp(0) {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+pub fn select(
+    a: MaybeNan<f64>,
+    b: MaybeNan<f64>,
+    c: MaybeNan<f64>,
+    d: MaybeNan<f64>,
+    e: MaybeNan<f64>,
+    supplied: u32,
+    draw: MaybeNan<f64>,
+) -> Choice
+    ensures total { result.total ≡ specs.total a b c d e }
+    ensures tier { result.tier ≡ specs.choose a b c d result.total (specs.unit supplied draw) }
+    ensures used { result.used ≡ specs.used supplied result.total }
+    ensures tier_bound { result.tier ≤ 4 }
+    ensures used_bound { result.used ≤ 1 }
+{
+    let total = total_weight(a, b, c, d, e);
+    let used = draws_used(supplied, total);
+    let tier = choose_tier(a, b, c, d, total, unit_draw(supplied, draw));
+    Choice { total, tier, used }
+}
+
+#[total]
+pub fn drop_roll(
+    level: u32,
+    multiplier: u32,
+    supplied: u32,
+    draw: MaybeNan<f64>,
+) -> DropRoll
+    ensures common { result.common ≡ specs.fp (650 - specs.shift level) }
+    ensures uncommon { result.uncommon ≡ specs.weighted 250 (specs.fp 2) (specs.shift level) multiplier }
+    ensures rare { result.rare ≡ specs.weighted 80 (specs.frac 6 5) (specs.shift level) multiplier }
+    ensures epic { result.epic ≡ specs.weighted 18 (specs.frac 3 5) (specs.shift level) multiplier }
+    ensures legendary { result.legendary ≡ specs.weighted 2 (specs.frac 1 5) (specs.shift level) multiplier }
+    ensures total { result.total ≡ specs.total result.common result.uncommon result.rare result.epic result.legendary }
+    ensures tier { result.tier ≡ specs.choose result.common result.uncommon result.rare result.epic result.total (specs.unit supplied draw) }
+    ensures used { result.used ≡ specs.used supplied result.total }
+    ensures tier_bound { result.tier ≤ 4 }
+    ensures used_bound { result.used ≤ 1 }
+{
+    let moved = shift_amount(level);
+    let common = fp(650 - moved);
+    let uncommon = weighted_weight(250, fp(2), moved, multiplier);
+    let rare = weighted_weight(80, frac(6, 5), moved, multiplier);
+    let epic = weighted_weight(18, frac(3, 5), moved, multiplier);
+    let legendary = weighted_weight(2, frac(1, 5), moved, multiplier);
+    let choice = select(common, uncommon, rare, epic, legendary, supplied, draw);
+
+    DropRoll {
+        common,
+        uncommon,
+        rare,
+        epic,
+        legendary,
+        total: choice.total,
+        tier: choice.tier,
+        used: choice.used,
+    }
+}
+
+#[total]
+pub fn discounted(base: u32, skill: u32, need: u32) -> u32
+    ensures exact { result ≡ specs.discounted base skill need }
+{
+    let surplus: u32 = skill.saturating_sub(need);
+    if surplus < 5 {
+        let discount: MaybeNan<f64> = fp(surplus) * frac(1, 5);
+        let reduced: MaybeNan<f64> = fp(base) * (fp(1) - discount);
+        let adjusted: MaybeNan<f64> = reduced + frac(1, 1_000_000_000);
+        FloatCast::cast(adjusted)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn upgrade_price(k: u32) -> u32
+    ensures exact { result ≡ specs.upgrade k }
+{
+    if k < 1 {
+        100
+    } else if k < 2 {
+        250
+    } else if k < 3 {
+        500
+    } else if k < 4 {
+        1000
+    } else {
+        0
+    }
+}
+
+#[total]
+fn reroll_price(k: u32) -> u32
+    ensures exact { result ≡ specs.reroll k }
+{
+    if k < 1 {
+        0
+    } else if k < 2 {
+        75
+    } else if k < 3 {
+        150
+    } else if k < 4 {
+        300
+    } else {
+        600
+    }
+}
+
+#[total]
+fn forge_price(k: u32, skill: u32, need: u32, known: u32) -> u32
+    ensures exact { result ≡ specs.price k skill need known }
+{
+    let base = upgrade_price(k);
+    if 0 < known {
+        discounted(base, skill, need)
+    } else {
+        base
+    }
+}
+
+#[total]
+fn base_prob(k: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.base k }
+{
+    if k < 1 {
+        frac(3, 5)
+    } else if k < 2 {
+        frac(7, 20)
+    } else if k < 3 {
+        frac(3, 20)
+    } else {
+        frac(1, 20)
+    }
+}
+
+#[total]
+fn upgrade_chance(k: u32, luck: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.chance k luck }
+{
+    if k < 4 {
+        let bonus: MaybeNan<f64> = frac(1, 10).min(fp(luck) * frac(1, 1000));
+        fp(0).max(fp(1).min(base_prob(k) + bonus))
+    } else {
+        fp(0)
+    }
+}
+
+#[total]
+fn adjusted_chance(value: MaybeNan<f64>, buff: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.adjusted value buff }
+{
+    if 0 < buff {
+        fp(1).min(value * frac(buff, 100))
+    } else {
+        value
+    }
+}
+
+#[total]
+fn forge_status(
+    k: u32,
+    probability: MaybeNan<f64>,
+    draw: MaybeNan<f64>,
+    protected: u32,
+) -> u32
+    ensures exact { result ≡ specs.status k probability draw protected }
+    ensures bound { result ≤ 3 }
+{
+    if k < 4 {
+        if draw < probability {
+            1
+        } else if 0 < protected {
+            2
+        } else {
+            3
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn after_rank(k: u32, code: u32) -> u32
+    requires k_bounds { k ≤ 4 }
+    ensures exact { result ≡ specs.after k code }
+    ensures bound { result ≤ 5 }
+{
+    if code < 1 {
+        k
+    } else if code < 2 {
+        k + 1
+    } else if code < 3 {
+        k
+    } else {
+        5
+    }
+}
+
+#[total]
+fn attempted(code: u32) -> u32
+    ensures exact { result ≡ specs.attempted code }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < code { 1 } else { 0 }
+}
+
+#[total]
+fn forge_draws(code: u32) -> u32
+    ensures exact { result ≡ specs.draws code }
+    ensures bound { result ≤ 3 }
+{
+    if code < 1 {
+        0
+    } else if code < 2 {
+        3
+    } else {
+        1
+    }
+}
+
+#[total]
+fn lucky_flag(buff: u32) -> u32
+    ensures exact { result ≡ specs.lucky buff }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < buff { 1 } else { 0 }
+}
+
+#[total]
+fn consumed_buffs(code: u32, buff: u32, protected: u32) -> u32
+    requires protected_bounds { protected ≤ 1 }
+    ensures exact { result ≡ specs.consumed code buff protected }
+    ensures bound { result ≤ 3 }
+{
+    if code < 1 {
+        0
+    } else if code < 2 {
+        lucky_flag(buff)
+    } else {
+        lucky_flag(buff) + 2 * protected
+    }
+}
+
+#[total]
+fn reported_buff(code: u32, buff: u32, protected: u32) -> u32
+    requires protected_bounds { protected ≤ 1 }
+    ensures exact { result ≡ specs.reported code buff protected }
+    ensures bound { result ≤ 2 }
+{
+    if code < 1 {
+        0
+    } else if code < 2 {
+        if 0 < buff { 1 } else { 2 * protected }
+    } else if 0 < protected {
+        2
+    } else {
+        lucky_flag(buff)
+    }
+}
+
+#[total]
+pub fn forge(
+    k: u32,
+    luck: u32,
+    skill: u32,
+    need: u32,
+    known: u32,
+    buff: u32,
+    protected: u32,
+    draw: MaybeNan<f64>,
+) -> Forge
+    requires k_bounds { k ≤ 4 }
+    requires protected_bounds { protected ≤ 1 }
+    ensures slots { result.slots ≡ k }
+    ensures next { result.next ≡ k + 1 }
+    ensures upgrade { result.upgrade ≡ specs.upgrade k }
+    ensures reroll { result.reroll ≡ specs.reroll k }
+    ensures price { result.price ≡ specs.price k skill need known }
+    ensures chance { result.chance ≡ specs.chance k luck }
+    ensures adjusted { result.adjusted ≡ specs.adjusted result.chance buff }
+    ensures status { result.status ≡ specs.status k result.adjusted draw protected }
+    ensures after { result.after ≡ specs.after k result.status }
+    ensures sacrifice { result.sacrifice ≡ specs.attempted result.status }
+    ensures draws { result.draws ≡ specs.draws result.status }
+    ensures consumed { result.consumed ≡ specs.consumed result.status buff protected }
+    ensures reported { result.reported ≡ specs.reported result.status buff protected }
+    ensures status_bound { result.status ≤ 3 }
+    ensures after_bound { result.after ≤ 5 }
+    ensures draws_bound { result.draws ≤ 3 }
+    ensures consumed_bound { result.consumed ≤ 3 }
+    ensures reported_bound { result.reported ≤ 2 }
+{
+    let slots = k;
+    let next = k + 1;
+    let upgrade = upgrade_price(k);
+    let reroll = reroll_price(k);
+    let price = forge_price(k, skill, need, known);
+    let chance = upgrade_chance(k, luck);
+    let adjusted = adjusted_chance(chance, buff);
+    let status = forge_status(k, adjusted, draw, protected);
+    let after = after_rank(k, status);
+    let sacrifice = attempted(status);
+    let draws = forge_draws(status);
+    let consumed = consumed_buffs(status, buff, protected);
+    let reported = reported_buff(status, buff, protected);
+
+    Forge {
+        slots,
+        next,
+        upgrade,
+        reroll,
+        price,
+        chance,
+        adjusted,
+        status,
+        after,
+        sacrifice,
+        draws,
+        consumed,
+        reported,
+    }
+}
