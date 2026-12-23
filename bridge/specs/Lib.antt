@@ -1,0 +1,52 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use ltb, eqb
+from std.Bool use Bool, cond, ◌&&◌
+
+abbrev pub little16 : ℕ → ℕ → ℕ
+little16 a b = a + 256 * b
+
+abbrev pub little32 : ℕ → ℕ → ℕ → ℕ → ℕ
+little32 a b c d = little16 a b + 65536 * little16 c d
+
+abbrev pub digit : ℕ → ℕ → ℕ
+digit value divisor = (value / divisor) % 256
+
+abbrev pub request_ok : ℕ → ℕ → ℕ → ℕ → Bool
+request_ok magic sequence count mode =
+    eqb magic 0x314c5544 && ltb 0 sequence && ltb 0 count && ltb count 129 && ltb mode 2
+
+abbrev pub payload : ℕ → ℕ → ℕ → ℕ → ℕ
+payload magic sequence count mode =
+    cond (request_ok magic sequence count mode) (1644 * count) 0
+
+abbrev pub minimum : ℕ → ℕ → ℕ
+minimum count mode = count * cond (eqb mode 0) 44 76
+
+abbrev pub maximum : ℕ → ℕ → ℕ
+maximum count mode = count * cond (eqb mode 0) 44 5620
+
+abbrev pub legal : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+legal hp stamina mana speed armor magic low high a b =
+    ltb 0 hp && ltb hp 101 && ltb stamina 101 && ltb mana 101 && ltb speed 31
+    && ltb armor 101 && ltb magic 101 && ltb 0 low && ltb low (high + 1) && ltb high 61
+    && ltb a 15 && ltb b 15
+
+abbrev pub accepted : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+accepted hp stamina mana speed armor magic low high a b =
+    cond (legal hp stamina mana speed armor magic low high a b) 1 0
+
+abbrev pub tape : ℕ → ℕ
+tape x = cond (ltb x 1000) 1 0
+
+abbrev pub full : ℕ → ℕ
+full rounds = 4 + 14 * rounds
+
+abbrev pub words : ℕ → ℕ → ℕ
+words rounds mode = cond (eqb mode 0) 10 (full rounds)
+
+abbrev pub frame : ℕ → ℕ → ℕ
+frame rounds mode = 4 * (1 + words rounds mode)
+
+abbrev pub source : ℕ → ℕ → ℕ → ℕ
+source rounds mode i =
+    cond (eqb mode 0 && ltb 3 i) ((full rounds - 10) + i) i
