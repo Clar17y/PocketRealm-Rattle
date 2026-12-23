@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+The [research index for PRs #1–42](reports/README.md) links each pull request to its scope, report or validation script, and primary data at the exact merge commit. For later experiments, use the table below.
+
 The [cross-study report](evidence/README.md) compares 28 workloads on numeric Node, Rust and Rattle. It covers warm performance, process overhead, memory, build time and a rule that passed verification but failed against the game.
 
 The [migration ledger](migration/README.md) maps every public runtime export of the pinned game engine to a bounded rule, partial coverage, a fixture observation or an open task. Each linked experiment describes what was proved and what was tested.
