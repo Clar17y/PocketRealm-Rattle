@@ -29,7 +29,7 @@ WORK = {
                 "COMBAT_ONLY": 3, "INSUFFICIENT_TURNS": 7, "REVISION_LIMIT": 1,
                 "NO_CRAFTING_FACILITY": 1, "NOT_IN_TOWN": 1, "FULL_HP": 2},
 }
-RESTART = {"passed": ["journey", "long_idle", "malformed", "invalid_saves"]}
+RESTART = {"passed": ["journey", "old_discovery", "long_idle", "malformed", "invalid_saves"]}
 
 
 def evidence(work, restart):

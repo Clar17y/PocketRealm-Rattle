@@ -1,11 +1,11 @@
 {
-  "binary_sha256": "6af38377e66e19765497b11a7bc3947c1232369555137da342edb8312fdaa33f",
+  "binary_sha256": "b6467b4f3bd05fa2689d93d7ddd8f1b49b393b65503100b229853f8e49883d93",
   "warmups": 4,
   "processes": [
     {
       "process": 1,
-      "ready_ns": 4082275,
-      "first_home_ns": 5255367,
+      "ready_ns": 4094554,
+      "first_home_ns": 5407236,
       "peak_kib": 608,
       "final_rev": 101,
       "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
@@ -13,138 +13,555 @@
       "samples_ns": [
         {
           "cycle": 5,
-          "outward": 3399270,
-          "gather": 3216276,
-          "return": 3363490,
-          "craft": 3278691,
-          "sell-goods": 3092663
+          "outward": 3111925,
+          "gather": 3132950,
+          "return": 3230289,
+          "craft": 3124904,
+          "sell-goods": 3245453
         },
         {
           "cycle": 6,
-          "outward": 3027514,
-          "gather": 3054878,
-          "return": 3087088,
-          "craft": 3189717,
-          "sell-goods": 3094462
+          "outward": 3789861,
+          "gather": 3360593,
+          "return": 3209639,
+          "craft": 3256548,
+          "sell-goods": 3153059
         },
         {
           "cycle": 7,
-          "outward": 3173411,
-          "gather": 3166692,
-          "return": 3086312,
-          "craft": 3195167,
-          "sell-goods": 3110197
+          "outward": 3119495,
+          "gather": 3244264,
+          "return": 3161180,
+          "craft": 3277359,
+          "sell-goods": 3327453
         },
         {
           "cycle": 8,
-          "outward": 3045578,
-          "gather": 3140577,
-          "return": 3191887,
-          "craft": 3009338,
-          "sell-goods": 3061538
+          "outward": 3446158,
+          "gather": 3105610,
+          "return": 3334093,
+          "craft": 3192795,
+          "sell-goods": 3230939
         },
         {
           "cycle": 9,
-          "outward": 3075282,
-          "gather": 2985505,
-          "return": 2953759,
-          "craft": 3076298,
-          "sell-goods": 3366196
+          "outward": 3331933,
+          "gather": 3257139,
+          "return": 3201689,
+          "craft": 3443653,
+          "sell-goods": 3359308
         },
         {
           "cycle": 10,
-          "outward": 3118647,
-          "gather": 3074237,
-          "return": 3118827,
-          "craft": 3087738,
-          "sell-goods": 3145022
+          "outward": 3362684,
+          "gather": 3210859,
+          "return": 3205699,
+          "craft": 3194150,
+          "sell-goods": 3166620
         },
         {
           "cycle": 11,
-          "outward": 3198997,
-          "gather": 3181532,
-          "return": 3038623,
-          "craft": 3050413,
-          "sell-goods": 3017862
+          "outward": 3109039,
+          "gather": 4089504,
+          "return": 3168690,
+          "craft": 3542518,
+          "sell-goods": 3124300
         },
         {
           "cycle": 12,
-          "outward": 3010913,
-          "gather": 3071972,
-          "return": 3172483,
-          "craft": 3006644,
-          "sell-goods": 3028998
+          "outward": 3229010,
+          "gather": 3185990,
+          "return": 3247228,
+          "craft": 3243284,
+          "sell-goods": 3206054
         },
         {
           "cycle": 13,
-          "outward": 2939809,
-          "gather": 2988468,
-          "return": 3024987,
-          "craft": 3043108,
-          "sell-goods": 3000194
+          "outward": 3224009,
+          "gather": 3188569,
+          "return": 3113734,
+          "craft": 3290554,
+          "sell-goods": 3112149
         },
         {
           "cycle": 14,
-          "outward": 2996004,
-          "gather": 3103158,
-          "return": 3195272,
-          "craft": 3161497,
-          "sell-goods": 2995698
+          "outward": 3330593,
+          "gather": 3097486,
+          "return": 3363338,
+          "craft": 3309159,
+          "sell-goods": 3228669
         },
         {
           "cycle": 15,
-          "outward": 3095362,
-          "gather": 3116783,
-          "return": 3191166,
-          "craft": 3315156,
-          "sell-goods": 3061672
+          "outward": 3277239,
+          "gather": 3193390,
+          "return": 3105610,
+          "craft": 3348383,
+          "sell-goods": 3305134
         },
         {
           "cycle": 16,
-          "outward": 3047664,
-          "gather": 3133532,
-          "return": 3141967,
-          "craft": 3391230,
-          "sell-goods": 3066743
+          "outward": 3138449,
+          "gather": 3145539,
+          "return": 3013461,
+          "craft": 3342714,
+          "sell-goods": 3235535
         },
         {
           "cycle": 17,
-          "outward": 3158402,
-          "gather": 3156477,
-          "return": 3042518,
-          "craft": 3043418,
-          "sell-goods": 2977208
+          "outward": 3165234,
+          "gather": 3091035,
+          "return": 3191224,
+          "craft": 3143080,
+          "sell-goods": 3526987
         },
         {
           "cycle": 18,
-          "outward": 3158866,
-          "gather": 3026022,
-          "return": 3051643,
-          "craft": 3006318,
-          "sell-goods": 3066908
+          "outward": 3283003,
+          "gather": 3271309,
+          "return": 3337309,
+          "craft": 3163370,
+          "sell-goods": 3225269
         },
         {
           "cycle": 19,
-          "outward": 3078238,
-          "gather": 3010328,
-          "return": 3543504,
-          "craft": 3919101,
-          "sell-goods": 3341695
+          "outward": 3235094,
+          "gather": 3201569,
+          "return": 3220704,
+          "craft": 3358414,
+          "sell-goods": 3452447
         },
         {
           "cycle": 20,
-          "outward": 3196082,
-          "gather": 3120433,
-          "return": 3167907,
-          "craft": 3126587,
-          "sell-goods": 3170817
+          "outward": 3444508,
+          "gather": 3240235,
+          "return": 3134855,
+          "craft": 3261159,
+          "sell-goods": 3223774
         }
       ]
     },
     {
       "process": 2,
-      "ready_ns": 3312506,
-      "first_home_ns": 3620034,
+      "ready_ns": 3491492,
+      "first_home_ns": 3807880,
+      "peak_kib": 616,
+      "final_rev": 101,
+      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
+      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "outward": 3464098,
+          "gather": 3367804,
+          "return": 3233059,
+          "craft": 3202165,
+          "sell-goods": 3160994
+        },
+        {
+          "cycle": 6,
+          "outward": 3185585,
+          "gather": 3164065,
+          "return": 3345494,
+          "craft": 3188849,
+          "sell-goods": 3342534
+        },
+        {
+          "cycle": 7,
+          "outward": 3448412,
+          "gather": 3257574,
+          "return": 3278448,
+          "craft": 3159814,
+          "sell-goods": 3167630
+        },
+        {
+          "cycle": 8,
+          "outward": 3204214,
+          "gather": 3337729,
+          "return": 3207065,
+          "craft": 3205284,
+          "sell-goods": 3240174
+        },
+        {
+          "cycle": 9,
+          "outward": 3495151,
+          "gather": 3166635,
+          "return": 3266979,
+          "craft": 3293879,
+          "sell-goods": 3296154
+        },
+        {
+          "cycle": 10,
+          "outward": 3244048,
+          "gather": 3220459,
+          "return": 3423678,
+          "craft": 3370003,
+          "sell-goods": 3551977
+        },
+        {
+          "cycle": 11,
+          "outward": 3103730,
+          "gather": 3197719,
+          "return": 3209354,
+          "craft": 3214320,
+          "sell-goods": 3247284
+        },
+        {
+          "cycle": 12,
+          "outward": 3224749,
+          "gather": 3043005,
+          "return": 3151094,
+          "craft": 3224059,
+          "sell-goods": 3229229
+        },
+        {
+          "cycle": 13,
+          "outward": 3254519,
+          "gather": 3293293,
+          "return": 3394853,
+          "craft": 4200528,
+          "sell-goods": 3430453
+        },
+        {
+          "cycle": 14,
+          "outward": 3435698,
+          "gather": 3252408,
+          "return": 3169454,
+          "craft": 3222068,
+          "sell-goods": 3265356
+        },
+        {
+          "cycle": 15,
+          "outward": 3300523,
+          "gather": 3398543,
+          "return": 3173694,
+          "craft": 3188714,
+          "sell-goods": 3456453
+        },
+        {
+          "cycle": 16,
+          "outward": 3255018,
+          "gather": 3181924,
+          "return": 3197645,
+          "craft": 3200569,
+          "sell-goods": 3225554
+        },
+        {
+          "cycle": 17,
+          "outward": 3344138,
+          "gather": 3127129,
+          "return": 3128400,
+          "craft": 3379893,
+          "sell-goods": 3211500
+        },
+        {
+          "cycle": 18,
+          "outward": 3403278,
+          "gather": 3134320,
+          "return": 3145484,
+          "craft": 3047585,
+          "sell-goods": 3270923
+        },
+        {
+          "cycle": 19,
+          "outward": 3252754,
+          "gather": 3191814,
+          "return": 3197714,
+          "craft": 3277829,
+          "sell-goods": 3459357
+        },
+        {
+          "cycle": 20,
+          "outward": 3268465,
+          "gather": 3301329,
+          "return": 3250999,
+          "craft": 3576473,
+          "sell-goods": 3384778
+        }
+      ]
+    },
+    {
+      "process": 3,
+      "ready_ns": 3339953,
+      "first_home_ns": 3679821,
+      "peak_kib": 608,
+      "final_rev": 101,
+      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
+      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "outward": 3177770,
+          "gather": 3292674,
+          "return": 3270683,
+          "craft": 3222724,
+          "sell-goods": 3278298
+        },
+        {
+          "cycle": 6,
+          "outward": 3237534,
+          "gather": 3175324,
+          "return": 3135095,
+          "craft": 3182665,
+          "sell-goods": 3150150
+        },
+        {
+          "cycle": 7,
+          "outward": 3110885,
+          "gather": 3284589,
+          "return": 3381163,
+          "craft": 3409183,
+          "sell-goods": 3316314
+        },
+        {
+          "cycle": 8,
+          "outward": 3335568,
+          "gather": 3212264,
+          "return": 3524482,
+          "craft": 3131315,
+          "sell-goods": 3196220
+        },
+        {
+          "cycle": 9,
+          "outward": 3101145,
+          "gather": 3140279,
+          "return": 3102040,
+          "craft": 3507417,
+          "sell-goods": 3235919
+        },
+        {
+          "cycle": 10,
+          "outward": 3217319,
+          "gather": 3147574,
+          "return": 3226665,
+          "craft": 3127770,
+          "sell-goods": 3120819
+        },
+        {
+          "cycle": 11,
+          "outward": 3155000,
+          "gather": 3189719,
+          "return": 3351843,
+          "craft": 3178619,
+          "sell-goods": 3871626
+        },
+        {
+          "cycle": 12,
+          "outward": 3355143,
+          "gather": 3413612,
+          "return": 3410553,
+          "craft": 3139469,
+          "sell-goods": 3063920
+        },
+        {
+          "cycle": 13,
+          "outward": 3102620,
+          "gather": 3120674,
+          "return": 3038826,
+          "craft": 3161015,
+          "sell-goods": 3191470
+        },
+        {
+          "cycle": 14,
+          "outward": 3070965,
+          "gather": 3069795,
+          "return": 3309318,
+          "craft": 3203184,
+          "sell-goods": 3184514
+        },
+        {
+          "cycle": 15,
+          "outward": 3365438,
+          "gather": 3223749,
+          "return": 3320713,
+          "craft": 3263848,
+          "sell-goods": 3506482
+        },
+        {
+          "cycle": 16,
+          "outward": 3187125,
+          "gather": 3142460,
+          "return": 3309498,
+          "craft": 3082253,
+          "sell-goods": 3444699
+        },
+        {
+          "cycle": 17,
+          "outward": 3081506,
+          "gather": 3122964,
+          "return": 3269414,
+          "craft": 3073045,
+          "sell-goods": 3261424
+        },
+        {
+          "cycle": 18,
+          "outward": 3130460,
+          "gather": 3185084,
+          "return": 3261763,
+          "craft": 3200959,
+          "sell-goods": 3134639
+        },
+        {
+          "cycle": 19,
+          "outward": 3087465,
+          "gather": 3045635,
+          "return": 3227334,
+          "craft": 3246104,
+          "sell-goods": 3100650
+        },
+        {
+          "cycle": 20,
+          "outward": 3010356,
+          "gather": 3081320,
+          "return": 3113160,
+          "craft": 3288568,
+          "sell-goods": 3194279
+        }
+      ]
+    },
+    {
+      "process": 4,
+      "ready_ns": 3686031,
+      "first_home_ns": 4021209,
+      "peak_kib": 608,
+      "final_rev": 101,
+      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
+      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "outward": 3213239,
+          "gather": 3202724,
+          "return": 3232894,
+          "craft": 3253644,
+          "sell-goods": 3396143
+        },
+        {
+          "cycle": 6,
+          "outward": 3343984,
+          "gather": 3306963,
+          "return": 3328554,
+          "craft": 3093579,
+          "sell-goods": 3154455
+        },
+        {
+          "cycle": 7,
+          "outward": 3237404,
+          "gather": 3127244,
+          "return": 3275919,
+          "craft": 3127975,
+          "sell-goods": 3095965
+        },
+        {
+          "cycle": 8,
+          "outward": 3381403,
+          "gather": 3198139,
+          "return": 3381469,
+          "craft": 3070980,
+          "sell-goods": 3111680
+        },
+        {
+          "cycle": 9,
+          "outward": 3079769,
+          "gather": 3126491,
+          "return": 3268219,
+          "craft": 3141555,
+          "sell-goods": 3449692
+        },
+        {
+          "cycle": 10,
+          "outward": 3146675,
+          "gather": 3197079,
+          "return": 4149407,
+          "craft": 3536168,
+          "sell-goods": 3146749
+        },
+        {
+          "cycle": 11,
+          "outward": 3143765,
+          "gather": 3180989,
+          "return": 4225308,
+          "craft": 3138300,
+          "sell-goods": 2998771
+        },
+        {
+          "cycle": 12,
+          "outward": 3079195,
+          "gather": 3161320,
+          "return": 3044700,
+          "craft": 3076465,
+          "sell-goods": 3025006
+        },
+        {
+          "cycle": 13,
+          "outward": 3194679,
+          "gather": 3089204,
+          "return": 3012466,
+          "craft": 3217414,
+          "sell-goods": 3112869
+        },
+        {
+          "cycle": 14,
+          "outward": 3384284,
+          "gather": 3357943,
+          "return": 3548207,
+          "craft": 3270229,
+          "sell-goods": 3284899
+        },
+        {
+          "cycle": 15,
+          "outward": 3282738,
+          "gather": 3389773,
+          "return": 3423013,
+          "craft": 3092020,
+          "sell-goods": 3195679
+        },
+        {
+          "cycle": 16,
+          "outward": 3046611,
+          "gather": 3274483,
+          "return": 3076675,
+          "craft": 3089340,
+          "sell-goods": 3225235
+        },
+        {
+          "cycle": 17,
+          "outward": 3033505,
+          "gather": 2987176,
+          "return": 3010820,
+          "craft": 3101465,
+          "sell-goods": 3282849
+        },
+        {
+          "cycle": 18,
+          "outward": 3153004,
+          "gather": 3163545,
+          "return": 3119284,
+          "craft": 3137425,
+          "sell-goods": 3086219
+        },
+        {
+          "cycle": 19,
+          "outward": 3298054,
+          "gather": 3310798,
+          "return": 3222955,
+          "craft": 3375728,
+          "sell-goods": 3225199
+        },
+        {
+          "cycle": 20,
+          "outward": 3204419,
+          "gather": 3121180,
+          "return": 3127199,
+          "craft": 3207920,
+          "sell-goods": 3299099
+        }
+      ]
+    },
+    {
+      "process": 5,
+      "ready_ns": 3608747,
+      "first_home_ns": 3934774,
       "peak_kib": 612,
       "final_rev": 101,
       "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
@@ -152,965 +569,548 @@
       "samples_ns": [
         {
           "cycle": 5,
-          "outward": 3055858,
-          "gather": 3244166,
-          "return": 3058433,
-          "craft": 3025933,
-          "sell-goods": 3104383
+          "outward": 3450816,
+          "gather": 3212292,
+          "return": 3220642,
+          "craft": 3234371,
+          "sell-goods": 3270598
         },
         {
           "cycle": 6,
-          "outward": 3176907,
-          "gather": 3067768,
-          "return": 3139477,
-          "craft": 3233347,
-          "sell-goods": 3351067
+          "outward": 3266993,
+          "gather": 3228643,
+          "return": 3283702,
+          "craft": 3409936,
+          "sell-goods": 3342702
         },
         {
           "cycle": 7,
-          "outward": 3093611,
-          "gather": 3149692,
-          "return": 3119407,
-          "craft": 3015388,
-          "sell-goods": 3043528
+          "outward": 3268497,
+          "gather": 3435387,
+          "return": 3283691,
+          "craft": 3236492,
+          "sell-goods": 3231337
         },
         {
           "cycle": 8,
-          "outward": 2901914,
-          "gather": 3024594,
-          "return": 2937199,
-          "craft": 3086628,
-          "sell-goods": 3075862
+          "outward": 3084158,
+          "gather": 3146072,
+          "return": 3092473,
+          "craft": 3369936,
+          "sell-goods": 3094118
         },
         {
           "cycle": 9,
-          "outward": 3003064,
-          "gather": 3058989,
-          "return": 3128588,
-          "craft": 3201247,
-          "sell-goods": 3137197
+          "outward": 3266772,
+          "gather": 3506010,
+          "return": 3188022,
+          "craft": 3127113,
+          "sell-goods": 3058958
         },
         {
           "cycle": 10,
-          "outward": 3082718,
-          "gather": 2975508,
-          "return": 3151457,
-          "craft": 3061773,
-          "sell-goods": 2964499
+          "outward": 3437557,
+          "gather": 3146913,
+          "return": 3127978,
+          "craft": 3163038,
+          "sell-goods": 3028928
         },
         {
           "cycle": 11,
-          "outward": 3014658,
-          "gather": 3446320,
-          "return": 3132412,
-          "craft": 3131443,
-          "sell-goods": 3108507
+          "outward": 3131937,
+          "gather": 3099348,
+          "return": 3209843,
+          "craft": 3238488,
+          "sell-goods": 3325118
         },
         {
           "cycle": 12,
-          "outward": 3146181,
-          "gather": 3103917,
-          "return": 3116838,
-          "craft": 3122038,
-          "sell-goods": 3132632
+          "outward": 3121818,
+          "gather": 3290246,
+          "return": 4233071,
+          "craft": 3335291,
+          "sell-goods": 3297611
         },
         {
           "cycle": 13,
-          "outward": 2978053,
-          "gather": 3067238,
-          "return": 3054952,
-          "craft": 3062788,
-          "sell-goods": 2995358
+          "outward": 3382997,
+          "gather": 3109343,
+          "return": 3139887,
+          "craft": 3336056,
+          "sell-goods": 3833944
         },
         {
           "cycle": 14,
-          "outward": 3017197,
-          "gather": 2978549,
-          "return": 3026783,
-          "craft": 3057582,
-          "sell-goods": 2953479
+          "outward": 3049573,
+          "gather": 3257692,
+          "return": 3022994,
+          "craft": 3212093,
+          "sell-goods": 3428981
         },
         {
           "cycle": 15,
-          "outward": 3070698,
-          "gather": 3167637,
-          "return": 3221617,
-          "craft": 3056263,
-          "sell-goods": 3206271
+          "outward": 3191602,
+          "gather": 3148332,
+          "return": 3176903,
+          "craft": 3268732,
+          "sell-goods": 3419841
         },
         {
           "cycle": 16,
-          "outward": 3143008,
-          "gather": 2944089,
-          "return": 3136417,
-          "craft": 3017028,
-          "sell-goods": 2971319
+          "outward": 3316065,
+          "gather": 3272859,
+          "return": 3259812,
+          "craft": 3245572,
+          "sell-goods": 3219873
         },
         {
           "cycle": 17,
-          "outward": 3019418,
-          "gather": 3042158,
-          "return": 3038623,
-          "craft": 3047258,
-          "sell-goods": 3110378
+          "outward": 3025764,
+          "gather": 3130314,
+          "return": 3044603,
+          "craft": 3354941,
+          "sell-goods": 3100553
         },
         {
           "cycle": 18,
-          "outward": 3073773,
-          "gather": 3158756,
-          "return": 3063202,
-          "craft": 3084432,
-          "sell-goods": 3027478
+          "outward": 3180737,
+          "gather": 3111678,
+          "return": 3047903,
+          "craft": 3159301,
+          "sell-goods": 3360472
         },
         {
           "cycle": 19,
-          "outward": 3033953,
-          "gather": 3037078,
-          "return": 2979488,
-          "craft": 3334366,
-          "sell-goods": 3183857
+          "outward": 3234162,
+          "gather": 3169458,
+          "return": 3383231,
+          "craft": 3152858,
+          "sell-goods": 3245043
         },
         {
           "cycle": 20,
-          "outward": 2997908,
-          "gather": 3124032,
-          "return": 3037113,
-          "craft": 2994719,
-          "sell-goods": 3042357
-        }
-      ]
-    },
-    {
-      "process": 3,
-      "ready_ns": 3225087,
-      "first_home_ns": 3587909,
-      "peak_kib": 608,
-      "final_rev": 101,
-      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
-      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
-      "samples_ns": [
-        {
-          "cycle": 5,
-          "outward": 3053769,
-          "gather": 3103938,
-          "return": 3124943,
-          "craft": 3182397,
-          "sell-goods": 3132682
-        },
-        {
-          "cycle": 6,
-          "outward": 3075217,
-          "gather": 3068969,
-          "return": 3068178,
-          "craft": 3148383,
-          "sell-goods": 2995789
-        },
-        {
-          "cycle": 7,
-          "outward": 3000718,
-          "gather": 3123262,
-          "return": 3034113,
-          "craft": 3037858,
-          "sell-goods": 3120952
-        },
-        {
-          "cycle": 8,
-          "outward": 3036358,
-          "gather": 3042757,
-          "return": 3153297,
-          "craft": 3401780,
-          "sell-goods": 2959104
-        },
-        {
-          "cycle": 9,
-          "outward": 3064877,
-          "gather": 3086436,
-          "return": 3023998,
-          "craft": 3025883,
-          "sell-goods": 2969004
-        },
-        {
-          "cycle": 10,
-          "outward": 3112217,
-          "gather": 3254741,
-          "return": 3123227,
-          "craft": 3206406,
-          "sell-goods": 3247200
-        },
-        {
-          "cycle": 11,
-          "outward": 3305592,
-          "gather": 5486325,
-          "return": 3081673,
-          "craft": 3339051,
-          "sell-goods": 3175367
-        },
-        {
-          "cycle": 12,
-          "outward": 3127323,
-          "gather": 3287046,
-          "return": 3188052,
-          "craft": 3138228,
-          "sell-goods": 3118847
-        },
-        {
-          "cycle": 13,
-          "outward": 3093477,
-          "gather": 3096664,
-          "return": 3080298,
-          "craft": 2983013,
-          "sell-goods": 3125917
-        },
-        {
-          "cycle": 14,
-          "outward": 3107042,
-          "gather": 3010938,
-          "return": 3069153,
-          "craft": 3080218,
-          "sell-goods": 3032053
-        },
-        {
-          "cycle": 15,
-          "outward": 3025017,
-          "gather": 2954743,
-          "return": 3005748,
-          "craft": 2862895,
-          "sell-goods": 2941059
-        },
-        {
-          "cycle": 16,
-          "outward": 3040738,
-          "gather": 2996138,
-          "return": 3103933,
-          "craft": 3358805,
-          "sell-goods": 3027983
-        },
-        {
-          "cycle": 17,
-          "outward": 3249646,
-          "gather": 2995448,
-          "return": 2983188,
-          "craft": 3082222,
-          "sell-goods": 3057748
-        },
-        {
-          "cycle": 18,
-          "outward": 3166137,
-          "gather": 3010719,
-          "return": 2987943,
-          "craft": 3114687,
-          "sell-goods": 3067153
-        },
-        {
-          "cycle": 19,
-          "outward": 3021833,
-          "gather": 3050044,
-          "return": 3077428,
-          "craft": 2994693,
-          "sell-goods": 3137297
-        },
-        {
-          "cycle": 20,
-          "outward": 3201282,
-          "gather": 3034087,
-          "return": 2950003,
-          "craft": 3027103,
-          "sell-goods": 3148797
-        }
-      ]
-    },
-    {
-      "process": 4,
-      "ready_ns": 3333112,
-      "first_home_ns": 3667819,
-      "peak_kib": 600,
-      "final_rev": 101,
-      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
-      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
-      "samples_ns": [
-        {
-          "cycle": 5,
-          "outward": 3077438,
-          "gather": 3169192,
-          "return": 3121627,
-          "craft": 3573299,
-          "sell-goods": 3153221
-        },
-        {
-          "cycle": 6,
-          "outward": 3372976,
-          "gather": 4250424,
-          "return": 3563699,
-          "craft": 3081207,
-          "sell-goods": 3251456
-        },
-        {
-          "cycle": 7,
-          "outward": 2984388,
-          "gather": 3000718,
-          "return": 2996628,
-          "craft": 2980353,
-          "sell-goods": 3184501
-        },
-        {
-          "cycle": 8,
-          "outward": 3129423,
-          "gather": 3045273,
-          "return": 3143061,
-          "craft": 2979873,
-          "sell-goods": 3075612
-        },
-        {
-          "cycle": 9,
-          "outward": 3018428,
-          "gather": 2930103,
-          "return": 3274597,
-          "craft": 3123162,
-          "sell-goods": 3611454
-        },
-        {
-          "cycle": 10,
-          "outward": 2922484,
-          "gather": 2880464,
-          "return": 3049612,
-          "craft": 3180166,
-          "sell-goods": 3104787
-        },
-        {
-          "cycle": 11,
-          "outward": 2934909,
-          "gather": 2870449,
-          "return": 3007479,
-          "craft": 3037982,
-          "sell-goods": 3114247
-        },
-        {
-          "cycle": 12,
-          "outward": 3146482,
-          "gather": 2960564,
-          "return": 3133812,
-          "craft": 3047942,
-          "sell-goods": 3055007
-        },
-        {
-          "cycle": 13,
-          "outward": 3301386,
-          "gather": 3094842,
-          "return": 3271681,
-          "craft": 3311341,
-          "sell-goods": 3045207
-        },
-        {
-          "cycle": 14,
-          "outward": 3006609,
-          "gather": 3129132,
-          "return": 3069848,
-          "craft": 2858359,
-          "sell-goods": 3110087
-        },
-        {
-          "cycle": 15,
-          "outward": 3050948,
-          "gather": 2895089,
-          "return": 2915499,
-          "craft": 3058657,
-          "sell-goods": 2949523
-        },
-        {
-          "cycle": 16,
-          "outward": 2931414,
-          "gather": 2847829,
-          "return": 2839749,
-          "craft": 2903959,
-          "sell-goods": 2861229
-        },
-        {
-          "cycle": 17,
-          "outward": 3049618,
-          "gather": 2821679,
-          "return": 3030268,
-          "craft": 3068738,
-          "sell-goods": 2931798
-        },
-        {
-          "cycle": 18,
-          "outward": 3006468,
-          "gather": 2930734,
-          "return": 2978008,
-          "craft": 3366556,
-          "sell-goods": 2938864
-        },
-        {
-          "cycle": 19,
-          "outward": 2932054,
-          "gather": 3146033,
-          "return": 3085668,
-          "craft": 3025428,
-          "sell-goods": 3101237
-        },
-        {
-          "cycle": 20,
-          "outward": 2988463,
-          "gather": 3068808,
-          "return": 2972424,
-          "craft": 4268844,
-          "sell-goods": 3102737
-        }
-      ]
-    },
-    {
-      "process": 5,
-      "ready_ns": 3586045,
-      "first_home_ns": 3928867,
-      "peak_kib": 604,
-      "final_rev": 101,
-      "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
-      "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
-      "samples_ns": [
-        {
-          "cycle": 5,
-          "outward": 3018099,
-          "gather": 2956574,
-          "return": 2992103,
-          "craft": 3170427,
-          "sell-goods": 3175277
-        },
-        {
-          "cycle": 6,
-          "outward": 2950199,
-          "gather": 2947504,
-          "return": 3198006,
-          "craft": 3209206,
-          "sell-goods": 3051407
-        },
-        {
-          "cycle": 7,
-          "outward": 3077578,
-          "gather": 3066253,
-          "return": 2912283,
-          "craft": 3005933,
-          "sell-goods": 2970783
-        },
-        {
-          "cycle": 8,
-          "outward": 3295466,
-          "gather": 2929148,
-          "return": 2891659,
-          "craft": 2849609,
-          "sell-goods": 3173002
-        },
-        {
-          "cycle": 9,
-          "outward": 2864664,
-          "gather": 3046469,
-          "return": 2859709,
-          "craft": 3003598,
-          "sell-goods": 3020248
-        },
-        {
-          "cycle": 10,
-          "outward": 2873529,
-          "gather": 2951788,
-          "return": 2935078,
-          "craft": 2911369,
-          "sell-goods": 3167202
-        },
-        {
-          "cycle": 11,
-          "outward": 3139917,
-          "gather": 3146537,
-          "return": 2961238,
-          "craft": 2943823,
-          "sell-goods": 3189791
-        },
-        {
-          "cycle": 12,
-          "outward": 2917678,
-          "gather": 3018423,
-          "return": 3138502,
-          "craft": 3212836,
-          "sell-goods": 3161527
-        },
-        {
-          "cycle": 13,
-          "outward": 2962938,
-          "gather": 2986558,
-          "return": 3000008,
-          "craft": 3239786,
-          "sell-goods": 3045948
-        },
-        {
-          "cycle": 14,
-          "outward": 2982418,
-          "gather": 2812680,
-          "return": 3031999,
-          "craft": 3096067,
-          "sell-goods": 2905899
-        },
-        {
-          "cycle": 15,
-          "outward": 2921164,
-          "gather": 2983093,
-          "return": 2960268,
-          "craft": 3093828,
-          "sell-goods": 3037123
-        },
-        {
-          "cycle": 16,
-          "outward": 3006937,
-          "gather": 2931894,
-          "return": 2915823,
-          "craft": 3031358,
-          "sell-goods": 3140716
-        },
-        {
-          "cycle": 17,
-          "outward": 3200052,
-          "gather": 3070728,
-          "return": 3016943,
-          "craft": 3005033,
-          "sell-goods": 2975587
-        },
-        {
-          "cycle": 18,
-          "outward": 2996918,
-          "gather": 2950228,
-          "return": 2995653,
-          "craft": 3070363,
-          "sell-goods": 3008598
-        },
-        {
-          "cycle": 19,
-          "outward": 3053311,
-          "gather": 3134532,
-          "return": 2991383,
-          "craft": 2992903,
-          "sell-goods": 3180946
-        },
-        {
-          "cycle": 20,
-          "outward": 2998068,
-          "gather": 2999369,
-          "return": 3062248,
-          "craft": 3271427,
-          "sell-goods": 3151417
+          "outward": 3140498,
+          "gather": 3187238,
+          "return": 3336732,
+          "craft": 3068413,
+          "sell-goods": 3220787
         }
       ]
     },
     {
       "process": 6,
-      "ready_ns": 3537309,
-      "first_home_ns": 3881166,
-      "peak_kib": 600,
+      "ready_ns": 3328441,
+      "first_home_ns": 3629300,
+      "peak_kib": 612,
       "final_rev": 101,
       "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
       "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
       "samples_ns": [
         {
           "cycle": 5,
-          "outward": 3125362,
-          "gather": 3136867,
-          "return": 3059303,
-          "craft": 2920789,
-          "sell-goods": 3025438
+          "outward": 3180192,
+          "gather": 3366266,
+          "return": 3222887,
+          "craft": 3155273,
+          "sell-goods": 3168668
         },
         {
           "cycle": 6,
-          "outward": 3067058,
-          "gather": 3149277,
-          "return": 2957909,
-          "craft": 3135407,
-          "sell-goods": 3231007
+          "outward": 3300132,
+          "gather": 3369897,
+          "return": 3145332,
+          "craft": 3291425,
+          "sell-goods": 3175158
         },
         {
           "cycle": 7,
-          "outward": 3067738,
-          "gather": 2957839,
-          "return": 3038138,
-          "craft": 3343606,
-          "sell-goods": 3325260
+          "outward": 3206116,
+          "gather": 3274617,
+          "return": 3104877,
+          "craft": 3173943,
+          "sell-goods": 2999014
         },
         {
           "cycle": 8,
-          "outward": 3115233,
-          "gather": 3192657,
-          "return": 3036682,
-          "craft": 2985483,
-          "sell-goods": 3578239
+          "outward": 3102203,
+          "gather": 3173527,
+          "return": 3047678,
+          "craft": 3249356,
+          "sell-goods": 2980814
         },
         {
           "cycle": 9,
-          "outward": 3070812,
-          "gather": 3135087,
-          "return": 3155337,
-          "craft": 3310380,
-          "sell-goods": 3330756
+          "outward": 3313321,
+          "gather": 3249573,
+          "return": 3275937,
+          "craft": 3147707,
+          "sell-goods": 3166683
         },
         {
           "cycle": 10,
-          "outward": 2972589,
-          "gather": 3063322,
-          "return": 2978073,
-          "craft": 3177537,
-          "sell-goods": 2956784
+          "outward": 3088952,
+          "gather": 3326807,
+          "return": 3199317,
+          "craft": 3194748,
+          "sell-goods": 3245523
         },
         {
           "cycle": 11,
-          "outward": 3024878,
-          "gather": 2930778,
-          "return": 3224941,
-          "craft": 3027803,
-          "sell-goods": 2938519
+          "outward": 3194227,
+          "gather": 3259871,
+          "return": 3197242,
+          "craft": 3161687,
+          "sell-goods": 3320082
         },
         {
           "cycle": 12,
-          "outward": 3213792,
-          "gather": 3100662,
-          "return": 3036958,
-          "craft": 3194906,
-          "sell-goods": 3094863
+          "outward": 3268877,
+          "gather": 3274292,
+          "return": 3174032,
+          "craft": 3142263,
+          "sell-goods": 3201962
         },
         {
           "cycle": 13,
-          "outward": 3104803,
-          "gather": 3025203,
-          "return": 2916418,
-          "craft": 3106471,
-          "sell-goods": 3202427
+          "outward": 3468041,
+          "gather": 3237022,
+          "return": 3195423,
+          "craft": 3086233,
+          "sell-goods": 3298607
         },
         {
           "cycle": 14,
-          "outward": 3192787,
-          "gather": 3289186,
-          "return": 3102442,
-          "craft": 3092717,
-          "sell-goods": 3148557
+          "outward": 3067398,
+          "gather": 3005816,
+          "return": 3207339,
+          "craft": 3256673,
+          "sell-goods": 3132873
         },
         {
           "cycle": 15,
-          "outward": 4957279,
-          "gather": 3179891,
-          "return": 3209382,
-          "craft": 3074037,
-          "sell-goods": 3017748
+          "outward": 3115568,
+          "gather": 3025118,
+          "return": 3061893,
+          "craft": 3149198,
+          "sell-goods": 3135718
         },
         {
           "cycle": 16,
-          "outward": 3070008,
-          "gather": 2961889,
-          "return": 3658903,
-          "craft": 2943334,
-          "sell-goods": 2971998
+          "outward": 3068753,
+          "gather": 2955623,
+          "return": 3233287,
+          "craft": 3466065,
+          "sell-goods": 3177797
         },
         {
           "cycle": 17,
-          "outward": 3340441,
-          "gather": 3111452,
-          "return": 3133142,
-          "craft": 3045522,
-          "sell-goods": 3234111
+          "outward": 3078138,
+          "gather": 3329355,
+          "return": 3152869,
+          "craft": 3405446,
+          "sell-goods": 3355072
         },
         {
           "cycle": 18,
-          "outward": 3081898,
-          "gather": 3140417,
-          "return": 3100157,
-          "craft": 3159067,
-          "sell-goods": 3025548
+          "outward": 3097603,
+          "gather": 3010412,
+          "return": 3141417,
+          "craft": 3111633,
+          "sell-goods": 3139958
         },
         {
           "cycle": 19,
-          "outward": 3161637,
-          "gather": 3296491,
-          "return": 3240641,
-          "craft": 3366046,
-          "sell-goods": 3009363
+          "outward": 3159148,
+          "gather": 2995334,
+          "return": 3261341,
+          "craft": 3246171,
+          "sell-goods": 3289217
         },
         {
           "cycle": 20,
-          "outward": 3423640,
-          "gather": 3669768,
-          "return": 3244842,
-          "craft": 3074573,
-          "sell-goods": 2954019
+          "outward": 3350907,
+          "gather": 3132243,
+          "return": 3150433,
+          "craft": 3156143,
+          "sell-goods": 3191237
         }
       ]
     },
     {
       "process": 7,
-      "ready_ns": 3283030,
-      "first_home_ns": 3639558,
-      "peak_kib": 600,
+      "ready_ns": 3368451,
+      "first_home_ns": 3670819,
+      "peak_kib": 612,
       "final_rev": 101,
       "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
       "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
       "samples_ns": [
         {
           "cycle": 5,
-          "outward": 3062168,
-          "gather": 3141797,
-          "return": 2969678,
-          "craft": 3101498,
-          "sell-goods": 3280741
+          "outward": 3135707,
+          "gather": 3154648,
+          "return": 3276072,
+          "craft": 3142547,
+          "sell-goods": 3090042
         },
         {
           "cycle": 6,
-          "outward": 3085923,
-          "gather": 3028357,
-          "return": 3141347,
-          "craft": 3138537,
-          "sell-goods": 2939538
+          "outward": 2943029,
+          "gather": 3215857,
+          "return": 3213497,
+          "craft": 2931139,
+          "sell-goods": 3111069
         },
         {
           "cycle": 7,
-          "outward": 3079602,
-          "gather": 3275101,
-          "return": 2958749,
-          "craft": 3248376,
-          "sell-goods": 3022733
+          "outward": 3177328,
+          "gather": 3131842,
+          "return": 3100947,
+          "craft": 3150092,
+          "sell-goods": 3027443
         },
         {
           "cycle": 8,
-          "outward": 3177076,
-          "gather": 3051282,
-          "return": 3120207,
-          "craft": 3250937,
-          "sell-goods": 3041718
+          "outward": 3067933,
+          "gather": 3258063,
+          "return": 3238717,
+          "craft": 3182287,
+          "sell-goods": 3214972
         },
         {
           "cycle": 9,
-          "outward": 2998888,
-          "gather": 3091772,
-          "return": 3176681,
-          "craft": 3077922,
-          "sell-goods": 3081961
+          "outward": 3302121,
+          "gather": 3195063,
+          "return": 3149902,
+          "craft": 3162553,
+          "sell-goods": 3301607
         },
         {
           "cycle": 10,
-          "outward": 3025918,
-          "gather": 2931068,
-          "return": 3076507,
-          "craft": 3138837,
-          "sell-goods": 3095227
+          "outward": 3422231,
+          "gather": 3163797,
+          "return": 2919364,
+          "craft": 3143547,
+          "sell-goods": 3165103
         },
         {
           "cycle": 11,
-          "outward": 3192247,
-          "gather": 3058412,
-          "return": 3290472,
-          "craft": 3051368,
-          "sell-goods": 3161936
+          "outward": 3205772,
+          "gather": 3064908,
+          "return": 3758763,
+          "craft": 3012918,
+          "sell-goods": 3282312
         },
         {
           "cycle": 12,
-          "outward": 3089123,
-          "gather": 3054363,
-          "return": 3003904,
-          "craft": 3068882,
-          "sell-goods": 3001748
+          "outward": 3141788,
+          "gather": 3174698,
+          "return": 3087518,
+          "craft": 3108632,
+          "sell-goods": 3062489
         },
         {
           "cycle": 13,
-          "outward": 2970423,
-          "gather": 3127322,
-          "return": 3081528,
-          "craft": 3262881,
-          "sell-goods": 3034558
+          "outward": 3167697,
+          "gather": 3176937,
+          "return": 2960319,
+          "craft": 3234292,
+          "sell-goods": 3056168
         },
         {
           "cycle": 14,
-          "outward": 3000638,
-          "gather": 3072887,
-          "return": 3108832,
-          "craft": 3222796,
-          "sell-goods": 2973948
+          "outward": 3254708,
+          "gather": 3074888,
+          "return": 3202817,
+          "craft": 3064433,
+          "sell-goods": 3286151
         },
         {
           "cycle": 15,
-          "outward": 2911219,
-          "gather": 3077058,
-          "return": 2911559,
-          "craft": 3016883,
-          "sell-goods": 2959978
+          "outward": 3137038,
+          "gather": 3208112,
+          "return": 3106379,
+          "craft": 3112793,
+          "sell-goods": 3125662
         },
         {
           "cycle": 16,
-          "outward": 3163691,
-          "gather": 3041527,
-          "return": 3111371,
-          "craft": 3145538,
-          "sell-goods": 2873305
+          "outward": 3225592,
+          "gather": 3156547,
+          "return": 3050893,
+          "craft": 3354321,
+          "sell-goods": 3125683
         },
         {
           "cycle": 17,
-          "outward": 3059487,
-          "gather": 2865909,
-          "return": 3298945,
-          "craft": 3588964,
-          "sell-goods": 3821356
+          "outward": 3095403,
+          "gather": 3087842,
+          "return": 3152607,
+          "craft": 3155679,
+          "sell-goods": 3021204
         },
         {
           "cycle": 18,
-          "outward": 3377771,
-          "gather": 3127568,
-          "return": 3472335,
-          "craft": 3115707,
-          "sell-goods": 3038192
+          "outward": 3074923,
+          "gather": 3114517,
+          "return": 3058718,
+          "craft": 3076453,
+          "sell-goods": 3271325
         },
         {
           "cycle": 19,
-          "outward": 2957222,
-          "gather": 3064858,
-          "return": 3079326,
-          "craft": 3119108,
-          "sell-goods": 2948593
+          "outward": 2993634,
+          "gather": 3133859,
+          "return": 3122273,
+          "craft": 3353836,
+          "sell-goods": 3099707
         },
         {
           "cycle": 20,
-          "outward": 2717144,
-          "gather": 2797549,
-          "return": 2884744,
-          "craft": 2859389,
-          "sell-goods": 3051603
+          "outward": 3163647,
+          "gather": 3085658,
+          "return": 5769639,
+          "craft": 3141332,
+          "sell-goods": 3110937
         }
       ]
     },
     {
       "process": 8,
-      "ready_ns": 3242847,
-      "first_home_ns": 3558805,
-      "peak_kib": 604,
+      "ready_ns": 3327511,
+      "first_home_ns": 3636650,
+      "peak_kib": 616,
       "final_rev": 101,
       "save_sha256": "f331f81b30d6afb3da689d27f7d764ef41a1737f2cb6b4cd1cbea47f8080df11",
       "responses_sha256": "d19ec997d4f05fc83c07f80cdc342be3ee978759edb07ce6e75601eb86edf616",
       "samples_ns": [
         {
           "cycle": 5,
-          "outward": 3026817,
-          "gather": 3094248,
-          "return": 2947253,
-          "craft": 3131496,
-          "sell-goods": 3024987
+          "outward": 3077871,
+          "gather": 3126682,
+          "return": 2943084,
+          "craft": 3218883,
+          "sell-goods": 3108068
         },
         {
           "cycle": 6,
-          "outward": 3073927,
-          "gather": 3020072,
-          "return": 3125862,
-          "craft": 3131643,
-          "sell-goods": 3050911
+          "outward": 3136742,
+          "gather": 3176216,
+          "return": 2994605,
+          "craft": 3262511,
+          "sell-goods": 3165047
         },
         {
           "cycle": 7,
-          "outward": 3052762,
-          "gather": 3087372,
-          "return": 3070132,
-          "craft": 3016568,
-          "sell-goods": 3205102
+          "outward": 3158787,
+          "gather": 3214354,
+          "return": 3200558,
+          "craft": 3183403,
+          "sell-goods": 3148373
         },
         {
           "cycle": 8,
-          "outward": 3004192,
-          "gather": 2878058,
-          "return": 3125036,
-          "craft": 3020808,
-          "sell-goods": 3135642
+          "outward": 3196066,
+          "gather": 3172818,
+          "return": 3038517,
+          "craft": 3105199,
+          "sell-goods": 3084819
         },
         {
           "cycle": 9,
-          "outward": 3038972,
-          "gather": 2986882,
-          "return": 2946353,
-          "craft": 2929747,
-          "sell-goods": 2927433
+          "outward": 3181477,
+          "gather": 3007953,
+          "return": 3096592,
+          "craft": 3199092,
+          "sell-goods": 3255692
         },
         {
           "cycle": 10,
-          "outward": 2899164,
-          "gather": 2855908,
-          "return": 2860102,
-          "craft": 2873978,
-          "sell-goods": 2887993
+          "outward": 3306522,
+          "gather": 3141813,
+          "return": 3240002,
+          "craft": 4538084,
+          "sell-goods": 3853558
         },
         {
           "cycle": 11,
-          "outward": 2993428,
-          "gather": 3044248,
-          "return": 2887912,
-          "craft": 2863459,
-          "sell-goods": 2800708
+          "outward": 3144163,
+          "gather": 3257702,
+          "return": 3128233,
+          "craft": 4975816,
+          "sell-goods": 3166438
         },
         {
           "cycle": 12,
-          "outward": 2959347,
-          "gather": 2976298,
-          "return": 2829213,
-          "craft": 3063572,
-          "sell-goods": 2955772
+          "outward": 3331172,
+          "gather": 3088022,
+          "return": 3096597,
+          "craft": 3021084,
+          "sell-goods": 3404408
         },
         {
           "cycle": 13,
-          "outward": 3198528,
-          "gather": 3154197,
-          "return": 3007537,
-          "craft": 2962988,
-          "sell-goods": 3173481
+          "outward": 3071483,
+          "gather": 3208942,
+          "return": 3084248,
+          "craft": 3053478,
+          "sell-goods": 3414701
         },
         {
           "cycle": 14,
-          "outward": 3083362,
-          "gather": 2966447,
-          "return": 2896898,
-          "craft": 2921157,
-          "sell-goods": 2965708
+          "outward": 3334562,
+          "gather": 3166027,
+          "return": 3327398,
+          "craft": 3271572,
+          "sell-goods": 3397151
         },
         {
           "cycle": 15,
-          "outward": 2932248,
-          "gather": 2840778,
-          "return": 2930132,
-          "craft": 3064388,
-          "sell-goods": 3043207
+          "outward": 3176732,
+          "gather": 3181792,
+          "return": 3180053,
+          "craft": 3146969,
+          "sell-goods": 3313786
         },
         {
           "cycle": 16,
-          "outward": 2910418,
-          "gather": 2983278,
-          "return": 2775028,
-          "craft": 2819518,
-          "sell-goods": 2823678
+          "outward": 3274702,
+          "gather": 3207092,
+          "return": 3102727,
+          "craft": 3153171,
+          "sell-goods": 3251538
         },
         {
           "cycle": 17,
-          "outward": 2876888,
-          "gather": 2945083,
-          "return": 3372266,
-          "craft": 2912143,
-          "sell-goods": 2935097
+          "outward": 3223512,
+          "gather": 3166943,
+          "return": 3013143,
+          "craft": 3208226,
+          "sell-goods": 3267528
         },
         {
           "cycle": 18,
-          "outward": 3075801,
-          "gather": 3134692,
-          "return": 2937083,
-          "craft": 2832893,
-          "sell-goods": 2923088
+          "outward": 3091077,
+          "gather": 3095954,
+          "return": 3059429,
+          "craft": 3059814,
+          "sell-goods": 3441567
         },
         {
           "cycle": 19,
-          "outward": 2872758,
-          "gather": 2974468,
-          "return": 3295727,
-          "craft": 3009102,
-          "sell-goods": 2902483
+          "outward": 3512955,
+          "gather": 3292586,
+          "return": 3127382,
+          "craft": 3214032,
+          "sell-goods": 3140129
         },
         {
           "cycle": 20,
-          "outward": 2976133,
-          "gather": 3069847,
-          "return": 3016018,
-          "craft": 3001307,
-          "sell-goods": 2983217
+          "outward": 3187533,
+          "gather": 3148407,
+          "return": 3330348,
+          "craft": 3307431,
+          "sell-goods": 3256996
         }
       ]
     }

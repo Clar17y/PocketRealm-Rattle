@@ -10,7 +10,7 @@
     14,
     15
   ],
-  "binary_sha256": "6af38377e66e19765497b11a7bc3947c1232369555137da342edb8312fdaa33f",
+  "binary_sha256": "b6467b4f3bd05fa2689d93d7ddd8f1b49b393b65503100b229853f8e49883d93",
   "binary_bytes": 478400,
   "source_sha256": {
     ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
@@ -75,8 +75,8 @@
     "realm/CONTRACT.md": "edf6cf15f019aa6a615b2d9416a015831f2579ca97fcd11e980b26a389e242d6",
     "realm/app/BUILD.bazel": "6024c16e673ed11617c067e75dbaea673f9e6570993e3068a5f178c0dbb43d94",
     "realm/app/src/api.rt": "ed131c85408542e2646a742ed7ec77dc2ee37b12213babc2da872c8c4218b61a",
-    "realm/app/src/main.rt": "396e30dddfdbf6d5551637e2bb28e4f07169a1f639b4885db710170166dcd942",
-    "realm/app/src/page.rt": "b4a4ebf674c5d02f73ebfc91da95a5b849bae845fbf34dda646341065fbd8e6e",
+    "realm/app/src/main.rt": "101283ca6164cd1fa2a75119fbd7dd6a7d02e5e7020d147816e78f21cf302388",
+    "realm/app/src/page.rt": "a74dc13b2d4ee1735418c207df45bff7f001675bf66565de75dd48796221ac48",
     "realm/app/src/state.rt": "f2a351450de7a489aff454232d7e7c0b91e079a345da79674b2058cbc86ffcd3",
     "realm/assets.py": "089d928467f9abefca170683d5462ea3863577c757ab217d9b840724422a7ea1",
     "realm/checks/bench.py": "de6c75e0188556d6e553ec4eaffbc0ed21d9d13dc37a47a963ec89630423cf95",
@@ -93,7 +93,7 @@
     "realm/checks/work-reference.mjs": "94c96c6863830ab770703d00257e5bee8d402ad2afa582d55d725731f587d3a3",
     "realm/checks/work_bench.py": "9ec7aa4303d1f3633d8617a831d8136fdbe50391dc4fcee1ed721abeb065eefe",
     "realm/checks/work_compare.py": "fda1305abcf2921fb30a0a34381052750c7abd499affcc112be32395a781cf50",
-    "realm/checks/work_restart.py": "38c1be274d1b25caf5feed3156f1e6c4a0abb06cde43a7718c8b4552f20bcc1e",
+    "realm/checks/work_restart.py": "82432532f1a09860a0eadc876109b7feda7422f2dfad3b0792d9ff2278ee5c69",
     "realm/field/BUILD.bazel": "3a299bfefd2be67903a8b565b1a5c7db7e4bf98ec598237a4cba0ffc1741162f",
     "realm/field/CONTRACT.md": "68537b8f0083fe7fb67d1541bc82b8bd31c9e2ae7bc61beecd891c3f96420b46",
     "realm/field/LONG_SAVES.md": "33817f4af947b3de8c67d54b0fb433a14a4b554b41155a1c49d27b471589b5cc",
@@ -188,6 +188,11 @@
       "run": "workshop-04",
       "wall_s": 29.58,
       "peak_kib": 1733484
+    },
+    {
+      "run": "workshop-05",
+      "wall_s": 23.84,
+      "peak_kib": 1737856
     }
   ]
 }

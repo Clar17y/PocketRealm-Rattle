@@ -1,6 +1,6 @@
 # From Forest Edge to a finished item
 
-**A complete trip to gather, return, craft and sell took a median of 15.36 ms in the first local run and 15.10 ms in a repeat.** Each of the five operations used its own request and saved the updated campaign. The times include no human interaction or rendering in a browser.
+**A complete trip to gather, return, craft and sell took a median of 16.08 ms in the first local run and 16.30 ms in a repeat.** Each of the five operations used its own request and saved the updated campaign. The times include no human interaction or rendering in a browser.
 
 [Play and reproduce](../README.md) · [Contract](../CONTRACT.md) · [Recorded build](build.json) · [Service outcomes](work_compare.json) · [Restart and save checks](work_restart.json)
 
@@ -25,6 +25,8 @@ The [reference harness](../../checks/work-reference.mjs) loaded pinned TypeScrip
 
 All **128 submissions** agreed with the expected projection. The 66 successes included 36 crafts, 18 finished-product sales, eight uses, two recoveries and two raw sales. Of the 62 refusals, 16 were stale retries, 14 involved missing items, eight lacked ingredients and seven lacked turns. The [remaining categories](work_compare.json) cover health, location, limits and combat-only use. Local revisions, synthetic IDs and explicit refusal of a balance beyond signed storage are application policies. Agreement does not certify the original database transaction boundaries.
 
+A long-idle campaign exposed a difference between the preview and the submitted command. The command projected old clocks into the kernel’s supported range. The page checked the raw dates, hid all seven forms and reported a progress limit. We reproduced the missing forms in a PR2 campaign with an old discovery date and a PR3 campaign with inactive skill clocks. The renderer now uses the same projected copy as submission. New tests verify the exact available forms before and after a craft, and still check the saved timestamps. We kept the [initial build and measurements](https://github.com/Clar17y/PocketRealm-Rattle/blob/f576cc7c39ca3ea55527a83f3e7bbf9f69c6023b/realm/workshop/results/REPORT.md) and repeated both timing runs after the fix.
+
 The [restart tests](../../checks/work_restart.py) cover an earlier campaign, the first craft, stale retries after reopening, independent long-idle skill clocks and invalid PR3 snapshots. The earlier 298 recovery and rest actions, 91 field actions, 3,460 training fights and the save interruption tests also passed. The port is still missing other recipes, equipment creation, external account and reward effects, and live transaction isolation.
 
 ## Where the proof applies
@@ -41,16 +43,16 @@ Each run used eight new local servers and a Python client on CPUs 14 and 15. Rec
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| To Forest Edge (ms) | 128 | 3.0548 | 3.3056 | 3.0025 | 3.2488 |
-| Gather (ms) | 128 | 3.0587 | 3.2870 | 3.0016 | 3.2911 |
-| To Millbrook (ms) | 128 | 3.0657 | 3.2989 | 2.9849 | 3.3609 |
-| Craft (ms) | 128 | 3.0754 | 3.3666 | 3.0219 | 3.3895 |
-| Sell ingot (ms) | 128 | 3.0564 | 3.3308 | 2.9918 | 3.4188 |
-| Sum of five requests (ms) | 128 | 15.3589 | 16.3668 | 15.0980 | 16.2989 |
-| Ready (ms) | 8 | 3.3228 | 4.0823 | 3.2502 | 3.9429 |
-| First town response (ms) | 8 | 3.6537 | 5.2554 | 3.5786 | 5.1885 |
-| Server peak (KiB) | 8 | 604.0 | 612 | 606.0 | 612 |
+| To Forest Edge (ms) | 128 | 3.1954 | 3.4484 | 3.2402 | 3.4746 |
+| Gather (ms) | 128 | 3.1814 | 3.3699 | 3.2486 | 3.4612 |
+| To Millbrook (ms) | 128 | 3.1985 | 3.5245 | 3.2495 | 3.6120 |
+| Craft (ms) | 128 | 3.2008 | 3.5074 | 3.2418 | 3.4809 |
+| Sell ingot (ms) | 128 | 3.2253 | 3.4594 | 3.2471 | 3.5095 |
+| Sum of five requests (ms) | 128 | 16.0763 | 17.0341 | 16.3038 | 17.2612 |
+| Ready (ms) | 8 | 3.4300 | 4.0946 | 3.4556 | 4.3072 |
+| First town response (ms) | 8 | 3.7439 | 5.4072 | 3.8069 | 5.5271 |
+| Server peak (KiB) | 8 | 612.0 | 616 | 608.0 | 612 |
 
 The client timed each connection through reading the complete response and validated the receipt and full save separately. The cycle sums those five timed intervals. Each process finished at revision 101 with 63,325 turns, 20 gold, 200 Mining XP, 160 Refining XP, 100 character XP and four rubies. The nearest-rank 95th percentile of eight observations is the maximum. Startup includes opening a new save. Peak is approximate Linux VmHWM of the server alone. These data do not measure remote latency, a production database, many simultaneous players or a matched TypeScript deployment.
 
-The final cached build and test command took 29.58 seconds, with peak resident memory of 1,733,484 KiB. The checked O3 binary was 478,400 bytes. The [build record](build.json) tracks the previous integration attempts and 149 source hashes. All 55 native tests passed. End-to-end verification, including all 20 deliberate proof failures, took 174.05 seconds. Initial worker assignments for the game rules, service comparison and presentation took about 319, 435 and 266 seconds respectively. These elapsed times overlap and exclude primary integration work. No human repair was required.
+The final cached build and test command took 23.84 seconds, with peak resident memory of 1,737,856 KiB. The checked O3 binary was 478,400 bytes. The [build record](build.json) tracks the previous integration attempts and 149 source hashes. All 55 native tests passed. End-to-end verification, including all 20 deliberate proof failures, took 174.05 seconds initially and 172.37 seconds after the preview fix. Initial worker assignments for the game rules, service comparison and presentation took about 319, 435 and 266 seconds respectively. These elapsed times overlap and exclude primary integration work. No human repair was required.

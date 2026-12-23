@@ -1,5 +1,6 @@
 """Exercise workshop upgrades and retries across actual Linux process restarts."""
 from pathlib import Path
+import re
 import sys
 
 from compare import canonical, check, request
@@ -91,6 +92,33 @@ def stocked():
     return state
 
 
+def recipes(port, expected):
+    page = ok(request(port, "/workshop"))
+    codes = re.findall(r'<input type="hidden" name="recipe" value="(\d+)">', page)
+    check("visible recipes", sorted(map(int, codes)), list(expected))
+    check("usable forms", page.count('action="/play/craft"'), len(expected))
+
+
+def old_discovery(binary, assets):
+    # Only the first visit is old. The selected recipe should be visible
+    # before a PR2 save contains workshop records, then disappear at zero stock.
+    state = town(HERO, 11)
+    state.update(previous=1, discovered_at=NOW - 3 * 31_536_000_000, stock=[2] * 6)
+    with fixture(encode(state, "PR2")) as save:
+        with resume(binary, assets, save, NOW) as port:
+            with preserved(save):
+                recipes(port, range(7))
+            state.update(turns=995, character_xp=2)
+            state["stock"][0] = 0
+            state["goods"][0] = 1
+            state["work"][0] = skill(8)
+            retry = commit(port, save, state, CRAFT,
+                           "Crafted 1 × Copper Ingot · +8 Refining XP · +2 character XP · Spent 5 turns · 995 remaining",
+                           recipe=0, quantity=1)
+        with preserved(save), resume(binary, assets, save, NOW, retry) as port:
+            recipes(port, range(1, 7))
+
+
 def long_idle(binary, assets):
     for slot, recipe, name, trade, gain, share in (
         (0, 0, "Copper Ingot", "Refining", 8, 2),
@@ -100,6 +128,7 @@ def long_idle(binary, assets):
         with fixture(encode(state, "PR3")) as save:
             with resume(binary, assets, save, NOW) as port:
                 with preserved(save):
+                    recipes(port, range(7))
                     ok(request(port, "/skills"))
                     inventory = ok(request(port, "/inventory"))
                     check("raw stacks", inventory.count('action="/play/sell"'), 6)
@@ -112,6 +141,7 @@ def long_idle(binary, assets):
                 state["goods"][2] -= 1
                 retry = commit(port, save, state, USE, "Used Minor Health Potion · +50 HP · 85 / 125 HP", item=2)
             with resume(binary, assets, save, NOW, retry) as port:
+                recipes(port, range(7))
                 state.update(turns=64_795, turn_at=NOW, character_xp=share)
                 state["stock"][recipe] -= 2
                 state["goods"][recipe] += 1
@@ -120,7 +150,7 @@ def long_idle(binary, assets):
                                f" · +{share} character XP · Spent 5 turns · 64,795 remaining",
                                recipe=recipe, quantity=1)
             with preserved(save), resume(binary, assets, save, NOW, retry) as port:
-                ok(request(port, "/workshop"))
+                recipes(port, range(1, 7) if recipe == 0 else range(7))
             one_save(save)
 
 
@@ -166,7 +196,7 @@ def invalid_saves(binary, assets):
     refuse(encode(state, "PR3"), "INVALID_STATE")
 
 
-CASES = (journey, long_idle, malformed, invalid_saves)
+CASES = (journey, old_discovery, long_idle, malformed, invalid_saves)
 
 
 if __name__ == "__main__":

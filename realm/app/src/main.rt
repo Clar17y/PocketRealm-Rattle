@@ -101,7 +101,7 @@ impl Server {
                     "NOT_IN_TOWN" => 403,
                     "WRONG_ZONE" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
-                    "INVALID_RECIPE" | "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
+                    "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
                     "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
                     "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
                     "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,

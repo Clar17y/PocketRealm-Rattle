@@ -105,9 +105,8 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     travel(out, g, 0);
     let _ = write!(out, r#"<div class="panel ledger"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
-    let local = g.projected(time)?;
     for node in 0..3 {
-        let remaining = field::available(&local.field, time, node)?;
+        let remaining = field::available(&g.field, time, node)?;
         let (icon, name) = item(node);
         let (_, trade) = skill(node);
         let level = field::level(g.field.skills[node as usize].xp);
@@ -411,13 +410,17 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let _ = write!(out, r#"<div class="notice" role="status">Saved · {}</div>"#, message);
 }
 
-pub fn render(g: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
+pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
+    // All previews, including the largest affordable batch, must see the
+    // same bounded ages as submission. This copy is never written to disk.
+    let local = saved.projected(time)?;
+    let g = &local;
     let title = match path {
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => location(g.field.zone),
     };
     let mut out = start(title, path);
-    let v = g.view(time)?;
+    let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
     out.push_str(r#"<div class="layout">"#);
@@ -455,7 +458,6 @@ pub fn error(code: &str) -> String {
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
         "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
-        "INVALID_RECIPE" => "Choose a recipe from the workshop.",
         "NO_CRAFTING_FACILITY" => "Return to Millbrook to craft.",
         "INSUFFICIENT_ITEMS" => "Gather more materials at Forest Edge or choose a smaller batch.",
         "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack.",
