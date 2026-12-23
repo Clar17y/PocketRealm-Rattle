@@ -1,0 +1,28 @@
+{
+  "initial_kernel_commit": "b7faf7b95944bce9bcded0ae18c710a9b1d8c2e9",
+  "v1_library_s": 23.17,
+  "v1_failed_tests_s": 21.32,
+  "v1_revised_library_s": 13.40,
+  "v1_revised_tests_s": 17.73,
+  "v1_failed_link_s": 13.18,
+  "v1_link_s": 16.07,
+  "corrected_kernel_commit": "4227d58e5a067ea9ac8863dd10cc9fcabb719560",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 402.91,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 84.658,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 267.906,
+  "library_s": 21.51,
+  "tests_s": 19.57,
+  "link_s": 19.39,
+  "link_peak_kib": 1440668,
+  "action_us": {
+    "library_theorem": 3408112,
+    "test_theorem": 5372501,
+    "replay_theorem": 5397253,
+    "verdict": 5957989
+  },
+  "kernel_sha256": "46be82b1f5f241408a2fd1882c5bbffdf744e5073ad3d1f543c65f7750510699",
+  "binary_sha256": "96bf0e65d737c30affa5f6393b5e5408248151a2cb2898adc4aa7528a5b62374"
+}
