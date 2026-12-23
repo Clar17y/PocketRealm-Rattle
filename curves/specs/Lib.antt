@@ -1,0 +1,93 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌^◌
+from native.Bool use ltb, eqb
+from std.Bool use cond
+from RattleIeee.Float use Float
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use to_bits, from_bits
+use Rattle.accuracy.specs as H
+use Rattle.exploration.specs as E
+use Rattle.power.specs as P
+
+-- NaN and infinity have all eleven exponent bits set.
+abbrev pub finite : ℕ → Float → Float
+finite raw fallback =
+    let magnitude = raw % (2 ^ 63) in
+    cond (eqb magnitude 0) (H.fp 0)
+        (cond (ltb magnitude 0x7ff0000000000000) (from_bits raw) fallback)
+
+abbrev pub safe_hit : ℕ → Float
+safe_hit h = finite h (H.fp 1)
+
+abbrev pub safe_avoid : ℕ → Float
+safe_avoid a = finite a (H.fp 0)
+
+abbrev pub normalized_hit : ℕ → ℕ
+normalized_hit h = to_bits (H.hit (safe_hit h))
+
+abbrev pub normalized_avoid : ℕ → ℕ
+normalized_avoid a = to_bits (H.avoid (safe_avoid a))
+
+abbrev pub powered : Float → Float → Float
+powered base exponent = P.evaluate (to_bits base) (to_bits exponent)
+
+abbrev pub chance : ℕ → ℕ → ℕ → Float
+chance mode h a =
+    H.chance mode (powered (H.ratio mode (safe_hit h) (safe_avoid a)) (H.exponent mode))
+
+abbrev pub chosen : ℕ → ℕ → ℕ → ℕ
+chosen supplied draw generated = cond (eqb supplied 0) generated draw
+
+abbrev pub used : ℕ → ℕ
+used supplied = cond (eqb supplied 0) 1 0
+
+abbrev pub roll : ℕ → ℕ → ℕ → Float
+roll supplied draw generated =
+    H.roll (finite (chosen supplied draw generated) (H.fp 0))
+
+abbrev pub hit : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+hit mode h a supplied draw generated =
+    H.landed (chance mode h a) (roll supplied draw generated)
+
+abbrev pub cumulative : ℕ → Float → Float
+cumulative turns p =
+    let kind = E.branch turns p in
+    let value = cond (eqb kind 2) (powered (E.complement p) (E.fp turns)) (E.fp 0) in
+    E.probability kind value
+
+abbrev pub factor : ℕ → Float → Float
+factor present f = cond (eqb present 0) (E.fp 1) f
+
+abbrev pub option_factor : ℕ → ℕ → Float → Float
+option_factor numeric present f =
+    cond (eqb numeric 0) (factor present f) (E.fp 1)
+
+abbrev pub selected_cache : ℕ → ℕ → ℕ → ℕ
+selected_cache numeric object_flag legacy_flag = cond (eqb numeric 0) object_flag legacy_flag
+
+abbrev pub cache_value : ℕ → Float → Float → Float
+cache_value numeric object_value legacy_value = cond (eqb numeric 0) object_value legacy_value
+
+abbrev pub ambush_rate : ℕ → Float → Float
+ambush_rate spawn_present spawn = E.ambush (factor spawn_present spawn)
+
+abbrev pub site_rate : ℕ → ℕ → Float → ℕ → Float → Float
+site_rate numeric sp spawn present site =
+    E.site (factor sp spawn) (option_factor numeric present site)
+
+abbrev pub resource_rate : ℕ → ℕ → Float → Float
+resource_rate numeric present resource = E.resource (option_factor numeric present resource)
+
+abbrev pub cache_rate : ℕ → ℕ → Float → ℕ → Float → Float
+cache_rate numeric present cache legacy_present legacy =
+    E.cache (selected_cache numeric present legacy_present) (cache_value numeric cache legacy)
+
+abbrev pub exit_rate : Float → Float
+exit_rate x = E.scaled_exit x (E.fp 0)
+
+abbrev pub as_bits : Float → ℕ
+as_bits = to_bits
+
+abbrev pub expected : ℕ → Float → ℕ
+expected turns rate = to_bits (E.expected turns rate)
+
+abbrev pub cumulative_bits : ℕ → Float → ℕ
+cumulative_bits turns rate = to_bits (cumulative turns rate)
