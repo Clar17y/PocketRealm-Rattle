@@ -1,0 +1,4009 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "trees": {
+    "apps": "ce866964e1a05f96ca050c90c545c6f72b0024c7",
+    "packages": "689b438eff99d08f948d2b6f95b3d2f6cdf5e94a"
+  },
+  "counts": {
+    "handlers_total": 278,
+    "surfaces": {
+      "api_services": 165,
+      "api_routes": 56,
+      "api_socket": 3,
+      "web_pages": 48,
+      "screen_modules": 57,
+      "shared": 44,
+      "database": 15,
+      "engine": 47,
+      "unassigned": 322
+    },
+    "non_test_ts_total": 757,
+    "excluded": {
+      "tests": 370,
+      "ambient_generated": 3,
+      "non_ts_assets": 647
+    },
+    "tracked_total": 1777,
+    "mounts_total": 38,
+    "mounts_by_kind": {
+      "api_v1": 36,
+      "unprefixed": 1,
+      "webhook": 1
+    },
+    "route_ambiguities": 4,
+    "models_total": 87,
+    "enums_total": 2,
+    "screen_cases_total": 27,
+    "wiki_pages_total": 36
+  },
+  "mounts": [
+    {
+      "mount": "/",
+      "kind": "unprefixed",
+      "router": "healthRouter",
+      "source": "apps/api/src/routes/health.ts"
+    },
+    {
+      "mount": "/api/v1/premium/webhook",
+      "kind": "webhook",
+      "router": "premiumWebhookRouter",
+      "source": "apps/api/src/routes/premiumWebhook.ts"
+    },
+    {
+      "mount": "/api/v1/auth",
+      "kind": "api_v1",
+      "router": "authRouter",
+      "source": "apps/api/src/routes/auth.ts"
+    },
+    {
+      "mount": "/api/v1/game",
+      "kind": "api_v1",
+      "router": "gameRouter",
+      "source": "apps/api/src/routes/game.ts"
+    },
+    {
+      "mount": "/api/v1/turns",
+      "kind": "api_v1",
+      "router": "turnsRouter",
+      "source": "apps/api/src/routes/turns.ts"
+    },
+    {
+      "mount": "/api/v1/player",
+      "kind": "api_v1",
+      "router": "playerRouter",
+      "source": "apps/api/src/routes/player.ts"
+    },
+    {
+      "mount": "/api/v1/exploration",
+      "kind": "api_v1",
+      "router": "explorationRouter",
+      "source": "apps/api/src/routes/exploration.ts"
+    },
+    {
+      "mount": "/api/v1/zones",
+      "kind": "api_v1",
+      "router": "zonesRouter",
+      "source": "apps/api/src/routes/zones.ts"
+    },
+    {
+      "mount": "/api/v1/combat",
+      "kind": "api_v1",
+      "router": "combatRouter",
+      "source": "apps/api/src/routes/combat/index.ts"
+    },
+    {
+      "mount": "/api/v1/inventory",
+      "kind": "api_v1",
+      "router": "inventoryRouter",
+      "source": "apps/api/src/routes/inventory.ts"
+    },
+    {
+      "mount": "/api/v1/equipment",
+      "kind": "api_v1",
+      "router": "equipmentRouter",
+      "source": "apps/api/src/routes/equipment.ts"
+    },
+    {
+      "mount": "/api/v1/gathering",
+      "kind": "api_v1",
+      "router": "gatheringRouter",
+      "source": "apps/api/src/routes/gathering.ts"
+    },
+    {
+      "mount": "/api/v1/crafting",
+      "kind": "api_v1",
+      "router": "craftingRouter",
+      "source": "apps/api/src/routes/crafting.ts"
+    },
+    {
+      "mount": "/api/v1/bestiary",
+      "kind": "api_v1",
+      "router": "bestiaryRouter",
+      "source": "apps/api/src/routes/bestiary.ts"
+    },
+    {
+      "mount": "/api/v1/hp",
+      "kind": "api_v1",
+      "router": "hpRouter",
+      "source": "apps/api/src/routes/hp.ts"
+    },
+    {
+      "mount": "/api/v1/resources",
+      "kind": "api_v1",
+      "router": "resourcesRouter",
+      "source": "apps/api/src/routes/resources.ts"
+    },
+    {
+      "mount": "/api/v1/chat",
+      "kind": "api_v1",
+      "router": "chatRouter",
+      "source": "apps/api/src/routes/chat.ts"
+    },
+    {
+      "mount": "/api/v1/pvp",
+      "kind": "api_v1",
+      "router": "pvpRouter",
+      "source": "apps/api/src/routes/pvp.ts"
+    },
+    {
+      "mount": "/api/v1/events",
+      "kind": "api_v1",
+      "router": "worldEventsRouter",
+      "source": "apps/api/src/routes/worldEvents.ts"
+    },
+    {
+      "mount": "/api/v1/boss",
+      "kind": "api_v1",
+      "router": "bossRouter",
+      "source": "apps/api/src/routes/boss.ts"
+    },
+    {
+      "mount": "/api/v1/achievements",
+      "kind": "api_v1",
+      "router": "achievementsRouter",
+      "source": "apps/api/src/routes/achievements.ts"
+    },
+    {
+      "mount": "/api/v1/leaderboard",
+      "kind": "api_v1",
+      "router": "leaderboardRouter",
+      "source": "apps/api/src/routes/leaderboard.ts"
+    },
+    {
+      "mount": "/api/v1/seasons",
+      "kind": "api_v1",
+      "router": "seasonsRouter",
+      "source": "apps/api/src/routes/seasons.ts"
+    },
+    {
+      "mount": "/api/v1/guild",
+      "kind": "api_v1",
+      "router": "guildRouter",
+      "source": "apps/api/src/routes/guild.ts"
+    },
+    {
+      "mount": "/api/v1/admin",
+      "kind": "api_v1",
+      "router": "adminRouter",
+      "source": "apps/api/src/routes/admin.ts"
+    },
+    {
+      "mount": "/api/v1/templates",
+      "kind": "api_v1",
+      "router": "templatesRouter",
+      "source": "apps/api/src/routes/templates.ts"
+    },
+    {
+      "mount": "/api/v1/skillpoints",
+      "kind": "api_v1",
+      "router": "skillPointsRouter",
+      "source": "apps/api/src/routes/skillpoints.ts"
+    },
+    {
+      "mount": "/api/v1/casino",
+      "kind": "api_v1",
+      "router": "casinoRouter",
+      "source": "apps/api/src/routes/casino.ts"
+    },
+    {
+      "mount": "/api/v1/training",
+      "kind": "api_v1",
+      "router": "trainingRouter",
+      "source": "apps/api/src/routes/training.ts"
+    },
+    {
+      "mount": "/api/v1/quests",
+      "kind": "api_v1",
+      "router": "questsRouter",
+      "source": "apps/api/src/routes/quests.ts"
+    },
+    {
+      "mount": "/api/v1/expedition",
+      "kind": "api_v1",
+      "router": "expeditionRouter",
+      "source": "apps/api/src/routes/expedition.ts"
+    },
+    {
+      "mount": "/api/v1/shop",
+      "kind": "api_v1",
+      "router": "shopRouter",
+      "source": "apps/api/src/routes/shop.ts"
+    },
+    {
+      "mount": "/api/v1/vex",
+      "kind": "api_v1",
+      "router": "vexRouter",
+      "source": "apps/api/src/routes/vex.ts"
+    },
+    {
+      "mount": "/api/v1/friends",
+      "kind": "api_v1",
+      "router": "friendsRouter",
+      "source": "apps/api/src/routes/friends.ts"
+    },
+    {
+      "mount": "/api/v1/notifications",
+      "kind": "api_v1",
+      "router": "notificationsRouter",
+      "source": "apps/api/src/routes/notifications.ts"
+    },
+    {
+      "mount": "/api/v1/premium",
+      "kind": "api_v1",
+      "router": "premiumRouter",
+      "source": "apps/api/src/routes/premium.ts"
+    },
+    {
+      "mount": "/api/v1/support",
+      "kind": "api_v1",
+      "router": "supportRouter",
+      "source": "apps/api/src/routes/support.ts"
+    },
+    {
+      "mount": "/api/v1/discord",
+      "kind": "api_v1",
+      "router": "discordRouter",
+      "source": "apps/api/src/routes/discord.ts"
+    }
+  ],
+  "handlers": {
+    "DELETE /api/v1/discord/link": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      174
+    ],
+    "DELETE /api/v1/friends/:id": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      98
+    ],
+    "DELETE /api/v1/friends/block/:id": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      129
+    ],
+    "DELETE /api/v1/friends/mail/:id": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      176
+    ],
+    "DELETE /api/v1/guild/:id": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      95
+    ],
+    "DELETE /api/v1/inventory/:id": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      84
+    ],
+    "DELETE /api/v1/notifications/unsubscribe": [
+      "/api/v1/notifications",
+      "apps/api/src/routes/notifications.ts",
+      26
+    ],
+    "DELETE /api/v1/templates/:id": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      91
+    ],
+    "GET /api/v1/achievements": [
+      "/api/v1/achievements",
+      "apps/api/src/routes/achievements.ts",
+      21
+    ],
+    "GET /api/v1/achievements/title": [
+      "/api/v1/achievements",
+      "apps/api/src/routes/achievements.ts",
+      43
+    ],
+    "GET /api/v1/achievements/unclaimed-count": [
+      "/api/v1/achievements",
+      "apps/api/src/routes/achievements.ts",
+      28
+    ],
+    "GET /api/v1/admin/analytics/balance": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/diagnostics.ts",
+      30
+    ],
+    "GET /api/v1/admin/analytics/latency": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/diagnostics.ts",
+      36
+    ],
+    "GET /api/v1/admin/analytics/latency/actions": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/diagnostics.ts",
+      42
+    ],
+    "GET /api/v1/admin/events/active": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      30
+    ],
+    "GET /api/v1/admin/events/templates": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      26
+    ],
+    "GET /api/v1/admin/items/templates": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/items.ts",
+      13
+    ],
+    "GET /api/v1/admin/mob-families": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      46
+    ],
+    "GET /api/v1/admin/mobs": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      57
+    ],
+    "GET /api/v1/admin/premium/purchases/:playerId": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      80
+    ],
+    "GET /api/v1/admin/resource-nodes": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      64
+    ],
+    "GET /api/v1/admin/scheduler-status": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/diagnostics.ts",
+      25
+    ],
+    "GET /api/v1/admin/seasons": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      23
+    ],
+    "GET /api/v1/admin/zones": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      30
+    ],
+    "GET /api/v1/auth/characters": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      43
+    ],
+    "GET /api/v1/auth/season-archives": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      47
+    ],
+    "GET /api/v1/bestiary": [
+      "/api/v1/bestiary",
+      "apps/api/src/routes/bestiary.ts",
+      29
+    ],
+    "GET /api/v1/bestiary/bosses": [
+      "/api/v1/bestiary",
+      "apps/api/src/routes/bestiary.ts",
+      164
+    ],
+    "GET /api/v1/bestiary/expeditions": [
+      "/api/v1/bestiary",
+      "apps/api/src/routes/bestiary.ts",
+      158
+    ],
+    "GET /api/v1/boss/:id": [
+      "/api/v1/boss",
+      "apps/api/src/routes/boss.ts",
+      153
+    ],
+    "GET /api/v1/boss/:id/round/:num": [
+      "/api/v1/boss",
+      "apps/api/src/routes/boss.ts",
+      259
+    ],
+    "GET /api/v1/boss/active": [
+      "/api/v1/boss",
+      "apps/api/src/routes/boss.ts",
+      91
+    ],
+    "GET /api/v1/boss/history": [
+      "/api/v1/boss",
+      "apps/api/src/routes/boss.ts",
+      133
+    ],
+    "GET /api/v1/casino/roulette/history": [
+      "/api/v1/casino",
+      "apps/api/src/routes/casino.ts",
+      77
+    ],
+    "GET /api/v1/casino/roulette/round": [
+      "/api/v1/casino",
+      "apps/api/src/routes/casino.ts",
+      54
+    ],
+    "GET /api/v1/casino/roulette/stats": [
+      "/api/v1/casino",
+      "apps/api/src/routes/casino.ts",
+      82
+    ],
+    "GET /api/v1/chat/activity/npc-reaction": [
+      "/api/v1/chat",
+      "apps/api/src/routes/chat.ts",
+      40
+    ],
+    "GET /api/v1/chat/history": [
+      "/api/v1/chat",
+      "apps/api/src/routes/chat.ts",
+      23
+    ],
+    "GET /api/v1/combat/logs": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/logs.ts",
+      61
+    ],
+    "GET /api/v1/combat/logs/:id": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/logs.ts",
+      303
+    ],
+    "GET /api/v1/combat/logs/:id/fights": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/logs.ts",
+      236
+    ],
+    "GET /api/v1/combat/sites": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      78
+    ],
+    "GET /api/v1/crafting/recipes": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/recipes.ts",
+      14
+    ],
+    "GET /api/v1/discord/duels/:duelId/replay": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      217
+    ],
+    "GET /api/v1/discord/items/lookup": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      277
+    ],
+    "GET /api/v1/discord/link": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      168
+    ],
+    "GET /api/v1/discord/links/unsynced": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      180
+    ],
+    "GET /api/v1/discord/mobs/lookup": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      284
+    ],
+    "GET /api/v1/discord/notifications/pending": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      409
+    ],
+    "GET /api/v1/discord/notifications/preferences": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      395
+    ],
+    "GET /api/v1/discord/resources/lookup": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      291
+    ],
+    "GET /api/v1/discord/support/tickets/:publicId/action-context": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      366
+    ],
+    "GET /api/v1/discord/support/tickets/unposted": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      337
+    ],
+    "GET /api/v1/discord/users/:discordUserId/profile": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      225
+    ],
+    "GET /api/v1/discord/users/:discordUserId/rank/:category": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      258
+    ],
+    "GET /api/v1/discord/users/:discordUserId/skills": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      247
+    ],
+    "GET /api/v1/discord/users/:discordUserId/turns": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      236
+    ],
+    "GET /api/v1/discord/wiki/search": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      270
+    ],
+    "GET /api/v1/events": [
+      "/api/v1/events",
+      "apps/api/src/routes/worldEvents.ts",
+      23
+    ],
+    "GET /api/v1/events/:id": [
+      "/api/v1/events",
+      "apps/api/src/routes/worldEvents.ts",
+      49
+    ],
+    "GET /api/v1/events/zone/:zoneId": [
+      "/api/v1/events",
+      "apps/api/src/routes/worldEvents.ts",
+      37
+    ],
+    "GET /api/v1/expedition/:id": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      152
+    ],
+    "GET /api/v1/expedition/active": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      51
+    ],
+    "GET /api/v1/expedition/cooldowns": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      37
+    ],
+    "GET /api/v1/expedition/history": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      74
+    ],
+    "GET /api/v1/expedition/shop": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      134
+    ],
+    "GET /api/v1/exploration/estimate": [
+      "/api/v1/exploration",
+      "apps/api/src/routes/exploration/estimate.ts",
+      18
+    ],
+    "GET /api/v1/friends": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      92
+    ],
+    "GET /api/v1/friends/:id/profile": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      104
+    ],
+    "GET /api/v1/friends/block": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      135
+    ],
+    "GET /api/v1/friends/mail/:id": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      170
+    ],
+    "GET /api/v1/friends/mail/inbox": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      150
+    ],
+    "GET /api/v1/friends/mail/sent": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      157
+    ],
+    "GET /api/v1/friends/mail/unread-count": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      164
+    ],
+    "GET /api/v1/friends/requests/incoming": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      66
+    ],
+    "GET /api/v1/friends/requests/outgoing": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      72
+    ],
+    "GET /api/v1/game/bootstrap": [
+      "/api/v1/game",
+      "apps/api/src/routes/game.ts",
+      10
+    ],
+    "GET /api/v1/gathering/nodes": [
+      "/api/v1/gathering",
+      "apps/api/src/routes/gathering.ts",
+      12
+    ],
+    "GET /api/v1/guild": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      69
+    ],
+    "GET /api/v1/guild/:id": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      82
+    ],
+    "GET /api/v1/guild/:id/contracts": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      202
+    ],
+    "GET /api/v1/guild/:id/log": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      165
+    ],
+    "GET /api/v1/guild/:id/projects": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      225
+    ],
+    "GET /api/v1/guild/:id/requests": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      119
+    ],
+    "GET /api/v1/guild/:id/specialization": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      271
+    ],
+    "GET /api/v1/guild/:id/upgrades": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      183
+    ],
+    "GET /api/v1/guild/search": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      75
+    ],
+    "GET /api/v1/hp": [
+      "/api/v1/hp",
+      "apps/api/src/routes/hp.ts",
+      22
+    ],
+    "GET /api/v1/hp/rest/estimate": [
+      "/api/v1/hp",
+      "apps/api/src/routes/hp.ts",
+      107
+    ],
+    "GET /api/v1/inventory": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      28
+    ],
+    "GET /api/v1/inventory/loot/:sessionId": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      489
+    ],
+    "GET /api/v1/inventory/stash": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      363
+    ],
+    "GET /api/v1/leaderboard/:category": [
+      "/api/v1/leaderboard",
+      "apps/api/src/routes/leaderboard.ts",
+      72
+    ],
+    "GET /api/v1/leaderboard/categories": [
+      "/api/v1/leaderboard",
+      "apps/api/src/routes/leaderboard.ts",
+      17
+    ],
+    "GET /api/v1/leaderboard/crowns": [
+      "/api/v1/leaderboard",
+      "apps/api/src/routes/leaderboard.ts",
+      58
+    ],
+    "GET /api/v1/leaderboard/public-summary": [
+      "/api/v1/leaderboard",
+      "apps/api/src/routes/leaderboard.ts",
+      11
+    ],
+    "GET /api/v1/notifications/status": [
+      "/api/v1/notifications",
+      "apps/api/src/routes/notifications.ts",
+      33
+    ],
+    "GET /api/v1/player": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      28
+    ],
+    "GET /api/v1/player/attributes": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      145
+    ],
+    "GET /api/v1/player/buffs": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      334
+    ],
+    "GET /api/v1/player/equipment": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      344
+    ],
+    "GET /api/v1/player/skills": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      111
+    ],
+    "GET /api/v1/premium/purchases": [
+      "/api/v1/premium",
+      "apps/api/src/routes/premium.ts",
+      43
+    ],
+    "GET /api/v1/premium/status": [
+      "/api/v1/premium",
+      "apps/api/src/routes/premium.ts",
+      38
+    ],
+    "GET /api/v1/pvp/history": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      154
+    ],
+    "GET /api/v1/pvp/history/:matchId": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      168
+    ],
+    "GET /api/v1/pvp/ladder": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      57
+    ],
+    "GET /api/v1/pvp/notifications": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      189
+    ],
+    "GET /api/v1/pvp/notifications/count": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      179
+    ],
+    "GET /api/v1/pvp/notifications/scouts": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      225
+    ],
+    "GET /api/v1/pvp/notifications/scouts/count": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      219
+    ],
+    "GET /api/v1/pvp/rating": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      67
+    ],
+    "GET /api/v1/quests": [
+      "/api/v1/quests",
+      "apps/api/src/routes/quests.ts",
+      12
+    ],
+    "GET /api/v1/resources": [
+      "/api/v1/resources",
+      "apps/api/src/routes/resources.ts",
+      19
+    ],
+    "GET /api/v1/resources/estimate": [
+      "/api/v1/resources",
+      "apps/api/src/routes/resources.ts",
+      76
+    ],
+    "GET /api/v1/seasons/:id/hall-of-fame": [
+      "/api/v1/seasons",
+      "apps/api/src/routes/seasons.ts",
+      23
+    ],
+    "GET /api/v1/seasons/active": [
+      "/api/v1/seasons",
+      "apps/api/src/routes/seasons.ts",
+      12
+    ],
+    "GET /api/v1/seasons/archives": [
+      "/api/v1/seasons",
+      "apps/api/src/routes/seasons.ts",
+      17
+    ],
+    "GET /api/v1/shop": [
+      "/api/v1/shop",
+      "apps/api/src/routes/shop.ts",
+      13
+    ],
+    "GET /api/v1/skillpoints": [
+      "/api/v1/skillpoints",
+      "apps/api/src/routes/skillpoints.ts",
+      12
+    ],
+    "GET /api/v1/support/tickets": [
+      "/api/v1/support",
+      "apps/api/src/routes/support.ts",
+      76
+    ],
+    "GET /api/v1/support/tickets/export": [
+      "/api/v1/support",
+      "apps/api/src/routes/support.ts",
+      85
+    ],
+    "GET /api/v1/templates": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      58
+    ],
+    "GET /api/v1/templates/active": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      74
+    ],
+    "GET /api/v1/training/cooldown": [
+      "/api/v1/training",
+      "apps/api/src/routes/training.ts",
+      28
+    ],
+    "GET /api/v1/turns": [
+      "/api/v1/turns",
+      "apps/api/src/routes/turns.ts",
+      15
+    ],
+    "GET /api/v1/vex/exchanges": [
+      "/api/v1/vex",
+      "apps/api/src/routes/vex.ts",
+      21
+    ],
+    "GET /api/v1/zones": [
+      "/api/v1/zones",
+      "apps/api/src/routes/zones.ts",
+      13
+    ],
+    "GET /health": [
+      "/",
+      "apps/api/src/routes/health.ts",
+      40
+    ],
+    "GET /health/live": [
+      "/",
+      "apps/api/src/routes/health.ts",
+      14
+    ],
+    "GET /health/ready": [
+      "/",
+      "apps/api/src/routes/health.ts",
+      22
+    ],
+    "PATCH /api/v1/expedition/:id/heal-target": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      314
+    ],
+    "PATCH /api/v1/expedition/:id/target": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      304
+    ],
+    "PATCH /api/v1/guild/:id": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      88
+    ],
+    "PATCH /api/v1/player/settings": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      209
+    ],
+    "PATCH /api/v1/player/tutorial": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      247
+    ],
+    "PATCH /api/v1/support/tickets/:publicId": [
+      "/api/v1/support",
+      "apps/api/src/routes/support.ts",
+      63
+    ],
+    "PATCH /api/v1/templates/:id": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      81
+    ],
+    "POST /api/v1/achievements/:id/claim": [
+      "/api/v1/achievements",
+      "apps/api/src/routes/achievements.ts",
+      35
+    ],
+    "POST /api/v1/admin/boss/spawn": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      62
+    ],
+    "POST /api/v1/admin/encounter/spawn": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      52
+    ],
+    "POST /api/v1/admin/events/:id/cancel": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      47
+    ],
+    "POST /api/v1/admin/events/spawn": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/events.ts",
+      35
+    ],
+    "POST /api/v1/admin/expedition/fill": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/guild.ts",
+      26
+    ],
+    "POST /api/v1/admin/expedition/reset-cooldowns": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/guild.ts",
+      21
+    ],
+    "POST /api/v1/admin/guild/treasury": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/guild.ts",
+      15
+    ],
+    "POST /api/v1/admin/items/grant": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/items.ts",
+      20
+    ],
+    "POST /api/v1/admin/player/attributes": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      127
+    ],
+    "POST /api/v1/admin/player/level": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      95
+    ],
+    "POST /api/v1/admin/player/xp": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      121
+    ],
+    "POST /api/v1/admin/premium/grant": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      86
+    ],
+    "POST /api/v1/admin/resource-nodes/spawn": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      70
+    ],
+    "POST /api/v1/admin/seasons": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      28
+    ],
+    "POST /api/v1/admin/seasons/:id/activate": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      39
+    ],
+    "POST /api/v1/admin/seasons/:id/bootstrap": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      34
+    ],
+    "POST /api/v1/admin/seasons/:id/end": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      44
+    ],
+    "POST /api/v1/admin/seasons/:id/evaluate-rewards": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      49
+    ],
+    "POST /api/v1/admin/seasons/:id/merge": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/seasons.ts",
+      54
+    ],
+    "POST /api/v1/admin/set-skill-level": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      101
+    ],
+    "POST /api/v1/admin/set-skill-levels": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      111
+    ],
+    "POST /api/v1/admin/tokens/grant": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      133
+    ],
+    "POST /api/v1/admin/turns/grant": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/player.ts",
+      74
+    ],
+    "POST /api/v1/admin/zones/discover-all": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      35
+    ],
+    "POST /api/v1/admin/zones/teleport": [
+      "/api/v1/admin",
+      "apps/api/src/routes/admin/world.ts",
+      40
+    ],
+    "POST /api/v1/auth/change-email": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      79
+    ],
+    "POST /api/v1/auth/change-password": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      83
+    ],
+    "POST /api/v1/auth/forgot-password": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      71
+    ],
+    "POST /api/v1/auth/join-season": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      55
+    ],
+    "POST /api/v1/auth/login": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      35
+    ],
+    "POST /api/v1/auth/logout": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      59
+    ],
+    "POST /api/v1/auth/refresh": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      39
+    ],
+    "POST /api/v1/auth/register": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      31
+    ],
+    "POST /api/v1/auth/resend-verification": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      67
+    ],
+    "POST /api/v1/auth/reset-password": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      75
+    ],
+    "POST /api/v1/auth/switch-player": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      51
+    ],
+    "POST /api/v1/auth/verify-email": [
+      "/api/v1/auth",
+      "apps/api/src/routes/auth.ts",
+      63
+    ],
+    "POST /api/v1/boss/:id/signup": [
+      "/api/v1/boss",
+      "apps/api/src/routes/boss.ts",
+      206
+    ],
+    "POST /api/v1/casino/exchange": [
+      "/api/v1/casino",
+      "apps/api/src/routes/casino.ts",
+      35
+    ],
+    "POST /api/v1/casino/roulette/bet": [
+      "/api/v1/casino",
+      "apps/api/src/routes/casino.ts",
+      59
+    ],
+    "POST /api/v1/combat/sites/:id/abandon": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      347
+    ],
+    "POST /api/v1/combat/sites/:id/auto-resolve": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      371
+    ],
+    "POST /api/v1/combat/sites/:id/round": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      476
+    ],
+    "POST /api/v1/combat/sites/:id/start-room": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      419
+    ],
+    "POST /api/v1/combat/sites/abandon": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/sites.ts",
+      329
+    ],
+    "POST /api/v1/combat/start": [
+      "/api/v1/combat",
+      "apps/api/src/routes/combat/start.ts",
+      12
+    ],
+    "POST /api/v1/crafting/craft": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/craft.ts",
+      13
+    ],
+    "POST /api/v1/crafting/forge/reroll": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/forge.ts",
+      310
+    ],
+    "POST /api/v1/crafting/forge/upgrade": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/forge.ts",
+      45
+    ],
+    "POST /api/v1/crafting/salvage": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/salvage.ts",
+      32
+    ],
+    "POST /api/v1/crafting/salvage/batch": [
+      "/api/v1/crafting",
+      "apps/api/src/routes/crafting/salvage.ts",
+      204
+    ],
+    "POST /api/v1/discord/duels": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      194
+    ],
+    "POST /api/v1/discord/duels/:duelId/message": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      201
+    ],
+    "POST /api/v1/discord/duels/:duelId/resolve": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      209
+    ],
+    "POST /api/v1/discord/link": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      150
+    ],
+    "POST /api/v1/discord/link-codes": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      143
+    ],
+    "POST /api/v1/discord/links/:id/synced": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      187
+    ],
+    "POST /api/v1/discord/notifications/ack": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      416
+    ],
+    "POST /api/v1/discord/notifications/preferences": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      402
+    ],
+    "POST /api/v1/discord/reports": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      319
+    ],
+    "POST /api/v1/discord/support/tickets/:publicId/archive-thread": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      384
+    ],
+    "POST /api/v1/discord/support/tickets/:publicId/status": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      373
+    ],
+    "POST /api/v1/discord/support/tickets/:publicId/thread": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      355
+    ],
+    "POST /api/v1/discord/support/tickets/:publicId/triage-message": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      344
+    ],
+    "POST /api/v1/discord/xp/adjustments": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      305
+    ],
+    "POST /api/v1/discord/xp/messages": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      298
+    ],
+    "POST /api/v1/discord/xp/role-sync": [
+      "/api/v1/discord",
+      "apps/api/src/routes/discord.ts",
+      312
+    ],
+    "POST /api/v1/equipment/equip": [
+      "/api/v1/equipment",
+      "apps/api/src/routes/equipment.ts",
+      37
+    ],
+    "POST /api/v1/equipment/init": [
+      "/api/v1/equipment",
+      "apps/api/src/routes/equipment.ts",
+      126
+    ],
+    "POST /api/v1/equipment/unequip": [
+      "/api/v1/equipment",
+      "apps/api/src/routes/equipment.ts",
+      87
+    ],
+    "POST /api/v1/expedition/:id/abandon": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      295
+    ],
+    "POST /api/v1/expedition/:id/auto-resolve": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      260
+    ],
+    "POST /api/v1/expedition/:id/force-round": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      216
+    ],
+    "POST /api/v1/expedition/:id/force-start": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      209
+    ],
+    "POST /api/v1/expedition/:id/recover": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      322
+    ],
+    "POST /api/v1/expedition/:id/signup": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      200
+    ],
+    "POST /api/v1/expedition/launch": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      193
+    ],
+    "POST /api/v1/expedition/shop/purchase": [
+      "/api/v1/expedition",
+      "apps/api/src/routes/expedition.ts",
+      143
+    ],
+    "POST /api/v1/exploration/start": [
+      "/api/v1/exploration",
+      "apps/api/src/routes/exploration/start.ts",
+      11
+    ],
+    "POST /api/v1/friends/:id/spar": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      112
+    ],
+    "POST /api/v1/friends/block": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      122
+    ],
+    "POST /api/v1/friends/mail": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      143
+    ],
+    "POST /api/v1/friends/request": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      52
+    ],
+    "POST /api/v1/friends/request/search": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      59
+    ],
+    "POST /api/v1/friends/requests/:id/accept": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      78
+    ],
+    "POST /api/v1/friends/requests/:id/decline": [
+      "/api/v1/friends",
+      "apps/api/src/routes/friends.ts",
+      84
+    ],
+    "POST /api/v1/gathering/mine": [
+      "/api/v1/gathering",
+      "apps/api/src/routes/gathering.ts",
+      18
+    ],
+    "POST /api/v1/guild": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      62
+    ],
+    "POST /api/v1/guild/:id/demote": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      151
+    ],
+    "POST /api/v1/guild/:id/join": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      101
+    ],
+    "POST /api/v1/guild/:id/kick": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      137
+    ],
+    "POST /api/v1/guild/:id/leave": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      107
+    ],
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/materials": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      256
+    ],
+    "POST /api/v1/guild/:id/projects/:projectId/contribute/turns": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      240
+    ],
+    "POST /api/v1/guild/:id/projects/start": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      233
+    ],
+    "POST /api/v1/guild/:id/promote": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      144
+    ],
+    "POST /api/v1/guild/:id/request": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      113
+    ],
+    "POST /api/v1/guild/:id/requests/:requestId/accept": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      125
+    ],
+    "POST /api/v1/guild/:id/requests/:requestId/reject": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      131
+    ],
+    "POST /api/v1/guild/:id/specialization/respec": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      285
+    ],
+    "POST /api/v1/guild/:id/specialization/select": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      278
+    ],
+    "POST /api/v1/guild/:id/transfer": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      158
+    ],
+    "POST /api/v1/guild/:id/upgrades/activate": [
+      "/api/v1/guild",
+      "apps/api/src/routes/guild.ts",
+      193
+    ],
+    "POST /api/v1/hp/recover": [
+      "/api/v1/hp",
+      "apps/api/src/routes/hp.ts",
+      71
+    ],
+    "POST /api/v1/hp/rest": [
+      "/api/v1/hp",
+      "apps/api/src/routes/hp.ts",
+      36
+    ],
+    "POST /api/v1/inventory/loot/claim": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      505
+    ],
+    "POST /api/v1/inventory/repair": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      140
+    ],
+    "POST /api/v1/inventory/repair-equipped": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      235
+    ],
+    "POST /api/v1/inventory/sell": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      313
+    ],
+    "POST /api/v1/inventory/sell/bulk": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      341
+    ],
+    "POST /api/v1/inventory/stash/deposit": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      374
+    ],
+    "POST /api/v1/inventory/stash/deposit/batch": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      407
+    ],
+    "POST /api/v1/inventory/stash/withdraw": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      426
+    ],
+    "POST /api/v1/inventory/stash/withdraw/batch": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      465
+    ],
+    "POST /api/v1/inventory/use": [
+      "/api/v1/inventory",
+      "apps/api/src/routes/inventory.ts",
+      279
+    ],
+    "POST /api/v1/notifications/subscribe": [
+      "/api/v1/notifications",
+      "apps/api/src/routes/notifications.ts",
+      19
+    ],
+    "POST /api/v1/player/attributes": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      162
+    ],
+    "POST /api/v1/player/starter-weapon": [
+      "/api/v1/player",
+      "apps/api/src/routes/player.ts",
+      292
+    ],
+    "POST /api/v1/premium/checkout": [
+      "/api/v1/premium",
+      "apps/api/src/routes/premium.ts",
+      16
+    ],
+    "POST /api/v1/premium/confirm": [
+      "/api/v1/premium",
+      "apps/api/src/routes/premium.ts",
+      28
+    ],
+    "POST /api/v1/premium/webhook/stripe": [
+      "/api/v1/premium/webhook",
+      "apps/api/src/routes/premiumWebhook.ts",
+      72
+    ],
+    "POST /api/v1/pvp/challenge": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      106
+    ],
+    "POST /api/v1/pvp/notifications/read": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      208
+    ],
+    "POST /api/v1/pvp/notifications/scouts/read": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      235
+    ],
+    "POST /api/v1/pvp/scout": [
+      "/api/v1/pvp",
+      "apps/api/src/routes/pvp.ts",
+      84
+    ],
+    "POST /api/v1/quests/:id/claim": [
+      "/api/v1/quests",
+      "apps/api/src/routes/quests.ts",
+      40
+    ],
+    "POST /api/v1/quests/:id/reroll": [
+      "/api/v1/quests",
+      "apps/api/src/routes/quests.ts",
+      32
+    ],
+    "POST /api/v1/quests/bonus": [
+      "/api/v1/quests",
+      "apps/api/src/routes/quests.ts",
+      22
+    ],
+    "POST /api/v1/resources/rest": [
+      "/api/v1/resources",
+      "apps/api/src/routes/resources.ts",
+      34
+    ],
+    "POST /api/v1/shop/purchase/:itemId": [
+      "/api/v1/shop",
+      "apps/api/src/routes/shop.ts",
+      30
+    ],
+    "POST /api/v1/skillpoints/allocate": [
+      "/api/v1/skillpoints",
+      "apps/api/src/routes/skillpoints.ts",
+      26
+    ],
+    "POST /api/v1/skillpoints/respec": [
+      "/api/v1/skillpoints",
+      "apps/api/src/routes/skillpoints.ts",
+      34
+    ],
+    "POST /api/v1/support/tickets": [
+      "/api/v1/support",
+      "apps/api/src/routes/support.ts",
+      42
+    ],
+    "POST /api/v1/templates": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      65
+    ],
+    "POST /api/v1/templates/:id/activate": [
+      "/api/v1/templates",
+      "apps/api/src/routes/templates.ts",
+      99
+    ],
+    "POST /api/v1/training/fight": [
+      "/api/v1/training",
+      "apps/api/src/routes/training.ts",
+      18
+    ],
+    "POST /api/v1/vex/exchanges/:exchangeKey/purchase": [
+      "/api/v1/vex",
+      "apps/api/src/routes/vex.ts",
+      26
+    ],
+    "POST /api/v1/zones/travel": [
+      "/api/v1/zones",
+      "apps/api/src/routes/zones.ts",
+      19
+    ],
+    "PUT /api/v1/achievements/title": [
+      "/api/v1/achievements",
+      "apps/api/src/routes/achievements.ts",
+      53
+    ]
+  },
+  "route_ambiguities": [
+    {
+      "kind": "dual_file_and_index",
+      "mount": "/api/v1/exploration",
+      "router": "explorationRouter",
+      "resolved": "apps/api/src/routes/exploration.ts",
+      "directory_index": "apps/api/src/routes/exploration/index.ts"
+    },
+    {
+      "kind": "dual_file_and_index",
+      "mount": "/api/v1/crafting",
+      "router": "craftingRouter",
+      "resolved": "apps/api/src/routes/crafting.ts",
+      "directory_index": "apps/api/src/routes/crafting/index.ts"
+    },
+    {
+      "kind": "index_not_directly_mounted",
+      "source": "apps/api/src/routes/crafting/index.ts"
+    },
+    {
+      "kind": "index_not_directly_mounted",
+      "source": "apps/api/src/routes/exploration/index.ts"
+    }
+  ],
+  "models": [
+    "Account",
+    "Player",
+    "RefreshToken",
+    "EmailVerificationToken",
+    "PasswordResetToken",
+    "PremiumPurchase",
+    "Season",
+    "SeasonArchive",
+    "HallOfFameEntry",
+    "SeasonRewardTier",
+    "TurnBank",
+    "PlayerSkill",
+    "PlayerEquipment",
+    "ItemTemplate",
+    "Item",
+    "ItemAugment",
+    "Zone",
+    "ZoneConnection",
+    "PlayerZoneDiscovery",
+    "PlayerZoneExploration",
+    "MobTemplate",
+    "DropTable",
+    "PlayerBestiary",
+    "PlayerBestiaryPrefix",
+    "PlayerExpeditionBestiary",
+    "ResourceNode",
+    "PlayerResourceNode",
+    "CraftingRecipe",
+    "ActivityLog",
+    "MobFamily",
+    "MobFamilyMember",
+    "ZoneMobFamily",
+    "EncounterSite",
+    "PlayerRecipe",
+    "ChestDropTable",
+    "ChatMessage",
+    "ChatActivity",
+    "PlayerNpcActivityReaction",
+    "PvpRating",
+    "PvpMatch",
+    "PvpCooldown",
+    "WorldEvent",
+    "BossEncounter",
+    "BossParticipant",
+    "PlayerBossRotation",
+    "PersistedMob",
+    "PlayerStats",
+    "PlayerAchievement",
+    "PlayerCrown",
+    "Guild",
+    "GuildMember",
+    "GuildUpgrade",
+    "GuildProject",
+    "GuildProjectContribution",
+    "GuildContract",
+    "GuildLog",
+    "GuildJoinRequest",
+    "GuildExpedition",
+    "GuildExpeditionMember",
+    "ExpeditionCooldown",
+    "Friendship",
+    "PlayerBlock",
+    "FriendMail",
+    "SupportTicket",
+    "SupportTicketEvent",
+    "DiscordAccountLink",
+    "DiscordLinkCode",
+    "DiscordCommunityProfile",
+    "DiscordXpEvent",
+    "DiscordDuel",
+    "SupportTicketDiscordThread",
+    "DiscordBotAuditEvent",
+    "DiscordNotificationPreference",
+    "DiscordNotificationEvent",
+    "PushSubscription",
+    "ApiLatencySnapshot",
+    "CombatTemplate",
+    "CombatTemplateSlot",
+    "SkillPointAllocation",
+    "PvpScoutLog",
+    "RouletteRound",
+    "RouletteBet",
+    "PlayerQuest",
+    "PlayerQuestState",
+    "ShopItem",
+    "PlayerShopPurchase",
+    "PlayerBuff"
+  ],
+  "enums": [
+    "ConditionType",
+    "ResourceType"
+  ],
+  "screen_cases": [
+    "home",
+    "explore",
+    "inventory",
+    "equipment",
+    "skills",
+    "zones",
+    "bestiary",
+    "crafting",
+    "forge",
+    "gathering",
+    "combat",
+    "arena",
+    "rest",
+    "settings",
+    "worldEvents",
+    "vex",
+    "achievements",
+    "quests",
+    "leaderboard",
+    "guild",
+    "friends",
+    "mail",
+    "templates",
+    "talentTree",
+    "casino",
+    "training",
+    "admin"
+  ],
+  "surfaces": {
+    "api_services": [
+      "apps/api/src/services/achievementService.ts",
+      "apps/api/src/services/activityLogService.ts",
+      "apps/api/src/services/activityWorkerClient.ts",
+      "apps/api/src/services/activityWorkerConfig.ts",
+      "apps/api/src/services/admin/adminAuditService.ts",
+      "apps/api/src/services/admin/apiLatencyAdminService.ts",
+      "apps/api/src/services/admin/diagnosticsAdminService.ts",
+      "apps/api/src/services/admin/eventAdminService.ts",
+      "apps/api/src/services/admin/guildAdminService.ts",
+      "apps/api/src/services/admin/itemAdminService.ts",
+      "apps/api/src/services/admin/playerAdminService.ts",
+      "apps/api/src/services/admin/seasonAdminService.ts",
+      "apps/api/src/services/admin/zoneAdminService.ts",
+      "apps/api/src/services/analyticsService.ts",
+      "apps/api/src/services/apiLatencyMetricsService.ts",
+      "apps/api/src/services/attributesService.ts",
+      "apps/api/src/services/authRouteService.ts",
+      "apps/api/src/services/authService.ts",
+      "apps/api/src/services/authSessionService.ts",
+      "apps/api/src/services/authTokenService.ts",
+      "apps/api/src/services/bestiaryService.ts",
+      "apps/api/src/services/blockService.ts",
+      "apps/api/src/services/bossBestiaryService.ts",
+      "apps/api/src/services/bossEncounter/queries.ts",
+      "apps/api/src/services/bossEncounter/registration.ts",
+      "apps/api/src/services/bossEncounter/resolution.ts",
+      "apps/api/src/services/bossEncounter/shared.ts",
+      "apps/api/src/services/bossEncounterService.ts",
+      "apps/api/src/services/bossLootService.ts",
+      "apps/api/src/services/buffService.ts",
+      "apps/api/src/services/cacheLootService.ts",
+      "apps/api/src/services/cacheService.ts",
+      "apps/api/src/services/casinoService.ts",
+      "apps/api/src/services/chatActivityService.ts",
+      "apps/api/src/services/chatService.ts",
+      "apps/api/src/services/chestService.ts",
+      "apps/api/src/services/combat/helpers.ts",
+      "apps/api/src/services/combat/startRouteService.ts",
+      "apps/api/src/services/combatLogMapper.ts",
+      "apps/api/src/services/combatOrchestrationService.ts",
+      "apps/api/src/services/combatStatsService.ts",
+      "apps/api/src/services/combatTemplateService.ts",
+      "apps/api/src/services/consumableService.ts",
+      "apps/api/src/services/crafting/craftRouteService.ts",
+      "apps/api/src/services/crafting/helpers.ts",
+      "apps/api/src/services/crownCategories.ts",
+      "apps/api/src/services/crownLeaderboardService.ts",
+      "apps/api/src/services/crownService.ts",
+      "apps/api/src/services/discordAccountLinkService.ts",
+      "apps/api/src/services/discordDuelService.ts",
+      "apps/api/src/services/discordLinkedPlayer.ts",
+      "apps/api/src/services/discordLookupMatch.ts",
+      "apps/api/src/services/discordLookupService.ts",
+      "apps/api/src/services/discordNotificationService.ts",
+      "apps/api/src/services/discordProfileService.ts",
+      "apps/api/src/services/discordSchemas.ts",
+      "apps/api/src/services/discordServerSetup.ts",
+      "apps/api/src/services/discordSupportNotifier.ts",
+      "apps/api/src/services/discordSupportThreadService.ts",
+      "apps/api/src/services/discordTurnsCappedSweep.ts",
+      "apps/api/src/services/discordXpService.ts",
+      "apps/api/src/services/dropRollingService.ts",
+      "apps/api/src/services/durabilityService.ts",
+      "apps/api/src/services/eloService.ts",
+      "apps/api/src/services/emailService.ts",
+      "apps/api/src/services/encounterSiteCombatCore.ts",
+      "apps/api/src/services/encounterSiteCombatService.ts",
+      "apps/api/src/services/encounterSiteManualCombat.ts",
+      "apps/api/src/services/encounterSiteMobRoleService.ts",
+      "apps/api/src/services/encounterSiteProgressService.ts",
+      "apps/api/src/services/equipmentService.ts",
+      "apps/api/src/services/eventSchedulerService.ts",
+      "apps/api/src/services/expeditionBestiaryService.ts",
+      "apps/api/src/services/expeditionCombatCache.ts",
+      "apps/api/src/services/expeditionHelpers.ts",
+      "apps/api/src/services/expeditionLockoutService.ts",
+      "apps/api/src/services/expeditionLootService.ts",
+      "apps/api/src/services/expeditionRoundService.ts",
+      "apps/api/src/services/expeditionService.ts",
+      "apps/api/src/services/expeditionShopService.ts",
+      "apps/api/src/services/expeditionTransitionService.ts",
+      "apps/api/src/services/exploration/helpers.ts",
+      "apps/api/src/services/exploration/startRouteService.ts",
+      "apps/api/src/services/explorationOutcome/ambush.ts",
+      "apps/api/src/services/explorationOutcome/types.ts",
+      "apps/api/src/services/explorationOutcomeService.ts",
+      "apps/api/src/services/explorationPersistenceService.ts",
+      "apps/api/src/services/explorationTrackingService.ts",
+      "apps/api/src/services/friendMailService.ts",
+      "apps/api/src/services/friendService.ts",
+      "apps/api/src/services/gameBootstrapService.ts",
+      "apps/api/src/services/gatheringResult.ts",
+      "apps/api/src/services/gatheringRouteService.ts",
+      "apps/api/src/services/guildContractService.ts",
+      "apps/api/src/services/guildMembershipService.ts",
+      "apps/api/src/services/guildProjectService.ts",
+      "apps/api/src/services/guildService.ts",
+      "apps/api/src/services/guildSpecializationService.ts",
+      "apps/api/src/services/guildTaxService.ts",
+      "apps/api/src/services/guildUpgradeService.ts",
+      "apps/api/src/services/healthChecks.ts",
+      "apps/api/src/services/hpService.ts",
+      "apps/api/src/services/inventoryService.ts",
+      "apps/api/src/services/leaderboardKeys.ts",
+      "apps/api/src/services/leaderboardMeta.ts",
+      "apps/api/src/services/leaderboardService.ts",
+      "apps/api/src/services/lockoutService.ts",
+      "apps/api/src/services/lootService.ts",
+      "apps/api/src/services/metricsLogger.ts",
+      "apps/api/src/services/paginatedFindMany.ts",
+      "apps/api/src/services/pendingLootService.ts",
+      "apps/api/src/services/persistedMobService.ts",
+      "apps/api/src/services/playerNotifier.ts",
+      "apps/api/src/services/potionService.ts",
+      "apps/api/src/services/premiumEntitlement.ts",
+      "apps/api/src/services/premiumReconciliation.ts",
+      "apps/api/src/services/premiumService.ts",
+      "apps/api/src/services/progressService.ts",
+      "apps/api/src/services/publicLeaderboardSummaryService.ts",
+      "apps/api/src/services/pushNotificationService.ts",
+      "apps/api/src/services/pvp/challenge.ts",
+      "apps/api/src/services/pvp/history.ts",
+      "apps/api/src/services/pvp/notifications.ts",
+      "apps/api/src/services/pvp/playerRole.ts",
+      "apps/api/src/services/pvp/ratings.ts",
+      "apps/api/src/services/pvp/scouting.ts",
+      "apps/api/src/services/pvpCombatantBuilder.ts",
+      "apps/api/src/services/pvpService.ts",
+      "apps/api/src/services/questService.ts",
+      "apps/api/src/services/questShopService.ts",
+      "apps/api/src/services/realtimeBridge.ts",
+      "apps/api/src/services/repairService.ts",
+      "apps/api/src/services/resourceProspectingService.ts",
+      "apps/api/src/services/resourceService.ts",
+      "apps/api/src/services/roundTimerRegistry.ts",
+      "apps/api/src/services/seasonBootstrapService.ts",
+      "apps/api/src/services/seasonCacheService.ts",
+      "apps/api/src/services/seasonLifecycleService.ts",
+      "apps/api/src/services/seasonMergeService.ts",
+      "apps/api/src/services/seasonPublicService.ts",
+      "apps/api/src/services/seasonRewardService.ts",
+      "apps/api/src/services/sellService.ts",
+      "apps/api/src/services/skillPointService.ts",
+      "apps/api/src/services/sparService.ts",
+      "apps/api/src/services/stashService.ts",
+      "apps/api/src/services/stateUpdateHelpers.ts",
+      "apps/api/src/services/staticDataCacheService.ts",
+      "apps/api/src/services/statsService.ts",
+      "apps/api/src/services/stripeService.ts",
+      "apps/api/src/services/supportTicketRedaction.ts",
+      "apps/api/src/services/supportTicketSchemas.ts",
+      "apps/api/src/services/supportTicketService.ts",
+      "apps/api/src/services/systemMessageService.ts",
+      "apps/api/src/services/trainingService.ts",
+      "apps/api/src/services/turnBankService.ts",
+      "apps/api/src/services/vexExchangeDefinitions.ts",
+      "apps/api/src/services/vexExchangeService.ts",
+      "apps/api/src/services/wikiSearchService.ts",
+      "apps/api/src/services/workerPool.ts",
+      "apps/api/src/services/worldEventService.ts",
+      "apps/api/src/services/xpService.ts",
+      "apps/api/src/services/zoneDiscoveryService.ts",
+      "apps/api/src/services/zoneExplorationService.ts",
+      "apps/api/src/services/zoneRoutesService.ts",
+      "apps/api/src/services/zoneService.ts"
+    ],
+    "api_routes": [
+      "apps/api/src/routes/achievements.ts",
+      "apps/api/src/routes/admin.ts",
+      "apps/api/src/routes/admin/diagnostics.ts",
+      "apps/api/src/routes/admin/events.ts",
+      "apps/api/src/routes/admin/guild.ts",
+      "apps/api/src/routes/admin/items.ts",
+      "apps/api/src/routes/admin/player.ts",
+      "apps/api/src/routes/admin/seasons.ts",
+      "apps/api/src/routes/admin/world.ts",
+      "apps/api/src/routes/auth.ts",
+      "apps/api/src/routes/bestiary.ts",
+      "apps/api/src/routes/boss.ts",
+      "apps/api/src/routes/casino.ts",
+      "apps/api/src/routes/chat.ts",
+      "apps/api/src/routes/combat/index.ts",
+      "apps/api/src/routes/combat/logs.ts",
+      "apps/api/src/routes/combat/sites.ts",
+      "apps/api/src/routes/combat/start.ts",
+      "apps/api/src/routes/crafting.ts",
+      "apps/api/src/routes/crafting/craft.ts",
+      "apps/api/src/routes/crafting/forge.ts",
+      "apps/api/src/routes/crafting/index.ts",
+      "apps/api/src/routes/crafting/recipes.ts",
+      "apps/api/src/routes/crafting/salvage.ts",
+      "apps/api/src/routes/discord.ts",
+      "apps/api/src/routes/equipment.ts",
+      "apps/api/src/routes/expedition.ts",
+      "apps/api/src/routes/exploration.ts",
+      "apps/api/src/routes/exploration/estimate.ts",
+      "apps/api/src/routes/exploration/index.ts",
+      "apps/api/src/routes/exploration/start.ts",
+      "apps/api/src/routes/friends.ts",
+      "apps/api/src/routes/game.ts",
+      "apps/api/src/routes/gathering.ts",
+      "apps/api/src/routes/guild.ts",
+      "apps/api/src/routes/health.ts",
+      "apps/api/src/routes/hp.ts",
+      "apps/api/src/routes/inventory.ts",
+      "apps/api/src/routes/leaderboard.ts",
+      "apps/api/src/routes/notifications.ts",
+      "apps/api/src/routes/player.ts",
+      "apps/api/src/routes/premium.ts",
+      "apps/api/src/routes/premiumWebhook.ts",
+      "apps/api/src/routes/pvp.ts",
+      "apps/api/src/routes/quests.ts",
+      "apps/api/src/routes/resources.ts",
+      "apps/api/src/routes/seasons.ts",
+      "apps/api/src/routes/shop.ts",
+      "apps/api/src/routes/skillpoints.ts",
+      "apps/api/src/routes/support.ts",
+      "apps/api/src/routes/templates.ts",
+      "apps/api/src/routes/training.ts",
+      "apps/api/src/routes/turns.ts",
+      "apps/api/src/routes/vex.ts",
+      "apps/api/src/routes/worldEvents.ts",
+      "apps/api/src/routes/zones.ts"
+    ],
+    "api_socket": [
+      "apps/api/src/socket/chatHandlers.ts",
+      "apps/api/src/socket/index.ts",
+      "apps/api/src/socket/socketAuth.ts"
+    ],
+    "web_pages": [
+      "apps/web/src/app/forgot-password/page.tsx",
+      "apps/web/src/app/game/page.tsx",
+      "apps/web/src/app/global-error.tsx",
+      "apps/web/src/app/layout.tsx",
+      "apps/web/src/app/login/page.tsx",
+      "apps/web/src/app/page.tsx",
+      "apps/web/src/app/rankings/page.tsx",
+      "apps/web/src/app/register/page.tsx",
+      "apps/web/src/app/reset-password/page.tsx",
+      "apps/web/src/app/sw.ts",
+      "apps/web/src/app/verify-email/page.tsx",
+      "apps/web/src/app/wiki/bosses/encounters/page.tsx",
+      "apps/web/src/app/wiki/bosses/expeditions/page.tsx",
+      "apps/web/src/app/wiki/bosses/threat/page.tsx",
+      "apps/web/src/app/wiki/combat/actions/page.tsx",
+      "apps/web/src/app/wiki/combat/buffs-debuffs/page.tsx",
+      "apps/web/src/app/wiki/combat/critical-hits/page.tsx",
+      "apps/web/src/app/wiki/combat/damage/page.tsx",
+      "apps/web/src/app/wiki/combat/defensive-mechanics/page.tsx",
+      "apps/web/src/app/wiki/combat/hit-chance/page.tsx",
+      "apps/web/src/app/wiki/combat/mob-prefixes/page.tsx",
+      "apps/web/src/app/wiki/crafting/crits/page.tsx",
+      "apps/web/src/app/wiki/crafting/gathering/page.tsx",
+      "apps/web/src/app/wiki/crafting/salvage/page.tsx",
+      "apps/web/src/app/wiki/exploration/encounter-sites/page.tsx",
+      "apps/web/src/app/wiki/exploration/mob-roles/page.tsx",
+      "apps/web/src/app/wiki/exploration/mob-tiers/page.tsx",
+      "apps/web/src/app/wiki/exploration/probability/page.tsx",
+      "apps/web/src/app/wiki/exploration/rooms/page.tsx",
+      "apps/web/src/app/wiki/exploration/zones/page.tsx",
+      "apps/web/src/app/wiki/items/drops/page.tsx",
+      "apps/web/src/app/wiki/items/durability/page.tsx",
+      "apps/web/src/app/wiki/items/forge/page.tsx",
+      "apps/web/src/app/wiki/items/inventory/page.tsx",
+      "apps/web/src/app/wiki/items/rarity/page.tsx",
+      "apps/web/src/app/wiki/layout.tsx",
+      "apps/web/src/app/wiki/page.tsx",
+      "apps/web/src/app/wiki/progression/efficiency/page.tsx",
+      "apps/web/src/app/wiki/progression/skill-points/page.tsx",
+      "apps/web/src/app/wiki/progression/xp-leveling/page.tsx",
+      "apps/web/src/app/wiki/pvp/combat/page.tsx",
+      "apps/web/src/app/wiki/pvp/elo/page.tsx",
+      "apps/web/src/app/wiki/resources/flee/page.tsx",
+      "apps/web/src/app/wiki/resources/health/page.tsx",
+      "apps/web/src/app/wiki/resources/mana/page.tsx",
+      "apps/web/src/app/wiki/resources/stamina/page.tsx",
+      "apps/web/src/app/wiki/resources/turns/page.tsx",
+      "apps/web/src/app/~offline/page.tsx"
+    ],
+    "screen_modules": [
+      "apps/web/src/app/game/screens/ArenaScreen.tsx",
+      "apps/web/src/app/game/screens/CombatScreen.tsx",
+      "apps/web/src/components/screens/Achievements.tsx",
+      "apps/web/src/components/screens/AdminScreen.tsx",
+      "apps/web/src/components/screens/Bestiary.tsx",
+      "apps/web/src/components/screens/BossHistory.tsx",
+      "apps/web/src/components/screens/Casino.tsx",
+      "apps/web/src/components/screens/CombatHistory.tsx",
+      "apps/web/src/components/screens/Crafting.tsx",
+      "apps/web/src/components/screens/Dashboard.tsx",
+      "apps/web/src/components/screens/Equipment.tsx",
+      "apps/web/src/components/screens/Exploration.tsx",
+      "apps/web/src/components/screens/Forge.tsx",
+      "apps/web/src/components/screens/FriendsScreen.tsx",
+      "apps/web/src/components/screens/Gathering.tsx",
+      "apps/web/src/components/screens/GuildScreen.tsx",
+      "apps/web/src/components/screens/Inventory.tsx",
+      "apps/web/src/components/screens/Leaderboard.tsx",
+      "apps/web/src/components/screens/MailScreen.tsx",
+      "apps/web/src/components/screens/Quests.tsx",
+      "apps/web/src/components/screens/Rest.tsx",
+      "apps/web/src/components/screens/Settings.tsx",
+      "apps/web/src/components/screens/Skills.tsx",
+      "apps/web/src/components/screens/SupportPocketrealmCard.tsx",
+      "apps/web/src/components/screens/TalentTree.tsx",
+      "apps/web/src/components/screens/Templates.tsx",
+      "apps/web/src/components/screens/TrainingGrounds.tsx",
+      "apps/web/src/components/screens/VexScreen.tsx",
+      "apps/web/src/components/screens/WorldEvents.tsx",
+      "apps/web/src/components/screens/ZoneMap.tsx",
+      "apps/web/src/components/screens/admin/AnalyticsTab.tsx",
+      "apps/web/src/components/screens/admin/GuildTab.tsx",
+      "apps/web/src/components/screens/admin/ItemsTab.tsx",
+      "apps/web/src/components/screens/admin/LatencyAnalyticsSection.tsx",
+      "apps/web/src/components/screens/admin/PlayerTab.tsx",
+      "apps/web/src/components/screens/admin/ResourcesTab.tsx",
+      "apps/web/src/components/screens/admin/SeasonsTab.tsx",
+      "apps/web/src/components/screens/admin/StatusMsg.tsx",
+      "apps/web/src/components/screens/admin/SupportTab.tsx",
+      "apps/web/src/components/screens/admin/WorldTab.tsx",
+      "apps/web/src/components/screens/admin/ZonesTab.tsx",
+      "apps/web/src/components/screens/admin/useAdminAction.ts",
+      "apps/web/src/components/screens/casino/CasinoHistoryPanels.tsx",
+      "apps/web/src/components/screens/casino/ChipStackIndicator.tsx",
+      "apps/web/src/components/screens/casino/GoldExchangeCard.tsx",
+      "apps/web/src/components/screens/casino/RouletteBoardCard.tsx",
+      "apps/web/src/components/screens/casino/WinCelebration.tsx",
+      "apps/web/src/components/screens/casino/casinoUtils.ts",
+      "apps/web/src/components/screens/casino/useRouletteRound.ts",
+      "apps/web/src/components/screens/index.ts",
+      "apps/web/src/components/screens/inventory/BackpackPanel.tsx",
+      "apps/web/src/components/screens/inventory/InventoryItemModal.tsx",
+      "apps/web/src/components/screens/inventory/StashPanel.tsx",
+      "apps/web/src/components/screens/inventory/inventory.types.ts",
+      "apps/web/src/components/screens/inventory/runInventoryBatchAction.ts",
+      "apps/web/src/components/screens/inventory/useInventoryBatchModes.ts",
+      "apps/web/src/components/screens/templatePickerActions.ts"
+    ],
+    "shared": [
+      "packages/shared/src/constants/achievementDefinitions.ts",
+      "packages/shared/src/constants/bossTemplateDefinitions.ts",
+      "packages/shared/src/constants/chatActivity.ts",
+      "packages/shared/src/constants/combatActionDefinitions.ts",
+      "packages/shared/src/constants/combatEffectNames.ts",
+      "packages/shared/src/constants/expeditionDefinitions.ts",
+      "packages/shared/src/constants/gameConstants.ts",
+      "packages/shared/src/constants/mobPrefixes.ts",
+      "packages/shared/src/constants/npcDialogue.ts",
+      "packages/shared/src/constants/talentTreeDefinitions.ts",
+      "packages/shared/src/constants/tutorialConstants.ts",
+      "packages/shared/src/constants/worldEventTemplates.ts",
+      "packages/shared/src/discord/discordIds.ts",
+      "packages/shared/src/discord/discordNotifications.ts",
+      "packages/shared/src/discord/discordXp.ts",
+      "packages/shared/src/index.ts",
+      "packages/shared/src/support/supportTickets.ts",
+      "packages/shared/src/types/achievement.types.ts",
+      "packages/shared/src/types/bossTemplate.types.ts",
+      "packages/shared/src/types/casino.types.ts",
+      "packages/shared/src/types/chat.types.ts",
+      "packages/shared/src/types/combat.types.ts",
+      "packages/shared/src/types/combatAction.types.ts",
+      "packages/shared/src/types/encounter.types.ts",
+      "packages/shared/src/types/expedition.types.ts",
+      "packages/shared/src/types/friend.types.ts",
+      "packages/shared/src/types/guild.types.ts",
+      "packages/shared/src/types/hp.types.ts",
+      "packages/shared/src/types/item.types.ts",
+      "packages/shared/src/types/mobPrefix.types.ts",
+      "packages/shared/src/types/player.types.ts",
+      "packages/shared/src/types/quest.types.ts",
+      "packages/shared/src/types/shop.types.ts",
+      "packages/shared/src/types/skill.types.ts",
+      "packages/shared/src/types/stateUpdates.types.ts",
+      "packages/shared/src/types/vex.types.ts",
+      "packages/shared/src/types/worldEvent.types.ts",
+      "packages/shared/src/utils/achievementChains.ts",
+      "packages/shared/src/utils/mobUtils.ts",
+      "packages/shared/src/utils/repairUtils.ts",
+      "packages/shared/src/utils/tierUtils.ts",
+      "packages/shared/src/utils/titleDisplay.ts",
+      "packages/shared/src/wiki/wikiNavigation.ts",
+      "packages/shared/src/wiki/wikiSearch.ts"
+    ],
+    "database": [
+      "packages/database/prisma/seed-data/bots.ts",
+      "packages/database/prisma/seed-data/chests.ts",
+      "packages/database/prisma/seed-data/drops.ts",
+      "packages/database/prisma/seed-data/families.ts",
+      "packages/database/prisma/seed-data/flavorText.ts",
+      "packages/database/prisma/seed-data/ids.ts",
+      "packages/database/prisma/seed-data/items.ts",
+      "packages/database/prisma/seed-data/mobFlavorText.ts",
+      "packages/database/prisma/seed-data/mobs.ts",
+      "packages/database/prisma/seed-data/recipes.ts",
+      "packages/database/prisma/seed-data/resources.ts",
+      "packages/database/prisma/seed-data/validation.ts",
+      "packages/database/prisma/seed-data/zoneFlavorText.ts",
+      "packages/database/prisma/seed.ts",
+      "packages/database/src/index.ts"
+    ],
+    "engine": [
+      "packages/game-engine/src/casino/roulette.ts",
+      "packages/game-engine/src/combat/actionResolver.ts",
+      "packages/game-engine/src/combat/bossContribution.ts",
+      "packages/game-engine/src/combat/bossRoundResolver.ts",
+      "packages/game-engine/src/combat/combatHelpers.ts",
+      "packages/game-engine/src/combat/conditionEvaluator.ts",
+      "packages/game-engine/src/combat/damageCalculator.ts",
+      "packages/game-engine/src/combat/mobPrefixes.ts",
+      "packages/game-engine/src/combat/mobTemplateConverter.ts",
+      "packages/game-engine/src/combat/persistedMobRegen.ts",
+      "packages/game-engine/src/combat/potionSelection.ts",
+      "packages/game-engine/src/combat/raidMobPhase.ts",
+      "packages/game-engine/src/combat/raidPlayerPhase.ts",
+      "packages/game-engine/src/combat/raidRoundResolver.ts",
+      "packages/game-engine/src/combat/raidRoundResolver/outcomePhases.ts",
+      "packages/game-engine/src/combat/templateActions.ts",
+      "packages/game-engine/src/combat/templateActions/dispatch.ts",
+      "packages/game-engine/src/combat/templateActions/offensive.ts",
+      "packages/game-engine/src/combat/templateActions/potions.ts",
+      "packages/game-engine/src/combat/templateActions/shared.ts",
+      "packages/game-engine/src/combat/templateActions/supportive.ts",
+      "packages/game-engine/src/combat/templateCombatEngine.ts",
+      "packages/game-engine/src/combat/templateCombatTypes.ts",
+      "packages/game-engine/src/combat/templateEffects.ts",
+      "packages/game-engine/src/combat/threatSystem.ts",
+      "packages/game-engine/src/crafting/craftingCrit.ts",
+      "packages/game-engine/src/events/applyEventModifiers.ts",
+      "packages/game-engine/src/expedition/roomGenerator.ts",
+      "packages/game-engine/src/exploration/encounterChest.ts",
+      "packages/game-engine/src/exploration/encounterRaidMob.ts",
+      "packages/game-engine/src/exploration/encounterRolePromotion.ts",
+      "packages/game-engine/src/exploration/mobTierFilter.ts",
+      "packages/game-engine/src/exploration/probabilityModel.ts",
+      "packages/game-engine/src/exploration/roomGenerator.ts",
+      "packages/game-engine/src/exploration/zoneExitScaling.ts",
+      "packages/game-engine/src/gathering/gatheringCrit.ts",
+      "packages/game-engine/src/hp/fleeMechanics.ts",
+      "packages/game-engine/src/hp/hpCalculator.ts",
+      "packages/game-engine/src/index.ts",
+      "packages/game-engine/src/inventory/inventoryCapacity.ts",
+      "packages/game-engine/src/inventory/sellPrice.ts",
+      "packages/game-engine/src/items/itemRarity.ts",
+      "packages/game-engine/src/resources/manaCalculator.ts",
+      "packages/game-engine/src/resources/staminaCalculator.ts",
+      "packages/game-engine/src/skills/xpCalculator.ts",
+      "packages/game-engine/src/turns/turnCalculator.ts",
+      "packages/game-engine/src/utils/math.ts"
+    ],
+    "unassigned": [
+      "apps/api/scripts/export-support-tickets.ts",
+      "apps/api/scripts/setup-discord-server.ts",
+      "apps/api/src/app.ts",
+      "apps/api/src/constants/commonPasswords.ts",
+      "apps/api/src/index.ts",
+      "apps/api/src/instrument.ts",
+      "apps/api/src/jobs/weeklyLeaderboardJob.ts",
+      "apps/api/src/jobs/weeklyLeaderboardSchedule.ts",
+      "apps/api/src/logger.ts",
+      "apps/api/src/middleware/admin.ts",
+      "apps/api/src/middleware/apiLatencyRecorder.ts",
+      "apps/api/src/middleware/auth.ts",
+      "apps/api/src/middleware/errorHandler.ts",
+      "apps/api/src/middleware/internalBotAuth.ts",
+      "apps/api/src/middleware/rateLimiter.ts",
+      "apps/api/src/middleware/requestLogger.ts",
+      "apps/api/src/middleware/seasonGuard.ts",
+      "apps/api/src/middleware/sentryContext.ts",
+      "apps/api/src/redis.ts",
+      "apps/api/src/utils/asyncHandler.ts",
+      "apps/api/src/utils/bossJsonSchemas.ts",
+      "apps/api/src/utils/dateHelpers.ts",
+      "apps/api/src/utils/jsonColumnSchemas.ts",
+      "apps/api/src/utils/passwordValidation.ts",
+      "apps/api/src/utils/pickWeighted.ts",
+      "apps/api/src/utils/random.ts",
+      "apps/api/src/utils/routeHelpers.ts",
+      "apps/api/src/utils/routeServiceResponse.ts",
+      "apps/api/src/utils/safeUpsert.ts",
+      "apps/api/src/utils/sanitize.ts",
+      "apps/api/src/utils/validateEnum.ts",
+      "apps/api/src/version.ts",
+      "apps/api/src/workers/activityWorker.ts",
+      "apps/api/vitest.config.ts",
+      "apps/discord-bot/src/api/pocketRealmApi.ts",
+      "apps/discord-bot/src/commands/definitions.ts",
+      "apps/discord-bot/src/commands/register.ts",
+      "apps/discord-bot/src/config.ts",
+      "apps/discord-bot/src/discord/announcementCard.ts",
+      "apps/discord-bot/src/discord/components.ts",
+      "apps/discord-bot/src/discord/duelCard.ts",
+      "apps/discord-bot/src/discord/duelCustomEmoji.ts",
+      "apps/discord-bot/src/discord/duelEmoji.ts",
+      "apps/discord-bot/src/discord/emojis.ts",
+      "apps/discord-bot/src/discord/lookupCard.ts",
+      "apps/discord-bot/src/discord/messageFormat.ts",
+      "apps/discord-bot/src/discord/roleSync.ts",
+      "apps/discord-bot/src/discord/v2Card.ts",
+      "apps/discord-bot/src/discord/welcome.ts",
+      "apps/discord-bot/src/index.ts",
+      "apps/discord-bot/src/interactions/announcementCommand.ts",
+      "apps/discord-bot/src/interactions/duelCommand.ts",
+      "apps/discord-bot/src/interactions/interactionRouter.ts",
+      "apps/discord-bot/src/interactions/linkCommand.ts",
+      "apps/discord-bot/src/interactions/lookupCommand.ts",
+      "apps/discord-bot/src/interactions/notifyCommand.ts",
+      "apps/discord-bot/src/interactions/playerCommands.ts",
+      "apps/discord-bot/src/interactions/reportCommand.ts",
+      "apps/discord-bot/src/interactions/staffCommands.ts",
+      "apps/discord-bot/src/interactions/wikiCommand.ts",
+      "apps/discord-bot/src/notifications/notificationPoll.ts",
+      "apps/discord-bot/src/rankCategories.ts",
+      "apps/discord-bot/src/scripts/previewAllCards.ts",
+      "apps/discord-bot/src/scripts/previewDuelCards.ts",
+      "apps/discord-bot/src/scripts/uploadDuelEmojis.ts",
+      "apps/discord-bot/src/support/threadActions.ts",
+      "apps/discord-bot/src/support/triageCards.ts",
+      "apps/discord-bot/src/support/triageCleanup.ts",
+      "apps/discord-bot/src/support/triagePoll.ts",
+      "apps/discord-bot/src/utils.ts",
+      "apps/discord-bot/src/xp/messageXp.ts",
+      "apps/discord-bot/vitest.config.ts",
+      "apps/web/instrumentation-client.ts",
+      "apps/web/instrumentation.ts",
+      "apps/web/sentry.edge.config.ts",
+      "apps/web/sentry.server.config.ts",
+      "apps/web/src/app/game/GameScreenRenderer.tsx",
+      "apps/web/src/app/game/applyStateUpdates.ts",
+      "apps/web/src/app/game/combatHelpers.ts",
+      "apps/web/src/app/game/gameController.types.ts",
+      "apps/web/src/app/game/gameControllerHelpers.ts",
+      "apps/web/src/app/game/hooks/useAchievements.ts",
+      "apps/web/src/app/game/hooks/useActivityLog.ts",
+      "apps/web/src/app/game/hooks/useBestiary.ts",
+      "apps/web/src/app/game/hooks/useCasinoActions.ts",
+      "apps/web/src/app/game/hooks/useCombatPlayback.ts",
+      "apps/web/src/app/game/hooks/useCraftingActions.ts",
+      "apps/web/src/app/game/hooks/useEncounterSites.ts",
+      "apps/web/src/app/game/hooks/useEquipmentStats.ts",
+      "apps/web/src/app/game/hooks/useErrorToast.ts",
+      "apps/web/src/app/game/hooks/useExplorationActions.ts",
+      "apps/web/src/app/game/hooks/useGameBootstrap.ts",
+      "apps/web/src/app/game/hooks/useGamePolling.ts",
+      "apps/web/src/app/game/hooks/useGathering.ts",
+      "apps/web/src/app/game/hooks/useGatheringActions.ts",
+      "apps/web/src/app/game/hooks/useInventoryActions.ts",
+      "apps/web/src/app/game/hooks/useLootActions.ts",
+      "apps/web/src/app/game/hooks/usePlayerSettings.ts",
+      "apps/web/src/app/game/hooks/useQuests.ts",
+      "apps/web/src/app/game/hooks/useRateLimitToast.ts",
+      "apps/web/src/app/game/hooks/useResourceActions.ts",
+      "apps/web/src/app/game/hooks/useSocialCounts.ts",
+      "apps/web/src/app/game/hooks/useTravelActions.ts",
+      "apps/web/src/app/game/hooks/useTutorialProgression.ts",
+      "apps/web/src/app/game/pageConstants.ts",
+      "apps/web/src/app/game/renderers/characterScreenRenderers.tsx",
+      "apps/web/src/app/game/renderers/coreScreenRenderers.tsx",
+      "apps/web/src/app/game/renderers/gameScreenRenderer.types.ts",
+      "apps/web/src/app/game/renderers/professionScreenRenderers.tsx",
+      "apps/web/src/app/game/renderers/socialScreenRenderers.tsx",
+      "apps/web/src/app/game/simpleAction.ts",
+      "apps/web/src/app/game/useGameController.ts",
+      "apps/web/src/app/login/reloginMessage.ts",
+      "apps/web/src/app/wiki/wikiNavigation.ts",
+      "apps/web/src/components/AchievementToast.tsx",
+      "apps/web/src/components/ActivityLog.tsx",
+      "apps/web/src/components/AppShell.tsx",
+      "apps/web/src/components/BossEncounterPanel.tsx",
+      "apps/web/src/components/BottomNav.tsx",
+      "apps/web/src/components/ChatPanel.tsx",
+      "apps/web/src/components/ErrorToast.tsx",
+      "apps/web/src/components/ForgeResultToast.tsx",
+      "apps/web/src/components/ItemCard.tsx",
+      "apps/web/src/components/KnockoutBanner.tsx",
+      "apps/web/src/components/PasswordStrengthIndicator.tsx",
+      "apps/web/src/components/PixelButton.tsx",
+      "apps/web/src/components/PixelCard.tsx",
+      "apps/web/src/components/QuestToast.tsx",
+      "apps/web/src/components/RateLimitToast.tsx",
+      "apps/web/src/components/SkillCard.tsx",
+      "apps/web/src/components/StarterWeaponPopup.tsx",
+      "apps/web/src/components/StatBar.tsx",
+      "apps/web/src/components/TutorialBanner.tsx",
+      "apps/web/src/components/TutorialDialog.tsx",
+      "apps/web/src/components/VerificationBanner.tsx",
+      "apps/web/src/components/ZoneBackground.tsx",
+      "apps/web/src/components/combat/CombatLogEntry.tsx",
+      "apps/web/src/components/combat/CombatPlayback.tsx",
+      "apps/web/src/components/combat/CombatRewardsSummary.tsx",
+      "apps/web/src/components/combat/combatLogEntryUtils.ts",
+      "apps/web/src/components/common/ActivityLockBanner.tsx",
+      "apps/web/src/components/common/BatchActionBar.tsx",
+      "apps/web/src/components/common/BossRewardsDisplay.tsx",
+      "apps/web/src/components/common/ChampionBadge.tsx",
+      "apps/web/src/components/common/ChangelogModal.tsx",
+      "apps/web/src/components/common/CollapsibleLoreSection.tsx",
+      "apps/web/src/components/common/ConfirmModal.tsx",
+      "apps/web/src/components/common/ConnectionBanner.tsx",
+      "apps/web/src/components/common/ContributionList.tsx",
+      "apps/web/src/components/common/CopyButton.tsx",
+      "apps/web/src/components/common/DebouncedInput.tsx",
+      "apps/web/src/components/common/Divider.tsx",
+      "apps/web/src/components/common/DockedActionBar.tsx",
+      "apps/web/src/components/common/ErrorBanner.tsx",
+      "apps/web/src/components/common/ErrorBoundary.tsx",
+      "apps/web/src/components/common/ErrorFallback.tsx",
+      "apps/web/src/components/common/EventBadge.tsx",
+      "apps/web/src/components/common/FeatureTutorial.tsx",
+      "apps/web/src/components/common/FightNavigationBar.tsx",
+      "apps/web/src/components/common/FirstVisitHowTo.tsx",
+      "apps/web/src/components/common/ForgeTutorial.tsx",
+      "apps/web/src/components/common/ItemIcon.tsx",
+      "apps/web/src/components/common/JoinSeasonBanner.tsx",
+      "apps/web/src/components/common/LoadingSkeleton.tsx",
+      "apps/web/src/components/common/LootOverflowTutorial.tsx",
+      "apps/web/src/components/common/LootPicker.tsx",
+      "apps/web/src/components/common/LootReveal.tsx",
+      "apps/web/src/components/common/LowHpWarningDialog.tsx",
+      "apps/web/src/components/common/ModalOverlay.tsx",
+      "apps/web/src/components/common/NpcDialogueBanner.tsx",
+      "apps/web/src/components/common/OnboardingUiContext.tsx",
+      "apps/web/src/components/common/Pagination.tsx",
+      "apps/web/src/components/common/PerkBadges.tsx",
+      "apps/web/src/components/common/PlayerTitle.tsx",
+      "apps/web/src/components/common/RaritySelector.tsx",
+      "apps/web/src/components/common/RefreshingIndicator.tsx",
+      "apps/web/src/components/common/ResourceStatusBar.tsx",
+      "apps/web/src/components/common/ScreenContainer.tsx",
+      "apps/web/src/components/common/SkillHeader.tsx",
+      "apps/web/src/components/common/SkillTreeTutorial.tsx",
+      "apps/web/src/components/common/StashTutorial.tsx",
+      "apps/web/src/components/common/StatBlock.tsx",
+      "apps/web/src/components/common/StatLine.tsx",
+      "apps/web/src/components/common/SubNav.tsx",
+      "apps/web/src/components/common/TemplateTutorial.tsx",
+      "apps/web/src/components/common/ToastContainer.tsx",
+      "apps/web/src/components/common/TurnPresets.tsx",
+      "apps/web/src/components/common/XpRateBadge.tsx",
+      "apps/web/src/components/common/XpRateTooltip.tsx",
+      "apps/web/src/components/common/XpRateTutorial.tsx",
+      "apps/web/src/components/common/ZoneDiscoveryModal.tsx",
+      "apps/web/src/components/common/bestiary/BestiaryModalShell.tsx",
+      "apps/web/src/components/common/bestiary/MonsterStatBlock.tsx",
+      "apps/web/src/components/common/bestiary/RotationDisplay.tsx",
+      "apps/web/src/components/common/bestiary/index.ts",
+      "apps/web/src/components/common/combat/CombatActionButtons.tsx",
+      "apps/web/src/components/common/combat/CombatRoundLog.tsx",
+      "apps/web/src/components/common/combat/EffectPill.tsx",
+      "apps/web/src/components/common/combat/HpBar.tsx",
+      "apps/web/src/components/common/combat/MobCardGrid.tsx",
+      "apps/web/src/components/common/combat/MobRolePill.tsx",
+      "apps/web/src/components/common/combat/PlayerResourceBars.tsx",
+      "apps/web/src/components/common/combat/RoleAwareMobName.tsx",
+      "apps/web/src/components/common/combat/RoomProgressBar.tsx",
+      "apps/web/src/components/common/combat/RoundLogAttackRow.tsx",
+      "apps/web/src/components/common/combat/RoundLogContent.tsx",
+      "apps/web/src/components/common/combat/TemplateQuickSwitch.tsx",
+      "apps/web/src/components/common/combat/ThreatMeter.tsx",
+      "apps/web/src/components/common/combat/combatHelpers.ts",
+      "apps/web/src/components/common/combat/index.ts",
+      "apps/web/src/components/encounter/EncounterSiteCombatView.tsx",
+      "apps/web/src/components/exploration/ExplorationPlayback.tsx",
+      "apps/web/src/components/friends/FriendProfileModal.tsx",
+      "apps/web/src/components/guild/ExpeditionHistory.tsx",
+      "apps/web/src/components/guild/ExpeditionShopTab.tsx",
+      "apps/web/src/components/guild/ExpeditionViews.tsx",
+      "apps/web/src/components/guild/GuildActivityLog.tsx",
+      "apps/web/src/components/guild/GuildContractsTab.tsx",
+      "apps/web/src/components/guild/GuildExpeditionsTab.tsx",
+      "apps/web/src/components/guild/GuildMembers.tsx",
+      "apps/web/src/components/guild/GuildOverview.tsx",
+      "apps/web/src/components/guild/GuildProjectsTab.tsx",
+      "apps/web/src/components/guild/GuildSettings.tsx",
+      "apps/web/src/components/guild/GuildSpecializationTab.tsx",
+      "apps/web/src/components/guild/GuildUpgradesTab.tsx",
+      "apps/web/src/components/guild/NoGuildView.tsx",
+      "apps/web/src/components/guild/guildExpeditionRoundLog.ts",
+      "apps/web/src/components/index.ts",
+      "apps/web/src/components/leaderboard/LeaderboardTable.tsx",
+      "apps/web/src/components/playback/PlaybackSurface.tsx",
+      "apps/web/src/components/playback/TurnPlayback.tsx",
+      "apps/web/src/components/rankings/CrownChips.tsx",
+      "apps/web/src/components/rankings/CrownCollectorsTable.tsx",
+      "apps/web/src/components/rankings/PublicRankings.tsx",
+      "apps/web/src/components/rankings/RankingsTabs.tsx",
+      "apps/web/src/components/support/DiscordLinkCard.tsx",
+      "apps/web/src/components/support/HelpSupportCard.tsx",
+      "apps/web/src/components/support/HelpSupportMenu.tsx",
+      "apps/web/src/components/support/ReportBugModal.tsx",
+      "apps/web/src/components/ui/Slider.tsx",
+      "apps/web/src/components/ui/ToggleSwitch.tsx",
+      "apps/web/src/components/wiki/ConstantsTable.tsx",
+      "apps/web/src/components/wiki/FormulaBlock.tsx",
+      "apps/web/src/components/wiki/RelatedPages.tsx",
+      "apps/web/src/components/wiki/WikiBreadcrumb.tsx",
+      "apps/web/src/components/wiki/WikiCard.tsx",
+      "apps/web/src/components/wiki/WikiMobileToggle.tsx",
+      "apps/web/src/components/wiki/WikiSection.tsx",
+      "apps/web/src/components/wiki/WikiSidebar.tsx",
+      "apps/web/src/hooks/useApiReachable.ts",
+      "apps/web/src/hooks/useAsyncAction.ts",
+      "apps/web/src/hooks/useAuth.ts",
+      "apps/web/src/hooks/useBatchMode.ts",
+      "apps/web/src/hooks/useCasinoSocket.ts",
+      "apps/web/src/hooks/useChat.ts",
+      "apps/web/src/hooks/useCombatLogPrefetch.ts",
+      "apps/web/src/hooks/useConfirmAction.ts",
+      "apps/web/src/hooks/useConnectionRecovery.ts",
+      "apps/web/src/hooks/useConnectionStatus.ts",
+      "apps/web/src/hooks/useIsHydrated.ts",
+      "apps/web/src/hooks/useNpcActivityReaction.ts",
+      "apps/web/src/hooks/useNpcDialogue.ts",
+      "apps/web/src/hooks/usePageVisible.ts",
+      "apps/web/src/hooks/usePushNotifications.ts",
+      "apps/web/src/hooks/useSessionStorageToggle.ts",
+      "apps/web/src/hooks/useSilentRefresh.ts",
+      "apps/web/src/hooks/useToastQueue.ts",
+      "apps/web/src/lib/activityTracker.ts",
+      "apps/web/src/lib/analytics.ts",
+      "apps/web/src/lib/animations.ts",
+      "apps/web/src/lib/api.ts",
+      "apps/web/src/lib/api/admin.ts",
+      "apps/web/src/lib/api/auth.ts",
+      "apps/web/src/lib/api/casino.ts",
+      "apps/web/src/lib/api/combat.ts",
+      "apps/web/src/lib/api/core.ts",
+      "apps/web/src/lib/api/discord.ts",
+      "apps/web/src/lib/api/expedition.ts",
+      "apps/web/src/lib/api/friends.ts",
+      "apps/web/src/lib/api/game.ts",
+      "apps/web/src/lib/api/guild.ts",
+      "apps/web/src/lib/api/index.ts",
+      "apps/web/src/lib/api/items.ts",
+      "apps/web/src/lib/api/notifications.ts",
+      "apps/web/src/lib/api/player.ts",
+      "apps/web/src/lib/api/premium.ts",
+      "apps/web/src/lib/api/quests.ts",
+      "apps/web/src/lib/api/resources.ts",
+      "apps/web/src/lib/api/seasons.ts",
+      "apps/web/src/lib/api/shop.ts",
+      "apps/web/src/lib/api/skillPoints.ts",
+      "apps/web/src/lib/api/social.ts",
+      "apps/web/src/lib/api/support.ts",
+      "apps/web/src/lib/api/templates.ts",
+      "apps/web/src/lib/api/training.ts",
+      "apps/web/src/lib/api/vex.ts",
+      "apps/web/src/lib/assets.ts",
+      "apps/web/src/lib/categoryColors.ts",
+      "apps/web/src/lib/changelog.ts",
+      "apps/web/src/lib/combatShare.ts",
+      "apps/web/src/lib/explorationUtils.ts",
+      "apps/web/src/lib/format.ts",
+      "apps/web/src/lib/npcLineRotation.ts",
+      "apps/web/src/lib/premium.ts",
+      "apps/web/src/lib/rarity.ts",
+      "apps/web/src/lib/realmLabels.ts",
+      "apps/web/src/lib/recipeDiscount.ts",
+      "apps/web/src/lib/resolveUrl.ts",
+      "apps/web/src/lib/sentryRelease.ts",
+      "apps/web/src/lib/socket.ts",
+      "apps/web/src/lib/statFormat.ts",
+      "apps/web/src/lib/supportCopy.ts",
+      "apps/web/src/lib/supportLinks.ts",
+      "apps/web/src/lib/taxCalc.ts",
+      "apps/web/src/lib/tutorial.ts",
+      "apps/web/src/lib/utils.ts",
+      "apps/web/src/lib/zoneRoutes.ts",
+      "apps/web/tailwind.config.ts",
+      "apps/web/vitest.config.ts",
+      "packages/database/vitest.config.ts",
+      "packages/game-engine/vitest.config.ts",
+      "packages/shared/vitest.config.ts"
+    ]
+  },
+  "excluded": {
+    "tests": [
+      "apps/api/src/__mocks__/database.ts",
+      "apps/api/src/__test__/setup.ts",
+      "apps/api/src/app.test.ts",
+      "apps/api/src/architectureBoundaries.test.ts",
+      "apps/api/src/health.test.ts",
+      "apps/api/src/instrument.test.ts",
+      "apps/api/src/jobs/weeklyLeaderboardJob.test.ts",
+      "apps/api/src/jobs/weeklyLeaderboardSchedule.test.ts",
+      "apps/api/src/logger.test.ts",
+      "apps/api/src/middleware/admin.test.ts",
+      "apps/api/src/middleware/apiLatencyRecorder.test.ts",
+      "apps/api/src/middleware/auth.context.test.ts",
+      "apps/api/src/middleware/auth.test.ts",
+      "apps/api/src/middleware/errorHandler.test.ts",
+      "apps/api/src/middleware/internalBotAuth.test.ts",
+      "apps/api/src/middleware/rateLimiter.test.ts",
+      "apps/api/src/middleware/requestLogger.test.ts",
+      "apps/api/src/middleware/seasonGuard.test.ts",
+      "apps/api/src/middleware/sentryContext.test.ts",
+      "apps/api/src/routes/admin.auth.test.ts",
+      "apps/api/src/routes/admin.seasons.test.ts",
+      "apps/api/src/routes/admin.test.ts",
+      "apps/api/src/routes/auth.seasons.test.ts",
+      "apps/api/src/routes/auth.test.ts",
+      "apps/api/src/routes/boss.security.test.ts",
+      "apps/api/src/routes/chat.activity.test.ts",
+      "apps/api/src/routes/combat/sites.test.ts",
+      "apps/api/src/routes/discord.test.ts",
+      "apps/api/src/routes/equipment.test.ts",
+      "apps/api/src/routes/expedition.test.ts",
+      "apps/api/src/routes/exploration/estimate.test.ts",
+      "apps/api/src/routes/exploration/start.tracking.test.ts",
+      "apps/api/src/routes/exploration/start.tutorial.test.ts",
+      "apps/api/src/routes/game.test.ts",
+      "apps/api/src/routes/guild.internalReads.test.ts",
+      "apps/api/src/routes/health.test.ts",
+      "apps/api/src/routes/inventory.stash.test.ts",
+      "apps/api/src/routes/leaderboard.seasons.test.ts",
+      "apps/api/src/routes/player.activeEncounterSite.test.ts",
+      "apps/api/src/routes/player.settings.test.ts",
+      "apps/api/src/routes/player.starterWeapon.test.ts",
+      "apps/api/src/routes/player.tutorial.test.ts",
+      "apps/api/src/routes/premium.test.ts",
+      "apps/api/src/routes/premiumWebhook.test.ts",
+      "apps/api/src/routes/seasonFreeze.test.ts",
+      "apps/api/src/routes/seasons.test.ts",
+      "apps/api/src/routes/support.test.ts",
+      "apps/api/src/routes/turns.test.ts",
+      "apps/api/src/routes/worldEvents.test.ts",
+      "apps/api/src/routes/zones.activityWorker.test.ts",
+      "apps/api/src/routes/zones.tracking.test.ts",
+      "apps/api/src/services/__tests__/bestiaryService.test.ts",
+      "apps/api/src/services/__tests__/cacheService.test.ts",
+      "apps/api/src/services/__tests__/expeditionCombatCache.test.ts",
+      "apps/api/src/services/__tests__/staticDataCacheService.test.ts",
+      "apps/api/src/services/achievementService.test.ts",
+      "apps/api/src/services/activityWorkerClient.test.ts",
+      "apps/api/src/services/activityWorkerConcurrency.test.ts",
+      "apps/api/src/services/activityWorkerConfig.test.ts",
+      "apps/api/src/services/admin/adminAuditService.test.ts",
+      "apps/api/src/services/admin/apiLatencyAdminService.test.ts",
+      "apps/api/src/services/admin/eventAdminService.test.ts",
+      "apps/api/src/services/admin/playerAdminService.test.ts",
+      "apps/api/src/services/admin/zoneAdminService.test.ts",
+      "apps/api/src/services/analyticsService.test.ts",
+      "apps/api/src/services/apiLatencyMetricsService.test.ts",
+      "apps/api/src/services/attributesService.test.ts",
+      "apps/api/src/services/authService.test.ts",
+      "apps/api/src/services/authTokenService.test.ts",
+      "apps/api/src/services/blockService.test.ts",
+      "apps/api/src/services/bossBestiaryService.test.ts",
+      "apps/api/src/services/bossEncounterService.test.ts",
+      "apps/api/src/services/bossLootService.test.ts",
+      "apps/api/src/services/buffService.test.ts",
+      "apps/api/src/services/cacheLootService.test.ts",
+      "apps/api/src/services/casinoService.test.ts",
+      "apps/api/src/services/chatActivityService.test.ts",
+      "apps/api/src/services/chatService.test.ts",
+      "apps/api/src/services/chestService.test.ts",
+      "apps/api/src/services/combat/helpers.test.ts",
+      "apps/api/src/services/combatLogMapper.test.ts",
+      "apps/api/src/services/combatOrchestrationService.test.ts",
+      "apps/api/src/services/combatStatsService.test.ts",
+      "apps/api/src/services/combatTemplateService.test.ts",
+      "apps/api/src/services/consumableService.test.ts",
+      "apps/api/src/services/crownLeaderboardService.test.ts",
+      "apps/api/src/services/crownService.test.ts",
+      "apps/api/src/services/discordAccountLinkService.test.ts",
+      "apps/api/src/services/discordDuelService.test.ts",
+      "apps/api/src/services/discordLookupMatch.test.ts",
+      "apps/api/src/services/discordLookupService.test.ts",
+      "apps/api/src/services/discordNotificationService.test.ts",
+      "apps/api/src/services/discordProfileService.test.ts",
+      "apps/api/src/services/discordServerSetup.test.ts",
+      "apps/api/src/services/discordSupportNotifier.test.ts",
+      "apps/api/src/services/discordSupportThreadService.test.ts",
+      "apps/api/src/services/discordTurnsCappedSweep.test.ts",
+      "apps/api/src/services/discordXpService.test.ts",
+      "apps/api/src/services/dropRollingService.test.ts",
+      "apps/api/src/services/durabilityService.test.ts",
+      "apps/api/src/services/eloService.test.ts",
+      "apps/api/src/services/emailService.test.ts",
+      "apps/api/src/services/encounterSiteCombatCore.test.ts",
+      "apps/api/src/services/encounterSiteCombatService.test.ts",
+      "apps/api/src/services/encounterSiteMobRoleService.test.ts",
+      "apps/api/src/services/equipmentService.test.ts",
+      "apps/api/src/services/eventSchedulerService.test.ts",
+      "apps/api/src/services/expeditionBestiaryService.test.ts",
+      "apps/api/src/services/expeditionLockoutService.test.ts",
+      "apps/api/src/services/expeditionLootService.test.ts",
+      "apps/api/src/services/expeditionService.test.ts",
+      "apps/api/src/services/expeditionShopService.test.ts",
+      "apps/api/src/services/exploration/helpers.test.ts",
+      "apps/api/src/services/explorationOutcome/ambush.test.ts",
+      "apps/api/src/services/explorationPersistenceService.test.ts",
+      "apps/api/src/services/explorationTrackingService.test.ts",
+      "apps/api/src/services/friendMailService.test.ts",
+      "apps/api/src/services/friendService.test.ts",
+      "apps/api/src/services/gameBootstrapService.test.ts",
+      "apps/api/src/services/gatheringResult.test.ts",
+      "apps/api/src/services/guildContractService.test.ts",
+      "apps/api/src/services/guildMembershipService.test.ts",
+      "apps/api/src/services/guildProjectService.test.ts",
+      "apps/api/src/services/guildService.test.ts",
+      "apps/api/src/services/guildSpecializationService.test.ts",
+      "apps/api/src/services/guildTaxService.test.ts",
+      "apps/api/src/services/guildUpgradeService.test.ts",
+      "apps/api/src/services/healthChecks.test.ts",
+      "apps/api/src/services/hpService.test.ts",
+      "apps/api/src/services/inventoryService.test.ts",
+      "apps/api/src/services/leaderboardSeasons.test.ts",
+      "apps/api/src/services/leaderboardService.test.ts",
+      "apps/api/src/services/lockoutService.test.ts",
+      "apps/api/src/services/lootService.test.ts",
+      "apps/api/src/services/metricsLogger.test.ts",
+      "apps/api/src/services/pendingLootService.test.ts",
+      "apps/api/src/services/persistedMobService.test.ts",
+      "apps/api/src/services/playerNotifier.test.ts",
+      "apps/api/src/services/potionService.test.ts",
+      "apps/api/src/services/premiumReconciliation.test.ts",
+      "apps/api/src/services/premiumService.test.ts",
+      "apps/api/src/services/progressService.test.ts",
+      "apps/api/src/services/publicLeaderboardSummaryService.test.ts",
+      "apps/api/src/services/pushNotificationService.test.ts",
+      "apps/api/src/services/pvpCombatantBuilder.test.ts",
+      "apps/api/src/services/pvpService.test.ts",
+      "apps/api/src/services/questService.test.ts",
+      "apps/api/src/services/questShopService.test.ts",
+      "apps/api/src/services/realtimeBridge.test.ts",
+      "apps/api/src/services/repairService.test.ts",
+      "apps/api/src/services/resourceProspectingService.test.ts",
+      "apps/api/src/services/resourceService.test.ts",
+      "apps/api/src/services/roundTimerRegistry.test.ts",
+      "apps/api/src/services/seasonBootstrapService.test.ts",
+      "apps/api/src/services/seasonMergeService.test.ts",
+      "apps/api/src/services/seasonRewardService.test.ts",
+      "apps/api/src/services/sellService.test.ts",
+      "apps/api/src/services/skillPointService.test.ts",
+      "apps/api/src/services/sparService.test.ts",
+      "apps/api/src/services/stashService.test.ts",
+      "apps/api/src/services/stateUpdateHelpers.test.ts",
+      "apps/api/src/services/statsService.test.ts",
+      "apps/api/src/services/stripeService.test.ts",
+      "apps/api/src/services/supportTicketRedaction.test.ts",
+      "apps/api/src/services/supportTicketService.test.ts",
+      "apps/api/src/services/systemMessageService.test.ts",
+      "apps/api/src/services/trainingService.test.ts",
+      "apps/api/src/services/turnBankService.test.ts",
+      "apps/api/src/services/vexExchangeService.test.ts",
+      "apps/api/src/services/wikiSearchService.test.ts",
+      "apps/api/src/services/workerPool.test.ts",
+      "apps/api/src/services/worldEventService.test.ts",
+      "apps/api/src/services/xpService.test.ts",
+      "apps/api/src/services/zoneDiscoveryService.test.ts",
+      "apps/api/src/services/zoneExplorationService.test.ts",
+      "apps/api/src/services/zoneRoutesService.travelPerformance.test.ts",
+      "apps/api/src/services/zoneService.test.ts",
+      "apps/api/src/socket/chatHandlers.test.ts",
+      "apps/api/src/socket/socketAuth.test.ts",
+      "apps/api/src/utils/bossJsonSchemas.test.ts",
+      "apps/api/src/utils/passwordValidation.test.ts",
+      "apps/api/src/utils/safeUpsert.test.ts",
+      "apps/api/src/utils/validateEnum.test.ts",
+      "apps/api/src/version.test.ts",
+      "apps/discord-bot/src/api/pocketRealmApi.test.ts",
+      "apps/discord-bot/src/architectureBoundaries.test.ts",
+      "apps/discord-bot/src/commands/definitions.test.ts",
+      "apps/discord-bot/src/config.test.ts",
+      "apps/discord-bot/src/discord/announcementCard.test.ts",
+      "apps/discord-bot/src/discord/components.test.ts",
+      "apps/discord-bot/src/discord/duelCard.test.ts",
+      "apps/discord-bot/src/discord/duelEmoji.test.ts",
+      "apps/discord-bot/src/discord/emojis.test.ts",
+      "apps/discord-bot/src/discord/lookupCard.test.ts",
+      "apps/discord-bot/src/discord/messageFormat.test.ts",
+      "apps/discord-bot/src/discord/roleSync.test.ts",
+      "apps/discord-bot/src/discord/v2Card.test.ts",
+      "apps/discord-bot/src/discord/welcome.test.ts",
+      "apps/discord-bot/src/interactions/announcementCommand.test.ts",
+      "apps/discord-bot/src/interactions/duelCommand.test.ts",
+      "apps/discord-bot/src/interactions/interactionRouter.test.ts",
+      "apps/discord-bot/src/interactions/linkCommand.test.ts",
+      "apps/discord-bot/src/interactions/lookupCommand.test.ts",
+      "apps/discord-bot/src/interactions/notifyCommand.test.ts",
+      "apps/discord-bot/src/interactions/playerCommands.test.ts",
+      "apps/discord-bot/src/interactions/reportCommand.test.ts",
+      "apps/discord-bot/src/interactions/staffCommands.test.ts",
+      "apps/discord-bot/src/interactions/wikiCommand.test.ts",
+      "apps/discord-bot/src/notifications/notificationPoll.test.ts",
+      "apps/discord-bot/src/rankCategories.test.ts",
+      "apps/discord-bot/src/support/threadActions.test.ts",
+      "apps/discord-bot/src/support/triageCards.test.ts",
+      "apps/discord-bot/src/support/triageCleanup.test.ts",
+      "apps/discord-bot/src/support/triagePoll.test.ts",
+      "apps/discord-bot/src/test/v2CardAssertions.ts",
+      "apps/discord-bot/src/utils.test.ts",
+      "apps/discord-bot/src/xp/messageXp.test.ts",
+      "apps/web/src/app/forgot-password/page.test.tsx",
+      "apps/web/src/app/game/GameScreenRenderer.test.ts",
+      "apps/web/src/app/game/applyStateUpdates.test.ts",
+      "apps/web/src/app/game/hooks/useCombatPlayback.test.ts",
+      "apps/web/src/app/game/hooks/useEncounterSites.test.ts",
+      "apps/web/src/app/game/hooks/useErrorToast.test.ts",
+      "apps/web/src/app/game/hooks/useExplorationActions.test.ts",
+      "apps/web/src/app/game/hooks/useGameBootstrap.test.ts",
+      "apps/web/src/app/game/hooks/useGamePolling.test.ts",
+      "apps/web/src/app/game/hooks/useGathering.test.ts",
+      "apps/web/src/app/game/hooks/useLootActions.test.ts",
+      "apps/web/src/app/game/hooks/usePlayerSettings.test.ts",
+      "apps/web/src/app/game/hooks/useResourceActions.test.ts",
+      "apps/web/src/app/game/hooks/useSocialCounts.test.ts",
+      "apps/web/src/app/game/hooks/useTravelActions.test.ts",
+      "apps/web/src/app/game/hooks/useTutorialProgression.test.ts",
+      "apps/web/src/app/game/page.test.tsx",
+      "apps/web/src/app/game/screens/CombatScreen.test.tsx",
+      "apps/web/src/app/game/simpleAction.test.ts",
+      "apps/web/src/app/game/slowAction.test.ts",
+      "apps/web/src/app/game/useGameController.boundary.test.ts",
+      "apps/web/src/app/game/useGameController.test.ts",
+      "apps/web/src/app/global-error.test.ts",
+      "apps/web/src/app/login/page.test.ts",
+      "apps/web/src/app/page.test.ts",
+      "apps/web/src/app/rankings/page.test.tsx",
+      "apps/web/src/app/register/page.test.tsx",
+      "apps/web/src/app/reset-password/page.test.tsx",
+      "apps/web/src/app/wiki/exploration/probability/page.test.tsx",
+      "apps/web/src/components/AppShell.test.ts",
+      "apps/web/src/components/BossEncounterPanel.test.tsx",
+      "apps/web/src/components/ChatPanel.test.ts",
+      "apps/web/src/components/TutorialDialog.test.tsx",
+      "apps/web/src/components/combat/combatLogEntryUtils.test.ts",
+      "apps/web/src/components/common/ConnectionBanner.test.tsx",
+      "apps/web/src/components/common/DockedActionBar.test.tsx",
+      "apps/web/src/components/common/ErrorBanner.test.ts",
+      "apps/web/src/components/common/ErrorBoundary.test.ts",
+      "apps/web/src/components/common/ErrorFallback.test.ts",
+      "apps/web/src/components/common/FeatureTutorial.test.tsx",
+      "apps/web/src/components/common/JoinSeasonBanner.test.tsx",
+      "apps/web/src/components/common/LootPicker.test.ts",
+      "apps/web/src/components/common/NpcDialogueBanner.test.tsx",
+      "apps/web/src/components/common/ResourceStatusBar.test.tsx",
+      "apps/web/src/components/common/ScreenContainer.test.tsx",
+      "apps/web/src/components/common/XpRateCopy.test.tsx",
+      "apps/web/src/components/common/ZoneDiscoveryModal.test.ts",
+      "apps/web/src/components/common/combat/RoundLogContent.test.tsx",
+      "apps/web/src/components/common/combat/combatHelpers.test.ts",
+      "apps/web/src/components/exploration/ExplorationPlayback.test.ts",
+      "apps/web/src/components/guild/GuildExpeditionsTab.test.ts",
+      "apps/web/src/components/guild/GuildProjectsTab.test.tsx",
+      "apps/web/src/components/playback/TurnPlayback.test.ts",
+      "apps/web/src/components/rankings/CrownCollectorsTable.test.tsx",
+      "apps/web/src/components/rankings/PublicRankings.test.tsx",
+      "apps/web/src/components/screens/Achievements.test.ts",
+      "apps/web/src/components/screens/AdminScreen.test.ts",
+      "apps/web/src/components/screens/AdminScreen.test.tsx",
+      "apps/web/src/components/screens/Casino.test.ts",
+      "apps/web/src/components/screens/Crafting.test.tsx",
+      "apps/web/src/components/screens/Exploration.test.ts",
+      "apps/web/src/components/screens/GuildScreen.test.tsx",
+      "apps/web/src/components/screens/Inventory.test.ts",
+      "apps/web/src/components/screens/Leaderboard.test.ts",
+      "apps/web/src/components/screens/Settings.test.ts",
+      "apps/web/src/components/screens/TalentTree.test.tsx",
+      "apps/web/src/components/screens/Templates.test.ts",
+      "apps/web/src/components/screens/VexScreen.test.tsx",
+      "apps/web/src/components/screens/WorldEvents.test.tsx",
+      "apps/web/src/components/screens/admin/LatencyAnalyticsSection.test.tsx",
+      "apps/web/src/components/screens/admin/useAdminAction.test.ts",
+      "apps/web/src/components/screens/casino/useRouletteRound.test.ts",
+      "apps/web/src/components/screens/inventory/useInventoryBatchModes.test.ts",
+      "apps/web/src/components/screens/templatePickerActions.test.ts",
+      "apps/web/src/components/support/DiscordLinkCard.test.tsx",
+      "apps/web/src/components/support/HelpSupportCard.test.tsx",
+      "apps/web/src/components/support/ReportBugModal.test.tsx",
+      "apps/web/src/components/wiki/ConstantsTable.test.tsx",
+      "apps/web/src/components/wiki/FormulaBlock.test.tsx",
+      "apps/web/src/hooks/isOffline.test.ts",
+      "apps/web/src/hooks/useApiReachable.test.ts",
+      "apps/web/src/hooks/useAuth.test.ts",
+      "apps/web/src/hooks/useChat.test.tsx",
+      "apps/web/src/hooks/useConnectionRecovery.test.ts",
+      "apps/web/src/hooks/usePageVisible.test.ts",
+      "apps/web/src/lib/__tests__/activityTracker.test.ts",
+      "apps/web/src/lib/__tests__/npcLineRotation.test.ts",
+      "apps/web/src/lib/api/core.test.ts",
+      "apps/web/src/lib/api/social.test.ts",
+      "apps/web/src/lib/api/support.test.ts",
+      "apps/web/src/lib/api/vex.test.ts",
+      "apps/web/src/lib/assets.test.ts",
+      "apps/web/src/lib/changelog.test.ts",
+      "apps/web/src/lib/combatShare.test.ts",
+      "apps/web/src/lib/format.test.ts",
+      "apps/web/src/lib/nextConfig.test.ts",
+      "apps/web/src/lib/rarity.test.ts",
+      "apps/web/src/lib/sentryRelease.test.ts",
+      "apps/web/src/lib/statFormat.test.ts",
+      "apps/web/src/lib/utils.test.ts",
+      "packages/database/prisma/seed-data/chestBalance.test.ts",
+      "packages/database/prisma/seed-data/items.test.ts",
+      "packages/database/prisma/seed-data/mobs.test.ts",
+      "packages/game-engine/src/casino/roulette.test.ts",
+      "packages/game-engine/src/combat/actionResolver.test.ts",
+      "packages/game-engine/src/combat/bossContribution.test.ts",
+      "packages/game-engine/src/combat/bossRoundResolver.test.ts",
+      "packages/game-engine/src/combat/combatHelpers.test.ts",
+      "packages/game-engine/src/combat/conditionEvaluator.test.ts",
+      "packages/game-engine/src/combat/damageCalculator.test.ts",
+      "packages/game-engine/src/combat/mobPrefixes.test.ts",
+      "packages/game-engine/src/combat/mobTemplateConverter.test.ts",
+      "packages/game-engine/src/combat/persistedMobRegen.test.ts",
+      "packages/game-engine/src/combat/potionSelection.test.ts",
+      "packages/game-engine/src/combat/raidRoundResolver.test.ts",
+      "packages/game-engine/src/combat/templateCombatEngine.test.ts",
+      "packages/game-engine/src/combat/threatSystem.test.ts",
+      "packages/game-engine/src/crafting/craftingCrit.test.ts",
+      "packages/game-engine/src/events/applyEventModifiers.test.ts",
+      "packages/game-engine/src/expedition/roomGenerator.test.ts",
+      "packages/game-engine/src/exploration/encounterChest.test.ts",
+      "packages/game-engine/src/exploration/encounterRaidMob.test.ts",
+      "packages/game-engine/src/exploration/encounterRolePromotion.test.ts",
+      "packages/game-engine/src/exploration/mobTierFilter.test.ts",
+      "packages/game-engine/src/exploration/probabilityModel.test.ts",
+      "packages/game-engine/src/exploration/roomGenerator.test.ts",
+      "packages/game-engine/src/exploration/zoneExitScaling.test.ts",
+      "packages/game-engine/src/gathering/gatheringCrit.test.ts",
+      "packages/game-engine/src/hp/fleeMechanics.test.ts",
+      "packages/game-engine/src/hp/hpCalculator.test.ts",
+      "packages/game-engine/src/inventory/inventoryCapacity.test.ts",
+      "packages/game-engine/src/inventory/sellPrice.test.ts",
+      "packages/game-engine/src/items/itemRarity.test.ts",
+      "packages/game-engine/src/resources/manaCalculator.test.ts",
+      "packages/game-engine/src/resources/staminaCalculator.test.ts",
+      "packages/game-engine/src/skills/xpCalculator.test.ts",
+      "packages/game-engine/src/turns/turnCalculator.test.ts",
+      "packages/shared/src/constants/__tests__/chatActivity.test.ts",
+      "packages/shared/src/constants/__tests__/npcDialogue.test.ts",
+      "packages/shared/src/constants/achievementDefinitions.test.ts",
+      "packages/shared/src/constants/combatEffectNames.test.ts",
+      "packages/shared/src/constants/gameConstants.test.ts",
+      "packages/shared/src/constants/mobPrefixes.test.ts",
+      "packages/shared/src/constants/talentTreeDefinitions.test.ts",
+      "packages/shared/src/constants/worldEventTemplates.test.ts",
+      "packages/shared/src/discord/discordNotifications.test.ts",
+      "packages/shared/src/discord/discordXp.test.ts",
+      "packages/shared/src/packageExports.test.ts",
+      "packages/shared/src/types/encounter.types.test.ts",
+      "packages/shared/src/utils/achievementChains.test.ts",
+      "packages/shared/src/utils/mobUtils.test.ts",
+      "packages/shared/src/utils/tierUtils.test.ts",
+      "packages/shared/src/wiki/wikiSearch.test.ts"
+    ],
+    "ambient_generated": [
+      "packages/database/prisma/seed.d.ts",
+      "packages/database/prisma/seed.d.ts.map",
+      "packages/database/prisma/seed.js"
+    ],
+    "non_ts_assets": [
+      "apps/api/.discord-setup.env.example",
+      "apps/api/.env.example",
+      "apps/api/package.json",
+      "apps/api/scripts/build.cjs",
+      "apps/api/tsconfig.json",
+      "apps/discord-bot/.env.example",
+      "apps/discord-bot/package.json",
+      "apps/discord-bot/tsconfig.json",
+      "apps/web/.env.example",
+      "apps/web/.gitignore",
+      "apps/web/next.config.mjs",
+      "apps/web/package.json",
+      "apps/web/postcss.config.mjs",
+      "apps/web/public/assets/consumables/consumable_antidote_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_antivenom_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_elixir_of_power-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_greater_health_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_greater_mana_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_greater_stamina_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_health_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_mana_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_minor_health_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_minor_mana_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_minor_stamina_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_resist_potion-pixelated-128.webp",
+      "apps/web/public/assets/consumables/consumable_stamina_potion-pixelated-128.webp",
+      "apps/web/public/assets/items/item_adventurers_expedition_pack-pixelated-128.webp",
+      "apps/web/public/assets/items/item_alpha_pelt_chest-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ancient_amulet-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ancient_bow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ancient_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ancient_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_bandit_lords_blade-pixelated-128.webp",
+      "apps/web/public/assets/items/item_bandits_lucky_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_bat_wing_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_bat_wing_crossbow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_boar_hide_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_boar_leather_cap-pixelated-128.webp",
+      "apps/web/public/assets/items/item_boar_leather_vest-pixelated-128.webp",
+      "apps/web/public/assets/items/item_boar_tusk_mace-pixelated-128.webp",
+      "apps/web/public/assets/items/item_bogwood_longbow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_chitin_gauntlets-pixelated-128.webp",
+      "apps/web/public/assets/items/item_chitin_legguards-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cloth_satchel-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_chainmail-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_dagger-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_pendant-pixelated-128.webp",
+      "apps/web/public/assets/items/item_copper_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_coven_amulet-pixelated-128.webp",
+      "apps/web/public/assets/items/item_crawler_fang_blade-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_cap-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_leggings-pixelated-128.webp",
+      "apps/web/public/assets/items/item_croc_scale_vest-pixelated-128.webp",
+      "apps/web/public/assets/items/item_crystal_core_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_crystal_core_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_crystal_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_garb-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_hood-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_pants-pixelated-128.webp",
+      "apps/web/public/assets/items/item_cursed_slippers-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_amulet-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_gauntlets-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_greatsword-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_greaves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_platemail-pixelated-128.webp",
+      "apps/web/public/assets/items/item_dark_iron_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_death_knights_gauntlets-pixelated-128.webp",
+      "apps/web/public/assets/items/item_death_knights_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_diamond_golem_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_echolocation_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_elderwood_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ethereal_robes-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_crown-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_crystal_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_silk_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_silk_hood-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_silk_pants-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_silk_robe-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fae_silk_slippers-pixelated-128.webp",
+      "apps/web/public/assets/items/item_featherstep_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_fleshknit_vest-pixelated-128.webp",
+      "apps/web/public/assets/items/item_goblin_hex_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_goblin_kings_crown-pixelated-128.webp",
+      "apps/web/public/assets/items/item_goblin_trinket_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_harpy_talon_bow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_heartwood_shield-pixelated-128.webp",
+      "apps/web/public/assets/items/item_hexweave_cowl-pixelated-128.webp",
+      "apps/web/public/assets/items/item_hydra_fang_sabre-pixelated-128.webp",
+      "apps/web/public/assets/items/item_hydra_scale_shield-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_band-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_breastplate-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_chain-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_gauntlets-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_greaves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_longsword-pixelated-128.webp",
+      "apps/web/public/assets/items/item_iron_talisman-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ironbark_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ironbark_shield-pixelated-128.webp",
+      "apps/web/public/assets/items/item_lich_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_maple_longbow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_maple_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mire_walkers_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_blade-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_gauntlets-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_greaves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_necklace-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_talisman-pixelated-128.webp",
+      "apps/web/public/assets/items/item_mithril_warplate-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_queens_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_armour-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_cap-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_naga_scale_leggings-pixelated-128.webp",
+      "apps/web/public/assets/items/item_oak_shortbow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_oak_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_pixie_dust_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_primordial_shard_necklace-pixelated-128.webp",
+      "apps/web/public/assets/items/item_rangers_haversack-pixelated-128.webp",
+      "apps/web/public/assets/items/item_rat_hide_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_ratcatchers_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_reinforced_pack-pixelated-128.webp",
+      "apps/web/public/assets/items/item_silk_hood-pixelated-128.webp",
+      "apps/web/public/assets/items/item_silk_robe-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_hood-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_lantern-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_pants-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_robe-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spectral_slippers-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spider_silk_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spirit_staff-pixelated-128.webp",
+      "apps/web/public/assets/items/item_spiritbound_aegis-pixelated-128.webp",
+      "apps/web/public/assets/items/item_sprite_dust_ring-pixelated-128.webp",
+      "apps/web/public/assets/items/item_storm_crystal_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_tin_plate_cuirass-pixelated-128.webp",
+      "apps/web/public/assets/items/item_tin_plate_greaves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_tin_plate_helm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_tin_sword-pixelated-128.webp",
+      "apps/web/public/assets/items/item_travellers_rucksack-pixelated-128.webp",
+      "apps/web/public/assets/items/item_tuskhide_pauldrons-pixelated-128.webp",
+      "apps/web/public/assets/items/item_venomweave_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_hide_boots-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_hide_cap-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_hide_coat-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_hide_gloves-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_hide_leggings-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warg_rider_belt-pixelated-128.webp",
+      "apps/web/public/assets/items/item_warlords_signet-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wayfarer_aegis-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wayfinder_buckler-pixelated-128.webp",
+      "apps/web/public/assets/items/item_willow_warbow-pixelated-128.webp",
+      "apps/web/public/assets/items/item_windcallers_charm-pixelated-128.webp",
+      "apps/web/public/assets/items/item_witchs_sceptre-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolf_fang_necklace-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolf_leather_cap-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolf_leather_leggings-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolf_leather_vest-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolf_pelt_cloak-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wolfsbane_blade-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wooden_sword-pixelated-128.webp",
+      "apps/web/public/assets/items/item_woven_hood-pixelated-128.webp",
+      "apps/web/public/assets/items/item_woven_pants-pixelated-128.webp",
+      "apps/web/public/assets/items/item_woven_tunic-pixelated-128.webp",
+      "apps/web/public/assets/items/item_wraith_bow-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_alpha_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_ancient_crocodile-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_ancient_spirit-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_ancient_treant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_archer-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_assassin-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_captain-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_enforcer-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_footsoldier-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_lieutenant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_scout-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_shaman-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_thug-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bandit_warlord-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bark_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bat_swarm_lord-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_blighted_dryad-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_blighted_sapling-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_blighted_spore-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bog_toad-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_bog_witch-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_brood_mother-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_broodguard-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_burrower-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cave_bat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cave_lurker-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cave_rat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cavern_beetle-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cavern_spider-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_clay_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_corrupted_treant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_coven_mother-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_coyote-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_crystal_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_crystal_titan-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_crystal_wisp-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_cursed_villager-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_dark_treant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_death_knight-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_diamond_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_dire_bat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_dire_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_drowned_sailor-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_dryad-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_elder_treant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_eldritch_abomination-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_fae_knight-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_fae_queen-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_fenris_the_ancient-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_field_mouse-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_flesh_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_forest_rat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_forest_spider-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_forest_sprite-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_forest_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_fungal_spore-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_gem_construct-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_giant_cave_spider-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_giant_rat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_archer-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_artificer-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_chieftan-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_foreman-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_gem_hunter-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_king-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_miner-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_sapper-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_shaman-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_tunneler-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_goblin_warrior-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_golem_overlord-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_great_boar-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_grove_warden-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_hag_servant-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_harpy-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_harpy_matriarch-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_harpy_scout-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_harpy_windcaller-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_highway_bandit-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_howling_spirit-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_iron_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_knife_thrower-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_lich-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_marsh_crawler-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_marsh_viper-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_moss_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_naga_queen-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_naga_warrior-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_ooze-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_pack_alpha-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_pixie_swarm-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_plains_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_rat_king-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_rat_matriarch-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_rock_crawler-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_rotted_husk-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_sea_snake-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_shadow_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_shard_elemental-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_silk_stalker-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_skeletal_knight-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_skeleton-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_snarler-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_spectral_captain-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_spider_hatchling-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_spider_matriarch-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_stone_golem-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_storm_crystal-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_swamp_hydra-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_tentacle_horror-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_the_bandit_king-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_the_broodqueen-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_the_rot_heart-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_thorn_fairy-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_timber_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_treant_patriarch-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_tunnel_wyrm-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_tusked_boar-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_twig_blight-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_vampire_bat-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_venomous_spider-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_venomous_spitter-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_war_chief-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_warg-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_web_spinner-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_webweaver-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_wild_boar-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_wisp-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_wolf_pup-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_woodland_bandit-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_wraith-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_young_wolf-pixelated-128.webp",
+      "apps/web/public/assets/monsters/monster_zombie-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_abyssal_kelp-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_alpha_wolf_fang-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ancient_amber-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ancient_bark-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ancient_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ancient_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ancient_relic-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bandit_cloth-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bat_fang-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bat_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bat_wing-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_boar_hide-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_boar_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_boar_tusk-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bog_heart-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bogwood_log-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bogwood_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_bone_fragment-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cave_moss-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_chitin_plate-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_coal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_copper_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_copper_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crawler_chitin-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_croc_hide-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_croc_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crude_gemstone-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crystal_bark-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crystal_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crystal_shard-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_crystal_wood-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cursed_fabric-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_amber-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_ancient_amber-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_bark-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_diamond-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_emerald-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_gem-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_heartwood-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_jade-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_moonstone-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_opal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_pearl-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_resin-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_ruby-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_sap-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_sapphire-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_starcrystal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_cut_stone-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_dark_crystal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_dark_iron_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_dark_iron_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_dryad_thread-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_elderwood_log-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_elderwood_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_eldritch_fragment-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ethereal_cloth-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_fae_fabric-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_fae_silk-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_forest_sage-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_fossilized_sap-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_fungal_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_fungal_wood-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_glowcap_mushroom-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_goblin_gold-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_goblin_rag-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_gravemoss-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_harpy_feather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_harpy_talon-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_heartwood_gem-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_herbs-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_hydra_scale-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_iron_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_iron_ingots-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_iron_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_lich_dust-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_maple_log-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_maple_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_mithril_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_mithril_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_moonpetal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_naga_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_naga_pearl-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_naga_scale-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_oak_log-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_oak_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_ooze_residue-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_petrified_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_petrified_wood-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_pixie_wing-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rat_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rat_pelt-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rat_tail-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_raw_amber-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_raw_jade-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_raw_moonstone-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_raw_pearl-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_raw_starcrystal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_diamond-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_emerald-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_gem-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_opal-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_ruby-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_rough_sapphire-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_sandstone-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_scale_mail-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_shimmer_fern-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_silk_cloth-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_spectral_fabric-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_spectral_silk-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_spider_silk-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_spirit_essence-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_sprite_dust-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_starbloom-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_stolen_coin-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_stolen_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_tin_ingot-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_tin_ore-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_tree_resin-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_warg_hide-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_warg_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_willow_log-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_willow_plank-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_windbloom-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_witch_cloth-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_wolf_fang-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_wolf_leather-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_wolf_pelt-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_wood_logs-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_woven_cloth-pixelated-128.webp",
+      "apps/web/public/assets/resources/resource_wraith_essence-pixelated-128.webp",
+      "apps/web/public/assets/screens/screen_alchemy.webp",
+      "apps/web/public/assets/screens/screen_arena.webp",
+      "apps/web/public/assets/screens/screen_armorsmithing.webp",
+      "apps/web/public/assets/screens/screen_casino.webp",
+      "apps/web/public/assets/screens/screen_equipment.webp",
+      "apps/web/public/assets/screens/screen_expedition_bandit_camp.webp",
+      "apps/web/public/assets/screens/screen_expedition_bandit_camp_boss.webp",
+      "apps/web/public/assets/screens/screen_expedition_corrupted_grove.webp",
+      "apps/web/public/assets/screens/screen_expedition_corrupted_grove_boss.webp",
+      "apps/web/public/assets/screens/screen_expedition_spider_nest.webp",
+      "apps/web/public/assets/screens/screen_expedition_spider_nest_boss.webp",
+      "apps/web/public/assets/screens/screen_expedition_wolf_pack.webp",
+      "apps/web/public/assets/screens/screen_expedition_wolf_pack_boss.webp",
+      "apps/web/public/assets/screens/screen_forge.webp",
+      "apps/web/public/assets/screens/screen_guild.webp",
+      "apps/web/public/assets/screens/screen_inventory.webp",
+      "apps/web/public/assets/screens/screen_jewelcrafting.webp",
+      "apps/web/public/assets/screens/screen_leatherworking.webp",
+      "apps/web/public/assets/screens/screen_refining.webp",
+      "apps/web/public/assets/screens/screen_tailoring.webp",
+      "apps/web/public/assets/screens/screen_tanning.webp",
+      "apps/web/public/assets/screens/screen_training.webp",
+      "apps/web/public/assets/screens/screen_weaponsmithing.webp",
+      "apps/web/public/assets/screens/screen_weaving.webp",
+      "apps/web/public/assets/skills/skill_alchemy-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_armorsmithing-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_foraging-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_jewelcrafting-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_leatherworking-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_magic-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_melee-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_mining-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_ranged-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_refining-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_tailoring-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_tanning-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_weaponsmithing-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_weaving-pixelated-128.webp",
+      "apps/web/public/assets/skills/skill_woodcutting-pixelated-128.webp",
+      "apps/web/public/assets/ui/chip-gold.svg",
+      "apps/web/public/assets/ui/chip-silver.svg",
+      "apps/web/public/assets/ui/ui_attack-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_explore-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_gold-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_guild-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_hp-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_inventory-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_rest-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_scroll-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_settings-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_turn-pixelated-128.webp",
+      "apps/web/public/assets/ui/ui_xp-pixelated-128.webp",
+      "apps/web/public/assets/zones/zone_ancient_grove.webp",
+      "apps/web/public/assets/zones/zone_cave_entrance.webp",
+      "apps/web/public/assets/zones/zone_crystal_caverns.webp",
+      "apps/web/public/assets/zones/zone_deep_forest.webp",
+      "apps/web/public/assets/zones/zone_deep_mines.webp",
+      "apps/web/public/assets/zones/zone_forest_edge.webp",
+      "apps/web/public/assets/zones/zone_haunted_marsh.webp",
+      "apps/web/public/assets/zones/zone_millbrook.webp",
+      "apps/web/public/assets/zones/zone_sunken_ruins.webp",
+      "apps/web/public/assets/zones/zone_thornwall.webp",
+      "apps/web/public/assets/zones/zone_whispering_plains.webp",
+      "apps/web/public/favicon.ico",
+      "apps/web/public/icons/icon-128.png",
+      "apps/web/public/icons/icon-144.png",
+      "apps/web/public/icons/icon-152.png",
+      "apps/web/public/icons/icon-167.png",
+      "apps/web/public/icons/icon-180.png",
+      "apps/web/public/icons/icon-192.png",
+      "apps/web/public/icons/icon-384.png",
+      "apps/web/public/icons/icon-48.png",
+      "apps/web/public/icons/icon-512.png",
+      "apps/web/public/icons/icon-72.png",
+      "apps/web/public/icons/icon-96.png",
+      "apps/web/public/manifest.json",
+      "apps/web/public/textures/noise.svg",
+      "apps/web/src/app/globals.css",
+      "apps/web/src/app/wiki/wiki.css",
+      "apps/web/tsconfig.json",
+      "apps/web/vercel.json",
+      "packages/database/.env.example",
+      "packages/database/package.json",
+      "packages/database/prisma/migrations/20260202171036_inital/migration.sql",
+      "packages/database/prisma/migrations/20260204193500_pending_encounters/migration.sql",
+      "packages/database/prisma/migrations/20260204194530_pending_encounters_expiry/migration.sql",
+      "packages/database/prisma/migrations/20260204224922_add_resource_node_capacity/migration.sql",
+      "packages/database/prisma/migrations/20260204235000_player_skill_xp_reset_timestamp/migration.sql",
+      "packages/database/prisma/migrations/20260205122715_add_hp_system/migration.sql",
+      "packages/database/prisma/migrations/20260206129999_add_mob_level/migration.sql",
+      "packages/database/prisma/migrations/20260206130000_add_new_skills/migration.sql",
+      "packages/database/prisma/migrations/20260206213000_add_item_bonus_stats/migration.sql",
+      "packages/database/prisma/migrations/20260207100000_add_mob_prefix_system/migration.sql",
+      "packages/database/prisma/migrations/20260207173000_add_item_rarity_system/migration.sql",
+      "packages/database/prisma/migrations/20260210220000_exploration_rework/migration.sql",
+      "packages/database/prisma/migrations/20260210223000_sync_missing_columns/migration.sql",
+      "packages/database/prisma/migrations/20260211000500_encounter_site_chests/migration.sql",
+      "packages/database/prisma/migrations/20260211175405_add_zone_travel_discovery/migration.sql",
+      "packages/database/prisma/migrations/20260211213000_refresh_token_text/migration.sql",
+      "packages/database/prisma/migrations/20260211234500_fix_recipe_and_resource_skill_mappings/migration.sql",
+      "packages/database/prisma/migrations/20260212001000_clear_armor_required_skill/migration.sql",
+      "packages/database/prisma/migrations/20260212002000_convert_item_evasion_to_dodge/migration.sql",
+      "packages/database/prisma/migrations/20260212100000_add_consumable_effect/migration.sql",
+      "packages/database/prisma/migrations/20260212103000_rename_mob_attack_to_accuracy/migration.sql",
+      "packages/database/prisma/migrations/20260212110000_add_mob_magic_defence_and_damage_type/migration.sql",
+      "packages/database/prisma/migrations/20260212235710_add_zone_max_crafting_level/migration.sql",
+      "packages/database/prisma/migrations/20260213010512_add_chat_messages/migration.sql",
+      "packages/database/prisma/migrations/20260213012433_add_player_role/migration.sql",
+      "packages/database/prisma/migrations/20260213200000_add_world_events_system/migration.sql",
+      "packages/database/prisma/migrations/20260213210000_add_auto_potion_threshold/migration.sql",
+      "packages/database/prisma/migrations/20260214100000_world_events_nullable_zone/migration.sql",
+      "packages/database/prisma/migrations/20260215135912_add_raid_pool_and_indexes/migration.sql",
+      "packages/database/prisma/migrations/20260216114338_boss_improvements/migration.sql",
+      "packages/database/prisma/migrations/20260216233155_add_pvp_arena/migration.sql",
+      "packages/database/prisma/migrations/20260217000000_add_player_is_bot/migration.sql",
+      "packages/database/prisma/migrations/20260217072635_pvp_draw_nullable_winner/migration.sql",
+      "packages/database/prisma/migrations/20260217100000_pvp_rating_draws_cascade/migration.sql",
+      "packages/database/prisma/migrations/20260217201753_add_zone_exploration_progression/migration.sql",
+      "packages/database/prisma/migrations/20260218151747_boss_rewards/migration.sql",
+      "packages/database/prisma/migrations/20260219091746_add_achievements_system/migration.sql",
+      "packages/database/prisma/migrations/20260219234811_add_encounter_rooms/migration.sql",
+      "packages/database/prisma/migrations/20260220100000_derive_achievement_stats/migration.sql",
+      "packages/database/prisma/migrations/20260220180951_add_tutorial_step/migration.sql",
+      "packages/database/prisma/migrations/20260220220620_add_player_preferences/migration.sql",
+      "packages/database/prisma/migrations/20260221092257_guild_system/migration.sql",
+      "packages/database/prisma/migrations/20260222124334_add_guild_contract_rewards/migration.sql",
+      "packages/database/prisma/migrations/20260222132145_add_tutorial_completed_stat/migration.sql",
+      "packages/database/prisma/migrations/20260222233424_add_low_hp_warning/migration.sql",
+      "packages/database/prisma/migrations/20260223113836_add_guild_join_requests/migration.sql",
+      "packages/database/prisma/migrations/20260223140346_rename_invite_only_to_request_to_join/migration.sql",
+      "packages/database/prisma/migrations/20260223200000_add_jewelcrafting_skill/migration.sql",
+      "packages/database/prisma/migrations/20260228002003_add_gold_and_roulette/migration.sql",
+      "packages/database/prisma/migrations/20260228002244_combat_rework_resources_templates_skillpoints/migration.sql",
+      "packages/database/prisma/migrations/20260228003621_add_inventory_gold_stash_sellprice/migration.sql",
+      "packages/database/prisma/migrations/20260301140507_add_confirm_rarity_setting/migration.sql",
+      "packages/database/prisma/migrations/20260301220403_pvp_scout_log/migration.sql",
+      "packages/database/prisma/migrations/20260301231901_add_backpack_templates_and_recipes/migration.sql",
+      "packages/database/prisma/migrations/20260301234238_fix_backpack_recipe_material_keys/migration.sql",
+      "packages/database/prisma/migrations/20260302002659_boss_individual_hp/migration.sql",
+      "packages/database/prisma/migrations/20260302091644_add_casino_stats/migration.sql",
+      "packages/database/prisma/migrations/20260303235858_durability_float/migration.sql",
+      "packages/database/prisma/migrations/20260304003258_conditional_template_slots/migration.sql",
+      "packages/database/prisma/migrations/20260304010000_remove_auto_potion_threshold/migration.sql",
+      "packages/database/prisma/migrations/20260304011744_add_quest_system/migration.sql",
+      "packages/database/prisma/migrations/20260304225547_add_loot_reveal_rarity_setting/migration.sql",
+      "packages/database/prisma/migrations/20260306092918_add_quest_reroll/migration.sql",
+      "packages/database/prisma/migrations/20260306201028_add_friends_system/migration.sql",
+      "packages/database/prisma/migrations/20260306210400_add_quest_shop_models/migration.sql",
+      "packages/database/prisma/migrations/20260307011146_add_guild_expeditions/migration.sql",
+      "packages/database/prisma/migrations/20260308184043_add_expedition_member_max_resources/migration.sql",
+      "packages/database/prisma/migrations/20260309002606_add_expedition_member_targeting_and_tokens/migration.sql",
+      "packages/database/prisma/migrations/20260309125939_add_expedition_wipe_count_heal_target/migration.sql",
+      "packages/database/prisma/migrations/20260309194614_add_expedition_mob_flag_and_theme_id/migration.sql",
+      "packages/database/prisma/migrations/20260309200000_widen_mob_family_role_column/migration.sql",
+      "packages/database/prisma/migrations/20260311021900_add_potion_effects/migration.sql",
+      "packages/database/prisma/migrations/20260311122811_add_cleanse_condition_types/migration.sql",
+      "packages/database/prisma/migrations/20260312174716_add_player_expedition_bestiary/migration.sql",
+      "packages/database/prisma/migrations/20260315123023_add_missing_indexes_and_pvp_cooldown_fk/migration.sql",
+      "packages/database/prisma/migrations/20260316144613_add_forge_confirm_rarity_setting/migration.sql",
+      "packages/database/prisma/migrations/20260317183523_add_item_flavor_text/migration.sql",
+      "packages/database/prisma/migrations/20260317184438_add_mob_flavor_text/migration.sql",
+      "packages/database/prisma/migrations/20260317191741_add_zone_flavor_text/migration.sql",
+      "packages/database/prisma/migrations/20260317231326_add_push_subscriptions/migration.sql",
+      "packages/database/prisma/migrations/20260318093829_add_notification_preferences/migration.sql",
+      "packages/database/prisma/migrations/20260318165744_add_flavour_text_preferences/migration.sql",
+      "packages/database/prisma/migrations/20260319110031_encounter_site_rework/migration.sql",
+      "packages/database/prisma/migrations/20260319140351_add_active_encounter_site_id/migration.sql",
+      "packages/database/prisma/migrations/20260323122426_add_missing_indexes/migration.sql",
+      "packages/database/prisma/migrations/20260323160208_auth_hardening/migration.sql",
+      "packages/database/prisma/migrations/20260326004337_guild_economy_redesign/migration.sql",
+      "packages/database/prisma/migrations/20260417102706_support_pocketrealm/migration.sql",
+      "packages/database/prisma/migrations/20260417193000_add_turn_bank_regen_progress/migration.sql",
+      "packages/database/prisma/migrations/20260421121925_seasonal_architecture/migration.sql",
+      "packages/database/prisma/migrations/20260423080500_realm_scoped_player_usernames/migration.sql",
+      "packages/database/prisma/migrations/20260423235000_hash_refresh_tokens/migration.sql",
+      "packages/database/prisma/migrations/20260424110022_add_chat_activity/migration.sql",
+      "packages/database/prisma/migrations/20260424110423_add_player_crowns/migration.sql",
+      "packages/database/prisma/migrations/20260424110454_tighten_chat_activity_constraints/migration.sql",
+      "packages/database/prisma/migrations/20260424110744_index_activity_reaction_cascade_path/migration.sql",
+      "packages/database/prisma/migrations/20260509154223_add_api_latency_snapshots/migration.sql",
+      "packages/database/prisma/migrations/20260530220641_add_support_tickets/migration.sql",
+      "packages/database/prisma/migrations/20260601231500_add_support_ticket_season_id/migration.sql",
+      "packages/database/prisma/migrations/20260604005029_add_discord_bot_state/migration.sql",
+      "packages/database/prisma/migrations/20260612150942_rename_support_ticket_discord_reporter_index/migration.sql",
+      "packages/database/prisma/migrations/20260612230309_add_discord_notifications/migration.sql",
+      "packages/database/prisma/migrations/20260620094354_add_drop_table_item_template_index/migration.sql",
+      "packages/database/prisma/migrations/20260623080801_add_item_augments/migration.sql",
+      "packages/database/prisma/migrations/20260626133000_backfill_vex_item_templates/migration.sql",
+      "packages/database/prisma/migrations/20260629190000_add_chest_drop_table_zone_id/migration.sql",
+      "packages/database/prisma/migrations/20260630162000_backfill_zone_specific_chest_rewards/migration.sql",
+      "packages/database/prisma/migrations/migration_lock.toml",
+      "packages/database/prisma/schema.prisma",
+      "packages/database/tsconfig.json",
+      "packages/game-engine/package.json",
+      "packages/game-engine/tsconfig.json",
+      "packages/shared/package.json",
+      "packages/shared/tsconfig.json"
+    ]
+  },
+  "feature_groups": [
+    {
+      "id": "auth_account",
+      "title": "Auth, Account & Session",
+      "mounts": [
+        "/api/v1/auth"
+      ],
+      "screens": [
+        "settings"
+      ],
+      "web_pages": [
+        "apps/web/src/app/login/page.tsx",
+        "apps/web/src/app/register/page.tsx",
+        "apps/web/src/app/forgot-password/page.tsx",
+        "apps/web/src/app/reset-password/page.tsx",
+        "apps/web/src/app/verify-email/page.tsx"
+      ],
+      "services": [
+        "apps/api/src/services/authRouteService.ts",
+        "apps/api/src/services/authService.ts"
+      ],
+      "models": [
+        "Account",
+        "RefreshToken",
+        "EmailVerificationToken",
+        "PasswordResetToken"
+      ],
+      "research": []
+    },
+    {
+      "id": "turns_player_resources",
+      "title": "Turns, Player State & Resources",
+      "mounts": [
+        "/api/v1/game",
+        "/api/v1/turns",
+        "/api/v1/player",
+        "/api/v1/hp",
+        "/api/v1/resources"
+      ],
+      "screens": [
+        "home",
+        "rest"
+      ],
+      "web_pages": [
+        "apps/web/src/app/game/page.tsx"
+      ],
+      "services": [
+        "apps/api/src/services/gameBootstrapService.ts",
+        "apps/api/src/services/turnBankService.ts",
+        "apps/api/src/services/attributesService.ts",
+        "apps/api/src/services/buffService.ts",
+        "apps/api/src/services/hpService.ts",
+        "apps/api/src/services/resourceService.ts"
+      ],
+      "models": [
+        "Player",
+        "TurnBank",
+        "PlayerBuff",
+        "ActivityLog"
+      ],
+      "research": [
+        "../bank/README.md",
+        "../accrual/README.md",
+        "../regen/README.md",
+        "../resources/README.md",
+        "../escape/README.md"
+      ]
+    },
+    {
+      "id": "exploration_zones",
+      "title": "Exploration, Zones & Travel",
+      "mounts": [
+        "/api/v1/exploration",
+        "/api/v1/zones",
+        "/api/v1/events"
+      ],
+      "screens": [
+        "explore",
+        "zones",
+        "worldEvents"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/activityWorkerClient.ts",
+        "apps/api/src/services/zoneRoutesService.ts",
+        "apps/api/src/services/zoneExplorationService.ts",
+        "apps/api/src/services/worldEventService.ts",
+        "apps/api/src/services/eventSchedulerService.ts"
+      ],
+      "models": [
+        "Zone",
+        "ZoneConnection",
+        "PlayerZoneDiscovery",
+        "PlayerZoneExploration",
+        "WorldEvent",
+        "EncounterSite"
+      ],
+      "research": [
+        "../exploration/README.md",
+        "../traversal/README.md",
+        "../roles/README.md",
+        "../assignment/README.md",
+        "../chests/README.md",
+        "../roster/README.md",
+        "../spawns/README.md",
+        "../events/README.md"
+      ]
+    },
+    {
+      "id": "combat_bestiary_templates",
+      "title": "Combat, Bestiary & Templates",
+      "mounts": [
+        "/api/v1/combat",
+        "/api/v1/bestiary",
+        "/api/v1/templates"
+      ],
+      "screens": [
+        "combat",
+        "bestiary",
+        "templates"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/combat/startRouteService.ts",
+        "apps/api/src/services/combatLogMapper.ts",
+        "apps/api/src/services/encounterSiteCombatService.ts",
+        "apps/api/src/services/bestiaryService.ts",
+        "apps/api/src/services/combatTemplateService.ts"
+      ],
+      "models": [
+        "MobTemplate",
+        "PersistedMob",
+        "PlayerBestiary",
+        "PlayerBestiaryPrefix",
+        "CombatTemplate",
+        "CombatTemplateSlot"
+      ],
+      "research": [
+        "../damage/README.md",
+        "../accuracy/README.md",
+        "../power/README.md",
+        "../curves/README.md",
+        "../actions/README.md",
+        "../participants/README.md",
+        "../healing/README.md",
+        "../battle/README.md",
+        "../bridge/README.md",
+        "../support/README.md",
+        "../prefixes/README.md",
+        "../spellbook/README.md",
+        "../rotation/README.md",
+        "../templates/README.md"
+      ]
+    },
+    {
+      "id": "boss_expeditions",
+      "title": "Boss Encounters & Guild Expeditions",
+      "mounts": [
+        "/api/v1/boss",
+        "/api/v1/expedition"
+      ],
+      "screens": [
+        "guild",
+        "worldEvents"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/bossEncounterService.ts",
+        "apps/api/src/services/expeditionService.ts",
+        "apps/api/src/services/expeditionShopService.ts",
+        "apps/api/src/services/expeditionLockoutService.ts"
+      ],
+      "models": [
+        "BossEncounter",
+        "BossParticipant",
+        "PlayerBossRotation",
+        "GuildExpedition",
+        "GuildExpeditionMember",
+        "ExpeditionCooldown"
+      ],
+      "research": [
+        "../boss/README.md",
+        "../bossround/README.md",
+        "../raid/README.md",
+        "../raidround/README.md",
+        "../threat/README.md",
+        "../rooms/README.md",
+        "../expedition/README.md"
+      ]
+    },
+    {
+      "id": "inventory_equipment_economy",
+      "title": "Inventory, Equipment, Shop & Vex",
+      "mounts": [
+        "/api/v1/inventory",
+        "/api/v1/equipment",
+        "/api/v1/shop",
+        "/api/v1/vex"
+      ],
+      "screens": [
+        "inventory",
+        "equipment",
+        "vex"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/inventoryService.ts",
+        "apps/api/src/services/equipmentService.ts",
+        "apps/api/src/services/stashService.ts",
+        "apps/api/src/services/sellService.ts",
+        "apps/api/src/services/questShopService.ts",
+        "apps/api/src/services/vexExchangeService.ts"
+      ],
+      "models": [
+        "Item",
+        "ItemTemplate",
+        "ItemAugment",
+        "PlayerEquipment",
+        "ShopItem",
+        "PlayerShopPurchase"
+      ],
+      "research": [
+        "../inventory/README.md",
+        "../sales/README.md"
+      ]
+    },
+    {
+      "id": "gathering_crafting_skills",
+      "title": "Gathering, Crafting, Forge & Skills",
+      "mounts": [
+        "/api/v1/gathering",
+        "/api/v1/crafting",
+        "/api/v1/skillpoints",
+        "/api/v1/training"
+      ],
+      "screens": [
+        "gathering",
+        "crafting",
+        "forge",
+        "skills",
+        "talentTree",
+        "training"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/gatheringRouteService.ts",
+        "apps/api/src/services/crafting/craftRouteService.ts",
+        "apps/api/src/services/skillPointService.ts",
+        "apps/api/src/services/trainingService.ts"
+      ],
+      "models": [
+        "ResourceNode",
+        "PlayerResourceNode",
+        "CraftingRecipe",
+        "PlayerRecipe",
+        "PlayerSkill",
+        "SkillPointAllocation"
+      ],
+      "research": [
+        "../craft/README.md",
+        "../bonuses/README.md",
+        "../rolls/README.md",
+        "../rarity/README.md",
+        "../progression/README.md",
+        "../windows/README.md"
+      ]
+    },
+    {
+      "id": "pvp_arena_casino",
+      "title": "PvP Arena & Casino",
+      "mounts": [
+        "/api/v1/pvp",
+        "/api/v1/casino"
+      ],
+      "screens": [
+        "arena",
+        "casino"
+      ],
+      "web_pages": [],
+      "services": [
+        "apps/api/src/services/pvpService.ts",
+        "apps/api/src/services/casinoService.ts",
+        "apps/api/src/services/roundTimerRegistry.ts"
+      ],
+      "models": [
+        "PvpRating",
+        "PvpMatch",
+        "PvpCooldown",
+        "PvpScoutLog",
+        "RouletteRound",
+        "RouletteBet"
+      ],
+      "research": [
+        "../roulette/README.md",
+        "../bets/README.md",
+        "../duel/README.md"
+      ]
+    },
+    {
+      "id": "social_guilds_progression",
+      "title": "Guilds, Social, Quests & Rankings",
+      "mounts": [
+        "/api/v1/guild",
+        "/api/v1/chat",
+        "/api/v1/friends",
+        "/api/v1/quests",
+        "/api/v1/achievements",
+        "/api/v1/leaderboard",
+        "/api/v1/seasons",
+        "/api/v1/notifications"
+      ],
+      "screens": [
+        "guild",
+        "friends",
+        "mail",
+        "quests",
+        "achievements",
+        "leaderboard"
+      ],
+      "web_pages": [
+        "apps/web/src/app/rankings/page.tsx"
+      ],
+      "services": [
+        "apps/api/src/services/guildService.ts",
+        "apps/api/src/services/chatService.ts",
+        "apps/api/src/services/friendService.ts",
+        "apps/api/src/services/friendMailService.ts",
+        "apps/api/src/services/questService.ts",
+        "apps/api/src/services/achievementService.ts",
+        "apps/api/src/services/leaderboardService.ts",
+        "apps/api/src/services/seasonPublicService.ts",
+        "apps/api/src/services/pushNotificationService.ts"
+      ],
+      "models": [
+        "Guild",
+        "GuildMember",
+        "GuildUpgrade",
+        "GuildProject",
+        "GuildContract",
+        "ChatMessage",
+        "Friendship",
+        "PlayerBlock",
+        "FriendMail",
+        "PlayerQuest",
+        "PlayerQuestState",
+        "PlayerAchievement",
+        "PlayerCrown",
+        "Season",
+        "SeasonArchive",
+        "HallOfFameEntry",
+        "PushSubscription"
+      ],
+      "research": [
+        "../resources/README.md"
+      ]
+    },
+    {
+      "id": "premium_support_discord_admin",
+      "title": "Premium, Support, Discord & Admin",
+      "mounts": [
+        "/",
+        "/api/v1/premium/webhook",
+        "/api/v1/premium",
+        "/api/v1/support",
+        "/api/v1/discord",
+        "/api/v1/admin"
+      ],
+      "screens": [
+        "admin",
+        "settings"
+      ],
+      "web_pages": [
+        "apps/web/src/app/page.tsx",
+        "apps/web/src/app/wiki/page.tsx"
+      ],
+      "services": [
+        "apps/api/src/services/premiumService.ts",
+        "apps/api/src/services/stripeService.ts",
+        "apps/api/src/services/supportTicketService.ts",
+        "apps/api/src/services/discordAccountLinkService.ts",
+        "apps/api/src/services/healthChecks.ts",
+        "apps/api/src/services/admin/diagnosticsAdminService.ts"
+      ],
+      "models": [
+        "PremiumPurchase",
+        "SupportTicket",
+        "SupportTicketEvent",
+        "DiscordAccountLink",
+        "DiscordLinkCode",
+        "DiscordCommunityProfile",
+        "DiscordXpEvent",
+        "DiscordDuel",
+        "ApiLatencySnapshot"
+      ],
+      "research": []
+    }
+  ]
+}
