@@ -1,0 +1,313 @@
+//! Playable adventurer turn bank, rest, and recovery logic for PocketRealm.
+//!
+//! Calls the verified `regen`, `bank`, and `resources` kernels directly under
+//! the fixed stats frozen in `realm/CONTRACT.md` (vitality 5, melee/ranged/
+//! evasion/magic 1, zero equipment bonuses, active season, zero guild tax).
+//!
+//! Verification boundary:
+//! - Kernel arithmetic is formally proved against AnTT specs in `regen`,
+//!   `bank`, `resources`, and `turns`.
+//! - This library is verified memory-safe and total (`#[total]` on `view` and
+//!   `act`), proving all kernel preconditions from runtime checks with no
+//!   axioms and no formal assumptions required of callers.
+//! - End-to-end game service semantics are checked by native tests and
+//!   external differential replay against the pinned TypeScript services.
+
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub const ACT_REST: u32 = 0;
+pub const ACT_STAMINA: u32 = 1;
+pub const ACT_MANA: u32 = 2;
+pub const ACT_RECOVER: u32 = 3;
+
+pub const FREE_CAP: u64 = 64_800;
+pub const CHAMPION_CAP: u64 = 95_040;
+pub const MAX_STORED_TURNS: u64 = 95_041;
+pub const MAX_CARRY: u64 = 99;
+pub const MAX_ELAPSED_MS: u64 = 31_536_000_999;
+pub const MAX_REQUEST_TURNS: u32 = 95_042;
+pub const MAX_RECOVERY_COST: u32 = 95_042;
+
+pub const MAX_HP: u32 = 125;
+pub const MAX_STAMINA: u32 = 103;
+pub const MAX_MANA: u32 = 53;
+pub const RECOVERY_EXIT_HP: u32 = 31;
+
+const VITALITY_LEVEL: u32 = 5;
+const SKILL_LEVEL: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Player {
+    pub turns: u64,
+    pub carry: u64,
+    pub turn_at: u64,
+    pub champion_until: u64,
+    pub hp: u32,
+    pub hp_at: u64,
+    pub stamina: u32,
+    pub stamina_at: u64,
+    pub mana: u32,
+    pub mana_at: u64,
+    pub recovery: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub turns: u64,
+    pub cap: u64,
+    pub wait: Option<u64>,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub player: Player,
+    pub spent: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Validated {
+    turns: u64,
+    carry: u64,
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+    recovery: u32,
+    turn_elapsed: u64,
+    hp_elapsed: u64,
+    stamina_elapsed: u64,
+    mana_elapsed: u64,
+    tier: u32,
+    ghost bounds: {
+        (turns ≤ 95041)
+        × (carry < 100)
+        × (hp ≤ 125)
+        × (stamina ≤ 103)
+        × (mana ≤ 53)
+        × (recovery ≤ 95042)
+        × (turn_elapsed ≤ 31536000999)
+        × (hp_elapsed ≤ 31536000999)
+        × (stamina_elapsed ≤ 31536000999)
+        × (mana_elapsed ≤ 31536000999)
+        × (tier ≤ 1)
+    },
+}
+
+#[total]
+fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
+    if player.turns > MAX_STORED_TURNS || player.carry > MAX_CARRY {
+        return Err("INVALID_STATE");
+    }
+    if player.stamina > MAX_STAMINA || player.mana > MAX_MANA {
+        return Err("INVALID_STATE");
+    }
+    if player.recovery == 0 {
+        if player.hp == 0 || player.hp > MAX_HP {
+            return Err("INVALID_STATE");
+        }
+    } else if player.hp != 0 || player.recovery > MAX_RECOVERY_COST {
+        return Err("INVALID_STATE");
+    }
+
+    if now < player.turn_at
+        || now < player.hp_at
+        || now < player.stamina_at
+        || now < player.mana_at
+    {
+        return Err("CLOCK_RANGE");
+    }
+
+    let turn_elapsed = now - player.turn_at;
+    let hp_elapsed = now - player.hp_at;
+    let stamina_elapsed = now - player.stamina_at;
+    let mana_elapsed = now - player.mana_at;
+
+    if turn_elapsed > MAX_ELAPSED_MS
+        || hp_elapsed > MAX_ELAPSED_MS
+        || stamina_elapsed > MAX_ELAPSED_MS
+        || mana_elapsed > MAX_ELAPSED_MS
+    {
+        return Err("CLOCK_RANGE");
+    }
+
+    let tier: u32 = if player.champion_until > now { 1 } else { 0 };
+
+    Ok(Validated {
+        turns: player.turns,
+        carry: player.carry,
+        hp: player.hp,
+        stamina: player.stamina,
+        mana: player.mana,
+        recovery: player.recovery,
+        turn_elapsed,
+        hp_elapsed,
+        stamina_elapsed,
+        mana_elapsed,
+        tier,
+    })
+}
+
+#[total]
+fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
+    if v.tier == 0 {
+        let (turns, _, wait) = regen::read_free(v.turns, v.carry, v.turn_elapsed);
+        (turns, FREE_CAP, wait)
+    } else {
+        let (turns, _, wait) = regen::read_champion(v.turns, v.carry, v.turn_elapsed);
+        (turns, CHAMPION_CAP, wait)
+    }
+}
+
+#[total]
+fn read_hp(v: &Validated) -> resources::Pool {
+    let recovering: u32 = if v.recovery > 0 { 1 } else { 0 };
+    resources::read_pool(0, VITALITY_LEVEL, 0, 0, 0, v.hp, v.hp_elapsed, recovering)
+}
+
+#[total]
+fn read_stamina(v: &Validated) -> resources::Pool {
+    resources::read_pool(
+        1,
+        SKILL_LEVEL,
+        SKILL_LEVEL,
+        SKILL_LEVEL,
+        0,
+        v.stamina,
+        v.stamina_elapsed,
+        0,
+    )
+}
+
+#[total]
+fn read_mana(v: &Validated) -> resources::Pool {
+    resources::read_pool(2, SKILL_LEVEL, 0, 0, 0, v.mana, v.mana_elapsed, 0)
+}
+
+#[total]
+fn rest_pool(kind: u32, pool: &resources::Pool, amount: u32) -> Result<(u32, u32), &'static str> {
+    if kind > 2
+        || pool.level > 100
+        || pool.maximum == 0
+        || pool.maximum > 1_000_000
+        || pool.current > pool.maximum
+        || amount == 0
+        || amount > MAX_REQUEST_TURNS
+    {
+        return Err("INVALID_STATE");
+    }
+    let res = resources::rest(kind, pool.level, pool.maximum, pool.current, amount);
+    let raw: u32 = FloatCast::cast(res.restored);
+    let restored = if raw < pool.maximum { raw } else { pool.maximum };
+    Ok((res.used, restored))
+}
+
+#[total]
+fn spend(v: &Validated, cost: u32) -> Result<bank::Step, &'static str> {
+    if cost == 0 || cost > MAX_REQUEST_TURNS {
+        return Err("INVALID_TURNS");
+    }
+    let step = bank::project(v.tier, 0, cost, 1, v.turns, v.carry, v.turn_elapsed, 1);
+    if step.code == 0 {
+        Ok(step)
+    } else if step.code == 3 {
+        Err("INSUFFICIENT_TURNS")
+    } else {
+        Err("INVALID_TURNS")
+    }
+}
+
+#[total]
+fn max3(a: u32, b: u32, c: u32) -> u32 {
+    let ab = if a < b { b } else { a };
+    if ab < c { c } else { ab }
+}
+
+/// Compute the displayed turn bank and resource pools at `now` without mutating state.
+#[total]
+pub fn view(player: &Player, now: u64) -> Result<View, &'static str> {
+    let v = validate(player, now)?;
+    let (turns, cap, wait) = read_turns(&v);
+    let hp = read_hp(&v);
+    let stamina = read_stamina(&v);
+    let mana = read_mana(&v);
+    Ok(View {
+        turns,
+        cap,
+        wait,
+        hp: hp.current,
+        stamina: stamina.current,
+        mana: mana.current,
+    })
+}
+
+/// Apply one rest or recovery action at `now`.
+///
+/// Operation codes (`kind`):
+/// - `0`: combined rest (`amount` in `1..=95_042`)
+/// - `1`: stamina rest (`amount` in `1..=95_042`)
+/// - `2`: mana rest (`amount` in `1..=95_042`)
+/// - `3`: recover from knockout (`amount` must be `0`; spends `player.recovery`)
+#[total]
+pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, &'static str> {
+    let v = validate(player, now)?;
+    if kind > ACT_RECOVER { return Err("INVALID_ACTION"); }
+    if kind != ACT_RECOVER && (amount == 0 || amount > MAX_REQUEST_TURNS) {
+        return Err("INVALID_TURNS");
+    }
+
+    // Work on a copy. Only the chosen pool timestamps and the paid bank change.
+    let mut next = *player;
+    let cost = if kind == ACT_REST {
+        if v.recovery > 0 { return Err("IS_RECOVERING"); }
+        let hp = read_hp(&v);
+        let stamina = read_stamina(&v);
+        let mana = read_mana(&v);
+        if hp.current >= hp.maximum && stamina.current >= stamina.maximum && mana.current >= mana.maximum {
+            return Err("FULLY_RESTED");
+        }
+        let (a, h) = heal_if_missing(0, &hp, amount)?;
+        let (b, s) = heal_if_missing(1, &stamina, amount)?;
+        let (c, m) = heal_if_missing(2, &mana, amount)?;
+        next.hp = h;
+        next.stamina = s;
+        next.mana = m;
+        next.hp_at = now;
+        next.stamina_at = now;
+        next.mana_at = now;
+        max3(a, b, c)
+    } else if kind == ACT_RECOVER {
+        if amount != 0 { return Err("INVALID_TURNS"); }
+        if v.recovery == 0 { return Err("NOT_RECOVERING"); }
+        next.hp = read_hp(&v).exit_hp;
+        next.hp_at = now;
+        next.recovery = 0;
+        v.recovery
+    } else {
+        let pool = if kind == ACT_STAMINA { read_stamina(&v) } else { read_mana(&v) };
+        if pool.current >= pool.maximum { return Err("RESOURCE_FULL"); }
+        let (used, value) = rest_pool(kind, &pool, amount)?;
+        if kind == ACT_STAMINA {
+            next.stamina = value;
+            next.stamina_at = now;
+        } else {
+            next.mana = value;
+            next.mana_at = now;
+        }
+        used
+    };
+    let step = spend(&v, cost)?;
+    next.turns = step.balance;
+    next.carry = step.progress;
+    next.turn_at = now;
+    Ok(Change { player: next, spent: step.reported })
+}
+
+#[total]
+fn heal_if_missing(kind: u32, pool: &resources::Pool, amount: u32) -> Result<(u32, u32), &'static str> {
+    if pool.current >= pool.maximum { Ok((0, pool.current)) } else { rest_pool(kind, pool, amount) }
+}

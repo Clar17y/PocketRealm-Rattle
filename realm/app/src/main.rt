@@ -1,0 +1,140 @@
+//! PocketRealm local application. Rattle owns the listener and all game state.
+#![dialect(Rust)]
+
+mod api;
+mod page;
+mod state;
+
+use localhttp::{Request, receive, reply};
+use localsave::Store;
+use state::{Action, Game, Outcome};
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+const HTML: &str = "text/html; charset=utf-8";
+const TEXT: &str = "text/plain; charset=utf-8";
+const JSON: &str = "application/json";
+
+struct Server {
+    game: Game,
+    save: Store,
+    assets: String,
+    clock: Option<u64>,
+}
+
+impl Server {
+    fn submit(&mut self, req: &Request, time: u64) -> Outcome<String> {
+        let (version, action) = api::form(&req.target, &req.body)?;
+        let (next, spent) = self.game.change(version, action, time)?;
+        let target = match action { Action::Train(_, _, _) => "/log", _ => "/rest" };
+        // Planning includes the full receipt. No game calculation or additional
+        // read of the worker or save is required after accepting the charge.
+        let body = page::render(&next, target, time, Some(spent))?;
+        let previous = self.game.encode();
+        let bytes = next.encode();
+        if !self.save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
+        self.game = next;
+        Ok(body)
+    }
+
+    fn asset(&self, path: &str, stream: &mut TcpStream) {
+        // Match the complete local path before touching the filesystem.
+        let media = match path {
+            "/style.css" => "text/css; charset=utf-8",
+            "/town.webp" | "/training.webp" | "/sword.webp" | "/turn.webp" |
+            "/attack.webp" | "/rest.webp" | "/hp.webp" | "/scroll.webp" |
+            "/stamina.webp" | "/mana.webp" | "/rat.webp" | "/wolf.webp" | "/spider.webp" => "image/webp",
+            _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
+        };
+        match fs::read(format!("{}{}", self.assets, path)) {
+            Ok(bytes) => { let _ = reply(stream, 200, media, &bytes); }
+            Err(_) => { let _ = reply(stream, 500, TEXT, b"Asset unavailable"); }
+        }
+    }
+
+    fn serve(&mut self, stream: &mut TcpStream, port: u16) -> Outcome<()> {
+        let limit = Some(Duration::from_secs(3));
+        if stream.set_read_timeout(limit).is_err() || stream.set_write_timeout(limit).is_err() {
+            return Ok(());
+        }
+        let req = match receive(stream, port) {
+            Ok(r) => r,
+            Err(status) => {
+                let _ = reply(stream, status, TEXT, b"Request refused");
+                return Ok(());
+            }
+        };
+        let path = req.target.as_str();
+        let time = state::now(self.clock)?;
+        let api_read = !req.post && path.starts_with("/api/");
+        let result = if req.post {
+            self.submit(&req, time)
+        } else if api_read {
+            api::read(&self.game, path, time)
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log") {
+            page::render(&self.game, path, time, None)
+        } else {
+            self.asset(path, stream);
+            return Ok(());
+        };
+        match result {
+            Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
+            Err(code) => {
+                let status = match code {
+                    "NOT_FOUND" => 404,
+                    "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
+                    "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
+                    "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
+                    "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
+                    "CLOCK_RANGE" | "INVALID_STATE" => 503,
+                    _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,
+                    _ => 500,
+                };
+                let body = page::error(if status == 500 { "SAVE_FAILURE" } else { code });
+                let _ = reply(stream, status, HTML, body.as_bytes());
+                // A failed directory sync can leave a new visible revision.
+                // Stop here and reload from disk on restart.
+                if status == 500 || code == "SAVE_CONFLICT" { return Err(code); }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn run() -> Outcome<()> {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 3 || args.len() > 6 {
+        return Err("usage: pocketrealm SAVE_DIRECTORY ASSETS [PORT] [live|EPOCH_MS] [fallen|wounded|champion|empty]");
+    }
+    let port = if args.len() >= 4 { args[3].parse::<u16>().map_err(|_| "INVALID_PORT")? } else { 0 };
+    let fixed = if args.len() >= 5 && args[4] != "live" {
+        Some(state::number(&args[4]).ok_or("INVALID_CLOCK")?)
+    } else { None };
+    let profile = if args.len() >= 6 { args[5].as_str() } else { "fallen" };
+    let assets = args[2].clone();
+    if !fs::metadata(format!("{}/style.css", assets)).map_err(|_| "MISSING_ASSETS")?.is_file() {
+        return Err("MISSING_ASSETS");
+    }
+    let addr = format!("127.0.0.1:{}", port);
+    let listener = TcpListener::bind(addr.as_str()).map_err(|_| "BIND_FAILED")?;
+    let bound = listener.local_addr().map_err(|_| "LOCAL_ADDRESS_FAILED")?.port();
+    let save = Store::open(&args[1])?;
+    let game = Game::open(&save, state::now(fixed)?, profile)?;
+    let mut server = Server { game, save, assets, clock:fixed };
+    println!("http://127.0.0.1:{}/", bound);
+    io::stdout().flush().map_err(|_| "CANNOT_PRINT_ADDRESS")?;
+    loop {
+        let (mut stream, _) = listener.accept().map_err(|_| "ACCEPT_FAILED")?;
+        server.serve(&mut stream, bound)?;
+    }
+}
+
+fn main() {
+    if let Err(reason) = run() {
+        eprintln!("PocketRealm stopped. {}", reason);
+        std::process::exit(1);
+    }
+}

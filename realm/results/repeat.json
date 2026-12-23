@@ -1,0 +1,854 @@
+{
+  "binary_sha256": "dbf4bfdd0d2e30bf3807dcae147adb78e7753f84b4980f0ebef4a463f156bc59",
+  "warmups": 4,
+  "processes": [
+    {
+      "ready_ns": 4147566,
+      "first_home_ns": 5429796,
+      "peak_kib": 496,
+      "responses_sha256": "426aa2036ffd68e786d79114f7dde20567c042b577e546350d4e566643f0d9d5",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "turns": 285918,
+          "town": 266828,
+          "rest": 3039346,
+          "replay": 313172
+        },
+        {
+          "town": 255148,
+          "rest": 2871582,
+          "replay": 286808,
+          "turns": 227208
+        },
+        {
+          "rest": 2956186,
+          "replay": 245038,
+          "turns": 234988,
+          "town": 249758
+        },
+        {
+          "replay": 265078,
+          "turns": 304948,
+          "town": 337688,
+          "rest": 3271013
+        },
+        {
+          "turns": 298468,
+          "town": 325982,
+          "rest": 2842723,
+          "replay": 300667
+        },
+        {
+          "town": 294807,
+          "rest": 2963577,
+          "replay": 293477,
+          "turns": 216508
+        },
+        {
+          "rest": 2882908,
+          "replay": 366882,
+          "turns": 222658,
+          "town": 317968
+        },
+        {
+          "replay": 288998,
+          "turns": 234478,
+          "town": 237858,
+          "rest": 2917174
+        },
+        {
+          "turns": 226378,
+          "town": 237048,
+          "rest": 2790198,
+          "replay": 269998
+        },
+        {
+          "town": 227138,
+          "rest": 2845158,
+          "replay": 235328,
+          "turns": 212519
+        },
+        {
+          "rest": 2857547,
+          "replay": 265688,
+          "turns": 263907,
+          "town": 225839
+        },
+        {
+          "replay": 276607,
+          "turns": 223468,
+          "town": 265988,
+          "rest": 3060351
+        },
+        {
+          "turns": 221168,
+          "town": 235618,
+          "rest": 2921472,
+          "replay": 277127
+        },
+        {
+          "town": 256688,
+          "rest": 2866847,
+          "replay": 302998,
+          "turns": 215428
+        },
+        {
+          "rest": 2920477,
+          "replay": 366918,
+          "turns": 248558,
+          "town": 281958
+        },
+        {
+          "replay": 285008,
+          "turns": 269218,
+          "town": 249598,
+          "rest": 2896921
+        }
+      ]
+    },
+    {
+      "ready_ns": 3247601,
+      "first_home_ns": 3571584,
+      "peak_kib": 500,
+      "responses_sha256": "7fd12a86e734067ce1b348d9c3147ee5a91839f968a981078210752f20057eb8",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "town": 238438,
+          "rest": 2892562,
+          "replay": 381417,
+          "turns": 296807
+        },
+        {
+          "rest": 3018456,
+          "replay": 294288,
+          "turns": 219319,
+          "town": 232878
+        },
+        {
+          "replay": 292147,
+          "turns": 246168,
+          "town": 215309,
+          "rest": 2920438
+        },
+        {
+          "turns": 291277,
+          "town": 291018,
+          "rest": 3031577,
+          "replay": 318248
+        },
+        {
+          "town": 289427,
+          "rest": 2922757,
+          "replay": 320367,
+          "turns": 392407
+        },
+        {
+          "rest": 2952177,
+          "replay": 241009,
+          "turns": 213429,
+          "town": 231109
+        },
+        {
+          "replay": 317887,
+          "turns": 268628,
+          "town": 234198,
+          "rest": 2921816
+        },
+        {
+          "turns": 266918,
+          "town": 265998,
+          "rest": 2937577,
+          "replay": 300167
+        },
+        {
+          "town": 245878,
+          "rest": 2970276,
+          "replay": 315008,
+          "turns": 218538
+        },
+        {
+          "rest": 2955176,
+          "replay": 301668,
+          "turns": 267798,
+          "town": 213009
+        },
+        {
+          "replay": 270178,
+          "turns": 246718,
+          "town": 693785,
+          "rest": 2989186
+        },
+        {
+          "turns": 332748,
+          "town": 384922,
+          "rest": 2920393,
+          "replay": 344173
+        },
+        {
+          "town": 335198,
+          "rest": 3043274,
+          "replay": 315587,
+          "turns": 214668
+        },
+        {
+          "rest": 2927037,
+          "replay": 459186,
+          "turns": 240198,
+          "town": 210099
+        },
+        {
+          "replay": 308503,
+          "turns": 368227,
+          "town": 223248,
+          "rest": 3224194
+        },
+        {
+          "turns": 224769,
+          "town": 257597,
+          "rest": 2962007,
+          "replay": 300497
+        }
+      ]
+    },
+    {
+      "ready_ns": 3279750,
+      "first_home_ns": 3576637,
+      "peak_kib": 500,
+      "responses_sha256": "309b24337f567f90c65011b40eac168e931c70524a1b2e6af27c31fd77ebf716",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "rest": 3026392,
+          "replay": 303708,
+          "turns": 222538,
+          "town": 234718
+        },
+        {
+          "replay": 263458,
+          "turns": 206538,
+          "town": 257358,
+          "rest": 3008660
+        },
+        {
+          "turns": 300524,
+          "town": 233579,
+          "rest": 2946171,
+          "replay": 242858
+        },
+        {
+          "town": 237388,
+          "rest": 3229573,
+          "replay": 238788,
+          "turns": 236888
+        },
+        {
+          "rest": 3166501,
+          "replay": 288878,
+          "turns": 237628,
+          "town": 241168
+        },
+        {
+          "replay": 272958,
+          "turns": 273758,
+          "town": 213399,
+          "rest": 3022856
+        },
+        {
+          "turns": 226638,
+          "town": 232798,
+          "rest": 3053606,
+          "replay": 302678
+        },
+        {
+          "town": 290148,
+          "rest": 3065386,
+          "replay": 327197,
+          "turns": 241248
+        },
+        {
+          "rest": 2919667,
+          "replay": 283627,
+          "turns": 218038,
+          "town": 211658
+        },
+        {
+          "replay": 273112,
+          "turns": 236938,
+          "town": 236598,
+          "rest": 3009982
+        },
+        {
+          "turns": 230628,
+          "town": 258478,
+          "rest": 2877977,
+          "replay": 345457
+        },
+        {
+          "town": 226088,
+          "rest": 3179089,
+          "replay": 331917,
+          "turns": 285258
+        },
+        {
+          "rest": 3079626,
+          "replay": 320084,
+          "turns": 396177,
+          "town": 290288
+        },
+        {
+          "replay": 459206,
+          "turns": 272488,
+          "town": 263078,
+          "rest": 2823078
+        },
+        {
+          "turns": 218688,
+          "town": 492126,
+          "rest": 2921407,
+          "replay": 283562
+        },
+        {
+          "town": 267958,
+          "rest": 3310800,
+          "replay": 280468,
+          "turns": 241369
+        }
+      ]
+    },
+    {
+      "ready_ns": 3122580,
+      "first_home_ns": 3422388,
+      "peak_kib": 500,
+      "responses_sha256": "0ff869b174d62bd1f2b0b686a48fb790abbc07cfa62d1ba2dc18d126bf91ed6d",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "replay": 292867,
+          "turns": 253798,
+          "town": 287718,
+          "rest": 3048856
+        },
+        {
+          "turns": 224538,
+          "town": 214408,
+          "rest": 3061336,
+          "replay": 277098
+        },
+        {
+          "town": 219599,
+          "rest": 3105731,
+          "replay": 276238,
+          "turns": 219109
+        },
+        {
+          "rest": 2899686,
+          "replay": 280038,
+          "turns": 467746,
+          "town": 287468
+        },
+        {
+          "replay": 337167,
+          "turns": 215748,
+          "town": 237878,
+          "rest": 5160569
+        },
+        {
+          "turns": 308917,
+          "town": 215629,
+          "rest": 3088961,
+          "replay": 299268
+        },
+        {
+          "town": 323938,
+          "rest": 3057927,
+          "replay": 320808,
+          "turns": 241658
+        },
+        {
+          "rest": 2960266,
+          "replay": 356007,
+          "turns": 250148,
+          "town": 217098
+        },
+        {
+          "replay": 222738,
+          "turns": 206689,
+          "town": 206369,
+          "rest": 2958306
+        },
+        {
+          "turns": 370503,
+          "town": 289108,
+          "rest": 3100850,
+          "replay": 315107
+        },
+        {
+          "town": 280987,
+          "rest": 2977136,
+          "replay": 287213,
+          "turns": 224448
+        },
+        {
+          "rest": 2900902,
+          "replay": 283898,
+          "turns": 228648,
+          "town": 282768
+        },
+        {
+          "replay": 268718,
+          "turns": 214168,
+          "town": 247748,
+          "rest": 3041376
+        },
+        {
+          "turns": 221048,
+          "town": 236008,
+          "rest": 2865772,
+          "replay": 241908
+        },
+        {
+          "town": 234078,
+          "rest": 3099736,
+          "replay": 232739,
+          "turns": 210839
+        },
+        {
+          "rest": 2916042,
+          "replay": 302318,
+          "turns": 261988,
+          "town": 295158
+        }
+      ]
+    },
+    {
+      "ready_ns": 3269154,
+      "first_home_ns": 3583581,
+      "peak_kib": 500,
+      "responses_sha256": "426aa2036ffd68e786d79114f7dde20567c042b577e546350d4e566643f0d9d5",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "turns": 221298,
+          "town": 255268,
+          "rest": 2952621,
+          "replay": 349083
+        },
+        {
+          "town": 219838,
+          "rest": 2881008,
+          "replay": 239728,
+          "turns": 293927
+        },
+        {
+          "rest": 3107260,
+          "replay": 282168,
+          "turns": 214858,
+          "town": 221488
+        },
+        {
+          "replay": 321778,
+          "turns": 227018,
+          "town": 322277,
+          "rest": 2900903
+        },
+        {
+          "turns": 247518,
+          "town": 234058,
+          "rest": 3039652,
+          "replay": 284356
+        },
+        {
+          "town": 282878,
+          "rest": 3048352,
+          "replay": 235158,
+          "turns": 211518
+        },
+        {
+          "rest": 3012546,
+          "replay": 338101,
+          "turns": 225738,
+          "town": 404617
+        },
+        {
+          "replay": 370447,
+          "turns": 260148,
+          "town": 329047,
+          "rest": 3257770
+        },
+        {
+          "turns": 221058,
+          "town": 214148,
+          "rest": 3150135,
+          "replay": 303438
+        },
+        {
+          "town": 221998,
+          "rest": 3037456,
+          "replay": 297668,
+          "turns": 254818
+        },
+        {
+          "rest": 3008982,
+          "replay": 369507,
+          "turns": 240928,
+          "town": 266938
+        },
+        {
+          "replay": 296632,
+          "turns": 315037,
+          "town": 264518,
+          "rest": 3197870
+        },
+        {
+          "turns": 290633,
+          "town": 279808,
+          "rest": 3024476,
+          "replay": 291408
+        },
+        {
+          "town": 222759,
+          "rest": 3064189,
+          "replay": 333268,
+          "turns": 218299
+        },
+        {
+          "rest": 3379920,
+          "replay": 245148,
+          "turns": 237898,
+          "town": 235049
+        },
+        {
+          "replay": 294178,
+          "turns": 249048,
+          "town": 238068,
+          "rest": 3016796
+        }
+      ]
+    },
+    {
+      "ready_ns": 3291644,
+      "first_home_ns": 3612481,
+      "peak_kib": 504,
+      "responses_sha256": "7fd12a86e734067ce1b348d9c3147ee5a91839f968a981078210752f20057eb8",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "town": 237218,
+          "rest": 3281030,
+          "replay": 302738,
+          "turns": 284968
+        },
+        {
+          "rest": 2981666,
+          "replay": 310513,
+          "turns": 225608,
+          "town": 319888
+        },
+        {
+          "replay": 261888,
+          "turns": 271938,
+          "town": 233809,
+          "rest": 2891372
+        },
+        {
+          "turns": 284638,
+          "town": 264688,
+          "rest": 2872068,
+          "replay": 379227
+        },
+        {
+          "town": 285198,
+          "rest": 3286054,
+          "replay": 359597,
+          "turns": 302197
+        },
+        {
+          "rest": 2884967,
+          "replay": 235028,
+          "turns": 318357,
+          "town": 264878
+        },
+        {
+          "replay": 289428,
+          "turns": 269747,
+          "town": 207739,
+          "rest": 3524512
+        },
+        {
+          "turns": 235888,
+          "town": 236608,
+          "rest": 2928947,
+          "replay": 417877
+        },
+        {
+          "town": 301377,
+          "rest": 2952771,
+          "replay": 377313,
+          "turns": 223299
+        },
+        {
+          "rest": 2944220,
+          "replay": 227988,
+          "turns": 246018,
+          "town": 208068
+        },
+        {
+          "replay": 262518,
+          "turns": 226318,
+          "town": 204368,
+          "rest": 2929103
+        },
+        {
+          "turns": 330377,
+          "town": 332508,
+          "rest": 3050796,
+          "replay": 338047
+        },
+        {
+          "town": 245618,
+          "rest": 2992107,
+          "replay": 284617,
+          "turns": 262638
+        },
+        {
+          "rest": 2834211,
+          "replay": 615075,
+          "turns": 289968,
+          "town": 450326
+        },
+        {
+          "replay": 289688,
+          "turns": 307987,
+          "town": 215918,
+          "rest": 3001652
+        },
+        {
+          "turns": 245668,
+          "town": 332628,
+          "rest": 2986240,
+          "replay": 355983
+        }
+      ]
+    },
+    {
+      "ready_ns": 3117911,
+      "first_home_ns": 3418279,
+      "peak_kib": 496,
+      "responses_sha256": "309b24337f567f90c65011b40eac168e931c70524a1b2e6af27c31fd77ebf716",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "rest": 2977886,
+          "replay": 458291,
+          "turns": 292708,
+          "town": 295227
+        },
+        {
+          "replay": 456937,
+          "turns": 301748,
+          "town": 290407,
+          "rest": 2927338
+        },
+        {
+          "turns": 278347,
+          "town": 263008,
+          "rest": 2891672,
+          "replay": 275877
+        },
+        {
+          "town": 239928,
+          "rest": 2991646,
+          "replay": 268778,
+          "turns": 235238
+        },
+        {
+          "rest": 2978226,
+          "replay": 241168,
+          "turns": 280258,
+          "town": 216868
+        },
+        {
+          "replay": 496651,
+          "turns": 242698,
+          "town": 270678,
+          "rest": 3045426
+        },
+        {
+          "turns": 226498,
+          "town": 239328,
+          "rest": 3447413,
+          "replay": 232838
+        },
+        {
+          "town": 235398,
+          "rest": 2853878,
+          "replay": 269138,
+          "turns": 231818
+        },
+        {
+          "rest": 2998956,
+          "replay": 299938,
+          "turns": 279998,
+          "town": 268008
+        },
+        {
+          "replay": 351707,
+          "turns": 249778,
+          "town": 280037,
+          "rest": 2949487
+        },
+        {
+          "turns": 235928,
+          "town": 253968,
+          "rest": 3017140,
+          "replay": 307597
+        },
+        {
+          "town": 338927,
+          "rest": 3003033,
+          "replay": 242869,
+          "turns": 210919
+        },
+        {
+          "rest": 2836198,
+          "replay": 281368,
+          "turns": 213489,
+          "town": 210968
+        },
+        {
+          "replay": 303161,
+          "turns": 229028,
+          "town": 220469,
+          "rest": 2955123
+        },
+        {
+          "turns": 237838,
+          "town": 236298,
+          "rest": 3031010,
+          "replay": 272218
+        },
+        {
+          "town": 216569,
+          "rest": 3053856,
+          "replay": 296527,
+          "turns": 241818
+        }
+      ]
+    },
+    {
+      "ready_ns": 3261845,
+      "first_home_ns": 3579653,
+      "peak_kib": 500,
+      "responses_sha256": "0ff869b174d62bd1f2b0b686a48fb790abbc07cfa62d1ba2dc18d126bf91ed6d",
+      "save_sha256": "69f5a34adf4ece333b45acd5a9a2e0208e8501c45ed294796eb3c73ff2e69b50",
+      "rounds": 11,
+      "samples_ns": [
+        {
+          "replay": 302863,
+          "turns": 299846,
+          "town": 220679,
+          "rest": 3250711
+        },
+        {
+          "turns": 240818,
+          "town": 230808,
+          "rest": 2939207,
+          "replay": 283078
+        },
+        {
+          "town": 248768,
+          "rest": 3005367,
+          "replay": 295567,
+          "turns": 236878
+        },
+        {
+          "rest": 2949887,
+          "replay": 314287,
+          "turns": 293807,
+          "town": 292618
+        },
+        {
+          "replay": 295098,
+          "turns": 332852,
+          "town": 316248,
+          "rest": 3981169
+        },
+        {
+          "turns": 252098,
+          "town": 246368,
+          "rest": 3254369,
+          "replay": 243308
+        },
+        {
+          "town": 212108,
+          "rest": 3071500,
+          "replay": 303957,
+          "turns": 269658
+        },
+        {
+          "rest": 2989686,
+          "replay": 238918,
+          "turns": 236928,
+          "town": 224578
+        },
+        {
+          "replay": 282088,
+          "turns": 208839,
+          "town": 232158,
+          "rest": 3257124
+        },
+        {
+          "turns": 229318,
+          "town": 236418,
+          "rest": 3148621,
+          "replay": 280308
+        },
+        {
+          "town": 238418,
+          "rest": 2955181,
+          "replay": 312083,
+          "turns": 285317
+        },
+        {
+          "rest": 3088716,
+          "replay": 275908,
+          "turns": 235778,
+          "town": 231798
+        },
+        {
+          "replay": 274098,
+          "turns": 208368,
+          "town": 209498,
+          "rest": 2978397
+        },
+        {
+          "turns": 245998,
+          "town": 248288,
+          "rest": 3046990,
+          "replay": 351727
+        },
+        {
+          "town": 241829,
+          "rest": 3132032,
+          "replay": 278327,
+          "turns": 237688
+        },
+        {
+          "rest": 3007906,
+          "replay": 251258,
+          "turns": 247078,
+          "town": 236028
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,166 @@
+//! Native Rattle training spar backed directly by the verified `//battle:battle` kernel.
+//!
+//! Fixed synthetic practice profiles (not real bestiary mob stats). Every fighter field
+//! lies within the `battle/CONTRACT.md` and `duel/CONTRACT.md` bounds:
+//!   `(hp, stamina, mana, speed, defence, magic_defence, low, high, odd, even)`
+//!
+//! - Player (side A):        `(100, 100, 100, 12, 15, 10, 12, 20, odd, even)`
+//! - Opponent 0 Forest Rat:  `( 55,  60,   0,  9,  5,  5,  8, 14,  1,  0)` (normal_attack, defend)
+//! - Opponent 1 Forest Wolf: `( 80,  85,  20, 14, 15, 10, 14, 24,  1,  6)` (normal_attack, devastating_blow)
+//! - Opponent 2 Forest Spider:`( 95,  90,  90, 17, 22, 20, 16, 28,  8,  7)` (venomous_strike, life_drain)
+//!
+//! Action codes `0..=11` follow `duel/CONTRACT.md`:
+//!   0 defend, 1 normal_attack, 2 fire_bolt, 3 counter, 4 ward, 5 minor_heal,
+//!   6 devastating_blow, 7 life_drain, 8 venomous_strike, 9 regeneration,
+//!   10 fortify, 11 piercing_shot.
+//!
+//! Deterministic 802-word draw tape (non-cryptographic u32 LCG):
+//!   starting from `state = seed`, for each `i in 0..802`:
+//!     `state = state.wrapping_mul(1664525).wrapping_add(1013904223)`
+//!     `tape[i] = (state >> 16) % 1000` (in `0..=999`, matching `tape[i] / 1000` in `duel/game.mjs`).
+//!
+//! Proof boundary: this crate is verified in plain Rattle for memory safety and for
+//! establishing all `//battle:battle` preconditions (`a_valid`, `b_valid`, `tape_len`,
+//! `out_len`); full numerical battle correctness is inherited from `//battle:battle` and
+//! cross-checked against `duel/game.mjs` by the differential replay test.
+
+#[cfg(test)]
+mod tests;
+
+const DRAWS: usize = 802;
+const MAX_ROUNDS: usize = 100;
+const MAX_OPPONENT: u32 = 2;
+const MAX_ACTION: u32 = 11;
+const LCG_MUL: u32 = 1_664_525;
+const LCG_ADD: u32 = 1_013_904_223;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Fight {
+    pub outcome: u32,
+    pub rounds: u32,
+    pub used: usize,
+    pub total: u64,
+    pub log: Vec<battle::Trace>,
+}
+
+fn zero_trace() -> battle::Trace {
+    let side: battle::Side = (0, 0, 0, 0, 0, 0, 0);
+    (side, side)
+}
+
+fn player_fighter(odd: u32, even: u32) -> battle::Fighter
+    ensures {
+        (result.0 ≤ 100)
+            × (result.1 ≤ 100)
+            × (result.2 ≤ 100)
+            × (result.4 ≤ 100)
+            × (result.5 ≤ 130)
+            × (result.6 ≤ result.7)
+            × (result.7 ≤ 1000000)
+    }
+{
+    (100, 100, 100, 12, 15, 10, 12, 20, odd, even)
+}
+
+fn enemy_fighter(opponent: u32) -> battle::Fighter
+    ensures {
+        (result.0 ≤ 100)
+            × (result.1 ≤ 100)
+            × (result.2 ≤ 100)
+            × (result.4 ≤ 100)
+            × (result.5 ≤ 130)
+            × (result.6 ≤ result.7)
+            × (result.7 ≤ 1000000)
+    }
+{
+    match opponent {
+        0 => (55, 60, 0, 9, 5, 5, 8, 14, 1, 0),
+        1 => (80, 85, 20, 14, 15, 10, 14, 24, 1, 6),
+        _ => (95, 90, 90, 17, 22, 20, 16, 28, 8, 7),
+    }
+}
+
+fn build_tape(seed: u32) -> Vec<u32>
+    ensures { length result ≡ 802 }
+{
+    let mut tape: Vec<u32> = Vec::with_capacity(DRAWS);
+    let mut state = seed;
+    for _ in 0..DRAWS {
+        state = state.wrapping_mul(LCG_MUL).wrapping_add(LCG_ADD);
+        tape.push((state >> 16) % 1000);
+    }
+    assert!(tape.len() == DRAWS);
+    tape
+}
+
+#[cfg(test)]
+fn run_into_buffer(
+    a: battle::Fighter,
+    b: battle::Fighter,
+    tape: &[u32],
+    out: &mut Vec<battle::Trace>,
+) -> Fight
+    requires a_valid {
+        (a.0 ≤ 100)
+            × (a.1 ≤ 100)
+            × (a.2 ≤ 100)
+            × (a.4 ≤ 100)
+            × (a.5 ≤ 130)
+            × (a.6 ≤ a.7)
+            × (a.7 ≤ 1000000)
+    }
+    requires b_valid {
+        (b.0 ≤ 100)
+            × (b.1 ≤ 100)
+            × (b.2 ≤ 100)
+            × (b.4 ≤ 100)
+            × (b.5 ≤ 130)
+            × (b.6 ≤ b.7)
+            × (b.7 ≤ 1000000)
+    }
+    requires tape_len { length tape.now ≡ 802 }
+    requires out_len { length out.old ≡ 100 }
+    ensures out_len_preserved { length out.new ≡ 100 }
+{
+    let (outcome, rounds, used, total) = battle::battle(a, b, tape, out.as_mut_slice());
+    let active = rounds as usize;
+    let mut log: Vec<battle::Trace> = Vec::with_capacity(active);
+    let mut i: usize = 0;
+    while i < active {
+        assert!(i < out.len());
+        log.push(out[i]);
+        i += 1;
+    }
+    Fight {
+        outcome,
+        rounds,
+        used,
+        total,
+        log,
+    }
+}
+
+pub fn simulate(opponent: u32, odd: u32, even: u32, seed: u32) -> Result<Fight, &'static str> {
+    if opponent > MAX_OPPONENT {
+        return Err("invalid opponent");
+    }
+    if odd > MAX_ACTION {
+        return Err("invalid odd action");
+    }
+    if even > MAX_ACTION {
+        return Err("invalid even action");
+    }
+    let enemy = enemy_fighter(opponent);
+    let player = player_fighter(odd, even);
+    let tape = build_tape(seed);
+    let mut out = vec![zero_trace(); MAX_ROUNDS];
+    let (outcome, rounds, used, total) = battle::battle(player, enemy, &tape, &mut out);
+    out.truncate(rounds as usize);
+    Ok(Fight {
+        outcome,
+        rounds,
+        used,
+        total,
+        log: out,
+    })
+}

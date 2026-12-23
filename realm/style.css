@@ -1,0 +1,115 @@
+/* PocketRealm's dark surfaces, brass details and pixel art. */
+:root {
+  color-scheme: dark;
+  --ink:#f6edd8; --muted:#c0b6a2; --accent:#e8b755; --edge:#4e4434;
+  --surface:#201d19; --panel:#171512;
+  font:16px/1.5 system-ui, sans-serif; color:var(--ink);
+  background:#0e0d0b;
+}
+* {box-sizing:border-box}
+body {margin:0; min-height:100vh; background:radial-gradient(ellipse at 50% -4%,#30281e,transparent 72%)}
+.wrap {width:min(1140px,92%); margin:auto}
+header {background:#14120fe8; border-bottom:1px solid var(--edge); box-shadow:0 4px 24px #0004}
+.top,.row,.wordmark,nav,.bank,.meta,.choices a,.pool .row>span {display:flex; align-items:center}
+.top,.row,.meta {justify-content:space-between}
+.top {gap:1.1rem; min-height:84px}
+a {color:var(--accent); text-underline-offset:4px}
+a:hover {color:#ffeab5}
+a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible {outline:3px solid #ffda84; outline-offset:4px}
+.wordmark,h1,h2 {font-family:Georgia,"Times New Roman",serif; line-height:1.1; margin:0; color:var(--ink)}
+.wordmark {font-size:1.85rem; font-weight:700; letter-spacing:-1px; text-decoration:none}
+.wordmark span,small {color:var(--accent)}
+.wordmark img {width:46px; height:46px; margin-right:10px; image-rendering:pixelated}
+nav {align-self:stretch; gap:2.2rem}
+nav a {height:100%; display:grid; align-items:center; border-bottom:3px solid transparent; text-decoration:none; color:var(--muted); font-size:.97rem; font-weight:600}
+nav a[aria-current],nav a:hover {color:var(--accent); border-color:var(--accent)}
+main.wrap {margin-top:clamp(22px,4.2vw,58px)}
+.layout {display:grid; grid-template-columns:minmax(0,1fr) 304px; align-items:start; gap:24px}
+.panel,.scene,.choices a,.notice {border:1px solid var(--edge); border-radius:12px; background-color:var(--surface); box-shadow:0 5px 18px #0002,inset 0 1px #ffffff07}
+.panel {padding:24px}
+h1 {font-size:clamp(2rem,4vw,3rem); font-weight:500; letter-spacing:-1px; margin:6px 0 14px}
+h2 {font-size:1.45rem; font-weight:500}
+p {color:var(--muted); margin:.6rem 0 1.3rem; line-height:1.6}
+small,.meta,legend,.hint {font-size:.78rem; font-weight:600}
+small,legend {text-transform:uppercase; letter-spacing:.14em}
+.hint {color:var(--muted); margin-left:.45rem}
+.scene,.arena {display:flex; align-items:flex-end; background-size:cover; background-repeat:no-repeat; background-position:50% 43%; padding:clamp(20px,3.7vw,40px); text-shadow:0 2px 8px #000}
+.scene {background-image:linear-gradient(10deg,#100d09ee 0%,#100d0966 24%,transparent 56%),url(/town.webp); height:clamp(310px,33vw,436px); border-color:#967145}
+.scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
+.scene small,.arena small {color:#ffda89; font-size:.82rem}
+.scene small::before,.arena small::before {content:"◆"; font-size:.75em; margin-right:9px}
+.choices {display:grid; grid-template-columns:1fr 1fr; margin-top:18px; gap:16px}
+.choices a {color:inherit; text-decoration:none; padding:22px 16px; gap:14px; background:linear-gradient(115deg,#29251e,#1b1915)}
+.choices a:hover {border-color:#be954f; background:#2c261c}
+.choices img {width:60px; image-rendering:pixelated}
+.choices p {font-size:.86rem; margin:7px 0 0; line-height:1.48}
+.choices strong {margin-left:auto; color:var(--accent); font:2rem Georgia,serif}
+.stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}
+.stats .row a {font-size:.84rem}
+.bank {background:#171510; gap:10px; margin:24px 0; padding:14px 10px; border:1px solid #504329; border-radius:8px}
+.bank img {width:45px}
+.bank strong {display:block; font-size:1.44rem; color:#ffe3a1; white-space:nowrap}
+.bank small {font-size:.71rem}
+.bank span,.pool b span {color:var(--muted); font-weight:400; font-size:.88rem}
+.pool {margin:20px 0 0; font-size:.91rem}
+.pool img {width:28px; margin:0 6px 0 -4px}
+.track {height:10px; margin-top:6px; background:#100f0c; border:1px solid #0d0b09; outline:1px solid #4b4234; border-radius:3px; overflow:hidden}
+.track i {display:block; height:100%; background:var(--bar); border-top:2px solid #ffffff30}
+.hp {--bar:#d86450} .stamina {--bar:#80b667} .mana {--bar:#569adc}
+.meta {border-top:1px solid var(--edge); padding-top:18px; margin-top:26px; color:var(--muted); font-weight:400}
+.content {padding:clamp(22px,3.4vw,36px); overflow:hidden}
+.content h1 {margin-bottom:18px}
+.content p {max-width:64ch}
+.content>form {margin-top:26px}
+button,.primary {display:inline-block; cursor:pointer; text-decoration:none; appearance:none; color:#211809; font:700 .98rem system-ui,sans-serif; background:linear-gradient(#f4cd79,#d6a547); border:1px solid #f6ce81; border-radius:6px; padding:14px 22px; box-shadow:inset 0 1px #ffdf9d,0 3px #866025; margin:4px 6px 5px 0}
+button:hover,.primary:hover {color:#1c1105; background:#ffdc8d}
+button:active,.primary:active {transform:translateY(2px); box-shadow:0 1px #866025}
+form label {display:block; font-size:.92rem; font-weight:600; margin-bottom:20px}
+input,select {display:block; width:100%; padding:.8rem; margin-top:7px; font:inherit; background:#14120f; border:1px solid #5d503b; color:var(--ink); border-radius:6px}
+input[type=number] {max-width:14rem}
+.arena {margin:-36px -36px 25px; height:215px; align-items:flex-start; flex-direction:column; justify-content:flex-end; background-image:linear-gradient(10deg,#15100bf2,transparent 78%),url(/training.webp); background-position:50% 53%}
+.arena h1 {margin:4px 0 0}
+fieldset {border:0; padding:0; min-inline-size:0; margin:0}
+legend {padding:0; margin-bottom:10px; color:var(--muted)}
+.roster,.pair {display:grid; gap:14px; grid-template-columns:repeat(3,minmax(0,1fr))}
+.roster label {position:relative; display:grid; cursor:pointer; text-align:center; font-size:.87rem}
+.roster input {position:absolute; opacity:0; inset:0; width:100%; height:100%; margin:0; cursor:pointer}
+.roster span {background:#151310; border:1px solid var(--edge); padding:6px 4px 14px; border-radius:8px}
+.roster img {display:block; width:min(100%,100px); image-rendering:pixelated; margin:0 auto}
+.roster input:checked + span {border-color:var(--accent); color:#ffda89; background:#342b1b; box-shadow:inset 0 0 0 1px var(--accent)}
+.roster input:focus-visible + span {outline:3px solid #fff; outline-offset:4px}
+.pair {grid-template-columns:1fr 1fr}
+.notice {background:#242d1c; border-color:#55623e; color:#d5ecb2; padding:14px 18px; margin:0 0 18px}
+.log {margin:14px 0 24px; border-top:1px solid var(--edge)}
+.log details {border-bottom:1px solid var(--edge)}
+.log summary {padding:14px 0; cursor:pointer; color:var(--accent)}
+.log summary span {float:right; font-size:.87rem; font-variant-numeric:tabular-nums; color:var(--ink)}
+.log p {margin:0 0 15px 18px; font-size:.9rem}
+footer.wrap {text-align:center; color:#a29887; padding:38px 0; font-size:.78rem}
+footer span {color:var(--accent); margin:0 7px}
+@media(max-width:960px) {
+  .layout {grid-template-columns:minmax(0,1fr) 274px; gap:16px}
+  .choices {grid-template-columns:1fr}
+  .stats {padding:18px}
+  nav {gap:1.4rem}
+}
+@media(max-width:760px) {
+  .top {flex-direction:column; gap:7px; padding-top:12px}
+  .wordmark {font-size:1.55rem}
+  .wordmark img {width:38px; height:38px}
+  nav {justify-content:space-between; gap:8px}
+  nav a {font-size:.91rem; padding:11px 2px}
+  .layout {grid-template-columns:1fr}
+  .scene {height:clamp(240px,55vw,365px)}
+  .choices {margin-top:13px; gap:12px}
+  .choices a {padding:15px; gap:12px}
+  .choices img {width:47px}
+  .choices p {font-size:.86rem; margin-top:4px}
+  .choices h2 {font-size:1.28rem}
+  .pair {grid-template-columns:1fr; gap:0}
+  .arena {height:190px; margin:-26px -26px 20px; padding:25px}
+  .roster {gap:8px}
+  .roster label {font-size:.8rem}
+  .hint {display:block; margin:10px 0}
+  .log summary span {font-size:.8rem}
+}

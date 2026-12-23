@@ -1,0 +1,591 @@
+//! Compact localhost-only HTTP/1.1 transport for PocketRealm.
+
+#![dialect(Rust)]
+
+use std::io::{self, Error, ErrorKind, Read, Write};
+use std::net::{Shutdown, TcpStream};
+
+#[cfg(test)]
+mod tests;
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 4 * 1024;
+const MAX_HEADERS: usize = 64;
+const READ_CHUNK_BYTES: usize = 1024;
+
+const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub post: bool,
+    pub target: String,
+    pub body: String,
+}
+
+pub fn receive(stream: &mut TcpStream, port: u16) -> Result<Request, u16> {
+    receive_from(stream, port)
+}
+
+pub fn reply(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    reply_to(stream, status, content_type, body)?;
+    let _ = stream.shutdown(Shutdown::Write);
+    Ok(())
+}
+
+enum ParsedLength {
+    Value(usize),
+    Oversized,
+}
+
+struct HeaderSet<'a> {
+    host: Option<&'a [u8]>,
+    origin: Option<&'a [u8]>,
+    content_type: Option<&'a [u8]>,
+    content_length: Option<ParsedLength>,
+    has_content_encoding: bool,
+    has_authorization: bool,
+    has_referer: bool,
+    has_user_agent: bool,
+    has_content_disposition: bool,
+}
+
+fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
+    if port == 0 {
+        return Err(400);
+    }
+
+    let (buf, header_end) = read_header_block(reader)?;
+    let head = &buf[..header_end - 4];
+    let (request_line, mut rest) = next_crlf_line(head)?;
+    let (post, target) = parse_request_line(request_line)?;
+
+    let mut headers = HeaderSet {
+        host: None,
+        origin: None,
+        content_type: None,
+        content_length: None,
+        has_content_encoding: false,
+        has_authorization: false,
+        has_referer: false,
+        has_user_agent: false,
+        has_content_disposition: false,
+    };
+
+    let mut count = 0usize;
+    while let Some(remaining) = rest {
+        count += 1;
+        if count > MAX_HEADERS {
+            return Err(431);
+        }
+        let (line, next) = next_crlf_line(remaining)?;
+        parse_header_line(line, &mut headers)?;
+        rest = next;
+    }
+
+    validate_host(headers.host, port)?;
+    validate_origin(headers.origin, port, post)?;
+
+    let leftover = &buf[header_end..];
+    if !post {
+        match headers.content_length {
+            None | Some(ParsedLength::Value(0)) => {}
+            Some(ParsedLength::Value(_)) | Some(ParsedLength::Oversized) => return Err(400),
+        }
+        if !leftover.is_empty() {
+            return Err(400);
+        }
+        return Ok(Request {
+            post: false,
+            target,
+            body: String::new(),
+        });
+    }
+
+    let content_length = match headers.content_length {
+        Some(ParsedLength::Value(n)) => n,
+        Some(ParsedLength::Oversized) => return Err(413),
+        None => return Err(400),
+    };
+
+    if headers.has_content_encoding {
+        return Err(415);
+    }
+    match headers.content_type {
+        Some(ct) if is_allowed_post_content_type(ct) => {}
+        _ => return Err(415),
+    }
+
+    if leftover.len() > content_length {
+        return Err(400);
+    }
+
+    let mut body_bytes = Vec::with_capacity(content_length);
+    body_bytes.extend_from_slice(leftover);
+    read_exact_body(reader, &mut body_bytes, content_length)?;
+
+    let body = String::from_utf8(body_bytes).map_err(|_| 400u16)?;
+    Ok(Request {
+        post: true,
+        target,
+        body,
+    })
+}
+
+fn read_header_block<R: Read>(reader: &mut R) -> Result<(Vec<u8>, usize), u16> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    let mut scan_from = 0usize;
+
+    loop {
+        let search_len = buf.len().min(MAX_HEADER_BYTES);
+        if let Some(rel) = find_crlf_crlf(&buf[scan_from..search_len]) {
+            return Ok((buf, scan_from + rel + 4));
+        }
+        if buf.len() >= MAX_HEADER_BYTES {
+            return Err(431);
+        }
+        scan_from = search_len.saturating_sub(3);
+
+        let to_read = (MAX_HEADER_BYTES - buf.len()).min(chunk.len());
+        match reader.read(&mut chunk[..to_read]) {
+            Ok(0) => return Err(400),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(400),
+        }
+    }
+}
+
+fn read_exact_body<R: Read>(
+    reader: &mut R,
+    body: &mut Vec<u8>,
+    expected: usize,
+) -> Result<(), u16> {
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    while body.len() < expected {
+        let to_read = (expected - body.len()).min(chunk.len());
+        match reader.read(&mut chunk[..to_read]) {
+            Ok(0) => return Err(400),
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return Err(400),
+        }
+    }
+    Ok(())
+}
+
+fn find_crlf_crlf(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0usize;
+    while i + 4 <= bytes.len() {
+        if bytes[i] == b'\r'
+            && bytes[i + 1] == b'\n'
+            && bytes[i + 2] == b'\r'
+            && bytes[i + 3] == b'\n'
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn next_crlf_line(input: &[u8]) -> Result<(&[u8], Option<&[u8]>), u16> {
+    let mut i = 0usize;
+    while i < input.len() {
+        if input[i] == b'\r' {
+            if i + 1 < input.len() && input[i + 1] == b'\n' {
+                return Ok((&input[..i], Some(&input[i + 2..])));
+            }
+            return Err(400);
+        }
+        if input[i] == b'\n' {
+            return Err(400);
+        }
+        i += 1;
+    }
+    Ok((input, None))
+}
+
+fn parse_request_line(line: &[u8]) -> Result<(bool, String), u16> {
+    let sp1 = find_byte(line, b' ').ok_or(400u16)?;
+    let method = &line[..sp1];
+    let after_sp1 = &line[sp1 + 1..];
+    let sp2 = find_byte(after_sp1, b' ').ok_or(400u16)?;
+    let target_bytes = &after_sp1[..sp2];
+    let version = &after_sp1[sp2 + 1..];
+
+    if method.is_empty() || !is_valid_token(method) {
+        return Err(400);
+    }
+    if version != b"HTTP/1.1" {
+        return Err(400);
+    }
+    if !is_valid_target(target_bytes) {
+        return Err(400);
+    }
+
+    let post = if method == b"GET" {
+        false
+    } else if method == b"POST" {
+        true
+    } else {
+        return Err(405);
+    };
+
+    let target = String::from_utf8(target_bytes.to_vec()).map_err(|_| 400u16)?;
+    Ok((post, target))
+}
+
+fn parse_header_line<'a>(line: &'a [u8], headers: &mut HeaderSet<'a>) -> Result<(), u16> {
+    let colon = find_byte(line, b':').ok_or(400u16)?;
+    let name = &line[..colon];
+    let raw_value = &line[colon + 1..];
+
+    if name.is_empty() || !is_valid_token(name) {
+        return Err(400);
+    }
+    if !is_valid_field_value(raw_value) {
+        return Err(400);
+    }
+    let value = trim_ows(raw_value);
+
+    if eq_ignore_ascii_case(name, b"transfer-encoding") {
+        return Err(400);
+    }
+    if eq_ignore_ascii_case(name, b"host") {
+        if headers.host.is_some() {
+            return Err(400);
+        }
+        headers.host = Some(value);
+    } else if eq_ignore_ascii_case(name, b"origin") {
+        if headers.origin.is_some() {
+            return Err(400);
+        }
+        headers.origin = Some(value);
+    } else if eq_ignore_ascii_case(name, b"content-length") {
+        if headers.content_length.is_some() {
+            return Err(400);
+        }
+        headers.content_length = Some(parse_content_length(value)?);
+    } else if eq_ignore_ascii_case(name, b"content-type") {
+        if headers.content_type.is_some() {
+            return Err(400);
+        }
+        headers.content_type = Some(value);
+    } else if eq_ignore_ascii_case(name, b"content-encoding") {
+        if headers.has_content_encoding {
+            return Err(400);
+        }
+        headers.has_content_encoding = true;
+    } else if eq_ignore_ascii_case(name, b"authorization") {
+        if headers.has_authorization {
+            return Err(400);
+        }
+        headers.has_authorization = true;
+    } else if eq_ignore_ascii_case(name, b"referer") {
+        if headers.has_referer {
+            return Err(400);
+        }
+        headers.has_referer = true;
+    } else if eq_ignore_ascii_case(name, b"user-agent") {
+        if headers.has_user_agent {
+            return Err(400);
+        }
+        headers.has_user_agent = true;
+    } else if eq_ignore_ascii_case(name, b"content-disposition") {
+        if headers.has_content_disposition {
+            return Err(400);
+        }
+        headers.has_content_disposition = true;
+    }
+
+    Ok(())
+}
+
+fn validate_host(host: Option<&[u8]>, port: u16) -> Result<(), u16> {
+    let value = host.ok_or(400u16)?;
+    if value.is_empty() || contains_whitespace(value) {
+        return Err(400);
+    }
+    let mut expected = Vec::with_capacity(16);
+    expected.extend_from_slice(b"127.0.0.1:");
+    push_usize(&mut expected, port as usize);
+    if value != expected.as_slice() {
+        return Err(403);
+    }
+    Ok(())
+}
+
+fn validate_origin(origin: Option<&[u8]>, port: u16, post: bool) -> Result<(), u16> {
+    let value = match origin {
+        Some(v) => v,
+        None => {
+            if post {
+                return Err(403);
+            }
+            return Ok(());
+        }
+    };
+    let mut expected = Vec::with_capacity(24);
+    expected.extend_from_slice(b"http://127.0.0.1:");
+    push_usize(&mut expected, port as usize);
+    if value != expected.as_slice() {
+        return Err(403);
+    }
+    Ok(())
+}
+
+fn parse_content_length(value: &[u8]) -> Result<ParsedLength, u16> {
+    if value.is_empty() {
+        return Err(400);
+    }
+    for &b in value {
+        if !b.is_ascii_digit() {
+            return Err(400);
+        }
+    }
+    let mut len = 0usize;
+    for &b in value {
+        let digit = (b - b'0') as usize;
+        match len.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+            Some(next) if next <= MAX_BODY_BYTES => len = next,
+            _ => return Ok(ParsedLength::Oversized),
+        }
+    }
+    Ok(ParsedLength::Value(len))
+}
+
+fn is_valid_target(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return false;
+    }
+    let mut prev_slash = false;
+    for &b in bytes {
+        if b < 0x21 || b > 0x7E || b == b'#' || b == b'\\' {
+            return false;
+        }
+        if b == b'/' {
+            if prev_slash {
+                return false;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+    }
+    true
+}
+
+fn is_valid_token(bytes: &[u8]) -> bool {
+    for &b in bytes {
+        let ok = b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'.'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'|'
+                    | b'~'
+            );
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_field_value(bytes: &[u8]) -> bool {
+    for &b in bytes {
+        if b != b'\t' && (b < 0x20 || b > 0x7E) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_allowed_post_content_type(raw: &[u8]) -> bool {
+    let (media_raw, param_opt) = match find_byte(raw, b';') {
+        Some(semi) => (&raw[..semi], Some(&raw[semi + 1..])),
+        None => (raw, None),
+    };
+    let media = trim_ows(media_raw);
+    let media_ok = eq_ignore_ascii_case(media, b"application/x-www-form-urlencoded")
+        || eq_ignore_ascii_case(media, b"application/json");
+    if !media_ok {
+        return false;
+    }
+    let param_raw = match param_opt {
+        Some(p) => p,
+        None => return true,
+    };
+    if find_byte(param_raw, b';').is_some() {
+        return false;
+    }
+    let param = trim_ows(param_raw);
+    let eq = match find_byte(param, b'=') {
+        Some(pos) => pos,
+        None => return false,
+    };
+    let key = &param[..eq];
+    let mut val = &param[eq + 1..];
+    if !eq_ignore_ascii_case(key, b"charset") {
+        return false;
+    }
+    if val.len() >= 2 && val[0] == b'"' && val[val.len() - 1] == b'"' {
+        val = &val[1..val.len() - 1];
+    }
+    eq_ignore_ascii_case(val, b"utf-8")
+}
+
+fn reply_to<W: Write>(
+    writer: &mut W,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> io::Result<()> {
+    let reason = status_reason(status)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "unsupported status"))?;
+    let safe_ct = safe_content_type(content_type)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "unsupported content type"))?;
+
+    let mut head = Vec::with_capacity(384);
+    head.extend_from_slice(b"HTTP/1.1 ");
+    push_usize(&mut head, status as usize);
+    head.push(b' ');
+    head.extend_from_slice(reason);
+    head.extend_from_slice(b"\r\nContent-Type: ");
+    head.extend_from_slice(safe_ct);
+    head.extend_from_slice(b"\r\nContent-Length: ");
+    push_usize(&mut head, body.len());
+    head.extend_from_slice(b"\r\nCache-Control: no-store");
+    head.extend_from_slice(b"\r\nX-Content-Type-Options: nosniff");
+    // Cross-site requests must not receive a referrer. A blanket no-referrer
+    // policy also sends Origin: null on browser form submissions to this game.
+    head.extend_from_slice(b"\r\nReferrer-Policy: same-origin");
+    head.extend_from_slice(b"\r\nContent-Security-Policy: ");
+    head.extend_from_slice(CSP_HEADER);
+    if status == 405 {
+        head.extend_from_slice(b"\r\nAllow: GET, POST");
+    }
+    head.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
+
+    writer.write_all(&head)?;
+    if !body.is_empty() {
+        writer.write_all(body)?;
+    }
+    writer.flush()
+}
+
+fn status_reason(status: u16) -> Option<&'static [u8]> {
+    match status {
+        200 => Some(b"OK"),
+        201 => Some(b"Created"),
+        400 => Some(b"Bad Request"),
+        403 => Some(b"Forbidden"),
+        404 => Some(b"Not Found"),
+        405 => Some(b"Method Not Allowed"),
+        409 => Some(b"Conflict"),
+        413 => Some(b"Payload Too Large"),
+        415 => Some(b"Unsupported Media Type"),
+        422 => Some(b"Unprocessable Content"),
+        431 => Some(b"Request Header Fields Too Large"),
+        500 => Some(b"Internal Server Error"),
+        503 => Some(b"Service Unavailable"),
+        _ => None,
+    }
+}
+
+fn safe_content_type(content_type: &str) -> Option<&'static [u8]> {
+    match content_type {
+        "text/html; charset=utf-8" => Some(b"text/html; charset=utf-8"),
+        "text/plain; charset=utf-8" => Some(b"text/plain; charset=utf-8"),
+        "text/css; charset=utf-8" => Some(b"text/css; charset=utf-8"),
+        "application/json" => Some(b"application/json"),
+        "application/json; charset=utf-8" => Some(b"application/json; charset=utf-8"),
+        "image/png" => Some(b"image/png"),
+        "image/svg+xml" => Some(b"image/svg+xml"),
+        "image/svg+xml; charset=utf-8" => Some(b"image/svg+xml; charset=utf-8"),
+        "image/webp" => Some(b"image/webp"),
+        "image/x-icon" => Some(b"image/x-icon"),
+        "font/woff2" => Some(b"font/woff2"),
+        _ => None,
+    }
+}
+
+fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn trim_ows(bytes: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    while start < bytes.len() && (bytes[start] == b' ' || bytes[start] == b'\t') {
+        start += 1;
+    }
+    let mut end = bytes.len();
+    while end > start && (bytes[end - 1] == b' ' || bytes[end - 1] == b'\t') {
+        end -= 1;
+    }
+    &bytes[start..end]
+}
+
+fn contains_whitespace(bytes: &[u8]) -> bool {
+    for &b in bytes {
+        if b == b' ' || b == b'\t' {
+            return true;
+        }
+    }
+    false
+}
+
+fn eq_ignore_ascii_case(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < a.len() {
+        if a[i].to_ascii_lowercase() != b[i].to_ascii_lowercase() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn push_usize(out: &mut Vec<u8>, mut n: usize) {
+    if n == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut digits = [0u8; 20];
+    let mut len = 0usize;
+    while n > 0 {
+        digits[len] = b'0' + (n % 10) as u8;
+        n /= 10;
+        len += 1;
+    }
+    while len > 0 {
+        len -= 1;
+        out.push(digits[len]);
+    }
+}

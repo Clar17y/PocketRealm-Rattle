@@ -1,0 +1,85 @@
+//! Read endpoints for the local player and typed browser form submission.
+use crate::state::{Action, Game, Outcome, number};
+
+fn year_days(year: u64) -> u64 {
+    if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 366 } else { 365 }
+}
+
+// All saved player timestamps are validated before display.
+fn iso(ms: u64) -> String {
+    let mut day = ms / 86_400_000;
+    let mut year = 1970;
+    while day >= year_days(year) {
+        day -= year_days(year);
+        year += 1;
+    }
+    let lengths = [31, year_days(year) - 337, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut month = 1;
+    for length in lengths {
+        if day < length { break; }
+        day -= length;
+        month += 1;
+    }
+    let seconds = ms / 1000;
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", year, month, day + 1,
+            seconds / 3600 % 24, seconds / 60 % 60, seconds % 60, ms % 1000)
+}
+
+fn optional(n: Option<u64>) -> String {
+    match n { Some(v) => v.to_string(), None => String::from("null") }
+}
+
+pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
+    let p = &game.hero;
+    let v = game.view(time)?;
+    match path {
+        "/api/v1/turns" => Ok(format!(
+            r#"{{"currentTurns":{},"timeToCapMs":{},"lastRegenAt":"{}"}}"#,
+            v.turns, optional(v.wait), iso(p.turn_at))),
+        "/api/v1/hp" => Ok(format!(
+            r#"{{"currentHp":{},"maxHp":125,"regenPerSecond":0.6000000000000001,"lastHpRegenAt":"{}","isRecovering":{},"recoveryCost":{}}}"#,
+            v.hp, iso(p.hp_at), p.recovery > 0,
+            optional(if p.recovery > 0 { Some(p.recovery as u64) } else { None }))),
+        "/api/v1/resources" => Ok(format!(
+            r#"{{"stamina":{{"current":{},"max":103,"regenPerRound":10.2,"regenPerSecond":1.02,"restHealPerTurn":5.3}},"mana":{{"current":{},"max":53,"regenPerRound":5.15,"regenPerSecond":0.515,"restHealPerTurn":3.2}},"lastStaminaRegenAt":"{}","lastManaRegenAt":"{}"}}"#,
+            v.stamina, v.mana, iso(p.stamina_at), iso(p.mana_at))),
+        "/api/v1/training/cooldown" => Ok(format!(
+            r#"{{"cooldownSeconds":{}}}"#, game.cooldown(time))),
+        _ => Err("NOT_FOUND"),
+    }
+}
+
+// The native forms contain only named, unsigned integer controls. Accept each
+// field exactly once and never treat a missing control as a zero balance.
+fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
+    let mut values = vec![None; required.len()];
+    for field in text.split('&') {
+        let (name, value) = field.split_once('=').ok_or("INVALID_FORM")?;
+        let i = required.iter().position(|key| *key == name).ok_or("INVALID_FORM")?;
+        if values[i].is_some() { return Err("INVALID_FORM"); }
+        let n = number(value).ok_or("INVALID_FORM")?;
+        values[i] = Some(u32::try_from(n).map_err(|_| "INVALID_FORM")?);
+    }
+    let mut filled = Vec::new();
+    for v in values { filled.push(v.ok_or("INVALID_FORM")?); }
+    Ok(filled)
+}
+
+pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
+    match path {
+        "/play/rest" => {
+            let a = fields(text, &["rev", "pool", "turns"])?;
+            if a[1] > 2 || a[2] == 0 || a[2] > 95_042 { return Err("INVALID_TURNS"); }
+            Ok((a[0], Action::Rest(a[1], a[2])))
+        }
+        "/play/recover" => {
+            let a = fields(text, &["rev"])?;
+            Ok((a[0], Action::Rest(3, 0)))
+        }
+        "/play/train" => {
+            let a = fields(text, &["rev", "mob", "odd", "even"])?;
+            Ok((a[0], Action::Train(a[1], a[2], a[3])))
+        }
+        _ => Err("NOT_FOUND"),
+    }
+}

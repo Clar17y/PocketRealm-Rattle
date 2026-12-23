@@ -1,0 +1,183 @@
+//! Server-rendered pages. All variable text is fixed, numeric, or an internal
+//! error label. No raw request body, player-supplied markup or file path is echoed.
+use crate::state::{Game, Outcome};
+use camp::View;
+use std::fmt::Write;
+
+fn start(title: &str, tab: &str) -> String {
+    let mut out = format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{} · PocketRealm</title><link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
+<a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>
+<nav aria-label="Town">"#, title);
+    for (path, label) in [("/", "Town"), ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
+        let active = if tab == path { " aria-current=\"page\"" } else { "" };
+        let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
+    }
+    out.push_str(r#"</nav></div></header><main class="wrap">"#);
+    out
+}
+
+fn finish(out: &mut String) {
+    out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
+}
+
+fn amount(n: u64) -> String {
+    if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
+}
+
+fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
+    let tier = if v.cap == 95_040 { "Champion" } else { "Free" };
+    let _ = write!(out, r#"<aside class="panel stats"><div class="row"><h2>Adventurer</h2><a href="{}">Refresh</a></div>
+<div class="bank"><img src="/turn.webp" alt=""><div><small>Turns · {}</small><strong>{} <span>/ {}</span></strong></div></div>"#,
+        path, tier, amount(v.turns), amount(v.cap));
+    for (icon, label, value, max) in [("hp","Health",v.hp,125), ("stamina","Stamina",v.stamina,103), ("mana","Mana",v.mana,53)] {
+        let _ = write!(out, r#"<div class="pool {}"><div class="row"><span><img src="/{}.webp" alt="">{}</span>
+<b>{} <span>/ {}</span></b></div><div class="track"><i style="width:{}%"></i></div></div>"#,
+            icon, icon, label, value, max, value * 100 / max);
+    }
+    let status = if g.hero.recovery > 0 { "Recovering" } else { "In town" };
+    let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
+}
+
+fn home(out: &mut String, game: &Game) {
+    let (label, hint) = if game.hero.recovery > 0 {
+        ("Recover", "Spend recovery turns to get back on your feet.")
+    } else {
+        ("Rest", "Spend turns to restore health, stamina and mana.")
+    };
+    let _ = write!(out, r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>
+<div class="choices"><a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
+<a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
+<p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
+}
+
+fn rest(out: &mut String, g: &Game, v: &View) {
+    out.push_str(r#"<section class="panel content"><small>Millbrook · Camp</small>"#);
+    if g.hero.recovery > 0 {
+        let _ = write!(out, r#"<h1>Recovery</h1><p>You were knocked out. Recover to return with 31 of 125 health. Your other resources keep regenerating.</p>
+<form action="/play/recover" method="post"><input type="hidden" name="rev" value="{}">
+<button>Recover for {} turns</button></form>"#, g.version, g.hero.recovery);
+    } else if v.hp == 125 && v.mana == 53 && v.stamina == 103 {
+        out.push_str(r#"<h1>Fully rested</h1><p>All three resources are full.</p><a class="primary" href="/training">Visit the training grounds</a>"#);
+    } else {
+        let _ = write!(out, r#"<h1>Rest</h1><p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
+<form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
+<label>Recover<select name="pool"><option value="0">All resources</option><option value="1">Stamina only</option><option value="2">Mana only</option></select></label>
+<label>Turns to offer<input type="number" name="turns" min="1" max="95042" value="10" required></label>
+<button>Rest at camp</button></form>"#, g.version);
+    }
+    out.push_str("</section>");
+}
+
+fn mob_name(code: u32) -> &'static str {
+    match code { 0 => "Forest Rat", 1 => "Forest Wolf", _ => "Forest Spider" }
+}
+
+fn action(code: u32) -> &'static str {
+    match code {
+        0 => "Defend", 1 => "Attack", 2 => "Fire bolt", 3 => "Counter", 4 => "Ward",
+        5 => "Minor heal", 6 => "Devastating blow", 7 => "Life drain", 8 => "Venomous strike",
+        9 => "Regeneration", 10 => "Fortify", 11 => "Piercing shot", _ => "Fallback",
+    }
+}
+
+fn training(out: &mut String, g: &Game, time: u64) {
+    out.push_str(r#"<section class="panel content"><div class="arena"><small>Millbrook</small><h1>Training grounds</h1></div>
+<p>Practice with a training fighter. Your own health, turns and inventory stay untouched.</p>"#);
+    let left = g.cooldown(time);
+    if left != 0 {
+        let _ = write!(out, r#"<p class="notice">Your next bout is available in {} seconds.</p>
+<a class="primary" href="/log">View last battle</a> <a href="/training">Check cooldown</a></section>"#, left);
+        return;
+    }
+    let selected = g.last.map(|b| b.mob).unwrap_or(0);
+    let _ = write!(out, r#"<form action="/play/train" method="post"><input type="hidden" name="rev" value="{}">
+<fieldset><legend>Opponent</legend><div class="roster">"#, g.version);
+    for (code, icon) in [(0,"rat"), (1,"wolf"), (2,"spider")] {
+        let checked = if selected == code { " checked" } else { "" };
+        let _ = write!(out, r#"<label><input type="radio" name="mob" value="{}"{}><span><img alt="" src="/{}.webp">{}</span></label>"#,
+            code, checked, icon, mob_name(code));
+    }
+    out.push_str(r#"</div></fieldset><div class="pair">"#);
+    for (key, label, selected) in [("odd","Odd rounds",g.last.map(|b| b.odd).unwrap_or(1)),
+                                   ("even","Even rounds",g.last.map(|b| b.even).unwrap_or(2))] {
+        let _ = write!(out, r#"<label>{}<select name="{}">"#, label, key);
+        for n in 0..12 {
+            let pick = if selected == n { " selected" } else { "" };
+            let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, n, pick, action(n));
+        }
+        out.push_str("</select></label>");
+    }
+    out.push_str(r#"</div><button>Start training</button> <span class="hint">60s cooldown</span></form></section>"#);
+}
+
+fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
+    out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>"#);
+    let bout = match g.last {
+        Some(b) => b,
+        None => {
+            out.push_str(r#"<h1>Battle log</h1><p>Complete a training fight to see every round here.</p>
+<a href="/training" class="primary">Choose an opponent</a></section>"#);
+            return Ok(());
+        }
+    };
+    let fight = bout.fight()?;
+    let result = match fight.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" };
+    let _ = write!(out, r#"<h1>{}</h1><p>Against {} · {} rounds · {} damage dealt</p>
+<p class="hint">{} and {} · {} draws used</p><div class="log">"#, result, mob_name(bout.mob),
+        fight.rounds, fight.total, action(bout.odd), action(bout.even), fight.used);
+    for (i, row) in fight.log.iter().enumerate() {
+        let _ = write!(out, r#"<details><summary>Round {} <span>{} HP · {} HP</span></summary>"#, i + 1, row.0.4, row.1.4);
+        for (label, s) in [("You", row.0), (mob_name(bout.mob), row.1)] {
+            let name = if s.1 == 0 { "Did not act" } else { action(s.0) };
+            let _ = write!(out, "<p><b>{}</b> · {} · {} damage · {} healing<br>{} HP · {} stamina · {} mana</p>",
+                label, name, s.2, s.3, s.4, s.5, s.6);
+        }
+        out.push_str("</details>");
+    }
+    out.push_str(r#"</div><a class="primary" href="/training">Training grounds</a></section>"#);
+    Ok(())
+}
+
+pub fn render(g: &Game, path: &str, time: u64, spent: Option<u32>) -> Outcome<String> {
+    let title = match path { "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log", _ => "Millbrook" };
+    let mut out = start(title, path);
+    let v = g.view(time)?;
+    if let Some(cost) = spent {
+        if cost > 0 {
+            let _ = write!(out, r#"<div class="notice" role="status">Saved · Spent {} turns · {} remaining</div>"#,
+                cost, amount(v.turns));
+        }
+    }
+    out.push_str(r#"<div class="layout">"#);
+    match path {
+        "/" => home(&mut out, g),
+        "/rest" => rest(&mut out, g, &v),
+        "/training" => training(&mut out, g, time),
+        "/log" => battle_log(&mut out, g)?,
+        _ => return Err("NOT_FOUND"),
+    }
+    stats(&mut out, g, &v, path);
+    out.push_str("</div>");
+    finish(&mut out);
+    Ok(out)
+}
+
+pub fn error(code: &str) -> String {
+    let mut out = start("Action unavailable", "");
+    let reason = match code {
+        "STALE_FORM" => "This page is out of date. Check your latest save before trying again.",
+        "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
+        "INSUFFICIENT_TURNS" => "You need more turns for this action.",
+        "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
+        "SAVE_FAILURE" | "SAVE_CONFLICT" => "The result could not be confirmed. Reopen the saved game before trying again.",
+        "CLOCK_RANGE" => "The current time is outside this save’s supported interval.",
+        _ => "The action is unavailable. Check your current state and try again.",
+    };
+    let _ = write!(out, r#"<section class="panel content"><small>{}</small><h1>Action unavailable</h1><p>{}</p>
+<a class="primary" href="/">Back to Millbrook</a></section>"#, code, reason);
+    finish(&mut out);
+    out
+}

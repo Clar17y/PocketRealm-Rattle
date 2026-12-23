@@ -1,0 +1,69 @@
+//! Replay probe for `//realm/training:spar`.
+//!
+//! Reads one query per line from stdin: `<opponent> <odd> <even> <seed>` (u32 decimal).
+//! Writes one tab-separated response line per query to stdout:
+//!   - `ERR\t<message>` if `spar::simulate` returns `Err(message)`
+//!   - `OK\t<outcome>\t<rounds>\t<used>\t<total>[\t<14 fields per active row>...]` on `Ok(fight)`
+
+use std::io::{self, BufWriter, Write};
+
+fn parse_u32(tok: &str) -> Result<u32, &'static str> {
+    tok.parse::<u32>().map_err(|_| "bad u32")
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line_res in io::stdin().lines() {
+        let line = line_res?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let parsed = match (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(a), Some(b), Some(c), Some(d), None) => {
+                match (parse_u32(a), parse_u32(b), parse_u32(c), parse_u32(d)) {
+                    (Ok(opp), Ok(odd), Ok(even), Ok(seed)) => Ok((opp, odd, even, seed)),
+                    _ => Err("bad integer"),
+                }
+            }
+            _ => Err("expected 4 fields"),
+        };
+
+        match parsed {
+            Err(msg) => {
+                writeln!(out, "ERR\t{}", msg)?;
+            }
+            Ok((opp, odd, even, seed)) => match spar::simulate(opp, odd, even, seed) {
+                Err(msg) => {
+                    writeln!(out, "ERR\t{}", msg)?;
+                }
+                Ok(fight) => {
+                    write!(
+                        out,
+                        "OK\t{}\t{}\t{}\t{}",
+                        fight.outcome, fight.rounds, fight.used, fight.total
+                    )?;
+                    for row in fight.log.iter() {
+                        let a = row.0;
+                        let b = row.1;
+                        write!(
+                            out,
+                            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                            a.0, b.0,
+                            a.1, b.1,
+                            a.2, b.2,
+                            a.3, b.3,
+                            a.4, b.4,
+                            a.5, b.5,
+                            a.6, b.6
+                        )?;
+                    }
+                    writeln!(out)?;
+                }
+            },
+        }
+    }
+    out.flush()
+}
