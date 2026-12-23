@@ -1,0 +1,116 @@
+#![dialect(Rust)]
+
+use super::{Yield, available, drops, gather, sale};
+use field::Node;
+
+const AT: u64 = 1_700_000_000_000;
+
+#[test]
+fn every_deposit_uses_its_own_zone_maximum_and_level() {
+    for id in 0..roster::RESOURCE_COUNT {
+        let n = roster::resource(id).unwrap();
+        let full = Node { remaining: n.max_capacity, decayed: 0 };
+        assert_eq!(available(id, full, AT, AT), Ok(n.max_capacity));
+        assert_eq!(available(id, Node { remaining: n.max_capacity + 1, decayed: 0 }, AT, AT),
+            Err("INVALID_STATE"));
+        for zone in [0, 7, 11, u32::MAX] {
+            assert_eq!(gather(id, zone, full, AT, AT, 30, n.level, false, 0), Err("WRONG_ZONE"));
+        }
+        assert_eq!(gather(id, n.zone, full, AT, AT, 30, n.level - 1, false, 0), Err("INSUFFICIENT_LEVEL"));
+        let y = gather(id, n.zone, full, AT, AT, 95_040, n.level, false, 12345).unwrap();
+        assert_eq!((y.quantity, y.actions, y.spent), (n.max_capacity, n.max_capacity, n.max_capacity * 30));
+        assert_eq!(y.raw_xp, y.actions * (5 + n.level / 4));
+        assert_eq!(y.node, Node { remaining: 0, decayed: 0 });
+        assert_eq!(gather(id, n.zone, y.node, AT, AT, 30, 100, true, y.seed), Err("NOT_FOUND"));
+        assert!(sale(n.item) > 0 && sale(n.gem) > 0);
+    }
+}
+
+#[test]
+fn weathering_survives_years_and_prior_charges() {
+    let full = Node { remaining: 200, decayed: 0 };
+    assert_eq!(available(24, full, AT, AT + 5_538_461), Ok(200));
+    assert_eq!(available(24, full, AT, AT + 5_538_462), Ok(199));
+    for age in [31_536_000_999, 31_536_001_000, 2_000_000_000_000] {
+        assert_eq!(available(24, full, AT, AT + age), Ok(0));
+        assert_eq!(gather(24, 0, full, AT, AT + age, 0, 1, true, 42), Err("NODE_DEPLETED"));
+    }
+    assert_eq!(gather(24, 10, full, AT, AT + 7_200_000, 95_040, 30, true, 12_345),
+        Ok(Yield {
+            node: Node { remaining: 0, decayed: 1 }, actions: 181, spent: 5_430,
+            quantity: 199, gems: 9, raw_xp: 2_172, seed: 2_918_930_216,
+        }));
+}
+
+#[test]
+fn next_level_applies_only_to_the_next_batch() {
+    // Tin Ore occurs in two zones. Start six XP below level six with a
+    // roll between the level-five and level-six bonus probabilities.
+    let node = Node { remaining: 97, decayed: 1 };
+    let xp = 2_154;
+    let t = AT + 14_400_000;
+    assert_eq!(field::level(xp), 5);
+    assert_eq!(gather(3, 3, node, AT, t, 30, 5, false, 2049), Err("WRONG_ZONE"));
+    let a = gather(3, 2, node, AT, t, 30, field::level(xp), false, 2049).unwrap();
+    assert_eq!(a, Yield {
+        node: Node { remaining: 95, decayed: 2 }, actions: 1, spent: 30,
+        quantity: 1, gems: 0, raw_xp: 6, seed: 129_548_652,
+    });
+    assert_eq!(available(3, a.node, AT, t), Ok(95));
+    let level = field::level(xp + a.raw_xp);
+    assert_eq!(level, 6);
+    assert_eq!(gather(3, 2, a.node, AT, t, 30, level, false, 2049).unwrap().gems, 1);
+    assert_eq!(gather(3, 2, a.node, AT, AT + 21_600_000, 329, level, false, a.seed),
+        Ok(Yield {
+            node: Node { remaining: 83, decayed: 3 }, actions: 10, spent: 300,
+            quantity: 11, gems: 0, raw_xp: 60, seed: 2_064_070_886,
+        }));
+}
+
+#[test]
+fn representation_and_service_failures_remain_distinct() {
+    let one = Node { remaining: 1, decayed: 0 };
+    assert_eq!(available(25, one, AT, AT), Err("INVALID_NODE"));
+    assert_eq!(gather(u32::MAX, 2, one, AT, AT, 30, 5, false, 0), Err("INVALID_NODE"));
+    assert_eq!(available(3, one, AT, AT - 1), Err("CLOCK_RANGE"));
+    assert_eq!(available(3, Node { remaining: 1, decayed: 1 }, AT, AT), Err("CLOCK_RANGE"));
+    assert_eq!(available(3, Node { remaining: 100, decayed: 1 }, AT, AT), Err("INVALID_STATE"));
+    assert_eq!(gather(3, 0, one, AT, AT, 29, 4, false, 0), Err("INSUFFICIENT_LEVEL"));
+    assert_eq!(gather(3, 2, one, AT, AT, 30, 101, false, 0), Err("INVALID_STATE"));
+    for offer in [0, 29, 95_041, u32::MAX] {
+        assert_eq!(gather(3, 0, one, AT, AT, offer, 5, false, 0), Err("INVALID_TURNS"));
+    }
+    let y = gather(3, 2, one, AT, AT, 95_040, 100, true, 12_345).unwrap();
+    assert_eq!((y.quantity, y.actions, y.spent, y.gems, y.raw_xp, y.seed), (1, 1, 30, 1, 6, 87_628_868));
+}
+
+#[test]
+fn strict_chance_singletons_and_trailing_gems_preserve_the_stream() {
+    assert_eq!(drops(1, 2_782_269_413), Ok((vec![], 3_161_387_871)));
+    assert_eq!(drops(1, 2_801_121_056), Ok((vec![(0, 1)], 2_954_349_705)));
+    assert_eq!(drops(3, 8_263), Ok((vec![(0, 5), (1, 3), (5, 4), (11, 1), (8, 1)], 1_197_006_297)));
+    assert_eq!(drops(14, 4), Ok((vec![(33, 4), (35, 4), (69, 1), (76, 1)], 1_308_450_860)));
+    assert_eq!(drops(26, 8_263), Ok((vec![(44, 5), (77, 1)], 3_487_336_655)));
+    assert_eq!(drops(107, 0), Err("INVALID_MOB"));
+    assert_eq!(drops(u32::MAX, 0), Err("INVALID_MOB"));
+}
+
+#[test]
+fn all_normal_rows_are_priced_and_consume_one_plus_success_draws() {
+    let mut rows = 0;
+    for id in 0..roster::MOB_COUNT {
+        let count = roster::mob(id).unwrap().drops;
+        rows += count;
+        for slot in 0..count {
+            let row = roster::loot(id, slot).unwrap();
+            assert!(row.chance_percent > 0 && sale(row.item) > 0);
+        }
+        let (items, seed) = drops(id, 42).unwrap();
+        let mut word = 42;
+        for _ in 0..(count + items.len() as u32) { word = wilds::next(word); }
+        assert_eq!(seed, word);
+    }
+    assert_eq!(rows, 318);
+    assert_eq!((sale(0), sale(11), sale(72), sale(87)), (1, 2, 10, 5));
+    assert_eq!((sale(88), sale(u32::MAX)), (0, 0));
+}

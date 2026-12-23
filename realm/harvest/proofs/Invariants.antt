@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.harvest.crate.given use bonus-given
+
+abbrev pub bonus {𝓁} : bonus-given {𝓁, _}
+bonus = record {
+  loop-drawn = λ now. (now.gems ≤ now.drawn) × (now.drawn ≤ now.actions);
+  loop-drawn-measure = λ now. now.actions - now.drawn;
+}

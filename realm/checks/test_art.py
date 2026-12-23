@@ -1,0 +1,63 @@
+"""Offline checks for the native map's staged keys. No game checkout needed."""
+from pathlib import Path
+import re
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from realm import assets
+
+ROSTER = (ROOT / "realm/roster/src/data.rt").read_text(encoding="utf-8")
+ART = (ROOT / "realm/app/src/art.rt").read_text(encoding="utf-8")
+
+
+class ArtTests(unittest.TestCase):
+    def test_scenes_and_native_keys(self):
+        atlas = (ROOT / "realm/atlas/src/lib.rt").read_text(encoding="utf-8")
+        names = atlas.split("pub fn name(", 1)[1].split("}", 1)[0]
+        zones = re.findall(r'(\d+) => "([^"]+)"', names)
+        self.assertEqual(len(zones), 11)
+        scenes = dict(re.findall(r'(\d+) => "([^"]+)"', ART))
+        self.assertEqual(scenes["0"], "town")
+        self.assertEqual(scenes["1"], "forest")
+        for index, name in zones:
+            self.assertEqual(assets.IMAGES[scenes[index]], "zones/zone_" + name.lower().replace(" ", "_"))
+
+        # The native allowlist adds only UI/workshop keys to scenes and roster icons.
+        extras = ART.split("matches!(key,", 1)[1].split(")", 1)[0]
+        keys = set(scenes.values()) | set(re.findall(r'"(\w+)"', extras))
+        self.assertEqual(keys, set(assets.EXTRAS))
+        for kind, count in (("mob", 107), ("item", 88), ("family", 19)):
+            table = ROSTER.split(f"pub fn {kind}(", 1)[1].split("};", 1)[0]
+            icons = re.findall(r'=> \("[^"]+", "[^"]+", "([^"]+)"', table)
+            self.assertEqual(len(icons), count)
+            keys.update(icons)
+        self.assertEqual(keys, set(assets.IMAGES))
+        self.assertEqual(len(keys), 251)
+        for key in keys:
+            self.assertRegex(key, r"\A[a-z0-9_]+\Z")
+
+    def test_aliases_and_family_fallbacks(self):
+        images = assets.IMAGES
+        for key in ("rat", "wolf", "spider"):
+            self.assertEqual(images[key], f"monsters/monster_forest_{key}-pixelated-128")
+        self.assertEqual(images["goblin_chieftan"], "monsters/monster_goblin_chieftan-pixelated-128")
+        self.assertEqual(images["mana"], images["mana_potion"])
+        self.assertEqual(images["minor_health_potion"], "consumables/consumable_minor_health_potion-pixelated-128")
+        self.assertEqual(images["ancient_amber"], "resources/resource_ancient_amber-pixelated-128")
+        for family, key in re.findall(r'(\d+) => \("families\.[^"]+", "[^"]+", "([^"]+)"', ROSTER):
+            member = re.search(r'=> \("mobs\.[^"]+", "[^"]+", "([^"]+)", \d+, ' + family + ', ', ROSTER)
+            self.assertEqual(images[key], images[member[1]])
+
+    def test_reject_unsafe_or_conflicting_roster(self):
+        for key in ("", "/rat", "../rat", "a/b", "a\\b", "rat.webp", "rat.png",
+                    "%2e%2e%2frat", "rat?x", "Rat", "town", "rat_tail"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                assets._images(ROSTER.replace('"field_mouse"', f'"{key}"'))
+        with self.assertRaises(ValueError):
+            assets._images(ROSTER.replace(assets.REVISION, "other"))
+
+
+if __name__ == "__main__":
+    unittest.main()
