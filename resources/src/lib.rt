@@ -58,13 +58,7 @@ fn compute_level(kind: u32, a: u32, b: u32, c: u32) -> u32
     ensures exact { result ≡ specs.level kind a b c }
     ensures bound { result ≤ 100 }
 {
-    if kind < 1 {
-        a
-    } else if kind < 2 {
-        (a + b + c) / 3
-    } else {
-        a
-    }
+    if kind == 1 { (a + b + c) / 3 } else { a }
 }
 
 #[total]
@@ -162,16 +156,10 @@ fn compute_current(
     requires { recovering ≤ 1 }
     ensures exact { result ≡ specs.current kind stored elapsed recovering rate cap }
 {
-    if kind < 1 {
-        if 0 < recovering {
-            stored
-        } else {
-            let gain: u32 = compute_gain(elapsed, rate);
-            clamp_added(stored, gain, cap)
-        }
+    if kind == 0 && recovering == 1 {
+        stored
     } else {
-        let gain: u32 = compute_gain(elapsed, rate);
-        clamp_added(stored, gain, cap)
+        clamp_added(stored, compute_gain(elapsed, rate), cap)
     }
 }
 

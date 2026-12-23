@@ -10,8 +10,9 @@ Can an AI agent change how a game rule works internally while a verifier checks 
 | [Inventory and capacity](inventory/README.md) | A loop invariant covers arbitrary stack lists. Calling a separate worker over a pipe dominated the calculation. |
 | [Sale pricing and accounting](sales/README.md) | Checked proceeds can exceed the signed storage limit. The quote preserves the game's rounding order. |
 | [Turn-bank writes and retries](bank/README.md) | A tier change can make even a refund reduce stored turns. The checked rules retain the observed behavior. |
+| [Health, stamina, mana and tax](resources/README.md) | Rounding can charge 16 turns for a 15-turn rest. The replay preserves exact binary64 results. |
 
-The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md) and [turn-bank](bank/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
+The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md) and [rest](resources/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 
 The first experiment ports [PocketRealm's TypeScript `spendTurns`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/turns/turnCalculator.ts) to [Anthropic's Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). A player with one turn left can spend it. A player with no turns left cannot. The distinction makes a useful test of what the verifier can catch.
 
