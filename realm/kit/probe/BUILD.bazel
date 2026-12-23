@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "probe",
+    deps = [
+        "//realm/dens:dens",
+        "//realm/kit:kit",
+        "//realm/rooms:chamber",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)

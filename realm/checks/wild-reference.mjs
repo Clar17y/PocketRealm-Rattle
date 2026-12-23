@@ -35,22 +35,23 @@ const mobs = getAllMobTemplates().filter(m => m.zoneId === IDS.zones.forestEdge 
 assert.equal(mobs.length, 11);
 assert.equal(keys.length, 11);
 
-// getActiveTemplate with no active template, no unlocks, and no main hand.
+// Default Light Attack for both an empty main hand and the melee mace.
 const template = [{id:'default', sortOrder:0, actionId:SKILL_POINT_CONSTANTS.DEFAULT_ACTION_ID}];
 const actionDefinitions = Object.fromEntries(Object.entries(BASE_ACTION_DEFINITIONS)
   .filter(([id]) => ALWAYS_AVAILABLE_ACTION_IDS.has(id)));
 const attributes = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
-const equipment = {attack:0, rangedPower:0, magicPower:0, accuracy:0, armor:0, magicDefence:0,
+const unarmed = {attack:0, rangedPower:0, magicPower:0, accuracy:0, armor:0, magicDefence:0,
   health:0, dodge:0, critChance:0, critDamage:0};
 
-function adventurer(hp, stamina, mana, level) {
-  const stats = damage.buildPlayerCombatStats(hp, 125,
+function adventurer(hp, stamina, mana, level, equipment = unarmed) {
+  const stats = damage.buildPlayerCombatStats(hp, 125 + equipment.health,
     {attackStyle:'melee', skillLevel:level, attributes}, equipment);
   return {
     id:'player', name:'Player', stats, template, actionDefinitions,
     perActionScaling: {
       skillLevels:{melee:level, ranged:1, magic:1}, attributes,
-      weaponPower:equipment, equipmentAccuracy:0, weaponRequiredSkill:null, guildDamageMultiplier:0,
+      weaponPower:equipment, equipmentAccuracy:equipment.accuracy,
+      weaponRequiredSkill:equipment.weaponRequiredSkill ?? null, guildDamageMultiplier:0,
     },
     stamina, maxStamina:calculateMaxStamina({
       meleeLevel:level, rangedLevel:1, evasionLevel:1, equipmentStaminaBonus:0,
@@ -85,14 +86,22 @@ function combat(player, scaled, enemy, seed) {
 }
 
 export function ambushFight(mob, prefix, elite, hp, stamina, mana, level, seed) {
-  const player = adventurer(hp, stamina, mana, level);
+  return ambushTrace(mob, prefix, elite, hp, stamina, mana, level, seed).out;
+}
+
+export function ambushTrace(mob, prefix, elite, hp, stamina, mana, level, seed, equipment) {
+  const player = adventurer(hp, stamina, mana, level, equipment);
   const prefixed = applyMobPrefix(mobs[mob], keys[prefix]);
   const scaled = applyEncounterRoleModifiers(prefixed, elite ? 'elite' : 'trash');
-  return combat(player, scaled, scaled.hp, seed).out;
+  return combat(player, scaled, scaled.hp, seed);
 }
 
 export function fight(mob, prefix, hp, stamina, mana, level, enemy, seed) {
-  const player = adventurer(hp, stamina, mana, level);
+  return fightTrace(mob, prefix, hp, stamina, mana, level, enemy, seed).out;
+}
+
+export function fightTrace(mob, prefix, hp, stamina, mana, level, enemy, seed, equipment) {
+  const player = adventurer(hp, stamina, mana, level, equipment);
   const scaled = applyMobPrefix(mobs[mob], keys[prefix]);
   const {out, log} = combat(player, scaled, enemy, seed);
   // Only direct hunts persist integer pools at the end of this fight.
@@ -117,5 +126,5 @@ export function fight(mob, prefix, hp, stamina, mana, level, enemy, seed) {
   // A lethal first action is logged before the other actor pays its cost.
   rounds.at(-1).splice(2, 4, finalHp, finalEnemy, finalStamina, finalMana);
   for (const row of rounds) out.push(...row);
-  return out;
+  return {out, log};
 }

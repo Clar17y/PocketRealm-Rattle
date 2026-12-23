@@ -10,7 +10,7 @@ const LIMIT: u32 = 1_000_000_000;
 
 fn hero() -> Player {
     Player {
-        melee: 1,
+        melee: 1, health_bonus: 0,
         turns: 100, carry: 23, turn_at: NOW, champion_until: 0,
         hp: 50, hp_at: NOW, stamina: 1, stamina_at: NOW - 981,
         mana: 12, mana_at: NOW - 1_942, recovery: 0,
@@ -101,6 +101,21 @@ fn fatigue_precedes_character_share_and_only_the_due_skill_resets() {
 }
 
 #[test]
+fn fatigued_craft_and_sale_preserve_hp_above_the_current_cap() {
+    let mut f = new_field(NOW);
+    f.stock[2] = 2;
+    let mut s = new_shop(NOW);
+    s.skills[1].window = 10_000;
+    let p = Player { hp: 130, health_bonus: 2, turns: 5, ..hero() };
+    let made = craft(&f, &p, &s, NOW, 2, 1).unwrap();
+    assert_eq!((made.skill_xp, made.character_xp, made.shop.stock[2]), (0, 0, 1));
+    assert_eq!(made.hero, Player { turns: 0, ..p });
+    let sold = sell(&made.field, &made.hero, &made.shop, NOW, 2, 1).unwrap();
+    assert_eq!(sold.hero, made.hero);
+    assert_eq!((sold.shop.stock[2], sold.earned), (0, 2));
+}
+
+#[test]
 fn craft_checks_the_whole_order_in_service_order() {
     let mut f = new_field(NOW);
     f.stock[0] = 3;
@@ -188,6 +203,35 @@ fn repeat_health_use_in_either_zone_clips_after_regen_and_only_resets_hp() {
         assert_eq!(consume(&f, &last.hero, &last.shop, later, 2), Err("NOT_FOUND"));
         assert_eq!(consume(&f, &last.hero, &s, later, 2), Err("FULL_HP"));
     }
+}
+
+#[test]
+fn repeated_potions_recheck_gear_and_passive_hp_before_consuming_one() {
+    let f = new_field(NOW);
+    let mut s = new_shop(NOW);
+    s.stock[2] = 3;
+    let p = Player { hp: 75, health_bonus: 5, ..hero() };
+    let first = consume(&f, &p, &s, NOW, 2).unwrap();
+    assert_eq!(first.hero, Player { hp: 125, ..p });
+    assert_eq!((first.healed, first.shop.stock[2]), (50, 2));
+
+    let later = NOW + 1_667;
+    let belt = Player { health_bonus: 3, ..first.hero };
+    let second = consume(&f, &belt, &first.shop, later, 2).unwrap();
+    check(&second, later);
+    assert_eq!(second.hero, Player { hp: 128, hp_at: later, ..belt });
+    assert_eq!((second.healed, second.shop.stock[2]), (2, 1));
+    for bonus in [3, 2, 0] {
+        let full = Player { health_bonus: bonus, ..second.hero };
+        assert_eq!(consume(&f, &full, &second.shop, later, 2), Err("FULL_HP"));
+    }
+    let passive = Player { hp: 127, health_bonus: 3, ..p };
+    assert_eq!(consume(&f, &passive, &second.shop, later, 2), Err("FULL_HP"));
+    let ko = Player { hp: 0, recovery: 130, ..passive };
+    assert_eq!(consume(&f, &ko, &second.shop, later, 2), Err("IS_RECOVERING"));
+    let both = Player { health_bonus: 5, ..second.hero };
+    let last = consume(&f, &both, &second.shop, later, 2).unwrap();
+    assert_eq!((last.hero.hp, last.healed, last.shop.stock[2]), (130, 2, 0));
 }
 
 #[test]

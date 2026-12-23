@@ -32,6 +32,7 @@ pub const MAX_REQUEST_TURNS: u32 = 95_042;
 pub const MAX_RECOVERY_COST: u32 = 95_042;
 
 pub const MAX_HP: u32 = 125;
+const MAX_HEALTH_BONUS: u32 = 5;
 #[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
 pub const MAX_MANA: u32 = 53;
@@ -47,6 +48,8 @@ pub struct Player {
     pub carry: u64,
     pub turn_at: u64,
     pub champion_until: u64,
+    /// Derived from currently functioning gear. Changing gear leaves stored HP alone.
+    pub health_bonus: u32,
     pub hp: u32,
     pub hp_at: u64,
     pub stamina: u32,
@@ -58,6 +61,7 @@ pub struct Player {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
+    pub max_hp: u32,
     pub max_stamina: u32,
     pub turns: u64,
     pub cap: u64,
@@ -78,6 +82,7 @@ struct Validated {
     melee: u32,
     turns: u64,
     carry: u64,
+    health_bonus: u32,
     hp: u32,
     stamina: u32,
     mana: u32,
@@ -90,7 +95,8 @@ struct Validated {
     ghost bounds: {
         (turns ≤ 95041)
         × (carry < 100)
-        × (hp ≤ 125)
+        × (health_bonus ≤ 5)
+        × (hp ≤ 130)
         × (stamina ≤ 202)
         × (melee ≤ 100)
         × (mana ≤ 53)
@@ -123,10 +129,12 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
     if player.stamina > stamina_cap(player.melee) || player.mana > MAX_MANA {
         return Err("INVALID_STATE");
     }
+    // Gear loss may leave more HP stored than the current pool can display.
+    if player.health_bonus > MAX_HEALTH_BONUS || player.hp > MAX_HP + MAX_HEALTH_BONUS {
+        return Err("INVALID_STATE");
+    }
     if player.recovery == 0 {
-        if player.hp == 0 || player.hp > MAX_HP {
-            return Err("INVALID_STATE");
-        }
+        if player.hp == 0 { return Err("INVALID_STATE"); }
     } else if player.hp != 0 || player.recovery > MAX_RECOVERY_COST {
         return Err("INVALID_STATE");
     }
@@ -158,6 +166,7 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         melee: player.melee,
         turns: player.turns,
         carry: player.carry,
+        health_bonus: player.health_bonus,
         hp: player.hp,
         stamina: player.stamina,
         mana: player.mana,
@@ -184,7 +193,7 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 #[total]
 fn read_hp(v: &Validated) -> resources::Pool {
     let recovering: u32 = if v.recovery > 0 { 1 } else { 0 };
-    resources::read_pool(0, VITALITY_LEVEL, 0, 0, 0, v.hp, v.hp_elapsed, recovering)
+    resources::read_pool(0, VITALITY_LEVEL, 0, 0, v.health_bonus, v.hp, v.hp_elapsed, recovering)
 }
 
 #[total]
@@ -260,6 +269,7 @@ pub fn view(player: &Player, now: u64) -> Result<View, &'static str> {
     let stamina = read_stamina(&v);
     let mana = read_mana(&v);
     Ok(View {
+        max_hp: hp.maximum,
         max_stamina: stamina.maximum,
         turns,
         cap,
@@ -308,6 +318,7 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
     } else if kind == ACT_RECOVER {
         if amount != 0 { return Err("INVALID_TURNS"); }
         if v.recovery == 0 { return Err("NOT_RECOVERING"); }
+        // Gear may have broken at knockout. Only exit HP uses the current cap.
         next.hp = read_hp(&v).exit_hp;
         next.hp_at = now;
         next.recovery = 0;

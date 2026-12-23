@@ -144,15 +144,15 @@ pub fn craft(
 }
 
 #[total]
-fn drink(count: u32, hp: u32) -> (u32, u32, u32)
+fn drink(count: u32, hp: u32, maximum: u32) -> (u32, u32, u32)
     requires stocked { 0 < count }
-    requires missing { hp < 125 }
+    requires missing { hp < maximum }
     ensures used { result.0 + 1 ≡ count }
-    ensures restored { (result.1 ≡ hp + result.2) × (result.1 ≤ 125) }
+    ensures restored { (result.1 ≡ hp + result.2) × (result.1 ≤ maximum) }
     ensures amount { (0 < result.2) × (result.2 ≤ 50) }
-    ensures clipped { result.2 < 50 → result.1 ≡ 125 }
+    ensures clipped { result.2 < 50 → result.1 ≡ maximum }
 {
-    let missing = camp::MAX_HP - hp;
+    let missing = maximum - hp;
     let healed = if missing < 50 { missing } else { 50 };
     (count - 1, hp + healed, healed)
 }
@@ -169,9 +169,9 @@ pub fn consume(
     if item == STAMINA { return Err("COMBAT_ONLY"); }
     if item != HEALTH { return Err("INVALID_ITEM_TYPE"); }
     if p.recovery > 0 { return Err("IS_RECOVERING"); }
-    if current.hp >= camp::MAX_HP { return Err("FULL_HP"); }
+    if current.hp >= current.max_hp { return Err("FULL_HP"); }
 
-    let (remaining, hp, healed) = drink(count, current.hp);
+    let (remaining, hp, healed) = drink(count, current.hp, current.max_hp);
     let mut change = proposal(f, p, s);
     change.shop.stock[i] = remaining;
     change.hero.hp = hp;

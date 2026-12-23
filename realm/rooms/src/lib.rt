@@ -6,6 +6,7 @@ use core::num::casts::FloatCast;
 use wilds::{draw, next, roll};
 
 ghost { use Rattle.wilds.specs as W };
+ghost { use Rattle.damage.specs as D };
 
 #[cfg(test)]
 mod tests;
@@ -46,7 +47,7 @@ struct Hero {
 }
 
 // Elite setup determines the entire rotation. Ordinary enemies always use
-// their basic attack. Both resistance scores of the adventurer are zero.
+// their basic attack, whose type follows the prefixed mob in raid combat.
 const BASIC: u32 = 0;
 const ENRAGE: u32 = 1;
 const ROOT: u32 = 2;
@@ -56,6 +57,7 @@ const WEAKEN: u32 = 3;
 struct Foe {
     setup: u32,
     defence: u32,
+    basic_armour: u32,
     low: u32,
     high: u32,
     player_chance: F,
@@ -86,7 +88,7 @@ fn rotation(role: u32, family: u32, prefix: u32, magic: u32) -> u32
 
 #[total]
 fn prepare(
-    party: &[dens::Slot], family: u32, accuracy: u32,
+    party: &[dens::Slot], family: u32, hero: &damage::Player,
     foes: &mut [Foe], enemies: &mut [u32], rewards: &mut [u32],
 ) -> bool
     requires capacity { length party.now ≤ length foes.old }
@@ -107,10 +109,11 @@ fn prepare(
             let setup = rotation(slot.role, family, slot.prefix, stats.magic);
             *foe = Foe {
                 setup, defence: stats.defence, low: stats.low, high: stats.high,
-                player_chance: wilds::chance(accuracy, stats.evasion),
-                mob_chance: wilds::chance(stats.accuracy, 0),
+                basic_armour: wilds::resistance(hero.defence, stats.magic),
+                player_chance: wilds::chance(hero.accuracy, stats.evasion),
+                mob_chance: wilds::chance(stats.accuracy, hero.dodge),
             };
-            prepare(slots, family, accuracy, tail, rest, remaining)
+            prepare(slots, family, hero, tail, rest, remaining)
         }
         _ => true,
     }
@@ -200,6 +203,19 @@ fn spike(raw: u32, percent: u32) -> u32
     scaled.max(1)
 }
 
+// Raid mobs never roll a critical. Reduce the already floored action damage
+// before applying Defend, keeping both binary64 roundings.
+#[total]
+fn incoming(base: u32, armour: u32) -> u32
+    ensures exact { result ≡ D.mitigate (D.fp base) (D.reduction (D.fp armour)) }
+    ensures minimum { 1 ≤ result }
+{
+    let safe = fp(0).max(fp(armour));
+    let reduction = safe / (safe + fp(100));
+    let reduced: u32 = FloatCast::cast(fp(base) * (fp(1) - reduction));
+    reduced.max(1)
+}
+
 // One mob action. A basic attack checks accuracy, specials always hit and
 // Enrage only buffs. Root and Weaken still roll damage at multiplier zero.
 // Weaken modifies "attack", which raidPlayerPhase never reads for Light Attack.
@@ -226,15 +242,18 @@ fn respond(foe: Foe, phase: u32, guard: u32, seed: u32) -> (u32, u32, u32)
     // survivors started together and none can skip or delay their rotation.
     let bonus = if foe.setup == ENRAGE && (phase == 2 || phase == 3) { 10 } else { 0 };
     let raw = roll(foe.low.saturating_add(bonus), foe.high.saturating_add(bonus), word);
-    let damage = if setup {
-        1
+    let (base, armour) = if setup {
+        (0, 0)
     } else if special {
-        // Venom Strike, Arcane Lance and Crushing Blow respectively.
-        let percent = if foe.setup == ROOT { 150 } else if foe.setup == WEAKEN { 165 } else { 170 };
-        spike(raw, percent)
+        // Venom Strike and Arcane Lance are magic even on a physical
+        // spider. Only physical mobs with Enrage can use Crushing Blow.
+        if foe.setup == ROOT { (spike(raw, 150), 0) }
+        else if foe.setup == WEAKEN { (spike(raw, 165), 0) }
+        else { (spike(raw, 170), foe.basic_armour) }
     } else {
-        raw.max(1)
+        (raw, foe.basic_armour)
     };
+    let damage = incoming(base, armour);
     (if guard == 1 { wilds::guarded(damage) } else { damage }, word, used)
 }
 
@@ -399,28 +418,30 @@ fn outcome(alive: u32, total: u32) -> (u32, u32)
 pub fn resolve(
     hp: u32, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
 ) -> Result<Battle, &'static str> {
-    if hp == 0 || hp > 125 || mana > 53 || level == 0 || level > 100 {
-        return Err("invalid combat stats");
-    }
+    equipped(hp, stamina, mana, level, seed, party, 0)
+}
+
+pub fn equipped(
+    hp: u32, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot], mask: u32,
+) -> Result<Battle, &'static str> {
+    let (stats, energy) = wilds::adventurer(hp, level, mask)?;
+    if mana > 53 { return Err("invalid combat stats"); }
     let count = party.len();
     if count == 0 || count > 5 { return Err("invalid room size"); }
-    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
     if stamina > energy.maximum { return Err("invalid stamina"); }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
-    let stats = damage::player(
-        3, 3, level, 1, 1, 0, 0, 0, 0, 0, 0, 0, hp, 125, 0, 0, 0, 0, fp(0), fp(0),
-    );
     let hero = Hero {
         low: stats.low, high: stats.high, cap: energy.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };
     let empty = Foe {
-        setup: BASIC, defence: 0, low: 0, high: 0, player_chance: fp(0), mob_chance: fp(0),
+        setup: BASIC, defence: 0, basic_armour: 0, low: 0, high: 0,
+        player_chance: fp(0), mob_chance: fp(0),
     };
     let mut foes = [empty; 5];
     let mut enemies = [0u32; 5];
     let mut rewards = [0u32; 5];
-    if !prepare(party, party[0].mob / 4, stats.accuracy, &mut foes, &mut enemies, &mut rewards) {
+    if !prepare(party, party[0].mob / 4, &stats, &mut foes, &mut enemies, &mut rewards) {
         return Err("invalid room occupant");
     }
     let initial = State {

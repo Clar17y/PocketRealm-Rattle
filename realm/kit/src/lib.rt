@@ -1,0 +1,233 @@
+//! Pure Forest Edge equipment rules. Durability maxima and repair results
+//! are whole units. Current and remaining durability are hundredths.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bonus {
+    pub attack: u32,
+    pub armour: u32,
+    pub health: u32,
+    pub dodge: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wear {
+    pub remaining: u32,
+    pub warning: bool,
+    pub broken: bool,
+}
+
+/// Bits 0 through 3 represent functioning gloves, belt, boots and mace.
+#[total]
+pub fn stats(mask: u32) -> Bonus
+    ensures attack { result.attack ≡ 2 * specs.active mask 1 + 10 * specs.active mask 8 }
+    ensures armour { result.armour ≡ 2 * specs.active mask 4 + specs.active mask 8 }
+    ensures health { result.health ≡ 3 * specs.active mask 2 + 2 * specs.active mask 4 }
+    ensures dodge { result.dodge ≡ specs.active mask 1 + 2 * specs.active mask 2 }
+    ensures attack_bound { result.attack ≤ 12 }
+    ensures armour_bound { result.armour ≤ 3 }
+    ensures health_bound { result.health ≤ 5 }
+    ensures dodge_bound { result.dodge ≤ 3 }
+{
+    if mask >= 16 {
+        return Bonus { attack: 0, armour: 0, health: 0, dodge: 0 };
+    }
+    let gloves = mask % 2;
+    let belt = (mask / 2) % 2;
+    let boots = (mask / 4) % 2;
+    let mace = (mask / 8) % 2;
+    Bonus {
+        attack: 2 * gloves + 10 * mace,
+        armour: 2 * boots + mace,
+        health: 3 * belt + 2 * boots,
+        dodge: gloves + 2 * belt,
+    }
+}
+
+#[total]
+pub fn initial(kind: u32) -> u32
+    ensures exact { result ≡ specs.initial kind }
+    ensures bound { result ≤ 90 }
+{
+    if kind == 4 { 90 } else if kind > 0 && kind < 4 { 60 } else { 0 }
+}
+
+/// Character level is always at least one. Only the mace checks melee.
+#[total]
+pub fn eligible(kind: u32, melee: u32) -> bool
+    ensures exact { result ≡ specs.eligible kind melee }
+{
+    if kind == 4 { 7 < melee } else if 0 < kind { kind < 4 } else { false }
+}
+
+/// The caller skips undamaged gear before charging or drawing.
+#[total]
+pub fn repair_cost(kind: u32, broken: bool) -> u32
+    ensures exact { result ≡ specs.cost kind broken }
+    ensures bound { result ≤ 113 }
+{
+    if kind == 4 {
+        if broken { 113 } else { 75 }
+    } else if kind > 0 && kind < 4 {
+        if broken { 75 } else { 50 }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+// The first two buckets both cost one point. The word is already advanced.
+#[total]
+fn decay(limit: u32, word: u32) -> u32
+    requires limit_bounds { (1 ≤ limit) × (limit ≤ 5) }
+    ensures exact { result ≡ specs.decay limit word }
+    ensures bounds { (1 ≤ result) × (result ≤ limit) }
+{
+    let scale: F = FloatCast::cast(4_294_967_296u64);
+    let draw = fp(word) / scale;
+    let bucket: u32 = FloatCast::cast(draw * fp(limit + 1));
+    limit.min(bucket.max(1))
+}
+
+/// Rarities 1 through 5 run from common to legendary. Zero means destroyed.
+#[total]
+pub fn repaired(maximum: u32, rarity: u32, word: u32) -> u32
+    ensures smaller { 0 < maximum → result < maximum }
+    ensures valid {
+        (0 < maximum) × (maximum ≤ 90) × (1 ≤ rarity) × (rarity ≤ 5)
+            → result ≡ maximum - specs.decay (6 - rarity) word
+    }
+    ensures bound { result ≤ 89 }
+{
+    if maximum == 0 || maximum > 90 || rarity == 0 || rarity > 5 { return 0; }
+    maximum.saturating_sub(decay(6 - rarity, word))
+}
+
+#[total]
+fn units(n: u32) -> F
+    ensures exact { result ≡ specs.units n }
+{
+    fp(n) / fp(100)
+}
+
+#[total]
+fn cents(value: F) -> F
+    ensures exact { result ≡ specs.cents value }
+{
+    (value * fp(100)).round()
+}
+
+// Keep both multiplies in service order. At eleven enhanced hits the
+// scaled loss is just below 49.5, whereas hits * 0.045 would round up.
+#[total]
+fn loss(hits: u32, enhanced: bool) -> F
+    ensures exact { result ≡ specs.loss hits enhanced }
+{
+    let factor = if enhanced { fp(3) / fp(2) } else { fp(1) };
+    cents(fp(hits) * units(3) * factor) / fp(100)
+}
+
+#[total]
+fn remaining(current: u32, amount: F) -> u32
+    ensures exact { result ≡ specs.remaining current amount }
+    ensures bound { result ≤ current }
+{
+    let next = fp(0).max(units(current) - amount);
+    let rounded: u32 = FloatCast::cast(cents(next));
+    current.min(rounded)
+}
+
+#[total]
+fn warning(current: u32, remaining: u32, maximum: u32) -> bool
+    ensures exact { result ≡ specs.warning current remaining maximum }
+    ensures functional { result ≡ true → 0 < remaining }
+{
+    let threshold = fp(maximum) * (fp(1) / fp(10));
+    if 0 < remaining && threshold < units(current) { units(remaining) <= threshold } else { false }
+}
+
+/// Supply landed hits by the player for the mace and by the enemy for
+/// armour. Both flags describe this encounter only. Invalid input is inert.
+#[total]
+pub fn wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> Wear
+    ensures bound { result.remaining ≤ current }
+    ensures crossing { result.broken ≡ true ↔ ((0 < current) × (result.remaining ≡ 0)) }
+    ensures functional { result.warning ≡ true → 0 < result.remaining }
+    ensures idle { hits ≡ 0 → (result.remaining ≡ current) × (result.warning ≡ false) }
+    ensures applied {
+        (0 < maximum) × (maximum ≤ 90) × (current ≤ maximum * 100) × (0 < hits) × (hits ≤ 500)
+            → (result.remaining ≡ specs.remaining current (specs.loss hits enhanced))
+            × (result.warning ≡ specs.warning current result.remaining maximum)
+    }
+{
+    if maximum == 0 || maximum > 90 || current > maximum * 100 || hits == 0 || hits > 500 {
+        return Wear { remaining: current, warning: false, broken: false };
+    }
+    let left = remaining(current, loss(hits, enhanced));
+    Wear {
+        remaining: left,
+        warning: warning(current, left, maximum),
+        broken: current > 0 && left == 0,
+    }
+}
+
+#[total]
+fn mace(rarity: u32) -> u32
+    ensures exact { result ≡ specs.mace rarity }
+    ensures bounds { (20 ≤ result) × (result ≤ 320) }
+{
+    if rarity < 2 { 20 }
+    else if rarity < 3 { 40 }
+    else if rarity < 4 { 80 }
+    else if rarity < 5 { 160 }
+    else { 320 }
+}
+
+// The sales kernel takes whole durability. Converting to units before
+// dividing by maximum matters for fractional durability at a floor boundary.
+#[total]
+fn sale(scaled: u32, current: u32, maximum: u32) -> u32
+    requires positive { 0 < scaled }
+    requires present { 0 < maximum }
+    ensures exact { result ≡ specs.sale scaled current maximum }
+    ensures bounds { (1 ≤ result) × (result ≤ scaled) }
+{
+    let ratio = units(current) / fp(maximum);
+    if ratio < fp(1) / fp(2) {
+        let discounted: u32 = FloatCast::cast(fp(scaled) * ratio);
+        scaled.min(discounted.max(1))
+    } else {
+        scaled
+    }
+}
+
+/// Quote only. The caller checks ownership, equipment and binding flags.
+#[total]
+pub fn price(kind: u32, rarity: u32, current: u32, maximum: u32) -> u32
+    ensures armour { kind < 4 → result ≡ 0 }
+    ensures bound { result ≤ 320 }
+    ensures quote {
+        (kind ≡ 4) × (1 ≤ rarity) × (rarity ≤ 5) × (0 < maximum) × (maximum ≤ 90)
+            × (current ≤ maximum * 100) → result ≡ specs.sale (specs.mace rarity) current maximum
+    }
+{
+    if kind != 4 || rarity == 0 || rarity > 5 || maximum == 0 || maximum > 90
+        || current > maximum * 100
+    {
+        return 0;
+    }
+    sale(mace(rarity), current, maximum)
+}
