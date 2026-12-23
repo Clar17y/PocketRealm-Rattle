@@ -1,0 +1,19 @@
+# Stable tier filtering and travel selection, v1
+
+Study [filterAndWeightMobsByTier](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts#L9-L34) and the [travel ambush caller](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/zoneRoutesService.ts#L341-L376). Extend the [earlier study](../spawns/CONTRACT.md) to the entire ordered output list, the exact weights used in the draw, and the fallback to the first retained item. No displacement or tier preference is applied after filtering in this travel path.
+
+## Domain and identifiers
+
+The caller resolves a null configuration to [default tiers](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/utils/tierUtils.ts) 1–4 at 0, 25, 50 and 75. An empty object stays empty. Supply up to 64 distinct configured tier keys with thresholds. A mob uses a tier number and a raw weight. There are 0–4,096 mobs. Use the original one-based position as identity even when names, template IDs or tier numbers repeat. Zero means no mob. Missing mob tiers are resolved to one by the caller.
+
+Tier numbers are integers 1–1,000,000. Progress and thresholds are finite binary64 in [−100,200]. Weights are finite binary64 in [−1,000,000,1,000,000] including both zeros. A recorded draw is a binary64 in [0,1). Round each arithmetic operation separately. Negative or zero weights must remain in the filtered list. Multiplying negative zero by two preserves its sign.
+
+## Ordered update
+
+1. Find the highest configured tier unlocked by the supplied progress, or zero. Every defined key whose threshold is less than or equal to progress is unlocked, regardless of the order of thresholds or keys. A configured tier need not contain any mobs.
+2. Keep exactly the mobs with an unlocked configured key in original order. Preserve their indices. Double the weight of a retained mob if its key equals the highest unlocked configured key and the retained list contains another distinct tier. Testing for any retained tier different from the configured maximum suffices because the multiplier is only used on a row at that maximum. If no mob has that key, double nothing.
+3. Fill the prefix of two output slices, one for indices and one for weights. Each has as many positions as the original list. Return the number retained. Leave every unused suffix element unchanged. The [formal rule](specs/Lib.antt) covers both complete mutable slices with arbitrary initial contents.
+4. Run the [original weighted rule](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/pickWeighted.ts) only on the retained prefix. Add nonnegative parts left to right. A positive total uses one draw and the first running remainder at most zero wins, or the last position if no comparison succeeds. For a nonpositive total the picker returns no result and takes no draw.
+5. Report the configured maximum, retained count, total weight, one-based picker position within the retained list, actual original position for travel and draws consumed. Travel takes the first retained mob if the picker returned no result, or zero if the list was empty. A nonempty zero-weight list therefore chooses a mob without a draw.
+
+Check complete output order, duplicate tiers and IDs, missing top tiers, threshold equality and neighbors, negative and signed-zero weights, subnormals, exact weight boundaries, zero draws, all filtered out, maximal lists and repeated use of dirty buffers. Compare existing pools and a paired experiment across a newly unlocked tier with no matching mobs. Verify a second implementation against the same rule. JavaScript key conversion, spreading other object fields, service orchestration, changing mob availability during a trip, random number generation, combat and persistence are outside the proof.

@@ -1,0 +1,65 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, take
+from std.Bool use cond
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+use Rattle.spawns.specs as S
+
+abbrev pub Tier : Type 0
+Tier = ℕ × Float
+
+abbrev pub Mob : Type 0
+Mob = ℕ × Float
+
+abbrev pub highest : Float → List Tier → ℕ
+highest _ [] = 0
+highest p (t ∷ rest) = max (S.eligible t.0 p t.1) (highest p rest)
+
+abbrev pub unlocked : Float → ℕ → List Tier → ℕ
+unlocked _ _ [] = 0
+unlocked p k (t ∷ rest) =
+    cond (eqb k t.0) (S.eligible k p t.1) (unlocked p k rest)
+
+abbrev pub different : Float → ℕ → List Tier → List Mob → ℕ
+different _ _ _ [] = 0
+different p top tiers (m ∷ rest) =
+    cond (ltb 0 (S.other top (unlocked p m.0 tiers))) 1 (different p top tiers rest)
+
+abbrev pub Filled : Type 0
+Filled = ℕ × List ℕ × List Float
+
+-- The two unused suffixes must remain byte-for-byte unchanged.
+abbrev pub fill :
+    Float → ℕ → ℕ → List Tier → ℕ → List Mob → List ℕ → List Float → Filled
+fill _ _ _ _ _ [] ids weights = (0, ids, weights)
+fill _ _ _ _ _ (_ ∷ _) [] weights = (0, [], weights)
+fill _ _ _ _ _ (_ ∷ _) (i ∷ ids) [] = (0, i ∷ ids, [])
+fill p top other tiers pos (m ∷ ms) (i ∷ ids) (w ∷ weights) =
+    let k = unlocked p m.0 tiers in
+    let skip = fill p top other tiers (pos + 1) ms (i ∷ ids) (w ∷ weights) in
+    let emit = fill p top other tiers (pos + 1) ms ids weights in
+    cond (eqb k 0) skip
+        (emit.0 + 1, pos ∷ emit.1, S.weight k top other m.1 ∷ emit.2)
+
+abbrev pub filtered : Float → List Tier → List Mob → List ℕ → List Float → Filled
+filtered p tiers mobs ids weights =
+    let top = highest p tiers in
+    fill p top (different p top tiers mobs) tiers 1 mobs ids weights
+
+abbrev pub chosen : ℕ → ℕ → List ℕ → ℕ
+chosen n hit ids =
+    cond (eqb n 0) 0 (get_or (get_elem? ids (hit - 1)) 0)
+
+abbrev pub Trip : Type 0
+Trip = ℕ × ℕ × Float × ℕ × ℕ × ℕ × List ℕ × List Float
+
+abbrev pub travel : Float → Float → List Tier → List Mob → List ℕ → List Float → Trip
+travel p draw tiers mobs ids weights =
+    let pool = filtered p tiers mobs ids weights in
+    let kept = take pool.0 pool.2 in
+    let amount = S.total (S.fp 0) kept in
+    let hit = S.picked kept amount draw in
+    (highest p tiers, pool.0, amount, hit, chosen pool.0 hit pool.1,
+        S.draw_count amount, pool.1, pool.2)
