@@ -30,7 +30,7 @@ Stash transfers require town. The original [equipment service](https://github.co
 |---|---|
 | [Rule comparison](pack_replay.json) · [reference services](../../checks/pack-reference.mjs) | 5,151 probe requests. 1,022 admission decisions, 1,104 consumption plans, 612 transfers, 55 clock pairs, 2,288 selection lists and 70 grants. Five coupled service scenarios covered transfers, withdrawals, mining and crafting, expiry and restoration, and repeated cache grants. |
 | [Application comparison](pack_compare.json) · [roll generation](../../checks/pack-rewards.mjs) · [HTTP driver](../../checks/pack_compare.py) | 132 hunts, 80 journeys and 54 rooms. The comparison checked carried quantities, lifetime gear grants, recipe knowledge on room completion, draw cursors, session order and claim behavior. 196 sessions held 62 gear entries and 271 material entries. We claimed 138 entries and discarded 130 in the selected sessions. The other sessions were left intact. |
-| [Save and retry checks](pack_restart.json) · [driver](../../checks/pack_restart.py) | Twelve groups exercised old formats, storage, first-in-first-out consumption, Champion expiry, wilderness discard, item identity, one-shot claims, clock boundaries, simultaneous claims, lost replies, rollback, malformed forms and 36 rejected save files. |
+| [Save and retry checks](pack_restart.json) · [driver](../../checks/pack_restart.py) | Thirteen groups exercised old formats, storage, first-in-first-out consumption, Champion expiry, wilderness discard, item identity, one-shot claims, clock boundaries, simultaneous claims, lost replies, rollback, malformed forms and 36 rejected save files. |
 
 The application comparison generated its expectations before opening the native executable. It uses a fixed clock, Melee 100, no active equipment, common stacks and varying numbers of pristine gloves. Each game that overflowed freed one slot, requested the newest session with a duplicate and an out-of-range selection, then retried twice. The second retry used a current revision after restart. The expected missing session could never award the items again.
 
@@ -44,7 +44,13 @@ Eight [deliberate changes](../../checks/controls.py) challenged the over-limit g
 
 The first build lacked the standard proof tactic. The first proof-control run needed a specification directory, so we added a complete admission formula and verified it. Two rejected grant changes did not print examples. We corrected the expected diagnostics. No obligation was removed. The first PR4 fixture had no direct battle history, and eighteen boar rooms incorrectly used a tier-one discovery. The game refused those fixtures. We supplied a real Field Mouse history and an eligible tier-two discovery. The full set of comparisons then passed.
 
-All 162 native tests passed across 18 targets. The first integrated build took 59.00 seconds. The build with the full admission specification took 55.38 seconds and peaked at 2,457,016 KiB for the timed command. Both reused earlier builds and produced the same 877,944-byte game. The game and probe matched their respective verifier outputs with no extra axiom files. The [manifest](build.json) lists 347 inputs and binds each raw observation to its executable. Agents worked separately on the inventory kernels, original-service fixture, grant order, interface, lifecycle checks and timing harness. No human intervention was required for the implementation.
+All 162 native tests passed across 18 targets. The first integrated build took 59.00 seconds. The build with the full admission specification took 55.38 seconds and peaked at 2,457,016 KiB for the timed command. Both reused earlier builds and produced the same game. The full verification run took 737.45 seconds and rejected 76 deliberate faults across the game. After review, the corrected build took 65.10 seconds and produced an 877,944-byte executable. The game and probe matched their respective verifier outputs with no extra axiom files. The [manifest](build.json) lists 347 inputs and binds each raw observation to its executable. Agents worked separately on the inventory kernels, original-service fixture, grant order, interface, lifecycle checks and timing harness. No human intervention was required for the implementation.
+
+### Clock rollback and a crowded campaign
+
+A one-millisecond clock reversal reproduced a misleading startup failure. The server labeled a future-dated session as a corrupt save. The [corrected reader](https://github.com/Clar17y/PocketRealm-Rattle/commit/532ee97a28bae4657006a3d36f1eb667742d9ebc) reports a clock error. The file stays untouched and opens at the creation time. The updated suite also rejects a structurally out-of-order pair of session timestamps. We reran all native test targets, comparisons, earlier campaign checks and both timing runs.
+
+We put 25 identical gloves in a 65,517-byte wilderness save. The server refused the first discard because storing a permanent removal record would exceed the file limit. It kept the gloves and revision. Abandoning one encounter site reduced the file to 65,482 bytes. Discarding a glove now succeeded, bringing the file to 65,504 bytes. A restart and free return home succeeded at 24 slots. **A near-limit file can still reject a removal.** This example had an expendable site. A general solution for long campaigns remains open.
 
 ## Local HTTP performance
 
@@ -52,15 +58,15 @@ All 162 native tests passed across 18 targets. The first integrated build took 5
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Split stack (ms) | 128 | 3.2005 | 3.4269 | 3.2666 | 3.6765 |
-| Withdraw batch (ms) | 128 | 3.1811 | 3.3777 | 3.2815 | 3.6269 |
-| Claim loot (ms) | 128 | 3.1979 | 3.4075 | 3.2864 | 3.5761 |
-| Discard mace (ms) | 128 | 3.2117 | 3.4516 | 3.2554 | 3.5334 |
-| Storage (ms) | 128 | 0.3024 | 0.4057 | 0.3020 | 0.3547 |
-| Ready (ms) | 8 | 0.7017 | 0.7647 | 0.6851 | 0.9256 |
-| First storage response (ms) | 8 | 1.1457 | 3.0567 | 1.1326 | 3.1297 |
-| Process elapsed (ms) | 8 | 343.7077 | 355.7221 | 354.7485 | 364.2144 |
-| Server peak (KiB) | 8 | 1212.0 | 1216 | 1212.0 | 1216 |
+| Split stack (ms) | 128 | 3.3023 | 3.5732 | 3.2710 | 3.9050 |
+| Withdraw batch (ms) | 128 | 3.2696 | 4.0712 | 3.2307 | 3.4729 |
+| Claim loot (ms) | 128 | 3.2698 | 3.5252 | 3.2211 | 3.5416 |
+| Discard mace (ms) | 128 | 3.2743 | 3.5244 | 3.2567 | 3.5478 |
+| Storage (ms) | 128 | 0.3090 | 0.3729 | 0.3111 | 0.3736 |
+| Ready (ms) | 8 | 0.7014 | 0.8032 | 0.7002 | 0.9347 |
+| First storage response (ms) | 8 | 1.1523 | 2.3518 | 1.1198 | 2.2388 |
+| Process elapsed (ms) | 8 | 353.0036 | 381.4153 | 349.2254 | 371.4631 |
+| Server peak (KiB) | 8 | 1210.0 | 1212 | 1212.0 | 1216 |
 
 Each run started eight local servers on CPUs 14 and 15. Each server processed twenty cycles. A cycle split a stack, withdrew a batch, claimed one entry, discarded a broken mace and read storage. The first four cycles warmed up the game. All histories reached revision 117 with 51 Copper Ore, 64,000 turns, 119 gold and the original random cursor. The driver checked receipts, saves and unchanged reads outside the timed requests.
 

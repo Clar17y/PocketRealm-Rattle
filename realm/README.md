@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Equipment](kit/README.md) · [Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -35,6 +35,8 @@ At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resour
 Open [Sites](rooms/README.md) to face a whole room at once. Each living opponent costs 50 turns. The [battle comparison](rooms/results/REPORT.md) includes defeat, partial kills, retry, chest rewards and storage limits.
 
 Choose **Inventory → Equipment** to [wear, repair or sell individual items](kit/README.md). The [equipment study](kit/results/REPORT.md) follows a full set through combat and checks old saves, repairs, breakage and retained replays.
+
+Open **Inventory → Storage** to [put items away or claim rewards](pack/README.md). Full and over-capacity backpacks have different rules. [See why a chest can list gear that you do not own](pack/results/REPORT.md).
 
 The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
 
