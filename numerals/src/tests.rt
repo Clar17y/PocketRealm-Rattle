@@ -1,0 +1,403 @@
+use std::vec::Vec;
+use super::{digit, leading, number, space};
+
+fn check_ascii(s: &str, expected: u32) {
+    let bytes = s.as_bytes();
+    let mut units: Vec<u16> = Vec::new();
+    for &b in bytes {
+        units.push(b as u16);
+    }
+    assert!(units.len() <= 32);
+    assert_eq!(number(units.as_slice()), expected);
+}
+
+#[test]
+fn public_helpers_space_leading_digit() {
+    // Space boundaries across all ECMAScript WhiteSpace and LineTerminator code units.
+    assert_eq!(space(0), 0);
+    assert_eq!(space(8), 0);
+    assert_eq!(space(9), 1);
+    assert_eq!(space(10), 1);
+    assert_eq!(space(11), 1);
+    assert_eq!(space(12), 1);
+    assert_eq!(space(13), 1);
+    assert_eq!(space(14), 0);
+    assert_eq!(space(31), 0);
+    assert_eq!(space(32), 1);
+    assert_eq!(space(33), 0);
+    assert_eq!(space(159), 0);
+    assert_eq!(space(160), 1);
+    assert_eq!(space(161), 0);
+    assert_eq!(space(5759), 0);
+    assert_eq!(space(5760), 1);
+    assert_eq!(space(5761), 0);
+    assert_eq!(space(8191), 0);
+    assert_eq!(space(8192), 1);
+    assert_eq!(space(8202), 1);
+    assert_eq!(space(8203), 0); // ZWSP is not whitespace in ES
+    assert_eq!(space(8231), 0);
+    assert_eq!(space(8232), 1);
+    assert_eq!(space(8233), 1);
+    assert_eq!(space(8234), 0);
+    assert_eq!(space(8238), 0);
+    assert_eq!(space(8239), 1);
+    assert_eq!(space(8240), 0);
+    assert_eq!(space(8286), 0);
+    assert_eq!(space(8287), 1);
+    assert_eq!(space(8288), 0);
+    assert_eq!(space(12287), 0);
+    assert_eq!(space(12288), 1);
+    assert_eq!(space(12289), 0);
+    assert_eq!(space(65278), 0);
+    assert_eq!(space(65279), 1);
+    assert_eq!(space(65280), 0);
+
+    // Leading whitespace count.
+    let empty: [u16; 0] = [];
+    assert_eq!(leading(&empty), 0);
+    let no_ws = [48u16, 32, 49];
+    assert_eq!(leading(&no_ws), 0);
+    let mixed_ws = [9u16, 32, 160, 5760, 8192, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 55, 32];
+    assert_eq!(leading(&mixed_ws), 12);
+    let all_ws = [32u16; 32];
+    assert_eq!(leading(&all_ws), 32);
+
+    // Digit decoding boundaries.
+    assert_eq!(digit(0), 16);
+    assert_eq!(digit(47), 16);
+    assert_eq!(digit(48), 0);
+    assert_eq!(digit(57), 9);
+    assert_eq!(digit(58), 16);
+    assert_eq!(digit(64), 16);
+    assert_eq!(digit(65), 10);
+    assert_eq!(digit(70), 15);
+    assert_eq!(digit(71), 16);
+    assert_eq!(digit(96), 16);
+    assert_eq!(digit(97), 10);
+    assert_eq!(digit(102), 15);
+    assert_eq!(digit(103), 16);
+    assert_eq!(digit(65535), 16);
+}
+
+#[test]
+fn grammar_empty_whitespace_and_non_ascii_separators() {
+    let empty: [u16; 0] = [];
+    assert_eq!(number(&empty), 0);
+
+    // All ECMAScript whitespace code units alone -> 0.
+    let all_kinds = [
+        9u16, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199,
+        8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279,
+    ];
+    assert_eq!(number(&all_kinds), 0);
+
+    // Non-ASCII whitespace wrapping a valid integer -> 19.
+    let wrapped = [65279u16, 12288, 160, 5760, 8232, 49, 57, 8233, 8239, 8287, 8202, 9];
+    assert_eq!(number(&wrapped), 19);
+
+    // Interior ASCII or non-ASCII whitespace -> 38 (NaN).
+    let interior_space = [49u16, 32, 50];
+    assert_eq!(number(&interior_space), 38);
+    let interior_nbsp = [49u16, 160, 50];
+    assert_eq!(number(&interior_nbsp), 38);
+    let interior_ideographic = [49u16, 12288, 50];
+    assert_eq!(number(&interior_ideographic), 38);
+
+    // ZWSP (0x200B) is not whitespace -> 38.
+    let zwsp_only = [8203u16];
+    assert_eq!(number(&zwsp_only), 38);
+    let zwsp_prefix = [8203u16, 49];
+    assert_eq!(number(&zwsp_prefix), 38);
+    let zwsp_suffix = [49u16, 8203];
+    assert_eq!(number(&zwsp_suffix), 38);
+}
+
+#[test]
+fn grammar_infinity_and_signed_forms() {
+    check_ascii("Infinity", 37);
+    check_ascii("+Infinity", 37);
+    check_ascii("-Infinity", 37);
+    check_ascii("  Infinity  ", 37);
+    check_ascii("\t+Infinity\n", 37);
+    check_ascii("\r-Infinity\t", 37);
+
+    // Case sensitivity, prefix/suffix truncation, double signs.
+    check_ascii("infinity", 38);
+    check_ascii("INFINITY", 38);
+    check_ascii("Inf", 38);
+    check_ascii("Infinit", 38);
+    check_ascii("Infinity0", 38);
+    check_ascii("Infinity.", 38);
+    check_ascii("++Infinity", 38);
+    check_ascii("--Infinity", 38);
+    check_ascii("+-Infinity", 38);
+    check_ascii("NaN", 38);
+    check_ascii("+NaN", 38);
+    check_ascii("-NaN", 38);
+}
+
+#[test]
+fn grammar_decimal_dots_exponents_and_malformed() {
+    // Valid integers 0..=36 and 37, plus signs.
+    check_ascii("0", 0);
+    check_ascii("+0", 0);
+    check_ascii("-0", 0);
+    check_ascii("1", 1);
+    check_ascii("+1", 1);
+    check_ascii("-1", 37);
+    check_ascii("17", 17);
+    check_ascii("36", 36);
+    check_ascii("+36", 36);
+    check_ascii("-36", 37);
+    check_ascii("37", 37);
+    check_ascii("0000000036", 36);
+    check_ascii("+000000000", 0);
+    check_ascii("-000000000", 0);
+    // No legacy octal: 010 is decimal 10.
+    check_ascii("010", 10);
+    check_ascii("008", 8);
+
+    // Leading and trailing dots and exponent variants.
+    check_ascii(".0", 0);
+    check_ascii("0.", 0);
+    check_ascii("-.0", 0);
+    check_ascii("-0.", 0);
+    check_ascii("+.0", 0);
+    check_ascii("+0.", 0);
+    check_ascii("1.", 1);
+    check_ascii("36.", 36);
+    check_ascii(".5", 37);
+    check_ascii(".5e1", 5);
+    check_ascii(".5E+1", 5);
+    check_ascii("5.e0", 5);
+    check_ascii("50.e-1", 5);
+    check_ascii("3.6e1", 36);
+    check_ascii("3.6E+01", 36);
+    check_ascii("360e-1", 36);
+    check_ascii("0.0036e4", 36);
+    check_ascii("3e1", 30);
+    check_ascii("4e1", 37);
+    check_ascii("1e2", 37);
+    check_ascii("0e999", 0);
+    check_ascii("-0e999", 0);
+    check_ascii("0.0e-400", 0);
+    check_ascii("-0.0e-400", 0);
+
+    // Malformed syntax, lone signs, incomplete exponents, separators, suffixes.
+    check_ascii("+", 38);
+    check_ascii("-", 38);
+    check_ascii(".", 38);
+    check_ascii("+.", 38);
+    check_ascii("-.", 38);
+    check_ascii("e1", 38);
+    check_ascii(".e1", 38);
+    check_ascii("1e", 38);
+    check_ascii("1E", 38);
+    check_ascii("1e+", 38);
+    check_ascii("1e-", 38);
+    check_ascii("1e+-2", 38);
+    check_ascii("1.2.3", 38);
+    check_ascii("1e2e3", 38);
+    check_ascii("1e2.5", 38);
+    check_ascii("1_0", 38);
+    check_ascii("1,0", 38);
+    check_ascii("36n", 38);
+    check_ascii("12a", 38);
+    check_ascii("+-1", 38);
+    check_ascii("-+1", 38);
+    check_ascii(" 12 3", 38);
+    check_ascii("1 2", 38);
+}
+
+#[test]
+fn grammar_radix_forms_and_late_malformed_suffix() {
+    // Binary
+    check_ascii("0b0", 0);
+    check_ascii("0B0", 0);
+    check_ascii("0b1", 1);
+    check_ascii("0b100100", 36);
+    check_ascii("0B100101", 37);
+    check_ascii("0b000000000000000000000000100100", 36);
+    check_ascii("0b111111111111111111111111111111", 37);
+    check_ascii("0b", 38);
+    check_ascii("0B", 38);
+    check_ascii("+0b1", 38);
+    check_ascii("-0b0", 38);
+    check_ascii("0b1001002", 38);
+    check_ascii("0b11111111111111111111111111111x", 38);
+
+    // Octal
+    check_ascii("0o0", 0);
+    check_ascii("0O0", 0);
+    check_ascii("0o44", 36);
+    check_ascii("0O45", 37);
+    check_ascii("0o7777777777", 37);
+    check_ascii("0o", 38);
+    check_ascii("0O", 38);
+    check_ascii("+0o1", 38);
+    check_ascii("-0o0", 38);
+    check_ascii("0o448", 38);
+    check_ascii("0o7777777778", 38);
+
+    // Hexadecimal
+    check_ascii("0x0", 0);
+    check_ascii("0X0", 0);
+    check_ascii("0x1a", 26);
+    check_ascii("0X1F", 31);
+    check_ascii("0x24", 36);
+    check_ascii("0x25", 37);
+    check_ascii("0xFfFfFfFf", 37);
+    check_ascii("0x", 38);
+    check_ascii("0X", 38);
+    check_ascii("+0x1", 38);
+    check_ascii("-0x0", 38);
+    check_ascii("0x24g", 38);
+    check_ascii("0xFFFFFFFFG", 38);
+    check_ascii("0x1.0", 38);
+    check_ascii("0x1p2", 38);
+}
+
+#[test]
+fn roundoff_underflow_and_negative_zeros() {
+    // Below d = 324: never underflows to 0.
+    check_ascii("1e-323", 37);
+    check_ascii("-1e-323", 37);
+
+    // d = 324: tiny(324) = 2.
+    check_ascii("2e-324", 0);
+    check_ascii("-2e-324", 0);
+    check_ascii("3e-324", 37);
+    check_ascii("-3e-324", 37);
+
+    // d = 325: tiny(325) = 24.
+    check_ascii("24e-325", 0);
+    check_ascii("-24e-325", 0);
+    check_ascii("25e-325", 37);
+    check_ascii("-25e-325", 37);
+    check_ascii("2.4e-324", 0);
+    check_ascii("-2.4e-324", 0);
+    check_ascii("2.5e-324", 37);
+    check_ascii("-2.5e-324", 37);
+
+    // High-precision boundary around 2^-1075 (d = 348).
+    check_ascii("2.470328229206232720882843e-324", 0);
+    check_ascii("-2.470328229206232720882843e-324", 0);
+    check_ascii("2.470328229206232720882844e-324", 37);
+    check_ascii("-2.470328229206232720882844e-324", 37);
+
+    // d >= 356: every 32-digit coefficient is inside underflow interval.
+    check_ascii("99999999999999999999999999e-356", 0);
+    check_ascii("-9999999999999999999999999e-356", 0);
+    check_ascii("99999999999999999999999999e-400", 0);
+    check_ascii("-9999999999999999999999999e-400", 0);
+
+    // Negative values above underflow threshold always return 37.
+    check_ascii("-0.99999999999999995", 37);
+    check_ascii("-1.00000000000000000", 37);
+    check_ascii("-1e-100", 37);
+}
+
+#[test]
+fn roundoff_near_one_two_and_thirty_six() {
+    // Near 1 from below (half-step 2^-54):
+    // d = 17: h = floor(10^17 / 2^54) = 5 -> cutoff 0.99999999999999995.
+    check_ascii("0.99999999999999994", 37);
+    check_ascii("0.99999999999999995", 1);
+    // d = 18: h = floor(10^18 / 2^54) = 55 -> cutoff 0.999999999999999945.
+    check_ascii("0.999999999999999944", 37);
+    check_ascii("0.999999999999999945", 1);
+
+    // Near 1 from above (half-step 2^-53):
+    // d = 17: h = floor(10^17 / 2^53) = 11 -> cutoff 1.00000000000000011.
+    check_ascii("1.00000000000000011", 1);
+    check_ascii("1.00000000000000012", 37);
+    check_ascii("1.000000000000000000000000000000", 1);
+
+    // Near 2 from below (q = 1, half-step 2^-53):
+    // d = 17: h = 11 -> cutoff 1.99999999999999989.
+    check_ascii("1.99999999999999988", 37);
+    check_ascii("1.99999999999999989", 2);
+
+    // Near 2 from above (q = 2, half-step 2^-52):
+    // d = 17: h = floor(10^17 / 2^52) = 22 -> cutoff 2.00000000000000022.
+    check_ascii("2.00000000000000022", 2);
+    check_ascii("2.00000000000000023", 37);
+
+    // Near 36 from below (q = 35, half-step 2^-48):
+    // d = 16: h = floor(10^16 / 2^48) = 35 -> cutoff 35.9999999999999965.
+    check_ascii("35.9999999999999964", 37);
+    check_ascii("35.9999999999999965", 36);
+
+    // Near 36 from above (q = 36, half-step 2^-48):
+    // d = 16: h = 35 -> cutoff 36.0000000000000035.
+    check_ascii("36.0000000000000035", 36);
+    check_ascii("36.0000000000000036", 37);
+
+    // Near 37 from below rounds to 37 (outside 0..=36).
+    check_ascii("36.9999999999999965", 37);
+    check_ascii("37.0000000000000000", 37);
+
+    // d > 32 positive non-underflowing -> 37 (magnitude < 0.1).
+    check_ascii("1e-33", 37);
+    check_ascii("999999999999999999999999999e-33", 37);
+}
+
+#[test]
+fn bounds_max_length_32_and_coupled_transitions() {
+    // 32 code units: prefix zeros, giant integral, long exponents.
+    check_ascii("00000000000000000000000000000000", 0);
+    check_ascii("00000000000000000000000000000005", 5);
+    check_ascii("00000000000000000000000000000036", 36);
+    check_ascii("00000000000000000000000000000037", 37);
+    check_ascii("99999999999999999999999999999999", 37);
+    check_ascii("1e999999999999999999999999999999", 37);
+    check_ascii("1e-99999999999999999999999999999", 0);
+    check_ascii("-1e-9999999999999999999999999999", 0);
+    check_ascii("0.000000000000000000000000000000", 0);
+    check_ascii("0.00000000000000000000000001e26", 1);
+    check_ascii("0.0000000000000000000000001e26", 10);
+    check_ascii("36000000000000000000000000e-24", 36);
+
+    // 32 code units of whitespace (ASCII + non-ASCII) -> 0.
+    let ws32 = [
+        32u16, 9, 10, 11, 12, 13, 160, 5760,
+        8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199,
+        8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288,
+        65279, 32, 32, 32, 32, 32, 32, 32,
+    ];
+    assert_eq!(number(&ws32), 0);
+
+    // Coupled phase transitions: decimal automaton step-by-step.
+    check_ascii(".", 38);        // phase 2 (needs digit)
+    check_ascii(".0", 0);        // phase 3 (valid)
+    check_ascii(".0e", 38);      // phase 4 (needs exponent digit)
+    check_ascii(".0e-", 38);     // phase 5 (needs exponent digit)
+    check_ascii(".0e-1", 0);     // phase 6 (valid)
+    check_ascii(".0e-1.", 38);   // phase 7 (malformed)
+
+    check_ascii("1", 1);         // phase 1
+    check_ascii("1.", 1);        // phase 3
+    check_ascii("1.e", 38);      // phase 4
+    check_ascii("1.e+", 38);     // phase 5
+    check_ascii("1.e+1", 10);    // phase 6
+    check_ascii("1.e+1e", 38);   // phase 7
+
+    // Coupled radix transitions: 0 -> 0x -> 0x2 -> 0x24 -> 0x25 -> 0x24g.
+    check_ascii("0", 0);
+    check_ascii("0x", 38);
+    check_ascii("0x2", 2);
+    check_ascii("0x24", 36);
+    check_ascii("0x25", 37);
+    check_ascii("0x24g", 38);
+
+    // Coupled Infinity prefix transitions.
+    check_ascii("I", 38);
+    check_ascii("In", 38);
+    check_ascii("Inf", 38);
+    check_ascii("Infi", 38);
+    check_ascii("Infin", 38);
+    check_ascii("Infini", 38);
+    check_ascii("Infinit", 38);
+    check_ascii("Infinity", 37);
+    check_ascii("Infinity!", 38);
+}

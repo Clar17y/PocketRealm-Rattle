@@ -1,0 +1,471 @@
+use std::vec::Vec;
+use super::{decode, stake, validate};
+
+const ONE: u64 = 0x3ff0_0000_0000_0000;
+const TEN: u64 = 0x4024_0000_0000_0000;
+const THOUSAND: u64 = 0x408f_4000_0000_0000;
+const THOUSAND_ONE: u64 = 0x408f_4800_0000_0000;
+const POS_ZERO: u64 = 0x0000_0000_0000_0000;
+const NEG_ZERO: u64 = 0x8000_0000_0000_0000;
+const POS_INF: u64 = 0x7ff0_0000_0000_0000;
+const NEG_INF: u64 = 0xfff0_0000_0000_0000;
+const QNAN: u64 = 0x7ff8_0000_0000_0000;
+const NEG_QNAN: u64 = 0xfff8_0000_0000_0000;
+const SNAN: u64 = 0x7ff0_0000_0000_0001;
+const MAX_FINITE: u64 = 0x7fef_ffff_ffff_ffff;
+
+fn ascii_units(s: &str) -> Vec<u16> {
+    let bytes = s.as_bytes();
+    let mut units: Vec<u16> = Vec::new();
+    for &b in bytes {
+        units.push(b as u16);
+    }
+    units
+}
+
+fn check_decode(kind: u32, s: &str, expected: (u32, u32, u32, u32, u32)) {
+    let units = ascii_units(s);
+    assert!(units.len() <= 32);
+    assert_eq!(decode(kind, units.as_slice()), expected);
+}
+
+fn check_validate(kind: u32, raw: u64, s: &str, expected: u32)
+    requires { kind ≤ 9 }
+{
+    let units = ascii_units(s);
+    assert!(units.len() <= 32);
+    assert_eq!(validate(kind, raw, units.as_slice()), expected);
+}
+
+fn push_u32_ascii(out: &mut Vec<u16>, n: u32) {
+    if n >= 10 {
+        out.push(48 + ((n / 10) % 10) as u16);
+    }
+    out.push(48 + (n % 10) as u16);
+}
+
+fn check_split_pair(x: u32, y: u32, expected: u32) {
+    let mut u1: Vec<u16> = Vec::new();
+    push_u32_ascii(&mut u1, x);
+    u1.push(44);
+    push_u32_ascii(&mut u1, y);
+    assert!(u1.len() <= 32);
+    assert_eq!(validate(1, TEN, u1.as_slice()), expected);
+
+    let mut u2: Vec<u16> = Vec::new();
+    push_u32_ascii(&mut u2, y);
+    u2.push(44);
+    push_u32_ascii(&mut u2, x);
+    assert!(u2.len() <= 32);
+    assert_eq!(validate(1, TEN, u2.as_slice()), expected);
+}
+
+fn check_corner_order(a: u32, b: u32, c: u32, d: u32, expected: u32) {
+    let mut u: Vec<u16> = Vec::new();
+    push_u32_ascii(&mut u, a);
+    u.push(44);
+    push_u32_ascii(&mut u, b);
+    u.push(44);
+    push_u32_ascii(&mut u, c);
+    u.push(44);
+    push_u32_ascii(&mut u, d);
+    assert!(u.len() <= 32);
+    assert_eq!(validate(8, TEN, u.as_slice()), expected);
+}
+
+fn check_corner_all_24_perms(a: u32, b: u32, c: u32, d: u32, expected: u32) {
+    check_corner_order(a, b, c, d, expected);
+    check_corner_order(a, b, d, c, expected);
+    check_corner_order(a, c, b, d, expected);
+    check_corner_order(a, c, d, b, expected);
+    check_corner_order(a, d, b, c, expected);
+    check_corner_order(a, d, c, b, expected);
+
+    check_corner_order(b, a, c, d, expected);
+    check_corner_order(b, a, d, c, expected);
+    check_corner_order(b, c, a, d, expected);
+    check_corner_order(b, c, d, a, expected);
+    check_corner_order(b, d, a, c, expected);
+    check_corner_order(b, d, c, a, expected);
+
+    check_corner_order(c, a, b, d, expected);
+    check_corner_order(c, a, d, b, expected);
+    check_corner_order(c, b, a, d, expected);
+    check_corner_order(c, b, d, a, expected);
+    check_corner_order(c, d, a, b, expected);
+    check_corner_order(c, d, b, a, expected);
+
+    check_corner_order(d, a, b, c, expected);
+    check_corner_order(d, a, c, b, expected);
+    check_corner_order(d, b, a, c, expected);
+    check_corner_order(d, b, c, a, expected);
+    check_corner_order(d, c, a, b, expected);
+    check_corner_order(d, c, b, a, expected);
+}
+
+#[test]
+fn stake_boundaries_and_amount_error_precedence() {
+    // Zeros, signed infinities, NaNs, negative values -> 0.
+    assert_eq!(stake(POS_ZERO), 0);
+    assert_eq!(stake(NEG_ZERO), 0);
+    assert_eq!(stake(POS_INF), 0);
+    assert_eq!(stake(NEG_INF), 0);
+    assert_eq!(stake(QNAN), 0);
+    assert_eq!(stake(NEG_QNAN), 0);
+    assert_eq!(stake(SNAN), 0);
+    assert_eq!(stake(0xffff_ffff_ffff_ffffu64), 0);
+    assert_eq!(stake(0x8000_0000_0000_0001u64), 0); // -min subnormal
+    assert_eq!(stake(0xbff0_0000_0000_0000u64), 0); // -1.0
+    assert_eq!(stake(0xc08f_4000_0000_0000u64), 0); // -1000.0
+    assert_eq!(stake(0xc08f_4800_0000_0000u64), 0); // -1001.0
+
+    // Positive fractions on both sides of 1 and 1000 -> 0.
+    assert_eq!(stake(0x0000_0000_0000_0001u64), 0); // +min subnormal
+    assert_eq!(stake(0x3fe0_0000_0000_0000u64), 0); // 0.5
+    assert_eq!(stake(0x3fef_ffff_ffff_ffffu64), 0); // 1.0 - 1 ULP
+    assert_eq!(stake(0x3ff0_0000_0000_0001u64), 0); // 1.0 + 1 ULP
+    assert_eq!(stake(0x3ff8_0000_0000_0000u64), 0); // 1.5
+    assert_eq!(stake(0x408f_3fff_ffff_ffffu64), 0); // 1000.0 - 1 ULP
+    assert_eq!(stake(0x408f_4000_0000_0001u64), 0); // 1000.0 + 1 ULP
+    assert_eq!(stake(0x408f_4400_0000_0000u64), 0); // 1000.5
+    assert_eq!(stake(0x408f_47ff_ffff_ffffu64), 0); // 1001.0 - 1 ULP
+
+    // Exact valid integers in [1, 1000].
+    assert_eq!(stake(ONE), 1);
+    assert_eq!(stake(TEN), 10);
+    assert_eq!(stake(0x408f_3800_0000_0000u64), 999);
+    assert_eq!(stake(THOUSAND), 1000);
+
+    // Exact integers above 1000, including very large finite integers -> 1001.
+    assert_eq!(stake(THOUSAND_ONE), 1001);
+    assert_eq!(stake(0x41ef_ffff_ffe0_0000u64), 1001); // 4294967295.0 (u32::MAX)
+    assert_eq!(stake(0x41f0_0000_0000_0000u64), 1001); // 2^32
+    assert_eq!(stake(0x4340_0000_0000_0000u64), 1001); // 2^53
+    assert_eq!(stake(MAX_FINITE), 1001);
+
+    // Precedence: reason 1 beats every value error and unknown kind.
+    check_validate(0, POS_ZERO, "bad", 1);
+    check_validate(0, NEG_ZERO, "37", 1);
+    check_validate(1, QNAN, "bad", 1);
+    check_validate(1, NEG_INF, "1,2,3", 1);
+    check_validate(6, POS_INF, "bad", 1);
+    check_validate(7, 0x408f_4400_0000_0000u64, "bad", 1); // 1000.5 -> reason 1, not 2
+    check_validate(8, 0xbff0_0000_0000_0000u64, "bad", 1); // -1.0
+    check_validate(9, SNAN, "", 1);
+
+    // Precedence: reason 2 beats every value error and unknown kind.
+    check_validate(0, THOUSAND_ONE, "bad", 2);
+    check_validate(1, THOUSAND_ONE, "bad", 2);
+    check_validate(6, MAX_FINITE, "bad", 2);
+    check_validate(7, MAX_FINITE, "col9", 2);
+    check_validate(8, THOUSAND_ONE, "1,2,3", 2);
+    check_validate(9, THOUSAND_ONE, "anything", 2);
+
+    // Valid endpoints 1.0 and 1000.0 expose exact value errors.
+    check_validate(0, ONE, "37", 3);
+    check_validate(0, THOUSAND, "", 3);
+    check_validate(1, ONE, "1,2,3", 4);
+    check_validate(1, THOUSAND, "3,4", 5);
+    check_validate(6, ONE, "1-13", 6);
+    check_validate(7, THOUSAND, "col4", 7);
+    check_validate(8, ONE, "1,2,4", 8);
+    check_validate(8, THOUSAND, "3,4,6,7", 9);
+    check_validate(9, ONE, "0", 10);
+    check_validate(9, THOUSAND, "0", 10);
+}
+
+#[test]
+fn straight_decimal_prefix_vs_full_conversion_and_unicode() {
+    // Valid pockets 0..=36 including signs, leading zeros, and ignored suffixes.
+    check_decode(0, "0", (1, 0, 0, 0, 0));
+    check_decode(0, "+0", (1, 0, 0, 0, 0));
+    check_decode(0, "-0", (1, 0, 0, 0, 0));
+    check_decode(0, "-00000", (1, 0, 0, 0, 0));
+    check_decode(0, "-0abc", (1, 0, 0, 0, 0));
+    check_decode(0, "+0036xyz", (1, 36, 0, 0, 0));
+    check_decode(0, "  \t\n17 trailing", (1, 17, 0, 0, 0));
+    check_validate(0, ONE, "-0abc", 0);
+    check_validate(0, THOUSAND, "+0036xyz", 0);
+
+    // Negative nonzero, out-of-range, empty, whitespace-only, double sign, no leading digit.
+    check_decode(0, "-1", (1, 37, 0, 0, 0));
+    check_decode(0, "-1abc", (1, 37, 0, 0, 0));
+    check_decode(0, "-36", (1, 37, 0, 0, 0));
+    check_decode(0, "37", (1, 37, 0, 0, 0));
+    check_decode(0, "+37", (1, 37, 0, 0, 0));
+    check_decode(0, "37abc", (1, 37, 0, 0, 0));
+    check_decode(0, "", (1, 37, 0, 0, 0));
+    check_decode(0, "   ", (1, 37, 0, 0, 0));
+    check_decode(0, "+", (1, 37, 0, 0, 0));
+    check_decode(0, "-", (1, 37, 0, 0, 0));
+    check_decode(0, "++1", (1, 37, 0, 0, 0));
+    check_decode(0, "--0", (1, 37, 0, 0, 0));
+    check_decode(0, "+-0", (1, 37, 0, 0, 0));
+    check_decode(0, "+ 1", (1, 37, 0, 0, 0));
+    check_decode(0, "- 0", (1, 37, 0, 0, 0));
+    check_decode(0, "Infinity", (1, 37, 0, 0, 0));
+    check_validate(0, TEN, "-1", 3);
+    check_validate(0, TEN, "37", 3);
+    check_validate(0, TEN, "   ", 3);
+
+    // Decimal prefix (straight) vs full Number conversion (split).
+    // "0x10" -> straight parses 0 (stops at 'x'), split parses 16.
+    check_decode(0, "0x10", (1, 0, 0, 0, 0));
+    check_validate(0, TEN, "0x10", 0);
+    check_decode(1, "0x10,17", (1, 16, 17, 0, 0));
+    check_validate(1, TEN, "0x10,17", 0);
+
+    // "0b10" and "0o10" -> straight parses 0, split parses 2 and 8.
+    check_decode(0, "0b10", (1, 0, 0, 0, 0));
+    check_decode(0, "0o10", (1, 0, 0, 0, 0));
+    check_decode(1, "0b10,0o3", (1, 2, 3, 0, 0));
+    check_validate(1, TEN, "0b10,0o3", 0);
+
+    // "1.5" -> straight parses 1 (valid), split parses 37 (non-integer -> reason 5).
+    check_decode(0, "1.5", (1, 1, 0, 0, 0));
+    check_validate(0, TEN, "1.5", 0);
+    check_decode(1, "1.5,2", (1, 37, 2, 0, 0));
+    check_validate(1, TEN, "1.5,2", 5);
+
+    // ".5e1" -> straight fails (leading '.'), split parses 5 (valid with 6).
+    check_decode(0, ".5e1", (1, 37, 0, 0, 0));
+    check_validate(0, TEN, ".5e1", 3);
+    check_decode(1, ".5e1,6", (1, 5, 6, 0, 0));
+    check_validate(1, TEN, ".5e1,6", 0);
+
+    // "1e2" -> straight parses 1 (stops at 'e'), split parses 100 -> 37 (reason 5).
+    check_decode(0, "1e2", (1, 1, 0, 0, 0));
+    check_validate(0, TEN, "1e2", 0);
+    check_decode(1, "1e2,2", (1, 37, 2, 0, 0));
+    check_validate(1, TEN, "1e2,2", 5);
+
+    // "1abc" -> straight parses 1 (valid), split parses NaN -> shape 0 (reason 4).
+    check_decode(0, "1abc", (1, 1, 0, 0, 0));
+    check_validate(0, TEN, "1abc", 0);
+    check_decode(1, "1abc,2", (0, 37, 2, 0, 0));
+    check_validate(1, TEN, "1abc,2", 4);
+
+    // Unicode ECMAScript whitespace before straight vs non-whitespace ZWSP (8203).
+    let uni_straight = [65279u16, 12288, 160, 5760, 8232, 8233, 8239, 8287, 45, 48, 120];
+    assert_eq!(decode(0, &uni_straight), (1, 0, 0, 0, 0));
+    assert_eq!(validate(0, TEN, &uni_straight), 0);
+
+    let zwsp_straight = [8203u16, 49, 50];
+    assert_eq!(decode(0, &zwsp_straight), (1, 37, 0, 0, 0));
+    assert_eq!(validate(0, TEN, &zwsp_straight), 3);
+}
+
+#[test]
+fn split_and_corner_parsing_commas_radix_infinities_and_unicode() {
+    // Empty tokens decode as pocket 0, preserving trailing commas and extra commas.
+    check_decode(1, "", (0, 0, 0, 0, 0));
+    check_validate(1, TEN, "", 4);
+    check_decode(1, "1", (0, 1, 0, 0, 0));
+    check_validate(1, TEN, "1", 4);
+    check_decode(1, ",", (1, 0, 0, 0, 0));
+    check_validate(1, TEN, ",", 5); // valid shape (0, 0), nonadjacent
+    check_decode(1, ",1", (1, 0, 1, 0, 0));
+    check_validate(1, TEN, ",1", 0); // (0, 1) valid zero split
+    check_decode(1, "1,", (1, 1, 0, 0, 0));
+    check_validate(1, TEN, "1,", 0); // (1, 0) valid zero split
+    check_decode(1, "   ,  3  ", (1, 0, 3, 0, 0));
+    check_validate(1, TEN, "   ,  3  ", 0);
+    check_decode(1, "1,2,", (0, 1, 2, 0, 0)); // trailing comma adds 3rd empty token
+    check_validate(1, TEN, "1,2,", 4);
+    check_decode(1, ",1,2", (0, 0, 1, 0, 0));
+    check_validate(1, TEN, ",1,2", 4);
+    check_decode(1, "1,,2", (0, 1, 0, 0, 0));
+    check_validate(1, TEN, "1,,2", 4);
+    check_decode(1, "1,2,bad", (0, 1, 2, 0, 0)); // split only parses first two tokens
+    check_validate(1, TEN, "1,2,bad", 4);
+
+    // Corner commas: 3 tokens, 4 empty tokens, 5 tokens (trailing comma).
+    check_decode(8, "1,2,4", (0, 1, 2, 4, 0));
+    check_validate(8, TEN, "1,2,4", 8);
+    check_decode(8, ",,,", (1, 0, 0, 0, 0));
+    check_validate(8, TEN, ",,,", 9); // valid shape (0,0,0,0), invalid square
+    check_decode(8, "1,2,4,5,", (0, 1, 2, 4, 5));
+    check_validate(8, TEN, "1,2,4,5,", 8);
+    check_decode(8, "1,2,4,,5", (0, 1, 2, 4, 0));
+    check_validate(8, TEN, "1,2,4,,5", 8);
+
+    // Signed zeros, signed Infinity, radix forms, late malformed suffix, near-integer rounding.
+    check_validate(1, TEN, "-0,2", 0);
+    check_validate(1, TEN, "-2e-324,3", 0);
+    check_validate(1, TEN, "3e-324,3", 5); // doesn't underflow to 0 -> 37
+    check_validate(1, TEN, "0.99999999999999995,2", 0); // rounds to 1 -> (1, 2)
+    check_validate(1, TEN, "0.99999999999999994,2", 5); // stays < 1 -> (37, 2)
+    check_validate(1, TEN, "0x1,0b10", 0);
+    check_validate(1, TEN, "0X23,0O44", 0); // 35, 36
+    check_validate(1, TEN, "0x23,0x24g", 4); // late malformed hex suffix -> NaN -> shape 0
+    check_validate(1, TEN, "0x23,0x25", 5); // 35, 37 -> shape 1, nonadjacent
+    check_validate(1, TEN, "1,Infinity", 5); // Infinity is numeric 37, not NaN
+    check_validate(1, TEN, "1,+Infinity", 5);
+    check_validate(1, TEN, "1,-Infinity", 5);
+    check_validate(1, TEN, "1,infinity", 4); // wrong case -> NaN -> shape 0
+    check_validate(1, TEN, "1,NaN", 4);
+    check_validate(8, TEN, "0x1,0o2,4,0b101", 0);
+    check_validate(8, TEN, "1e0,2.,40e-1,.5e1", 0);
+    check_validate(8, TEN, "1,2,4,Infinity", 9);
+    check_validate(8, TEN, "1,2,4,-Infinity", 9);
+    check_validate(8, TEN, "1,2,4,NaN", 8);
+    check_validate(8, TEN, "1,2,4,0b1012", 8); // late malformed binary suffix -> shape 0
+
+    // Unicode whitespace around tokens in split vs interior Unicode whitespace.
+    let uni_split = [65279u16, 12288, 49, 160, 44, 8232, 50, 8287];
+    assert_eq!(decode(1, &uni_split), (1, 1, 2, 0, 0));
+    assert_eq!(validate(1, TEN, &uni_split), 0);
+
+    let uni_interior = [49u16, 160, 50, 44, 51];
+    assert_eq!(decode(1, &uni_interior), (0, 37, 3, 0, 0));
+    assert_eq!(validate(1, TEN, &uni_interior), 4);
+}
+
+#[test]
+fn all_kinds_labels_splits_and_corner_permutations() {
+    // Outside bets (2 red, 3 black, 4 odd, 5 even): ignore any value string.
+    check_decode(2, "anything at all!", (1, 0, 0, 0, 0));
+    check_decode(3, "", (1, 0, 0, 0, 0));
+    check_decode(4, "1,2,NaN,,,", (1, 0, 0, 0, 0));
+    check_decode(5, "0xZZZZ", (1, 0, 0, 0, 0));
+    check_validate(2, ONE, "anything at all!", 0);
+    check_validate(3, THOUSAND, "", 0);
+    check_validate(4, TEN, "1,2,NaN,,,", 0);
+    check_validate(5, TEN, "0xZZZZ", 0);
+
+    // Dozen (6): exact 1-12, 13-24, 25-36 only; extra units or near-misses fail with 6.
+    check_decode(6, "1-12", (1, 1, 0, 0, 0));
+    check_decode(6, "13-24", (1, 2, 0, 0, 0));
+    check_decode(6, "25-36", (1, 3, 0, 0, 0));
+    check_validate(6, TEN, "1-12", 0);
+    check_validate(6, TEN, "13-24", 0);
+    check_validate(6, TEN, "25-36", 0);
+
+    check_validate(6, TEN, "", 6);
+    check_validate(6, TEN, " 1-12", 6);
+    check_validate(6, TEN, "1-12 ", 6);
+    check_validate(6, TEN, "1-120", 6);
+    check_validate(6, TEN, "01-12", 6);
+    check_validate(6, TEN, "1-13", 6);
+    check_validate(6, TEN, "13-24 ", 6);
+    check_validate(6, TEN, "13-25", 6);
+    check_validate(6, TEN, "25-36 ", 6);
+    check_validate(6, TEN, "25-35", 6);
+    let dozen_nul = [49u16, 45, 49, 50, 0];
+    assert_eq!(decode(6, &dozen_nul), (1, 0, 0, 0, 0));
+    assert_eq!(validate(6, TEN, &dozen_nul), 6);
+
+    // Column (7): exact col1, col2, col3 only; extra units or near-misses fail with 7.
+    check_decode(7, "col1", (1, 1, 0, 0, 0));
+    check_decode(7, "col2", (1, 2, 0, 0, 0));
+    check_decode(7, "col3", (1, 3, 0, 0, 0));
+    check_validate(7, TEN, "col1", 0);
+    check_validate(7, TEN, "col2", 0);
+    check_validate(7, TEN, "col3", 0);
+
+    check_validate(7, TEN, "", 7);
+    check_validate(7, TEN, "col", 7);
+    check_validate(7, TEN, "col0", 7);
+    check_validate(7, TEN, "col4", 7);
+    check_validate(7, TEN, "Col1", 7);
+    check_validate(7, TEN, "COL1", 7);
+    check_validate(7, TEN, " col1", 7);
+    check_validate(7, TEN, "col1 ", 7);
+    check_validate(7, TEN, "col12", 7);
+    let col_nul = [99u16, 111, 108, 49, 0];
+    assert_eq!(decode(7, &col_nul), (1, 0, 0, 0, 0));
+    assert_eq!(validate(7, TEN, &col_nul), 7);
+
+    // Unknown kind (9): valid amount -> 10.
+    check_decode(9, "1-12", (1, 0, 0, 0, 0));
+    check_validate(9, ONE, "1-12", 10);
+    check_validate(9, THOUSAND, "", 10);
+
+    // Splits: zero splits, horizontal, vertical, row breaks, duplicates, diagonals.
+    check_split_pair(0, 1, 0);
+    check_split_pair(0, 2, 0);
+    check_split_pair(0, 3, 0);
+    check_split_pair(0, 0, 5);
+    check_split_pair(0, 4, 5);
+    check_split_pair(1, 2, 0);
+    check_split_pair(2, 3, 0);
+    check_split_pair(3, 4, 5);
+    check_split_pair(1, 4, 0);
+    check_split_pair(33, 36, 0);
+    check_split_pair(34, 35, 0);
+    check_split_pair(35, 36, 0);
+    check_split_pair(33, 34, 5);
+    check_split_pair(17, 17, 5);
+    check_split_pair(1, 5, 5);
+
+    // Corners: all 24 permutations for valid bottom/top squares, row-break square, and zero square.
+    check_corner_all_24_perms(1, 2, 4, 5, 0);
+    check_corner_all_24_perms(2, 3, 5, 6, 0);
+    check_corner_all_24_perms(32, 33, 35, 36, 0);
+    check_corner_all_24_perms(3, 4, 6, 7, 9);
+    check_corner_all_24_perms(30, 31, 33, 34, 9);
+    check_corner_all_24_perms(0, 1, 3, 4, 9);
+}
+
+#[test]
+fn bounded_safety_max_length_32_and_coupled_transitions() {
+    // Empty inputs across all 10 kinds.
+    let empty: [u16; 0] = [];
+    assert_eq!(validate(0, TEN, &empty), 3);
+    assert_eq!(validate(1, TEN, &empty), 4);
+    assert_eq!(validate(2, TEN, &empty), 0);
+    assert_eq!(validate(3, TEN, &empty), 0);
+    assert_eq!(validate(4, TEN, &empty), 0);
+    assert_eq!(validate(5, TEN, &empty), 0);
+    assert_eq!(validate(6, TEN, &empty), 6);
+    assert_eq!(validate(7, TEN, &empty), 7);
+    assert_eq!(validate(8, TEN, &empty), 8);
+    assert_eq!(validate(9, TEN, &empty), 10);
+
+    // Exact 32-code-unit inputs: straight, split, corner, trailing separator, labels, outside.
+    check_validate(0, TEN, "00000000000000000000000000000036", 0);
+    check_validate(0, TEN, "00000000000000000000000000000037", 3);
+    check_validate(0, TEN, "-0000000000000000000000000000000", 0);
+    check_validate(0, TEN, "-0000000000000000000000000000001", 3);
+
+    // 32-unit valid split with padded zeros and spaces.
+    check_validate(1, TEN, "000000000000001,0000000000000002", 0);
+    // 32-unit split with trailing comma at index 31 -> 1st token (len 31) = 1, 2nd token = "" (0) -> valid (1, 0)!
+    check_validate(1, TEN, "0000000000000000000000000000001,", 0);
+    // 32-unit split with two commas and trailing comma at index 31 -> 3 tokens -> malformed (4).
+    check_validate(1, TEN, "00000000000001,0000000000000002,", 4);
+
+    // 32-unit valid corner and 32-unit corner with trailing comma at index 31 -> malformed (8).
+    check_validate(8, TEN, "0000001,0000002,0000004,00000005", 0);
+    check_validate(8, TEN, "000001,0000002,0000004,00000005,", 8);
+    // 32-unit corner with trailing comma producing 4th empty token (0) -> shape 1, invalid square (9).
+    check_validate(8, TEN, "0000000001,0000000002,000000004,", 9);
+
+    // 32-unit dozen/column/outside/unknown.
+    check_validate(2, TEN, "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", 0);
+    check_validate(6, TEN, "1-12                            ", 6);
+    check_validate(7, TEN, "col1                            ", 7);
+    check_validate(9, TEN, "00000000000000000000000000000000", 10);
+
+    // Coupled transitions: single-step mutations across reason codes.
+    // Amount boundary coupled transitions on valid straight "36": 0.999.. -> 1, 1.0 -> 0, 1000.0 -> 0, 1000.5 -> 1, 1001.0 -> 2.
+    check_validate(0, 0x3fef_ffff_ffff_ffffu64, "36", 1);
+    check_validate(0, ONE, "36", 0);
+    check_validate(0, THOUSAND, "36", 0);
+    check_validate(0, 0x408f_4400_0000_0000u64, "36", 1);
+    check_validate(0, THOUSAND_ONE, "36", 2);
+
+    // Split shape vs adjacency coupled transitions: "1" (4) -> "1," (0) -> "1,4" (0) -> "1,5" (5) -> "1,5," (4).
+    check_validate(1, TEN, "1", 4);
+    check_validate(1, TEN, "1,", 0);
+    check_validate(1, TEN, "1,4", 0);
+    check_validate(1, TEN, "1,5", 5);
+    check_validate(1, TEN, "1,5,", 4);
+
+    // Corner shape vs square coupled transitions: "1,2,4" (8) -> "1,2,4," (9) -> "1,2,4,5" (0) -> "1,2,4,6" (9) -> "1,2,4,5," (8).
+    check_validate(8, TEN, "1,2,4", 8);
+    check_validate(8, TEN, "1,2,4,", 9);
+    check_validate(8, TEN, "1,2,4,5", 0);
+    check_validate(8, TEN, "1,2,4,6", 9);
+    check_validate(8, TEN, "1,2,4,5,", 8);
+}

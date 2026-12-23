@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from RattleOwnership.References use RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub digits-size : ℕ → RefValue (List ℕ) → ℕ
+digits-size _ xs = length xs.now
+
+abbrev pub comma-size : RefValue (List ℕ) → ℕ
+comma-size xs = length xs.now
