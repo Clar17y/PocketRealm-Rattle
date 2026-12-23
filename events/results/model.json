@@ -1,0 +1,82 @@
+{
+  "coverage": {
+    "target": 256,
+    "effects": 55623,
+    "mob": 32851,
+    "gather": 160000
+  },
+  "mismatches": 0,
+  "witnesses": {
+    "everyone": {
+      "row": 73,
+      "expected": 0,
+      "changed": 1
+    },
+    "no-floor": {
+      "row": 132,
+      "expected": 4591870180066957722,
+      "changed": 0
+    },
+    "ignore-order": {
+      "row": 134,
+      "expected": 4607091455094743779,
+      "changed": 4607092346807469998
+    },
+    "false-identity": {
+      "row": 191,
+      "expected": 0,
+      "changed": 1
+    },
+    "floor-mob": {
+      "row": 2813,
+      "expected": 2,
+      "changed": 1
+    },
+    "post-cap": {
+      "row": 1,
+      "expected": 6,
+      "changed": 4
+    },
+    "lost-excess": {
+      "row": 1,
+      "expected": 2,
+      "changed": 0
+    },
+    "exclude-equal": {
+      "row": 2,
+      "expected": 1,
+      "changed": 0
+    },
+    "whole-actions": {
+      "row": 3,
+      "expected": 1,
+      "changed": 0
+    },
+    "round-batch": {
+      "row": 10,
+      "expected": 10,
+      "changed": 11
+    },
+    "floor-price": {
+      "row": 22002,
+      "expected": 43,
+      "changed": 42
+    }
+  },
+  "reversed_yield": 1714,
+  "reversed_cost": 68,
+  "reclip_changes": 28162,
+  "per_action_floor_changes": 53833,
+  "examples": {
+    "cost": {
+      "row": 1023,
+      "actual": 250,
+      "changed": 251
+    },
+    "floor": {
+      "row": 2576,
+      "actual": 5,
+      "changed": 4
+    }
+  }
+}
