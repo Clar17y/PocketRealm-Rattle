@@ -1,0 +1,190 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use length, get_elem?
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Float use Float
+use Rattle.actions.specs as A
+use Rattle.boss.specs as B
+use Rattle.damage.specs as D
+use Rattle.healing.specs as H
+use Rattle.threat.specs as T
+
+-- HP, stamina, mana, desired action, physical and magic defence, magic style,
+-- one-based manual request, half-unit threat, timer. The caller checks ranges.
+abbrev pub Player : Type 0
+Player = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Die, binary64 hit draw, raw damage, critical bit.
+abbrev pub Roll : Type 0
+Roll = ℕ × Float × ℕ × ℕ
+
+-- Players are in threat order. The second components form the attack tape.
+abbrev pub Actor : Type 0
+Actor = Player × Roll
+
+abbrev pub Six : Type 0
+Six = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Action, exhausted, hit, critical, dealt, healed.
+-- Taken, absorbed, HP, stamina, mana, next turn.
+-- Dead, half-unit threat, timer, targeted, effect count, added defence.
+abbrev pub Row : Type 0
+Row = Six × Six × Six
+
+-- Size, boss HP, defeated, all dead, targets, then callback counts for
+-- die, hit draw, outgoing damage, critical and reply damage.
+abbrev pub Header : Type 0
+Header = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Resolved action and exhaustion from entry resources. Action 13 uses the
+-- ordinary five-stamina check. Dead players get free defend without exhaustion.
+abbrev pub resolve : Player → ℕ × ℕ
+resolve p =
+    let k = p.3 in
+    let why = A.reason (B.family k) p.1 p.2 (B.stamina k) (B.mana k) in
+    let exhausted = A.exhausted why in
+    cond (eqb p.0 0) (0, 0) (cond (eqb exhausted 1) 0 k, exhausted)
+
+-- Encode the recorded critical decision with a draw at zero or one half.
+-- Both sides use zero bonuses and round the critical product before armour.
+abbrev pub damage : ℕ → ℕ → ℕ → ℕ
+damage raw recorded armour =
+    let draw = cond (eqb recorded 1) (D.fp 0) (D.frac 1 2) in
+    let crit = D.critical (D.fp 0) draw in
+    let factor = D.multiplier crit (D.fp 0) in
+    let amount = D.scaled raw crit factor in
+    D.mitigate amount (D.reduction (D.fp armour))
+
+-- Cap the raw critical bit and defence inputs only outside the request domain.
+-- Die calls, hit draws, hit, critical, full damage. A miss bypasses the
+-- minimum damage rule. Each hit consumes one damage and one critical call.
+abbrev pub attack : ℕ → ℕ → Roll → ℕ × ℕ × ℕ × ℕ × ℕ
+attack k magic roll =
+    let hit = B.hit roll.0 roll.1 in
+    let crit = B.critical hit (min roll.3 1) in
+    let raw = B.attack_scale k roll.2 hit in
+    let dealt = cond (eqb hit 0) 0 (damage raw crit (B.armor k magic)) in
+    cond (eqb (B.offensive k) 0) (0, 0, 0, 0, 0)
+        (1, B.check_draw roll.0, hit, crit, dealt)
+
+-- Start the ordered healing phase with fixed caps and empty credit fields.
+-- Only the gain is needed from each credit. Threat is accounted for below.
+abbrev pub healer : Player → ℕ → H.Actor
+healer p k =
+    let kind = B.heal k in
+    (p.0, 1000, cond (ltb 0 kind) 1 0, kind, p.7, 0, B.support_rate k, 0, 0, 0, 0, 0)
+
+-- First five fields of a result row, before healing.
+abbrev pub Outgoing : Type 0
+Outgoing = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Remaining boss HP, Rallies, die calls, hit draws, hits and the two
+-- player-ordered streams. The zero-based ordinal counts earlier attacks,
+-- including forced misses. It is at most the number of players processed.
+abbrev pub Opening : Type 0
+Opening = ℕ × ℕ × ℕ × ℕ × ℕ × List Outgoing × List H.Actor
+
+abbrev pub opening : ℕ → ℕ → List Actor → List Actor → Opening
+opening boss _ _ [] = (boss, 0, 0, 0, 0, [], [])
+opening boss ordinal all (a ∷ rest) =
+    let choice = resolve a.0 in
+    let k = choice.0 in
+    let tape = get_or (get_elem? all ordinal) a in
+    let strike = attack k a.0.6 tape.1 in
+    let out : Outgoing = (k, choice.1, strike.2, strike.3, strike.4) in
+    let rally = cond (eqb k 10) 1 0 in
+    let tail = opening (B.after boss strike.4) (ordinal + strike.0) all rest in
+    (tail.0, rally + tail.1, strike.0 + tail.2, strike.1 + tail.3, strike.2 + tail.4,
+        out ∷ tail.5, healer a.0 k ∷ tail.6)
+
+-- Each unique row has one action and no intervening threat read. Its taunt,
+-- damage or actual healing therefore gives a single update before selection.
+-- Return half units and timer, both before expiry.
+abbrev pub threat : Player → Outgoing → ℕ → ℕ × ℕ
+threat p out gain =
+    let duration = B.taunt out.0 in
+    let command = cond (ltb 0 duration) 3
+        (cond (eqb (B.offensive out.0) 1) 1 (cond (ltb 0 (B.heal out.0)) 2 0)) in
+    let amount = cond (eqb command 3) duration (cond (eqb command 1) out.4 gain) in
+    (T.updated p.8 1 command amount, T.duration p.9 1 command amount)
+
+-- First result group, final healed HP, current threat and timer, effects,
+-- physical defence bonus. A subsequent death does not undo these buffs.
+abbrev pub Ready : Type 0
+Ready = Six × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub prepare : ℕ → Player → Outgoing → ℕ → ℕ → Ready
+prepare rallies p out hp gain =
+    let current = threat p out gain in
+    let first : Six = (out.0, out.1, out.2, out.3, out.4, gain) in
+    (first, hp, current.0, current.1, B.buffs out.0 rallies hp, B.bonus out.0 rallies hp)
+
+-- Zip equal-length streams from opening and H.party. Credit field 1 is
+-- the caster's gain, whereas HP includes all later casts on this recipient.
+abbrev pub standings :
+    ℕ → List Actor → List Outgoing → List ℕ → List H.Credit → List Ready × List ℕ
+standings _ [] _ _ _ = ([], [])
+standings _ (_ ∷ _) [] _ _ = ([], [])
+standings _ (_ ∷ _) (_ ∷ _) [] _ = ([], [])
+standings _ (_ ∷ _) (_ ∷ _) (_ ∷ _) [] = ([], [])
+standings rallies (a ∷ rest) (out ∷ outs) (hp ∷ hps) (c ∷ credits) =
+    let r = prepare rallies a.0 out hp c.1 in
+    let score = T.priority r.2 r.3 (cond (ltb 0 hp) 1 0) in
+    let tail = standings rallies rest outs hps credits in
+    (r ∷ tail.0, score ∷ tail.1)
+
+-- Template turn, boss HP after all attacks, reply code, raw reply, holder.
+abbrev pub Reply : Type 0
+Reply = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Target membership precedes Counter and Ward. Only unblocked targets
+-- consume damage calls, including the two zero-power actions.
+-- Return taken, absorbed, closing HP, targeted and reply damage calls.
+abbrev pub incoming : Reply → ℕ → Player → Ready → ℕ × ℕ × ℕ × ℕ × ℕ
+incoming q pos p r =
+    let holder = cond (eqb pos q.4) 1 0 in
+    let target = B.target q.1 q.2 r.1 holder in
+    let used = B.incoming target q.2 r.0.0 in
+    let armour = B.defence q.2 (min p.4 200) (min p.5 200) (min r.5 150) in
+    let amount = damage (B.reply_scale q.2 q.3) 0 armour in
+    let taken = B.taken used r.0.0 amount in
+    (taken, B.absorbed holder taken, B.after r.1 taken, target, used)
+
+-- The executed defend costs zero for both fallback cases. Regenerate,
+-- advance and tick every slot, even if dead on entry or killed by the reply.
+abbrev pub finish : Reply → ℕ → Player → Ready → Row × ℕ
+finish q pos p r =
+    let hit = incoming q pos p r in
+    let k = r.0.0 in
+    let stamina = min 100 ((p.1 - B.stamina k) + 10) in
+    let mana = min 100 ((p.2 - B.mana k) + 5) in
+    let dead = cond (eqb hit.2 0) 1 0 in
+    let second : Six = (hit.0, hit.1, hit.2, stamina, mana, q.0 + 1) in
+    let third : Six = (dead, T.ticked r.2 r.3, r.3 - 1, hit.3, r.4, r.5) in
+    ((r.0, second, third), hit.4)
+
+-- All dead, target count, reply damage calls and one row per input position.
+abbrev pub closing : Reply → ℕ → List Actor → List Ready → ℕ × ℕ × ℕ × List Row
+closing _ _ [] _ = (1, 0, 0, [])
+closing _ _ (_ ∷ _) [] = (1, 0, 0, [])
+closing q pos (a ∷ rest) (r ∷ rs) =
+    let result = finish q pos a.0 r in
+    let row = result.0 in
+    let tail = closing q (pos + 1) rest rs in
+    (cond (eqb row.2.0 0) 0 tail.0, row.2.3 + tail.1, result.1 + tail.2, row ∷ tail.3)
+
+-- No initial scratch or output is read. Only the reply is suppressed on
+-- defeat. Strict score improvement keeps the first live tied holder.
+abbrev pub complete : ℕ → ℕ → ℕ → ℕ → List Actor → Header × List Row
+complete turn boss code raw all =
+    let start = opening boss 0 all all in
+    let healed = H.party start.6 in
+    let table = standings start.1 all start.5 healed.0 healed.1 in
+    let holder = T.choose 0 0 0 table.1 in
+    let closed = closing (turn, start.0, code, raw, holder) 1 all table.0 in
+    let hp = B.close code start.0 in
+    let defeated = cond (eqb hp 0) 1 0 in
+    ((length all, hp, defeated, closed.0, closed.1, start.2, start.3, start.4, start.4, closed.2),
+        closed.3)
