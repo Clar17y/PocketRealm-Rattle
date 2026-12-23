@@ -1,0 +1,206 @@
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.expedition.specs as E };
+
+pub type F = expedition::F;
+pub type Entry = (u32, u32);
+pub type Member = (u32, u32, u32);
+pub type Frame = (u32, u32, u32, Member, Member, Member, Member, Member);
+type Swaps = (u32, u32, u32, u32, u32, u32);
+
+#[total]
+fn need(tier: u32) -> usize
+    ensures exact { result ≡ specs.need tier }
+    ensures bound { (18 ≤ result) × (result ≤ 36) }
+{
+    if tier == 0 {
+        18
+    } else if tier == 1 {
+        26
+    } else {
+        36
+    }
+}
+
+#[total]
+fn draw(tape: &[F], i: usize) -> F
+    ensures exact { result ≡ specs.draw tape.now i }
+{
+    if i < tape.len() {
+        tape[i]
+    } else {
+        FloatCast::cast(0u32)
+    }
+}
+
+#[total]
+fn swap_index(top: u32, n: u32, tape: &[F]) -> u32
+    requires top_bounds { top ≤ 6 }
+    requires n_bounds { n ≤ 6 }
+    ensures exact { result ≡ specs.swap_index top n tape.now }
+    ensures bound { result ≤ top }
+{
+    if n < top {
+        0
+    } else {
+        let idx = (n - top) as usize;
+        expedition::index(top, draw(tape, idx))
+    }
+}
+
+#[total]
+fn compute_swaps(n: u32, tape: &[F]) -> Swaps
+    requires n_bounds { n ≤ 6 }
+    ensures exact { result ≡ specs.swaps n tape.now }
+    ensures bounds {
+        (result.0 ≤ 1)
+            × (result.1 ≤ 2)
+            × (result.2 ≤ 3)
+            × (result.3 ≤ 4)
+            × (result.4 ≤ 5)
+            × (result.5 ≤ 6)
+    }
+{
+    (
+        swap_index(1, n, tape),
+        swap_index(2, n, tape),
+        swap_index(3, n, tape),
+        swap_index(4, n, tape),
+        swap_index(5, n, tape),
+        swap_index(6, n, tape),
+    )
+}
+
+#[total]
+fn lookup(roster: &[Entry], code: u32) -> Member
+    requires roster_len { length roster.now ≡ 8 }
+    requires code_bounds { code ≤ 7 }
+    ensures exact { result ≡ specs.lookup roster.now code }
+{
+    let item = roster[code as usize];
+    (code, item.0, item.1)
+}
+
+#[total]
+fn compute_slot(
+    kind: u32,
+    count: u32,
+    at: u32,
+    cursor: u32,
+    tape: &[F],
+    roster: &[Entry],
+) -> Member
+    requires kind_bounds { kind ≤ 4 }
+    requires count_bounds { count ≤ 5 }
+    requires at_bounds { at ≤ 4 }
+    requires cursor_bounds { cursor ≤ 46 }
+    requires roster_len { length roster.now ≡ 8 }
+    ensures exact { result ≡ specs.slot kind count at cursor tape.now roster.now }
+{
+    if at < count {
+        let roll: F = if kind == 4 || (kind == 2 && at == 0) {
+            FloatCast::cast(0u32)
+        } else {
+            let fixed: u32 = if kind == 2 { 1 } else { 0 };
+            let offset: usize = (cursor + (at - fixed)) as usize;
+            draw(tape, offset)
+        };
+        let m = expedition::member(kind, at, roll);
+        lookup(roster, m.code)
+    } else {
+        (8, 0, 0)
+    }
+}
+
+#[total]
+fn compute_frame(
+    kind: u32,
+    count: u32,
+    event: u32,
+    cursor: u32,
+    tape: &[F],
+    roster: &[Entry],
+) -> Frame
+    requires kind_bounds { kind ≤ 4 }
+    requires count_bounds { count ≤ 5 }
+    requires event_exact { event ≡ E.event kind }
+    requires cursor_bounds { cursor ≤ 46 }
+    requires roster_len { length roster.now ≡ 8 }
+    ensures exact { result ≡ specs.frame kind count cursor tape.now roster.now }
+{
+    let s0 = compute_slot(kind, count, 0, cursor, tape, roster);
+    let s1 = compute_slot(kind, count, 1, cursor, tape, roster);
+    let s2 = compute_slot(kind, count, 2, cursor, tape, roster);
+    let s3 = compute_slot(kind, count, 3, cursor, tape, roster);
+    let s4 = compute_slot(kind, count, 4, cursor, tape, roster);
+    (kind, count, event, s0, s1, s2, s3, s4)
+}
+
+#[total]
+fn walk(
+    tier: u32,
+    pos: u32,
+    cursor: u32,
+    swaps: Swaps,
+    tape: &[F],
+    roster: &[Entry],
+    out: &mut [Frame],
+) -> u32
+    requires tier_bounds { tier ≤ 2 }
+    requires pos_len { pos + length out.old ≡ 8 }
+    requires cursor_bound { cursor ≤ 6 + 5 * pos }
+    requires swaps_bounds {
+        (swaps.0 ≤ 1)
+            × (swaps.1 ≤ 2)
+            × (swaps.2 ≤ 3)
+            × (swaps.3 ≤ 4)
+            × (swaps.4 ≤ 5)
+            × (swaps.5 ≤ 6)
+    }
+    requires roster_len { length roster.now ≡ 8 }
+    ensures exact { (result, out.new) ≡ specs.walk tier pos cursor swaps tape.now roster.now out.old }
+    ensures bound { result ≤ 46 }
+    ensures len { length out.new ≡ length out.old }
+{
+    match out {
+        [] => cursor,
+        [first, rest @ ..] => {
+            let size = expedition::layout(tier).size;
+            if pos < size {
+                let r = expedition::room(
+                    tier, pos, swaps.0, swaps.1, swaps.2, swaps.3, swaps.4, swaps.5,
+                );
+                *first = compute_frame(r.kind, r.count, r.event, cursor, tape, roster);
+                walk(tier, pos + 1, cursor + r.choices, swaps, tape, roster, rest)
+            } else {
+                cursor
+            }
+        }
+    }
+}
+
+#[total]
+pub fn generate(tier: u32, tape: &[F], roster: &[Entry], out: &mut [Frame]) -> (u32, u32)
+    requires roster_len { length roster.now ≡ 8 }
+    requires out_len { length out.old ≡ 8 }
+    ensures exact { (result.0, result.1, out.new) ≡ specs.generate tier tape.now roster.now out.old }
+    ensures rooms_bound { result.0 ≤ 8 }
+    ensures consumed_bound { result.1 ≤ 46 }
+    ensures invalid_tier { 2 < tier → (result.0 ≡ 0) × (result.1 ≡ 0) × (out.new ≡ out.old) }
+    ensures short_tape {
+        length tape.now < specs.need tier → (result.0 ≡ 0) × (result.1 ≡ 0) × (out.new ≡ out.old)
+    }
+    ensures out_len_preserved { length out.new ≡ 8 }
+{
+    if 2 < tier || tape.len() < need(tier) {
+        (0, 0)
+    } else {
+        let layout = expedition::layout(tier);
+        let sw = compute_swaps(layout.draws, tape);
+        let consumed = walk(tier, 0, layout.draws, sw, tape, roster, out);
+        (layout.size, consumed)
+    }
+}
+
+#[cfg(test)]
+mod tests;
