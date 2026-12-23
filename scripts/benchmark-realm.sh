@@ -25,3 +25,4 @@ measure_campaign field field_bench
 measure_campaign workshop work_bench
 measure_campaign wilds hunt_bench
 measure_campaign trail journey_bench
+measure_campaign rooms site_bench
