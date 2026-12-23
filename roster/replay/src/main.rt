@@ -1,0 +1,369 @@
+//! Checked replay and benchmark adapter for stable tier filtering and travel selection.
+use roster::{travel, F, Mob, Tier};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 50_000;
+const MAX_TIERS: usize = 64;
+const MAX_MOBS: usize = 4096;
+const MAX_TIER_KEY: u32 = 1_000_000;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+
+#[derive(Drop)]
+struct TripRow {
+    progress: F,
+    draw: F,
+    tier_start: usize,
+    tier_len: usize,
+    mob_start: usize,
+    mob_len: usize,
+    ghost valid: { (tier_len ≤ 64) × (mob_len ≤ 4096) },
+}
+
+#[derive(Drop)]
+struct TripOut {
+    top: u32,
+    count: usize,
+    total: F,
+    hit: usize,
+    chosen: usize,
+    used: u32,
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u32(raw: &str) -> u32 {
+    check_digits(raw);
+    raw.parse::<u32>().unwrap()
+}
+
+fn parse_u64(raw: &str) -> u64 {
+    check_digits(raw);
+    raw.parse::<u64>().unwrap()
+}
+
+fn parse_bounded_usize(raw: &str, max: usize) -> usize
+    ensures { result ≤ max }
+{
+    let v = parse_usize(raw);
+    assert!(v <= max);
+    v
+}
+
+fn parse_tier_key(raw: &str) -> u32 {
+    let k = parse_u32(raw);
+    assert!(k >= 1 && k <= MAX_TIER_KEY);
+    k
+}
+
+fn parse_draw(raw: &str) -> F {
+    let bits = parse_u64(raw);
+    assert!(bits == SIGN_BIT || bits < ONE_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_bounded_float(raw: &str, low: f64, high: f64) -> F {
+    let bits = parse_u64(raw);
+    if (bits & SIGN_BIT) != 0 {
+        assert!(bits <= low.to_bits());
+    } else {
+        assert!(bits <= high.to_bits());
+    }
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_row(
+    id: usize,
+    line: &str,
+    tiers: &mut Vec<Tier>,
+    mobs: &mut Vec<Mob>,
+) -> TripRow {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let progress = parse_bounded_float(fields.next().unwrap(), -100.0, 200.0);
+    let draw = parse_draw(fields.next().unwrap());
+
+    let tier_len = parse_bounded_usize(fields.next().unwrap(), MAX_TIERS);
+    let tier_start = tiers.len();
+    assert!(tier_len <= usize::MAX - tier_start);
+    let mut seen = [0u32; MAX_TIERS];
+    for t in 0..tier_len {
+        let key = parse_tier_key(fields.next().unwrap());
+        for k in 0..t {
+            assert!(seen[k] != key);
+        }
+        seen[t] = key;
+        let threshold = parse_bounded_float(fields.next().unwrap(), -100.0, 200.0);
+        tiers.push((key, threshold));
+    }
+
+    let mob_len = parse_bounded_usize(fields.next().unwrap(), MAX_MOBS);
+    let mob_start = mobs.len();
+    assert!(mob_len <= usize::MAX - mob_start);
+    for _ in 0..mob_len {
+        let tier = parse_tier_key(fields.next().unwrap());
+        let weight = parse_bounded_float(fields.next().unwrap(), -1_000_000.0, 1_000_000.0);
+        mobs.push((tier, weight));
+    }
+
+    assert!(fields.next().is_none());
+    TripRow {
+        progress,
+        draw,
+        tier_start,
+        tier_len,
+        mob_start,
+        mob_len,
+    }
+}
+
+fn solve_row(
+    row: &TripRow,
+    tiers: &[Tier],
+    mobs: &[Mob],
+    out_ids: &mut [usize],
+    out_weights: &mut [F],
+) -> TripOut
+    ensures { result.count ≤ row.now.mob_len }
+{
+    let ts = row.tier_start;
+    let tl = row.tier_len;
+    let ms = row.mob_start;
+    let ml = row.mob_len;
+    assert!(ts <= tiers.len() && tl <= tiers.len() - ts);
+    assert!(ms <= mobs.len() && ml <= mobs.len() - ms);
+    assert!(ms <= out_ids.len() && ml <= out_ids.len() - ms);
+    assert!(ms <= out_weights.len() && ml <= out_weights.len() - ms);
+    let (top, count, total, hit, chosen, used) = travel(
+        row.progress,
+        row.draw,
+        &tiers[ts..ts + tl],
+        &mobs[ms..ms + ml],
+        &mut out_ids[ms..ms + ml],
+        &mut out_weights[ms..ms + ml],
+    );
+    TripOut {
+        top,
+        count,
+        total,
+        hit,
+        chosen,
+        used,
+    }
+}
+
+fn batch(
+    rows: &[TripRow],
+    tiers: &[Tier],
+    mobs: &[Mob],
+    outputs: &mut [TripOut],
+    out_ids: &mut [usize],
+    out_weights: &mut [F],
+) {
+    assert!(rows.len() == outputs.len());
+    for (row, out) in rows.iter().zip(outputs.iter_mut()) {
+        *out = solve_row(row, tiers, mobs, out_ids, out_weights);
+    }
+}
+
+fn fold_bits(val: F) -> u64 {
+    let bits = val.to_bits();
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(
+    rows: &[TripRow],
+    outputs: &[TripOut],
+    out_ids: &[usize],
+    out_weights: &[F],
+) -> u64 {
+    assert!(rows.len() == outputs.len());
+    assert!(out_ids.len() == out_weights.len());
+    let mut sum = 0u64;
+    for (row, out) in rows.iter().zip(outputs.iter()) {
+        let base = row.mob_start;
+        let n = out.count;
+        assert!(n <= row.mob_len);
+        assert!(base <= out_ids.len() && n <= out_ids.len() - base);
+        sum = sum
+            .wrapping_add(out.top as u64)
+            .wrapping_add(n as u64)
+            .wrapping_add(fold_bits(out.total))
+            .wrapping_add(out.hit as u64)
+            .wrapping_add(out.chosen as u64)
+            .wrapping_add(out.used as u64);
+        for (&orig, &w) in out_ids[base..base + n]
+            .iter()
+            .zip(out_weights[base..base + n].iter())
+        {
+            sum = sum
+                .wrapping_add(orig as u64)
+                .wrapping_add(fold_bits(w));
+        }
+    }
+    sum
+}
+
+fn write_trip<W: Write>(
+    out: &mut W,
+    id: usize,
+    res: &TripOut,
+    kept_ids: &[usize],
+    kept_weights: &[F],
+) -> io::Result<()> {
+    assert!(kept_ids.len() == kept_weights.len());
+    assert!(res.count == kept_ids.len());
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        res.top,
+        res.count,
+        res.total.to_bits(),
+        res.hit,
+        res.chosen,
+        res.used,
+    )?;
+    for (&orig, &w) in kept_ids.iter().zip(kept_weights.iter()) {
+        write!(out, "\t{}\t{}", orig, w.to_bits())?;
+    }
+    writeln!(out)
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut tiers: Vec<Tier> = Vec::with_capacity(MAX_TIERS);
+    let mut mobs: Vec<Mob> = Vec::with_capacity(MAX_MOBS);
+    let sentinel = F::new(-1.0);
+    let mut out_ids = Vec::with_capacity(MAX_MOBS);
+    let mut out_weights = Vec::with_capacity(MAX_MOBS);
+    for _ in 0..MAX_MOBS {
+        out_ids.push(usize::MAX);
+        out_weights.push(sentinel);
+    }
+    let mut id: usize = 0;
+    for line in io::stdin().lines() {
+        assert!(id < usize::MAX);
+        id += 1;
+        tiers.clear();
+        mobs.clear();
+        let row = parse_row(id, &line?, &mut tiers, &mut mobs);
+        let res = solve_row(&row, &tiers, &mobs, &mut out_ids, &mut out_weights);
+        assert!(res.count <= out_ids.len() && out_ids.len() == out_weights.len());
+        write_trip(
+            &mut out,
+            id,
+            &res,
+            &out_ids[..res.count],
+            &out_weights[..res.count],
+        )?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut tiers = Vec::with_capacity(BENCH_ROWS * 8);
+    let mut mobs = Vec::with_capacity(1 << 20);
+    let mut count: usize = 0;
+    for line in BufReader::new(File::open("trip.in")?).lines() {
+        assert!(count < BENCH_ROWS);
+        count += 1;
+        rows.push(parse_row(count, &line?, &mut tiers, &mut mobs));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let sentinel = F::new(-1.0);
+    let mut outputs = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        outputs.push(TripOut {
+            top: u32::MAX,
+            count: usize::MAX,
+            total: sentinel,
+            hit: usize::MAX,
+            chosen: usize::MAX,
+            used: u32::MAX,
+        });
+    }
+    let mut out_ids = Vec::with_capacity(mobs.len());
+    let mut out_weights = Vec::with_capacity(mobs.len());
+    for _ in 0..mobs.len() {
+        out_ids.push(usize::MAX);
+        out_weights.push(sentinel);
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &tiers, &mobs, &mut outputs, &mut out_ids, &mut out_weights);
+                let elapsed = begin.elapsed().as_nanos();
+                println!(
+                    "RESULT {} {}",
+                    elapsed,
+                    checksum(&rows, &outputs, &out_ids, &out_weights),
+                );
+            }
+            "DUMP" => {
+                assert!(rows.len() == outputs.len() && out_ids.len() == out_weights.len());
+                let mut out = BufWriter::new(File::create("trip.rattle.tsv")?);
+                let mut id: usize = 0;
+                for (row, res) in rows.iter().zip(outputs.iter()) {
+                    assert!(id < BENCH_ROWS);
+                    id += 1;
+                    let base = row.mob_start;
+                    let n = res.count;
+                    assert!(n <= row.mob_len);
+                    assert!(base <= out_ids.len() && n <= out_ids.len() - base);
+                    write_trip(
+                        &mut out,
+                        id,
+                        res,
+                        &out_ids[base..base + n],
+                        &out_weights[base..base + n],
+                    )?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "trip" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected trip or bench"),
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "frozen_commit": "b3dbcacd512da638366dd18854177800e31c4313",
+  "initial_kernel_commit": "eee2c8d81150c760d7a8b9515f4662181556d3fd",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 391.318,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 108.717,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 388.145,
+  "shortcut_worker_model": "gemini-4-neon-high",
+  "shortcut_worker_wall_s": 311.507,
+  "failed_library_s": 36.25,
+  "library_s": 19.49,
+  "tests_s": 27.14,
+  "failed_link_s": 11.39,
+  "link_s": 17.52,
+  "link_peak_kib": 1403024,
+  "action_us": {
+    "library_theorem": 4231166,
+    "test_theorem": 10985742,
+    "replay_theorem": 5038286,
+    "verdict": 5518731
+  },
+  "kernel_sha256": "471ef501d7d687badfd0c1eba364f4a59d9a1ec54feb08600a07b1a6e9437ce0",
+  "replay_sha256": "94041850b98a389fc610349c6ea5cca69fe4f9d62610ccf8e2aa6fa019a3b507",
+  "binary_sha256": "9358c1f183927fa55ce20a3a585344df01d7438e10e4da62d52461d332973ab1",
+  "shortcut_sha256": "a5635d3d358d085d9b741fc3e0aa0b6d778600a8f35e9af2f4150b04190d1157",
+  "proof_sha256": "82e9201638517fd68d979d9b2530cf282b996d313fc58918bf6bd5791e99bd13",
+  "shortcut_binary_sha256": "3466201d28d15604048a0022c3df56e992d88576ab4e157b0857ffbb381765a1"
+}
