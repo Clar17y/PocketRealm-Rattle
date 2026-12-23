@@ -17,7 +17,7 @@ You can escape a defeat wounded or cleanly. A knockout costs 30% of your gold, r
 
 Use the same private directory and keep a backup with the server stopped. Earlier PR1, PR2 and PR3 files remain readable. The first accepted hunt opens PR4. It records the Melee clock, loot, per-species injuries and bestiary, and enough information to rebuild the last encounter. An old form cannot charge the same fight a second time. Older executables cannot open the new format.
 
-The original measurements here used the default unarmed template. The local game now includes [random journeys](../trail/README.md) and [individual equipment](../kit/README.md). Further regions, network accounts and shared world state remain separate work.
+The original measurements here used the default unarmed template. The local game now includes [random journeys](../trail/README.md) and [individual equipment](../kit/README.md). [The world map](../atlas/README.md) extends hunting to nine wilderness zones. Network accounts and shared world state remain separate work.
 
 ## Reproduce
 
