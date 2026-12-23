@@ -1,0 +1,130 @@
+from Prim.Native.Nat use ℕ, min, max, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use length, get_elem?, take, drop
+from std.Bool use cond, ◌||◌
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+
+abbrev pub space : ℕ → ℕ
+space x =
+    cond (ltb 8 x) (cond (ltb x 14) 1
+        (cond (eqb x 32 || eqb x 160 || eqb x 5760 || eqb x 8232 || eqb x 8233
+            || eqb x 8239 || eqb x 8287 || eqb x 12288 || eqb x 65279) 1
+            (cond (ltb 8191 x) (cond (ltb x 8203) 1 0) 0))) 0
+
+abbrev pub leading : List ℕ → ℕ
+leading [] = 0
+leading (x ∷ xs) = cond (eqb (space x) 1) (1 + leading xs) 0
+
+abbrev pub width : List ℕ → ℕ
+width [] = 0
+width (x ∷ xs) = cond (eqb (space x) 1) 0 (1 + width xs)
+
+abbrev pub at : List ℕ → ℕ → ℕ
+at xs i = get_or (get_elem? xs i) 0
+
+abbrev pub digit : ℕ → ℕ
+digit x = cond (ltb x 48) 16 (cond (ltb x 58) (x - 48)
+    (cond (ltb x 65) 16 (cond (ltb x 71) (x - 55)
+    (cond (ltb x 97) 16 (cond (ltb x 103) (x - 87) 16)))))
+
+abbrev pub radix : ℕ → ℕ
+radix x = cond (eqb x 120 || eqb x 88) 16
+    (cond (eqb x 98 || eqb x 66) 2 (cond (eqb x 111 || eqb x 79) 8 0))
+
+abbrev pub based : ℕ → ℕ → List ℕ → ℕ
+based _ n [] = n
+based base n (x ∷ xs) = cond (ltb (digit x) base)
+    (based base (min 37 (n * base + digit x)) xs) 38
+
+abbrev pub ceiling : ℕ
+ceiling = 100000000000000000000000000000000
+
+abbrev pub ten : ℕ → ℕ
+ten zero = 1
+ten (suc d) = min ceiling (10 * ten d)
+
+abbrev pub tiny : ℕ → ℕ
+tiny d = cond (ltb d 324) 0 (cond (ltb 355 d) ceiling
+    (24703282292062327208828439643411 / ten (355 - d)))
+
+abbrev pub divisor : ℕ → ℕ
+divisor q = cond (ltb q 1) 18014398509481984 (cond (ltb q 2) 9007199254740992
+    (cond (ltb q 4) 4503599627370496 (cond (ltb q 8) 2251799813685248
+    (cond (ltb q 16) 1125899906842624 (cond (ltb q 32) 562949953421312 281474976710656)))))
+
+abbrev pub quantize : ℕ → ℕ → ℕ
+quantize n d =
+    let q = n / d in
+    let r = n % d in
+    let h = d / divisor q in
+    cond (ltb 36 q) 37
+        (cond (eqb q 0 || ltb h r) (cond (ltb h (d - r)) 37 (q + 1)) q)
+
+abbrev pub classify : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+classify negative n fraction exp_negative exponent =
+    let up = cond (eqb exp_negative 0) exponent 0 in
+    let down = fraction + cond (eqb exp_negative 0) 0 exponent in
+    let d = down - up in
+    cond (eqb n 0) 0 (cond (ltb (tiny d) n)
+        (cond (ltb 0 negative) 37
+          (cond (ltb down up) (cond (eqb (up - down) 1) (min 37 (10 * n)) 37)
+            (cond (ltb 32 d) 37 (quantize n (ten d))))) 0)
+
+-- Phase, coefficient, fractional digit count, negative exponent, exponent magnitude.
+abbrev pub Decimal : Type 0
+Decimal = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub blank : Decimal
+blank = (0, 0, 0, 0, 0)
+
+abbrev pub decimal_digit : Decimal → ℕ → Decimal
+decimal_digit s a =
+    cond (ltb s.0 4)
+        (cond (ltb s.0 2)
+            (1, min ceiling (10 * s.1 + a), s.2, s.3, s.4)
+            (3, min ceiling (10 * s.1 + a), min 32 (s.2 + 1), s.3, s.4))
+        (6, s.1, s.2, s.3, min 400 (10 * s.4 + a))
+
+-- Phase 7 marks failure. Phase 2 needs a digit after a leading point.
+abbrev pub advance : Decimal → ℕ → Decimal
+advance s x =
+    let bad : Decimal = (7, 0, 0, 0, 0) in
+    cond (ltb (digit x) 10) (decimal_digit s (digit x))
+    (cond (eqb x 46)
+        (cond (ltb s.0 2) (s.0 + 2, s.1, s.2, s.3, s.4) bad)
+    (cond (eqb x 101 || eqb x 69)
+        (cond (eqb s.0 1 || eqb s.0 3) (4, s.1, s.2, s.3, s.4) bad)
+    (cond (eqb s.0 4)
+        (cond (eqb x 43 || eqb x 45) (5, s.1, s.2, cond (eqb x 45) 1 0, s.4) bad) bad)))
+
+abbrev pub decimal : ℕ → Decimal → List ℕ → ℕ
+decimal sign s [] =
+    cond (eqb s.0 1 || eqb s.0 3 || eqb s.0 6) (classify sign s.1 s.2 s.3 s.4) 38
+decimal sign s (x ∷ xs) =
+    let next = advance s x in
+    cond (eqb next.0 7) 38 (decimal sign next xs)
+
+abbrev pub infinity : List ℕ → ℕ
+infinity xs = cond (eqb (length xs) 8)
+    (cond (eqb (at xs 0) 73) (cond (eqb (at xs 1) 110)
+    (cond (eqb (at xs 2) 102) (cond (eqb (at xs 3) 105)
+    (cond (eqb (at xs 4) 110) (cond (eqb (at xs 5) 105)
+    (cond (eqb (at xs 6) 116) (cond (eqb (at xs 7) 121) 1 0) 0) 0) 0) 0) 0) 0) 0) 0
+
+abbrev pub signed : ℕ → List ℕ → ℕ
+signed sign xs = cond (eqb (infinity xs) 1) 37 (decimal sign blank xs)
+
+abbrev pub body : List ℕ → ℕ
+body [] = 0
+body (x ∷ xs) =
+    let b = cond (eqb x 48) (radix (at xs 0)) 0 in
+    cond (ltb 0 b) (cond (ltb 1 (length xs)) (based b 0 (drop 1 xs)) 38)
+        (cond (eqb x 43 || eqb x 45) (signed (cond (eqb x 45) 1 0) xs) (signed 0 (x ∷ xs)))
+
+abbrev pub number : List ℕ → ℕ
+number xs =
+    let left = drop (leading xs) xs in
+    let n = width left in
+    let right = drop n left in
+    cond (eqb (leading right) (length right)) (body (take n left)) 38
