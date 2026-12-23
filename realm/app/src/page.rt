@@ -1479,10 +1479,10 @@ fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event) {
             (turn, "gold", "Hidden cache", escape_html(f.name))
         }
         E::Exit(turn, bits) => (turn, "explore", "Exit discovered", zone_names(bits)),
-        E::Local(turn, code) if code < 10 =>
+        E::Local(turn, code) if code < finds::EVENT_COUNT =>
             (turn, "scroll", "Local event", format!("{} · Recorded only. No active modifiers.", finds::event_name(code + 1))),
         E::Local(turn, code) => {
-            let (icon, name, _) = creature(code - 10);
+            let (icon, name, _) = creature(code - finds::EVENT_COUNT);
             (turn, icon, "Boss signs", format!("{} · Local sighting only.", escape_html(name)))
         }
     };

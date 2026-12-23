@@ -53,7 +53,6 @@ const templates = getAllItemTemplates();
 
 const local = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const atlas = local('../atlas/src/lib.rt'), wilds = local('../wilds/src/lib.rt');
-const page = local('../app/src/page.rt');
 function section(text, start, stop) {
   const i = text.indexOf(start), j = text.indexOf(stop, i + start.length);
   assert.ok(i >= 0 && j > i, start);
@@ -116,7 +115,7 @@ for (const s of sites) {
 }
 
 // Match existing numeric slots, HP/name/icon aliases and base rotation,
-// including the wildcard for Great Boar in the original display table.
+// keeping the old Forest Edge sequence intact.
 const stats = m => [m.level, m.hp, m.accuracy, m.defence, m.magicDefence,
   m.evasion, m.damageMin, m.damageMax, m.xpReward];
 const icon = m => ({
@@ -130,10 +129,21 @@ assert.ok(forest.every(m => m.damageType === 'physical'));
 const base = section(wilds, 'fn species(', 'pub fn mob_level(');
 assert.deepEqual([...base.matchAll(/(\d+) => \(([\d, ]+)\)/g)].map(([,i,row]) => [+i,...row.split(',').map(Number)]),
   forest.map((m,i) => [i,...stats(m)]));
-const display = section(page, 'fn creature(', 'fn variant(');
-assert.deepEqual([...display.matchAll(/(\d+|_) => \("(\w+)", "([^"]+)", (\d+)\)/g)]
-  .map(([,i,key,name,hp]) => [i,key,name,+hp]),
-  forest.map((m,i) => [i === 10 ? '_' : String(i),icon(m),m.name,m.hp]));
+// The map now obtains display fields directly from this catalog. Compare
+// with the eleven original UI rows from 6441afe, independent of layout.
+assert.deepEqual(forest.map(m => [icon(m), m.name, m.hp]), [
+  ["rat","Forest Rat",12],
+  ["field_mouse","Field Mouse",8],
+  ["giant_rat","Giant Rat",22],
+  ["rat_king","Rat King",40],
+  ["spider","Forest Spider",10],
+  ["web_spinner","Web Spinner",14],
+  ["venomous_spider","Venomous Spider",20],
+  ["brood_mother","Brood Mother",45],
+  ["wild_boar","Wild Boar",20],
+  ["tusked_boar","Tusked Boar",30],
+  ["great_boar","Great Boar",50],
+]);
 const rotation = section(wilds, 'fn rotation(', 'let schedule');
 assert.deepEqual([...rotation.matchAll(/(\d+) => \[(\d+), (\d+)\]/g)].map(r => r.slice(1).map(Number)),
   forest.flatMap((m,i) => m.spellPattern.length ? [[i,m.spellPattern[0].round,m.spellPattern[1]?.round ?? 0]] : []));

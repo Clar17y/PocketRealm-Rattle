@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -32,7 +32,9 @@ At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resour
 
 [Exploration](trail/README.md) adds independently decaying gathering spots, encounter sites and hidden caches. Survive ambushes, advance through four tiers and [see what you keep if a journey ends early](trail/results/REPORT.md).
 
-Open [Sites](rooms/README.md) to face a whole room at once. Each living opponent costs 50 turns. The [battle comparison](rooms/results/REPORT.md) includes defeat, partial kills, retry, chest rewards and storage limits.
+Choose **Map** to see what you have discovered. [Visit the other nine locations](atlas/README.md) when you find their paths. Each wilderness has its own progress, enemies, sites and deposits. Check the [travel results](atlas/results/REPORT.md) for examples of a free return, an interrupted trip and a change of home town.
+
+At Forest Edge, open [Sites](rooms/README.md) to face a whole room at once. Each living opponent costs 50 turns. The [battle comparison](rooms/results/REPORT.md) includes defeat, partial kills, retry, chest rewards and storage limits.
 
 Choose **Inventory → Equipment** to [wear, repair or sell individual items](kit/README.md). The [equipment study](kit/results/REPORT.md) follows a full set through combat and checks old saves, repairs, breakage and retained replays.
 

@@ -73,6 +73,8 @@ pub enum Event {
     Local(u32, u32),
 }
 
+// The inputs share the original save layout. Replays here resolve
+// against the world roster, including its spells and status effects.
 #[derive(Clone, Copy)]
 pub struct HuntLog {
     pub input: hunt::Log,
@@ -114,12 +116,9 @@ pub fn progress(g: &Game, id: u32) -> u32 {
 
 impl World {
     fn new(pos: atlas::Position) -> Self {
-        let entry = hunt::Entry {
-            injury:spoils::Injury { hp:0, maximum:0, at:0 }, seen:0, kills:[0;11],
-        };
         Self {
             pos, progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
-            entries:vec![entry;roster::MOB_COUNT as usize], goods:Goods::empty(),
+            entries:vec![hunt::empty();roster::MOB_COUNT as usize], goods:Goods::empty(),
             trip:None, hunt:None, journey:None, recent:0,
         }
     }
