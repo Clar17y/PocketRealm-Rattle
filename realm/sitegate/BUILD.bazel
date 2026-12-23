@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "sitegate",
+    deps = [
+        "//realm/dens:dens",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "sitegate_test",
+    size = "small",
+    crate = ":sitegate",
+)

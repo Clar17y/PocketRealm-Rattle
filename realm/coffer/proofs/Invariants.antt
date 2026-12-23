@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌*◌, ◌≤◌
+from Rattle.coffer.crate.given use materials-given
+
+abbrev pub materials {𝓁} : materials-given {𝓁, _}
+materials = record {
+  loop-drawn = λ now.
+    (now.drawn ≤ now.count)
+    × (now.count ≤ 25)
+    × (now.drawn ≤ now.first + now.second + now.potions)
+    × (now.first + now.second + now.potions ≤ 8 * now.drawn);
+  loop-drawn-measure = λ now. now.count - now.drawn;
+}

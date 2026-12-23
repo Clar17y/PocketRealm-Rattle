@@ -1,0 +1,444 @@
+//! One ordered Forest Edge room. Dead slots stay in place, including in the
+//! last snapshot. The caller owns selection, persistence and settlement.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub enemies: [u32; 5],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Battle {
+    pub cleared: u32,
+    pub rounds: u32,
+    pub used: u32,
+    pub seed: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub killed: u32,
+    pub xp: u32,
+    pub player_hits: u32,
+    pub mob_hits: u32,
+    pub log: Vec<Snapshot>,
+}
+
+#[derive(Clone, Copy)]
+struct Hero {
+    low: u32,
+    high: u32,
+    cap: u32,
+    stamina_regen: F,
+    mana_regen: F,
+}
+
+// Elite setup determines the entire rotation. Ordinary enemies always use
+// their basic attack. Both resistance scores of the adventurer are zero.
+const BASIC: u32 = 0;
+const ENRAGE: u32 = 1;
+const ROOT: u32 = 2;
+const WEAKEN: u32 = 3;
+
+#[derive(Clone, Copy)]
+struct Foe {
+    setup: u32,
+    defence: u32,
+    low: u32,
+    high: u32,
+    player_chance: F,
+    mob_chance: F,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+// The original theme lookup scans the *prefixed* name. "Venomous"
+// contains the spider keyword "venom", even on a rat or a boar.
+#[total]
+fn rotation(role: u32, family: u32, prefix: u32, magic: u32) -> u32
+    ensures basic { role ≡ 0 → result ≡ 0 }
+    ensures spider { role ≡ 1 → family ≡ 1 → result ≡ 2 }
+    ensures venom { role ≡ 1 → prefix ≡ 8 → result ≡ 2 }
+    ensures bounded { result ≤ 3 }
+{
+    if role == 0 { BASIC }
+    else if family == 1 || prefix == 8 { ROOT }
+    else if magic == 1 { WEAKEN }
+    else { ENRAGE }
+}
+
+#[total]
+fn prepare(
+    party: &[dens::Slot], family: u32, accuracy: u32,
+    foes: &mut [Foe], enemies: &mut [u32], rewards: &mut [u32],
+) -> bool
+    requires capacity { length party.now ≤ length foes.old }
+    requires hp_size { length foes.old ≡ length enemies.old }
+    requires xp_size { length foes.old ≡ length rewards.old }
+    ensures foes_size { length foes.new ≡ length foes.old }
+    ensures hp_preserved { length enemies.new ≡ length enemies.old }
+    ensures xp_preserved { length rewards.new ≡ length rewards.old }
+{
+    match (party, foes, enemies, rewards) {
+        ([slot, slots @ ..], [foe, tail @ ..], [hp, rest @ ..], [xp, remaining @ ..]) => {
+            if slot.mob > 10 || slot.mob / 4 != family || slot.prefix > 10 || slot.role > 1 {
+                return false;
+            }
+            let stats = wilds::encounter_stats(slot.mob, slot.prefix, slot.role);
+            *hp = stats.hp;
+            *xp = stats.xp;
+            let setup = rotation(slot.role, family, slot.prefix, stats.magic);
+            *foe = Foe {
+                setup, defence: stats.defence, low: stats.low, high: stats.high,
+                player_chance: wilds::chance(accuracy, stats.evasion),
+                mob_chance: wilds::chance(stats.accuracy, 0),
+            };
+            prepare(slots, family, accuracy, tail, rest, remaining)
+        }
+        _ => true,
+    }
+}
+
+#[total]
+fn defend(rooted: u32, stamina: F) -> u32
+    ensures exact { result ≡ specs.defend rooted stamina }
+    ensures flag { result ≤ 1 }
+{
+    if rooted != 0 || stamina < fp(10) { 1 } else { 0 }
+}
+
+// Mana has no action cost. Both pools regenerate even on the terminal round.
+#[total]
+fn recover(guard: u32, pool: F, regen: F, cap: u32) -> F
+    ensures exact { result ≡ specs.recover guard pool regen cap }
+{
+    let paid = if guard == 0 { pool - fp(10) } else { pool };
+    (paid + regen).min(fp(cap))
+}
+
+// Return one-based target (zero on miss), last word and number of hit checks.
+// The primary has already missed. Scan the other living slots from the start.
+#[total]
+fn cascade(skip: usize, foes: &[Foe], enemies: &[u32], seed: u32) -> (usize, u32, u32)
+    requires sizes { length foes.now ≡ length enemies.now }
+    requires capacity { length foes.now ≤ 5 }
+    ensures target { result.0 ≤ length foes.now }
+    ensures draws { result.2 ≤ length foes.now }
+    ensures skipped { result.2 ≡ 0 → (result.0 ≡ 0) × (result.1 ≡ seed) }
+{
+    match (foes, enemies) {
+        ([foe, tail @ ..], [hp, rest @ ..]) => {
+            let check = skip != 1 && *hp > 0;
+            let word = if check { next(seed) } else { seed };
+            if check && draw(word) < foe.player_chance {
+                return (1, word, 1);
+            }
+            let (target, end, used) = cascade(skip.saturating_sub(1), tail, rest, word);
+            let pos = if target == 0 { 0 } else { target + 1 };
+            (pos, end, if check { used + 1 } else { used })
+        }
+        _ => (0, seed, 0),
+    }
+}
+
+// Last word, consumed draws, and service hit count. A successful cascade
+// marks both the main log entry and the successful splash attempt as hits.
+#[total]
+fn offensive(
+    hero: Hero, guard: u32, foes: &[Foe], enemies: &mut [u32], seed: u32,
+) -> (u32, u32, u32)
+    requires sizes { length foes.now ≡ length enemies.old }
+    requires capacity { length foes.now ≤ 5 }
+    ensures preserved { length enemies.new ≡ length enemies.old }
+    ensures draws { result.1 ≤ 8 }
+    ensures hits { result.2 ≤ 2 }
+    ensures missed { result.2 ≡ 0 → enemies.new ≡ enemies.old }
+    ensures defended { guard ≡ 1 → result ≡ (seed, 0, 0) }
+{
+    let primary = support::lowest(0, &*enemies);
+    if guard == 1 || primary == 0 { return (seed, 0, 0); }
+    let first = next(seed);
+    let (target, word, extra) = if draw(first) < foes[primary - 1].player_chance {
+        (primary, first, 0)
+    } else {
+        cascade(primary, foes, &*enemies, first)
+    };
+    if target == 0 { return (word, 1 + extra, 0); }
+    let i = target - 1;
+    let damage_word = next(word);
+    let crit = next(damage_word);
+    let raw = roll(hero.low, hero.high, damage_word);
+    let damage = damage::mitigate_scaled(wilds::light(raw), foes[i].defence, draw(crit));
+    enemies[i] = enemies[i].saturating_sub(damage);
+    (crit, 3 + extra, if extra == 0 { 1 } else { 2 })
+}
+
+#[total]
+fn spike(raw: u32, percent: u32) -> u32
+    ensures exact { result ≡ specs.spike raw percent }
+    ensures minimum { 1 ≤ result }
+{
+    let factor = (fp(percent) / fp(100)) * (fp(3) / fp(2));
+    let scaled: u32 = FloatCast::cast(fp(raw) * factor);
+    scaled.max(1)
+}
+
+// One mob action. A basic attack checks accuracy, specials always hit and
+// Enrage only buffs. Root and Weaken still roll damage at multiplier zero.
+// Weaken modifies "attack", which raidPlayerPhase never reads for Light Attack.
+#[total]
+fn respond(foe: Foe, phase: u32, guard: u32, seed: u32) -> (u32, u32, u32)
+    ensures draws { result.2 ≤ 2 }
+    ensures skipped { result.2 ≡ 0 → (result.0 ≡ 0) × (result.1 ≡ seed) }
+    ensures special { 0 < foe.setup → phase ≡ 3 → (1 ≤ result.0) × (result.2 ≡ 1) }
+{
+    let setup = foe.setup != BASIC && phase == 1;
+    let special = foe.setup != BASIC && phase == 3;
+    if setup && foe.setup == ENRAGE { return (0, seed, 0); }
+    let (word, used) = if setup || special {
+        (next(seed), 1u32)
+    } else {
+        let check = next(seed);
+        if draw(check) < foe.mob_chance {
+            (next(check), 2u32)
+        } else {
+            return (0, check, 1);
+        }
+    };
+    // Enrage ticks on application, then boosts the next two actions. All
+    // survivors started together and none can skip or delay their rotation.
+    let bonus = if foe.setup == ENRAGE && (phase == 2 || phase == 3) { 10 } else { 0 };
+    let raw = roll(foe.low.saturating_add(bonus), foe.high.saturating_add(bonus), word);
+    let damage = if setup {
+        1
+    } else if special {
+        // Venom Strike, Arcane Lance and Crushing Blow respectively.
+        let percent = if foe.setup == ROOT { 150 } else if foe.setup == WEAKEN { 165 } else { 170 };
+        spike(raw, percent)
+    } else {
+        raw.max(1)
+    };
+    (if guard == 1 { wilds::guarded(damage) } else { damage }, word, used)
+}
+
+#[derive(Clone, Copy)]
+struct Replies {
+    hp: u32,
+    seed: u32,
+    used: u32,
+    hits: u32,
+    rooted: u32,
+    venom: u32,
+}
+
+#[total]
+fn replies(
+    phase: u32, guard: u32, hp: u32, seed: u32, foes: &[Foe], enemies: &[u32],
+) -> Replies
+    requires sizes { length foes.now ≡ length enemies.now }
+    requires capacity { length foes.now ≤ 5 }
+    ensures health { result.hp ≤ hp }
+    ensures draws { result.used ≤ 2 * length foes.now }
+    ensures hits { result.hits ≤ length foes.now }
+    ensures root { result.rooted ≤ 1 }
+    ensures poison { result.venom ≤ 4 * length foes.now }
+    ensures knockout { hp ≡ 0 → (result.seed ≡ seed) × (result.used ≡ 0) × (result.hits ≡ 0) }
+{
+    match (foes, enemies) {
+        ([foe, tail @ ..], [enemy, rest @ ..]) => {
+            let (damage, word, used) = if hp == 0 || *enemy == 0 {
+                (0, seed, 0)
+            } else {
+                respond(*foe, phase, guard, seed)
+            };
+            let left = hp.saturating_sub(damage);
+            let later = replies(phase, guard, left, word, tail, rest);
+            let spider_hit = foe.setup == ROOT && damage > 0 && left > 0;
+            Replies {
+                hp: later.hp, seed: later.seed, used: used + later.used,
+                hits: later.hits + if damage > 0 { 1 } else { 0 },
+                rooted: if spider_hit && phase == 1 { 1 } else { later.rooted },
+                venom: later.venom + if spider_hit && phase == 3 { 4 } else { 0 },
+            }
+        }
+        _ => Replies { hp, seed, used: 0, hits: 0, rooted: 0, venom: 0 },
+    }
+}
+
+// All venom stacks begin on phase 3 and tick on 3, 0 and 1. Keep them
+// independently of their sources through death. They bypass Defend.
+#[total]
+fn tick(phase: u32, hp: u32, previous: u32, applied: u32) -> (u32, u32)
+    ensures exact { result ≡ specs.tick phase hp previous applied }
+    ensures health { result.0 ≤ hp }
+    ensures expired { phase ≡ 1 → result.1 ≡ 0 }
+{
+    let venom = if phase == 3 { applied } else { previous };
+    (hp.saturating_sub(venom), if phase == 1 { 0 } else { venom })
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    hp: u32,
+    stamina: F,
+    mana: F,
+    seed: u32,
+    rooted: u32,
+    venom: u32,
+    enemies: [u32; 5],
+}
+
+#[derive(Clone, Copy)]
+struct Trace {
+    rounds: u32,
+    seed: u32,
+    used: u32,
+    player_hits: u32,
+    mob_hits: u32,
+}
+
+// The unfilled suffix is the round budget. Project only after resource costs,
+// regeneration and effect ticks, including the last round of a defeat.
+#[total]
+fn run(hero: Hero, foes: &[Foe], state: State, out: &mut [Snapshot]) -> Trace
+    requires size { length foes.now ≡ 5 }
+    requires capacity { length out.old ≤ 100 }
+    ensures preserved { length out.new ≡ length out.old }
+    ensures rounds { result.rounds ≤ length out.old }
+    ensures started { 0 < length out.old → 1 ≤ result.rounds }
+    ensures draws { result.used ≤ 18 * result.rounds }
+    ensures player_hits { result.player_hits ≤ 2 * result.rounds }
+    ensures mob_hits { result.mob_hits ≤ 5 * result.rounds }
+{
+    let turn = 101 - out.len() as u32;
+    match out {
+        [] => Trace { rounds: 0, seed: state.seed, used: 0, player_hits: 0, mob_hits: 0 },
+        [row, rest @ ..] => {
+            let phase = turn % 4;
+            let guard = defend(state.rooted, state.stamina);
+            let mut enemies = state.enemies;
+            let (word, used, hits) = offensive(hero, guard, foes, &mut enemies, state.seed);
+            let response = replies(phase, guard, state.hp, word, foes, &enemies);
+            let stamina = recover(guard, state.stamina, hero.stamina_regen, hero.cap);
+            let mana = recover(1, state.mana, hero.mana_regen, 53);
+            let (hp, venom) = tick(phase, response.hp, state.venom, response.venom);
+            *row = Snapshot {
+                hp, stamina: FloatCast::cast(stamina), mana: FloatCast::cast(mana), enemies,
+            };
+            let more = if hp == 0 || support::lowest(0, &enemies) == 0 {
+                Trace { rounds: 0, seed: response.seed, used: 0, player_hits: 0, mob_hits: 0 }
+            } else {
+                let after = State {
+                    hp, stamina, mana, seed: response.seed, rooted: response.rooted, venom, enemies,
+                };
+                run(hero, foes, after, rest)
+            };
+            Trace {
+                rounds: 1 + more.rounds, seed: more.seed, used: used + response.used + more.used,
+                player_hits: hits + more.player_hits, mob_hits: response.hits + more.mob_hits,
+            }
+        }
+    }
+}
+
+// Fold only selected slots, never padding. The five width bounds justify
+// shifting the suffix mask up one bit without losing any original slot.
+#[total]
+fn tally(hp: &[u32], rewards: &[u32]) -> (u32, u32, u64)
+    requires sizes { length hp.now ≡ length rewards.now }
+    requires capacity { length hp.now ≤ 5 }
+    ensures live { result.0 ≡ specs.live hp.now }
+    ensures killed { result.1 ≡ specs.mask hp.now }
+    ensures total { result.2 ≡ specs.total_xp rewards.now }
+    ensures count { result.0 ≤ length hp.now }
+    ensures empty { length hp.now ≡ 0 → result.1 ≡ 0 }
+    ensures one { length hp.now ≤ 1 → result.1 ≤ 1 }
+    ensures two { length hp.now ≤ 2 → result.1 ≤ 3 }
+    ensures three { length hp.now ≤ 3 → result.1 ≤ 7 }
+    ensures four { length hp.now ≤ 4 → result.1 ≤ 15 }
+    ensures five { result.1 ≤ 31 }
+    ensures xp_bound { result.2 ≤ 4294967295 * length hp.now }
+{
+    match (hp, rewards) {
+        ([h, tail @ ..], [xp, rest @ ..]) => {
+            let (alive, mask, sum) = tally(tail, rest);
+            let dead = if *h == 0 { 1u32 } else { 0 };
+            (alive + (1 - dead), dead + 2 * mask, (*xp as u64) + sum)
+        }
+        _ => (0, 0, 0),
+    }
+}
+
+#[total]
+fn outcome(alive: u32, total: u32) -> (u32, u32)
+    ensures cleared { result.0 ≡ specs.cleared alive }
+    ensures xp { result.1 ≡ specs.award alive total }
+    ensures victory { alive ≡ 0 → result ≡ (1, total) }
+    ensures defeat { 0 < alive → result ≡ (0, 0) }
+{
+    if alive == 0 { (1, total) } else { (0, 0) }
+}
+
+pub fn resolve(
+    hp: u32, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
+) -> Result<Battle, &'static str> {
+    if hp == 0 || hp > 125 || mana > 53 || level == 0 || level > 100 {
+        return Err("invalid combat stats");
+    }
+    let count = party.len();
+    if count == 0 || count > 5 { return Err("invalid room size"); }
+    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
+    if stamina > energy.maximum { return Err("invalid stamina"); }
+    let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
+    let stats = damage::player(
+        3, 3, level, 1, 1, 0, 0, 0, 0, 0, 0, 0, hp, 125, 0, 0, 0, 0, fp(0), fp(0),
+    );
+    let hero = Hero {
+        low: stats.low, high: stats.high, cap: energy.maximum,
+        stamina_regen: energy.combat, mana_regen: magic.combat,
+    };
+    let empty = Foe {
+        setup: BASIC, defence: 0, low: 0, high: 0, player_chance: fp(0), mob_chance: fp(0),
+    };
+    let mut foes = [empty; 5];
+    let mut enemies = [0u32; 5];
+    let mut rewards = [0u32; 5];
+    if !prepare(party, party[0].mob / 4, stats.accuracy, &mut foes, &mut enemies, &mut rewards) {
+        return Err("invalid room occupant");
+    }
+    let initial = State {
+        hp, stamina: fp(stamina), mana: fp(mana), seed, rooted: 0, venom: 0, enemies,
+    };
+    let blank = Snapshot { hp: 0, stamina: 0, mana: 0, enemies: [0; 5] };
+    let mut log = vec![blank; 100];
+    let trace = run(hero, &foes, initial, &mut log);
+    let mut last = log[(trace.rounds - 1) as usize];
+    log.truncate(trace.rounds as usize);
+    let (selected, _) = last.enemies.split_at_mut(count);
+    let (values, _) = rewards.split_at_mut(count);
+    let (alive, killed, sum) = tally(&*selected, &*values);
+    if sum > 4_294_967_295 { return Err("invalid room XP"); }
+    let (cleared, xp) = outcome(alive, sum as u32);
+    Ok(Battle {
+        cleared, rounds: trace.rounds, used: trace.used, seed: trace.seed,
+        hp: last.hp, stamina: last.stamina, mana: last.mana, killed, xp,
+        player_hits: trace.player_hits, mob_hits: trace.mob_hits, log,
+    })
+}

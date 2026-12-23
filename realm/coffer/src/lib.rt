@@ -1,0 +1,236 @@
+//! One completed Forest Edge site at 49b2bb4. The caller supplies kills
+//! across all attempts, room history and enough inventory space.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next};
+
+ghost { use Rattle.chests.specs as C };
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chest {
+    pub seed: u32,
+    /// Reported materialRolls excludes signatures and counts empty-pool attempts.
+    pub rolls: u32,
+    /// Zero, Gloves, Belt, Boots or Mace. Gear uses the same codes at common.
+    pub recipe: u32,
+    pub gear: u32,
+    /// Tail, Pelt, Silk, Hide, Tusk, Ore, Log, Sage, Ruby, Resin, Amber, Potion.
+    pub stacks: [u32; 12],
+}
+
+// Use the engine projection for the budget and probabilities only. Its
+// recipe list is empty here. Real special draws follow the material grants.
+#[total]
+fn budget(rooms: u32, automatic: u32, elite: u32, word: u32) -> chests::Reward
+    requires history { automatic ≤ rooms }
+    requires kills { elite ≤ 10 }
+    ensures rarity { result.tier ≡ C.tier rooms }
+    ensures amount { result.rolls ≡ C.material result.tier (W.draw word) }
+    ensures factor { result.factor ≡ C.auto_factor rooms automatic }
+    ensures base { result.base ≡ C.attempts result.rolls result.factor }
+    ensures reported {
+        result.reported ≡ C.attempts result.rolls (C.combined result.factor elite 0)
+    }
+    ensures signature { result.signature ≡ 1 + elite }
+    ensures recipe { result.recipe ≡ C.adjusted (C.recipe result.tier) result.factor }
+    ensures advanced { result.advanced ≡ C.adjusted (C.advanced result.tier) result.factor }
+{
+    let eligible = if rooms == 1 { 0 } else { 1 };
+    let unused = draw(0);
+    chests::rewards(rooms, automatic, elite, 0, 1, eligible, 0, 0, draw(word), unused, unused, unused)
+}
+
+// Exclusive ends of the ordinary and role phases. Unzoned common rows
+// retain just a potion after seed filtering, so getRandomChestDropEntries
+// empties the pool. Only signatures fall back to the uncommon rows.
+#[total]
+fn ends(rooms: u32, signature: u32, base: u32, reported: u32) -> (u32, u32)
+    requires size { (1 ≤ rooms) × (rooms ≤ 2) }
+    requires limits { (signature ≤ 11) × (base ≤ reported) × (reported ≤ 14) }
+    ensures common { rooms ≡ 1 → (result.0 ≡ signature) × (result.1 ≡ signature) }
+    ensures uncommon { rooms ≡ 2 → (result.0 ≡ signature + base) × (result.1 ≡ signature + reported) }
+    ensures bonus { rooms ≡ 2 → result.1 - result.0 ≡ reported - base }
+    ensures bounds { (signature ≤ result.0) × (result.0 ≤ result.1) × (result.1 ≤ 25) }
+{
+    if rooms == 1 { (signature, signature) } else { (signature + base, signature + reported) }
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+// Rows in seed order: Tail/Pelt or Tusk/Hide, or just Silk, then Potion.
+// Phase 0 prefers Hide or Silk, 1 includes potions, 2 is resource-only.
+// spawns::pick uses the same ordered binary64 subtraction and <= 0 tie.
+#[total]
+fn pick(family: u32, phase: u32, word: u32) -> u32
+    ensures bound { result ≤ 2 }
+    ensures resource { phase ≡ 0 → result ≤ 1 }
+    ensures elite { phase ≡ 2 → result ≤ 1 }
+    ensures silk { (family ≡ 1) × (phase ≡ 0) → result ≡ 0 }
+    ensures hide { (family ≡ 2) × (phase ≡ 0) → result ≡ 1 }
+{
+    let potion = fp(50) / fp(100);
+    if family == 1 {
+        if phase == 1 && spawns::pick(&[fp(75) / fp(100), potion], draw(word)).index == 2 {
+            return 2;
+        }
+        return 0;
+    }
+    if family == 2 && phase == 0 { return 1; }
+    let first = fp(70) / fp(100);
+    let second = fp(60) / fp(100);
+    if phase == 1 {
+        match spawns::pick(&[first, second, potion], draw(word)).index {
+            1 => 0,
+            2 => 1,
+            _ => 2,
+        }
+    } else if spawns::pick(&[first, second], draw(word)).index == 1 { 0 } else { 1 }
+}
+
+#[total]
+fn inclusive(low: u32, high: u32, word: u32) -> u32
+    requires ordered { low ≤ high }
+    requires small { high ≤ 8 }
+    ensures exact { result ≡ W.roll low high word }
+    ensures bounds { (low ≤ result) × (result ≤ high) }
+{
+    let width = high - low;
+    let offset: u32 = FloatCast::cast(draw(word) * fp(width + 1));
+    low + width.min(offset)
+}
+
+#[total]
+fn quantity(family: u32, row: u32, word: u32) -> u32
+    ensures exact { result ≡ specs.quantity family row word }
+    ensures bounds { (1 ≤ result) × (result ≤ 8) }
+    ensures potion { row ≡ 2 → result ≤ 2 }
+{
+    if row == 2 { inclusive(1, 2, word) }
+    else if row == 1 { inclusive(2, 4, word) }
+    else if family == 1 { inclusive(4, 8, word) }
+    else { inclusive(3, 5, word) }
+}
+
+// A singleton still advances the stream before the quantity draw.
+#[total]
+fn material(family: u32, phase: u32, seed: u32) -> (u32, u32, u32)
+    ensures draws { result.2 ≡ specs.step (specs.step seed) }
+    ensures amount { result.1 ≡ specs.quantity family result.0 result.2 }
+    ensures bounds { (result.0 ≤ 2) × (1 ≤ result.1) × (result.1 ≤ 8) }
+{
+    let selected = next(seed);
+    let row = pick(family, phase, selected);
+    let word = next(selected);
+    (row, quantity(family, row, word), word)
+}
+
+#[total]
+fn materials(
+    family: u32, signature: u32, ordinary_end: u32, count: u32, seed: u32,
+) -> (u32, u32, u32, u32)
+    requires capacity { count ≤ 25 }
+    ensures minimum { count ≤ result.0 + result.1 + result.2 }
+    ensures maximum { result.0 + result.1 + result.2 ≤ 8 * count }
+{
+    let mut word = seed;
+    let mut first: u32 = 0;
+    let mut second: u32 = 0;
+    let mut potions: u32 = 0;
+    let mut drawn: u32 = 0;
+    while drawn < count {
+        let phase = if drawn < signature { 0 } else if drawn < ordinary_end { 1 } else { 2 };
+        let (row, amount, after) = material(family, phase, word);
+        word = after;
+        match row {
+            0 => first += amount,
+            1 => second += amount,
+            _ => potions += amount,
+        }
+        drawn += 1;
+    }
+    (first, second, potions, word)
+}
+
+// Filter by recipe ID before selection. With both Boar recipes available,
+// floor(draw * 2) changes at exactly half the generator range.
+#[total]
+fn choice(family: u32, known: u32, word: u32) -> u32
+    ensures exact { result ≡ specs.choice family known word }
+    ensures bound { result ≤ 4 }
+    ensures full_pool { known ≡ 0 → 1 ≤ result }
+    ensures learned { known ≡ 15 → result ≡ 0 }
+{
+    if family == 0 {
+        if known % 2 == 0 { 1 } else { 0 }
+    } else if family == 1 {
+        if (known / 2) % 2 == 0 { 2 } else { 0 }
+    } else if (known / 4) % 2 == 0 {
+        if (known / 8) % 2 == 0 && word >= 2_147_483_648 { 4 } else { 3 }
+    } else if (known / 8) % 2 == 0 { 4 } else { 0 }
+}
+
+#[total]
+fn special(
+    family: u32, known: u32, recipe: MaybeNan<f64>, advanced: MaybeNan<f64>, seed: u32,
+) -> (u32, u32, u32)
+    ensures codes { (result.0 ≤ 4) × (result.1 ≤ 4) }
+    ensures exclusive { 0 < result.0 → result.1 ≡ 0 }
+    ensures unlock { result.0 ≡ specs.unlock family known recipe seed }
+    ensures item { result.1 ≡ specs.item family result.0 advanced seed }
+    ensures two { result.1 ≡ 0 → result.2 ≡ specs.step (specs.step seed) }
+    ensures five {
+        0 < result.1 → result.2 ≡ specs.step (specs.step (specs.step (specs.step (specs.step seed))))
+    }
+{
+    let chance = next(seed);
+    // Word two selects an unknown recipe (even a singleton) or tests gear.
+    let second = next(chance);
+    if draw(chance) < recipe {
+        let learned = choice(family, known, second);
+        if learned != 0 { return (learned, 0, second); }
+    }
+    if draw(second) < advanced {
+        let selected = next(second);
+        let gear = choice(family, 0, selected);
+        // rollAndGrantDropsTx still picks its sole row and rolls 1..=1.
+        return (0, gear, next(next(selected)));
+    }
+    (0, 0, second)
+}
+
+/// Families are Vermin, Spiders, Boars. Count only automatically cleared
+/// rooms and killed elite slots. Bit zero of known denotes recipe code one.
+#[total]
+pub fn open(
+    family: u32, rooms: u32, automatic: u32, elite: u32, known: u32, seed: u32,
+) -> Result<Chest, &'static str> {
+    if family > 2 { return Err("INVALID_FAMILY"); }
+    if rooms == 0 || rooms > 2 { return Err("INVALID_ROOMS"); }
+    if automatic == 0 || automatic > rooms { return Err("INVALID_AUTOMATIC"); }
+    if elite > 10 { return Err("INVALID_ELITE"); }
+    if known > 15 { return Err("INVALID_KNOWN"); }
+
+    let word = next(seed);
+    let plan = budget(rooms, automatic, elite, word);
+    // Largest possible reported count is ceil(4 * (1.5 + 10 * 0.2)).
+    if plan.base > plan.reported || plan.reported > 14 { return Err("INVALID_ROLLS"); }
+    let (ordinary_end, count) = ends(rooms, plan.signature, plan.base, plan.reported);
+    let (first, second, potions, last) = materials(family, plan.signature, ordinary_end, count, word);
+    let stacks: [u32; 12] = match family {
+        0 => [first, second, 0, 0, 0, 0, 0, 0, 0, 0, 0, potions],
+        1 => [0, 0, first, 0, 0, 0, 0, 0, 0, 0, 0, potions],
+        _ => [0, 0, 0, second, first, 0, 0, 0, 0, 0, 0, potions],
+    };
+    let (recipe, gear, end) = special(family, known, plan.recipe, plan.advanced, last);
+    Ok(Chest { seed: end, rolls: plan.reported, recipe, gear, stacks })
+}

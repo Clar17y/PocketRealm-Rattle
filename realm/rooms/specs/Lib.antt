@@ -1,0 +1,48 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
+
+abbrev pub defend : ℕ → Float → ℕ
+defend rooted stamina = cond (eqb rooted 0) (W.defend stamina) 1
+
+abbrev pub recover : ℕ → Float → Float → ℕ → Float
+recover guard pool regen cap =
+    let paid = cond (eqb guard 0) (sub binary64 pool (W.fp 10)) pool in
+    least (add binary64 paid regen) (W.fp cap)
+
+-- Keep both products separate, including the rounding of the role multiplier.
+abbrev pub spike : ℕ → ℕ → ℕ
+spike raw percent =
+    let base = div binary64 (W.fp percent) (W.fp 100) in
+    let factor = mul binary64 base (div binary64 (W.fp 3) (W.fp 2)) in
+    max 1 (float_as_unsigned 32 (mul binary64 (W.fp raw) factor))
+
+abbrev pub tick : ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+tick phase hp previous applied =
+    let venom = cond (eqb phase 3) applied previous in
+    (hp - venom, cond (eqb phase 1) 0 venom)
+
+abbrev pub live : List ℕ → ℕ
+live [] = 0
+live (hp ∷ rest) = cond (ltb 0 hp) 1 0 + live rest
+
+-- The first selected slot occupies the low bit even when it is dead.
+abbrev pub mask : List ℕ → ℕ
+mask [] = 0
+mask (hp ∷ rest) = cond (eqb hp 0) 1 0 + 2 * mask rest
+
+abbrev pub total_xp : List ℕ → ℕ
+total_xp [] = 0
+total_xp (xp ∷ rest) = xp + total_xp rest
+
+abbrev pub cleared : ℕ → ℕ
+cleared alive = cond (eqb alive 0) 1 0
+
+abbrev pub award : ℕ → ℕ → ℕ
+award alive xp = cond (eqb alive 0) xp 0

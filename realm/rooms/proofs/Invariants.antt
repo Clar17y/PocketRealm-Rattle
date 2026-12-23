@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.chamber.crate.given as given
+from native.List use length
+
+abbrev pub prepare-size {𝓁} : given.prepare-size-type {𝓁}
+prepare-size party _ _ _ _ _ = length party.now
+
+abbrev pub cascade-size {𝓁} : given.cascade-size-type {𝓁}
+cascade-size _ foes _ _ = length foes.now
+
+abbrev pub replies-size {𝓁} : given.replies-size-type {𝓁}
+replies-size _ _ _ _ foes _ = length foes.now
+
+abbrev pub run-size {𝓁} : given.run-size-type {𝓁}
+run-size _ _ _ out = length out.old
+
+abbrev pub tally-size {𝓁} : given.tally-size-type {𝓁}
+tally-size hp _ = length hp.now

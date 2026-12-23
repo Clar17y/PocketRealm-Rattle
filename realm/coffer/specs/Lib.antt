@@ -1,0 +1,40 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Float use Float
+from RattleIeee.Compare use lt
+use Rattle.wilds.specs as W
+
+-- One pick and one inclusive quantity per nonempty material roll.
+abbrev pub step : ℕ → ℕ
+step seed = (seed * 1664525 + 1013904223) % 4294967296
+
+abbrev pub quantity : ℕ → ℕ → ℕ → ℕ
+quantity family row word =
+    cond (eqb row 2) (W.roll 1 2 word)
+        (cond (eqb row 1) (W.roll 2 4 word)
+            (cond (eqb family 1) (W.roll 4 8 word) (W.roll 3 5 word)))
+
+-- Code zero denotes an empty pool. Boar boots precede the level-eight mace.
+abbrev pub choice : ℕ → ℕ → ℕ → ℕ
+choice family known word =
+    let gloves = known % 2 in
+    let belt = (known / 2) % 2 in
+    let boots = (known / 4) % 2 in
+    let mace = (known / 8) % 2 in
+    cond (eqb family 0) (cond (eqb gloves 0) 1 0)
+      (cond (eqb family 1) (cond (eqb belt 0) 2 0)
+        (cond (eqb boots 0)
+            (cond (eqb mace 0) (cond (ltb word 2147483648) 3 4) 3)
+            (cond (eqb mace 0) 4 0)))
+
+abbrev pub unlock : ℕ → ℕ → Float → ℕ → ℕ
+unlock family known chance seed =
+    let first = step seed in
+    cond (lt (W.draw first) chance) (choice family known (step first)) 0
+
+abbrev pub item : ℕ → ℕ → Float → ℕ → ℕ
+item family learned chance seed =
+    let second = step (step seed) in
+    cond (eqb learned 0)
+        (cond (lt (W.draw second) chance) (choice family 0 (step second)) 0) 0

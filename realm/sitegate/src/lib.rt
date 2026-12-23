@@ -1,0 +1,137 @@
+//! Resolve elapsed decay against persistent slot identity before charging.
+//! View and commit both use this projection of the same stored state.
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Status {
+    pub killed: u32,
+    pub decayed: u32,
+    pub automatic: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub room: u32,
+    pub count: u32,
+    pub price: u32,
+    pub decayed: u32,
+    pub live: u32,
+    pub positions: [u32; 5],
+}
+
+#[total]
+pub fn fresh() -> Status {
+    Status { killed:0, decayed:0, automatic:0 }
+}
+
+#[total]
+fn age_due(age: u64, accounted: u32) -> u32
+    ensures exact { result ≡ specs.due age accounted }
+    ensures bound { result ≤ 10 }
+{
+    let capped = (age / 14_400_000).min(10);
+    (capped as u32).saturating_sub(accounted)
+}
+
+#[total]
+fn charge(n: u32) -> u32
+    requires limit { n ≤ 5 }
+    ensures exact { result ≡ 50 * n }
+    ensures free { n ≡ 0 → result ≡ 0 }
+    ensures payable { 0 < n → (50 ≤ result) × (result ≤ 250) }
+{
+    n * 50
+}
+
+#[total]
+fn expired(dead: bool, gone: bool, left: u32) -> (bool, u32)
+    ensures keep { gone ≡ true → result.0 ≡ true }
+    ensures skip { dead ≡ true → (result.0 ≡ gone) × (result.1 ≡ left) }
+    ensures remove {
+        (dead ≡ false) × (gone ≡ false) × (0 < left) → (result.0 ≡ true) × (result.1 + 1 ≡ left)
+    }
+    ensures exhausted { left ≡ 0 → (result.0 ≡ gone) × (result.1 ≡ 0) }
+{
+    if dead || gone || left == 0 { (gone, left) } else { (true, left - 1) }
+}
+
+#[total]
+pub fn plan(s: &dens::Site, status: Status, at: u64, now: u64) -> Result<Plan, &'static str> {
+    if at > now { return Err("CLOCK_RANGE"); }
+    let n = s.count;
+    if n == 0 || n > 10 || s.size > 1 || status.automatic > s.size {
+        return Err("INVALID_STATE");
+    }
+    let limit = 1u32 << n;
+    if status.killed & status.decayed != 0 || (status.killed | status.decayed) >= limit
+        || status.killed | status.decayed == limit - 1
+    {
+        return Err("INVALID_STATE");
+    }
+    let mut prior = 0u32;
+    for i in 0..n {
+        if status.decayed & (1 << i) != 0 { prior += 1; }
+    }
+    if prior > age_due(now - at, 0) { return Err("CLOCK_RANGE"); }
+    let mut left = age_due(now - at, prior);
+    let mut p = Plan { room:0, count:0, price:0, decayed:status.decayed, live:0, positions:[0; 5] };
+    let mut first_kill = false;
+    for i in 0..n {
+        let bit = 1u32 << i;
+        let room = s.slots[i as usize].room;
+        if room == 0 || room > s.size + 1 { return Err("INVALID_STATE"); }
+        let dead = status.killed & bit != 0;
+        let gone = status.decayed & bit != 0;
+        if room == 1 {
+            if dead { first_kill = true; }
+            if status.automatic == 1 && !gone && !dead { return Err("INVALID_STATE"); }
+        }
+        let (remove, remaining) = expired(dead, gone, left);
+        left = remaining;
+        if remove { p.decayed |= bit; }
+        if remove || dead { continue; }
+        p.live |= bit;
+        if p.room == 0 { p.room = room; }
+        if room == p.room {
+            if p.count >= 5 { return Err("INVALID_STATE"); }
+            p.positions[p.count as usize] = i;
+            p.count += 1;
+        }
+    }
+    if status.automatic == 1 && !first_kill { return Err("INVALID_STATE"); }
+    if p.count > 5 { return Err("INVALID_STATE"); }
+    p.price = charge(p.count);
+    Ok(p)
+}
+
+/// The fight numbers only active slots in the current room. Translate its
+/// kills back to persistent positions before the next decay or attempt.
+#[total]
+pub fn apply(p: &Plan, status: Status, killed: u32, cleared: u32) -> Result<Status, &'static str> {
+    if p.count == 0 || p.count > 5 || status.automatic > 1 || cleared > 1 {
+        return Err("INVALID_STATE");
+    }
+    let limit = 1u32 << p.count;
+    if killed >= limit || (killed == limit - 1) != (cleared == 1) { return Err("INVALID_STATE"); }
+    let mut updated = status.killed;
+    let mut used = 0u32;
+    for i in 0..p.count {
+        let pos = p.positions[i as usize];
+        if pos >= 10 { return Err("INVALID_STATE"); }
+        let bit = 1u32 << pos;
+        if p.live & bit == 0 || used & bit != 0 { return Err("INVALID_STATE"); }
+        used |= bit;
+        if killed & (1 << i) != 0 { updated |= bit; }
+    }
+    Ok(Status { killed:updated, decayed:p.decayed, automatic:status.automatic + cleared })
+}
+
+#[total]
+pub fn defeated_elites(site: &dens::Site, killed: u32) -> u32 {
+    let mut count = 0u32;
+    for i in 0..site.count.min(10) {
+        if site.slots[i as usize].role == 1 && killed & (1 << i) != 0 { count += 1; }
+    }
+    count
+}
