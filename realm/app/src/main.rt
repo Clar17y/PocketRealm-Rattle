@@ -28,11 +28,16 @@ struct Server {
 impl Server {
     fn submit(&mut self, req: &Request, time: u64) -> Outcome<String> {
         let (version, action) = api::form(&req.target, &req.body)?;
-        let (next, spent) = self.game.change(version, action, time)?;
-        let target = match action { Action::Train(_, _, _) => "/log", _ => "/rest" };
+        let (next, receipt) = self.game.change(version, action, time)?;
+        let target = match action {
+            Action::Train(_, _, _) => "/log",
+            Action::Rest(_, _) => "/rest",
+            Action::Sell(_, _) => "/inventory",
+            _ => "/",
+        };
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
-        let body = page::render(&next, target, time, Some(spent))?;
+        let body = page::render(&next, target, time, Some(receipt))?;
         let previous = self.game.encode();
         let bytes = next.encode();
         if !self.save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
@@ -46,6 +51,10 @@ impl Server {
             "/style.css" => "text/css; charset=utf-8",
             "/town.webp" | "/training.webp" | "/sword.webp" | "/turn.webp" |
             "/attack.webp" | "/rest.webp" | "/hp.webp" | "/scroll.webp" |
+            "/forest.webp" | "/inventory.webp" | "/explore.webp" | "/gold.webp" | "/xp.webp" |
+            "/copper_ore.webp" | "/oak_log.webp" | "/forest_sage.webp" |
+            "/tree_resin.webp" | "/raw_amber.webp" | "/rough_ruby.webp" |
+            "/mining.webp" | "/woodcutting.webp" | "/foraging.webp" |
             "/stamina.webp" | "/mana.webp" | "/rat.webp" | "/wolf.webp" | "/spider.webp" => "image/webp",
             _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
         };
@@ -74,7 +83,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -85,6 +94,10 @@ impl Server {
             Err(code) => {
                 let status = match code {
                     "NOT_FOUND" => 404,
+                    "NOT_IN_TOWN" => 403,
+                    "WRONG_ZONE" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+                    "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
+                    "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
                     "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
                     "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |

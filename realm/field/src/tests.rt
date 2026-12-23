@@ -1,0 +1,338 @@
+#![dialect(Rust)]
+
+use super::{
+    Change, Field, Node, Skill, available, gather, level, new_field, sell, travel, validate,
+};
+
+const NOW: u64 = 1_700_000_000_000;
+const WINDOW: u64 = 43_200_000;
+const YEAR: u64 = 31_536_000_999;
+
+fn forest() -> Field {
+    travel(&new_field(NOW), NOW, 1, false).unwrap().field
+}
+
+fn batch(f: &Field, now: u64, index: u32, turns: u32, champion: bool) -> Change {
+    let change = gather(f, now, index, turns, champion, false).unwrap();
+    validate(&change.field, now).unwrap();
+    assert_eq!(change.spent, change.actions * 30);
+    assert!(change.spent <= turns && change.actions > 0 && change.actions <= 80);
+    assert!(change.gems <= change.actions);
+    assert_eq!(change.earned, 0);
+    let i = index as usize;
+    assert_eq!(change.field.stock[i], f.stock[i] + change.yielded);
+    assert_eq!(change.field.stock[i + 3], f.stock[i + 3] + change.gems);
+    assert_eq!(change.field.skills[i].xp, f.skills[i].xp + change.skill_xp);
+    assert_eq!(change.field.character_xp, f.character_xp + change.character_xp);
+    assert_eq!(change.field.nodes[i].remaining + change.yielded, available(f, now, index).unwrap());
+    change
+}
+
+#[test]
+fn first_discovery_then_free_round_trip_preserves_work() {
+    let town = new_field(NOW);
+    assert_eq!((town.zone, town.previous, town.discovered_at, town.seed), (0, 0, 0, 12_345));
+    assert_eq!(town.nodes, [Node { remaining: 0, decayed: 0 }; 3]);
+    assert_eq!(town.skills, [Skill { xp: 0, window: 0, reset_at: NOW, points: 0 }; 3]);
+    assert_eq!(town.stock, [0; 6]);
+    assert_eq!(available(&town, NOW, 2), Ok(0));
+    let out = travel(&town, NOW + 1, 1, false).unwrap();
+    assert_eq!((out.spent, out.field.zone, out.field.previous), (50, 1, 0));
+    assert_eq!((out.skill_xp, out.character_xp, out.actions, out.yielded, out.gems, out.earned), (0, 0, 0, 0, 0, 0));
+    assert_eq!(out.field.discovered_at, NOW + 1);
+    assert_eq!(out.field.nodes, [Node { remaining: 80, decayed: 0 }; 3]);
+    let mined = batch(&out.field, NOW + 1, 0, 59, false);
+    assert_eq!((mined.spent, mined.yielded, mined.gems, mined.field.seed), (30, 1, 1, 87_628_868));
+    let back = travel(&mined.field, NOW + 2, 0, false).unwrap();
+    assert_eq!((back.spent, back.field.zone, back.field.previous), (0, 0, 1));
+    let again = travel(&back.field, NOW + 3, 1, false).unwrap();
+    assert_eq!(again.spent, 0);
+    assert_eq!(again.field, mined.field);
+}
+
+#[test]
+fn batch_rounding_capacity_and_awards_use_actual_actions() {
+    let f = forest();
+    let normal = batch(&f, NOW, 1, 329, false);
+    let active = batch(&f, NOW, 1, 329, true);
+    assert_eq!((normal.actions, normal.yielded), (10, 10));
+    assert_eq!((active.actions, active.yielded), (10, 11));
+    assert_eq!(active.field.stock, [0, 11, 0, 0, 2, 0]);
+    assert_eq!(active.field.seed, 3_364_893_915);
+    assert_eq!((active.skill_xp, active.character_xp), (50, 15));
+    assert_eq!(active.field.skills, normal.field.skills);
+    let all = batch(&f, NOW, 2, 95_040, false);
+    assert_eq!((all.spent, all.actions, all.yielded, all.gems), (2_400, 80, 80, 4));
+    assert_eq!(all.field.stock, [0, 0, 80, 0, 0, 4]);
+    assert_eq!(all.field.seed, 1_596_807_433);
+    assert_eq!(all.field.skills[2], Skill { xp: 400, window: 400, reset_at: NOW, points: 2 });
+    assert_eq!((all.character_xp, all.field.attributes), (120, 1));
+    assert_eq!(gather(&all.field, NOW, 2, 30, false, false), Err("NODE_DEPLETED"));
+    let clipped = batch(&f, NOW, 2, 95_040, true);
+    assert_eq!((clipped.actions, clipped.yielded, clipped.spent), (73, 80, 2_190));
+    assert_eq!((clipped.skill_xp, clipped.character_xp, clipped.field.seed), (365, 109, 3_756_161_452));
+}
+
+#[test]
+fn gem_cutoffs_and_level_crossing_use_pre_grant_level() {
+    let mut f = forest();
+    f.skills[0].xp = 75;
+    f.seed = 2_049; // First draw 0.030162896..., between the two level-one rates.
+    let basic = batch(&f, NOW, 0, 30, false);
+    assert_eq!((basic.gems, basic.field.skills[0].points, basic.field.seed), (0, 1, 129_548_652));
+    assert_eq!(batch(&f, NOW, 0, 30, true).gems, 1);
+    assert_eq!((level(79), level(80), level(269), level(270), level(u32::MAX)), (1, 2, 2, 3, 100));
+    f.skills[0].xp = 80;
+    assert_eq!(batch(&f, NOW, 0, 300, false).yielded, 11);
+    assert_eq!(batch(&f, NOW, 0, 300, true).yielded, 12);
+    // Adjacent words bracketing 3%, 3.3%, and exactly 25% at the cap.
+    for (xp, active, below, above) in [
+        (0u32, false, 3_700_801_991u32, 3_681_950_348u32),
+        (0, true, 4_003_633_285, 3_984_781_642),
+        (1_000_000, true, 1_727_379_232, 1_708_527_589),
+    ] {
+        f.skills[0].xp = xp;
+        f.seed = below;
+        let hit = batch(&f, NOW, 0, 30, active);
+        f.seed = above;
+        let miss = batch(&f, NOW, 0, 30, active);
+        assert_eq!((hit.gems, miss.gems), (1, 0));
+        assert_eq!(hit.field.seed + 1, miss.field.seed);
+    }
+}
+
+#[test]
+fn fractional_hours_and_incremental_decay_only_on_selected_node() {
+    let f = forest();
+    assert_eq!(available(&f, NOW + 5_538_461, 0), Ok(80));
+    assert_eq!(available(&f, NOW + 5_538_462, 0), Ok(79));
+    let t = NOW + 10_800_000;
+    let first = batch(&f, t, 1, 60, false).field;
+    assert_eq!(first.nodes[1], Node { remaining: 77, decayed: 1 });
+    assert_eq!(first.nodes[0], f.nodes[0]);
+    assert_eq!(first.nodes[2], f.nodes[2]);
+    assert_eq!(available(&first, t, 1), Ok(77));
+    let second = batch(&first, NOW + 14_400_000, 1, 30, false).field;
+    assert_eq!(second.nodes[1], Node { remaining: 75, decayed: 2 });
+    assert_eq!(available(&second, NOW + 14_400_000, 0), Ok(78));
+    assert_eq!(validate(&second, t), Err("CLOCK_RANGE"));
+    assert_eq!(available(&second, NOW + 443_076_923, 2), Ok(1));
+    let gone = NOW + 443_076_924;
+    assert_eq!(available(&second, gone, 2), Ok(0));
+    assert_eq!(available(&second, NOW + YEAR, 1), Ok(0));
+    let snapshot = second;
+    assert_eq!(gather(&second, gone, 2, 30, false, false), Err("NODE_DEPLETED"));
+    let back = travel(&second, gone, 0, false).unwrap();
+    let again = travel(&back.field, gone, 1, false).unwrap();
+    assert_eq!(again.field, snapshot);
+    assert_eq!(available(&again.field, gone, 2), Ok(0));
+}
+
+#[test]
+fn window_efficiency_reset_boundary_and_independent_clocks() {
+    let mut f = forest();
+    f.skills[1].window = 5_000;
+    let reduced = batch(&f, NOW, 1, 60, false);
+    assert_eq!((reduced.skill_xp, reduced.character_xp, reduced.field.skills[1].window), (8, 2, 5_008));
+    f.skills[1].window = 10_000;
+    let capped = batch(&f, NOW + WINDOW - 1, 1, 30, false);
+    assert_eq!((capped.skill_xp, capped.character_xp, capped.yielded), (0, 0, 1));
+    assert_eq!(capped.field.skills[1], f.skills[1]);
+    let reset = batch(&capped.field, NOW + WINDOW, 1, 60, true);
+    assert_eq!(reset.field.skills[1], Skill { xp: 10, window: 10, reset_at: NOW + WINDOW, points: 0 });
+    assert_eq!(reset.field.skills[0], f.skills[0]);
+    assert_eq!(reset.field.skills[2], f.skills[2]);
+    let after = batch(&reset.field, NOW + WINDOW + 1, 1, 30, false);
+    assert_eq!((after.field.skills[1].window, after.field.skills[1].reset_at), (15, NOW + WINDOW));
+    let late = batch(&after.field, NOW + WINDOW + 1, 2, 30, false);
+    assert_eq!(late.field.skills[2].reset_at, NOW + WINDOW + 1);
+}
+
+#[test]
+fn small_batches_keep_draw_stream_and_floor_character_share_separately() {
+    let f = forest();
+    let one = batch(&f, NOW, 0, 30, false);
+    let two = batch(&one.field, NOW, 0, 30, false);
+    let pair = batch(&f, NOW, 0, 60, false);
+    assert_eq!(two.field.seed, 71_072_467);
+    assert_eq!(two.field.seed, pair.field.seed);
+    assert_eq!(two.field.stock, pair.field.stock);
+    assert_eq!((two.field.character_xp, pair.field.character_xp), (2, 3));
+    let town = travel(&two.field, NOW, 0, false).unwrap().field;
+    let part = sell(&town, NOW, 0, 1).unwrap();
+    assert_eq!((part.earned, part.field.stock[0], part.field.gold), (1, 1, 1));
+    let rest = sell(&part.field, NOW, 0, 1).unwrap();
+    let combined = sell(&town, NOW, 0, 2).unwrap();
+    assert_eq!(rest.field, combined.field);
+    assert_eq!((combined.spent, combined.actions, combined.gems, combined.yielded), (0, 0, 0, 0));
+    assert_eq!((combined.skill_xp, combined.character_xp, combined.earned), (0, 0, 2));
+    let gems = sell(&combined.field, NOW, 3, 2).unwrap();
+    assert_eq!((gems.field.stock, gems.field.gold), ([0; 6], 4));
+    assert_eq!(gems.field.seed, town.seed);
+    assert_eq!(gems.field.skills, town.skills);
+}
+
+#[test]
+fn bad_requests_and_recovery_leave_both_locations_unchanged() {
+    let town = new_field(NOW);
+    let f = forest();
+    let before = f;
+    assert_eq!(travel(&town, NOW, 0, false), Err("ALREADY_IN_ZONE"));
+    assert_eq!(travel(&f, NOW, 1, false), Err("ALREADY_IN_ZONE"));
+    assert_eq!(travel(&town, NOW, u32::MAX, false), Err("INVALID_ZONE"));
+    assert_eq!(travel(&town, NOW, 1, true), Err("IS_RECOVERING"));
+    assert_eq!(travel(&f, NOW, 0, true), Err("IS_RECOVERING"));
+    assert_eq!(gather(&f, NOW, 1, 30, true, true), Err("IS_RECOVERING"));
+    assert_eq!(gather(&town, NOW, 0, 30, false, false), Err("WRONG_ZONE"));
+    assert_eq!(sell(&f, NOW, 0, 1), Err("WRONG_ZONE"));
+    for index in [3u32, u32::MAX] {
+        assert_eq!(available(&f, NOW, index), Err("INVALID_NODE"));
+        assert_eq!(gather(&f, NOW, index, 30, false, false), Err("INVALID_NODE"));
+    }
+    for offer in [0u32, 29, 95_041, u32::MAX] {
+        assert_eq!(gather(&f, NOW, 1, offer, false, false), Err("INVALID_TURNS"));
+    }
+    assert_eq!(town, new_field(NOW));
+    assert_eq!(f, before);
+}
+
+#[test]
+fn common_stack_prices_and_signed_gold_limit() {
+    let mut town = travel(&forest(), NOW, 0, false).unwrap().field;
+    assert_eq!(sell(&town, NOW, 0, 1), Err("INVALID_QUANTITY"));
+    town.stock = [1_000_000; 6];
+    for item in 0..6u32 {
+        let sale = sell(&town, NOW, item, 1_000_000).unwrap();
+        assert_eq!((sale.earned, sale.field.gold, sale.field.stock[item as usize]), (1_000_000, 1_000_000, 0));
+        validate(&sale.field, NOW).unwrap();
+    }
+    town.stock[5] = 2;
+    town.gold = 2_147_483_646;
+    let snapshot = town;
+    for item in [6u32, u32::MAX] {
+        assert_eq!(sell(&town, NOW, item, 1), Err("INVALID_ITEM"));
+    }
+    for qty in [0u32, 3, 1_000_001, u32::MAX] {
+        assert_eq!(sell(&town, NOW, 5, qty), Err("INVALID_QUANTITY"));
+    }
+    assert_eq!(sell(&town, NOW, 5, 2), Err("GOLD_LIMIT"));
+    assert_eq!(town, snapshot);
+    let limit = sell(&town, NOW, 5, 1).unwrap().field;
+    assert_eq!((limit.gold, limit.stock[5]), (2_147_483_647, 1));
+    assert_eq!(sell(&limit, NOW, 5, 1), Err("GOLD_LIMIT"));
+}
+
+fn refused_batch(f: &Field, error: &'static str) {
+    let snapshot = *f;
+    validate(f, NOW).unwrap();
+    assert_eq!(gather(f, NOW, 0, 30, false, false), Err(error));
+    assert_eq!(*f, snapshot);
+}
+
+#[test]
+fn failed_awards_discard_draws_stock_and_experience() {
+    let mut f = forest();
+    f.stock[0] = 1_000_000;
+    refused_batch(&f, "STOCK_LIMIT");
+    f.stock[0] -= 1;
+    f.stock[3] = 1_000_000;
+    refused_batch(&f, "STOCK_LIMIT");
+    f.stock[3] -= 1;
+    let full = batch(&f, NOW, 0, 30, false);
+    assert_eq!((full.field.stock[0], full.field.stock[3]), (1_000_000, 1_000_000));
+    let mut high = forest();
+    high.skills[0].xp = 1_000_000_000;
+    refused_batch(&high, "PROGRESS_LIMIT");
+    high.skills[0].xp = 999_999_995;
+    high.character_xp = 999_999_999;
+    let exact = batch(&high, NOW, 0, 30, false);
+    assert_eq!((exact.field.skills[0].xp, exact.field.character_xp), (1_000_000_000, 1_000_000_000));
+    high.skills[0].xp = 75;
+    high.character_xp = 1_000_000_000;
+    refused_batch(&high, "PROGRESS_LIMIT");
+    high.character_xp = 79;
+    high.skills[0].points = 1_000_000_000;
+    refused_batch(&high, "PROGRESS_LIMIT");
+    high.skills[0].points -= 1;
+    high.attributes = 1_000_000_000;
+    refused_batch(&high, "PROGRESS_LIMIT");
+    high.attributes -= 1;
+    let both = batch(&high, NOW, 0, 30, false);
+    assert_eq!((both.field.skills[0].points, both.field.attributes), (1_000_000_000, 1_000_000_000));
+}
+
+fn rejected(f: Field, now: u64, error: &'static str) {
+    let snapshot = f;
+    assert_eq!(validate(&f, now), Err(error));
+    assert_eq!(available(&f, now, 0), Err(error));
+    assert_eq!(travel(&f, now, 0, false), Err(error));
+    assert_eq!(gather(&f, now, 0, 30, false, false), Err(error));
+    assert_eq!(sell(&f, now, 0, 1), Err(error));
+    assert_eq!(f, snapshot);
+}
+
+#[test]
+fn wall_bounds_and_elapsed_limits_apply_to_each_clock() {
+    let first = 946_684_800_000u64;
+    let end = 4_102_444_800_000u64;
+    validate(&new_field(first), first).unwrap();
+    validate(&new_field(end - 1), end - 1).unwrap();
+    rejected(new_field(first - 1), first, "CLOCK_RANGE");
+    rejected(new_field(end - 1), end, "CLOCK_RANGE");
+    rejected(new_field(0), 0, "CLOCK_RANGE");
+    rejected(forest(), u64::MAX, "CLOCK_RANGE");
+    rejected(forest(), NOW - 1, "CLOCK_RANGE");
+    validate(&forest(), NOW + YEAR).unwrap();
+    rejected(forest(), NOW + YEAR + 1, "CLOCK_RANGE");
+    let mut f = forest();
+    f.discovered_at = NOW + 1;
+    rejected(f, NOW, "CLOCK_RANGE");
+    f.discovered_at = NOW - YEAR - 1;
+    rejected(f, NOW, "CLOCK_RANGE");
+    f.discovered_at = NOW;
+    for i in 0..3usize {
+        f.skills[i].reset_at = NOW + 1;
+        rejected(f, NOW, "CLOCK_RANGE");
+        f.skills[i].reset_at = NOW - YEAR - 1;
+        rejected(f, NOW, "CLOCK_RANGE");
+        f.skills[i].reset_at = NOW - YEAR;
+        let reset = batch(&f, NOW, i as u32, 30, false);
+        assert_eq!(reset.field.skills[i].reset_at, NOW);
+    }
+}
+
+#[test]
+fn malformed_snapshot_rejected_even_outside_selected_slot() {
+    let f = forest();
+    let town = new_field(NOW);
+    for bad in [
+        Field { zone: 2, ..f },
+        Field { previous: 1, ..f },
+        Field { previous: 2, ..f },
+        Field { discovered_at: 0, ..f },
+        Field { nodes: f.nodes, ..town },
+        Field { gold: 2_147_483_648, ..f },
+        Field { attributes: 1_000_000_001, ..f },
+        Field { character_xp: 1_000_000_001, ..f },
+    ] {
+        rejected(bad, NOW, "INVALID_STATE");
+    }
+    let mut bad = f;
+    bad.nodes[2].remaining = u32::MAX;
+    rejected(bad, NOW, "INVALID_STATE");
+    bad.nodes[2] = Node { remaining: 79, decayed: 2 };
+    rejected(bad, NOW, "INVALID_STATE");
+    bad = f;
+    bad.stock[5] = 1_000_001;
+    rejected(bad, NOW, "INVALID_STATE");
+    bad = f;
+    let skill = f.skills[1];
+    for broken in [
+        Skill { xp: 1_000_000_001, ..skill },
+        Skill { points: 1_000_000_001, ..skill },
+        Skill { window: 1_000_000_001, ..skill },
+    ] {
+        bad.skills[1] = broken;
+        rejected(bad, NOW, "INVALID_STATE");
+    }
+}

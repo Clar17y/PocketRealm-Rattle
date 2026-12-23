@@ -1,6 +1,6 @@
 //! Server-rendered pages. All variable text is fixed, numeric, or an internal
 //! error label. No raw request body, player-supplied markup or file path is echoed.
-use crate::state::{Game, Outcome};
+use crate::state::{Game, Outcome, Receipt};
 use camp::View;
 use std::fmt::Write;
 
@@ -10,8 +10,9 @@ fn start(title: &str, tab: &str) -> String {
 <title>{} · PocketRealm</title><link rel="stylesheet" href="/style.css">
 <link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
 <a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>
-<nav aria-label="Town">"#, title);
-    for (path, label) in [("/", "Town"), ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
+<nav aria-label="Game">"#, title);
+    for (path, label) in [("/", "Location"), ("/inventory", "Inventory"), ("/skills", "Skills"),
+                          ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
         let active = if tab == path { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
     }
@@ -24,7 +25,24 @@ fn finish(out: &mut String) {
 }
 
 fn amount(n: u64) -> String {
-    if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
+    if n < 1000 { n.to_string() } else { format!("{},{:03}", amount(n / 1000), n % 1000) }
+}
+
+fn location(zone: u32) -> &'static str {
+    if zone == 0 { "Millbrook" } else { "Forest Edge" }
+}
+
+fn item(index: u32) -> (&'static str, &'static str) {
+    match index {
+        0 => ("copper_ore", "Copper Ore"), 1 => ("oak_log", "Oak Log"), 2 => ("forest_sage", "Forest Sage"),
+        3 => ("rough_ruby", "Rough Ruby"), 4 => ("tree_resin", "Tree Resin"), _ => ("raw_amber", "Raw Amber"),
+    }
+}
+
+fn skill(index: u32) -> (&'static str, &'static str) {
+    match index {
+        0 => ("mining", "Mining"), 1 => ("woodcutting", "Woodcutting"), _ => ("foraging", "Foraging"),
+    }
 }
 
 fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
@@ -37,30 +55,115 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
 <b>{} <span>/ {}</span></b></div><div class="track"><i style="width:{}%"></i></div></div>"#,
             icon, icon, label, value, max, value * 100 / max);
     }
-    let status = if g.hero.recovery > 0 { "Recovering" } else { "In town" };
+    let status = if g.hero.recovery > 0 { "Recovering" } else { location(g.field.zone) };
     let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
 }
 
-fn home(out: &mut String, game: &Game) {
+fn travel(out: &mut String, g: &Game, destination: u32) {
+    let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
+    let hint = if destination == 0 { "Sell items and train" } else { "Gather ore, logs and sage" };
+    let _ = write!(out, r#"<div class="panel journey"><img src="/explore.webp" alt="">
+<div><small>Travel · {}</small><h2>{}</h2><p>{}</p></div>"#, cost, location(destination), hint);
+    if g.hero.recovery > 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
+    } else {
+        let verb = if destination == 0 { "Return to" } else { "Travel to" };
+        let _ = write!(out, r#"<form method="post" action="/play/travel">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="destination" value="{}">
+<button>{} {}</button></form>"#, g.version, destination, verb, location(destination));
+    }
+    out.push_str("</div>");
+}
+
+fn town(out: &mut String, game: &Game) {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
     } else {
         ("Rest", "Spend turns to restore health, stamina and mana.")
     };
-    let _ = write!(out, r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>
-<div class="choices"><a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
+    out.push_str(r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>"#);
+    travel(out, game, 1);
+    let _ = write!(out, r#"<div class="choices"><a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
 <p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
 }
 
+fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    out.push_str(r#"<section><div class="scene forest"><div><small>Wilderness</small><h1>Forest Edge</h1></div></div>"#);
+    travel(out, g, 0);
+    let _ = write!(out, r#"<div class="panel ledger"><small>Gathering · {} turns available</small>
+<p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
+    for node in 0..3 {
+        let remaining = field::available(&g.field, time, node)?;
+        let (icon, name) = item(node);
+        let (_, trade) = skill(node);
+        let level = field::level(g.field.skills[node as usize].xp);
+        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
+<div><h2>{}</h2><p>{} · Level {}<br>{} remaining</p></div>"#, icon, name, trade, level, remaining);
+        if remaining == 0 {
+            out.push_str("<strong>Depleted</strong>");
+        } else if g.hero.recovery == 0 {
+            let _ = write!(out, r#"<form method="post" action="/play/gather">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
+<label>Turn limit<input type="number" name="turns" aria-label="Turn limit for {}" min="30" max="95040" value="30" required></label>
+<button aria-label="Gather {}">Gather</button></form>"#, g.version, node, name, name);
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</div></section>");
+    Ok(())
+}
+
+fn inventory(out: &mut String, g: &Game) {
+    let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
+<div class="balance"><img alt="" src="/gold.webp">{} gold</div>"#, location(g.field.zone), amount(g.field.gold as u64));
+    if g.field.zone == 0 {
+        out.push_str("<p>Millbrook pays 1 gold per item. Sell the whole stack or enter a smaller quantity.</p>");
+    } else {
+        out.push_str(r#"<p>Return to Millbrook to sell for 1 gold per item. <a href="/">Back to Forest Edge</a></p>"#);
+    }
+    for index in 0..6 {
+        let count = g.field.stock[index as usize];
+        let (icon, name) = item(index);
+        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
+<div><h2>{}</h2><p>{} in pack</p></div>"#, icon, name, amount(count as u64));
+        if g.field.zone == 0 && count > 0 {
+            let _ = write!(out, r#"<form method="post" action="/play/sell">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
+<label>Quantity<input type="number" name="quantity" aria-label="Quantity of {}" min="1" max="{}" value="{}" required></label>
+<button aria-label="Sell {}">Sell</button></form>"#, g.version, index, name, count, count, name);
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</section>");
+}
+
+fn skills(out: &mut String, g: &Game) {
+    let f = &g.field;
+    let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>
+<p>{} character XP · {} attribute point{}</p>"#, field::level(f.character_xp), amount(f.character_xp as u64), amount(f.attributes as u64), if f.attributes == 1 { "" } else { "s" });
+    for index in 0..3 {
+        let s = f.skills[index as usize];
+        let (icon, name) = skill(index);
+        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
+<p>{} XP · {} skill point{}</p></div></div>"#, icon, name, field::level(s.xp), amount(s.xp as u64), amount(s.points as u64), if s.points == 1 { "" } else { "s" });
+    }
+    out.push_str("</section>");
+}
+
 fn rest(out: &mut String, g: &Game, v: &View) {
-    out.push_str(r#"<section class="panel content"><small>Millbrook · Camp</small>"#);
+    let _ = write!(out, r#"<section class="panel content"><small>{} · Camp</small>"#, location(g.field.zone));
     if g.hero.recovery > 0 {
         let _ = write!(out, r#"<h1>Recovery</h1><p>You were knocked out. Recover to return with 31 of 125 health. Your other resources keep regenerating.</p>
 <form action="/play/recover" method="post"><input type="hidden" name="rev" value="{}">
 <button>Recover for {} turns</button></form>"#, g.version, g.hero.recovery);
     } else if v.hp == 125 && v.mana == 53 && v.stamina == 103 {
-        out.push_str(r#"<h1>Fully rested</h1><p>All three resources are full.</p><a class="primary" href="/training">Visit the training grounds</a>"#);
+        out.push_str(r#"<h1>Fully rested</h1><p>All three resources are full.</p>"#);
+        if g.field.zone == 0 {
+            out.push_str(r#"<a class="primary" href="/training">Visit the training grounds</a>"#);
+        } else {
+            out.push_str(r#"<a class="primary" href="/">Back to Forest Edge</a>"#);
+        }
     } else {
         let _ = write!(out, r#"<h1>Rest</h1><p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
 <form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
@@ -86,6 +189,10 @@ fn action(code: u32) -> &'static str {
 fn training(out: &mut String, g: &Game, time: u64) {
     out.push_str(r#"<section class="panel content"><div class="arena"><small>Millbrook</small><h1>Training grounds</h1></div>
 <p>Practice with a training fighter. Your own health, turns and inventory stay untouched.</p>"#);
+    if g.field.zone != 0 {
+        out.push_str(r#"<p>Return to Millbrook to train.</p><a class="primary" href="/">Back to Forest Edge</a></section>"#);
+        return;
+    }
     let left = g.cooldown(time);
     if left != 0 {
         let _ = write!(out, r#"<p class="notice">Your next bout is available in {} seconds.</p>
@@ -141,19 +248,49 @@ fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     Ok(())
 }
 
-pub fn render(g: &Game, path: &str, time: u64, spent: Option<u32>) -> Outcome<String> {
-    let title = match path { "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log", _ => "Millbrook" };
+fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
+    let message = match receipt {
+        Receipt::Rest(0) | Receipt::Training => return,
+        Receipt::Rest(cost) => format!("Spent {} turns · {} remaining", cost, amount(v.turns)),
+        Receipt::Travel(0) => format!("Arrived at {} · Free travel", location(g.field.zone)),
+        Receipt::Travel(cost) => format!("Arrived at {} · Spent {} turns · {} remaining",
+            location(g.field.zone), cost, amount(v.turns)),
+        Receipt::Gather(node, change) => {
+            let (_, name) = item(node);
+            let (_, trade) = skill(node);
+            let mut loot = format!("{} × {}", change.yielded, name);
+            if change.gems > 0 {
+                let (_, bonus) = item(node + 3);
+                let _ = write!(loot, " · {} × {}", change.gems, bonus);
+            }
+            format!("Gathered {} · +{} {} XP · +{} character XP · Spent {} turns · {} remaining",
+                loot, change.skill_xp, trade, change.character_xp, change.spent, amount(v.turns))
+        }
+        Receipt::Sale(index, change) => {
+            let (_, name) = item(index);
+            // All six stacks sell for one gold per unit.
+            let sold = amount(change.earned as u64);
+            format!("Sold {} × {} · +{} gold", sold, name, sold)
+        }
+    };
+    let _ = write!(out, r#"<div class="notice" role="status">Saved · {}</div>"#, message);
+}
+
+pub fn render(g: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
+    let title = match path {
+        "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
+        "/inventory" => "Inventory", "/skills" => "Skills", _ => location(g.field.zone),
+    };
     let mut out = start(title, path);
     let v = g.view(time)?;
-    if let Some(cost) = spent {
-        if cost > 0 {
-            let _ = write!(out, r#"<div class="notice" role="status">Saved · Spent {} turns · {} remaining</div>"#,
-                cost, amount(v.turns));
-        }
-    }
+    if let Some(r) = receipt { notice(&mut out, r, g, &v); }
     out.push_str(r#"<div class="layout">"#);
     match path {
-        "/" => home(&mut out, g),
+        "/" => {
+            if g.field.zone == 0 { town(&mut out, g); } else { forest(&mut out, g, &v, time)?; }
+        }
+        "/inventory" => inventory(&mut out, g),
+        "/skills" => skills(&mut out, g),
         "/rest" => rest(&mut out, g, &v),
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
@@ -170,14 +307,32 @@ pub fn error(code: &str) -> String {
     let reason = match code {
         "STALE_FORM" => "This page is out of date. Check your latest save before trying again.",
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
+        "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
+        "IS_RECOVERING" => "Visit camp and recover before continuing.",
+        "NOT_RECOVERING" => "You are already on your feet.",
+        "NOT_IN_TOWN" => "Return to Millbrook to train or sell items.",
+        "WRONG_ZONE" => "Travel to Forest Edge to gather resources.",
+        "INVALID_ZONE" => "Choose a destination from your current location.",
+        "ALREADY_IN_ZONE" => "You are already at that destination.",
+        "INVALID_NODE" => "Choose a known resource at Forest Edge.",
+        "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
+        "INVALID_ITEM" => "Choose an item in your inventory.",
+        "INVALID_QUANTITY" => "Sell at least one item and no more than you have in your pack.",
+        "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in Millbrook first.",
+        "GOLD_LIMIT" => "That sale would exceed the gold limit.",
+        "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",
+        "INVALID_FORM" | "INVALID_TURNS" => "Check the values on the form and use whole numbers within the allowed range.",
         "INSUFFICIENT_TURNS" => "You need more turns for this action.",
         "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
+        "REVISION_LIMIT" => "This save has reached its limit for changes.",
+        "INVALID_STATE" | "INVALID_SAVE" => "The saved game could not be read safely.",
+        "NOT_FOUND" => "This page or action could not be found.",
         "SAVE_FAILURE" | "SAVE_CONFLICT" => "The result could not be confirmed. Reopen the saved game before trying again.",
         "CLOCK_RANGE" => "The current time is outside this save’s supported interval.",
         _ => "The action is unavailable. Check your current state and try again.",
     };
     let _ = write!(out, r#"<section class="panel content"><small>{}</small><h1>Action unavailable</h1><p>{}</p>
-<a class="primary" href="/">Back to Millbrook</a></section>"#, code, reason);
+<a class="primary" href="/">Back to location</a></section>"#, code, reason);
     finish(&mut out);
     out
 }

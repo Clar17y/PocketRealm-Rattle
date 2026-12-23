@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.field.crate.given use roll_gems-given
+
+abbrev pub roll_gems {𝓁} : roll_gems-given {𝓁, _}
+roll_gems = record {
+  loop-drawn = λ now. (now.found ≤ now.drawn) × (now.drawn ≤ now.actions);
+  loop-drawn-measure = λ now. now.actions - now.drawn;
+}

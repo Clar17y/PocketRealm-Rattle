@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "field",
+    deps = [
+        "//events:events",
+        "//progression:progression",
+        "//rolls:rolls",
+        "//sales:sales",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "field_test",
+    size = "small",
+    crate = ":field",
+)
