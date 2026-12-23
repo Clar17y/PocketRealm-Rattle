@@ -21,7 +21,7 @@ This release supports direct fights with the default unarmed template. It is sti
 
 ## Reproduce
 
-The first two commands run offline with Python 3.11 or later. Use [the measured source and report](https://github.com/Clar17y/PocketRealm-Rattle/tree/8e3cfa46ab18d8374a4852d0baf4f7cb926e842a) for the source check. Omit `--verify-sources` to read the evidence from a later revision. The last two commands require the pinned Linux [setup](../../README.md#reproduce-from-source), including the original game and Node 24.24.0 for comparison.
+The first two commands run offline with Python 3.11 or later. Use [the measured source and report](https://github.com/Clar17y/PocketRealm-Rattle/tree/fdff33e35f63b6a7d34e66f43423a48b69002af4) for the source check. Omit `--verify-sources` to read the evidence from a later revision. The last two commands require the pinned Linux [setup](../../README.md#reproduce-from-source), including the original game and Node 24.24.0 for comparison.
 
 ```sh
 python3 -B realm/wilds/results/check.py --verify-sources
