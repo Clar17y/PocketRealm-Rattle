@@ -1,0 +1,201 @@
+//! Completed site chests at 49b2bb4. Regenerate with Node 24 using
+//! node realm/checks/vault.mjs --write [--game PATH]. The generated pools
+//! already resolve zone overrides, signature fallback and role exclusions.
+
+use core::num::casts::FloatCast;
+use spawns::F;
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.chests.specs as C };
+ghost { use Rattle.spawns.specs as S };
+ghost { use Rattle.wilds.specs as W };
+
+mod data;
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Chest {
+    /// Successful (roster item, quantity) rolls in service order, before capacity.
+    pub stacks: Vec<(u32, u32)>,
+    /// Common equipment granted last. Both codes use one-based relics pieces.
+    pub gear: u32,
+    pub recipe: u32,
+    pub seed: u32,
+    /// Includes empty material attempts, excludes signature and gear rolls.
+    pub rolls: u32,
+}
+
+#[total]
+fn site(zone: u32, family: u32, rooms: u32) -> Result<u32, &'static str> {
+    let (start, end) = roster::site_range(zone);
+    if start == end { return Err("INVALID_ZONE"); }
+    if rooms == 0 || rooms > 4 { return Err("INVALID_ROOMS"); }
+    let size = (rooms - 1).min(2);
+    for id in start..end {
+        let link = roster::site(id).ok_or("INVALID_SITE")?;
+        if link.family == family {
+            if size < link.min_size || size > link.max_size { return Err("INVALID_ROOMS"); }
+            return Ok(id);
+        }
+    }
+    Err("INVALID_FAMILY")
+}
+
+// A mini-boss replaces one slot in the last room. Decay can remove
+// promoted occupants, so generated minima do not bound defeated counts.
+#[total]
+fn valid_roles(rooms: u32, elites: u32, minis: u32) -> bool
+    ensures capacity { result ≡ true → elites + minis ≤ 20 }
+    ensures small { (result ≡ true) × (rooms ≡ 1) → elites ≤ 4 }
+    ensures early { (result ≡ true) × (rooms < 3) → minis ≡ 0 }
+    ensures unique { result ≡ true → minis ≤ 1 }
+    ensures slots { result ≡ true → elites + minis ≤ 5 * rooms }
+{
+    if rooms == 0 || rooms > 4 || minis > 1 { return false; }
+    if rooms < 3 && minis != 0 { return false; }
+    let limit = if rooms == 1 { 4 } else { 5 * rooms };
+    elites <= limit - minis
+}
+
+// Use the checked binary64 budget. No real recipe draws occur until the
+// last material grant, so pass an empty candidate list to this projection.
+#[total]
+fn budget(rooms: u32, automatic: u32, elites: u32, minis: u32, word: u32) -> chests::Reward
+    requires history { automatic ≤ rooms }
+    requires counts { (elites ≤ 20) × (minis ≤ 1) }
+    ensures tier { result.tier ≡ C.tier rooms }
+    ensures amount { result.rolls ≡ C.material result.tier (W.draw word) }
+    ensures factor { result.factor ≡ C.auto_factor rooms automatic }
+    ensures base { result.base ≡ C.attempts result.rolls result.factor }
+    ensures reported {
+        result.reported ≡ C.attempts result.rolls (C.combined result.factor elites minis)
+    }
+    ensures signature { result.signature ≡ 1 + elites + 2 * minis }
+    ensures bonus { result.extra ≡ C.extra 1 result.reported result.base }
+    ensures recipe { result.recipe ≡ C.adjusted (C.recipe result.tier) result.factor }
+    ensures advanced { result.advanced ≡ C.adjusted (C.advanced result.tier) result.factor }
+{
+    let unused = draw(0);
+    chests::rewards(rooms, automatic, elites, minis, 1, 1, 0, 0, draw(word), unused, unused, unused)
+}
+
+#[total]
+fn weight(percent: u32) -> F
+    ensures exact { result ≡ S.frac percent 100 }
+{
+    let n: F = FloatCast::cast(percent);
+    let d: F = FloatCast::cast(100u32);
+    n / d
+}
+
+#[total]
+fn material(weights: &[F], seed: u32) -> (usize, u32)
+    ensures selection {
+        result.0 ≡ S.picked weights.now (S.total (S.fp 0) weights.now) (W.draw (specs.step seed))
+    }
+    ensures index { result.0 ≤ length weights.now }
+    ensures pair { result.1 ≡ specs.step (specs.step seed) }
+{
+    let word = next(seed);
+    (spawns::pick(weights, draw(word)).index, next(word))
+}
+
+fn phase(
+    rows: [u32; 6], count: u32, seed: u32, stacks: &mut Vec<(u32, u32)>,
+) -> Result<u32, &'static str> {
+    if rows[0] == 0 || count == 0 { return Ok(seed); }
+    let mut weights: Vec<F> = Vec::with_capacity(6);
+    for i in 0..6 {
+        if rows[i] != 0 { weights.push(weight(data::row(rows[i]).1)); }
+    }
+    let mut word = seed;
+    for _ in 0..count {
+        let (index, after) = material(&weights, word);
+        if index == 0 || index > 6 { return Err("INVALID_POOL"); }
+        let (item, _, low, high) = data::row(rows[index - 1]);
+        if low == 0 || low > high || item >= roster::ITEM_COUNT { return Err("INVALID_ROW"); }
+        word = after;
+        stacks.push((item, roll(low, high, word)));
+    }
+    Ok(word)
+}
+
+// Filter before choosing the ordinal. The fixture uses required level then
+// seed order. Equal-level production UUIDs may reverse that final ordering.
+#[total]
+fn choice(family: u32, known: u64, word: u32) -> u32 {
+    let ids = data::recipes(family);
+    let mut available = [0u32; 4];
+    let mut n: u32 = 0;
+    for i in 0..4 {
+        let id = ids[i];
+        if id > 0 && id <= 36 && known & (1u64 << (id - 1)) == 0 && n < 4 {
+            available[n as usize] = id;
+            n += 1;
+        }
+    }
+    if n == 0 || n > 4 { return 0; }
+    available[roll(0, n - 1, word) as usize]
+}
+
+// Both candidate codes are pure lookups. Only a successful equipment
+// grant advances past the second word (candidate, singleton, quantity).
+#[total]
+fn special(unknown: u32, gear: u32, recipe: F, advanced: F, seed: u32) -> (u32, u32, u32)
+    ensures exclusive { 0 < result.0 → result.1 ≡ 0 }
+    ensures unlock { result.0 ≡ specs.unlock unknown recipe seed }
+    ensures item { result.1 ≡ specs.item result.0 gear advanced seed }
+    ensures two { result.1 ≡ 0 → result.2 ≡ specs.step (specs.step seed) }
+    ensures five {
+        0 < result.1 → result.2 ≡ specs.step (specs.step (specs.step (specs.step (specs.step seed))))
+    }
+{
+    let first = next(seed);
+    let second = next(first);
+    let learned = if draw(first) < recipe { unknown } else { 0 };
+    if learned != 0 { return (learned, 0, second); }
+    if draw(second) < advanced && gear != 0 { return (0, gear, next(next(next(second)))); }
+    (0, 0, second)
+}
+
+/// Caller owns payment, room history and settlement. Bit n-1 of known
+/// denotes relics::piece(n). Zero automatic clears gives no automatic bonus.
+pub fn open(
+    zone: u32, family: u32, rooms: u32, automatic: u32,
+    elites: u32, minis: u32, known: u64, seed: u32,
+) -> Result<Chest, &'static str> {
+    let (chest, _, _) = ordered(zone, family, rooms, automatic, elites, minis, known, seed)?;
+    Ok(chest)
+}
+
+/// Also return exclusive ends of signature and ordinary grants. The
+/// service merges pending stacks within each phase independently.
+pub fn ordered(
+    zone: u32, family: u32, rooms: u32, automatic: u32,
+    elites: u32, minis: u32, known: u64, seed: u32,
+) -> Result<(Chest, usize, usize), &'static str> {
+    let id = site(zone, family, rooms)?;
+    if automatic > rooms { return Err("INVALID_AUTOMATIC"); }
+    if !valid_roles(rooms, elites, minis) { return Err("INVALID_ROLES"); }
+    if known > 68_719_476_735 { return Err("INVALID_KNOWN"); }
+
+    let word = next(seed);
+    let plan = budget(rooms, automatic, elites, minis, word);
+    // At most ceil(9 * (1.5 + 19 * 0.2 + 0.5)) plus 22 signatures.
+    if plan.base > plan.reported || plan.reported > 53 || plan.signature > 22 {
+        return Err("INVALID_ROLLS");
+    }
+    let (signatures, ordinary, bonus) = data::pools(id, rooms);
+    let mut stacks = Vec::with_capacity((plan.signature + plan.reported) as usize);
+    let first = phase(signatures, plan.signature, word, &mut stacks)?;
+    let signature_end = stacks.len();
+    let second = phase(ordinary, plan.base, first, &mut stacks)?;
+    let ordinary_end = stacks.len();
+    let last = phase(bonus, plan.extra, second, &mut stacks)?;
+    let selection = next(next(last));
+    let unknown = choice(family, known, selection);
+    let candidate = choice(family, 0, next(selection));
+    let (recipe, gear, end) = special(unknown, candidate, plan.recipe, plan.advanced, last);
+    Ok((Chest { stacks, gear, recipe, seed: end, rolls: plan.reported }, signature_end, ordinary_end))
+}

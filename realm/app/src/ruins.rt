@@ -1,0 +1,279 @@
+//! Automatic combat for a site on the wider map. A room is charged and
+//! resolved as one action. Kills and time operate on discovery positions.
+use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use crate::world::{self, Found, World};
+use crate::{cargo, gear, goods, hunt, site, world_store};
+use std::fmt::Write;
+
+#[derive(Clone)]
+pub struct History {
+    pub latest: bool,
+    pub recipes: u64,
+    pub last: Attempt,
+}
+
+#[derive(Clone)]
+pub struct Attempt {
+    pub at: u64,
+    pub id: u32,
+    pub zone: u32,
+    pub family: u32,
+    pub room: u32,
+    pub total: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub level: u32,
+    pub mask: u32,
+    pub seed: u32,
+    pub gold: u32,
+    pub party: Vec<dens::Slot>,
+    pub complete: u32,
+    pub automatic: u32,
+    pub elites: u32,
+    pub minis: u32,
+    pub known: u64,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+}
+
+pub fn learned(g: &Game) -> u64 {
+    let local = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
+    let remote = g.ruins.as_ref().map(|r| r.recipes).unwrap_or(0);
+    remote | local as u64
+}
+
+fn unlock(known: u64, code: u32) -> u64 {
+    if code == 0 { known } else { known | (1u64 << (code - 1)) }
+}
+
+impl Attempt {
+    pub fn battle(&self) -> Outcome<chamber::Battle> {
+        arena::equipped(self.hp, self.stamina, self.mana, self.level,
+            self.seed, &self.party, self.mask).map_err(|_| "INVALID_STATE")
+    }
+
+    pub fn chest(&self, f: &chamber::Battle) -> Outcome<vault::Chest> {
+        if f.cleared != 1 || self.complete != 1 { return Err("INVALID_STATE"); }
+        vault::open(self.zone, self.family, self.total, self.automatic,
+            self.elites, self.minis, self.known, f.seed)
+    }
+
+    pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
+        site::flight(self.mask, self.gold, f.seed)
+    }
+}
+
+pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
+    let w = g.world.as_ref().ok_or("NOT_FOUND")?;
+    let i = w.sites.iter().position(|s| s.id == id).ok_or("NOT_FOUND")?;
+    let den = &w.sites[i];
+    // The service resolves the site first, then checks the adventurer
+    // before testing location. A knockout also moves the player home.
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    cargo::admit(g, now, 0, false)?;
+    let v = camp::view(&g.hero, now)?;
+    if v.hp == 0 { return Err("NO_HP"); }
+    if w.pos.zone != den.zone { return Err("WRONG_ZONE"); }
+    let plan = sitegate::world_plan(&den.slots, den.status, den.at, now)?;
+    if plan.count == 0 { return Err("SITE_DECAYED"); }
+    let mut awards = cargo::Awards::new(g, now);
+    let mut b = Attempt {
+        at:now, id, zone:den.zone, family:den.family, room:plan.room,
+        total:den.slots.last().ok_or("INVALID_STATE")?.room,
+        hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
+        seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
+        elites:0, minis:0, known:learned(g), skill_xp:0, character_xp:0,
+    };
+    for &pos in plan.positions.iter().take(plan.count as usize) {
+        b.party.push(den.slots[pos as usize]);
+    }
+    g.hero = camp::charge(&g.hero, now, plan.price)?.player;
+    let f = b.battle()?;
+    let status = sitegate::world_apply(&plan, den.status, f.killed, f.cleared)?;
+    b.automatic = status.automatic;
+    (b.elites, b.minis) = sitegate::defeated_roles(&den.slots, status.killed);
+    site::after_battle(&mut g.hero, &mut g.gear, &f, now)?;
+    g.field.seed = f.seed;
+    let mut recipes = b.known;
+    if f.cleared == 1 {
+        let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+        (b.skill_xp, b.character_xp) = hunt::experience(&mut g.field, h, now, f.xp)?;
+        g.hero.melee = field::level(h.melee.xp);
+        if status.killed & plan.live == plan.live {
+            b.complete = 1;
+            let chest = b.chest(&f)?;
+            g.field.seed = chest.seed;
+            recipes = unlock(recipes, chest.recipe);
+            for (item, qty) in chest.stacks {
+                awards.receive(g, goods::item(item), qty)?;
+            }
+            if chest.gear != 0 {
+                awards.receive(g, goods::piece(chest.gear, 1), 1)?;
+            }
+            awards.flush(&mut g.bag, now)?;
+        }
+    } else {
+        g.field.seed = wilds::next(f.seed);
+        hunt::apply_loss(&mut g.field, &mut g.hero, &b.flight(&f));
+    }
+    let w = g.world.as_mut().ok_or("INVALID_STATE")?;
+    if b.complete != 0 { w.sites.remove(i); } else { w.sites[i].status = status; }
+    g.ruins = Some(History { latest:true, recipes, last:b });
+    Ok(())
+}
+
+// PR10 stores only changed sites and the latest room's combat inputs. The
+// remainder is exactly a PR9 campaign, including older Forest Edge records.
+impl History {
+    pub fn encode(&self, w: &World, text: &mut String) {
+        let count = w.sites.iter().filter(|s| s.status != sitegate::fresh()).count();
+        let _ = write!(text, "PR10 {} {} {}", self.latest as u32, self.recipes, count);
+        for s in &w.sites {
+            let p = s.status;
+            if p != sitegate::fresh() {
+                let _ = write!(text, " {} {} {} {}", s.id, p.killed, p.decayed, p.automatic);
+            }
+        }
+        let b = &self.last;
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+            b.at, b.id, b.zone, b.family, b.room, b.total, b.hp, b.stamina, b.mana,
+            b.level, b.mask, b.seed, b.gold, b.party.len());
+        for v in &b.party { let _ = write!(text, " {} {} {}", v.mob, v.role, v.prefix); }
+        let _ = write!(text, " {} {} {} {} {} {} {} ", b.complete, b.automatic, b.elites,
+            b.minis, b.known, b.skill_xp, b.character_xp);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64)
+        -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let latest = word()?;
+        let recipes = word()?;
+        if latest > 1 || recipes >= 1u64 << 36 { return Err(BAD_SAVE); }
+        let mut records = Vec::new();
+        let mut previous = 0;
+        for _ in 0..as_u32(word()?)? {
+            let id = as_u32(word()?)?;
+            let status = sitegate::Status {
+                killed:as_u32(word()?)?, decayed:as_u32(word()?)?, automatic:as_u32(word()?)?,
+            };
+            if id <= previous || status == sitegate::fresh() { return Err(BAD_SAVE); }
+            records.push((id, status));
+            previous = id;
+        }
+        let at = word()?;
+        if at < 946_684_800_000 { return Err(BAD_SAVE); }
+        if at > now { return Err("CLOCK_RANGE"); }
+        let mut b = Attempt {
+            at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
+            room:as_u32(word()?)?, total:as_u32(word()?)?, hp:as_u32(word()?)?,
+            stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
+            mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,
+            party:Vec::new(), complete:0, automatic:0, elites:0, minis:0,
+            known:0, skill_xp:0, character_xp:0,
+        };
+        let count = as_u32(word()?)?;
+        if b.zone <= 1 || b.room == 0 || b.room > b.total || b.total > 4
+            || b.gold > 2_147_483_647 || b.mask > 15 || count == 0 || count > 5
+            || (b.total == 1 && count > 4) { return Err(BAD_SAVE); }
+        let link = world_store::link(b.zone, b.family).ok_or(BAD_SAVE)?;
+        let size = (b.total-1).min(2);
+        if size < link.min_size || size > link.max_size { return Err(BAD_SAVE); }
+        for _ in 0..count {
+            let v = dens::Slot { mob:as_u32(word()?)?, role:as_u32(word()?)?,
+                prefix:as_u32(word()?)?, room:b.room };
+            let entry = roster::mob(v.mob).ok_or(BAD_SAVE)?;
+            if entry.zone != b.zone || entry.family != b.family || v.role > 2 || v.prefix > 10
+                || (v.role == 2 && (b.total < 3 || b.room != b.total))
+                || b.party.last().is_some_and(|last| last.role > v.role || last.role == 2)
+            { return Err(BAD_SAVE); }
+            b.party.push(v);
+        }
+        b.complete = as_u32(word()?)?;
+        b.automatic = as_u32(word()?)?;
+        b.elites = as_u32(word()?)?;
+        b.minis = as_u32(word()?)?;
+        b.known = word()?;
+        b.skill_xp = as_u32(word()?)?;
+        b.character_xp = as_u32(word()?)?;
+        if b.complete > 1 || b.automatic > b.room || b.known >= 1u64 << 36
+            || b.elites > 5 * b.room || b.minis > 1 || b.elites + b.minis > 5 * b.room
+            || (b.minis != 0 && (b.total < 3 || b.room != b.total)) { return Err(BAD_SAVE); }
+        Ok((History { latest:latest != 0, recipes, last:b }, records))
+    }
+}
+
+// Replay must explain the current deaths, allowing earlier attempts at
+// the same room. At most five positions belong to this room, so even an
+// ambiguous set of identical occupants needs at most 32 candidate subsets.
+fn consistent(den: &Found, b: &Attempt, f: &chamber::Battle) -> bool {
+    if den.zone != b.zone || den.family != b.family || den.at > b.at
+        || den.slots.last().map(|s| s.room) != Some(b.total)
+        || den.status.automatic != b.automatic
+        || sitegate::defeated_roles(&den.slots, den.status.killed) != (b.elites, b.minis)
+    { return false; }
+    let room: Vec<usize> = den.slots.iter().enumerate()
+        .filter(|(_,s)| s.room == b.room).map(|(i,_)| i).collect();
+    if room.len() > 5 { return false; }
+    for bits in 0..(1u32 << room.len()) {
+        if bits.count_ones() != f.killed.count_ones() { continue; }
+        let mut prior = den.status;
+        prior.automatic -= f.cleared;
+        for (i, &slot) in room.iter().enumerate() {
+            if bits & (1 << i) != 0 { prior.killed &= !(1 << slot); }
+        }
+        let Ok(p) = sitegate::world_plan(&den.slots, prior, den.at, b.at) else { continue };
+        if p.room != b.room || p.count as usize != b.party.len() { continue; }
+        if !b.party.iter().enumerate().all(|(i,m)| den.slots[p.positions[i] as usize] == *m) { continue; }
+        if sitegate::world_apply(&p, prior, f.killed, f.cleared) == Ok(den.status) { return true; }
+    }
+    false
+}
+
+pub fn restore(w: &mut World, records: Vec<(u32,sitegate::Status)>, time: u64) -> Outcome<()> {
+    let mut rows = w.sites.iter_mut();
+    for (id, status) in records {
+        let den = rows.find(|s| s.id >= id).ok_or(BAD_SAVE)?;
+        if den.id != id { return Err(BAD_SAVE); }
+        sitegate::world_plan(&den.slots, status, den.at, time)
+            .map_err(|code| if code == "CLOCK_RANGE" { code } else { BAD_SAVE })?;
+        den.status = status;
+    }
+    Ok(())
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let Some(r) = &g.ruins else { return Ok(()) };
+    let w = g.world.as_ref().ok_or(BAD_SAVE)?;
+    let b = &r.last;
+    world_store::snapshot(g, b.at, b.level, b.mask)?;
+    let prior = g.room.as_ref().and_then(|room| room.last.as_ref());
+    let local = prior.map(|v| v.at).unwrap_or(0);
+    let forest = g.room.as_ref().map(|v| v.recipes as u64).unwrap_or(0);
+    // Each log snapshots all recipes known on entry. Any earlier unlock
+    // from the other region must already have been in that snapshot.
+    if r.latest {
+        if forest & !b.known != 0 { return Err(BAD_SAVE); }
+    } else if prior.is_none_or(|p| (r.recipes & 15) & !(p.known as u64) != 0) {
+        return Err(BAD_SAVE);
+    }
+    if (r.latest && b.at < local) || (!r.latest && local < b.at)
+        || b.id < 3 || b.id >= w.next_id || !atlas::known(w.pos.known, b.zone)
+        || w.spots.iter().any(|s| s.id == b.id) || b.character_xp > g.field.character_xp
+        || b.skill_xp > g.hunt.as_ref().ok_or(BAD_SAVE)?.melee.xp
+    { return Err(BAD_SAVE); }
+    let f = b.battle().map_err(|_| BAD_SAVE)?;
+    if b.complete != (f.cleared == 1 && b.room == b.total) as u32
+        || b.automatic < f.cleared || b.automatic >= b.room + f.cleared
+        || b.skill_xp > f.xp || b.character_xp as u64 != b.skill_xp as u64 * 3/10
+    { return Err(BAD_SAVE); }
+    let expected = if b.complete == 1 {
+        let c = b.chest(&f).map_err(|_| BAD_SAVE)?;
+        unlock(b.known, c.recipe)
+    } else { b.known };
+    if r.recipes != expected { return Err(BAD_SAVE); }
+    if let Some(den) = w.sites.iter().find(|s| s.id == b.id) {
+        if b.complete == 1 || !consistent(den, b, &f) { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}

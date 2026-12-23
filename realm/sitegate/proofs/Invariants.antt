@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ◌≤◌
-from Rattle.sitegate.crate.given use plan-given, defeated_elites-given
+from Prim.Native.Nat use ◌≤◌, ◌+◌
+from Rattle.sitegate.crate.given use plan-given, defeated_elites-given, history-given, defeated_roles-given
 
 abbrev pub plan {𝓁} : plan-given {𝓁, _}
 plan = record {
@@ -13,4 +13,14 @@ plan = record {
 abbrev pub defeated_elites {𝓁} : defeated_elites-given {𝓁, _}
 defeated_elites = record {
   loop-i = λ now. now.count ≤ now.i;
+}
+
+abbrev pub history {𝓁} : history-given {𝓁, _}
+history = record {
+  loop-i = λ now. (now.prior ≤ now.i) × (now.required ≤ now.i) × (now.possible ≤ now.i);
+}
+
+abbrev pub defeated_roles {𝓁} : defeated_roles-given {𝓁, _}
+defeated_roles = record {
+  loop-i = λ now. now.elites + now.minis ≤ now.i;
 }

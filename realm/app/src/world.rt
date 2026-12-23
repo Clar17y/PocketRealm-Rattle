@@ -31,6 +31,7 @@ pub struct Spot {
 
 #[derive(Clone)]
 pub struct Found {
+    pub status: sitegate::Status,
     pub id: u32,
     pub zone: u32,
     pub at: u64,
@@ -379,7 +380,7 @@ impl Trip {
             *seed = s.seed;
             let id = w.allocate()?;
             self.events.push(Event::Site(turn, id, s.family, s.size, s.slots.len() as u32));
-            w.sites.push(Found { id, zone:self.from, at:self.at, family:s.family, size:s.size, slots:s.slots });
+            w.sites.push(Found { id, status:sitegate::fresh(), zone:self.from, at:self.at, family:s.family, size:s.size, slots:s.slots });
         }
         if flags & 4 != 0 {
             let (resource, remaining, end) = land::node(self.from, *seed)?;

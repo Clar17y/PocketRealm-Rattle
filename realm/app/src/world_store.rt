@@ -171,7 +171,7 @@ impl Reader<'_, '_> {
         for &n in rooms.iter().take(last as usize) {
             if !matches!((size, n), (0, 2..=4) | (1, 3..=5) | (2, 2..=5)) { return Err(BAD_SAVE); }
         }
-        Ok(Found { id, zone, at, family, size, slots })
+        Ok(Found { id, zone, at, family, size, slots, status:sitegate::fresh() })
     }
 
     fn hunt(&mut self) -> Outcome<Option<HuntLog>> {
@@ -230,7 +230,7 @@ impl Reader<'_, '_> {
     }
 }
 
-fn link(zone: u32, family: u32) -> Option<roster::Site> {
+pub fn link(zone: u32, family: u32) -> Option<roster::Site> {
     let (start, end) = roster::site_range(zone);
     for id in start..end {
         let row = roster::site(id)?;
@@ -536,7 +536,7 @@ fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
     rewards.check(t)
 }
 
-fn snapshot(g: &Game, at: u64, level: u32, mask: u32) -> Outcome<()> {
+pub fn snapshot(g: &Game, at: u64, level: u32, mask: u32) -> Outcome<()> {
     let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
     if at < g.field.discovered_at || level == 0 || level > g.hero.melee
         || mask > 15 || (mask != 0 && g.gear.is_none()) { return Err(BAD_SAVE); }
@@ -732,7 +732,7 @@ mod tests {
         w.progress[10] = 100_000;
         w.next_id = 5;
         w.recent = 3;
-        w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0,
+        w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0, status:sitegate::fresh(),
             slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
         w.spots.push(Spot { id:4, resource:3, at:NOW, node:field::Node { remaining:20, decayed:0 } });
         w.hunt = Some(HuntLog { input:hunt::Log {

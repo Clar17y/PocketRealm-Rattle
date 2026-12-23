@@ -217,15 +217,18 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .site {scroll-margin-top:16px; background:linear-gradient(135deg,#28281e,var(--surface) 55%)}
 .site:target {border-color:var(--accent)}
 .site h3 {font-size:1.45rem; margin:4px 0 16px}
+.site .drop h3 {margin:0}
 .rooms {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:12px}
 .rooms section {background:var(--panel); border:1px solid var(--edge); border-radius:8px; padding:12px}
+.rooms .next {border-color:#967145; background:linear-gradient(135deg,#332a19,var(--panel))}
 .rooms h4 {margin:0 0 8px; color:#ffe3a1}
 .rooms ul {list-style:none; margin:0; padding:0}
 .rooms li,.opponents li {font-size:.87rem; color:var(--muted); padding:5px 0}
 .rooms li+li {border-top:1px solid #ffffff12}
 .rooms .live {display:flex; align-items:center; gap:8px; color:var(--ink)}
-.live img {width:36px; height:36px; image-rendering:pixelated}
+.live img {flex:none; width:36px; height:36px; object-fit:contain; image-rendering:pixelated}
 .live b {color:#cce3a7; white-space:nowrap}
+.live em {color:#ffda89; font-style:normal; font-weight:600}
 .abandon {border-top:1px solid var(--edge); margin-top:12px}
 .abandon summary {cursor:pointer; padding:12px 0; color:#e7ae95; font-size:.91rem; width:fit-content}
 .abandon button {background:#43241b; color:#ffdcc5; border-color:#b37155; box-shadow:none}

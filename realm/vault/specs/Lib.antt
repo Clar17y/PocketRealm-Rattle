@@ -1,0 +1,18 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌%◌
+from native.Bool use eqb
+from std.Bool use cond
+from RattleIeee.Float use Float
+from RattleIeee.Compare use lt
+use Rattle.wilds.specs as W
+
+abbrev pub step : ℕ → ℕ
+step seed = (seed * 1664525 + 1013904223) % 4294967296
+
+-- The second word is either the unknown selection or the equipment test.
+abbrev pub unlock : ℕ → Float → ℕ → ℕ
+unlock unknown chance seed = cond (lt (W.draw (step seed)) chance) unknown 0
+
+abbrev pub item : ℕ → ℕ → Float → ℕ → ℕ
+item learned candidate chance seed =
+    cond (eqb learned 0)
+        (cond (lt (W.draw (step (step seed))) chance) candidate 0) 0
