@@ -155,13 +155,7 @@ fn promotion_active(count: u32, mobs: u32) -> u32
     ensures exact { result ≡ specs.active count mobs }
     ensures bound { result ≤ 1 }
 {
-    if count < 3 {
-        0
-    } else if 0 < mobs {
-        1
-    } else {
-        0
-    }
+    if count >= 3 && mobs > 0 { 1 } else { 0 }
 }
 
 #[total]
@@ -170,15 +164,7 @@ fn select_boss(enabled: u32, final_size: u32, draw: MaybeNan<f64>) -> u32
     ensures bound { result ≤ 1 }
     ensures fits { 2 * result ≤ final_size }
 {
-    if 0 < enabled {
-        if final_size < 2 {
-            0
-        } else {
-            below(draw, 7, 20)
-        }
-    } else {
-        0
-    }
+    if enabled > 0 && final_size >= 2 { below(draw, 7, 20) } else { 0 }
 }
 
 #[total]
@@ -205,24 +191,8 @@ fn compute_clear(
     ensures bound { result ≤ 1 }
     ensures fits_early { result ≤ early_elites }
 {
-    if 0 < enabled {
-        if 0 < final_size {
-            if mini == 0 {
-                if early_elites == 1 {
-                    if before_final == 0 {
-                        1
-                    } else {
-                        0
-                    }
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        } else {
-            0
-        }
+    if enabled > 0 && final_size > 0 && mini == 0 && early_elites == 1 && before_final == 0 {
+        1
     } else {
         0
     }
