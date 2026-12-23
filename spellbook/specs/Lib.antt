@@ -1,0 +1,76 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+use Rattle.prefixes.specs as P
+
+abbrev pub Stats : Type 0
+Stats = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Base : Type 0
+Base = ℕ × ℕ
+
+abbrev pub Row : Type 0
+Row = ℕ × ℕ × ℕ
+
+abbrev pub Result : Type 0
+Result = ℕ × ℕ × List Row
+
+abbrev pub stats : ℕ → Stats → Stats
+stats k s =
+    let low = P.stat k s.5 (P.damage_rate k) 1 in
+    let high = P.upper k low (P.stat k s.6 (P.damage_rate k) 1) in
+    (P.stat k s.0 (P.hp_rate k) 1, P.stat k s.1 (P.accuracy_rate k) 0,
+     P.stat k s.2 (P.defence_rate k) 0, P.stat k s.3 (P.magic_defence_rate k) 0,
+     P.stat k s.4 (P.evasion_rate k) 0, low, high, P.stat k s.7 (P.xp_rate k) 1,
+     P.magic k s.8, s.9)
+
+abbrev pub amount : ℕ → ℕ → ℕ → ℕ
+amount k low high =
+    P.scaled (P.base (P.formula k) low high) (P.rate (P.spell_rate k)) 1
+
+abbrev pub following : ℕ → ℕ → ℕ → ℕ
+following first gap last =
+    let q = cond (ltb last first) first (last + (gap - ((last - first) % gap))) in
+    cond (eqb first 0 || eqb gap 0 || ltb 99 last || ltb 100 q) 0 q
+
+abbrev pub better : ℕ → ℕ → ℕ → ℕ
+better last r best =
+    cond (ltb last r) (cond (eqb best 0) 1 (cond (ltb best r) 0 1)) 0
+
+-- A leftmost minimum wins when the tail contains the same round.
+abbrev pub earliest : ℕ → ℕ → List Base → Row
+earliest _ _ [] = (0, 0, 0)
+earliest last pos (s ∷ rest) =
+    let tail = earliest last (pos + 1) rest in
+    cond (eqb (better last s.0 tail.0) 1) (s.0, pos, s.1) tail
+
+abbrev pub next_spell : ℕ → ℕ → ℕ → List Base → Row
+next_spell k damage last base =
+    let g = following (P.start k) (P.interval k) last in
+    let b = earliest last 1 base in
+    cond (eqb (better last g b.0) 1) (g, 0, damage) b
+
+abbrev pub original : ℕ → List Base → List Row → Result
+original _ [] out = (0, 1, out)
+original _ (_ ∷ _) [] = (0, 0, [])
+original pos (s ∷ ss) (_ ∷ rest) =
+    let tail = original (pos + 1) ss rest in
+    (1 + tail.0, tail.1, (s.0, pos, s.1) ∷ tail.2)
+
+abbrev pub merge : ℕ → ℕ → ℕ → List Base → List Row → Result
+merge k damage last base [] =
+    let row = next_spell k damage last base in
+    (0, cond (eqb row.0 0) 1 0, [])
+merge k damage last base (old ∷ rest) =
+    let row = next_spell k damage last base in
+    let tail = merge k damage row.0 base rest in
+    cond (eqb row.0 0) (0, 1, old ∷ rest) (1 + tail.0, tail.1, row ∷ tail.2)
+
+abbrev pub apply : ℕ → Stats → List Base → List Row → Stats × Float × ℕ × ℕ × List Row
+apply k s base out =
+    let scaled = stats k s in
+    let damage = amount k scaled.5 scaled.6 in
+    let result = cond (eqb k 0) (original 1 base out) (merge k damage 0 base out) in
+    (scaled, P.rate (P.drop_rate k), result.0, result.1, result.2)
