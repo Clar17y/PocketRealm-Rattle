@@ -1,0 +1,83 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, zero, suc, ◌<◌, ◌^◌
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits, to_bits
+from Rattle.core.specs.Numbers.Elementary.Models.QuarterTurns use at_or
+use Rattle.power.crate.needs as needs
+use Rattle.power.specs as model
+from RattleIeee.Bits use of_bits
+from RattleIeee.Compare use eq
+from RattleIeee.Float use Float, binary64, canonicalize, fin, inf, nan
+from RattleSep.Proofs.Ieee.Bits use to_bits-of_bits
+from native.List use get_elem?
+from std.Bool use true, false, false≢true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- The array bounds proofs supply successful lookups, so neither default matters.
+lookup : {A : Type 0} (xs : List A) (i : ℕ) (fallback item : A)
+    → get_elem? xs i ≡ some item → item ≡ at_or xs i fallback
+lookup [] _ _ _ impossible = cc only impossible
+lookup (_ ∷ _) zero _ _ seen = cc only seen
+lookup (_ ∷ xs) (suc i) fallback item seen = lookup xs i fallback item seen
+
+column : (rows : List (List ℕ)) (i : ℕ) (row : List ℕ)
+    → get_elem? rows i ≡ some row
+    → (j word : ℕ) → get_elem? row j ≡ some word
+    → word ≡ at_or (at_or rows i []) j 0
+column rows i row seen j word entry =
+    lookup row j 0 word entry ∙ ap (λ xs. at_or xs j 0) (lookup rows i [] row seen)
+
+pub log_row-returns {𝓁} : needs.log_row-returns-goal {𝓁}
+log_row-returns it =
+    let read = column model.log_table (model.bucket it.args.index) _ it.element-value.is in
+    let inv = it.from_bits.ensures.value ∙ ap from_bits (read 0 _ it.element-value-2.is) in
+    let head = it.from_bits-2.ensures.value ∙ ap from_bits (read 1 _ it.element-value-3.is) in
+    let tail = it.from_bits-3.ensures.value ∙ ap from_bits (read 2 _ it.element-value-4.is) in
+    unfold model.log_row in cc only (inv, head, tail)
+
+pub exp_row-returns {𝓁} : needs.exp_row-returns-goal {𝓁}
+exp_row-returns it =
+    let read = column model.exp_table (model.bucket it.args.index) _ it.element-value.is in
+    let bits = read 0 _ it.element-value-2.is in
+    let tail = it.from_bits.ensures.value ∙ ap from_bits (read 1 _ it.element-value-3.is) in
+    unfold model.exp_row in cc only (bits, tail)
+
+-- Only a reflexive IEEE value can use the payload returned by MaybeNan.to_bits.
+unchanged : (raw value : Float) → canonicalize raw ≡ value → eq value value ≡ true → raw ≡ value
+unchanged (fin _ _ _) _ same _ = same
+unchanged (inf _) _ same _ = same
+unchanged (nan _ _ _) _ same test = absurd (false≢true (ap (λ x. eq x x) same ∙ test))
+
+number_key : (bits : ℕ) (value : Float) → bits < 2 ^ 64
+    → from_bits bits ≡ value → eq value value ≡ true → bits ≡ to_bits value
+number_key bits value bound same test =
+    sym (to_bits-of_bits binary64 bits bound)
+    ∙ ap to_bits (unchanged (of_bits binary64 bits) value same test)
+
+nan_key : (x : Float) → canonicalize x ≡ x → eq x x ≡ false → 0x7ff8000000000000 ≡ to_bits x
+nan_key (nan _ _ _) same _ = ap to_bits same
+nan_key (inf false) _ test = absurd (false≢true (sym test))
+nan_key (inf true) _ test = absurd (false≢true (sym test))
+nan_key (fin false _ _) _ test = grind
+nan_key (fin true _ _) _ test = grind
+
+pub key_bits-returns {𝓁} : needs.key_bits-returns-goal {𝓁}
+key_bits-returns it = elim it.if-value-value.branch [
+  | inl at ↦ at.value-is ∙ number_key _ _ at.to_bits.range at.to_bits.ensures.value at.if-value-value.is
+  | inr at ↦ at.value-is ∙ nan_key _ it.ranges.value.1 at.if-value-value.is
+]
+
+-- Unfold just one stage at a time. The callees' exact postconditions supply the rest.
+pub logarithm-returns {𝓁} : needs.logarithm-returns-goal {𝓁}
+logarithm-returns it = unfold model.logarithm in grind_qf
+
+pub exponential-returns {𝓁} : needs.exponential-returns-goal {𝓁}
+exponential-returns it = unfold model.exponential in grind_qf
+
+pub evaluate-returns-clause-exact {𝓁} : needs.evaluate-returns-clause-exact-goal {𝓁}
+evaluate-returns-clause-exact it = unfold model.evaluate in grind_qf

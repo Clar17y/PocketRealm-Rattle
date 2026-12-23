@@ -1,0 +1,106 @@
+use super::{
+    EXP_TABLE, LOG_TABLE, combine, evaluate, exp_row, exponential, from_bits, key_bits,
+    log_row, scale_bits, split,
+};
+
+const HALF: u64 = 0x3fe0000000000000;
+const ONE: u64 = 0x3ff0000000000000;
+const TWO: u64 = 0x4000000000000000;
+const THREE: u64 = 0x4008000000000000;
+const TURNS: u64 = 0x40a3880000000000; // 2500
+
+#[test]
+fn identity_square_and_near_one() {
+    assert_eq!(evaluate(0x8000000000000000, ONE).to_bits(), 0x8000000000000000);
+    assert_eq!(evaluate(0x8000000000000000, TWO).to_bits(), 0);
+    assert_eq!(evaluate(HALF, ONE).to_bits(), HALF);
+    assert_eq!(evaluate(HALF, TWO).to_bits(), 0x3fd0000000000000);
+    assert_eq!(evaluate(ONE + 1, TWO).to_bits(), ONE + 2);
+    assert_eq!(evaluate(ONE - 1, THREE).to_bits(), ONE - 3);
+    assert_eq!(evaluate(ONE + 1, THREE).to_bits(), ONE + 3);
+    assert_eq!(evaluate(ONE, TURNS).to_bits(), ONE);
+    assert_eq!(evaluate(TWO, 1).to_bits(), ONE);
+    assert_eq!(evaluate(HALF, 1).to_bits(), ONE);
+}
+
+#[test]
+fn powers_and_integer_turns() {
+    assert_eq!(evaluate(HALF, THREE).to_bits(), 0x3fc0000000000000);
+    assert_eq!(evaluate(0x3c90000000000000, THREE).to_bits(), 0x35d0000000000000);
+    assert_eq!(evaluate(0x4130000000000000, 0x3ff8000000000000).to_bits(), 0x41d0000000000000);
+    // Half to powers 1022, 1023, 1073, 1074, 1075 and 1076, including the tie at zero.
+    assert_eq!(evaluate(HALF, 0x408ff00000000000).to_bits(), 0x0010000000000000);
+    assert_eq!(evaluate(HALF, 0x408ff80000000000).to_bits(), 0x0008000000000000);
+    assert_eq!(evaluate(HALF, 0x4090c40000000000).to_bits(), 2);
+    assert_eq!(evaluate(HALF, 0x4090c80000000000).to_bits(), 1);
+    assert_eq!(evaluate(HALF, 0x4090cc0000000000).to_bits(), 0);
+    assert_eq!(evaluate(HALF, 0x4090d00000000000).to_bits(), 0);
+    assert_eq!(evaluate(HALF, TURNS).to_bits(), 0);
+}
+
+fn check_rows(index: u64, position: usize)
+    requires { position < 128 }
+{
+    let (inv, head, tail) = log_row(index);
+    let [a, b, c] = LOG_TABLE[position];
+    assert_eq!(inv.to_bits(), a);
+    assert_eq!(head.to_bits(), b);
+    assert_eq!(tail.to_bits(), c);
+    let (bits, offset) = exp_row(index);
+    let [d, e] = EXP_TABLE[position];
+    assert_eq!(bits, d);
+    assert_eq!(offset.to_bits(), e);
+}
+
+#[test]
+fn table_edges_and_modular_words() {
+    check_rows(0, 0);
+    check_rows(1, 1);
+    check_rows(126, 126);
+    check_rows(127, 127);
+    check_rows(128, 0);
+    check_rows(129, 1);
+    check_rows(0xffffffffffffffff, 127);
+    let (z, k, index) = split(0xfff6955500000000);
+    assert_eq!(z.to_bits(), 0x3fe6955500000000);
+    assert_eq!(k.to_bits(), 0xc08ff80000000000);
+    assert_eq!(index, 0);
+    assert_eq!(scale_bits(0xffffe00000000000, 1), 0);
+    assert_eq!(scale_bits(ONE, 0xffffffffffffffff), 0x3fefe00000000000);
+    assert_eq!(key_bits(from_bits(0xfff8000000000001)), 0x7ff8000000000000);
+    assert_eq!(key_bits(from_bits(0x8000000000000000)), 0x8000000000000000);
+}
+
+#[test]
+fn reductions_across_row_boundaries() {
+    // Exact rational cubes rounded to binary64 across log rows 127, 0 and 1.
+    assert_eq!(evaluate(0x3fe69554ffffffff, THREE).to_bits(), 0x3fd67ed313f5a4f0);
+    assert_eq!(evaluate(0x3fe6955500000000, THREE).to_bits(), 0x3fd67ed313f5a4f3);
+    assert_eq!(evaluate(0x3fe6955500000001, THREE).to_bits(), 0x3fd67ed313f5a4f6);
+    assert_eq!(evaluate(0x3fe6b554ffffffff, THREE).to_bits(), 0x3fd6defb26764fa0);
+    assert_eq!(evaluate(0x3fe6b55500000000, THREE).to_bits(), 0x3fd6defb26764fa3);
+    // Exp rows 126, 127, 0 and 1. The successor of one avoids the identity shortcut.
+    assert_eq!(evaluate(TWO, 0x3fef800000000000).to_bits(), 0x3fffa7c1819e90d8);
+    assert_eq!(evaluate(TWO, 0x3fefc00000000000).to_bits(), 0x3fffd3c22b8f71f1);
+    assert_eq!(evaluate(TWO, ONE + 1).to_bits(), TWO + 1);
+    assert_eq!(evaluate(TWO, 0x3ff0200000000000).to_bits(), 0x4000163da9fb3335);
+}
+
+#[test]
+fn strict_cutoffs() {
+    // Zero scale bits distinguish the raised scale from the ordinary multiply-add.
+    let zero = from_bits(0);
+    assert_eq!(combine(from_bits(0xc07fffffffffffff), 0, zero).to_bits(), 0);
+    assert_eq!(combine(from_bits(0xc080000000000000), 0, zero).to_bits(), 0x0008000000000000);
+    assert_eq!(combine(from_bits(0xc080000000000001), 0, zero).to_bits(), 0x0008000000000000);
+
+    // A NaN tail makes it observable whether the reduction was selected.
+    let nan = from_bits(0x7ff8000000000000);
+    assert_eq!(exponential(from_bits(0xc090000000000001), nan).to_bits(), 0);
+    assert_eq!(exponential(from_bits(0xc090000000000000), nan).to_bits(), 0);
+    assert_eq!(key_bits(exponential(from_bits(0xc08fffffffffffff), nan)), 0x7ff8000000000000);
+    assert_eq!(exponential(from_bits(0xbc8fffffffffffff), nan).to_bits(), ONE);
+    assert_eq!(exponential(from_bits(0x3c8fffffffffffff), nan).to_bits(), ONE);
+    assert_eq!(key_bits(exponential(from_bits(0xbc90000000000000), nan)), 0x7ff8000000000000);
+    assert_eq!(key_bits(exponential(from_bits(0x3c90000000000000), nan)), 0x7ff8000000000000);
+}
