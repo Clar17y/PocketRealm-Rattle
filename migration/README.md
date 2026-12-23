@@ -4,8 +4,8 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 129 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 9 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 130 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 8 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 0 | A fixture checks behavior without a separate numeric proof. |
 | Open | 0 | No dedicated port is recorded for this name. |
 
@@ -21,7 +21,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `generateSpinResult` | One recorded binary64 draw, rounded product with 37 and integer slot. |
 | [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `getNumberColor` | Green zero and the red or black partitions of slots 1–36. |
 | [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../roulette/README.md) | `isWinningBet` | Membership on valid decoded selections with a supplied result from zero through 36. |
-| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Partial](../roulette/README.md) | `validateBet` | Amount and layout reasons are checked on decoded fields. JavaScript string parsing and numeric classification remain in the caller. |
+| [casino/roulette.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts) | [Bounded](../bets/README.md) | `validateBet` | All validation reasons from kind code, raw binary64 amount and up to 32 UTF-16 units, including numeric token conversion, layout and precedence. The HTTP string field itself has no length limit. |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Bounded](../participants/README.md) | `DEFEND_FALLBACK` | All 112 ASCII bytes across six fields, both zero costs and the exact binary64 damage reduction. Shared object identity is observed in the game. |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Bounded](../actions/README.md) | `resolveAction`, `resolveInteraction` | Resolved slot descriptors and condition values, default defend fallback, symmetric hit and multiplier fields. |
 | [combat/bossContribution.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossContribution.ts) | [Bounded](../escape/README.md) | `calculateContributionScore` | Four u32 counts, preserving binary64 operation order. Excludes distribution of loot. |

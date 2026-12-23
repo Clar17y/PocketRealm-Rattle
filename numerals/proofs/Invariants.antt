@@ -1,0 +1,23 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.numerals.specs use Decimal
+from RattleOwnership.References use RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub leading-size : RefValue (List ℕ) → ℕ
+leading-size xs = length xs.now
+
+abbrev pub width-size : RefValue (List ℕ) → ℕ
+width-size xs = length xs.now
+
+abbrev pub based-size : ℕ → ℕ → RefValue (List ℕ) → ℕ
+based-size _ _ xs = length xs.now
+
+abbrev pub ten-size : ℕ → ℕ
+ten-size d = d
+
+abbrev pub decimal-size : ℕ → Decimal → RefValue (List ℕ) → ℕ
+decimal-size _ _ xs = length xs.now
