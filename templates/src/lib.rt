@@ -1,0 +1,227 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Definition {
+    pub kind: u32,
+    pub offensive: u32,
+    pub has_multiplier: u32,
+    pub multiplier: u32,
+    pub has_heal: u32,
+    pub heal: u32,
+    pub channel: u32,
+    pub has_effect: u32,
+    pub stat: u32,
+    pub duration: u32,
+    pub debuff: u32,
+    pub magic: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub modifier: F,
+}
+
+#[total]
+fn zero() -> F
+    ensures exact { result ≡ specs.zero }
+{
+    FloatCast::cast(0u32)
+}
+
+#[total]
+fn yes(n: u32) -> u32
+    ensures exact { result ≡ specs.yes n }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < n { 1 } else { 0 }
+}
+
+#[total]
+fn optional(flag: u32, n: u32) -> u32
+    ensures exact { result ≡ specs.optional flag n }
+{
+    if 0 < flag { n } else { 0 }
+}
+
+#[total]
+fn compute_kind(damage: u32, heal: u32) -> u32
+    ensures exact { result ≡ specs.kind damage heal }
+    ensures bound { result ≤ 2 }
+{
+    if 0 < damage { 2 } else { yes(heal) }
+}
+
+#[total]
+fn compute_channel(damage: u32, heal: u32, effects: u32) -> u32
+    ensures exact { result ≡ specs.channel damage heal effects }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < heal {
+        1
+    } else if damage == 0 {
+        yes(effects)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_has_effect(effects: u32) -> u32
+    ensures exact { result ≡ specs.has_effect effects }
+    ensures bound { result ≤ 1 }
+{
+    if effects == 2 { 1 } else { 0 }
+}
+
+#[total]
+fn compute_modifier(effects: u32, value: F) -> F
+    ensures exact { result ≡ specs.modifier effects value }
+{
+    if effects == 2 { value } else { zero() }
+}
+
+#[total]
+pub fn normalize(c: u32) -> u32
+    ensures exact { result ≡ specs.byte c }
+    ensures bound { result ≤ 122 }
+{
+    if c < 48 {
+        95
+    } else if c < 58 {
+        c
+    } else if c < 65 {
+        95
+    } else if c < 91 {
+        c + 32
+    } else if c < 97 {
+        95
+    } else if c < 123 {
+        c
+    } else {
+        95
+    }
+}
+
+#[total]
+pub fn rotation(rounds: &[u32]) -> u32
+    ensures exact { result ≡ specs.length_of rounds.now }
+{
+    let mut best: u32 = 0;
+    let mut nonempty: bool = false;
+    for &r in rounds {
+        nonempty = true;
+        best = best.max(r);
+    }
+    if nonempty { best } else { 1 }
+}
+
+#[total]
+pub fn first(q: u32, rounds: &[u32]) -> usize
+    ensures exact { result ≡ specs.first q 0 rounds.now }
+    ensures bound { result ≤ length rounds.now }
+{
+    let mut seen: usize = 0;
+    for &r in rounds {
+        if q == r {
+            return seen + 1;
+        }
+        seen += 1;
+    }
+    0
+}
+
+#[total]
+pub fn last(key: u32, keys: &[u32]) -> usize
+    ensures exact { result ≡ specs.last key 0 0 keys.now }
+    ensures bound { result ≤ length keys.now }
+{
+    let mut seen: usize = 0;
+    let mut found: usize = 0;
+    for &k in keys {
+        seen += 1;
+        if key == k {
+            found = seen;
+        }
+    }
+    found
+}
+
+#[total]
+pub fn slot(n: u32, turn: u32) -> u32
+    ensures exact { result ≡ specs.slot n turn }
+    ensures bound { result ≤ n }
+{
+    if n == 0 {
+        0
+    } else {
+        1 + (turn.saturating_sub(1) % n)
+    }
+}
+
+#[total]
+pub fn define(
+    damage: u32,
+    has_heal: u32,
+    heal: u32,
+    effects: u32,
+    stat: u32,
+    modifier: F,
+    duration: u32,
+) -> Definition
+    requires has_heal_bounds { has_heal ≤ 1 }
+    ensures kind { result.kind ≡ specs.kind damage (specs.optional has_heal heal) }
+    ensures offensive { result.offensive ≡ specs.yes damage }
+    ensures has_multiplier { result.has_multiplier ≡ specs.yes damage }
+    ensures multiplier { result.multiplier ≡ specs.yes damage }
+    ensures has_heal { result.has_heal ≡ has_heal }
+    ensures heal { result.heal ≡ specs.optional has_heal heal }
+    ensures channel { result.channel ≡ specs.channel damage result.heal effects }
+    ensures has_effect { result.has_effect ≡ specs.has_effect effects }
+    ensures stat { result.stat ≡ specs.optional result.has_effect stat }
+    ensures duration { result.duration ≡ specs.optional result.has_effect duration }
+    ensures modifier { result.modifier ≡ specs.modifier effects modifier }
+    ensures debuff { result.debuff ≡ specs.debuff effects modifier }
+    ensures magic { result.magic ≡ 1 }
+    ensures stamina { result.stamina ≡ 0 }
+    ensures mana { result.mana ≡ 0 }
+    ensures kind_bound { result.kind ≤ 2 }
+    ensures offensive_bound { result.offensive ≤ 1 }
+    ensures has_multiplier_bound { result.has_multiplier ≤ 1 }
+    ensures multiplier_bound { result.multiplier ≤ 1 }
+    ensures has_heal_bound { result.has_heal ≤ 1 }
+    ensures channel_bound { result.channel ≤ 1 }
+    ensures has_effect_bound { result.has_effect ≤ 1 }
+    ensures debuff_bound { result.debuff ≤ 1 }
+{
+    let heal_amount = optional(has_heal, heal);
+    let kind = compute_kind(damage, heal_amount);
+    let offensive = yes(damage);
+    let channel = compute_channel(damage, heal_amount, effects);
+    let has_effect = compute_has_effect(effects);
+    let effect_stat = optional(has_effect, stat);
+    let effect_duration = optional(has_effect, duration);
+    let effect_modifier = compute_modifier(effects, modifier);
+    let debuff = if effect_modifier < zero() { 1 } else { 0 };
+
+    Definition {
+        kind,
+        offensive,
+        has_multiplier: offensive,
+        multiplier: offensive,
+        has_heal,
+        heal: heal_amount,
+        channel,
+        has_effect,
+        stat: effect_stat,
+        duration: effect_duration,
+        debuff,
+        magic: 1,
+        stamina: 0,
+        mana: 0,
+        modifier: effect_modifier,
+    }
+}
