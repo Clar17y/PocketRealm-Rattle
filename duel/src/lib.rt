@@ -1,0 +1,493 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Action {
+    pub stamina: u32,
+    pub mana: u32,
+    pub family: u32,
+    pub offensive: u32,
+    pub magic: u32,
+    pub channel: u32,
+    pub counter: u32,
+    pub ward: u32,
+}
+
+#[derive(Drop)]
+pub struct Check {
+    pub used: u32,
+    pub hit: u32,
+}
+
+#[derive(Drop)]
+pub struct Strike {
+    pub raw: u32,
+    pub scaled: u32,
+    pub armour: u32,
+}
+
+#[derive(Drop)]
+pub struct Finish {
+    pub damage: u32,
+    pub heal: u32,
+    pub poison: u32,
+}
+
+#[derive(Drop)]
+pub struct Tick {
+    pub heal: u32,
+    pub after: u32,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> F
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn compute_stamina(k: u32) -> u32
+    ensures exact { result ≡ specs.stamina k }
+    ensures bound { result ≤ 35 }
+{
+    if k == 1 {
+        20
+    } else if k == 3 {
+        35
+    } else if k == 6 {
+        35
+    } else if k == 8 {
+        25
+    } else if k == 10 {
+        15
+    } else if k == 11 {
+        35
+    } else if k == 13 {
+        5
+    } else if k == 14 {
+        5
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_mana(k: u32) -> u32
+    ensures exact { result ≡ specs.mana k }
+    ensures bound { result ≤ 35 }
+{
+    if k == 2 {
+        15
+    } else if k == 4 {
+        30
+    } else if k == 5 {
+        20
+    } else if k == 7 {
+        35
+    } else if k == 8 {
+        10
+    } else if k == 9 {
+        30
+    } else if k == 10 {
+        10
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_factor(k: u32) -> u32
+    ensures exact { result ≡ specs.factor k }
+    ensures bound { result ≤ 20 }
+{
+    if k == 1 {
+        10
+    } else if k == 2 {
+        12
+    } else if k == 6 {
+        20
+    } else if k == 7 {
+        10
+    } else if k == 8 {
+        9
+    } else if k == 11 {
+        18
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_magic(k: u32) -> u32
+    ensures exact { result ≡ specs.magic k }
+    ensures bound { result ≤ 1 }
+{
+    if k == 2 {
+        1
+    } else if k == 7 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_channel(k: u32) -> u32
+    ensures exact { result ≡ specs.channel k }
+    ensures bound { result ≤ 1 }
+{
+    if k == 5 {
+        1
+    } else if k == 6 {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_family(k: u32) -> u32
+    ensures exact { result ≡ specs.family k }
+    ensures bound { result ≤ 2 }
+{
+    if k == 12 {
+        0
+    } else if k == 14 {
+        2
+    } else {
+        1
+    }
+}
+
+#[total]
+fn compute_offensive(k: u32) -> u32
+    ensures exact { result ≡ specs.offensive k }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < compute_factor(k) { 1 } else { 0 }
+}
+
+#[total]
+fn compute_guard(k: u32, code: u32) -> u32
+    ensures exact { result ≡ specs.guard k code }
+    ensures bound { result ≤ 1 }
+{
+    if k == code { 1 } else { 0 }
+}
+
+#[total]
+pub fn describe(k: u32) -> Action
+    ensures stamina { result.stamina ≡ specs.stamina k }
+    ensures mana { result.mana ≡ specs.mana k }
+    ensures family { result.family ≡ specs.family k }
+    ensures offensive { result.offensive ≡ specs.offensive k }
+    ensures magic { result.magic ≡ specs.magic k }
+    ensures channel { result.channel ≡ specs.channel k }
+    ensures counter { result.counter ≡ specs.guard k 3 }
+    ensures ward { result.ward ≡ specs.guard k 4 }
+    ensures stamina_bound { result.stamina ≤ 35 }
+    ensures mana_bound { result.mana ≤ 35 }
+    ensures family_bound { result.family ≤ 2 }
+    ensures offensive_bound { result.offensive ≤ 1 }
+    ensures magic_bound { result.magic ≤ 1 }
+    ensures channel_bound { result.channel ≤ 1 }
+    ensures counter_bound { result.counter ≤ 1 }
+    ensures ward_bound { result.ward ≤ 1 }
+{
+    Action {
+        stamina: compute_stamina(k),
+        mana: compute_mana(k),
+        family: compute_family(k),
+        offensive: compute_offensive(k),
+        magic: compute_magic(k),
+        channel: compute_channel(k),
+        counter: compute_guard(k, 3),
+        ward: compute_guard(k, 4),
+    }
+}
+
+#[total]
+pub fn effective(wanted: u32, exhausted: u32) -> u32
+    ensures exact { result ≡ specs.effective wanted exhausted }
+    ensures bound { result ≤ 11 }
+{
+    if 0 < exhausted {
+        0
+    } else if 11 < wanted {
+        0
+    } else {
+        wanted
+    }
+}
+
+#[total]
+pub fn ready(turn: u32, prior: u32, regen: u32) -> u32
+    requires prior_bounds { prior ≤ 100 }
+    requires regen_bounds { regen ≤ 100 }
+    ensures exact { result ≡ specs.ready turn prior regen }
+    ensures bound { result ≤ 100 }
+{
+    if turn == 1 {
+        prior
+    } else {
+        let sum: u32 = prior + regen;
+        if 100 < sum { 100 } else { sum }
+    }
+}
+
+#[total]
+pub fn unit(d: u32) -> F
+    ensures exact { result ≡ specs.unit d }
+{
+    frac(d, 1000)
+}
+
+#[total]
+fn compute_offset(span: u32, d: u32) -> u32
+    requires span_positive { 1 ≤ span }
+    ensures exact { result ≡ specs.offset span d }
+    ensures bound { result < span }
+{
+    let cap: u32 = span - 1;
+    let raw: u32 = FloatCast::cast(unit(d) * fp(span));
+    if cap < raw { cap } else { raw }
+}
+
+#[total]
+pub fn die(d: u32) -> u32
+    ensures exact { result ≡ specs.die d }
+    ensures lower { 1 ≤ result }
+    ensures upper { result ≤ 20 }
+{
+    1 + compute_offset(20, d)
+}
+
+#[total]
+pub fn lead(sa: u32, sb: u32, a: u32, b: u32) -> u32
+    ensures exact { result ≡ specs.lead sa sb a b }
+    ensures bound { result ≤ 1 }
+{
+    let left: u64 = (sa as u64) + (die(a) as u64);
+    let right: u64 = (sb as u64) + (die(b) as u64);
+    if left < right { 1 } else { 0 }
+}
+
+#[total]
+pub fn check(roll: u32, draw: u32) -> Check
+    ensures used { result.used ≡ specs.checked_draw roll }
+    ensures hit { result.hit ≡ specs.hit roll draw }
+    ensures used_bound { result.used ≤ 1 }
+    ensures hit_bound { result.hit ≤ 1 }
+{
+    let used: u32 = if roll == 1 {
+        0
+    } else if roll == 20 {
+        0
+    } else {
+        1
+    };
+    let hit: u32 = if roll == 1 {
+        0
+    } else if roll == 20 {
+        1
+    } else if draw < 500 {
+        1
+    } else {
+        0
+    };
+    Check { used, hit }
+}
+
+#[total]
+fn compute_rolled(low: u32, high: u32, draw: u32) -> u32
+    requires low_le_high { low ≤ high }
+    requires high_bounds { high ≤ 1000000 }
+    ensures exact { result ≡ specs.rolled low high draw }
+    ensures lower { low ≤ result }
+    ensures upper { result ≤ high }
+{
+    let span: u32 = high - low + 1;
+    low + compute_offset(span, draw)
+}
+
+#[total]
+fn compute_scaled(k: u32, raw: u32, multiplier: F) -> u32
+    ensures exact { result ≡ specs.scaled k raw multiplier }
+{
+    let action_factor: F = frac(compute_factor(k), 10);
+    let base: F = fp(raw) * action_factor;
+    FloatCast::cast(base * multiplier)
+}
+
+#[total]
+fn compute_armour(k: u32, physical: u32, ward: u32, fortified: u32) -> u32
+    requires physical_bounds { physical ≤ 100 }
+    requires ward_bounds { ward ≤ 130 }
+    ensures exact { result ≡ specs.armour k physical ward fortified }
+    ensures bound { result ≤ 130 }
+{
+    let bonus: u32 = if 0 < fortified { 30 } else { 0 };
+    let effective_physical: u32 = physical + bonus;
+    if compute_magic(k) == 1 {
+        ward
+    } else if k == 11 {
+        effective_physical / 2
+    } else {
+        effective_physical
+    }
+}
+
+#[total]
+pub fn strike(
+    k: u32,
+    low: u32,
+    high: u32,
+    draw: u32,
+    multiplier: F,
+    physical: u32,
+    ward: u32,
+    fortified: u32,
+) -> Strike
+    requires low_le_high { low ≤ high }
+    requires high_bounds { high ≤ 1000000 }
+    requires physical_bounds { physical ≤ 100 }
+    requires ward_bounds { ward ≤ 130 }
+    ensures raw { result.raw ≡ specs.rolled low high draw }
+    ensures scaled { result.scaled ≡ specs.scaled k result.raw multiplier }
+    ensures armour { result.armour ≡ specs.armour k physical ward fortified }
+    ensures raw_lower { low ≤ result.raw }
+    ensures raw_upper { result.raw ≤ high }
+    ensures armour_bound { result.armour ≤ 130 }
+{
+    let raw = compute_rolled(low, high, draw);
+    let scaled = compute_scaled(k, raw, multiplier);
+    let armour = compute_armour(k, physical, ward, fortified);
+    Strike { raw, scaled, armour }
+}
+
+#[total]
+fn compute_final(target_action: u32, mitigated: u32) -> u32
+    ensures exact { result ≡ specs.final target_action mitigated }
+{
+    if target_action == 0 {
+        let factor: F = fp(1) - frac(35, 100);
+        let reduced: u32 = FloatCast::cast(fp(mitigated) * factor);
+        if reduced < 1 { 1 } else { reduced }
+    } else {
+        mitigated
+    }
+}
+
+#[total]
+fn compute_heal(k: u32, hp: u32, damage: u32) -> u32
+    requires hp_bounds { hp ≤ 100 }
+    ensures exact { result ≡ specs.heal k hp damage }
+    ensures bound { result + hp ≤ 100 }
+{
+    let room: u32 = 100 - hp;
+    let amount: u32 = if k == 5 {
+        20
+    } else if k == 7 {
+        damage / 4
+    } else {
+        0
+    };
+    if room < amount { room } else { amount }
+}
+
+#[total]
+fn compute_poison(k: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.poison k damage }
+{
+    if k == 8 { 5 + damage / 5 } else { 0 }
+}
+
+#[total]
+pub fn finish(k: u32, target_action: u32, hp: u32, mitigated: u32) -> Finish
+    requires hp_bounds { hp ≤ 100 }
+    ensures damage { result.damage ≡ specs.final target_action mitigated }
+    ensures heal { result.heal ≡ specs.heal k hp result.damage }
+    ensures poison { result.poison ≡ specs.poison k result.damage }
+    ensures heal_bound { result.heal + hp ≤ 100 }
+{
+    let damage = compute_final(target_action, mitigated);
+    let heal = compute_heal(k, hp, damage);
+    let poison = compute_poison(k, damage);
+    Finish { damage, heal, poison }
+}
+
+#[total]
+pub fn refresh(remaining: u32, previous: u32, stamp: u32) -> u32
+    ensures exact { result ≡ specs.refresh remaining previous stamp }
+{
+    if remaining == 0 { stamp } else { previous }
+}
+
+#[total]
+pub fn age(rounds: u32) -> u32
+    ensures exact { result ≡ specs.age rounds }
+    ensures bound { result ≤ rounds }
+{
+    if rounds == 0 { 0 } else { rounds - 1 }
+}
+
+#[total]
+fn compute_restored(hp: u32, harm: u32, hot: u32, earlier: u32) -> u32
+    requires hp_bounds { hp ≤ 100 }
+    ensures exact { result ≡ specs.restored hp harm hot earlier }
+    ensures bound { result ≤ 8 }
+    ensures cap { hp + result ≤ 100 + harm }
+{
+    if hot == 0 {
+        0
+    } else {
+        let missing: u64 = (100 - hp) as u64;
+        let extra: u64 = if earlier == 1 { 0 } else { harm as u64 };
+        let room: u64 = missing + extra;
+        let healed: u64 = if 8 < room { 8 } else { room };
+        healed as u32
+    }
+}
+
+#[total]
+pub fn tick(hp: u32, harm: u32, hot: u32, earlier: u32) -> Tick
+    requires hp_bounds { hp ≤ 100 }
+    ensures heal { result.heal ≡ specs.restored hp harm hot earlier }
+    ensures after { result.after ≡ specs.tick hp harm result.heal }
+    ensures heal_bound { result.heal ≤ 8 }
+    ensures after_bound { result.after ≤ 100 }
+{
+    let heal = compute_restored(hp, harm, hot, earlier);
+    let total: u32 = hp + heal;
+    let after: u32 = if total < harm { 0 } else { total - harm };
+    Tick { heal, after }
+}
+
+#[total]
+pub fn outcome(a: u32, b: u32, turn: u32) -> u32
+    ensures exact { result ≡ specs.outcome a b turn }
+    ensures bound { result ≤ 3 }
+{
+    if a == 0 {
+        if b == 0 { 3 } else { 2 }
+    } else if b == 0 {
+        1
+    } else if turn < 100 {
+        0
+    } else {
+        3
+    }
+}

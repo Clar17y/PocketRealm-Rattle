@@ -33,6 +33,8 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Virtual wheel](roulette/README.md) | The game stores `12.9` and interprets it as 12. A rejected placement can also trigger settlement of the prior round. [Report](roulette/results/REPORT.md) |
 | [Signed time and valid amounts](accrual/README.md) | A timestamp one millisecond ahead can yield −2 Champion turns. A mock refund then proposed −1. [Report](accrual/results/REPORT.md) |
 | [Expedition generation](expedition/README.md) | Copying boss state through JSON changes the phase sequence at quarter HP. Only tier one has a theme in the pinned game. [Report](expedition/results/REPORT.md) |
+| [World boss rounds](boss/README.md) | A verified potion rule failed 183 rounds. A corrected rule matched the unchanged grid. At a damage tie, historical row order changed kill credit. [Report](boss/results/REPORT.md) |
+| [Complete duels](duel/README.md) | A fighter can pay for an action that never executes. The order of poison and healing can reverse the winner. [Battle traces and timings](duel/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

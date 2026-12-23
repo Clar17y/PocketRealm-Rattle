@@ -1,0 +1,26 @@
+{
+  "initial_kernel_commit": "4db6380b72dee62ca845ecbc0225da6d544b21fa",
+  "corrected_kernel_commit": "f9ea0290ab7f90031483678d13a5c5a2b475bf3d",
+  "v1_library_s": 21.74,
+  "v1_tests_s": 19.72,
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 274.508,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 171.061,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 516.271,
+  "route_worker_model": "gemini-4-hydrogen-medium",
+  "route_worker_wall_s": 126.516,
+  "library_s": 21.58,
+  "tests_s": 19.63,
+  "link_s": 20.68,
+  "link_peak_kib": 1406916,
+  "action_us": {
+    "library_theorem": 3575474,
+    "test_theorem": 5534987,
+    "replay_theorem": 7389671,
+    "verdict": 5484330
+  },
+  "kernel_sha256": "9003932e215e1861a1431fc76ad8b41dcaa3e86772a5931978ee7f24b4a68279",
+  "binary_sha256": "0d33518181031dfcd668a963f47b39d3eb2ad34fe51e87b426678422c9a64303"
+}

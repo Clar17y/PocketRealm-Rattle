@@ -1,0 +1,974 @@
+//! Linked checked replay and benchmark adapter for a full world boss round.
+use actions::{choose, resource};
+use boss::{after, attack, buffs, close, describe, finish, reply, F};
+use core::num::casts::FloatCast;
+use damage::strike;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use support::{heal, lowest, select};
+use threat::{priority, transition, winner};
+
+const BENCH_ROUNDS: usize = 24_000;
+const MAX_ACTORS: usize = 8;
+const MAX_ROUND: u32 = 1_000_000;
+const MAX_BOSS_HP: u32 = 10_000;
+const MAX_BOSS_CODE: u32 = 8;
+const MAX_BOSS_RAW: u32 = 100;
+const MAX_HP: u32 = 1_000;
+const MAX_POOL: u32 = 100;
+const MAX_CHOICE: u32 = 13;
+const MAX_DEFENCE: u32 = 200;
+const MAX_THREAT_HALF: u32 = 1_000_000_000;
+const MAX_TIMER: u32 = 3;
+const MAX_DIE: u32 = 20;
+const MAX_ATTACK_RAW: u32 = 1_000;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+
+#[derive(Drop)]
+struct Actor {
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+    choice: u32,
+    physical_def: u32,
+    magic_def: u32,
+    player_magic: u32,
+    manual: usize,
+    threat_half: u32,
+    timer: u32,
+    die: u32,
+    hit_draw: F,
+    attack_raw: u32,
+    crit: u32,
+    ghost valid: {
+        (hp ≤ 1000)
+            × (stamina ≤ 100)
+            × (mana ≤ 100)
+            × (choice ≤ 13)
+            × (physical_def ≤ 200)
+            × (magic_def ≤ 200)
+            × (player_magic ≤ 1)
+            × (manual ≤ 9)
+            × (threat_half ≤ 1000000000)
+            × (timer ≤ 3)
+            × (1 ≤ die)
+            × (die ≤ 20)
+            × (1 ≤ attack_raw)
+            × (attack_raw ≤ 1000)
+            × (crit ≤ 1)
+    },
+}
+
+#[derive(Drop)]
+struct Round {
+    start: usize,
+    len: usize,
+    round: u32,
+    boss_hp: u32,
+    boss_code: u32,
+    boss_raw: u32,
+    ghost valid: {
+        (1 ≤ len)
+            × (len ≤ 8)
+            × (1 ≤ round)
+            × (round ≤ 1000000)
+            × (1 ≤ boss_hp)
+            × (boss_hp ≤ 10000)
+            × (boss_code ≤ 8)
+            × (1 ≤ boss_raw)
+            × (boss_raw ≤ 100)
+    },
+}
+
+#[derive(Drop)]
+struct RoundOut {
+    n: usize,
+    boss_hp_after: u32,
+    boss_defeated: u32,
+    all_dead: u32,
+    target_count: u32,
+    die_calls: u32,
+    hit_calls: u32,
+    player_damage_calls: u32,
+    critical_calls: u32,
+    boss_damage_calls: u32,
+}
+
+#[derive(Drop)]
+struct ActorOut {
+    action: u32,
+    exhausted: u32,
+    hit: u32,
+    critical: u32,
+    damage_dealt: u32,
+    healing_done: u32,
+    damage_taken: u32,
+    damage_absorbed: u32,
+    hp_after: u32,
+    stamina_after: u32,
+    mana_after: u32,
+    next_round: u64,
+    dead: u32,
+    threat_half_after: u64,
+    taunt_timer_after: u32,
+    targeted: u32,
+    added_effects: u32,
+    added_defence: u32,
+}
+
+#[derive(Drop)]
+struct Scratch {
+    defined: [u32; 8],
+    offensive: [u32; 8],
+    heal_kind: [u32; 8],
+    taunt_dur: [u32; 8],
+    stamina_cost: [u32; 8],
+    mana_cost: [u32; 8],
+    heal_rate: [F; 8],
+    hps: [u32; 8],
+    scores: [u64; 8],
+}
+
+#[derive(Drop)]
+struct ActionPick {
+    actual: u32,
+    exhausted: u32,
+    defined: u32,
+}
+
+#[derive(Drop)]
+struct SingleAttack {
+    checked_draw: u32,
+    hit: u32,
+    critical: u32,
+    damage: u32,
+    ghost valid: { (checked_draw ≤ 1) × (hit ≤ 1) × (critical ≤ 1) },
+}
+
+#[derive(Drop)]
+struct AttackSummary {
+    boss_hp: u32,
+    die_calls: u32,
+    hit_calls: u32,
+    damage_calls: u32,
+    critical_calls: u32,
+}
+
+#[derive(Drop)]
+struct ReplyStep {
+    target: u32,
+    used: u32,
+    hp_after: u32,
+    ghost valid: { (target ≤ 1) × (used ≤ 1) },
+}
+
+#[derive(Drop)]
+struct ReplySummary {
+    boss_hp_after: u32,
+    target_count: u32,
+    boss_damage_calls: u32,
+}
+
+fn sentinel_round_out() -> RoundOut {
+    RoundOut {
+        n: usize::MAX,
+        boss_hp_after: u32::MAX,
+        boss_defeated: u32::MAX,
+        all_dead: u32::MAX,
+        target_count: u32::MAX,
+        die_calls: u32::MAX,
+        hit_calls: u32::MAX,
+        player_damage_calls: u32::MAX,
+        critical_calls: u32::MAX,
+        boss_damage_calls: u32::MAX,
+    }
+}
+
+fn sentinel_actor_out() -> ActorOut {
+    ActorOut {
+        action: u32::MAX,
+        exhausted: u32::MAX,
+        hit: u32::MAX,
+        critical: u32::MAX,
+        damage_dealt: u32::MAX,
+        healing_done: u32::MAX,
+        damage_taken: u32::MAX,
+        damage_absorbed: u32::MAX,
+        hp_after: u32::MAX,
+        stamina_after: u32::MAX,
+        mana_after: u32::MAX,
+        next_round: u64::MAX,
+        dead: u32::MAX,
+        threat_half_after: u64::MAX,
+        taunt_timer_after: u32::MAX,
+        targeted: u32::MAX,
+        added_effects: u32::MAX,
+        added_defence: u32::MAX,
+    }
+}
+
+fn sentinel_scratch() -> Scratch {
+    let z = F::new(0.0);
+    Scratch {
+        defined: [u32::MAX; 8],
+        offensive: [u32::MAX; 8],
+        heal_kind: [u32::MAX; 8],
+        taunt_dur: [u32::MAX; 8],
+        stamina_cost: [u32::MAX; 8],
+        mana_cost: [u32::MAX; 8],
+        heal_rate: [z, z, z, z, z, z, z, z],
+        hps: [u32::MAX; 8],
+        scores: [u64::MAX; 8],
+    }
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn bounded_u32(text: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let n = text.parse::<u32>().unwrap();
+    assert!(n <= max);
+    n
+}
+
+fn range_u32(text: &str, min: u32, max: u32) -> u32
+    ensures { (min ≤ result) × (result ≤ max) }
+{
+    let n = text.parse::<u32>().unwrap();
+    assert!(n >= min && n <= max);
+    n
+}
+
+fn parse_unit(text: &str) -> F {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    assert!(bits < ONE_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_round(id: usize, line: &str, actors: &mut Vec<Actor>) -> Round {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let len = range_u32(fields.next().unwrap(), 1, MAX_ACTORS as u32) as usize;
+    let round = range_u32(fields.next().unwrap(), 1, MAX_ROUND);
+    let boss_hp = range_u32(fields.next().unwrap(), 1, MAX_BOSS_HP);
+    let boss_code = bounded_u32(fields.next().unwrap(), MAX_BOSS_CODE);
+    let boss_raw = range_u32(fields.next().unwrap(), 1, MAX_BOSS_RAW);
+
+    let start = actors.len();
+    assert!(len <= usize::MAX - start);
+
+    for _ in 0..len {
+        let hp = bounded_u32(fields.next().unwrap(), MAX_HP);
+        let stamina = bounded_u32(fields.next().unwrap(), MAX_POOL);
+        let mana = bounded_u32(fields.next().unwrap(), MAX_POOL);
+        let choice = bounded_u32(fields.next().unwrap(), MAX_CHOICE);
+        let physical_def = bounded_u32(fields.next().unwrap(), MAX_DEFENCE);
+        let magic_def = bounded_u32(fields.next().unwrap(), MAX_DEFENCE);
+        let player_magic = bounded_u32(fields.next().unwrap(), 1);
+        let manual = fields.next().unwrap().parse::<usize>().unwrap();
+        assert!(manual <= len + 1);
+        let threat_half = bounded_u32(fields.next().unwrap(), MAX_THREAT_HALF);
+        let timer = bounded_u32(fields.next().unwrap(), MAX_TIMER);
+        let die = range_u32(fields.next().unwrap(), 1, MAX_DIE);
+        let hit_draw = parse_unit(fields.next().unwrap());
+        let attack_raw = range_u32(fields.next().unwrap(), 1, MAX_ATTACK_RAW);
+        let crit = bounded_u32(fields.next().unwrap(), 1);
+
+        actors.push(Actor {
+            hp,
+            stamina,
+            mana,
+            choice,
+            physical_def,
+            magic_def,
+            player_magic,
+            manual,
+            threat_half,
+            timer,
+            die,
+            hit_draw,
+            attack_raw,
+            crit,
+        });
+    }
+    assert!(fields.next().is_none());
+
+    Round {
+        start,
+        len,
+        round,
+        boss_hp,
+        boss_code,
+        boss_raw,
+    }
+}
+
+fn pick_action(round: u32, actor: &Actor) -> ActionPick
+    requires { 1 ≤ round }
+{
+    if actor.hp > 0 {
+        let orig = describe(actor.choice);
+        let ch = choose(
+            round,
+            1,
+            0,
+            0,
+            0,
+            0,
+            actor.stamina,
+            actor.mana,
+            orig.family,
+            orig.stamina,
+            orig.mana,
+            0,
+            0,
+            0,
+        );
+        if ch.exhausted == 1 {
+            ActionPick { actual: 0, exhausted: 1, defined: 1 }
+        } else {
+            ActionPick { actual: actor.choice, exhausted: 0, defined: 1 }
+        }
+    } else {
+        ActionPick { actual: 0, exhausted: 0, defined: 0 }
+    }
+}
+
+fn phase_actions(
+    round: u32,
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &mut Scratch,
+) -> u32
+    requires { 1 ≤ round }
+    ensures { result ≤ 8 }
+{
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len);
+    let mut rallies: u32 = 0;
+
+    for i in 0..len {
+        let a = &actors[i];
+        let pick = pick_action(round, a);
+        let desc = describe(pick.actual);
+        scratch.defined[i] = pick.defined;
+        scratch.offensive[i] = desc.offensive;
+        scratch.heal_kind[i] = desc.heal;
+        scratch.taunt_dur[i] = desc.taunt;
+        scratch.stamina_cost[i] = desc.stamina;
+        scratch.mana_cost[i] = desc.mana;
+        scratch.heal_rate[i] = desc.rate;
+        scratch.hps[i] = a.hp;
+        scratch.scores[i] = 0;
+
+        if pick.actual == 10 {
+            assert!(rallies < 8);
+            rallies += 1;
+        }
+
+        out[i] = ActorOut {
+            action: pick.actual,
+            exhausted: pick.exhausted,
+            hit: 0,
+            critical: 0,
+            damage_dealt: 0,
+            healing_done: 0,
+            damage_taken: 0,
+            damage_absorbed: 0,
+            hp_after: a.hp,
+            stamina_after: 0,
+            mana_after: 0,
+            next_round: 0,
+            dead: 0,
+            threat_half_after: 0,
+            taunt_timer_after: 0,
+            targeted: 0,
+            added_effects: 0,
+            added_defence: 0,
+        };
+    }
+
+    assert!(rallies <= 8);
+    rallies
+}
+
+fn resolve_player_attack(action: u32, player_magic: u32, tape: &Actor) -> SingleAttack {
+    let atk = attack(
+        action,
+        player_magic,
+        tape.die,
+        tape.hit_draw,
+        tape.attack_raw,
+        tape.crit,
+    );
+    if atk.hit == 1 {
+        assert!(atk.scaled <= 1_000_000);
+        let zero = F::new(0.0);
+        let crit_draw = if atk.critical == 1 { zero } else { F::new(0.5) };
+        let defence: F = FloatCast::cast(atk.armor);
+        let st = strike(
+            atk.scaled,
+            atk.scaled,
+            0,
+            0,
+            0,
+            defence,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            crit_draw,
+        );
+        SingleAttack {
+            checked_draw: atk.checked_draw,
+            hit: 1,
+            critical: atk.critical,
+            damage: st.damage,
+        }
+    } else {
+        SingleAttack {
+            checked_draw: atk.checked_draw,
+            hit: 0,
+            critical: 0,
+            damage: 0,
+        }
+    }
+}
+
+fn phase_attacks(
+    initial_boss_hp: u32,
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &Scratch,
+) -> AttackSummary {
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len);
+    let mut boss_hp = initial_boss_hp;
+    let mut ordinal: usize = 0;
+    let mut die_calls: u32 = 0;
+    let mut hit_calls: u32 = 0;
+    let mut damage_calls: u32 = 0;
+    let mut critical_calls: u32 = 0;
+
+    for i in 0..len {
+        if scratch.offensive[i] == 1 {
+            assert!(ordinal < len);
+            let res = resolve_player_attack(out[i].action, actors[i].player_magic, &actors[ordinal]);
+            ordinal += 1;
+            assert!(die_calls < 8 && hit_calls < 8 && damage_calls < 8 && critical_calls < 8);
+            die_calls += 1;
+            hit_calls += res.checked_draw;
+            if res.hit == 1 {
+                damage_calls += 1;
+                critical_calls += 1;
+                out[i].hit = 1;
+                out[i].critical = res.critical;
+                out[i].damage_dealt = res.damage;
+                boss_hp = after(boss_hp, res.damage);
+            }
+        }
+    }
+
+    AttackSummary {
+        boss_hp,
+        die_calls,
+        hit_calls,
+        damage_calls,
+        critical_calls,
+    }
+}
+
+fn step_heal(
+    i: usize,
+    actors: &[Actor],
+    scratch: &mut Scratch,
+    out: &mut ActorOut,
+) {
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && i < len);
+    let kind = scratch.heal_kind[i];
+    let supportive = if kind > 0 { 1u32 } else { 0u32 };
+    let caster = i + 1;
+    let caster_hp = scratch.hps[i];
+    let need_ally = caster_hp > 0 && supportive == 1 && kind == 2;
+    let manual_raw = actors[i].manual;
+    let manual = if need_ally && manual_raw > 0 && manual_raw <= len && scratch.hps[manual_raw - 1] > 0 {
+        manual_raw
+    } else {
+        0
+    };
+    let lowest_index = if need_ally && manual == 0 {
+        lowest(caster, &scratch.hps[0..len])
+    } else {
+        0
+    };
+    let sel = select(caster_hp, supportive, kind, caster, manual, lowest_index);
+    if sel.target == 0 {
+        return;
+    }
+    assert!(sel.target <= len);
+    let target_idx = sel.target - 1;
+    let h = heal(
+        1000,
+        0,
+        scratch.heal_rate[i],
+        scratch.hps[target_idx],
+        1000,
+        0,
+        0,
+    );
+    scratch.hps[target_idx] = h.after;
+    out.healing_done = h.gain;
+}
+
+fn phase_support(
+    rallies: u32,
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &mut Scratch,
+) {
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len && rallies <= 8);
+
+    for i in 0..len {
+        step_heal(i, actors, scratch, &mut out[i]);
+    }
+
+    for i in 0..len {
+        let b = buffs(out[i].action, rallies, scratch.hps[i]);
+        out[i].added_effects = b.count;
+        out[i].added_defence = b.bonus;
+    }
+}
+
+fn phase_threat(
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &mut Scratch,
+) -> usize {
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len);
+
+    for i in 0..len {
+        let t_action: u32;
+        let t_amount: u32;
+        if scratch.taunt_dur[i] > 0 {
+            t_action = 3;
+            t_amount = scratch.taunt_dur[i];
+        } else if out[i].damage_dealt > 0 {
+            t_action = 1;
+            t_amount = out[i].damage_dealt;
+        } else if out[i].healing_done > 0 {
+            t_action = 2;
+            t_amount = out[i].healing_done;
+        } else {
+            t_action = 0;
+            t_amount = 0;
+        }
+        let step = transition(actors[i].threat_half, actors[i].timer, 1, t_action, t_amount);
+        let alive = if scratch.hps[i] > 0 { 1u32 } else { 0u32 };
+        scratch.scores[i] = priority(step.updated, step.duration, alive);
+        out[i].threat_half_after = step.ticked;
+        out[i].taunt_timer_after = step.left;
+    }
+
+    winner(&scratch.scores[0..len])
+}
+
+fn step_reply_actor(
+    boss_hp: u32,
+    boss_code: u32,
+    boss_raw: u32,
+    holder: u32,
+    actor: &Actor,
+    hp: u32,
+    out: &mut ActorOut,
+) -> ReplyStep
+    requires { (holder ≤ 1) × (boss_raw ≤ 100) }
+{
+    assert!(out.added_defence <= 150);
+    let rep = reply(
+        boss_hp,
+        boss_code,
+        out.action,
+        hp,
+        holder,
+        boss_raw,
+        actor.physical_def,
+        actor.magic_def,
+        out.added_defence,
+    );
+    let mitigated = if rep.used == 1 {
+        let zero = F::new(0.0);
+        let defence: F = FloatCast::cast(rep.defence);
+        let st = strike(
+            rep.scaled,
+            rep.scaled,
+            0,
+            0,
+            0,
+            defence,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+            zero,
+        );
+        st.normal
+    } else {
+        0
+    };
+    let fin = finish(rep.used, out.action, hp, mitigated, holder);
+    out.targeted = rep.target;
+    out.damage_taken = fin.taken;
+    out.damage_absorbed = fin.absorbed;
+    out.hp_after = fin.after;
+    ReplyStep {
+        target: rep.target,
+        used: rep.used,
+        hp_after: fin.after,
+    }
+}
+
+fn phase_reply(
+    boss_hp: u32,
+    boss_code: u32,
+    boss_raw: u32,
+    holder_slot: usize,
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &mut Scratch,
+) -> ReplySummary
+    requires { (boss_hp ≤ 10000) × (boss_raw ≤ 100) }
+{
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len);
+    let mut target_count: u32 = 0;
+    let mut boss_damage_calls: u32 = 0;
+
+    for i in 0..len {
+        let holder = if holder_slot == i + 1 { 1u32 } else { 0u32 };
+        let step = step_reply_actor(
+            boss_hp,
+            boss_code,
+            boss_raw,
+            holder,
+            &actors[i],
+            scratch.hps[i],
+            &mut out[i],
+        );
+        scratch.hps[i] = step.hp_after;
+        assert!(target_count < 8 && boss_damage_calls < 8);
+        target_count += step.target;
+        boss_damage_calls += step.used;
+    }
+
+    let boss_hp_after = close(boss_code, boss_hp);
+    ReplySummary {
+        boss_hp_after,
+        target_count,
+        boss_damage_calls,
+    }
+}
+
+fn phase_resources(
+    round: u32,
+    actors: &[Actor],
+    out: &mut [ActorOut],
+    scratch: &Scratch,
+) -> u32 {
+    let len = actors.len();
+    assert!(len >= 1 && len <= MAX_ACTORS && out.len() == len);
+    let stamina_regen: F = FloatCast::cast(10u32);
+    let mana_regen: F = FloatCast::cast(5u32);
+    let mut any_alive: u32 = 0;
+
+    for i in 0..len {
+        let a = &actors[i];
+        let exhausted = out[i].exhausted;
+        assert!(exhausted <= 1);
+        let stam = resource(
+            a.stamina,
+            100,
+            scratch.stamina_cost[i],
+            stamina_regen,
+            scratch.defined[i],
+            exhausted,
+            0,
+            round,
+        );
+        let man = resource(
+            a.mana,
+            100,
+            scratch.mana_cost[i],
+            mana_regen,
+            scratch.defined[i],
+            exhausted,
+            0,
+            round,
+        );
+        let stamina_after: u32 = FloatCast::cast(stam.value);
+        let mana_after: u32 = FloatCast::cast(man.value);
+        let hp_after = scratch.hps[i];
+        let dead = if hp_after == 0 { 1u32 } else { 0u32 };
+        if hp_after > 0 {
+            any_alive = 1;
+        }
+        out[i].hp_after = hp_after;
+        out[i].stamina_after = stamina_after;
+        out[i].mana_after = mana_after;
+        out[i].next_round = stam.next;
+        out[i].dead = dead;
+    }
+
+    if any_alive == 0 { 1u32 } else { 0u32 }
+}
+
+fn simulate_round(
+    req: &Round,
+    actors: &[Actor],
+    header: &mut RoundOut,
+    outputs: &mut [ActorOut],
+    scratch: &mut Scratch,
+) {
+    let start = req.start;
+    let len = req.len;
+    assert!(len >= 1 && len <= MAX_ACTORS);
+    assert!(start <= actors.len() && len <= actors.len() - start);
+    assert!(start <= outputs.len() && len <= outputs.len() - start);
+
+    let end = start + len;
+    let group_actors = &actors[start..end];
+    let group_out = &mut outputs[start..end];
+
+    let rallies = phase_actions(req.round, group_actors, group_out, scratch);
+    let atk = phase_attacks(req.boss_hp, group_actors, group_out, scratch);
+    assert!(atk.boss_hp <= MAX_BOSS_HP);
+    let boss_defeated = if atk.boss_hp == 0 { 1u32 } else { 0u32 };
+
+    phase_support(rallies, group_actors, group_out, scratch);
+    let holder_slot = phase_threat(group_actors, group_out, scratch);
+    let rep = phase_reply(
+        atk.boss_hp,
+        req.boss_code,
+        req.boss_raw,
+        holder_slot,
+        group_actors,
+        group_out,
+        scratch,
+    );
+    let all_dead = phase_resources(req.round, group_actors, group_out, scratch);
+
+    *header = RoundOut {
+        n: len,
+        boss_hp_after: rep.boss_hp_after,
+        boss_defeated,
+        all_dead,
+        target_count: rep.target_count,
+        die_calls: atk.die_calls,
+        hit_calls: atk.hit_calls,
+        player_damage_calls: atk.damage_calls,
+        critical_calls: atk.critical_calls,
+        boss_damage_calls: rep.boss_damage_calls,
+    };
+}
+
+fn write_round<W: Write>(
+    out: &mut W,
+    id: usize,
+    req: &Round,
+    header: &RoundOut,
+    outputs: &[ActorOut],
+) -> io::Result<()> {
+    let start = req.start;
+    let len = req.len;
+    assert!(len >= 1 && len <= MAX_ACTORS);
+    assert!(start <= outputs.len() && len <= outputs.len() - start);
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        header.n,
+        header.boss_hp_after,
+        header.boss_defeated,
+        header.all_dead,
+        header.target_count,
+        header.die_calls,
+        header.hit_calls,
+        header.player_damage_calls,
+        header.critical_calls,
+        header.boss_damage_calls,
+    )?;
+    for row in &outputs[start..start + len] {
+        write!(
+            out,
+            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            row.action,
+            row.exhausted,
+            row.hit,
+            row.critical,
+            row.damage_dealt,
+            row.healing_done,
+            row.damage_taken,
+            row.damage_absorbed,
+            row.hp_after,
+            row.stamina_after,
+            row.mana_after,
+            row.next_round,
+            row.dead,
+            row.threat_half_after,
+            row.taunt_timer_after,
+            row.targeted,
+            row.added_effects,
+            row.added_defence,
+        )?;
+    }
+    writeln!(out)
+}
+
+fn batch(
+    rounds: &[Round],
+    actors: &[Actor],
+    headers: &mut [RoundOut],
+    outputs: &mut [ActorOut],
+    scratch: &mut Scratch,
+) {
+    assert!(rounds.len() == headers.len());
+    for i in 0..rounds.len() {
+        simulate_round(&rounds[i], actors, &mut headers[i], outputs, scratch);
+    }
+}
+
+fn checksum(headers: &[RoundOut], outputs: &[ActorOut]) -> u64 {
+    let mut sum = 0u64;
+    for h in headers {
+        sum = sum
+            .wrapping_add(h.n as u64)
+            .wrapping_add(h.boss_hp_after as u64)
+            .wrapping_add(h.boss_defeated as u64)
+            .wrapping_add(h.all_dead as u64)
+            .wrapping_add(h.target_count as u64)
+            .wrapping_add(h.die_calls as u64)
+            .wrapping_add(h.hit_calls as u64)
+            .wrapping_add(h.player_damage_calls as u64)
+            .wrapping_add(h.critical_calls as u64)
+            .wrapping_add(h.boss_damage_calls as u64);
+    }
+    for o in outputs {
+        sum = sum
+            .wrapping_add(o.action as u64)
+            .wrapping_add(o.exhausted as u64)
+            .wrapping_add(o.hit as u64)
+            .wrapping_add(o.critical as u64)
+            .wrapping_add(o.damage_dealt as u64)
+            .wrapping_add(o.healing_done as u64)
+            .wrapping_add(o.damage_taken as u64)
+            .wrapping_add(o.damage_absorbed as u64)
+            .wrapping_add(o.hp_after as u64)
+            .wrapping_add(o.stamina_after as u64)
+            .wrapping_add(o.mana_after as u64)
+            .wrapping_add(o.next_round)
+            .wrapping_add(o.dead as u64)
+            .wrapping_add(o.threat_half_after)
+            .wrapping_add(o.taunt_timer_after as u64)
+            .wrapping_add(o.targeted as u64)
+            .wrapping_add(o.added_effects as u64)
+            .wrapping_add(o.added_defence as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut actors = Vec::with_capacity(MAX_ACTORS);
+    let mut outputs = Vec::with_capacity(MAX_ACTORS);
+    for _ in 0..MAX_ACTORS {
+        outputs.push(sentinel_actor_out());
+    }
+    let mut header = sentinel_round_out();
+    let mut scratch = sentinel_scratch();
+
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        actors.clear();
+        let req = parse_round(id, &line?, &mut actors);
+        simulate_round(&req, &actors, &mut header, &mut outputs, &mut scratch);
+        write_round(&mut out, id, &req, &header, &outputs)?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rounds = Vec::with_capacity(BENCH_ROUNDS);
+    let mut actors = Vec::with_capacity(BENCH_ROUNDS * MAX_ACTORS);
+
+    for (i, line) in BufReader::new(File::open("round.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_ROUNDS);
+        rounds.push(parse_round(id, &line?, &mut actors));
+    }
+    assert!(rounds.len() == BENCH_ROUNDS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut headers = Vec::with_capacity(rounds.len());
+    for _ in 0..rounds.len() {
+        headers.push(sentinel_round_out());
+    }
+    let mut outputs = Vec::with_capacity(actors.len());
+    for _ in 0..actors.len() {
+        outputs.push(sentinel_actor_out());
+    }
+    let mut scratch = sentinel_scratch();
+
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rounds, &actors, &mut headers, &mut outputs, &mut scratch);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&headers, &outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("round.rattle.tsv")?);
+                assert!(rounds.len() == headers.len());
+                for i in 0..rounds.len() {
+                    write_round(&mut out, i.wrapping_add(1), &rounds[i], &headers[i], &outputs)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "round" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected round or bench"),
+    }
+}
