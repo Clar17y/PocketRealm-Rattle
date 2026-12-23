@@ -1,0 +1,420 @@
+//! Checked complete world-boss round transition for a party of 1..=8 participants.
+//!
+//! Public API:
+//! - `Player = (u32, u32, u32, u32, u32, u32, u32, usize, u32, u32)`
+//!   (hp, stamina, mana, desired_action, phys_def, magic_def, magic_style, manual_heal, half_threat, taunt_timer)
+//! - `Roll = (u32, boss::F, u32, u32)`
+//!   (die, hit_draw, raw_damage, crit_bit)
+//! - `Actor = (Player, Roll)`
+//! - `First = (u32, u32, u32, u32, u32, u32)`
+//!   (action, exhausted, hit, critical, dealt, healed)
+//! - `Second = (u32, u32, u32, u32, u32, u64)`
+//!   (taken, absorbed, closing_hp, stamina, mana, next_turn)
+//! - `Third = (u32, u64, u32, u32, u32, u32)`
+//!   (dead, half_threat_after_expiry, remaining_timer, targeted, effect_count, added_defence)
+//! - `Row = (First, Second, Third)`
+//! - `Header = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32)`
+//!   (party_size, closing_boss_hp, defeated, all_dead, targets, die_calls, hit_calls, outgoing_damage_calls, critical_calls, reply_damage_calls)
+//! - `pub fn complete(turn: u32, boss_hp: u32, code: u32, raw: u32, actors: &[Actor], rows: &mut [Row]) -> Header`
+
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.damage.specs as D };
+
+#[cfg(test)]
+mod tests;
+
+pub type Player = (u32, u32, u32, u32, u32, u32, u32, usize, u32, u32);
+pub type Roll = (u32, boss::F, u32, u32);
+pub type Actor = (Player, Roll);
+
+pub type First = (u32, u32, u32, u32, u32, u32);
+pub type Second = (u32, u32, u32, u32, u32, u64);
+pub type Third = (u32, u64, u32, u32, u32, u32);
+pub type Row = (First, Second, Third);
+
+pub type Header = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
+
+type Outgoing = (u32, u32, u32, u32, u32);
+type Ready = (First, u32, u64, u32, u32, u32);
+type ReplyCtx = (u32, u32, u32, u32, usize);
+
+#[total]
+fn fp(n: u32) -> boss::F
+    ensures exact { result ≡ D.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn resolve(p: Player) -> (u32, u32)
+    ensures exact { result ≡ specs.resolve p }
+    ensures exhausted_bound { result.1 ≤ 1 }
+{
+    let k = p.3;
+    let act = boss::describe(k);
+    let choice = actions::choose(
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        p.1,
+        p.2,
+        act.family,
+        act.stamina,
+        act.mana,
+        0,
+        0,
+        0,
+    );
+    if p.0 == 0 {
+        (0, 0)
+    } else if choice.exhausted == 1 {
+        (0, choice.exhausted)
+    } else {
+        (k, choice.exhausted)
+    }
+}
+
+#[total]
+fn damage_of(raw: u32, recorded: u32, armour: u32) -> u32
+    ensures exact { result ≡ specs.damage raw recorded armour }
+    ensures min_one { 1 ≤ result }
+{
+    let draw: boss::F = if recorded == 1 {
+        fp(0)
+    } else {
+        fp(1) / fp(2)
+    };
+    damage::mitigate_scaled(raw, armour, draw)
+}
+
+#[total]
+fn attack_of(k: u32, magic: u32, roll: Roll) -> (u32, u32, u32, u32, u32)
+    ensures exact { result ≡ specs.attack k magic roll }
+    ensures die_bound { result.0 ≤ 1 }
+    ensures draw_bound { result.1 ≤ result.0 }
+    ensures hit_bound { result.2 ≤ result.0 }
+    ensures crit_bound { result.3 ≤ result.2 }
+{
+    let act = boss::describe(k);
+    if act.offensive == 0 {
+        (0, 0, 0, 0, 0)
+    } else {
+        let strike = boss::attack(k, magic, roll.0, roll.1, roll.2, roll.3.min(1));
+        let dealt = if strike.hit == 0 {
+            0
+        } else {
+            damage_of(strike.scaled, strike.critical, strike.armor)
+        };
+        (1, strike.checked_draw, strike.hit, strike.critical, dealt)
+    }
+}
+
+#[total]
+fn healer_of(p: Player, k: u32) -> healing::Actor
+    ensures exact { result ≡ specs.healer p k }
+{
+    let act = boss::describe(k);
+    let kind = act.heal;
+    let supportive: u32 = if 0 < kind { 1 } else { 0 };
+    (p.0, 1000, supportive, kind, p.7, 0, act.rate, 0, 0, 0, 0, 0)
+}
+
+#[total]
+fn opening_pass(
+    boss_hp: u32,
+    ordinal: usize,
+    all: &[Actor],
+    rest: &[Actor],
+    outs: &mut [Outgoing],
+    healers: &mut [healing::Actor],
+) -> (u32, u32, u32, u32, u32)
+    requires len_bound { length all.now ≤ 8 }
+    requires ordinal_bound { ordinal + length rest.now ≤ length all.now }
+    requires outs_len { length outs.old ≡ length rest.now }
+    requires healers_len { length healers.old ≡ length rest.now }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, result.4, outs.new, healers.new)
+            ≡ specs.opening boss_hp ordinal all.now rest.now
+    }
+    ensures boss_bound { result.0 ≤ boss_hp }
+    ensures rallies_bound { result.1 ≤ length rest.now }
+    ensures die_bound { result.2 ≤ length rest.now }
+    ensures draw_bound { result.3 ≤ result.2 }
+    ensures hit_bound { result.4 ≤ result.2 }
+    ensures outs_len_out { length outs.new ≡ length rest.now }
+    ensures healers_len_out { length healers.new ≡ length rest.now }
+{
+    match (rest, outs, healers) {
+        ([a, tail_actors @ ..], [out_slot, tail_outs @ ..], [heal_slot, tail_healers @ ..]) => {
+            let choice = resolve(a.0);
+            let k = choice.0;
+            let tape = all[ordinal];
+            let strike = attack_of(k, a.0.6, tape.1);
+            *out_slot = (k, choice.1, strike.2, strike.3, strike.4);
+            *heal_slot = healer_of(a.0, k);
+            let rally: u32 = if k == 10 { 1 } else { 0 };
+            let next_boss = boss::after(boss_hp, strike.4);
+            let next_ord = ordinal + (strike.0 as usize);
+            let tail = opening_pass(
+                next_boss,
+                next_ord,
+                all,
+                tail_actors,
+                tail_outs,
+                tail_healers,
+            );
+            (
+                tail.0,
+                rally + tail.1,
+                strike.0 + tail.2,
+                strike.1 + tail.3,
+                strike.2 + tail.4,
+            )
+        }
+        _ => (boss_hp, 0, 0, 0, 0),
+    }
+}
+
+#[total]
+fn threat_of(p: Player, out: Outgoing, gain: u32) -> (u64, u32)
+    ensures exact { result ≡ specs.threat p out gain }
+    ensures updated_bound { result.0 < 17179869184 }
+{
+    let act = boss::describe(out.0);
+    let duration = act.taunt;
+    let command: u32 = if 0 < duration {
+        3
+    } else if act.offensive == 1 {
+        1
+    } else if 0 < act.heal {
+        2
+    } else {
+        0
+    };
+    let amount: u32 = if command == 3 {
+        duration
+    } else if command == 1 {
+        out.4
+    } else {
+        gain
+    };
+    let step = threat::transition(p.8, p.9, 1, command, amount);
+    (step.updated, step.duration)
+}
+
+#[total]
+fn prepare_of(rallies: u32, p: Player, out: Outgoing, hp: u32, gain: u32) -> Ready
+    requires rallies_bound { rallies ≤ 8 }
+    ensures exact { result ≡ specs.prepare rallies p out hp gain }
+    ensures threat_bound { result.2 < 17179869184 }
+    ensures bonus_bound { result.5 ≤ 150 }
+{
+    let current = threat_of(p, out, gain);
+    let first: First = (out.0, out.1, out.2, out.3, out.4, gain);
+    let b = boss::buffs(out.0, rallies, hp);
+    (first, hp, current.0, current.1, b.count, b.bonus)
+}
+
+#[total]
+fn standings_pass(
+    rallies: u32,
+    actors: &[Actor],
+    outs: &[Outgoing],
+    hps: &[u32],
+    credits: &[healing::Credit],
+    readies: &mut [Ready],
+    scores: &mut [u64],
+)
+    requires rallies_bound { rallies ≤ 8 }
+    requires outs_len { length outs.now ≡ length actors.now }
+    requires hps_len { length hps.now ≡ length actors.now }
+    requires credits_len { length credits.now ≡ length actors.now }
+    requires readies_len { length readies.old ≡ length actors.now }
+    requires scores_len { length scores.old ≡ length actors.now }
+    ensures exact {
+        (readies.new, scores.new)
+            ≡ specs.standings rallies actors.now outs.now hps.now credits.now
+    }
+    ensures readies_len_out { length readies.new ≡ length actors.now }
+    ensures scores_len_out { length scores.new ≡ length actors.now }
+{
+    match (actors, outs, hps, credits, readies, scores) {
+        (
+            [a, tail_a @ ..],
+            [out, tail_o @ ..],
+            [hp, tail_h @ ..],
+            [c, tail_c @ ..],
+            [r_slot, tail_r @ ..],
+            [s_slot, tail_s @ ..],
+        ) => {
+            let r = prepare_of(rallies, a.0, *out, *hp, c.1);
+            let alive: u32 = if 0 < *hp { 1 } else { 0 };
+            let score = threat::priority(r.2, r.3, alive);
+            *r_slot = r;
+            *s_slot = score;
+            standings_pass(rallies, tail_a, tail_o, tail_h, tail_c, tail_r, tail_s);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+fn incoming_of(q: ReplyCtx, pos: usize, p: Player, r: Ready) -> (u32, u32, u32, u32, u32)
+    requires raw_bound { q.3 ≤ 100 }
+    ensures exact { result ≡ specs.incoming q pos p r }
+    ensures target_bound { result.3 ≤ 1 }
+    ensures used_bound { result.4 ≤ 1 }
+    ensures used_le_target { result.4 ≤ result.3 }
+{
+    let holder: u32 = if pos == q.4 { 1 } else { 0 };
+    let rep = boss::reply(
+        q.1,
+        q.2,
+        r.0.0,
+        r.1,
+        holder,
+        q.3,
+        p.4.min(200),
+        p.5.min(200),
+        r.5.min(150),
+    );
+    let amount = damage_of(rep.scaled, 0, rep.defence);
+    let fin = boss::finish(rep.used, r.0.0, r.1, amount, holder);
+    (fin.taken, fin.absorbed, fin.after, rep.target, rep.used)
+}
+
+#[total]
+fn finish_of(q: ReplyCtx, pos: usize, p: Player, r: Ready) -> (Row, u32)
+    requires raw_bound { q.3 ≤ 100 }
+    ensures exact { result ≡ specs.finish q pos p r }
+    ensures target_bound { result.0.2.3 ≤ 1 }
+    ensures used_bound { result.1 ≤ 1 }
+    ensures used_le_target { result.1 ≤ result.0.2.3 }
+{
+    let hit = incoming_of(q, pos, p, r);
+    let k = r.0.0;
+    let act = boss::describe(k);
+    let stamina: u32 = 100u64.min((p.1.saturating_sub(act.stamina) as u64) + 10u64) as u32;
+    let mana: u32 = 100u64.min((p.2.saturating_sub(act.mana) as u64) + 5u64) as u32;
+    let dead: u32 = if hit.2 == 0 { 1 } else { 0 };
+    let next_turn: u64 = (q.0 as u64) + 1u64;
+    let second: Second = (hit.0, hit.1, hit.2, stamina, mana, next_turn);
+    let ticked: u64 = if r.3 == 1 {
+        r.2.saturating_sub(1000u64)
+    } else {
+        r.2
+    };
+    let left: u32 = r.3.saturating_sub(1);
+    let third: Third = (dead, ticked, left, hit.3, r.4, r.5);
+    ((r.0, second, third), hit.4)
+}
+
+#[total]
+fn closing_pass(
+    q: ReplyCtx,
+    pos: usize,
+    actors: &[Actor],
+    readies: &[Ready],
+    rows: &mut [Row],
+) -> (u32, u32, u32)
+    requires raw_bound { q.3 ≤ 100 }
+    requires pos_bound { pos + length actors.now ≤ 9 }
+    requires readies_len { length readies.now ≡ length actors.now }
+    requires rows_len { length rows.old ≡ length actors.now }
+    ensures exact {
+        (result.0, result.1, result.2, rows.new)
+            ≡ specs.closing q pos actors.now readies.now
+    }
+    ensures all_dead_bound { result.0 ≤ 1 }
+    ensures targets_bound { result.1 ≤ length actors.now }
+    ensures reply_calls_bound { result.2 ≤ result.1 }
+    ensures rows_len_out { length rows.new ≡ length actors.now }
+{
+    match (actors, readies, rows) {
+        ([a, tail_a @ ..], [r, tail_r @ ..], [row_slot, tail_rows @ ..]) => {
+            let res = finish_of(q, pos, a.0, *r);
+            let row = res.0;
+            *row_slot = row;
+            let tail = closing_pass(q, pos + 1, tail_a, tail_r, tail_rows);
+            let all_dead: u32 = if row.2.0 == 0 { 0 } else { tail.0 };
+            (all_dead, row.2.3 + tail.1, res.1 + tail.2)
+        }
+        _ => (1, 0, 0),
+    }
+}
+
+#[total]
+pub fn complete(
+    turn: u32,
+    boss_hp: u32,
+    code: u32,
+    raw: u32,
+    actors: &[Actor],
+    rows: &mut [Row],
+) -> Header
+    requires party_nonempty { 1 ≤ length actors.now }
+    requires party_max { length actors.now ≤ 8 }
+    requires rows_len { length rows.old ≡ length actors.now }
+    requires boss_hp_bound { boss_hp ≤ 10000 }
+    requires raw_bound { raw ≤ 100 }
+    ensures exact { (result, rows.new) ≡ specs.complete turn boss_hp code raw actors.now }
+    ensures party_size { result.0 ≡ length actors.now }
+    ensures boss_hp_bound_out { result.1 ≤ 10000 }
+    ensures defeated_bound { result.2 ≤ 1 }
+    ensures all_dead_bound { result.3 ≤ 1 }
+    ensures targets_bound { result.4 ≤ length actors.now }
+    ensures die_calls_bound { result.5 ≤ length actors.now }
+    ensures hit_calls_bound { result.6 ≤ result.5 }
+    ensures damage_calls_bound { result.7 ≤ result.5 }
+    ensures crit_calls_bound { result.8 ≡ result.7 }
+    ensures reply_calls_bound { result.9 ≤ result.4 }
+    ensures rows_len_out { length rows.new ≡ length actors.now }
+{
+    let n = actors.len();
+    let zero_f: boss::F = fp(0);
+
+    let mut out_buf: [Outgoing; 8] = [(0, 0, 0, 0, 0); 8];
+    let mut healer_buf: [healing::Actor; 8] = [(0, 0, 0, 0, 0, 0, zero_f, 0, 0, 0, 0, 0); 8];
+    let mut hp_buf: [u32; 8] = [0; 8];
+    let mut credit_buf: [healing::Credit; 8] = [(0, 0, 0, 0, 0); 8];
+    let mut ready_buf: [Ready; 8] = [((0, 0, 0, 0, 0, 0), 0, 0, 0, 0, 0); 8];
+    let mut score_buf: [u64; 8] = [0; 8];
+
+    let out_slice: &mut [Outgoing] = &mut out_buf;
+    let healer_slice: &mut [healing::Actor] = &mut healer_buf;
+    let hp_slice: &mut [u32] = &mut hp_buf;
+    let credit_slice: &mut [healing::Credit] = &mut credit_buf;
+    let ready_slice: &mut [Ready] = &mut ready_buf;
+    let score_slice: &mut [u64] = &mut score_buf;
+
+    let (outs, _) = out_slice.split_at_mut(n);
+    let (healers, _) = healer_slice.split_at_mut(n);
+    let (hps, _) = hp_slice.split_at_mut(n);
+    let (credits, _) = credit_slice.split_at_mut(n);
+    let (readies, _) = ready_slice.split_at_mut(n);
+    let (scores, _) = score_slice.split_at_mut(n);
+
+    let start = opening_pass(boss_hp, 0, actors, actors, outs, healers);
+    healing::party(&*healers, hps, credits);
+    standings_pass(start.1, actors, &*outs, &*hps, &*credits, readies, scores);
+    let holder = threat::winner(&*scores);
+    let closed = closing_pass((turn, start.0, code, raw, holder), 1, actors, &*readies, rows);
+    let hp = boss::close(code, start.0);
+    let defeated: u32 = if hp == 0 { 1 } else { 0 };
+    (
+        n as u32,
+        hp,
+        defeated,
+        closed.0,
+        closed.1,
+        start.2,
+        start.3,
+        start.4,
+        start.4,
+        closed.2,
+    )
+}
