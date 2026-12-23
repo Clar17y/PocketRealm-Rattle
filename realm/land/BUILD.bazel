@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "land",
+    deps = [
+        "//exploration:exploration",
+        "//prefixes:prefixes",
+        "//realm/atlas:atlas",
+        "//realm/roster:roster",
+        "//realm/trail:trail",
+        "//realm/wilds:wilds",
+        "//roles:roles",
+        "//spawns:spawns",
+        "//traversal:traversal",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "land_test",
+    size = "small",
+    crate = ":land",
+)

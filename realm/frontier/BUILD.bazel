@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "frontier",
+    deps = [
+        "//damage:damage",
+        "//prefixes:prefixes",
+        "//progression:progression",
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//templates:templates",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "frontier_test",
+    size = "small",
+    crate = ":frontier",
+)

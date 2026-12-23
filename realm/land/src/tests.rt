@@ -1,0 +1,108 @@
+#![dialect(Rust)]
+
+use super::{advance, ambush, node, roll, travel, travel_mob, unlocked};
+
+#[test]
+fn progress_uses_departure_tier_and_inclusive_spend() {
+    for zone in 1..atlas::ZONE_COUNT {
+        if atlas::town(zone) { continue; }
+        let full = atlas::turns_to_explore(zone);
+        assert_eq!(unlocked(zone, 0), 1);
+        for tier in 1..4 {
+            let gate = full / 4 * tier;
+            assert_eq!(unlocked(zone, gate - 1), tier);
+            assert_eq!(unlocked(zone, gate), tier + 1);
+            assert_eq!(advance(zone, gate - 1, tier, 1), gate);
+            assert_eq!(advance(zone, gate - 1, tier, 100), gate + 99);
+            assert_eq!(advance(zone, gate, tier, 100), gate);
+            assert_eq!(ambush(zone, gate - 1, tier + 1, 0), Err("TIER_LOCKED"));
+        }
+        assert_eq!(advance(zone, full - 1, 4, 0), full - 1);
+        assert_eq!(advance(zone, full - 1, 4, u32::MAX), full);
+        assert_eq!(advance(zone, full, 4, 100), full);
+        // The selection shortcut relies on every band being populated.
+        let (start, end) = roster::mob_range(zone);
+        let mut tiers = 0u32;
+        for id in start..end {
+            let m = roster::mob(id).unwrap();
+            assert_eq!(m.zone, zone);
+            assert!(m.weight > 0);
+            tiers |= 1u32 << m.tier;
+        }
+        assert_eq!(tiers, 30);
+    }
+}
+
+#[test]
+fn invalid_state_never_returns_a_tape_or_selection() {
+    for zone in [0, 7, 11, u32::MAX] {
+        assert_eq!(unlocked(zone, 0), 0);
+        assert_eq!(advance(zone, 0, 1, 100), 0);
+        assert_eq!(roll(zone, 0, 2047, false, 100, 0), Err("INVALID_ZONE"));
+        assert_eq!(ambush(zone, 0, 1, 0), Err("INVALID_ZONE"));
+        assert_eq!(travel_mob(zone, 0, 0), Err("INVALID_ZONE"));
+        assert_eq!(node(zone, 0), Err("INVALID_ZONE"));
+    }
+    for mask in [0, 3, 19, 2048, u32::MAX] {
+        assert_eq!(roll(2, 0, mask, false, 100, 0), Err("INVALID_STATE"));
+    }
+    for turns in [0, 99, 2501, u32::MAX] {
+        assert_eq!(roll(2, 0, 7, true, turns, 0), Err("INVALID_TURNS"));
+    }
+    assert_eq!(travel(601, 42), Err("INVALID_TURNS"));
+    assert_eq!(roll(10, 100_001, 2047, false, 100, 0), Err("INVALID_STATE"));
+    assert_eq!(travel_mob(3, 45_001, 0), Err("INVALID_STATE"));
+    assert_eq!(ambush(1, 30_001, 1, 0), Err("INVALID_STATE"));
+    assert_eq!(ambush(1, 0, 0, 0), Err("TIER_LOCKED"));
+    assert_eq!(ambush(10, 100_000, u32::MAX, 0), Err("TIER_LOCKED"));
+}
+
+#[test]
+fn pre_roll_uses_only_active_slots() {
+    let seed = 3_411_497_133;
+    let both = roll(2, 31_500, 7, false, 100, seed).unwrap();
+    assert_eq!((both.masks[0], both.used, both.seed), (48, 402, 1_892_705_015));
+    let event = roll(2, 31_500, 87, false, 100, seed).unwrap();
+    assert_eq!((event.masks[0], event.used, event.seed), (32, 401, 1_113_006_072));
+    let free = roll(6, 0, 71, false, 100, 709_108_652).unwrap();
+    let champion = roll(6, 0, 71, true, 100, 709_108_652).unwrap();
+    assert_eq!((free.masks[0], champion.masks[0]), (0, 8));
+    assert_eq!((free.seed, champion.seed), (2_648_131_940, 2_648_131_940));
+    // The gate is closed, but the exit slot still consumes a word.
+    assert_eq!(roll(1, 0, 3, false, 100, 253), trail::roll(0, 0, false, 100, 253));
+    assert_eq!(roll(1, 22_500, 7, true, 2500, 42), trail::roll(22_500, 1, true, 2500, 42));
+}
+
+#[test]
+fn travel_uses_one_word_per_turn_before_encounters() {
+    assert_eq!(travel(0, 42).unwrap(), (vec![], 42));
+    assert_eq!(travel(1, 0).unwrap(), (vec![], 1_013_904_223));
+    assert_eq!(travel(50, 42).unwrap(), (vec![6, 31], 1_672_509_148));
+    assert_eq!(travel(600, 42).unwrap(),
+        (vec![6, 31, 53, 110, 128, 144, 153, 168, 174, 222, 350, 526], 2_267_188_002));
+}
+
+#[test]
+fn selection_order_and_tier_four_gates() {
+    assert_eq!(ambush(9, 20_000, 2, 0).unwrap(), (83, 3, 0, 2_868_466_484));
+    assert_eq!(travel_mob(9, 20_000, 0).unwrap(), (84, 0, 0, 3_519_870_697));
+    assert_eq!(ambush(10, 75_000, 4, 9).unwrap(), (97, 9, 1, 4_355_917));
+    assert_eq!(travel_mob(2, 33_749, 0).unwrap().0, 13);
+    assert_eq!(travel_mob(2, 33_750, 0).unwrap().0, 14);
+    assert_eq!(travel_mob(4, 44_999, 0).unwrap().0, 25);
+    assert_eq!(travel_mob(4, 45_000, 0).unwrap().0, 26);
+    for seed in [0, 42, 1_600, 2_000, 2_003_239_710, u32::MAX] {
+        assert_eq!(ambush(1, 7_500, 1, seed), trail::ambush(7_500, 1, seed));
+        assert_eq!(node(1, seed).unwrap(), trail::node(seed));
+    }
+}
+
+#[test]
+fn two_and_three_resource_pools_with_inclusive_capacity() {
+    assert_eq!(node(4, 4_150_723_358).unwrap(), (9, 25, 0));
+    assert_eq!(node(4, 2_480_864_133).unwrap(), (9, 120, u32::MAX));
+    assert_eq!(node(4, 2_003_239_710).unwrap(), (10, 73, 2_147_483_648));
+    assert_eq!(node(10, 4_150_723_358).unwrap(), (22, 40, 0));
+    assert_eq!(node(10, 2_480_864_133).unwrap(), (22, 200, u32::MAX));
+    assert_eq!(node(10, 1_800).unwrap(), (24, 127, 2_342_235_514));
+}

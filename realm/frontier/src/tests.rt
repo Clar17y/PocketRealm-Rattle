@@ -1,0 +1,135 @@
+use super::{F, Fight, action, channel, clear, equipped, equipped_ambush, rotation, tick};
+
+fn elite(id: u32, seed: u32) -> Fight {
+    let (f, _, _) = equipped_ambush(
+        id, 0, 1, 130, F::new(10.25), F::new(0.875), 40, seed, 15,
+    ).unwrap();
+    f
+}
+
+#[test]
+fn forest_calls_and_hostile_inputs() {
+    let zero = F::new(0.0);
+    let forest = equipped(7, 8, 125, 10, 0, 8, 160, 44, 15).unwrap();
+    assert_eq!(forest, wilds::equipped(7, 8, 125, 10, 0, 8, 160, 44, 15).unwrap());
+    assert!(equipped(10, 0, 125, 0, 0, 1, 161, 0, 0).is_err());
+    assert!(equipped(11, 0, 125, 0, 0, 1, 448, 0, 0).is_ok());
+    assert!(equipped(106, 0, 125, 0, 0, 1, 449, 0, 0).is_err());
+    assert!(equipped(107, 0, 125, 0, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(u32::MAX, 0, 125, 0, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(11, 11, 125, 0, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 125, 0, 0, 1, 0, 0, 16).is_err());
+    assert!(equipped(11, 0, 126, 0, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 131, 0, 0, 1, 0, 0, 15).is_err());
+    assert!(equipped(11, 0, 0, 0, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 1, 0, 0, 0, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 1, 0, 0, 101, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 1, 104, 0, 1, 0, 0, 0).is_err());
+    assert!(equipped(11, 0, 1, 0, 54, 1, 0, 0, 0).is_err());
+    assert!(equipped_ambush(11, 0, 2, 1, zero, zero, 1, 0, 0).is_err());
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.25, 103.125] {
+        assert!(equipped_ambush(11, 0, 1, 1, F::new(bad), zero, 1, 0, 0).is_err());
+        assert!(equipped_ambush(11, 0, 1, 1, zero, F::new(bad), 1, 0, 0).is_err());
+    }
+}
+
+#[test]
+fn generated_spells_win_collisions_and_extend_rotation() {
+    let plain = rotation(25, 0);
+    assert_eq!(action(&plain, 3).heal, 8);
+    assert_eq!(action(&plain, 8).heal, 8);
+    let shaman = rotation(25, 7);
+    assert_eq!(shaman.length, 99);
+    let collision = action(&shaman, 3);
+    assert_eq!(collision.spell, 1);
+    assert!(!collision.support && !collision.channel);
+    assert_eq!(action(&shaman, 8).spell, 0);
+    let venom = rotation(26, 8);
+    assert_eq!(venom.length, 98);
+    assert!(!action(&venom, 2).support);
+    assert_eq!(action(&venom, 99).spell, 0);
+    assert_eq!(action(&venom, 100).spell, 1);
+    assert_eq!(action(&rotation(106, 0), 9).spell, 1);
+}
+
+#[test]
+fn royal_guard_and_charm_overlap_on_the_cast_turn() {
+    let pattern = rotation(34, 0);
+    let guard = tick(clear(), action(&pattern, 2).effect);
+    assert_eq!((guard.defence, guard.remaining), (4, 2));
+    let last = tick(guard, action(&pattern, 3).effect);
+    assert_eq!((last.defence, last.remaining), (4, 1));
+    let charm = tick(last, action(&pattern, 4).effect);
+    assert_eq!((charm.defence, charm.weaken, charm.remaining), (0, 4, 1));
+    assert_eq!(tick(charm, clear()).weaken, 0);
+    // With mob initiative, Charm reduces current melee damage, but the
+    // defensive snapshot still contains Royal Guard through round four.
+    let f = elite(34, 4);
+    assert_eq!((f.first, f.rounds, f.used, f.seed), (0, 20, 109, 3_929_133_407));
+    assert_eq!((f.hp, f.player_hits, f.mob_hits), (17, 11, 11));
+    assert_eq!(f.log.len(), 20);
+    assert_eq!((f.log[1].player, f.log[2].player, f.log[3].player), (14, 7, 17));
+}
+
+#[test]
+fn heals_respect_order_and_channel_before_floor() {
+    assert_eq!(channel(3), 2);
+    let f = elite(25, 1);
+    assert_eq!((f.rounds, f.used, f.seed), (13, 71, 1_955_666_130));
+    assert_eq!(f.log.len(), 13);
+    // 67 + 8 caps at 72 before the reply. Round eight heals all eight.
+    assert_eq!((f.log[1].enemy, f.log[2].player, f.log[2].enemy), (67, 19, 53));
+    assert_eq!((f.log[6].enemy, f.log[7].player, f.log[7].enemy), (36, 22, 22));
+    let interrupted = elite(25, 44);
+    assert_eq!((interrupted.first, interrupted.rounds, interrupted.used), (1, 8, 52));
+    assert_eq!(interrupted.log.len(), 8);
+    assert_eq!((interrupted.log[7].spell, interrupted.enemy, interrupted.seed), (1, 0, 4_259_369_232));
+}
+
+#[test]
+fn life_drain_is_offensive_and_does_not_restore_hp() {
+    let (f, s, m) = equipped_ambush(
+        41, 0, 1, 130, F::new(10.25), F::new(0.875), 40, 2, 15,
+    ).unwrap();
+    assert_eq!((f.rounds, f.used, f.seed), (7, 53, 6_465_645));
+    assert_eq!((f.hp, f.player_hits, f.mob_hits), (99, 6, 6));
+    assert_eq!(f.log.len(), 7);
+    assert_eq!((f.log[1].enemy, f.log[2].mob, f.log[2].enemy), (40, 5, 40));
+    assert_eq!((f.log[5].player, f.log[5].mob, f.log[5].enemy), (11, 8, 6));
+    assert_eq!(s.to_bits(), 0x4031_0ccc_cccc_ccce);
+    assert_eq!(m.to_bits(), 0x403f_c666_6666_6666);
+}
+
+#[test]
+fn player_first_poison_cloud_and_defence_curse() {
+    let f = elite(82, 44);
+    assert_eq!((f.first, f.rounds, f.used, f.seed), (1, 17, 106, 2_349_403_270));
+    assert_eq!(f.log.len(), 17);
+    assert_eq!((f.log[3].mob, f.log[3].hp), (9, 110));
+    assert_eq!((f.log[5].mob, f.log[6].mob, f.log[6].hp), (0, 13, 84));
+    assert_eq!((f.hp, f.player_hits, f.mob_hits), (21, 13, 10));
+}
+
+#[test]
+fn madness_aura_initiative_and_lethal_resource_debit() {
+    let early = elite(106, 0);
+    let late = elite(106, 44);
+    assert_eq!((early.first, early.used, early.seed, early.enemy), (0, 79, 3_840_393_141, 134));
+    assert_eq!((late.first, late.used, late.seed, late.enemy), (1, 82, 4_187_375_950, 131));
+    let (f, s, m) = equipped_ambush(
+        106, 4, 1, 1, F::new(10.5), F::new(3.75), 1, 0, 0,
+    ).unwrap();
+    assert_eq!((f.maximum, f.enemy, f.xp), (448, 448, 269));
+    assert_eq!((f.rounds, f.used, f.seed), (1, 6, 2_670_642_822));
+    assert_eq!((f.outcome, f.player_hits, f.mob_hits), (2, 0, 1));
+    assert!(s == F::new(0.5) && m == F::new(3.75));
+}
+
+#[test]
+fn spectral_cave_rat_times_out() {
+    let f = equipped(35, 10, 125, 0, 0, 1, 160, u32::MAX, 0).unwrap();
+    assert_eq!((f.outcome, f.rounds, f.used, f.seed), (3, 100, 587, 210_339_260));
+    assert_eq!((f.hp, f.enemy, f.player_hits, f.mob_hits), (10, 128, 25, 79));
+    assert_eq!(f.log.len(), 100);
+    assert_eq!((f.log[99].spell, f.stamina, f.mana), (1, 19, 53));
+}
