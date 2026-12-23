@@ -1,0 +1,317 @@
+//! Checked replay and benchmark adapter for mob spell definitions, names, rotations and stats.
+use damage::mob;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+use templates::{define, first, last, normalize, rotation, slot, Definition, F};
+
+const BENCH_ROWS: usize = 60_000;
+const MAX_STAT: u32 = 1_000_000;
+const MAX_NAME_LEN: usize = 256;
+const MAX_ASCII: u32 = 127;
+const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
+
+#[derive(Drop)]
+struct DefinitionRequest {
+    damage: u32,
+    has_heal: u32,
+    heal: u32,
+    effects: u32,
+    stat: u32,
+    modifier: F,
+    duration: u32,
+    ghost valid: { has_heal ≤ 1 },
+}
+
+#[derive(Drop)]
+struct RotationResult {
+    length: u32,
+    slot: u32,
+    first: usize,
+    key: u32,
+    last: usize,
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let v = raw.parse::<u32>().unwrap();
+    assert!(v <= max);
+    v
+}
+
+fn parse_signed_float(raw: &str, limit: f64) -> F {
+    let bits = raw.parse::<u64>().unwrap();
+    let abs = bits & ABS_MASK;
+    assert!(abs <= limit.to_bits());
+    F::new(f64::from_bits(if abs == 0 { 0 } else { bits }))
+}
+
+fn parse_definition(id: usize, line: &str) -> DefinitionRequest {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let damage = parse_u32(fields.next().unwrap(), MAX_STAT);
+    let has_heal = parse_u32(fields.next().unwrap(), 1);
+    let heal = parse_u32(fields.next().unwrap(), MAX_STAT);
+    let effects = parse_u32(fields.next().unwrap(), 2);
+    let stat = parse_u32(fields.next().unwrap(), 4);
+    let modifier = parse_signed_float(fields.next().unwrap(), 1_000_000.0);
+    let duration = parse_u32(fields.next().unwrap(), MAX_STAT);
+    assert!(fields.next().is_none());
+    DefinitionRequest { damage, has_heal, heal, effects, stat, modifier, duration }
+}
+
+fn compute_definition(r: &DefinitionRequest) -> Definition {
+    define(r.damage, r.has_heal, r.heal, r.effects, r.stat, r.modifier, r.duration)
+}
+
+fn resolve_rotation(turn: u32, rounds: &[u32], keys: &[u32]) -> RotationResult {
+    assert!(rounds.len() == keys.len());
+    let length = rotation(rounds);
+    let chosen_slot = slot(length, turn);
+    if chosen_slot == 0 {
+        RotationResult { length, slot: 0, first: 0, key: 0, last: 0 }
+    } else {
+        let first_pos = first(chosen_slot, rounds);
+        if first_pos == 0 {
+            RotationResult { length, slot: chosen_slot, first: 0, key: 0, last: 0 }
+        } else {
+            let key = keys[first_pos - 1];
+            let last_pos = last(key, keys);
+            RotationResult { length, slot: chosen_slot, first: first_pos, key, last: last_pos }
+        }
+    }
+}
+
+fn write_definition<W: Write>(out: &mut W, id: usize, r: &Definition) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id,
+        r.kind,
+        r.offensive,
+        r.has_multiplier,
+        r.multiplier,
+        r.has_heal,
+        r.heal,
+        r.channel,
+        r.has_effect,
+        r.stat,
+        r.modifier.to_bits(),
+        r.duration,
+        r.debuff,
+        r.magic,
+        r.stamina,
+        r.mana,
+    )
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut rounds: Vec<u32> = Vec::new();
+    let mut keys: Vec<u32> = Vec::new();
+    let mut bytes: Vec<u32> = Vec::with_capacity(MAX_NAME_LEN);
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "definition" {
+            let req = parse_definition(id, &line);
+            let res = compute_definition(&req);
+            write_definition(&mut out, id, &res)?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "name" => {
+                let count = fields.next().unwrap().parse::<usize>().unwrap();
+                assert!(count <= MAX_NAME_LEN);
+                bytes.clear();
+                for _ in 0..count {
+                    bytes.push(normalize(parse_u32(fields.next().unwrap(), MAX_ASCII)));
+                }
+                assert!(fields.next().is_none());
+                write!(out, "{}\t{}", id, count)?;
+                for &b in &bytes {
+                    write!(out, "\t{}", b)?;
+                }
+                writeln!(out)?;
+            }
+            "rotation" => {
+                let turn = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(turn > 0);
+                let count = fields.next().unwrap().parse::<usize>().unwrap();
+                rounds.clear();
+                keys.clear();
+                for _ in 0..count {
+                    let round = parse_u32(fields.next().unwrap(), MAX_STAT);
+                    let key = fields.next().unwrap().parse::<u32>().unwrap();
+                    assert!(key > 0);
+                    rounds.push(round);
+                    keys.push(key);
+                }
+                assert!(fields.next().is_none());
+                let res = resolve_rotation(turn, &rounds, &keys);
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    id, res.length, res.slot, res.first, res.key, res.last,
+                )?;
+            }
+            "mob" => {
+                let hp = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let has_current = parse_u32(fields.next().unwrap(), 1);
+                let current = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let has_cap = parse_u32(fields.next().unwrap(), 1);
+                let cap = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let accuracy = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let armour = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let mdef = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let evasion = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let low = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let high = parse_u32(fields.next().unwrap(), MAX_STAT);
+                let magical = parse_u32(fields.next().unwrap(), 1);
+                assert!(fields.next().is_none());
+                let m = mob(
+                    hp,
+                    has_current,
+                    current,
+                    has_cap,
+                    cap,
+                    accuracy,
+                    armour,
+                    mdef,
+                    evasion,
+                    low,
+                    high,
+                    magical,
+                );
+                writeln!(
+                    out,
+                    "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    id,
+                    m.hp,
+                    m.cap,
+                    m.attack,
+                    m.accuracy,
+                    m.defence,
+                    m.magic_defence,
+                    m.dodge,
+                    m.evasion,
+                    m.low,
+                    m.high,
+                    m.speed,
+                    m.magical,
+                )?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[DefinitionRequest], results: &mut [Definition]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute_definition(row);
+    }
+}
+
+fn fold(x: F) -> u64 {
+    let raw = x.to_bits();
+    (raw >> 32) ^ (raw & 0xffff_ffff)
+}
+
+fn checksum(output: &[Definition]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum
+            .wrapping_add(r.kind as u64)
+            .wrapping_add(r.offensive as u64)
+            .wrapping_add(r.has_multiplier as u64)
+            .wrapping_add(r.multiplier as u64)
+            .wrapping_add(r.has_heal as u64)
+            .wrapping_add(r.heal as u64)
+            .wrapping_add(r.channel as u64)
+            .wrapping_add(r.has_effect as u64)
+            .wrapping_add(r.stat as u64)
+            .wrapping_add(fold(r.modifier))
+            .wrapping_add(r.duration as u64)
+            .wrapping_add(r.debuff as u64)
+            .wrapping_add(r.magic as u64)
+            .wrapping_add(r.stamina as u64)
+            .wrapping_add(r.mana as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    for (i, line) in BufReader::new(File::open("definition.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_ROWS);
+        rows.push(parse_definition(id, &line?));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Definition {
+            kind: 1,
+            offensive: 1,
+            has_multiplier: 1,
+            multiplier: 1,
+            has_heal: 1,
+            heal: 1,
+            channel: 1,
+            has_effect: 1,
+            stat: 1,
+            duration: 1,
+            debuff: 1,
+            magic: 0,
+            stamina: 1,
+            mana: 1,
+            modifier: F::new(1.0),
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("definition.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_definition(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

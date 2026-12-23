@@ -5,9 +5,9 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 | Evidence | Names | Meaning |
 |---|---:|---|
 | Bounded | 109 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 13 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Partial | 16 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 14 | No dedicated port is recorded for this name. |
+| Open | 11 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -34,7 +34,9 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Partial](../prefixes/README.md) | `applyMobPrefix` | Exact numeric stat fields and first spell per queried round. String resolution, list sorting and assembly are compared by replay. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Bounded](../prefixes/README.md) | `generatePrefixSpells` | Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof. |
 | [combat/mobPrefixes.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobPrefixes.ts) | [Bounded](../prefixes/README.md) | `rollMobPrefix` | One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback. |
-| [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | Open | `buildMobActionDefinitions`, `mobToTemplate`, `mobToTemplateCombatant` | — |
+| [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | [Partial](../templates/README.md) | `buildMobActionDefinitions` | Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay. |
+| [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | [Partial](../templates/README.md) | `mobToTemplate` | ASCII conversion, rotation length, cycle index and first matching position. Slot construction and string assembly use replay. |
+| [combat/mobTemplateConverter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/mobTemplateConverter.ts) | [Partial](../templates/README.md) | `mobToTemplateCombatant` | Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations. |
 | [combat/persistedMobRegen.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/persistedMobRegen.ts) | [Bounded](../escape/README.md) | `calculatePersistedMobHp` | Bounded damage and read times, fractional minutes and HP cap. |
 | [combat/raidRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidRoundResolver.ts) | [Partial](../raid/README.md) | `resolveRaidRound` | One recorded one-on-one configuration. No general action, targeting or effect engine. |
 | [combat/templateCombatEngine.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/templateCombatEngine.ts) | [Bounded](../actions/README.md) | `isMagicDot`, `isStatDebuff` | Actor match, modifier sign, potion sickness, nonnegative periodic damage and magic type. |
