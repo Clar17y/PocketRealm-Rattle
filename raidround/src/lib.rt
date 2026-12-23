@@ -256,12 +256,19 @@ fn defend_damage(amount: u32) -> u32
 }
 
 #[total]
+fn incoming_defence(magic: u32, physical: u32) -> u32
+    ensures exact { result ≡ B.defence magic physical 0 0 }
+{
+    if is_magic(magic) == 1 { 0 } else { physical }
+}
+
+#[total]
 fn incoming_damage(p: Player, magic: u32, raw: u32) -> u32
     ensures exact { result ≡ specs.incoming p magic raw }
     ensures bound { result ≤ 98302 }
 {
     let k = resolve_player(p).0;
-    let def = if is_magic(magic) == 1 { 0 } else { p.4 };
+    let def = incoming_defence(magic, p.4);
     let amount = armour(raw, def, 0) as u32;
     if k == 0 {
         defend_damage(amount)
