@@ -1,0 +1,307 @@
+//! The original exploration wire format with a checked traversal and continuation.
+use core::num::MaybeNan;
+use exploration::rates;
+use traversal::{resume, simulate, travel};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 4096;
+const MAX_TURNS: usize = 2500;
+
+#[derive(Drop)]
+struct TourRow {
+    turns: u32,
+    spawn: MaybeNan<f64>,
+    site_factor: MaybeNan<f64>,
+    resource_factor: MaybeNan<f64>,
+    cache_present: u32,
+    cache_value: MaybeNan<f64>,
+    exit_base: MaybeNan<f64>,
+    percent: MaybeNan<f64>,
+    draw_offset: usize,
+    out_offset: usize,
+    ghost valid: { (turns ≤ 2500) × (cache_present ≤ 1) },
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == 0x8000_0000_0000_0000 { 0 } else { bits }
+}
+
+fn bounded_u32(text: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    let n = text.parse::<u32>().unwrap();
+    assert!(n <= max);
+    n
+}
+
+fn bounded_float(text: &str, low: f64, high: f64) -> MaybeNan<f64> {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    if (bits & 0x8000_0000_0000_0000) != 0 {
+        assert!(bits <= low.to_bits());
+    } else {
+        assert!(bits <= high.to_bits());
+    }
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn unit_draw(text: &str) -> MaybeNan<f64> {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse_session(
+    turns_raw: &str,
+    spawn_raw: &str,
+    site_raw: &str,
+    resource_raw: &str,
+    present_raw: &str,
+    cache_raw: &str,
+    exit_raw: &str,
+    percent_raw: &str,
+    draw_offset: usize,
+    out_offset: usize,
+) -> TourRow {
+    let turns = bounded_u32(turns_raw, MAX_TURNS as u32);
+    let spawn = bounded_float(spawn_raw, 0.0, 1000.0);
+    let site_factor = bounded_float(site_raw, 0.0, 1000.0);
+    let resource_factor = bounded_float(resource_raw, 0.0, 1000.0);
+    let cache_present = bounded_u32(present_raw, 1);
+    let cache_value = bounded_float(cache_raw, -1.0, 20.0);
+    let exit_base = bounded_float(exit_raw, -1.0, 20.0);
+    let percent = bounded_float(percent_raw, -100.0, 200.0);
+    TourRow {
+        turns,
+        spawn,
+        site_factor,
+        resource_factor,
+        cache_present,
+        cache_value,
+        exit_base,
+        percent,
+        draw_offset,
+        out_offset,
+    }
+}
+
+fn parse_tour(
+    id: usize,
+    line: &str,
+    draws: &mut Vec<MaybeNan<f64>>,
+    out_offset: usize,
+) -> TourRow {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let draw_offset = draws.len();
+    let row = parse_session(
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        fields.next().unwrap(),
+        draw_offset,
+        out_offset,
+    );
+    let draw_count = 6 * (row.turns as usize);
+    for _ in 0..draw_count {
+        draws.push(unit_draw(fields.next().unwrap()));
+    }
+    assert!(fields.next().is_none());
+    row
+}
+
+fn simulate_tour(row: &TourRow, draws: &[MaybeNan<f64>], outputs: &mut [u32]) {
+    let n = row.turns as usize;
+    let draw_start = row.draw_offset;
+    let out_start = row.out_offset;
+    assert!(n <= MAX_TURNS);
+    assert!(draw_start <= draws.len() && 6 * n <= draws.len() - draw_start);
+    assert!(out_start <= outputs.len() && 3 + n <= outputs.len() - out_start);
+
+    let result = simulate(
+        row.spawn, row.site_factor, row.resource_factor, row.cache_present, row.cache_value,
+        row.exit_base, row.percent, &draws[draw_start..draw_start + 6*n],
+        &mut outputs[out_start+3..out_start+3+n],
+    );
+    outputs[out_start] = result.used as u32;
+    outputs[out_start+1] = result.exit;
+    outputs[out_start+2] = result.event;
+}
+
+fn write_tour<W: Write>(
+    out: &mut W,
+    id: usize,
+    row: &TourRow,
+    outputs: &[u32],
+) -> io::Result<()> {
+    let n = row.turns as usize;
+    let o = row.out_offset;
+    assert!(n <= MAX_TURNS);
+    assert!(o <= outputs.len() && 3 + n <= outputs.len() - o);
+    write!(out, "{}\t{}\t{}\t{}", id, outputs[o], outputs[o + 1], outputs[o + 2])?;
+    for t in 0..n {
+        write!(out, "\t{}", outputs[o + 3 + t])?;
+    }
+    writeln!(out)
+}
+
+fn batch(rows: &[TourRow], draws: &[MaybeNan<f64>], outputs: &mut [u32]) {
+    for row in rows {
+        simulate_tour(row, draws, outputs);
+    }
+}
+
+fn checksum(outputs: &[u32]) -> u64 {
+    let mut sum = 0u64;
+    for &value in outputs {
+        sum = sum.wrapping_add(value as u64);
+    }
+    sum
+}
+
+// Consume the first segment once. Resume one copy with its flags and
+// independently start a second copy on the same suffix with fresh flags.
+fn split_run(n: usize, cut: usize, exit: MaybeNan<f64>, draws: &[MaybeNan<f64>], out: &mut [u32]) {
+    assert!(n <= MAX_TURNS && cut <= n && draws.len() == 6*n && out.len() == 9+2*n);
+    let one = MaybeNan::new(1.0);
+    let zero = MaybeNan::new(0.0);
+    let r = rates(0, one, one, one, 0, zero, exit, zero);
+    let first = simulate(one, one, one, 0, zero, exit, zero, draws, &mut out[9..9+cut]);
+    let next = &draws[first.used..];
+    let kept = resume(
+        (r.ambush, r.site, r.resource, r.cache, r.exit), first.exit, first.event, next,
+        &mut out[9+cut..9+n],
+    );
+    let fresh = simulate(one, one, one, 0, zero, exit, zero, next, &mut out[9+n+cut..9+2*n]);
+    for i in 0..cut {
+        out[9+n+i] = out[9+i];
+    }
+    out[0] = first.used as u32;
+    out[1] = first.exit;
+    out[2] = first.event;
+    out[3] = (first.used + kept.used) as u32;
+    out[4] = kept.exit;
+    out[5] = kept.event;
+    out[6] = (first.used + fresh.used) as u32;
+    out[7] = fresh.exit;
+    out[8] = fresh.event;
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    match mode {
+        "tours" | "travel" | "split" => {}
+        _ => panic!("Unknown traversal"),
+    }
+    let mut out = BufWriter::new(io::stdout());
+    let mut draws = Vec::with_capacity(6*MAX_TURNS);
+    let mut values = vec![u32::MAX; 9+2*MAX_TURNS];
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        draws.clear();
+        if mode == "tours" {
+            let row = parse_tour(id, &line, &mut draws, 0);
+            simulate_tour(&row, &draws, &mut values);
+            write_tour(&mut out, id, &row, &values)?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        let n = bounded_u32(fields.next().unwrap(), MAX_TURNS as u32) as usize;
+        let width = if mode == "travel" {
+            for _ in 0..n {
+                draws.push(unit_draw(fields.next().unwrap()));
+            }
+            assert!(draws.len() == n && n < values.len());
+            let count = travel(&draws, &mut values[1..1+n]);
+            values[0] = count as u32;
+            n+1
+        } else {
+            let cut = bounded_u32(fields.next().unwrap(), n as u32) as usize;
+            let exit = bounded_float(fields.next().unwrap(), -1.0, 20.0);
+            for _ in 0..6*n {
+                draws.push(unit_draw(fields.next().unwrap()));
+            }
+            let end = 9+2*n;
+            assert!(end <= values.len());
+            split_run(n, cut, exit, &draws, &mut values[..end]);
+            end
+        };
+        assert!(fields.next().is_none() && width <= values.len());
+        write!(out, "{}", id)?;
+        for &value in &values[..width] {
+            write!(out, "\t{}", value)?;
+        }
+        writeln!(out)?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut draws = Vec::with_capacity(1 << 20);
+    let mut total_outputs: usize = 0;
+
+    for (i, line) in BufReader::new(File::open("tours.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_ROWS);
+        let row = parse_tour(id, &line?, &mut draws, total_outputs);
+        let out_len = 3 + (row.turns as usize);
+        total_outputs = total_outputs.checked_add(out_len).unwrap();
+        rows.push(row);
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut outputs = Vec::with_capacity(total_outputs);
+    for _ in 0..total_outputs {
+        outputs.push(u32::MAX);
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &draws, &mut outputs);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("tours.rattle.tsv")?);
+                for (i, row) in rows.iter().enumerate() {
+                    write_tour(&mut out, i.wrapping_add(1), row, &outputs)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

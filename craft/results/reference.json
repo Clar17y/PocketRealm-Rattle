@@ -1,0 +1,200 @@
+{
+  "chains": 100000,
+  "checksum": 711688648157091,
+  "series": 25293,
+  "continuations": 74707,
+  "tiers": [
+    68576,
+    28540,
+    2511,
+    373
+  ],
+  "initialCalls": 150350,
+  "allCalls": 219712,
+  "afterCrit": 23365,
+  "nextTiersDiffer": 12173,
+  "earlierTotalsDiffer": 29030,
+  "awards": 65536,
+  "duplicates": 14108,
+  "criticals": 50003,
+  "oddDrawCounts": 19640,
+  "costs": [
+    18833,
+    16946,
+    10702,
+    3522
+  ],
+  "examples": {
+    "partial": {
+      "id": 1,
+      "rank": 4,
+      "mask": 153,
+      "used": 4,
+      "picks": [
+        10,
+        0.05,
+        11,
+        0.19,
+        8,
+        11,
+        10,
+        0.05
+      ],
+      "totals": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        11,
+        0,
+        0.1,
+        0.19,
+        0
+      ]
+    },
+    "backpack": {
+      "id": 2,
+      "rank": 4,
+      "mask": 0,
+      "used": 8,
+      "picks": [
+        8,
+        17,
+        12,
+        12,
+        12,
+        20,
+        8,
+        22
+      ],
+      "totals": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        39,
+        0,
+        0,
+        0,
+        32
+      ]
+    },
+    "nonfinite": {
+      "id": 1,
+      "factor": 1,
+      "used": 0,
+      "result": {
+        "isCrit": false,
+        "rarity": "common",
+        "critChance": 0.05,
+        "rareCraftChance": 0.005,
+        "epicCraftChance": 0.0005,
+        "bonusStat": null,
+        "bonusValue": null
+      }
+    },
+    "inputOnly": {
+      "id": 2,
+      "factor": 10,
+      "used": 0,
+      "result": {
+        "isCrit": true,
+        "rarity": "uncommon",
+        "critChance": 0.5,
+        "rareCraftChance": 0.04,
+        "epicCraftChance": 0.004,
+        "bonusStat": "critChance",
+        "bonusValue": 0.03
+      }
+    },
+    "halfStep": {
+      "id": 50002,
+      "factor": 2.5,
+      "used": 0,
+      "result": {
+        "isCrit": true,
+        "rarity": "uncommon",
+        "critChance": 0.37500000000000006,
+        "rareCraftChance": 0.0375,
+        "epicCraftChance": 0.00375,
+        "bonusStat": "critChance",
+        "bonusValue": 0.03
+      }
+    },
+    "discard": {
+      "prefix": [
+        0.025,
+        0.89,
+        0,
+        0.00025,
+        0.99,
+        0.8
+      ],
+      "rows": [
+        {
+          "id": 1,
+          "pos": 0,
+          "result": [
+            1,
+            1,
+            0.05,
+            0.005,
+            0.0005,
+            8,
+            8,
+            3,
+            5,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.05,
+            0,
+            0
+          ]
+        },
+        {
+          "id": 2,
+          "pos": 5,
+          "result": [
+            0,
+            0,
+            0.05,
+            0.005,
+            0.0005,
+            0,
+            0,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ],
+      "earlierTier": "epic"
+    }
+  }
+}

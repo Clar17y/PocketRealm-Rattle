@@ -1,0 +1,675 @@
+use core::num::MaybeNan;
+use super::{Bases, Bonus, Crit, F, Tape, bonus, crit};
+
+fn f(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn n(x: f64) -> F {
+    MaybeNan::new(x)
+}
+
+fn zeros() -> Tape {
+    let z = n(0.0);
+    (z, z, z, z, z, z, z, z)
+}
+
+fn at(stream: &[F], offset: usize, i: usize) -> F
+    requires offset_bound { offset ≤ 1000 }
+    requires index_bound { i ≤ 8 }
+{
+    if offset + i < stream.len() {
+        stream[offset + i]
+    } else {
+        n(0.0)
+    }
+}
+
+fn slice_tape(stream: &[F], offset: usize) -> Tape
+    requires offset_bound { offset ≤ 1000 }
+{
+    (
+        at(stream, offset, 0),
+        at(stream, offset, 1),
+        at(stream, offset, 2),
+        at(stream, offset, 3),
+        at(stream, offset, 4),
+        at(stream, offset, 5),
+        at(stream, offset, 6),
+        at(stream, offset, 7),
+    )
+}
+
+fn assert_totals(b: &Bonus, expected: [u64; 12]) {
+    assert_eq!(b.attack.to_bits(), expected[0]);
+    assert_eq!(b.magic_power.to_bits(), expected[1]);
+    assert_eq!(b.ranged_power.to_bits(), expected[2]);
+    assert_eq!(b.armor.to_bits(), expected[3]);
+    assert_eq!(b.health.to_bits(), expected[4]);
+    assert_eq!(b.dodge.to_bits(), expected[5]);
+    assert_eq!(b.accuracy.to_bits(), expected[6]);
+    assert_eq!(b.luck.to_bits(), expected[7]);
+    assert_eq!(b.magic_defence.to_bits(), expected[8]);
+    assert_eq!(b.crit_chance.to_bits(), expected[9]);
+    assert_eq!(b.crit_damage.to_bits(), expected[10]);
+    assert_eq!(b.inventory_slots.to_bits(), expected[11]);
+}
+
+fn assert_crit_core(
+    c: &Crit,
+    pool: u32,
+    mult_bits: u64,
+    crit_bits: u64,
+    rare_bits: u64,
+    epic_bits: u64,
+    tier: u32,
+    success: u32,
+    key: u32,
+    amount_bits: u64,
+    used: u32,
+) {
+    assert_eq!(c.pool, pool);
+    assert_eq!(c.multiplier.to_bits(), mult_bits);
+    assert_eq!(c.crit.to_bits(), crit_bits);
+    assert_eq!(c.rare.to_bits(), rare_bits);
+    assert_eq!(c.epic.to_bits(), epic_bits);
+    assert_eq!(c.tier, tier);
+    assert_eq!(c.success, success);
+    assert_eq!(c.key, key);
+    assert_eq!(c.amount.to_bits(), amount_bits);
+    assert_eq!(c.used, used);
+}
+
+#[test]
+fn crit_thresholds_missed_and_ineligible() {
+    // skill=20, need=10, luck=5, Champion 1.1x via input multiplier (override absent):
+    // crit=0x3fc6_872b_020c_49bc, rare=0x3f93_b645_a1ca_c083, epic=0x3f5f_8a09_02de_00d3.
+    let mult_1_1: u64 = 0x3ff1_9999_9999_999a;
+    let crit_bits: u64 = 0x3fc6_872b_020c_49bc;
+    let rare_bits: u64 = 0x3f93_b645_a1ca_c083;
+    let epic_bits: u64 = 0x3f5f_8a09_02de_00d3;
+
+    // main_hand weapon with attack=55, accuracy=15 -> pool = 0x0008_7ba1 ([1, 10, 11, 7, 8], width 5).
+    let bases: Bases = (55, 0, 0, 0, 0, 0, 15, 0, 0, 0);
+    let pool_code: u32 = 0x0008_7ba1;
+
+    // 1. Ineligible (kind=0): still reports exact multiplier and final chances, 0 draws, 0 tier/key/amount.
+    let t_hit: Tape = (f(epic_bits - 1), n(0.40), n(0.25), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let inelig = crit(0, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_hit);
+    assert_crit_core(
+        &inelig,
+        0,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        0,
+        0,
+        0,
+        0x0000_0000_0000_0000,
+        0,
+    );
+
+    // 2. Exact epic - 1 ULP -> epic (tier 3), consumes 3 draws, selects key 11 (critDamage) = 0.13.
+    let c_epic = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_hit);
+    assert_crit_core(
+        &c_epic,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        3,
+        1,
+        11,
+        0x3fc0_a3d7_0a3d_70a4,
+        3,
+    );
+
+    // 3. Exact epic threshold -> strict `<` fails epic, hits rare (tier 2).
+    let t_eq_epic: Tape = (f(epic_bits), n(0.00), n(0.50), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_eq_epic = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_eq_epic);
+    assert_crit_core(
+        &c_eq_epic,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        2,
+        1,
+        1,
+        0x4026_0000_0000_0000, // attack 55 * 0.2 = 11.0
+        3,
+    );
+
+    // 4. Exact rare - 1 ULP -> rare (tier 2), exact rare -> uncommon (tier 1).
+    let t_below_rare: Tape = (f(rare_bits - 1), n(0.20), n(0.75), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_below_rare = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_below_rare);
+    assert_crit_core(
+        &c_below_rare,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        2,
+        1,
+        10,
+        0x3fa9_9999_9999_999a, // critChance 0.05
+        3,
+    );
+
+    let t_eq_rare: Tape = (f(rare_bits), n(0.20), n(0.75), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_eq_rare = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_eq_rare);
+    assert_crit_core(
+        &c_eq_rare,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        1,
+        1,
+        10,
+        0x3fa9_9999_9999_999a,
+        3,
+    );
+
+    // 5. Exact crit - 1 ULP -> uncommon (tier 1), exact crit -> miss (tier 0, used 1).
+    let t_below_crit: Tape = (f(crit_bits - 1), n(0.80), n(0.50), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_below_crit = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_below_crit);
+    assert_crit_core(
+        &c_below_crit,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        1,
+        1,
+        8,
+        0x3ff0_0000_0000_0000, // luck base 0 -> min 1.0
+        3,
+    );
+
+    let t_eq_crit: Tape = (f(crit_bits), n(0.80), n(0.50), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_eq_crit = crit(1, 1, bases, 20, 10, 5, 1, mult_1_1, 0, 0, 0, zeros(), t_eq_crit);
+    assert_crit_core(
+        &c_eq_crit,
+        pool_code,
+        mult_1_1,
+        crit_bits,
+        rare_bits,
+        epic_bits,
+        0,
+        0,
+        0,
+        0x0000_0000_0000_0000,
+        1,
+    );
+
+    // 6. Zero rare and epic chances (skill=0, need=100, luck=0): draw=0.0 misses epic/rare, hits crit -> tier 1.
+    let c_zero_re = crit(1, 1, bases, 0, 100, 0, 1, mult_1_1, 0, 0, 0, zeros(), zeros());
+    assert_crit_core(
+        &c_zero_re,
+        pool_code,
+        mult_1_1,
+        0x3f86_872b_020c_49bb, // 0.01 * 1.1
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        1,
+        1,
+        1,
+        0x4018_0000_0000_0000, // 55 * 0.1 = 5.5 -> 6.0
+        3,
+    );
+}
+
+#[test]
+fn crit_multiplier_override_nonfinite_and_arbitrary_clamps() {
+    let bases: Bases = (10, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let two_bits: u64 = 0x4000_0000_0000_0000;
+    let half_bits: u64 = 0x3fe0_0000_0000_0000;
+    let neg_ten_bits: u64 = 0xc024_0000_0000_0000;
+    let pos_inf_bits: u64 = 0x7ff0_0000_0000_0000;
+    let neg_inf_bits: u64 = 0xfff0_0000_0000_0000;
+    let qnan_bits: u64 = 0x7ff8_0000_0000_0000;
+    let neg_nan_bits: u64 = 0xfff8_0000_0000_0001;
+
+    // Baseline skill=0, need=0, luck=0 -> base chances: crit=0.05, rare=0.005, epic=0.0005.
+    let base_crit_bits: u64 = 0x3fa9_9999_9999_999a;
+    let base_rare_bits: u64 = 0x3f74_7ae1_47ae_147b;
+    let base_epic_bits: u64 = 0x3f40_624d_d2f1_a9fc;
+
+    // 1. Both absent -> multiplier = 1.0.
+    let c_absent = crit(1, 1, bases, 0, 0, 0, 0, two_bits, 0, two_bits, 0, zeros(), zeros());
+    assert_eq!(c_absent.multiplier.to_bits(), one_bits);
+    assert_eq!(c_absent.crit.to_bits(), base_crit_bits);
+    assert_eq!(c_absent.rare.to_bits(), base_rare_bits);
+    assert_eq!(c_absent.epic.to_bits(), base_epic_bits);
+
+    // 2. Input present < 1 or negative -> clamped to 1.0.
+    let c_low = crit(1, 1, bases, 0, 0, 0, 1, half_bits, 0, 0, 0, zeros(), zeros());
+    assert_eq!(c_low.multiplier.to_bits(), one_bits);
+    let c_neg = crit(1, 1, bases, 0, 0, 0, 1, neg_ten_bits, 0, 0, 0, zeros(), zeros());
+    assert_eq!(c_neg.multiplier.to_bits(), one_bits);
+
+    // 3. Input present nonfinite (+inf, -inf, NaN) -> normalized to 1.0.
+    for &bad in &[pos_inf_bits, neg_inf_bits, qnan_bits, neg_nan_bits] {
+        let c_bad = crit(1, 1, bases, 0, 0, 0, 1, bad, 0, 0, 0, zeros(), zeros());
+        assert_eq!(c_bad.multiplier.to_bits(), one_bits);
+        assert_eq!(c_bad.crit.to_bits(), base_crit_bits);
+    }
+
+    // 4. Present override takes priority over valid input value (2.0), even when override is < 1 or nonfinite!
+    let c_ov_low = crit(1, 1, bases, 0, 0, 0, 1, two_bits, 1, half_bits, 0, zeros(), zeros());
+    assert_eq!(c_ov_low.multiplier.to_bits(), one_bits);
+    assert_eq!(c_ov_low.crit.to_bits(), base_crit_bits);
+
+    for &bad in &[pos_inf_bits, neg_inf_bits, qnan_bits, neg_nan_bits] {
+        let c_ov_bad = crit(1, 1, bases, 0, 0, 0, 1, two_bits, 1, bad, 0, zeros(), zeros());
+        assert_eq!(c_ov_bad.multiplier.to_bits(), one_bits);
+        assert_eq!(c_ov_bad.crit.to_bits(), base_crit_bits);
+    }
+
+    // 5. Arbitrary finite multiplier 2.5 via override (0x4004_0000_0000_0000):
+    // skill=10, need=0, luck=0 -> exact binary64 base chances:
+    //   base_crit = 0.05 + 10 * 0.01 = 0x3fc3_3333_3333_3334 (0.15000000000000002)
+    //   base_rare = 0.005 + 10 * 0.001 = 0x3f8e_b851_eb85_1eb8
+    //   base_epic = 0.0005 + 10 * 0.0001 = 0x3f58_9374_bc6a_7efa
+    // * 2.5 preserves exact operation order (1 ULP above 0.375 for crit!):
+    let mult_2_5: u64 = 0x4004_0000_0000_0000;
+    let c_2_5 = crit(1, 1, bases, 10, 0, 0, 1, two_bits, 1, mult_2_5, 0, zeros(), zeros());
+    assert_eq!(c_2_5.multiplier.to_bits(), mult_2_5);
+    assert_eq!(c_2_5.crit.to_bits(), 0x3fd8_0000_0000_0001);
+    assert_eq!(c_2_5.rare.to_bits(), 0x3fa3_3333_3333_3333);
+    assert_eq!(c_2_5.epic.to_bits(), 0x3f6e_b851_eb85_1eb8);
+
+    // 6. Arbitrary finite multiplier 10.0 (0x4024_0000_0000_0000) clamps each chance independently:
+    // skill=0, need=100, luck=0 -> pre-multiplier crit=0.01, rare=0.0, epic=0.0 -> *10 => crit=0.1, rare=0.0, epic=0.0.
+    let mult_10: u64 = 0x4024_0000_0000_0000;
+    let c_floor_10 = crit(1, 1, bases, 0, 100, 0, 0, 0, 1, mult_10, 0, zeros(), zeros());
+    assert_eq!(c_floor_10.multiplier.to_bits(), mult_10);
+    assert_eq!(c_floor_10.crit.to_bits(), 0x3fb9_9999_9999_999a);
+    assert_eq!(c_floor_10.rare.to_bits(), 0x0000_0000_0000_0000);
+    assert_eq!(c_floor_10.epic.to_bits(), 0x0000_0000_0000_0000);
+
+    // skill=10, need=0, luck=0 with 10.0 -> all three hit upper clamps: 0.5, 0.04, 0.004.
+    let c_cap_10 = crit(1, 1, bases, 10, 0, 0, 1, mult_10, 0, 0, 0, zeros(), zeros());
+    assert_eq!(c_cap_10.crit.to_bits(), 0x3fe0_0000_0000_0000); // 0.5
+    assert_eq!(c_cap_10.rare.to_bits(), 0x3fa4_7ae1_47ae_147b); // 0.04
+    assert_eq!(c_cap_10.epic.to_bits(), 0x3f70_624d_d2f1_a9fc); // 0.004
+}
+
+#[test]
+fn crit_partial_masks_cursor_shifting_and_clipping() {
+    // main_hand weapon with attack=50, accuracy=20 -> pool = 0x0008_7ba1 ([1, 10, 11, 7, 8], width 5).
+    // skill=0, need=0, luck=0, mult=1.0 -> crit=0.05, rare=0.005, epic=0.0005.
+    let bases: Bases = (50, 0, 0, 0, 0, 0, 20, 0, 0, 0);
+    // Supplied draws: s0=-2.0 (clamps to 0.0 -> epic hit!), s1=0.60 (idx 3 -> key 7 accuracy), s2=2.0 (clamps to 0.999999999 -> 20*0.3=6.0).
+    let s: Tape = (n(-2.0), n(0.60), n(2.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    // Generated tape: t0=0.001 (rare hit if used for crit; idx 0 -> key 1 if used for stat!),
+    // t1=0.20 (idx 1 -> key 10 if stat; 0.14 pct if amount!),
+    // t2=0.50 (0.20 pct -> 50*0.2=10.0 or 0.04 for critChance!).
+    let t: Tape = (n(0.001), n(0.20), n(0.50), n(0.99), n(0.99), n(0.99), n(0.99), n(0.99));
+
+    // mask = 0b000 (all generated): crit=t0=0.001 (rare=2), stat=t1=0.20 (key 10), amt=t2=0.50 (0.04), used=3.
+    let m0 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b000, s, t);
+    assert_eq!((m0.tier, m0.success, m0.key, m0.amount.to_bits(), m0.used), (2, 1, 10, 0x3fa4_7ae1_47ae_147b, 3));
+
+    // mask = 0b001 (crit supplied, stat & amt generated): crit=clamp(-2)=0.0 (epic=3), stat=t0=0.001 (key 1), amt=t1=0.20 (50*0.14=7.0), used=2.
+    let m1 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b001, s, t);
+    assert_eq!((m1.tier, m1.success, m1.key, m1.amount.to_bits(), m1.used), (3, 1, 1, 0x401c_0000_0000_0000, 2));
+
+    // mask = 0b010 (stat supplied, crit & amt generated): crit=t0=0.001 (rare=2), stat=s1=0.60 (key 7, base 20), amt=t1=0.20 (20*0.14=2.8->3.0), used=2.
+    let m2 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b010, s, t);
+    assert_eq!((m2.tier, m2.success, m2.key, m2.amount.to_bits(), m2.used), (2, 1, 7, 0x4008_0000_0000_0000, 2));
+
+    // mask = 0b100 (amt supplied, crit & stat generated): crit=t0=0.001 (rare=2), stat=t1=0.20 (key 10), amt=clamp(2.0)=0.999999999 (0.05), used=2.
+    let m4 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b100, s, t);
+    assert_eq!((m4.tier, m4.success, m4.key, m4.amount.to_bits(), m4.used), (2, 1, 10, 0x3fa9_9999_9999_999a, 2));
+
+    // mask = 0b011 (crit & stat supplied, amt generated): crit=0.0 (epic=3), stat=s1=0.60 (key 7), amt=t0=0.001 (20*0.1002=2.004->2.0), used=1.
+    let m3 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b011, s, t);
+    assert_eq!((m3.tier, m3.success, m3.key, m3.amount.to_bits(), m3.used), (3, 1, 7, 0x4000_0000_0000_0000, 1));
+
+    // mask = 0b101 (crit & amt supplied, stat generated): crit=0.0 (epic=3), stat=t0=0.001 (key 1), amt=clamp(2.0)=0.999999999 (50*0.3=15.0), used=1.
+    let m5 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b101, s, t);
+    assert_eq!((m5.tier, m5.success, m5.key, m5.amount.to_bits(), m5.used), (3, 1, 1, 0x402e_0000_0000_0000, 1));
+
+    // mask = 0b110 (stat & amt supplied, crit generated): crit=t0=0.001 (rare=2), stat=s1=0.60 (key 7), amt=clamp(2.0)=0.999999999 (20*0.3=6.0), used=1.
+    let m6 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b110, s, t);
+    assert_eq!((m6.tier, m6.success, m6.key, m6.amount.to_bits(), m6.used), (2, 1, 7, 0x4018_0000_0000_0000, 1));
+
+    // mask = 0b111 (all supplied): used=0, plus upper unused bits (0b1111_1111 = 255) give identical result.
+    let m7 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b111, s, t);
+    let m255 = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 255, s, t);
+    assert_eq!((m7.tier, m7.success, m7.key, m7.amount.to_bits(), m7.used), (3, 1, 7, 0x4018_0000_0000_0000, 0));
+    assert_eq!((m255.tier, m255.success, m255.key, m255.amount.to_bits(), m255.used), (3, 1, 7, 0x4018_0000_0000_0000, 0));
+
+    // Miss with supplied crit roll (s0 = 0.5 >= 0.05) -> used = 0; miss with generated crit roll (t0 = 0.5) -> used = 1.
+    let s_miss: Tape = (n(0.5), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let t_miss: Tape = (n(0.5), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let miss_sup = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b001, s_miss, t_miss);
+    let miss_gen = crit(1, 1, bases, 0, 0, 0, 0, 0, 0, 0, 0b000, s_miss, t_miss);
+    assert_eq!((miss_sup.tier, miss_sup.used, miss_sup.key), (0, 0, 0));
+    assert_eq!((miss_gen.tier, miss_gen.used, miss_gen.key), (0, 1, 0));
+
+    // Generated vs supplied clipping difference on crit initial amount (attack base 5, draw = 1.0):
+    // generated leaves 1.0 unclipped -> 5 * 0.3 = 1.5 -> 2.0; supplied clips to 0.999999999 -> 1.0.
+    let b_clip: Bases = (5, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let s_c1: Tape = (n(0.0), n(0.0), n(1.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let t_c1: Tape = (n(0.0), n(0.0), n(1.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let c_gen_amt = crit(1, 1, b_clip, 0, 0, 0, 0, 0, 0, 0, 0b000, s_c1, t_c1);
+    let c_sup_amt = crit(1, 1, b_clip, 0, 0, 0, 0, 0, 0, 0, 0b100, s_c1, t_c1);
+    assert_eq!((c_gen_amt.key, c_gen_amt.amount.to_bits(), c_gen_amt.used), (1, 0x4000_0000_0000_0000, 3));
+    assert_eq!((c_sup_amt.key, c_sup_amt.amount.to_bits(), c_sup_amt.used), (1, 0x3ff0_0000_0000_0000, 2));
+
+    // Fallback slot=0 weapon vs armor pool derivation in crit:
+    // weapon (kind=1, slot=0, attack=10) -> [1, 6, 7, 8] = 0x8761; armor (kind=2, slot=0, armor=0, health=10) -> [5, 6, 7, 8] = 0x8765.
+    let c_w_fb = crit(1, 0, (10, 0, 0, 0, 0, 0, 0, 0, 0, 0), 0, 0, 0, 0, 0, 0, 0, 0, zeros(), zeros());
+    let c_a_fb = crit(2, 0, (0, 0, 0, 0, 10, 0, 0, 0, 0, 0), 0, 0, 0, 0, 0, 0, 0, 0, zeros(), zeros());
+    assert_eq!((c_w_fb.pool, c_w_fb.key), (0x8761, 1));
+    assert_eq!((c_a_fb.pool, c_a_fb.key), (0x8765, 5));
+}
+
+#[test]
+fn bonus_partial_masks_independence_clipping_and_inactive_picks() {
+    // main_hand weapon with attack=5, magic=0, ranged=0 -> pool = 0x0008_7ba1 ([1, 10, 11, 7, 8], width 5).
+    // Note base attack=5 distinguishes generated draw 1.0 (5*(0.1+0.2)=1.5 -> 2.0) from supplied 1.0 (clamped to 0.999999999 -> 1.0)!
+    let bases: Bases = (5, 0, 0, 0, 0, 0, 20, 0, 0, 0);
+
+    // 1. Supplied vs generated clipping difference at draw = 1.0 on key 1 (attack, base 5):
+    let s_clip: Tape = (n(-1.5), n(1.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let t_clip: Tape = (n(0.0), n(1.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    // mask = 0b00 (both generated): key=1, amount=2.0 (unclipped 1.0), used=2.
+    let b_gen = bonus(1, 1, bases, 1, 0b00, s_clip, t_clip);
+    assert_eq!((b_gen.p0.key, b_gen.p0.value.to_bits(), b_gen.p0.after, b_gen.used), (1, 0x4000_0000_0000_0000, 2, 2));
+    assert_eq!((b_gen.p1.after, b_gen.p2.after, b_gen.p3.after), (2, 2, 2));
+    // mask = 0b11 (both supplied): s0=-1.5->0.0 (key=1), s1=1.0->0.999999999 (amount=1.0), used=0.
+    let b_sup = bonus(1, 1, bases, 1, 0b11, s_clip, t_clip);
+    assert_eq!((b_sup.p0.key, b_sup.p0.value.to_bits(), b_sup.p0.after, b_sup.used), (1, 0x3ff0_0000_0000_0000, 0, 0));
+
+    // 2. Independence of key and amount channels across 4 picks (rank = 4):
+    // Pick 0 (bits 0,1 = 1,0 -> 0b01): key supplied (s0=0.20 -> key 10), amt generated (t0=0.75 -> 0.05), cursor 0 -> 1.
+    // Pick 1 (bits 2,3 = 0,1 -> 0b10): key generated (t1=0.00 -> key 1), amt supplied (s3=0.50 -> 5*0.2=1.0), cursor 1 -> 2.
+    // Pick 2 (bits 4,5 = 0,0 -> 0b00): key generated (t2=0.40 -> key 11), amt generated (t3=0.25 -> 0.13), cursor 2 -> 4.
+    // Pick 3 (bits 6,7 = 1,1 -> 0b11): key supplied (s6=0.20 -> key 10 dup!), amt supplied (s7=0.00 -> 0.03), cursor 4 -> 4.
+    let mask: u32 = 0b11_00_10_01;
+    let s_mix: Tape = (n(0.20), n(0.99), n(0.99), n(0.50), n(0.99), n(0.99), n(0.20), n(0.00));
+    let t_mix: Tape = (n(0.75), n(0.00), n(0.40), n(0.25), n(0.99), n(0.99), n(0.99), n(0.99));
+    let b_mix = bonus(1, 1, bases, 4, mask, s_mix, t_mix);
+
+    assert_eq!(b_mix.pool, 0x0008_7ba1);
+    assert_eq!(b_mix.count, 4);
+    assert_eq!(b_mix.used, 4);
+    assert_eq!((b_mix.p0.key, b_mix.p0.value.to_bits(), b_mix.p0.after), (10, 0x3fa9_9999_9999_999a, 1));
+    assert_eq!((b_mix.p1.key, b_mix.p1.value.to_bits(), b_mix.p1.after), (1, 0x3ff0_0000_0000_0000, 2));
+    assert_eq!((b_mix.p2.key, b_mix.p2.value.to_bits(), b_mix.p2.after), (11, 0x3fc0_a3d7_0a3d_70a4, 4));
+    assert_eq!((b_mix.p3.key, b_mix.p3.value.to_bits(), b_mix.p3.after), (10, 0x3f9e_b851_eb85_1eb8, 4));
+
+    assert_totals(&b_mix, [
+        0x3ff0_0000_0000_0000, // 1: attack = 1.0
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0x3fb4_7ae1_47ae_147b, // 10: critChance = 0.05 + 0.03 = 0.08
+        0x3fc0_a3d7_0a3d_70a4, // 11: critDamage = 0.13
+        0,
+    ]);
+
+    // 3. Inactive picks (rank=2 with same mask): picks 2 and 3 are zeroed and do NOT advance cursor past 2!
+    let b_rank2 = bonus(1, 1, bases, 2, mask, s_mix, t_mix);
+    assert_eq!(b_rank2.count, 2);
+    assert_eq!(b_rank2.used, 2);
+    assert_eq!((b_rank2.p0.after, b_rank2.p1.after, b_rank2.p2.after, b_rank2.p3.after), (1, 2, 2, 2));
+    assert_eq!((b_rank2.p2.key, b_rank2.p2.value.to_bits()), (0, 0));
+    assert_eq!((b_rank2.p3.key, b_rank2.p3.value.to_bits()), (0, 0));
+
+    // 4. Null pool (kind=0) with rank=4 and mask=0, and rank=0 with nonempty pool -> 0 count, 0 used, all zero totals.
+    let b_null = bonus(0, 1, bases, 4, 0, zeros(), t_mix);
+    assert_eq!((b_null.pool, b_null.count, b_null.used), (0, 0, 0));
+    assert_eq!((b_null.p0.after, b_null.p1.after, b_null.p2.after, b_null.p3.after), (0, 0, 0, 0));
+    assert_totals(&b_null, [0; 12]);
+
+    let b_r0 = bonus(1, 1, bases, 0, 0, zeros(), t_mix);
+    assert_eq!((b_r0.pool, b_r0.count, b_r0.used), (0x0008_7ba1, 0, 0));
+    assert_totals(&b_r0, [0; 12]);
+
+    // 5. Alternating partial mask 0b01_10_01_10 (1 generated draw per pick: total used = 4, cursors 1, 2, 3, 4):
+    // Pick 0 (0b10): key gen t0=0.40 (key 11), amt sup s1=0.15 (11.5 -> 0.12), after=1.
+    // Pick 1 (0b01): key sup s2=0.40 (key 11), amt gen t1=0.25 (12.5 -> 0.13), after=2.
+    // Pick 2 (0b10): key gen t2=0.40 (key 11), amt sup s5=0.75 (17.5 -> 0.18), after=3.
+    // Pick 3 (0b01): key sup s6=0.40 (key 11), amt gen t3=0.95 (19.5 -> 0.20), after=4.
+    let s_alt: Tape = (n(0.99), n(0.15), n(0.40), n(0.99), n(0.99), n(0.75), n(0.40), n(0.99));
+    let t_alt: Tape = (n(0.40), n(0.25), n(0.40), n(0.95), n(0.99), n(0.99), n(0.99), n(0.99));
+    let b_alt = bonus(1, 1, bases, 4, 0b01_10_01_10, s_alt, t_alt);
+    assert_eq!((b_alt.p0.after, b_alt.p1.after, b_alt.p2.after, b_alt.p3.after, b_alt.used), (1, 2, 3, 4, 4));
+    assert_eq!(b_alt.p0.value.to_bits(), 0x3fbe_b851_eb85_1eb8); // 0.12
+    assert_eq!(b_alt.p1.value.to_bits(), 0x3fc0_a3d7_0a3d_70a4); // 0.13
+    assert_eq!(b_alt.p2.value.to_bits(), 0x3fc7_0a3d_70a3_d70a); // 0.18
+    assert_eq!(b_alt.p3.value.to_bits(), 0x3fc9_9999_9999_999a); // 0.20
+    assert_eq!(
+        b_alt.crit_damage.to_bits(),
+        (((n(0.0) + f(0x3fbe_b851_eb85_1eb8)) + f(0x3fc0_a3d7_0a3d_70a4))
+            + f(0x3fc7_0a3d_70a3_d70a)
+            + f(0x3fc9_9999_9999_999a))
+        .to_bits()
+    );
+}
+
+#[test]
+fn bonus_order_sensitive_totals_all_12_keys_zero_base_and_max_bounds() {
+    // 1. Order-sensitive repeated fixed stats:
+    // main_hand with attack=10 -> pool = [1, 10, 11, 7, 8] (width 5): draw 0.20 -> key 10, draw 0.40 -> key 11.
+    let bases_ord: Bases = (10, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    // critChance: [0.03, 0.03, 0.04, 0.05] vs [0.05, 0.04, 0.03, 0.03]
+    let t_cc_fwd: Tape = (n(0.20), n(0.00), n(0.20), n(0.00), n(0.20), n(0.50), n(0.20), n(0.75));
+    let t_cc_rev: Tape = (n(0.20), n(0.75), n(0.20), n(0.50), n(0.20), n(0.00), n(0.20), n(0.00));
+    let cc_fwd = bonus(1, 1, bases_ord, 4, 0, zeros(), t_cc_fwd);
+    let cc_rev = bonus(1, 1, bases_ord, 4, 0, zeros(), t_cc_rev);
+    assert_eq!(cc_fwd.used, 8);
+    assert_eq!(cc_fwd.crit_chance.to_bits(), 0x3fc3_3333_3333_3334);
+    assert_eq!(cc_rev.crit_chance.to_bits(), 0x3fc3_3333_3333_3333);
+    assert_ne!(cc_fwd.crit_chance.to_bits(), cc_rev.crit_chance.to_bits());
+
+    // critDamage: [0.10, 0.10, 0.10, 0.15] vs [0.15, 0.10, 0.10, 0.10]
+    let t_cd_fwd: Tape = (n(0.40), n(0.00), n(0.40), n(0.00), n(0.40), n(0.00), n(0.40), n(0.50));
+    let t_cd_rev: Tape = (n(0.40), n(0.50), n(0.40), n(0.00), n(0.40), n(0.00), n(0.40), n(0.00));
+    let cd_fwd = bonus(1, 1, bases_ord, 4, 0, zeros(), t_cd_fwd);
+    let cd_rev = bonus(1, 1, bases_ord, 4, 0, zeros(), t_cd_rev);
+    assert_eq!(cd_fwd.crit_damage.to_bits(), 0x3fdc_cccc_cccc_ccce);
+    assert_eq!(cd_rev.crit_damage.to_bits(), 0x3fdc_cccc_cccc_cccc);
+    assert_ne!(cd_fwd.crit_damage.to_bits(), cd_rev.crit_damage.to_bits());
+
+    // 2. All 12 stat keys exercised across 3 calls (4 distinct keys per call) with distinct bases:
+    let b12: Bases = (100, 200, 300, 400, 500, 600, 700, 800, 900, 1000);
+
+    // Call A: slot=1 main_hand (all 3 offense positive -> [1, 2, 3, 10, 11, 7, 8], width 7).
+    // Pick indices 0 (key 1 attack=100), 1 (key 2 magic=200), 2 (key 3 ranged=300), 3 (key 10 critChance).
+    // Draws at 0.5 -> ordinary * 0.2, critChance -> 0.04.
+    let t_a: Tape = (n(0.0), n(0.5), n(0.2), n(0.5), n(0.35), n(0.5), n(0.5), n(0.5));
+    let res_a = bonus(1, 1, b12, 4, 0, zeros(), t_a);
+    assert_eq!((res_a.p0.key, res_a.p1.key, res_a.p2.key, res_a.p3.key), (1, 2, 3, 10));
+    assert_totals(&res_a, [
+        n(20.0).to_bits(),  // 1: attack
+        n(40.0).to_bits(),  // 2: magic_power
+        n(60.0).to_bits(),  // 3: ranged_power
+        0, 0, 0, 0, 0, 0,
+        0x3fa4_7ae1_47ae_147b, // 10: crit_chance = 0.04
+        0, 0,
+    ]);
+
+    // Call B: slot=2 off_hand ([4, 9, 6, 5, 8], width 5).
+    // Pick indices 0 (key 4 armor=400), 1 (key 9 magic_defence=900), 2 (key 6 dodge=600), 3 (key 5 health=500).
+    let t_b: Tape = (n(0.0), n(0.5), n(0.2), n(0.5), n(0.4), n(0.5), n(0.6), n(0.5));
+    let res_b = bonus(2, 2, b12, 4, 0, zeros(), t_b);
+    assert_eq!((res_b.p0.key, res_b.p1.key, res_b.p2.key, res_b.p3.key), (4, 9, 6, 5));
+    assert_totals(&res_b, [
+        0, 0, 0,
+        n(80.0).to_bits(),  // 4: armor
+        n(100.0).to_bits(), // 5: health
+        n(120.0).to_bits(), // 6: dodge
+        0, 0,
+        n(180.0).to_bits(), // 9: magic_defence
+        0, 0, 0,
+    ]);
+
+    // Call C: slot=10 ring ([8, 7, 10, 11, 6], width 5) for keys 7, 8, 11; and slot=12 backpack ([12, 8], width 2) for key 12.
+    let t_c: Tape = (n(0.0), n(0.5), n(0.2), n(0.5), n(0.6), n(0.95), n(0.0), n(0.0));
+    let res_c = bonus(2, 10, b12, 3, 0, zeros(), t_c);
+    assert_eq!((res_c.p0.key, res_c.p1.key, res_c.p2.key, res_c.p3.key), (8, 7, 11, 0));
+    assert_totals(&res_c, [
+        0, 0, 0, 0, 0, 0,
+        n(140.0).to_bits(), // 7: accuracy
+        n(160.0).to_bits(), // 8: luck
+        0, 0,
+        0x3fc9_9999_9999_999a, // 11: crit_damage = 0.20 (19.5 -> 20)
+        0,
+    ]);
+
+    let t_bp: Tape = (n(0.0), n(0.5), n(0.5), n(0.0), n(0.0), n(0.0), n(0.0), n(0.0));
+    let res_bp = bonus(2, 12, b12, 2, 0, zeros(), t_bp);
+    assert_eq!((res_bp.p0.key, res_bp.p1.key), (12, 8));
+    assert_totals(&res_bp, [
+        0, 0, 0, 0, 0, 0, 0,
+        n(80.0).to_bits(),  // 8: luck (800 * 0.1)
+        0, 0, 0,
+        n(200.0).to_bits(), // 12: inventory_slots (1000 * 0.2)
+    ]);
+
+    // 3. Zero bases on backpack (keys 12 and 8) -> minimum 1.0 each!
+    let zero_bases: Bases = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    let res_zb = bonus(2, 12, zero_bases, 2, 0, zeros(), t_bp);
+    assert_eq!((res_zb.p0.key, res_zb.p0.value.to_bits()), (12, 0x3ff0_0000_0000_0000));
+    assert_eq!((res_zb.p1.key, res_zb.p1.value.to_bits()), (8, 0x3ff0_0000_0000_0000));
+    assert_eq!(res_zb.inventory_slots.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(res_zb.luck.to_bits(), 0x3ff0_0000_0000_0000);
+
+    // 4. Max bounds: all bases = 1_000_000, rank = 4, slot = 12, kind = 2, mask = 255, supplied = 2.0 (clamped to 0.999999999).
+    let max_bases: Bases = (
+        1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000,
+        1_000_000, 1_000_000, 1_000_000, 1_000_000, 1_000_000,
+    );
+    let s_max: Tape = (n(0.0), n(2.0), n(0.0), n(2.0), n(0.0), n(2.0), n(0.0), n(2.0));
+    let res_max = bonus(2, 12, max_bases, 4, 255, s_max, zeros());
+    assert_eq!((res_max.pool, res_max.count, res_max.used), (0x8c, 4, 0));
+    assert_eq!(res_max.inventory_slots.to_bits(), n(1_200_000.0).to_bits());
+
+    // Max bounds on crit: skill=100, need=0, luck=1_000_000, mult=10.0, slot=12, kind=2.
+    let crit_max = crit(2, 12, max_bases, 100, 0, 1_000_000, 0, 0, 1, n(10.0).to_bits(), 0, zeros(), zeros());
+    assert_eq!((crit_max.pool, crit_max.tier, crit_max.success, crit_max.key, crit_max.used), (0x8c, 3, 1, 12, 3));
+    assert_eq!(crit_max.amount.to_bits(), n(100_000.0).to_bits());
+    assert_eq!(crit_max.crit.to_bits(), 0x3fe0_0000_0000_0000);
+    assert_eq!(crit_max.rare.to_bits(), 0x3fa4_7ae1_47ae_147b);
+    assert_eq!(crit_max.epic.to_bits(), 0x3f70_624d_d2f1_a9fc);
+}
+
+#[test]
+fn coupled_craft_to_rarity_across_shared_stream() {
+    // End-to-end non-stackable crafting service replay across 5 adjacent items on a single tape:
+    // skill=3, need=1, luck=7, Champion 1.1x (0x3ff1_9999_9999_999a):
+    // epic=0x3f52_ec6b_ce85_33b1, rare=0x3f87_a786_c226_809e, crit=0x3fb7_a786_c226_809e.
+    let mult_1_1: u64 = 0x3ff1_9999_9999_999a;
+    let epic_bits: u64 = 0x3f52_ec6b_ce85_33b1;
+    let rare_bits: u64 = 0x3f87_a786_c226_809e;
+    let crit_bits: u64 = 0x3fb7_a786_c226_809e;
+
+    // main_hand weapon with attack=55, accuracy=15 -> pool = 0x0008_7ba1 ([1, 10, 11, 7, 8], width 5).
+    let bases: Bases = (55, 0, 0, 0, 0, 0, 15, 0, 0, 0);
+
+    let stream: [F; 22] = [
+        // Item 2 (miss at exact crit): 1 draw
+        f(crit_bits),      // 0: miss
+        // Item 3 (uncommon at exact rare): 3 crit draws + 2 bonus draws = 5 draws
+        f(rare_bits),      // 1: uncommon (tier 1)
+        n(0.40),           // 2: discarded initial stat -> key 11 (critDamage)
+        n(0.25),           // 3: discarded initial amt -> 0.13
+        n(0.60),           // 4: kept pick 0 stat -> key 7 (accuracy, base 15)
+        n(0.50),           // 5: kept pick 0 amt -> 15 * 0.2 = 3.0
+        // Item 4 (rare at exact epic): 3 crit draws + 4 bonus draws = 7 draws
+        f(epic_bits),      // 6: rare (tier 2)
+        n(0.80),           // 7: discarded initial stat -> key 8 (luck)
+        n(0.00),           // 8: discarded initial amt -> 1.0
+        n(0.20),           // 9: kept pick 0 stat -> key 10 (critChance)
+        n(0.00),           // 10: kept pick 0 amt -> 0.03
+        n(0.20),           // 11: kept pick 1 stat -> key 10 (critChance duplicate)
+        n(0.75),           // 12: kept pick 1 amt -> 0.05
+        // Item 5 (epic at epic - 1 ULP): 3 crit draws + 6 bonus draws = 9 draws
+        f(epic_bits - 1),  // 13: epic (tier 3)
+        n(0.40),           // 14: discarded initial stat -> key 11 (critDamage)
+        n(0.25),           // 15: discarded initial amt -> 0.13
+        n(0.00),           // 16: kept pick 0 stat -> key 1 (attack)
+        n(0.50),           // 17: kept pick 0 amt -> 55 * 0.2 = 11.0
+        n(0.20),           // 18: kept pick 1 stat -> key 10 (critChance)
+        n(0.25),           // 19: kept pick 1 amt -> 0.04
+        n(0.00),           // 20: kept pick 2 stat -> key 1 (attack duplicate)
+        n(0.00),           // 21: kept pick 2 amt -> 55 * 0.1 = 5.5 -> 6.0
+    ];
+
+    let mut cursor: usize = 0;
+
+    // Item 1: ineligible non-equipment (kind=0) consumes 0 + 0 = 0 draws.
+    let c1 = crit(0, 1, bases, 3, 1, 7, 1, mult_1_1, 0, 0, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((c1.pool, c1.tier, c1.success, c1.key, c1.used), (0, 0, 0, 0, 0));
+    cursor += c1.used as usize;
+    let b1 = bonus(0, 1, bases, c1.tier, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((b1.count, b1.used), (0, 0));
+    cursor += b1.used as usize;
+    assert_eq!(cursor, 0);
+
+    // Item 2: eligible miss consumes 1 + 0 = 1 draw.
+    let c2 = crit(1, 1, bases, 3, 1, 7, 1, mult_1_1, 0, 0, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((c2.tier, c2.success, c2.key, c2.used), (0, 0, 0, 1));
+    cursor += c2.used as usize;
+    let b2 = bonus(1, 1, bases, c2.tier, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((b2.count, b2.used), (0, 0));
+    cursor += b2.used as usize;
+    assert_eq!(cursor, 1);
+
+    // Item 3: eligible uncommon (tier 1) -> discarded critDamage 0.13, kept accuracy 3.0; 3 + 2 = 5 draws (cursor -> 6).
+    let c3 = crit(1, 1, bases, 3, 1, 7, 1, mult_1_1, 0, 0, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((c3.tier, c3.success, c3.key, c3.amount.to_bits(), c3.used), (1, 1, 11, 0x3fc0_a3d7_0a3d_70a4, 3));
+    cursor += c3.used as usize;
+    let b3 = bonus(1, 1, bases, c3.tier, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((b3.count, b3.used, b3.p0.key, b3.p0.value.to_bits()), (1, 2, 7, 0x4008_0000_0000_0000));
+    assert_eq!(b3.accuracy.to_bits(), 0x4008_0000_0000_0000);
+    assert_eq!(b3.crit_damage.to_bits(), 0); // discarded initial bonus absent!
+    cursor += b3.used as usize;
+    assert_eq!(cursor, 6);
+
+    // Item 4: eligible rare (tier 2) -> discarded luck 1.0, kept critChance 0.03 + 0.05 = 0.08; 3 + 4 = 7 draws (cursor -> 13).
+    let c4 = crit(1, 1, bases, 3, 1, 7, 1, mult_1_1, 0, 0, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((c4.tier, c4.success, c4.key, c4.amount.to_bits(), c4.used), (2, 1, 8, 0x3ff0_0000_0000_0000, 3));
+    cursor += c4.used as usize;
+    let b4 = bonus(1, 1, bases, c4.tier, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((b4.count, b4.used, b4.p0.key, b4.p1.key), (2, 4, 10, 10));
+    assert_eq!(b4.crit_chance.to_bits(), 0x3fb4_7ae1_47ae_147b); // 0.03 + 0.05 = 0.08
+    assert_eq!(b4.luck.to_bits(), 0); // discarded initial bonus absent!
+    cursor += b4.used as usize;
+    assert_eq!(cursor, 13);
+
+    // Item 5: eligible epic (tier 3) -> discarded critDamage 0.13, kept attack 11+6=17, critChance 0.04; 3 + 6 = 9 draws (cursor -> 22).
+    let c5 = crit(1, 1, bases, 3, 1, 7, 1, mult_1_1, 0, 0, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((c5.tier, c5.success, c5.key, c5.amount.to_bits(), c5.used), (3, 1, 11, 0x3fc0_a3d7_0a3d_70a4, 3));
+    cursor += c5.used as usize;
+    let b5 = bonus(1, 1, bases, c5.tier, 0, zeros(), slice_tape(&stream, cursor));
+    assert_eq!((b5.count, b5.used), (3, 6));
+    assert_eq!((b5.p0.key, b5.p1.key, b5.p2.key, b5.p3.key), (1, 10, 1, 0));
+    assert_totals(&b5, [
+        0x4031_0000_0000_0000, // 1: attack = 11.0 + 6.0 = 17.0
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0x3fa4_7ae1_47ae_147b, // 10: critChance = 0.04
+        0,                     // 11: critDamage discarded!
+        0,
+    ]);
+    cursor += b5.used as usize;
+    assert_eq!(cursor, 22);
+}

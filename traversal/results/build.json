@@ -1,0 +1,28 @@
+{
+  "initial_kernel_commit": "e64a48dc056c864968e1af6ed84cc851712b2579",
+  "optimized_kernel_commit": "f9a764b4f97f0210302c1e77ddbbbf639c20b5ba",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 687.321,
+  "failed_test_proof_s": 33.1,
+  "initial_library_s": 13.46,
+  "initial_tests_s": 23.58,
+  "initial_link_s": 18.21,
+  "initial_link_peak_kib": 1399656,
+  "library_s": 17.69,
+  "tests_s": 22.16,
+  "link_s": 15.46,
+  "link_peak_kib": 1411516,
+  "action_us": {
+    "library_theorem": 4240603,
+    "test_theorem": 7996172,
+    "initial_replay_theorem": 5789576,
+    "verdict": 6146367
+  },
+  "kernel_sha256": "52d711f2b88389bdb6dc1a7280dca09010b0e973bca60dfe60508c346d3f9368",
+  "binary_sha256": "a3c64f758306878807e043e48b1a8016cbaf0f518343e666362013f7b8a4cde6",
+  "initial_source_sha256": {
+    "src/lib.rt": "b211f636a10177da53ced1833c626fb9fdf528ababdcc65259c2b691df51e38f",
+    "proofs/Invariants.antt": "ae061d9d512a3364b6c4725490313dc388a95f4b2ccab9982363c5dc7d86c512"
+  },
+  "initial_binary_sha256": "a52524b9479b2fb6a3754a61857b4c82dac973aa886d7214e7b3e91986f8e676"
+}
