@@ -1,0 +1,396 @@
+//! Replay complete two-fighter battles from a single recorded draw tape.
+use core::num::casts::FloatCast;
+use duel::{age, check, describe, die, effective, finish, lead, outcome, ready, refresh, tick, unit, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BATTLES: usize = 2048;
+const DRAWS: usize = 802;
+const HEADER: usize = 4;
+const FIELDS: usize = 14;
+const STRIDE: usize = HEADER + 100 * FIELDS;
+
+#[derive(Drop)]
+struct Fighter {
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+    speed: u32,
+    physical: u32,
+    magic: u32,
+    low: u32,
+    high: u32,
+    first: u32,
+    second: u32,
+    ghost valid: { (low ≤ high) × (high ≤ 60) × (physical ≤ 100) × (magic ≤ 100) },
+}
+
+#[derive(Drop)]
+struct Battle {
+    a: Fighter,
+    b: Fighter,
+    tape: Vec<u32>,
+}
+
+fn digits(text: &str) {
+    let bytes = text.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn bounded(text: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    digits(text);
+    let value = text.parse::<u32>().unwrap();
+    assert!(value <= max);
+    value
+}
+
+fn fighter(values: &[u32]) -> Fighter {
+    assert!(values.len() == 10);
+    let hp = values[0];
+    let stamina = values[1];
+    let mana = values[2];
+    let speed = values[3];
+    let physical = values[4];
+    let magic = values[5];
+    let low = values[6];
+    let high = values[7];
+    let first = values[8];
+    let second = values[9];
+    assert!(hp > 0 && hp <= 100 && stamina <= 100 && mana <= 100 && speed <= 30);
+    assert!(physical <= 100 && magic <= 100 && low > 0 && low <= high && high <= 60);
+    assert!(first <= 14 && second <= 14);
+    Fighter { hp, stamina, mana, speed, physical, magic, low, high, first, second }
+}
+
+fn parse(id: usize, line: &str) -> Battle {
+    let mut fields = line.split('\t');
+    let index = fields.next().unwrap();
+    digits(index);
+    assert!(index.parse::<usize>().unwrap() == id);
+    // Reuse the tape allocation while decoding the two fighter blocks.
+    let mut tape = Vec::with_capacity(DRAWS);
+    for _ in 0..20 {
+        tape.push(bounded(fields.next().unwrap(), 100));
+    }
+    assert!(tape.len() == 20);
+    let a = fighter(&tape[0..10]);
+    let b = fighter(&tape[10..20]);
+    tape.clear();
+    for _ in 0..DRAWS {
+        tape.push(bounded(fields.next().unwrap(), 999));
+    }
+    assert!(fields.next().is_none());
+    Battle { a, b, tape }
+}
+
+#[derive(Drop)]
+struct State {
+    hp: u32,
+    stamina: u32,
+    mana: u32,
+    fortify: u32,
+    poison: u32,
+    poison_stamp: u32,
+    potency: u32,
+    regen: u32,
+    regen_stamp: u32,
+}
+
+fn initial(f: &Fighter) -> State {
+    State {
+        hp: f.hp, stamina: f.stamina, mana: f.mana, fortify: 0,
+        poison: 0, poison_stamp: 0, potency: 0, regen: 0, regen_stamp: 0,
+    }
+}
+
+#[derive(Drop)]
+struct Turn {
+    code: u32,
+    action: duel::Action,
+    fortified: u32,
+    executed: u32,
+    damage: u32,
+    heal: u32,
+}
+
+fn prepare(f: &Fighter, s: &mut State, round: u32) -> Turn {
+    assert!(round > 0 && s.stamina <= 100 && s.mana <= 100);
+    s.stamina = ready(round, s.stamina, 10);
+    s.mana = ready(round, s.mana, 5);
+    let wanted = if round % 2 == 1 { f.first } else { f.second };
+    let slot = describe(wanted);
+    let choice = actions::choose(round, 2, 0, 0, 0, 0, s.stamina, s.mana,
+        slot.family, slot.stamina, slot.mana, 0, 0, 0);
+    let code = effective(wanted, choice.exhausted);
+    Turn { code, action: describe(code), fortified: s.fortify, executed: 0, damage: 0, heal: 0 }
+}
+
+// Scaling has already consumed the raw draw. The singleton roll leaves only
+// critical and defence calculations to the checked damage rule.
+fn mitigate(scaled: u32, armour: u32, crit: F) -> u32 {
+    assert!(scaled <= 1_000_000);
+    let defence: F = FloatCast::cast(armour);
+    let zero = F::new(0.0);
+    damage::strike(scaled, scaled, 0, 0, 0, defence, zero, zero, zero, zero, zero, crit).damage
+}
+
+fn attack(
+    source: &Fighter, target: &Fighter, turn: &Turn, other: &Turn,
+    tape: &[u32], used: &mut usize,
+) -> u32 {
+    let a = &turn.action;
+    let b = &other.action;
+    assert!(b.ward <= 1);
+    let pair = actions::interact(a.offensive, a.magic, b.counter, b.ward, b.channel, F::new(0.0));
+    if pair.miss != 0 {
+        return 0;
+    }
+
+    // At most four draws per action. Peek at the hit draw because a
+    // forced roll leaves it available as the next damage or action draw.
+    let pos = *used;
+    assert!(pos <= tape.len() && tape.len() - pos >= 4);
+    let hit = check(die(tape[pos]), tape[pos + 1]);
+    let next = pos + 1 + (hit.used as usize);
+    if hit.hit == 0 {
+        *used = next;
+        return 0;
+    }
+    let strike = duel::strike(turn.code, source.low, source.high, tape[next], pair.multiplier,
+        target.physical, target.magic, other.fortified);
+    *used = next + 2;
+    mitigate(strike.scaled, strike.armour, unit(tape[next + 1]))
+}
+
+fn act(
+    source: &Fighter, actor: &mut State, turn: &mut Turn,
+    target: &Fighter, victim: &mut State, other: &Turn,
+    tape: &[u32], used: &mut usize, stamp: u32,
+) {
+    // The selected action costs resources even on a lethal first strike.
+    assert!(turn.action.stamina <= actor.stamina && turn.action.mana <= actor.mana);
+    actor.stamina -= turn.action.stamina;
+    actor.mana -= turn.action.mana;
+    if actor.hp == 0 {
+        return;
+    }
+    turn.executed = 1;
+    assert!(actor.hp <= 100);
+    if turn.action.offensive != 0 {
+        let hit = attack(source, target, turn, other, tape, used);
+        if hit == 0 {
+            return;
+        }
+        let result = finish(turn.code, other.code, actor.hp, hit);
+        turn.damage = result.damage;
+        turn.heal = result.heal;
+        victim.hp = victim.hp.saturating_sub(result.damage);
+        if result.poison != 0 {
+            victim.poison_stamp = refresh(victim.poison, victim.poison_stamp, stamp);
+            victim.poison = 3;
+            victim.potency = result.poison;
+        }
+    } else if turn.code == 5 {
+        turn.heal = finish(turn.code, other.code, actor.hp, 0).heal;
+    } else if turn.code == 9 {
+        actor.regen_stamp = refresh(actor.regen, actor.regen_stamp, stamp);
+        actor.regen = 4;
+    } else if turn.code == 10 {
+        actor.fortify = 3;
+    }
+    actor.hp = actor.hp.checked_add(turn.heal).unwrap();
+}
+
+fn periodic(f: &Fighter, s: &mut State, own: &mut Turn, enemy: &mut Turn) {
+    let harm = if s.poison > 0 { mitigate(s.potency, f.magic, F::new(0.5)) } else { 0 };
+    let earlier = if s.regen_stamp < s.poison_stamp { 1 } else { 0 };
+    assert!(s.hp <= 100);
+    let result = tick(s.hp, harm, s.regen, earlier);
+    s.hp = result.after;
+    own.heal = own.heal.checked_add(result.heal).unwrap();
+    enemy.damage = enemy.damage.checked_add(harm).unwrap();
+}
+
+fn expire(s: &mut State) {
+    s.poison = age(s.poison);
+    s.regen = age(s.regen);
+    s.fortify = age(s.fortify);
+}
+
+fn record(out: &mut [u32], a: &State, b: &State, left: &Turn, right: &Turn) {
+    assert!(out.len() == FIELDS);
+    out[0] = left.code;
+    out[1] = right.code;
+    out[2] = left.executed;
+    out[3] = right.executed;
+    out[4] = left.damage;
+    out[5] = right.damage;
+    out[6] = left.heal;
+    out[7] = right.heal;
+    out[8] = a.hp;
+    out[9] = b.hp;
+    out[10] = a.stamina;
+    out[11] = b.stamina;
+    out[12] = a.mana;
+    out[13] = b.mana;
+}
+
+fn play(row: &Battle, out: &mut [u32]) {
+    let tape: &[u32] = &row.tape;
+    assert!(tape.len() == DRAWS && out.len() == STRIDE);
+    let first = lead(row.a.speed, row.b.speed, tape[0], tape[1]);
+    let mut used = 2usize;
+    let mut a = initial(&row.a);
+    let mut b = initial(&row.b);
+    let mut total = 0u32;
+    for i in 0..100usize {
+        assert!(i < 100);
+        let round = (i as u32) + 1;
+        let stamp = (i as u32) * 2 + 1;
+        let mut left = prepare(&row.a, &mut a, round);
+        let mut right = prepare(&row.b, &mut b, round);
+        if first == 0 {
+            act(&row.a, &mut a, &mut left, &row.b, &mut b, &right, tape, &mut used, stamp);
+            act(&row.b, &mut b, &mut right, &row.a, &mut a, &left, tape, &mut used, stamp + 1);
+        } else {
+            act(&row.b, &mut b, &mut right, &row.a, &mut a, &left, tape, &mut used, stamp);
+            act(&row.a, &mut a, &mut left, &row.b, &mut b, &right, tape, &mut used, stamp + 1);
+        }
+        if a.hp > 0 && b.hp > 0 {
+            periodic(&row.a, &mut a, &mut left, &mut right);
+            periodic(&row.b, &mut b, &mut right, &mut left);
+        }
+        let pos = HEADER + i * FIELDS;
+        record(&mut out[pos..pos + FIELDS], &a, &b, &left, &right);
+        total = total.checked_add(left.damage).unwrap();
+        let end = outcome(a.hp, b.hp, round);
+        if end != 0 {
+            assert!(used <= DRAWS);
+            out[0] = end;
+            out[1] = round;
+            out[2] = used as u32;
+            out[3] = total;
+            return;
+        }
+        expire(&mut a);
+        expire(&mut b);
+    }
+    panic!("Duel exceeded round limit");
+}
+
+fn buffer() -> Vec<u32> {
+    let mut out = Vec::with_capacity(STRIDE);
+    for _ in 0..STRIDE {
+        out.push(0);
+    }
+    out
+}
+
+fn length(row: &[u32]) -> usize {
+    assert!(row.len() == STRIDE);
+    let rounds = row[1] as usize;
+    assert!(rounds > 0 && rounds <= 100);
+    HEADER + rounds * FIELDS
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, row: &[u32]) -> io::Result<()> {
+    let len = length(row);
+    assert!(len <= row.len());
+    write!(out, "{}", id)?;
+    for &value in &row[0..len] {
+        write!(out, "\t{}", value)?;
+    }
+    writeln!(out)
+}
+
+fn batch(rows: &[Battle], outputs: &mut [Vec<u32>]) {
+    for (row, out) in rows.iter().zip(outputs.iter_mut()) {
+        play(row, out);
+    }
+}
+
+fn checksum(outputs: &[Vec<u32>]) -> u64 {
+    let mut sum = 0u64;
+    for row in outputs {
+        let len = length(row);
+        assert!(len <= row.len());
+        for &value in &row[0..len] {
+            sum = sum.wrapping_add(value as u64);
+        }
+    }
+    sum
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut result = buffer();
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        let row = parse(id, &line?);
+        play(&row, &mut result);
+        write_row(&mut out, id, &result)?;
+    }
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BATTLES);
+    for (i, line) in BufReader::new(File::open("battle.in")?).lines().enumerate() {
+        assert!(i < BATTLES);
+        rows.push(parse(i + 1, &line?));
+    }
+    assert!(rows.len() == BATTLES);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut outputs = Vec::with_capacity(BATTLES);
+    for _ in 0..BATTLES {
+        outputs.push(buffer());
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut outputs);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("battle.rattle.tsv")?);
+                for (i, row) in outputs.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "battle" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected battle or bench"),
+    }
+}

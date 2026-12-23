@@ -1,0 +1,129 @@
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use mul, div, sub
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub stamina : ℕ → ℕ
+stamina k = cond (eqb k 1) 20
+    (cond (eqb k 3) 35
+    (cond (eqb k 6) 35
+    (cond (eqb k 8) 25
+    (cond (eqb k 10) 15
+    (cond (eqb k 11) 35
+    (cond (eqb k 13) 5
+    (cond (eqb k 14) 5
+    (0))))))))
+
+abbrev pub mana : ℕ → ℕ
+mana k = cond (eqb k 2) 15
+    (cond (eqb k 4) 30
+    (cond (eqb k 5) 20
+    (cond (eqb k 7) 35
+    (cond (eqb k 8) 10
+    (cond (eqb k 9) 30
+    (cond (eqb k 10) 10
+    (0)))))))
+
+abbrev pub factor : ℕ → ℕ
+factor k = cond (eqb k 1) 10
+    (cond (eqb k 2) 12
+    (cond (eqb k 6) 20
+    (cond (eqb k 7) 10
+    (cond (eqb k 8) 9
+    (cond (eqb k 11) 18
+    (0))))))
+
+abbrev pub magic : ℕ → ℕ
+magic k = cond (eqb k 2) 1
+    (cond (eqb k 7) 1
+    (0))
+
+abbrev pub channel : ℕ → ℕ
+channel k = cond (eqb k 5) 1
+    (cond (eqb k 6) 1
+    (0))
+
+abbrev pub family : ℕ → ℕ
+family k = cond (eqb k 12) 0 (cond (eqb k 14) 2 1)
+
+abbrev pub offensive : ℕ → ℕ
+offensive k = cond (ltb 0 (factor k)) 1 0
+
+abbrev pub effective : ℕ → ℕ → ℕ
+effective wanted exhausted = cond (ltb 0 exhausted) 0 (cond (ltb 11 wanted) 0 wanted)
+
+abbrev pub guard : ℕ → ℕ → ℕ
+guard k code = cond (eqb k code) 1 0
+
+abbrev pub ready : ℕ → ℕ → ℕ → ℕ
+ready turn prior regen = cond (eqb turn 1) prior (min 100 (prior + regen))
+
+abbrev pub unit : ℕ → Float
+unit d = frac d 1000
+
+abbrev pub offset : ℕ → ℕ → ℕ
+offset span d = min (span - 1) (float_as_unsigned 32 (mul binary64 (unit d) (fp span)))
+
+abbrev pub die : ℕ → ℕ
+die d = 1 + offset 20 d
+
+abbrev pub lead : ℕ → ℕ → ℕ → ℕ → ℕ
+lead sa sb a b = cond (ltb (sa + die a) (sb + die b)) 1 0
+
+abbrev pub checked_draw : ℕ → ℕ
+checked_draw roll = cond (eqb roll 1) 0 (cond (eqb roll 20) 0 1)
+
+abbrev pub hit : ℕ → ℕ → ℕ
+hit roll draw = cond (eqb roll 1) 0 (cond (eqb roll 20) 1 (cond (ltb draw 500) 1 0))
+
+abbrev pub rolled : ℕ → ℕ → ℕ → ℕ
+rolled low high draw = low + offset (high - low + 1) draw
+
+abbrev pub scaled : ℕ → ℕ → Float → ℕ
+scaled k raw multiplier = float_as_unsigned 32
+    (mul binary64 (mul binary64 (fp raw) (frac (factor k) 10)) multiplier)
+
+abbrev pub armour : ℕ → ℕ → ℕ → ℕ → ℕ
+armour k base ward fortified =
+    let physical = base + cond (ltb 0 fortified) 30 0 in
+    cond (eqb (magic k) 1) ward (cond (eqb k 11) (physical / 2) physical)
+
+abbrev pub final : ℕ → ℕ → ℕ
+final action amount = cond (eqb action 0)
+    (max 1 (float_as_unsigned 32 (mul binary64 (fp amount) (sub binary64 (fp 1) (frac 35 100))))) amount
+
+abbrev pub heal : ℕ → ℕ → ℕ → ℕ
+heal k hp damage = min (100 - hp) (cond (eqb k 5) 20 (cond (eqb k 7) (damage / 4) 0))
+
+abbrev pub poison : ℕ → ℕ → ℕ
+poison k damage = cond (eqb k 8) (5 + damage / 5) 0
+
+abbrev pub refresh : ℕ → ℕ → ℕ → ℕ
+refresh remaining previous stamp = cond (eqb remaining 0) stamp previous
+
+abbrev pub age : ℕ → ℕ
+age rounds = rounds - 1
+
+-- Regeneration before poison only has room for the missing HP. Poison
+-- first can make the temporarily missing amount larger than the cap.
+abbrev pub restored : ℕ → ℕ → ℕ → ℕ → ℕ
+restored hp harm hot earlier = cond (eqb hot 0) 0
+    (min 8 ((100 - hp) + cond (eqb earlier 1) 0 harm))
+
+abbrev pub tick : ℕ → ℕ → ℕ → ℕ
+tick hp harm healed = hp + healed - harm
+
+-- 0 ongoing, 1 victory, 2 defeat, 3 draw.
+abbrev pub outcome : ℕ → ℕ → ℕ → ℕ
+outcome a b turn = cond (eqb a 0) (cond (eqb b 0) 3 2)
+    (cond (eqb b 0) 1 (cond (ltb turn 100) 0 3))

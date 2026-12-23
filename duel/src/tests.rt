@@ -1,0 +1,323 @@
+use core::num::MaybeNan;
+use super::{
+    Action, Check, F, Finish, Strike, Tick,
+    age, check, describe, die, effective, finish, lead, outcome, ready, refresh, strike, tick, unit,
+};
+
+fn assert_action(
+    a: &Action,
+    stamina: u32,
+    mana: u32,
+    family: u32,
+    offensive: u32,
+    magic: u32,
+    channel: u32,
+    counter: u32,
+    ward: u32,
+) {
+    assert_eq!(a.stamina, stamina);
+    assert_eq!(a.mana, mana);
+    assert_eq!(a.family, family);
+    assert_eq!(a.offensive, offensive);
+    assert_eq!(a.magic, magic);
+    assert_eq!(a.channel, channel);
+    assert_eq!(a.counter, counter);
+    assert_eq!(a.ward, ward);
+}
+
+#[test]
+fn describe_all_fifteen_actions_and_effective_fallback() {
+    assert_action(&describe(0), 0, 0, 1, 0, 0, 0, 0, 0);
+    assert_action(&describe(1), 20, 0, 1, 1, 0, 0, 0, 0);
+    assert_action(&describe(2), 0, 15, 1, 1, 1, 0, 0, 0);
+    assert_action(&describe(3), 35, 0, 1, 0, 0, 0, 1, 0);
+    assert_action(&describe(4), 0, 30, 1, 0, 0, 0, 0, 1);
+    assert_action(&describe(5), 0, 20, 1, 0, 0, 1, 0, 0);
+    assert_action(&describe(6), 35, 0, 1, 1, 0, 1, 0, 0);
+    assert_action(&describe(7), 0, 35, 1, 1, 1, 0, 0, 0);
+    assert_action(&describe(8), 25, 10, 1, 1, 0, 0, 0, 0);
+    assert_action(&describe(9), 0, 30, 1, 0, 0, 0, 0, 0);
+    assert_action(&describe(10), 15, 10, 1, 0, 0, 0, 0, 0);
+    assert_action(&describe(11), 35, 0, 1, 1, 0, 0, 0, 0);
+    assert_action(&describe(12), 0, 0, 0, 0, 0, 0, 0, 0);
+    assert_action(&describe(13), 5, 0, 1, 0, 0, 0, 0, 0);
+    assert_action(&describe(14), 5, 0, 2, 0, 0, 0, 0, 0);
+
+    // Valid actions 0..=11 survive when not exhausted; exhausted always forces defend (0).
+    let mut k: u32 = 0;
+    while k <= 11 {
+        assert_eq!(effective(k, 0), k);
+        assert_eq!(effective(k, 1), 0);
+        k += 1;
+    }
+
+    // Missing (12) and empty-inventory potions (13, 14) always fall back to defend (0).
+    assert_eq!(effective(12, 0), 0);
+    assert_eq!(effective(13, 0), 0);
+    assert_eq!(effective(14, 0), 0);
+    assert_eq!(effective(13, 1), 0);
+    assert_eq!(effective(14, 1), 0);
+}
+
+#[test]
+fn ready_regeneration_caps_and_initiative_orders_with_ties() {
+    // Turn 1 never regenerates.
+    assert_eq!(ready(1, 0, 10), 0);
+    assert_eq!(ready(1, 45, 10), 45);
+    assert_eq!(ready(1, 95, 10), 95);
+    assert_eq!(ready(1, 100, 5), 100);
+
+    // After turn 1, stamina (+10) and mana (+5) regenerate capped at 100.
+    assert_eq!(ready(2, 0, 10), 10);
+    assert_eq!(ready(2, 90, 10), 100);
+    assert_eq!(ready(2, 91, 10), 100);
+    assert_eq!(ready(2, 96, 5), 100);
+    assert_eq!(ready(100, 100, 100), 100);
+
+    // Unit codes and d20 boundaries.
+    assert_eq!(unit(0).to_bits(), 0.0f64.to_bits());
+    assert_eq!(unit(500).to_bits(), 0.5f64.to_bits());
+    assert_eq!(unit(999).to_bits(), (999.0f64 / 1000.0f64).to_bits());
+
+    assert_eq!(die(0), 1);
+    assert_eq!(die(49), 1);
+    assert_eq!(die(50), 2);
+    assert_eq!(die(499), 10);
+    assert_eq!(die(500), 11);
+    assert_eq!(die(949), 19);
+    assert_eq!(die(950), 20);
+    assert_eq!(die(999), 20);
+
+    // Ties go to A (0); strictly greater speed + d20 for B gives 1.
+    assert_eq!(lead(10, 10, 500, 500), 0);
+    assert_eq!(lead(15, 10, 0, 250), 0); // 15+1 = 16 vs 10+6 = 16 -> tie -> A (0)
+    assert_eq!(lead(15, 10, 0, 300), 1); // 15+1 = 16 vs 10+7 = 17 -> B (1)
+    assert_eq!(lead(30, 0, 0, 999), 0);  // 30+1 = 31 vs 0+20 = 20 -> A (0)
+    assert_eq!(lead(0, 30, 999, 0), 1);  // 0+20 = 20 vs 30+1 = 31 -> B (1)
+}
+
+#[test]
+fn check_forced_and_nonforced_half_step() {
+    // Roll 1 always misses without consuming a hit draw.
+    let c1_low: Check = check(1, 0);
+    assert_eq!((c1_low.used, c1_low.hit), (0, 0));
+    let c1_high: Check = check(1, 999);
+    assert_eq!((c1_high.used, c1_high.hit), (0, 0));
+
+    // Roll 20 always hits without consuming a hit draw.
+    let c20_low: Check = check(20, 0);
+    assert_eq!((c20_low.used, c20_low.hit), (0, 1));
+    let c20_high: Check = check(20, 999);
+    assert_eq!((c20_high.used, c20_high.hit), (0, 1));
+
+    // Rolls 2..=19 consume a hit draw with strict threshold code 500 (< 0.5 hits, >= 0.5 misses).
+    let hit_edge: Check = check(2, 499);
+    assert_eq!((hit_edge.used, hit_edge.hit), (1, 1));
+    let miss_edge: Check = check(2, 500);
+    assert_eq!((miss_edge.used, miss_edge.hit), (1, 0));
+
+    let hit_19: Check = check(19, 499);
+    assert_eq!((hit_19.used, hit_19.hit), (1, 1));
+    let miss_19: Check = check(19, 500);
+    assert_eq!((miss_19.used, miss_19.hit), (1, 0));
+}
+
+#[test]
+fn strike_scaling_fortify_piercing_and_magic_defence() {
+    let one: F = MaybeNan::new(1.0);
+    let channel_mult: F = MaybeNan::new(1.5);
+
+    // Inclusive raw roll bounds at low=1, high=60.
+    let low_roll: Strike = strike(1, 1, 60, 0, one, 20, 40, 0);
+    assert_eq!((low_roll.raw, low_roll.scaled, low_roll.armour), (1, 1, 20));
+    let high_roll: Strike = strike(1, 1, 60, 999, one, 20, 40, 0);
+    assert_eq!((high_roll.raw, high_roll.scaled, high_roll.armour), (60, 60, 20));
+
+    // Venomous Strike (k=8, x0.9) normal vs channeling target (x1.5), fortified physical defence.
+    let ven_norm: Strike = strike(8, 19, 19, 0, one, 50, 90, 1);
+    assert_eq!((ven_norm.raw, ven_norm.scaled, ven_norm.armour), (19, 17, 80));
+    let ven_chan: Strike = strike(8, 19, 19, 0, channel_mult, 100, 5, 1);
+    assert_eq!((ven_chan.raw, ven_chan.scaled, ven_chan.armour), (19, 25, 130));
+
+    // Piercing Shot (k=11, x1.8) halves fortified physical defence with floor.
+    let pierce_unfort: Strike = strike(11, 15, 15, 0, one, 51, 90, 0);
+    assert_eq!((pierce_unfort.raw, pierce_unfort.scaled, pierce_unfort.armour), (15, 27, 25));
+    let pierce_fort: Strike = strike(11, 15, 15, 0, channel_mult, 51, 90, 1);
+    assert_eq!((pierce_fort.raw, pierce_fort.scaled, pierce_fort.armour), (15, 40, 40));
+    let pierce_max: Strike = strike(11, 60, 60, 0, channel_mult, 100, 100, 1);
+    assert_eq!((pierce_max.raw, pierce_max.scaled, pierce_max.armour), (60, 162, 65));
+
+    // Fire Bolt (k=2, x1.2) and Life Drain (k=7, x1.0) use magic ward and ignore fortify.
+    let fire: Strike = strike(2, 25, 25, 0, channel_mult, 100, 33, 1);
+    assert_eq!((fire.raw, fire.scaled, fire.armour), (25, 45, 33));
+    let drain: Strike = strike(7, 40, 40, 0, one, 100, 77, 1);
+    assert_eq!((drain.raw, drain.scaled, drain.armour), (40, 40, 77));
+
+    // Devastating Blow (k=6, x2.0) vs channeling target (x1.5) and fortified max defence.
+    let dev: Strike = strike(6, 60, 60, 0, channel_mult, 100, 10, 1);
+    assert_eq!((dev.raw, dev.scaled, dev.armour), (60, 180, 130));
+
+    // Non-offensive action (k=0) scales to 0 even with non-finite float totality check.
+    let def_nan: Strike = strike(0, 10, 10, 0, MaybeNan::new(f64::NAN), 10, 20, 0);
+    assert_eq!((def_nan.raw, def_nan.scaled, def_nan.armour), (10, 0, 10));
+}
+
+#[test]
+fn finish_defend_reduction_leech_minor_heal_and_poison() {
+    // Defend (target_action=0) multiplies mitigated by (1 - 0.35), floored with minimum 1.
+    let def_min: Finish = finish(1, 0, 50, 1);
+    assert_eq!((def_min.damage, def_min.heal, def_min.poison), (1, 0, 0));
+    let def_20: Finish = finish(1, 0, 50, 20);
+    assert_eq!((def_20.damage, def_20.heal, def_20.poison), (13, 0, 0));
+    let def_100: Finish = finish(1, 0, 50, 100);
+    assert_eq!((def_100.damage, def_100.heal, def_100.poison), (65, 0, 0));
+
+    // Life Drain (k=7): leeches floor(final_damage / 4), capped at 100 - hp.
+    let drain_open: Finish = finish(7, 1, 60, 39);
+    assert_eq!((drain_open.damage, drain_open.heal, drain_open.poison), (39, 9, 0));
+    let drain_def: Finish = finish(7, 0, 96, 40);
+    // final(0, 40) = floor(40 * 0.65) = 26 -> leech = 6 -> capped to 100 - 96 = 4.
+    assert_eq!((drain_def.damage, drain_def.heal, drain_def.poison), (26, 4, 0));
+
+    // Minor Heal (k=5) called with target_action=1, mitigated=0 heals up to 20 capped at 100.
+    let heal_full: Finish = finish(5, 1, 70, 0);
+    assert_eq!((heal_full.damage, heal_full.heal, heal_full.poison), (0, 20, 0));
+    let heal_cap: Finish = finish(5, 1, 92, 0);
+    assert_eq!((heal_cap.damage, heal_cap.heal, heal_cap.poison), (0, 8, 0));
+
+    // Venomous Strike (k=8): poison tick base = 5 + floor(final_damage / 5).
+    let ven_open: Finish = finish(8, 1, 80, 29);
+    assert_eq!((ven_open.damage, ven_open.heal, ven_open.poison), (29, 0, 10));
+    let ven_def: Finish = finish(8, 0, 80, 20);
+    // final(0, 20) = 13 -> poison = 5 + 13/5 = 7.
+    assert_eq!((ven_def.damage, ven_def.heal, ven_def.poison), (13, 0, 7));
+}
+
+#[test]
+fn effect_refresh_age_tick_order_and_outcomes() {
+    // In-place refresh preserves existing stamp when remaining > 0; takes new stamp when 0.
+    assert_eq!(refresh(0, 10, 42), 42);
+    assert_eq!(refresh(1, 10, 42), 10);
+    assert_eq!(refresh(3, 7, 99), 7);
+    assert_eq!(refresh(u32::MAX, 5, 6), 5);
+
+    // Age saturates at 0 for all u32.
+    assert_eq!(age(0), 0);
+    assert_eq!(age(1), 0);
+    assert_eq!(age(4), 3);
+    assert_eq!(age(u32::MAX), u32::MAX - 1);
+
+    // Concurrent poison + HOT from HP smaller than damage:
+    // Poison first (earlier=0): 5 - 10 = -5, then +8 -> +3 (survives!).
+    let poison_first_live: Tick = tick(5, 10, 1, 0);
+    assert_eq!((poison_first_live.heal, poison_first_live.after), (8, 3));
+
+    // Poison first (earlier=0): 5 - 14 = -9, then +8 -> -1 -> 0 (dies).
+    let poison_first_die: Tick = tick(5, 14, 1, 0);
+    assert_eq!((poison_first_die.heal, poison_first_die.after), (8, 0));
+
+    // Near cap: poison first vs HOT first changes actual heal and final HP!
+    // hp=98, harm=5:
+    // - HOT first (earlier=1): heals min(8, 100-98)=2 to 100, then -5 -> 95.
+    let hot_first_cap: Tick = tick(98, 5, 1, 1);
+    assert_eq!((hot_first_cap.heal, hot_first_cap.after), (2, 95));
+    // - Poison first (earlier=0): 98 - 5 = 93, heals min(8, 7)=7 to 100!
+    let poison_first_cap: Tick = tick(98, 5, 1, 0);
+    assert_eq!((poison_first_cap.heal, poison_first_cap.after), (7, 100));
+
+    // No HOT (hot=0): pure poison saturates at 0.
+    let no_hot: Tick = tick(12, 20, 0, 0);
+    assert_eq!((no_hot.heal, no_hot.after), (0, 0));
+
+    // Large harm up to 1000.
+    let huge_harm: Tick = tick(100, 1000, 1, 0);
+    assert_eq!((huge_harm.heal, huge_harm.after), (8, 0));
+
+    // Outcome codes: 0 ongoing, 1 victory, 2 defeat, 3 draw.
+    assert_eq!(outcome(1, 1, 1), 0);
+    assert_eq!(outcome(1, 1, 99), 0);
+    assert_eq!(outcome(1, 1, 100), 3); // 100-round timeout draw
+    assert_eq!(outcome(1, 0, 1), 1);   // A wins
+    assert_eq!(outcome(1, 0, 100), 1); // A wins on round 100
+    assert_eq!(outcome(0, 1, 1), 2);   // B wins
+    assert_eq!(outcome(0, 0, 5), 3);   // simultaneous death draw
+}
+
+#[test]
+fn coupled_multi_round_duel_transitions() {
+    // Round 1: B wins initiative (speed 12 + die(500)=11 -> 23 vs A speed 10 + die(500)=11 -> 21).
+    let first = lead(10, 12, 500, 500);
+    assert_eq!(first, 1);
+
+    // Round 1 pools do not regen.
+    let mut a_hp: u32 = 30;
+    let mut a_stam: u32 = ready(1, 50, 10);
+    let mut a_mana: u32 = ready(1, 40, 5);
+    let mut b_hp: u32 = 25;
+    let mut b_stam: u32 = ready(1, 40, 10);
+    let mut b_mana: u32 = ready(1, 30, 5);
+    assert_eq!((a_stam, a_mana, b_stam, b_mana), (50, 40, 40, 30));
+
+    // Round 1: B casts Venomous Strike (8), A casts Regeneration (9).
+    let act_b = describe(effective(8, 0));
+    let act_a = describe(effective(9, 0));
+    b_stam -= act_b.stamina;
+    b_mana -= act_b.mana;
+    a_mana -= act_a.mana;
+    assert_eq!((b_stam, b_mana, a_mana), (15, 20, 10));
+
+    // B rolls d20 = die(400) = 9, non-forced hit draw 499 -> hits.
+    let r1_roll = die(400);
+    assert_eq!(r1_roll, 9);
+    let r1_chk = check(r1_roll, 499);
+    assert_eq!((r1_chk.used, r1_chk.hit), (1, 1));
+
+    // B's Venomous Strike hits A (not channeling, mult=1.0, A physical=20, ward=10, fortified=0).
+    let r1_str = strike(8, 10, 20, 500, MaybeNan::new(1.0), 20, 10, 0);
+    assert_eq!((r1_str.raw, r1_str.scaled, r1_str.armour), (15, 13, 20));
+    // Assume mitigated damage = 11 against non-defending target (action=9).
+    let r1_fin = finish(8, 9, b_hp, 11);
+    assert_eq!((r1_fin.damage, r1_fin.heal, r1_fin.poison), (11, 0, 7));
+    a_hp -= r1_fin.damage; // 30 - 11 = 19
+
+    // Poison applied at stamp 1, then A applies Regeneration at stamp 2 -> poison is earlier!
+    let mut a_poison_rem: u32 = 3;
+    let mut a_poison_stamp: u32 = refresh(0, 0, 1);
+    let mut a_hot_rem: u32 = 4;
+    let mut a_hot_stamp: u32 = refresh(0, 0, 2);
+    assert_eq!((a_poison_stamp, a_hot_stamp), (1, 2));
+
+    // Tick at end of Round 1: poison (stamp 1) before HOT (stamp 2) -> earlier = 0.
+    let earlier_r1: u32 = if a_hot_stamp < a_poison_stamp { 1 } else { 0 };
+    assert_eq!(earlier_r1, 0);
+    let r1_tick = tick(a_hp, r1_fin.poison, 1, earlier_r1);
+    assert_eq!((r1_tick.heal, r1_tick.after), (8, 20));
+    a_hp = r1_tick.after;
+    a_poison_rem = age(a_poison_rem);
+    a_hot_rem = age(a_hot_rem);
+    assert_eq!((a_poison_rem, a_hot_rem), (2, 3));
+    assert_eq!(outcome(a_hp, b_hp, 1), 0);
+
+    // Round 2: regen (+10 stamina, +5 mana) capped at 100.
+    a_stam = ready(2, a_stam, 10);
+    a_mana = ready(2, a_mana, 5);
+    b_stam = ready(2, b_stam, 10);
+    b_mana = ready(2, b_mana, 5);
+    assert_eq!((a_stam, a_mana, b_stam, b_mana), (60, 15, 25, 25));
+
+    // B re-applies Venomous Strike while poison is active (remaining=2) -> keeps original stamp 1!
+    a_poison_stamp = refresh(a_poison_rem, a_poison_stamp, 3);
+    assert_eq!(a_poison_stamp, 1);
+    // Still poison before HOT!
+    assert_eq!(if a_hot_stamp < a_poison_stamp { 1 } else { 0 }, 0);
+
+    // Suppose A is knocked to 4 HP before ticks and poison deals 10 while HOT heals 8 -> survives at 2.
+    let r2_tick = tick(4, 10, 1, 0);
+    assert_eq!((r2_tick.heal, r2_tick.after), (8, 2));
+
+    // If both A and B die on ticks on round 2 -> draw (3).
+    let a_dead = tick(3, 15, 1, 0);
+    let b_dead = tick(6, 6, 0, 0);
+    assert_eq!((a_dead.after, b_dead.after), (0, 0));
+    assert_eq!(outcome(a_dead.after, b_dead.after, 2), 3);
+}
