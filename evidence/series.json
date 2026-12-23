@@ -1,0 +1,186 @@
+{
+  "regen": {
+    "title": "Turn regeneration",
+    "commit": "475d7e911a791600336be68d763bbe0530bab813",
+    "primary": "samples",
+    "additional": [
+      "replication"
+    ]
+  },
+  "raid": {
+    "title": "Recorded raid",
+    "commit": "6a25eb31119a657c8864b96b2d57a7cbb8c14e6b",
+    "primary": "samples",
+    "additional": []
+  },
+  "inventory": {
+    "title": "Inventory",
+    "commit": "3c4f64d8fe77bcdd028802c906819b13ce7e4c71",
+    "primary": "timing",
+    "additional": []
+  },
+  "sales": {
+    "title": "Sale quotes",
+    "commit": "a5690f403ca4043b8d75bd5ca3e80c0fdc6dc0e3",
+    "primary": "prices",
+    "additional": [
+      "variants"
+    ]
+  },
+  "bank": {
+    "title": "Turn bank",
+    "commit": "e7dc632b5a3c31e2fc00d0bf60ede1cde6d069d9",
+    "primary": "timing",
+    "additional": []
+  },
+  "resources": {
+    "title": "Resource recovery",
+    "commit": "da59d66aaf86185facedda23a4cb27f4a1115123",
+    "primary": "timing",
+    "additional": []
+  },
+  "progression": {
+    "title": "Skill XP",
+    "commit": "a542d95ad53d7753502515a303fd135947677570",
+    "primary": "linear",
+    "additional": [
+      "search"
+    ]
+  },
+  "rolls": {
+    "title": "Crafting rolls",
+    "commit": "9d1b609f67502cb36bf18e6e6908f1144e9a9f47",
+    "primary": "timing",
+    "additional": []
+  },
+  "rarity": {
+    "title": "Drop and forge",
+    "commit": "3834cfda623dc007e9d46ba9d089df13c4e7687a",
+    "primary": "timing",
+    "additional": []
+  },
+  "bonuses": {
+    "title": "Equipment bonuses",
+    "commit": "2bc3316dd1626d91f8c67317d8a4de2ac810f783",
+    "primary": "timing",
+    "additional": []
+  },
+  "escape": {
+    "title": "After combat",
+    "commit": "818416f43d4f66b10dd4f01fd1528bbd2c03fa4d",
+    "primary": "timing",
+    "additional": []
+  },
+  "events": {
+    "title": "World events",
+    "commit": "ed1c958c5e771b09481694020590cd631ac72eda",
+    "primary": "timing",
+    "additional": []
+  },
+  "chests": {
+    "title": "Encounter chests",
+    "commit": "0f9a3d31787ee82a4093055f7feb1e10bbd255cf",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  },
+  "roles": {
+    "title": "Encounter roles",
+    "commit": "d3de8f31bda019d5da024b9b8448e839b8b59466",
+    "primary": "timing",
+    "additional": []
+  },
+  "threat": {
+    "title": "Threat and taunts",
+    "commit": "4a155b44bb014e9ca7e1a763a2a912943c81d0f2",
+    "primary": "timing",
+    "additional": []
+  },
+  "actions": {
+    "title": "Combat actions",
+    "commit": "2dfdc7b9d0b457547b7d03dcbe3ee8c3902fc6d9",
+    "primary": "timing",
+    "additional": []
+  },
+  "damage": {
+    "title": "Damage rolls",
+    "commit": "197aedf15da07a3a3070493d26c271113a537ec1",
+    "primary": "timing",
+    "additional": []
+  },
+  "accuracy": {
+    "title": "Hit decisions",
+    "commit": "442db88dbceb83aa554360d9eee0bfc062e4af49",
+    "primary": "timing",
+    "additional": []
+  },
+  "exploration": {
+    "title": "Exploration tapes",
+    "commit": "38bdbaf19b36b77721aaa2f7e82fc2fc8f775ad4",
+    "primary": "timing",
+    "additional": []
+  },
+  "spawns": {
+    "title": "Spawn selection",
+    "commit": "c6ed919661de83b7df579ceac9ec947f78000c28",
+    "primary": "timing",
+    "additional": []
+  },
+  "prefixes": {
+    "title": "Monster prefixes",
+    "commit": "c139f10bf202fa7540b72829eded30f4000996da",
+    "primary": "timing",
+    "additional": []
+  },
+  "templates": {
+    "title": "Spell templates",
+    "commit": "d1d3ab0bae76a6c2652d85c60969f2d57e1a4abb",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  },
+  "support": {
+    "title": "Group healing",
+    "commit": "44fa95817d117aebf53accb3bb8bc86fef7265e1",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  },
+  "roulette": {
+    "title": "Wheel settlement",
+    "commit": "b77bc091cfe8375c0e7eb5e4472a50ced9415cce",
+    "primary": "timing",
+    "additional": []
+  },
+  "accrual": {
+    "title": "Signed time",
+    "commit": "173a9b1a3b32ed8efa85b32c83fc45c53232146c",
+    "primary": "timing",
+    "additional": []
+  },
+  "expedition": {
+    "title": "Expedition layouts",
+    "commit": "cc265b7cddc4ab1f52550696d282677907aa6d43",
+    "primary": "timing",
+    "additional": []
+  },
+  "boss": {
+    "title": "World boss rounds",
+    "commit": "8afc83998493934637d9dc92f5a96a9cf0899a9b",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  },
+  "duel": {
+    "title": "Complete duels",
+    "commit": "6690750d85766fb7f640c30b601c82ec086ece50",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  }
+}

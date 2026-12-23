@@ -1,11 +1,11 @@
 """Audit complete, balanced samples and reproduce the regeneration tables."""
+import argparse
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
 import re
 from statistics import median, quantiles
-import sys
 
 ENGINES = ("node", "numeric", "rust", "rattle", "alternative")
 FIELDS = ["startup_ns", "parse_ns", "first_ns", "wall_ns", "peak_kib"]
@@ -44,23 +44,26 @@ def validate(rows, n, *, fresh=False):
             raise ValueError("Unbalanced engine positions")
 
 
-def check(data):
+def check(data, *, verify_files=False):
     for key, wanted in dict(rows=1_000_000, seed=20261222, checksum=23_820_629_378_646,
                             blocks=10, warmups=20, rounds=20, fresh_count=20, fresh_columns=FIELDS).items():
         if data[key] != wanted:
             raise ValueError(f"Unexpected {key}")
-    if set(data["source_sha256"]) != SOURCES:
+    sources = data["source_sha256"]
+    if not isinstance(sources, dict) or set(sources) != SOURCES:
         raise ValueError("Incomplete or unexpected source set")
-    root = Path(__file__).resolve().parents[2]
-    for filename, wanted in data["source_sha256"].items():
-        path = (root / filename).resolve()
-        if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != wanted:
-            raise ValueError(f"Measurement source differs: {filename}")
     binaries = data["binary_sha256"]
     if set(binaries) != set(ENGINES) or binaries["node"] != binaries["numeric"]:
         raise ValueError("Missing or inconsistent executable checksum")
-    if any(not re.fullmatch("[0-9a-f]{64}", h) for h in [data["compiler_sha256"], *binaries.values()]):
-        raise ValueError("Malformed compiler or executable checksum")
+    for digest in [data["compiler_sha256"], *binaries.values(), *sources.values()]:
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Malformed checksum")
+    if verify_files:
+        root = Path(__file__).resolve().parents[2]
+        for filename, expected in sources.items():
+            path = (root / filename).resolve()
+            if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                raise ValueError(f"Measurement source differs from recorded run for {filename}")
     for name, hashes in GRIDS.items():
         grid = data[name]
         if (grid["input_sha256"], grid["expected_sha256"]) != hashes:
@@ -110,7 +113,10 @@ def report(data):
 
 
 if __name__ == "__main__":
-    source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).with_name("samples.json")
-    samples = json.loads(source.read_text(encoding="utf-8"))
-    check(samples)
-    report(samples)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", nargs="?", type=Path, default=Path(__file__).with_name("samples.json"))
+    parser.add_argument("--verify-sources", action="store_true", help="Compare local sources with recorded hashes")
+    args = parser.parse_args()
+    data = json.loads(args.source.read_text(encoding="utf-8"))
+    check(data, verify_files=args.verify_sources)
+    report(data)

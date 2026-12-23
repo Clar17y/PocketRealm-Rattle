@@ -41,7 +41,7 @@ The [driver](../measure.py) uses Python's seed 20261222 to sample 100,000 distin
 
 Workers run sequentially on logical CPU 15. Each order has eight groups of four processes, each with eight warm-ups and sixteen measured passes. Four balanced sequences rotate both position and immediate neighbours. Twelve fresh groups follow one discarded group. Across both orders all 1,640 passes matched the expected sum of 48,942,277,825, including warm-ups and discarded launches. All 168 workers also wrote the complete expected file. The data are correlated within a process. We report distributions across passes and variation between groups.
 
-Run `python3 raid/results/check.py` to validate [the samples](samples.json) and print both orders. The reader checks the source file set and digests, sample size, timing consistency, ordering and grid hashes. Full output validation occurs in the Linux measurement run.
+Run `python3 raid/results/check.py` to validate [the samples](samples.json) and print both orders. The reader checks the source file set, digest formats, sample size, timing consistency, ordering and grid hashes. Add `--verify-sources` to compare current files with the recorded source digests. Full output validation occurs in the Linux measurement run.
 
 ## Proof and development effort
 

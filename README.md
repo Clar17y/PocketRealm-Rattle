@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+The [cross-study report](evidence/README.md) compares 28 workloads on numeric Node, Rust and Rattle. It covers warm performance, process overhead, memory, build time and a rule that passed verification but failed against the game.
+
 The [migration ledger](migration/README.md) maps every public runtime export of the pinned game engine to a bounded rule, partial coverage, a fixture observation or an open task. Each linked experiment describes what was proved and what was tested.
 
 | Experiment | What the evidence shows |
@@ -153,4 +155,4 @@ bash scripts/benchmark.sh
 
 A simulated free account with 86,400 stored turns returned 64,800 on its first read with no time elapsed. The [regeneration contract](regen/CONTRACT.md) preserves that observation. Whether to protect the starting grant is still a product decision. The same distinction applies to the saved fraction after spending and to the difference between a whole-tick wait and elapsed wall time.
 
-After the setup above, run `bash scripts/verify-regeneration.sh` to check the read rules, both replays, mutation controls and the alternative implementation. For the performance comparison, run `bash scripts/benchmark-regeneration.sh` with Rust available. To inspect the recorded results without building anything, run `python3 regen/results/check.py`.
+After the setup above, run `bash scripts/verify-regeneration.sh` to check the read rules, both replays, mutation controls and the alternative implementation. For the performance comparison, run `bash scripts/benchmark-regeneration.sh` with Rust available, followed by `python3 regen/results/check.py ordered/regeneration.json --verify-sources`. To inspect the recorded results without building anything, run `python3 regen/results/check.py`.
