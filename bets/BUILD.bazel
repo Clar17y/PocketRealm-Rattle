@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bets",
+    deps = [
+        "//numerals:numerals",
+        "//roulette:roulette",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "bets_test",
+    size = "small",
+    crate = ":bets",
+)

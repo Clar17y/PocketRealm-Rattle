@@ -1,0 +1,96 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from native.List use length, take, drop
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use to_whole, toward_negative
+from RattleIeee.Compare use eq
+from RattleIeee.Float use binary64
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.roulette.specs as R
+use Rattle.numerals.specs as N
+
+abbrev pub stake : ℕ → ℕ
+stake raw =
+    let x = from_bits raw in
+    cond (ltb raw 0x7ff0000000000000)
+        (cond (eq x (to_whole toward_negative binary64 x)) (min 1001 (float_as_unsigned 32 x)) 0) 0
+
+abbrev pub digits : ℕ → List ℕ → ℕ
+digits n [] = n
+digits n (d ∷ ds) = cond (ltb (N.digit d) 10)
+    (digits (min 37 (10 * n + N.digit d)) ds) n
+
+abbrev pub prefix : List ℕ → ℕ
+prefix xs =
+    let sign = N.at xs 0 in
+    let rest = drop (cond (eqb sign 43 || eqb sign 45) 1 0) xs in
+    let n = digits 0 rest in
+    cond (ltb (N.digit (N.at rest 0)) 10)
+        (cond (eqb sign 45) (cond (eqb n 0) 0 37) n) 37
+
+abbrev pub straight : List ℕ → ℕ
+straight xs = prefix (drop (N.leading xs) xs)
+
+abbrev pub comma : List ℕ → ℕ
+comma [] = 0
+comma (x ∷ xs) = cond (eqb x 44) 0 (1 + comma xs)
+
+-- A trailing comma introduces an empty token. An empty string alone is one token.
+abbrev pub part : List ℕ → ℕ × ℕ × List ℕ
+part xs =
+    let n = comma xs in
+    let more = cond (ltb n (length xs)) 1 0 in
+    (N.number (take n xs), more, drop (n + more) xs)
+
+abbrev pub pair_shape : ℕ → ℕ → ℕ → ℕ → ℕ
+pair_shape a b m n = cond (eqb a 38 || eqb b 38 || eqb m 0 || eqb n 1) 0 1
+
+abbrev pub corner_shape : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+corner_shape a b c d i j k l =
+    cond (eqb a 38 || eqb b 38 || eqb i 0 || eqb j 0) 0 (pair_shape c d k l)
+
+abbrev pub Fields : Type 0
+Fields = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub parts : ℕ → List ℕ → Fields
+parts kind xs =
+    let a = part xs in
+    let b = part a.2 in
+    let c = part b.2 in
+    let d = part c.2 in
+    cond (eqb kind 1)
+        (pair_shape a.0 b.0 a.1 b.1, min 37 a.0, min 37 b.0, 0, 0)
+        (corner_shape a.0 b.0 c.0 d.0 a.1 b.1 c.1 d.1, min 37 a.0, min 37 b.0, min 37 c.0, min 37 d.0)
+
+abbrev pub dozen : List ℕ → ℕ
+dozen xs =
+    let a = N.at xs 0 in
+    let b = N.at xs 1 in
+    let c = N.at xs 2 in
+    let d = N.at xs 3 in
+    let e = N.at xs 4 in
+    cond (eqb (length xs) 4)
+        (cond (eqb a 49) (cond (eqb b 45) (cond (eqb c 49) (cond (eqb d 50) 1 0) 0) 0) 0)
+        (cond (eqb (length xs) 5) (cond (eqb c 45)
+            (cond (eqb a 49) (cond (eqb b 51) (cond (eqb d 50) (cond (eqb e 52) 2 0) 0) 0)
+            (cond (eqb a 50) (cond (eqb b 53) (cond (eqb d 51) (cond (eqb e 54) 3 0) 0) 0) 0)) 0) 0)
+
+abbrev pub column : List ℕ → ℕ
+column xs =
+    let n = N.at xs 3 in
+    cond (eqb (length xs) 4)
+        (cond (eqb (N.at xs 0) 99) (cond (eqb (N.at xs 1) 111) (cond (eqb (N.at xs 2) 108)
+            (cond (ltb 48 n) (cond (ltb n 52) (n - 48) 0) 0) 0) 0) 0) 0
+
+abbrev pub decode : ℕ → List ℕ → Fields
+decode kind xs =
+    let a = cond (eqb kind 0) (straight xs)
+        (cond (eqb kind 6) (dozen xs) (cond (eqb kind 7) (column xs) 0)) in
+    cond (eqb kind 1 || eqb kind 8) (parts kind xs) (1, a, 0, 0, 0)
+
+abbrev pub validate : ℕ → ℕ → List ℕ → ℕ
+validate kind raw xs =
+    let f = decode kind xs in
+    R.reason (stake raw) 1 (R.value kind f.0 f.1 f.2 f.3 f.4)
