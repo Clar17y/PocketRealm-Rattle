@@ -1,0 +1,35 @@
+{
+    match out {
+        [] => End {
+            used: 0,
+            exit: x,
+            event: e,
+        },
+        [first, rest @ ..] => {
+            let s = exploration::step(
+                r.0,
+                r.1,
+                r.2,
+                r.3,
+                r.4,
+                x,
+                e,
+                draws[0],
+                draws[1],
+                draws[2],
+                draws[3],
+                draws[4],
+                draws[5],
+            );
+            *first = s.mask;
+            let step_used: usize = s.used as usize;
+            let (_, next_draws) = draws.split_at(step_used);
+            let tail = resume(r, s.next_exit, s.next_event, next_draws, rest);
+            End {
+                used: step_used + tail.used,
+                exit: tail.exit,
+                event: tail.event,
+            }
+        }
+    }
+}
