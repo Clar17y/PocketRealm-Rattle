@@ -34,7 +34,7 @@ Open **Map** to see places you know and the paths leading out of them. A questio
 
 Old campaigns retain their discoveries. Back up your file before upgrading. The first accepted trip beyond the old two-zone map adds a PR9 record. An older program cannot open that file. The game keeps separate zone progress, resource deposits and encounter sites, plus history for travel, hunting and exploration. It checks that each new world save reopens before publishing the write.
 
-This release lets you discover and abandon sites throughout the world. Only [Forest Edge rooms](../rooms/README.md) have playable room battles in this revision. You can carry, stash and discard later equipment, but only the first four templates can be worn. Boss and world event discoveries are local records. There is no shared encounter or server-wide modifier. The 64 KiB campaign limit still applies.
+You can discover, [fight](../vault/README.md) and abandon sites throughout the world. You can carry, stash and discard later equipment, but only the first four templates can be worn. Boss and world event discoveries are local records. There is no shared encounter or server-wide modifier. The 64 KiB campaign limit still applies.
 
 ## Reproduce
 
