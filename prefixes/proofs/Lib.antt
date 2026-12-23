@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+pub slot_product_bound : (i gap : ℕ) → i ≤ 100 → gap ≤ 1000000 → i * gap ≤ 100000000
+slot_product_bound i gap i_le gap_le =
+    let prod : i * gap ≤ 100 * 1000000 = mul-le-mul i_le gap_le in
+    omega only prod
+
+pub ruleset default_tactic = (auto, slot_product_bound)
