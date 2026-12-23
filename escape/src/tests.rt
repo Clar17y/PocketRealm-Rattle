@@ -40,6 +40,21 @@ fn assert_encounter(
 }
 
 #[test]
+fn observed_rounding_changes_outcome_and_next_draw() {
+    // Neighbors of the product 0.8 * 0.35. The game divides first.
+    let below = defeat(5, 10, 200, 100, f(0x3fd1_eb85_1eb8_51eb));
+    let above = defeat(5, 10, 200, 100, f(0x3fd1_eb85_1eb8_51ec));
+    assert_defeat(&below, 0x3fd6_6666_6666_6666, 1, 1, 0, 15, 85, 1234);
+    assert_defeat(&above, 0x3fd6_6666_6666_6666, 2, 30, 0, 5, 95, 1234);
+
+    // Integer arithmetic would already have healed 77 at the middle timestamp.
+    let draw = f(0x3fd3_3333_3333_3333);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_399_999, draw), 104, 3, 0, 1, 104);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_400_000, draw), 104, 3, 0, 1, 104);
+    assert_encounter(&encounter(1, 28, 105, 0, 4_400_001, draw), 105, 1, 1, 0, 0);
+}
+
+#[test]
 fn defeat_chance_clamping_exact_bits_and_thresholds() {
     let zero = MaybeNan::new(0.0);
 
