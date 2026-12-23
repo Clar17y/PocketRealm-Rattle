@@ -203,7 +203,7 @@ fn mitigate_damage(amount: MaybeNan<f64>, reduction: MaybeNan<f64>) -> u32
 {
     let factor: MaybeNan<f64> = fp_u32(1) - reduction;
     let truncated: u32 = FloatCast::cast(amount * factor);
-    if truncated < 1 { 1 } else { truncated }
+    truncated.max(1)
 }
 
 #[total]

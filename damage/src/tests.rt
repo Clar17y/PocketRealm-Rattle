@@ -5,6 +5,19 @@ fn f(bits: u64) -> MaybeNan<f64> {
     MaybeNan::new(f64::from_bits(bits))
 }
 
+#[test]
+fn adjacent_glove_totals_change_the_same_roll() {
+    // The pinned equipment helper produces adjacent totals when reordering
+    // one 0.04 and three 0.05 bonuses. The same draw is a tie in only one case.
+    let zero = f(0);
+    let raw_draw = f(0x3fed_1eb8_51eb_851f);
+    let crit_draw = f(0x3fce_b851_eb85_1eb8);
+    let a = strike(41, 105, 0, 0, 0, zero, f(0x3fc8_51eb_851e_b852), zero, zero, zero, raw_draw, crit_draw);
+    let b = strike(41, 105, 0, 0, 0, zero, f(0x3fc8_51eb_851e_b853), zero, zero, zero, raw_draw, crit_draw);
+    assert_eq!((a.raw, a.critical, a.damage), (100, 0, 100));
+    assert_eq!((b.raw, b.critical, b.damage), (100, 1, 150));
+}
+
 fn assert_player(
     p: &Player,
     skill: u32,
