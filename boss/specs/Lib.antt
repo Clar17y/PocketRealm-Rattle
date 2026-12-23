@@ -35,9 +35,7 @@ mana k = cond (eqb k 2) 15
     (0))))))
 
 abbrev pub family : ℕ → ℕ
-family k = cond (eqb k 11) 0
-    (cond (eqb k 13) 2
-    (1))
+family k = cond (eqb k 11) 0 1
 
 abbrev pub factor : ℕ → ℕ
 factor k = cond (eqb k 1) 10
