@@ -1,0 +1,75 @@
+from Prim.Native.Nat use max, min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, toward_negative, toward_positive
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.core.specs.Numbers.F64.Plain use least
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub level : ℕ → ℕ → ℕ → ℕ → ℕ
+level k a b c = cond (ltb k 1) a (cond (ltb k 2) ((a + b + c) / 3) a)
+
+abbrev pub limit : ℕ → ℕ → ℕ → ℕ
+limit k l bonus = cond (ltb k 1) (100 + 5 * l)
+    (cond (ltb k 2) (100 + 3 * l) (50 + 3 * l)) + bonus
+
+abbrev pub linear : Float → Float → ℕ → Float
+linear base slope l = add binary64 base (mul binary64 (fp l) slope)
+
+abbrev pub passive : ℕ → ℕ → Float
+passive k l = cond (ltb k 1) (linear (frac 2 5) (frac 1 25) l)
+    (cond (ltb k 2) (linear (fp 1) (frac 1 50) l) (linear (frac 1 2) (frac 3 200) l))
+
+abbrev pub combat : ℕ → ℕ → Float
+combat k l = cond (ltb k 1) (fp 0)
+    (cond (ltb k 2) (linear (fp 10) (frac 1 5) l) (linear (fp 5) (frac 3 20) l))
+
+abbrev pub heal : ℕ → ℕ → Float
+heal k l = cond (ltb k 1) (linear (fp 2) (frac 1 5) l)
+    (cond (ltb k 2) (linear (fp 5) (frac 3 10) l) (linear (fp 3) (frac 1 5) l))
+
+abbrev pub gain : ℕ → Float → ℕ
+gain elapsed rate = float_as_unsigned 32 (mul binary64 (frac elapsed 1000) rate)
+
+abbrev pub current : ℕ → ℕ → ℕ → ℕ → Float → ℕ → ℕ
+current k stored elapsed recovering rate cap =
+    cond (ltb k 1) (cond (ltb 0 recovering) stored (min (stored + gain elapsed rate) cap))
+        (min (stored + gain elapsed rate) cap)
+
+abbrev pub cost : ℕ → ℕ → ℕ
+cost k cap = cond (ltb k 1) cap 0
+
+abbrev pub exit_hp : ℕ → ℕ → ℕ
+exit_hp k cap = cond (ltb k 1) (cap / 4) 0
+
+abbrev pub credit : ℕ → ℕ → ℕ → ℕ → ℕ → Float
+credit k l cap present turns =
+    let amount = least (fp (cap - present)) (mul binary64 (heal k l) (fp turns)) in
+    cond (ltb k 1) amount (to_whole toward_negative binary64 amount)
+
+abbrev pub used : ℕ → ℕ → ℕ → Float → ℕ
+used k l turns amount =
+    max (float_as_unsigned 32 (to_whole toward_positive binary64 (div binary64 amount (heal k l))))
+        (cond (ltb 0 turns) 1 0)
+
+abbrev pub restored : ℕ → ℕ → Float → Float
+restored cap present amount = least (add binary64 (fp present) amount) (fp cap)
+
+abbrev pub factor : ℕ → Float
+factor tax = sub binary64 (fp 1) (frac tax 100)
+
+abbrev pub effective : ℕ → ℕ → ℕ
+effective turns tax = cond (ltb 0 tax)
+    (float_as_unsigned 32 (mul binary64 (fp turns) (factor tax))) turns
+
+abbrev pub inflated : ℕ → ℕ → ℕ
+inflated turns tax = cond (ltb 0 tax)
+    (float_as_unsigned 32 (to_whole toward_positive binary64 (div binary64 (fp turns) (factor tax)))) turns
