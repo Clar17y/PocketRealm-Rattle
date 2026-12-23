@@ -1,0 +1,324 @@
+{
+  "zoneExitChance": 0.001,
+  "turns": 100,
+  "taxRate": 0,
+  "tapeLength": 600,
+  "turn1Tape": [
+    0.5,
+    0.001,
+    0.001,
+    0.00021,
+    0.004,
+    0.00005
+  ],
+  "cases": [
+    {
+      "name": "progress_50_undiscovered",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 50,
+        "undiscoveredNeighbors": 1,
+        "hasChampion": false,
+        "prospecting": false
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": null,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.019803287350053767
+      },
+      "start": {
+        "scaledExitCall": {
+          "baseChance": 0.001,
+          "explorationPercent": 50,
+          "scaled": 0.001
+        },
+        "zoneExitInput": 0.001,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 1,
+          "resourceNodeRateMultiplier": 1,
+          "hiddenCacheChanceOverride": null
+        },
+        "actualZoneExitChance": 0.09520785288629108,
+        "actualEncounterSiteChance": 0.13938894470362306,
+        "actualResourceNodeChance": 0.04878246975766576,
+        "actualHiddenCacheChance": 0.019803287350053767,
+        "drawsConsumed": 501,
+        "exitDiscovered": false,
+        "outcomes": [
+          {
+            "type": "encounter_site",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "progress_75_undiscovered",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 75,
+        "undiscoveredNeighbors": 1,
+        "hasChampion": false,
+        "prospecting": false
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": null,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.019803287350053767
+      },
+      "start": {
+        "scaledExitCall": {
+          "baseChance": 0.001,
+          "explorationPercent": 75,
+          "scaled": 0.00575
+        },
+        "zoneExitInput": 0.00575,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 1,
+          "resourceNodeRateMultiplier": 1,
+          "hiddenCacheChanceOverride": null
+        },
+        "actualZoneExitChance": 0.4382281595876216,
+        "actualEncounterSiteChance": 0.13938894470362306,
+        "actualResourceNodeChance": 0.04878246975766576,
+        "actualHiddenCacheChance": 0.019803287350053767,
+        "drawsConsumed": 402,
+        "exitDiscovered": true,
+        "outcomes": [
+          {
+            "type": "encounter_site",
+            "turnOccurred": 1
+          },
+          {
+            "type": "zone_exit",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "progress_100_undiscovered",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 100,
+        "undiscoveredNeighbors": 1,
+        "hasChampion": false,
+        "prospecting": false
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": null,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.019803287350053767
+      },
+      "start": {
+        "scaledExitCall": {
+          "baseChance": 0.001,
+          "explorationPercent": 100,
+          "scaled": 0.02
+        },
+        "zoneExitInput": 0.02,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 1,
+          "resourceNodeRateMultiplier": 1,
+          "hiddenCacheChanceOverride": null
+        },
+        "actualZoneExitChance": 0.8673804441052471,
+        "actualEncounterSiteChance": 0.13938894470362306,
+        "actualResourceNodeChance": 0.04878246975766576,
+        "actualHiddenCacheChance": 0.019803287350053767,
+        "drawsConsumed": 402,
+        "exitDiscovered": true,
+        "outcomes": [
+          {
+            "type": "encounter_site",
+            "turnOccurred": 1
+          },
+          {
+            "type": "zone_exit",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "progress_100_none",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 100,
+        "undiscoveredNeighbors": 0,
+        "hasChampion": false,
+        "prospecting": false
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": null,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.019803287350053767
+      },
+      "start": {
+        "scaledExitCall": null,
+        "zoneExitInput": null,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 1,
+          "resourceNodeRateMultiplier": 1,
+          "hiddenCacheChanceOverride": null
+        },
+        "actualZoneExitChance": 0,
+        "actualEncounterSiteChance": 0.13938894470362306,
+        "actualResourceNodeChance": 0.04878246975766576,
+        "actualHiddenCacheChance": 0.019803287350053767,
+        "drawsConsumed": 500,
+        "exitDiscovered": false,
+        "outcomes": [
+          {
+            "type": "encounter_site",
+            "turnOccurred": 1
+          },
+          {
+            "type": "ambush",
+            "turnOccurred": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "prospecting",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 50,
+        "undiscoveredNeighbors": 1,
+        "hasChampion": false,
+        "prospecting": true
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": null,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.019803287350053767
+      },
+      "start": {
+        "scaledExitCall": {
+          "baseChance": 0.001,
+          "explorationPercent": 50,
+          "scaled": 0.001
+        },
+        "zoneExitInput": 0.001,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 0.3333333333333333,
+          "resourceNodeRateMultiplier": 3,
+          "hiddenCacheChanceOverride": null
+        },
+        "actualZoneExitChance": 0.09520785288629108,
+        "actualEncounterSiteChance": 0.04878246975766576,
+        "actualResourceNodeChance": 0.13938894470362306,
+        "actualHiddenCacheChance": 0.019803287350053767,
+        "drawsConsumed": 501,
+        "exitDiscovered": false,
+        "outcomes": [
+          {
+            "type": "resource_node",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "champion",
+      "inputs": {
+        "turns": 100,
+        "zoneExitChance": 0.001,
+        "progressPercent": 50,
+        "undiscoveredNeighbors": 1,
+        "hasChampion": true,
+        "prospecting": false
+      },
+      "estimate": {
+        "zoneExitInput": 0.001,
+        "rateOptions": 1,
+        "hiddenCacheOverride": 0.00022000000000000003,
+        "zoneExitChance": 0.09520785288629108,
+        "encounterSiteChance": 0.13938894470362306,
+        "resourceNodeChance": 0.04878246975766576,
+        "hiddenCacheChance": 0.021762132634560616
+      },
+      "start": {
+        "scaledExitCall": {
+          "baseChance": 0.001,
+          "explorationPercent": 50,
+          "scaled": 0.001
+        },
+        "zoneExitInput": 0.001,
+        "rateOptions": {
+          "spawnRateMultiplier": 1,
+          "encounterSiteRateMultiplier": 1,
+          "resourceNodeRateMultiplier": 1,
+          "hiddenCacheChanceOverride": 0.00022000000000000003
+        },
+        "actualZoneExitChance": 0.09520785288629108,
+        "actualEncounterSiteChance": 0.13938894470362306,
+        "actualResourceNodeChance": 0.04878246975766576,
+        "actualHiddenCacheChance": 0.021762132634560616,
+        "drawsConsumed": 501,
+        "exitDiscovered": false,
+        "outcomes": [
+          {
+            "type": "encounter_site",
+            "turnOccurred": 1
+          },
+          {
+            "type": "hidden_cache",
+            "turnOccurred": 1
+          },
+          {
+            "type": "event_discovery",
+            "turnOccurred": 1
+          }
+        ]
+      }
+    }
+  ]
+}

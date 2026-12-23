@@ -97,6 +97,16 @@ GROUPS = [
      "Finite limits, normalized zero and an explicit presence flag. The caller classifies missing or nonfinite values and supplies generated draws."),
     ("Partial", "accuracy", "calculateHitChance resolveHitCheck",
      "Exact replay with a recorded V8 power. Native power changed 24 chances and some directed decisions. Full native compatibility failed."),
+    ("Bounded", "exploration", "getScaledZoneExitChance",
+     "Quadratic scaling above 50% progress with no final upper cap."),
+    ("Bounded", "exploration", "validateExplorationTurns",
+     "Inclusive 100–2,500 bounds and ordered reasons. The caller supplies the integer flag."),
+    ("Partial", "exploration", "simulateExploration",
+     "One-turn outcomes, remaining discovery flags and draw use. Tape traversal and ordered list assembly are checked by replay."),
+    ("Partial", "exploration", "simulateTravelAmbushes",
+     "The per-turn travel decision is checked. Traversal and recorded ambush turns are compared by replay."),
+    ("Partial", "exploration", "estimateExploration cumulativeProbability",
+     "Rates, expectations and recorded-power calculations matched. Native power changed 17 cumulative probabilities."),
 ]
 
 
