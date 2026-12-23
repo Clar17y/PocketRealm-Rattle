@@ -96,10 +96,11 @@ fn eval_slot(stats: Stats, count: u32, slot: Slot, effects: &[u32]) -> State
     requires count_pos { 1 ≤ count }
     ensures exact { result ≡ specs.result stats slot effects.now }
 {
-    let named = actions::any_hit(0, effects);
-    let buff = actions::any_hit(1, effects);
-    let debuff = actions::any_hit(2, effects);
-    let dot = actions::any_hit(3, effects);
+    // Consult only effect classes used by this condition. A pin is independent.
+    let named = if slot.0 == 4 || slot.0 == 6 { actions::any_hit(0, effects) } else { 0 };
+    let buff = if slot.0 == 3 || slot.0 == 5 { actions::any_hit(1, effects) } else { 0 };
+    let debuff = if slot.0 == 7 { actions::any_hit(2, effects) } else { 0 };
+    let dot = if slot.0 >= 7 { actions::any_hit(3, effects) } else { 0 };
     let pin = actions::any_hit(4, effects);
 
     let met = actions::condition(
