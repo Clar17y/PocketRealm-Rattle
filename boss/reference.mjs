@@ -5,6 +5,7 @@ import { moves,replies,header,width,prepare,project } from './game.mjs';
 
 const out = grid('ordered/boss/round');
 const potions = grid('ordered/boss/potion');
+const limits = grid('ordered/boss/limits');
 const next = generator(20261230);
 const unit = () => ((next()>>>5)*67108864+(next()>>>6))/2**53;
 const cutoff = damage.calculateHitChance('pve_boss',10,6);
@@ -27,11 +28,16 @@ function round(n,hp,code,raw,rows,example,destination=out) {
   assert.equal(record[7],r.participantResults.filter(p=>p.hit).length);
   const ordered = r.participantResults.filter((_,i)=>record[header+i*width+15]).map(p=>p.playerId);
   assert.deepEqual(ordered,r.bossTargetPlayerIds);
+  const input = [rows.length,n,hp,code,raw];
+  for (const row of rows) input.push(...row.slice(0,11),bits(row[11]),row[12],row[13]);
+  const id = destination.write(input,record);
+  if (destination===limits) {
+    for (const p of r.participantResults) assert.equal(p.templateRoundAfter,n+1);
+    return r;
+  }
   if (destination===potions) {
     assert.equal(r.participantResults[0].wasExhausted,rows[0][1]<5);
     assert.equal(r.participantResults[0].actionId,rows[0][1]<5?'defend':'use_hp_potion');
-    const row = rows[0];
-    potions.write([1,n,hp,code,raw,...row.slice(0,11),bits(row[11]),row[12],row[13]],record);
     return r;
   }
   let dealt = 0;
@@ -71,9 +77,7 @@ function round(n,hp,code,raw,rows,example,destination=out) {
   summary.participants += rows.length;
   for (let i=0;i<5;i++) summary.draws[i] += record[5+i];
   summary.checksum += record.reduce((a,b)=>a+b,0);
-  const input = [rows.length,n,hp,code,raw];
-  for (const row of rows) input.push(...row.slice(0,11),bits(row[11]),row[12],row[13]);
-  count = out.write(input,record);
+  count = id;
   if (example) summary.examples[example] = {id:count,hp,code,raw,rows,record};
   return r;
 }
@@ -142,4 +146,24 @@ for (let stamina=0;stamina<=100;stamina++) {
   }
 }
 summary.potionRows = potions.close();
+let maxThreatHalf = 0;
+for (const turn of [999999,1000000]) for (const size of [1,8]) {
+  for (const threat of [999999999,1000000000]) for (let timer=0;timer<=3;timer++) {
+    for (let k=0;k<moves.length;k++) for (let code=0;code<replies.length;code++) {
+      const party = Array.from({length:size},(_,i)=>{
+        const p = actor((k+i)%moves.length,701);
+        p[4] = p[5] = 200;
+        p[8] = threat;
+        p[9] = timer;
+        p[12] = 1000;
+        p[13] = 1;
+        return p;
+      });
+      const result = round(turn,10000,code,100,party,null,limits);
+      for (const t of result.threatTableAfter) maxThreatHalf = Math.max(maxThreatHalf,2*t.threat);
+    }
+  }
+}
+summary.limitRows = limits.close();
+summary.maxThreatHalf = maxThreatHalf;
 console.log(JSON.stringify({rounds:out.close(),...summary},null,2));

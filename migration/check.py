@@ -143,6 +143,8 @@ GROUPS = [
      "Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints."),
     ("Partial", "expedition", "generateExpeditionRooms",
      "Shuffle indices, inverse positions, roster choices and draw costs are checked. Layout traversal, object assembly and full raid handoff are replay evidence."),
+    ("Partial", "boss", "resolveBossRound",
+     "One to eight players with one slot each, 14 player choices and nine boss replies at 0.5 hit probability. Per-action rules proved. Phase order, targets, carried state and callback counts replayed."),
 ]
 
 
