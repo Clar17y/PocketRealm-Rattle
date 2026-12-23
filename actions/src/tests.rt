@@ -1,0 +1,347 @@
+use core::num::MaybeNan;
+use super::{Choice, Interaction, Resource, any_hit, choose, condition, interact, matches, resource};
+
+const THIS_ACTOR: u32 = 1;
+const SAME_NAME: u32 = 2;
+const POS_MOD: u32 = 4;
+const NEG_MOD: u32 = 8;
+const POTION_SICKNESS: u32 = 16;
+const PINNED_STAT: u32 = 32;
+const POS_ROUNDS: u32 = 64;
+const POS_DOT: u32 = 128;
+const MAGIC_DMG: u32 = 256;
+
+const DEFEND_REDUCTION_BITS: u64 = 0x3fd6_6666_6666_6666; // 0.35 in binary64
+
+fn assert_choice(
+    c: &Choice,
+    index: u32,
+    intended: u32,
+    actual: u32,
+    forced: u32,
+    exhausted: u32,
+    reason: u32,
+    alternate: u32,
+) {
+    assert_eq!(c.index, index);
+    assert_eq!(c.intended, intended);
+    assert_eq!(c.actual, actual);
+    assert_eq!(c.forced, forced);
+    assert_eq!(c.exhausted, exhausted);
+    assert_eq!(c.reason, reason);
+    assert_eq!(c.alternate, alternate);
+}
+
+fn assert_interaction(i: &Interaction, miss: u32, mult_bits: u64, red_bits: u64) {
+    assert_eq!(i.miss, miss);
+    assert_eq!(i.multiplier.to_bits(), mult_bits);
+    assert_eq!(i.reduction.to_bits(), red_bits);
+}
+
+fn assert_resource(r: &Resource, debit: u32, val_bits: u64, next: u64) {
+    assert_eq!(r.debit, debit);
+    assert_eq!(r.value.to_bits(), val_bits);
+    assert_eq!(r.next, next);
+}
+
+#[test]
+fn matches_all_five_modes_and_bit_interactions() {
+    // Foreign actor (bit 1 unset) always fails across all 5 modes even with every other bit set.
+    let foreign_all = u32::MAX - THIS_ACTOR;
+    assert_eq!(matches(0, foreign_all), 0);
+    assert_eq!(matches(1, foreign_all), 0);
+    assert_eq!(matches(2, foreign_all), 0);
+    assert_eq!(matches(3, foreign_all), 0);
+    assert_eq!(matches(4, foreign_all), 0);
+
+    // Mode 0 (named regardless of modifier): named positive debuff matches even with POS_MOD and 0 rounds.
+    let named_pos = THIS_ACTOR + SAME_NAME + POS_MOD;
+    let named_neg = THIS_ACTOR + SAME_NAME + NEG_MOD;
+    let named_plain = THIS_ACTOR + SAME_NAME;
+    assert_eq!(matches(0, named_pos), 1);
+    assert_eq!(matches(0, named_neg), 1);
+    assert_eq!(matches(0, named_plain), 1);
+    assert_eq!(matches(0, THIS_ACTOR + POS_MOD), 0);
+
+    // Mode 1 (named buff): requires SAME_NAME and POS_MOD, ignores duration (bit 64).
+    assert_eq!(matches(1, named_pos), 1);
+    assert_eq!(matches(1, named_plain), 0);
+    assert_eq!(matches(1, named_neg), 0);
+    assert_eq!(matches(1, THIS_ACTOR + POS_MOD + POS_ROUNDS), 0);
+
+    // Mode 2 (stat debuff): requires NEG_MOD, excludes POTION_SICKNESS and POS_DOT, ignores duration.
+    let stat_debuff = THIS_ACTOR + NEG_MOD;
+    assert_eq!(matches(2, stat_debuff), 1);
+    assert_eq!(matches(2, stat_debuff + POTION_SICKNESS), 0);
+    assert_eq!(matches(2, stat_debuff + POS_DOT), 0);
+    assert_eq!(matches(2, stat_debuff + POTION_SICKNESS + POS_DOT), 0);
+    assert_eq!(matches(2, THIS_ACTOR + MAGIC_DMG + POS_ROUNDS), 0);
+
+    // Mode 3 (magic DoT): requires POS_DOT and MAGIC_DMG, ignores duration; physical DoT fails.
+    let magic_dot = THIS_ACTOR + POS_DOT + MAGIC_DMG;
+    let phys_dot = THIS_ACTOR + POS_DOT;
+    assert_eq!(matches(3, magic_dot), 1);
+    assert_eq!(matches(3, phys_dot), 0);
+    assert_eq!(matches(3, THIS_ACTOR + MAGIC_DMG), 0);
+
+    // Mode 4 (pin): requires PINNED_STAT and POS_ROUNDS; zero rounds remaining fails.
+    assert_eq!(matches(4, THIS_ACTOR + PINNED_STAT + POS_ROUNDS), 1);
+    assert_eq!(matches(4, THIS_ACTOR + PINNED_STAT), 0);
+    assert_eq!(matches(4, THIS_ACTOR + POS_ROUNDS), 0);
+
+    // Extra upper bits above 256 do not interfere with bit extraction.
+    let high_bits: u32 = 0xFFFF_FE00;
+    assert_eq!(matches(0, high_bits + THIS_ACTOR + SAME_NAME), 1);
+    assert_eq!(matches(2, high_bits + THIS_ACTOR + NEG_MOD), 1);
+    assert_eq!(matches(3, high_bits + THIS_ACTOR + POS_DOT), 0);
+    assert_eq!(matches(4, high_bits + THIS_ACTOR + PINNED_STAT + POS_ROUNDS), 1);
+    assert_eq!(matches(4, u32::MAX), 1);
+}
+
+#[test]
+fn any_hit_empty_mixed_and_alias_combinations() {
+    let empty: [u32; 0] = [];
+    assert_eq!(any_hit(0, &empty), 0);
+    assert_eq!(any_hit(1, &empty), 0);
+    assert_eq!(any_hit(2, &empty), 0);
+    assert_eq!(any_hit(3, &empty), 0);
+    assert_eq!(any_hit(4, &empty), 0);
+
+    // Mixed list: foreign effect with all flags, potion sickness debuff, physical DoT,
+    // expired pin, and a named positive effect at the end.
+    let mixed = [
+        u32::MAX - THIS_ACTOR,
+        THIS_ACTOR + NEG_MOD + POTION_SICKNESS + POS_ROUNDS,
+        THIS_ACTOR + POS_DOT + POS_ROUNDS,
+        THIS_ACTOR + PINNED_STAT,
+        THIS_ACTOR + SAME_NAME + POS_MOD,
+    ];
+    // Named debuff (mode 0) and named buff (mode 1) both hit on the last entry;
+    // stat debuff (mode 2), magic DoT (mode 3), and active pin (mode 4) all miss.
+    assert_eq!(any_hit(0, &mixed), 1);
+    assert_eq!(any_hit(1, &mixed), 1);
+    assert_eq!(any_hit(2, &mixed), 0);
+    assert_eq!(any_hit(3, &mixed), 0);
+    assert_eq!(any_hit(4, &mixed), 0);
+
+    // Add an active pin and a magic DoT alongside an expired pin and non-magic DoT.
+    let with_pin_and_dot = [
+        THIS_ACTOR + PINNED_STAT,
+        THIS_ACTOR + POS_DOT,
+        THIS_ACTOR + PINNED_STAT + POS_ROUNDS,
+        THIS_ACTOR + POS_DOT + MAGIC_DMG,
+    ];
+    assert_eq!(any_hit(2, &with_pin_and_dot), 0);
+    assert_eq!(any_hit(3, &with_pin_and_dot), 1);
+    assert_eq!(any_hit(4, &with_pin_and_dot), 1);
+}
+
+#[test]
+fn condition_zero_cap_binary64_boundaries_and_flag_kinds() {
+    // Kind 0 (absent) always returns 0.
+    assert_eq!(condition(0, 0, 100, 100, 1, 1, 1, 1), 0);
+
+    // Zero cap forces percentage to 0.0: strictly below 1, not below 0, not above 0.
+    assert_eq!(condition(1, 50, 0, 0, 0, 0, 0, 0), 0);
+    assert_eq!(condition(1, 50, 0, 1, 0, 0, 0, 0), 1);
+    assert_eq!(condition(1, 1_000_000, 0, 1, 0, 0, 0, 0), 1);
+    assert_eq!(condition(2, 1_000_000, 0, 0, 0, 0, 0, 0), 0);
+
+    // Exact whole percentages: strict < and > are both false on equality.
+    assert_eq!(condition(1, 50, 100, 50, 0, 0, 0, 0), 0);
+    assert_eq!(condition(2, 50, 100, 50, 0, 0, 0, 0), 0);
+    assert_eq!(condition(1, 49, 100, 50, 0, 0, 0, 0), 1);
+    assert_eq!(condition(2, 51, 100, 50, 0, 0, 0, 0), 1);
+
+    // Exact division-before-multiplication binary64 boundary:
+    // (29.0 / 100.0) * 100.0 = 28.999999999999996 < 29.0 -> below=1, above=0!
+    assert_eq!(condition(1, 29, 100, 29, 0, 0, 0, 0), 1);
+    assert_eq!(condition(2, 29, 100, 29, 0, 0, 0, 0), 0);
+    // (7.0 / 100.0) * 100.0 = 7.000000000000001 > 7.0 -> below=0, above=1!
+    assert_eq!(condition(1, 7, 100, 7, 0, 0, 0, 0), 0);
+    assert_eq!(condition(2, 7, 100, 7, 0, 0, 0, 0), 1);
+
+    // Max numeric inputs (1_000_000) and threshold bounds (0..=100).
+    assert_eq!(condition(1, 1_000_000, 1_000_000, 100, 0, 0, 0, 0), 0);
+    assert_eq!(condition(2, 1_000_000, 1_000_000, 99, 0, 0, 0, 0), 1);
+    assert_eq!(condition(2, 1_000_000, 1_000_000, 100, 0, 0, 0, 0), 0);
+    assert_eq!(condition(2, 1, 1_000_000, 0, 0, 0, 0, 0), 1);
+
+    // Kinds 3..8: has buff, has debuff (named), no buff, no debuff, debuff|dot, dot.
+    assert_eq!(condition(3, 0, 0, 0, 0, 1, 0, 0), 1);
+    assert_eq!(condition(3, 0, 0, 0, 1, 0, 1, 1), 0);
+    assert_eq!(condition(4, 0, 0, 0, 1, 0, 0, 0), 1);
+    assert_eq!(condition(4, 0, 0, 0, 0, 1, 1, 1), 0);
+    assert_eq!(condition(5, 0, 0, 0, 1, 0, 1, 1), 1);
+    assert_eq!(condition(5, 0, 0, 0, 0, 1, 0, 0), 0);
+    assert_eq!(condition(6, 0, 0, 0, 0, 1, 1, 1), 1);
+    assert_eq!(condition(6, 0, 0, 0, 1, 0, 0, 0), 0);
+    assert_eq!(condition(7, 0, 0, 0, 1, 1, 0, 0), 0);
+    assert_eq!(condition(7, 0, 0, 0, 0, 0, 1, 0), 1);
+    assert_eq!(condition(7, 0, 0, 0, 0, 0, 0, 1), 1);
+    assert_eq!(condition(7, 0, 0, 0, 0, 0, 1, 1), 1);
+    assert_eq!(condition(8, 0, 0, 0, 1, 1, 1, 0), 0);
+    assert_eq!(condition(8, 0, 0, 0, 0, 0, 0, 1), 1);
+}
+
+#[test]
+fn choose_index_wrap_branches_pins_potion_waiver_and_alternate() {
+    // Last slot (round == count) and wrap-around (round == count + 1) and u32::MAX with count=64.
+    let last = choose(4, 4, 0, 0, 0, 0, 100, 100, 1, 10, 10, 0, 0, 0);
+    assert_choice(&last, 3, 0, 0, 0, 0, 0, 0);
+
+    let wrap = choose(5, 4, 0, 0, 0, 0, 100, 100, 1, 10, 10, 0, 0, 0);
+    assert_choice(&wrap, 0, 0, 0, 0, 0, 0, 0);
+
+    let max_round = choose(u32::MAX, 64, 0, 0, 0, 0, 100, 100, 1, 0, 0, 0, 0, 0);
+    assert_choice(&max_round, 62, 0, 0, 0, 0, 0, 0);
+
+    // Missing `then` (present=0) with met condition still selects base (0) and exposes no alternate.
+    let no_then = choose(1, 3, 1, 1, 0, 0, 50, 50, 1, 10, 10, 1, 10, 10);
+    assert_choice(&no_then, 0, 0, 0, 0, 0, 0, 0);
+
+    // Absent condition (condition=0) with present=1 and met=1 still selects base (0) and no alternate.
+    let no_cond = choose(1, 3, 0, 1, 0, 1, 50, 50, 1, 10, 10, 1, 10, 10);
+    assert_choice(&no_cond, 0, 0, 0, 0, 0, 0, 0);
+
+    // Unknown action ID (bk=0) with present=1 and met=1: distinct from missing then -> intended=1, reason=4, fallback.
+    // Even though base is affordable, never silently pick base and expose no alternate on exhaustion.
+    let unknown_then = choose(2, 3, 1, 1, 0, 1, 50, 50, 1, 10, 10, 0, 0, 0);
+    assert_choice(&unknown_then, 1, 1, 2, 0, 1, 4, 0);
+
+    // Pin overrides both invalid ID (ak=0) and unaffordable branch: forced=1, exhausted=0, reason=0, actual=2, alternate=0.
+    let pin_invalid = choose(1, 2, 1, 0, 1, 1, 0, 0, 0, 100, 100, 1, 0, 0);
+    assert_choice(&pin_invalid, 0, 0, 2, 1, 0, 0, 0);
+
+    let pin_then_unaffordable = choose(2, 2, 2, 1, 1, 1, 0, 0, 1, 0, 0, 1, 50, 50);
+    assert_choice(&pin_then_unaffordable, 1, 1, 2, 1, 0, 0, 0);
+
+    // Stamina potion (kind=2): stamina waived when mana suffices -> succeeds with reason 0!
+    // Base is also affordable -> alternate=1.
+    let potion_ok = choose(1, 1, 1, 1, 0, 1, 0, 20, 1, 0, 10, 2, 50, 20);
+    assert_choice(&potion_ok, 0, 1, 1, 0, 0, 0, 1);
+
+    // Stamina potion when mana is short AND stamina is short: reason reports BOTH unwaived deficits (3)!
+    let potion_both_short = choose(1, 1, 1, 1, 0, 1, 10, 5, 1, 0, 0, 2, 50, 20);
+    assert_choice(&potion_both_short, 0, 1, 2, 0, 1, 3, 0);
+
+    // Stamina potion when mana is short and stamina suffices: reason 2 (mana only).
+    let potion_mana_short = choose(1, 1, 1, 1, 0, 1, 60, 5, 1, 0, 0, 2, 50, 20);
+    assert_choice(&potion_mana_short, 0, 1, 2, 0, 1, 2, 0);
+
+    // Ordinary action failure reasons: stamina only (1), mana only (2), both (3).
+    assert_choice(&choose(1, 1, 0, 0, 0, 0, 5, 20, 1, 10, 10, 0, 0, 0), 0, 0, 2, 0, 1, 1, 0);
+    assert_choice(&choose(1, 1, 0, 0, 0, 0, 20, 5, 1, 10, 10, 0, 0, 0), 0, 0, 2, 0, 1, 2, 0);
+    assert_choice(&choose(1, 1, 0, 0, 0, 0, 5, 5, 1, 10, 10, 0, 0, 0), 0, 0, 2, 0, 1, 3, 0);
+
+    // Base succeeds with affordable stamina-potion alternate (even when stamina < bsc): alternate = 2.
+    let alt_potion = choose(1, 2, 1, 0, 0, 1, 5, 20, 1, 5, 0, 2, 50, 20);
+    assert_choice(&alt_potion, 0, 0, 0, 0, 0, 0, 2);
+
+    // Base succeeds with unaffordable then: alternate = 0.
+    let alt_unaffordable = choose(1, 2, 1, 0, 0, 1, 5, 10, 1, 5, 0, 2, 50, 20);
+    assert_choice(&alt_unaffordable, 0, 0, 0, 0, 0, 0, 0);
+}
+
+#[test]
+fn interact_flags_independence_and_reduction_identity() {
+    let one: u64 = 0x3ff0_0000_0000_0000;
+    let one_half: u64 = 0x3ff8_0000_0000_0000;
+    let zero: u64 = 0x0000_0000_0000_0000;
+
+    // Offensive physical vs avoid (miss=1), vs ward only (miss=0).
+    assert_interaction(&interact(1, 0, 1, 0, 0, MaybeNan::new(0.0)), 1, one, zero);
+    assert_interaction(&interact(1, 0, 0, 1, 0, MaybeNan::new(0.0)), 0, one, zero);
+
+    // Nonoffensive physical vs avoid does NOT miss.
+    assert_interaction(&interact(0, 0, 1, 0, 0, MaybeNan::new(0.35)), 0, one, DEFEND_REDUCTION_BITS);
+
+    // Magic vs ward misses even when nonoffensive; magic ignores physical avoid.
+    assert_interaction(&interact(0, 1, 0, 1, 0, MaybeNan::new(0.0)), 1, one, zero);
+    assert_interaction(&interact(1, 1, 1, 0, 0, MaybeNan::new(0.0)), 0, one, zero);
+
+    // Mixed offensive magic + ward + channel + invulnerable reduction (1.0): miss=1 AND multiplier=1.5.
+    let invuln = MaybeNan::new(1.0);
+    assert_interaction(&interact(1, 1, 0, 1, 1, invuln), 1, one_half, invuln.to_bits());
+
+    // Channel without offensive flag stays 1.0.
+    assert_interaction(&interact(0, 1, 0, 0, 1, MaybeNan::new(0.35)), 0, one, DEFEND_REDUCTION_BITS);
+}
+
+#[test]
+fn resource_debit_gating_negative_crossing_clamping_and_round_max() {
+    // Defined, not exhausted, not paid -> debit=1, crosses below 0 with no lower clamp: 10 - 25 + 2.5 = -12.5.
+    let neg = resource(10, 100, 25, MaybeNan::new(2.5), 1, 0, 0, 1);
+    assert_resource(&neg, 1, MaybeNan::new(-12.5).to_bits(), 2);
+
+    // Already paid -> debit=0, skips cost and still applies regen and advances round: 10 + 2.5 = 12.5.
+    let paid = resource(10, 100, 25, MaybeNan::new(2.5), 1, 0, 1, 1);
+    assert_resource(&paid, 0, MaybeNan::new(12.5).to_bits(), 2);
+
+    // Exhausted -> debit=0, caps at cap: min(100, 95 + 10.5) = 100.0.
+    let exh = resource(95, 100, 25, MaybeNan::new(10.5), 1, 1, 0, 7);
+    assert_resource(&exh, 0, MaybeNan::new(100.0).to_bits(), 8);
+
+    // Undefined action -> debit=0 even when not exhausted and not paid.
+    let undef = resource(50, 100, 25, MaybeNan::new(0.0), 0, 0, 0, 3);
+    assert_resource(&undef, 0, MaybeNan::new(50.0).to_bits(), 4);
+
+    // Above-cap current without cost clips to cap; round = u32::MAX advances to 4_294_967_296 without overflow.
+    let cap_max_round = resource(150, 100, 0, MaybeNan::new(0.0), 0, 0, 0, u32::MAX);
+    assert_resource(&cap_max_round, 0, MaybeNan::new(100.0).to_bits(), 4_294_967_296);
+
+    // Maximum domain amounts (1_000_000) with debit and max regen clips cleanly at cap.
+    let max_dom = resource(1_000_000, 1_000_000, 1_000_000, MaybeNan::new(1_000_000.0), 1, 0, 0, 1);
+    assert_resource(&max_dom, 1, MaybeNan::new(1_000_000.0).to_bits(), 2);
+}
+
+#[test]
+fn coupled_round_transition_effects_choice_interact_and_dual_resources() {
+    // Scenario 1: Below-HP threshold (29/100 < 29% in binary64!) triggers stamina potion branch;
+    // potion waives stamina (current 5 < cost 40) while mana suffices (30 >= 15).
+    // Stamina then crosses negative when charged (5 - 40 + 10.2 = -24.8), mana deducts normally (30 - 15 + 5.5 = 20.5).
+    let effects_active = [
+        THIS_ACTOR + NEG_MOD + POTION_SICKNESS, // excluded from mode 2
+        THIS_ACTOR + PINNED_STAT,               // 0 rounds -> not pinned
+        THIS_ACTOR + SAME_NAME + POS_MOD,       // named positive debuff / buff
+    ];
+    let pin = any_hit(4, &effects_active);
+    let stat_debuff = any_hit(2, &effects_active);
+    let magic_dot = any_hit(3, &effects_active);
+    assert_eq!((pin, stat_debuff, magic_dot), (0, 0, 0));
+
+    let cond_met = condition(1, 29, 100, 29, 0, 0, stat_debuff, magic_dot);
+    assert_eq!(cond_met, 1);
+
+    let choice = choose(3, 2, 1, cond_met, pin, 1, 5, 30, 1, 5, 0, 2, 40, 15);
+    assert_choice(&choice, 0, 1, 1, 0, 0, 0, 1);
+
+    let stam = resource(5, 100, 40, MaybeNan::new(10.2), 1, choice.exhausted, 0, 3);
+    let mana = resource(30, 60, 15, MaybeNan::new(5.5), 1, choice.exhausted, 0, 3);
+    assert_resource(&stam, 1, MaybeNan::new(-24.8).to_bits(), 4);
+    assert_resource(&mana, 1, MaybeNan::new(20.5).to_bits(), 4);
+
+    // Repeated call with already-paid flag skips cost deduction on both resources.
+    let stam_paid = resource(5, 100, 40, MaybeNan::new(10.2), 1, choice.exhausted, 1, 3);
+    let mana_paid = resource(30, 60, 15, MaybeNan::new(5.5), 1, choice.exhausted, 1, 3);
+    assert_resource(&stam_paid, 0, MaybeNan::new(15.2).to_bits(), 4);
+    assert_resource(&mana_paid, 0, MaybeNan::new(35.5).to_bits(), 4);
+
+    // Scenario 2: Active pin forces shared defend fallback (0 cost, 0.35 reduction);
+    // exhausted=0, forced=1, defender gets 0.35 reduction against an incoming channeling attack.
+    let effects_pinned = [THIS_ACTOR + PINNED_STAT + POS_ROUNDS];
+    let pin2 = any_hit(4, &effects_pinned);
+    assert_eq!(pin2, 1);
+
+    let pinned_choice = choose(4, 2, 7, 1, pin2, 1, 0, 0, 1, 50, 50, 1, 50, 50);
+    assert_choice(&pinned_choice, 1, 1, 2, 1, 0, 0, 0);
+
+    // Fallback defend has 0 cost; defender interaction records exact 0.35 reduction.
+    let defend_stam = resource(20, 100, 0, MaybeNan::new(12.5), 1, pinned_choice.exhausted, 0, 4);
+    let defend_mana = resource(10, 50, 0, MaybeNan::new(4.0), 1, pinned_choice.exhausted, 0, 4);
+    assert_resource(&defend_stam, 1, MaybeNan::new(32.5).to_bits(), 5);
+    assert_resource(&defend_mana, 1, MaybeNan::new(14.0).to_bits(), 5);
+
+    let incoming = interact(1, 0, 0, 0, 0, MaybeNan::new(0.35));
+    assert_interaction(&incoming, 0, MaybeNan::new(1.0).to_bits(), DEFEND_REDUCTION_BITS);
+}

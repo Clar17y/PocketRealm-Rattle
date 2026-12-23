@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.actions.crate.given use any_hit-given
+from Rattle.actions.specs use any_hit as spec_any_hit
+from std.Path use ◌≡◌
+
+abbrev pub any_hit {𝓁} : any_hit-given {𝓁, _}
+any_hit = record {
+  loop-x = λ now.
+    spec_any_hit now.mode now.x-iterator ≡ spec_any_hit now.mode now.effects.now;
+}

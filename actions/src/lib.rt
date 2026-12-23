@@ -1,0 +1,401 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Choice {
+    pub index: u32,
+    pub intended: u32,
+    pub actual: u32,
+    pub forced: u32,
+    pub exhausted: u32,
+    pub reason: u32,
+    pub alternate: u32,
+}
+
+#[derive(Drop)]
+pub struct Interaction {
+    pub miss: u32,
+    pub multiplier: MaybeNan<f64>,
+    pub reduction: MaybeNan<f64>,
+}
+
+#[derive(Drop)]
+pub struct Resource {
+    pub debit: u32,
+    pub value: MaybeNan<f64>,
+    pub next: u64,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn bit(mask: u32, place: u32) -> u32
+    requires nonzero { 0 < place }
+    ensures exact { result ≡ specs.bit mask place }
+    ensures bound { result ≤ 1 }
+{
+    (mask / place) % 2
+}
+
+#[total]
+fn both(a: u32, b: u32) -> u32
+    ensures exact { result ≡ specs.both a b }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < a && 0 < b { 1 } else { 0 }
+}
+
+#[total]
+pub fn matches(mode: u32, x: u32) -> u32
+    ensures exact { result ≡ specs.matches mode x }
+    ensures bound { result ≤ 1 }
+{
+    if bit(x, 1) == 0 {
+        0
+    } else if mode < 1 {
+        bit(x, 2)
+    } else if mode < 2 {
+        both(bit(x, 2), bit(x, 4))
+    } else if mode < 3 {
+        if 0 < bit(x, 16) + bit(x, 128) {
+            0
+        } else {
+            bit(x, 8)
+        }
+    } else if mode < 4 {
+        both(bit(x, 128), bit(x, 256))
+    } else {
+        both(bit(x, 32), bit(x, 64))
+    }
+}
+
+#[total]
+pub fn any_hit(mode: u32, effects: &[u32]) -> u32
+    ensures exact { result ≡ specs.any_hit mode effects.now }
+    ensures bound { result ≤ 1 }
+{
+    for &x in effects {
+        if 0 < matches(mode, x) {
+            return 1;
+        }
+    }
+    0
+}
+
+#[total]
+fn compute_percentage(current: u32, cap: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.percentage current cap }
+{
+    if 0 < cap {
+        let ratio: MaybeNan<f64> = fp(current) / fp(cap);
+        ratio * fp(100)
+    } else {
+        fp(0)
+    }
+}
+
+#[total]
+pub fn condition(
+    kind: u32,
+    current: u32,
+    cap: u32,
+    threshold: u32,
+    named: u32,
+    buff: u32,
+    debuff: u32,
+    dot: u32,
+) -> u32
+    requires named_bounds { named ≤ 1 }
+    requires buff_bounds { buff ≤ 1 }
+    requires debuff_bounds { debuff ≤ 1 }
+    requires dot_bounds { dot ≤ 1 }
+    ensures exact { result ≡ specs.test kind current cap threshold named buff debuff dot }
+    ensures bound { result ≤ 1 }
+{
+    if kind == 0 {
+        0
+    } else if kind == 1 {
+        if compute_percentage(current, cap) < fp(threshold) { 1 } else { 0 }
+    } else if kind == 2 {
+        if fp(threshold) < compute_percentage(current, cap) { 1 } else { 0 }
+    } else if kind == 3 {
+        buff
+    } else if kind == 4 {
+        named
+    } else if kind == 5 {
+        1 - buff
+    } else if kind == 6 {
+        1 - named
+    } else if kind == 7 {
+        if 0 < debuff + dot { 1 } else { 0 }
+    } else {
+        dot
+    }
+}
+
+#[total]
+fn compute_index(round: u32, count: u32) -> u32
+    requires round_bounds { 1 ≤ round }
+    requires count_bounds { 1 ≤ count }
+    ensures exact { result ≡ specs.index round count }
+    ensures bound { result < count }
+{
+    (round - 1) % count
+}
+
+#[total]
+fn compute_reason(kind: u32, s: u32, m: u32, cs: u32, cm: u32) -> u32
+    ensures exact { result ≡ specs.reason kind s m cs cm }
+    ensures bound { result ≤ 4 }
+{
+    if kind == 0 {
+        4
+    } else if m < cm {
+        if s < cs { 3 } else { 2 }
+    } else if kind == 2 {
+        0
+    } else if s < cs {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_branch(cond_kind: u32, met: u32, present: u32) -> u32
+    ensures exact { result ≡ specs.branch cond_kind met present }
+    ensures bound { result ≤ 1 }
+{
+    both(cond_kind, both(met, present))
+}
+
+#[total]
+fn compute_why(pin: u32, branch: u32, a: u32, b: u32) -> u32
+    requires bounds { (a ≤ 4) × (b ≤ 4) }
+    ensures exact { result ≡ specs.why pin branch a b }
+    ensures bound { result ≤ 4 }
+    ensures pinned { 0 < pin → result ≡ 0 }
+{
+    if 0 < pin {
+        0
+    } else if 0 < branch {
+        b
+    } else {
+        a
+    }
+}
+
+#[total]
+fn compute_exhausted(reason: u32) -> u32
+    ensures exact { result ≡ specs.exhausted reason }
+    ensures bound { result ≤ 1 }
+    ensures zero { reason ≡ 0 → result ≡ 0 }
+{
+    if 0 < reason { 1 } else { 0 }
+}
+
+#[total]
+fn compute_picked(pin: u32, exhausted: u32, branch: u32) -> u32
+    requires bounds { (pin ≤ 1) × (exhausted ≤ 1) × (branch ≤ 1) }
+    ensures exact { result ≡ specs.picked pin exhausted branch }
+    ensures bound { result ≤ 2 }
+    ensures fallback { (0 < pin ⊎ 0 < exhausted) → result ≡ 2 }
+{
+    if 0 < pin + exhausted { 2 } else { branch }
+}
+
+#[total]
+fn compute_alternate(
+    cond_kind: u32,
+    present: u32,
+    actual: u32,
+    branch: u32,
+    a: u32,
+    b: u32,
+) -> u32
+    ensures exact { result ≡ specs.alternate cond_kind present actual branch a b }
+    ensures bound { result ≤ 2 }
+    ensures no_fallback { actual ≡ 2 → result ≡ 0 }
+{
+    if cond_kind == 0 || present == 0 || actual >= 2 {
+        0
+    } else if branch > 0 {
+        if a == 0 { 1 } else { 0 }
+    } else if b == 0 {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn choose(
+    round: u32,
+    count: u32,
+    condition: u32,
+    met: u32,
+    pin: u32,
+    present: u32,
+    s: u32,
+    m: u32,
+    ak: u32,
+    asc: u32,
+    amc: u32,
+    bk: u32,
+    bsc: u32,
+    bmc: u32,
+) -> Choice
+    requires round_bounds { 1 ≤ round }
+    requires count_bounds { 1 ≤ count }
+    requires pin_bounds { pin ≤ 1 }
+    ensures index { result.index ≡ specs.index round count }
+    ensures intended { result.intended ≡ specs.branch condition met present }
+    ensures actual { result.actual ≡ specs.picked pin result.exhausted result.intended }
+    ensures forced { result.forced ≡ pin }
+    ensures exhausted { result.exhausted ≡ specs.exhausted result.reason }
+    ensures reason {
+        result.reason ≡ specs.why pin result.intended (specs.reason ak s m asc amc) (specs.reason bk s m bsc bmc)
+    }
+    ensures alternate {
+        result.alternate ≡ specs.alternate condition present result.actual result.intended (specs.reason ak s m asc amc) (specs.reason bk s m bsc bmc)
+    }
+    ensures index_bound { result.index < count }
+    ensures intended_bound { result.intended ≤ 1 }
+    ensures actual_bound { result.actual ≤ 2 }
+    ensures alternate_bound { result.alternate ≤ 2 }
+    ensures reason_bound { result.reason ≤ 4 }
+    ensures pin_no_exhaustion { 0 < pin → (result.reason ≡ 0) × (result.exhausted ≡ 0) }
+    ensures fallback_on_forced_or_exhausted {
+        (0 < result.forced ⊎ 0 < result.exhausted) → (result.actual ≡ 2) × (result.alternate ≡ 0)
+    }
+{
+    let index = compute_index(round, count);
+    let intended = compute_branch(condition, met, present);
+    let a_reason = compute_reason(ak, s, m, asc, amc);
+    let b_reason = compute_reason(bk, s, m, bsc, bmc);
+    let reason = compute_why(pin, intended, a_reason, b_reason);
+    let exhausted = compute_exhausted(reason);
+    let actual = compute_picked(pin, exhausted, intended);
+    let alternate = compute_alternate(condition, present, actual, intended, a_reason, b_reason);
+
+    Choice {
+        index,
+        intended,
+        actual,
+        forced: pin,
+        exhausted,
+        reason,
+        alternate,
+    }
+}
+
+#[total]
+fn compute_miss(attack: u32, magic: u32, avoid: u32, ward: u32) -> u32
+    requires ward_bounds { ward ≤ 1 }
+    ensures exact { result ≡ specs.miss attack magic avoid ward }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < magic { ward } else { both(attack, avoid) }
+}
+
+#[total]
+fn compute_bonus(attack: u32, channel: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.bonus attack channel }
+{
+    if 0 < both(attack, channel) {
+        fp(3) / fp(2)
+    } else {
+        fp(1)
+    }
+}
+
+#[total]
+pub fn interact(
+    attack: u32,
+    magic: u32,
+    avoid: u32,
+    ward: u32,
+    channel: u32,
+    reduction: MaybeNan<f64>,
+) -> Interaction
+    requires ward_bounds { ward ≤ 1 }
+    ensures miss { result.miss ≡ specs.miss attack magic avoid ward }
+    ensures miss_bound { result.miss ≤ 1 }
+    ensures multiplier { result.multiplier ≡ specs.bonus attack channel }
+    ensures reduction_id { result.reduction ≡ reduction }
+{
+    let miss = compute_miss(attack, magic, avoid, ward);
+    let multiplier = compute_bonus(attack, channel);
+
+    Interaction {
+        miss,
+        multiplier,
+        reduction,
+    }
+}
+
+#[total]
+fn compute_debit(defined: u32, exhausted: u32, paid: u32) -> u32
+    requires exhausted_bounds { exhausted ≤ 1 }
+    requires paid_bounds { paid ≤ 1 }
+    ensures exact { result ≡ specs.debit defined exhausted paid }
+    ensures bound { result ≤ 1 }
+{
+    if defined > 0 && exhausted == 0 && paid == 0 { 1 } else { 0 }
+}
+
+#[total]
+fn compute_restored(
+    current: u32,
+    cap: u32,
+    cost: u32,
+    regen: MaybeNan<f64>,
+    charge: u32,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.restored current cap cost regen charge }
+{
+    let post: MaybeNan<f64> = if 0 < charge {
+        fp(current) - fp(cost)
+    } else {
+        fp(current)
+    };
+    let after: MaybeNan<f64> = post + regen;
+    fp(cap).min(after)
+}
+
+#[total]
+pub fn resource(
+    current: u32,
+    cap: u32,
+    cost: u32,
+    regen: MaybeNan<f64>,
+    defined: u32,
+    exhausted: u32,
+    paid: u32,
+    round: u32,
+) -> Resource
+    requires exhausted_bounds { exhausted ≤ 1 }
+    requires paid_bounds { paid ≤ 1 }
+    ensures debit { result.debit ≡ specs.debit defined exhausted paid }
+    ensures debit_bound { result.debit ≤ 1 }
+    ensures value { result.value ≡ specs.restored current cap cost regen result.debit }
+    ensures next { result.next ≡ round + 1 }
+{
+    let debit = compute_debit(defined, exhausted, paid);
+    let value = compute_restored(current, cap, cost, regen, debit);
+    let next: u64 = (round as u64) + 1u64;
+
+    Resource {
+        debit,
+        value,
+        next,
+    }
+}
