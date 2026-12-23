@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { bits,fromBits,grid,generator } from '../measure/grid.mjs';
-import { damage } from '../measure/combat.mjs';
+import { actions,damage } from '../measure/combat.mjs';
 import { moves,replies,header,width,prepare,project } from './game.mjs';
 
 const out = grid('ordered/boss/round');
+const potions = grid('ordered/boss/potion');
 const next = generator(20261230);
 const unit = () => ((next()>>>5)*67108864+(next()>>>6))/2**53;
 const cutoff = damage.calculateHitChance('pve_boss',10,6);
@@ -14,7 +15,7 @@ const summary = {checksum:0,participants:0,defeats:0,wipes:0,overkill:0,lateHits
   targetedNoDamage:0,debuffDamage:0,extraCredit:0,halfThreat:0,series:0,continuations:0,
   draws:[0,0,0,0,0],actions:moves.map(()=>0),replies:replies.map(()=>0),examples:{}};
 
-function round(n,hp,code,raw,rows,example) {
+function round(n,hp,code,raw,rows,example,destination=out) {
   const group = prepare(n,hp,code,raw,rows);
   const record = new Array(header+width*rows.length);
   const r = project(group,record,0,true);
@@ -26,6 +27,13 @@ function round(n,hp,code,raw,rows,example) {
   assert.equal(record[7],r.participantResults.filter(p=>p.hit).length);
   const ordered = r.participantResults.filter((_,i)=>record[header+i*width+15]).map(p=>p.playerId);
   assert.deepEqual(ordered,r.bossTargetPlayerIds);
+  if (destination===potions) {
+    assert.equal(r.participantResults[0].wasExhausted,rows[0][1]<5);
+    assert.equal(r.participantResults[0].actionId,rows[0][1]<5?'defend':'use_hp_potion');
+    const row = rows[0];
+    potions.write([1,n,hp,code,raw,...row.slice(0,11),bits(row[11]),row[12],row[13]],record);
+    return r;
+  }
   let dealt = 0;
   for (const [i,p] of r.participantResults.entries()) {
     assert.equal(p.playerId,String(i+1));
@@ -123,4 +131,15 @@ while (count<24000) {
   }
 }
 assert.ok(Number.isSafeInteger(summary.checksum));
+for (let stamina=0;stamina<=100;stamina++) {
+  const a = actor(13,320);
+  a[1] = stamina;
+  for (const code of [0,1,4,6,7]) round(1,10000,code,25,[a],null,potions);
+  for (const id of ['use_hp_potion','use_stamina_potion','use_mana_potion']) {
+    const resolved = actions.resolveAction([{actionId:id,sortOrder:0}],1,320,1000,stamina,100,100,100,
+      [],'combatantA');
+    assert.equal(resolved.wasExhausted,id!=='use_stamina_potion' && stamina<5);
+  }
+}
+summary.potionRows = potions.close();
 console.log(JSON.stringify({rounds:out.close(),...summary},null,2));
