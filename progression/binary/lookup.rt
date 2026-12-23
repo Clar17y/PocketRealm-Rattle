@@ -1,0 +1,11 @@
+    let mut level: u32 = 1;
+    let mut high: u32 = 101;
+    while level + 1 < high {
+        let middle = (level + high) / 2;
+        if (threshold(middle) as u64) <= total {
+            level = middle;
+        } else {
+            high = middle;
+        }
+    }
+    level

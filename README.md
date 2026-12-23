@@ -11,6 +11,7 @@ Can an AI agent change how a game rule works internally while a verifier checks 
 | [Sale pricing and accounting](sales/README.md) | Checked proceeds can exceed the signed storage limit. The quote preserves the game's rounding order. |
 | [Turn-bank writes and retries](bank/README.md) | A tier change can make even a refund reduce stored turns. The checked rules retain the observed behavior. |
 | [Health, stamina, mana and tax](resources/README.md) | Rounding can charge 16 turns for a 15-turn rest. The replay preserves exact binary64 results. |
+| [Skill and character XP](progression/README.md) | Rounding a 15% boost can leave a player one XP short of a level-up. Binary search helped Rattle and slowed Rust in this [benchmark](progression/results/REPORT.md). |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md) and [rest](resources/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 

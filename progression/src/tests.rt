@@ -282,7 +282,7 @@ fn boost_clipping_binary64_and_boost_only_level_up() {
     let boost_only = grant(0, 0, 1, 0, 60, 50, 0, 0, 1, 10, 0, 0, 0);
     assert_grant(&boost_only, 7000, 0, 0, one_bits, 60, 1, 60, 0, 90, 90, 2, 1, 27, 27, 1, 10);
 
-    // Boost-only transition near 9/10 threshold (10_000): base_total=9_999 (L9), skill_after=10_050 (L10).
+    // At the level 10 threshold, base_total=9_999 (L9) and skill_after=10_049 (L10).
     let boost_10 = grant(1, 9_899, 9, 0, 100, 50, 10, 7_280, 9, 4, 0, 0, 15);
     assert_grant(
         &boost_10,
