@@ -15,7 +15,7 @@ The first accepted site battle or abandonment writes PR6. Older saves still work
 
 ## Reproduce
 
-Use Python 3.11 or later for the first two commands. Compare source hashes from [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/4c68f3568f9230a416c972b5b73020d07842b465) or omit `--verify-sources` to inspect the evidence on later revisions. Full verification and timing use the [Linux setup and pinned original game](../../README.md#reproduce-from-source).
+Use Python 3.11 or later for the first two commands. Compare source hashes from [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/087bcb6ebc3431791bb653d4b6bf42d6038f1690) or omit `--verify-sources` to inspect the evidence on later revisions. Full verification and timing use the [Linux setup and pinned original game](../../README.md#reproduce-from-source).
 
 ```sh
 python3 -B realm/rooms/results/check.py --verify-sources
