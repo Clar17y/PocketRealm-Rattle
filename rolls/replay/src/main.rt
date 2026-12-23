@@ -1,0 +1,159 @@
+//! Read the exact bit patterns of recorded draws and emit all seven chance fields losslessly.
+use core::num::MaybeNan;
+use rolls::{gem, roll, wins, Roll};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    skill: u32,
+    need: u32,
+    luck: u32,
+    champion: u32,
+    eligible: u32,
+    draw: MaybeNan<f64>,
+    ghost valid: { eligible ≤ 1 },
+}
+
+fn draw_bits(value: &str) -> MaybeNan<f64> {
+    let bits = value.parse::<u64>().unwrap();
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let skill = fields.next().unwrap().parse::<u32>().unwrap();
+    let need = fields.next().unwrap().parse::<u32>().unwrap();
+    let luck = fields.next().unwrap().parse::<u32>().unwrap();
+    let champion = fields.next().unwrap().parse::<u32>().unwrap();
+    let eligible = fields.next().unwrap().parse::<u32>().unwrap();
+    let draw = draw_bits(fields.next().unwrap());
+    assert!(fields.next().is_none());
+    assert!(skill <= 100 && need <= 100 && luck <= 1_000_000 && champion <= 1 && eligible <= 1);
+    Request { skill, need, luck, champion, eligible, draw }
+}
+
+fn compute(r: &Request) -> Roll {
+    roll(r.skill, r.need, r.luck, r.champion, r.eligible, r.draw)
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Roll) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.gem.to_bits(), r.found, r.base_crit.to_bits(), r.base_rare.to_bits(),
+        r.base_epic.to_bits(), r.crit.to_bits(), r.rare.to_bits(), r.epic.to_bits(),
+        r.tier, r.success, r.initial, r.draws)
+}
+
+#[unconfined]
+fn replay(gather: bool) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if gather {
+            let mut fields = line.split('\t');
+            assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+            let skill = fields.next().unwrap().parse::<u32>().unwrap();
+            let need = fields.next().unwrap().parse::<u32>().unwrap();
+            let luck = fields.next().unwrap().parse::<u32>().unwrap();
+            let champion = fields.next().unwrap().parse::<u32>().unwrap();
+            let n = fields.next().unwrap().parse::<usize>().unwrap();
+            assert!(skill <= 100 && need <= 100 && luck <= 1_000_000 && champion <= 1);
+            let mut draws = Vec::new();
+            for field in fields {
+                draws.push(draw_bits(field));
+            }
+            assert!(draws.len() == n);
+            let chance = gem(skill, need, luck, champion);
+            writeln!(out, "{}\t{}\t{}", id, chance.to_bits(), wins(chance, &draws))?;
+        } else {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+        }
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Roll]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn folded(bits: u64) -> u64 {
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(output: &[Roll]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(folded(r.gem.to_bits())).wrapping_add(r.found as u64)
+            .wrapping_add(folded(r.base_crit.to_bits())).wrapping_add(folded(r.base_rare.to_bits()))
+            .wrapping_add(folded(r.base_epic.to_bits())).wrapping_add(folded(r.crit.to_bits()))
+            .wrapping_add(folded(r.rare.to_bits())).wrapping_add(folded(r.epic.to_bits()))
+            .wrapping_add(r.tier as u64).wrapping_add(r.success as u64)
+            .wrapping_add(r.initial as u64).wrapping_add(r.draws as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(240_000);
+    for (i, line) in BufReader::new(File::open("roll.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 240_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        let zero: MaybeNan<f64> = MaybeNan::new(0.0);
+        output.push(Roll {
+            gem: zero, found: 0, base_crit: zero, base_rare: zero, base_epic: zero,
+            crit: zero, rare: zero, epic: zero, tier: 0, success: 0, initial: 0, draws: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("roll.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        "batch" => replay(true),
+        "roll" => replay(false),
+        _ => panic!("Expected roll, batch or bench"),
+    }
+}
