@@ -30,4 +30,4 @@ bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
 ```
 
-Use the checkout containing the recorded inputs for the source comparison. Omit `--verify-sources` to inspect the report after later game changes. Each fresh benchmark writes separate records under `ordered/realm/workshop`. To limit parallel proof checks set `RATTLE_CONTROL_JOBS` to one or two. Set `RATTLE_CONTROL_SERIAL=1` to run the earlier separate-build path.
+Run the source comparison at [the measured Workshop revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/a18b0d7f78f8960784660cdf04dba15258bbb4d6). Omit `--verify-sources` to inspect the report after later game changes. Each fresh benchmark writes separate records under `ordered/realm/workshop`. To limit parallel proof checks set `RATTLE_CONTROL_JOBS` to one or two. Set `RATTLE_CONTROL_SERIAL=1` to run the earlier separate-build path.
