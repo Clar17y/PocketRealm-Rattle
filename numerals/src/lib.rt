@@ -1,0 +1,433 @@
+#[cfg(test)]
+mod tests;
+
+const CEILING: u128 = 100_000_000_000_000_000_000_000_000_000_000;
+const TINY_NUMERATOR: u128 = 24_703_282_292_062_327_208_828_439_643_411;
+
+type Decimal = (u32, u128, u32, u32, u32);
+
+#[total]
+pub fn space(x: u16) -> u32
+    ensures exact { result ≡ specs.space x }
+    ensures bound { result ≤ 1 }
+{
+    if 8 < x {
+        if x < 14 {
+            1
+        } else if x == 32
+            || x == 160
+            || x == 5760
+            || x == 8232
+            || x == 8233
+            || x == 8239
+            || x == 8287
+            || x == 12288
+            || x == 65279
+        {
+            1
+        } else if 8191 < x {
+            if x < 8203 { 1 } else { 0 }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn leading(xs: &[u16]) -> usize
+    ensures exact { result ≡ specs.leading xs.now }
+    ensures bound { result ≤ length xs.now }
+{
+    match xs {
+        [] => 0,
+        [first, rest @ ..] => {
+            if space(*first) == 1 {
+                1 + leading(rest)
+            } else {
+                0
+            }
+        }
+    }
+}
+
+#[total]
+fn width(xs: &[u16]) -> usize
+    ensures exact { result ≡ specs.width xs.now }
+    ensures bound { result ≤ length xs.now }
+{
+    match xs {
+        [] => 0,
+        [first, rest @ ..] => {
+            if space(*first) == 1 {
+                0
+            } else {
+                1 + width(rest)
+            }
+        }
+    }
+}
+
+#[total]
+fn at(xs: &[u16], i: usize) -> u16
+    ensures exact { result ≡ specs.at xs.now i }
+{
+    if i < xs.len() {
+        xs[i]
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn digit(x: u16) -> u32
+    ensures exact { result ≡ specs.digit x }
+    ensures bound { result ≤ 16 }
+{
+    if x < 48 {
+        16
+    } else if x < 58 {
+        (x - 48) as u32
+    } else if x < 65 {
+        16
+    } else if x < 71 {
+        (x - 55) as u32
+    } else if x < 97 {
+        16
+    } else if x < 103 {
+        (x - 87) as u32
+    } else {
+        16
+    }
+}
+
+#[total]
+fn radix(x: u16) -> u32
+    ensures exact { result ≡ specs.radix x }
+    ensures bound { result ≤ 16 }
+{
+    if x == 120 || x == 88 {
+        16
+    } else if x == 98 || x == 66 {
+        2
+    } else if x == 111 || x == 79 {
+        8
+    } else {
+        0
+    }
+}
+
+#[total]
+fn based(base: u32, n: u32, xs: &[u16]) -> u32
+    requires base_bound { base ≤ 16 }
+    requires acc_bound { n ≤ 37 }
+    ensures exact { result ≡ specs.based base n xs.now }
+    ensures bound { result ≤ 38 }
+{
+    match xs {
+        [] => n,
+        [first, rest @ ..] => {
+            let d = digit(*first);
+            if d < base {
+                let raw = n * base + d;
+                let next = if raw < 37 { raw } else { 37 };
+                based(base, next, rest)
+            } else {
+                38
+            }
+        }
+    }
+}
+
+#[total]
+fn ten(d: u32) -> u128
+    requires bound { d ≤ 32 }
+    ensures exact { result ≡ specs.ten d }
+    ensures positive { 1 ≤ result }
+    ensures ceiling { result ≤ specs.ceiling }
+{
+    if d == 0 {
+        1
+    } else {
+        let prod = 10 * ten(d - 1);
+        if prod < CEILING { prod } else { CEILING }
+    }
+}
+
+#[total]
+fn tiny(d: u32) -> u128
+    ensures exact { result ≡ specs.tiny d }
+    ensures bound { result ≤ specs.ceiling }
+{
+    if d < 324 {
+        0
+    } else if 355 < d {
+        CEILING
+    } else {
+        TINY_NUMERATOR / ten(355 - d)
+    }
+}
+
+#[total]
+fn divisor(q: u128) -> u128
+    ensures exact { result ≡ specs.divisor q }
+    ensures positive { 1 ≤ result }
+{
+    if q < 1 {
+        18014398509481984
+    } else if q < 2 {
+        9007199254740992
+    } else if q < 4 {
+        4503599627370496
+    } else if q < 8 {
+        2251799813685248
+    } else if q < 16 {
+        1125899906842624
+    } else if q < 32 {
+        562949953421312
+    } else {
+        281474976710656
+    }
+}
+
+#[total]
+fn quantize(n: u128, d: u128) -> u32
+    requires denom_pos { 1 ≤ d }
+    ensures exact { result ≡ specs.quantize n d }
+    ensures bound { result ≤ 37 }
+{
+    let q = n / d;
+    let r = n % d;
+    let h = d / divisor(q);
+    if 36 < q {
+        37
+    } else if q == 0 || h < r {
+        if h < d - r {
+            37
+        } else {
+            (q as u32) + 1
+        }
+    } else {
+        q as u32
+    }
+}
+
+#[total]
+fn classify(negative: u32, n: u128, fraction: u32, exp_negative: u32, exponent: u32) -> u32
+    requires neg_bound { negative ≤ 1 }
+    requires coeff_bound { n ≤ specs.ceiling }
+    requires frac_bound { fraction ≤ 32 }
+    requires exp_neg_bound { exp_negative ≤ 1 }
+    requires exp_bound { exponent ≤ 400 }
+    ensures exact { result ≡ specs.classify negative n fraction exp_negative exponent }
+    ensures bound { result ≤ 37 }
+{
+    let up = if exp_negative == 0 { exponent } else { 0 };
+    let down = fraction + if exp_negative == 0 { 0 } else { exponent };
+    let d = if up < down { down - up } else { 0 };
+    if n == 0 {
+        0
+    } else if tiny(d) < n {
+        if 0 < negative {
+            37
+        } else if down < up {
+            if up - down == 1 {
+                let scaled = 10 * n;
+                if scaled < 37 { scaled as u32 } else { 37 }
+            } else {
+                37
+            }
+        } else if 32 < d {
+            37
+        } else {
+            quantize(n, ten(d))
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn decimal_digit(s: Decimal, a: u32) -> Decimal
+    requires phase_bound { s.0 ≤ 7 }
+    requires coeff_bound { s.1 ≤ specs.ceiling }
+    requires frac_bound { s.2 ≤ 32 }
+    requires exp_neg_bound { s.3 ≤ 1 }
+    requires exp_bound { s.4 ≤ 400 }
+    requires digit_bound { a < 10 }
+    ensures exact { result ≡ specs.decimal_digit s a }
+    ensures phase_bound { result.0 ≤ 6 }
+    ensures coeff_bound { result.1 ≤ specs.ceiling }
+    ensures frac_bound { result.2 ≤ 32 }
+    ensures exp_neg_bound { result.3 ≤ 1 }
+    ensures exp_bound { result.4 ≤ 400 }
+{
+    if s.0 < 4 {
+        let raw_coeff = 10 * s.1 + (a as u128);
+        let next_coeff = if raw_coeff < CEILING { raw_coeff } else { CEILING };
+        if s.0 < 2 {
+            (1, next_coeff, s.2, s.3, s.4)
+        } else {
+            let raw_frac = s.2 + 1;
+            let next_frac = if raw_frac < 32 { raw_frac } else { 32 };
+            (3, next_coeff, next_frac, s.3, s.4)
+        }
+    } else {
+        let raw_exp = 10 * s.4 + a;
+        let next_exp = if raw_exp < 400 { raw_exp } else { 400 };
+        (6, s.1, s.2, s.3, next_exp)
+    }
+}
+
+#[total]
+fn advance(s: Decimal, x: u16) -> Decimal
+    requires phase_bound { s.0 ≤ 7 }
+    requires coeff_bound { s.1 ≤ specs.ceiling }
+    requires frac_bound { s.2 ≤ 32 }
+    requires exp_neg_bound { s.3 ≤ 1 }
+    requires exp_bound { s.4 ≤ 400 }
+    ensures exact { result ≡ specs.advance s x }
+    ensures phase_bound { result.0 ≤ 7 }
+    ensures coeff_bound { result.1 ≤ specs.ceiling }
+    ensures frac_bound { result.2 ≤ 32 }
+    ensures exp_neg_bound { result.3 ≤ 1 }
+    ensures exp_bound { result.4 ≤ 400 }
+{
+    let bad: Decimal = (7, 0, 0, 0, 0);
+    let d = digit(x);
+    if d < 10 {
+        decimal_digit(s, d)
+    } else if x == 46 {
+        if s.0 < 2 {
+            (s.0 + 2, s.1, s.2, s.3, s.4)
+        } else {
+            bad
+        }
+    } else if x == 101 || x == 69 {
+        if s.0 == 1 || s.0 == 3 {
+            (4, s.1, s.2, s.3, s.4)
+        } else {
+            bad
+        }
+    } else if s.0 == 4 {
+        if x == 43 || x == 45 {
+            let neg = if x == 45 { 1 } else { 0 };
+            (5, s.1, s.2, neg, s.4)
+        } else {
+            bad
+        }
+    } else {
+        bad
+    }
+}
+
+#[total]
+fn decimal(sign: u32, s: Decimal, xs: &[u16]) -> u32
+    requires sign_bound { sign ≤ 1 }
+    requires phase_bound { s.0 ≤ 7 }
+    requires coeff_bound { s.1 ≤ specs.ceiling }
+    requires frac_bound { s.2 ≤ 32 }
+    requires exp_neg_bound { s.3 ≤ 1 }
+    requires exp_bound { s.4 ≤ 400 }
+    ensures exact { result ≡ specs.decimal sign s xs.now }
+    ensures bound { result ≤ 38 }
+{
+    match xs {
+        [] => {
+            if s.0 == 1 || s.0 == 3 || s.0 == 6 {
+                classify(sign, s.1, s.2, s.3, s.4)
+            } else {
+                38
+            }
+        }
+        [first, rest @ ..] => {
+            let next = advance(s, *first);
+            if next.0 == 7 {
+                38
+            } else {
+                decimal(sign, next, rest)
+            }
+        }
+    }
+}
+
+#[total]
+fn infinity(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.infinity xs.now }
+    ensures bound { result ≤ 1 }
+{
+    if xs.len() == 8 {
+        if at(xs, 0) == 73
+            && at(xs, 1) == 110
+            && at(xs, 2) == 102
+            && at(xs, 3) == 105
+            && at(xs, 4) == 110
+            && at(xs, 5) == 105
+            && at(xs, 6) == 116
+            && at(xs, 7) == 121
+        {
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn signed(sign: u32, xs: &[u16]) -> u32
+    requires sign_bound { sign ≤ 1 }
+    ensures exact { result ≡ specs.signed sign xs.now }
+    ensures bound { result ≤ 38 }
+{
+    if infinity(xs) == 1 {
+        37
+    } else {
+        decimal(sign, (0, 0, 0, 0, 0), xs)
+    }
+}
+
+#[total]
+fn body(xs: &[u16]) -> u32
+    ensures exact { result ≡ specs.body xs.now }
+    ensures bound { result ≤ 38 }
+{
+    match xs {
+        [] => 0,
+        [first, rest @ ..] => {
+            let x = *first;
+            let b = if x == 48 { radix(at(rest, 0)) } else { 0 };
+            if 0 < b {
+                if 1 < rest.len() {
+                    let (_, digits) = rest.split_at(1);
+                    based(b, 0, digits)
+                } else {
+                    38
+                }
+            } else if x == 43 || x == 45 {
+                let sign = if x == 45 { 1 } else { 0 };
+                signed(sign, rest)
+            } else {
+                signed(0, xs)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn number(xs: &[u16]) -> u32
+    requires max_len { length xs.now ≤ 32 }
+    ensures exact { result ≡ specs.number xs.now }
+    ensures bound { result ≤ 38 }
+{
+    let (_, left) = xs.split_at(leading(xs));
+    let n = width(left);
+    let (token, right) = left.split_at(n);
+    if leading(right) == right.len() {
+        body(token)
+    } else {
+        38
+    }
+}
