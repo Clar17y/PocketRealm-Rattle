@@ -1,0 +1,356 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn prepend(base: u32, key: u32, rest: u32) -> u32
+    requires key_bound { key ≤ 15 }
+    requires rest_bound { rest < 16777216 }
+    ensures exact { result ≡ specs.prepend base key rest }
+    ensures bound { result ≤ key + 16 * rest }
+{
+    if 0 < base {
+        key + 16 * rest
+    } else {
+        rest
+    }
+}
+
+#[total]
+fn offense(a: u32, m: u32, r: u32, tail: u32) -> u32
+    requires tail_bound { tail ≤ 34746 }
+    ensures exact { result ≡ specs.offense a m r tail }
+    ensures bound { result < 268435456 }
+{
+    let sum: u64 = (a as u64) + (m as u64) + (r as u64);
+    if 0 < sum {
+        let step_r: u32 = prepend(r, 3, tail);
+        let step_m: u32 = prepend(m, 2, step_r);
+        prepend(a, 1, step_m)
+    } else {
+        0x321 + 4096 * tail
+    }
+}
+
+#[total]
+fn defense(armor: u32, health: u32) -> u32
+    ensures exact { result ≡ specs.defense armor health }
+    ensures bound { result < 268435456 }
+{
+    let sum: u64 = (armor as u64) + (health as u64);
+    if 0 < sum {
+        let step_h: u32 = prepend(health, 5, 0x876);
+        prepend(armor, 4, step_h)
+    } else {
+        0x54 + 256 * 0x876
+    }
+}
+
+// Read each hex digit from right to left in pool order. See CONTRACT.md.
+#[total]
+fn fixed(slot: u32) -> u32
+    ensures exact { result ≡ specs.fixed slot }
+    ensures bound { result < 268435456 }
+{
+    if slot < 3 {
+        0x85694
+    } else if slot < 4 {
+        0x87594
+    } else if slot < 5 {
+        0x8594
+    } else if slot < 6 {
+        0x86594
+    } else if slot < 7 {
+        0x8946
+    } else if slot < 8 {
+        0x81b7a
+    } else if slot < 9 {
+        0x785
+    } else if slot < 10 {
+        0xc8594
+    } else if slot < 11 {
+        0x6ba78
+    } else if slot < 12 {
+        0x5ba678
+    } else {
+        0x8c
+    }
+}
+
+#[total]
+pub fn pool(
+    kind: u32,
+    slot: u32,
+    a: u32,
+    m: u32,
+    r: u32,
+    armor: u32,
+    health: u32,
+) -> u32
+    ensures exact { result ≡ specs.pool kind slot a m r armor health }
+    ensures bound { result < 268435456 }
+{
+    if kind < 1 {
+        0
+    } else if slot < 1 {
+        if kind < 2 {
+            offense(a, m, r, 0x876)
+        } else {
+            defense(armor, health)
+        }
+    } else if slot < 2 {
+        offense(a, m, r, 0x87ba)
+    } else {
+        fixed(slot)
+    }
+}
+
+#[total]
+pub fn width(code: u32) -> u32
+    ensures exact { result ≡ specs.width code }
+    ensures bound { result ≤ 7 }
+{
+    if code < 1 {
+        0
+    } else if code < 16 {
+        1
+    } else if code < 256 {
+        2
+    } else if code < 4096 {
+        3
+    } else if code < 65536 {
+        4
+    } else if code < 1048576 {
+        5
+    } else if code < 16777216 {
+        6
+    } else {
+        7
+    }
+}
+
+#[total]
+pub fn count(code: u32, tier: u32) -> u32
+    requires tier_bound { tier ≤ 4 }
+    ensures exact { result ≡ specs.count code tier }
+    ensures bound { result ≤ 4 }
+{
+    if 0 < code { tier } else { 0 }
+}
+
+#[total]
+pub fn used(n: u32, supplied: u32) -> u32
+    requires n_bound { n ≤ 4 }
+    ensures exact { result ≡ specs.used n supplied }
+    ensures bound { result ≤ 8 }
+{
+    if 0 < supplied { 0 } else { 2 * n }
+}
+
+#[total]
+fn unit(supplied: u32, draw: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.unit supplied draw }
+{
+    if 0 < supplied {
+        frac(999_999_999, 1_000_000_000).min(draw)
+    } else {
+        draw
+    }
+}
+
+#[total]
+fn divisor(i: u32) -> u32
+    ensures exact { result ≡ specs.divisor i }
+    ensures nonzero { 1 ≤ result }
+{
+    if i < 1 {
+        1
+    } else if i < 2 {
+        16
+    } else if i < 3 {
+        256
+    } else if i < 4 {
+        4096
+    } else if i < 5 {
+        65536
+    } else if i < 6 {
+        1048576
+    } else {
+        16777216
+    }
+}
+
+#[total]
+fn index(code: u32, supplied: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.index code supplied draw }
+{
+    let u: MaybeNan<f64> = unit(supplied, draw);
+    let w: MaybeNan<f64> = fp(width(code));
+    let prod: MaybeNan<f64> = u * w;
+    FloatCast::cast(prod)
+}
+
+#[total]
+pub fn selected(
+    code: u32,
+    n: u32,
+    position: u32,
+    supplied: u32,
+    draw: MaybeNan<f64>,
+) -> u32
+    ensures exact { result ≡ specs.selected code n position supplied draw }
+    ensures bound { result ≤ 15 }
+{
+    if position < n {
+        let d: u32 = divisor(index(code, supplied, draw));
+        (code / d) % 16
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn base(
+    key: u32,
+    a: u32,
+    m: u32,
+    r: u32,
+    armor: u32,
+    health: u32,
+    dodge: u32,
+    accuracy: u32,
+    luck: u32,
+    magic: u32,
+    slots: u32,
+) -> u32
+    requires a_bound { a ≤ 1000000 }
+    requires m_bound { m ≤ 1000000 }
+    requires r_bound { r ≤ 1000000 }
+    requires armor_bound { armor ≤ 1000000 }
+    requires health_bound { health ≤ 1000000 }
+    requires dodge_bound { dodge ≤ 1000000 }
+    requires accuracy_bound { accuracy ≤ 1000000 }
+    requires luck_bound { luck ≤ 1000000 }
+    requires magic_bound { magic ≤ 1000000 }
+    requires slots_bound { slots ≤ 1000000 }
+    ensures exact { result ≡ specs.base key a m r armor health dodge accuracy luck magic slots }
+    ensures bound { result ≤ 1000000 }
+{
+    if key < 1 {
+        0
+    } else if key < 2 {
+        a
+    } else if key < 3 {
+        m
+    } else if key < 4 {
+        r
+    } else if key < 5 {
+        armor
+    } else if key < 6 {
+        health
+    } else if key < 7 {
+        dodge
+    } else if key < 8 {
+        accuracy
+    } else if key < 9 {
+        luck
+    } else if key < 10 {
+        magic
+    } else if key < 12 {
+        0
+    } else {
+        slots
+    }
+}
+
+#[total]
+fn interpolate(low: MaybeNan<f64>, high: MaybeNan<f64>, u: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.interpolate low high u }
+{
+    let span: MaybeNan<f64> = high - low;
+    let step: MaybeNan<f64> = u * span;
+    low + step
+}
+
+#[total]
+fn hundredths(low: MaybeNan<f64>, high: MaybeNan<f64>, u: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.hundredths low high u }
+{
+    let scaled_pct: MaybeNan<f64> = interpolate(low, high, u) * fp(100);
+    scaled_pct.round() / fp(100)
+}
+
+#[total]
+fn scaled(value: u32, u: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.scaled value u }
+{
+    let pct: MaybeNan<f64> = interpolate(frac(1, 10), frac(3, 10), u);
+    let raw: MaybeNan<f64> = fp(value) * pct;
+    fp(1).max(raw.round())
+}
+
+#[total]
+pub fn amount(key: u32, value: u32, supplied: u32, draw: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.amount key value supplied draw }
+{
+    let u: MaybeNan<f64> = unit(supplied, draw);
+    if key < 1 {
+        fp(0)
+    } else if key < 10 {
+        scaled(value, u)
+    } else if key < 11 {
+        hundredths(frac(3, 100), frac(1, 20), u)
+    } else if key < 12 {
+        hundredths(frac(1, 10), frac(1, 5), u)
+    } else {
+        scaled(value, u)
+    }
+}
+
+#[total]
+fn credit(
+    key: u32,
+    picked: u32,
+    value: MaybeNan<f64>,
+    prior: MaybeNan<f64>,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.credit key picked value prior }
+{
+    if key == picked { prior + value } else { prior }
+}
+
+#[total]
+pub fn total(
+    key: u32,
+    s0: u32,
+    v0: MaybeNan<f64>,
+    s1: u32,
+    v1: MaybeNan<f64>,
+    s2: u32,
+    v2: MaybeNan<f64>,
+    s3: u32,
+    v3: MaybeNan<f64>,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.total key s0 v0 s1 v1 s2 v2 s3 v3 }
+{
+    let t0: MaybeNan<f64> = credit(key, s0, v0, fp(0));
+    let t1: MaybeNan<f64> = credit(key, s1, v1, t0);
+    let t2: MaybeNan<f64> = credit(key, s2, v2, t1);
+    credit(key, s3, v3, t2)
+}
