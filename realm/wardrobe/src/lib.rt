@@ -1,0 +1,17 @@
+//! Equipment templates only. IDs 1..36 retain the relics catalog and its
+//! families. Remaining weapons and armor follow seed order with family 19.
+//! Join on key or ID since two templates share the name Goblin King's Crown.
+//! Kessa's three training weapons lack matching item images at the pin and
+//! reuse the wooden sword, oak shortbow and oak staff icons respectively.
+//!
+//! Slots 1..12 are main_hand, off_hand, head, chest, legs, boots, gloves,
+//! belt, ring, neck, charm and backpack. Skill 0 uses character level,
+//! 1 melee, 2 ranged and 3 magic. Inventory slots are the raw template
+//! bonus before rarity. Unknown IDs yield None and zero numeric fields.
+//! Check with Node 24 using realm/checks/wardrobe.mjs [--game PATH] [--write].
+
+mod data;
+pub use data::{COUNT, inventory_slots, piece, skill, slot};
+
+#[cfg(test)]
+mod tests;

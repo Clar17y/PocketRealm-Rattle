@@ -1,0 +1,70 @@
+//! Stateless differential requests. Each item has three identity/state
+//! fields followed by twelve instance bonuses in service order.
+#![dialect(Rust)]
+
+use outfit::{Bonus, Item, Levels};
+use std::io::{self, BufWriter, Write};
+
+const WIDTH: usize = 15;
+
+fn effects(x: &[u32]) -> Result<String, &'static str> {
+    if x.len() < 4 || x[1] > 1 || x[2] > 500 || x[3] > 12
+        || x.len() != 4 + WIDTH * (x[3] as usize)
+    {
+        return Err("INVALID_REQUEST");
+    }
+    let mut slots = outfit::empty();
+    let mut previous = 0;
+    for row in x[4..].chunks_exact(WIDTH) {
+        let slot = wardrobe::slot(row[0]);
+        if slot <= previous || slot > 12 || row[2] > 1 { return Err("INVALID_REQUEST"); }
+        previous = slot;
+        slots[(slot - 1) as usize] = Some(Item {
+            kind: row[0], rarity: row[1], working: row[2] == 1,
+            bonus: Bonus {
+                attack: row[3], ranged_power: row[4], magic_power: row[5], accuracy: row[6],
+                armour: row[7], magic_defence: row[8], health: row[9], dodge: row[10],
+                luck: row[11], crit_chance_percent: row[12], crit_damage_percent: row[13],
+                inventory_slots: row[14],
+            },
+        });
+    }
+    let (s, c) = outfit::loadout(&slots, x[1] == 1, x[2])?;
+    Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        s.attack, s.ranged_power, s.magic_power, s.accuracy, s.armour, s.magic_defence,
+        s.health, s.dodge, s.luck, s.crit_chance.to_bits(), s.crit_damage.to_bits(),
+        s.inventory_slots, c.slots))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 4 + 12 * WIDTH];
+    let mut n = 0;
+    for word in line.split(' ') {
+        if n == x.len() || word.is_empty() || word.bytes().any(|c| !c.is_ascii_digit()) {
+            return Err("INVALID_REQUEST");
+        }
+        x[n] = word.parse().map_err(|_| "INVALID_REQUEST")?;
+        n += 1;
+    }
+    match (x[0], n) {
+        (1, 9) if x[1] > 0 && x[1] <= wardrobe::COUNT && x[2] > 0 && x[2] <= 12
+            && x[7] <= 1 && x[8] >= 1 && x[8] <= 2 => {
+            let levels = Levels { character: x[3], melee: x[4], ranged: x[5], magic: x[6] };
+            outfit::eligible(x[1], x[2], levels, x[7] == 1, x[8])?;
+            Ok(String::from("OK"))
+        }
+        (2, _) => effects(&x[..n]),
+        _ => Err("INVALID_REQUEST"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

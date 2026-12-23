@@ -1,0 +1,169 @@
+#![dialect(Rust)]
+
+use super::{Bonus, Item, Levels, Stats, eligible, empty, fp, loadout, no_bonus};
+
+fn item(kind: u32) -> Item {
+    Item { kind, rarity: 1, working: wardrobe::piece(kind).unwrap().durability > 0, bonus: no_bonus() }
+}
+
+fn whole(s: Stats) -> [u32; 10] {
+    [s.attack, s.ranged_power, s.magic_power, s.accuracy, s.armour, s.magic_defence,
+        s.health, s.dodge, s.luck, s.inventory_slots]
+}
+
+fn zero(s: Stats) {
+    assert_eq!(whole(s), [0; 10]);
+    assert_eq!((s.crit_chance.to_bits(), s.crit_damage.to_bits()), (0, 0));
+}
+
+#[test]
+fn thresholds_and_first_failure_for_every_template() {
+    let names = ["", "main_hand", "off_hand", "head", "chest", "legs", "boots", "gloves",
+        "belt", "ring", "neck", "charm", "backpack"];
+    let mut seen = [false; 12];
+    for kind in 1..=wardrobe::COUNT {
+        let p = wardrobe::piece(kind).unwrap();
+        let slot = wardrobe::slot(kind);
+        assert_eq!(names[slot as usize], p.slot);
+        seen[(slot - 1) as usize] = true;
+        let levels = |required, other| Levels {
+            character: if p.skill == "" { required } else { other },
+            melee: if p.skill == "melee" { required } else { other },
+            ranged: if p.skill == "ranged" { required } else { other },
+            magic: if p.skill == "magic" { required } else { other },
+        };
+        assert_eq!(eligible(kind, slot, levels(p.required, 1), true, 1), Ok(()));
+        let low = levels(1, 1);
+        let wrong = slot % 12 + 1;
+        assert_eq!(eligible(kind, wrong, low, false, 2), Err("NOT_FOUND"));
+        assert_eq!(eligible(kind, wrong, low, true, 2), Err("INVALID_SLOT"));
+        assert_eq!(eligible(kind, slot, low, true, 2), Err("INVALID_STACK"));
+        if p.required > 1 {
+            assert_eq!(eligible(kind, slot, levels(p.required - 1, 100), true, 1),
+                Err("INSUFFICIENT_LEVEL"));
+        }
+    }
+    assert_eq!(seen, [true; 12]);
+}
+
+#[test]
+fn pristine_and_broken_catalog() {
+    for kind in 1..=wardrobe::COUNT {
+        let p = wardrobe::piece(kind).unwrap();
+        let index = (wardrobe::slot(kind) - 1) as usize;
+        let mut slots = empty();
+        let mut gear = item(kind);
+        slots[index] = Some(gear);
+        let (s, _) = loadout(&slots, false, 0).unwrap();
+        if gear.working {
+            let fields = [p.attack, p.ranged_power, p.magic_power, p.accuracy, p.armour,
+                p.magic_defence, p.health, p.dodge, p.luck, wardrobe::inventory_slots(kind)];
+            assert_eq!(whole(s), fields);
+            for field in fields {
+                assert!(field <= u32::MAX / 12 - 50);
+            }
+            assert_eq!(s.crit_chance.to_bits(), (fp(p.crit_chance_percent) / fp(100)).to_bits());
+            assert_eq!(s.crit_damage.to_bits(), (fp(p.crit_damage_percent) / fp(100)).to_bits());
+        } else {
+            zero(s);
+        }
+        gear.working = false;
+        gear.bonus = Bonus {
+            attack: 50, ranged_power: 50, magic_power: 50, accuracy: 50, armour: 50,
+            magic_defence: 50, health: 50, dodge: 50, luck: 50, crit_chance_percent: 50,
+            crit_damage_percent: 50, inventory_slots: 8,
+        };
+        slots[index] = Some(gear);
+        zero(loadout(&slots, false, 0).unwrap().0);
+    }
+}
+
+#[test]
+fn full_loadout_in_slot_then_source_order() {
+    let mut slots = empty();
+    for kind in [148, 138, 55, 56, 63, 3, 1, 2, 133, 134, 135, 143] {
+        let mut gear = item(kind);
+        gear.rarity = 5;
+        if kind == 148 {
+            gear.bonus = Bonus {
+                attack: 1, ranged_power: 2, magic_power: 3, accuracy: 4, armour: 5,
+                magic_defence: 6, health: 7, dodge: 8, luck: 9, crit_chance_percent: 1,
+                crit_damage_percent: 1, inventory_slots: 8,
+            };
+        } else if kind == 133 {
+            gear.bonus.crit_chance_percent = 2;
+            gear.bonus.crit_damage_percent = 4;
+        } else if kind == 135 {
+            gear.bonus.crit_chance_percent = 4;
+            gear.bonus.crit_damage_percent = 9;
+        }
+        slots[(wardrobe::slot(kind) - 1) as usize] = Some(gear);
+    }
+    let (s, c) = loadout(&slots, false, 72).unwrap();
+    assert_eq!(whole(s), [15, 2, 3, 26, 28, 14, 40, 16, 28, 8]);
+    // (.05 + .01) + .04 + .02 + .03 + .04 and .01 + .10 + .04 + .10 + .09.
+    // Adding per-item subtotals instead gives the bits for .19 and .34.
+    assert_eq!(s.crit_chance.to_bits(), 4596013491724138579);
+    assert_eq!(s.crit_damage.to_bits(), 4599796515411129794);
+    assert_eq!((c.slots, c.available, c.blocked), (72, 0, 0));
+}
+
+#[test]
+fn capacity_ignores_wear_and_non_belt_instance_slots() {
+    let mut slots = empty();
+    let (s, c) = loadout(&slots, false, 23).unwrap();
+    zero(s);
+    assert_eq!((c.backpack, c.slots, c.available, c.blocked), (0, 24, 1, 0));
+    let mut belt = item(2);
+    belt.bonus.inventory_slots = 6;
+    belt.working = false;
+    slots[7] = Some(belt);
+    for tier in 1..=5 {
+        for rarity in 1..=5 {
+            let mut pack = item(138 + tier);
+            pack.rarity = rarity;
+            pack.bonus.inventory_slots = 8;
+            slots[11] = Some(pack);
+            for champion in [false, true] {
+                let bag = 8 * tier + 2 * (rarity - 1);
+                let limit = 24 + bag + 6 + if champion { 8 } else { 0 };
+                let (s, c) = loadout(&slots, champion, limit + 1).unwrap();
+                zero(s);
+                assert_eq!((c.backpack, c.slots, c.available, c.blocked), (bag, limit, 0, 1));
+            }
+        }
+    }
+    slots[11] = None;
+    belt.working = true;
+    slots[7] = Some(belt);
+    let (s, c) = loadout(&slots, true, 0).unwrap();
+    assert_eq!((s.health, s.dodge, s.inventory_slots, c.slots), (3, 2, 6, 38));
+}
+
+#[test]
+fn reject_bad_identity_position_and_instance_fields() {
+    let levels = Levels { character: 1, melee: 1, ranged: 1, magic: 1 };
+    for kind in [0, wardrobe::COUNT + 1, u32::MAX] {
+        assert_eq!(eligible(kind, 1, levels, true, 1), Err("NOT_FOUND"));
+    }
+    assert_eq!(eligible(37, 0, levels, true, 1), Err("INVALID_SLOT"));
+    assert_eq!(eligible(37, 1, Levels { magic: 101, ..levels }, true, 1), Err("INVALID_LEVEL"));
+    let mut slots = empty();
+    slots[0] = Some(item(37));
+    slots[1] = slots[0];
+    assert!(loadout(&slots, false, 0).is_err());
+    slots[1] = None;
+    for bad in [
+        Item { kind: 0, ..item(37) },
+        Item { rarity: 0, ..item(37) },
+        Item { rarity: 6, ..item(37) },
+        Item { bonus: Bonus { health: 51, ..no_bonus() }, ..item(37) },
+        Item { bonus: Bonus { inventory_slots: 9, ..no_bonus() }, ..item(37) },
+    ] {
+        slots[0] = Some(bad);
+        assert!(loadout(&slots, false, 0).is_err());
+    }
+    slots[0] = None;
+    slots[11] = Some(Item { working: true, ..item(139) });
+    assert!(loadout(&slots, false, 0).is_err());
+}
