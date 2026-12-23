@@ -1,0 +1,57 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+
+abbrev pub zero : Float
+zero = of_int binary64 (pos 0)
+
+abbrev pub byte : ℕ → ℕ
+byte c = cond (ltb c 48) 95 (cond (ltb c 58) c (cond (ltb c 65) 95
+    (cond (ltb c 91) (c + 32) (cond (ltb c 97) 95 (cond (ltb c 123) c 95)))))
+
+abbrev pub largest : ℕ → List ℕ → ℕ
+largest best [] = best
+largest best (r ∷ rs) = largest (max best r) rs
+
+abbrev pub length_of : List ℕ → ℕ
+length_of [] = 1
+length_of (r ∷ rs) = largest 0 (r ∷ rs)
+
+abbrev pub first : ℕ → ℕ → List ℕ → ℕ
+first _ _ [] = 0
+first q seen (r ∷ rs) = cond (eqb q r) (seen + 1) (first q (seen + 1) rs)
+
+abbrev pub last : ℕ → ℕ → ℕ → List ℕ → ℕ
+last _ _ found [] = found
+last key seen found (k ∷ ks) = last key (seen + 1) (cond (eqb key k) (seen + 1) found) ks
+
+abbrev pub slot : ℕ → ℕ → ℕ
+slot n turn = cond (eqb n 0) 0 (1 + ((turn - 1) % n))
+
+abbrev pub yes : ℕ → ℕ
+yes n = cond (ltb 0 n) 1 0
+
+abbrev pub optional : ℕ → ℕ → ℕ
+optional flag n = cond (ltb 0 flag) n 0
+
+-- 0 buff, 1 self-heal, 2 damage spell.
+abbrev pub kind : ℕ → ℕ → ℕ
+kind damage heal = cond (ltb 0 damage) 2 (yes heal)
+
+abbrev pub channel : ℕ → ℕ → ℕ → ℕ
+channel damage heal effects = cond (ltb 0 heal) 1 (cond (eqb damage 0) (yes effects) 0)
+
+-- Effects code: 0 absent, 1 empty array, 2 populated.
+abbrev pub has_effect : ℕ → ℕ
+has_effect effects = cond (eqb effects 2) 1 0
+
+abbrev pub modifier : ℕ → Float → Float
+modifier effects value = cond (eqb effects 2) value zero
+
+abbrev pub debuff : ℕ → Float → ℕ
+debuff effects value = cond (lt (modifier effects value) zero) 1 0
