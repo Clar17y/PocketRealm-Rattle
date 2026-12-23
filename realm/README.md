@@ -1,0 +1,50 @@
+# Play PocketRealm in Rattle
+
+**One Rattle executable now serves a small, playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, choose an opponent and two alternating actions, then replay a complete training fight. Close the program, start it again with the same save directory and continue.
+
+[Results and limitations](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+
+## Build and launch
+
+Use x86-64 Linux and the two pinned checkouts and compiled Rattle toolchain from the [source setup](../README.md#reproduce-from-source). Run from the repository root. Python 3.11 or later stages the original artwork from your game checkout. The game itself needs no TypeScript, Node, npm, Python or database server.
+
+```sh
+bash scripts/build-realm.sh
+```
+
+The last line gives a new directory under `ordered/realm`. In that directory run the following command and open the printed loopback URL in a browser on the same machine.
+
+```sh
+./play
+```
+
+The launcher makes a private local save directory under `$XDG_DATA_HOME/pocketrealm-rattle`, defaulting to `$HOME/.local/share/pocketrealm-rattle`. You can also use `./play /path/to/private-save 0`. Zero selects a free port. To try a new campaign, give it another empty directory. The application binds only to 127.0.0.1. Stop it with Ctrl+C.
+
+Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save`. Make a backup with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This is a single-player local build. Anyone with access to the loopback endpoint can play the same character. Do not expose it on a network or use real account data.
+
+## First visit
+
+The starting scene uses a synthetic adventurer who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
+
+The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
+
+The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Four local read endpoints return turn, HP, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
+
+## Reproduce the evidence
+
+For saved evidence only, run the [offline reader](results/check.py). The optional source comparison checks the 84 inputs listed in [the build record](results/build.json) against the current checkout. Five focused tests challenge the reader.
+
+```sh
+python3 -B realm/results/check.py
+python3 -B realm/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/results
+```
+
+For a full comparison, the test harness also needs Node 24.24.0 to run the unchanged TypeScript reference. The [verification script](../scripts/verify-realm.sh) builds the game, runs the native tests, challenges the proof, starts isolated processes on ephemeral local ports and compares their responses and save files with pinned outcomes. The [timing script](../scripts/benchmark-realm.sh) records two new runs. Set `REALM_CPUS` if the recorded Linux CPUs 14 and 15 are unavailable.
+
+```sh
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+```
+
+The test harness supplies a fixed timestamp through an optional command-line argument. It never changes the machine clock. The [contract and mathematical rule](gate/specs/Lib.antt) were committed at [5ebc946](https://github.com/Clar17y/PocketRealm-Rattle/commit/5ebc946c8611097ce174c6ad13cb22e8e0f33261) before the application integration at [43cd3ed](https://github.com/Clar17y/PocketRealm-Rattle/commit/43cd3edcd459696645f51c9cc96adbcb8a3183f4).

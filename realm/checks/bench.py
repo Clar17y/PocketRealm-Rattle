@@ -22,7 +22,7 @@ def group(binary, assets, start_at):
         directory = Path(name)
         save = directory / "realm.save"
         start = perf_counter_ns()
-        with instance(binary, assets, directory, NOW) as (port, pid):
+        with instance(binary, assets, directory, NOW) as (port, proc):
             ready = perf_counter_ns() - start
             first = request(port, "/")
             home = perf_counter_ns() - start
@@ -55,7 +55,7 @@ def group(binary, assets, start_at):
                     observations.update(response[1])
                 if i >= WARMUPS:
                     samples.append(batch)
-            peak = int(re.search(r"^VmHWM:\s+(\d+) kB$", Path(f"/proc/{pid}/status").read_text(), re.M)[1])
+            peak = int(re.search(r"^VmHWM:\s+(\d+) kB$", Path(f"/proc/{proc.pid}/status").read_text(), re.M)[1])
             final = save.read_bytes()
             # Twenty one-turn rests after recovery fill stamina and mana.
             hero = dict(HERO, turns=64_655, hp=91, stamina=103, mana=53)

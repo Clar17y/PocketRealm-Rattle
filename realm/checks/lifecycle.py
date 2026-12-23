@@ -14,7 +14,7 @@ from threading import Barrier
 from time import monotonic, sleep
 from urllib.parse import urlencode
 
-from compare import canonical, check, encode, request, server, unchanged
+from compare import canonical, check, encode, instance, request, server, unchanged
 
 
 NOW = 1_700_000_000_000
@@ -189,6 +189,20 @@ def lost_response(binary, assets):
             check("single debit", save.read_bytes(), expected)
 
 
+def interrupted_save(binary, assets):
+    # Simulate an external editor ignoring the advisory directory lock. The
+    # server must abandon the prepared change and stop using its cached copy.
+    for raw, status, reason in [
+        (encode(9, dict(HERO, turns=987)), 409, "SAVE_CONFLICT"),
+        (b"", 500, "SAVE_FAILURE"),
+    ]:
+        with fixture(encode(3, HERO)) as save, instance(binary, assets, save.parent, NOW) as (port, proc):
+            save.write_bytes(raw)
+            with preserved(save):
+                error(request(port, REST, dict(rev=3, pool=0, turns=2)), status, reason)
+                check("stopped after " + reason, proc.wait(timeout=3), 1)
+
+
 def limits(binary, assets):
     for raw, epoch, reason in [
         (b"PR1 1 2\n", NOW, "INVALID_SAVE"),
@@ -286,16 +300,16 @@ def training(binary, assets):
                 cooldown(port, 60)
             reject(port, save, TRAIN, second, 409, "STALE_FORM")
         # Only the last bout is now in the future. All hero timestamps remain valid.
-        refused_start(binary, assets, save, NOW + 59_999, "INVALID_SAVE")
+        refused_start(binary, assets, save, NOW + 59_999, "CLOCK_RANGE")
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit("usage: lifecycle.py BINARY ASSET_DIR")
     binary, assets = (Path(arg).resolve() for arg in sys.argv[1:])
-    for case in (recovery, simultaneous, lost_response, limits, training):
+    for case in (recovery, simultaneous, lost_response, interrupted_save, limits, training):
         case(binary, assets)
     print(canonical({"passed": ["recovery", "rest", "headers", "origin", "malformed", "unknown_target",
-                                "stale", "simultaneous", "lost_response_restart", "invalid_save",
+                                "stale", "simultaneous", "lost_response_restart", "save_conflict", "save_failure", "invalid_save",
                                 "clock_range", "exclusive_owner", "revision_limit", "training",
                                 "replay", "cooldown_59999_60000"]}))

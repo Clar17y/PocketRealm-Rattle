@@ -1,10 +1,14 @@
 # PocketRealm in Rattle
 
+**[Play the native game](realm/README.md)** · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
+
+The first Rattle application serves Millbrook, recovery, rest, training and battle replay from one Linux executable. It runs on loopback with a private local save and no Node process. The original game is unchanged.
+
 The goal is to run PocketRealm in Rattle, from the rules to the services, saved state and player screens. The [whole-game map](appmap/README.md) groups the work by feature. Its [HTTP index](appmap/HANDLERS.md) links all 278 method and path pairs to the original game source.
 
 **[What the later studies found](synthesis/README.md)** · [Results and evidence for PRs #32–48](synthesis/RESULTS.md#study-links) · [Index for PRs #1–42](reports/README.md)
 
-In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The application still runs TypeScript.
+In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The published game still runs TypeScript.
 
 **[The first service substitution](turnbridge/README.md)** ran the original PocketRealm turn service against a verified Rattle calculator. Both transports passed all 46 original tests. The [measurements and outage test](turnbridge/results/REPORT.md) explain why the same design is risky on a live request path.
 

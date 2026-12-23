@@ -3,8 +3,8 @@
   "app_commit": "43cd3edcd459696645f51c9cc96adbcb8a3183f4",
   "game_revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
   "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
-  "binary_sha256": "cf333076f866e15f77c6e72d32ff5347109499b7df22c26a6f44fae7f45ad9b8",
-  "binary_bytes": 378336,
+  "binary_sha256": "dbf4bfdd0d2e30bf3807dcae147adb78e7753f84b4980f0ebef4a463f156bc59",
+  "binary_bytes": 378304,
   "native_tests": {
     "revision": 2,
     "camp": 13,
@@ -53,6 +53,12 @@
       "outcome": "passed",
       "wall_s": 27.69,
       "peak_kib": 1642916
+    },
+    {
+      "stage": "separate earlier clock from invalid save, test conflicting writers",
+      "outcome": "passed",
+      "wall_s": 21.09,
+      "peak_kib": 1678664
     }
   ],
   "source_sha256": {
@@ -95,12 +101,12 @@
     "realm/app/src/api.rt": "d50dc355b9ad1a2a9d0028edea9c3fc9b9c95f19557055c7a3f16cb4a4b2ae38",
     "realm/app/src/main.rt": "4d562f77480767e1f8261918cab43003f6956476d1b04f883bb1f0b67fb4b755",
     "realm/app/src/page.rt": "06a6770e8fdd00496050d0f12ba49f863dc6f6437bbf2eab2e846ade87a8db81",
-    "realm/app/src/state.rt": "b2723bbbc3664d630dcd591a5142566f330d9991712aade55474201380840b0b",
+    "realm/app/src/state.rt": "cc9f68be541b827c74bcf437290da6665420fd2c037189d2301fa2e0cf86003f",
     "realm/assets.py": "7affc87c87b902603aab56fe4888afdab47c936df979f229b41e725e6fe94673",
-    "realm/checks/bench.py": "2fe3d850262c8cd929890f7dc8cbada03a52860dad540c696b1de3fdafed69f8",
-    "realm/checks/compare.py": "7720d495011a8de1bf54dbf2192e0c2bb2591595e2719e6c34a93086bd1aae7d",
+    "realm/checks/bench.py": "8ac6670727df5fde04638eb95e866a77809e31da2eaf9a0555c422076b34a77f",
+    "realm/checks/compare.py": "b663bbb2381171a180f868944540fdde602ed76a4686ee72080a6e9cf87d1cf9",
     "realm/checks/controls.py": "b21d2ac7bc4830c7392999fe66d193618d1ea6721e44b8cb455f28ca65c325f7",
-    "realm/checks/lifecycle.py": "61443bd78f93950a8d01b6092b112c40b5469f22cf0a7282d4f64ad62930f7ee",
+    "realm/checks/lifecycle.py": "358ca9c4162f1e05f7258bb4906a3ee50cb2c98ad2c8996c620382d6af89200a",
     "realm/checks/services.mjs": "4ce81401c9ed8b5b38e677090ee36e0c6d744971be44b4043ebf9e72a6a622d5",
     "realm/checks/training.mjs": "b8ebd547d8b49aa2f6c1711ea0d2b13a6731daf823415c78e081f9406226ba92",
     "realm/gate/BUILD.bazel": "ee9e4b541d572d36c81f6aedf3fd23a66142886a06c20e8636c6be1c1c047e3c",
