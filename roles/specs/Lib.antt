@@ -1,0 +1,69 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use div, mul
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub below : Float → ℕ → ℕ → ℕ
+below draw n d = cond (lt draw (div binary64 (fp n) (fp d))) 1 0
+
+abbrev pub elite : ℕ → Float → ℕ
+elite site draw = cond (ltb 0 site) (below draw 1 10) (below draw 1 20)
+
+abbrev pub ordinal : ℕ → Float → ℕ
+ordinal width draw = min (width - 1) (float_as_unsigned 32 (mul binary64 draw (fp width)))
+
+abbrev pub rooms : ℕ → Float → ℕ
+rooms size draw = cond (ltb size 2) (size + 1) (3 + ordinal 2 draw)
+
+abbrev pub mobs : ℕ → ℕ → ℕ → Float → ℕ
+mobs size count i draw =
+    cond (ltb i count)
+        (cond (ltb size 2) (2 + size + ordinal 3 draw) (2 + ordinal 4 draw)) 0
+
+abbrev pub layout_used : ℕ → ℕ → ℕ
+layout_used size count = count + cond (ltb size 2) 0 1
+
+abbrev pub active : ℕ → ℕ → ℕ
+active count n = cond (ltb count 3) 0 (cond (ltb 0 n) 1 0)
+
+abbrev pub boss : ℕ → ℕ → Float → ℕ
+boss enabled final draw = cond (ltb 0 enabled) (cond (ltb final 2) 0 (below draw 7 20)) 0
+
+abbrev pub initial_final : ℕ → ℕ → ℕ → ℕ
+initial_final earlier_in_final last mini = earlier_in_final + cond (ltb 0 mini) 0 last
+
+abbrev pub clear : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+clear enabled final mini a b =
+    cond (ltb 0 enabled) (cond (ltb 0 final) (cond (eqb mini 0)
+        (cond (eqb a 1) (cond (eqb b 0) 1 0) 0) 0) 0) 0
+
+abbrev pub pressure : ℕ → ℕ → ℕ → ℕ → ℕ
+pressure early final a b =
+    cond (ltb 0 final) (a + max b 1) (min early (a + 1))
+
+abbrev pub desired : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+desired count early final a b mini =
+    let minimum = cond (ltb count 4) 0 2 in
+    min ((early + final) - mini) (max minimum (pressure early final a b))
+
+abbrev pub finish_final : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+finish_final enabled final mini b target =
+    cond (ltb 0 enabled) (min (final - mini) target) b
+
+abbrev pub finish_early : ℕ → ℕ → ℕ → ℕ → ℕ
+finish_early enabled a target assigned =
+    cond (ltb 0 enabled) (target - assigned) a
+
+abbrev pub place : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+place original later before after mini =
+    cond (ltb 0 mini) 2 (cond (ltb 0 original)
+        (cond (ltb later (before - after)) 0 1)
+        (cond (ltb later (after - before)) 1 0))
