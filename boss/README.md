@@ -22,4 +22,4 @@ python3 -B boss/results/check.py ordered/boss --verify-sources
 
 Verification regenerates [three grids](grids.sha256) and the [service results](results/routes.json), checks the Python model including its reproduction of the v1 output hash, tests both v2 programs and challenges the specification with fourteen faults. The optional second command uses full Git history to compile the actual v1 source under a temporary Bazel label. It succeeds only when the recorded disagreement recurs. Use `--history PATH` if your Git checkout is separate from the Linux build tree. Benchmarking measures the original round grid only.
 
-For an offline check of the saved measurements and key examples use `python3 -B boss/results/check.py`. Add `--verify-sources` at this revision to verify measured file hashes too.
+For an offline check of the saved measurements and key examples use `python3 -B boss/results/check.py`. For the archived samples, add `--verify-sources` at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/8afc83998493934637d9dc92f5a96a9cf0899a9b). The shared damage library later gained a helper for the [full battle proof](../battle/README.md).

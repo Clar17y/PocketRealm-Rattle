@@ -261,8 +261,7 @@ fn poison_signed_revival_refresh_in_place_expiry_and_both_side_death() {
 
 #[test]
 fn full_100_round_timeout_dirty_reuse_and_cursor_boundaries() {
-    // High-consumption 100-round timeout fight (alternating Attack=1 and Fire Bolt=2 with non-forced 4-draw hits),
-    // then reuse the same output buffer for a 1-round knockout to confirm stale rows 1..100 stay untouched.
+    // The two fighters each land 89 four-draw hits before the timeout.
     let tank_a: Fighter = (100, 100, 100, 10, 100, 100, 1, 1, 1, 2);
     let tank_b: Fighter = (100, 100, 100, 10, 100, 100, 1, 1, 1, 2);
     let mut tape = [500u32; 802];
@@ -279,20 +278,32 @@ fn full_100_round_timeout_dirty_reuse_and_cursor_boundaries() {
 
     let mut out = dirty_buffer();
     let (o_long, r_long, u_long, d_long) = battle(tank_a, tank_b, &tape, &mut out);
-    assert_eq!(o_long, 3);
-    assert_eq!(r_long, 100);
-    assert!(u_long >= 2 && u_long <= 802);
-    assert!(d_long > 0);
+    assert_eq!((o_long, r_long, u_long, d_long), (3, 100, 714, 89));
+    assert_eq!(out[99].0, (2, 1, 1, 0, 11, 90, 5));
+    assert_eq!(out[99].1, out[99].0);
 
-    // Modifying an unconsumed draw at tape[u_long] and tape[801] must NOT change the result.
+    // Change the whole unused suffix. Every record must stay identical.
     let mut tape_tail = tape;
-    if u_long < 802 {
-        tape_tail[u_long] = 999;
+    let mut pos: usize = 714;
+    while pos < 802 {
+        tape_tail[pos] = 999;
+        pos += 1;
     }
-    tape_tail[801] = 999;
     let mut out_tail = dirty_buffer();
     let res_tail = battle(tank_a, tank_b, &tape_tail, &mut out_tail);
     assert_eq!(res_tail, (o_long, r_long, u_long, d_long));
+    let mut j: usize = 0;
+    while j < 100 {
+        assert_eq!(out_tail[j], out[j]);
+        j += 1;
+    }
+
+    // The last attack now misses, saving its damage and critical rolls.
+    tape_tail[711] = 500;
+    let miss = battle(tank_a, tank_b, &tape_tail, &mut out_tail);
+    assert_eq!(miss, (3, 100, 712, 89));
+    assert_eq!(out_tail[99].0, (2, 1, 1, 0, 12, 90, 5));
+    assert_eq!(out_tail[99].1, (2, 1, 0, 0, 11, 90, 5));
 
     // Reuse `out` after the 100-round battle for a 1-round knockout: rows 1..99 must remain preserved.
     let saved_row1 = out[1];
