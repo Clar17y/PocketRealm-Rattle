@@ -1,0 +1,65 @@
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use ltb, eqb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, toward_negative
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub skill : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+skill mode weapon melee ranged magic =
+    cond (ltb mode 3) mode (cond (ltb weapon 3) weapon
+        (cond (ltb melee (max ranged magic)) (cond (ltb ranged magic) 2 1) 0))
+
+abbrev pub pick : ℕ → ℕ → ℕ → ℕ → ℕ
+pick k a b c = cond (eqb k 0) a (cond (eqb k 1) b c)
+
+abbrev pub low : ℕ → ℕ
+low attack = 1 + attack / 5
+
+abbrev pub high : ℕ → ℕ
+high attack = 5 + attack / 2
+
+abbrev pub accuracy : ℕ → ℕ → ℕ → ℕ
+accuracy level equipment attribute = level / 2 + equipment + attribute
+
+abbrev pub magic : ℕ → ℕ
+magic skill = cond (eqb skill 2) 1 0
+
+abbrev pub override_hp : ℕ → ℕ → ℕ → ℕ
+override_hp hp flag value = cond (ltb 0 flag) value hp
+
+abbrev pub roll : ℕ → ℕ → Float → ℕ
+roll low high draw =
+    let width = high - low + 1 in
+    low + float_as_unsigned 32 (mul binary64 draw (fp width))
+
+abbrev pub critical : Float → Float → ℕ
+critical bonus draw =
+    let chance = greatest (fp 0) (least (fp 1) (add binary64 (frac 1 20) bonus)) in
+    cond (lt draw chance) 1 0
+
+abbrev pub reduction : Float → Float
+reduction defence =
+    let safe = greatest (fp 0) defence in
+    div binary64 safe (add binary64 safe (fp 100))
+
+abbrev pub multiplier : ℕ → Float → Float
+multiplier crit bonus = cond (ltb 0 crit) (greatest (fp 0) (add binary64 (frac 3 2) bonus)) (fp 1)
+
+abbrev pub scaled : ℕ → ℕ → Float → Float
+scaled raw crit factor =
+    cond (ltb 0 crit) (to_whole toward_negative binary64 (mul binary64 (fp raw) factor)) (fp raw)
+
+abbrev pub mitigate : Float → Float → ℕ
+mitigate amount reduction = max 1
+    (float_as_unsigned 32 (mul binary64 amount (sub binary64 (fp 1) reduction)))
