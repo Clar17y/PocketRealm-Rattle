@@ -4,10 +4,10 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 | Evidence | Names | Meaning |
 |---|---:|---|
-| Bounded | 105 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 11 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Bounded | 106 | A checked rule covers the stated numerical behavior on a declared domain. |
+| Partial | 12 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 20 | No dedicated port is recorded for this name. |
+| Open | 18 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -47,7 +47,8 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [exploration/encounterRaidMob.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRaidMob.ts) | Open | `buildEncounterRaidMob` | — |
 | [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Partial](../roles/README.md) | `assignEncounterRolesToRooms` | Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay. |
 | [exploration/encounterRolePromotion.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/encounterRolePromotion.ts) | [Bounded](../roles/README.md) | `rollNormalExplorationMobRole` | Default 0.05 elite chance and one recorded draw below one. |
-| [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | Open | `filterAndWeightMobsByTier`, `selectTierWithBleedthrough` | — |
+| [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | [Partial](../spawns/README.md) | `filterAndWeightMobsByTier` | Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay. |
+| [exploration/mobTierFilter.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/mobTierFilter.ts) | [Bounded](../spawns/README.md) | `selectTierWithBleedthrough` | Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers. |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | [Partial](../exploration/README.md) | `cumulativeProbability`, `estimateExploration` | Rates, expectations and recorded-power calculations matched. Native power changed 17 cumulative probabilities. |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | [Partial](../exploration/README.md) | `simulateExploration` | One-turn outcomes, remaining discovery flags and draw use. Tape traversal and ordered list assembly are checked by replay. |
 | [exploration/probabilityModel.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/exploration/probabilityModel.ts) | [Partial](../exploration/README.md) | `simulateTravelAmbushes` | The per-turn travel decision is checked. Traversal and recorded ambush turns are compared by replay. |

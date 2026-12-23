@@ -1,0 +1,176 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "limits": [
+    "Synthetic mocked collaborators and in-memory mob/zone fixtures; no database, Express, network, or combat execution.",
+    "Stops at toMobTemplate via unique sentinel error before prefix application, role, event, combat, reward, or persistence steps.",
+    "Direct target ID omitted; tutorial, tracking, event modifiers, and family weight adjustments disabled.",
+    "rollMobPrefix stubbed to null without consuming Math.random so drawCount reflects only tier bleedthrough and pickWeighted."
+  ],
+  "cases": {
+    "lockedHigherTier095": {
+      "progress": 0,
+      "zoneTiers": null,
+      "selectedTier": 1,
+      "rolls": [
+        0.95,
+        0.5
+      ],
+      "directCombat": {
+        "tierArg": 1,
+        "displacedTier": 3,
+        "candidateIds": [
+          "m3"
+        ],
+        "weights": [
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m3",
+        "stoppedAt": "toMobTemplate"
+      },
+      "ambush": {
+        "tierArg": 1,
+        "displacedTier": 3,
+        "candidateIds": [
+          "m1"
+        ],
+        "weights": [
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m1",
+        "stoppedAt": "toMobTemplate"
+      }
+    },
+    "lockedHigherTier080": {
+      "progress": 0,
+      "zoneTiers": null,
+      "selectedTier": 1,
+      "rolls": [
+        0.8,
+        0.5
+      ],
+      "directCombat": {
+        "tierArg": 1,
+        "displacedTier": 2,
+        "candidateIds": [
+          "m2"
+        ],
+        "weights": [
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m2",
+        "stoppedAt": "toMobTemplate"
+      },
+      "ambush": {
+        "tierArg": 1,
+        "displacedTier": 2,
+        "candidateIds": [
+          "m1"
+        ],
+        "weights": [
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m1",
+        "stoppedAt": "toMobTemplate"
+      }
+    },
+    "configuredHoles": {
+      "progress": 0,
+      "zoneTiers": {
+        "1": 0,
+        "2": 0,
+        "4": 0
+      },
+      "selectedTier": 4,
+      "rolls": [
+        0.15,
+        0.1
+      ],
+      "directCombat": {
+        "tierArg": 4,
+        "displacedTier": 3,
+        "candidateIds": [
+          "m1",
+          "m2"
+        ],
+        "weights": [
+          100,
+          200
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m1",
+        "stoppedAt": "toMobTemplate"
+      },
+      "ambush": {
+        "tierArg": 4,
+        "displacedTier": 3,
+        "candidateIds": [
+          "m2"
+        ],
+        "weights": [
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "m2",
+        "stoppedAt": "toMobTemplate"
+      }
+    },
+    "zeroDraw": {
+      "progress": 0,
+      "zoneTiers": null,
+      "selectedTier": 1,
+      "rolls": [
+        0.5,
+        0
+      ],
+      "directCombat": {
+        "tierArg": 1,
+        "displacedTier": 1,
+        "candidateIds": [
+          "z0",
+          "z1"
+        ],
+        "weights": [
+          0,
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "z0",
+        "stoppedAt": "toMobTemplate"
+      },
+      "ambush": {
+        "tierArg": 1,
+        "displacedTier": 1,
+        "candidateIds": [
+          "z0",
+          "z1"
+        ],
+        "weights": [
+          0,
+          100
+        ],
+        "drawCount": 2,
+        "chosenMobId": "z0",
+        "stoppedAt": "toMobTemplate"
+      }
+    },
+    "emptyEligibleAmbush": {
+      "progress": 0,
+      "zoneTiers": null,
+      "selectedTier": 1,
+      "rolls": [],
+      "ambush": {
+        "tierArg": null,
+        "displacedTier": null,
+        "candidateIds": [],
+        "weights": [],
+        "drawCount": 0,
+        "chosenMobId": null,
+        "stoppedAt": "emptyEligible"
+      }
+    }
+  }
+}

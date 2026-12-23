@@ -107,6 +107,10 @@ GROUPS = [
      "The per-turn travel decision is checked. Traversal and recorded ambush turns are compared by replay."),
     ("Partial", "exploration", "estimateExploration cumulativeProbability",
      "Rates, expectations and recorded-power calculations matched. Native power changed 17 cumulative probabilities."),
+    ("Bounded", "spawns", "selectTierWithBleedthrough",
+     "Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers."),
+    ("Partial", "spawns", "filterAndWeightMobsByTier",
+     "Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay."),
 ]
 
 
