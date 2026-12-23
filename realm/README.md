@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -31,6 +31,8 @@ The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Ch
 At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resources. Fight one of eleven creatures, earn Melee XP and loot, or risk losing gold and returning home injured. The [encounter results](wilds/results/REPORT.md) cover victories, defeats, draws and restarts.
 
 [Exploration](trail/README.md) adds independently decaying gathering spots, encounter sites and hidden caches. Survive ambushes, advance through four tiers and [see what you keep if a journey ends early](trail/results/REPORT.md).
+
+Open [Sites](rooms/README.md) to face a whole room at once. Each living opponent costs 50 turns. The [battle comparison](rooms/results/REPORT.md) includes defeat, partial kills, retry, chest rewards and storage limits.
 
 The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
 

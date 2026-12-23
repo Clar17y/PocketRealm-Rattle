@@ -177,7 +177,7 @@ def comparisons(data):
     require(positive(data.get("games")) and positive(data.get("submissions"))
             and 100 <= data["games"] <= data["submissions"], "campaign count")
     refused = {"STALE_FORM", "NOT_FOUND", "SITE_DECAYED", "INSUFFICIENT_TURNS",
-               "STOCK_LIMIT", "WRONG_ZONE", "IS_RECOVERING"}
+               "STOCK_LIMIT", "WRONG_ZONE", "IS_RECOVERING", "NO_HP"}
     require(counts(data, "accepted") + counts(data, "refused", refused) == data["submissions"],
             "submissions")
     outcomes = {"cleared", "site_cleared", "knockout", "wounded_escape", "clean_escape"}
