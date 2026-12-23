@@ -75,6 +75,24 @@ def legacy(binary, assets):
             check("reopen", hp(port), (130, 130, None))
 
 
+def exact_wear(binary, assets):
+    # Recomputed by checkCampaignWear in armed_replay from original logs.
+    # One unprefixed elite on turn 87 versus a two-mouse site with no multiplier.
+    for action, args, seed, armor, weapon in [
+        (JOURNEY, dict(turns=100, tier=1), 24, 5995, 8995),
+        (ROOM, dict(site=22), 9, 5997, 8994),
+    ]:
+        state = dressed()
+        state["seed"] = seed
+        with fixture(encode(state)) as save:
+            with resume(binary, assets, save, NOW) as port:
+                ok(request(port, action, dict(rev=37, **args)))
+                check("saved wear " + action, fields(save)[256:269],
+                      [4, 1, armor, 60, 6, armor, 60, 11, armor, 60, 16, weapon, 90])
+            with preserved(save), resume(binary, assets, save, NOW) as port:
+                check("retained hit " + action, hp(port), (129, 130, None))
+
+
 def replay_after_break(binary, assets):
     # Break the mace on the first player hit. Every subsequent encounter in
     # this journey uses the combat preparation captured when it started.
@@ -185,11 +203,13 @@ if __name__ == "__main__":
         sys.exit("usage: gear_restart.py BINARY ASSET_DIR")
     binary, assets = (Path(v).resolve() for v in sys.argv[1:])
     legacy(binary, assets)
+    exact_wear(binary, assets)
     replay_after_break(binary, assets)
     knockout(binary, assets)
     repair_race(binary, assets)
     rejected = invalid(binary, assets)
     print(canonical({"passed": ["grant_upgrade", "swaps", "clipped_hp", "potion", "hunt_and_break",
                                 "journey_snapshot", "room_snapshot", "repair_during_recovery",
+                                "elite_wear", "room_wear",
                                 "unread_repair", "duplicate_repair", "destruction", "damaged_gear"],
                      "rejected": rejected}))

@@ -97,6 +97,27 @@ function compare(requests, expected, output) {
   }
 }
 
+// The same full-durability campaigns run through HTTP in gear_restart.py.
+// Keep their expected wear tied to the pinned hit filters and repair units.
+async function checkCampaignWear() {
+  const trail = await import('./trail-reference.mjs');
+  const [end, , ...events] = trail.tape(5400, 0, 0, 100, 24);
+  assert.deepEqual(events.filter(Boolean), [1]);
+  assert.equal(events.indexOf(1), 86);
+  const opponent = trail.ambush(5400, 1, end);
+  assert.deepEqual(opponent, [0, 0, 1, 134593156]); // unprefixed elite
+  const ambush = armedAmbush(0, 0, 1, 130, 202, 53, 100, opponent[3], 15);
+  const room = armedRoom(130, 202, 53, 100, 9, [[1,0,0],[1,0,0]], 15);
+  for (const [hits, enhanced, armor, weapon] of [
+    [ambush.slice(-2), 1, 5995, 8995],
+    [room.slice(9, 11), 0, 5997, 8994],
+  ]) {
+    const [given, taken] = hits;
+    assert.equal((await kit(4, 6000, 60, taken, enhanced))[0], armor);
+    assert.equal((await kit(4, 9000, 90, given, enhanced))[0], weapon);
+  }
+}
+
 function replay(probe) {
   const requests = [], expected = [];
   const counts = {hunts:0, ambushes:0, rooms:0, rounds:0, rngDraws:0, playerHits:0, mobHits:0,
@@ -244,5 +265,6 @@ function replay(probe) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   if (process.argv.length !== 3) throw Error('usage: node realm/checks/armed_replay.mjs PROBE|--reference-only');
+  await checkCampaignWear();
   replay(process.argv[2]);
 }

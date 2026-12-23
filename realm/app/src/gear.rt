@@ -228,24 +228,20 @@ pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
     Ok(Receipt::GearSold(id, earned))
 }
 
-pub fn degrade(q: &mut Equipment, player_hits: u32, mob_hits: u32, enhanced: bool) -> Outcome<(u32, u32)> {
+pub fn degrade(q: &mut Equipment, player_hits: u32, mob_hits: u32, enhanced: bool) -> Outcome<()> {
     if player_hits > 500 || mob_hits > 500 { return Err("INVALID_STATE"); }
-    let mut warning = 0;
-    let mut broken = 0;
     for i in 0..4 {
         let id = q.slots[i];
         let hits = if i == 3 { player_hits } else { mob_hits };
         if id == 0 || hits == 0 { continue; }
         let mut e = q.condition(id);
         let wear = kit::wear(e.current, e.maximum, hits, enhanced);
-        if wear.warning { warning |= 1 << i; }
-        if wear.broken { broken |= 1 << i; }
         if wear.remaining != e.current {
             e.current = wear.remaining;
             q.record(e);
         }
     }
-    Ok((warning, broken))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -308,17 +304,20 @@ mod tests {
     }
 
     #[test]
-    fn separate_hit_counts_and_one_time_crossings() {
+    fn separate_hit_counts_and_retained_broken_items() {
         let mut q = empty();
         q.slots = [1, 6, 11, 16];
         q.record(Condition { id: 6, current: 603, maximum: 60 });
         q.record(Condition { id: 16, current: 6, maximum: 90 });
         assert!(degrade(&mut q, 501, 1, false).is_err());
         assert!(degrade(&mut q, 2, 501, false).is_err());
-        assert_eq!(degrade(&mut q, 2, 1, false).unwrap(), (2, 8));
+        degrade(&mut q, 2, 1, false).unwrap();
+        assert_eq!(q.condition(6).current, 600);
+        assert_eq!(q.condition(16).current, 0);
         assert_eq!(q.condition(1).current, 5997);
         assert_eq!(q.condition(11).current, 5997);
-        assert_eq!(degrade(&mut q, 500, 11, true).unwrap(), (0, 0));
+        degrade(&mut q, 500, 11, true).unwrap();
+        assert_eq!(q.condition(16).current, 0);
         assert_eq!(q.condition(6).current, 551);
         assert_eq!(q.slots[3], 16);
         assert_eq!(q.edits.len(), 4);
