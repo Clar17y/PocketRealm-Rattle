@@ -86,7 +86,7 @@ def evidence(name, data):
     require(isinstance(data, dict) and name in (*PROBES, *GAMES), name)
     if name == "pack_restart":
         exact(data, dict(passed=["legacy", "fifo", "batch", "champion", "wilderness", "identity",
-                                 "selection", "expiry", "claim_once", "rollback", "forms", "invalid"],
+                                 "selection", "expiry", "claim_once", "rollback", "forms", "boundaries", "invalid"],
                          rejected=36), "restart cases")
         return
     require(data.get("revision") == REVISION, "oracle revision")
