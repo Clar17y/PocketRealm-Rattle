@@ -18,3 +18,9 @@ for run in timing repeat; do
         bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/field/$run.json"
 done
 python3 -B realm/field/results/check.py --timings "$out/field"
+mkdir -p "$out/workshop"
+for run in timing repeat; do
+    taskset -c "${REALM_CPUS:-14,15}" python3 -B realm/checks/work_bench.py \
+        bazel-bin/realm/app/pocketrealm "$bundle/assets" > "$out/workshop/$run.json"
+done
+python3 -B realm/workshop/results/check.py --timings "$out/workshop"

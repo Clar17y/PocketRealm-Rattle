@@ -284,10 +284,19 @@ class BatchAttribution(unittest.TestCase):
             root, parent, crate, faults, goals = self._build_fixture(tmp)
             with mock.patch.object(batch, "ROOT", root), \
                  mock.patch.object(batch, "reject") as mock_reject:
-                batch.reject_batch(parent, crate, faults, goals, serial=True, jobs=2)
-            self.assertEqual([c.kwargs for c in mock_reject.call_args_list], [{"jobs": 2}] * 3)
+                batch.reject_batch(parent, crate, faults, goals, serial=True, jobs=2, source="realm/demo")
+            self.assertEqual([c.kwargs for c in mock_reject.call_args_list], [{"jobs": 2, "source": "realm/demo"}] * 3)
             self.assertEqual(mock_reject.call_count, 3)
             self.assertEqual([c.args[2] for c in mock_reject.call_args_list], ["alpha", "beta", "gamma"])
+
+    def test_source_path_is_independent_of_the_bazel_target_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, parent, crate, faults, goals = self._build_fixture(tmp)
+            # Stop at the packaging boundary, before invoking the real compiler.
+            with mock.patch.object(batch, "package", side_effect=ValueError("stop")) as make:
+                with self.assertRaisesRegex(ValueError, "stop"):
+                    batch.reject_batch(parent, crate, faults, goals, source="realm/demo", serial=False)
+                make.assert_called_once_with(parent, "realm/demo", "alpha", [faults["alpha"]])
 
     def test_unreadable_utf8_retains_diagnostics_and_identifies_failure(self):
         with tempfile.TemporaryDirectory() as tmp:

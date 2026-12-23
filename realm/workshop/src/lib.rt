@@ -65,6 +65,7 @@ fn proposal(f: &field::Field, p: &camp::Player, s: &Shop) -> Change {
 #[total]
 pub fn material(recipe: u32) -> u32
     ensures index { result < 6 }
+    ensures ingredient { result ≡ specs.material recipe }
 {
     if recipe <= HEALTH { recipe } else if recipe < 7 { recipe - 1 } else { 0 }
 }
@@ -72,6 +73,7 @@ pub fn material(recipe: u32) -> u32
 #[total]
 pub fn skill(recipe: u32) -> u32
     ensures index { result ≤ 1 }
+    ensures category { result ≡ specs.category recipe }
 {
     if recipe == HEALTH || recipe == STAMINA { 1 } else { 0 }
 }
@@ -79,6 +81,7 @@ pub fn skill(recipe: u32) -> u32
 #[total]
 pub fn price(recipe: u32) -> u32
     ensures bounds { (1 ≤ result) × (result ≤ 2) }
+    ensures sale { result ≡ 1 + specs.category recipe }
 {
     1 + skill(recipe)
 }
@@ -86,6 +89,7 @@ pub fn price(recipe: u32) -> u32
 #[total]
 pub fn raw_xp(recipe: u32) -> u32
     ensures bounds { (6 ≤ result) × (result ≤ 8) }
+    ensures reward { result ≡ specs.unit_xp recipe }
 {
     if recipe < 2 { 8 } else { 6 }
 }

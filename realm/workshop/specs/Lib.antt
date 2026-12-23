@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+
+-- The six input slots supply seven recipes because the two potion
+-- recipes share sage. Unknown recipe IDs are refused by the caller.
+abbrev pub material : ℕ → ℕ
+material id = cond (ltb id 3) id (cond (ltb id 7) (id - 1) 0)
+
+abbrev pub category : ℕ → ℕ
+category id = cond (eqb id 2) 1 (cond (eqb id 3) 1 0)
+
+abbrev pub unit_xp : ℕ → ℕ
+unit_xp id = cond (ltb id 2) 8 6
