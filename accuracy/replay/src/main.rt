@@ -1,0 +1,186 @@
+//! Separate native, recorded-intermediate and timed decision projections.
+use accuracy::{clamp, finish, guaranteed, native_power, prepare, random_unit, Prepared};
+use core::num::MaybeNan;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    mode: u32,
+    hit: MaybeNan<f64>,
+    avoid: MaybeNan<f64>,
+    roll: MaybeNan<f64>,
+}
+
+#[derive(Drop)]
+struct Hit {
+    hit: MaybeNan<f64>,
+    avoid: MaybeNan<f64>,
+    roll: MaybeNan<f64>,
+    landed: u32,
+}
+
+fn number(raw: &str, limit: f64) -> MaybeNan<f64> {
+    let bits = raw.parse::<u64>().unwrap();
+    let abs = bits & 0x7fff_ffff_ffff_ffff;
+    assert!(abs <= limit.to_bits());
+    MaybeNan::new(f64::from_bits(if abs == 0 { 0 } else { bits }))
+}
+
+fn request(m: &str, h: &str, a: &str, r: &str) -> Request {
+    let mode = m.parse::<u32>().unwrap();
+    assert!(mode <= 3);
+    Request { mode, hit: number(h, 1000000.0), avoid: number(a, 1000000.0), roll: number(r, 2.0) }
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut f = line.split('\t');
+    assert!(f.next().unwrap().parse::<usize>().unwrap() == id);
+    let row = request(f.next().unwrap(), f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+    assert!(f.next().is_none());
+    row
+}
+
+fn power(p: &Prepared) -> MaybeNan<f64> {
+    native_power(f64::from_bits(p.ratio.to_bits()), f64::from_bits(p.exponent.to_bits()))
+}
+
+fn compute(r: &Request) -> Hit {
+    let p = prepare(r.mode, r.hit, r.avoid);
+    let d = finish(r.mode, power(&p), r.roll);
+    Hit { hit: p.hit, avoid: p.avoid, roll: d.roll, landed: d.landed }
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Hit) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}", id, r.hit.to_bits(), r.avoid.to_bits(), r.roll.to_bits(), r.landed)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "hit" {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+            continue;
+        }
+        let mut f = line.split('\t');
+        assert!(f.next().unwrap().parse::<usize>().unwrap() == id);
+        if mode == "utility" {
+            let x = number(f.next().unwrap(), 1000000.0);
+            let low = number(f.next().unwrap(), 1000000.0);
+            let high = number(f.next().unwrap(), 1000000.0);
+            let supplied = f.next().unwrap().parse::<u32>().unwrap();
+            assert!(supplied <= 1);
+            let value = number(f.next().unwrap(), 2.0);
+            let generated = f.next().unwrap().parse::<u64>().unwrap();
+            assert!(generated < 0x3ff0_0000_0000_0000);
+            let u = random_unit(supplied, value, MaybeNan::new(f64::from_bits(generated)));
+            let g = guaranteed(x, low);
+            writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, clamp(x, low, high).to_bits(),
+                u.value.to_bits(), u.used, g.hit.to_bits(), g.avoid.to_bits(), g.chance.to_bits(),
+                g.roll.to_bits(), g.landed)?;
+        } else {
+            let r = request(f.next().unwrap(), f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            let p = prepare(r.mode, r.hit, r.avoid);
+            let base = match mode {
+                "native" => power(&p),
+                "recorded" => {
+                    let bits = f.next().unwrap().parse::<u64>().unwrap();
+                    assert!(bits > 0 && bits < 0x7ff0_0000_0000_0000);
+                    MaybeNan::new(f64::from_bits(bits))
+                }
+                _ => panic!("Unknown mode"),
+            };
+            let d = finish(r.mode, base, r.roll);
+            let below = finish(r.mode, base, number(f.next().unwrap(), 1.0));
+            let equal = finish(r.mode, base, number(f.next().unwrap(), 1.0));
+            let above = finish(r.mode, base, number(f.next().unwrap(), 1.0));
+            write!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, p.hit.to_bits(),
+                p.avoid.to_bits(), p.ratio.to_bits(), p.exponent.to_bits(), d.chance.to_bits(),
+                d.roll.to_bits(), d.landed, below.landed, equal.landed, above.landed)?;
+            if mode == "native" {
+                write!(out, "\t{}", base.to_bits())?;
+            }
+            writeln!(out)?;
+        }
+        assert!(f.next().is_none());
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Hit]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn fold(x: MaybeNan<f64>) -> u64 {
+    let raw = x.to_bits();
+    (raw >> 32) ^ (raw & 0xffff_ffff)
+}
+
+fn checksum(output: &[Hit]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(fold(r.hit)).wrapping_add(fold(r.avoid))
+            .wrapping_add(fold(r.roll)).wrapping_add(r.landed as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(200_000);
+    for (i, line) in BufReader::new(File::open("hit.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 200_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        let marker = MaybeNan::new(1.0);
+        output.push(Hit { hit: marker, avoid: marker, roll: marker, landed: 1 });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("hit.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

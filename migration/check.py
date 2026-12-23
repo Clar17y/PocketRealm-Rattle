@@ -91,6 +91,12 @@ GROUPS = [
      "Recorded uniform draws, inclusive ranges, speed and the strict bonus-adjusted critical cutoff."),
     ("Bounded", "damage", "calculateAvoidScore calculateDefenceReduction applyDefenceReduction calculateFinalDamage",
      "Finite scores, rolls and bonuses, critical scaling and mitigation floors, with multiplier bits. The adapter normalizes signed zero defence."),
+    ("Bounded", "accuracy", "guaranteedHitResult",
+     "Guaranteed result with finite normalized scores, chance one and zero roll."),
+    ("Bounded", "accuracy", "clamp randomUnit",
+     "Finite limits, normalized zero and an explicit presence flag. The caller classifies missing or nonfinite values and supplies generated draws."),
+    ("Partial", "accuracy", "calculateHitChance resolveHitCheck",
+     "Exact replay with a recorded V8 power. Native power changed 24 chances and some directed decisions. Full native compatibility failed."),
 ]
 
 

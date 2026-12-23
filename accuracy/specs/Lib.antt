@@ -1,0 +1,61 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use greatest, least
+from Rattle.core.specs.Numbers.Elementary.Models.Power use powf
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub clamp : Float → Float → Float → Float
+clamp x low high = greatest low (least high x)
+
+abbrev pub unit : ℕ → Float → Float → Float
+unit supplied value generated =
+    cond (ltb 0 supplied) (clamp value (fp 0) (frac 999999999 1000000000)) generated
+
+abbrev pub used : ℕ → ℕ
+used supplied = cond (ltb 0 supplied) 0 1
+
+abbrev pub hit : Float → Float
+hit x = greatest (fp 1) x
+
+abbrev pub avoid : Float → Float
+avoid x = greatest (fp 0) x
+
+abbrev pub low : ℕ → Float
+low mode = cond (ltb mode 1) (frac 1 10)
+    (cond (ltb mode 2) (frac 1 4) (cond (ltb mode 3) (frac 1 5) (frac 7 20)))
+
+abbrev pub high : ℕ → Float
+high mode = cond (ltb mode 3) (frac 19 20) (frac 49 50)
+
+abbrev pub bias : ℕ → Float
+bias mode = cond (ltb mode 1) (fp 5) (cond (ltb mode 3) (fp 3) (fp 4))
+
+abbrev pub exponent : ℕ → Float
+exponent mode = cond (ltb mode 1) (frac 12 5)
+    (cond (ltb mode 2) (frac 3 2) (cond (ltb mode 3) (frac 9 5) (frac 27 20)))
+
+abbrev pub ratio : ℕ → Float → Float → Float
+ratio mode h a = div binary64 (add binary64 (avoid a) (bias mode)) (hit h)
+
+abbrev pub native_power : Float → Float → Float
+native_power base exponent = powf base exponent
+
+abbrev pub chance : ℕ → Float → Float
+chance mode power = clamp (div binary64 (fp 1) (add binary64 (fp 1) power)) (low mode) (high mode)
+
+abbrev pub roll : Float → Float
+roll draw = clamp draw (fp 0) (fp 1)
+
+abbrev pub landed : Float → Float → ℕ
+landed chance roll = cond (lt roll chance) 1 0
