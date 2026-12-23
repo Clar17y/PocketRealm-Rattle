@@ -1,0 +1,325 @@
+{
+  "layout": 24000,
+  "phase": 100000,
+  "draws": 827096,
+  "mobs": 736608,
+  "rooms": 185320,
+  "checksum": 3328573,
+  "mapped": 183022,
+  "unmapped": 553586,
+  "compositions": [
+    1168,
+    1588,
+    21244
+  ],
+  "handoffs": [
+    {
+      "theme": "spider_nest",
+      "retained": [
+        {
+          "round": 1,
+          "hp": 325,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 325,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_mark_for_death"
+        },
+        {
+          "round": 3,
+          "hp": 325,
+          "stage": 2,
+          "linked": 1,
+          "phase": 3,
+          "action": "boss_poison_spray"
+        },
+        {
+          "round": 4,
+          "hp": 325,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_poison_spray"
+        }
+      ],
+      "copied": [
+        {
+          "round": 1,
+          "hp": 325,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_impale"
+        },
+        {
+          "round": 3,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_poison_spray"
+        },
+        {
+          "round": 4,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_death_bloom"
+        }
+      ]
+    },
+    {
+      "theme": "wolf_pack",
+      "retained": [
+        {
+          "round": 1,
+          "hp": 350,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 350,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_physical_attack"
+        },
+        {
+          "round": 3,
+          "hp": 350,
+          "stage": 2,
+          "linked": 1,
+          "phase": 3,
+          "action": "boss_fear_howl"
+        },
+        {
+          "round": 4,
+          "hp": 350,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_fear_howl"
+        }
+      ],
+      "copied": [
+        {
+          "round": 1,
+          "hp": 350,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_execution_strike"
+        },
+        {
+          "round": 3,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_fear_howl"
+        },
+        {
+          "round": 4,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_terrifying_howl"
+        }
+      ]
+    },
+    {
+      "theme": "bandit_camp",
+      "retained": [
+        {
+          "round": 1,
+          "hp": 325,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 325,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_physical_attack"
+        },
+        {
+          "round": 3,
+          "hp": 325,
+          "stage": 2,
+          "linked": 1,
+          "phase": 3,
+          "action": "boss_summon_adds"
+        },
+        {
+          "round": 4,
+          "hp": 325,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_summon_adds"
+        }
+      ],
+      "copied": [
+        {
+          "round": 1,
+          "hp": 325,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_execution_strike"
+        },
+        {
+          "round": 3,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_summon_adds"
+        },
+        {
+          "round": 4,
+          "hp": 325,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_desperate_fury"
+        }
+      ]
+    },
+    {
+      "theme": "corrupted_grove",
+      "retained": [
+        {
+          "round": 1,
+          "hp": 350,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 350,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_nature_curse"
+        },
+        {
+          "round": 3,
+          "hp": 350,
+          "stage": 2,
+          "linked": 1,
+          "phase": 3,
+          "action": "boss_blight_wave"
+        },
+        {
+          "round": 4,
+          "hp": 350,
+          "stage": 3,
+          "linked": 1,
+          "phase": 2,
+          "action": "boss_magic_attack"
+        }
+      ],
+      "copied": [
+        {
+          "round": 1,
+          "hp": 350,
+          "stage": 1,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_frenzy"
+        },
+        {
+          "round": 2,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_magic_attack"
+        },
+        {
+          "round": 3,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_blight_wave"
+        },
+        {
+          "round": 4,
+          "hp": 350,
+          "stage": 3,
+          "linked": 0,
+          "phase": 3,
+          "action": "boss_death_bloom"
+        }
+      ]
+    }
+  ],
+  "themes": [
+    [
+      "spider_nest",
+      1
+    ],
+    [
+      "wolf_pack",
+      1
+    ],
+    [
+      "bandit_camp",
+      1
+    ],
+    [
+      "corrupted_grove",
+      1
+    ]
+  ],
+  "exhaustive": 20736,
+  "distinctOrders": [
+    4,
+    20,
+    420
+  ]
+}
