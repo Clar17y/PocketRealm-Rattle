@@ -24,7 +24,7 @@ Use a separate directory for each campaign. A newer save cannot be opened by the
 
 ## Reproduce
 
-Use the [Linux game setup](../README.md). The first two commands read the saved evidence and run its tests offline. For the original source comparison, run the first at the revision that contains this report. Omit `--verify-sources` when inspecting the report from a newer checkout.
+Use the [Linux game setup](../README.md). The first two commands read the saved evidence and run its tests offline. For the original source comparison, run the first at [the checked game and report revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/ba426f9bae30aa9d0deb6e3976c2928ef1742d74). Omit `--verify-sources` when inspecting the report from a newer checkout.
 
 ```sh
 python3 -B realm/field/results/check.py --verify-sources
