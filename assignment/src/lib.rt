@@ -1,0 +1,117 @@
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = core::num::MaybeNan<f64>;
+
+#[total]
+fn rolled(chance: F, draw: F) -> u32
+    ensures exact { result ≡ specs.rolled chance draw }
+    ensures bound { result ≤ 1 }
+{
+    if draw < chance { 1 } else { 0 }
+}
+
+#[total]
+fn gate(chance: F, draw: F) -> F
+    ensures exact { result ≡ specs.gate chance draw }
+{
+    if draw < chance {
+        FloatCast::cast(0u32)
+    } else {
+        FloatCast::cast(1u32)
+    }
+}
+
+#[total]
+fn tally(chance: F, draws: &[F]) -> (u32, u32, u32)
+    requires len_bound { length draws.now ≤ 20 }
+    ensures exact { result ≡ specs.tally chance draws.now }
+    ensures total_bound { result.0 ≤ length draws.now }
+    ensures preceding_bound { result.1 ≤ length draws.now - 1 }
+    ensures last_flag { result.2 ≤ 1 }
+    ensures last_bound { result.2 ≤ length draws.now }
+{
+    match draws {
+        [] => (0, 0, 0),
+        [d, rest @ ..] => {
+            let x = rolled(chance, *d);
+            let s = tally(chance, rest);
+            if rest.len() == 0 {
+                (x, 0, x)
+            } else {
+                (x + s.0, x + s.1, s.2)
+            }
+        }
+    }
+}
+
+#[total]
+fn section(
+    chance: F,
+    clear: u32,
+    mini: u32,
+    before: u32,
+    after: u32,
+    draws: &[F],
+    out: &mut [u32],
+) -> (u32, u32)
+    requires same_len { length out.old ≡ length draws.now }
+    requires len_bound { length draws.now ≤ 20 }
+    ensures exact {
+        (out.new, result.0, result.1) ≡ specs.section chance clear mini before after draws.now
+    }
+    ensures count_bounds { result.0 + result.1 ≤ length draws.now }
+{
+    match (draws, out) {
+        ([d, rest_draws @ ..], [slot, rest_out @ ..]) => {
+            let (later_elites, later_trash) =
+                section(chance, clear, mini, before, after, rest_draws, rest_out);
+            let x: u32 = if 0 < clear { 0 } else { rolled(chance, *d) };
+            let later: u32 = if 0 < x { later_elites } else { later_trash };
+            let boss: u32 = if rest_draws.len() == 0 { mini } else { 0 };
+            *slot = roles::place(x, later, before, after, boss);
+            let elite: u32 = if 0 < boss { 0 } else { x };
+            let trash: u32 = if 0 < boss { 0 } else { 1 - x };
+            (later_elites + elite, later_trash + trash)
+        }
+        _ => (0, 0),
+    }
+}
+
+#[total]
+pub fn assign(
+    rooms: u32,
+    chance: F,
+    boss_chance: F,
+    draw: F,
+    early: &[F],
+    final_draws: &[F],
+    prefix: &mut [u32],
+    suffix: &mut [u32],
+) -> (u32, u32, u32, u32)
+    requires rooms_bound { rooms ≤ 4 }
+    requires total_bound { length early.now + length final_draws.now ≤ 20 }
+    requires prefix_len { length prefix.old ≡ length early.now }
+    requires suffix_len { length suffix.old ≡ length final_draws.now }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, prefix.new, suffix.new)
+            ≡ specs.assign rooms chance boss_chance draw early.now final_draws.now
+    }
+    ensures used_bound { result.0 ≤ 21 }
+    ensures early_count_bound { result.1 ≤ length early.now }
+    ensures final_count_bound { result.2 ≤ length final_draws.now }
+    ensures final_with_mini_bound { result.2 + result.3 ≤ length suffix.old }
+    ensures mini_bound { result.3 ≤ 1 }
+{
+    let a = early.len() as u32;
+    let b = final_draws.len() as u32;
+    let e = tally(chance, early);
+    let f = tally(chance, final_draws);
+    let promo = gate(boss_chance, draw);
+    let p = roles::plan(rooms, a, b, e.0, f.1, f.2, promo);
+    let _ = section(chance, p.clear, 0, p.before_early, p.after_early, early, prefix);
+    let _ = section(chance, 0, p.mini, p.before_final, p.after_final, final_draws, suffix);
+    (p.used, p.after_early, p.after_final, p.mini)
+}
