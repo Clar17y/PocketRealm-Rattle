@@ -1,0 +1,84 @@
+{
+  "stats": 100000,
+  "edge": 50,
+  "spell": 50000,
+  "query": 1031,
+  "raid": 50000,
+  "checksum": 128144294197866,
+  "frequencies": [
+    63925,
+    9504,
+    5148,
+    5240,
+    2602,
+    3856,
+    3259,
+    1922,
+    2544,
+    684,
+    1316
+  ],
+  "ratiosDiffer": 1254,
+  "statsDiffer": 1046,
+  "generatedWins": 7,
+  "firstBaseWins": 9,
+  "hpOrder": 2259,
+  "damageOrder": 3400,
+  "spellOrder": 1800,
+  "examples": {
+    "floor": {
+      "id": 69,
+      "key": "weak",
+      "field": "defence",
+      "raw": 90,
+      "rate": 0.7,
+      "actual": 62,
+      "exact": 63
+    },
+    "weak": {
+      "direct": [
+        76,
+        5,
+        14,
+        0
+      ],
+      "room": [
+        77,
+        5,
+        14,
+        0
+      ],
+      "action": [
+        {
+          "actionId": "boss_physical_attack",
+          "targetMode": "single_target"
+        }
+      ]
+    },
+    "shaman": {
+      "direct": [
+        128,
+        6,
+        16,
+        13
+      ],
+      "room": [
+        128,
+        6,
+        15,
+        8
+      ],
+      "action": [
+        {
+          "actionId": "boss_magic_attack",
+          "targetMode": "single_target"
+        }
+      ]
+    }
+  },
+  "early": [
+    135,
+    149,
+    154
+  ]
+}

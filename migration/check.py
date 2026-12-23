@@ -107,6 +107,18 @@ GROUPS = [
      "The per-turn travel decision is checked. Traversal and recorded ambush turns are compared by replay."),
     ("Partial", "exploration", "estimateExploration cumulativeProbability",
      "Rates, expectations and recorded-power calculations matched. Native power changed 17 cumulative probabilities."),
+    ("Bounded", "spawns", "selectTierWithBleedthrough",
+     "Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers."),
+    ("Partial", "spawns", "filterAndWeightMobsByTier",
+     "Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay."),
+    ("Bounded", "prefixes", "rollMobPrefix",
+     "One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback."),
+    ("Partial", "prefixes", "applyMobPrefix",
+     "Exact numeric stat fields and first spell per queried round. String resolution, list sorting and assembly are compared by replay."),
+    ("Bounded", "prefixes", "generatePrefixSpells",
+     "Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof."),
+    ("Bounded", "prefixes", "buildEncounterRaidMob",
+     "Numeric combat fields and optional critical values. The fixture checks IDs, role, template identity and initial effects."),
 ]
 
 
