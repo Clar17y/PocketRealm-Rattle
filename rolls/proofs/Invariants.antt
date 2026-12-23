@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.rolls.crate.given use wins-given
+from Rattle.rolls.specs use wins as spec_wins
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub wins {𝓁} : wins-given {𝓁, _}
+wins = record {
+  loop-draw = λ now.
+    (now.count + spec_wins now.chance now.draw-iterator ≡ spec_wins now.chance now.rolls.now)
+    × (now.count + length now.draw-iterator ≤ length now.rolls.now);
+}
