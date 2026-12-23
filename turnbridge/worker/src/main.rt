@@ -1,0 +1,297 @@
+//! Synchronous line-oriented TSV worker for the verified turnbridge calculator.
+
+use std::io::{self, BufRead, BufWriter, Write};
+use turnbridge::{F, accrued, current, progress, spend, valid, wait};
+
+const MAX_U32: u64 = 4_294_967_295;
+const MAX_ELAPSED: u64 = 31_536_000_999;
+const EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
+const U64_MAX_DIV10: u64 = 1_844_674_407_370_955_161;
+const U64_MAX_MOD10: u64 = 5;
+
+#[derive(Drop)]
+struct IntervalReq {
+    seq: u32,
+    back: u32,
+    elapsed: u64,
+    tier: u32,
+    carry: u32,
+    ghost valid: { (back ≤ 1) × (elapsed ≤ 31536000999) × (tier ≤ 1) × (carry < 100) },
+}
+
+#[derive(Drop)]
+struct CurrentReq {
+    seq: u32,
+    pos: u32,
+    neg: u32,
+    back: u32,
+    elapsed: u64,
+    tier: u32,
+    cap: u32,
+    carry: u32,
+    ghost valid: {
+        (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) ×
+        (back ≤ 1) × (elapsed ≤ 31536000999) × (tier ≤ 1) × (0 < cap) × (carry < 100)
+    },
+}
+
+#[derive(Drop)]
+struct WaitReq {
+    seq: u32,
+    pos: u32,
+    neg: u32,
+    tier: u32,
+    cap: u32,
+    carry: u32,
+    ghost valid: {
+        (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) ×
+        (tier ≤ 1) × (0 < cap) × (carry < 100)
+    },
+}
+
+#[derive(Drop)]
+struct SpendReq {
+    seq: u32,
+    pos: u32,
+    neg: u32,
+    cost: u32,
+    ghost valid: { (0 < pos → neg ≡ 0) × (0 < neg → pos ≡ 0) },
+}
+
+#[derive(Drop)]
+struct ValidReq {
+    seq: u32,
+    amount: F,
+    low: F,
+    high: F,
+}
+
+#[derive(Drop)]
+enum Request {
+    Accrued(IntervalReq),
+    Progress(IntervalReq),
+    Current(CurrentReq),
+    Wait(WaitReq),
+    Spend(SpendReq),
+    Valid(ValidReq),
+}
+
+/// Strictly parse nine canonical unsigned decimal words separated by single tabs.
+#[total]
+fn parse_nine(line: &[u8]) -> Option<[u64; 9]> {
+    let mut words: [u64; 9] = [0; 9];
+    let mut idx: usize = 0;
+    let mut val: u64 = 0;
+    let mut state: u8 = 0;
+
+    for &b in line {
+        if b == b'\t' {
+            if state == 0 || idx >= 8 {
+                return None;
+            }
+            words[idx] = val;
+            idx += 1;
+            val = 0;
+            state = 0;
+        } else if b >= b'0' && b <= b'9' {
+            if state == 1 {
+                return None;
+            }
+            if state == 0 {
+                state = if b == b'0' { 1 } else { 2 };
+            }
+            let d: u64 = (b - b'0') as u64;
+            if val > U64_MAX_DIV10 || (val == U64_MAX_DIV10 && d > U64_MAX_MOD10) {
+                return None;
+            }
+            val = val * 10 + d;
+        } else {
+            return None;
+        }
+    }
+
+    if state == 0 || idx != 8 {
+        return None;
+    }
+    words[8] = val;
+    Some(words)
+}
+
+#[total]
+fn finite_f64(bits: u64) -> Option<F> {
+    if (bits & EXP_MASK) != EXP_MASK {
+        Some(F::new(f64::from_bits(bits)))
+    } else {
+        None
+    }
+}
+
+#[total]
+fn decode_interval(seq: u32, w: &[u64; 9]) -> Option<IntervalReq> {
+    if w[6] != 0 || w[7] != 0 || w[8] != 0 {
+        return None;
+    }
+    if w[2] > 1 || w[3] > MAX_ELAPSED || w[4] > 1 || w[5] >= 100 {
+        return None;
+    }
+    Some(IntervalReq {
+        seq,
+        back: w[2] as u32,
+        elapsed: w[3],
+        tier: w[4] as u32,
+        carry: w[5] as u32,
+    })
+}
+
+/// Decode and strictly validate a single request line (excluding its trailing LF).
+#[total]
+fn decode(line: &[u8]) -> Option<Request> {
+    let w = parse_nine(line)?;
+    if w[0] == 0 || w[0] > MAX_U32 {
+        return None;
+    }
+    let seq: u32 = w[0] as u32;
+
+    match w[1] {
+        1 => Some(Request::Accrued(decode_interval(seq, &w)?)),
+        2 => Some(Request::Progress(decode_interval(seq, &w)?)),
+        3 => {
+            if w[2] > MAX_U32 || w[3] > MAX_U32 || (w[2] > 0 && w[3] > 0) {
+                return None;
+            }
+            if w[4] > 1 || w[5] > MAX_ELAPSED || w[6] > 1 {
+                return None;
+            }
+            if w[7] == 0 || w[7] > MAX_U32 || w[8] >= 100 {
+                return None;
+            }
+            Some(Request::Current(CurrentReq {
+                seq,
+                pos: w[2] as u32,
+                neg: w[3] as u32,
+                back: w[4] as u32,
+                elapsed: w[5],
+                tier: w[6] as u32,
+                cap: w[7] as u32,
+                carry: w[8] as u32,
+            }))
+        }
+        4 => {
+            if w[7] != 0 || w[8] != 0 {
+                return None;
+            }
+            if w[2] > MAX_U32 || w[3] > MAX_U32 || (w[2] > 0 && w[3] > 0) {
+                return None;
+            }
+            if w[4] > 1 || w[5] == 0 || w[5] > MAX_U32 || w[6] >= 100 {
+                return None;
+            }
+            Some(Request::Wait(WaitReq {
+                seq,
+                pos: w[2] as u32,
+                neg: w[3] as u32,
+                tier: w[4] as u32,
+                cap: w[5] as u32,
+                carry: w[6] as u32,
+            }))
+        }
+        5 => {
+            if w[5] != 0 || w[6] != 0 || w[7] != 0 || w[8] != 0 {
+                return None;
+            }
+            if w[2] > MAX_U32 || w[3] > MAX_U32 || (w[2] > 0 && w[3] > 0) || w[4] > MAX_U32 {
+                return None;
+            }
+            Some(Request::Spend(SpendReq {
+                seq,
+                pos: w[2] as u32,
+                neg: w[3] as u32,
+                cost: w[4] as u32,
+            }))
+        }
+        6 => {
+            if w[5] != 0 || w[6] != 0 || w[7] != 0 || w[8] != 0 {
+                return None;
+            }
+            let amount = finite_f64(w[2])?;
+            let low = finite_f64(w[3])?;
+            let high = finite_f64(w[4])?;
+            Some(Request::Valid(ValidReq { seq, amount, low, high }))
+        }
+        _ => None,
+    }
+}
+
+/// Dispatch a validated request to the verified `turnbridge` kernel.
+#[total]
+fn dispatch(req: Request) -> (u32, u32, u64, u64) {
+    match req {
+        Request::Accrued(r) => {
+            let (pos, neg) = accrued(r.back, r.elapsed, r.tier, r.carry);
+            (r.seq, 0, pos, neg)
+        }
+        Request::Progress(r) => {
+            let remain = progress(r.back, r.elapsed, r.tier, r.carry);
+            (r.seq, 0, remain, 0)
+        }
+        Request::Current(r) => {
+            let (pos, neg) = current(r.pos, r.neg, r.back, r.elapsed, r.tier, r.cap, r.carry);
+            (r.seq, 0, pos, neg)
+        }
+        Request::Wait(r) => {
+            let (status, pos, neg) = wait(r.pos, r.neg, r.tier, r.cap, r.carry);
+            (r.seq, status, pos, neg)
+        }
+        Request::Spend(r) => {
+            let (status, pos, neg) = spend(r.pos, r.neg, r.cost);
+            (r.seq, status, pos, neg)
+        }
+        Request::Valid(r) => {
+            let ok = valid(r.amount, r.low, r.high);
+            (r.seq, 0, ok as u64, 0)
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut args = std::env::args();
+    let _ = args.next();
+    if args.next().is_some() {
+        return 1;
+    }
+
+    let stdin = io::stdin();
+    let mut reader = stdin.lock();
+    let mut out = BufWriter::new(io::stdout());
+    let mut buf: Vec<u8> = Vec::new();
+    let mut seen = false;
+
+    loop {
+        buf.clear();
+        let n = match reader.read_until(b'\n', &mut buf) {
+            Ok(n) => n,
+            Err(_) => return 1,
+        };
+        if n == 0 {
+            break;
+        }
+        if buf.len() != n || buf[n - 1] != b'\n' {
+            return 1;
+        }
+        let req = match decode(&buf[..n - 1]) {
+            Some(req) => req,
+            None => return 1,
+        };
+        let (seq, status, pos, neg) = dispatch(req);
+        if writeln!(out, "{}\t{}\t{}\t{}", seq, status, pos, neg).is_err() {
+            return 1;
+        }
+        if out.flush().is_err() {
+            return 1;
+        }
+        seen = true;
+    }
+
+    if seen { 0 } else { 1 }
+}
