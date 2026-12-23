@@ -1,0 +1,614 @@
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.boss.specs as B };
+ghost { use Rattle.raid.specs as R };
+ghost { from native.List use get_or as list_at };
+
+#[cfg(test)]
+mod tests;
+
+pub type Player = (u32, u32, u32, u32, u32, usize, usize, u32, u32, u32, u32);
+pub type Mob = (u32, u32, u32, u32, u32);
+pub type Roll = (u32, u32, u32);
+pub type Header = (usize, usize, usize, usize, usize, u32, u32, usize, usize, usize);
+pub type PlayerRow = (
+    (u32, u32, usize, u32, u32, u32, u32, usize),
+    (u64, u32, u32, u32, u32, u64, u32, u64, u32),
+);
+pub type MobRow = (u32, usize, u32, u32, u32);
+
+type Counts = (usize, usize, usize);
+type Attack = (usize, u32, u32, u16);
+type Reply = (u32, usize, u32);
+
+#[total]
+fn live_u32(hp: u32) -> u32
+    ensures exact { result ≡ specs.live hp }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < hp { 1 } else { 0 }
+}
+
+#[total]
+fn live_usize(x: usize) -> usize
+    ensures exact { result ≡ specs.live x }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < x { 1 } else { 0 }
+}
+
+#[total]
+fn burn_tick(hp: u32, dot: u32) -> u32
+    ensures exact { result ≡ R.tick hp 0 dot }
+{
+    if 0 < hp { dot } else { 0 }
+}
+
+#[total]
+fn is_magic(code: u32) -> u32
+    ensures exact { result ≡ B.magic_attack code }
+    ensures bound { result ≤ 1 }
+{
+    if code == 1 || code == 3 || code == 4 { 1 } else { 0 }
+}
+
+#[total]
+fn incoming_hits(who: usize, magic: u32, action: u32) -> u32
+    ensures exact { result ≡ B.incoming who magic action }
+    ensures bound { result ≤ 1 }
+{
+    if who == 0 {
+        0
+    } else if is_magic(magic) == 1 {
+        if action == 5 { 0 } else { 1 }
+    } else if action == 4 {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+fn resolve_player(p: Player) -> (u32, u32)
+    ensures exact { result ≡ specs.resolve p }
+    ensures code_bound { result.0 ≤ 8 }
+    ensures exh_bound { result.1 ≤ 1 }
+{
+    let k = if p.3 == 2 || p.3 == 3 || 8 < p.3 { 11 } else { p.3 };
+    let d = boss::describe(k);
+    let ch = actions::choose(1, 1, 0, 0, 0, 0, p.1, p.2, d.family, d.stamina, d.mana, 0, 0, 0);
+    if p.0 == 0 || 0 < p.9 {
+        (0, 0)
+    } else if ch.exhausted == 1 {
+        (0, 1)
+    } else {
+        (k, 0)
+    }
+}
+
+#[total]
+fn armour(raw: u32, defence: u32, critical: u32) -> u16
+    ensures exact { result ≡ specs.armour raw defence critical }
+{
+    let r = if raw < 1 { 1 } else if 1024 < raw { 1024 } else { raw };
+    let d = if 1024 < defence { 1024 } else { defence };
+    let c = if 1 < critical { 1 } else { critical };
+    raid::armour_damage(r, d, c)
+}
+
+#[total]
+fn init_mob_hp(mobs: &[Mob], hp: &mut [u32])
+    requires same_len { length mobs.now ≡ length hp.old }
+    ensures exact { hp.new ≡ specs.initial mobs.now }
+{
+    match (mobs, hp) {
+        ([m, rest_mobs @ ..], [slot, rest_hp @ ..]) => {
+            *slot = m.0;
+            init_mob_hp(rest_mobs, rest_hp);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+fn pick_mob(pos: usize, hp: &[u32]) -> usize
+    ensures exact { result ≡ specs.preferred pos hp.now }
+    ensures bound { result ≤ length hp.now }
+{
+    if pos == 0 || pos > hp.len() || hp[pos - 1] == 0 {
+        support::lowest(0, hp)
+    } else {
+        pos
+    }
+}
+
+#[total]
+fn strike_mob(who: usize, mobs: &[Mob], r: Roll) -> Attack
+    requires who_pos { 1 ≤ who }
+    requires who_bound { who ≤ length mobs.now }
+    ensures exact { result ≡ specs.strike who mobs.now r }
+    ensures hit_bound { result.1 ≤ 1 }
+    ensures crit_bound { result.2 ≤ result.1 }
+{
+    let m = mobs[who - 1];
+    if r.0 < 500 {
+        let crit = if 1 < r.2 { 1 } else { r.2 };
+        let dmg = armour(r.1, m.1, r.2);
+        (who, 1, crit, dmg)
+    } else {
+        (who, 0, 0, 0)
+    }
+}
+
+#[total]
+fn run_attacks(
+    rest: &[Player],
+    mobs: &[Mob],
+    tape: &[Roll],
+    mob_hp: &mut [u32],
+    c: Counts,
+    out: &mut [Attack],
+) -> Counts
+    requires hp_len { length mob_hp.old ≡ length mobs.now }
+    requires out_len { length out.old ≡ length rest.now }
+    requires capacity { c.0 + length rest.now + length mobs.now ≤ length tape.now }
+    requires tape_bound { length tape.now ≤ 16 }
+    requires count_order { (c.2 ≤ c.1) × (c.1 ≤ c.0) }
+    ensures exact {
+        (mob_hp.new, result, out.new) ≡ specs.attacks rest.now mobs.now tape.now mob_hp.old c
+    }
+    ensures capacity_out { result.0 + length mobs.now ≤ length tape.now }
+    ensures count_order_out { (result.2 ≤ result.1) × (result.1 ≤ result.0) }
+    ensures crit_bound_out { result.2 ≤ c.2 + length rest.now }
+{
+    match (rest, out) {
+        ([p, tail_players @ ..], [dst, tail_out @ ..]) => {
+            let choice = resolve_player(*p);
+            let who = if choice.0 == 1 { pick_mob(p.5, &*mob_hp) } else { 0 };
+            let a = if who == 0 {
+                (0, 0, 0, 0)
+            } else {
+                strike_mob(who, mobs, tape[c.0])
+            };
+            if a.1 != 0 {
+                let i = who - 1;
+                mob_hp[i] = mob_hp[i].saturating_sub(a.3 as u32);
+            }
+            *dst = a;
+            let next: Counts = (
+                c.0 + live_usize(who),
+                c.1 + (a.1 as usize),
+                c.2 + (a.1 as usize),
+            );
+            run_attacks(tail_players, mobs, tape, mob_hp, next, tail_out)
+        }
+        _ => c,
+    }
+}
+
+#[total]
+fn build_actors(players: &[Player], out: &mut [healing::Actor])
+    requires same_len { length players.now ≡ length out.old }
+    ensures exact { out.new ≡ specs.actors players.now }
+{
+    match (players, out) {
+        ([p, rest_players @ ..], [dst, rest_out @ ..]) => {
+            let k = resolve_player(*p).0;
+            let d = boss::describe(k);
+            *dst = (p.0, 1000, live_u32(d.heal), d.heal, p.6, 0, d.rate, 1, 0, 0, 0, 0);
+            build_actors(rest_players, rest_out);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+fn standing_of(p: Player, a: Attack, credit: healing::Credit) -> (u64, u32)
+    ensures exact { result ≡ specs.standing p a credit }
+    ensures half_bound { result.0 < 17179869184 }
+{
+    let k = resolve_player(p).0;
+    let duration = boss::describe(k).taunt;
+    let refresh = if 0 < duration { 1 } else { 0 };
+    let step = threat::transition(p.7, p.8, refresh, 3, duration);
+    let half: u64 = step.updated + 2 * (a.3 as u64) + (credit.1 as u64);
+    (half, step.duration)
+}
+
+#[total]
+fn prepare_targets(
+    i: usize,
+    rest: &[Player],
+    hits: &[Attack],
+    credits: &[healing::Credit],
+    hp: &[u32],
+    taken: &mut [u32],
+    scores: &mut [u64],
+)
+    requires idx_len { i + length rest.now ≡ length hits.now }
+    requires credits_len { length credits.now ≡ length hits.now }
+    requires hp_len { length hp.now ≡ length hits.now }
+    requires taken_len { length taken.old ≡ length rest.now }
+    requires scores_len { length scores.old ≡ length rest.now }
+    ensures exact {
+        (taken.new, scores.new) ≡ specs.prepare i rest.now hits.now credits.now hp.now
+    }
+    ensures taken_zeros { (j : ℕ) → j < length taken.new → list_at taken.new j 0 ≡ 0 }
+{
+    if let ([p, tail_p @ ..], [t_slot, tail_t @ ..], [s_slot, tail_s @ ..]) =
+        (rest, taken, scores)
+    {
+        let st = standing_of(*p, hits[i], credits[i]);
+        *t_slot = 0;
+        *s_slot = threat::priority(st.0, st.1, live_u32(hp[i]));
+        prepare_targets(i + 1, tail_p, hits, credits, hp, tail_t, tail_s);
+    }
+}
+
+#[total]
+fn defend_damage(amount: u32) -> u32
+    requires { amount ≤ 65535 }
+    ensures exact { result ≡ R.defend amount }
+    ensures bound { result ≤ 65535 }
+{
+    let reduced = (amount * 65) / 100;
+    if reduced < 1 { 1 } else { reduced }
+}
+
+#[total]
+fn incoming_defence(magic: u32, physical: u32) -> u32
+    ensures exact { result ≡ B.defence magic physical 0 0 }
+{
+    if is_magic(magic) == 1 { 0 } else { physical }
+}
+
+#[total]
+fn incoming_damage(p: Player, magic: u32, raw: u32) -> u32
+    ensures exact { result ≡ specs.incoming p magic raw }
+    ensures bound { result ≤ 98302 }
+{
+    let k = resolve_player(p).0;
+    let def = incoming_defence(magic, p.4);
+    let amount = armour(raw, def, 0) as u32;
+    if k == 0 {
+        defend_damage(amount)
+    } else if 0 < boss::describe(k).heal {
+        (amount * 3) / 2
+    } else {
+        amount
+    }
+}
+
+#[total]
+fn attempt_mob(who: usize, p: Player, magic: u32, r: Roll) -> Reply
+    ensures exact { result ≡ specs.attempt who p magic r }
+    ensures code_bound { (4 ≤ result.0) × (result.0 ≤ 5) }
+    ensures target_eq { result.1 ≡ who }
+    ensures dmg_bound { result.2 ≤ 98302 }
+{
+    if r.0 < 500 {
+        (5, who, incoming_damage(p, magic, r.1))
+    } else {
+        (4, who, 0)
+    }
+}
+
+#[total]
+fn respond_mob(
+    m: Mob,
+    hp: u32,
+    players: &[Player],
+    scores: &[u64],
+    tape: &[Roll],
+    c: Counts,
+) -> Reply
+    requires scores_len { length scores.now ≡ length players.now }
+    requires tape_room { c.0 < length tape.now }
+    ensures exact { result ≡ specs.respond m hp players.now scores.now tape.now c }
+    ensures code_bound { result.0 ≤ 5 }
+    ensures target_bound { result.1 ≤ length players.now }
+    ensures hit_target_pos { result.0 ≡ 5 → 1 ≤ result.1 }
+    ensures dmg_bound { result.2 ≤ 98302 }
+{
+    if hp == 0 {
+        (0, 0, 0)
+    } else if 0 < m.3 {
+        (1, 0, 0)
+    } else {
+        let who = threat::winner(scores);
+        if who == 0 {
+            (2, 0, 0)
+        } else {
+            let p = players[who - 1];
+            let k = resolve_player(p).0;
+            if incoming_hits(who, m.2, k) == 0 {
+                (3, who, 0)
+            } else {
+                attempt_mob(who, p, m.2, tape[c.0])
+            }
+        }
+    }
+}
+
+#[total]
+fn receive_hit(
+    player_hp: &mut [u32],
+    taken: &mut [u32],
+    scores: &mut [u64],
+    r: Reply,
+    step: usize,
+)
+    requires same_len_taken { length taken.old ≡ length player_hp.old }
+    requires same_len_scores { length scores.old ≡ length player_hp.old }
+    requires target_bound { r.1 ≤ length player_hp.old }
+    requires hit_pos { r.0 ≡ 5 → 1 ≤ r.1 }
+    requires dmg_bound { r.2 ≤ 98302 }
+    requires step_bound { step ≤ 7 }
+    requires taken_bound { (j : ℕ) → j < length taken.old → list_at taken.old j 0 ≤ 98302 * step }
+    ensures exact {
+        (player_hp.new, taken.new, scores.new)
+            ≡ specs.receive (player_hp.old, taken.old, scores.old) r
+    }
+    ensures taken_bound_out {
+        (j : ℕ) → j < length taken.new → list_at taken.new j 0 ≤ 98302 * (step + 1)
+    }
+{
+    if r.0 == 5 {
+        let i = r.1 - 1;
+        let hp = player_hp[i].saturating_sub(r.2);
+        player_hp[i] = hp;
+        taken[i] = taken[i] + r.2;
+        if hp == 0 {
+            scores[i] = 0;
+        }
+    }
+}
+
+#[total]
+fn run_replies(
+    i: usize,
+    rest: &[Mob],
+    mob_hp: &[u32],
+    players: &[Player],
+    tape: &[Roll],
+    player_hp: &mut [u32],
+    taken: &mut [u32],
+    scores: &mut [u64],
+    c: Counts,
+    out: &mut [MobRow],
+) -> (Counts, usize, usize)
+    requires idx_len { i + length rest.now ≡ length mob_hp.now }
+    requires max_mobs { length mob_hp.now ≤ 8 }
+    requires out_len { length out.old ≡ length rest.now }
+    requires hp_len { length player_hp.old ≡ length players.now }
+    requires taken_len { length taken.old ≡ length players.now }
+    requires scores_len { length scores.old ≡ length players.now }
+    requires capacity { c.0 + length rest.now ≤ length tape.now }
+    requires tape_bound { length tape.now ≤ 16 }
+    requires count_order { (c.2 ≤ c.1) × (c.1 ≤ c.0) }
+    requires taken_bound { (j : ℕ) → j < length taken.old → list_at taken.old j 0 ≤ 98302 * i }
+    ensures exact {
+        ((player_hp.new, taken.new, scores.new), result.0, out.new, result.1, result.2)
+            ≡ specs.replies i rest.now mob_hp.now players.now tape.now
+                (player_hp.old, taken.old, scores.old) c
+    }
+    ensures capacity_out { result.0.0 ≤ length tape.now }
+    ensures count_order_out { (result.0.2 ≤ result.0.1) × (result.0.1 ≤ result.0.0) }
+    ensures crit_unchanged { result.0.2 ≡ c.2 }
+    ensures live_bound { result.1 ≤ length rest.now }
+    ensures killed_bound { result.2 ≤ length rest.now }
+{
+    match (rest, out) {
+        ([m, tail_mobs @ ..], [dst, tail_out @ ..]) => {
+            let before = mob_hp[i];
+            let r = respond_mob(*m, before, players, &*scores, tape, c);
+            let next: Counts = (
+                c.0 + if 3 < r.0 { 1 } else { 0 },
+                c.1 + if r.0 == 5 { 1 } else { 0 },
+                c.2,
+            );
+            receive_hit(player_hp, taken, scores, r, i);
+            let (final_c, tail_live, tail_killed) = run_replies(
+                i + 1,
+                tail_mobs,
+                mob_hp,
+                players,
+                tape,
+                player_hp,
+                taken,
+                scores,
+                next,
+                tail_out,
+            );
+            let burn = burn_tick(before, m.4);
+            let left = before.saturating_sub(burn);
+            let killed: usize = if left == 0 { live_u32(m.0) as usize } else { 0 };
+            *dst = (r.0, r.1, r.2, burn, left);
+            (final_c, (live_u32(left) as usize) + tail_live, killed + tail_killed)
+        }
+        _ => (c, 0, 0),
+    }
+}
+
+#[total]
+fn build_player_row(
+    turn: u32,
+    i: usize,
+    p: Player,
+    a: Attack,
+    credit: healing::Credit,
+    hp: u32,
+    taken: u32,
+) -> PlayerRow
+    requires idx_bound { i < 8 }
+    ensures exact { result ≡ specs.player_row turn i p a credit hp taken }
+{
+    let choice = resolve_player(p);
+    let k = choice.0;
+    let d = boss::describe(k);
+    let st = standing_of(p, a, credit);
+    let burn = burn_tick(hp, p.10);
+    let left = hp.saturating_sub(burn);
+    let s_after: u64 = (p.1.saturating_sub(d.stamina) as u64) + 10;
+    let stamina: u32 = (if 100 < s_after { 100 } else { s_after }) as u32;
+    let m_after: u64 = (p.2.saturating_sub(d.mana) as u64) + 5;
+    let mana: u32 = (if 100 < m_after { 100 } else { m_after }) as u32;
+    let log_target: usize = if credit.1 == 0 {
+        0
+    } else if d.heal == 1 {
+        i + 1
+    } else {
+        credit.0
+    };
+    let total_taken: u64 = (taken as u64) + (burn as u64);
+    let next_turn: u64 = (turn as u64) + 1;
+    let dead: u32 = 1 - live_u32(left);
+    let final_threat: u64 = if st.1 == 1 {
+        st.0.saturating_sub(1000)
+    } else {
+        st.0
+    };
+    let rem_timer: u32 = st.1.saturating_sub(1);
+    (
+        (k, choice.1, a.0, a.1, a.2, a.3 as u32, credit.1, log_target),
+        (total_taken, burn, left, stamina, mana, next_turn, dead, final_threat, rem_timer),
+    )
+}
+
+#[total]
+fn run_finish(
+    turn: u32,
+    i: usize,
+    rest: &[Player],
+    hits: &[Attack],
+    credits: &[healing::Credit],
+    player_hp: &[u32],
+    taken: &[u32],
+    _scores: &[u64],
+    out: &mut [PlayerRow],
+) -> usize
+    requires idx_len { i + length rest.now ≡ length hits.now }
+    requires max_players { length hits.now ≤ 8 }
+    requires credits_len { length credits.now ≡ length hits.now }
+    requires hp_len { length player_hp.now ≡ length hits.now }
+    requires taken_len { length taken.now ≡ length hits.now }
+    requires out_len { length out.old ≡ length rest.now }
+    ensures exact {
+        (out.new, result)
+            ≡ specs.finish turn i rest.now hits.now credits.now
+                (player_hp.now, taken.now, _scores.now)
+    }
+    ensures live_bound { result ≤ length rest.now }
+{
+    match (rest, out) {
+        ([p, tail_p @ ..], [dst, tail_out @ ..]) => {
+            let row = build_player_row(turn, i, *p, hits[i], credits[i], player_hp[i], taken[i]);
+            let alive = live_u32((row.1).2) as usize;
+            *dst = row;
+            alive + run_finish(turn, i + 1, tail_p, hits, credits, player_hp, taken, _scores, tail_out)
+        }
+        _ => 0,
+    }
+}
+
+#[total]
+pub fn round(
+    turn: u32,
+    players: &[Player],
+    mobs: &[Mob],
+    tape: &[Roll],
+    player_out: &mut [PlayerRow],
+    mob_out: &mut [MobRow],
+) -> Header
+    requires players_bounds { (1 ≤ length players.now) × (length players.now ≤ 8) }
+    requires mobs_bounds { (1 ≤ length mobs.now) × (length mobs.now ≤ 8) }
+    requires tape_len { length tape.now ≡ length players.now + length mobs.now }
+    requires player_out_len { length player_out.old ≡ length players.now }
+    requires mob_out_len { length mob_out.old ≡ length mobs.now }
+    ensures exact {
+        (result, player_out.new, mob_out.new) ≡ specs.round turn players.now mobs.now tape.now
+    }
+    ensures party_size { result.0 ≡ length players.now }
+    ensures mob_count { result.1 ≡ length mobs.now }
+    ensures live_players_bound { result.2 ≤ length players.now }
+    ensures live_mobs_bound { result.3 ≤ length mobs.now }
+    ensures kills_bound { result.4 ≤ length mobs.now }
+    ensures clear_flag { result.5 ≤ 1 }
+    ensures wipe_flag { result.6 ≤ 1 }
+    ensures hit_checks_bound { result.7 ≤ length tape.now }
+    ensures raw_draws_bound { result.8 ≤ result.7 }
+    ensures crit_draws_bound { result.9 ≤ result.8 }
+    ensures crit_le_players { result.9 ≤ length players.now }
+    ensures player_out_len_out { length player_out.new ≡ length players.now }
+    ensures mob_out_len_out { length mob_out.new ≡ length mobs.now }
+{
+    let n = players.len();
+    let m = mobs.len();
+
+    let mut mob_hp_buf: [u32; 8] = [0; 8];
+    let (mob_hp, _) = mob_hp_buf.split_at_mut(m);
+    init_mob_hp(mobs, mob_hp);
+
+    let mut attacks_buf: [Attack; 8] = [(0, 0, 0, 0); 8];
+    let (attacks, _) = attacks_buf.split_at_mut(n);
+    let offence_c = run_attacks(players, mobs, tape, mob_hp, (0, 0, 0), attacks);
+
+    let zero_f: support::F = FloatCast::cast(0u32);
+    let zero_actor: healing::Actor = (0, 0, 0, 0, 0, 0, zero_f, 0, 0, 0, 0, 0);
+    let mut actors_buf: [healing::Actor; 8] = [zero_actor; 8];
+    let (actors, _) = actors_buf.split_at_mut(n);
+    build_actors(players, actors);
+
+    let mut player_hp_buf: [u32; 8] = [0; 8];
+    let (player_hp, _) = player_hp_buf.split_at_mut(n);
+    let mut credits_buf: [healing::Credit; 8] = [(0, 0, 0, 0, 0); 8];
+    let (credits, _) = credits_buf.split_at_mut(n);
+    healing::party(&*actors, player_hp, credits);
+
+    let mut taken_buf: [u32; 8] = [0; 8];
+    let (taken, _) = taken_buf.split_at_mut(n);
+    let mut scores_buf: [u64; 8] = [0; 8];
+    let (scores, _) = scores_buf.split_at_mut(n);
+    prepare_targets(0, players, &*attacks, &*credits, &*player_hp, taken, scores);
+
+    let (final_c, live_mobs, kills) = run_replies(
+        0,
+        mobs,
+        &*mob_hp,
+        players,
+        tape,
+        player_hp,
+        taken,
+        scores,
+        offence_c,
+        mob_out,
+    );
+
+    let live_players = run_finish(
+        turn,
+        0,
+        players,
+        &*attacks,
+        &*credits,
+        &*player_hp,
+        &*taken,
+        &*scores,
+        player_out,
+    );
+
+    let clear: u32 = 1 - (live_usize(live_mobs) as u32);
+    let wipe: u32 = 1 - (live_usize(live_players) as u32);
+
+    (
+        n,
+        m,
+        live_players,
+        live_mobs,
+        kills,
+        clear,
+        wipe,
+        final_c.0,
+        final_c.1,
+        final_c.2,
+    )
+}
