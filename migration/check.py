@@ -119,6 +119,12 @@ GROUPS = [
      "Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof."),
     ("Bounded", "prefixes", "buildEncounterRaidMob",
      "Numeric combat fields and optional critical values. The fixture checks IDs, role, template identity and initial effects."),
+    ("Partial", "templates", "mobToTemplate",
+     "ASCII conversion, rotation length, cycle index and first matching position. Slot construction and string assembly use replay."),
+    ("Partial", "templates", "buildMobActionDefinitions",
+     "Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay."),
+    ("Partial", "templates", "mobToTemplateCombatant",
+     "Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations."),
 ]
 
 
