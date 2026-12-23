@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from native.List use length
+use Rattle.bossround.crate.given as given
+
+abbrev pub opening_pass-size {𝓁} : given.opening_pass-size-type {𝓁}
+opening_pass-size _ _ _ rest _ _ = length rest.now
+
+abbrev pub standings_pass-size {𝓁} : given.standings_pass-size-type {𝓁}
+standings_pass-size _ actors _ _ _ _ _ = length actors.now
+
+abbrev pub closing_pass-size {𝓁} : given.closing_pass-size-type {𝓁}
+closing_pass-size _ _ actors _ _ = length actors.now
