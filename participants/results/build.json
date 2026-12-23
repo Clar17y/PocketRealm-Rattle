@@ -1,0 +1,35 @@
+{
+  "frozen_commit": "b0a5b3b71155df172871054f1b94b41e08e33f6f",
+  "initial_kernel_commit": "fe0e9bf7e0e9e8f861ec6d971da0f4d9e77cf197",
+  "optimized_kernel_commit": "cc89b1bbc5fa3754eda803a9bfadd0a954023c89",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 595.024,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 138.71,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 234.456,
+  "initial_library_s": 21.86,
+  "initial_tests_s": 22.02,
+  "initial_link_s": 19.32,
+  "initial_link_peak_kib": 1398276,
+  "initial_action_us": {
+    "library_theorem": 3830669,
+    "test_theorem": 5894828,
+    "replay_theorem": 5018917,
+    "verdict": 5544967
+  },
+  "library_s": 17.69,
+  "tests_s": 19.49,
+  "link_s": 15.68,
+  "link_peak_kib": 1399024,
+  "action_us": {
+    "library_theorem": 4596780,
+    "test_theorem": 5457700,
+    "verdict": 5990251
+  },
+  "initial_kernel_sha256": "b6b94f9ed33a66d55eab3a2886bf6410b9944dbb967a283618a6dbd8e973ce7a",
+  "initial_binary_sha256": "28a57cf1c15d62230e3fd30739d89a916d19128ad7d6603aa96994a86a31912f",
+  "kernel_sha256": "596ae24c946741e1cd4bdd2d66ece01136afada252f5acd6875e0b83c286bce4",
+  "replay_sha256": "b478526485cc22ef3e52c2b918b1c495be5b15edd26403326430d9366ed58a26",
+  "binary_sha256": "2f0618986e962d9f0b28664358ea3a4d75dbc2637103d22112434cd172258d70"
+}

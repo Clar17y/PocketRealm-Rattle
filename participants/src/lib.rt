@@ -1,0 +1,204 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type Stats = (u32, u32, u32, u32, u32, u32, u32);
+pub type Slot = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
+pub type State = (u32, u32, u32, u32, u32, u32, u32);
+pub type Row<'a> = (Stats, &'a [Slot], &'a [u32]);
+
+#[derive(Drop)]
+pub struct Fallback {
+    pub id: [u8; 6],
+    pub name: [u8; 6],
+    pub description: [u8; 79],
+    pub action_type: [u8; 6],
+    pub category: [u8; 9],
+    pub scaling_stat: [u8; 6],
+    pub stamina: u32,
+    pub mana: u32,
+    pub reduction: MaybeNan<f64>,
+}
+
+#[total]
+fn current(s: Stats, k: u32) -> u32
+    ensures exact { result ≡ specs.current s k }
+{
+    if k == 0 {
+        s.1
+    } else if k == 1 {
+        s.3
+    } else {
+        s.5
+    }
+}
+
+#[total]
+fn cap(s: Stats, k: u32) -> u32
+    ensures exact { result ≡ specs.cap s k }
+{
+    if k == 0 {
+        s.2
+    } else if k == 1 {
+        s.4
+    } else {
+        s.6
+    }
+}
+
+#[total]
+fn present(id: u32) -> u32
+    ensures exact { result ≡ specs.present id }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < id { 1 } else { 0 }
+}
+
+#[total]
+fn choice_id(index: u32, a: u32, b: u32) -> u32
+    ensures exact { result ≡ specs.choice_id index a b }
+{
+    if index == 0 {
+        a
+    } else if index == 1 {
+        b
+    } else {
+        1
+    }
+}
+
+#[total]
+fn intended_def(branch: u32, kind_a: u32, kind_b: u32, wanted: u32) -> u32
+    ensures exact { result ≡ specs.intended_def branch kind_a kind_b wanted }
+{
+    let kind = if branch == 0 { kind_a } else { kind_b };
+    if kind == 0 { 1 } else { wanted }
+}
+
+#[total]
+fn other(index: u32, a: u32, b: u32) -> u32
+    ensures exact { result ≡ specs.other index a b }
+{
+    if index == 1 {
+        a
+    } else if index == 2 {
+        b
+    } else {
+        0
+    }
+}
+
+#[total]
+fn eval_slot(stats: Stats, count: u32, slot: Slot, effects: &[u32]) -> State
+    requires round_pos { 1 ≤ stats.0 }
+    requires count_pos { 1 ≤ count }
+    ensures exact { result ≡ specs.result stats slot effects.now }
+{
+    // Consult only effect classes used by this condition. A pin is independent.
+    let named = if slot.0 == 4 || slot.0 == 6 { actions::any_hit(0, effects) } else { 0 };
+    let buff = if slot.0 == 3 || slot.0 == 5 { actions::any_hit(1, effects) } else { 0 };
+    let debuff = if slot.0 == 7 { actions::any_hit(2, effects) } else { 0 };
+    let dot = if slot.0 >= 7 { actions::any_hit(3, effects) } else { 0 };
+    let pin = actions::any_hit(4, effects);
+
+    let met = actions::condition(
+        slot.0,
+        current(stats, slot.1),
+        cap(stats, slot.1),
+        slot.2,
+        named,
+        buff,
+        debuff,
+        dot,
+    );
+    let has = present(slot.7);
+    let choice = actions::choose(
+        stats.0,
+        count,
+        slot.0,
+        met,
+        pin,
+        has,
+        stats.3,
+        stats.5,
+        slot.4,
+        slot.5,
+        slot.6,
+        slot.8,
+        slot.9,
+        slot.10,
+    );
+
+    let id = choice_id(choice.actual, slot.3, slot.7);
+    let wanted = choice_id(choice.intended, slot.3, slot.7);
+    let wanted_def = intended_def(choice.intended, slot.4, slot.8, wanted);
+    let alt = other(choice.alternate, slot.3, slot.7);
+
+    (id, choice.exhausted, id, wanted, wanted_def, choice.reason, alt)
+}
+
+#[total]
+pub fn update(stats: Stats, slots: &[Slot], effects: &[u32], old: State) -> State
+    ensures exact { result ≡ specs.update stats slots.now effects.now old }
+{
+    let count = slots.len();
+    if stats.1 == 0 || stats.0 == 0 || count == 0 || 64 < count {
+        old
+    } else {
+        let count_u32 = count as u32;
+        let idx = ((stats.0 - 1) % count_u32) as usize;
+        let slot = slots[idx];
+        eval_slot(stats, count_u32, slot, effects)
+    }
+}
+
+#[total]
+pub fn party(rows: &[Row<'_>], states: &mut [State])
+    requires same_len { length rows.now ≡ length states.old }
+    requires max_party { length rows.now ≤ 32 }
+    ensures exact { states.new ≡ specs.party rows.now states.old }
+{
+    match (rows, states) {
+        ([row, rest_rows @ ..], [state, rest_states @ ..]) => {
+            let (stats, slots, effects) = *row;
+            *state = update(stats, slots, effects, *state);
+            party(rest_rows, rest_states);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+pub fn fallback() -> Fallback
+    ensures id { result.id ≡ specs.id_bytes }
+    ensures name { result.name ≡ specs.name_bytes }
+    ensures description { result.description ≡ specs.description_bytes }
+    ensures action_type { result.action_type ≡ specs.action_type_bytes }
+    ensures category { result.category ≡ specs.category_bytes }
+    ensures scaling_stat { result.scaling_stat ≡ specs.scaling_stat_bytes }
+    ensures stamina { result.stamina ≡ 0 }
+    ensures mana { result.mana ≡ 0 }
+    ensures reduction { result.reduction ≡ specs.reduction }
+{
+    let num: MaybeNan<f64> = FloatCast::cast(35u32);
+    let den: MaybeNan<f64> = FloatCast::cast(100u32);
+    Fallback {
+        id: [100, 101, 102, 101, 110, 100],
+        name: [68, 101, 102, 101, 110, 100],
+        description: [
+            66, 114, 97, 99, 101, 32, 102, 111, 114, 32, 105, 109, 112, 97, 99, 116, 46, 32,
+            82, 101, 100, 117, 99, 101, 115, 32, 105, 110, 99, 111, 109, 105, 110, 103, 32,
+            100, 97, 109, 97, 103, 101, 46, 32, 70, 114, 101, 101, 32, 102, 97, 108, 108, 98,
+            97, 99, 107, 32, 119, 104, 101, 110, 32, 111, 117, 116, 32, 111, 102, 32, 114,
+            101, 115, 111, 117, 114, 99, 101, 115, 46,
+        ],
+        action_type: [100, 101, 102, 101, 110, 100],
+        category: [100, 101, 102, 101, 110, 115, 105, 118, 101],
+        scaling_stat: [119, 101, 97, 112, 111, 110],
+        stamina: 0,
+        mana: 0,
+        reduction: num / den,
+    }
+}

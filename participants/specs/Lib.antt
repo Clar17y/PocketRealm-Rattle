@@ -1,0 +1,97 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb, eqb
+from native.List use length, get_elem?
+from std.Bool use cond, ◌||◌
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+from RattleOwnership.References use RefValue
+from RattleIeee.Arithmetic use div
+from RattleIeee.Float use Float, binary64
+use Rattle.actions.specs as A
+
+abbrev pub Stats : Type 0
+Stats = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Slot : Type 0
+Slot = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Row : Type 0
+Row = Stats × RefValue (List Slot) × RefValue (List ℕ)
+
+abbrev pub State : Type 0
+State = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub current : Stats → ℕ → ℕ
+current s k = cond (eqb k 0) s.1 (cond (eqb k 1) s.3 s.5)
+
+abbrev pub cap : Stats → ℕ → ℕ
+cap s k = cond (eqb k 0) s.2 (cond (eqb k 1) s.4 s.6)
+
+abbrev pub present : ℕ → ℕ
+present id = cond (ltb 0 id) 1 0
+
+abbrev pub selected : ℕ → List Slot → Slot
+selected round slots =
+    get_or (get_elem? slots (A.index round (length slots))) (0,0,0,0,0,0,0,0,0,0,0)
+
+abbrev pub met : Stats → Slot → List ℕ → ℕ
+met s slot fx =
+    A.test slot.0 (current s slot.1) (cap s slot.1) slot.2
+        (A.any_hit 0 fx) (A.any_hit 1 fx) (A.any_hit 2 fx) (A.any_hit 3 fx)
+
+abbrev pub choice_id : ℕ → ℕ → ℕ → ℕ
+choice_id index a b = cond (eqb index 0) a (cond (eqb index 1) b 1)
+
+abbrev pub intended_def : ℕ → ℕ → ℕ → ℕ → ℕ
+intended_def branch kind_a kind_b wanted =
+    cond (eqb (cond (eqb branch 0) kind_a kind_b) 0) 1 wanted
+
+abbrev pub other : ℕ → ℕ → ℕ → ℕ
+other index a b = cond (eqb index 1) a (cond (eqb index 2) b 0)
+
+abbrev pub result : Stats → Slot → List ℕ → State
+result s slot fx =
+    let has = present slot.7 in
+    let branch = A.branch slot.0 (met s slot fx) has in
+    let pin = A.any_hit 4 fx in
+    let a = A.reason slot.4 s.3 s.5 slot.5 slot.6 in
+    let b = A.reason slot.8 s.3 s.5 slot.9 slot.10 in
+    let why = A.why pin branch a b in
+    let exhausted = A.exhausted why in
+    let actual = A.picked pin exhausted branch in
+    let alternate = A.alternate slot.0 has actual branch a b in
+    let id = choice_id actual slot.3 slot.7 in
+    let wanted = choice_id branch slot.3 slot.7 in
+    (id, exhausted, id, wanted, intended_def branch slot.4 slot.8 wanted,
+        why, other alternate slot.3 slot.7)
+
+abbrev pub update : Stats → List Slot → List ℕ → State → State
+update s slots fx old =
+    cond (eqb s.1 0 || eqb s.0 0 || eqb (length slots) 0 || ltb 64 (length slots)) old
+        (result s (selected s.0 slots) fx)
+
+abbrev pub party : List Row → List State → List State
+party [] old = old
+party (_ ∷ _) [] = []
+party (row ∷ rows) (old ∷ rest) = update row.0 row.1.now row.2.now old ∷ party rows rest
+
+abbrev pub reduction : Float
+reduction = div binary64 (A.fp 35) (A.fp 100)
+
+abbrev pub id_bytes : List ℕ
+id_bytes = [ 100, 101, 102, 101, 110, 100 ]
+
+abbrev pub name_bytes : List ℕ
+name_bytes = [ 68, 101, 102, 101, 110, 100 ]
+
+abbrev pub description_bytes : List ℕ
+description_bytes = [ 66, 114, 97, 99, 101, 32, 102, 111, 114, 32, 105, 109, 112, 97, 99, 116, 46, 32, 82, 101, 100, 117, 99, 101, 115, 32, 105, 110, 99, 111, 109, 105, 110, 103, 32, 100, 97, 109, 97, 103, 101, 46, 32, 70, 114, 101, 101, 32, 102, 97, 108, 108, 98, 97, 99, 107, 32, 119, 104, 101, 110, 32, 111, 117, 116, 32, 111, 102, 32, 114, 101, 115, 111, 117, 114, 99, 101, 115, 46 ]
+
+abbrev pub action_type_bytes : List ℕ
+action_type_bytes = [ 100, 101, 102, 101, 110, 100 ]
+
+abbrev pub category_bytes : List ℕ
+category_bytes = [ 100, 101, 102, 101, 110, 115, 105, 118, 101 ]
+
+abbrev pub scaling_stat_bytes : List ℕ
+scaling_stat_bytes = [ 119, 101, 97, 112, 111, 110 ]
