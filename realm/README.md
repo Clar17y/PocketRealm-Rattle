@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -29,6 +29,8 @@ The starting scene uses a synthetic adventurer who needs recovery. The original 
 The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
 
 At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resources. Fight one of eleven creatures, earn Melee XP and loot, or risk losing gold and returning home injured. The [encounter results](wilds/results/REPORT.md) cover victories, defeats, draws and restarts.
+
+[Exploration](trail/README.md) adds independently decaying gathering spots, encounter sites and hidden caches. Survive ambushes, advance through four tiers and [see what you keep if a journey ends early](trail/results/REPORT.md).
 
 The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
 
