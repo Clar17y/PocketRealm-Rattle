@@ -1,0 +1,128 @@
+#![dialect(Rust)]
+
+use super::{Cache, GEM_COUNT, PIECE_COUNT, data, fallback, family, family_recipe, gem, open, piece, rarity, soulbound};
+
+#[test]
+fn catalog_and_family_queries() {
+    assert_eq!((GEM_COUNT, PIECE_COUNT), (15, 36));
+    let mut seen = [false; 37];
+    for id in 0..roster::FAMILY_COUNT {
+        let mut ordinal = 0;
+        while let Some(code) = family_recipe(id, ordinal) {
+            let p = piece(code).unwrap();
+            assert_eq!((p.id, p.family), (code, id));
+            assert!(!seen[code as usize]);
+            seen[code as usize] = true;
+            assert!(p.required > 0 && p.durability > 0 && !p.slot.is_empty());
+            assert_eq!(p.skill.is_empty(), p.slot != "main_hand");
+            ordinal += 1;
+        }
+        assert_eq!(ordinal == 0, id == 17 || id == 18);
+        assert_eq!(family_recipe(id, u32::MAX), None);
+    }
+    assert!(seen[1..].iter().all(|x| *x));
+    assert_eq!(family_recipe(3, 2), Some(33));
+    assert_eq!(family_recipe(3, 3), Some(34));
+    assert_eq!(piece(18).unwrap().crit_damage_percent, 10);
+    assert_eq!(piece(26).unwrap().crit_damage_percent, 15);
+    assert_eq!(piece(35).unwrap().crit_chance_percent, 4);
+    assert_eq!(piece(36).unwrap().magic_defence, 12);
+    for id in 0..GEM_COUNT {
+        let g = gem(id).unwrap();
+        assert_eq!(g.id, id);
+        assert!(roster::item(g.raw).unwrap().key.starts_with("gems."));
+    }
+    for id in [15, u32::MAX] { assert!(gem(id).is_none()); }
+    for id in [0, 37, u32::MAX] { assert!(piece(id).is_none()); }
+    for id in [19, u32::MAX] { assert_eq!(family_recipe(id, 0), None); }
+}
+
+#[test]
+fn all_zone_memberships_and_pools() {
+    for zone in [0, 7, 11, u32::MAX] {
+        assert_eq!(family(zone, 0), Err("INVALID_ZONE"));
+        assert_eq!(open(zone, 0, false, 0), Err("INVALID_ZONE"));
+        assert_eq!(fallback(zone, 0), Err("INVALID_ZONE"));
+    }
+    for zone in [1, 2, 3, 4, 5, 6, 8, 9, 10] {
+        let (start, end) = roster::site_range(zone);
+        let belongs = |f| (start..end).any(|i| roster::site(i).unwrap().family == f);
+        for f in (0..=roster::FAMILY_COUNT).chain([u32::MAX]) {
+            if belongs(f) {
+                assert!(open(zone, f, true, u32::MAX).is_ok());
+            } else {
+                assert_eq!(open(zone, f, false, 0), Err("INVALID_FAMILY"));
+            }
+        }
+        let (a,b) = roster::resource_range(zone);
+        let (n, ids) = data::gem_pool(zone);
+        assert_eq!(n, b - a);
+        for &id in &ids[..n as usize] {
+            assert!((a..b).any(|i| roster::resource(i).unwrap().gem == gem(id).unwrap().raw));
+        }
+        let (size, codes) = data::fallback_pool(zone);
+        assert!(size > 0);
+        for &code in &codes[..size as usize] { assert!(belongs(piece(code).unwrap().family)); }
+        for seed in [0, 42, u32::MAX] {
+            let (f, word) = family(zone, seed).unwrap();
+            assert!(belongs(f));
+            assert_eq!(word, wilds::next(seed));
+        }
+    }
+}
+
+#[test]
+fn forest_edge_compatibility() {
+    for id in 1..=4 {
+        let p = piece(id).unwrap();
+        let stats = kit::stats(1 << (id - 1));
+        assert_eq!(p.durability, kit::initial(id));
+        assert_eq!((p.attack, p.armour, p.health, p.dodge),
+                   (stats.attack, stats.armour, stats.health, stats.dodge));
+    }
+    for seed in [0, 1, 4, 11, 13, 22, 34, 500, 1200, u32::MAX] {
+        assert_eq!(family(1, seed), Ok(dens::cache_family(seed)));
+        for f in 0..3 {
+            for champ in [false, true] {
+                let old = finds::open(f, champ, seed).unwrap();
+                let new = open(1, f, champ, seed).unwrap();
+                let mut counts = [0u32; 3];
+                for &id in &new.gems { counts[id as usize] += 1; }
+                assert_eq!(old.gems, counts);
+                assert_eq!((old.gear, old.rarity, old.seed), (new.gear, new.rarity, new.seed));
+            }
+        }
+    }
+}
+
+#[test]
+fn ordered_rolls_and_fallback_cursor() {
+    assert_eq!(open(1, 2, true, 34), Ok(Cache {
+        gems: vec![2, 0, 1], gear: 3, rarity: 5, seed: 4_290_608_023,
+    }));
+    assert_eq!(open(4, 6, true, 22), Ok(Cache {
+        gems: vec![8, 12, 8], gear: 12, rarity: 3, seed: 3_549_965_019,
+    }));
+    // A successful family roll with no recipes stops at the chance word.
+    for f in [17, 18] {
+        let cache = open(10, f, false, 11).unwrap();
+        assert_eq!(cache.gems, vec![6, 10]);
+        assert_eq!((cache.gear, cache.rarity, cache.seed), (0, 0, 322_324_079));
+        assert_eq!(fallback(10, cache.seed), Ok((32, 3, 3_636_235_385)));
+    }
+    let miss = open(2, 3, false, 0).unwrap();
+    assert_eq!(miss.gems, vec![3, 11]);
+    assert_eq!(miss.gear, 0);
+    // The fourth entry in the zone query is a Treant shield.
+    assert_eq!(fallback(2, miss.seed), Ok((14, 2, 2_670_642_822)));
+}
+
+#[test]
+fn strict_chance_and_rarity_boundaries() {
+    assert_eq!(soulbound(644_245_094), 1);
+    assert_eq!(soulbound(644_245_095), 0);
+    for (first, rank) in [(2_126_221_434, 2), (3_401_954_294, 3), (4_039_820_724, 4), (4_252_442_868, 5)] {
+        assert_eq!(rarity(first - 1), rank - 1);
+        assert_eq!(rarity(first), rank);
+    }
+}

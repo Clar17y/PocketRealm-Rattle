@@ -1,0 +1,94 @@
+//! Independent requests. Project the caller's stack and overflow decisions
+//! here so the kernel never needs to know backpack contents or capacity.
+#![dialect(Rust)]
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn settle(zone: u32, family: u32, champion: bool, seed: u32, slots: u32, mut stacks: u32)
+    -> Result<String, &'static str>
+{
+    let cache = relics::open(zone, family, champion, seed)?;
+    let mut left = slots;
+    let mut credited = Vec::new();
+    let mut pending: Vec<(u32, u32)> = Vec::new();
+    for &id in &cache.gems {
+        if id >= relics::GEM_COUNT { return Err("bad gem"); }
+        let bit = 1u32 << id;
+        if stacks & bit == 0 {
+            if left == 0 {
+                if let Some(row) = pending.iter_mut().find(|row| row.0 == id) {
+                    row.1 += 1;
+                } else {
+                    pending.push((id, 1));
+                }
+                continue;
+            }
+            left -= 1;
+            stacks |= bit;
+        }
+        credited.push(id);
+    }
+    let fallback = credited.is_empty() && cache.gear == 0;
+    let (gear, rank, end) = if fallback {
+        relics::fallback(zone, cache.seed)?
+    } else {
+        (cache.gear, cache.rarity, cache.seed)
+    };
+    let stored = gear != 0 && left > 0;
+    if stored { left -= 1; }
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        cache.gear, cache.rarity, cache.seed, fallback as u32, gear, rank, end,
+        slots - left, stored as u32, cache.gems.len());
+    for id in &cache.gems { let _ = write!(out, "\t{}", id); }
+    let _ = write!(out, "\t{}", credited.len());
+    for id in credited { let _ = write!(out, "\t{}", id); }
+    for (id, qty) in pending { let _ = write!(out, "\t{}\t{}", id, qty); }
+    Ok(out)
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 7];
+    let mut n = 0;
+    for part in line.split_whitespace() {
+        if n == x.len() { return Err("extra field"); }
+        x[n] = part.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    let [op, a, b, c, d, e, f] = x;
+    match (op, n) {
+        (1, 3) => {
+            let (id, word) = relics::family(a, b)?;
+            Ok(format!("OK\t{}\t{}", id, word))
+        }
+        (2, 7) if c <= 1 => settle(a, b, c == 1, d, e, f),
+        (3, 2) => {
+            let g = relics::gem(a).ok_or("bad gem")?;
+            let raw = roster::item(g.raw).ok_or("bad raw")?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}", g.id, g.key, g.name, g.icon, raw.key))
+        }
+        (4, 2) => {
+            let p = relics::piece(a).ok_or("bad piece")?;
+            let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                p.id, p.key, p.name, p.icon, p.slot, p.skill, p.weight_class);
+            for value in [p.family, p.required, p.durability, p.price, p.tier, p.attack, p.armour,
+                p.health, p.dodge, p.magic_defence, p.ranged_power, p.magic_power, p.accuracy,
+                p.luck, p.crit_chance_percent, p.crit_damage_percent] {
+                let _ = write!(out, "\t{}", value);
+            }
+            Ok(out)
+        }
+        (5, 3) => Ok(format!("OK\t{}", relics::family_recipe(a, b).unwrap_or(0))),
+        _ => Err("bad request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

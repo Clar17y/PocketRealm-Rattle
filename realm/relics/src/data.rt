@@ -1,0 +1,150 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/relics.mjs --write
+use super::{Gem, Piece};
+
+pub const GEM_COUNT: u32 = 15;
+pub const PIECE_COUNT: u32 = 36;
+
+#[total]
+pub fn gem(id: u32) -> Option<Gem>
+    ensures outside { 15 ≤ id → result ≡ None }
+{
+    if id >= 15 { return None; }
+    let (key, name, icon, raw) = match id {
+        0 => ("gems.cutRuby", "Cut Ruby", "cut_ruby", 8),
+        1 => ("gems.cutResin", "Cut Resin", "cut_resin", 9),
+        2 => ("gems.cutAmber", "Cut Amber", "cut_amber", 10),
+        3 => ("gems.cutSapphire", "Cut Sapphire", "cut_sapphire", 76),
+        4 => ("gems.cutEmerald", "Cut Emerald", "cut_emerald", 77),
+        5 => ("gems.cutDiamond", "Cut Diamond", "cut_diamond", 78),
+        6 => ("gems.cutOpal", "Cut Opal", "cut_opal", 79),
+        7 => ("gems.cutPearl", "Cut Pearl", "cut_pearl", 80),
+        8 => ("gems.cutJade", "Cut Jade", "cut_jade", 81),
+        9 => ("gems.cutMoonstone", "Cut Moonstone", "cut_moonstone", 82),
+        10 => ("gems.cutStarcrystal", "Cut Starcrystal", "cut_starcrystal", 83),
+        11 => ("gems.cutSap", "Cut Sap", "cut_sap", 84),
+        12 => ("gems.cutBark", "Cut Bark", "cut_bark", 85),
+        13 => ("gems.cutHeartwood", "Cut Heartwood", "cut_heartwood", 86),
+        14 => ("gems.cutAncientAmber", "Cut Ancient Amber", "cut_ancient_amber", 87),
+        _ => return None,
+    };
+    Some(Gem { id, key, name, icon, raw })
+}
+
+#[total]
+pub fn piece(id: u32) -> Option<Piece>
+    ensures outside { 37 ≤ id → result ≡ None }
+    ensures absent { id ≡ 0 → result ≡ None }
+{
+    if id == 0 || id >= 37 { return None; }
+    let (key, name, icon, slot, skill, family, required, durability, price, tier, weight_class, attack, armour, health, dodge, magic_defence, ranged_power, magic_power, accuracy, luck, crit_chance_percent, crit_damage_percent) = match id {
+        1 => ("adv.ratHideGloves", "Rat Hide Gloves", "rat_hide_gloves", "gloves", "", 0, 1, 60, 0, 1, "medium", 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+        2 => ("adv.spiderSilkBelt", "Spider Silk Belt", "spider_silk_belt", "belt", "", 1, 1, 60, 0, 1, "light", 0, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0),
+        3 => ("adv.boarHideBoots", "Boar Hide Boots", "boar_hide_boots", "boots", "", 2, 1, 60, 0, 1, "medium", 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0),
+        4 => ("wep.boarTuskMace", "Boar Tusk Mace", "boar_tusk_mace", "main_hand", "melee", 2, 8, 90, 20, 2, "", 10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        5 => ("adv.wolfFangNecklace", "Wolf Fang Necklace", "wolf_fang_necklace", "neck", "", 3, 5, 80, 0, 2, "", 3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0),
+        6 => ("adv.banditsLuckyRing", "Bandit's Lucky Ring", "bandits_lucky_ring", "ring", "", 4, 5, 80, 0, 2, "", 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, 0),
+        7 => ("adv.ironbarkGloves", "Ironbark Gloves", "ironbark_gloves", "gloves", "", 5, 5, 80, 0, 2, "heavy", 0, 4, 0, 0, 3, 0, 0, 0, 0, 0, 0),
+        8 => ("adv.batWingBoots", "Bat Wing Boots", "bat_wing_boots", "boots", "", 8, 5, 80, 0, 2, "light", 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0),
+        9 => ("adv.goblinTrinketCharm", "Goblin Trinket Charm", "goblin_trinket_charm", "charm", "", 9, 5, 80, 0, 2, "", 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 0),
+        10 => ("wep.batWingCrossbow", "Bat Wing Crossbow", "bat_wing_crossbow", "main_hand", "ranged", 8, 8, 90, 20, 2, "", 0, 0, 0, 1, 0, 9, 0, 0, 0, 0, 0),
+        11 => ("wep.goblinHexStaff", "Goblin Hex Staff", "goblin_hex_staff", "main_hand", "magic", 9, 8, 90, 20, 2, "", 0, 0, 0, 0, 0, 0, 13, 0, 0, 0, 0),
+        12 => ("adv.spriteDustRing", "Sprite Dust Ring", "sprite_dust_ring", "ring", "", 6, 12, 100, 0, 3, "", 0, 0, 0, 0, 0, 0, 4, 0, 2, 0, 0),
+        13 => ("adv.faeCrown", "Fae Crown", "fae_crown", "charm", "", 7, 12, 100, 0, 3, "", 0, 0, 0, 3, 5, 0, 0, 0, 0, 0, 0),
+        14 => ("adv.heartwoodShield", "Heartwood Shield", "heartwood_shield", "off_hand", "", 5, 12, 100, 0, 3, "heavy", 0, 6, 4, 0, 0, 0, 0, 0, 0, 0, 0),
+        15 => ("adv.crystalCoreBelt", "Crystal Core Belt", "crystal_core_belt", "belt", "", 10, 12, 100, 0, 3, "heavy", 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0),
+        16 => ("adv.chitinGauntlets", "Chitin Gauntlets", "chitin_gauntlets", "gloves", "", 11, 12, 100, 0, 3, "medium", 4, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        17 => ("adv.wargRiderBelt", "Warg Rider Belt", "warg_rider_belt", "belt", "", 3, 12, 100, 0, 3, "medium", 3, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0),
+        18 => ("adv.warlordsSignet", "Warlord's Signet", "warlords_signet", "ring", "", 4, 12, 100, 0, 3, "", 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10),
+        19 => ("adv.windcallersCharm", "Windcaller's Charm", "windcallers_charm", "charm", "", 12, 12, 100, 0, 3, "", 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0),
+        20 => ("wep.crawlerFangBlade", "Crawler Fang Blade", "crawler_fang_blade", "main_hand", "melee", 11, 16, 110, 30, 3, "", 16, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0),
+        21 => ("wep.harpyTalonBow", "Harpy Talon Bow", "harpy_talon_bow", "main_hand", "ranged", 12, 16, 110, 30, 3, "", 0, 0, 0, 2, 0, 14, 0, 0, 0, 0, 0),
+        22 => ("wep.faeCrystalStaff", "Fae Crystal Staff", "fae_crystal_staff", "main_hand", "magic", 7, 16, 110, 30, 3, "", 0, 0, 0, 0, 0, 0, 21, 0, 0, 0, 0),
+        23 => ("adv.deathKnightsRing", "Death Knight's Ring", "death_knights_ring", "ring", "", 13, 20, 120, 0, 4, "", 5, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0),
+        24 => ("adv.hydraScaleShield", "Hydra Scale Shield", "hydra_scale_shield", "off_hand", "", 14, 20, 120, 0, 4, "heavy", 0, 8, 6, 0, 0, 0, 0, 0, 0, 0, 0),
+        25 => ("adv.covenAmulet", "Coven Amulet", "coven_amulet", "neck", "", 15, 20, 120, 0, 4, "", 0, 0, 0, 0, 0, 0, 6, 0, 0, 2, 0),
+        26 => ("adv.stormCrystalCharm", "Storm Crystal Charm", "storm_crystal_charm", "charm", "", 16, 20, 120, 0, 4, "", 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 15),
+        27 => ("adv.diamondGolemBelt", "Diamond Golem Belt", "diamond_golem_belt", "belt", "", 10, 20, 120, 0, 4, "heavy", 0, 8, 0, 0, 6, 0, 0, 0, 0, 0, 0),
+        28 => ("adv.goblinKingsCrown", "Goblin King's Crown", "goblin_kings_crown", "head", "", 9, 20, 120, 0, 4, "medium", 4, 0, 4, 0, 0, 0, 0, 0, 5, 0, 0),
+        29 => ("wep.hydraFangSabre", "Hydra Fang Sabre", "hydra_fang_sabre", "main_hand", "melee", 14, 25, 130, 40, 4, "", 24, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0),
+        30 => ("wep.wraithBow", "Wraith Bow", "wraith_bow", "main_hand", "ranged", 13, 25, 130, 40, 4, "", 0, 0, 0, 0, 0, 22, 4, 0, 0, 0, 0),
+        31 => ("wep.witchsSceptre", "Witch's Sceptre", "witchs_sceptre", "main_hand", "magic", 15, 25, 130, 40, 4, "", 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0),
+        32 => ("wep.lichStaff", "Lich Staff", "lich_staff", "main_hand", "magic", 13, 30, 150, 50, 5, "", 0, 0, 0, 0, 0, 0, 38, 0, 0, 0, 0),
+        33 => ("bossGear.wolfsbaneBlade", "Wolfsbane Blade", "wolfsbane_blade", "main_hand", "melee", 3, 8, 110, 0, 2, "", 13, 0, 0, 0, 0, 0, 0, 4, 0, 3, 0),
+        34 => ("bossGear.alphaPeltChest", "Alpha Pelt Chest", "alpha_pelt_chest", "chest", "", 3, 8, 120, 0, 2, "medium", 0, 7, 8, 3, 0, 0, 0, 0, 0, 0, 0),
+        35 => ("bossGear.spiritStaff", "Spirit Staff", "spirit_staff", "main_hand", "magic", 6, 16, 130, 0, 4, "", 0, 0, 0, 0, 0, 0, 24, 4, 0, 4, 0),
+        36 => ("bossGear.etherealRobes", "Ethereal Robes", "ethereal_robes", "chest", "", 6, 16, 140, 0, 4, "light", 0, 0, 12, 4, 12, 0, 3, 0, 0, 0, 0),
+        _ => return None,
+    };
+    Some(Piece { id, key, name, icon, slot, skill, family, required, durability, price, tier, weight_class, attack, armour, health, dodge, magic_defence, ranged_power, magic_power, accuracy, luck, crit_chance_percent, crit_damage_percent })
+}
+
+#[total]
+pub fn gem_pool(id: u32) -> (u32, [u32; 3])
+    ensures bound { result.0 ≤ 3 }
+    ensures outside { 11 ≤ id → result.0 ≡ 0 }
+{
+    match id {
+        0 => (0, [0, 0, 0]),
+        1 => (3, [0, 2, 1]),
+        2 => (3, [3, 7, 11]),
+        3 => (3, [3, 7, 11]),
+        4 => (2, [8, 12, 0]),
+        5 => (2, [4, 8, 0]),
+        6 => (3, [4, 8, 12]),
+        7 => (0, [0, 0, 0]),
+        8 => (3, [5, 9, 13]),
+        9 => (3, [5, 9, 13]),
+        10 => (3, [6, 10, 14]),
+        _ => (0, [0; 3]),
+    }
+}
+
+#[total]
+pub fn family_pool(id: u32) -> (u32, [u32; 4])
+    ensures bound { result.0 ≤ 4 }
+    ensures outside { 19 ≤ id → result.0 ≡ 0 }
+{
+    match id {
+        0 => (1, [1, 0, 0, 0]),
+        1 => (1, [2, 0, 0, 0]),
+        2 => (2, [3, 4, 0, 0]),
+        3 => (4, [5, 17, 33, 34]),
+        4 => (2, [6, 18, 0, 0]),
+        5 => (2, [7, 14, 0, 0]),
+        6 => (3, [12, 35, 36, 0]),
+        7 => (2, [13, 22, 0, 0]),
+        8 => (2, [8, 10, 0, 0]),
+        9 => (3, [9, 11, 28, 0]),
+        10 => (2, [15, 27, 0, 0]),
+        11 => (2, [16, 20, 0, 0]),
+        12 => (2, [19, 21, 0, 0]),
+        13 => (3, [23, 30, 32, 0]),
+        14 => (2, [24, 29, 0, 0]),
+        15 => (2, [25, 31, 0, 0]),
+        16 => (1, [26, 0, 0, 0]),
+        17 => (0, [0, 0, 0, 0]),
+        18 => (0, [0, 0, 0, 0]),
+        _ => (0, [0; 4]),
+    }
+}
+
+#[total]
+pub fn fallback_pool(id: u32) -> (u32, [u32; 8])
+    ensures bound { result.0 ≤ 8 }
+    ensures outside { 11 ≤ id → result.0 ≡ 0 }
+{
+    match id {
+        0 => (0, [0, 0, 0, 0, 0, 0, 0, 0]),
+        1 => (4, [1, 2, 3, 4, 0, 0, 0, 0]),
+        2 => (8, [5, 6, 7, 14, 17, 18, 33, 34]),
+        3 => (6, [1, 8, 9, 10, 11, 28, 0, 0]),
+        4 => (7, [7, 12, 13, 14, 22, 35, 36, 0]),
+        5 => (7, [9, 11, 15, 16, 20, 27, 28, 0]),
+        6 => (8, [5, 6, 17, 18, 19, 21, 33, 34]),
+        7 => (0, [0, 0, 0, 0, 0, 0, 0, 0]),
+        8 => (7, [23, 24, 25, 29, 30, 31, 32, 0]),
+        9 => (6, [9, 11, 15, 26, 27, 28, 0, 0]),
+        10 => (3, [23, 30, 32, 0, 0, 0, 0, 0]),
+        _ => (0, [0; 8]),
+    }
+}

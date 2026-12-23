@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "relics",
+    deps = [
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "//spawns:spawns",
+        "@rattle//library/std",
+    ],
+    test_deps = [
+        "//realm/dens:dens",
+        "//realm/finds:finds",
+        "//realm/kit:kit",
+    ],
+)
+
+rattle_test(
+    name = "relics_test",
+    size = "small",
+    crate = ":relics",
+)
