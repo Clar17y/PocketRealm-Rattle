@@ -3,7 +3,7 @@
 Reference hashes came from Node 24 with the pinned 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31
 Git objects. To reproduce, from realm/checks feed the prefix of vault-world.mjs
 before 'const four = await campaign' plus these lines to
-node --input-type=module - --game ../../../turns-lab
+node --input-type=module - --game ../../game
 
     const den = wolves(0);
     for (const slot of den.slots) slot[2] = 1;

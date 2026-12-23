@@ -141,6 +141,14 @@ fn rotation(id: u32, family: u32, prefix: u32, role: u32, magic: u32) -> (u32, u
     if magic == 1 { (WEAKEN, LANCE) } else { (ENRAGE, CRUSH) }
 }
 
+/// The room preview and the resolver must use the same rounding order.
+#[total]
+pub fn opponent(m: &roster::Mob, prefix: u32, role: u32) -> prefixes::Stats {
+    let base = prefixes::apply(prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
+        m.evasion, m.low, m.high, m.xp, if m.magic { 1 } else { 0 });
+    promote(base, role)
+}
+
 #[total]
 fn prepare(
     party: &[dens::Slot], zone: u32, family: u32, avoid: u32,
@@ -161,10 +169,7 @@ fn prepare(
                 None => return false,
             };
             if m.zone != zone || m.family != family { return false; }
-            let magic = if m.magic { 1 } else { 0 };
-            let base = prefixes::apply(slot.prefix, m.hp, m.accuracy, m.defence,
-                m.magic_defence, m.evasion, m.low, m.high, m.xp, magic);
-            let stats = promote(base, slot.role);
+            let stats = opponent(&m, slot.prefix, slot.role);
             let (setup, special) = rotation(slot.mob, family, slot.prefix, slot.role, stats.magic);
             *hp = stats.hp;
             *xp = stats.xp;
