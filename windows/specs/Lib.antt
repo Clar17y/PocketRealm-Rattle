@@ -1,0 +1,65 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+use Rattle.progression.specs as P
+
+abbrev pub per_day : ℕ
+per_day = 24 / 12
+
+abbrev pub limit : ℕ → ℕ
+limit k = (cond (eqb k 0) 14000 20000) / per_day
+
+abbrev pub Window : Type 0
+Window = ℕ × ℕ
+
+abbrev pub State : Type 0
+State = Window × Window × ℕ
+
+abbrev pub Event : Type 0
+Event = ℕ × ℕ × ℕ
+
+abbrev pub Config : Type 0
+Config = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Credit : Type 0
+Credit = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float
+
+abbrev pub spent : ℕ → ℕ
+spent uses = cond (ltb 0 uses) 1 0
+
+abbrev pub anchor : ℕ → ℕ → ℕ → ℕ
+anchor previous now reset = cond (ltb 0 reset) now previous
+
+abbrev pub earn : ℕ → ℕ → ℕ → Float × ℕ
+earn current cap raw =
+    let factor = P.efficiency current cap in
+    cond (ltb current cap) (factor, P.gain raw factor) (P.fp 0, 0)
+
+abbrev pub credit : ℕ → ℕ → ℕ → ℕ → Window → ℕ → ℕ → Credit
+credit category guild shop uses window now raw =
+    let cap = limit category in
+    let reset = P.reset window.0 now in
+    let current = P.active window.1 reset in
+    let earned = earn current cap raw in
+    let post = current + earned.1 in
+    let boosted = P.boosted earned.1 guild (cond (ltb 0 uses) shop 0) in
+    (reset, anchor window.0 now reset, post, earned.1, boosted, P.character boosted,
+        P.capped post cap, spent uses, uses - 1, earned.0)
+
+abbrev pub step : Config → State → Event → State × Credit
+step c s e =
+    let first = eqb e.0 0 in
+    let k = cond first c.0 c.1 in
+    let prev = cond first s.0 s.1 in
+    let row = credit k c.2 c.3 s.2 prev e.1 e.2 in
+    let next = (row.1, row.2) in
+    ((cond first next s.0, cond first s.1 next, row.8), row)
+
+abbrev pub grants : Config → State → List Event → State × List Credit
+grants _ s [] = (s, [])
+grants c s (e ∷ rest) =
+    let a = step c s e in
+    let b = grants c a.0 rest in
+    (b.0, a.1 ∷ b.1)
