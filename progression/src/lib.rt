@@ -1,0 +1,271 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Grant {
+    pub cap: u32,
+    pub index: u32,
+    pub reset: u32,
+    pub efficiency: MaybeNan<f64>,
+    pub base_gain: u32,
+    pub base_level: u32,
+    pub window_after: u64,
+    pub at_cap: u32,
+    pub boosted: u32,
+    pub skill_after: u64,
+    pub level: u32,
+    pub skill_points: u32,
+    pub character_gain: u32,
+    pub character_after: u64,
+    pub character_level: u32,
+    pub points_after: u64,
+}
+
+#[total]
+pub fn threshold(level: u32) -> u32
+    requires level_bound { level ≤ 100 }
+    ensures exact { result ≡ specs.threshold level }
+    ensures bound { result ≤ 1000000 }
+{
+    if level < 2 {
+        0
+    } else {
+        let scaled: u32 = 10 * level;
+        let factor: u32 = if 100 < scaled { 100 } else { scaled };
+        prove! { level * level ≤ 10000 };
+        let sq: u32 = level * level;
+        prove! { factor * sq ≤ 1000000 };
+        factor * sq
+    }
+}
+
+#[total]
+pub fn level_from_xp(total: u64) -> u32
+    ensures level { specs.Level total result }
+{
+    let mut level: u32 = 1;
+    while level < 100 {
+        let next: u64 = threshold(level + 1) as u64;
+        if total < next {
+            break;
+        }
+        level += 1;
+    }
+    level
+}
+
+#[total]
+pub fn gap(total: u64, level: u32) -> u32
+    requires level_bounds { (1 ≤ level) × (level ≤ 100) }
+    ensures exact { result ≡ specs.gap total level }
+    ensures bound { result ≤ 1000000 }
+{
+    if level < 100 {
+        let next: u64 = threshold(level + 1) as u64;
+        if total < next {
+            (next - total) as u32
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_cap(category: u32) -> u32
+    ensures exact { result ≡ specs.cap category }
+{
+    if category < 1 { 7000 } else { 10000 }
+}
+
+#[total]
+fn compute_index(hour: u32) -> u32
+    requires hour_bound { hour ≤ 23 }
+    ensures exact { result ≡ specs.index hour }
+{
+    hour / 12
+}
+
+#[total]
+fn compute_reset(last: u64, now: u64) -> u32
+    ensures exact { result ≡ specs.reset last now }
+{
+    if now < last {
+        0
+    } else if now - last < 43_200_000 {
+        0
+    } else {
+        1
+    }
+}
+
+#[total]
+fn compute_active(window: u32, reset: u32) -> u32
+    ensures exact { result ≡ specs.active window reset }
+{
+    if 0 < reset { 0 } else { window }
+}
+
+#[total]
+fn compute_efficiency(window: u32, limit: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.efficiency window limit }
+{
+    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
+    if window < limit {
+        let win_f: MaybeNan<f64> = FloatCast::cast(window);
+        let limit_f: MaybeNan<f64> = FloatCast::cast(limit);
+        let r: MaybeNan<f64> = win_f / limit_f;
+        let one: MaybeNan<f64> = FloatCast::cast(1u32);
+        zero.max(one - r * r)
+    } else {
+        zero
+    }
+}
+
+#[total]
+fn compute_gain(raw: u32, factor: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.gain raw factor }
+{
+    let raw_f: MaybeNan<f64> = FloatCast::cast(raw);
+    let scaled: MaybeNan<f64> = raw_f * factor;
+    let rounded: MaybeNan<f64> = scaled.round();
+    FloatCast::cast(rounded)
+}
+
+#[total]
+fn compute_capped(total: u64, limit: u32) -> u32
+    ensures exact { result ≡ specs.capped total limit }
+{
+    if total < (limit as u64) { 0 } else { 1 }
+}
+
+#[total]
+fn compute_boosted(base: u32, guild: u32, shop: u32) -> u32
+    requires guild_bound { guild ≤ 100 }
+    requires shop_bound { shop ≤ 100 }
+    ensures exact { result ≡ specs.boosted base guild shop }
+{
+    if 0 < guild + shop {
+        let hundred: MaybeNan<f64> = FloatCast::cast(100u32);
+        let guild_f: MaybeNan<f64> = FloatCast::cast(guild);
+        let shop_f: MaybeNan<f64> = FloatCast::cast(shop);
+        let guild_r: MaybeNan<f64> = guild_f / hundred;
+        let shop_r: MaybeNan<f64> = shop_f / hundred;
+        let one: MaybeNan<f64> = FloatCast::cast(1u32);
+        let two: MaybeNan<f64> = FloatCast::cast(2u32);
+        let half: MaybeNan<f64> = one / two;
+        let bonus: MaybeNan<f64> = (guild_r + shop_r).min(half);
+        let base_f: MaybeNan<f64> = FloatCast::cast(base);
+        FloatCast::cast(base_f * (one + bonus))
+    } else {
+        base
+    }
+}
+
+#[total]
+fn compute_character(boosted_xp: u32) -> u32
+    ensures exact { result ≡ specs.character boosted_xp }
+{
+    let boosted_f: MaybeNan<f64> = FloatCast::cast(boosted_xp);
+    let three: MaybeNan<f64> = FloatCast::cast(3u32);
+    let ten: MaybeNan<f64> = FloatCast::cast(10u32);
+    let factor: MaybeNan<f64> = three / ten;
+    FloatCast::cast(boosted_f * factor)
+}
+
+#[total]
+fn level_increase(after: u32, before: u32) -> u32
+    ensures exact { result ≡ after - before }
+{
+    if before < after { after - before } else { 0 }
+}
+
+#[total]
+pub fn grant(
+    category: u32,
+    skill_xp: u32,
+    skill_level: u32,
+    window: u32,
+    raw: u32,
+    guild: u32,
+    shop: u32,
+    character_xp: u32,
+    character_level: u32,
+    points: u32,
+    last: u64,
+    now: u64,
+    hour: u32,
+) -> Grant
+    requires category_bounds { category ≤ 3 }
+    requires skill_xp_bounds { skill_xp ≤ 1000000000 }
+    requires skill_level_bounds { (1 ≤ skill_level) × (skill_level ≤ 100) }
+    requires window_bounds { window ≤ 1000000000 }
+    requires raw_bounds { raw ≤ 1000000000 }
+    requires guild_bounds { guild ≤ 100 }
+    requires shop_bounds { shop ≤ 100 }
+    requires character_xp_bounds { character_xp ≤ 1000000000 }
+    requires character_level_bounds { (1 ≤ character_level) × (character_level ≤ 100) }
+    requires points_bounds { points ≤ 1000000000 }
+    requires last_bounds { last ≤ 31536000999 }
+    requires now_bounds { now ≤ 31536000999 }
+    requires hour_bounds { hour ≤ 23 }
+    ensures cap { result.cap ≡ specs.cap category }
+    ensures index { result.index ≡ specs.index hour }
+    ensures reset { result.reset ≡ specs.reset last now }
+    ensures efficiency { result.efficiency ≡ specs.efficiency (specs.active window result.reset) result.cap }
+    ensures base_gain { result.base_gain ≡ specs.gain raw result.efficiency }
+    ensures base_level { specs.Level (skill_xp + result.base_gain) result.base_level }
+    ensures window_after { result.window_after ≡ specs.active window result.reset + result.base_gain }
+    ensures at_cap { result.at_cap ≡ specs.capped result.window_after result.cap }
+    ensures boosted { result.boosted ≡ specs.boosted result.base_gain guild shop }
+    ensures skill_after { result.skill_after ≡ skill_xp + result.boosted }
+    ensures level { specs.Level result.skill_after result.level }
+    ensures skill_points { result.skill_points ≡ result.level - skill_level }
+    ensures character_gain { result.character_gain ≡ specs.character result.boosted }
+    ensures character_after { result.character_after ≡ character_xp + result.character_gain }
+    ensures character_level { specs.Level result.character_after result.character_level }
+    ensures points_after { result.points_after ≡ points + (result.character_level - character_level) }
+{
+    let cap = compute_cap(category);
+    let index = compute_index(hour);
+    let reset = compute_reset(last, now);
+    let active = compute_active(window, reset);
+    let efficiency = compute_efficiency(active, cap);
+    let base_gain = compute_gain(raw, efficiency);
+    let base_total: u64 = (skill_xp as u64) + (base_gain as u64);
+    let base_level = level_from_xp(base_total);
+    let window_after: u64 = (active as u64) + (base_gain as u64);
+    let at_cap = compute_capped(window_after, cap);
+    let boosted = compute_boosted(base_gain, guild, shop);
+    let skill_after: u64 = (skill_xp as u64) + (boosted as u64);
+    let level = level_from_xp(skill_after);
+    let skill_points = level_increase(level, skill_level);
+    let character_gain = compute_character(boosted);
+    let character_after: u64 = (character_xp as u64) + (character_gain as u64);
+    let next_character_level = level_from_xp(character_after);
+    let attribute_gain = level_increase(next_character_level, character_level);
+    let points_after: u64 = (points as u64) + (attribute_gain as u64);
+
+    Grant {
+        cap,
+        index,
+        reset,
+        efficiency,
+        base_gain,
+        base_level,
+        window_after,
+        at_cap,
+        boosted,
+        skill_after,
+        level,
+        skill_points,
+        character_gain,
+        character_after,
+        character_level: next_character_level,
+        points_after,
+    }
+}

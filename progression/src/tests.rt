@@ -1,0 +1,570 @@
+use super::{gap, grant, level_from_xp, threshold, Grant};
+
+fn assert_grant(
+    g: &Grant,
+    cap: u32,
+    index: u32,
+    reset: u32,
+    eff_bits: u64,
+    base_gain: u32,
+    base_level: u32,
+    window_after: u64,
+    at_cap: u32,
+    boosted: u32,
+    skill_after: u64,
+    level: u32,
+    skill_points: u32,
+    character_gain: u32,
+    character_after: u64,
+    character_level: u32,
+    points_after: u64,
+) {
+    assert_eq!(g.cap, cap);
+    assert_eq!(g.index, index);
+    assert_eq!(g.reset, reset);
+    assert_eq!(g.efficiency.to_bits(), eff_bits);
+    assert_eq!(g.base_gain, base_gain);
+    assert_eq!(g.base_level, base_level);
+    assert_eq!(g.window_after, window_after);
+    assert_eq!(g.at_cap, at_cap);
+    assert_eq!(g.boosted, boosted);
+    assert_eq!(g.skill_after, skill_after);
+    assert_eq!(g.level, level);
+    assert_eq!(g.skill_points, skill_points);
+    assert_eq!(g.character_gain, character_gain);
+    assert_eq!(g.character_after, character_after);
+    assert_eq!(g.character_level, character_level);
+    assert_eq!(g.points_after, points_after);
+}
+
+fn check_level_brackets(level: u32)
+    requires { (2 ≤ level) × (level ≤ 100) }
+{
+    let t: u64 = threshold(level) as u64;
+    let factor: u64 = if level < 10 { (10 * level) as u64 } else { 100 };
+    let lv: u64 = level as u64;
+    prove! { lv * lv ≤ 10000 };
+    let sq: u64 = lv * lv;
+    prove! { factor * sq ≤ 1000000 };
+    let expected: u64 = factor * sq;
+    assert_eq!(t, expected);
+    assert!(t >= 80);
+
+    // Below, at, and above this level's threshold.
+    assert_eq!(level_from_xp(t - 1), level - 1);
+    assert_eq!(level_from_xp(t), level);
+    assert_eq!(level_from_xp(t + 1), level);
+
+    // Gap relative to previous level saturates cleanly at the threshold.
+    assert_eq!(gap(t - 1, level - 1), 1);
+    assert_eq!(gap(t, level - 1), 0);
+    assert_eq!(gap(t + 1, level - 1), 0);
+
+    if level < 100 {
+        let next: u64 = threshold(level + 1) as u64;
+        assert!(t < next);
+        assert_eq!(gap(t, level), (next - t) as u32);
+        assert_eq!(gap(next - 1, level), 1);
+        assert_eq!(gap(next, level), 0);
+        check_level_brackets(level + 1);
+    } else {
+        assert_eq!(gap(0, 100), 0);
+        assert_eq!(gap(t - 1, 100), 0);
+        assert_eq!(gap(t, 100), 0);
+        assert_eq!(gap(t + 1, 100), 0);
+        assert_eq!(gap(u64::MAX, 100), 0);
+    }
+}
+
+#[test]
+fn thresholds_and_full_curve_brackets() {
+    // Low levels, 9/10 factor transition, and 99/100 max-level transition.
+    assert_eq!(threshold(0), 0);
+    assert_eq!(threshold(1), 0);
+    assert_eq!(threshold(2), 80);
+    assert_eq!(threshold(3), 270);
+    assert_eq!(threshold(9), 7_290);
+    assert_eq!(threshold(10), 10_000);
+    assert_eq!(threshold(11), 12_100);
+    assert_eq!(threshold(99), 980_100);
+    assert_eq!(threshold(100), 1_000_000);
+
+    // Level 1 and gap boundaries.
+    assert_eq!(level_from_xp(0), 1);
+    assert_eq!(level_from_xp(1), 1);
+    assert_eq!(level_from_xp(79), 1);
+    assert_eq!(level_from_xp(80), 2);
+    assert_eq!(gap(0, 1), 80);
+    assert_eq!(gap(79, 1), 1);
+    assert_eq!(gap(80, 1), 0);
+    assert_eq!(gap(500, 1), 0);
+
+    // Verify every single threshold 2..=100 from below, at, and above.
+    check_level_brackets(2);
+
+    // High XP totals stay at level 100 with zero gap.
+    assert_eq!(level_from_xp(1_000_000_000), 100);
+    assert_eq!(level_from_xp(5_000_000_000), 100);
+    assert_eq!(level_from_xp(u64::MAX), 100);
+    assert_eq!(gap(1_000_000_000, 100), 0);
+    assert_eq!(gap(u64::MAX, 100), 0);
+}
+
+#[test]
+fn categories_hours_and_reset_boundaries() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+
+    // Combat cap 7000; gathering/processing/crafting cap 10000; hours 0/11 -> 0, 12/23 -> 1.
+    let c0 = grant(0, 0, 1, 0, 10, 0, 0, 0, 1, 0, 1000, 1000, 0);
+    assert_grant(&c0, 7000, 0, 0, one_bits, 10, 1, 10, 0, 10, 10, 1, 0, 3, 3, 1, 0);
+
+    let c1 = grant(1, 0, 1, 0, 10, 0, 0, 0, 1, 0, 1000, 1000, 11);
+    assert_grant(&c1, 10000, 0, 0, one_bits, 10, 1, 10, 0, 10, 10, 1, 0, 3, 3, 1, 0);
+
+    let c2 = grant(2, 0, 1, 0, 10, 0, 0, 0, 1, 0, 1000, 1000, 12);
+    assert_grant(&c2, 10000, 1, 0, one_bits, 10, 1, 10, 0, 10, 10, 1, 0, 3, 3, 1, 0);
+
+    let c3 = grant(3, 0, 1, 0, 10, 0, 0, 0, 1, 0, 1000, 1000, 23);
+    assert_grant(&c3, 10000, 1, 0, one_bits, 10, 1, 10, 0, 10, 10, 1, 0, 3, 3, 1, 0);
+
+    // 43,199,999 ms elapsed does NOT reset even when local hour is 23 (index 1).
+    let before_reset = grant(0, 0, 1, 7000, 100, 0, 0, 0, 1, 0, 1_000, 43_200_999, 23);
+    assert_grant(&before_reset, 7000, 1, 0, zero_bits, 0, 1, 7000, 1, 0, 0, 1, 0, 0, 0, 1, 0);
+
+    // 43,200,000 ms elapsed DOES reset even when local hour is 0 (index 0).
+    let at_reset = grant(0, 0, 1, 7000, 100, 0, 0, 0, 1, 0, 1_000, 43_201_000, 0);
+    assert_grant(&at_reset, 7000, 0, 1, one_bits, 100, 2, 100, 0, 100, 100, 2, 1, 30, 30, 1, 0);
+
+    // Backwards clock does NOT reset (including extreme timestamp reversal).
+    let back_small = grant(1, 0, 1, 10000, 100, 0, 0, 0, 1, 0, 50_000_000, 1_000_000, 12);
+    assert_grant(&back_small, 10000, 1, 0, zero_bits, 0, 1, 10000, 1, 0, 0, 1, 0, 0, 0, 1, 0);
+
+    let back_extreme = grant(0, 0, 1, 7000, 100, 0, 0, 0, 1, 0, 31_536_000_999, 0, 0);
+    assert_grant(&back_extreme, 7000, 0, 0, zero_bits, 0, 1, 7000, 1, 0, 0, 1, 0, 0, 0, 1, 0);
+}
+
+#[test]
+fn efficiency_half_ties_and_cap_overshoot() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let three_quarter_bits: u64 = 0x3fe8_0000_0000_0000;
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+
+    // Half-window -> exact efficiency 0.75. Positive half ties round UP (away from zero).
+    // 2 * 0.75 = 1.5 -> 2; 6 * 0.75 = 4.5 -> 5 (distinguishes ties_away from ties_even); 14 * 0.75 = 10.5 -> 11.
+    let tie_odd = grant(0, 0, 1, 3500, 2, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(&tie_odd, 7000, 0, 0, three_quarter_bits, 2, 1, 3502, 0, 2, 2, 1, 0, 0, 0, 1, 0);
+
+    let tie_even = grant(1, 0, 1, 5000, 6, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(&tie_even, 10000, 0, 0, three_quarter_bits, 5, 1, 5005, 0, 5, 5, 1, 0, 1, 1, 1, 0);
+
+    let tie_ten = grant(2, 0, 1, 5000, 14, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(&tie_ten, 10000, 0, 0, three_quarter_bits, 11, 1, 5011, 0, 11, 11, 1, 0, 3, 3, 1, 0);
+
+    // Nontrivial binary64 efficiency bits: window=1234, cap=7000.
+    let non_dyadic = grant(0, 0, 1, 1234, 1000, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(
+        &non_dyadic,
+        7000,
+        0,
+        0,
+        0x3fef_016b_88ed_da56,
+        969,
+        4,
+        2203,
+        0,
+        969,
+        969,
+        4,
+        3,
+        290,
+        290,
+        3,
+        2,
+    );
+
+    // Just below cap: small raw rounds to 0 (still below cap), larger raw crosses cap unclamped.
+    let near_zero = grant(0, 0, 1, 6999, 1000, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(
+        &near_zero,
+        7000,
+        0,
+        0,
+        0x3f32_b925_dc5a_0800,
+        0,
+        1,
+        6999,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+    );
+
+    let near_cross = grant(0, 0, 1, 6999, 10000, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(
+        &near_cross,
+        7000,
+        0,
+        0,
+        0x3f32_b925_dc5a_0800,
+        3,
+        1,
+        7002,
+        1,
+        3,
+        3,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+    );
+
+    // Already above cap without reset stays unclamped at zero efficiency.
+    let already_over = grant(0, 100, 2, 50_000, 500, 50, 50, 100, 2, 5, 0, 100, 6);
+    assert_grant(&already_over, 7000, 0, 0, zero_bits, 0, 2, 50_000, 1, 0, 100, 2, 0, 0, 100, 2, 5);
+
+    // Single grant overshooting cap does NOT clamp window_after.
+    let single_overshoot = grant(0, 0, 1, 0, 20_000, 0, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(
+        &single_overshoot,
+        7000,
+        0,
+        0,
+        one_bits,
+        20_000,
+        14,
+        20_000,
+        1,
+        20_000,
+        20_000,
+        14,
+        13,
+        6_000,
+        6_000,
+        8,
+        7,
+    );
+}
+
+#[test]
+fn boost_clipping_binary64_and_boost_only_level_up() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+
+    // Binary64 rounding sensitivity in boost: 100 * (1 + 13/100) floors to 112, 100 * (1 + 15/100) floors to 114.
+    let b13 = grant(1, 0, 1, 0, 100, 0, 13, 0, 1, 0, 0, 0, 0);
+    assert_grant(&b13, 10000, 0, 0, one_bits, 100, 2, 100, 0, 112, 112, 2, 1, 33, 33, 1, 0);
+
+    let b15 = grant(1, 0, 1, 0, 100, 0, 15, 0, 1, 0, 0, 0, 0);
+    assert_grant(&b15, 10000, 0, 0, one_bits, 100, 2, 100, 0, 114, 114, 2, 1, 34, 34, 1, 0);
+
+    // 50% boost clipping: 30+20, 40+30, and 100+100 all clip to 0.5.
+    let exact50 = grant(2, 0, 1, 0, 100, 30, 20, 0, 1, 0, 0, 0, 0);
+    assert_grant(&exact50, 10000, 0, 0, one_bits, 100, 2, 100, 0, 150, 150, 2, 1, 45, 45, 1, 0);
+
+    let clip70 = grant(2, 0, 1, 0, 100, 40, 30, 0, 1, 0, 0, 0, 0);
+    assert_grant(&clip70, 10000, 0, 0, one_bits, 100, 2, 100, 0, 150, 150, 2, 1, 45, 45, 1, 0);
+
+    let clip200 = grant(2, 0, 1, 0, 100, 100, 100, 0, 1, 0, 0, 0, 0);
+    assert_grant(&clip200, 10000, 0, 0, one_bits, 100, 2, 100, 0, 150, 150, 2, 1, 45, 45, 1, 0);
+
+    // Boost floors (does not round): 3 * 1.5 = 4.5 -> 4.
+    let floor_half = grant(3, 0, 1, 0, 3, 50, 0, 0, 1, 0, 0, 0, 0);
+    assert_grant(&floor_half, 10000, 0, 0, one_bits, 3, 1, 3, 0, 4, 4, 1, 0, 1, 1, 1, 0);
+
+    // Boost-only level transition: base_level stays 1 (xp=60 < 80), boosted level becomes 2 (xp=90 >= 80).
+    let boost_only = grant(0, 0, 1, 0, 60, 50, 0, 0, 1, 10, 0, 0, 0);
+    assert_grant(&boost_only, 7000, 0, 0, one_bits, 60, 1, 60, 0, 90, 90, 2, 1, 27, 27, 1, 10);
+
+    // Boost-only transition near 9/10 threshold (10_000): base_total=9_999 (L9), skill_after=10_050 (L10).
+    let boost_10 = grant(1, 9_899, 9, 0, 100, 50, 10, 7_280, 9, 4, 0, 0, 15);
+    assert_grant(
+        &boost_10,
+        10000,
+        1,
+        0,
+        one_bits,
+        100,
+        9,
+        100,
+        0,
+        150,
+        10_049,
+        10,
+        1,
+        45,
+        7_325,
+        9,
+        4,
+    );
+}
+
+#[test]
+fn inconsistent_stored_levels_and_nonnegative_points() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+
+    // Stored skill_level=50 and character_level=80 far above actual totals: levels drop without deducting points.
+    let high_stored = grant(0, 0, 50, 0, 100, 0, 0, 0, 80, 12, 0, 0, 0);
+    assert_grant(&high_stored, 7000, 0, 0, one_bits, 100, 2, 100, 0, 100, 100, 2, 0, 30, 30, 1, 12);
+
+    // Stored levels far below actual totals still award catch-up points even when capped (0 XP gained).
+    let low_stored_capped = grant(0, 10_000, 1, 7000, 500, 20, 20, 7_290, 1, 5, 0, 1000, 0);
+    assert_grant(
+        &low_stored_capped,
+        7000,
+        0,
+        0,
+        zero_bits,
+        0,
+        10,
+        7000,
+        1,
+        0,
+        10_000,
+        10,
+        9,
+        0,
+        7_290,
+        9,
+        13,
+    );
+
+    // Multi-level jump from level 1 across many brackets in a single grant.
+    let multi = grant(1, 0, 1, 0, 10_000, 50, 0, 0, 1, 2, 0, 0, 5);
+    assert_grant(
+        &multi,
+        10000,
+        0,
+        0,
+        one_bits,
+        10_000,
+        10,
+        10_000,
+        1,
+        15_000,
+        15_000,
+        12,
+        11,
+        4_500,
+        4_500,
+        7,
+        8,
+    );
+}
+
+#[test]
+fn large_domain_extremes_and_u64_totals() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+
+    // Maximum allowed inputs with reset: totals exceed i32::MAX cleanly in u64.
+    let max_reset = grant(
+        3,
+        1_000_000_000,
+        1,
+        1_000_000_000,
+        1_000_000_000,
+        100,
+        100,
+        1_000_000_000,
+        1,
+        1_000_000_000,
+        0,
+        31_536_000_999,
+        23,
+    );
+    assert_grant(
+        &max_reset,
+        10000,
+        1,
+        1,
+        one_bits,
+        1_000_000_000,
+        100,
+        1_000_000_000,
+        1,
+        1_500_000_000,
+        2_500_000_000,
+        100,
+        99,
+        450_000_000,
+        1_450_000_000,
+        100,
+        1_000_000_099,
+    );
+
+    // Maximum window without reset: stays capped at 1,000,000,000 with zero gain.
+    let max_capped = grant(
+        0,
+        1_000_000_000,
+        100,
+        1_000_000_000,
+        1_000_000_000,
+        100,
+        100,
+        1_000_000_000,
+        100,
+        1_000_000_000,
+        31_536_000_999,
+        31_536_000_999,
+        0,
+    );
+    assert_grant(
+        &max_capped,
+        7000,
+        0,
+        0,
+        zero_bits,
+        0,
+        100,
+        1_000_000_000,
+        1,
+        0,
+        1_000_000_000,
+        100,
+        0,
+        0,
+        1_000_000_000,
+        100,
+        1_000_000_000,
+    );
+}
+
+#[test]
+fn coupled_progression_sequence() {
+    let one_bits: u64 = 0x3ff0_0000_0000_0000;
+    let three_quarter_bits: u64 = 0x3fe8_0000_0000_0000;
+    let zero_bits: u64 = 0x0000_0000_0000_0000;
+
+    // Step 1: Combat grant from 0 window at t=1000, boost-only jump from level 1 to level 2.
+    let s1 = grant(0, 0, 1, 0, 60, 50, 0, 60, 1, 0, 1_000, 1_000, 10);
+    assert_grant(&s1, 7000, 0, 0, one_bits, 60, 1, 60, 0, 90, 90, 2, 1, 27, 87, 2, 1);
+    assert!(s1.points_after == 1);
+
+    // Step 2: Advance to mid-window (3500) near 9->10 threshold and cross window cap unclamped.
+    let s2 = grant(
+        0,
+        7_000,
+        8,
+        3_500,
+        5_000,
+        25,
+        25,
+        7_000,
+        8,
+        s1.points_after as u32,
+        1_000,
+        20_000_000,
+        11,
+    );
+    // eff = 0.75, base_gain = 3750, window_after = 7250 (at_cap=1), boosted = 5625,
+    // skill_after = 12625 (L11, base_total = 10750 -> L10), char_gain = 1687, char_after = 8687 (L9).
+    assert_grant(
+        &s2,
+        7000,
+        0,
+        0,
+        three_quarter_bits,
+        3_750,
+        10,
+        7_250,
+        1,
+        5_625,
+        12_625,
+        11,
+        3,
+        1_687,
+        8_687,
+        9,
+        2,
+    );
+    assert!(s2.skill_after == 12_625);
+    assert!(s2.window_after == 7_250);
+    assert!(s2.character_after == 8_687);
+    assert!(s2.points_after == 2);
+
+    // Step 3: 1 ms before rolling reset (elapsed = 43,199,999, hour = 12): still capped, zero gains.
+    let s3 = grant(
+        0,
+        s2.skill_after as u32,
+        s2.level,
+        s2.window_after as u32,
+        1_000,
+        50,
+        50,
+        s2.character_after as u32,
+        s2.character_level,
+        s2.points_after as u32,
+        1_000,
+        43_200_999,
+        12,
+    );
+    assert_grant(
+        &s3,
+        7000,
+        1,
+        0,
+        zero_bits,
+        0,
+        11,
+        7_250,
+        1,
+        0,
+        12_625,
+        11,
+        0,
+        0,
+        8_687,
+        9,
+        2,
+    );
+    assert!(s3.window_after == 7_250);
+    assert!(s3.points_after == 2);
+
+    // Step 4: Exact rolling reset boundary (elapsed = 43,200,000): window clears, full efficiency returns,
+    // crossing 99 -> 100 cleanly.
+    let s4 = grant(
+        0,
+        999_500,
+        99,
+        s3.window_after as u32,
+        400,
+        25,
+        25,
+        999_900,
+        99,
+        s3.points_after as u32,
+        1_000,
+        43_201_000,
+        13,
+    );
+    // reset=1 -> active=0, eff=1.0, base_gain=400 (base_total=999_900 -> base_level=99),
+    // boosted=600 (skill_after=1_000_100 -> level=100, skill_points=1),
+    // char_gain=180 (char_after=1_000_080 -> char_level=100, points_after=3).
+    assert_grant(
+        &s4,
+        7000,
+        1,
+        1,
+        one_bits,
+        400,
+        99,
+        400,
+        0,
+        600,
+        1_000_100,
+        100,
+        1,
+        180,
+        1_000_080,
+        100,
+        3,
+    );
+}
