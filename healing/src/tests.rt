@@ -1,0 +1,296 @@
+use super::{Actor, Credit, party};
+
+fn num(v: f64) -> support::F {
+    support::F::new(v)
+}
+
+fn actor(
+    hp: u32,
+    cap: u32,
+    supportive: u32,
+    kind: u32,
+    manual: usize,
+    flat: u32,
+    fraction: f64,
+    threat_exists: u32,
+    prior: u32,
+    old_target: usize,
+    old_gain: u32,
+    old_debit: u32,
+) -> Actor {
+    (
+        hp,
+        cap,
+        supportive,
+        kind,
+        manual,
+        flat,
+        num(fraction),
+        threat_exists,
+        prior,
+        old_target,
+        old_gain,
+        old_debit,
+    )
+}
+
+#[test]
+fn empty_party() {
+    let actors: [Actor; 0] = [];
+    let mut hp: [u32; 0] = [];
+    let mut credits: [Credit; 0] = [];
+    party(&actors, &mut hp, &mut credits);
+    assert_eq!(hp, []);
+    assert_eq!(credits, []);
+}
+
+#[test]
+fn skipped_and_self_heal_preserve_prior_data_on_dirty_buffers() {
+    // 1: dead caster (hp=0), supportive=1, kind=2 -> skipped, keeps old target=9, gain=7, debit=0, prior=42
+    // 2: non-supportive (supportive=0), kind=2 -> skipped, keeps old target=8, gain=0, debit=5, prior=19
+    // 3: unsupported kind=0 -> skipped, keeps old target=7, gain=11, debit=0, prior=3
+    // 4: unsupported kind=3 -> skipped, keeps old target=6, gain=0, debit=2, prior=100
+    // 5: live self-heal (kind=1) with positive gain: overwrites gain/debit, retains old target=55
+    // 6: live self-heal (kind=1) at full cap (zero gain): overwrites old gain=13/debit=0 to 0/0, retains old target=77
+    let actors = [
+        actor(0, 100, 1, 2, 2, 50, 0.5, 1, 42, 9, 7, 0),
+        actor(80, 100, 0, 2, 0, 50, 0.5, 1, 19, 8, 0, 5),
+        actor(70, 100, 1, 0, 0, 50, 0.5, 1, 3, 7, 11, 0),
+        actor(60, 100, 1, 3, 0, 50, 0.5, 0, 100, 6, 0, 2),
+        actor(40, 100, 1, 1, 2, 5, 0.3, 1, 10, 55, 99, 1),
+        actor(100, 100, 1, 1, 2, 20, 0.5, 1, 25, 77, 13, 0),
+    ];
+
+    // Pre-fill outputs with arbitrary dirty values.
+    let mut hp = [999u32, 888, 777, 666, 555, 444];
+    let mut credits: [Credit; 6] = [
+        (111, 222, 333, 444, 555),
+        (111, 222, 333, 444, 555),
+        (111, 222, 333, 444, 555),
+        (111, 222, 333, 444, 555),
+        (111, 222, 333, 444, 555),
+        (111, 222, 333, 444, 555),
+    ];
+
+    party(&actors, &mut hp, &mut credits);
+
+    assert_eq!(hp, [0, 80, 70, 60, 75, 100]);
+    assert_eq!(credits[0], (9, 7, 0, 42, 0));
+    assert_eq!(credits[1], (8, 0, 5, 19, 0));
+    assert_eq!(credits[2], (7, 11, 0, 3, 0));
+    assert_eq!(credits[3], (6, 0, 2, 100, 0));
+    // Actor 5: floor(0.3*100)+5 = 35 -> 40+35=75, threat 10+35=45, keeps old_target 55
+    assert_eq!(credits[4], (55, 35, 0, 45, 0));
+    // Actor 6: full cap -> gain 0, debit 0, threat 25, keeps old_target 77
+    assert_eq!(credits[5], (77, 0, 0, 25, 0));
+}
+
+#[test]
+fn coupled_order_newly_formed_tie_earlier_and_later_recipients_and_repeated_heals() {
+    // 4 participants demonstrating circularity between targets and later decisions:
+    // 1: HP 50/100, ally heal (no manual), flat 20, frac 0.0
+    //    Lowest other is 2 (HP 30 vs 3's 50 vs 4's 80) -> heals 2 from 30 to 50!
+    //    Now HP = [50, 50, 50, 80]: newly formed 3-way tie at 50!
+    // 2: HP 50/100 (after cast 1), ally heal (no manual), flat 15, frac 0.0
+    //    Skips self (2); tie between 1 (50) and 3 (50) -> picks FIRST position (1)!
+    //    Heals earlier participant 1 from 50 to 65! (1's final HP is NOT its turn-1 snapshot!)
+    //    Now HP = [65, 50, 50, 80].
+    // 3: HP 50/200, ally heal (no manual), flat 1, frac 0.1 -> floor(20.0)+1 = 21 (odd half-point!)
+    //    Skips self (3); lowest other is 2 (50 vs 1's 65 vs 4's 80) -> repeated heal on 2!
+    //    Heals 2 from 50 to 71! Now HP = [65, 71, 50, 80].
+    // 4: HP 80/100, ally heal (no manual), flat 30, frac 0.0
+    //    Skips self (4); lowest other is 3 (50) -> heals 3 from 50 to 80!
+    //    Final HP = [65, 71, 80, 80].
+    let actors = [
+        actor(50, 100, 1, 2, 0, 20, 0.0, 1, 5, 99, 1, 0),
+        actor(30, 100, 1, 2, 0, 15, 0.0, 1, 7, 88, 2, 0),
+        actor(50, 200, 1, 2, 0, 1, 0.1, 1, 3, 77, 3, 0),
+        actor(80, 100, 1, 2, 0, 30, 0.0, 1, 0, 66, 4, 0),
+    ];
+
+    let mut hp = [1u32, 2, 3, 4];
+    let mut credits = [(0usize, 0u32, 0u32, 0u64, 0u32); 4];
+
+    party(&actors, &mut hp, &mut credits);
+
+    assert_eq!(hp, [65, 71, 80, 80]);
+    assert_eq!(credits[0], (2, 20, 0, 25, 0));
+    assert_eq!(credits[1], (1, 15, 0, 22, 0));
+    assert_eq!(credits[2], (2, 21, 0, 24, 0));
+    assert_eq!(credits[3], (3, 30, 0, 30, 0));
+}
+
+#[test]
+fn manual_liveness_unknown_self_full_and_caster_alone_fallback() {
+    // Test 1: Single live participant casting ally heal with unknown manual (2 = len + 1) -> falls back to self (1) and records 1.
+    let solo = [actor(60, 100, 1, 2, 2, 10, 0.3, 1, 5, 9, 1, 0)];
+    let mut solo_hp = [12345u32];
+    let mut solo_cr = [(99usize, 99u32, 99u32, 99u64, 99u32)];
+    party(&solo, &mut solo_hp, &mut solo_cr);
+    assert_eq!(solo_hp, [100]);
+    assert_eq!(solo_cr, [(1, 40, 0, 45, 0)]);
+
+    // Test 2: Multi-party where all other allies are dead -> falls back to self and records self.
+    let all_others_dead = [
+        actor(0, 100, 1, 2, 0, 10, 0.0, 1, 1, 10, 2, 0),
+        actor(40, 100, 1, 2, 1, 25, 0.0, 1, 8, 20, 3, 0), // manual=1 is dead -> fallback scans -> none alive -> self (2)
+        actor(0, 100, 1, 2, 0, 10, 0.0, 1, 2, 30, 4, 0),
+    ];
+    let mut dead_hp = [7u32, 8, 9];
+    let mut dead_cr = [(0usize, 0u32, 0u32, 0u64, 0u32); 3];
+    party(&all_others_dead, &mut dead_hp, &mut dead_cr);
+    assert_eq!(dead_hp, [0, 65, 0]);
+    assert_eq!(dead_cr[0], (10, 2, 0, 1, 0));
+    assert_eq!(dead_cr[1], (2, 25, 0, 33, 0));
+    assert_eq!(dead_cr[2], (30, 4, 0, 2, 0));
+
+    // Test 3: Manual targeting cases:
+    // 1: dead (HP 0/100)
+    // 2: full HP (100/100), ally heal with manual=2 (self + full!): wins, recorded=2, gain=0, debit=0
+    // 3: HP 50/100, ally heal with manual=2 (full ally!): wins, recorded=2, gain=0, debit=0 (does NOT fall back to 4!)
+    // 4: HP 20/100, ally heal with manual=1 (dead!): falls back to lowest live other (3 at HP 50)
+    // 5: HP 80/100, ally heal with manual=6 (unknown = len + 1): falls back to lowest live other (4 at HP 20)
+    // 6: HP 90/100, supportive=2 (nonzero truthy), ally heal with manual=3 (already healed from 50->65 by actor 4!):
+    //    manual=3 is live at entry, and heals against CURRENT HP (65 -> 85), recording 3.
+    let actors = [
+        actor(0, 100, 1, 2, 2, 50, 0.0, 1, 10, 1, 1, 0),
+        actor(100, 100, 1, 2, 2, 50, 0.0, 1, 20, 99, 5, 0),
+        actor(50, 100, 1, 2, 2, 30, 0.0, 1, 30, 88, 6, 0),
+        actor(20, 100, 1, 2, 1, 15, 0.0, 1, 40, 77, 7, 0),
+        actor(80, 100, 1, 2, 7, 25, 0.0, 1, 50, 66, 8, 0),
+        actor(90, 100, 2, 2, 3, 20, 0.0, 1, 60, 55, 9, 0),
+    ];
+    let mut hp = [0u32; 6];
+    let mut credits = [(0usize, 0u32, 0u32, 0u64, 0u32); 6];
+    party(&actors, &mut hp, &mut credits);
+
+    assert_eq!(hp, [0, 100, 85, 45, 80, 90]);
+    assert_eq!(credits[0], (1, 1, 0, 10, 0));
+    assert_eq!(credits[1], (2, 0, 0, 20, 0));
+    assert_eq!(credits[2], (2, 0, 0, 30, 0));
+    assert_eq!(credits[3], (3, 15, 0, 55, 0));
+    assert_eq!(credits[4], (4, 25, 0, 75, 0));
+    assert_eq!(credits[5], (3, 20, 0, 80, 0));
+}
+
+#[test]
+fn overcap_signed_threat_missing_entry_half_points_and_zero_amounts() {
+    // 1: over-cap 150/100, ally heal manual=1, threat present prior=12 -> clamps to 100, debit=50, credited=0, below_zero=38
+    // 2: over-cap 130/100, self heal, threat present prior=80 -> clamps to 100, debit=30, credited=50, below_zero=0, keeps old_target=42
+    // 3: over-cap 125/100, ally heal manual=3, threat present prior=25 (exact tie!) -> clamps to 100, debit=25, credited=0, below_zero=0
+    // 4: over-cap 140/100, ally heal manual=4, threat MISSING (0), prior=99 -> clamps to 100, debit=40, credited=99, below_zero=0
+    // 5: HP 20/33 (caster cap 33), ally heal manual=5, flat=2, frac=0.3 -> floor(9.899999999999999)=9, requested=11 (odd half-points!), prior=7 -> HP=31, gain=11, credited=18
+    // 6: HP 10/100, ally heal manual=6, flat=0, frac=0.0 (zero amount), threat MISSING (0), prior=77 -> HP=10, gain=0, debit=0, recorded=6, credited=77
+    let actors = [
+        actor(150, 100, 1, 2, 1, 20, 0.3, 1, 12, 9, 1, 0),
+        actor(130, 100, 1, 1, 0, 10, 0.0, 1, 80, 42, 5, 0),
+        actor(125, 100, 1, 2, 3, 0, 0.0, 1, 25, 8, 2, 0),
+        actor(140, 100, 1, 2, 4, 5, 0.0, 0, 99, 7, 3, 0),
+        actor(20, 33, 1, 2, 5, 2, 0.3, 1, 7, 6, 4, 0),
+        actor(10, 100, 1, 2, 6, 0, 0.0, 0, 77, 5, 9, 0),
+    ];
+
+    let mut hp = [u32::MAX; 6];
+    let mut credits = [(999usize, 999u32, 999u32, 999u64, 999u32); 6];
+    party(&actors, &mut hp, &mut credits);
+
+    assert_eq!(hp, [100, 100, 100, 100, 31, 10]);
+    assert_eq!(credits[0], (1, 0, 50, 0, 38));
+    assert_eq!(credits[1], (42, 0, 30, 50, 0));
+    assert_eq!(credits[2], (3, 0, 25, 0, 0));
+    assert_eq!(credits[3], (4, 0, 40, 99, 0));
+    assert_eq!(credits[4], (5, 11, 0, 18, 0));
+    assert_eq!(credits[5], (6, 0, 0, 77, 0));
+}
+
+#[test]
+fn extreme_values_and_repeated_calls_on_same_buffers() {
+    // Extreme values: u32::MAX cap/flat/prior, 10.0 frac, over-cap u32::MAX -> cap 1, negative/NaN frac
+    let actors1 = [
+        actor(100, u32::MAX, 1, 2, 1, u32::MAX, 10.0, 1, u32::MAX, 0, 0, 0),
+        actor(u32::MAX, 1, 1, 2, 2, 1_000_000, 10.0, 1, 5, 0, 0, 0),
+        actor(10, 50, 1, 2, 3, 7, -2.5, 1, 3, 0, 0, 0),
+        actor(10, 50, 1, 2, 4, 7, f64::NAN, 1, 3, 0, 0, 0),
+        actor(1, 1_000_000, 1, 2, 5, 1_000_000, 0.3, 1, 1_000_000_000, 0, 0, 0),
+    ];
+
+    let mut hp = [0u32; 5];
+    let mut credits = [(0usize, 0u32, 0u32, 0u64, 0u32); 5];
+    party(&actors1, &mut hp, &mut credits);
+
+    assert_eq!(hp, [u32::MAX, 1, 17, 17, 1_000_000]);
+    assert_eq!(
+        credits[0],
+        (1, u32::MAX - 100, 0, (u32::MAX as u64) + ((u32::MAX - 100) as u64), 0)
+    );
+    assert_eq!(credits[1], (2, 0, u32::MAX - 1, 0, u32::MAX - 6));
+    assert_eq!(credits[2], (3, 7, 0, 10, 0));
+    assert_eq!(credits[3], (4, 7, 0, 10, 0));
+    assert_eq!(credits[4], (5, 999_999, 0, 1_000_999_999, 0));
+
+    // Second call reusing the exact same dirty hp and credits buffers with a completely different party.
+    let actors2 = [
+        actor(50, 100, 0, 2, 0, 10, 0.0, 1, 11, 3, 4, 0),
+        actor(40, 100, 1, 1, 0, 10, 0.0, 1, 22, 5, 6, 0),
+        actor(30, 100, 1, 2, 0, 10, 0.0, 1, 33, 7, 8, 0),
+        actor(20, 100, 1, 2, 1, 10, 0.0, 1, 44, 9, 0, 2),
+        actor(0, 100, 1, 2, 0, 10, 0.0, 1, 55, 11, 12, 0),
+    ];
+    party(&actors2, &mut hp, &mut credits);
+
+    // 1: skipped -> HP stays 50, credit=(3,4,0,11,0)
+    // 2: self heal +10 -> HP 50, credit=(5,10,0,32,0)
+    // 3: ally fallback -> lowest other is 4 (HP 20) -> 4 becomes 30, credit=(4,10,0,43,0)
+    // 4: ally manual=1 (alive at entry HP 50) -> 1 becomes 60, credit=(1,10,0,54,0)
+    // 5: dead -> skipped, credit=(11,12,0,55,0)
+    assert_eq!(hp, [60, 50, 30, 30, 0]);
+    assert_eq!(credits[0], (3, 4, 0, 11, 0));
+    assert_eq!(credits[1], (5, 10, 0, 32, 0));
+    assert_eq!(credits[2], (4, 10, 0, 43, 0));
+    assert_eq!(credits[3], (1, 10, 0, 54, 0));
+    assert_eq!(credits[4], (11, 12, 0, 55, 0));
+}
+
+#[test]
+fn max_party_4096_with_dirty_buffers_and_mixed_actions() {
+    let default_a = actor(150, 1000, 1, 2, 1, 1, 0.0, 1, 20, 44, 0, 3);
+    let mut actors: [Actor; 4096] = [default_a; 4096];
+    let mut hp: [u32; 4096] = [999_999; 4096];
+    let mut credits: [Credit; 4096] = [(999, 888, 777, 666, 555); 4096];
+
+    // Position 1 (i == 0): wounded tank HP 10/1000, skipped (supportive=0)
+    // Positions 2..4095: alternating self-heal (+5) at odd i and manual ally-heal targeting pos 1 (+1) at even i
+    // Position 4096 (i == 4095): ally-heal with fallback (manual=0), +10 -> scans all 4096 entries
+    actors[0] = actor(10, 1000, 0, 2, 0, 0, 0.0, 1, 5, 77, 8, 0);
+    let mut i: usize = 1;
+    while i < 4095 {
+        if i % 2 == 1 {
+            actors[i] = actor(100, 1000, 1, 1, 0, 5, 0.0, 1, 10, 33, 9, 0);
+        }
+        i += 1;
+    }
+    actors[4095] = actor(200, 1000, 1, 2, 0, 10, 0.0, 1, 100, 0, 0, 0);
+
+    party(&actors, &mut hp, &mut credits);
+
+    // Pos 1 starts at 10, receives +1 from every even i in 2..=4094 -> 2047 casts, clamps at cap 1000.
+    // Specifically: first 990 manual casts give gain=1 (10 -> 1000), remaining 1057 casts give gain=0!
+    // Pos 2 (i=1) is a self-heal: 100 -> 105. All odd i in 1..=4093 have HP 105, all even i in 2..=4094 have HP 150.
+    // So when pos 4096 scans for lowest live other, lowest is 105, first position is 2 (i=1)!
+    // Pos 4096 heals pos 2 from 105 to 115!
+    assert_eq!(hp[0], 1000);
+    assert_eq!(hp[1], 115);
+    assert_eq!(hp[2], 150);
+    assert_eq!(hp[3], 105);
+    assert_eq!(hp[4095], 200);
+
+    assert_eq!(credits[0], (77, 8, 0, 5, 0));
+    assert_eq!(credits[1], (33, 5, 0, 15, 0));
+    assert_eq!(credits[2], (1, 1, 0, 21, 0));
+    // The 990th even index (i = 1980) brings pos 1 from 999 to 1000 (gain = 1).
+    assert_eq!(credits[1980], (1, 1, 0, 21, 0));
+    // The 991st even index (i = 1982) hits cap 1000 (gain = 0, still records target 1).
+    assert_eq!(credits[1982], (1, 0, 0, 20, 0));
+    // Pos 4096 targets pos 2 via fallback scan and gains 10.
+    assert_eq!(credits[4095], (2, 10, 0, 110, 0));
+}
