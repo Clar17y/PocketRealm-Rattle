@@ -1,0 +1,28 @@
+{
+  "contract_commit": "ca67e9d3237e089a8e6e263b3b1899c1adbd1fc1",
+  "kernel_commit": "b7faf7b95944bce9bcded0ae18c710a9b1d8c2e9",
+  "test_revision": "692316655f7dfc6ee8910688807f89b3bd52fe61",
+  "contract_sha256": "56bd0750a20a7e337c74a4076a18cec286e76ddd5662eb1acfb11f7653814b43",
+  "spec_sha256": "c46fb2ca2ad549adcdb39b398912dab517c0f644de9cc7e7d78b1c4fa3cf2e27",
+  "kernel_sha256": "f1b26a69a80872f701b52438a519f3760e94bfbdd3e7cd2f2a9e8e49be8a2277",
+  "adapter_sha256": "3eb8c3c531856662fefca2e678317a5f5f0c74f5b223aff7482af4199ddc85b6",
+  "binary_sha256": "8729ef1463ff2fb976d844abba8314fabbf20b6fca90e81810a1a291cd8ddff3",
+  "input_sha256": "553d239311538b9060fdc62ff9fbf59d6b90af5654a18099a6711b8dd4036945",
+  "expected_sha256": "20feaf52218b16f0a69791ffe322c972200baff3a8950decc8e5d8f712d06b0f",
+  "actual_sha256": "b8454aab84a8a86013e22fb2f99d70486ac2dc8c92130a6e07dc969a481adcc0",
+  "first_run": {
+    "passed": 5,
+    "failed": 2
+  },
+  "revised": {
+    "passed": 7,
+    "failed": 0
+  },
+  "checked_verdict": true,
+  "rows": 50000,
+  "mismatches": 2017,
+  "avoid_only": 864,
+  "roll_only": 1056,
+  "both": 97,
+  "changed_decisions": 0
+}
