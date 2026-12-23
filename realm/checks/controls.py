@@ -239,6 +239,19 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "attributes": (("valid", "allocated(s) <= 104", "104 >= allocated(s)"), {
+        "reject-104": ("valid", "allocated(s) <= 104", "allocated(s) < 104", "profile"),
+        "forget-luck": ("allocated", "(s.luck as u64)", "0u64", "exact"),
+        "miss-debit": ("spend", "balance - quantity", "balance", "debit budget_bound"),
+        "misdirect-evasion": ("spend", "next.evasion += quantity", "next.luck += quantity", "luck evasion"),
+        "no-gear-health": ("cap", " + health", "", "exact"),
+        "missing-evasion": ("melee", "gear.dodge, s.evasion", "gear.dodge, 0", "evasion speed"),
+    }),
+    "fortune": (("rarity", "luck > 104", "104 < luck"), {
+        "missing-common-floor": ("weights", "fp(5).max(", "fp(4).max(", "common_floor"),
+        "include-cutoff": ("tier", "roll < a", "roll <= a", "exact"),
+        "wrong-total": ("rarity", "d + fp(1)", "d + fp(2)", "exact"),
+    }),
     "arena": (("outcome", "alive == 0", "0 == alive"), {
         "mini-reward": ("promote", "promoted(base.xp, 200, 1)", "promoted(base.xp, 140, 1)", "mini_xp"),
         "mini-health": ("promote", "promoted(base.hp, 240, 1)", "promoted(base.hp, 160, 1)", "mini_hp"),
@@ -291,7 +304,8 @@ def check_world():
 
         def expected(name):
             goals = ["returns-clause-" + field for field in changes[name][3].split()]
-            no_example = {"mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
+            no_example = {"missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
+                          "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
                           "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
             return goals, [] if name in no_example else goals
 

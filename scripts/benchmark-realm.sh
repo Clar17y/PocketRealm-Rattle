@@ -30,3 +30,4 @@ measure_campaign kit gear_bench
 measure_campaign pack pack_bench
 measure_campaign atlas world_bench
 measure_campaign vault vault_bench
+measure_campaign attributes attribute_bench

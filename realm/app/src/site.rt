@@ -95,6 +95,9 @@ impl Rooms {
         let mut party = Vec::new();
         for i in 0..n as usize {
             let j = 12 + 3*i;
+            // The shared arena also accepts later mobs and mini-bosses.
+            // Neither belongs in a Forest Edge encounter record.
+            if x[j] > 10 || x[j+2] > 1 { return Err(BAD_SAVE); }
             party.push(dens::Slot {
                 mob:as_u32(x[j])?, prefix:as_u32(x[j+1])?, role:as_u32(x[j+2])?, room,
             });
@@ -162,13 +165,8 @@ pub fn after_battle(
     hero: &mut camp::Player, gear: &mut Option<crate::gear::Equipment>, f: &chamber::Battle, now: u64,
 ) -> Outcome<()> {
     if let Some(q) = gear { crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?; }
-    hero.hp = f.hp;
+    crate::world::pools(hero, now, f.hp, f.stamina, f.mana);
     hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
-    hero.stamina = f.stamina;
-    hero.mana = f.mana;
-    hero.hp_at = now;
-    hero.stamina_at = now;
-    hero.mana_at = now;
     Ok(())
 }
 

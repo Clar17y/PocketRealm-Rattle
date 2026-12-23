@@ -5,7 +5,6 @@ rattle_library(
     deps = [
         "//damage:damage",
         "//prefixes:prefixes",
-        "//progression:progression",
         "//realm/attributes:attributes",
         "//realm/roster:roster",
         "//realm/wilds:wilds",

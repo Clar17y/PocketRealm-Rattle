@@ -4,7 +4,7 @@
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
-use wilds::{Fight, Round, draw, next, roll};
+use wilds::{Fight, Round, draw, next, promoted, roll};
 
 ghost { use Rattle.wilds.specs as W };
 
@@ -18,14 +18,6 @@ fn fp(n: u32) -> F
     ensures exact { result ≡ W.fp n }
 {
     FloatCast::cast(n)
-}
-
-#[total]
-fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
-    ensures exact { result ≡ W.promoted raw percent minimum }
-    ensures floor_bound { minimum ≤ result }
-{
-    minimum.max(progression::compute_gain(raw, fp(percent) / fp(100)))
 }
 
 // The ordinary exploration roll chooses trash or elite independently of the
