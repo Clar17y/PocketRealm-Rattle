@@ -54,7 +54,7 @@ step c s e =
     let k = cond first c.0 c.1 in
     let prev = cond first s.0 s.1 in
     let row = credit k c.2 c.3 s.2 prev e.1 e.2 in
-    let next = (row.1, row.2) in
+    let next : Window = (row.1, row.2) in
     ((cond first next s.0, cond first s.1 next, row.8), row)
 
 abbrev pub grants : Config → State → List Event → State × List Credit
