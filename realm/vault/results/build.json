@@ -6,6 +6,13 @@
   "app_tests": 35,
   "added_faults": 12,
   "added_witnesses": 7,
+  "full_verification": {
+    "command": "bash scripts/verify-realm.sh",
+    "wall_s": 1277.41,
+    "peak_kib": 1405544,
+    "rejected_faults": 105,
+    "exit_code": 0
+  },
   "affinity": [
     14,
     15

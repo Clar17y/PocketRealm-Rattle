@@ -19,7 +19,7 @@ This version uses a single local adventurer and automatic melee. It records adva
 
 ## Reproduce
 
-Python 3.11 or later can check the saved comparisons and recompute the timing table offline. Use `--verify-sources` at the measured revision to check the source files as well. Omit that flag on a later checkout.
+Python 3.11 or later can check the saved comparisons and recompute the timing table offline. Use `--verify-sources` at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/4923b23fa87e7d30c822137efdfb3bf226651150) to check the source files as well. Omit that flag on a later checkout.
 
 ```sh
 python3 -B realm/vault/results/check.py

@@ -10,6 +10,8 @@ We started one [campaign](../../checks/vault_restart.py) from an older two-zone 
 
 In a separate full-backpack case, a final damage tick left the winner at 0 of 125 HP. The game recorded no recovery debt. After a restart at 1,666 milliseconds the player still had no HP. At 1,667 milliseconds the first point was available. The overflow expired at ten minutes. This is a specific result for that character and clock.
 
+We also tried the four-room fixture with only 0.03 durability left on each armor piece and 0.09 on the mace. The first room took three player hits and one enemy hit. All four pieces broke, reducing maximum HP from 130 to 125. The adventurer had 107 HP left. The original combat log was byte-identical after a restart. This was an additional manual check, separate from the campaign count below.
+
 In a browser we played four rooms of Young Wolves on a disposable Deep Forest save. An elite had 35 HP, an ordinary opponent 22 and the mini-boss 53. The last 100 turns paid for the last two opponents. The final log showed one elite and one mini-boss defeated, 75 Wolf Pelts, 40 Wolf Fangs and eight Health Potions. The site disappeared and the log still opened. We checked the desktop and 360-pixel layouts.
 
 ## Comparison with the original game
@@ -36,7 +38,7 @@ The first chest test needed an explicit bound on automatic clears. Enemy prepara
 
 The service comparison exposed two more differences. After a knockout, the game checked location before recovery even though the knockout itself could move the player home. The native path now checks recovery first. The comparison fixture also omitted recipe knowledge from a prior Forest Edge chest. We corrected its starting state. Both grids and complete saves were checked again.
 
-The final integrated build and test command took 125.68 seconds with peak RSS of 3,203,280 KiB. It used cached actions. The verified game executable occupied 1,248,208 bytes. All 244 native tests across 27 targets passed, including 35 application tests. The wider verification script took 1,277.41 seconds and rejected all 105 deliberate faults, including the earlier controls. The application, campaign and script checks establish observed behavior. There is no whole-application proof.
+The final integrated build and test command took 125.68 seconds with peak RSS of 3,203,280 KiB. It used cached actions. The verified game executable occupied 1,248,208 bytes. All 244 native tests across 27 targets passed, including 35 application tests. The [wider verification run](build.json) took 1,277.41 seconds and rejected all 105 deliberate faults, including the earlier controls. The application, campaign and script checks establish observed behavior. There is no whole-application proof.
 
 Separate workers handled room rules, chest data, comparisons and measurement fixtures. Integration required the repairs above and a shared calculation for displayed and actual enemy HP. No manual changes were required to resolve those failures. Build times measure toolchain work, not authoring effort.
 
