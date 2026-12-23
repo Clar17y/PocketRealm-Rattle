@@ -1,0 +1,186 @@
+use super::{Alias, F, Raw, Slot, Spell, Stats, assemble, convert, identifier, same};
+
+#[test]
+fn normalized_names_and_prefix() {
+    let mut prefix = [255u8; 10];
+    identifier(b"", &mut prefix);
+    assert_eq!(&prefix, b"mob_spell_");
+    let mut text = [255u8; 19];
+    identifier(b"A--z09 !B", &mut text);
+    assert_eq!(&text, b"mob_spell_a__z09__b");
+    assert_eq!(same(b"", b""), 1);
+    assert_eq!(same(b"", b"_"), 0);
+    assert_eq!(same(b"X", b""), 0);
+    assert_eq!(same(b"A--z09 !B", b"a__Z09/@b"), 1);
+    assert_eq!(same(b"AB", b"abc"), 0);
+    assert_eq!(same(b"AB", b"ac"), 0);
+
+    let name = [90u8; 256];
+    let mut other = [122u8; 256];
+    let mut full = [255u8; 266];
+    identifier(&name, &mut full);
+    let mut i: usize = 0;
+    while i < 10 {
+        assert_eq!(full[i], prefix[i]);
+        i += 1;
+    }
+    while i < 266 {
+        assert_eq!(full[i], 122);
+        i += 1;
+    }
+    assert_eq!(same(&name, &other), 1);
+    other[255] = 121;
+    assert_eq!(same(&name, &other), 0);
+}
+
+fn dirty() -> Alias {
+    (901, 902, (9, 9, 9, 9, 9, 9, 9, 9, 9, F::new(9.0), 9, 9, 9, 9, 9))
+}
+
+fn check_alias(actual: Alias, expected: Alias) {
+    assert_eq!((actual.0, actual.1), (expected.0, expected.1));
+    let a = actual.2;
+    let e = expected.2;
+    assert_eq!((a.0, a.1, a.2, a.3), (e.0, e.1, e.2, e.3));
+    assert_eq!((a.4, a.5, a.6, a.7, a.8), (e.4, e.5, e.6, e.7, e.8));
+    assert_eq!(a.9.to_bits(), e.9.to_bits());
+    assert_eq!((a.10, a.11, a.12, a.13, a.14), (e.10, e.11, e.12, e.13, e.14));
+}
+
+fn check_three(actual: &[Alias; 3], a: Alias, b: Alias, c: Alias) {
+    check_alias(actual[0], a);
+    check_alias(actual[1], b);
+    check_alias(actual[2], c);
+}
+
+fn check_stats(a: Stats, e: Stats) {
+    assert_eq!((a.0, a.1, a.2, a.3, a.4, a.5), (e.0, e.1, e.2, e.3, e.4, e.5));
+    assert_eq!((a.6, a.7, a.8, a.9, a.10, a.11), (e.6, e.7, e.8, e.9, e.10, e.11));
+}
+
+#[test]
+fn collisions_overrides_and_retry() {
+    let strike: Raw = (99, 0, 42, 0, 11, F::new(-1.0), 33);
+    let mixed: Raw = (1000000, 1, 17, 2, 6, F::new(2.5), 4);
+    let heal: Raw = (0, 1, 1000000, 2, 1000000, F::new(-1000000.0), 1000000);
+    let base: [Spell<'_>; 3] = [
+        (1, b"Ice-Bolt", strike),
+        (1, b"", mixed),
+        (3, b"ICE BOLT", mixed),
+    ];
+    let extra: [Spell<'_>; 3] = [
+        (1, b"Ice", strike),
+        (4, b"ice_bolt", strike),
+        (0, b"iCe/Bolt", heal),
+    ];
+    let mut left = [dirty(); 3];
+    let mut right = [dirty(); 3];
+    let stale: Slot = (77, 88, 99, 100);
+    let mut short = [stale; 3];
+    let stats: Stats = (97, 1, 0, 1, 1000000, 1000000, 23, 29, 31, 0, 1000000, 1);
+    let r = convert(u32::MAX, 42, stats, &base, &extra, &mut left, &mut right, &mut short);
+    assert_eq!((r.0, r.1, r.4, r.5), (u32::MAX, 42, 4, 0));
+    check_stats(r.2, (0, 1000000, 1000000, 1000000, 23, 29, 31, 0, 0, 1000000, 0, 1));
+    let inf = 0x7ff0000000000000u64;
+    assert_eq!(r.3, (inf, inf, 0, inf, inf, 0));
+    assert_eq!(short, [stale; 3]);
+
+    // A round-zero heal replaces the first and last selectable "ice_bolt".
+    let winner: Alias = (
+        1, 6, (1, 0, 0, 0, 1, 1000000, 1, 1, 1000000, F::new(-1000000.0), 1000000, 1, 1, 0, 0),
+    );
+    let empty_key: Alias = (2, 2, (2, 1, 1, 1, 1, 17, 1, 1, 6, F::new(2.5), 4, 0, 1, 0, 0));
+    let ice: Alias = (4, 4, (2, 1, 1, 1, 0, 0, 0, 0, 0, F::new(0.0), 0, 0, 1, 0, 0));
+    check_three(&left, winner, empty_key, winner);
+    check_three(&right, ice, winner, winner);
+
+    let mut slots = [stale; 5];
+    let done = convert(u32::MAX, 42, stats, &base, &extra, &mut left, &mut right, &mut slots);
+    assert_eq!((done.0, done.1, done.4, done.5), (u32::MAX, 42, 4, 1));
+    check_stats(done.2, r.2);
+    assert_eq!(done.3, r.3);
+    assert_eq!(slots, [(0, 1, 1, 6), (1, 0, 0, 0), (2, 3, 1, 6), (3, 5, 1, 6), stale]);
+    check_three(&left, winner, empty_key, winner);
+    check_three(&right, ice, winner, winner);
+
+    // Changing only the last name moves the override to the empty key.
+    let edited: [Spell<'_>; 3] = [extra[0], extra[1], (0, b"", heal)];
+    assert_eq!(assemble(&base, &edited, &mut left, &mut right, &mut slots), (4, 1));
+    assert_eq!(slots, [(0, 1, 1, 5), (1, 0, 0, 0), (2, 3, 1, 5), (3, 5, 1, 5), stale]);
+    let damage: Alias = (1, 5, ice.2);
+    let healing: Alias = (2, 6, winner.2);
+    check_three(&left, damage, healing, damage);
+    check_three(&right, ice, damage, healing);
+}
+
+#[test]
+fn empty_and_unselectable_are_distinct() {
+    let none: [Spell<'_>; 0] = [];
+    let mut left: [Alias; 0] = [];
+    let mut right: [Alias; 0] = [];
+    let mut no_space: [Slot; 0] = [];
+    assert_eq!(assemble(&none, &none, &mut left, &mut right, &mut no_space), (1, 0));
+    let stale: Slot = (4, 3, 2, 1);
+    let mut slots = [stale; 2];
+    let stats: Stats = (1000000, 0, 8, 0, 9, 11, 13, 17, 19, 23, 29, 0);
+    let r = convert(0, u32::MAX, stats, &none, &none, &mut left, &mut right, &mut slots);
+    assert_eq!((r.0, r.1, r.4, r.5), (0, u32::MAX, 1, 1));
+    check_stats(r.2, (1000000, 1000000, 11, 11, 13, 17, 19, 0, 23, 29, 0, 0));
+    assert_eq!(slots, [(0, 0, 0, 0), stale]);
+
+    let current: Stats = (90, 1, 5, 0, 8, 2, 3, 4, 5, 6, 7, 1);
+    let capped: Stats = (90, 0, 5, 1, 0, 2, 3, 4, 5, 6, 7, 1);
+    let a = convert(1, 2, current, &none, &none, &mut left, &mut right, &mut slots);
+    let b = convert(1, 2, capped, &none, &none, &mut left, &mut right, &mut slots);
+    check_stats(a.2, (5, 90, 2, 2, 3, 4, 5, 0, 6, 7, 0, 1));
+    check_stats(b.2, (90, 0, 2, 2, 3, 4, 5, 0, 6, 7, 0, 1));
+
+    let spells: [Spell<'_>; 1] = [(0, b"", (0, 1, 0, 1, 55, F::new(-8.0), 7))];
+    let mut defs = [dirty()];
+    let buff: Alias = (1, 1, (0, 0, 0, 0, 1, 0, 1, 0, 0, F::new(0.0), 0, 0, 1, 0, 0));
+    assert_eq!(assemble(&none, &spells, &mut left, &mut defs, &mut slots), (0, 1));
+    assert_eq!(slots, [(0, 0, 0, 0), stale]);
+    check_alias(defs[0], buff);
+    assert_eq!(assemble(&spells, &none, &mut defs, &mut right, &mut no_space), (0, 1));
+    check_alias(defs[0], buff);
+}
+
+#[test]
+fn maximum_sources_and_exact_capacity() {
+    let raw: Raw = (1, 0, 0, 0, 0, F::new(0.0), 0);
+    let base: [Spell<'_>; 64] = [(256, b"Z", raw); 64];
+    let mut extra: [Spell<'_>; 64] = [(1, b"z", raw); 64];
+    extra[63] = (0, b"Z", (0, 1, 9, 0, 0, F::new(0.0), 0));
+    let mut left = [dirty(); 64];
+    let mut right = [dirty(); 64];
+    let mut slots: [Slot; 256] = [(7, 7, 7, 7); 256];
+    assert_eq!(assemble(&base, &extra, &mut left, &mut right, &mut slots), (256, 1));
+    let winner: Alias = (1, 128, (1, 0, 0, 0, 1, 9, 1, 0, 0, F::new(0.0), 0, 0, 1, 0, 0));
+    let mut i: usize = 0;
+    while i < 64 {
+        check_alias(left[i], winner);
+        check_alias(right[i], winner);
+        i += 1;
+    }
+    assert_eq!(slots[0], (0, 65, 1, 128));
+    let mut j: usize = 1;
+    while j < 255 {
+        assert_eq!(slots[j], (j, 0, 0, 0));
+        j += 1;
+    }
+    assert_eq!(slots[255], (255, 1, 1, 128));
+}
+
+#[test]
+fn oversized_round_still_builds_dictionary() {
+    let raw: Raw = (0, u32::MAX, 3, 7, 66, F::new(6.0), 4);
+    let extra: [Spell<'_>; 1] = [(u32::MAX, b"!", raw)];
+    let base: [Spell<'_>; 0] = [];
+    let mut left: [Alias; 0] = [];
+    let mut right = [dirty()];
+    let stale: Slot = (3, 2, 1, 0);
+    let mut slots = [stale; 256];
+    assert_eq!(assemble(&base, &extra, &mut left, &mut right, &mut slots), (u32::MAX, 0));
+    assert_eq!(slots, [stale; 256]);
+    check_alias(right[0], (1, 1, (1, 0, 0, 0, 1, 3, 1, 0, 0, F::new(0.0), 0, 0, 1, 0, 0)));
+}
