@@ -23,6 +23,7 @@ MODES = {"explore": "Explore", "replay": "Replay"}
 METRICS = {"ready_ns": "Ready", "first_explore_ns": "First explore response",
            "elapsed_ns": "Process elapsed", "peak_kib": "Server peak"}
 REVISION = "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31"
+SOURCE_COUNT = 272
 PROBES = ("trail_replay", "ambush_replay", "finds_replay")
 GAMES = ("journey_compare", "journey_restart")
 SOURCES = ("realm/app/src/state.rt", "realm/app/src/journey.rt", "realm/app/src/journal_store.rt",
@@ -126,8 +127,7 @@ def verify_build(build, verify_sources=False):
         digest(value) and name != "." and Path(name).as_posix() == name
         for name, value in sources.items()
     ), "source manifest")
-    # The final native build supplies the full inventory, including shared kernels.
-    verify_manifest(build, len(sources), SOURCES, verify_sources)
+    verify_manifest(build, SOURCE_COUNT, SOURCES, verify_sources)
     entries = build.get("observations")
     require(isinstance(entries, dict) and set(entries) == {*PROBES, *GAMES}, "observations")
     for name, record in entries.items():
