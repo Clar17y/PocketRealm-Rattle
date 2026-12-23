@@ -1,0 +1,434 @@
+//! Checked replay and benchmark adapter for spawn tiers, displacement and weighted draws.
+use spawns::{displace, eligible, mixed, peak, pick, select_band, weight, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 100_000;
+const CAPACITY: usize = 4096;
+const MAX_TIER: u32 = 1_000_000;
+const SIGN_BIT: u64 = 0x8000_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+
+#[derive(Drop)]
+struct PickRow {
+    start: usize,
+    end: usize,
+    draw: F,
+}
+
+#[derive(Drop)]
+struct PickOut {
+    index: usize,
+    used: u32,
+}
+
+#[derive(Drop)]
+struct PolicyOut {
+    count: usize,
+    total_bits: u64,
+    chosen: usize,
+    draws: u32,
+}
+
+#[derive(Drop)]
+struct PoolOut {
+    highest: u32,
+    displaced: u32,
+    displace_used: u32,
+    direct: PolicyOut,
+    ambush: PolicyOut,
+}
+
+#[derive(Drop)]
+struct PoolScratch {
+    config_tiers: Vec<u32>,
+    unlocked_tiers: Vec<u32>,
+    orig_tiers: Vec<u32>,
+    orig_raw: Vec<F>,
+    retained_indices: Vec<usize>,
+    retained_tiers: Vec<u32>,
+    retained_raw: Vec<F>,
+    retained_weights: Vec<F>,
+    direct_indices: Vec<usize>,
+    direct_tiers: Vec<u32>,
+    direct_raw: Vec<F>,
+    direct_weights: Vec<F>,
+    ambush_indices: Vec<usize>,
+    ambush_weights: Vec<F>,
+}
+
+fn new_pool_scratch() -> PoolScratch {
+    PoolScratch {
+        config_tiers: Vec::with_capacity(CAPACITY),
+        unlocked_tiers: Vec::with_capacity(CAPACITY),
+        orig_tiers: Vec::with_capacity(CAPACITY),
+        orig_raw: Vec::with_capacity(CAPACITY),
+        retained_indices: Vec::with_capacity(CAPACITY),
+        retained_tiers: Vec::with_capacity(CAPACITY),
+        retained_raw: Vec::with_capacity(CAPACITY),
+        retained_weights: Vec::with_capacity(CAPACITY),
+        direct_indices: Vec::with_capacity(CAPACITY),
+        direct_tiers: Vec::with_capacity(CAPACITY),
+        direct_raw: Vec::with_capacity(CAPACITY),
+        direct_weights: Vec::with_capacity(CAPACITY),
+        ambush_indices: Vec::with_capacity(CAPACITY),
+        ambush_weights: Vec::with_capacity(CAPACITY),
+    }
+}
+
+fn clear_pool_scratch(work: &mut PoolScratch) {
+    work.config_tiers.clear();
+    work.unlocked_tiers.clear();
+    work.orig_tiers.clear();
+    work.orig_raw.clear();
+    work.retained_indices.clear();
+    work.retained_tiers.clear();
+    work.retained_raw.clear();
+    work.retained_weights.clear();
+    work.direct_indices.clear();
+    work.direct_tiers.clear();
+    work.direct_raw.clear();
+    work.direct_weights.clear();
+    work.ambush_indices.clear();
+    work.ambush_weights.clear();
+}
+
+fn canonical(bits: u64) -> u64 {
+    if bits == SIGN_BIT { 0 } else { bits }
+}
+
+fn float_bits(value: F) -> u64 {
+    canonical(value.to_bits())
+}
+
+fn parse_tier(text: &str) -> u32
+    ensures { result ≤ 1000000 }
+{
+    let tier = text.parse::<u32>().unwrap();
+    assert!(tier <= MAX_TIER);
+    tier
+}
+
+fn parse_positive_tier(text: &str) -> u32
+    ensures { result ≤ 1000000 }
+{
+    let tier = parse_tier(text);
+    assert!(tier > 0);
+    tier
+}
+
+fn parse_unit(text: &str) -> F {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    assert!(bits < ONE_BITS);
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_bounded_float(text: &str, low: f64, high: f64) -> F {
+    let bits = canonical(text.parse::<u64>().unwrap());
+    if (bits & SIGN_BIT) != 0 {
+        assert!(bits <= low.to_bits());
+    } else {
+        assert!(bits <= high.to_bits());
+    }
+    F::new(f64::from_bits(bits))
+}
+
+fn parse_pick(id: usize, line: &str, weights: &mut Vec<F>) -> PickRow {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let count = fields.next().unwrap().parse::<usize>().unwrap();
+    let draw = parse_unit(fields.next().unwrap());
+    let start = weights.len();
+    for _ in 0..count {
+        weights.push(parse_bounded_float(fields.next().unwrap(), -1_000_000.0, 1_000_000.0));
+    }
+    let end = weights.len();
+    assert!(fields.next().is_none());
+    PickRow { start, end, draw }
+}
+
+fn map_original(indices: &[usize], picked: usize) -> usize {
+    if picked == 0 {
+        0
+    } else {
+        assert!(picked <= indices.len());
+        indices[picked - 1]
+    }
+}
+
+fn solve_pool(
+    id: usize,
+    line: &str,
+    work: &mut PoolScratch,
+) -> PoolOut {
+    clear_pool_scratch(work);
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let progress = parse_bounded_float(fields.next().unwrap(), -100.0, 200.0);
+    let first_draw = parse_unit(fields.next().unwrap());
+    let second_draw = parse_unit(fields.next().unwrap());
+
+    let tier_count = fields.next().unwrap().parse::<usize>().unwrap();
+    let mut low = 0u32;
+    for _ in 0..tier_count {
+        let tier = parse_positive_tier(fields.next().unwrap());
+        let threshold = parse_bounded_float(fields.next().unwrap(), -100.0, 200.0);
+        if low == 0 || tier < low {
+            low = tier;
+        }
+        work.config_tiers.push(tier);
+        work.unlocked_tiers.push(eligible(tier, progress, threshold));
+    }
+
+    let mob_count = fields.next().unwrap().parse::<usize>().unwrap();
+    for _ in 0..mob_count {
+        let tier = parse_positive_tier(fields.next().unwrap());
+        let raw_weight = parse_bounded_float(fields.next().unwrap(), -1_000_000.0, 1_000_000.0);
+        work.orig_tiers.push(tier);
+        work.orig_raw.push(raw_weight);
+    }
+    assert!(fields.next().is_none());
+
+    let highest = peak(MAX_TIER, &work.unlocked_tiers);
+    let high = peak(MAX_TIER, &work.config_tiers);
+    assert!(low <= MAX_TIER);
+    let disp = displace(highest, low, high, first_draw);
+    let picker_draw = if disp.used != 0 { second_draw } else { first_draw };
+
+    for (i, (&tier, &raw)) in work.orig_tiers.iter().zip(work.orig_raw.iter()).enumerate() {
+        if peak(tier, &work.unlocked_tiers) == tier {
+            work.retained_indices.push(i.wrapping_add(1));
+            work.retained_tiers.push(tier);
+            work.retained_raw.push(raw);
+        }
+    }
+    let retained_high = peak(MAX_TIER, &work.retained_tiers);
+    let retained_several = mixed(retained_high, &work.retained_tiers);
+    for (&tier, &raw) in work.retained_tiers.iter().zip(work.retained_raw.iter()) {
+        work.retained_weights.push(weight(tier, highest, retained_several, raw));
+    }
+
+    let direct_best = peak(disp.tier, &work.orig_tiers);
+    let current_match = if highest > 0 && peak(highest, &work.orig_tiers) == highest {
+        highest
+    } else {
+        0
+    };
+    let direct_band = select_band(1, disp.tier, direct_best, current_match);
+    for (i, (&tier, &raw)) in work.orig_tiers.iter().zip(work.orig_raw.iter()).enumerate() {
+        if direct_band == 0 || tier == direct_band {
+            work.direct_indices.push(i.wrapping_add(1));
+            work.direct_tiers.push(tier);
+            work.direct_raw.push(raw);
+        }
+    }
+    let direct_high = peak(MAX_TIER, &work.direct_tiers);
+    let direct_several = mixed(direct_high, &work.direct_tiers);
+    for (&tier, &raw) in work.direct_tiers.iter().zip(work.direct_raw.iter()) {
+        work.direct_weights.push(weight(tier, direct_high, direct_several, raw));
+    }
+    let direct_pick = pick(&work.direct_weights, picker_draw);
+    let direct = PolicyOut {
+        count: work.direct_weights.len(),
+        total_bits: float_bits(direct_pick.total),
+        chosen: map_original(&work.direct_indices, direct_pick.index),
+        draws: disp.used + direct_pick.used,
+    };
+
+    let ambush = if work.retained_tiers.is_empty() {
+        PolicyOut { count: 0, total_bits: 0, chosen: 0, draws: 0 }
+    } else {
+        let ambush_best = peak(disp.tier, &work.retained_tiers);
+        let ambush_band = select_band(0, disp.tier, ambush_best, 0);
+        for ((&orig_idx, &tier), &eff) in work
+            .retained_indices
+            .iter()
+            .zip(work.retained_tiers.iter())
+            .zip(work.retained_weights.iter())
+        {
+            if ambush_band == 0 || tier == ambush_band {
+                work.ambush_indices.push(orig_idx);
+                work.ambush_weights.push(eff);
+            }
+        }
+        let ambush_pick = pick(&work.ambush_weights, picker_draw);
+        PolicyOut {
+            count: work.ambush_weights.len(),
+            total_bits: float_bits(ambush_pick.total),
+            chosen: map_original(&work.ambush_indices, ambush_pick.index),
+            draws: disp.used + ambush_pick.used,
+        }
+    };
+
+    PoolOut {
+        highest,
+        displaced: disp.tier,
+        displace_used: disp.used,
+        direct,
+        ambush,
+    }
+}
+
+fn write_pick<W: Write>(out: &mut W, id: usize, index: usize, used: u32) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}", id, index, used)
+}
+
+fn write_pool<W: Write>(
+    out: &mut W,
+    id: usize,
+    res: &PoolOut,
+    retained_indices: &[usize],
+    retained_weights: &[F],
+) -> io::Result<()> {
+    assert!(retained_indices.len() == retained_weights.len());
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}",
+        id,
+        res.highest,
+        res.displaced,
+        res.displace_used,
+        retained_indices.len(),
+    )?;
+    for (&orig_idx, &eff) in retained_indices.iter().zip(retained_weights.iter()) {
+        write!(out, "\t{}\t{}", orig_idx, float_bits(eff))?;
+    }
+    writeln!(
+        out,
+        "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        res.direct.count,
+        res.direct.total_bits,
+        res.direct.chosen,
+        res.direct.draws,
+        res.ambush.count,
+        res.ambush.total_bits,
+        res.ambush.chosen,
+        res.ambush.draws,
+    )
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    match mode {
+        "pick" => {
+            let mut pick_weights = Vec::with_capacity(CAPACITY);
+            for (i, line) in io::stdin().lines().enumerate() {
+                let id = i.wrapping_add(1);
+                pick_weights.clear();
+                let row = parse_pick(id, &line?, &mut pick_weights);
+                assert!(row.start <= row.end && row.end <= pick_weights.len());
+                let r = pick(&pick_weights[row.start..row.end], row.draw);
+                write_pick(&mut out, id, r.index, r.used)?;
+            }
+        }
+        "shift" => {
+            for (i, line) in io::stdin().lines().enumerate() {
+                let line = line?;
+                let id = i.wrapping_add(1);
+                let mut fields = line.split('\t');
+                assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+                let selected = parse_tier(fields.next().unwrap());
+                let low = parse_tier(fields.next().unwrap());
+                let high = parse_tier(fields.next().unwrap());
+                let draw = parse_unit(fields.next().unwrap());
+                assert!(fields.next().is_none());
+                assert!((low == 0 && high == 0) || (low >= 1 && low <= high));
+                let d = displace(selected, low, high, draw);
+                writeln!(out, "{}\t{}\t{}", id, d.tier, d.used)?;
+            }
+        }
+        "pool" => {
+            let mut pool_work = new_pool_scratch();
+            for (i, line) in io::stdin().lines().enumerate() {
+                let id = i.wrapping_add(1);
+                let res = solve_pool(id, &line?, &mut pool_work);
+                write_pool(
+                    &mut out,
+                    id,
+                    &res,
+                    &pool_work.retained_indices,
+                    &pool_work.retained_weights,
+                )?;
+            }
+        }
+        _ => panic!("Unknown mode"),
+    }
+    out.flush()
+}
+
+fn batch(rows: &[PickRow], weights: &[F], outputs: &mut [PickOut]) {
+    for (row, out) in rows.iter().zip(outputs.iter_mut()) {
+        assert!(row.start <= row.end && row.end <= weights.len());
+        let r = pick(&weights[row.start..row.end], row.draw);
+        out.index = r.index;
+        out.used = r.used;
+    }
+}
+
+fn checksum(outputs: &[PickOut]) -> u64 {
+    let mut sum = 0u64;
+    for r in outputs {
+        sum = sum.wrapping_add(r.index as u64).wrapping_add(r.used as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut weights = Vec::with_capacity(1 << 20);
+    for (i, line) in BufReader::new(File::open("pick.in")?).lines().enumerate() {
+        let id = i.wrapping_add(1);
+        assert!(id <= BENCH_ROWS);
+        rows.push(parse_pick(id, &line?, &mut weights));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut outputs = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        outputs.push(PickOut { index: usize::MAX, used: u32::MAX });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &weights, &mut outputs);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&outputs));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("pick.rattle.tsv")?);
+                for (i, row) in outputs.iter().enumerate() {
+                    write_pick(&mut out, i.wrapping_add(1), row.index, row.used)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

@@ -1,0 +1,223 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Displacement {
+    pub tier: u32,
+    pub used: u32,
+}
+
+#[derive(Drop)]
+pub struct Pick {
+    pub total: F,
+    pub index: usize,
+    pub used: u32,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> F
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn advance(limit: u32, best: u32, k: u32) -> u32
+    ensures exact { result ≡ specs.advance limit best k }
+    ensures bound { best ≤ limit → result ≤ limit }
+{
+    if limit < k {
+        best
+    } else {
+        best.max(k)
+    }
+}
+
+#[total]
+fn other(highest: u32, k: u32) -> u32
+    ensures exact { result ≡ specs.other highest k }
+    ensures bound { result ≤ 1 }
+{
+    if k == 0 || k == highest { 0 } else { 1 }
+}
+
+#[total]
+fn shift(draw: F) -> u32
+    ensures exact { result ≡ specs.shift draw }
+    ensures bound { result ≤ 4 }
+{
+    let a: F = frac(1, 10);
+    let b: F = a + frac(3, 20);
+    let c: F = b + frac(1, 2);
+    let d: F = c + frac(3, 20);
+    if draw < a {
+        0
+    } else if draw < b {
+        1
+    } else if draw < c {
+        2
+    } else if draw < d {
+        3
+    } else {
+        4
+    }
+}
+
+#[total]
+fn positive(x: F) -> F
+    ensures exact { result ≡ specs.positive x }
+{
+    fp(0).max(x)
+}
+
+#[total]
+fn sum_weights(weights: &[F]) -> F
+    ensures exact { result ≡ specs.total (specs.fp 0) weights.now }
+{
+    let mut acc: F = fp(0);
+    for &x in weights {
+        acc = acc + positive(x);
+    }
+    acc
+}
+
+#[total]
+fn first_hit(weights: &[F], initial: F) -> usize
+    ensures exact { result ≡ specs.first 0 initial weights.now }
+    ensures bound { result ≤ length weights.now }
+{
+    let mut seen: usize = 0;
+    let mut roll: F = initial;
+    for &x in weights {
+        roll = roll - positive(x);
+        if roll <= fp(0) {
+            return seen + 1;
+        }
+        seen += 1;
+    }
+    seen
+}
+
+#[total]
+pub fn eligible(tier: u32, progress: F, threshold: F) -> u32
+    ensures exact { result ≡ specs.eligible tier progress threshold }
+{
+    if threshold <= progress { tier } else { 0 }
+}
+
+#[total]
+pub fn peak(limit: u32, keys: &[u32]) -> u32
+    ensures exact { result ≡ specs.peak limit 0 keys.now }
+    ensures bound { result ≤ limit }
+{
+    let mut best: u32 = 0;
+    for &k in keys {
+        best = advance(limit, best, k);
+    }
+    best
+}
+
+#[total]
+pub fn mixed(highest: u32, keys: &[u32]) -> u32
+    ensures exact { result ≡ specs.mixed highest keys.now }
+    ensures bound { result ≤ 1 }
+{
+    for &k in keys {
+        if 0 < other(highest, k) {
+            return 1;
+        }
+    }
+    0
+}
+
+#[total]
+pub fn weight(tier: u32, highest: u32, several: u32, raw: F) -> F
+    ensures exact { result ≡ specs.weight tier highest several raw }
+{
+    if tier == 0 {
+        fp(0)
+    } else if tier == highest {
+        if 0 < several {
+            raw * fp(2)
+        } else {
+            raw
+        }
+    } else {
+        raw
+    }
+}
+
+#[total]
+pub fn displace(selected: u32, low: u32, high: u32, draw: F) -> Displacement
+    requires selected_bounds { selected ≤ 1000000 }
+    requires low_bounds { low ≤ 1000000 }
+    requires high_bounds { high ≤ 1000000 }
+    ensures tier { result.tier ≡ specs.displace selected low high draw }
+    ensures used { result.used ≡ specs.used high }
+    ensures tier_bound { result.tier ≤ 1000000 }
+    ensures used_bound { result.used ≤ 1 }
+{
+    let biased = selected + shift(draw);
+    let tier = if high == 0 {
+        selected
+    } else if biased < low + 2 {
+        selected
+    } else if high + 2 < biased {
+        high
+    } else {
+        biased - 2
+    };
+    let used = if high == 0 { 0 } else { 1 };
+    Displacement { tier, used }
+}
+
+#[total]
+pub fn select_band(direct: u32, target: u32, best: u32, current_match: u32) -> u32
+    ensures exact { result ≡ specs.select_band direct target best current_match }
+{
+    if direct == 0 {
+        best
+    } else if target == best {
+        target
+    } else {
+        current_match
+    }
+}
+
+#[total]
+pub fn pick(weights: &[F], draw: F) -> Pick
+    ensures total { result.total ≡ specs.total (specs.fp 0) weights.now }
+    ensures index { result.index ≡ specs.picked weights.now result.total draw }
+    ensures used { result.used ≡ specs.draw_count result.total }
+    ensures used_bound { result.used ≤ 1 }
+    ensures index_bound { result.index ≤ length weights.now }
+{
+    let total = sum_weights(weights);
+    if fp(0) < total {
+        let initial: F = draw * total;
+        let index = first_hit(weights, initial);
+        Pick {
+            total,
+            index,
+            used: 1,
+        }
+    } else {
+        Pick {
+            total,
+            index: 0,
+            used: 0,
+        }
+    }
+}

@@ -1,0 +1,28 @@
+{
+  "counts": {
+    "shift": 1176,
+    "pool": 50000,
+    "pick": 100000
+  },
+  "mismatches": 0,
+  "direct_without_unlock": 21444,
+  "different": 23868,
+  "strict_changes": 12549,
+  "nonpositive": 1207,
+  "underflow": 6,
+  "fallthrough": 41,
+  "example": {
+    "id": 49468,
+    "weights": [
+      0.1,
+      0.1,
+      0.1,
+      0.3,
+      0.0
+    ],
+    "draw": 0.9999999999999999,
+    "total": 0.6000000000000001,
+    "remaining": 5.551115123125783e-17,
+    "index": 5
+  }
+}

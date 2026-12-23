@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from Rattle.spawns.crate.given use first_hit-given, mixed-given, peak-given, sum_weights-given
+from Rattle.spawns.specs use
+    first as spec_first,
+    fp as spec_fp,
+    mixed as spec_mixed,
+    peak as spec_peak,
+    total as spec_total
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub peak {𝓁} : peak-given {𝓁, _}
+peak = record {
+  loop-k = λ now.
+    (spec_peak now.limit now.best now.k-iterator ≡ spec_peak now.limit 0 now.keys.now)
+    × (now.best ≤ now.limit);
+}
+
+abbrev pub mixed {𝓁} : mixed-given {𝓁, _}
+mixed = record {
+  loop-k = λ now.
+    spec_mixed now.highest now.k-iterator ≡ spec_mixed now.highest now.keys.now;
+}
+
+abbrev pub sum_weights {𝓁} : sum_weights-given {𝓁, _}
+sum_weights = record {
+  loop-x = λ now.
+    spec_total now.acc now.x-iterator ≡ spec_total (spec_fp 0) now.weights.now;
+}
+
+abbrev pub first_hit {𝓁} : first_hit-given {𝓁, _}
+first_hit = record {
+  loop-x = λ now.
+    (spec_first now.seen now.roll now.x-iterator ≡ spec_first 0 now.initial now.weights.now)
+    × (now.seen + length now.x-iterator ≡ length now.weights.now);
+}

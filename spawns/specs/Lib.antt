@@ -1,0 +1,81 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt, le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub eligible : ℕ → Float → Float → ℕ
+eligible tier progress threshold = cond (le threshold progress) tier 0
+
+abbrev pub advance : ℕ → ℕ → ℕ → ℕ
+advance limit best k = cond (ltb limit k) best (max best k)
+
+abbrev pub peak : ℕ → ℕ → List ℕ → ℕ
+peak _ best [] = best
+peak limit best (k ∷ xs) = peak limit (advance limit best k) xs
+
+abbrev pub other : ℕ → ℕ → ℕ
+other highest k = cond (eqb k 0) 0 (cond (eqb k highest) 0 1)
+
+abbrev pub mixed : ℕ → List ℕ → ℕ
+mixed _ [] = 0
+mixed highest (k ∷ xs) = cond (ltb 0 (other highest k)) 1 (mixed highest xs)
+
+abbrev pub weight : ℕ → ℕ → ℕ → Float → Float
+weight tier highest several raw =
+    cond (eqb tier 0) (fp 0) (cond (eqb tier highest)
+        (cond (ltb 0 several) (mul binary64 raw (fp 2)) raw) raw)
+
+abbrev pub shift : Float → ℕ
+shift draw =
+    let a = frac 1 10 in
+    let b = add binary64 a (frac 3 20) in
+    let c = add binary64 b (frac 1 2) in
+    let d = add binary64 c (frac 3 20) in
+    cond (lt draw a) 0 (cond (lt draw b) 1 (cond (lt draw c) 2 (cond (lt draw d) 3 4)))
+
+abbrev pub used : ℕ → ℕ
+used high = cond (eqb high 0) 0 1
+
+abbrev pub displace : ℕ → ℕ → ℕ → Float → ℕ
+displace selected low high draw =
+    let biased = selected + shift draw in
+    cond (eqb high 0) selected (cond (ltb biased (low + 2)) selected
+        (cond (ltb (high + 2) biased) high (biased - 2)))
+
+-- best is the greatest candidate tier at or below the target.
+-- current_match is the current tier if present among candidates, otherwise zero.
+abbrev pub select_band : ℕ → ℕ → ℕ → ℕ → ℕ
+select_band direct target best current_match =
+    cond (eqb direct 0) best (cond (eqb target best) target current_match)
+
+abbrev pub positive : Float → Float
+positive x = greatest (fp 0) x
+
+abbrev pub total : Float → List Float → Float
+total acc [] = acc
+total acc (x ∷ xs) = total (add binary64 acc (positive x)) xs
+
+abbrev pub first : ℕ → Float → List Float → ℕ
+first seen _ [] = seen
+first seen roll (x ∷ xs) =
+    let left = sub binary64 roll (positive x) in
+    cond (le left (fp 0)) (seen + 1) (first (seen + 1) left xs)
+
+abbrev pub draw_count : Float → ℕ
+draw_count amount = cond (lt (fp 0) amount) 1 0
+
+abbrev pub picked : List Float → Float → Float → ℕ
+picked weights amount draw =
+    cond (lt (fp 0) amount) (first 0 (mul binary64 draw amount) weights) 0
