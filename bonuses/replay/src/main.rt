@@ -1,0 +1,232 @@
+//! Compose the bounded pool, selection, amount and duplicate-credit functions.
+use bonuses::{amount, base, count, pool, selected, total, used, width};
+use core::num::MaybeNan;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    kind: u32,
+    slot: u32,
+    tier: u32,
+    supplied: u32,
+    attack: u32,
+    magic_power: u32,
+    ranged: u32,
+    armor: u32,
+    health: u32,
+    dodge: u32,
+    accuracy: u32,
+    luck: u32,
+    defence: u32,
+    slots: u32,
+    tape: [MaybeNan<f64>; 8],
+    ghost valid: {
+        (kind ≤ 2) × (slot ≤ 12) × (tier ≤ 4) × (supplied ≤ 1)
+        × (attack ≤ 1000000) × (magic_power ≤ 1000000) × (ranged ≤ 1000000)
+        × (armor ≤ 1000000) × (health ≤ 1000000) × (dodge ≤ 1000000)
+        × (accuracy ≤ 1000000) × (luck ≤ 1000000) × (defence ≤ 1000000) × (slots ≤ 1000000)
+    },
+}
+
+#[derive(Drop)]
+struct Pick {
+    key: u32,
+    value: MaybeNan<f64>,
+    ghost valid: { key ≤ 15 },
+}
+
+#[derive(Drop)]
+struct Output {
+    pool: u32,
+    width: u32,
+    n: u32,
+    used: u32,
+    a: Pick,
+    b: Pick,
+    c: Pick,
+    d: Pick,
+    totals: [MaybeNan<f64>; 12],
+}
+
+fn empty() -> Pick {
+    Pick { key: 0, value: MaybeNan::new(0.0) }
+}
+
+fn draw(value: &str) -> MaybeNan<f64> {
+    let bits = value.parse::<u64>().unwrap();
+    assert!(bits < 0x3ff0_0000_0000_0000);
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let kind = fields.next().unwrap().parse::<u32>().unwrap();
+    let slot = fields.next().unwrap().parse::<u32>().unwrap();
+    let tier = fields.next().unwrap().parse::<u32>().unwrap();
+    let supplied = fields.next().unwrap().parse::<u32>().unwrap();
+    let attack = fields.next().unwrap().parse::<u32>().unwrap();
+    let magic_power = fields.next().unwrap().parse::<u32>().unwrap();
+    let ranged = fields.next().unwrap().parse::<u32>().unwrap();
+    let armor = fields.next().unwrap().parse::<u32>().unwrap();
+    let health = fields.next().unwrap().parse::<u32>().unwrap();
+    let dodge = fields.next().unwrap().parse::<u32>().unwrap();
+    let accuracy = fields.next().unwrap().parse::<u32>().unwrap();
+    let luck = fields.next().unwrap().parse::<u32>().unwrap();
+    let defence = fields.next().unwrap().parse::<u32>().unwrap();
+    let slots = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(kind <= 2 && slot <= 12 && tier <= 4 && supplied <= 1);
+    assert!(attack <= 1_000_000 && magic_power <= 1_000_000 && ranged <= 1_000_000);
+    assert!(armor <= 1_000_000 && health <= 1_000_000 && dodge <= 1_000_000);
+    assert!(accuracy <= 1_000_000 && luck <= 1_000_000 && defence <= 1_000_000 && slots <= 1_000_000);
+    let tape = [
+        draw(fields.next().unwrap()), draw(fields.next().unwrap()),
+        draw(fields.next().unwrap()), draw(fields.next().unwrap()),
+        draw(fields.next().unwrap()), draw(fields.next().unwrap()),
+        draw(fields.next().unwrap()), draw(fields.next().unwrap()),
+    ];
+    assert!(fields.next().is_none());
+    Request {
+        kind, slot, tier, supplied, attack, magic_power, ranged, armor,
+        health, dodge, accuracy, luck, defence, slots, tape,
+    }
+}
+
+fn pick(row: &Request, code: u32, n: u32, i: u32, stat: MaybeNan<f64>, magnitude: MaybeNan<f64>) -> Pick
+    requires { (code < 268435456) × (n ≤ 4) × (i ≤ 3) }
+{
+    let key = selected(code, n, i, row.supplied, stat);
+    let ordinary = base(key, row.attack, row.magic_power, row.ranged, row.armor, row.health,
+        row.dodge, row.accuracy, row.luck, row.defence, row.slots);
+    Pick { key, value: amount(key, ordinary, row.supplied, magnitude) }
+}
+
+fn aggregate(key: u32, a: &Pick, b: &Pick, c: &Pick, d: &Pick) -> MaybeNan<f64>
+    requires { (1 ≤ key) × (key ≤ 12) }
+{
+    total(key, a.key, a.value, b.key, b.value, c.key, c.value, d.key, d.value)
+}
+
+fn compute(row: &Request) -> Output {
+    let code = pool(row.kind, row.slot, row.attack, row.magic_power, row.ranged, row.armor, row.health);
+    let n = count(code, row.tier);
+    let a = pick(row, code, n, 0, row.tape[0], row.tape[1]);
+    let b = pick(row, code, n, 1, row.tape[2], row.tape[3]);
+    let c = pick(row, code, n, 2, row.tape[4], row.tape[5]);
+    let d = pick(row, code, n, 3, row.tape[6], row.tape[7]);
+    let totals = [
+        aggregate(1, &a, &b, &c, &d), aggregate(2, &a, &b, &c, &d),
+        aggregate(3, &a, &b, &c, &d), aggregate(4, &a, &b, &c, &d),
+        aggregate(5, &a, &b, &c, &d), aggregate(6, &a, &b, &c, &d),
+        aggregate(7, &a, &b, &c, &d), aggregate(8, &a, &b, &c, &d),
+        aggregate(9, &a, &b, &c, &d), aggregate(10, &a, &b, &c, &d),
+        aggregate(11, &a, &b, &c, &d), aggregate(12, &a, &b, &c, &d),
+    ];
+    Output { pool: code, width: width(code), n, used: used(n, row.supplied), a, b, c, d, totals }
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Output) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.pool, r.width, r.n, r.used,
+        r.a.key, r.a.value.to_bits(), r.b.key, r.b.value.to_bits(),
+        r.c.key, r.c.value.to_bits(), r.d.key, r.d.value.to_bits(),
+        r.totals[0].to_bits(), r.totals[1].to_bits(), r.totals[2].to_bits(), r.totals[3].to_bits(),
+        r.totals[4].to_bits(), r.totals[5].to_bits(), r.totals[6].to_bits(), r.totals[7].to_bits(),
+        r.totals[8].to_bits(), r.totals[9].to_bits(), r.totals[10].to_bits(), r.totals[11].to_bits())
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        write_row(&mut out, id, &compute(&parse(id, &line?)))?;
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], output: &mut [Output]) {
+    for (row, result) in rows.iter().zip(output.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn folded(bits: u64) -> u64 {
+    (bits >> 32) ^ (bits & 0xffff_ffff)
+}
+
+fn checksum(output: &[Output]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.pool as u64).wrapping_add(r.width as u64)
+            .wrapping_add(r.n as u64).wrapping_add(r.used as u64);
+        sum = sum.wrapping_add(r.a.key as u64).wrapping_add(folded(r.a.value.to_bits()));
+        sum = sum.wrapping_add(r.b.key as u64).wrapping_add(folded(r.b.value.to_bits()));
+        sum = sum.wrapping_add(r.c.key as u64).wrapping_add(folded(r.c.value.to_bits()));
+        sum = sum.wrapping_add(r.d.key as u64).wrapping_add(folded(r.d.value.to_bits()));
+        for &value in &r.totals {
+            sum = sum.wrapping_add(folded(value.to_bits()));
+        }
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(100_000);
+    for (i, line) in BufReader::new(File::open("bonus.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 100_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        let zero: MaybeNan<f64> = MaybeNan::new(0.0);
+        output.push(Output {
+            pool: 0, width: 0, n: 0, used: 0, a: empty(), b: empty(), c: empty(), d: empty(),
+            totals: [zero; 12],
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("bonus.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        "bonus" => replay(),
+        _ => panic!("Expected bonus or bench"),
+    }
+}
