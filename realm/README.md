@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -27,6 +27,8 @@ Use a trusted directory on a local Linux filesystem. The program holds an exclus
 The starting scene uses a synthetic adventurer who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
 
 The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
+
+The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Four local read endpoints return turn, HP, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 
