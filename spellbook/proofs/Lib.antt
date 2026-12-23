@@ -1,0 +1,226 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.prefixes.specs as P
+from Rattle.spellbook.specs use
+    Base, Row, Stats, amount, apply, earliest, following, merge, next_spell, original, stats
+from native.Bool use eqb, ltb
+from native.Decide use ℕ_discrete
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+cond_snd : {A C : Type 0} (b : Bool) (x y : A × ℕ × C)
+    → x.1 ≡ 1 → y.1 ≡ 1 → (cond b x y).1 ≡ 1
+cond_snd true _ _ hx _ = hx
+cond_snd false _ _ _ hy = hy
+
+pub original_complete : (pos : ℕ) (base : List Base) (out : List Row)
+    → length base ≤ length out
+    → (original pos base out).1 ≡ 1
+original_complete _ [] _ _ = refl
+original_complete _ (_ ∷ _) [] cap = absurd (omega only cap)
+original_complete pos (_ ∷ ss) (_ ∷ rest) cap =
+    original_complete (pos + 1) ss rest (omega only cap)
+
+rem : ℕ → List Base → ℕ
+rem _ [] = 0
+rem last (s ∷ rest) = cond (ltb last s.0) 1 0 + rem last rest
+
+rem_le_length : (last : ℕ) (base : List Base) → rem last base ≤ length base
+unfolding rem
+rem_le_length _ [] = omega
+rem_le_length last (s ∷ rest) = grind only (rem_le_length last rest)
+
+rem_mono : (a b : ℕ) (base : List Base) → a ≤ b → rem b base ≤ rem a base
+unfolding rem
+rem_mono _ _ [] _ = omega
+rem_mono a b (s ∷ rest) le = grind only (le, rem_mono a b rest le)
+
+earliest_spec : (last pos : ℕ) (base : List Base)
+    → (((earliest last pos base).0 ≡ 0) × (rem last base ≡ 0))
+      ⊎ ((last < (earliest last pos base).0) × (rem (earliest last pos base).0 base < rem last base))
+unfolding rem
+earliest_spec _ _ [] = inl (refl, refl)
+earliest_spec last pos (s ∷ rest) =
+    elim (earliest_spec last (pos + 1) rest) [
+      | inl ih0 ↦
+          let split0 : (last < s.0) ⊎ (s.0 ≤ last) = omega in
+          elim split0 [
+            | inl lt0 ↦
+                let mono0 = rem_mono last s.0 rest (omega only lt0) in
+                inr (grind only (lt0, ih0.0), grind only (lt0, ih0.0, mono0))
+            | inr ge0 ↦
+                inl (grind only (ge0, ih0.0), grind only (ge0, ih0.1))
+          ]
+      | inr ih1 ↦
+          let split1 : (last < s.0) ⊎ (s.0 ≤ last) = omega in
+          elim split1 [
+            | inl lt1 ↦
+                let split2 : (s.0 ≤ (earliest last (pos + 1) rest).0)
+                             ⊎ ((earliest last (pos + 1) rest).0 < s.0) = omega in
+                elim split2 [
+                  | inl le2 ↦
+                      let mono1 = rem_mono last s.0 rest (omega only lt1) in
+                      inr (grind only (lt1, le2, ih1.0), grind only (lt1, le2, ih1.0, mono1))
+                  | inr gt2 ↦
+                      inr (grind only (lt1, gt2, ih1.0), grind only (lt1, gt2, ih1.0, ih1.1))
+                ]
+            | inr ge1 ↦
+                inr (grind only (ge1, ih1.0), grind only (ge1, ih1.0, ih1.1))
+          ]
+    ]
+
+sched : ℕ → ℕ → ℕ
+sched k last =
+    cond (eqb k 7) (33 - last / 3)
+    (cond (eqb k 8) (25 - (last + 2) / 4)
+    (cond (eqb k 10) (50 - last / 2)
+    0))
+
+sched_init : (k : ℕ) → sched k 0 ≤ 50
+unfolding sched
+sched_init k = grind
+
+sched_mono : (k a b : ℕ) → a ≤ b → sched k b ≤ sched k a
+unfolding sched
+sched_mono k a b le = grind only le
+
+sched_spec_7 : (last : ℕ)
+    → ((following 3 3 last ≡ 0) × (33 - last / 3 ≡ 0))
+      ⊎ ((last < following 3 3 last) × (33 - (following 3 3 last) / 3 < 33 - last / 3))
+sched_spec_7 last =
+    let s1 : (last < 3) ⊎ (3 ≤ last) = omega in
+    elim s1 [
+      | inl lt3 ↦ inr (grind only lt3, grind only lt3)
+      | inr ge3 ↦
+          let s2 : (last < 99) ⊎ (99 ≤ last) = omega in
+          elim s2 [
+            | inl lt99 ↦ inr (grind only (ge3, lt99), grind only (ge3, lt99))
+            | inr ge99 ↦ inl (grind only (ge3, ge99), omega only ge99)
+          ]
+    ]
+
+sched_spec_8 : (last : ℕ)
+    → ((following 2 4 last ≡ 0) × (25 - (last + 2) / 4 ≡ 0))
+      ⊎ ((last < following 2 4 last) × (25 - (following 2 4 last + 2) / 4 < 25 - (last + 2) / 4))
+sched_spec_8 last =
+    let s1 : (last < 2) ⊎ (2 ≤ last) = omega in
+    elim s1 [
+      | inl lt2 ↦ inr (grind only lt2, grind only lt2)
+      | inr ge2 ↦
+          let s2 : (last < 98) ⊎ (98 ≤ last) = omega in
+          elim s2 [
+            | inl lt98 ↦ inr (grind only (ge2, lt98), grind only (ge2, lt98))
+            | inr ge98 ↦ inl (grind only (ge2, ge98), omega only ge98)
+          ]
+    ]
+
+sched_spec_10 : (last : ℕ)
+    → ((following 2 2 last ≡ 0) × (50 - last / 2 ≡ 0))
+      ⊎ ((last < following 2 2 last) × (50 - (following 2 2 last) / 2 < 50 - last / 2))
+sched_spec_10 last =
+    let s1 : (last < 2) ⊎ (2 ≤ last) = omega in
+    elim s1 [
+      | inl lt2 ↦ inr (grind only lt2, grind only lt2)
+      | inr ge2 ↦
+          let s2 : (last < 100) ⊎ (100 ≤ last) = omega in
+          elim s2 [
+            | inl lt100 ↦ inr (grind only (ge2, lt100), grind only (ge2, lt100))
+            | inr ge100 ↦ inl (grind only (ge2, ge100), omega only ge100)
+          ]
+    ]
+
+sched_spec : (k last : ℕ)
+    → ((following (P.start k) (P.interval k) last ≡ 0) × (sched k last ≡ 0))
+      ⊎ ((last < following (P.start k) (P.interval k) last)
+         × (sched k (following (P.start k) (P.interval k) last) < sched k last))
+unfolding sched
+sched_spec k last =
+    elim (ℕ_discrete k 7) [
+      | yes eq7 ↦ rw eq7 (sched_spec_7 last)
+      | no ne7 ↦
+          elim (ℕ_discrete k 8) [
+            | yes eq8 ↦ rw eq8 (sched_spec_8 last)
+            | no ne8 ↦
+                elim (ℕ_discrete k 10) [
+                  | yes eq10 ↦ rw eq10 (sched_spec_10 last)
+                  | no ne10 ↦ inl (grind only (ne7, ne8, ne10), grind only (ne7, ne8, ne10))
+                ]
+          ]
+    ]
+
+budget : ℕ → ℕ → List Base → ℕ
+budget k last base = rem last base + sched k last
+
+next_spell_spec : (k damage last : ℕ) (base : List Base)
+    → (((next_spell k damage last base).0 ≡ 0) × (budget k last base ≡ 0))
+      ⊎ (budget k (next_spell k damage last base).0 base < budget k last base)
+unfolding budget
+next_spell_spec k damage last base =
+    elim (sched_spec k last) [
+      | inl sg ↦
+          elim (earliest_spec last 1 base) [
+            | inl sb ↦
+                inl (grind only (sg.0, sb.0), omega only (sg.1, sb.1))
+            | inr pb ↦
+                let sm = sched_mono k last (earliest last 1 base).0 (omega only pb.0) in
+                inr (grind only (sg.0, pb.0, pb.1, sm))
+          ]
+      | inr pg ↦
+          elim (earliest_spec last 1 base) [
+            | inl sb2 ↦
+                let rm = rem_mono last (following (P.start k) (P.interval k) last) base (omega only pg.0) in
+                inr (grind only (pg.0, pg.1, sb2.0, rm))
+            | inr pb2 ↦
+                let cmp : (following (P.start k) (P.interval k) last ≤ (earliest last 1 base).0)
+                          ⊎ ((earliest last 1 base).0 < following (P.start k) (P.interval k) last) = omega in
+                elim cmp [
+                  | inl gle ↦
+                      let rm2 = rem_mono last (following (P.start k) (P.interval k) last) base (omega only pg.0) in
+                      inr (grind only (pg.0, pg.1, pb2.0, gle, rm2))
+                  | inr blt ↦
+                      let sm2 = sched_mono k last (earliest last 1 base).0 (omega only pb2.0) in
+                      inr (grind only (pg.0, pb2.0, pb2.1, blt, sm2))
+                ]
+          ]
+    ]
+
+merge_budget_complete : (k damage last : ℕ) (base : List Base) (out : List Row)
+    → budget k last base ≤ length out
+    → (merge k damage last base out).1 ≡ 1
+merge_budget_complete k damage last base [] cap =
+    elim (next_spell_spec k damage last base) [
+      | inl done ↦ grind only done.0
+      | inr dec ↦ absurd (omega only (cap, dec))
+    ]
+merge_budget_complete k damage last base (old ∷ rest) cap =
+    elim (next_spell_spec k damage last base) [
+      | inl done ↦ grind only done.0
+      | inr dec ↦
+          let row = next_spell k damage last base in
+          let tail = merge k damage row.0 base rest in
+          let ih = merge_budget_complete k damage row.0 base rest (omega only (cap, dec)) in
+          cond_snd (eqb row.0 0) (0, 1, old ∷ rest) (1 + tail.0, tail.1, row ∷ tail.2) refl ih
+    ]
+
+pub merge_zero_complete : (k damage : ℕ) (base : List Base) (out : List Row)
+    → length base + 50 ≤ length out
+    → (merge k damage 0 base out).1 ≡ 1
+unfolding budget
+merge_zero_complete k damage base out cap =
+    merge_budget_complete k damage 0 base out
+        (omega only (cap, rem_le_length 0 base, sched_init k))
+
+pub apply_complete : (k : ℕ) (s : Stats) (base : List Base) (out : List Row)
+    → length base + 50 ≤ length out
+    → (apply k s base out).3 ≡ 1
+apply_complete k s base out cap =
+    let scaled = stats k s in
+    let damage = amount k scaled.5 scaled.6 in
+    cond_snd (eqb k 0) (original 1 base out) (merge k damage 0 base out)
+        (original_complete 1 base out (omega only cap))
+        (merge_zero_complete k damage base out cap)
+
+pub ruleset default_tactic = (auto, original_complete, merge_zero_complete, apply_complete)

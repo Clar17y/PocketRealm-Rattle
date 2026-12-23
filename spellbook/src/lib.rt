@@ -1,0 +1,199 @@
+ghost { use Rattle.prefixes.specs as P };
+
+#[cfg(test)]
+mod tests;
+
+pub type F = prefixes::F;
+pub type Stats = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
+pub type Base = (u32, u32);
+pub type Row = (u32, usize, u32);
+
+#[total]
+fn compute_base(kind: u32, low: u32, high: u32) -> u32
+    ensures exact { result ≡ P.base kind low high }
+{
+    if kind == 0 {
+        low
+    } else if kind == 1 {
+        high
+    } else {
+        let sum: u64 = (low as u64) + (high as u64);
+        let mean: u64 = sum / 2;
+        mean as u32
+    }
+}
+
+#[total]
+fn compute_amount(k: u32, low: u32, high: u32, kind: u32, factor: F) -> u32
+    requires kind_exact { kind ≡ P.formula k }
+    requires factor_exact { factor ≡ P.rate (P.spell_rate k) }
+    ensures exact { result ≡ specs.amount k low high }
+    ensures floor_bound { 1 ≤ result }
+{
+    let base_damage = compute_base(kind, low, high);
+    prefixes::scaled(base_damage, factor, 1)
+}
+
+#[total]
+fn following(first: u32, gap: u32, last: u32) -> u32
+    requires first_bound { first ≤ 1000000 }
+    requires gap_bound { gap ≤ 1000000 }
+    ensures exact { result ≡ specs.following first gap last }
+    ensures bound { result ≤ 100 }
+{
+    if first == 0 || gap == 0 || 99 < last {
+        return 0;
+    }
+    let q = if last < first {
+        first
+    } else {
+        last + (gap - ((last - first) % gap))
+    };
+    if 100 < q { 0 } else { q }
+}
+
+#[total]
+fn better(last: u32, r: u32, best: u32) -> u32
+    ensures exact { result ≡ specs.better last r best }
+{
+    if last < r {
+        if best == 0 {
+            1
+        } else if best < r {
+            0
+        } else {
+            1
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn earliest(last: u32, pos: usize, base: &[Base]) -> Row
+    requires pos_bound { pos + length base.now ≤ 129 }
+    ensures exact { result ≡ specs.earliest last pos base.now }
+{
+    match base {
+        [] => (0, 0, 0),
+        [s, rest @ ..] => {
+            let tail = earliest(last, pos + 1, rest);
+            if better(last, s.0, tail.0) == 1 {
+                (s.0, pos, s.1)
+            } else {
+                tail
+            }
+        }
+    }
+}
+
+#[total]
+fn next_spell(k: u32, first: u32, gap: u32, damage: u32, last: u32, base: &[Base]) -> Row
+    requires first_exact { first ≡ P.start k }
+    requires gap_exact { gap ≡ P.interval k }
+    requires first_bound { first ≤ 1000000 }
+    requires gap_bound { gap ≤ 1000000 }
+    requires base_bound { length base.now ≤ 128 }
+    ensures exact { result ≡ specs.next_spell k damage last base.now }
+{
+    let g = following(first, gap, last);
+    let b = earliest(last, 1, base);
+    if better(last, g, b.0) == 1 {
+        (g, 0, damage)
+    } else {
+        b
+    }
+}
+
+#[total]
+fn original(pos: usize, base: &[Base], out: &mut [Row]) -> (usize, u32)
+    requires pos_bound { pos + length base.now ≤ 129 }
+    ensures exact { (result.0, result.1, out.new) ≡ specs.original pos base.now out.old }
+    ensures count_bound { result.0 ≤ length out.old }
+    ensures complete_bound { result.1 ≤ 1 }
+{
+    match base {
+        [] => (0, 1),
+        [s, ss @ ..] => match out {
+            [] => (0, 0),
+            [slot, rest @ ..] => {
+                *slot = (s.0, pos, s.1);
+                let tail = original(pos + 1, ss, rest);
+                (1 + tail.0, tail.1)
+            }
+        },
+    }
+}
+
+#[total]
+fn merge(
+    k: u32,
+    first: u32,
+    gap: u32,
+    damage: u32,
+    last: u32,
+    base: &[Base],
+    out: &mut [Row],
+) -> (usize, u32)
+    requires first_exact { first ≡ P.start k }
+    requires gap_exact { gap ≡ P.interval k }
+    requires first_bound { first ≤ 1000000 }
+    requires gap_bound { gap ≤ 1000000 }
+    requires base_bound { length base.now ≤ 128 }
+    ensures exact { (result.0, result.1, out.new) ≡ specs.merge k damage last base.now out.old }
+    ensures count_bound { result.0 ≤ length out.old }
+    ensures complete_bound { result.1 ≤ 1 }
+{
+    let row = next_spell(k, first, gap, damage, last, base);
+    match out {
+        [] => {
+            if row.0 == 0 {
+                (0, 1)
+            } else {
+                (0, 0)
+            }
+        }
+        [slot, rest @ ..] => {
+            if row.0 == 0 {
+                (0, 1)
+            } else {
+                *slot = row;
+                let tail = merge(k, first, gap, damage, row.0, base, rest);
+                (1 + tail.0, tail.1)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn apply(k: u32, s: Stats, base: &[Base], out: &mut [Row]) -> (Stats, F, usize, u32)
+    requires prefix_bound { k ≤ 10 }
+    requires base_bound { length base.now ≤ 128 }
+    requires out_capacity { length out.old ≡ length base.now + 50 }
+    ensures exact { (result.0, result.1, result.2, result.3, out.new) ≡ specs.apply k s base.now out.old }
+    ensures count_bound { result.2 ≤ length out.old }
+    ensures complete_bound { result.3 ≤ 1 }
+    ensures complete { result.3 ≡ 1 }
+{
+    let p = prefixes::apply(k, s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8);
+    let scaled: Stats = (
+        p.hp,
+        p.accuracy,
+        p.defence,
+        p.magic_defence,
+        p.evasion,
+        p.low,
+        p.high,
+        p.xp,
+        p.magic,
+        s.9,
+    );
+    let (count, complete) = if k == 0 {
+        original(1, base, out)
+    } else {
+        let sc = prefixes::schedule(k);
+        let damage = compute_amount(k, scaled.5, scaled.6, sc.kind, sc.factor);
+        merge(k, sc.first, sc.gap, damage, 0, base, out)
+    };
+    (scaled, p.drop_rate, count, complete)
+}

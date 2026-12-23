@@ -103,8 +103,8 @@ GROUPS = [
      "Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers."),
     ("Bounded", "prefixes", "rollMobPrefix",
      "One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback."),
-    ("Partial", "prefixes", "applyMobPrefix",
-     "Exact numeric stat fields and first spell per queried round. String resolution, list sorting and assembly are compared by replay."),
+    ("Bounded", "spellbook", "applyMobPrefix",
+     "Stats and the complete ordered spell list for a resolved prefix and up to 128 base spells. The caller normalizes invalid rounds and restores objects by source index."),
     ("Bounded", "prefixes", "generatePrefixSpells",
      "Count, damage and position for each requested spell through round 100. Action names and list creation are outside the numerical proof."),
     ("Bounded", "prefixes", "buildEncounterRaidMob",
@@ -127,8 +127,6 @@ GROUPS = [
      "Signed elapsed milliseconds through the declared year boundary, binary64 rate conversion and exact whole credit or debt."),
     ("Bounded", "accrual", "isValidTurnAmount",
      "Finite binary64 amounts and inclusive bounds including fractional and inverted endpoints."),
-    ("Partial", "expedition", "generateExpeditionRooms",
-     "Shuffle indices, inverse positions, roster choices and draw costs are checked. Layout traversal, object assembly and full raid handoff are replay evidence."),
     ("Partial", "boss", "resolveBossRound",
      "One to eight players with one slot each, 14 player choices and nine boss replies at 0.5 hit probability. Per-action rules proved. Phase order, targets, carried state and callback counts replayed."),
     ("Partial", "duel", "runTemplateCombat",
@@ -147,6 +145,8 @@ GROUPS = [
      "Two 12-hour windows per day, category caps, complete ordered reset and XP credit traces for two skills with shared boost uses. The service split is observed."),
     ("Bounded", "bets", "validateBet",
      "All validation reasons from kind code, raw binary64 amount and up to 32 UTF-16 units, including numeric token conversion, layout and precedence. The HTTP string field itself has no length limit."),
+    ("Bounded", "rooms", "generateExpeditionRooms",
+     "Complete ordered room and member records, initial HP, template handles, event flag and draw use for the three pinned compositions. Service eligibility and reconstruction of game objects remain outside the proof."),
 ]
 
 

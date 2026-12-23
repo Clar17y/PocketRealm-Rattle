@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+The [research index for PRs #1–42](reports/README.md) links each pull request to its scope, report or validation script, and primary data at the exact merge commit. For later experiments, use the table below.
+
 The [cross-study report](evidence/README.md) compares 28 workloads on numeric Node, Rust and Rattle. It covers warm performance, process overhead, memory, build time and a rule that passed verification but failed against the game.
 
 The [migration ledger](migration/README.md) maps every public runtime export of the pinned game engine to a bounded rule, partial coverage, a fixture observation or an open task. Each linked experiment describes what was proved and what was tested.
@@ -48,6 +50,8 @@ The [migration ledger](migration/README.md) maps every public runtime export of 
 | [Travel spawn filtering](roster/README.md) | Unlocking an empty tier can change the mob picked on the same draw. Skipping scans saved 14.0–16.6% on generated pools. The default table always has an unlocked tier at nonnegative progress. [Report](roster/results/REPORT.md) |
 | [Rolling XP and scroll uses](windows/README.md) | One combat reward used three scroll charges. A capped skill consumed the last use before a fresh one received XP. [Service probes and timing](windows/results/REPORT.md) |
 | [Raw wheel values](bets/README.md) | One last decimal digit changes which split the game accepts. Numeric Node and Rust had lower warm medians than the verified parser. [Examples and times](bets/results/REPORT.md) |
+| [Whole expeditions](rooms/README.md) | Changing the elite room can change total HP by 180 on one tape. Over every two-choice tape the four positions give identical distributions. [Figure and full comparison](rooms/results/REPORT.md) |
+| [Ordered monster spells](spellbook/README.md) | Weak adds no spells. Reordering two spells with the same name reversed a fight with fixed stats. Numeric Node beat Rattle in all 256 warm passes. [Traces and timings](spellbook/results/REPORT.md) |
 
 The [regeneration](regen/results/REPORT.md), [raid](raid/results/REPORT.md), [inventory](inventory/results/REPORT.md), [sales](sales/results/REPORT.md), [turn-bank](bank/results/REPORT.md), [rest](resources/results/REPORT.md), [XP](progression/results/REPORT.md) and [crafting roll](rolls/results/REPORT.md) benchmarks include conventional Rust and numeric Node controls. The fastest native implementation depends on the rule and input order. Each experiment uses offline inputs and records its own proof boundary.
 
