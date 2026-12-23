@@ -1,0 +1,451 @@
+{
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "limits": [
+    "Synthetic mocked collaborators (in-memory Prisma tables, Redis lock, deterministic Date/randomUUID, null socket); no database, network, Express, timers, or downstream persistence.",
+    "Stops at bossEncounter.updateMany returning { count: 0 } after capturing the earlier scaling update and before any participant, guild, loot, or notification writes.",
+    "Original resolution.ts, game-engine resolveBossRound, buildPlayerCombatStats, initThreatTable, BOSS_TEMPLATES, and WORLD_EVENT_CONSTANTS run unmodified via pinned.mjs.",
+    "Boss name \"Synthetic Probe Boss\" is absent from BOSS_TEMPLATES and falls back to physical single-target defaults."
+  ],
+  "credit": [
+    {
+      "history": [
+        {
+          "playerId": "p1-low",
+          "totalDamage": 35
+        },
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p2-high"
+    },
+    {
+      "history": [
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        },
+        {
+          "playerId": "p1-low",
+          "totalDamage": 35
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p2-high"
+    },
+    {
+      "history": [
+        {
+          "playerId": "p1-low",
+          "totalDamage": 36
+        },
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p1-low"
+    },
+    {
+      "history": [
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        },
+        {
+          "playerId": "p1-low",
+          "totalDamage": 36
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p2-high"
+    },
+    {
+      "history": [
+        {
+          "playerId": "p1-low",
+          "totalDamage": 37
+        },
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p1-low"
+    },
+    {
+      "history": [
+        {
+          "playerId": "p2-high",
+          "totalDamage": 0
+        },
+        {
+          "playerId": "p1-low",
+          "totalDamage": 37
+        }
+      ],
+      "damage": [
+        6,
+        42
+      ],
+      "killedBy": "p1-low"
+    }
+  ],
+  "cases": {
+    "firstLethalFollowedByHigherDamage": {
+      "initial": {
+        "encounterId": "enc-1",
+        "bossName": "Synthetic Probe Boss",
+        "zoneTier": 1,
+        "maxHp": 300,
+        "currentHp": 1,
+        "roundNumber": 1,
+        "status": "in_progress"
+      },
+      "scaled": {
+        "maxHp": 300,
+        "currentHp": 1,
+        "scaledAt": "2026-01-01T00:00:00.000Z"
+      },
+      "orderedParticipantIds": [
+        "p1-low",
+        "p2-high"
+      ],
+      "drawCount": 6,
+      "engineHandoff": {
+        "bossHpIn": 1,
+        "bossMaxHpIn": 300,
+        "bossActionIdIn": [
+          "boss_physical_attack"
+        ],
+        "participantIdsIn": [
+          "p1-low",
+          "p2-high"
+        ],
+        "bossDefeated": true,
+        "bossHpAfter": 0,
+        "bossTargetPlayerIds": [],
+        "perPlayer": [
+          {
+            "playerId": "p1-low",
+            "actionId": "normal_attack",
+            "hit": true,
+            "isCritical": false,
+            "damageDealt": 6,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          },
+          {
+            "playerId": "p2-high",
+            "actionId": "normal_attack",
+            "hit": true,
+            "isCritical": false,
+            "damageDealt": 42,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          }
+        ]
+      },
+      "proposal": {
+        "where": {
+          "id": "enc-1",
+          "roundNumber": 1,
+          "status": "in_progress"
+        },
+        "currentHp": 0,
+        "roundNumber": 2,
+        "nextRoundAt": null,
+        "status": "defeated",
+        "killedBy": "p2-high",
+        "bossEffects": [],
+        "summary": {
+          "round": 2,
+          "bossDamage": 0,
+          "totalPlayerDamage": 48,
+          "bossHpPercent": 0,
+          "playersAlive": 2,
+          "playersDead": 0
+        }
+      },
+      "lock": {
+        "acquired": 1,
+        "released": 1,
+        "held": false,
+        "key": "boss_resolve:enc-1"
+      }
+    },
+    "reverseParticipantOrder": {
+      "initial": {
+        "encounterId": "enc-2",
+        "bossName": "Synthetic Probe Boss",
+        "zoneTier": 1,
+        "maxHp": 300,
+        "currentHp": 1,
+        "roundNumber": 1,
+        "status": "in_progress"
+      },
+      "scaled": {
+        "maxHp": 300,
+        "currentHp": 1,
+        "scaledAt": "2026-01-01T00:00:00.000Z"
+      },
+      "orderedParticipantIds": [
+        "p2-high",
+        "p1-low"
+      ],
+      "drawCount": 6,
+      "engineHandoff": {
+        "bossHpIn": 1,
+        "bossMaxHpIn": 300,
+        "bossActionIdIn": [
+          "boss_physical_attack"
+        ],
+        "participantIdsIn": [
+          "p2-high",
+          "p1-low"
+        ],
+        "bossDefeated": true,
+        "bossHpAfter": 0,
+        "bossTargetPlayerIds": [],
+        "perPlayer": [
+          {
+            "playerId": "p2-high",
+            "actionId": "normal_attack",
+            "hit": true,
+            "isCritical": false,
+            "damageDealt": 42,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          },
+          {
+            "playerId": "p1-low",
+            "actionId": "normal_attack",
+            "hit": true,
+            "isCritical": false,
+            "damageDealt": 6,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          }
+        ]
+      },
+      "proposal": {
+        "where": {
+          "id": "enc-2",
+          "roundNumber": 1,
+          "status": "in_progress"
+        },
+        "currentHp": 0,
+        "roundNumber": 2,
+        "nextRoundAt": null,
+        "status": "defeated",
+        "killedBy": "p2-high",
+        "bossEffects": [],
+        "summary": {
+          "round": 2,
+          "bossDamage": 0,
+          "totalPlayerDamage": 48,
+          "bossHpPercent": 0,
+          "playersAlive": 2,
+          "playersDead": 0
+        }
+      },
+      "lock": {
+        "acquired": 1,
+        "released": 1,
+        "held": false,
+        "key": "boss_resolve:enc-2"
+      }
+    },
+    "oneNoDamageControl": {
+      "initial": {
+        "encounterId": "enc-3",
+        "bossName": "Synthetic Probe Boss",
+        "zoneTier": 1,
+        "maxHp": 300,
+        "currentHp": 1,
+        "roundNumber": 1,
+        "status": "in_progress"
+      },
+      "scaled": {
+        "maxHp": 300,
+        "currentHp": 1,
+        "scaledAt": "2026-01-01T00:00:00.000Z"
+      },
+      "orderedParticipantIds": [
+        "p1-low",
+        "p2-high"
+      ],
+      "drawCount": 3,
+      "engineHandoff": {
+        "bossHpIn": 1,
+        "bossMaxHpIn": 300,
+        "bossActionIdIn": [
+          "boss_physical_attack"
+        ],
+        "participantIdsIn": [
+          "p1-low",
+          "p2-high"
+        ],
+        "bossDefeated": true,
+        "bossHpAfter": 0,
+        "bossTargetPlayerIds": [],
+        "perPlayer": [
+          {
+            "playerId": "p1-low",
+            "actionId": "normal_attack",
+            "hit": true,
+            "isCritical": false,
+            "damageDealt": 6,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          },
+          {
+            "playerId": "p2-high",
+            "actionId": "defend",
+            "hit": false,
+            "isCritical": false,
+            "damageDealt": 0,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          }
+        ]
+      },
+      "proposal": {
+        "where": {
+          "id": "enc-3",
+          "roundNumber": 1,
+          "status": "in_progress"
+        },
+        "currentHp": 0,
+        "roundNumber": 2,
+        "nextRoundAt": null,
+        "status": "defeated",
+        "killedBy": "p1-low",
+        "bossEffects": [],
+        "summary": {
+          "round": 2,
+          "bossDamage": 0,
+          "totalPlayerDamage": 6,
+          "bossHpPercent": 0,
+          "playersAlive": 2,
+          "playersDead": 0
+        }
+      },
+      "lock": {
+        "acquired": 1,
+        "released": 1,
+        "held": false,
+        "key": "boss_resolve:enc-3"
+      }
+    },
+    "rescaledToZeroBeforeCombat": {
+      "initial": {
+        "encounterId": "enc-4",
+        "bossName": "Synthetic Probe Boss",
+        "zoneTier": 1,
+        "maxHp": 10000,
+        "currentHp": 1,
+        "roundNumber": 1,
+        "status": "in_progress"
+      },
+      "scaled": {
+        "maxHp": 300,
+        "currentHp": 0,
+        "scaledAt": "2026-01-01T00:00:00.000Z"
+      },
+      "orderedParticipantIds": [
+        "p1-low",
+        "p2-high"
+      ],
+      "drawCount": 0,
+      "engineHandoff": {
+        "bossHpIn": 0,
+        "bossMaxHpIn": 300,
+        "bossActionIdIn": [
+          "boss_physical_attack"
+        ],
+        "participantIdsIn": [
+          "p1-low",
+          "p2-high"
+        ],
+        "bossDefeated": true,
+        "bossHpAfter": 0,
+        "bossTargetPlayerIds": [],
+        "perPlayer": [
+          {
+            "playerId": "p1-low",
+            "actionId": "defend",
+            "hit": false,
+            "isCritical": false,
+            "damageDealt": 0,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          },
+          {
+            "playerId": "p2-high",
+            "actionId": "defend",
+            "hit": false,
+            "isCritical": false,
+            "damageDealt": 0,
+            "damageTaken": 0,
+            "hpAfter": 100,
+            "isDead": false
+          }
+        ]
+      },
+      "proposal": {
+        "where": {
+          "id": "enc-4",
+          "roundNumber": 1,
+          "status": "in_progress"
+        },
+        "currentHp": 0,
+        "roundNumber": 2,
+        "nextRoundAt": null,
+        "status": "defeated",
+        "killedBy": null,
+        "bossEffects": [],
+        "summary": {
+          "round": 2,
+          "bossDamage": 0,
+          "totalPlayerDamage": 0,
+          "bossHpPercent": 0,
+          "playersAlive": 2,
+          "playersDead": 0
+        }
+      },
+      "lock": {
+        "acquired": 1,
+        "released": 1,
+        "held": false,
+        "key": "boss_resolve:enc-4"
+      }
+    }
+  }
+}

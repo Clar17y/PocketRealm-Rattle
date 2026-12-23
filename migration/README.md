@@ -5,9 +5,9 @@ The pinned [entry point](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 | Evidence | Names | Meaning |
 |---|---:|---|
 | Bounded | 115 | A checked rule covers the stated numerical behavior on a declared domain. |
-| Partial | 19 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
+| Partial | 20 | A specific output, configuration or component is checked. Composition or other behavior remains open. |
 | Observed | 2 | A fixture checks behavior without a separate numeric proof. |
-| Open | 2 | No dedicated port is recorded for this name. |
+| Open | 1 | No dedicated port is recorded for this name. |
 
 These counts track names, which vary greatly in complexity. They cannot measure the percentage of the application migrated. No entry certifies production replacement, storage, route validation or equivalence to all TypeScript inputs. Each experiment links to its own bounds, replays and exclusions.
 
@@ -25,7 +25,7 @@ The [inventory](engine.json) includes constants and re-exports, and excludes typ
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Observed](../actions/README.md) | `DEFEND_FALLBACK` | Reference checks the shared defend object, zero costs and 35% reduction. |
 | [combat/actionResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/actionResolver.ts) | [Bounded](../actions/README.md) | `resolveAction`, `resolveInteraction` | Resolved slot descriptors and condition values, default defend fallback, symmetric hit and multiplier fields. |
 | [combat/bossContribution.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossContribution.ts) | [Bounded](../escape/README.md) | `calculateContributionScore` | Four u32 counts, preserving binary64 operation order. Excludes distribution of loot. |
-| [combat/bossRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossRoundResolver.ts) | Open | `resolveBossRound` | — |
+| [combat/bossRoundResolver.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/bossRoundResolver.ts) | [Partial](../boss/README.md) | `resolveBossRound` | One to eight players with one slot each, 14 player choices and nine boss replies at 0.5 hit probability. Per-action rules proved. Phase order, targets, carried state and callback counts replayed. |
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | [Bounded](../actions/README.md) | `applyResourceCosts` | Individual integral current and cost, binary64 regeneration and unconditional round increment. |
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | [Partial](../actions/README.md) | `resolveParticipantActions` | Living actor decisions replayed with a representative HP condition. Participant object mutation is outside the kernel. |
 | [combat/combatHelpers.ts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/combatHelpers.ts) | [Partial](../support/README.md) | `resolveSupportiveActions` | Per-caster live-target selection, ordered lowest-HP scan, capped heal and signed threat adjustment. Repeated party updates and potion fallback are replay evidence. |
