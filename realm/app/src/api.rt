@@ -88,6 +88,18 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Sell(a[1], a[2])))
         }
+        "/play/craft" => {
+            let a = fields(text, &["rev", "recipe", "quantity"])?;
+            Ok((a[0], Action::Craft(a[1], a[2])))
+        }
+        "/play/use" => {
+            let a = fields(text, &["rev", "item"])?;
+            Ok((a[0], Action::Use(a[1])))
+        }
+        "/play/sell-goods" => {
+            let a = fields(text, &["rev", "item", "quantity"])?;
+            Ok((a[0], Action::SellGoods(a[1], a[2])))
+        }
         "/play/train" => {
             let a = fields(text, &["rev", "mob", "odd", "even"])?;
             Ok((a[0], Action::Train(a[1], a[2], a[3])))

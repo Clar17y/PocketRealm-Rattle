@@ -1,6 +1,6 @@
 //! Server-rendered pages. All variable text is fixed, numeric, or an internal
 //! error label. No raw request body, player-supplied markup or file path is echoed.
-use crate::state::{Game, Outcome, Receipt};
+use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
 use std::fmt::Write;
 
@@ -11,7 +11,7 @@ fn start(title: &str, tab: &str) -> String {
 <link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
 <a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>
 <nav aria-label="Game">"#, title);
-    for (path, label) in [("/", "Location"), ("/inventory", "Inventory"), ("/skills", "Skills"),
+    for (path, label) in [("/", "Location"), ("/inventory", "Inventory"), ("/workshop", "Workshop"), ("/skills", "Skills"),
                           ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
         let active = if tab == path { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
@@ -41,7 +41,17 @@ fn item(index: u32) -> (&'static str, &'static str) {
 
 fn skill(index: u32) -> (&'static str, &'static str) {
     match index {
-        0 => ("mining", "Mining"), 1 => ("woodcutting", "Woodcutting"), _ => ("foraging", "Foraging"),
+        0 => ("mining", "Mining"), 1 => ("woodcutting", "Woodcutting"), 2 => ("foraging", "Foraging"),
+        3 => ("refining", "Refining"), _ => ("alchemy", "Alchemy"),
+    }
+}
+
+fn goods(index: u32) -> (&'static str, &'static str) {
+    match index {
+        0 => ("copper_ingot", "Copper Ingot"), 1 => ("oak_plank", "Oak Plank"),
+        2 => ("minor_health_potion", "Minor Health Potion"),
+        3 => ("minor_stamina_potion", "Minor Stamina Potion"),
+        4 => ("cut_ruby", "Cut Ruby"), 5 => ("cut_resin", "Cut Resin"), _ => ("cut_amber", "Cut Amber"),
     }
 }
 
@@ -61,7 +71,7 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
 
 fn travel(out: &mut String, g: &Game, destination: u32) {
     let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
-    let hint = if destination == 0 { "Sell items and train" } else { "Gather ore, logs and sage" };
+    let hint = if destination == 0 { "Craft, sell items and train" } else { "Gather ore, logs and sage" };
     let _ = write!(out, r#"<div class="panel journey"><img src="/explore.webp" alt="">
 <div><small>Travel · {}</small><h2>{}</h2><p>{}</p></div>"#, cost, location(destination), hint);
     if g.hero.recovery > 0 {
@@ -83,7 +93,9 @@ fn town(out: &mut String, game: &Game) {
     };
     out.push_str(r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>"#);
     travel(out, game, 1);
-    let _ = write!(out, r#"<div class="choices"><a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
+    let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
+<div><h2>Workshop</h2><p>Refine materials and brew potions with supplies from Forest Edge.</p></div><strong>›</strong></a>
+<a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
 <p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
 }
@@ -93,9 +105,8 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     travel(out, g, 0);
     let _ = write!(out, r#"<div class="panel ledger"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
-    let local = g.projected(time)?;
     for node in 0..3 {
-        let remaining = field::available(&local.field, time, node)?;
+        let remaining = field::available(&g.field, time, node)?;
         let (icon, name) = item(node);
         let (_, trade) = skill(node);
         let level = field::level(g.field.skills[node as usize].xp);
@@ -115,36 +126,146 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
-fn inventory(out: &mut String, g: &Game) {
-    let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
-<div class="balance"><img alt="" src="/gold.webp">{} gold</div>"#, location(g.field.zone), amount(g.field.gold as u64));
-    if g.field.zone == 0 {
-        out.push_str("<p>Millbrook pays 1 gold per item. Sell the whole stack or enter a smaller quantity.</p>");
-    } else {
-        out.push_str(r#"<p>Return to Millbrook to sell for 1 gold per item. <a href="/">Back to Forest Edge</a></p>"#);
-    }
-    for index in 0..6 {
-        let count = g.field.stock[index as usize];
-        let (icon, name) = item(index);
-        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
-<div><h2>{}</h2><p>{} in pack</p></div>"#, icon, name, amount(count as u64));
-        if g.field.zone == 0 && count > 0 {
-            let _ = write!(out, r#"<form method="post" action="/play/sell">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
-<label>Quantity<input type="number" name="quantity" aria-label="Quantity of {}" min="1" max="{}" value="{}" required></label>
-<button aria-label="Sell {}">Sell</button></form>"#, g.version, index, name, count, count, name);
+// The normal batch fits at once. Near a progress limit, ask the pure
+// proposal for the largest smaller batch instead of duplicating XP rules.
+fn batch_limit(g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, mut high: u32) -> u32 {
+    let mut low = 0;
+    let mut qty = high;
+    while low < high {
+        if workshop::craft(&g.field, &g.hero, shop, time, recipe, qty).is_ok() {
+            low = qty;
+        } else {
+            high = qty - 1;
         }
-        out.push_str("</div>");
+        qty = (low + high + 1) / 2;
+    }
+    low
+}
+
+fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64) {
+    let _ = write!(out, r#"<section><div class="scene workshop"><div><small>Millbrook</small><h1>Workshop</h1></div></div>
+<div class="row tools"><a href="/">‹ {}</a><a href="/inventory">Inventory ›</a></div>"#, location(g.field.zone));
+    let locked = if g.version == u32::MAX {
+        "This save has reached its limit for changes."
+    } else if g.hero.recovery > 0 {
+        r#"<a href="/rest">Recover at camp</a> before crafting."#
+    } else if g.field.zone != 0 {
+        r#"Return to Millbrook to craft. <a href="/">Back to Forest Edge</a>"#
+    } else if v.turns < 5 {
+        r#"You need 5 turns to craft. <a href="/workshop">Check turns</a>"#
+    } else {
+        ""
+    };
+    if locked.is_empty() {
+        let _ = write!(out, "<p>{} turns available. Travel from Millbrook to Forest Edge to gather supplies.</p>", amount(v.turns));
+    } else {
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
+    }
+    for slot in 0..2 {
+        let (icon, trade) = skill(3 + slot);
+        let _ = write!(out, r#"<section class="panel ledger recipes"><h2><img alt="" src="/{}.webp">{} <small>Level {}</small></h2>"#,
+            icon, trade, field::level(shop.skills[slot as usize].xp));
+        for recipe in 0..7 {
+            if workshop::skill(recipe) != slot { continue; }
+            let (art, name) = goods(recipe);
+            let input = workshop::material(recipe);
+            let (material, label) = item(input);
+            let stock = g.field.stock[input as usize];
+            let room = field::MAX_STOCK - shop.stock[recipe as usize];
+            let limit = (stock / 2).min(room).min((v.turns / 5) as u32);
+            let max = if locked.is_empty() { batch_limit(g, shop, time, recipe, limit) } else { 0 };
+            let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
+<h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack</p>
+<p>5 turns · {} base XP each</p>"#, art, name, material, label, amount(stock as u64), workshop::raw_xp(recipe));
+            if recipe == 2 { out.push_str("<p>Restores up to 50 HP</p>"); }
+            if recipe == 3 { out.push_str("<p>Combat only</p>"); }
+            out.push_str("</div>");
+            if max > 0 {
+                let _ = write!(out, r#"<form method="post" action="/play/craft">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
+<label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="1" required></label>
+<button aria-label="Craft {}">Craft</button></form>"#, g.version, recipe, amount(max as u64), name, max, name);
+            } else {
+                let reason = if !locked.is_empty() { "" } else if room == 0 { " · Stack full" }
+                    else if stock == 0 { " · Need 2 more" } else if stock == 1 { " · Need 1 more" }
+                    else { " · Progress limit" };
+                let _ = write!(out, "<strong>Max 0{}</strong>", reason);
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
     }
     out.push_str("</section>");
 }
 
-fn skills(out: &mut String, g: &Game) {
+fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
+    let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
+<div class="row tools"><div class="balance"><img alt="" src="/gold.webp">{} gold</div>
+<a href="/workshop">Workshop ›</a></div>"#, location(g.field.zone), amount(g.field.gold as u64));
+    if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p>");
+    } else if g.field.zone == 0 {
+        out.push_str("<p>Sell the whole stack or enter a smaller quantity.</p>");
+    } else {
+        out.push_str(r#"<p>Return to Millbrook to sell. <a href="/">Back to Forest Edge</a></p>"#);
+    }
+    out.push_str("<h2>Crafted goods</h2>");
+    if shop.stock.iter().all(|n| *n == 0) {
+        out.push_str(r#"<p>Refine materials or brew potions at the <a href="/workshop">Workshop</a>.</p>"#);
+    }
+    stacks(out, g, v, &shop.stock, true);
+    out.push_str("<h2>Materials</h2>");
+    if g.field.stock.iter().all(|n| *n == 0) {
+        out.push_str(r#"<p>Visit <a href="/">Forest Edge</a> to gather materials.</p>"#);
+    }
+    stacks(out, g, v, &g.field.stock, false);
+    out.push_str("</section>");
+}
+
+fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], crafted: bool) {
+    let path = if crafted { "/play/sell-goods" } else { "/play/sell" };
+    for (i, &count) in stock.iter().enumerate() {
+        if count == 0 { continue; }
+        let index = i as u32;
+        let (icon, name) = if crafted { goods(index) } else { item(index) };
+        let price = if crafted { workshop::price(index) } else { 1 };
+        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
+<div class="detail"><h3>{}</h3><p>{} in pack · {} gold each</p>"#, icon, name, amount(count as u64), price);
+        if crafted && index == 2 && g.version != u32::MAX {
+            if g.hero.recovery > 0 {
+                out.push_str(r#"<p><a href="/rest">Recover at camp</a> before use.</p>"#);
+            } else if v.hp == camp::MAX_HP {
+                out.push_str("<p>Health is full.</p>");
+            } else {
+                let _ = write!(out, r#"<form method="post" action="/play/use">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
+<button aria-label="Use {}">Use · +{} HP</button></form>"#, g.version, index, name, (camp::MAX_HP - v.hp).min(50));
+            }
+        } else if crafted && index == 3 {
+            out.push_str("<p>Combat only</p>");
+        }
+        out.push_str("</div>");
+        if g.field.zone == 0 && g.version != u32::MAX {
+            let max = count.min((i32::MAX as u32 - g.field.gold) / price);
+            if max == 0 {
+                out.push_str("<strong>Gold limit</strong>");
+            } else {
+                let _ = write!(out, r#"<form method="post" action="{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
+<label>Quantity<input type="number" name="quantity" aria-label="Quantity of {}" min="1" max="{}" value="{}" required></label>
+<button aria-label="Sell {}">Sell</button></form>"#, path, g.version, index, name, max, max, name);
+            }
+        }
+        out.push_str("</div>");
+    }
+}
+
+fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     let f = &g.field;
     let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>
 <p>{} character XP · {} attribute point{}</p>"#, field::level(f.character_xp), amount(f.character_xp as u64), amount(f.attributes as u64), if f.attributes == 1 { "" } else { "s" });
-    for index in 0..3 {
-        let s = f.skills[index as usize];
+    for index in 0..5 {
+        let s = if index < 3 { f.skills[index as usize] } else { shop.skills[(index - 3) as usize] };
         let (icon, name) = skill(index);
         let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
 <p>{} XP · {} skill point{}</p></div></div>"#, icon, name, field::level(s.xp), amount(s.xp as u64), amount(s.points as u64), if s.points == 1 { "" } else { "s" });
@@ -273,25 +394,43 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             let sold = amount(change.earned as u64);
             format!("Sold {} × {} · +{} gold", sold, name, sold)
         }
+        Receipt::Workshop(action, change) => match action {
+            Action::Craft(recipe, qty) => {
+                let (_, trade) = skill(3 + workshop::skill(recipe));
+                format!("Crafted {} × {} · +{} {} XP · +{} character XP · Spent {} turns · {} remaining",
+                    amount(qty as u64), goods(recipe).1, change.skill_xp, trade, change.character_xp,
+                    amount(change.spent as u64), amount(v.turns))
+            }
+            Action::Use(index) => format!("Used {} · +{} HP · {} / {} HP", goods(index).1, change.healed, v.hp, camp::MAX_HP),
+            Action::SellGoods(index, qty) => format!("Sold {} × {} · +{} gold",
+                amount(qty as u64), goods(index).1, amount(change.earned as u64)),
+            _ => return,
+        },
     };
     let _ = write!(out, r#"<div class="notice" role="status">Saved · {}</div>"#, message);
 }
 
-pub fn render(g: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
+pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
+    // All previews, including the largest affordable batch, must see the
+    // same bounded ages as submission. This copy is never written to disk.
+    let local = saved.projected(time)?;
+    let g = &local;
     let title = match path {
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
-        "/inventory" => "Inventory", "/skills" => "Skills", _ => location(g.field.zone),
+        "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => location(g.field.zone),
     };
     let mut out = start(title, path);
-    let v = g.view(time)?;
+    let v = camp::view(&g.hero, time)?;
+    let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/" => {
             if g.field.zone == 0 { town(&mut out, g); } else { forest(&mut out, g, &v, time)?; }
         }
-        "/inventory" => inventory(&mut out, g),
-        "/skills" => skills(&mut out, g),
+        "/inventory" => inventory(&mut out, g, &v, &shop),
+        "/workshop" => workshop_page(&mut out, g, &v, &shop, time),
+        "/skills" => skills(&mut out, g, &shop),
         "/rest" => rest(&mut out, g, &v),
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
@@ -318,7 +457,12 @@ pub fn error(code: &str) -> String {
         "INVALID_NODE" => "Choose a known resource at Forest Edge.",
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
-        "INVALID_QUANTITY" => "Sell at least one item and no more than you have in your pack.",
+        "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
+        "NO_CRAFTING_FACILITY" => "Return to Millbrook to craft.",
+        "INSUFFICIENT_ITEMS" => "Gather more materials at Forest Edge or choose a smaller batch.",
+        "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack.",
+        "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
+        "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in Millbrook first.",
         "GOLD_LIMIT" => "That sale would exceed the gold limit.",
         "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",

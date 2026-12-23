@@ -64,8 +64,8 @@ def confirm(text, function, goals, examples):
             raise ValueError(f"Solver evidence differs for {function}/{goal}")
 
 
-def reject(parent, crate, name, change, goals, examples=(), *, jobs=None):
-    pkg = package(parent, crate, name, [change])
+def reject(parent, crate, name, change, goals, examples=(), *, jobs=None, source=None):
+    pkg = package(parent, source or crate, name, [change])
     path = ROOT / "ordered" / crate / "controls" / f"{name}.log"
     path.parent.mkdir(exist_ok=True, parents=True)
     options = [] if jobs is None else [f"--jobs={jobs}"]

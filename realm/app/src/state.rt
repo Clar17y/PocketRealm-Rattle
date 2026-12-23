@@ -50,6 +50,7 @@ impl Bout {
 pub struct Game {
     legacy: bool,
     pub field: field::Field,
+    pub shop: Option<workshop::Shop>,
     pub version: u32,
     pub hero: Player,
     pub last: Option<Bout>,
@@ -57,6 +58,10 @@ pub struct Game {
 
 fn as_u32(n: u64) -> Outcome<u32> {
     u32::try_from(n).map_err(|_| BAD_SAVE)
+}
+
+fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
+    Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
 
 fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
@@ -82,13 +87,13 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, last: None, field:field::new_field(now), legacy:false })
+        Ok(Game { version: 0, hero, last: None, field:field::new_field(now), legacy:false, shop:None })
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let p = &self.hero;
         let b = self.last.unwrap_or(Bout { at:0, mob:0, odd:0, even:0, seed:0 });
-        let prefix = if self.legacy { "PR1" } else { "PR2" };
+        let prefix = if self.legacy { "PR1" } else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = format!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
             prefix,
             self.version, p.turns, p.carry, p.turn_at, p.champion_until, p.hp, p.hp_at,
@@ -102,6 +107,10 @@ impl Game {
             for s in &f.skills { let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points); }
             for v in &f.stock { let _ = write!(text, " {}", v); }
         }
+        if let Some(shop) = &self.shop {
+            for count in &shop.stock { let _ = write!(text, " {}", count); }
+            for s in &shop.skills { let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points); }
+        }
         text.push('\n');
         text.into_bytes()
     }
@@ -110,13 +119,14 @@ impl Game {
         if raw.len() > 1024 { return Err(BAD_SAVE); }
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
-        let legacy = match fields.next() {
-            Some("PR1") => true,
-            Some("PR2") => false,
+        let size = match fields.next() {
+            Some("PR1") => 17,
+            Some("PR2") => 48,
+            Some("PR3") => 63,
             _ => return Err(BAD_SAVE),
         };
-        let mut x = [0u64; 48];
-        let size = if legacy { 17 } else { 48 };
+        let legacy = size == 17;
+        let mut x = [0u64; 63];
         for v in &mut x[..size] {
             *v = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?;
         }
@@ -152,14 +162,17 @@ impl Game {
             for i in 0..3 {
                 let j = 24 + 2*i;
                 field.nodes[i] = field::Node {remaining:as_u32(x[j])?, decayed:as_u32(x[j+1])?};
-                let k = 30 + 4*i;
-                field.skills[i] = field::Skill {
-                    xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])?,
-                };
+                field.skills[i] = decode_skill(&x, 30 + 4*i)?;
             }
             for i in 0..6 { field.stock[i] = as_u32(x[42+i])?; }
         }
-        let game = Game {version:as_u32(x[0])?, hero, last, legacy, field};
+        let shop = if size == 63 {
+            let mut shop = workshop::new_shop(time);
+            for i in 0..7 { shop.stock[i] = as_u32(x[48+i])?; }
+            for i in 0..2 { shop.skills[i] = decode_skill(&x, 55 + 4*i)?; }
+            Some(shop)
+        } else { None };
+        let game = Game {version:as_u32(x[0])?, hero, last, legacy, field, shop};
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         game.view(time)?;
         Ok(game)
@@ -192,6 +205,12 @@ impl Game {
         }
         for skill in &mut copy.field.skills {
             skill.reset_at = kernel_stamp(skill.reset_at, time)?;
+        }
+        if let Some(shop) = &mut copy.shop {
+            for skill in &mut shop.skills {
+                skill.reset_at = kernel_stamp(skill.reset_at, time)?;
+            }
+            workshop::validate(shop, time)?;
         }
         field::validate(&copy.field, time)?;
         Ok(copy)
@@ -226,6 +245,13 @@ impl Game {
                 next.field.skills[i].reset_at = self.field.skills[i].reset_at;
             }
         }
+        if let (Some(original), Some(updated)) = (&self.shop, &mut next.shop) {
+            for i in 0..2 {
+                if updated.skills[i].reset_at != time {
+                    updated.skills[i].reset_at = original.skills[i].reset_at;
+                }
+            }
+        }
         Ok((next, receipt))
     }
 
@@ -248,6 +274,19 @@ impl Game {
                 let seed = version.wrapping_mul(1664525).wrapping_add(1013904223);
                 next.last = Some(Bout {at:time, mob, odd, even, seed});
                 return Ok((next, Receipt::Training));
+            }
+            Action::Craft(_, _) | Action::Use(_) | Action::SellGoods(_, _) => {
+                let current = self.shop.unwrap_or_else(|| workshop::new_shop(time));
+                let result = match action {
+                    Action::Craft(recipe, qty) => workshop::craft(&self.field, &self.hero, &current, time, recipe, qty)?,
+                    Action::Use(item) => workshop::consume(&self.field, &self.hero, &current, time, item)?,
+                    Action::SellGoods(item, qty) => workshop::sell(&self.field, &self.hero, &current, time, item, qty)?,
+                    _ => return Err("INVALID_FORM"),
+                };
+                next.hero = result.hero;
+                next.field = result.field;
+                next.shop = Some(result.shop);
+                return Ok((next, Receipt::Workshop(action, result)));
             }
             Action::Travel(destination) => field::travel(&self.field, time, destination, recovering)?,
             Action::Gather(i, offer) => {
@@ -276,6 +315,9 @@ pub enum Action {
     Travel(u32),
     Gather(u32, u32),
     Sell(u32, u32),
+    Craft(u32, u32),
+    Use(u32),
+    SellGoods(u32, u32),
 }
 
 #[derive(Clone, Copy)]
@@ -285,4 +327,5 @@ pub enum Receipt {
     Travel(u32),
     Gather(u32, field::Change),
     Sale(u32, field::Change),
+    Workshop(Action, workshop::Change),
 }

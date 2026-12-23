@@ -437,20 +437,20 @@ def _save_failed_diagnostics(workspace, crate, batch_log, bep_path):
     return fail_dir.relative_to(workspace).as_posix()
 
 
-def reject_batch(parent, crate, faults, goals, *, jobs=None, serial=None):
-    """Build independent mutated packages in one bounded Bazel invocation and verify every log."""
+def reject_batch(parent, crate, faults, goals, *, source=None, jobs=None, serial=None):
+    """Check each target, optionally copying its sources from a differently named package."""
     if not faults:
         raise ValueError("Expected at least one fault to reject")
     jobs, serial = resolve_options(jobs=jobs, serial=serial)
     if serial:
         for name, edit in faults.items():
             expected, witnesses = goals(name)
-            reject(parent, crate, name, edit, expected, witnesses, jobs=jobs)
+            reject(parent, crate, name, edit, expected, witnesses, jobs=jobs, source=source)
         return
 
     staged = {}
     for name, edit in faults.items():
-        pkg = package(parent, crate, name, [edit])
+        pkg = package(parent, source or crate, name, [edit])
         target = f"//{pkg.as_posix()}:{crate}"
         if target in staged:
             raise ValueError(f"Duplicate target label {target}")

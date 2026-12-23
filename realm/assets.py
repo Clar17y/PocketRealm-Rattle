@@ -15,6 +15,13 @@ IMAGES = {
         "copper_ore", "oak_log", "forest_sage", "rough_ruby", "tree_resin", "raw_amber")},
     **{name: f"skills/skill_{name}-pixelated-128" for name in ("mining", "woodcutting", "foraging")},
     "training": "screens/screen_training",
+    "workshop": "screens/screen_refining",
+    "alchemy": "skills/skill_alchemy-pixelated-128",
+    "refining": "skills/skill_refining-pixelated-128",
+    **{name: f"resources/resource_{name}-pixelated-128" for name in (
+        "copper_ingot", "oak_plank", "cut_ruby", "cut_resin", "cut_amber")},
+    **{name: f"consumables/consumable_{name}-pixelated-128" for name in (
+        "minor_health_potion", "minor_stamina_potion")},
     "sword": "items/item_iron_longsword-pixelated-128",
     **{key: f"ui/ui_{key}-pixelated-128" for key in ("rest", "turn", "hp", "attack", "scroll", "inventory", "explore", "gold", "xp")},
     **{key: f"monsters/monster_forest_{key}-pixelated-128" for key in ("rat", "wolf", "spider")},

@@ -1,0 +1,197 @@
+//! Pure proposals for Millbrook's seven stackable recipes. The host commits
+//! the shop, field and adventurer together after checking the form revision.
+
+#[cfg(test)]
+mod tests;
+
+const HEALTH: u32 = 2;
+const STAMINA: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shop {
+    pub stock: [u32; 7],
+    pub skills: [field::Skill; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub shop: Shop,
+    pub field: field::Field,
+    pub hero: camp::Player,
+    pub spent: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+    pub earned: u32,
+    pub healed: u32,
+}
+
+#[total]
+pub fn new_shop(now: u64) -> Shop {
+    Shop {
+        stock: [0; 7],
+        skills: [field::Skill { xp: 0, window: 0, reset_at: now, points: 0 }; 2],
+    }
+}
+
+#[total]
+pub fn validate(s: &Shop, now: u64) -> Result<(), &'static str> {
+    let skills: &[field::Skill] = &s.skills;
+    for record in skills {
+        field::validate_skill(record, now)?;
+    }
+    let stock: &[u32] = &s.stock;
+    for &count in stock {
+        if count > field::MAX_STOCK { return Err("INVALID_STATE"); }
+    }
+    Ok(())
+}
+
+#[total]
+fn view(f: &field::Field, p: &camp::Player, s: &Shop, now: u64) -> Result<camp::View, &'static str> {
+    field::validate(f, now)?;
+    validate(s, now)?;
+    camp::view(p, now)
+}
+
+#[total]
+fn proposal(f: &field::Field, p: &camp::Player, s: &Shop) -> Change {
+    Change {
+        shop: *s, field: *f, hero: *p,
+        spent: 0, skill_xp: 0, character_xp: 0, earned: 0, healed: 0,
+    }
+}
+
+/// Both potions use sage, so gem inputs follow one slot behind their outputs.
+#[total]
+pub fn material(recipe: u32) -> u32
+    ensures index { result < 6 }
+    ensures ingredient { result ≡ specs.material recipe }
+{
+    if recipe <= HEALTH { recipe } else if recipe < 7 { recipe - 1 } else { 0 }
+}
+
+#[total]
+pub fn skill(recipe: u32) -> u32
+    ensures index { result ≤ 1 }
+    ensures category { result ≡ specs.category recipe }
+{
+    if recipe == HEALTH || recipe == STAMINA { 1 } else { 0 }
+}
+
+#[total]
+pub fn price(recipe: u32) -> u32
+    ensures bounds { (1 ≤ result) × (result ≤ 2) }
+    ensures sale { result ≡ 1 + specs.category recipe }
+{
+    1 + skill(recipe)
+}
+
+#[total]
+pub fn raw_xp(recipe: u32) -> u32
+    ensures bounds { (6 ≤ result) × (result ≤ 8) }
+    ensures reward { result ≡ specs.unit_xp recipe }
+{
+    if recipe < 2 { 8 } else { 6 }
+}
+
+#[total]
+fn batch(quantity: u32, xp: u32) -> (u32, u32, u32)
+    requires size { (1 ≤ quantity) × (quantity ≤ 99999) }
+    requires unit { xp ≤ 8 }
+    ensures ingredients { result.0 ≡ 2 * quantity }
+    ensures turns { result.1 ≡ 5 * quantity }
+    ensures reward { (result.2 ≡ xp * quantity) × (result.2 ≤ 799992) }
+{
+    prove! { xp * quantity ≤ 799992 };
+    (2 * quantity, 5 * quantity, xp * quantity)
+}
+
+#[total]
+pub fn craft(
+    f: &field::Field, p: &camp::Player, s: &Shop, now: u64, recipe: u32, quantity: u32,
+) -> Result<Change, &'static str> {
+    let available = view(f, p, s, now)?;
+    if quantity == 0 || quantity > 99_999 { return Err("INVALID_QUANTITY"); }
+    if p.recovery > 0 { return Err("IS_RECOVERING"); }
+    if f.zone != 0 { return Err("NO_CRAFTING_FACILITY"); }
+    if recipe >= 7 { return Err("NOT_FOUND"); }
+
+    let input = material(recipe) as usize;
+    let output = recipe as usize;
+    let (needed, cost, raw) = batch(quantity, raw_xp(recipe));
+    let stacks = [f.stock[input]];
+    let plan = inventory::plan(&stacks, needed, 1);
+    if plan.status != 0 { return Err("INSUFFICIENT_ITEMS"); }
+    if (cost as u64) > camp::CHAMPION_CAP || (cost as u64) > available.turns {
+        return Err("INSUFFICIENT_TURNS");
+    }
+    // All thirteen stacks fit the base backpack. Only the count can overflow.
+    let count = (s.stock[output] as u64) + (quantity as u64);
+    if count > (field::MAX_STOCK as u64) { return Err("STOCK_LIMIT"); }
+    let paid = camp::charge(p, now, cost)?;
+    let slot = skill(recipe);
+    let record = s.skills[slot as usize];
+    let (next, updated, skill_xp, character_xp) =
+        field::award(*f, now, record, field::level(record.xp), 2 + slot, raw)?;
+    let mut change = proposal(&next, &paid.player, s);
+    change.spent = paid.spent;
+    change.skill_xp = skill_xp;
+    change.character_xp = character_xp;
+    change.field.stock[input] = plan.partial_left;
+    change.shop.stock[output] = count as u32;
+    change.shop.skills[slot as usize] = updated;
+    Ok(change)
+}
+
+#[total]
+fn drink(count: u32, hp: u32) -> (u32, u32, u32)
+    requires stocked { 0 < count }
+    requires missing { hp < 125 }
+    ensures used { result.0 + 1 ≡ count }
+    ensures restored { (result.1 ≡ hp + result.2) × (result.1 ≤ 125) }
+    ensures amount { (0 < result.2) × (result.2 ≤ 50) }
+    ensures clipped { result.2 < 50 → result.1 ≡ 125 }
+{
+    let missing = camp::MAX_HP - hp;
+    let healed = if missing < 50 { missing } else { 50 };
+    (count - 1, hp + healed, healed)
+}
+
+#[total]
+pub fn consume(
+    f: &field::Field, p: &camp::Player, s: &Shop, now: u64, item: u32,
+) -> Result<Change, &'static str> {
+    let current = view(f, p, s, now)?;
+    if item >= 7 { return Err("NOT_FOUND"); }
+    let i = item as usize;
+    let count = s.stock[i];
+    if count == 0 { return Err("NOT_FOUND"); }
+    if item == STAMINA { return Err("COMBAT_ONLY"); }
+    if item != HEALTH { return Err("INVALID_ITEM_TYPE"); }
+    if p.recovery > 0 { return Err("IS_RECOVERING"); }
+    if current.hp >= camp::MAX_HP { return Err("FULL_HP"); }
+
+    let (remaining, hp, healed) = drink(count, current.hp);
+    let mut change = proposal(f, p, s);
+    change.shop.stock[i] = remaining;
+    change.hero.hp = hp;
+    change.hero.hp_at = now;
+    change.healed = healed;
+    Ok(change)
+}
+
+#[total]
+pub fn sell(
+    f: &field::Field, p: &camp::Player, s: &Shop, now: u64, item: u32, quantity: u32,
+) -> Result<Change, &'static str> {
+    view(f, p, s, now)?;
+    if f.zone != 0 { return Err("NOT_IN_TOWN"); }
+    if item >= 7 { return Err("NOT_FOUND"); }
+    let i = item as usize;
+    let (remaining, gold, earned) = field::sell_stack(s.stock[i], quantity, price(item), f.gold)?;
+    let mut change = proposal(f, p, s);
+    change.shop.stock[i] = remaining;
+    change.field.gold = gold;
+    change.earned = earned;
+    Ok(change)
+}

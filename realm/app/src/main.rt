@@ -32,7 +32,8 @@ impl Server {
         let target = match action {
             Action::Train(_, _, _) => "/log",
             Action::Rest(_, _) => "/rest",
-            Action::Sell(_, _) => "/inventory",
+            Action::Sell(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
+            Action::Craft(_, _) => "/workshop",
             _ => "/",
         };
         // Planning includes the full receipt. No game calculation or additional
@@ -51,6 +52,9 @@ impl Server {
             "/style.css" => "text/css; charset=utf-8",
             "/town.webp" | "/training.webp" | "/sword.webp" | "/turn.webp" |
             "/attack.webp" | "/rest.webp" | "/hp.webp" | "/scroll.webp" |
+            "/copper_ingot.webp" | "/oak_plank.webp" | "/cut_ruby.webp" |
+            "/cut_resin.webp" | "/cut_amber.webp" | "/minor_health_potion.webp" |
+            "/minor_stamina_potion.webp" | "/workshop.webp" | "/refining.webp" | "/alchemy.webp" |
             "/forest.webp" | "/inventory.webp" | "/explore.webp" | "/gold.webp" | "/xp.webp" |
             "/copper_ore.webp" | "/oak_log.webp" | "/forest_sage.webp" |
             "/tree_resin.webp" | "/raw_amber.webp" | "/rough_ruby.webp" |
@@ -83,7 +87,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -97,6 +101,8 @@ impl Server {
                     "NOT_IN_TOWN" => 403,
                     "WRONG_ZONE" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
+                    "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
+                    "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
                     "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
                     "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |

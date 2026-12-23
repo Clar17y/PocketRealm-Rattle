@@ -10,7 +10,7 @@ bash scripts/build-realm.sh | tee "$out/build.log"
 bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
 [[ -x "$bundle/pocketrealm" && -s "$bundle/assets/style.css" ]] || fail 'Missing application bundle.'
 "${bazel_cmd[@]}" test --test_output=errors //realm/gate:revision_test //realm/http:localhttp_test \
-    //realm/rest:camp_test //realm/save:localsave_test //realm/training:spar_test //realm/field:field_test
+    //realm/rest:camp_test //realm/save:localsave_test //realm/training:spar_test //realm/field:field_test //realm/workshop:workshop_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe
 for worker in bazel-bin/realm/{save,training}/probe/probe; do
@@ -28,5 +28,11 @@ for report in compare field_compare upgrade; do
     python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
     cmp "realm/field/results/$report.json" "$out/$report.json"
 done
+for report in work_compare work_restart; do
+    python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
+    cmp "realm/workshop/results/$report.json" "$out/$report.json"
+done
+python3 -B -m unittest discover -s measure -p test_mutations.py
 python3 -B -m unittest discover -s realm/field/results
+python3 -B -m unittest discover -s realm/workshop/results
 printf 'PASS real application, saves, service outcomes and battle replays\n'

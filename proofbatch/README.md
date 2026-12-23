@@ -36,7 +36,7 @@ We ran the complete [monster rotation](../rotation/controls.py), [duel](../battl
 
 ## Reproduce
 
-From the repository root with Python 3.11 or later, validate the table and run the focused tests. Omit `--verify-sources` to read the historical table if the local code has changed.
+From the repository root with Python 3.11 or later, validate the table and run the focused tests. Use [the measured commit](https://github.com/Clar17y/PocketRealm-Rattle/tree/59f6cb455e0f737008551a44b938697452a924ba) for the original `--verify-sources` check. The native game later added support for package paths that differ from their Bazel target names. Omit `--verify-sources` to read the historical table from a newer checkout.
 
 ```sh
 python3 -B proofbatch/check.py --verify-sources

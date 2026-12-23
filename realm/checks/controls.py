@@ -1,4 +1,4 @@
-"""Require the exact gate and field theorem failures in isolated packages."""
+"""Require the exact gate, field and workshop theorem failures in isolated packages."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "measure"))
 from diagnostics import challenge_logs
-from mutations import BAZEL, confirm, package
+from batch import reject_batch
+from mutations import BAZEL, package
 
 FAULTS = {
     "accept-old": ("advance", "actual != submitted", "actual < submitted"),
@@ -50,26 +51,40 @@ def field_goals(name):
     return expected, expected
 
 
+SHOP_FAULTS = {
+    "use-oak-for-healing": ("material", "recipe <= HEALTH", "recipe < HEALTH"),
+    "stamina-as-refining": ("skill", " || recipe == STAMINA", ""),
+    "underpay-potions": ("price", "1 + skill(recipe)", "1"),
+    "extra-xp": ("raw_xp", "recipe < 2", "recipe < 3"),
+    "one-material": ("batch", "2 * quantity", "quantity"),
+    "extra-charge": ("batch", "5 * quantity", "6 * quantity"),
+    "one-reward": ("batch", "5 * quantity, xp * quantity", "5 * quantity, xp"),
+    "free-drink": ("drink", "count - 1", "count"),
+    "heal-less": ("drink", "if missing < 50 { missing } else { 50 }", "if missing < 49 { missing } else { 49 }"),
+}
+SHOP_ALTERNATE = ("batch", "2 * quantity, 5 * quantity", "quantity + quantity, quantity * 5")
+
+
+def shop_goals(name):
+    keys = {"use-oak-for-healing": "ingredient", "stamina-as-refining": "category",
+            "underpay-potions": "sale", "extra-xp": "reward", "one-material": "ingredients",
+            "extra-charge": "turns", "one-reward": "reward", "free-drink": "used",
+            "heal-less": "clipped"}
+    expected = ["returns-clause-" + keys[name]]
+    return expected, [] if name in ("use-oak-for-healing", "one-reward") else expected
+
+
 def verify(source, target, faults, alternate, expected):
-    folder = ROOT / "ordered/realm/controls" / target
-    folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
         alt = package(parent, source, "alternate", [alternate])
         subprocess.run([*BAZEL, "test", "--test_output=errors", f"//{alt}:{target}_test"],
                        cwd=ROOT, check=True)
-        for name, edit in faults.items():
-            path = package(parent, source, name, [edit])
-            result = subprocess.run([*BAZEL, "build", f"//{path}:{target}"], cwd=ROOT,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            if result.returncode != 1:
-                raise ValueError(f"Expected theorem rejection for {name}, got exit {result.returncode}")
-            confirm(result.stdout.decode(), edit[0], *expected(name))
-            (folder / f"{name}.log").write_bytes(result.stdout)
-            print(f"PASS {name}")
-        challenge_logs(folder, faults, expected)
+        reject_batch(parent, target, faults, expected, source=source)
+        challenge_logs(ROOT / "ordered" / target / "controls", faults, expected)
 
 
 if __name__ == "__main__":
     verify("realm/gate", "revision", FAULTS, ALTERNATE, goals)
     verify("realm/field", "field", FIELD_FAULTS, FIELD_ALTERNATE, field_goals)
+    verify("realm/workshop", "workshop", SHOP_FAULTS, SHOP_ALTERNATE, shop_goals)

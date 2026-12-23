@@ -16,7 +16,7 @@ header {background:#14120fe8; border-bottom:1px solid var(--edge); box-shadow:0 
 a {color:var(--accent); text-underline-offset:4px}
 a:hover {color:#ffeab5}
 a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible {outline:3px solid #ffda84; outline-offset:4px}
-.wordmark,h1,h2 {font-family:Georgia,"Times New Roman",serif; line-height:1.1; margin:0; color:var(--ink)}
+.wordmark,h1,h2,h3 {font-family:Georgia,"Times New Roman",serif; line-height:1.1; margin:0; color:var(--ink)}
 .wordmark {font-size:1.85rem; font-weight:700; letter-spacing:-1px; text-decoration:none}
 .wordmark span,small {color:var(--accent)}
 .wordmark img {width:46px; height:46px; margin-right:10px; image-rendering:pixelated}
@@ -29,6 +29,7 @@ main.wrap {margin-top:clamp(22px,4.2vw,58px)}
 .panel {padding:24px}
 h1 {font-size:clamp(2rem,4vw,3rem); font-weight:500; letter-spacing:-1px; margin:6px 0 14px}
 h2 {font-size:1.45rem; font-weight:500}
+h3 {font-size:1.25rem; font-weight:500}
 p {color:var(--muted); margin:.6rem 0 1.3rem; line-height:1.6}
 small,.meta,legend,.hint {font-size:.78rem; font-weight:600}
 small,legend {text-transform:uppercase; letter-spacing:.14em}
@@ -36,10 +37,12 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .scene,.arena {display:flex; align-items:flex-end; background-size:cover; background-repeat:no-repeat; background-position:50% 43%; padding:clamp(20px,3.7vw,40px); text-shadow:0 2px 8px #000}
 .scene {background-image:linear-gradient(10deg,#100d09ee 0%,#100d0966 24%,transparent 56%),url(/town.webp); height:clamp(310px,33vw,436px); border-color:#967145}
 .scene.forest {height:clamp(196px,23vw,290px); background-image:linear-gradient(12deg,#0a130df5,transparent 72%),url(/forest.webp); border-color:#6b8152}
+.scene.workshop {height:clamp(164px,21vw,252px); background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
 .scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
 .scene small,.arena small {color:#ffda89; font-size:.82rem}
 .scene small::before,.arena small::before {content:"◆"; font-size:.75em; margin-right:9px}
 .choices {display:grid; grid-template-columns:1fr 1fr; margin-top:18px; gap:16px}
+.choices .wide {grid-column:1/-1}
 .choices a {color:inherit; text-decoration:none; padding:22px 16px; gap:14px; background:linear-gradient(115deg,#29251e,#1b1915)}
 .choices a:hover {border-color:#be954f; background:#2c261c}
 .choices img {width:60px; image-rendering:pixelated}
@@ -60,6 +63,18 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .entry label {margin:0 0 4px; font-size:.85rem; flex:1 1 8rem; min-width:0}
 .entry input {width:8rem; font-size:1rem; margin-top:4px; font-variant-numeric:tabular-nums}
 .entry button {flex:auto}
+.tools {flex-wrap:wrap; gap:8px; margin:12px 0}
+.tools a {padding:10px 0}
+.tools+p {margin-top:0}
+.recipes+.recipes,.ledger .entry+h2 {margin-top:18px}
+.ledger>h2 {margin-bottom:14px; color:#ffe3a1}
+.recipes h2 {display:flex; align-items:center; gap:10px}
+.recipes h2 img {width:40px; image-rendering:pixelated}
+.recipes h2 small {margin-left:auto; font-family:system-ui,sans-serif}
+.detail {flex:1 1 13rem}
+.detail p img {width:26px; vertical-align:middle; margin-right:5px}
+.detail button {flex:none; margin-top:10px}
+.recipes .entry strong {font-size:.85rem; font-weight:500}
 .balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
 .balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}
@@ -138,9 +153,12 @@ footer span {color:var(--accent); margin:0 7px}
   .journey form,.journey button,.entry form,.entry input {width:100%}
   .journey a {width:100%; margin-right:0; text-align:center}
   .ledger {padding:18px}
-  .entry img {width:44px}
+  .entry>img {width:44px}
+  .detail {flex-basis:calc(100% - 56px)}
+  .recipes .entry strong {margin-left:56px}
 }
 @media(max-width:560px) {
-  nav {display:grid; grid-template-columns:repeat(3,1fr); gap:0 8px; text-align:center}
+  nav {flex-wrap:wrap; gap:0; text-align:center}
+  nav a {flex:1 0 22%; height:auto; white-space:nowrap}
   .journey,.journey+.ledger {margin-top:13px}
 }

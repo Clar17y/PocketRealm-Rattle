@@ -13,7 +13,7 @@ const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
 const MAX_ELAPSED: u64 = 31_536_000_999;
 const MAX_PROGRESS: u32 = 1_000_000_000;
-const MAX_STOCK: u32 = 1_000_000;
+pub const MAX_STOCK: u32 = 1_000_000;
 const MAX_GOLD: u32 = 2_147_483_647;
 const CAPACITY: u32 = 80;
 
@@ -106,6 +106,15 @@ fn elapsed(start: u64, now: u64) -> Result<u64, &'static str> {
 }
 
 #[total]
+pub fn validate_skill(skill: &Skill, now: u64) -> Result<(), &'static str> {
+    if skill.xp > MAX_PROGRESS || skill.window > MAX_PROGRESS || skill.points > MAX_PROGRESS {
+        return Err("INVALID_STATE");
+    }
+    elapsed(skill.reset_at, now)?;
+    Ok(())
+}
+
+#[total]
 fn fp(n: u32) -> MaybeNan<f64> {
     FloatCast::cast(n)
 }
@@ -139,10 +148,7 @@ fn checked_decay(f: &Field, now: u64) -> Result<u32, &'static str> {
     }
     let skills: &[Skill] = &f.skills;
     for skill in skills {
-        if skill.xp > MAX_PROGRESS || skill.window > MAX_PROGRESS || skill.points > MAX_PROGRESS {
-            return Err("INVALID_STATE");
-        }
-        elapsed(skill.reset_at, now)?;
+        validate_skill(skill, now)?;
     }
     let stock: &[u32] = &f.stock;
     for &count in stock {
@@ -223,12 +229,15 @@ fn roll_gems(seed: u32, actions: u32, chance: MaybeNan<f64>) -> (u32, u32)
     (word, found)
 }
 
+/// Award one batch. The caller owns the selected skill slot, which may
+/// belong to the workshop. Return both updated records and the two gains.
 #[total]
-fn award(
-    f: &Field, now: u64, skill: Skill, before: u32, actions: u32,
-) -> Result<progression::Grant, &'static str>
+pub fn award(
+    mut f: Field, now: u64, skill: Skill, before: u32, category: u32, raw: u32,
+) -> Result<(Field, Skill, u32, u32), &'static str>
     requires skill_level { (1 ≤ before) × (before ≤ 100) }
-    requires batch { actions ≤ 80 }
+    requires category_bound { category ≤ 3 }
+    requires batch { raw ≤ 1000000000 }
 {
     // Translate both grant timestamps by the same offset. Only the UTC
     // hour uses wall time. The stored reset is updated only on a reset.
@@ -239,10 +248,26 @@ fn award(
         return Err("INVALID_STATE");
     }
     let hour = ((now / 3_600_000) % 24) as u32;
-    Ok(progression::grant(
-        1, skill.xp, before, skill.window, actions * 5, 0, 0,
+    let grant = progression::grant(
+        category, skill.xp, before, skill.window, raw, 0, 0,
         f.character_xp, level(f.character_xp), f.attributes, 0, age, hour,
-    ))
+    );
+    let points = (skill.points as u64) + (grant.skill_points as u64);
+    let limit = MAX_PROGRESS as u64;
+    if grant.skill_after > limit || grant.window_after > limit || points > limit
+        || grant.character_after > limit || grant.points_after > limit
+    {
+        return Err("PROGRESS_LIMIT");
+    }
+    let updated = Skill {
+        xp: grant.skill_after as u32,
+        window: grant.window_after as u32,
+        reset_at: if grant.reset == 0 { skill.reset_at } else { now },
+        points: points as u32,
+    };
+    f.character_xp = grant.character_after as u32;
+    f.attributes = grant.points_after as u32;
+    Ok((f, updated, grant.boosted, grant.character_gain))
 }
 
 #[total]
@@ -277,33 +302,31 @@ pub fn gather(
         return Err("STOCK_LIMIT");
     }
 
-    let grant = award(f, now, skill, before, plan.actions)?;
-    let points = (skill.points as u64) + (grant.skill_points as u64);
-    let limit = MAX_PROGRESS as u64;
-    if grant.skill_after > limit || grant.window_after > limit || points > limit
-        || grant.character_after > limit || grant.points_after > limit
-    {
-        return Err("PROGRESS_LIMIT");
-    }
-    let mut next = *f;
+    let (mut next, updated, skill_xp, character_xp) = award(*f, now, skill, before, 1, plan.actions * 5)?;
     next.nodes[i] = Node { remaining: plan.remaining, decayed: target };
     next.stock[i] = material as u32;
     next.stock[i + 3] = bonus as u32;
     next.seed = seed;
-    next.skills[i] = Skill {
-        xp: grant.skill_after as u32,
-        window: grant.window_after as u32,
-        reset_at: if grant.reset == 0 { skill.reset_at } else { now },
-        points: points as u32,
-    };
-    next.character_xp = grant.character_after as u32;
-    next.attributes = grant.points_after as u32;
+    next.skills[i] = updated;
     validate(&next, now)?;
     Ok(Change {
         field: next, spent: plan.spent as u32, actions: plan.actions,
-        yielded: plan.quantity, gems, skill_xp: grant.boosted,
-        character_xp: grant.character_gain, earned: 0,
+        yielded: plan.quantity, gems, skill_xp, character_xp, earned: 0,
     })
+}
+
+/// Return remaining stock, new gold and earnings for a common backpack stack.
+#[total]
+pub fn sell_stack(stock: u32, quantity: u32, base: u32, gold: u32) -> Result<(u32, u32, u32), &'static str>
+    requires price { (1 ≤ base) × (base ≤ 2) }
+{
+    if stock == 0 { return Err("NOT_FOUND"); }
+    if stock > MAX_STOCK || quantity > MAX_STOCK { return Err("INVALID_QUANTITY"); }
+    // Owned common stack, no equipment, stash, binding or durability.
+    let sale = sales::sale(1, 0, 0, 0, base, 0, 65_536, 0, stock, quantity, 0, gold as u64);
+    if sale.status != 0 { return Err("INVALID_QUANTITY"); }
+    if sale.fits == 0 || sale.gold_after > (MAX_GOLD as u64) { return Err("GOLD_LIMIT"); }
+    Ok((sale.remaining, sale.gold_after as u32, sale.earned as u32))
 }
 
 #[total]
@@ -312,17 +335,11 @@ pub fn sell(f: &Field, now: u64, item: u32, quantity: u32) -> Result<Change, &'s
     if f.zone != 0 { return Err("NOT_IN_TOWN"); }
     if item >= 6 { return Err("INVALID_ITEM"); }
     let i = item as usize;
-    let stock = f.stock[i];
-    if stock == 0 { return Err("NOT_FOUND"); }
-    if stock > MAX_STOCK || quantity > MAX_STOCK { return Err("INVALID_QUANTITY"); }
-    // Owned common stack, no equipment, stash, binding or durability.
-    let sale = sales::sale(1, 0, 0, 0, 1, 0, 65_536, 0, stock, quantity, 0, f.gold as u64);
-    if sale.status != 0 { return Err("INVALID_QUANTITY"); }
-    if sale.fits == 0 || sale.gold_after > (MAX_GOLD as u64) { return Err("GOLD_LIMIT"); }
+    let (remaining, gold, earned) = sell_stack(f.stock[i], quantity, 1, f.gold)?;
     let mut change = proposal(f);
-    change.field.stock[i] = sale.remaining;
-    change.field.gold = sale.gold_after as u32;
-    change.earned = sale.earned as u32;
+    change.field.stock[i] = remaining;
+    change.field.gold = gold;
+    change.earned = earned;
     validate(&change.field, now)?;
     Ok(change)
 }
