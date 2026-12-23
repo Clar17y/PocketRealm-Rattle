@@ -1,0 +1,238 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Roll {
+    pub gem: MaybeNan<f64>,
+    pub found: u32,
+    pub base_crit: MaybeNan<f64>,
+    pub base_rare: MaybeNan<f64>,
+    pub base_epic: MaybeNan<f64>,
+    pub crit: MaybeNan<f64>,
+    pub rare: MaybeNan<f64>,
+    pub epic: MaybeNan<f64>,
+    pub tier: u32,
+    pub success: u32,
+    pub initial: u32,
+    pub draws: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn champion_factor(champion: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.factor champion }
+{
+    if 0 < champion { frac(11, 10) } else { fp(1) }
+}
+
+#[total]
+fn compute_rate(
+    delta: MaybeNan<f64>,
+    luck: u32,
+    base: MaybeNan<f64>,
+    per_level: MaybeNan<f64>,
+    per_luck: MaybeNan<f64>,
+) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.rate delta luck base per_level per_luck }
+{
+    let level_term: MaybeNan<f64> = delta * per_level;
+    let base_plus_level: MaybeNan<f64> = base + level_term;
+    let luck_term: MaybeNan<f64> = fp(luck) * per_luck;
+    base_plus_level + luck_term
+}
+
+#[total]
+pub fn gem(skill: u32, need: u32, luck: u32, champion: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.gem skill need luck champion }
+{
+    let surplus: u32 = skill.saturating_sub(need);
+    let raw: MaybeNan<f64> = compute_rate(
+        fp(surplus),
+        luck,
+        frac(3, 100),
+        frac(1, 200),
+        frac(3, 1000),
+    );
+    let scaled: MaybeNan<f64> = raw * champion_factor(champion);
+    scaled.min(frac(1, 4))
+}
+
+#[total]
+pub fn hit(chance: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.hit chance draw }
+    ensures bound { result ≤ 1 }
+{
+    if draw < chance { 1 } else { 0 }
+}
+
+#[total]
+pub fn wins(chance: MaybeNan<f64>, rolls: &[MaybeNan<f64>]) -> usize
+    ensures exact { result ≡ specs.wins chance rolls.now }
+    ensures bound { result ≤ length rolls.now }
+{
+    let mut count: usize = 0;
+
+    for &draw in rolls {
+        if draw < chance {
+            count += 1;
+        }
+    }
+
+    count
+}
+
+#[total]
+fn low_bound(k: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.low k }
+{
+    if k < 1 { frac(1, 100) } else { fp(0) }
+}
+
+#[total]
+fn high_bound(k: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.high k }
+{
+    if k < 1 {
+        frac(1, 2)
+    } else if k < 2 {
+        frac(1, 25)
+    } else {
+        frac(1, 250)
+    }
+}
+
+#[total]
+fn clamp_chance(k: u32, value: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.clamp k value }
+{
+    low_bound(k).max(high_bound(k).min(value))
+}
+
+#[total]
+fn base_chance(k: u32, skill: u32, need: u32, luck: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.chance k skill need luck }
+{
+    let delta: MaybeNan<f64> = fp(skill) - fp(need);
+    let raw: MaybeNan<f64> = if k < 1 {
+        compute_rate(delta, luck, frac(1, 20), frac(1, 100), frac(1, 500))
+    } else if k < 2 {
+        compute_rate(delta, luck, frac(1, 200), frac(1, 1000), frac(1, 2000))
+    } else {
+        compute_rate(delta, luck, frac(1, 2000), frac(1, 10000), frac(1, 20000))
+    };
+    clamp_chance(k, raw)
+}
+
+#[total]
+fn adjusted_chance(k: u32, value: MaybeNan<f64>, champion: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.adjusted k value champion }
+{
+    clamp_chance(k, value * champion_factor(champion))
+}
+
+#[total]
+fn compute_tier(
+    eligible: u32,
+    crit: MaybeNan<f64>,
+    rare: MaybeNan<f64>,
+    epic: MaybeNan<f64>,
+    draw: MaybeNan<f64>,
+) -> u32
+    ensures exact { result ≡ specs.tier eligible crit rare epic draw }
+    ensures bound { result ≤ 3 }
+{
+    if 0 < eligible {
+        if draw < crit {
+            if draw < epic {
+                3
+            } else if draw < rare {
+                2
+            } else {
+                1
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_success(rarity: u32) -> u32
+    ensures exact { result ≡ specs.success rarity }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < rarity { 1 } else { 0 }
+}
+
+#[total]
+pub fn roll(
+    skill: u32,
+    need: u32,
+    luck: u32,
+    champion: u32,
+    eligible: u32,
+    draw: MaybeNan<f64>,
+) -> Roll
+    requires eligible_bounds { eligible ≤ 1 }
+    ensures gem { result.gem ≡ specs.gem skill need luck champion }
+    ensures found { result.found ≡ specs.hit result.gem draw }
+    ensures base_crit { result.base_crit ≡ specs.chance 0 skill need luck }
+    ensures base_rare { result.base_rare ≡ specs.chance 1 skill need luck }
+    ensures base_epic { result.base_epic ≡ specs.chance 2 skill need luck }
+    ensures crit { result.crit ≡ specs.adjusted 0 result.base_crit champion }
+    ensures rare { result.rare ≡ specs.adjusted 1 result.base_rare champion }
+    ensures epic { result.epic ≡ specs.adjusted 2 result.base_epic champion }
+    ensures tier { result.tier ≡ specs.tier eligible result.crit result.rare result.epic draw }
+    ensures success { result.success ≡ specs.success result.tier }
+    ensures initial { result.initial ≡ specs.initial eligible result.tier }
+    ensures draws { result.draws ≡ specs.draws eligible result.tier }
+    ensures found_bound { result.found ≤ 1 }
+    ensures tier_bound { result.tier ≤ 3 }
+    ensures draws_bound { result.draws ≤ 9 }
+{
+    let gem_chance = gem(skill, need, luck, champion);
+    let found = hit(gem_chance, draw);
+    let base_crit = base_chance(0, skill, need, luck);
+    let base_rare = base_chance(1, skill, need, luck);
+    let base_epic = base_chance(2, skill, need, luck);
+    let crit = adjusted_chance(0, base_crit, champion);
+    let rare = adjusted_chance(1, base_rare, champion);
+    let epic = adjusted_chance(2, base_epic, champion);
+    let tier = compute_tier(eligible, crit, rare, epic, draw);
+    let success = compute_success(tier);
+    let initial = eligible + 2 * success;
+    let draws = initial + 2 * tier;
+
+    Roll {
+        gem: gem_chance,
+        found,
+        base_crit,
+        base_rare,
+        base_epic,
+        crit,
+        rare,
+        epic,
+        tier,
+        success,
+        initial,
+        draws,
+    }
+}
