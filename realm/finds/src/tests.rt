@@ -1,0 +1,90 @@
+#![dialect(Rust)]
+
+use super::{Cache, EVENT_COUNT, event, event_name, index, open, rarity, recipe, soulbound};
+
+#[test]
+fn counts_replacement_and_workshop_order() {
+    // Each pair starts from the same base roll. The middle recipe is Amber.
+    for (seed, champion, gems, end) in [
+        (1, false, [0, 0, 2], 3_027_450_565),
+        (0, false, [1, 1, 0], 2_868_466_484),
+        (0, true, [1, 2, 0], 1_649_599_747),
+        (500, false, [2, 0, 1], 2_650_880_679),
+        (500, true, [2, 0, 2], 2_049_734_618),
+        (1_200, false, [3, 0, 1], 3_757_443_510),
+        (1_200, true, [3, 1, 1], 2_526_147_997),
+        (u32::MAX, false, [2, 0, 0], 2_709_482_403),
+    ] {
+        for family in 0..3 {
+            assert_eq!(open(family, champion, seed), Ok(Cache { gems, gear: 0, rarity: 0, seed: end }));
+        }
+    }
+    assert_eq!(open(3, false, 0), Err("INVALID_FAMILY"));
+    assert_eq!(open(u32::MAX, true, 1), Err("INVALID_FAMILY"));
+}
+
+#[test]
+fn singleton_and_two_recipe_pools_consume_the_same_words() {
+    for (family, gear) in [(0, 1), (1, 2), (2, 4)] {
+        assert_eq!(open(family, false, 11), Ok(Cache {
+            gems: [1, 0, 1], gear, rarity: 3, seed: 3_636_235_385,
+        }));
+    }
+    for (seed, gems, gear, rarity, end) in [
+        (4, [0, 1, 2], 4, 1, 291_516_865),
+        (1, [0, 1, 2], 3, 2, 3_327_581_586),
+        (22, [1, 1, 1], 3, 3, 3_549_965_019),
+        (13, [1, 1, 1], 3, 4, 4_068_224_590),
+        (34, [1, 1, 1], 3, 5, 4_290_608_023),
+    ] {
+        assert_eq!(open(2, true, seed), Ok(Cache { gems, gear, rarity, seed: end }));
+    }
+}
+
+#[test]
+fn adjacent_words_straddle_each_cache_threshold() {
+    assert_eq!(index(2, 1_431_655_765), 0);
+    assert_eq!(index(2, 1_431_655_766), 1);
+    assert_eq!(index(2, 2_863_311_530), 1);
+    assert_eq!(index(2, 2_863_311_531), 2);
+    assert_eq!(soulbound(644_245_094), 1);
+    assert_eq!(soulbound(644_245_095), 0);
+    assert_eq!(recipe(2, 2_147_483_647), 3);
+    assert_eq!(recipe(2, 2_147_483_648), 4);
+    assert_eq!(rarity(0), 1);
+    for (first, tier) in [
+        (2_126_221_434, 2),
+        (3_401_954_294, 3),
+        (4_039_820_724, 4),
+        (4_252_442_868, 5),
+    ] {
+        assert_eq!(rarity(first - 1), tier - 1);
+        assert_eq!(rarity(first), tier);
+    }
+    assert_eq!(rarity(u32::MAX), 5);
+}
+
+#[test]
+fn zone_events_always_use_the_second_word() {
+    assert_eq!(EVENT_COUNT, 10);
+    assert_eq!(event_name(0), "None");
+    assert_eq!(event_name(EVENT_COUNT + 1), "None");
+    // Seed zero misses the boss check. All ten seeds below pass it, but
+    // there is no eligible boss and no third draw for boss selection.
+    assert_eq!(event(0), (3, 1_196_435_762));
+    for (seed, code, title, end) in [
+        (1_982, 1, "Bountiful Harvest", 229_477_792),
+        (1_972, 2, "Barren Lands", 628_748_038),
+        (1_973, 3, "Lucky Finds", 1_018_317_743),
+        (1_974, 4, "Picked Clean", 1_407_887_448),
+        (1_975, 5, "Frenzy", 1_797_457_153),
+        (1_976, 6, "Scorched Earth", 2_187_026_858),
+        (1_978, 7, "Fortified Beasts", 2_966_166_268),
+        (1_979, 8, "Weakened Foes", 3_355_735_973),
+        (1_980, 9, "Swarming", 3_745_305_678),
+        (1_981, 10, "Thinning Herd", 4_134_875_383),
+    ] {
+        assert_eq!(event(seed), (code, end));
+        assert_eq!(event_name(code), title);
+    }
+}

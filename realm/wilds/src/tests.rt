@@ -1,4 +1,6 @@
-use super::{F, Fight, Round, draw, mob_level, next, roll, rotation, simulate, spell_at};
+use super::{
+    F, Fight, Round, ambush, combat, draw, mob_level, next, promote, roll, rotation, simulate, spell_at,
+};
 
 fn check_trace(f: &Fight, seed: u32, hp: u32, enemy: u32) {
     assert!(f.rounds >= 1 && f.rounds <= 100);
@@ -51,7 +53,7 @@ fn domain_and_stream_boundaries() {
     assert!(simulate(0, 0, 1, 0, 54, 1, 0, 0).is_err());
     assert!(simulate(0, 0, 1, 0, 0, 0, 0, 0).is_err());
     assert!(simulate(0, 0, 1, 0, 0, 101, 0, 0).is_err());
-    assert!(simulate(0, 0, 1, 0, 0, 1, 101, 0).is_err());
+    assert!(simulate(0, 0, 1, 0, 0, 1, 161, 0).is_err());
     assert_eq!(mob_level(u32::MAX), 0);
     assert_eq!(next(0), 1_013_904_223);
     assert_eq!(next(u32::MAX), 1_012_239_698);
@@ -60,6 +62,26 @@ fn domain_and_stream_boundaries() {
     assert!(draw(u32::MAX) < F::new(1.0));
     assert_eq!(roll(1, 20, 0), 1);
     assert_eq!(roll(1, 20, u32::MAX), 20);
+}
+
+#[test]
+fn ambush_rejects_invalid_roles_stats_and_unordered_pools() {
+    let zero = F::new(0.0);
+    assert!(ambush(11, 0, 0, 1, zero, zero, 1, 0).is_err());
+    assert!(ambush(0, 11, 0, 1, zero, zero, 1, 0).is_err());
+    assert!(ambush(0, 0, 2, 1, zero, zero, 1, 0).is_err());
+    assert!(ambush(0, 0, 0, 0, zero, zero, 1, 0).is_err());
+    assert!(ambush(0, 0, 0, 126, zero, zero, 1, 0).is_err());
+    assert!(ambush(0, 0, 0, 1, zero, zero, 0, 0).is_err());
+    assert!(ambush(0, 0, 0, 1, zero, zero, 101, 0).is_err());
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.25] {
+        assert!(ambush(0, 0, 1, 1, F::new(bad), zero, 1, 0).is_err());
+        assert!(ambush(0, 0, 1, 1, zero, F::new(bad), 1, 0).is_err());
+    }
+    assert!(ambush(0, 0, 0, 1, zero, F::new(53.125), 1, 0).is_err());
+    assert!(ambush(0, 0, 0, 1, F::new(103.125), zero, 3, 0).is_err());
+    assert!(ambush(0, 0, 0, 1, F::new(103.125), zero, 4, 0).is_ok());
+    assert!(ambush(0, 0, 1, 125, F::new(202.0), F::new(53.0), 100, 0).is_ok());
 }
 
 #[test]
@@ -84,8 +106,75 @@ fn seeded_species_and_prefix_cross_product() {
             assert_eq!(f.maximum as u64, (hp as u64) * (health as u64) / 10);
             assert_eq!(f.xp as u64, (xp as u64) * (reward as u64) / 10);
             check_trace(&f, 42, 125, 0);
+
+            let (plain, _, _) = ambush(
+                i as u32, j as u32, 0, 125, F::new(103.0), F::new(53.0), 1, 42,
+            ).unwrap();
+            assert_eq!(plain, f);
+            let (elite, _, _) = ambush(
+                i as u32, j as u32, 1, 125, F::new(103.0), F::new(53.0), 1, 42,
+            ).unwrap();
+            assert_eq!(elite.maximum, (f.maximum * 16 + 5) / 10);
+            assert_eq!(elite.xp, (f.xp * 14 + 5) / 10);
+            check_trace(&elite, 42, 125, 0);
         }
     }
+}
+
+#[test]
+fn elite_stats_follow_prefix_and_hunts_accept_old_health_only() {
+    // Spectral Great Boar keeps its magic type, evasion and drop multiplier.
+    let foe = promote(prefixes::apply(10, 50, 12, 12, 4, 1, 4, 9, 40, 0));
+    assert_eq!((foe.hp, foe.xp), (56, 95));
+    assert_eq!((foe.accuracy, foe.defence, foe.magic_defence), (13, 6, 6));
+    assert_eq!((foe.low, foe.high, foe.evasion, foe.magic), (2, 6, 3, 1));
+    assert!(foe.drop_rate == F::new(1.5));
+
+    // A lethal opening blow still charges the player the resolved cost.
+    let (elite, stamina, mana) = ambush(10, 4, 1, 1, F::new(10.5), F::new(3.75), 1, 0).unwrap();
+    check_trace(&elite, 0, 1, 0);
+    assert_eq!((elite.maximum, elite.enemy, elite.xp), (160, 160, 90));
+    assert_eq!(elite.log.len(), 1);
+    assert_eq!((elite.rounds, elite.log[0].mob, elite.used), (1, 9, 6));
+    assert!(stamina == F::new(0.5) && mana == F::new(3.75));
+    for enemy in [101u32, 159, 160] {
+        let hunt = simulate(10, 0, 1, 10, 3, 1, enemy, 0).unwrap();
+        check_trace(&hunt, 0, 1, enemy);
+        assert_eq!((hunt.maximum, hunt.enemy, hunt.xp), (50, enemy, 40));
+        assert_eq!(hunt.log.len(), 1);
+        assert_eq!(hunt.log[0].mob, 6);
+    }
+}
+
+#[test]
+fn elite_brood_mother_rolls_damage_on_prefix_and_base_spells() {
+    // Both Venomous and Web Spit roll the elite's 3–9 range.
+    let (f, stamina, mana) = ambush(7, 8, 1, 14, F::new(201.5), F::new(52.875), 100, 52).unwrap();
+    check_trace(&f, 52, 14, 0);
+    assert_eq!((f.maximum, f.xp, f.outcome), (78, 63, 2));
+    assert_eq!((f.rounds, f.used, f.seed), (3, 22, 3_473_790_698));
+    assert_eq!(f.log.len(), 3);
+    assert_eq!((f.log[0].spell, f.log[0].mob, f.log[0].player), (0, 3, 29));
+    assert_eq!((f.log[1].spell, f.log[1].mob, f.log[1].player), (1, 5, 23));
+    assert_eq!((f.log[2].spell, f.log[2].mob, f.log[2].player), (1, 6, 0));
+    assert!(stamina == F::new(192.0) && mana == F::new(53.0));
+}
+
+#[test]
+fn consecutive_ambushes_carry_both_fractions_through_defend() {
+    let (a, stamina, mana) = ambush(1, 0, 0, 125, F::new(10.25), F::new(0.875), 100, 1782).unwrap();
+    check_trace(&a, 1782, 125, 0);
+    assert_eq!((a.outcome, a.rounds, a.seed), (1, 1, 115_743_841));
+    assert_eq!((a.stamina, a.mana), (0, 0));
+    assert!(stamina == F::new(0.25) && mana == F::new(0.875));
+    let (b, energy, magic) = ambush(1, 0, 0, a.hp, stamina, mana, 100, a.seed).unwrap();
+    check_trace(&b, a.seed, a.hp, 0);
+    assert_eq!((b.outcome, b.rounds, b.seed), (1, 2, 1_980_347_943));
+    assert_eq!(b.log.len(), 2);
+    assert_eq!((b.log[0].defend, b.log[1].defend), (1, 0));
+    assert_eq!((b.stamina, b.mana), (7, 6));
+    assert!(energy == F::new(0.25) + F::new(16.8) - F::new(10.0));
+    assert!(magic == F::new(0.875) + F::new(5.15));
 }
 
 #[test]
@@ -194,4 +283,11 @@ fn spectral_mouse_singleton_damage_timeout_and_fractional_pools() {
     assert_eq!(f.log[99], Round {
         player: 3, mob: 0, hp: 46, enemy: 55, stamina: 19, mana: 53, defend: 0, spell: 1,
     });
+
+    // A fractional start with the same actions reaches the empty log suffix.
+    let (drawn, stamina, mana) =
+        combat(1, 10, 0, 125, F::new(0.25), F::new(0.75), 1, 100, u32::MAX).unwrap();
+    assert_eq!((drawn.outcome, drawn.rounds, drawn.seed), (3, 100, f.seed));
+    assert_eq!(stamina.to_bits(), 0x4034_0ccc_cccc_ccb9);
+    assert!(mana == F::new(53.0));
 }

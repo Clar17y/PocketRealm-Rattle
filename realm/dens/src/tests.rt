@@ -1,0 +1,106 @@
+#![dialect(Rust)]
+
+use super::{Slot, cache_family, discover, half, pick_family};
+
+#[test]
+fn selected_tier_and_weight_boundaries() {
+    for tier in [0, 5, u32::MAX] {
+        assert_eq!(discover(tier, 0), Err("INVALID_TIER"));
+    }
+    // Adjacent words at 110/200, 110/280 and 200/280.
+    assert_eq!(pick_family(1, 2_362_232_012), 0);
+    assert_eq!(pick_family(1, 2_362_232_013), 1);
+    assert_eq!(pick_family(1, u32::MAX), 1);
+    for tier in 2..=4 {
+        assert_eq!(pick_family(tier, 1_687_308_580), 0);
+        assert_eq!(pick_family(tier, 1_687_308_581), 1);
+        assert_eq!(pick_family(tier, 3_067_833_782), 1);
+        assert_eq!(pick_family(tier, 3_067_833_783), 2);
+    }
+    assert_eq!(half(2_147_483_647), 0);
+    assert_eq!(half(2_147_483_648), 1);
+    assert_eq!(cache_family(0), (0, 1_013_904_223));
+    assert_eq!(cache_family(500), (1, 1_846_166_723));
+    assert_eq!(cache_family(1800), (2, 4_010_049_223));
+    assert_eq!(discover(1, 1800).unwrap().family, 1);
+}
+
+#[test]
+fn every_layout_has_exact_rooms_padding_and_final_word() {
+    let empty = Slot { mob: 0, role: 0, prefix: 0, room: 0 };
+    // One draw each for family and size, one per room, four per occupied slot.
+    for (seed, a, b, end) in [
+        (2, 2u32, 0u32, 3_024_416_283u32),
+        (1, 3, 0, 1_009_643_386),
+        (0, 4, 0, 1_649_346_937),
+        (15, 3, 3, 508_373_451),
+        (18, 3, 4, 3_497_620_914),
+        (5, 3, 5, 1_026_683_433),
+        (14, 4, 3, 832_639_918),
+        (26, 4, 4, 2_649_021_326),
+        (4, 4, 5, 648_368_844),
+        (16, 5, 3, 1_671_957_220),
+        (25, 5, 4, 978_495_489),
+        (3, 5, 5, 2_084_831_887),
+    ] {
+        for tier in 1..=4 {
+            let site = discover(tier, seed).unwrap();
+            assert_eq!(site.size, if b == 0 { 0 } else { 1 });
+            assert_eq!(site.count, a + b);
+            assert_eq!(site.seed, end);
+            for i in 0..10 {
+                let slot = site.slots[i];
+                if i < site.count as usize {
+                    assert_eq!(slot.room, if i < a as usize { 1 } else { 2 });
+                    assert!(slot.role <= 1 && slot.prefix <= 10);
+                } else {
+                    assert_eq!(slot, empty);
+                }
+            }
+        }
+    }
+}
+
+fn check(tier: u32, seed: u32, family: u32, end: u32, rows: &[(u32, u32, u32, u32)]) {
+    let site = discover(tier, seed).unwrap();
+    assert_eq!(site.family, family);
+    assert_eq!(site.seed, end);
+    assert_eq!(site.count as usize, rows.len());
+    for (i, &(mob, role, prefix, room)) in rows.iter().enumerate() {
+        assert_eq!(site.slots[i], Slot { mob, role, prefix, room });
+    }
+}
+
+#[test]
+fn role_order_is_independent_of_template_and_prefix() {
+    // No forced elite. Field Mouse follows Forest Rat in the base pool.
+    check(1, 0, 0, 1_649_346_937, &[
+        (1, 0, 0, 1), (1, 0, 0, 1), (0, 0, 0, 1), (0, 0, 0, 1),
+    ]);
+    // The first elite stays in room one, on the base Forest Spider.
+    check(1, 1800, 1, 1_492_745_012, &[
+        (4, 1, 8, 1), (5, 0, 0, 1), (5, 0, 3, 1),
+        (4, 0, 0, 2), (4, 0, 0, 2), (5, 0, 0, 2),
+    ]);
+    // Bleed down to both Vermin base members and up past the selected tier.
+    check(2, 16, 0, 1_671_957_220, &[
+        (0, 1, 1, 1), (2, 0, 0, 1), (1, 0, 0, 1), (2, 0, 0, 1), (2, 0, 0, 1),
+        (2, 0, 0, 2), (2, 1, 2, 2), (2, 0, 0, 2),
+    ]);
+    // Tier four has no Spiders. Brood Mother fills both ordinary roles.
+    check(4, 1000, 1, 353_068_336, &[
+        (7, 0, 0, 1), (7, 0, 8, 1), (7, 0, 0, 1), (7, 0, 0, 1),
+        (6, 0, 1, 2), (7, 1, 7, 2), (7, 0, 2, 2), (7, 0, 0, 2), (7, 0, 0, 2),
+    ]);
+}
+
+#[test]
+fn boars_fall_back_to_the_base_pool_below_tier_two() {
+    // Displacements at tier three target 3, 1, 2, 3. Tier one has no Boars.
+    check(3, 1323, 2, 1_764_939_584, &[
+        (9, 0, 0, 1), (8, 0, 0, 1), (8, 0, 0, 1), (9, 0, 0, 1),
+    ]);
+    check(4, 1323, 2, 1_764_939_584, &[
+        (10, 0, 0, 1), (8, 0, 0, 1), (9, 0, 0, 1), (10, 0, 0, 1),
+    ]);
+}

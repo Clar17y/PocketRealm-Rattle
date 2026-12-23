@@ -108,6 +108,43 @@ pub fn mob_level(mob: u32) -> u32
     species(mob).0
 }
 
+// Role scaling rounds the already floored prefix stats. For nonnegative
+// products the checked ties-away rounding agrees with Math.round.
+#[total]
+fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
+    ensures exact { result ≡ specs.promoted raw percent minimum }
+    ensures floor_bound { minimum ≤ result }
+{
+    minimum.max(progression::compute_gain(raw, fp(percent) / fp(100)))
+}
+
+#[total]
+fn promote(foe: prefixes::Stats) -> prefixes::Stats
+    ensures hp { result.hp ≡ specs.promoted foe.hp 160 1 }
+    ensures accuracy { result.accuracy ≡ specs.promoted foe.accuracy 108 0 }
+    ensures defence { result.defence ≡ specs.promoted foe.defence 108 0 }
+    ensures ward { result.magic_defence ≡ specs.promoted foe.magic_defence 108 0 }
+    ensures evasion { result.evasion ≡ foe.evasion }
+    ensures low { result.low ≡ specs.promoted foe.low 115 1 }
+    ensures high { result.high ≡ specs.promoted foe.high 115 result.low }
+    ensures ordered { (1 ≤ result.low) × (result.low ≤ result.high) }
+    ensures xp { result.xp ≡ specs.promoted foe.xp 140 1 }
+    ensures magic { result.magic ≡ foe.magic }
+    ensures drops { result.drop_rate ≡ foe.drop_rate }
+{
+    let low = promoted(foe.low, 115, 1);
+    prefixes::Stats {
+        hp: promoted(foe.hp, 160, 1),
+        accuracy: promoted(foe.accuracy, 108, 0),
+        defence: promoted(foe.defence, 108, 0),
+        magic_defence: promoted(foe.magic_defence, 108, 0),
+        evasion: foe.evasion,
+        low, high: promoted(foe.high, 115, low),
+        xp: promoted(foe.xp, 140, 1),
+        magic: foe.magic, drop_rate: foe.drop_rate,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Rotation {
     base: [u32; 2],
@@ -253,6 +290,14 @@ fn exchange(f: Encounter, hp: u32, enemy: u32, defend: u32, seed: u32) -> (u32, 
 }
 
 #[total]
+fn valid_pool(pool: F, cap: u32) -> u32
+    ensures exact { result ≡ specs.valid_pool pool cap }
+    ensures flag { result ≤ 1 }
+{
+    if fp(0) <= pool && pool <= fp(cap) { 1 } else { 0 }
+}
+
+#[total]
 fn ready(turn: u32, pool: F, regen: F, cap: u32) -> F
     ensures exact { result ≡ specs.ready turn pool regen cap }
 {
@@ -272,16 +317,20 @@ fn debit(pool: F) -> (u32, F)
 #[total]
 fn run(
     f: Encounter, hp: u32, enemy: u32, stamina: F, mana: F, seed: u32, out: &mut [Round],
-) -> (u32, u32, u32)
+) -> (u32, u32, u32, F, F)
     requires capacity { length out.old ≤ 100 }
     ensures rounds { result.0 ≤ length out.old }
     ensures started { 0 < length out.old → 1 ≤ result.0 }
     ensures draws { result.1 ≤ 8 * result.0 }
     ensures preserved { length out.new ≡ length out.old }
+    ensures pools {
+        (result.3, result.4) ≡ specs.pools result.0 (length out.old) stamina mana
+            f.stamina_regen f.mana_regen f.max_stamina
+    }
 {
     let turn = 101 - out.len() as u32;
     match out {
-        [] => (0, 0, seed),
+        [] => (0, 0, seed, stamina, mana),
         [row, rest @ ..] => {
             // Both actions resolve before either strike. Even a player killed
             // before acting pays the cost, and a killed mob retains its slot.
@@ -297,10 +346,11 @@ fn run(
                 defend, spell,
             };
             if remaining == 0 || target == 0 {
-                (1, used, word)
+                (1, used, word, energy, magic)
             } else {
-                let (rounds, more, end) = run(f, remaining, target, energy, magic, word, rest);
-                (1 + rounds, used + more, end)
+                let (rounds, more, end, end_stamina, end_mana) =
+                    run(f, remaining, target, energy, magic, word, rest);
+                (1 + rounds, used + more, end, end_stamina, end_mana)
             }
         }
     }
@@ -309,24 +359,42 @@ fn run(
 pub fn simulate(
     mob: u32, prefix: u32, hp: u32, stamina: u32, mana: u32, level: u32, enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    if mob > 10 || prefix > 10 {
+    let (fight, _, _) = combat(mob, prefix, 0, hp, fp(stamina), fp(mana), level, enemy, seed)?;
+    Ok(fight)
+}
+
+/// Fresh exploration fight. Carry the two exact pools into the next ambush
+/// with the departure level. Fight and its log retain their integer fields.
+pub fn ambush(
+    mob: u32, prefix: u32, elite: u32, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    level: u32, seed: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    combat(mob, prefix, elite, hp, stamina, mana, level, 0, seed)
+}
+
+fn combat(
+    mob: u32, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F, level: u32, enemy: u32, seed: u32,
+) -> Result<(Fight, F, F), &'static str> {
+    if mob > 10 || prefix > 10 || elite > 1 {
         return Err("invalid encounter");
     }
-    if hp == 0 || hp > 125 || mana > 53 || enemy > 100 || level == 0 || level > 100 {
+    // A direct hunt can recover a previously injured elite under a new prefix.
+    if hp == 0 || hp > 125 || valid_pool(mana, 53) == 0 || enemy > 160 || level == 0 || level > 100 {
         return Err("invalid combat stats");
     }
     let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
-    if stamina > energy.maximum {
+    if valid_pool(stamina, energy.maximum) == 0 {
         return Err("invalid stamina");
     }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let (_, base_hp, acc, armour, ward, evade, low, high, xp) = species(mob);
-    let foe = prefixes::apply(prefix, base_hp, acc, armour, ward, evade, low, high, xp, 0);
+    let prefixed = prefixes::apply(prefix, base_hp, acc, armour, ward, evade, low, high, xp, 0);
+    let foe = if elite == 1 { promote(prefixed) } else { prefixed };
     let target = if enemy == 0 { foe.hp } else { enemy };
     let hero = damage::player(
         3, 3, level, 1, 1, 0, 0, 0, 0, 0, 0, 0, hp, 125, 0, 0, 0, 0, fp(0), fp(0),
     );
-    // Both speeds are zero in direct combat. Ties go to the player.
+    // Both speeds are zero. Ties go to the player.
     let a = next(seed);
     let b = next(a);
     let first = if roll(1, 20, a) >= roll(1, 20, b) { 1 } else { 0 };
@@ -346,13 +414,15 @@ pub fn simulate(
         player: 0, mob: 0, hp: 0, enemy: 0, stamina: 0, mana: 0, defend: 0, spell: 0,
     };
     let mut log = vec![empty; 100];
-    let (rounds, used, end) = run(fight, hp, target, fp(stamina), fp(mana), b, &mut log);
+    let (rounds, used, end, end_stamina, end_mana) =
+        run(fight, hp, target, stamina, mana, b, &mut log);
     let last = log[(rounds - 1) as usize];
     log.truncate(rounds as usize);
     let outcome = if last.enemy == 0 { 1 } else if last.hp == 0 { 2 } else { 3 };
-    Ok(Fight {
+    let result = Fight {
         outcome, rounds, used: used + 2, seed: end,
         hp: last.hp, stamina: last.stamina, mana: last.mana, enemy: last.enemy,
         maximum: foe.hp, xp: foe.xp, first, log,
-    })
+    };
+    Ok((result, end_stamina, end_mana))
 }

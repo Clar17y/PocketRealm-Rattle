@@ -1,0 +1,151 @@
+//! Forest Edge cache settlement and local event selection at 49b2bb4.
+//! The caller supplies the family chosen during exploration and opens each
+//! cache after combat, with room for all rewards and zero luck.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next};
+
+ghost { use Rattle.wilds.specs as W };
+ghost { use Rattle.rolls.specs as R };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cache {
+    /// Cut Ruby, Cut Resin, Cut Amber (workshop stock slots 4 through 6).
+    pub gems: [u32; 3],
+    pub gear: u32,
+    /// Zero for no gear, then common through legendary.
+    pub rarity: u32,
+    pub seed: u32,
+}
+
+// Inclusive zero-based selection on an already consumed word.
+#[total]
+fn index(top: u32, word: u32) -> u32
+    ensures exact { result ≡ W.roll 0 top word }
+    ensures bound { result ≤ top }
+{
+    let span: MaybeNan<f64> = FloatCast::cast((top as u64) + 1);
+    let offset: u32 = FloatCast::cast(draw(word) * span);
+    top.min(offset)
+}
+
+#[total]
+fn materials(count: u32, seed: u32) -> (u32, u32, u32, u32)
+    ensures total_gems { result.0 + result.1 + result.2 ≡ count }
+{
+    let mut word = seed;
+    let mut drawn: u32 = 0;
+    let mut ruby: u32 = 0;
+    let mut resin: u32 = 0;
+    let mut amber: u32 = 0;
+    while drawn < count {
+        word = next(word);
+        // cacheLootService filters refining recipes in recipes.ts order.
+        match index(2, word) {
+            0 => ruby += 1,
+            1 => amber += 1,
+            _ => resin += 1,
+        }
+        drawn += 1;
+    }
+    (ruby, resin, amber, word)
+}
+
+#[total]
+fn soulbound(word: u32) -> u32
+    ensures exact { result ≡ R.hit (R.frac 15 100) (W.draw word) }
+    ensures bound { result ≤ 1 }
+{
+    let chance: MaybeNan<f64> = FloatCast::cast(15u32);
+    let scale: MaybeNan<f64> = FloatCast::cast(100u32);
+    rolls::hit(chance / scale, draw(word))
+}
+
+// Rat Hide Gloves, Spider Silk Belt, Boar Hide Boots, Boar Tusk Mace.
+// The family query includes the level-eight mace even at Forest Edge.
+#[total]
+fn recipe(family: u32, word: u32) -> u32
+    requires known { family ≤ 2 }
+    ensures singleton { family < 2 → result ≡ family + 1 }
+    ensures boars { family ≡ 2 → result ≡ 3 + W.roll 0 1 word }
+    ensures bounds { (1 ≤ result) × (result ≤ 4) }
+{
+    if family == 2 { 3 + index(1, word) } else { family + 1 }
+}
+
+// At zero luck the weights sum to 101. Flooring draw * 101 preserves
+// all four strict comparisons against the integral cumulative weights.
+#[total]
+fn rarity(word: u32) -> u32
+    ensures common { W.roll 0 100 word < 50 → result ≡ 1 }
+    ensures uncommon { (50 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 80) → result ≡ 2 }
+    ensures rare { (80 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 95) → result ≡ 3 }
+    ensures epic { (95 ≤ W.roll 0 100 word) × (W.roll 0 100 word < 100) → result ≡ 4 }
+    ensures legendary { 100 ≤ W.roll 0 100 word → result ≡ 5 }
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+{
+    let roll = index(100, word);
+    if roll < 50 { 1 }
+    else if roll < 80 { 2 }
+    else if roll < 95 { 3 }
+    else if roll < 100 { 4 }
+    else { 5 }
+}
+
+#[total]
+pub fn open(family: u32, champion: bool, seed: u32) -> Result<Cache, &'static str> {
+    if family > 2 { return Err("INVALID_FAMILY"); }
+    let first = next(seed);
+    // ceil(n * 1.1) is exactly n + 1 for all three base counts.
+    let base = 2 + index(2, first);
+    let count = if champion { base + 1 } else { base };
+    let (ruby, resin, amber, last) = materials(count, first);
+    let gems = [ruby, resin, amber];
+    let chance = next(last);
+    if soulbound(chance) == 0 {
+        return Ok(Cache { gems, gear: 0, rarity: 0, seed: chance });
+    }
+    // randomIntInclusive consumes a draw even for a single recipe.
+    let choice = next(chance);
+    let gear = recipe(family, choice);
+    let end = next(choice);
+    Ok(Cache { gems, gear, rarity: rarity(end), seed: end })
+}
+
+pub const EVENT_COUNT: u32 = 10;
+
+/// The 5% boss check consumes a draw even though neither seeded isBoss
+/// template belongs to these families. Pick uniformly among templates with
+/// both scope and targeting set to zone. No shared event is spawned.
+#[total]
+pub fn event(seed: u32) -> (u32, u32)
+    ensures two_draws {
+        result.1 ≡ (((seed * 1664525 + 1013904223) % 4294967296) * 1664525 + 1013904223) % 4294967296
+    }
+    ensures selection { result.0 ≡ 1 + W.roll 0 9 result.1 }
+    ensures bounds { (1 ≤ result.0) × (result.0 ≤ 10) }
+{
+    let word = next(next(seed));
+    (1 + index(EVENT_COUNT - 1, word), word)
+}
+
+#[total]
+pub fn event_name(index: u32) -> &'static str {
+    match index {
+        1 => "Bountiful Harvest",
+        2 => "Barren Lands",
+        3 => "Lucky Finds",
+        4 => "Picked Clean",
+        5 => "Frenzy",
+        6 => "Scorched Earth",
+        7 => "Fortified Beasts",
+        8 => "Weakened Foes",
+        9 => "Swarming",
+        10 => "Thinning Herd",
+        _ => "None",
+    }
+}

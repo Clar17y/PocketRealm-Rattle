@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "trail",
+    deps = [
+        "//exploration:exploration",
+        "//prefixes:prefixes",
+        "//realm/wilds:wilds",
+        "//roles:roles",
+        "//spawns:spawns",
+        "//traversal:traversal",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "trail_test",
+    size = "small",
+    crate = ":trail",
+)
