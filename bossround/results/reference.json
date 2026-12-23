@@ -1,0 +1,81 @@
+{
+  "rows": 181202,
+  "pairs": 90601,
+  "changes": 301,
+  "healerFirst": 45451,
+  "healerLast": 45150,
+  "examples": [
+    {
+      "id": 120199,
+      "missing": 199,
+      "healerFirst": true,
+      "playerThreat": 100,
+      "healerThreat": 99.5,
+      "target": "patient",
+      "endingHP": [
+        20,
+        935
+      ]
+    },
+    {
+      "id": 120200,
+      "missing": 199,
+      "healerFirst": false,
+      "playerThreat": 100,
+      "healerThreat": 99.5,
+      "target": "patient",
+      "endingHP": [
+        20,
+        935
+      ]
+    },
+    {
+      "id": 120801,
+      "missing": 200,
+      "healerFirst": true,
+      "playerThreat": 100,
+      "healerThreat": 100,
+      "target": "healer",
+      "endingHP": [
+        0,
+        1000
+      ]
+    },
+    {
+      "id": 120802,
+      "missing": 200,
+      "healerFirst": false,
+      "playerThreat": 100,
+      "healerThreat": 100,
+      "target": "patient",
+      "endingHP": [
+        20,
+        935
+      ]
+    },
+    {
+      "id": 121403,
+      "missing": 201,
+      "healerFirst": true,
+      "playerThreat": 100,
+      "healerThreat": 100.5,
+      "target": "healer",
+      "endingHP": [
+        0,
+        1000
+      ]
+    },
+    {
+      "id": 121404,
+      "missing": 201,
+      "healerFirst": false,
+      "playerThreat": 100,
+      "healerThreat": 100.5,
+      "target": "healer",
+      "endingHP": [
+        0,
+        1000
+      ]
+    }
+  ]
+}

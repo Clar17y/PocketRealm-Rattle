@@ -11,8 +11,16 @@ BUILD_WITH_VERDICT = [*BAZEL, "build", "--remote_download_regex=.*[.]verdict([.]
 
 
 def edit_body(source, function, old, new):
-    start = source.index("\n{\n", source.index(f"fn {function}("))
-    end = source.index("\n}", start)
+    # Match the top-level form used by the study libraries, ignoring signatures
+    # quoted in line comments. Never drift into the next function's body.
+    declarations = list(re.finditer(r"^(?:pub )?fn (\w+)\(", source, re.MULTILINE))
+    matches = [i for i, item in enumerate(declarations) if item[1] == function]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one declaration of {function}")
+    i = matches[0]
+    limit = declarations[i+1].start() if i+1 < len(declarations) else len(source)
+    start = source.index("\n{\n", declarations[i].end(), limit)
+    end = source.index("\n}", start, limit)
     body = source[start:end]
     if body.count(old) != 1 or old == new:
         raise ValueError(f"Expected a single edit in {function}")
