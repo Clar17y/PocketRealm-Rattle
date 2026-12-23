@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "wilds",
+    deps = [
+        "//curves:curves",
+        "//damage:damage",
+        "//power:power",
+        "//prefixes:prefixes",
+        "//resources:resources",
+        "//templates:templates",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "wilds_test",
+    size = "small",
+    crate = ":wilds",
+)

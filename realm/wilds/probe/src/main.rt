@@ -1,0 +1,35 @@
+//! One explicit battle per line. The process has no campaign and consumes
+//! only the eight input values provided by the independent replay.
+use std::io::{self, BufWriter, Write};
+
+fn replay(line: &str) -> Result<wilds::Fight, &'static str> {
+    let mut parts = line.split_whitespace();
+    let mut x = [0u32; 8];
+    for value in &mut x {
+        let token = parts.next().ok_or("missing field")?;
+        *value = token.parse::<u32>().map_err(|_| "bad u32")?;
+    }
+    if parts.next().is_some() { return Err("extra field"); }
+    wilds::simulate(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7])
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match replay(&line?) {
+            Err(message) => writeln!(out, "ERR\t{}", message)?,
+            Ok(f) => {
+                write!(out, "OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                       f.outcome, f.rounds, f.used, f.seed, f.hp, f.stamina,
+                       f.mana, f.enemy, f.maximum, f.xp, f.first)?;
+                for r in &f.log {
+                    write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                           r.player, r.mob, r.hp, r.enemy, r.stamina, r.mana, r.defend, r.spell)?;
+                }
+                writeln!(out)?;
+            }
+        }
+    }
+    out.flush()
+}

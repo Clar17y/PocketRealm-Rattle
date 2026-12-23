@@ -16,6 +16,8 @@ const MAX_PROGRESS: u32 = 1_000_000_000;
 pub const MAX_STOCK: u32 = 1_000_000;
 const MAX_GOLD: u32 = 2_147_483_647;
 const CAPACITY: u32 = 80;
+/// A knockout returns home without a free travel route.
+pub const NO_RETURN: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Skill {
@@ -123,7 +125,8 @@ fn fp(n: u32) -> MaybeNan<f64> {
 // to the final truncation, as in calculateNodeDecay.
 #[total]
 fn checked_decay(f: &Field, now: u64) -> Result<u32, &'static str> {
-    if f.zone > 1 || f.previous > 1 || f.gold > MAX_GOLD
+    if f.zone > 1 || f.previous > NO_RETURN || (f.previous == NO_RETURN && f.zone != 0)
+        || f.gold > MAX_GOLD
         || f.character_xp > MAX_PROGRESS || f.attributes > MAX_PROGRESS
     {
         return Err("INVALID_STATE");

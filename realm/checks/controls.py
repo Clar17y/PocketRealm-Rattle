@@ -1,4 +1,4 @@
-"""Require the exact gate, field and workshop theorem failures in isolated packages."""
+"""Require the exact campaign theorem failures in isolated packages."""
 from pathlib import Path
 import subprocess
 import sys
@@ -74,6 +74,44 @@ def shop_goals(name):
     return expected, [] if name in ("use-oak-for-healing", "one-reward") else expected
 
 
+COMBAT_FAULTS = {
+    "wrong-stream": ("next", "1_013_904_223", "1_013_904_224"),
+    "weaker-light": ("light", "fp(6)", "fp(5)"),
+    "unguarded": ("guarded", "fp(35)", "fp(0)"),
+    "skip-regeneration": ("ready", "turn == 1", "turn <= 2"),
+    "early-defend": ("debit", "pool < fp(10)", "pool <= fp(10)"),
+    "posthumous-hit": ("exchange", "one >= target", "one > target"),
+}
+COMBAT_ALTERNATE = ("exchange", "one >= target", "target <= one")
+
+
+def combat_goals(name):
+    names = {"wrong-stream": ["step"], "early-defend": ["action", "stamina"],
+             "posthumous-hit": ["lethal_player", "lethal_mob"]}
+    expected = ["returns-clause-" + key for key in names.get(name, ["exact"])]
+    return expected, expected if name == "wrong-stream" else []
+
+
+LOOT_FAULTS = {
+    "forget-injury": ("saved", "hp >= maximum", "hp >= maximum || hp == 1"),
+    "record-healthy": ("saved", "hp >= maximum", "hp > maximum"),
+    "half-chance": ("won", "fp(100)", "fp(200)"),
+    "exclusive-quantity": ("quantity", "high - low + 1", "high - low"),
+}
+LOOT_ALTERNATE = ("saved", "hp >= maximum", "maximum <= hp")
+
+
+def loot_goals(name):
+    names = {"forget-injury": "injured", "record-healthy": "full"}
+    expected = ["returns-clause-" + names.get(name, "exact")]
+    return expected, expected if name in names else []
+
+
+def check_hunts():
+    verify("realm/wilds", "wilds", COMBAT_FAULTS, COMBAT_ALTERNATE, combat_goals)
+    verify("realm/spoils", "spoils", LOOT_FAULTS, LOOT_ALTERNATE, loot_goals)
+
+
 def verify(source, target, faults, alternate, expected):
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
@@ -88,3 +126,4 @@ if __name__ == "__main__":
     verify("realm/gate", "revision", FAULTS, ALTERNATE, goals)
     verify("realm/field", "field", FIELD_FAULTS, FIELD_ALTERNATE, field_goals)
     verify("realm/workshop", "workshop", SHOP_FAULTS, SHOP_ALTERNATE, shop_goals)
+    check_hunts()

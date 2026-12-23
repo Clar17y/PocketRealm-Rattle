@@ -1,0 +1,38 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌
+from native.Bool use eqb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.core.specs.Numbers.F64.Plain use least
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub draw : ℕ → Float
+draw word = div binary64 (fp word) (fp 4294967296)
+
+abbrev pub roll : ℕ → ℕ → ℕ → ℕ
+roll low high word =
+    let delta = high - low in
+    low + min delta (float_as_unsigned 32 (mul binary64 (draw word) (fp (delta + 1))))
+
+abbrev pub light : ℕ → ℕ
+light raw = float_as_unsigned 32 (mul binary64 (fp raw) (div binary64 (fp 6) (fp 10)))
+
+abbrev pub guarded : ℕ → ℕ
+guarded damage =
+    let factor = sub binary64 (fp 1) (div binary64 (fp 35) (fp 100)) in
+    max 1 (float_as_unsigned 32 (mul binary64 (fp damage) factor))
+
+abbrev pub ready : ℕ → Float → Float → ℕ → Float
+ready turn pool regen cap = cond (eqb turn 1) pool (least (add binary64 pool regen) (fp cap))
+
+abbrev pub defend : Float → ℕ
+defend pool = cond (lt pool (fp 10)) 1 0
+
+abbrev pub debit : Float → Float
+debit pool = cond (lt pool (fp 10)) pool (sub binary64 pool (fp 10))

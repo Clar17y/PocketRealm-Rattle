@@ -1,0 +1,8 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.wilds.crate.given as given
+from native.List use length
+
+abbrev pub run-size {𝓁} : given.run-size-type {𝓁}
+run-size _ _ _ _ _ _ out = length out.old

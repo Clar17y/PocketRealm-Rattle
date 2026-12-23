@@ -2,6 +2,7 @@
 #![dialect(Rust)]
 
 mod api;
+mod hunt;
 mod page;
 mod state;
 
@@ -30,9 +31,10 @@ impl Server {
         let (version, action) = api::form(&req.target, &req.body)?;
         let (next, receipt) = self.game.change(version, action, time)?;
         let target = match action {
+            Action::Fight(_) => "/encounter",
             Action::Train(_, _, _) => "/log",
             Action::Rest(_, _) => "/rest",
-            Action::Sell(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
+            Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
             _ => "/",
         };
@@ -55,6 +57,10 @@ impl Server {
             "/copper_ingot.webp" | "/oak_plank.webp" | "/cut_ruby.webp" |
             "/cut_resin.webp" | "/cut_amber.webp" | "/minor_health_potion.webp" |
             "/minor_stamina_potion.webp" | "/workshop.webp" | "/refining.webp" | "/alchemy.webp" |
+            "/field_mouse.webp" | "/giant_rat.webp" | "/rat_king.webp" | "/web_spinner.webp" |
+            "/venomous_spider.webp" | "/brood_mother.webp" | "/wild_boar.webp" |
+            "/tusked_boar.webp" | "/great_boar.webp" | "/rat_tail.webp" |
+            "/rat_pelt.webp" | "/spider_silk.webp" | "/boar_hide.webp" | "/boar_tusk.webp" |
             "/forest.webp" | "/inventory.webp" | "/explore.webp" | "/gold.webp" | "/xp.webp" |
             "/copper_ore.webp" | "/oak_log.webp" | "/forest_sage.webp" |
             "/tree_resin.webp" | "/raw_amber.webp" | "/rough_ruby.webp" |
@@ -87,7 +93,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -99,7 +105,7 @@ impl Server {
                 let status = match code {
                     "NOT_FOUND" => 404,
                     "NOT_IN_TOWN" => 403,
-                    "WRONG_ZONE" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+                    "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
                     "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
                     "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
                     "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |

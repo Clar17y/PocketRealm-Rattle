@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "spoils",
+    deps = [
+        "//escape:escape",
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "spoils_test",
+    size = "small",
+    crate = ":spoils",
+)
