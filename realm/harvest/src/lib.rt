@@ -69,7 +69,8 @@ pub fn available(id: u32, node: Node, at: u64, now: u64) -> Result<u32, &'static
 fn batch_xp(actions: u32, required: u32) -> u32
     requires batch { actions ≤ 200 }
     requires skill { required ≤ 100 }
-    ensures exact { result ≡ actions * (5 + required / 4) }
+    ensures exact { result ≡ specs.raw actions required }
+    ensures minimum { actions * 5 ≤ result }
     ensures bound { result ≤ 6000 }
 {
     let unit = 5 + required / 4;

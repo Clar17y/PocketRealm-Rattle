@@ -63,10 +63,19 @@ def table(first, repeat, validate, modes, metrics):
     return lines
 
 
-def verify_build(build, verify_sources, source_count, sources_required, probes, games):
-    require(isinstance(build, dict) and digest(build.get("binary_sha256"))
-            and digest(build.get("probe_sha256")) and build["binary_sha256"] != build["probe_sha256"],
-            "build executables")
+def verify_build(build, verify_sources, source_count, sources_required, probes, games, *, separate=False):
+    require(isinstance(build, dict) and digest(build.get("binary_sha256")), "build executable")
+    probe = build.get("probe_sha256")
+    if separate:
+        require(isinstance(probe, dict) and set(probe) == set(probes)
+                and all(map(digest, probe.values())) and len(set(probe.values())) == len(probes),
+                "distinct probes")
+        identities = dict(probe)
+    else:
+        require(digest(probe), "probe executable")
+        identities = dict.fromkeys(probes, probe)
+    require(build["binary_sha256"] not in identities.values(), "game used as probe")
+    identities.update(dict.fromkeys(games, build["binary_sha256"]))
     for key in ("binary_bytes", "native_tests"):
         if key in build:
             require(positive(build[key]), key)
@@ -80,9 +89,8 @@ def verify_build(build, verify_sources, source_count, sources_required, probes, 
     entries = build.get("observations")
     require(isinstance(entries, dict) and set(entries) == {*probes, *games}, "observations")
     for name, record in entries.items():
-        role = "probe_sha256" if name in probes else "binary_sha256"
         require(isinstance(record, dict) and set(record) == {"binary_sha256", "result_sha256"}
-                and record["binary_sha256"] == build[role] and digest(record["result_sha256"]), name)
+                and record["binary_sha256"] == identities[name] and digest(record["result_sha256"]), name)
 
 
 def observations(build, directory, evidence):

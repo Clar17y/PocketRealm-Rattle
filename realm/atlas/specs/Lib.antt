@@ -1,0 +1,7 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use Bool, cond
+
+-- Town departures pay the destination rate. The breadcrumb takes priority.
+abbrev pub fare : Bool → Bool → ℕ → ℕ → ℕ
+fare town previous origin destination =
+    cond previous 0 (cond town destination origin)

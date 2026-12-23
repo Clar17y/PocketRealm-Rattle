@@ -31,18 +31,21 @@ EXTRAS = {
 }
 
 
-def _icons(data, kind, count, fields):
+def _icons(data, kind, count, fields, first=0):
     """Read the icon column and relevant fields from roster.mjs's generated tuples."""
     table = data.split(f"pub fn {kind}(", 1)[1].split("Some(", 1)[0]
     rows = re.findall(r'^ +([0-9]+) => \("[^"]+", "[^"]+", "([a-z0-9_]+)", ' + fields,
                       table, re.MULTILINE)
-    if [int(row[0]) for row in rows] != list(range(count)):
+    if [int(row[0]) for row in rows] != list(range(first, first + count)):
         raise ValueError(f"Incomplete or invalid roster {kind} icons")
     return rows
 
 
+RELICS = (ROOT / "realm/relics/src/data.rt").read_text(encoding="utf-8")
+
+
 def _images(data):
-    if not data.startswith(f"// Generated from {REVISION} "):
+    if not all(source.startswith(f"// Generated from {REVISION} ") for source in (data, RELICS)):
         raise ValueError("Roster and artwork revisions differ")
     images = EXTRAS.copy()
 
@@ -64,6 +67,10 @@ def _images(data):
     for _, key, potion in _icons(data, "item", 88, r'[0-9]+, (true|false)\),'):
         prefix = "consumables/consumable" if potion == "true" else "resources/resource"
         add(key, f"{prefix}_{key}-pixelated-128")
+    for _, key in _icons(RELICS, "gem", 15, r'[0-9]+'):
+        add(key, f"resources/resource_{key}-pixelated-128")
+    for _, key in _icons(RELICS, "piece", 36, r'"', first=1):
+        add(key, f"items/item_{key}-pixelated-128")
     return images
 
 

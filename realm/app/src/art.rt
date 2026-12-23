@@ -54,6 +54,12 @@ pub fn allowed(path: &str) -> bool {
             if family.icon == key { return true; }
         }
     }
+    for id in 3..relics::GEM_COUNT {
+        if relics::gem(id).is_some_and(|g| g.icon == key) { return true; }
+    }
+    for id in 5..=relics::PIECE_COUNT {
+        if relics::piece(id).is_some_and(|p| p.icon == key) { return true; }
+    }
     false
 }
 
@@ -77,6 +83,12 @@ mod tests {
         }
         for id in 0..roster::FAMILY_COUNT {
             assert!(allowed(&format!("/{}.webp", roster::family(id).unwrap().icon)));
+        }
+        for id in 0..relics::GEM_COUNT {
+            assert!(allowed(&format!("/{}.webp", relics::gem(id).unwrap().icon)));
+        }
+        for id in 1..=relics::PIECE_COUNT {
+            assert!(allowed(&format!("/{}.webp", relics::piece(id).unwrap().icon)));
         }
         assert!(allowed("/sword.webp"));
     }

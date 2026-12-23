@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+-- The five zero-luck weights sum to 101.
+abbrev pub rarity : ℕ → ℕ
+rarity ticket = cond (ltb ticket 50) 1 (cond (ltb ticket 80) 2
+    (cond (ltb ticket 95) 3 (cond (ltb ticket 100) 4 5)))

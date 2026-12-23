@@ -33,8 +33,13 @@ class ArtTests(unittest.TestCase):
             icons = re.findall(r'=> \("[^"]+", "[^"]+", "([^"]+)"', table)
             self.assertEqual(len(icons), count)
             keys.update(icons)
+        for kind, count in (("gem", 15), ("piece", 36)):
+            table = assets.RELICS.split(f"pub fn {kind}(", 1)[1].split("};", 1)[0]
+            icons = re.findall(r'=> \("[^"]+", "[^"]+", "([^"]+)"', table)
+            self.assertEqual(len(icons), count)
+            keys.update(icons)
         self.assertEqual(keys, set(assets.IMAGES))
-        self.assertEqual(len(keys), 251)
+        self.assertEqual(len(keys), 295)
         for key in keys:
             self.assertRegex(key, r"\A[a-z0-9_]+\Z")
 
