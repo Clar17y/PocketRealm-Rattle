@@ -1,0 +1,14 @@
+# Raw wheel value validation, v1
+
+Use the pinned [game function](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/casino/roulette.ts#L54-L95) and preserve the [existing reason codes](../roulette/CONTRACT.md). The [HTTP schema](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/casino.ts#L48-L62) decodes the kind separately. Take its enum as a code from 0 through 8, plus 9 for an unknown kind. Accept a raw binary64 amount as its unsigned 64-bit pattern and a value string of up to 32 UTF-16 code units. This covers the full ASCII length of the [32-character storage field](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/schema.prisma#L1792). UTF-16 units and database characters can differ. The HTTP string field itself is unbounded.
+
+## Decisions
+
+- Reject any non-integer amount, including nonfinite values, or any amount below one with reason 1. Larger integers above 1,000 give reason 2. These errors take precedence over all value errors. Map any input in the first group to stake code zero. Preserve valid integer stakes. Use code 1,001 for the upper error.
+- On a straight, implement decimal parseInt with explicit radix ten. Consume leading ECMAScript whitespace and at most one sign, then require an initial decimal digit. Stop at the first nondigit. Negative zero is pocket zero. A negative nonzero value or anything above 36 fails. Trailing text is ignored.
+- On split and corner values, preserve empty comma-separated fields. Convert each using the checked [Number classifier](../numerals/CONTRACT.md). Require exactly two or four fields respectively. A missing or extra field or a NaN makes the entire shape malformed. An infinity, fraction or out-of-range integer is numerical but cannot be a legal pocket. Apply the existing symmetric adjacency or square rule to the converted numbers.
+- Dozen and column accept only the six exact labels in the earlier contract. Red, black, odd and even disregard the entire value. Unknown types get reason 10 if the amount passed.
+
+Return the exact validation reason, with zero meaning success. Prove the whole function including raw amount classification, decimal prefix conversion, comma handling, exact label recognition and the final [composition](specs/Lib.antt). Compare the original game on valid and malformed inputs and test the amount boundary independently. Include pairs of almost identical values with different outcomes, all legal layouts, signed zeros, Unicode whitespace and near-integer rounding. Verify an equivalent alternative and challenge independent faults.
+
+This is an offline study of virtual gold. The theorem is relative to the stated model. Decoding HTTP requests, enum conversion, rendering the game's error strings, persistence, accepted-value execution and service timing are outside this validation rule.
