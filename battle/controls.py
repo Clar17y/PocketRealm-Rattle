@@ -5,6 +5,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "measure"))
+from batch import batch_options, reject_batch
 from diagnostics import challenge_logs
 from mutations import package, prove_and_replay, reject
 
@@ -53,7 +54,8 @@ def goals(name):
     return expected, expected if name in witnesses else []
 
 
-def main():
+def main(argv=None):
+    options = batch_options(argv)
     with tempfile.TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         folder = Path(tmp)
         alt = with_postcondition(folder)
@@ -62,8 +64,7 @@ def main():
         prove_and_replay([Path("battle"), alt], "battle", modes)
         # This separate refusal is a proof limitation. It is not a fault.
         reject(folder, "battle", "bare-commutation", COMMUTE, ["returns-clause-exact"])
-        for name, edit in FAULTS.items():
-            reject(folder, "battle", name, edit, *goals(name))
+        reject_batch(folder, "battle", FAULTS, goals, **options)
         challenge_logs(ROOT / "ordered/battle/controls", FAULTS, goals)
 
 

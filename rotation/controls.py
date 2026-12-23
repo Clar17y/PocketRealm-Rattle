@@ -5,8 +5,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "measure"))
+from batch import batch_options, reject_batch
 from diagnostics import challenge_logs
-from mutations import package, prove_and_replay, reject
+from mutations import package, prove_and_replay
 
 FAULTS = {
     "case-sensitive": ("bytes", "templates::normalize(*x as u32) as u8", "*x"),
@@ -47,13 +48,13 @@ def goals(name):
     return expected, witnesses
 
 
-def main():
+def main(argv=None):
+    options = batch_options(argv)
     with tempfile.TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         folder = Path(tmp)
         alt = package(folder, "rotation", "alternate", ALTERNATE, replay=True)
         prove_and_replay([Path("rotation"), alt], "rotation", {"build": "build", "id": "id"})
-        for name, edit in FAULTS.items():
-            reject(folder, "rotation", name, edit, *goals(name))
+        reject_batch(folder, "rotation", FAULTS, goals, **options)
         challenge_logs(ROOT / "ordered/rotation/controls", FAULTS, goals)
 
 
