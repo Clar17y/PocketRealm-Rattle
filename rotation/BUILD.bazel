@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rotation",
+    deps = [
+        "//damage:damage",
+        "//templates:templates",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "rotation_test",
+    size = "small",
+    crate = ":rotation",
+)

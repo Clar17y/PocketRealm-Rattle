@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.rotation.specs use Alias, Match, Slot, Spell
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub bytes-size : RefValue (List ℕ) → MutValue (List ℕ) → ℕ
+bytes-size name _ = length name.now
+
+abbrev pub same-size : RefValue (List ℕ) → RefValue (List ℕ) → ℕ
+same-size a _ = length a.now
+
+abbrev pub search-size : RefValue (List ℕ) → ℕ → RefValue (List Spell) → Match → ℕ
+search-size _ _ spells _ = length spells.now
+
+abbrev pub table-size :
+    RefValue (List Spell) → RefValue (List Spell) → RefValue (List Spell) → MutValue (List Alias) → ℕ
+table-size _ _ spells _ = length spells.now
+
+abbrev pub largest-size : RefValue (List Spell) → ℕ
+largest-size spells = length spells.now
+
+abbrev pub locate-size : ℕ → ℕ → RefValue (List Spell) → RefValue (List Alias) → Slot → ℕ
+locate-size _ _ spells _ _ = length spells.now
+
+abbrev pub slots-size :
+    ℕ → ℕ → RefValue (List Spell) → RefValue (List Spell)
+    → RefValue (List Alias) → RefValue (List Alias) → MutValue (List Slot) → ℕ
+slots-size _ _ _ _ _ _ out = length out.old
