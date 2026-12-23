@@ -1,0 +1,98 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt, le
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub rank : ℕ → ℕ
+rank slots = min slots 4
+
+abbrev pub shift : ℕ → ℕ
+shift level = min 650 (2 * (level - 1))
+
+abbrev pub weighted : ℕ → Float → ℕ → ℕ → Float
+weighted base share moved multiplier =
+    let delta = mul binary64 (fp moved) (div binary64 share (fp 4)) in
+    greatest (fp 0) (mul binary64 (add binary64 (fp base) delta) (frac multiplier 100))
+
+abbrev pub total : Float → Float → Float → Float → Float → Float
+total a b c d e = add binary64 (add binary64 (add binary64 (add binary64 a b) c) d) e
+
+abbrev pub unit : ℕ → Float → Float
+unit supplied draw = cond (ltb 0 supplied) (least (frac 999999999 1000000000) draw) draw
+
+abbrev pub choose : Float → Float → Float → Float → Float → Float → ℕ
+choose a b c d sum draw =
+    let r0 = sub binary64 (mul binary64 draw sum) a in
+    let r1 = sub binary64 r0 b in
+    let r2 = sub binary64 r1 c in
+    let r3 = sub binary64 r2 d in
+    cond (le sum (fp 0)) 0 (cond (le r0 (fp 0)) 0 (cond (le r1 (fp 0)) 1
+        (cond (le r2 (fp 0)) 2 (cond (le r3 (fp 0)) 3 4))))
+
+abbrev pub used : ℕ → Float → ℕ
+used supplied sum = cond (ltb 0 supplied) 0 (cond (le sum (fp 0)) 0 1)
+
+abbrev pub upgrade : ℕ → ℕ
+upgrade k = cond (ltb k 1) 100 (cond (ltb k 2) 250 (cond (ltb k 3) 500 (cond (ltb k 4) 1000 0)))
+
+abbrev pub reroll : ℕ → ℕ
+reroll k = cond (ltb k 1) 0 (cond (ltb k 2) 75 (cond (ltb k 3) 150 (cond (ltb k 4) 300 600)))
+
+abbrev pub discounted : ℕ → ℕ → ℕ → ℕ
+discounted base skill need =
+    let surplus = skill - need in
+    let discount = mul binary64 (fp surplus) (frac 1 5) in
+    let reduced = mul binary64 (fp base) (sub binary64 (fp 1) discount) in
+    cond (ltb surplus 5) (float_as_unsigned 32 (add binary64 reduced (frac 1 1000000000))) 0
+
+abbrev pub price : ℕ → ℕ → ℕ → ℕ → ℕ
+price k skill need known = cond (ltb 0 known) (discounted (upgrade k) skill need) (upgrade k)
+
+abbrev pub base : ℕ → Float
+base k = cond (ltb k 1) (frac 3 5) (cond (ltb k 2) (frac 7 20)
+    (cond (ltb k 3) (frac 3 20) (frac 1 20)))
+
+abbrev pub chance : ℕ → ℕ → Float
+chance k luck =
+    let bonus = least (frac 1 10) (mul binary64 (fp luck) (frac 1 1000)) in
+    cond (ltb k 4) (greatest (fp 0) (least (fp 1) (add binary64 (base k) bonus))) (fp 0)
+
+abbrev pub adjusted : Float → ℕ → Float
+adjusted value buff = cond (ltb 0 buff) (least (fp 1) (mul binary64 value (frac buff 100))) value
+
+abbrev pub status : ℕ → Float → Float → ℕ → ℕ
+status k probability draw protected =
+    cond (ltb k 4) (cond (lt draw probability) 1 (cond (ltb 0 protected) 2 3)) 0
+
+abbrev pub after : ℕ → ℕ → ℕ
+after k code = cond (ltb code 1) k (cond (ltb code 2) (k + 1) (cond (ltb code 3) k 5))
+
+abbrev pub attempted : ℕ → ℕ
+attempted code = cond (ltb 0 code) 1 0
+
+abbrev pub draws : ℕ → ℕ
+draws code = cond (ltb code 1) 0 (cond (ltb code 2) 3 1)
+
+abbrev pub lucky : ℕ → ℕ
+lucky buff = cond (ltb 0 buff) 1 0
+
+abbrev pub consumed : ℕ → ℕ → ℕ → ℕ
+consumed code buff protected = cond (ltb code 1) 0
+    (lucky buff + cond (ltb code 2) 0 (2 * protected))
+
+abbrev pub reported : ℕ → ℕ → ℕ → ℕ
+reported code buff protected = cond (ltb code 1) 0
+    (cond (ltb code 2) (cond (ltb 0 buff) 1 (2 * protected))
+        (cond (ltb 0 protected) 2 (lucky buff)))
