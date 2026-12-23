@@ -14,7 +14,7 @@ Use the [pinned world seed](https://github.com/Clar17y/PocketRealm/blob/49b2bb4e
 | 7 | Thornwall | 0 | 0 | 8 at 40%, 9 at 60% |
 | 8 | Haunted Marsh | 400 | 80000 | 10 at 70% |
 | 9 | Crystal Caverns | 400 | 80000 | |
-| 10 | Sunken Ruins | 500 | 100000 | |
+| 10 | Sunken Ruins | 600 | 100000 | |
 
 Every listed edge has a reverse edge with threshold zero. Start in Millbrook with Forest Edge known. Town arrival discovers the town and its neighbors and replaces the home town. In particular, Thornwall grants both forward exits without exploring the town. Preserve existing discoveries and separate exploration history, sites and gathering nodes by zone. Entering a zone alone never repeatedly grants starter items or new starter resources.
 
