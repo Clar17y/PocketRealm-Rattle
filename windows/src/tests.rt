@@ -1,0 +1,452 @@
+use core::num::MaybeNan;
+use std::vec::Vec;
+use super::{Config, Credit, Event, F, State, grants, limit, per_day};
+
+const ZERO_BITS: u64 = 0x0000_0000_0000_0000;
+const THREE_QUARTER_BITS: u64 = 0x3fe8_0000_0000_0000;
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000;
+const SENTINEL_BITS: u64 = 0x4059_0000_0000_0000; // 100.0
+
+const WINDOW_MS: u64 = 43_200_000;
+
+fn mf(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn sentinel_credit() -> Credit {
+    (
+        99,
+        999_999,
+        888_888,
+        77,
+        66,
+        55,
+        44,
+        33,
+        22,
+        mf(SENTINEL_BITS),
+    )
+}
+
+fn assert_state(actual: State, expected: State) {
+    assert_eq!((actual.0).0, (expected.0).0);
+    assert_eq!((actual.0).1, (expected.0).1);
+    assert_eq!((actual.1).0, (expected.1).0);
+    assert_eq!((actual.1).1, (expected.1).1);
+    assert_eq!(actual.2, expected.2);
+}
+
+fn assert_credit(
+    actual: Credit,
+    reset: u32,
+    anchor: u64,
+    balance: u64,
+    base: u32,
+    boosted: u32,
+    character: u32,
+    at_cap: u32,
+    used: u32,
+    remaining: u32,
+    eff_bits: u64,
+) {
+    assert_eq!(actual.0, reset);
+    assert_eq!(actual.1, anchor);
+    assert_eq!(actual.2, balance);
+    assert_eq!(actual.3, base);
+    assert_eq!(actual.4, boosted);
+    assert_eq!(actual.5, character);
+    assert_eq!(actual.6, at_cap);
+    assert_eq!(actual.7, used);
+    assert_eq!(actual.8, remaining);
+    assert_eq!(actual.9.to_bits(), eff_bits);
+}
+
+#[test]
+fn per_day_and_category_limits() {
+    assert_eq!(per_day(), 2);
+    assert_eq!(limit(0), 7_000);
+    assert_eq!(limit(1), 10_000);
+    assert_eq!(limit(2), 10_000);
+    assert_eq!(limit(3), 10_000);
+    assert_eq!(limit(4), 10_000);
+    assert_eq!(limit(u32::MAX), 10_000);
+}
+
+#[test]
+fn empty_grants_preserve_state_and_dirty_buffer_overwritten() {
+    let cfg: Config = (0, 1, 25, 25);
+    let init: State = ((12_345, 6_789), (98_765, 9_999), 4_096);
+    let empty_events: [Event; 0] = [];
+    let mut empty_out: [Credit; 0] = [];
+
+    let after_empty = grants(cfg, init, &empty_events, &mut empty_out);
+    assert_state(after_empty, init);
+
+    // Zero uses and max balances are also preserved untouched on zero grants.
+    let extreme_init: State = ((31_536_000_999, u64::MAX), (0, 1_000_000_000), 0);
+    let after_extreme = grants((3, 0, 100, 100), extreme_init, &empty_events, &mut empty_out);
+    assert_state(after_extreme, extreme_init);
+
+    // Nonzero sentinel buffer is completely overwritten, including all zero fields.
+    let events: [Event; 1] = [(0, 1_000, 0)];
+    let mut out: [Credit; 1] = [sentinel_credit()];
+    let s = grants((0, 1, 0, 0), ((1_000, 0), (5_000, 200), 0), &events, &mut out);
+    assert_credit(out[0], 0, 1_000, 0, 0, 0, 0, 0, 0, 0, ONE_BITS);
+    assert_state(s, ((1_000, 0), (5_000, 200), 0));
+}
+
+#[test]
+fn rolling_anchor_thresholds_long_gap_and_rollback_single_skill() {
+    let cfg: Config = (0, 1, 0, 0);
+    let init: State = ((1_000, 7_000), (5_000, 5_000), 0);
+
+    let events: [Event; 8] = [
+        // 0: A at 43,199,999 ms elapsed -> no reset, capped at 7,000.
+        (0, 1_000 + WINDOW_MS - 1, 100),
+        // 1: A at exact 43,200,000 ms elapsed -> resets, anchor=43,201,000, earns 3,500.
+        (0, 1_000 + WINDOW_MS, 3_500),
+        // 2: A backwards timestamp (500 < 43,201,000) -> no reset, anchor retained, eff=0.75, +150 -> 3,650.
+        (0, 500, 200),
+        // 3: B backwards timestamp (1,000 < 5,000) -> no reset, anchor stays 5,000, eff=0.75, +750 -> 5,750.
+        (1, 1_000, 1_000),
+        // 4: A long gap (>3 windows) -> resets, anchor jumps directly to grant timestamp 200,000,000.
+        (0, 200_000_000, 500),
+        // 5: A at 1 ms short of 12h after 200,000,000 -> no reset, confirms new anchor.
+        (0, 200_000_000 + WINDOW_MS - 1, 0),
+        // 6: B at 1 ms short of 12h after 5,000 -> no reset, unaffected by A's resets.
+        (1, 5_000 + WINDOW_MS - 1, 0),
+        // 7: B at exact 12h after 5,000 -> resets, anchor=43,205,000, earns 400.
+        (1, 5_000 + WINDOW_MS, 400),
+    ];
+
+    let mut out = [sentinel_credit(); 8];
+    let final_state = grants(cfg, init, &events, &mut out);
+
+    assert_credit(out[0], 0, 1_000, 7_000, 0, 0, 0, 1, 0, 0, ZERO_BITS);
+    assert_credit(out[1], 1, 43_201_000, 3_500, 3_500, 3_500, 1_050, 0, 0, 0, ONE_BITS);
+    assert_credit(out[2], 0, 43_201_000, 3_650, 150, 150, 45, 0, 0, 0, THREE_QUARTER_BITS);
+    assert_credit(out[3], 0, 5_000, 5_750, 750, 750, 225, 0, 0, 0, THREE_QUARTER_BITS);
+    assert_credit(out[4], 1, 200_000_000, 500, 500, 500, 150, 0, 0, 0, ONE_BITS);
+    assert_credit(out[5], 0, 200_000_000, 500, 0, 0, 0, 0, 0, 0, 0x3fef_d634_3eb1_a1f6);
+    assert_credit(out[6], 0, 5_000, 5_750, 0, 0, 0, 0, 0, 0, 0x3fe5_6b85_1eb8_51ec);
+    assert_credit(out[7], 1, 43_205_000, 400, 400, 400, 120, 0, 0, 0, ONE_BITS);
+
+    assert_state(final_state, ((200_000_000, 500), (43_205_000, 400), 0));
+
+    // Recheck anchor and balance step by step against single-event transitions.
+    let mut step_state = init;
+    let mut i: usize = 0;
+    while i < 8 {
+        let single = [events[i]];
+        let mut single_out = [sentinel_credit()];
+        step_state = grants(cfg, step_state, &single, &mut single_out);
+        assert_credit(
+            single_out[0],
+            out[i].0,
+            out[i].1,
+            out[i].2,
+            out[i].3,
+            out[i].4,
+            out[i].5,
+            out[i].6,
+            out[i].7,
+            out[i].8,
+            out[i].9.to_bits(),
+        );
+        if events[i].0 == 0 {
+            assert_eq!((step_state.0).0, out[i].1);
+            assert_eq!((step_state.0).1, out[i].2);
+        } else {
+            assert_eq!((step_state.1).0, out[i].1);
+            assert_eq!((step_state.1).1, out[i].2);
+        }
+        assert_eq!(step_state.2, out[i].8);
+        i += 1;
+    }
+    assert_state(step_state, final_state);
+}
+
+#[test]
+fn shared_uses_order_sensitivity_zero_raw_and_exhaustion() {
+    // Guild 25% + Shop 25% = 50% exact in binary64.
+    let cfg: Config = (0, 1, 25, 25);
+    let init: State = ((1_000, 7_000), (1_000, 0), 1);
+
+    // Order 1: Capped skill A first, then fresh skill B at identical tied timestamp.
+    // Capped skill A consumes the sole shop use despite gaining 0 XP; fresh skill B gets guild-only 25%.
+    let capped_first: [Event; 2] = [(0, 1_000, 100), (1, 1_000, 100)];
+    let mut out1 = [sentinel_credit(); 2];
+    let s1 = grants(cfg, init, &capped_first, &mut out1);
+    assert_credit(out1[0], 0, 1_000, 7_000, 0, 0, 0, 1, 1, 0, ZERO_BITS);
+    assert_credit(out1[1], 0, 1_000, 100, 100, 125, 37, 0, 0, 0, ONE_BITS);
+    assert_state(s1, ((1_000, 7_000), (1_000, 100), 0));
+
+    // Order 2: Reverse order (fresh skill B first, then capped skill A at identical tied timestamp).
+    // Fresh skill B gets full 50% boost (150, char 45); capped skill A sees 0 remaining uses.
+    let fresh_first: [Event; 2] = [(1, 1_000, 100), (0, 1_000, 100)];
+    let mut out2 = [sentinel_credit(); 2];
+    let s2 = grants(cfg, init, &fresh_first, &mut out2);
+    assert_credit(out2[0], 0, 1_000, 100, 100, 150, 45, 0, 1, 0, ONE_BITS);
+    assert_credit(out2[1], 0, 1_000, 7_000, 0, 0, 0, 1, 0, 0, ZERO_BITS);
+    assert_state(s2, ((1_000, 7_000), (1_000, 100), 0));
+
+    // Zero raw request consumes a use; boost floors (3 * 1.5 = 4.5 -> 4, 3 * 1.25 = 3.75 -> 3).
+    let exhaust_init: State = ((0, 0), (0, 0), 2);
+    let exhaust_events: [Event; 3] = [
+        (0, 10, 0), // consumes use 2 -> 1 even with raw = 0
+        (1, 10, 3), // consumes use 1 -> 0, boosted = floor(3 * 1.5) = 4, char = floor(4 * 0.3) = 1
+        (0, 10, 3), // 0 uses left, guild 25% only: boosted = floor(3 * 1.25) = 3, char = floor(3 * 0.3) = 0
+    ];
+    let mut out3 = [sentinel_credit(); 3];
+    let s3 = grants(cfg, exhaust_init, &exhaust_events, &mut out3);
+    assert_credit(out3[0], 0, 0, 0, 0, 0, 0, 0, 1, 1, ONE_BITS);
+    assert_credit(out3[1], 0, 0, 3, 3, 4, 1, 0, 1, 0, ONE_BITS);
+    assert_credit(out3[2], 0, 0, 3, 3, 3, 0, 0, 0, 0, ONE_BITS);
+    assert_state(s3, ((0, 3), (0, 3), 0));
+}
+
+#[test]
+fn interleaved_boost_cap_and_coupled_split_resume() {
+    // Guild 40% + Shop 30% -> 70%, capped at 50% while shop uses remain; 40% guild after exhaustion.
+    let cfg: Config = (0, 2, 40, 30);
+    let init: State = ((10_000, 0), (20_000, 5_000), 3);
+
+    let events: [Event; 6] = [
+        // 0: A fresh, raw=3500 -> bal=3500, eff=1.0, base=3500, boosted=5250 (capped 50%), char=1575, uses 3->2.
+        (0, 10_000, 3_500),
+        // 1: A at half cap (3500/7000 -> eff=0.75), raw=2000 -> base=1500, bal=5000, boosted=2250, char=675, uses 2->1.
+        (0, 25_000, 2_000),
+        // 2: B at half cap (5000/10000 -> eff=0.75), raw=8000 -> base=6000, bal=11000 (at_cap=1!), boosted=9000, char=2700, uses 1->0.
+        (1, 25_000, 8_000),
+        // 3: B still before reset (20_000 + 43_199_999), capped -> base=0, bal=11000, uses 0->0.
+        (1, 20_000 + WINDOW_MS - 1, 500),
+        // 4: B at exact reset (20_000 + 43_200_000), uses=0 -> guild 40% only: 100 * 1.4 = 140, char=42.
+        (1, 20_000 + WINDOW_MS, 100),
+        // 5: A at exact reset (10_000 + 43_200_000), uses=0 -> guild 40% only: 1000 * 1.4 = 1400, char=420.
+        (0, 10_000 + WINDOW_MS, 1_000),
+    ];
+
+    let mut whole_out = [sentinel_credit(); 6];
+    let whole_end = grants(cfg, init, &events, &mut whole_out);
+
+    assert_credit(whole_out[0], 0, 10_000, 3_500, 3_500, 5_250, 1_575, 0, 1, 2, ONE_BITS);
+    assert_credit(whole_out[1], 0, 10_000, 5_000, 1_500, 2_250, 675, 0, 1, 1, THREE_QUARTER_BITS);
+    assert_credit(whole_out[2], 0, 20_000, 11_000, 6_000, 9_000, 2_700, 1, 1, 0, THREE_QUARTER_BITS);
+    assert_credit(whole_out[3], 0, 20_000, 11_000, 0, 0, 0, 1, 0, 0, ZERO_BITS);
+    assert_credit(whole_out[4], 1, 43_220_000, 100, 100, 140, 42, 0, 0, 0, ONE_BITS);
+    assert_credit(whole_out[5], 1, 43_210_000, 1_000, 1_000, 1_400, 420, 0, 0, 0, ONE_BITS);
+    assert_state(whole_end, ((43_210_000, 1_000), (43_220_000, 100), 0));
+
+    // Split into 3 + 3 coupled batches and confirm exact match.
+    let (first_half, second_half) = events.split_at(3);
+    let mut part1 = [sentinel_credit(); 3];
+    let mut part2 = [sentinel_credit(); 3];
+    let mid = grants(cfg, init, first_half, &mut part1);
+    assert_state(mid, ((10_000, 5_000), (20_000, 11_000), 0));
+    let split_end = grants(cfg, mid, second_half, &mut part2);
+    assert_state(split_end, whole_end);
+
+    let mut idx: usize = 0;
+    while idx < 3 {
+        assert_credit(
+            part1[idx],
+            whole_out[idx].0,
+            whole_out[idx].1,
+            whole_out[idx].2,
+            whole_out[idx].3,
+            whole_out[idx].4,
+            whole_out[idx].5,
+            whole_out[idx].6,
+            whole_out[idx].7,
+            whole_out[idx].8,
+            whole_out[idx].9.to_bits(),
+        );
+        assert_credit(
+            part2[idx],
+            whole_out[idx + 3].0,
+            whole_out[idx + 3].1,
+            whole_out[idx + 3].2,
+            whole_out[idx + 3].3,
+            whole_out[idx + 3].4,
+            whole_out[idx + 3].5,
+            whole_out[idx + 3].6,
+            whole_out[idx + 3].7,
+            whole_out[idx + 3].8,
+            whole_out[idx + 3].9.to_bits(),
+        );
+        idx += 1;
+    }
+
+    // Extreme 100% + 100% boost also caps at 50%.
+    let max_boost_ev: [Event; 1] = [(1, 0, 100)];
+    let mut max_boost_out = [sentinel_credit(); 1];
+    let mb_end = grants((0, 3, 100, 100), ((0, 0), (0, 0), 1), &max_boost_ev, &mut max_boost_out);
+    assert_credit(max_boost_out[0], 0, 0, 100, 100, 150, 45, 0, 1, 0, ONE_BITS);
+    assert_state(mb_end, ((0, 0), (0, 100), 0));
+}
+
+#[test]
+fn extreme_numeric_boundaries_half_ties_and_precision_bonuses() {
+    // 1. Positive half-ties round away from zero (up): 2*0.75=1.5->2, 6*0.75=4.5->5, 14*0.75=10.5->11.
+    let tie_events: [Event; 1] = [(0, 0, 2)];
+    let mut out1 = [sentinel_credit(); 1];
+    let _ = grants((0, 1, 0, 0), ((0, 3_500), (0, 5_000), 0), &tie_events, &mut out1);
+    assert_credit(out1[0], 0, 0, 3_502, 2, 2, 0, 0, 0, 0, THREE_QUARTER_BITS);
+
+    let tie_even_ev: [Event; 1] = [(1, 0, 6)];
+    let _ = grants((0, 1, 0, 0), ((0, 3_500), (0, 5_000), 0), &tie_even_ev, &mut out1);
+    assert_credit(out1[0], 0, 0, 5_005, 5, 5, 1, 0, 0, 0, THREE_QUARTER_BITS);
+
+    let tie_ten_ev: [Event; 1] = [(1, 0, 14)];
+    let _ = grants((0, 2, 0, 0), ((0, 3_500), (0, 5_000), 0), &tie_ten_ev, &mut out1);
+    assert_credit(out1[0], 0, 0, 5_011, 11, 11, 3, 0, 0, 0, THREE_QUARTER_BITS);
+
+    // 2. Precision-sensitive binary64 bonuses: 100*(1+13/100)->112, 100*(1+15/100)->114.
+    let prec_ev: [Event; 1] = [(1, 0, 100)];
+    let _ = grants((0, 1, 0, 13), ((0, 0), (0, 0), 1), &prec_ev, &mut out1);
+    assert_credit(out1[0], 0, 0, 100, 100, 112, 33, 0, 1, 0, ONE_BITS);
+
+    let _ = grants((0, 1, 0, 15), ((0, 0), (0, 0), 1), &prec_ev, &mut out1);
+    assert_credit(out1[0], 0, 0, 100, 100, 114, 34, 0, 1, 0, ONE_BITS);
+
+    // 3. Non-dyadic efficiency bits (1234/7000) and near-cap rounding to 0 vs crossing cap unclamped.
+    let non_dyadic_ev: [Event; 1] = [(0, 0, 1_000)];
+    let _ = grants((0, 1, 0, 0), ((0, 1_234), (0, 0), 0), &non_dyadic_ev, &mut out1);
+    assert_credit(out1[0], 0, 0, 2_203, 969, 969, 290, 0, 0, 0, 0x3fef_016b_88ed_da56);
+
+    let near_cap_events: [Event; 2] = [(0, 10, 1_000), (0, 20, 10_000)];
+    let mut out2 = [sentinel_credit(); 2];
+    let nc_state = grants((0, 1, 0, 0), ((0, 6_999), (0, 0), 2), &near_cap_events, &mut out2);
+    // First rounds to 0, still below cap, STILL consumes a use (2 -> 1).
+    assert_credit(out2[0], 0, 0, 6_999, 0, 0, 0, 0, 1, 1, 0x3f32_b925_dc5a_0800);
+    // Second earns 3 and crosses cap unclamped (7002, at_cap=1), consumes use (1 -> 0).
+    assert_credit(out2[1], 0, 0, 7_002, 3, 3, 0, 1, 1, 0, 0x3f32_b925_dc5a_0800);
+    assert_state(nc_state, ((0, 7_002), (0, 0), 0));
+
+    // 4. u64::MAX balance safety (no overflow!), max domain balance 1_000_000_000, max timestamp & rollback, then late reset.
+    let extreme_events: [Event; 4] = [
+        // 0: A at u64::MAX balance, no reset -> stays u64::MAX, base=0, consumes use 4096->4095.
+        (0, 10_000, 1_000_000),
+        // 1: B at max timestamp 31,536,000,999 with rollback to 0 -> anchor retained, balance stays 1_000_000_000, uses 4095->4094.
+        (1, 0, 1_000_000),
+        // 2: A late reset at 31,536,000,999 -> resets u64::MAX to 0, earns 1_000_000, boosted 1_500_000, char 450_000, uses 4094->4093.
+        (0, 31_536_000_999, 1_000_000),
+        // 3: B at same timestamp 31,536,000,999 (0 elapsed) -> stays 1_000_000_000, uses 4093->4092.
+        (1, 31_536_000_999, 1_000_000),
+    ];
+    let mut out4 = [sentinel_credit(); 4];
+    let ex_end = grants(
+        (0, 3, 50, 50),
+        ((10_000, u64::MAX), (31_536_000_999, 1_000_000_000), 4_096),
+        &extreme_events,
+        &mut out4,
+    );
+    assert_credit(out4[0], 0, 10_000, u64::MAX, 0, 0, 0, 1, 1, 4_095, ZERO_BITS);
+    assert_credit(out4[1], 0, 31_536_000_999, 1_000_000_000, 0, 0, 0, 1, 1, 4_094, ZERO_BITS);
+    assert_credit(
+        out4[2],
+        1,
+        31_536_000_999,
+        1_000_000,
+        1_000_000,
+        1_500_000,
+        450_000,
+        1,
+        1,
+        4_093,
+        ONE_BITS,
+    );
+    assert_credit(out4[3], 0, 31_536_000_999, 1_000_000_000, 0, 0, 0, 1, 1, 4_092, ZERO_BITS);
+    assert_state(ex_end, ((31_536_000_999, 1_000_000), (31_536_000_999, 1_000_000_000), 4_092));
+}
+
+#[test]
+fn max_steps_256_dirty_buffer_and_split_equivalence() {
+    let cfg: Config = (0, 1, 25, 25);
+    let init: State = ((0, 0), (0, 0), 100);
+
+    let mut events: Vec<Event> = Vec::new();
+    let mut out: Vec<Credit> = Vec::new();
+    for i in 0usize..256usize {
+        let skill = (i % 2) as u32;
+        let ts = (i as u64) * WINDOW_MS;
+        events.push((skill, ts, 100));
+        out.push(sentinel_credit());
+    }
+    assert!(events.len() == 256);
+    assert!(out.len() == 256);
+
+    let end = grants(cfg, init, events.as_slice(), out.as_mut_slice());
+    assert_state(end, ((254 * WINDOW_MS, 100), (255 * WINDOW_MS, 100), 0));
+
+    assert!(out.len() == 256);
+    for i in 0usize..256usize {
+        let expected_reset = if i == 0 { 0u32 } else { 1u32 };
+        let expected_anchor = (i as u64) * WINDOW_MS;
+        let (expected_boosted, expected_char, expected_used, expected_rem) = if i < 100 {
+            (150u32, 45u32, 1u32, (99 - i) as u32)
+        } else {
+            (125u32, 37u32, 0u32, 0u32)
+        };
+        assert_credit(
+            out[i],
+            expected_reset,
+            expected_anchor,
+            100,
+            100,
+            expected_boosted,
+            expected_char,
+            0,
+            expected_used,
+            expected_rem,
+            ONE_BITS,
+        );
+    }
+
+    // Verify 128 + 128 split matches the full 256-step trace identically.
+    let (ev_a, ev_b) = events.as_slice().split_at(128);
+    let mut out_a: Vec<Credit> = Vec::new();
+    let mut out_b: Vec<Credit> = Vec::new();
+    for _ in 0usize..128usize {
+        out_a.push(sentinel_credit());
+        out_b.push(sentinel_credit());
+    }
+    assert!(out_a.len() == 128);
+    assert!(out_b.len() == 128);
+
+    let mid = grants(cfg, init, ev_a, out_a.as_mut_slice());
+    assert_state(mid, ((126 * WINDOW_MS, 100), (127 * WINDOW_MS, 100), 0));
+    let split_end = grants(cfg, mid, ev_b, out_b.as_mut_slice());
+    assert_state(split_end, end);
+
+    assert!(out_a.len() == 128);
+    assert!(out_b.len() == 128);
+    for i in 0usize..128usize {
+        assert_credit(
+            out_a[i],
+            out[i].0,
+            out[i].1,
+            out[i].2,
+            out[i].3,
+            out[i].4,
+            out[i].5,
+            out[i].6,
+            out[i].7,
+            out[i].8,
+            out[i].9.to_bits(),
+        );
+        assert_credit(
+            out_b[i],
+            out[i + 128].0,
+            out[i + 128].1,
+            out[i + 128].2,
+            out[i + 128].3,
+            out[i + 128].4,
+            out[i + 128].5,
+            out[i + 128].6,
+            out[i + 128].7,
+            out[i + 128].8,
+            out[i + 128].9.to_bits(),
+        );
+    }
+}
