@@ -215,9 +215,10 @@ pub fn apply_loss(zone: &mut field::Field, hero: &mut camp::Player, loss: &escap
 
 pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     if g.hero.recovery > 0 { return Err("IS_RECOVERING"); }
+    let v = camp::view(&g.hero, now)?;
+    if v.hp == 0 { return Err("NO_HP"); }
     if g.field.zone != 1 { return Err("WRONG_ZONE"); }
     if mob >= 11 { return Err("INVALID_MOB"); }
-    let v = camp::view(&g.hero, now)?;
     let mut hero = camp::charge(&g.hero, now, 50)?.player;
     let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
     let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));

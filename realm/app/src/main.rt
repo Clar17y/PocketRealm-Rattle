@@ -121,7 +121,7 @@ impl Server {
                     "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
                     "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
-                    "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
+                    "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
                     "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
                     "CLOCK_RANGE" | "INVALID_STATE" => 503,
                     _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,

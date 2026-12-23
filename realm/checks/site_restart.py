@@ -127,6 +127,65 @@ def decay(binary, assets, start):
             reject(port, save, DROP, dict(rev=38, site=22), 404, "NOT_FOUND")
 
 
+def lethal_tick(binary, assets):
+    # The first ordinary spider decayed. Its elite sibling dies on the same
+    # round as its venom reduces the player to zero. The original service
+    # keeps the victory and records no cooldown or recovery charge.
+    s = initial()
+    s.update(hp=17, stamina=10, mana=0, seed=0, discovered_at=NOW - TICK - 60_000,
+             melee=dict(xp=90_000, window=0, reset_at=NOW, points=29))
+    s["goods"][2] = 1
+    j = s["journey"]
+    j["sites"] = [dict(id=i, at=NOW - TICK, family=1, size=0, count=2,
+                       slots=[4, 0, 0, 1, 4, 1, 0, 1]) for i in (3, 4)]
+    j["summary"]["at"] = NOW - TICK
+    j.update(events=[[12, 2, 3, 1, 0, 2, 0, 0], [42, 2, 4, 1, 0, 2, 0, 0]], next_id=5)
+    form = dict(rev=37, site=4)
+    with fixture(encode(s)) as save:
+        with resume(binary, assets, save, NOW) as port:
+            result = request(port, PLAY, form)
+            page = ok(result)
+            check("last venom", "Site cleared" in page and "poison took your last HP" in page, True)
+            x = words(save)
+            check("win at zero", (x[0], x[1], x[5], x[6], x[11], x[63]), (38, 63950, 0, NOW, 0, 90010))
+            check("rewards", x[276:282], [1, 1, 1, 0, 10, 3])
+            raw = save.read_bytes()
+        with preserved(save), resume(binary, assets, save, NOW, (PLAY, form)) as port:
+            check("zero replay", request(port, LOG), result)
+            for path, controls, reason in [
+                (PLAY, dict(site=3), "NO_HP"), ("/play/fight", dict(mob=1), "NO_HP"),
+                (EXPLORE, dict(turns=100, tier=1), "NO_HP"),
+                ("/play/travel", dict(destination=0), "IS_RECOVERING"),
+                ("/play/recover", {}, "NOT_RECOVERING"),
+            ]:
+                reject(port, save, path, dict(rev=38, **controls), 400, reason)
+            for path, action in [("/", "travel"), ("/sites", "room"), ("/hunt", "fight"), ("/explore", "explore")]:
+                check("locked " + action, f'action="/play/{action}"' in ok(request(port, path)), False)
+        with resume(binary, assets, save, NOW) as port:
+            ok(request(port, "/play/rest", dict(rev=38, pool=0, turns=1)))
+            check("paid rest", (words(save)[1], words(save)[5]), (63949, 3))
+        with preserved(save), resume(binary, assets, save, NOW) as port:
+            check("reopened after rest", 'action="/play/room"' in ok(request(port, "/sites")), True)
+    with fixture(raw) as save, resume(binary, assets, save, NOW) as port:
+        ok(request(port, "/play/use", dict(rev=38, item=2)))
+        check("potion from zero", words(save)[5], 50)
+    with fixture(raw) as save:
+        with preserved(save), resume(binary, assets, save, NOW + 1666) as port:
+            reject(port, save, PLAY, dict(rev=38, site=3), 400, "NO_HP")
+        with resume(binary, assets, save, NOW + 1667) as port:
+            check("passive point", 'action="/play/room"' in ok(request(port, "/sites")), True)
+            ok(request(port, "/play/travel", dict(rev=38, destination=0)))
+            check("travel after passive heal", (words(save)[5], words(save)[17]), (0, 0))
+        with preserved(save), resume(binary, assets, save, NOW + 1667) as port:
+            ok(request(port, "/"))
+    # Neither a changed HP clock nor a different winning battle is evidence
+    # for the zero outside recovery.
+    with fixture(patch(raw, {6:NOW - 1})) as save:
+        refused_start(binary, assets, save, NOW, "INVALID_SAVE")
+    with fixture(patch(schedule()[1][0].save, {5:0})) as save:
+        refused_start(binary, assets, save, NOW, "INVALID_SAVE")
+
+
 def crowded():
     s = initial()
     j = s["journey"]
@@ -202,8 +261,9 @@ if __name__ == "__main__":
     unread_chest(binary, assets, cycles)
     one = rooms(binary, assets)
     decay(binary, assets, initial_bytes)
+    lethal_tick(binary, assets)
     space = free_space(binary, assets)
-    rejected = damaged(binary, assets, cycles[0].save, one)
+    rejected = damaged(binary, assets, cycles[0].save, one) + 2
     print(canonical({"passed": ["duplicate", "unread_recipe", "unread_gear", "two_rooms",
                                 "independent_logs", "incremental_decay", "abandon",
-                                "near_capacity", "invalid_saves"], "space": space, "rejected": rejected}))
+                                "near_capacity", "lethal_tick", "passive_heal", "invalid_saves"], "space": space, "rejected": rejected}))

@@ -43,6 +43,8 @@ const SKILL_LEVEL: u32 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
     pub melee: u32,
+    // The application reconstructs this exception from a confirmed room win.
+    pub cleared_at_zero: bool,
     pub turns: u64,
     pub carry: u64,
     pub turn_at: u64,
@@ -124,7 +126,7 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         return Err("INVALID_STATE");
     }
     if player.recovery == 0 {
-        if player.hp == 0 || player.hp > MAX_HP {
+        if (player.hp == 0 && !player.cleared_at_zero) || player.hp > MAX_HP {
             return Err("INVALID_STATE");
         }
     } else if player.hp != 0 || player.recovery > MAX_RECOVERY_COST {

@@ -74,6 +74,7 @@ async function reward(s, site, elites) {
 
 async function play(s, trace, site) {
   const {currentHp, maxHp} = await hunt.assertCanAct(playerId);
+  if (currentHp <= 0) throw new AppError(400, 'Rest to recover health', 'NO_HP');
   await hunt.assertInZone(playerId, zoneId);
   const {mobs} = applyEncounterSiteDecayInMemory(occupants(site), new Date(site.at), new Date());
   const current = getNextUnfinishedRoom(mobs, 1);
@@ -221,6 +222,15 @@ async function scenarios() {
       count:members.length, slots:members.flat(), seed:42};
   }
   const mouse = [1,0,0,1], rat = [0,0,0,1], elite = [1,1,0,1];
+  // The last spider dies before its poison ticks. The encounter service
+  // awards the room and sets zero HP without entering knockout recovery.
+  const venom = {...campaign(layout([4,0,0,1], [4,1,0,1]), tick, 30),
+    seed:0, hp:17, stamina:10, mana:0, hp_at:epoch, stamina_at:epoch, mana_at:epoch};
+  const [poison] = await observe('lethal-final-tick', venom,
+    [fight(), stale, fight('NO_HP', 5), ['fight',{mob:1},'NO_HP']]);
+  assert.equal(poison.result.outcome, 'site_cleared');
+  assert.deepEqual([poison.stored.hp, poison.stored.recovery, poison.stored.hp_at], [0, 0, epoch]);
+  assert.deepEqual(poison.stored.roomLog.slice(30), [10, 3]);
   const pair = layout(mouse, rat);
   const two = layout(elite, rat, mouse, [1,0,0,2], [0,0,0,2], [1,1,0,2]);
   const exact = {...campaign(pair), turns:100, turn_at:epoch};

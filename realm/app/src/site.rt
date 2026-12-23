@@ -152,12 +152,13 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    let v = camp::view(&g.hero, now)?;
+    if v.hp == 0 { return Err("NO_HP"); }
     if g.field.zone != 1 { return Err("WRONG_ZONE"); }
     let den = &j.sites[pos];
     let p = sitegate::plan(&den.site, den.status, den.at, now)?;
     if p.count == 0 { return Err("SITE_DECAYED"); }
 
-    let v = camp::view(&g.hero, now)?;
     g.hero = camp::charge(&g.hero, now, p.price)?.player;
     let mut party = Vec::new();
     for i in 0..p.count as usize {
@@ -175,6 +176,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     b.automatic = status.automatic;
     b.elites = sitegate::defeated_elites(&den.site, status.killed);
     g.hero.hp = f.hp;
+    g.hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
     g.hero.stamina = f.stamina;
     g.hero.mana = f.mana;
     g.hero.hp_at = now;
