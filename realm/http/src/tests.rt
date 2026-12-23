@@ -578,6 +578,7 @@ fn reply_emits_required_headers_statuses_and_rejects_unsafe_inputs() {
         (404, "HTTP/1.1 404 Not Found\r\n"),
         (405, "HTTP/1.1 405 Method Not Allowed\r\n"),
         (409, "HTTP/1.1 409 Conflict\r\n"),
+        (410, "HTTP/1.1 410 Gone\r\n"),
         (413, "HTTP/1.1 413 Payload Too Large\r\n"),
         (415, "HTTP/1.1 415 Unsupported Media Type\r\n"),
         (422, "HTTP/1.1 422 Unprocessable Content\r\n"),

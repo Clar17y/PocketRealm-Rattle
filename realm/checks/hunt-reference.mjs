@@ -174,7 +174,7 @@ const { startZoneCombat } = await import(urls.start);
 const { recover } = await import(urls.health);
 const { spendPlayerTurns, refundPlayerTurns } = await import(urls.bank);
 const { assertInTown, assertInZone, assertCanAct, handleCombatDefeat } = await import(urls.routes);
-const { preparePlayerForCombat, processCombatVictoryRewards } = await import(urls.orchestration);
+const { preparePlayerForCombat, processCombatVictoryRewards, splitAndGrantXp } = await import(urls.orchestration);
 const { persistMobHp } = await import(urls.persist);
 const { setAllResources } = await import(urls.resources);
 const { getHasActivePremiumEntitlement } = await import(urls.premium);
@@ -700,7 +700,7 @@ async function fixedClock(run) {
 export { AppError, epoch, playerId, zoneId, mobs, prisma, field, skill, xpForLevel,
   characterLevelFromXp, withDraft, fixedClock, submit, assertInZone, assertCanAct,
   spendPlayerTurns, refundPlayerTurns, getHasActivePremiumEntitlement, preparePlayerForCombat,
-  processCombatVictoryRewards, handleCombatDefeat, persistMobHp, setAllResources };
+  processCombatVictoryRewards, splitAndGrantXp, handleCombatDefeat, persistMobHp, setAllResources };
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   await fixedClock(scenarios);

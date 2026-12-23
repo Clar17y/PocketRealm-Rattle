@@ -18,6 +18,7 @@ pub struct Den {
     pub id: u32,
     pub at: u64,
     pub site: dens::Site,
+    pub status: sitegate::Status,
 }
 
 #[derive(Clone)]
@@ -78,7 +79,7 @@ impl Journey {
             let site = dens::discover(self.last.tier, zone.seed)?;
             zone.seed = site.seed;
             let id = self.allocate()?;
-            self.sites.push(Den { id, at:self.last.at, site });
+            self.sites.push(Den { id, at:self.last.at, site, status:sitegate::fresh() });
             self.record(turn, 2, [id, site.family, site.size, site.count, 0, 0]);
         }
         if mask & 4 != 0 {

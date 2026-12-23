@@ -20,7 +20,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 .wordmark {font-size:1.85rem; font-weight:700; letter-spacing:-1px; text-decoration:none}
 .wordmark span,small {color:var(--accent)}
 .wordmark img {width:46px; height:46px; margin-right:10px; image-rendering:pixelated}
-nav {align-self:stretch; gap:clamp(16px,2.6vw,35px)}
+nav {align-self:stretch; gap:clamp(14px,2vw,28px)}
 nav a {height:100%; display:grid; align-items:center; border-bottom:3px solid transparent; text-decoration:none; color:var(--muted); font-size:.97rem; font-weight:600}
 nav a[aria-current],nav a:hover {color:var(--accent); border-color:var(--accent)}
 main.wrap {margin-top:clamp(22px,4.2vw,58px)}
@@ -68,7 +68,7 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .tools {flex-wrap:wrap; gap:8px; margin:12px 0}
 .tools a {padding:10px 0}
 .tools+p {margin-top:0}
-.recipes+.recipes,.ledger .entry+h2 {margin-top:18px}
+.recipes+.recipes,.ledger .entry+h2,.ledger .drop+h2,.notice h3 {margin-top:18px}
 .ledger>h2 {margin-bottom:14px; color:#ffe3a1}
 .recipes h2 {display:flex; align-items:center; gap:10px}
 .recipes h2 img {width:40px; image-rendering:pixelated}
@@ -151,12 +151,27 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .scout button {margin-right:0}
 .borders,.discoveries li {border-top:1px solid var(--edge); padding-top:16px}
 .borders {margin-top:20px}
-.borders p,.sites .log,.sites>p {margin-bottom:0}
-.sites {margin-top:18px}
-.sites h3 {margin-bottom:8px}
-.sites details p {margin:0 0 6px 12px}
-.sites details[open] {padding-bottom:10px}
-.sites details:target {border-color:var(--accent)}
+.borders p {margin-bottom:0}
+.sites,.site {margin-top:18px}
+.sites p {margin:.6rem 0; font-size:.93rem}
+.site {scroll-margin-top:16px; background:linear-gradient(135deg,#28281e,var(--surface) 55%)}
+.site:target {border-color:var(--accent)}
+.site h3 {font-size:1.45rem; margin:4px 0 16px}
+.rooms {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap:12px}
+.rooms section {background:var(--panel); border:1px solid var(--edge); border-radius:8px; padding:12px}
+.rooms h4 {margin:0 0 8px; color:#ffe3a1}
+.rooms ul {list-style:none; margin:0; padding:0}
+.rooms li,.opponents li {font-size:.87rem; color:var(--muted); padding:5px 0}
+.rooms li+li {border-top:1px solid #ffffff12}
+.rooms .live {display:flex; align-items:center; gap:8px; color:var(--ink)}
+.live img {width:36px; height:36px; image-rendering:pixelated}
+.live b {color:#cce3a7; white-space:nowrap}
+.abandon {border-top:1px solid var(--edge); margin-top:12px}
+.abandon summary {cursor:pointer; padding:12px 0; color:#e7ae95; font-size:.91rem; width:fit-content}
+.abandon button {background:#43241b; color:#ffdcc5; border-color:#b37155; box-shadow:none}
+.abandon button:hover {background:#693021}
+.opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
+.opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
 .discoveries li {display:grid; grid-template-columns:50px minmax(0,1fr); gap:14px; margin-top:16px}
 .discoveries li>img {width:100%; image-rendering:pixelated}
@@ -168,9 +183,8 @@ footer span {color:var(--accent); margin:0 7px}
   .layout {grid-template-columns:minmax(0,1fr) 274px; gap:16px}
   .choices {grid-template-columns:1fr}
   .stats {padding:18px}
-  nav {gap:1rem}
 }
-@media(max-width:920px) {
+@media(max-width:1020px) {
   .top {flex-direction:column; gap:7px; padding-top:12px}
   .wordmark {font-size:1.55rem}
   .wordmark img {width:38px; height:38px}
@@ -196,7 +210,8 @@ footer span {color:var(--accent); margin:0 7px}
   .journey,.entry {gap:12px}
   .journey form,.journey button,.entry form,.entry input {width:100%}
   .journey>.primary,.scout button {width:100%; margin-right:0; text-align:center}
-  .scout,.sites {padding:18px}
+  .scout,.site {padding:18px}
+  .site button {width:100%; margin-right:0; padding:13px 10px}
   .scout form {gap:10px}
   .scout label {font-size:1rem}
   .discoveries li {grid-template-columns:38px minmax(0,1fr); gap:10px}
@@ -205,8 +220,8 @@ footer span {color:var(--accent); margin:0 7px}
   .detail {flex-basis:calc(100% - 56px)}
   .recipes .entry strong {margin-left:56px}
 }
-@media(max-width:620px) {
-  nav {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; text-align:center}
+@media(max-width:700px) {
+  nav {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; text-align:center}
   nav a {height:auto; font-size:clamp(.8rem,3.8vw,.91rem)}
 }
 @media(max-width:560px) {

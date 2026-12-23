@@ -1,9 +1,9 @@
-//! PR5 exploration tail. The caller owns the tag, fixed campaign fields and newline.
+//! Preserve PR5 discovery rows. PR6 adds an ordered list of changed site IDs.
 use crate::journey::{Den, Event, Journey, Report, Spot};
 use crate::state::{Outcome, BAD_SAVE, as_u32};
 use std::fmt::Write;
 
-pub fn encode(j: &Journey, text: &mut String) {
+pub fn encode(j: &Journey, text: &mut String, played: bool) {
     let _ = write!(text, " {} {} {}", j.progress, j.exits, j.next_id);
     for n in &j.gear { let _ = write!(text, " {}", n); }
     let _ = write!(text, " {}", j.nodes.len());
@@ -16,6 +16,17 @@ pub fn encode(j: &Journey, text: &mut String) {
         let _ = write!(text, " {} {} {} {} {}", den.id, den.at, s.family, s.size, s.count);
         for slot in s.slots.iter().take(s.count as usize) {
             let _ = write!(text, " {} {} {} {}", slot.mob, slot.role, slot.prefix, slot.room);
+        }
+    }
+    if played {
+        // Never grow an old campaign by writing three zeros for every
+        // untouched site. In particular, abandonment must free space.
+        let count = j.sites.iter().filter(|d| d.status != sitegate::fresh()).count();
+        let _ = write!(text, " {}", count);
+        for den in &j.sites {
+            let p = den.status;
+            if p == sitegate::fresh() { continue; }
+            let _ = write!(text, " {} {} {} {}", den.id, p.killed, p.decayed, p.automatic);
         }
     }
     let r = &j.last;
@@ -109,7 +120,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -135,21 +146,36 @@ pub fn decode(words: &[u64], now: u64) -> Outcome<Journey> {
     let count = input.count(13)?; // Five header words and at least two slots.
     let mut sites = Vec::with_capacity(count);
     for _ in 0..count {
-        sites.push(Den { id:input.number()?, at:input.time(now)?, site:input.site()? });
+        let id = input.number()?;
+        let at = input.time(now)?;
+        let site = input.site()?;
+        sites.push(Den { id, at, site, status:sitegate::fresh() });
+    }
+    if played {
+        let changes = input.count(4)?;
+        let mut cursor = sites.iter_mut();
+        for _ in 0..changes {
+            let id = input.number()?;
+            let d = cursor.find(|den| den.id == id).ok_or(BAD_SAVE)?;
+            d.status = sitegate::Status {
+                killed:input.number()?, decayed:input.number()?, automatic:input.number()?,
+            };
+            sitegate::plan(&d.site, d.status, d.at, now).map_err(|e| if e == "CLOCK_RANGE" { e } else { BAD_SAVE })?;
+        }
     }
     let last = input.report(now)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
-    validate_discoveries(&j)?;
+    validate_discoveries(&j, played)?;
     validate_report(&j)?;
     Ok(j)
 }
 
 // Discoveries in the last report form a contiguous suffix of the shared ID
 // stream, even if gathering subsequently removed some of its deposits.
-fn validate_discoveries(j: &Journey) -> Outcome<()> {
+fn validate_discoveries(j: &Journey, played: bool) -> Outcome<()> {
     let r = &j.last;
     let mut nodes = j.nodes.iter().rev();
-    let mut sites = j.sites.iter().rev();
+    let mut sites = j.sites.iter().rev().peekable();
     let mut node = nodes.next();
     let mut limit = j.next_id;
     for e in r.events.iter().rev() {
@@ -158,6 +184,12 @@ fn validate_discoveries(j: &Journey) -> Outcome<()> {
         if limit <= 3 || id != limit - 1 || x != 0 || y != 0 { return Err(BAD_SAVE); }
         limit = id;
         if e.kind == 2 {
+            // A cleared or abandoned site disappears. Its original discovery
+            // still belongs in the log. Check the archived shape either way.
+            if b > 2 || (b == 2 && r.tier == 1)
+                || !matches!((c, d), (0, 2..=4) | (1, 6..=10))
+            { return Err(BAD_SAVE); }
+            if played && sites.peek().map(|den| den.id) != Some(id) { continue; }
             let den = sites.next().ok_or(BAD_SAVE)?;
             let s = &den.site;
             if den.id != id || den.at != r.at || (s.family, s.size, s.count) != (b, c, d)

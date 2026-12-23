@@ -77,15 +77,23 @@ pub fn plan(s: &dens::Site, status: Status, at: u64, now: u64) -> Result<Plan, &
     let mut left = age_due(now - at, prior);
     let mut p = Plan { room:0, count:0, price:0, decayed:status.decayed, live:0, positions:[0; 5] };
     let mut first_kill = false;
+    let mut first_open = false;
+    let mut open_slot = false;
     for i in 0..n {
         let bit = 1u32 << i;
         let room = s.slots[i as usize].room;
         if room == 0 || room > s.size + 1 { return Err("INVALID_STATE"); }
         let dead = status.killed & bit != 0;
         let gone = status.decayed & bit != 0;
+        // Stored decay can skip defeated opponents, never a living one.
+        if gone && open_slot { return Err("INVALID_STATE"); }
+        if !dead && !gone { open_slot = true; }
         if room == 1 {
             if dead { first_kill = true; }
-            if status.automatic == 1 && !gone && !dead { return Err("INVALID_STATE"); }
+            if !gone && !dead { first_open = true; }
+            if status.automatic == 1 && first_open { return Err("INVALID_STATE"); }
+        } else if dead && first_open {
+            return Err("INVALID_STATE");
         }
         let (remove, remaining) = expired(dead, gone, left);
         left = remaining;
@@ -93,13 +101,27 @@ pub fn plan(s: &dens::Site, status: Status, at: u64, now: u64) -> Result<Plan, &
         if remove || dead { continue; }
         p.live |= bit;
         if p.room == 0 { p.room = room; }
-        if room == p.room {
-            if p.count >= 5 { return Err("INVALID_STATE"); }
-            p.positions[p.count as usize] = i;
-            p.count += 1;
-        }
     }
     if status.automatic == 1 && !first_kill { return Err("INVALID_STATE"); }
+    ordered(s, p)
+}
+
+// getAllAliveMobsInRoom groups ordinary occupants first. Keep the slot
+// number as a map back to discovery order for accounting and future decay.
+#[total]
+fn ordered(s: &dens::Site, mut p: Plan) -> Result<Plan, &'static str> {
+    if s.count > 10 { return Err("INVALID_STATE"); }
+    for role in 0..2 {
+        for i in 0..s.count {
+            let slot = &s.slots[i as usize];
+            if slot.role > 1 { return Err("INVALID_STATE"); }
+            if slot.role == role && slot.room == p.room && p.live & (1 << i) != 0 {
+                if p.count >= 5 { return Err("INVALID_STATE"); }
+                p.positions[p.count as usize] = i;
+                p.count += 1;
+            }
+        }
+    }
     if p.count > 5 { return Err("INVALID_STATE"); }
     p.price = charge(p.count);
     Ok(p)

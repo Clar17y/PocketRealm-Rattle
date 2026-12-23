@@ -165,14 +165,27 @@ pub fn victory(
     *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
     let (won, after) = spoils::drops(mob, f.seed)?;
     zone.seed = after;
+    credit(zone, h, shop, &won)?;
+    let (skill, character) = experience(zone, h, now, f.xp)?;
+    Ok((won, skill, character))
+}
+
+pub fn credit(
+    zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, won: &[u32; 12],
+) -> Outcome<()> {
     for i in 0..5 { deposit(&mut h.stock[i], won[i])?; }
     for i in 0..6 { deposit(&mut zone.stock[i], won[5+i])?; }
-    deposit(&mut shop.stock[2], won[11])?;
-    if f.xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
-    let award = field::award(*zone, now, h.melee, field::level(h.melee.xp), 0, f.xp)?;
+    deposit(&mut shop.stock[2], won[11])
+}
+
+pub fn experience(
+    zone: &mut field::Field, h: &mut Hunt, now: u64, xp: u32,
+) -> Outcome<(u32, u32)> {
+    if xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
+    let award = field::award(*zone, now, h.melee, field::level(h.melee.xp), 0, xp)?;
     *zone = award.0;
     h.melee = award.1;
-    Ok((won, award.2, award.3))
+    Ok((award.2, award.3))
 }
 
 fn flee(mob: u32, gold: u32, word: u32) -> escape::Defeat {
@@ -185,6 +198,12 @@ pub fn defeat(
 ) -> escape::Defeat {
     zone.seed = wilds::next(f.seed);
     let loss = flee(mob, zone.gold, zone.seed);
+    apply_loss(zone, hero, &loss);
+    row.injury = spoils::saved(f.enemy, f.maximum, now);
+    loss
+}
+
+pub fn apply_loss(zone: &mut field::Field, hero: &mut camp::Player, loss: &escape::Defeat) {
     zone.gold = loss.remaining;
     hero.hp = loss.hp;
     hero.recovery = loss.cost;
@@ -192,8 +211,6 @@ pub fn defeat(
         zone.zone = 0;
         zone.previous = field::NO_RETURN;
     }
-    row.injury = spoils::saved(f.enemy, f.maximum, now);
-    loss
 }
 
 pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
