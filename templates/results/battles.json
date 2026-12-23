@@ -1,0 +1,139 @@
+{
+  "roll": 0.25,
+  "distinct": {
+    "slots": [
+      "mob_spell_ash_ice",
+      "mob_spell_ash_icy"
+    ],
+    "draws": 18,
+    "outcome": "victory",
+    "rounds": 3,
+    "hp": [
+      5,
+      0
+    ],
+    "entries": [
+      [
+        "combatantA",
+        "attack",
+        "A uses Ash-Ice on B for 7 damage!"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "B uses Normal Attack on A for 7 damage!"
+      ],
+      [
+        "combatantA",
+        "spell",
+        "A uses Ash Icy! — +7 HP"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "B uses Normal Attack on A for 10 damage!"
+      ],
+      [
+        "combatantA",
+        "attack",
+        "A uses Ash-Ice on B for 7 damage!"
+      ],
+      [
+        "combatantA",
+        "attack",
+        "B falls defeated!"
+      ]
+    ]
+  },
+  "collision": {
+    "slots": [
+      "mob_spell_ash_ice",
+      "mob_spell_ash_ice"
+    ],
+    "draws": 14,
+    "outcome": "defeat",
+    "rounds": 3,
+    "hp": [
+      0,
+      14
+    ],
+    "entries": [
+      [
+        "combatantA",
+        "spell",
+        "A uses Ash Ice!"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "B uses Normal Attack on A for 10 damage!"
+      ],
+      [
+        "combatantA",
+        "spell",
+        "A uses Ash Ice! — +7 HP"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "B uses Normal Attack on A for 10 damage!"
+      ],
+      [
+        "combatantA",
+        "spell",
+        "A uses Ash Ice! — +7 HP"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "B uses Normal Attack on A for 10 damage!"
+      ],
+      [
+        "combatantB",
+        "attack",
+        "A falls defeated!"
+      ]
+    ]
+  },
+  "flare": {
+    "damageInputs": [
+      1,
+      1000
+    ],
+    "identicalResults": true,
+    "record": {
+      "slots": [
+        "mob_spell_flare"
+      ],
+      "draws": 14,
+      "outcome": "victory",
+      "rounds": 2,
+      "hp": [
+        8,
+        0
+      ],
+      "entries": [
+        [
+          "combatantA",
+          "attack",
+          "A uses Flare on B for 7 damage!"
+        ],
+        [
+          "combatantB",
+          "attack",
+          "B uses Normal Attack on A for 7 damage!"
+        ],
+        [
+          "combatantA",
+          "attack",
+          "A uses Flare on B for 7 damage!"
+        ],
+        [
+          "combatantA",
+          "attack",
+          "B falls defeated!"
+        ]
+      ]
+    }
+  }
+}
