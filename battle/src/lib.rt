@@ -1,0 +1,591 @@
+#[cfg(test)]
+mod tests;
+
+// HP, stamina, mana, speed, defence, magic defence, low, high, odd and even action.
+pub type Fighter = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
+// Action, executed, damage, healing, HP, stamina and mana. Always A then B.
+pub type Side = (u32, u32, u64, u64, u32, u32, u32);
+pub type Trace = (Side, Side);
+
+// HP, stamina, mana, fortify, regeneration timer and order, poison timer, potency and order.
+type State = (u32, u32, u32, u32, u32, u32, u32, u32, u32);
+// Resolved action, fortify snapshot, available stamina and mana.
+type Plan = (u32, u32, u32, u32);
+type Impact = (u32, u32, u32, usize);
+type Credit = (u32, u32, u32, u32);
+type Action = (State, State, Credit, usize);
+type Exchange = (State, State, Credit, Credit, usize);
+type Tick = (State, u32, u32);
+type Round = (State, State, usize, Trace, u32);
+
+#[total]
+fn initial(f: Fighter) -> State
+    ensures exact { result ≡ specs.initial f }
+{
+    (f.0, f.1, f.2, 0, 0, 0, 0, 0, 0)
+}
+
+#[total]
+fn draw(tape: &[u32], i: usize) -> u32
+    requires in_bounds { i < length tape.now }
+    ensures exact { result ≡ specs.draw tape.now i }
+{
+    tape[i]
+}
+
+#[total]
+fn initiative(a: Fighter, b: Fighter, tape: &[u32]) -> u32
+    requires enough_draws { 2 ≤ length tape.now }
+    ensures exact { result ≡ specs.initiative a b tape.now }
+    ensures bound { result ≤ 1 }
+{
+    duel::lead(a.3, b.3, draw(tape, 0), draw(tape, 1))
+}
+
+#[total]
+fn resolve(k: u32, s: u32, m: u32) -> u32
+    ensures exact { result ≡ specs.resolve k s m }
+    ensures bound { result ≤ 11 }
+{
+    let act = duel::describe(k);
+    let choice = actions::choose(
+        1,
+        2,
+        0,
+        0,
+        0,
+        0,
+        s,
+        m,
+        act.family,
+        act.stamina,
+        act.mana,
+        0,
+        0,
+        0,
+    );
+    duel::effective(k, choice.exhausted)
+}
+
+#[total]
+fn prepare(f: Fighter, x: State, turn: u32) -> Plan
+    requires turn_pos { 1 ≤ turn }
+    requires stamina_bound { x.1 ≤ 100 }
+    requires mana_bound { x.2 ≤ 100 }
+    ensures exact { result ≡ specs.prepare f x turn }
+    ensures code_bound { result.0 ≤ 11 }
+    ensures stamina_bound { result.2 ≤ 100 }
+    ensures mana_bound { result.3 ≤ 100 }
+{
+    let s = duel::ready(turn, x.1, 10);
+    let m = duel::ready(turn, x.2, 5);
+    let wanted = if (turn - 1) % 2 == 0 { f.8 } else { f.9 };
+    (resolve(wanted, s, m), x.3, s, m)
+}
+
+#[total]
+fn debit(x: State, p: Plan) -> State
+    requires hp_bound { x.0 ≤ 100 }
+    requires stamina_bound { p.2 ≤ 100 }
+    requires mana_bound { p.3 ≤ 100 }
+    ensures exact { result ≡ specs.debit x p }
+    ensures hp_bound { result.0 ≤ 100 }
+    ensures stamina_bound { result.1 ≤ 100 }
+    ensures mana_bound { result.2 ≤ 100 }
+{
+    let act = duel::describe(p.0);
+    (
+        x.0,
+        p.2.saturating_sub(act.stamina),
+        p.3.saturating_sub(act.mana),
+        x.3,
+        x.4,
+        x.5,
+        x.6,
+        x.7,
+        x.8,
+    )
+}
+
+#[total]
+fn hit_check(tape: &[u32], i: usize) -> (u32, usize)
+    requires enough_draws { i + 2 ≤ length tape.now }
+    ensures exact { result ≡ specs.hit_check tape.now i }
+    ensures hit_bound { result.0 ≤ 1 }
+    ensures cursor_lower { i + 1 ≤ result.1 }
+    ensures cursor_upper { result.1 ≤ i + 2 }
+{
+    let roll = duel::die(draw(tape, i));
+    let probe = duel::check(roll, 0);
+    if probe.used == 0 {
+        (probe.hit, i + 1)
+    } else {
+        let chk = duel::check(roll, draw(tape, i + 1));
+        (chk.hit, i + 2)
+    }
+}
+
+#[total]
+fn strike(
+    f: Fighter,
+    g: Fighter,
+    k: u32,
+    q: Plan,
+    hp: u32,
+    tape: &[u32],
+    i: usize,
+) -> Impact
+    requires f_damage { (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_defence { (g.4 ≤ 100) × (g.5 ≤ 130) }
+    requires hp_bound { hp ≤ 100 }
+    requires enough_draws { i + 2 ≤ length tape.now }
+    ensures exact { result ≡ specs.strike f g k q hp tape.now i }
+    ensures heal_bound { result.1 + hp ≤ 100 }
+    ensures cursor_exact { result.3 ≡ i + 2 }
+{
+    let act_k = duel::describe(k);
+    let act_q = duel::describe(q.0);
+    let inter = actions::interact(
+        act_k.offensive,
+        act_k.magic,
+        act_q.counter,
+        act_q.ward,
+        act_q.channel,
+        duel::unit(0),
+    );
+    let st = duel::strike(
+        k,
+        f.6,
+        f.7,
+        draw(tape, i),
+        inter.multiplier,
+        g.4,
+        g.5,
+        q.1,
+    );
+    let amount = damage::mitigate_scaled(st.scaled, st.armour, duel::unit(draw(tape, i + 1)));
+    let fin = duel::finish(k, q.0, hp, amount);
+    (fin.damage, fin.heal, fin.poison, i + 2)
+}
+
+#[total]
+fn attack(
+    f: Fighter,
+    g: Fighter,
+    k: u32,
+    q: Plan,
+    hp: u32,
+    tape: &[u32],
+    i: usize,
+) -> Impact
+    requires f_damage { (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_defence { (g.4 ≤ 100) × (g.5 ≤ 130) }
+    requires hp_bound { hp ≤ 100 }
+    requires enough_draws { i + 4 ≤ length tape.now }
+    ensures exact { result ≡ specs.attack f g k q hp tape.now i }
+    ensures heal_bound { result.1 + hp ≤ 100 }
+    ensures cursor_lower { i + 1 ≤ result.3 }
+    ensures cursor_upper { result.3 ≤ i + 4 }
+{
+    let test = hit_check(tape, i);
+    if test.0 == 0 {
+        (0, 0, 0, test.1)
+    } else {
+        strike(f, g, k, q, hp, tape, test.1)
+    }
+}
+
+#[total]
+fn impact(
+    f: Fighter,
+    g: Fighter,
+    k: u32,
+    q: Plan,
+    hp: u32,
+    tape: &[u32],
+    i: usize,
+) -> Impact
+    requires f_damage { (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_defence { (g.4 ≤ 100) × (g.5 ≤ 130) }
+    requires hp_bound { hp ≤ 100 }
+    requires enough_draws { i + 4 ≤ length tape.now }
+    ensures exact { result ≡ specs.impact f g k q hp tape.now i }
+    ensures heal_bound { result.1 + hp ≤ 100 }
+    ensures cursor_lower { i ≤ result.3 }
+    ensures cursor_upper { result.3 ≤ i + 4 }
+{
+    let act_k = duel::describe(k);
+    let act_q = duel::describe(q.0);
+    let inter = actions::interact(
+        act_k.offensive,
+        act_k.magic,
+        act_q.counter,
+        act_q.ward,
+        act_q.channel,
+        duel::unit(0),
+    );
+    if act_k.offensive == 0 {
+        let fin = duel::finish(k, 1, hp, 0);
+        (0, fin.heal, 0, i)
+    } else if inter.miss == 1 {
+        (0, 0, 0, i)
+    } else {
+        attack(f, g, k, q, hp, tape, i)
+    }
+}
+
+#[total]
+fn self_effect(x: State, k: u32, healed: u32, stamp: u32) -> State
+    requires hp_bound { x.0 + healed ≤ 100 }
+    requires stamina_bound { x.1 ≤ 100 }
+    requires mana_bound { x.2 ≤ 100 }
+    ensures exact { result ≡ specs.self_effect x k healed stamp }
+    ensures hp_bound { result.0 ≤ 100 }
+    ensures stamina_bound { result.1 ≤ 100 }
+    ensures mana_bound { result.2 ≤ 100 }
+{
+    let fort = if k == 10 { 3 } else { x.3 };
+    let hot = if k == 9 { 4 } else { x.4 };
+    let order = if k == 9 { duel::refresh(x.4, x.5, stamp) } else { x.5 };
+    (x.0 + healed, x.1, x.2, fort, hot, order, x.6, x.7, x.8)
+}
+
+#[total]
+fn target_effect(y: State, damage: u32, venom: u32, stamp: u32) -> State
+    requires hp_bound { y.0 ≤ 100 }
+    requires stamina_bound { y.1 ≤ 100 }
+    requires mana_bound { y.2 ≤ 100 }
+    ensures exact { result ≡ specs.target_effect y damage venom stamp }
+    ensures hp_bound { result.0 ≤ 100 }
+    ensures stamina_bound { result.1 ≤ 100 }
+    ensures mana_bound { result.2 ≤ 100 }
+{
+    let hp = y.0.saturating_sub(damage);
+    if venom == 0 {
+        (hp, y.1, y.2, y.3, y.4, y.5, y.6, y.7, y.8)
+    } else {
+        (hp, y.1, y.2, y.3, y.4, y.5, 3, venom, duel::refresh(y.6, y.8, stamp))
+    }
+}
+
+#[total]
+fn execute(
+    f: Fighter,
+    g: Fighter,
+    x: State,
+    y: State,
+    p: Plan,
+    q: Plan,
+    stamp: u32,
+    tape: &[u32],
+    i: usize,
+) -> Action
+    requires f_damage { (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_defence { (g.4 ≤ 100) × (g.5 ≤ 130) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires enough_draws { i + 4 ≤ length tape.now }
+    ensures exact { result ≡ specs.execute f g x y p q stamp tape.now i }
+    ensures actor_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures target_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_lower { i ≤ result.3 }
+    ensures cursor_upper { result.3 ≤ i + 4 }
+{
+    let hit = impact(f, g, p.0, q, x.0, tape, i);
+    (
+        self_effect(x, p.0, hit.1, stamp),
+        target_effect(y, hit.0, hit.2, stamp),
+        (p.0, 1, hit.0, hit.1),
+        hit.3,
+    )
+}
+
+#[total]
+fn act(
+    f: Fighter,
+    g: Fighter,
+    x: State,
+    y: State,
+    p: Plan,
+    q: Plan,
+    stamp: u32,
+    tape: &[u32],
+    i: usize,
+) -> Action
+    requires f_damage { (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_defence { (g.4 ≤ 100) × (g.5 ≤ 130) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires p_bounds { (p.2 ≤ 100) × (p.3 ≤ 100) }
+    requires enough_draws { i + 4 ≤ length tape.now }
+    ensures exact { result ≡ specs.act f g x y p q stamp tape.now i }
+    ensures actor_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures target_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_lower { i ≤ result.3 }
+    ensures cursor_upper { result.3 ≤ i + 4 }
+{
+    let paid = debit(x, p);
+    if paid.0 == 0 {
+        (paid, y, (p.0, 0, 0, 0), i)
+    } else {
+        execute(f, g, paid, y, p, q, stamp, tape, i)
+    }
+}
+
+#[total]
+fn ordered(
+    f: Fighter,
+    g: Fighter,
+    x: State,
+    y: State,
+    p: Plan,
+    q: Plan,
+    turn: u32,
+    tape: &[u32],
+    i: usize,
+) -> Exchange
+    requires f_valid { (f.4 ≤ 100) × (f.5 ≤ 130) × (f.6 ≤ f.7) × (f.7 ≤ 1000000) }
+    requires g_valid { (g.4 ≤ 100) × (g.5 ≤ 130) × (g.6 ≤ g.7) × (g.7 ≤ 1000000) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires p_bounds { (p.2 ≤ 100) × (p.3 ≤ 100) }
+    requires q_bounds { (q.2 ≤ 100) × (q.3 ≤ 100) }
+    requires turn_bound { turn ≤ 100 }
+    requires enough_draws { i + 8 ≤ length tape.now }
+    ensures exact { result ≡ specs.ordered f g x y p q turn tape.now i }
+    ensures first_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures second_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_lower { i ≤ result.4 }
+    ensures cursor_upper { result.4 ≤ i + 8 }
+{
+    let stamp = turn + turn;
+    let first = act(f, g, x, y, p, q, stamp, tape, i);
+    let second = act(g, f, first.1, first.0, q, p, stamp + 1, tape, first.3);
+    (second.1, second.0, first.2, second.2, second.3)
+}
+
+#[total]
+fn swap(e: Exchange) -> Exchange
+    ensures exact { result ≡ specs.swap e }
+{
+    (e.1, e.0, e.3, e.2, e.4)
+}
+
+#[total]
+fn exchange(
+    a: Fighter,
+    b: Fighter,
+    x: State,
+    y: State,
+    lead: u32,
+    turn: u32,
+    tape: &[u32],
+    i: usize,
+) -> Exchange
+    requires a_valid { (a.4 ≤ 100) × (a.5 ≤ 130) × (a.6 ≤ a.7) × (a.7 ≤ 1000000) }
+    requires b_valid { (b.4 ≤ 100) × (b.5 ≤ 130) × (b.6 ≤ b.7) × (b.7 ≤ 1000000) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires turn_bounds { (1 ≤ turn) × (turn ≤ 100) }
+    requires enough_draws { i + 8 ≤ length tape.now }
+    ensures exact { result ≡ specs.exchange a b x y lead turn tape.now i }
+    ensures a_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures b_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_lower { i ≤ result.4 }
+    ensures cursor_upper { result.4 ≤ i + 8 }
+{
+    let p = prepare(a, x, turn);
+    let q = prepare(b, y, turn);
+    if lead == 0 {
+        ordered(a, b, x, y, p, q, turn, tape, i)
+    } else {
+        swap(ordered(b, a, y, x, q, p, turn, tape, i))
+    }
+}
+
+#[total]
+fn periodic(f: Fighter, x: State) -> Tick
+    requires state_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    ensures exact { result ≡ specs.periodic f x }
+    ensures state_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+{
+    let harm = if x.6 == 0 {
+        0
+    } else {
+        damage::mitigate_scaled(x.7, f.5, duel::unit(500))
+    };
+    let earlier: u32 = if x.5 < x.8 { 1 } else { 0 };
+    let t = duel::tick(x.0, harm, x.4, earlier);
+    ((t.after, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8), harm, t.heal)
+}
+
+#[total]
+fn age(x: State) -> State
+    requires state_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    ensures exact { result ≡ specs.age x }
+    ensures state_bounds { (result.0 ≤ 100) × (result.1 ≤ 100) × (result.2 ≤ 100) }
+{
+    (
+        x.0,
+        x.1,
+        x.2,
+        duel::age(x.3),
+        duel::age(x.4),
+        x.5,
+        duel::age(x.6),
+        x.7,
+        x.8,
+    )
+}
+
+#[total]
+fn side_row(c: Credit, t: Tick, dealt: u32) -> Side
+    ensures exact { result ≡ specs.side_row c t dealt }
+    ensures damage_bound { result.2 ≤ 8589934590 }
+{
+    let x = t.0;
+    let dmg: u64 = (c.2 as u64) + (dealt as u64);
+    let heal: u64 = (c.3 as u64) + (t.2 as u64);
+    (c.0, c.1, dmg, heal, x.0, x.1, x.2)
+}
+
+#[total]
+fn close(e: Exchange, t: Tick, u: Tick, turn: u32) -> Round
+    requires t_bounds { (t.0.0 ≤ 100) × (t.0.1 ≤ 100) × (t.0.2 ≤ 100) }
+    requires u_bounds { (u.0.0 ≤ 100) × (u.0.1 ≤ 100) × (u.0.2 ≤ 100) }
+    ensures exact { result ≡ specs.close e t u turn }
+    ensures a_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures b_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_eq { result.2 ≡ e.4 }
+    ensures a_damage_bound { result.3.0.2 ≤ 8589934590 }
+    ensures outcome_bound { result.4 ≤ 3 }
+    ensures turn_100_decides { 100 ≤ turn → 1 ≤ result.4 }
+{
+    let a = side_row(e.2, t, u.1);
+    let b = side_row(e.3, u, t.1);
+    let out = duel::outcome(a.4, b.4, turn);
+    (t.0, u.0, e.4, (a, b), out)
+}
+
+#[total]
+fn round(
+    a: Fighter,
+    b: Fighter,
+    x: State,
+    y: State,
+    lead: u32,
+    turn: u32,
+    tape: &[u32],
+    i: usize,
+) -> Round
+    requires a_valid { (a.4 ≤ 100) × (a.5 ≤ 130) × (a.6 ≤ a.7) × (a.7 ≤ 1000000) }
+    requires b_valid { (b.4 ≤ 100) × (b.5 ≤ 130) × (b.6 ≤ b.7) × (b.7 ≤ 1000000) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires turn_bounds { (1 ≤ turn) × (turn ≤ 100) }
+    requires enough_draws { i + 8 ≤ length tape.now }
+    ensures exact { result ≡ specs.round a b x y lead turn tape.now i }
+    ensures a_bounds { (result.0.0 ≤ 100) × (result.0.1 ≤ 100) × (result.0.2 ≤ 100) }
+    ensures b_bounds { (result.1.0 ≤ 100) × (result.1.1 ≤ 100) × (result.1.2 ≤ 100) }
+    ensures cursor_lower { i ≤ result.2 }
+    ensures cursor_upper { result.2 ≤ i + 8 }
+    ensures a_damage_bound { result.3.0.2 ≤ 8589934590 }
+    ensures outcome_bound { result.4 ≤ 3 }
+    ensures turn_100_decides { 100 ≤ turn → 1 ≤ result.4 }
+{
+    let e = exchange(a, b, x, y, lead, turn, tape, i);
+    let left = e.0;
+    let right = e.1;
+    if left.0 == 0 || right.0 == 0 {
+        close(e, (left, 0, 0), (right, 0, 0), turn)
+    } else {
+        let t = periodic(a, left);
+        let u = periodic(b, right);
+        close(e, t, u, turn)
+    }
+}
+
+#[total]
+fn battle_loop(
+    a: Fighter,
+    b: Fighter,
+    x: State,
+    y: State,
+    lead: u32,
+    turn: u32,
+    tape: &[u32],
+    i: usize,
+    total: u64,
+    out: &mut [Trace],
+) -> (u32, u32, usize, u64)
+    requires a_valid { (a.4 ≤ 100) × (a.5 ≤ 130) × (a.6 ≤ a.7) × (a.7 ≤ 1000000) }
+    requires b_valid { (b.4 ≤ 100) × (b.5 ≤ 130) × (b.6 ≤ b.7) × (b.7 ≤ 1000000) }
+    requires x_bounds { (x.0 ≤ 100) × (x.1 ≤ 100) × (x.2 ≤ 100) }
+    requires y_bounds { (y.0 ≤ 100) × (y.1 ≤ 100) × (y.2 ≤ 100) }
+    requires turn_pos { 1 ≤ turn }
+    requires turn_len { turn + length out.old ≡ 101 }
+    requires tape_len { length tape.now ≡ 802 }
+    requires cursor_lower { 2 ≤ i }
+    requires cursor_upper { i ≤ 2 + 8 * (turn - 1) }
+    requires total_bound { total ≤ 8589934590 * (turn - 1) }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, out.new)
+            ≡ specs.loop a b x y lead turn tape.now i total out.old
+    }
+    ensures outcome_bounds { (1 ≤ result.0) × (result.0 ≤ 3) }
+    ensures rounds_bounds { (1 ≤ result.1) × (result.1 ≤ 100) }
+    ensures cursor_bounds { (2 ≤ result.2) × (result.2 ≤ 2 + 8 * result.1) }
+    ensures total_bound { result.3 ≤ 8589934590 * result.1 }
+    ensures out_len { length out.new ≡ length out.old }
+{
+    match out {
+        [] => (duel::outcome(x.0, y.0, turn - 1), turn - 1, i, total),
+        [first, rest @ ..] => {
+            let r = round(a, b, x, y, lead, turn, tape, i);
+            let row = r.3;
+            let sum = total + row.0.2;
+            *first = row;
+            if r.4 == 0 {
+                battle_loop(a, b, age(r.0), age(r.1), lead, turn + 1, tape, r.2, sum, rest)
+            } else {
+                (r.4, turn, r.2, sum)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn battle(a: Fighter, b: Fighter, tape: &[u32], out: &mut [Trace]) -> (u32, u32, usize, u64)
+    requires a_valid {
+        (a.0 ≤ 100)
+            × (a.1 ≤ 100)
+            × (a.2 ≤ 100)
+            × (a.4 ≤ 100)
+            × (a.5 ≤ 130)
+            × (a.6 ≤ a.7)
+            × (a.7 ≤ 1000000)
+    }
+    requires b_valid {
+        (b.0 ≤ 100)
+            × (b.1 ≤ 100)
+            × (b.2 ≤ 100)
+            × (b.4 ≤ 100)
+            × (b.5 ≤ 130)
+            × (b.6 ≤ b.7)
+            × (b.7 ≤ 1000000)
+    }
+    requires tape_len { length tape.now ≡ 802 }
+    requires out_len { length out.old ≡ 100 }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, out.new)
+            ≡ specs.battle a b tape.now out.old
+    }
+    ensures outcome_bounds { (1 ≤ result.0) × (result.0 ≤ 3) }
+    ensures rounds_bounds { (1 ≤ result.1) × (result.1 ≤ 100) }
+    ensures used_bounds { (2 ≤ result.2) × (result.2 ≤ 2 + 8 * result.1) × (result.2 ≤ 802) }
+    ensures total_bound { result.3 ≤ 8589934590 * result.1 }
+    ensures out_len_preserved { length out.new ≡ 100 }
+{
+    let lead = initiative(a, b, tape);
+    battle_loop(a, b, initial(a), initial(b), lead, 1, tape, 2, 0, out)
+}

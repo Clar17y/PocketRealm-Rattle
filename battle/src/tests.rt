@@ -1,0 +1,330 @@
+use super::{Fighter, Side, Trace, battle};
+
+fn sentinel_trace(tag: u32) -> Trace
+    requires tag_bound { tag ≤ 1000 }
+{
+    let a: Side = (tag, 9, tag as u64 + 1000, tag as u64 + 2000, 77, 88, 99);
+    let b: Side = (tag + 1, 8, tag as u64 + 3000, tag as u64 + 4000, 66, 55, 44);
+    (a, b)
+}
+
+fn dirty_buffer() -> [Trace; 100] {
+    let mut out = [sentinel_trace(0); 100];
+    let mut i: usize = 0;
+    while i < 100 {
+        out[i] = sentinel_trace(i as u32 + 10);
+        i += 1;
+    }
+    out
+}
+
+fn assert_tail_untouched(out: &[Trace], completed: usize)
+    requires out_len { length out.now ≡ 100 }
+{
+    let mut i = completed;
+    while i < 100 {
+        assert_eq!(out[i], sentinel_trace(i as u32 + 10));
+        i += 1;
+    }
+}
+
+#[test]
+fn initiative_tie_and_reverse_with_dead_actor_still_charged() {
+    // A and B both have 10 HP, 50 stamina, 0 mana, 0 defence, low=high=20, slot1=Attack(1), slot2=Attack(1).
+    // On initiative tie (speed 10, draw 500 -> d20=11 each), A acts first and one-shots B.
+    // B must still be charged 20 stamina even though executed=0 and B does not roll.
+    let a: Fighter = (10, 50, 0, 10, 0, 0, 20, 20, 1, 1);
+    let b: Fighter = (10, 50, 0, 10, 0, 0, 20, 20, 1, 1);
+    let mut tape = [500u32; 802];
+    tape[0] = 500; // A init: 10 + 11 = 21
+    tape[1] = 500; // B init: 10 + 11 = 21 -> tie -> A leads
+    tape[2] = 950; // d20 = 20 (forced hit, no hit draw consumed)
+    tape[3] = 0;   // damage draw -> 20
+    tape[4] = 500; // crit draw (0.5 >= 0.05 -> no crit)
+
+    let mut out = dirty_buffer();
+    let (outcome, rounds, used, total_a) = battle(a, b, &tape, &mut out);
+    assert_eq!((outcome, rounds, used, total_a), (1, 1, 5, 20));
+    assert_eq!(out[0].0, (1, 1, 20, 0, 10, 30, 0));
+    assert_eq!(out[0].1, (1, 0, 0, 0, 0, 30, 0));
+    assert_tail_untouched(&out, 1);
+
+    // Reverse initiative: B rolls 550 (d20=12 -> 22 > 21), so B acts first and kills A.
+    // Output positions stay A then B! A is still debited 20 stamina.
+    tape[1] = 550;
+    let mut out_rev = dirty_buffer();
+    let (outcome2, rounds2, used2, total_a2) = battle(a, b, &tape, &mut out_rev);
+    assert_eq!((outcome2, rounds2, used2, total_a2), (2, 1, 5, 0));
+    assert_eq!(out_rev[0].0, (1, 0, 0, 0, 0, 30, 0));
+    assert_eq!(out_rev[0].1, (1, 1, 20, 0, 10, 30, 0));
+    assert_tail_untouched(&out_rev, 1);
+}
+
+#[test]
+fn blocked_counter_ward_cross_type_forced_rolls_and_fallbacks() {
+    // Round 1: A Attack(1) vs B Counter(3) -> blocked, 0 draws used.
+    // Round 2: A Fire Bolt(2) vs B Ward(4) -> blocked, 0 draws used.
+    // Round 3: B wants Counter(3) (needs 35s, has 20s) -> falls back to Defend(0); A forced-misses (d20=1).
+    // Round 4: B wants Ward(4) (needs 30m, has 15m) -> falls back to Defend(0); A Fire Bolt(2) hits for 15 and kills B.
+    let a: Fighter = (100, 100, 100, 20, 0, 0, 20, 20, 1, 2);
+    let b_low: Fighter = (15, 35, 30, 0, 0, 0, 10, 10, 3, 4);
+    let mut tape = [0u32; 802];
+    tape[0] = 0;   // A init: 20+1 = 21 >= B init: 0+1 = 1 -> A leads
+    tape[1] = 0;
+    tape[2] = 0;   // R3: d20=1 -> forced miss! (1 draw -> cursor 3)
+    tape[3] = 500; // R4: d20=11 (non-forced)
+    tape[4] = 499; // hit draw < 500 -> hit!
+    tape[5] = 0;   // dmg draw -> raw=20
+    tape[6] = 500; // crit draw -> no crit
+
+    let mut out = dirty_buffer();
+    let (outcome, rounds, used, total_a) = battle(a, b_low, &tape, &mut out);
+    assert_eq!((outcome, rounds, used, total_a), (1, 4, 7, 15));
+    assert_eq!(out[0].0, (1, 1, 0, 0, 100, 80, 100));
+    assert_eq!(out[0].1, (3, 1, 0, 0, 15, 0, 30));
+    assert_eq!(out[1].0, (2, 1, 0, 0, 100, 90, 85));
+    assert_eq!(out[1].1, (4, 1, 0, 0, 15, 10, 5));
+    assert_eq!(out[2].0, (1, 1, 0, 0, 100, 80, 90));
+    assert_eq!(out[2].1, (0, 1, 0, 0, 15, 20, 10));
+    assert_eq!(out[3].0, (2, 1, 15, 0, 100, 90, 80));
+    assert_eq!(out[3].1, (0, 0, 0, 0, 0, 30, 15));
+    assert_tail_untouched(&out, 4);
+
+    // Cross-type check: Counter(3) does NOT block magic Fire Bolt(2), and Ward(4) does NOT block physical Attack(1).
+    let a_cross: Fighter = (100, 100, 100, 20, 0, 0, 10, 10, 2, 1);
+    let b_cross: Fighter = (22, 100, 100, 0, 0, 0, 10, 10, 3, 4);
+    let mut tape_c = [500u32; 802];
+    tape_c[0] = 0;
+    tape_c[1] = 0;
+    // R1: A Fire Bolt(2) vs B Counter(3) -> NOT blocked! d20=20, raw=10 -> scaled=12, no crit -> 12 dmg (B: 22 -> 10 HP).
+    tape_c[2] = 950;
+    tape_c[3] = 0;
+    tape_c[4] = 500;
+    // R2: A Attack(1) vs B Ward(4) -> NOT blocked! d20=20, raw=10 -> scaled=10, no crit -> 10 dmg (B: 10 -> 0 HP).
+    tape_c[5] = 950;
+    tape_c[6] = 0;
+    tape_c[7] = 500;
+    let mut out_c = dirty_buffer();
+    let (oc, rc, uc, dc) = battle(a_cross, b_cross, &tape_c, &mut out_c);
+    assert_eq!((oc, rc, uc, dc), (1, 2, 8, 22));
+    assert_eq!(out_c[0].0.2, 12);
+    assert_eq!(out_c[0].1.4, 10);
+    assert_eq!(out_c[1].0.2, 10);
+    assert_eq!(out_c[1].1.4, 0);
+    assert_tail_untouched(&out_c, 2);
+
+    // Missing slot (12) and empty-inventory potions (13, 14) always map to Defend (0).
+    let a_empty: Fighter = (10, 50, 50, 10, 0, 0, 10, 10, 12, 13);
+    let b_pot: Fighter = (10, 50, 50, 10, 0, 0, 10, 10, 14, 12);
+    let mut out_fb = dirty_buffer();
+    let (o_fb, r_fb, u_fb, d_fb) = battle(a_empty, b_pot, &tape, &mut out_fb);
+    assert_eq!((o_fb, r_fb, u_fb, d_fb), (3, 100, 2, 0));
+    assert_eq!(out_fb[0].0, (0, 1, 0, 0, 10, 50, 50));
+    assert_eq!(out_fb[0].1, (0, 1, 0, 0, 10, 50, 50));
+    assert_eq!(out_fb[1].0, (0, 1, 0, 0, 10, 60, 55));
+    assert_eq!(out_fb[1].1, (0, 1, 0, 0, 10, 60, 55));
+}
+
+#[test]
+fn snapshot_armour_channeling_bonus_and_piercing_shot() {
+    // A casts Fortify(10) on round 1, Defend(0) on round 2.
+    // B casts Attack(1) on both rounds.
+    // On round 1, A leads and casts Fortify(10) BEFORE B acts, but A's fortify snapshot was 0!
+    // So B hits A against armour=0 (raw 20 -> 20).
+    // On round 2, A's fortify snapshot is 3 (>0 -> armour=30), and A Defends(0):
+    // mitigated = floor(20 * (1 - 30/130)) = 15; Defend -> floor(15 * 0.65) = 9.
+    let a: Fighter = (29, 50, 50, 25, 0, 0, 10, 10, 10, 0);
+    let b: Fighter = (100, 100, 0, 0, 0, 0, 20, 20, 1, 1);
+    let mut tape = [500u32; 802];
+    tape[0] = 0;   // A init: 25+1 = 26 >= B init: 0+11 = 11 -> A leads
+    tape[1] = 500;
+    tape[2] = 950;
+    tape[3] = 0;
+    tape[4] = 500;
+    tape[5] = 950;
+    tape[6] = 0;
+    tape[7] = 500;
+
+    let mut out = dirty_buffer();
+    let (outcome, rounds, used, total_a) = battle(a, b, &tape, &mut out);
+    assert_eq!((outcome, rounds, used, total_a), (2, 2, 8, 0));
+    assert_eq!(out[0].0.4, 9);
+    assert_eq!(out[0].1.2, 20);
+    assert_eq!(out[1].0.4, 0);
+    assert_eq!(out[1].1.2, 9);
+    assert_tail_untouched(&out, 2);
+
+    // Channeling bonus + Piercing Shot(11) + crit draw:
+    // A casts Piercing Shot(11) (1.8x) into B who channels Minor Heal(5) (1.5x bonus).
+    // Raw=20 -> 20 * 1.8 * 1.5 = 54. Crit draw 49 (< 0.05 -> crit 1.5x) -> floor(54 * 1.5) = 81.
+    // B has 100 physical defence (halved by Piercing Shot to 50 -> reduction = 50/150 = 1/3 -> 81 * 2/3 = 54).
+    // B has 54 HP -> dies immediately before Minor Heal(5) executes, still debited 20 mana!
+    let a_pierce: Fighter = (100, 50, 0, 25, 0, 0, 20, 20, 11, 0);
+    let b_chan: Fighter = (54, 0, 50, 0, 100, 0, 10, 10, 5, 0);
+    let mut tape_p = [500u32; 802];
+    tape_p[0] = 0;
+    tape_p[1] = 0;
+    tape_p[2] = 950; // d20=20 forced hit
+    tape_p[3] = 0;   // raw=20
+    tape_p[4] = 49;  // crit (0.049 < 0.05)
+
+    let mut out_p = dirty_buffer();
+    let (op, rp, up, dp) = battle(a_pierce, b_chan, &tape_p, &mut out_p);
+    assert_eq!((op, rp, up, dp), (1, 1, 5, 54));
+    assert_eq!(out_p[0].0, (11, 1, 54, 0, 100, 15, 0));
+    assert_eq!(out_p[0].1, (5, 0, 0, 0, 0, 0, 30));
+    assert_tail_untouched(&out_p, 1);
+}
+
+#[test]
+fn poison_signed_revival_refresh_in_place_expiry_and_both_side_death() {
+    // Case 1: Poison applied first (stamp 2), then Regeneration applied (stamp 3).
+    // Round 1: A hits B with Venomous Strike(8) (9 dmg, poison potency=6). B drops 10 -> 1 HP, casts Regeneration(9).
+    //          Tick: poison(6) first -> 1 - 6 = -5, then HOT(+8) -> 3 HP (signed revival!).
+    // Round 2: A Defends; B refreshes Regeneration(9) in place (keeps stamp 3 > stamp 2): 3 - 6 + 8 = 5 HP.
+    // Round 3: A Venomous Strike(8) deals 9 direct -> B dies immediately, skipping periodic ticks!
+    let a: Fighter = (100, 100, 100, 25, 0, 0, 10, 10, 8, 0);
+    let b: Fighter = (10, 0, 100, 0, 0, 0, 10, 10, 9, 9);
+    let mut tape = [500u32; 802];
+    tape[0] = 0;
+    tape[1] = 500;
+    tape[2] = 950;
+    tape[3] = 0;
+    tape[4] = 500;
+    tape[5] = 950;
+    tape[6] = 0;
+    tape[7] = 500;
+
+    let mut out = dirty_buffer();
+    let (outcome, rounds, used, total_a) = battle(a, b, &tape, &mut out);
+    assert_eq!((outcome, rounds, used, total_a), (1, 3, 8, 30));
+    assert_eq!(out[0].0, (8, 1, 15, 0, 100, 75, 90));
+    assert_eq!(out[0].1, (9, 1, 0, 8, 3, 0, 70));
+    assert_eq!(out[1].0, (0, 1, 6, 0, 100, 85, 95));
+    assert_eq!(out[1].1, (9, 1, 0, 8, 5, 10, 45));
+    assert_eq!(out[2].0, (8, 1, 9, 0, 100, 70, 90));
+    assert_eq!(out[2].1, (9, 0, 0, 0, 0, 20, 20));
+    assert_tail_untouched(&out, 3);
+
+    // Case 2: Near-100 HP cap order difference and expiry reversing order:
+    // B leads (speed 25) and casts Regeneration(9) on R1 (stamp 2), Defend(0) on even rounds.
+    // A casts Venomous Strike(8) on odd rounds (stamp 3 on R1 -> HOT earlier than poison!).
+    // B starts at 100 HP, 0 armour, 100 mana; A has low=high=5 (scaled 4, poison potency 5, tick harm 5).
+    // R1: B HOT(stamp 2), A hits for 4 (B: 96 HP) + poison(stamp 3).
+    //     Tick R1: HOT(stamp 2) BEFORE poison(stamp 3): room = 100 - 96 = 4 -> heals 4 (to 100), then -5 -> 95 HP!
+    //     Timers age: HOT 4->3, poison 3->2.
+    // R2: B Defend, A Defend -> Tick R2: HOT earlier: heals 5 (to 100), then -5 -> 95 HP. Timers: HOT 2, poison 1.
+    // R3: B refreshes HOT (4, keeps stamp 2), A misses (d20=1) -> Tick R3: heals 5, -5 -> 95 HP. Timers: HOT 3, poison 0 (EXPIRED!).
+    // R4: B Defend, A Defend -> Tick R4: only HOT (heals 5 -> 100 HP). Timers: HOT 2, poison 0.
+    // R5: B refreshes HOT (4, still stamp 2), A hits for 4 (B: 96 HP) + fresh poison (stamp 11 > 2).
+    //     Tick R5: HOT still earlier -> heals 4, -5 -> 95 HP.
+    let a_ord: Fighter = (100, 100, 100, 0, 0, 0, 5, 5, 8, 0);
+    let b_ord: Fighter = (100, 100, 100, 25, 0, 0, 5, 5, 9, 0);
+    let mut tape_o = [0u32; 802];
+    tape_o[0] = 0;   // A init: 0+1=1
+    tape_o[1] = 0;   // B init: 25+1=26 -> B leads
+    tape_o[2] = 950; // R1 A hits (d20=20, raw=5 -> scaled=4, no crit)
+    tape_o[3] = 0;
+    tape_o[4] = 500;
+    tape_o[5] = 0;   // R3 A misses (d20=1) -> lets poison expire at end of R3!
+    tape_o[6] = 950; // R5 A hits -> fresh poison after expiry!
+    tape_o[7] = 0;
+    tape_o[8] = 500;
+    let mut out_o = dirty_buffer();
+    let (oo, ro, _, _) = battle(a_ord, b_ord, &tape_o, &mut out_o);
+    assert_eq!((oo, ro), (3, 100));
+    assert_eq!(out_o[0].1.3, 4);  // R1: HOT before poison healed only 4 (capped at 100)!
+    assert_eq!(out_o[0].1.4, 95);
+    assert_eq!(out_o[2].0.2, 5);  // R3: poison last tick before expiry
+    assert_eq!(out_o[3].0.2, 0);  // R4: poison expired -> 0 damage dealt by A!
+    assert_eq!(out_o[3].1.4, 100); // R4: B healed back to 100
+    assert_eq!(out_o[4].0.2, 9);  // R5: fresh poison applied (4 direct + 5 poison = 9)
+
+    // Case 3: Both sides die simultaneously on periodic poison ticks -> Draw (outcome = 3).
+    let twin_a: Fighter = (15, 50, 50, 10, 0, 0, 10, 10, 8, 0);
+    let twin_b: Fighter = (15, 50, 50, 10, 0, 0, 10, 10, 8, 0);
+    let mut tape_both = [500u32; 802];
+    tape_both[2] = 950;
+    tape_both[3] = 0;
+    tape_both[4] = 500;
+    tape_both[5] = 950;
+    tape_both[6] = 0;
+    tape_both[7] = 500;
+
+    let mut out_both = dirty_buffer();
+    let (o_b, r_b, u_b, d_b) = battle(twin_a, twin_b, &tape_both, &mut out_both);
+    assert_eq!((o_b, r_b, u_b, d_b), (3, 1, 8, 15));
+    assert_eq!(out_both[0].0, (8, 1, 15, 0, 0, 25, 40));
+    assert_eq!(out_both[0].1, (8, 1, 15, 0, 0, 25, 40));
+    assert_tail_untouched(&out_both, 1);
+}
+
+#[test]
+fn full_100_round_timeout_dirty_reuse_and_cursor_boundaries() {
+    // High-consumption 100-round timeout fight (alternating Attack=1 and Fire Bolt=2 with non-forced 4-draw hits),
+    // then reuse the same output buffer for a 1-round knockout to confirm stale rows 1..100 stay untouched.
+    let tank_a: Fighter = (100, 100, 100, 10, 100, 100, 1, 1, 1, 2);
+    let tank_b: Fighter = (100, 100, 100, 10, 100, 100, 1, 1, 1, 2);
+    let mut tape = [500u32; 802];
+    tape[0] = 500;
+    tape[1] = 500;
+    let mut k: usize = 2;
+    while k < 799 {
+        tape[k] = 500;     // d20=11 (non-forced)
+        tape[k + 1] = 499; // hit (< 500)
+        tape[k + 2] = 0;   // raw=1
+        tape[k + 3] = 500; // no crit
+        k += 4;
+    }
+
+    let mut out = dirty_buffer();
+    let (o_long, r_long, u_long, d_long) = battle(tank_a, tank_b, &tape, &mut out);
+    assert_eq!(o_long, 3);
+    assert_eq!(r_long, 100);
+    assert!(u_long >= 2 && u_long <= 802);
+    assert!(d_long > 0);
+
+    // Modifying an unconsumed draw at tape[u_long] and tape[801] must NOT change the result.
+    let mut tape_tail = tape;
+    if u_long < 802 {
+        tape_tail[u_long] = 999;
+    }
+    tape_tail[801] = 999;
+    let mut out_tail = dirty_buffer();
+    let res_tail = battle(tank_a, tank_b, &tape_tail, &mut out_tail);
+    assert_eq!(res_tail, (o_long, r_long, u_long, d_long));
+
+    // Reuse `out` after the 100-round battle for a 1-round knockout: rows 1..99 must remain preserved.
+    let saved_row1 = out[1];
+    let saved_row99 = out[99];
+
+    let glass_a: Fighter = (10, 50, 0, 20, 0, 0, 20, 20, 1, 1);
+    let glass_b: Fighter = (10, 50, 0, 0, 0, 0, 20, 20, 1, 1);
+    let (o_short, r_short, u_short, d_short) = battle(glass_a, glass_b, &tape, &mut out);
+    assert_eq!((o_short, r_short, u_short, d_short), (1, 1, 6, 20));
+    assert_eq!(out[1], saved_row1);
+    assert_eq!(out[99], saved_row99);
+}
+
+#[test]
+fn round_100_knockout_decides_before_timeout() {
+    // A uses Defend(0) on odd rounds and Attack(1) on even rounds (50 attacks: rounds 2, 4, ..., 100).
+    // Each attack deals 1 damage to B (50 HP), so B dies on round 100 -> outcome 1 (A victory), NOT 3 (timeout)!
+    let a: Fighter = (100, 100, 0, 10, 100, 100, 1, 1, 0, 1);
+    let b: Fighter = (50, 0, 0, 10, 100, 100, 1, 1, 0, 0);
+    let mut tape = [500u32; 802];
+    let mut k: usize = 2;
+    while k < 799 {
+        tape[k] = 950; // d20 = 20 (forced hit, 3 draws per attack)
+        tape[k + 1] = 0;
+        tape[k + 2] = 500;
+        k += 3;
+    }
+
+    let mut out = dirty_buffer();
+    let (outcome, rounds, used, total_a) = battle(a, b, &tape, &mut out);
+    assert_eq!((outcome, rounds, used, total_a), (1, 100, 2 + 50 * 3, 50));
+    assert_eq!(out[99].0.2, 1);
+    assert_eq!(out[99].1.4, 0);
+    assert_eq!(out[99].1.1, 0);
+}
