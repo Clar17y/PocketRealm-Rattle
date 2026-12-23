@@ -34,7 +34,8 @@ def build_data():
 
 
 WILD = dict(check.WILD, input_sha256="e" * 64, output_sha256="f" * 64)
-COMPARE = dict(games=1, submissions=3, accepted={"fight": 2}, refused={"STALE_FORM": 1},
+COMPARE = dict(revision="49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31", oracle_sha256="a" * 64,
+               games=1, submissions=3, accepted={"fight": 2}, refused={"STALE_FORM": 1},
                outcomes={"victory": 2}, replay_sha256="d" * 64)
 RESTART = dict(passed=["upgrade", "replay"])
 
@@ -106,6 +107,9 @@ class Projection(unittest.TestCase):
 
 
 class Reader(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(check, "SOURCE_COUNT", len(check.SOURCES)))
+
     def test_distributions(self):
         self.assertEqual(check.table(run_data(), run_data(2))[2:], [
             "| Fight (ms) | 128 | 64.5000 | 122.0000 | 129.0000 | 244.0000 |",
@@ -162,12 +166,13 @@ class Reader(unittest.TestCase):
                     dict(WILD, input_sha256="x" * 64)):
             with self.assertRaises(ValueError):
                 check.evidence(bad, COMPARE, RESTART)
-        for bad in (dict(COMPARE, games=True), dict(COMPARE, submissions=4), dict(COMPARE, revision="other"),
+        for bad in ({"games": 1}, dict(COMPARE, games=True), dict(COMPARE, submissions=4), dict(COMPARE, revision="other"),
                     dict(COMPARE, outcomes={"draw": 1}), dict(COMPARE, replay_sha256=None)):
             with self.assertRaises(ValueError):
                 check.evidence(WILD, bad, RESTART)
-        with self.assertRaises(ValueError):
-            check.evidence(WILD, COMPARE, {"passed": ["upgrade"] * 2})
+        for bad in ({"status": "ok"}, {"passed": ["upgrade"] * 2}):
+            with self.assertRaises(ValueError):
+                check.evidence(WILD, COMPARE, bad)
 
     def test_manifest_and_source_drift(self):
         build = build_data()

@@ -1,6 +1,6 @@
 //! Resolve a paid open-world fight on the private campaign proposal. The
 //! caller installs it only after validation, rendering and compare-and-save.
-use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, decode_skill};
+use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, decode_skill, encode_skill};
 use std::fmt::Write;
 
 pub const WORDS: usize = 249;
@@ -62,8 +62,7 @@ pub struct Hunt {
 
 impl Hunt {
     pub fn encode(&self, text: &mut String) {
-        let s = &self.melee;
-        let _ = write!(text, " {} {} {} {}", s.xp, s.window, s.reset_at, s.points);
+        encode_skill(text, &self.melee);
         for n in &self.stock { let _ = write!(text, " {}", n); }
         for e in &self.entries {
             let i = &e.injury;
@@ -146,9 +145,10 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     if mob >= 11 { return Err("INVALID_MOB"); }
     let v = camp::view(&g.hero, now)?;
     let mut hero = camp::charge(&g.hero, now, 50)?.player;
-    let mut entries = g.hunt.map(|h| h.entries).unwrap_or([empty(); 11]);
-    let mut melee = g.hunt.map(|h| h.melee).unwrap_or(field::Skill { xp:0, window:0, reset_at:now, points:0 });
-    let mut stock = g.hunt.map(|h| h.stock).unwrap_or([0; 5]);
+    let (mut entries, mut melee, mut stock) = match g.hunt {
+        Some(h) => (h.entries, h.melee, h.stock),
+        None => ([empty(); 11], field::Skill { xp:0, window:0, reset_at:now, points:0 }, [0; 5]),
+    };
     let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
     let mut zone = g.field;
     let row = &mut entries[mob as usize];

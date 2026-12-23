@@ -21,8 +21,10 @@ SAVE_STREAM = "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60"
 COUNTS = dict(fights=20, replays=20, rounds=516, rests=19, rest_turns=255)
 WILD = dict(fights=8474, rounds=150110, draws=911926,
             counts=dict(victory=3719, defeat=4696, draw=59))
+SOURCE_COUNT = 218
 SOURCES = ("realm/app/src/state.rt", "realm/app/src/hunt.rt", "realm/wilds/src/lib.rt",
-           "realm/checks/hunt_bench.py")
+           "realm/spoils/src/lib.rt", "realm/checks/hunt_bench.py", "realm/checks/hunt_compare.py",
+           "realm/checks/hunt-reference.mjs", "realm/checks/wild-reference.mjs")
 
 
 def exact(actual, expected, label):
@@ -39,24 +41,19 @@ def evidence(wild, compare, restart):
                 require(digest(value), key)
     exact({key: wild.get(key) for key in WILD}, WILD, "wild fight counts")
     require(digest(wild.get("input_sha256")) and digest(wild.get("output_sha256")), "wild hashes")
-    if "revision" in compare:
-        require(compare["revision"] == "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31", "oracle revision")
+    require(set(compare) == {"revision", "games", "submissions", "accepted", "refused",
+                             "outcomes", "oracle_sha256", "replay_sha256"}, "service fields")
+    require(compare["revision"] == "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31", "oracle revision")
     for key in ("accepted", "refused", "outcomes"):
-        if key in compare:
-            counts = compare[key]
-            require(isinstance(counts, dict) and counts and all(positive(n) for n in counts.values()), key)
-    for key in ("games", "submissions"):
-        if key in compare:
-            require(positive(compare[key]), key)
-    if {"accepted", "refused", "submissions"} <= compare.keys():
-        require(sum(compare["accepted"].values()) + sum(compare["refused"].values())
-                == compare["submissions"], "submission count")
-    if {"accepted", "outcomes"} <= compare.keys():
-        require(sum(compare["outcomes"].values()) == compare["accepted"].get("fight"), "fight count")
-    if "passed" in restart:
-        passed = restart["passed"]
-        require(isinstance(passed, list) and passed and all(isinstance(s, str) and s for s in passed)
-                and len(set(passed)) == len(passed), "restart cases")
+        counts = compare[key]
+        require(isinstance(counts, dict) and counts and all(positive(n) for n in counts.values()), key)
+    require(positive(compare["games"]) and positive(compare["submissions"]), "campaign counts")
+    require(sum(compare["accepted"].values()) + sum(compare["refused"].values())
+            == compare["submissions"], "submission count")
+    require(sum(compare["outcomes"].values()) == compare["accepted"].get("fight"), "fight count")
+    passed = restart.get("passed")
+    require(isinstance(passed, list) and passed and all(isinstance(s, str) and s for s in passed)
+            and len(set(passed)) == len(passed), "restart cases")
 
 
 def verify_build(build, verify_sources=False):
@@ -67,7 +64,7 @@ def verify_build(build, verify_sources=False):
         digest(value) and name != "." and Path(name).as_posix() == name
         for name, value in sources.items()
     ), "source manifest")
-    verify_manifest(build, len(sources), SOURCES, verify_sources)
+    verify_manifest(build, SOURCE_COUNT, SOURCES, verify_sources)
 
 
 def validate(run):
