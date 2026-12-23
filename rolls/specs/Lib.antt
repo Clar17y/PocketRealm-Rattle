@@ -1,0 +1,69 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub factor : ℕ → Float
+factor champion = cond (ltb 0 champion) (frac 11 10) (fp 1)
+
+abbrev pub rate : Float → ℕ → Float → Float → Float → Float
+rate delta luck base per_level per_luck =
+    add binary64 (add binary64 base (mul binary64 delta per_level)) (mul binary64 (fp luck) per_luck)
+
+abbrev pub gem : ℕ → ℕ → ℕ → ℕ → Float
+gem skill need luck champion =
+    let raw = rate (fp (skill - need)) luck (frac 3 100) (frac 1 200) (frac 3 1000) in
+    least (mul binary64 raw (factor champion)) (frac 1 4)
+
+abbrev pub hit : Float → Float → ℕ
+hit chance draw = cond (lt draw chance) 1 0
+
+abbrev pub wins : Float → List Float → ℕ
+wins chance [] = 0
+wins chance (draw ∷ rest) = hit chance draw + wins chance rest
+
+abbrev pub low : ℕ → Float
+low k = cond (ltb k 1) (frac 1 100) (fp 0)
+
+abbrev pub high : ℕ → Float
+high k = cond (ltb k 1) (frac 1 2) (cond (ltb k 2) (frac 1 25) (frac 1 250))
+
+abbrev pub clamp : ℕ → Float → Float
+clamp k value = greatest (low k) (least (high k) value)
+
+-- 0 critical, 1 rare, 2 epic
+abbrev pub chance : ℕ → ℕ → ℕ → ℕ → Float
+chance k skill need luck =
+    let delta = sub binary64 (fp skill) (fp need) in
+    clamp k (cond (ltb k 1) (rate delta luck (frac 1 20) (frac 1 100) (frac 1 500))
+        (cond (ltb k 2) (rate delta luck (frac 1 200) (frac 1 1000) (frac 1 2000))
+            (rate delta luck (frac 1 2000) (frac 1 10000) (frac 1 20000))))
+
+abbrev pub adjusted : ℕ → Float → ℕ → Float
+adjusted k value champion = clamp k (mul binary64 value (factor champion))
+
+abbrev pub tier : ℕ → Float → Float → Float → Float → ℕ
+tier eligible crit rare epic draw =
+    cond (ltb 0 eligible)
+        (cond (lt draw crit) (cond (lt draw epic) 3 (cond (lt draw rare) 2 1)) 0) 0
+
+abbrev pub success : ℕ → ℕ
+success rarity = cond (ltb 0 rarity) 1 0
+
+abbrev pub initial : ℕ → ℕ → ℕ
+initial eligible rarity = eligible + 2 * success rarity
+
+abbrev pub draws : ℕ → ℕ → ℕ
+draws eligible rarity = initial eligible rarity + 2 * rarity
