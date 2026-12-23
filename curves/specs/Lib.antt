@@ -10,7 +10,9 @@ use Rattle.power.specs as P
 -- NaN and infinity have all eleven exponent bits set.
 abbrev pub finite : ℕ → Float → Float
 finite raw fallback =
-    cond (ltb (raw % (2 ^ 63)) 0x7ff0000000000000) (from_bits raw) fallback
+    let magnitude = raw % (2 ^ 63) in
+    cond (eqb magnitude 0) (H.fp 0)
+        (cond (ltb magnitude 0x7ff0000000000000) (from_bits raw) fallback)
 
 abbrev pub safe_hit : ℕ → Float
 safe_hit h = finite h (H.fp 1)

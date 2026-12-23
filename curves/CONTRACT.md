@@ -1,8 +1,12 @@
-# From caller inputs to probability results, v1
+# From caller inputs to probability results, v2
 
 Compose the [score](../accuracy/CONTRACT.md), [exploration](../exploration/CONTRACT.md) and [power](../power/CONTRACT.md) rules in a single checked library. Previously the power calculation had its own proof and replay checked how callers used it. The new postconditions must start from the caller's inputs. No supplied ratio, exponent, power, rate, probability or decision may stand in for a calculation.
 
 All numerical fields described as bits are unsigned 64-bit binary64 encodings. Use the pinned arithmetic graph, including every individual rounding and fused operation. Use positive zero for optional defaults. Compare returned floating fields by their bits. The rule is total over the encoded arguments. Runtime compatibility is tested only within the following bounds on the pinned platform.
+
+## Correcting the treatment of zero
+
+The [first rule](https://github.com/Clar17y/PocketRealm-Rattle/blob/ca67e9d3237e089a8e6e263b3b1899c1adbd1fc1/curves/CONTRACT.md) reused Rattle's maximum with the input as second operand. This preserves negative zero on a tie. The game's maximum with positive zero returns positive zero. In the hit calculation, convert either sign of zero to positive zero before clamping any supplied score or chosen roll. This applies to a generated roll as well. Preserve every previously accepted bit pattern, including both signs of zero, infinities and NaNs. The change fixes the returned encodings while preserving the draw counts and hit decisions in the failing grid.
 
 ## Hit breakdown and roll
 
