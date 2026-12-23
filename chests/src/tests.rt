@@ -1,0 +1,555 @@
+use core::num::MaybeNan;
+use super::{Lookup, Reward, lookup, rewards};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_lookup_tables(
+    r: &Lookup,
+    legacy: u32,
+    upgraded: u32,
+    legacy_low: u32,
+    legacy_high: u32,
+    legacy_recipe_bits: u64,
+    tier: u32,
+    low: u32,
+    high: u32,
+    recipe_bits: u64,
+    advanced_bits: u64,
+) {
+    assert_eq!(r.legacy, legacy);
+    assert_eq!(r.upgraded, upgraded);
+    assert_eq!(r.legacy_low, legacy_low);
+    assert_eq!(r.legacy_high, legacy_high);
+    assert_eq!(r.legacy_recipe.to_bits(), legacy_recipe_bits);
+    assert_eq!(r.tier, tier);
+    assert_eq!(r.low, low);
+    assert_eq!(r.high, high);
+    assert_eq!(r.recipe.to_bits(), recipe_bits);
+    assert_eq!(r.advanced.to_bits(), advanced_bits);
+}
+
+fn assert_epic_room_lookup(rooms: u32) {
+    let d0 = MaybeNan::new(0.0);
+    let r = lookup(0, rooms, d0, d0);
+    assert_lookup_tables(
+        &r,
+        0,
+        1,
+        1,
+        2,
+        0x3f70_624d_d2f1_a9fc,
+        3,
+        5,
+        9,
+        0x3fae_b851_eb85_1eb8, // 0.06
+        0x3fbe_b851_eb85_1eb8, // 0.12
+    );
+    assert_eq!(r.legacy_rolls, 1);
+    assert_eq!(r.rolls, 5);
+}
+
+fn assert_clamped_low(draw: MaybeNan<f64>) {
+    let miss_recipe = MaybeNan::new(0.5);
+    let r = lookup(0, 4, draw, miss_recipe);
+    assert_eq!(r.legacy_rolls, 1);
+    assert_eq!(r.rolls, 5);
+}
+
+fn assert_clamped_high_plus_one(draw: MaybeNan<f64>) {
+    let miss_recipe = MaybeNan::new(0.5);
+
+    let r0 = lookup(0, 1, draw, miss_recipe);
+    assert_eq!(r0.legacy_rolls, 3);
+    assert_eq!(r0.rolls, 3);
+
+    let r1 = lookup(1, 2, draw, miss_recipe);
+    assert_eq!(r1.legacy_rolls, 5);
+    assert_eq!(r1.rolls, 5);
+
+    let r2 = lookup(2, 3, draw, miss_recipe);
+    assert_eq!(r2.legacy_rolls, 7);
+    assert_eq!(r2.rolls, 7);
+
+    let r3 = lookup(0, 4, draw, miss_recipe);
+    assert_eq!(r3.legacy_rolls, 3);
+    assert_eq!(r3.rolls, 10);
+}
+
+fn assert_legacy_recipe_threshold(size: u32, bits: u64)
+    requires size_bounds { size ≤ 2 }
+    requires bits_bounds { (1 ≤ bits) × (bits ≤ 18446744073709551614) }
+{
+    let d0 = MaybeNan::new(0.0);
+    assert_eq!(lookup(size, 4, d0, MaybeNan::new(0.0)).legacy_hit, 1);
+    assert_eq!(lookup(size, 4, d0, f(bits - 1)).legacy_hit, 1);
+    assert_eq!(lookup(size, 4, d0, f(bits)).legacy_hit, 0);
+    assert_eq!(lookup(size, 4, d0, f(bits + 1)).legacy_hit, 0);
+    assert_eq!(lookup(size, 4, d0, MaybeNan::new(0.999_999_999)).legacy_hit, 0);
+}
+
+#[test]
+fn lookup_legacy_sizes_and_room_tier_thresholds() {
+    let d0 = MaybeNan::new(0.0);
+
+    // Tier 0 (rooms = 0 and 1), legacy size 0 -> upgraded 1.
+    let r0 = lookup(0, 0, d0, d0);
+    assert_lookup_tables(
+        &r0,
+        0,
+        1,
+        1,
+        2,
+        0x3f70_624d_d2f1_a9fc, // 0.004
+        0,
+        1,
+        2,
+        0x3f70_624d_d2f1_a9fc, // 0.004
+        0x3f84_7ae1_47ae_147b, // 0.01
+    );
+    assert_eq!(r0.legacy_rolls, 1);
+    assert_eq!(r0.legacy_hit, 1);
+    assert_eq!(r0.rolls, 1);
+
+    let r1 = lookup(0, 1, d0, d0);
+    assert_lookup_tables(
+        &r1,
+        0,
+        1,
+        1,
+        2,
+        0x3f70_624d_d2f1_a9fc,
+        0,
+        1,
+        2,
+        0x3f70_624d_d2f1_a9fc,
+        0x3f84_7ae1_47ae_147b,
+    );
+    assert_eq!(r1.rolls, 1);
+
+    // Tier 1 (rooms = 2), legacy size 1 -> upgraded 2.
+    let r2 = lookup(1, 2, d0, d0);
+    assert_lookup_tables(
+        &r2,
+        1,
+        2,
+        2,
+        4,
+        0x3f8e_b851_eb85_1eb8, // 0.015
+        1,
+        2,
+        4,
+        0x3f8e_b851_eb85_1eb8, // 0.015
+        0x3f9e_b851_eb85_1eb8, // 0.03
+    );
+    assert_eq!(r2.legacy_rolls, 2);
+    assert_eq!(r2.rolls, 2);
+
+    // Tier 2 (rooms = 3), legacy size 2 -> upgraded 2.
+    let r3 = lookup(2, 3, d0, d0);
+    assert_lookup_tables(
+        &r3,
+        2,
+        2,
+        3,
+        6,
+        0x3fa4_7ae1_47ae_147b, // 0.04
+        2,
+        3,
+        6,
+        0x3fa4_7ae1_47ae_147b, // 0.04
+        0x3fb4_7ae1_47ae_147b, // 0.08
+    );
+    assert_eq!(r3.legacy_rolls, 3);
+    assert_eq!(r3.rolls, 3);
+
+    // Tier 3 (rooms = 4, 5, 1_000_000, u32::MAX), legacy size 0 vs room tier 3 on same draw.
+    assert_epic_room_lookup(4);
+    assert_epic_room_lookup(5);
+    assert_epic_room_lookup(1_000_000);
+    assert_epic_room_lookup(u32::MAX);
+}
+
+#[test]
+fn lookup_material_clamp_neighbors_and_exact_one_callback() {
+    let miss_recipe = MaybeNan::new(0.5);
+    let below_one = f(0x3fef_ffff_ffff_ffff); // largest binary64 < 1.0
+
+    // Clamping below 0 and at 0 on BOTH legacy and room paths.
+    assert_clamped_low(MaybeNan::new(-1.0));
+    assert_clamped_low(MaybeNan::new(-0.25));
+    assert_clamped_low(MaybeNan::new(-0.0));
+    assert_clamped_low(MaybeNan::new(0.0));
+    assert_clamped_low(MaybeNan::new(f64::NEG_INFINITY));
+
+    // Just below 1.0 yields exact high on every tier.
+    assert_eq!(lookup(0, 1, below_one, miss_recipe).rolls, 2);
+    assert_eq!(lookup(1, 2, below_one, miss_recipe).rolls, 4);
+    assert_eq!(lookup(2, 3, below_one, miss_recipe).rolls, 6);
+    assert_eq!(lookup(2, 4, below_one, miss_recipe).rolls, 9);
+    assert_eq!(lookup(0, 4, below_one, miss_recipe).legacy_rolls, 2);
+    assert_eq!(lookup(1, 4, below_one, miss_recipe).legacy_rolls, 4);
+    assert_eq!(lookup(2, 4, below_one, miss_recipe).legacy_rolls, 6);
+
+    // Exact 1.0 and values > 1.0 clamp to 1.0 and return high + 1.
+    assert_clamped_high_plus_one(MaybeNan::new(1.0));
+    assert_clamped_high_plus_one(f(0x3ff0_0000_0000_0001));
+    assert_clamped_high_plus_one(MaybeNan::new(1.5));
+    assert_clamped_high_plus_one(MaybeNan::new(2.0));
+    assert_clamped_high_plus_one(MaybeNan::new(f64::INFINITY));
+
+    // Internal step thresholds and +/-1 ULP neighbors on width 2, 3, 4, 5:
+    // Width 2 (tier 0: 1..=2): boundary at 1/2 = 0x3fe0_0000_0000_0000.
+    assert_eq!(lookup(0, 1, f(0x3fdf_ffff_ffff_ffff), miss_recipe).rolls, 1);
+    assert_eq!(lookup(0, 1, f(0x3fe0_0000_0000_0000), miss_recipe).rolls, 2);
+
+    // Width 3 (tier 1: 2..=4): boundaries at 1/3 and 2/3.
+    assert_eq!(lookup(1, 2, f(0x3fd5_5555_5555_5554), miss_recipe).rolls, 2);
+    assert_eq!(lookup(1, 2, f(0x3fd5_5555_5555_5555), miss_recipe).rolls, 3);
+    assert_eq!(lookup(1, 2, f(0x3fe5_5555_5555_5554), miss_recipe).rolls, 3);
+    assert_eq!(lookup(1, 2, f(0x3fe5_5555_5555_5555), miss_recipe).rolls, 4);
+
+    // Width 4 (tier 2: 3..=6): boundaries at 1/4, 1/2, 3/4.
+    assert_eq!(lookup(2, 3, f(0x3fcf_ffff_ffff_ffff), miss_recipe).rolls, 3);
+    assert_eq!(lookup(2, 3, f(0x3fd0_0000_0000_0000), miss_recipe).rolls, 4);
+    assert_eq!(lookup(2, 3, f(0x3fdf_ffff_ffff_ffff), miss_recipe).rolls, 4);
+    assert_eq!(lookup(2, 3, f(0x3fe0_0000_0000_0000), miss_recipe).rolls, 5);
+    assert_eq!(lookup(2, 3, f(0x3fe7_ffff_ffff_ffff), miss_recipe).rolls, 5);
+    assert_eq!(lookup(2, 3, f(0x3fe8_0000_0000_0000), miss_recipe).rolls, 6);
+
+    // Width 5 (tier 3: 5..=9): boundaries at 1/5 and 4/5, while legacy size 0 shares same draw.
+    let shared_below_fifth = lookup(0, 4, f(0x3fc9_9999_9999_9999), miss_recipe);
+    assert_eq!(shared_below_fifth.legacy_rolls, 1);
+    assert_eq!(shared_below_fifth.rolls, 5);
+
+    let shared_at_fifth = lookup(0, 4, f(0x3fc9_9999_9999_999a), miss_recipe);
+    assert_eq!(shared_at_fifth.legacy_rolls, 1);
+    assert_eq!(shared_at_fifth.rolls, 6);
+
+    let shared_below_four_fifths = lookup(0, 4, f(0x3fe9_9999_9999_9999), miss_recipe);
+    assert_eq!(shared_below_four_fifths.legacy_rolls, 2);
+    assert_eq!(shared_below_four_fifths.rolls, 8);
+
+    let shared_at_four_fifths = lookup(0, 4, f(0x3fe9_9999_9999_999a), miss_recipe);
+    assert_eq!(shared_at_four_fifths.legacy_rolls, 2);
+    assert_eq!(shared_at_four_fifths.rolls, 9);
+}
+
+#[test]
+fn lookup_legacy_recipe_strict_threshold() {
+    assert_legacy_recipe_threshold(0, 0x3f70_624d_d2f1_a9fc); // 0.004
+    assert_legacy_recipe_threshold(1, 0x3f8e_b851_eb85_1eb8); // 0.015
+    assert_legacy_recipe_threshold(2, 0x3fa4_7ae1_47ae_147b); // 0.04
+}
+
+#[test]
+fn rewards_auto_factor_promoted_round_before_sub_and_flags() {
+    let d0 = MaybeNan::new(0.0);
+    let hi_draw = f(0x3fef_ffff_ffff_ffff);
+    let miss = MaybeNan::new(0.9);
+
+    // No rooms (rooms=0, bonus=0): auto_factor = 1.0, tier = 0.
+    let zero_rooms = rewards(0, 0, 0, 0, 0, 0, 0, 0, d0, miss, miss, d0);
+    assert_eq!(zero_rooms.tier, 0);
+    assert_eq!(zero_rooms.rolls, 1);
+    assert_eq!(zero_rooms.factor.to_bits(), 0x3ff0_0000_0000_0000);
+    assert_eq!(zero_rooms.base, 1);
+    assert_eq!(zero_rooms.reported, 1);
+    assert_eq!(zero_rooms.extra, 0);
+    assert_eq!(zero_rooms.signature, 0);
+    assert_eq!(zero_rooms.recipe.to_bits(), 0x3f70_624d_d2f1_a9fc);
+    assert_eq!(zero_rooms.advanced.to_bits(), 0x3f84_7ae1_47ae_147b);
+    assert_eq!(zero_rooms.passed, 0);
+    assert_eq!(zero_rooms.unlocked, 0);
+    assert_eq!(zero_rooms.grant, 0);
+    assert_eq!(zero_rooms.picked, 0);
+    assert_eq!(zero_rooms.trace, 124);
+
+    // Tiny nonzero bonus fraction (rooms=1_000_000, bonus=1): factor = 1 + 0.5 / 1_000_000.
+    let tiny_bonus = rewards(1_000_000, 1, 0, 0, 0, 1, 0, 0, d0, miss, miss, d0);
+    assert_eq!(tiny_bonus.tier, 3);
+    assert_eq!(tiny_bonus.rolls, 5);
+    assert_eq!(tiny_bonus.factor.to_bits(), 0x3ff0_0000_8637_bd06);
+    assert_eq!(tiny_bonus.base, 6); // ceil(5 * 1.0000005) = 6
+    assert_eq!(tiny_bonus.reported, 6);
+    assert_eq!(tiny_bonus.extra, 0);
+    assert_eq!(tiny_bonus.recipe.to_bits(), 0x3fae_b852_ed37_d153);
+    assert_eq!(tiny_bonus.advanced.to_bits(), 0x3fbe_b852_ed37_d153);
+
+    // Auto partial (rooms=2, bonus=1 -> factor=1.25), rolls=2, elites=1, bosses=0:
+    // base = ceil(2 * 1.25) = ceil(2.5) = 3; combined = 1.45, reported = ceil(2 * 1.45) = ceil(2.9) = 3.
+    // Rounding before subtraction yields extra = 3 - 3 = 0 even with eligible=1 and elites=1!
+    let rbs_zero = rewards(2, 1, 1, 0, 1, 1, 5, 0, d0, miss, miss, d0);
+    assert_eq!(rbs_zero.tier, 1);
+    assert_eq!(rbs_zero.rolls, 2);
+    assert_eq!(rbs_zero.factor.to_bits(), 0x3ff4_0000_0000_0000); // 1.25
+    assert_eq!(rbs_zero.base, 3);
+    assert_eq!(rbs_zero.reported, 3);
+    assert_eq!(rbs_zero.extra, 0);
+    assert_eq!(rbs_zero.signature, 2); // 1 + 1 + 2*0
+    assert_eq!(rbs_zero.recipe.to_bits(), 0x3f93_3333_3333_3333); // 0.015 * 1.25
+    assert_eq!(rbs_zero.advanced.to_bits(), 0x3fa3_3333_3333_3333); // 0.03 * 1.25
+
+    // Auto none (rooms=4, bonus=0 -> factor=1.0), rolls=5, elites=3, bosses=0:
+    // 3 * 0.2 = 0.6000000000000001, but 1.0 + 0.6000000000000001 = 1.6 exact -> 5 * 1.6 = 8.0.
+    // base = 5, reported = 8, extra = 3 (differs from ceil(5 * (3 * 0.2)) = 4).
+    let rbs_exact = rewards(4, 0, 3, 0, 1, 1, 0, 0, d0, miss, miss, d0);
+    assert_eq!(rbs_exact.rolls, 5);
+    assert_eq!(rbs_exact.base, 5);
+    assert_eq!(rbs_exact.reported, 8);
+    assert_eq!(rbs_exact.extra, 3);
+    assert_eq!(rbs_exact.signature, 4);
+
+    // Same with eligible=0 and signature=0: reported stays 8, extra=0, signature=0.
+    let rbs_flags_off = rewards(4, 0, 3, 0, 0, 0, 0, 0, d0, miss, miss, d0);
+    assert_eq!(rbs_flags_off.base, 5);
+    assert_eq!(rbs_flags_off.reported, 8);
+    assert_eq!(rbs_flags_off.extra, 0);
+    assert_eq!(rbs_flags_off.signature, 0);
+
+    // Both availability flags toggled independently: (sig=1, elig=0) and (sig=0, elig=1).
+    let sig_only = rewards(4, 3, 1, 1, 1, 0, 0, 0, d0, miss, miss, d0);
+    assert_eq!(sig_only.factor.to_bits(), 0x3ff6_0000_0000_0000); // 1.375
+    assert_eq!(sig_only.base, 7); // ceil(5 * 1.375) = ceil(6.875) = 7
+    assert_eq!(sig_only.reported, 11); // ceil(5 * 2.075) = ceil(10.375) = 11
+    assert_eq!(sig_only.extra, 0);
+    assert_eq!(sig_only.signature, 4); // 1 + 1 + 2*1
+
+    let elig_only = rewards(4, 3, 1, 1, 0, 1, 0, 0, d0, miss, miss, d0);
+    assert_eq!(elig_only.base, 7);
+    assert_eq!(elig_only.reported, 11);
+    assert_eq!(elig_only.extra, 4);
+    assert_eq!(elig_only.signature, 0);
+
+    // Fractional non-dyadic bonus ratio (rooms=3, bonus=1 -> factor = 1 + (1/3)*0.5):
+    // rolls=6 (hi_draw): 6 * factor = 7.0 -> base=7; with elites=1 -> comb=1.3666... -> 6*comb=8.2 -> reported=9, extra=2.
+    let non_dyadic = rewards(3, 1, 1, 0, 1, 1, 4, 0, hi_draw, miss, miss, d0);
+    assert_eq!(non_dyadic.tier, 2);
+    assert_eq!(non_dyadic.rolls, 6);
+    assert_eq!(non_dyadic.factor.to_bits(), 0x3ff2_aaaa_aaaa_aaab);
+    assert_eq!(non_dyadic.base, 7);
+    assert_eq!(non_dyadic.reported, 9);
+    assert_eq!(non_dyadic.extra, 2);
+    assert_eq!(non_dyadic.recipe.to_bits(), 0x3fa7_e4b1_7e4b_17e5);
+    assert_eq!(non_dyadic.advanced.to_bits(), 0x3fb7_e4b1_7e4b_17e5);
+
+    // Promoted ceilings and full auto-resolve: rooms=1_000_000, bonus=1_000_000, elites=1000, bosses=1000, rolls=9.
+    // factor = 1.5, promoted = 200 + 500 = 700, combined = 701.5.
+    // base = ceil(9 * 1.5) = ceil(13.5) = 14; reported = ceil(9 * 701.5) = ceil(6313.5) = 6314; extra = 6300.
+    // signature = 1 + 1000 + 2*1000 = 3001.
+    let ceiling = rewards(1_000_000, 1_000_000, 1000, 1000, 1, 1, 1000, 0, hi_draw, miss, miss, d0);
+    assert_eq!(ceiling.tier, 3);
+    assert_eq!(ceiling.rolls, 9);
+    assert_eq!(ceiling.factor.to_bits(), 0x3ff8_0000_0000_0000); // 1.5
+    assert_eq!(ceiling.base, 14);
+    assert_eq!(ceiling.reported, 6314);
+    assert_eq!(ceiling.extra, 6300);
+    assert_eq!(ceiling.signature, 3001);
+    assert_eq!(ceiling.recipe.to_bits(), 0x3fb7_0a3d_70a3_d70a); // 0.06 * 1.5
+    assert_eq!(ceiling.advanced.to_bits(), 0x3fc7_0a3d_70a3_d70a); // 0.12 * 1.5
+}
+
+#[test]
+fn rewards_thresholds_exclusivity_empty_all_known_and_selection_boundaries() {
+    let d0 = MaybeNan::new(0.0);
+    // rooms=4, bonus=4 -> tier=3, factor=1.5:
+    // adjusted recipe = 0x3fb7_0a3d_70a3_d70a, adjusted advanced = 0x3fc7_0a3d_70a3_d70a.
+    let rec_bits: u64 = 0x3fb7_0a3d_70a3_d70a;
+    let adv_bits: u64 = 0x3fc7_0a3d_70a3_d70a;
+
+    // 1. Recipe exact threshold: rec_bits - 1 passes and unlocks (skips advanced even when advanced_draw = 0.0).
+    let rec_hit = rewards(4, 4, 0, 0, 0, 0, 5, 2, d0, f(rec_bits - 1), d0, MaybeNan::new(0.5));
+    assert_eq!(rec_hit.passed, 1);
+    assert_eq!(rec_hit.unlocked, 1);
+    assert_eq!(rec_hit.grant, 1);
+    // Remaining unknown count = 5 - 2 = 3; offset(3, 0.5) = 1; picked = 1 + 2 + 1 = 4.
+    assert_eq!(rec_hit.picked, 4);
+    assert_eq!(rec_hit.trace, 123);
+
+    // 2. Recipe equal to threshold misses; advanced exact threshold (adv_bits - 1) hits -> grant 2.
+    let adv_hit = rewards(4, 4, 0, 0, 0, 0, 5, 2, d0, f(rec_bits), f(adv_bits - 1), f(0x3fe9_9999_9999_999a));
+    assert_eq!(adv_hit.passed, 0);
+    assert_eq!(adv_hit.unlocked, 0);
+    assert_eq!(adv_hit.grant, 2);
+    // Advanced picks from ALL 5 recipes: offset(5, 4/5) = 4 -> picked = 1 + 4 = 5.
+    assert_eq!(adv_hit.picked, 5);
+    assert_eq!(adv_hit.trace, 1245);
+
+    // 3. Recipe equal misses, advanced equal misses -> grant 0, picked 0, trace 124.
+    let both_miss = rewards(4, 4, 0, 0, 0, 0, 5, 2, d0, f(rec_bits), f(adv_bits), d0);
+    assert_eq!(both_miss.passed, 0);
+    assert_eq!(both_miss.unlocked, 0);
+    assert_eq!(both_miss.grant, 0);
+    assert_eq!(both_miss.picked, 0);
+    assert_eq!(both_miss.trace, 124);
+
+    // 4. All recipes known (count=5, known=5):
+    // Recipe passes (passed=1), cannot unlock (unlocked=0), falls through to advanced!
+    let all_known_adv_hit = rewards(4, 4, 0, 0, 0, 0, 5, 5, d0, f(rec_bits - 1), f(adv_bits - 1), f(0x3fc9_9999_9999_999a));
+    assert_eq!(all_known_adv_hit.passed, 1);
+    assert_eq!(all_known_adv_hit.unlocked, 0);
+    assert_eq!(all_known_adv_hit.grant, 2);
+    // Selects uniformly from all 5 recipes even though all 5 are known: offset(5, 1/5) = 1 -> picked = 2.
+    assert_eq!(all_known_adv_hit.picked, 2);
+    assert_eq!(all_known_adv_hit.trace, 1245);
+
+    let all_known_adv_miss = rewards(4, 4, 0, 0, 0, 0, 5, 5, d0, f(rec_bits - 1), f(adv_bits), d0);
+    assert_eq!(all_known_adv_miss.passed, 1);
+    assert_eq!(all_known_adv_miss.unlocked, 0);
+    assert_eq!(all_known_adv_miss.grant, 0);
+    assert_eq!(all_known_adv_miss.picked, 0);
+    assert_eq!(all_known_adv_miss.trace, 124);
+
+    // 5. Empty recipe list (count=0, known=0):
+    // Even if both recipe and advanced draws are 0.0, no candidates -> grant=0, picked=0, trace=124.
+    let empty_both_pass = rewards(4, 4, 0, 0, 0, 0, 0, 0, d0, d0, d0, d0);
+    assert_eq!(empty_both_pass.passed, 1);
+    assert_eq!(empty_both_pass.unlocked, 0);
+    assert_eq!(empty_both_pass.grant, 0);
+    assert_eq!(empty_both_pass.picked, 0);
+    assert_eq!(empty_both_pass.trace, 124);
+
+    let empty_adv_only = rewards(4, 4, 0, 0, 0, 0, 0, 0, d0, f(rec_bits), d0, d0);
+    assert_eq!(empty_adv_only.passed, 0);
+    assert_eq!(empty_adv_only.unlocked, 0);
+    assert_eq!(empty_adv_only.grant, 0);
+    assert_eq!(empty_adv_only.picked, 0);
+    assert_eq!(empty_adv_only.trace, 124);
+
+    // 6. Single-candidate selection (count=1, known=0 for unlock; count=1, known=1 for advanced):
+    let single_unlock = rewards(4, 4, 0, 0, 0, 0, 1, 0, d0, d0, d0, f(0x3fef_ffff_ffff_ffff));
+    assert_eq!(single_unlock.grant, 1);
+    assert_eq!(single_unlock.picked, 1);
+    assert_eq!(single_unlock.trace, 123);
+
+    let single_adv = rewards(4, 4, 0, 0, 0, 0, 1, 1, d0, d0, d0, f(0x3fef_ffff_ffff_ffff));
+    assert_eq!(single_adv.passed, 1);
+    assert_eq!(single_adv.unlocked, 0);
+    assert_eq!(single_adv.grant, 2);
+    assert_eq!(single_adv.picked, 1);
+    assert_eq!(single_adv.trace, 1245);
+
+    // 7. Many choices (count=1000) selection ULP boundaries for both unlock and advanced.
+    let u_below = rewards(4, 4, 0, 0, 0, 0, 1000, 0, d0, d0, f(adv_bits), f(0x3fef_f7ce_d916_872a));
+    assert_eq!(u_below.grant, 1);
+    assert_eq!(u_below.picked, 999);
+    let u_exact = rewards(4, 4, 0, 0, 0, 0, 1000, 0, d0, d0, f(adv_bits), f(0x3fef_f7ce_d916_872b));
+    assert_eq!(u_exact.grant, 1);
+    assert_eq!(u_exact.picked, 1000);
+
+    let a_below = rewards(4, 4, 0, 0, 0, 0, 1000, 500, d0, f(rec_bits), d0, f(0x3f50_624d_d2f1_a9fb));
+    assert_eq!(a_below.grant, 2);
+    assert_eq!(a_below.picked, 1);
+    let a_exact = rewards(4, 4, 0, 0, 0, 0, 1000, 500, d0, f(rec_bits), d0, f(0x3f50_624d_d2f1_a9fc));
+    assert_eq!(a_exact.grant, 2);
+    assert_eq!(a_exact.picked, 2);
+}
+
+#[test]
+fn coupled_consecutive_unlocks_and_rng_tape_consumption() {
+    // Trace digit count for each outcome:
+    // 123 (unlock, skips advanced) -> 3 callbacks consumed: material, recipe, choice
+    // 124 (no grant)               -> 3 callbacks consumed: material, recipe, advanced
+    // 1245 (advanced item)         -> 4 callbacks consumed: material, recipe, advanced, choice
+    let unused = MaybeNan::new(0.0); // sentinel for draws that must NOT be consumed
+
+    // 5 consecutive chests over a zone with count=3 recipes, starting at known=0.
+    // rooms=4, bonus=2 -> tier=3, factor=1.25 -> recipe=0.075, advanced=0.15.
+    // Tape of 16 draws consumed sequentially without wasting skipped draws:
+    let tape: [MaybeNan<f64>; 16] = [
+        // Chest 1 (known=0, unlock #1 -> trace 123, consumes 3 draws: [0..3], skips advanced):
+        MaybeNan::new(0.0),  // 0: material -> 5 rolls
+        MaybeNan::new(0.05), // 1: recipe (< 0.075) -> pass, unlock!
+        MaybeNan::new(0.0),  // 2: choice among 3 unknown -> offset 0 -> picked = 1 + 0 + 0 = 1
+        // Chest 2 (known=1, recipe miss, advanced hit -> trace 1245, consumes 4 draws: [3..7]):
+        MaybeNan::new(0.5),  // 3: material -> 7 rolls
+        MaybeNan::new(0.10), // 4: recipe (>= 0.075) -> miss
+        MaybeNan::new(0.10), // 5: advanced (< 0.15) -> pass!
+        f(0x3fd5_5555_5555_5555), // 6: choice among all 3 (1/3) -> offset 1 -> picked = 2
+        // Chest 3 (known=1, unlock #2 -> trace 123, consumes 3 draws: [7..10], skips advanced):
+        MaybeNan::new(0.8),  // 7: material -> 9 rolls
+        MaybeNan::new(0.01), // 8: recipe (< 0.075) -> pass, unlock!
+        MaybeNan::new(0.5),  // 9: choice among 2 unknown -> offset 1 -> picked = 1 + 1 + 1 = 3
+        // Chest 4 (known=2, unlock #3 -> trace 123, consumes 3 draws: [10..13], single unknown):
+        MaybeNan::new(0.2),  // 10: material -> 6 rolls
+        MaybeNan::new(0.07), // 11: recipe (< 0.075) -> pass, unlock!
+        MaybeNan::new(0.9),  // 12: choice among 1 unknown -> offset 0 -> picked = 1 + 2 + 0 = 3
+        // Chest 5 (known=3 == count, recipe passes but cannot unlock, advanced misses -> trace 124, consumes 3 draws: [13..16]):
+        MaybeNan::new(0.4),  // 13: material -> 7 rolls
+        MaybeNan::new(0.01), // 14: recipe (< 0.075) -> pass, unlocked=0 (all known)
+        MaybeNan::new(0.20), // 15: advanced (>= 0.15) -> miss -> grant=0, picked=0
+    ];
+
+    let count: u32 = 3;
+    let mut known: u32 = 0;
+    let mut cursor: usize = 0;
+
+    // Chest 1: unlocks first recipe; advanced_draw=unused(0.0) proves advanced is skipped.
+    let c1: Reward = rewards(4, 2, 1, 0, 1, 1, count, known, tape[cursor], tape[cursor + 1], unused, tape[cursor + 2]);
+    assert_eq!(c1.rolls, 5);
+    assert_eq!(c1.passed, 1);
+    assert_eq!(c1.unlocked, 1);
+    assert_eq!(c1.grant, 1);
+    assert_eq!(c1.picked, 1);
+    assert_eq!(c1.trace, 123);
+    known += c1.unlocked;
+    cursor += 3;
+    assert_eq!((known, cursor), (1, 3));
+
+    // Chest 2: recipe miss, advanced hit; known stays 1, 4 draws consumed.
+    let c2: Reward = rewards(4, 2, 0, 1, 0, 1, count, known, tape[cursor], tape[cursor + 1], tape[cursor + 2], tape[cursor + 3]);
+    assert_eq!(c2.rolls, 7);
+    assert_eq!(c2.passed, 0);
+    assert_eq!(c2.unlocked, 0);
+    assert_eq!(c2.grant, 2);
+    assert_eq!(c2.picked, 2);
+    assert_eq!(c2.trace, 1245);
+    known += c2.unlocked;
+    cursor += 4;
+    assert_eq!((known, cursor), (1, 7));
+
+    // Chest 3: known=1 prefix shifts unlock pick into 2..=3; skips advanced.
+    let c3: Reward = rewards(4, 2, 0, 0, 0, 0, count, known, tape[cursor], tape[cursor + 1], unused, tape[cursor + 2]);
+    assert_eq!(c3.rolls, 9);
+    assert_eq!(c3.passed, 1);
+    assert_eq!(c3.unlocked, 1);
+    assert_eq!(c3.grant, 1);
+    assert_eq!(c3.picked, 3);
+    assert_eq!(c3.trace, 123);
+    known += c3.unlocked;
+    cursor += 3;
+    assert_eq!((known, cursor), (2, 10));
+
+    // Chest 4: known=2 leaves 1 unknown recipe -> picked = 3, known becomes 3 (all known).
+    let c4: Reward = rewards(4, 2, 0, 0, 0, 0, count, known, tape[cursor], tape[cursor + 1], unused, tape[cursor + 2]);
+    assert_eq!(c4.rolls, 6);
+    assert_eq!(c4.passed, 1);
+    assert_eq!(c4.unlocked, 1);
+    assert_eq!(c4.grant, 1);
+    assert_eq!(c4.picked, 3);
+    assert_eq!(c4.trace, 123);
+    known += c4.unlocked;
+    cursor += 3;
+    assert_eq!((known, cursor), (3, 13));
+
+    // Chest 5: all known (known == count == 3), recipe passes but unlocked=0, advanced runs and misses.
+    let c5: Reward = rewards(4, 2, 0, 0, 0, 0, count, known, tape[cursor], tape[cursor + 1], tape[cursor + 2], unused);
+    assert_eq!(c5.rolls, 7);
+    assert_eq!(c5.passed, 1);
+    assert_eq!(c5.unlocked, 0);
+    assert_eq!(c5.grant, 0);
+    assert_eq!(c5.picked, 0);
+    assert_eq!(c5.trace, 124);
+    known += c5.unlocked;
+    cursor += 3;
+    assert_eq!((known, cursor), (3, 16));
+
+    // Chest 6 (reusing all-known state): recipe passes, unlocked=0, advanced passes -> picks from all 3 recipes.
+    let c6: Reward = rewards(4, 2, 0, 0, 0, 0, count, known, MaybeNan::new(0.0), MaybeNan::new(0.01), MaybeNan::new(0.10), f(0x3fe5_5555_5555_5555));
+    assert_eq!(c6.passed, 1);
+    assert_eq!(c6.unlocked, 0);
+    assert_eq!(c6.grant, 2);
+    assert_eq!(c6.picked, 3);
+    assert_eq!(c6.trace, 1245);
+}
