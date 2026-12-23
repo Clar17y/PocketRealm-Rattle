@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "time": 200000,
+    "rate": 300000,
+    "valid": 100000
+  },
+  "mismatches": 0,
+  "truncating_elapsed": 89966,
+  "adding_half": 1,
+  "exact_product": 54824,
+  "examples": {
+    "add_half": {
+      "id": 1,
+      "rate": 0.004999999999999999,
+      "game": 0,
+      "other": 1
+    },
+    "unrounded_product": {
+      "id": 5,
+      "rate": 0.015,
+      "game": 2,
+      "other": 1
+    }
+  }
+}
