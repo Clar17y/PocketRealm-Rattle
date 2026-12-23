@@ -58,13 +58,13 @@ def ready(pipe):
 
 
 @contextmanager
-def server(binary, assets, directory, epoch):
+def instance(binary, assets, directory, epoch):
     proc = subprocess.Popen(
         [binary, directory, assets, "0", str(epoch)], cwd=directory, env={},
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
     try:
-        yield ready(proc.stdout)
+        yield ready(proc.stdout), proc.pid
     finally:
         proc.stdout.close()
         proc.terminate()
@@ -73,6 +73,12 @@ def server(binary, assets, directory, epoch):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=2)
+
+
+@contextmanager
+def server(binary, assets, directory, epoch):
+    with instance(binary, assets, directory, epoch) as (port, _):
+        yield port
 
 
 def request(port, path, form=None):
