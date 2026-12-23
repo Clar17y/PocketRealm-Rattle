@@ -1,0 +1,490 @@
+use core::num::MaybeNan;
+use super::{Admission, Settlement, admit, color, settle, spin, validate};
+
+fn f(bits: u64) -> MaybeNan<f64> {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn assert_spin_boundary(slot: u32, below_bits: u64, at_bits: u64)
+    requires { (1 ≤ slot) × (slot ≤ 36) }
+    requires { below_bits ≤ 4607182418800017407 }
+{
+    assert_eq!(below_bits + 1, at_bits);
+    assert_eq!(spin(f(below_bits)), slot - 1);
+    assert_eq!(spin(f(at_bits)), slot);
+}
+
+fn assert_settlement(s: &Settlement, reason: u32, slot_color: u32, won: u32, payout: u32) {
+    assert_eq!(s.reason, reason);
+    assert_eq!(s.color, slot_color);
+    assert_eq!(s.won, won);
+    assert_eq!(s.payout, payout);
+}
+
+fn assert_admission(a: &Admission, reason: u32, balance: u32) {
+    assert_eq!(a.reason, reason);
+    assert_eq!(a.balance, balance);
+}
+
+fn assert_valid_split(x: u32, y: u32)
+    requires { x ≤ 37 }
+    requires { y ≤ 37 }
+{
+    assert_eq!(validate(1, 50, 1, 1, x, y, 0, 0), 0);
+    assert_eq!(validate(1, 50, 1, 1, y, x, 0, 0), 0);
+}
+
+fn assert_invalid_split(x: u32, y: u32)
+    requires { x ≤ 37 }
+    requires { y ≤ 37 }
+{
+    assert_eq!(validate(1, 50, 1, 1, x, y, 0, 0), 5);
+    assert_eq!(validate(1, 50, 1, 1, y, x, 0, 0), 5);
+}
+
+fn assert_corner_all_24_perms(a: u32, b: u32, c: u32, d: u32, expected: u32)
+    requires { a ≤ 37 }
+    requires { b ≤ 37 }
+    requires { c ≤ 37 }
+    requires { d ≤ 37 }
+{
+    assert_eq!(validate(8, 25, 1, 1, a, b, c, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, a, b, d, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, a, c, b, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, a, c, d, b), expected);
+    assert_eq!(validate(8, 25, 1, 1, a, d, b, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, a, d, c, b), expected);
+
+    assert_eq!(validate(8, 25, 1, 1, b, a, c, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, b, a, d, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, b, c, a, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, b, c, d, a), expected);
+    assert_eq!(validate(8, 25, 1, 1, b, d, a, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, b, d, c, a), expected);
+
+    assert_eq!(validate(8, 25, 1, 1, c, a, b, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, c, a, d, b), expected);
+    assert_eq!(validate(8, 25, 1, 1, c, b, a, d), expected);
+    assert_eq!(validate(8, 25, 1, 1, c, b, d, a), expected);
+    assert_eq!(validate(8, 25, 1, 1, c, d, a, b), expected);
+    assert_eq!(validate(8, 25, 1, 1, c, d, b, a), expected);
+
+    assert_eq!(validate(8, 25, 1, 1, d, a, b, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, d, a, c, b), expected);
+    assert_eq!(validate(8, 25, 1, 1, d, b, a, c), expected);
+    assert_eq!(validate(8, 25, 1, 1, d, b, c, a), expected);
+    assert_eq!(validate(8, 25, 1, 1, d, c, a, b), expected);
+    assert_eq!(validate(8, 25, 1, 1, d, c, b, a), expected);
+}
+
+#[test]
+fn spin_all_slot_boundaries_and_extremes() {
+    // Lower and upper unit-interval endpoints with explicit bounded IEEE-754 bit patterns.
+    assert_eq!(spin(f(0x0000_0000_0000_0000u64)), 0); // +0.0
+    assert_eq!(spin(f(0x8000_0000_0000_0000u64)), 0); // -0.0
+    assert_eq!(spin(f(0x0000_0000_0000_0001u64)), 0); // smallest positive subnormal
+    assert_eq!(spin(f(0x3fef_ffff_ffff_ffffu64)), 36); // largest f64 < 1.0
+    assert_eq!(spin(f(0x3ff0_0000_0000_0000u64)), 37); // exact 1.0
+    assert_eq!(0x3ff0_0000_0000_0000u64 - 1u64, 0x3fef_ffff_ffff_ffffu64);
+
+    // Exact adjacent binary64 ULP transitions for all 36 slot boundaries (0->1 through 35->36).
+    assert_spin_boundary(1, 0x3f9b_acf9_14c1_bacfu64, 0x3f9b_acf9_14c1_bad0u64);
+    assert_spin_boundary(2, 0x3fab_acf9_14c1_bacfu64, 0x3fab_acf9_14c1_bad0u64);
+    assert_spin_boundary(3, 0x3fb4_c1ba_cf91_4c1bu64, 0x3fb4_c1ba_cf91_4c1cu64);
+    assert_spin_boundary(4, 0x3fbb_acf9_14c1_bacfu64, 0x3fbb_acf9_14c1_bad0u64);
+    assert_spin_boundary(5, 0x3fc1_4c1b_acf9_14c1u64, 0x3fc1_4c1b_acf9_14c2u64);
+    assert_spin_boundary(6, 0x3fc4_c1ba_cf91_4c1bu64, 0x3fc4_c1ba_cf91_4c1cu64);
+    assert_spin_boundary(7, 0x3fc8_3759_f229_8375u64, 0x3fc8_3759_f229_8376u64);
+    assert_spin_boundary(8, 0x3fcb_acf9_14c1_bacfu64, 0x3fcb_acf9_14c1_bad0u64);
+    assert_spin_boundary(9, 0x3fcf_2298_3759_f228u64, 0x3fcf_2298_3759_f229u64);
+    assert_spin_boundary(10, 0x3fd1_4c1b_acf9_14c1u64, 0x3fd1_4c1b_acf9_14c2u64);
+    assert_spin_boundary(11, 0x3fd3_06eb_3e45_306eu64, 0x3fd3_06eb_3e45_306fu64);
+    assert_spin_boundary(12, 0x3fd4_c1ba_cf91_4c1bu64, 0x3fd4_c1ba_cf91_4c1cu64);
+    assert_spin_boundary(13, 0x3fd6_7c8a_60dd_67c8u64, 0x3fd6_7c8a_60dd_67c9u64);
+    assert_spin_boundary(14, 0x3fd8_3759_f229_8375u64, 0x3fd8_3759_f229_8376u64);
+    assert_spin_boundary(15, 0x3fd9_f229_8375_9f22u64, 0x3fd9_f229_8375_9f23u64);
+    assert_spin_boundary(16, 0x3fdb_acf9_14c1_bacfu64, 0x3fdb_acf9_14c1_bad0u64);
+    assert_spin_boundary(17, 0x3fdd_67c8_a60d_d67bu64, 0x3fdd_67c8_a60d_d67cu64);
+    assert_spin_boundary(18, 0x3fdf_2298_3759_f228u64, 0x3fdf_2298_3759_f229u64);
+    assert_spin_boundary(19, 0x3fe0_6eb3_e453_06eau64, 0x3fe0_6eb3_e453_06ebu64);
+    assert_spin_boundary(20, 0x3fe1_4c1b_acf9_14c1u64, 0x3fe1_4c1b_acf9_14c2u64);
+    assert_spin_boundary(21, 0x3fe2_2983_759f_2297u64, 0x3fe2_2983_759f_2298u64);
+    assert_spin_boundary(22, 0x3fe3_06eb_3e45_306eu64, 0x3fe3_06eb_3e45_306fu64);
+    assert_spin_boundary(23, 0x3fe3_e453_06eb_3e44u64, 0x3fe3_e453_06eb_3e45u64);
+    assert_spin_boundary(24, 0x3fe4_c1ba_cf91_4c1bu64, 0x3fe4_c1ba_cf91_4c1cu64);
+    assert_spin_boundary(25, 0x3fe5_9f22_9837_59f1u64, 0x3fe5_9f22_9837_59f2u64);
+    assert_spin_boundary(26, 0x3fe6_7c8a_60dd_67c8u64, 0x3fe6_7c8a_60dd_67c9u64);
+    assert_spin_boundary(27, 0x3fe7_59f2_2983_759eu64, 0x3fe7_59f2_2983_759fu64);
+    assert_spin_boundary(28, 0x3fe8_3759_f229_8375u64, 0x3fe8_3759_f229_8376u64);
+    assert_spin_boundary(29, 0x3fe9_14c1_bacf_914bu64, 0x3fe9_14c1_bacf_914cu64);
+    assert_spin_boundary(30, 0x3fe9_f229_8375_9f22u64, 0x3fe9_f229_8375_9f23u64);
+    assert_spin_boundary(31, 0x3fea_cf91_4c1b_acf8u64, 0x3fea_cf91_4c1b_acf9u64);
+    assert_spin_boundary(32, 0x3feb_acf9_14c1_bacfu64, 0x3feb_acf9_14c1_bad0u64);
+    assert_spin_boundary(33, 0x3fec_8a60_dd67_c8a5u64, 0x3fec_8a60_dd67_c8a6u64);
+    assert_spin_boundary(34, 0x3fed_67c8_a60d_d67bu64, 0x3fed_67c8_a60d_d67cu64);
+    assert_spin_boundary(35, 0x3fee_4530_6eb3_e452u64, 0x3fee_4530_6eb3_e453u64);
+    assert_spin_boundary(36, 0x3fef_2298_3759_f228u64, 0x3fef_2298_3759_f229u64);
+}
+
+#[test]
+fn color_all_thirty_seven_slots() {
+    // Green: 0
+    assert_eq!(color(0), 0);
+
+    // 1..=10: odd red (1), even black (2)
+    assert_eq!(color(1), 1);
+    assert_eq!(color(2), 2);
+    assert_eq!(color(3), 1);
+    assert_eq!(color(4), 2);
+    assert_eq!(color(5), 1);
+    assert_eq!(color(6), 2);
+    assert_eq!(color(7), 1);
+    assert_eq!(color(8), 2);
+    assert_eq!(color(9), 1);
+    assert_eq!(color(10), 2);
+
+    // 11..=18: odd black (2), even red (1)
+    assert_eq!(color(11), 2);
+    assert_eq!(color(12), 1);
+    assert_eq!(color(13), 2);
+    assert_eq!(color(14), 1);
+    assert_eq!(color(15), 2);
+    assert_eq!(color(16), 1);
+    assert_eq!(color(17), 2);
+    assert_eq!(color(18), 1);
+
+    // 19..=28: odd red (1), even black (2)
+    assert_eq!(color(19), 1);
+    assert_eq!(color(20), 2);
+    assert_eq!(color(21), 1);
+    assert_eq!(color(22), 2);
+    assert_eq!(color(23), 1);
+    assert_eq!(color(24), 2);
+    assert_eq!(color(25), 1);
+    assert_eq!(color(26), 2);
+    assert_eq!(color(27), 1);
+    assert_eq!(color(28), 2);
+
+    // 29..=36: odd black (2), even red (1)
+    assert_eq!(color(29), 2);
+    assert_eq!(color(30), 1);
+    assert_eq!(color(31), 2);
+    assert_eq!(color(32), 1);
+    assert_eq!(color(33), 2);
+    assert_eq!(color(34), 1);
+    assert_eq!(color(35), 2);
+    assert_eq!(color(36), 1);
+}
+
+#[test]
+fn validate_amount_precedence_and_simple_kinds() {
+    // Non-integer flag (integer=0) returns 1 ahead of amount=1001, bad shape, unknown kind.
+    assert_eq!(validate(9, 1001, 0, 0, 37, 37, 37, 37), 1);
+    assert_eq!(validate(0, 50, 0, 1, 0, 0, 0, 0), 1);
+    assert_eq!(validate(1, 1001, 0, 0, 0, 0, 0, 0), 1);
+
+    // Zero amount returns 1 ahead of value errors and unknown kind.
+    assert_eq!(validate(9, 0, 1, 0, 37, 37, 37, 37), 1);
+    assert_eq!(validate(0, 0, 1, 1, 37, 0, 0, 0), 1);
+    assert_eq!(validate(8, 0, 1, 0, 0, 0, 0, 0), 1);
+
+    // Amount 1001 returns 2 ahead of value errors and unknown kind.
+    assert_eq!(validate(9, 1001, 1, 0, 37, 37, 37, 37), 2);
+    assert_eq!(validate(0, 1001, 1, 1, 37, 0, 0, 0), 2);
+    assert_eq!(validate(6, 1001, 1, 0, 0, 0, 0, 0), 2);
+
+    // Inclusive amount limits 1 and 1000 pass straight bets 0..=36 and reject 37 with 3.
+    assert_eq!(validate(0, 1, 1, 0, 0, 0, 0, 0), 0);
+    assert_eq!(validate(0, 1000, 1, 0, 36, 0, 0, 0), 0);
+    assert_eq!(validate(0, 1, 1, 1, 37, 0, 0, 0), 3);
+    assert_eq!(validate(0, 1000, 1, 1, 37, 0, 0, 0), 3);
+
+    // Red (2), Black (3), Odd (4), Even (5) ignore shape and positions.
+    assert_eq!(validate(2, 1, 1, 0, 37, 37, 37, 37), 0);
+    assert_eq!(validate(3, 1000, 1, 0, 37, 37, 37, 37), 0);
+    assert_eq!(validate(4, 50, 1, 0, 0, 37, 37, 37), 0);
+    assert_eq!(validate(5, 50, 1, 0, 37, 0, 37, 37), 0);
+
+    // Dozen (6): 1, 2, 3 valid; 0, 4, 37 -> 6.
+    assert_eq!(validate(6, 10, 1, 0, 1, 0, 0, 0), 0);
+    assert_eq!(validate(6, 10, 1, 0, 2, 0, 0, 0), 0);
+    assert_eq!(validate(6, 10, 1, 0, 3, 0, 0, 0), 0);
+    assert_eq!(validate(6, 10, 1, 1, 0, 0, 0, 0), 6);
+    assert_eq!(validate(6, 10, 1, 1, 4, 0, 0, 0), 6);
+    assert_eq!(validate(6, 10, 1, 1, 37, 0, 0, 0), 6);
+
+    // Column (7): 1, 2, 3 valid; 0, 4, 37 -> 7.
+    assert_eq!(validate(7, 10, 1, 0, 1, 0, 0, 0), 0);
+    assert_eq!(validate(7, 10, 1, 0, 2, 0, 0, 0), 0);
+    assert_eq!(validate(7, 10, 1, 0, 3, 0, 0, 0), 0);
+    assert_eq!(validate(7, 10, 1, 1, 0, 0, 0, 0), 7);
+    assert_eq!(validate(7, 10, 1, 1, 4, 0, 0, 0), 7);
+    assert_eq!(validate(7, 10, 1, 1, 37, 0, 0, 0), 7);
+
+    // Unknown (9): valid amount -> 10.
+    assert_eq!(validate(9, 1, 1, 1, 0, 0, 0, 0), 10);
+    assert_eq!(validate(9, 1000, 1, 0, 1, 2, 4, 5), 10);
+}
+
+#[test]
+fn validate_splits_canonical_swapped_and_invalid() {
+    // Malformed shape=0 returns 4 even for adjacent pairs or out-of-range pairs.
+    assert_eq!(validate(1, 50, 1, 0, 1, 2, 0, 0), 4);
+    assert_eq!(validate(1, 50, 1, 0, 0, 37, 0, 0), 4);
+
+    // Zero-neighbor splits (both orders).
+    assert_valid_split(0, 1);
+    assert_valid_split(0, 2);
+    assert_valid_split(0, 3);
+
+    // Every horizontal split across all 12 rows (both orders).
+    assert_valid_split(1, 2);
+    assert_valid_split(2, 3);
+    assert_valid_split(4, 5);
+    assert_valid_split(5, 6);
+    assert_valid_split(7, 8);
+    assert_valid_split(8, 9);
+    assert_valid_split(10, 11);
+    assert_valid_split(11, 12);
+    assert_valid_split(13, 14);
+    assert_valid_split(14, 15);
+    assert_valid_split(16, 17);
+    assert_valid_split(17, 18);
+    assert_valid_split(19, 20);
+    assert_valid_split(20, 21);
+    assert_valid_split(22, 23);
+    assert_valid_split(23, 24);
+    assert_valid_split(25, 26);
+    assert_valid_split(26, 27);
+    assert_valid_split(28, 29);
+    assert_valid_split(29, 30);
+    assert_valid_split(31, 32);
+    assert_valid_split(32, 33);
+    assert_valid_split(34, 35);
+    assert_valid_split(35, 36);
+
+    // All 33 vertical splits across rows 1..=11 (both orders).
+    let mut k: u32 = 1;
+    while k <= 33 {
+        assert_valid_split(k, k + 3);
+        k = k + 1;
+    }
+
+    // Row breaks (3k, 3k+1) are not horizontal neighbors.
+    assert_invalid_split(3, 4);
+    assert_invalid_split(6, 7);
+    assert_invalid_split(9, 10);
+    assert_invalid_split(12, 13);
+    assert_invalid_split(15, 16);
+    assert_invalid_split(18, 19);
+    assert_invalid_split(21, 22);
+    assert_invalid_split(24, 25);
+    assert_invalid_split(27, 28);
+    assert_invalid_split(30, 31);
+    assert_invalid_split(33, 34);
+
+    // Ties (duplicates), zero non-neighbors, diagonals, and sentinel 37.
+    assert_invalid_split(0, 0);
+    assert_invalid_split(0, 4);
+    assert_invalid_split(0, 36);
+    assert_invalid_split(0, 37);
+    assert_invalid_split(1, 1);
+    assert_invalid_split(18, 18);
+    assert_invalid_split(36, 36);
+    assert_invalid_split(1, 3);
+    assert_invalid_split(1, 5);
+    assert_invalid_split(2, 4);
+    assert_invalid_split(34, 37);
+    assert_invalid_split(36, 37);
+    assert_invalid_split(37, 37);
+}
+
+#[test]
+fn validate_corners_canonical_permutations_and_invalid() {
+    // Malformed shape=0 returns 8 ahead of wrong-shape check.
+    assert_eq!(validate(8, 25, 1, 0, 1, 2, 4, 5), 8);
+    assert_eq!(validate(8, 25, 1, 0, 0, 0, 0, 37), 8);
+
+    // All 22 canonical valid corners and all 10 row-break corners across all 24 permutations.
+    let mut n: u32 = 1;
+    while n <= 32 {
+        if n % 3 == 0 {
+            assert_corner_all_24_perms(n, n + 1, n + 3, n + 4, 9);
+        } else {
+            assert_corner_all_24_perms(n, n + 1, n + 3, n + 4, 0);
+        }
+        n = n + 1;
+    }
+
+    // Invalid corners: zero included, duplicates, wrong offsets, out-of-range 37.
+    assert_corner_all_24_perms(0, 1, 3, 4, 9);
+    assert_eq!(validate(8, 25, 1, 1, 1, 1, 4, 5), 9);
+    assert_eq!(validate(8, 25, 1, 1, 1, 2, 4, 6), 9);
+    assert_eq!(validate(8, 25, 1, 1, 1, 2, 5, 6), 9);
+    assert_eq!(validate(8, 25, 1, 1, 1, 3, 4, 5), 9);
+    assert_eq!(validate(8, 25, 1, 1, 32, 33, 35, 37), 9);
+    assert_eq!(validate(8, 25, 1, 1, 33, 34, 36, 37), 9);
+    assert_eq!(validate(8, 25, 1, 1, 37, 37, 37, 37), 9);
+}
+
+#[test]
+fn settle_all_categories_zero_slot_and_boundaries() {
+    // Straight (kind 0, x36): zero wins on 0, max stake 1000 -> 36000; miss pays 0.
+    assert_settlement(&settle(0, 1000, 1, 0, 0, 0, 0, 0, 0), 0, 0, 1, 36000);
+    assert_settlement(&settle(0, 1000, 1, 0, 0, 0, 0, 0, 1), 0, 1, 0, 0);
+    assert_settlement(&settle(0, 1000, 1, 0, 36, 0, 0, 0, 36), 0, 1, 1, 36000);
+
+    // Split (kind 1, x18): swapped zero-split wins on 0 and 3, loses on 2.
+    assert_settlement(&settle(1, 1000, 1, 1, 3, 0, 0, 0, 0), 0, 0, 1, 18000);
+    assert_settlement(&settle(1, 1000, 1, 1, 3, 0, 0, 0, 3), 0, 1, 1, 18000);
+    assert_settlement(&settle(1, 1000, 1, 1, 3, 0, 0, 0, 2), 0, 2, 0, 0);
+
+    // Red (kind 2, x2) and Black (kind 3, x2): zero always loses; check range transitions.
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(3, 1000, 1, 0, 0, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 10), 0, 2, 0, 0);
+    assert_settlement(&settle(3, 1000, 1, 0, 0, 0, 0, 0, 10), 0, 2, 1, 2000);
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 11), 0, 2, 0, 0);
+    assert_settlement(&settle(3, 1000, 1, 0, 0, 0, 0, 0, 11), 0, 2, 1, 2000);
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 18), 0, 1, 1, 2000);
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 19), 0, 1, 1, 2000);
+    assert_settlement(&settle(3, 1000, 1, 0, 0, 0, 0, 0, 28), 0, 2, 1, 2000);
+    assert_settlement(&settle(3, 1000, 1, 0, 0, 0, 0, 0, 29), 0, 2, 1, 2000);
+    assert_settlement(&settle(2, 1000, 1, 0, 0, 0, 0, 0, 36), 0, 1, 1, 2000);
+
+    // Odd (kind 4, x2) and Even (kind 5, x2): zero loses both.
+    assert_settlement(&settle(4, 250, 1, 0, 0, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(5, 250, 1, 0, 0, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(4, 250, 1, 0, 0, 0, 0, 0, 1), 0, 1, 1, 500);
+    assert_settlement(&settle(5, 250, 1, 0, 0, 0, 0, 0, 1), 0, 1, 0, 0);
+    assert_settlement(&settle(4, 250, 1, 0, 0, 0, 0, 0, 36), 0, 1, 0, 0);
+    assert_settlement(&settle(5, 250, 1, 0, 0, 0, 0, 0, 36), 0, 1, 1, 500);
+
+    // Dozen (kind 6, x3): 1..=12, 13..=24, 25..=36; zero always loses.
+    assert_settlement(&settle(6, 1000, 1, 0, 1, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(6, 1000, 1, 0, 1, 0, 0, 0, 1), 0, 1, 1, 3000);
+    assert_settlement(&settle(6, 1000, 1, 0, 1, 0, 0, 0, 12), 0, 1, 1, 3000);
+    assert_settlement(&settle(6, 1000, 1, 0, 1, 0, 0, 0, 13), 0, 2, 0, 0);
+    assert_settlement(&settle(6, 1000, 1, 0, 2, 0, 0, 0, 13), 0, 2, 1, 3000);
+    assert_settlement(&settle(6, 1000, 1, 0, 2, 0, 0, 0, 24), 0, 2, 1, 3000);
+    assert_settlement(&settle(6, 1000, 1, 0, 2, 0, 0, 0, 25), 0, 1, 0, 0);
+    assert_settlement(&settle(6, 1000, 1, 0, 3, 0, 0, 0, 25), 0, 1, 1, 3000);
+    assert_settlement(&settle(6, 1000, 1, 0, 3, 0, 0, 0, 36), 0, 1, 1, 3000);
+
+    // Column (kind 7, x3): col1 (1,4..34), col2 (2,5..35), col3 (3,6..36); zero loses.
+    assert_settlement(&settle(7, 1000, 1, 0, 1, 0, 0, 0, 0), 0, 0, 0, 0);
+    assert_settlement(&settle(7, 1000, 1, 0, 1, 0, 0, 0, 1), 0, 1, 1, 3000);
+    assert_settlement(&settle(7, 1000, 1, 0, 1, 0, 0, 0, 34), 0, 1, 1, 3000);
+    assert_settlement(&settle(7, 1000, 1, 0, 1, 0, 0, 0, 35), 0, 2, 0, 0);
+    assert_settlement(&settle(7, 1000, 1, 0, 2, 0, 0, 0, 2), 0, 2, 1, 3000);
+    assert_settlement(&settle(7, 1000, 1, 0, 2, 0, 0, 0, 35), 0, 2, 1, 3000);
+    assert_settlement(&settle(7, 1000, 1, 0, 3, 0, 0, 0, 3), 0, 1, 1, 3000);
+    assert_settlement(&settle(7, 1000, 1, 0, 3, 0, 0, 0, 36), 0, 1, 1, 3000);
+
+    // Corner (kind 8, x9): shuffled order wins on all 4 positions and loses on neighbors/zero.
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 32), 0, 1, 1, 9000);
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 33), 0, 2, 1, 9000);
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 35), 0, 2, 1, 9000);
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 36), 0, 1, 1, 9000);
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 34), 0, 1, 0, 0);
+    assert_settlement(&settle(8, 1000, 1, 1, 36, 33, 35, 32, 0), 0, 0, 0, 0);
+
+    // Invalid bets always yield won=0 and payout=0 even when the slot would match.
+    assert_settlement(&settle(0, 1001, 1, 0, 17, 0, 0, 0, 17), 2, 2, 0, 0);
+    assert_settlement(&settle(1, 100, 1, 0, 1, 2, 0, 0, 1), 4, 1, 0, 0);
+    assert_settlement(&settle(1, 100, 1, 1, 3, 4, 0, 0, 3), 5, 1, 0, 0);
+    assert_settlement(&settle(8, 100, 1, 1, 3, 4, 6, 7, 3), 9, 1, 0, 0);
+    assert_settlement(&settle(9, 100, 1, 1, 0, 0, 0, 0, 0), 10, 0, 0, 0);
+}
+
+#[test]
+fn admit_gate_precedence_and_limits() {
+    // Validation error (1..=10) takes precedence over closed window, insufficient gold, and 12-wager limit.
+    assert_admission(&admit(1, 50000, 0, 1001, 12), 1, 0);
+    assert_admission(&admit(10, 99999, 0, 500, 99), 10, 0);
+
+    // Closed window (elapsed >= 50000 -> 11) beats insufficient balance and count limit.
+    assert_admission(&admit(0, 50000, 0, 500, 12), 11, 0);
+    assert_admission(&admit(0, 4294967295, 100, 100, 0), 11, 100);
+
+    // Insufficient balance (balance < amount -> 12) beats 12-wager limit.
+    assert_admission(&admit(0, 49999, 99, 100, 12), 12, 99);
+    assert_admission(&admit(0, 0, 0, 1, 12), 12, 0);
+
+    // Wager count limit (count >= 12 -> 13) applies when balance suffices and window is open.
+    assert_admission(&admit(0, 49999, 100, 100, 12), 13, 100);
+    assert_admission(&admit(0, 0, 1_000_000_000, 1000, 4294967295), 13, 1_000_000_000);
+
+    // Accepted at inclusive boundaries: elapsed=49999, balance==amount (drains to 0), count=11.
+    assert_admission(&admit(0, 49999, 1000, 1000, 11), 0, 0);
+    assert_admission(&admit(0, 0, 1_000_000_000, 1, 0), 0, 999_999_999);
+    assert_admission(&admit(0, 0, 4294967295, 1000, 0), 0, 4294966295);
+}
+
+#[test]
+fn coupled_round_admission_spin_and_settlement() {
+    let mut balance: u32 = 1250;
+    let mut count: u32 = 0;
+
+    // 1. Accepted swapped split (3, 0) for 100 gold.
+    let r1 = validate(1, 100, 1, 1, 3, 0, 0, 0);
+    assert_eq!(r1, 0);
+    let a1 = admit(r1, 1000, balance, 100, count);
+    assert_admission(&a1, 0, 1150);
+    balance = a1.balance;
+    count = count + 1;
+
+    // 2. Denied invalid corner (row break 3, 4, 6, 7): balance and count unchanged.
+    let r2 = validate(8, 200, 1, 1, 7, 3, 6, 4);
+    assert_eq!(r2, 9);
+    let a2 = admit(r2, 2000, balance, 200, count);
+    assert_admission(&a2, 9, 1150);
+    assert_eq!(a2.balance, balance);
+
+    // 3. Accepted shuffled corner (5, 1, 4, 2) for 50 gold.
+    let r3 = validate(8, 50, 1, 1, 5, 1, 4, 2);
+    assert_eq!(r3, 0);
+    let a3 = admit(r3, 3000, balance, 50, count);
+    assert_admission(&a3, 0, 1100);
+    balance = a3.balance;
+    count = count + 1;
+
+    // 4. Fill remaining 10 slots of the 12-wager round (10 * 100 = 1000 -> balance 100, count 12).
+    while count < 12 {
+        let r = validate(2, 100, 1, 0, 0, 0, 0, 0);
+        let a = admit(r, 4000, balance, 100, count);
+        assert_eq!(a.reason, 0);
+        balance = a.balance;
+        count = count + 1;
+    }
+    assert_eq!(balance, 100);
+    assert_eq!(count, 12);
+
+    // 5. 13th wager with enough balance (100) is denied with reason 13; stake 101 hits reason 12 first.
+    let a_limit = admit(validate(0, 100, 1, 0, 0, 0, 0, 0), 49999, balance, 100, count);
+    assert_admission(&a_limit, 13, 100);
+    let a_funds = admit(validate(0, 101, 1, 0, 0, 0, 0, 0), 49999, balance, 101, count);
+    assert_admission(&a_funds, 12, 100);
+
+    // 6. Late wager at elapsed=50000 is denied with reason 11 even with count=0 and enough gold.
+    let a_closed = admit(validate(0, 100, 1, 0, 0, 0, 0, 0), 50000, balance, 100, 0);
+    assert_admission(&a_closed, 11, 100);
+
+    // 7. Full-balance drain to zero in a fresh round.
+    let a_drain = admit(validate(0, 100, 1, 0, 0, 0, 0, 0), 49999, balance, 100, 0);
+    assert_admission(&a_drain, 0, 0);
+
+    // 8. Spin on exact boundary to slot 0 (below 1/37) and settle all earlier bets.
+    let slot0 = spin(f(0x3f9b_acf9_14c1_bacfu64));
+    assert_eq!(slot0, 0);
+    assert_settlement(&settle(1, 100, 1, 1, 3, 0, 0, 0, slot0), 0, 0, 1, 1800);
+    assert_settlement(&settle(8, 50, 1, 1, 5, 1, 4, 2, slot0), 0, 0, 0, 0);
+    assert_settlement(&settle(2, 100, 1, 0, 0, 0, 0, 0, slot0), 0, 0, 0, 0);
+
+    // 9. Spin on exact boundary to slot 1 (at 1/37) and settle the same bets.
+    let slot1 = spin(f(0x3f9b_acf9_14c1_bad0u64));
+    assert_eq!(slot1, 1);
+    assert_settlement(&settle(1, 100, 1, 1, 3, 0, 0, 0, slot1), 0, 1, 0, 0);
+    assert_settlement(&settle(8, 50, 1, 1, 5, 1, 4, 2, slot1), 0, 1, 1, 450);
+    assert_settlement(&settle(2, 100, 1, 0, 0, 0, 0, 0, slot1), 0, 1, 1, 200);
+}
