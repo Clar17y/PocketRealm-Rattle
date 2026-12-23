@@ -10,6 +10,7 @@ const LAST: usize = BASE + 11 * ENTRY;
 
 #[derive(Clone, Copy)]
 pub struct Log {
+    pub mask: u32,
     pub at: u64,
     pub mob: u32,
     pub prefix: u32,
@@ -26,8 +27,8 @@ pub struct Log {
 
 impl Log {
     pub fn fight(&self) -> Outcome<wilds::Fight> {
-        wilds::simulate(self.mob, self.prefix, self.hp, self.stamina,
-                        self.mana, self.level, self.enemy, self.seed)
+        wilds::equipped(self.mob, self.prefix, self.hp, self.stamina,
+                        self.mana, self.level, self.enemy, self.seed, self.mask)
     }
 
     pub fn rewards(&self, f: &wilds::Fight) -> Outcome<[u32; 12]> {
@@ -36,7 +37,7 @@ impl Log {
     }
 
     pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
-        flee(self.mob, self.gold, wilds::next(f.seed))
+        flee(self.mob, self.gold, wilds::next(f.seed), kit::stats(self.mask).health)
     }
 }
 
@@ -62,7 +63,7 @@ pub struct Hunt {
 impl Hunt {
     pub fn new(now: u64) -> Hunt {
         let last = Log {
-            at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
+            mask:0, at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
             seed:0, gold:0, skill_xp:0, character_xp:0,
         };
         Hunt { melee:field::Skill { xp:0, window:0, reset_at:now, points:0 },
@@ -83,7 +84,7 @@ impl Hunt {
                        b.enemy, b.seed, b.gold, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64], now: u64, explored: bool) -> Outcome<Hunt> {
+    pub fn decode(x: &[u64], now: u64, explored: bool, mask: u32) -> Outcome<Hunt> {
         if x.len() != WORDS || x[0] == 0 || x[0] > u32::MAX as u64 || x[19] == 0 { return Err(BAD_SAVE); }
         let melee = decode_skill(x, 63)?;
         let mut stock = [0; 5];
@@ -110,7 +111,7 @@ impl Hunt {
         }
         let a = &x[LAST..];
         let last = Log {
-            at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
+            mask, at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
             stamina:as_u32(a[4])?, mana:as_u32(a[5])?, level:as_u32(a[6])?,
             enemy:as_u32(a[7])?, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
             skill_xp:as_u32(a[10])?, character_xp:as_u32(a[11])?,
@@ -119,9 +120,10 @@ impl Hunt {
         // zeroed direct log is valid before the player chooses a direct hunt.
         if kills > x[0] * if explored { 2_500 } else { 1 } { return Err(BAD_SAVE); }
         if explored && a.iter().all(|n| *n == 0) {
+            if mask != 0 { return Err(BAD_SAVE); }
             return Ok(Hunt { melee, stock, entries, last });
         }
-        if last.mob >= 11 || last.prefix >= 11 || last.at < x[19]
+        if (mask & 8 != 0 && last.level < 8) || last.mob >= 11 || last.prefix >= 11 || last.at < x[19]
             || (!explored && last.enemy > 100)
             || last.gold > 2_147_483_647 || last.level > field::level(melee.xp)
             || last.skill_xp > melee.xp || last.character_xp as u64 > x[22]
@@ -188,8 +190,8 @@ pub fn experience(
     Ok((award.2, award.3))
 }
 
-fn flee(mob: u32, gold: u32, word: u32) -> escape::Defeat {
-    escape::defeat(0, wilds::mob_level(mob), camp::MAX_HP, gold, wilds::draw(word))
+fn flee(mob: u32, gold: u32, word: u32, health: u32) -> escape::Defeat {
+    escape::defeat(0, wilds::mob_level(mob), camp::MAX_HP + health, gold, wilds::draw(word))
 }
 
 pub fn defeat(
@@ -197,7 +199,7 @@ pub fn defeat(
     mob: u32, f: &wilds::Fight, now: u64,
 ) -> escape::Defeat {
     zone.seed = wilds::next(f.seed);
-    let loss = flee(mob, zone.gold, zone.seed);
+    let loss = flee(mob, zone.gold, zone.seed, hero.health_bonus);
     apply_loss(zone, hero, &loss);
     row.injury = spoils::saved(f.enemy, f.maximum, now);
     loss
@@ -228,10 +230,13 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     let prefix = prefixes::roll(wilds::draw(word));
     let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
     let mut last = Log {
-        at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+        mask:crate::gear::mask(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:hero.melee, enemy, seed, gold:zone.gold, skill_xp:0, character_xp:0,
     };
     let f = last.fight()?;
+    if let Some(q) = &mut g.gear {
+        crate::gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0)?;
+    }
     row.seen |= 1 << prefix;
     row.injury = stored;
     zone.seed = f.seed;

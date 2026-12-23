@@ -170,6 +170,29 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .abandon summary {cursor:pointer; padding:12px 0; color:#e7ae95; font-size:.91rem; width:fit-content}
 .abandon button {background:#43241b; color:#ffdcc5; border-color:#b37155; box-shadow:none}
 .abandon button:hover {background:#693021}
+.kit-link {display:block; width:fit-content; margin-top:12px; padding:10px 0}
+.wear-alert {color:#ffb598; font-weight:600}
+.stats .wear-alert {font-size:.87rem; margin:6px 0}
+.equipment {font-variant-numeric:tabular-nums}
+.equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
+.loadout {padding:18px; background:linear-gradient(115deg,#30291c,var(--surface))}
+.loadout p,.piece p {font-size:.91rem; margin:8px 0 0}
+.loadout .bonuses {display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:10px}
+.bonuses span {display:inline-block; color:#cce3a7}
+.equipment .notice {margin-top:14px}
+.pieces {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px}
+.piece {padding:16px; border-radius:10px; border:1px solid var(--edge); background:linear-gradient(120deg,#27231d,var(--panel))}
+.piece.empty {display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px; color:var(--muted); background:var(--panel); border-style:dashed}
+.piece .drop {margin:0; gap:12px}
+.piece .drop img {width:48px; height:48px}
+.piece h3 {margin-top:4px}
+.piece b:not(.wear-alert) {color:var(--ink)}
+.piece .bonuses {display:flex; flex-wrap:wrap; gap:0 12px}
+.piece button {margin:12px 0 4px; padding:11px 14px; width:100%}
+.piece details {margin-top:12px; border-top:1px solid var(--edge)}
+.piece summary {padding:12px 0; cursor:pointer; color:var(--accent); font-weight:600}
+.piece .abandon summary {color:#ffb598}
+.piece details p {margin-top:0}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
@@ -207,6 +230,7 @@ footer span {color:var(--accent); margin:0 7px}
   .log summary span {font-size:.8rem}
 }
 @media(max-width:560px), (min-width:761px) and (max-width:960px) {
+  .pieces {grid-template-columns:minmax(0,1fr); gap:10px}
   .journey,.entry {gap:12px}
   .journey form,.journey button,.entry form,.entry input {width:100%}
   .journey>.primary,.scout button {width:100%; margin-right:0; text-align:center}

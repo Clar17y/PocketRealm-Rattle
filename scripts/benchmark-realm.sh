@@ -26,3 +26,4 @@ measure_campaign workshop work_bench
 measure_campaign wilds hunt_bench
 measure_campaign trail journey_bench
 measure_campaign rooms site_bench
+measure_campaign kit gear_bench

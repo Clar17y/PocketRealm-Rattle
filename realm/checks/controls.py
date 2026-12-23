@@ -75,6 +75,7 @@ def shop_goals(name):
 
 
 COMBAT_FAULTS = {
+    "magic-armor": ("resistance", "{ armour } else { 0 }", "{ armour } else { armour }"),
     "elite-hp": ("promote", "promoted(foe.hp, 160, 1)", "promoted(foe.hp, 150, 1)"),
     "elite-xp": ("promote", "promoted(foe.xp, 140, 1)", "promoted(foe.xp, 130, 1)"),
     "wrong-stream": ("next", "1_013_904_223", "1_013_904_224"),
@@ -88,11 +89,11 @@ COMBAT_ALTERNATE = ("exchange", "one >= target", "target <= one")
 
 
 def combat_goals(name):
-    names = {"elite-hp": ["hp"], "elite-xp": ["xp"],
+    names = {"magic-armor": ["magical"], "elite-hp": ["hp"], "elite-xp": ["xp"],
              "wrong-stream": ["step"], "early-defend": ["action", "stamina"],
              "posthumous-hit": ["lethal_player", "lethal_mob"]}
     expected = ["returns-clause-" + key for key in names.get(name, ["exact"])]
-    return expected, expected if name == "wrong-stream" else []
+    return expected, expected if name in ("wrong-stream", "magic-armor") else []
 
 
 LOOT_FAULTS = {
@@ -108,6 +109,30 @@ def loot_goals(name):
     names = {"forget-injury": "injured", "record-healthy": "full"}
     expected = ["returns-clause-" + names.get(name, "exact")]
     return expected, expected if name in names else []
+
+
+GEAR_FAULTS = {
+    "weak-gloves": ("stats", "2 * gloves + 10", "gloves + 10"),
+    "belt-health": ("stats", "3 * belt + 2", "2 * belt + 2"),
+    "mace-early": ("eligible", "7 < melee", "7 <= melee"),
+    "cheap-broken-mace": ("repair_cost", "{ 113 }", "{ 112 }"),
+    "indestructible": ("repaired", "maximum.saturating_sub(decay(6 - rarity, word))", "maximum"),
+    "light-wear": ("loss", "units(3)", "units(2)"),
+    "late-warning": ("warning", "units(remaining) <= threshold", "units(remaining) < threshold"),
+    "half-price-tie": ("sale", "if ratio <", "if ratio <="),
+    "rare-price": ("mace", "else if rarity < 4 { 80 }", "else if rarity < 4 { 79 }"),
+}
+GEAR_ALTERNATE = ("eligible", "7 < melee", "melee >= 8")
+
+
+def gear_goals(name):
+    checks = {"weak-gloves": ["attack"], "belt-health": ["health"],
+              "indestructible": ["smaller", "valid", "bound"]}
+    goals = ["returns-clause-" + key for key in checks.get(name, ["exact"])]
+    if name == "indestructible":
+        return goals, ["returns-clause-smaller", "returns-clause-bound"]
+    witnesses = {"weak-gloves", "belt-health", "mace-early"}
+    return goals, goals if name in witnesses else []
 
 
 def check_hunts():
@@ -205,3 +230,4 @@ if __name__ == "__main__":
     check_hunts()
     check_journeys()
     check_rooms()
+    verify("realm/kit", "kit", GEAR_FAULTS, GEAR_ALTERNATE, gear_goals)

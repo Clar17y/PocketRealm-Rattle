@@ -17,6 +17,7 @@ pub struct Rooms {
 /// of the site must not change the last replay or reroll the final chest.
 #[derive(Clone)]
 pub struct Attempt {
+    pub mask: u32,
     pub at: u64,
     pub id: u32,
     pub room: u32,
@@ -38,12 +39,12 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        chamber::resolve(self.hp, self.stamina, self.mana, self.level, self.seed, &self.party)
+        chamber::equipped(self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask)
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
         // The original site service uses level one for a group defeat.
-        escape::defeat(0, 1, camp::MAX_HP, self.gold, wilds::draw(wilds::next(f.seed)))
+        escape::defeat(0, 1, camp::MAX_HP + kit::stats(self.mask).health, self.gold, wilds::draw(wilds::next(f.seed)))
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
@@ -73,11 +74,11 @@ impl Rooms {
                        b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64; WORDS], now: u64) -> Outcome<Rooms> {
+    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32) -> Outcome<Rooms> {
         let recipes = as_u32(x[0])?;
         if recipes > 15 { return Err(BAD_SAVE); }
         if x[1] == 0 {
-            if recipes != 0 { return Err(BAD_SAVE); }
+            if recipes != 0 || mask != 0 { return Err(BAD_SAVE); }
             return Ok(Rooms { recipes, last:None });
         }
         if x[1] > now { return Err("CLOCK_RANGE"); }
@@ -95,12 +96,12 @@ impl Rooms {
             });
         }
         let b = Attempt {
-            at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
+            mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
             mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
             party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
             known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?,
         };
-        if b.known > 15 || b.complete > 1 || b.automatic > room
+        if (mask & 8 != 0 && b.level < 8) || b.known > 15 || b.complete > 1 || b.automatic > room
             || b.elites > if total == 1 { 4 } else { 10 }
         { return Err(BAD_SAVE); }
         let f = b.battle().map_err(|_| BAD_SAVE)?;
@@ -149,6 +150,7 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
 }
 
 pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
+    let mask = crate::gear::mask(g);
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
@@ -166,12 +168,15 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     }
     let known = g.room.as_ref().map(|r| r.recipes).unwrap_or(0);
     let mut b = Attempt {
-        at:now, id, room:p.room, total:den.site.size + 1,
+        mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
         seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
         elites:0, known, skill_xp:0, character_xp:0,
     };
     let f = b.battle()?;
+    if let Some(q) = &mut g.gear {
+        crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?;
+    }
     let status = sitegate::apply(&p, den.status, f.killed, f.cleared)?;
     b.automatic = status.automatic;
     b.elites = sitegate::defeated_elites(&den.site, status.killed);
