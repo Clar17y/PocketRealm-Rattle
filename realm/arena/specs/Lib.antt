@@ -1,0 +1,13 @@
+from Prim.Native.Nat use ℕ
+from RattleIeee.Arithmetic use mul, div
+from RattleIeee.Float use binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
+
+-- Preserve the binary64 product of action and role multipliers before
+-- multiplying by the raw damage roll. Only the final product is floored.
+abbrev pub spike : ℕ → ℕ → ℕ → ℕ
+spike raw percent scale =
+    let base = div binary64 (W.fp percent) (W.fp 100) in
+    let factor = mul binary64 base (div binary64 (W.fp scale) (W.fp 100)) in
+    float_as_unsigned 32 (mul binary64 (W.fp raw) factor)

@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "arena",
+    deps = [
+        "//damage:damage",
+        "//prefixes:prefixes",
+        "//progression:progression",
+        "//realm/dens:dens",
+        "//realm/rooms:chamber",
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "arena_test",
+    size = "small",
+    crate = ":arena",
+)

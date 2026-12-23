@@ -16,13 +16,15 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/sitegate:sitegate_test //realm/rooms:chamber_test //realm/coffer:coffer_test \
     //realm/kit:kit_test //realm/pack:pack_test //realm/app:pocketrealm_test \
     //realm/atlas:atlas_test //realm/roster:roster_test //realm/land:land_test //realm/frontier:frontier_test \
-    //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test
+    //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test \
+    //realm/vault:vault_test //realm/arena:arena_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
     //realm/atlas/probe:probe //realm/land/probe:probe //realm/frontier/probe:probe \
-    //realm/harvest/probe:probe //realm/places/probe:probe //realm/relics/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics}/probe/probe; do
+    //realm/harvest/probe:probe //realm/places/probe:probe //realm/relics/probe:probe \
+    //realm/vault/probe:probe //realm/arena/probe:probe //realm/sitegate/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -47,13 +49,15 @@ check_campaign workshop work_compare work_restart
 node realm/checks/wild_fights.mjs > "$out/wild_fights.json"
 cmp realm/wilds/results/wild_fights.json "$out/wild_fights.json"
 check_campaign wilds hunt_compare hunt_restart
+compare_probe() {
+    local area=$1 crate=$2 report=$3
+    node "realm/checks/$report.mjs" "bazel-bin/realm/$crate/probe/probe" > "$out/$report.json"
+    cmp "realm/$area/results/$report.json" "$out/$report.json"
+}
 check_probe() {
     local area=$1 report
     shift
-    for report in "$@"; do
-        node "realm/checks/$report.mjs" "bazel-bin/realm/$area/probe/probe" > "$out/$report.json"
-        cmp "realm/$area/results/$report.json" "$out/$report.json"
-    done
+    for report in "$@"; do compare_probe "$area" "$area" "$report"; done
 }
 check_probe trail trail_replay ambush_replay finds_replay
 check_campaign trail journey_compare journey_restart
@@ -67,10 +71,13 @@ node realm/checks/roster.mjs
 node realm/checks/relics.mjs
 python3 -B -m unittest discover -s realm/checks -p test_art.py
 for area in atlas land frontier harvest places relics; do
-    report="${area}_replay"
-    node "realm/checks/$report.mjs" "bazel-bin/realm/$area/probe/probe" > "$out/$report.json"
-    cmp "realm/atlas/results/$report.json" "$out/$report.json"
+    compare_probe atlas "$area" "${area}_replay"
 done
 check_campaign atlas world_compare world_restart
+node realm/checks/vault.mjs
+compare_probe vault vault vault_replay
+compare_probe vault arena arena_replay
+compare_probe vault sitegate advance_replay
+check_campaign vault vault_world vault_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

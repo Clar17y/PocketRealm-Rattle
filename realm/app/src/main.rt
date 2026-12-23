@@ -11,6 +11,7 @@ mod hunt;
 mod gear;
 mod journey;
 mod site;
+mod ruins;
 mod journal_store;
 mod page;
 mod state;
@@ -44,7 +45,7 @@ impl Server {
             Action::Travel(id) if self.game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
-            Action::Room(_) => "/room-log",
+            Action::Room(_) | Action::WorldRoom(_) => "/room-log",
             Action::Abandon(_) => "/sites",
             Action::Explore(_, _) => "/journey",
             Action::Fight(_) => "/encounter",

@@ -1,0 +1,42 @@
+//! One independent discovery snapshot and scripted fight outcome per line.
+#![dialect(Rust)]
+use std::io::{self, BufWriter, Write};
+use std::fmt::Write as FmtWrite;
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut words = line.split_whitespace();
+    let mut read = || words.next().ok_or("missing field")?.parse::<u32>().map_err(|_| "bad word");
+    let age = read()?;
+    let status = sitegate::Status { killed:read()?, decayed:read()?, automatic:read()? };
+    let killed = read()?;
+    let cleared = read()?;
+    let n = read()?;
+    if n > 20 { return Err("INVALID_STATE"); }
+    let mut slots = Vec::new();
+    for _ in 0..n {
+        slots.push(dens::Slot { mob:0, prefix:0, room:read()?, role:read()? });
+    }
+    if words.next().is_some() { return Err("extra fields"); }
+    let p = sitegate::world_plan(&slots, status, 0, age as u64)?;
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}", p.room, p.count, p.price, p.decayed, p.live);
+    for pos in p.positions { let _ = write!(out, "\t{}", pos); }
+    if p.count != 0 {
+        let next = sitegate::world_apply(&p, status, killed, cleared)?;
+        let (elites, minis) = sitegate::defeated_roles(&slots, next.killed);
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}", next.killed, next.decayed, next.automatic, elites, minis);
+    } else if killed != 0 || cleared != 0 {
+        return Err("INVALID_STATE");
+    }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

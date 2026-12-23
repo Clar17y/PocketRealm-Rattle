@@ -1,6 +1,8 @@
-# Clearing an encounter site
+# Clearing an encounter site at Forest Edge
 
 [Build and launch](../README.md#build-and-launch) · [First room and chest](results/REPORT.md) · [Behavioral contract](CONTRACT.md) · [Combat order](ORDER.md)
+
+See [sites across the map](../vault/README.md) for the later regions, including larger encounters with mini-bosses.
 
 1. Travel to Forest Edge, [explore](../trail/README.md) and open **Sites**. A small site has one room. A medium site has two.
 2. Check your HP and the price on the button. Auto-fight resolves one room. Every living opponent at entry costs 50 turns, even on defeat. The ordinary creatures act in slot order before the elites in the raid roster. One living opponent leaves every four hours, starting at discovery.
@@ -11,7 +13,7 @@ The game offers automatic battles for a single adventurer. Manual round controls
 
 ## Save history
 
-The first accepted site battle or abandonment writes PR6. Older saves still work. If a final poison tick takes your last HP on a winning round, the win stands. Rest, drink a health potion or wait for passive regeneration before your next fight. The server only writes progress for changed sites, so abandoning a site frees space even near the 64 KiB limit. Earlier discovery entries remain visible in the last journey. The latest room battle remains readable after later activity, including removal of its site.
+The first accepted Forest Edge site battle or abandonment writes PR6. Older saves still work. If a final poison tick takes your last HP on a winning round, the win stands. Rest, drink a health potion or wait for passive regeneration before your next fight. The server only writes progress for changed sites, so abandoning a site frees space even near the 64 KiB limit. Earlier discovery entries remain visible in the last journey. The latest room battle remains readable after later activity, including removal of its site.
 
 ## Reproduce
 

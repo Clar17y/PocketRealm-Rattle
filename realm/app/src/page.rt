@@ -2,8 +2,8 @@
 //! error label. No raw request body, player-supplied markup or file path is echoed.
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, goods as cargo_goods, world};
-use crate::journey::{Den, Event, Journey};
+use crate::{art, goods as cargo_goods, ruins, world};
+use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
 use inventory::Capacity;
@@ -243,16 +243,14 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     out.push_str("<section>");
     scene(out, zone, &format!("Wilderness · Difficulty {}", atlas::difficulty(zone)), here(g), false);
     let first = roster::mob(roster::mob_range(zone).0).ok_or("INVALID_ZONE")?;
-    let site_hint = if zone == 1 { "Fight one room at a time. Clear a site to open its chest." }
-        else { "Review discoveries and their occupants. Combat here is coming later." };
     let _ = write!(out, r#"<div class="row tools"><b>{} explored · Tier {}</b><a href="/#gather">Gather ↓</a><a href="/map">Map ›</a></div>
 <div class="choices"><a href="/explore"><img alt="" src="/explore.webp">
 <div><h2>Explore</h2><p>Scout for gathering spots, hidden caches and new paths. Watch for ambushes.</p></div><strong>›</strong></a>
 <a href="/hunt"><img alt="" src="/{}.webp">
 <div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a>
 <a class="wide" href="/sites"><img alt="" src="/sword.webp">
-<div><h2>Discovered sites</h2><p>{}</p></div><strong>›</strong></a></div>"#,
-        percent(zone, progress), land::unlocked(zone, progress), first.icon, site_hint);
+<div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#,
+        percent(zone, progress), land::unlocked(zone, progress), first.icon);
     paths(out, g, v, space.blocked != 0, false);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
@@ -420,9 +418,13 @@ fn gear_info(code: u32) -> Option<(&'static str, &'static str, &'static str, u32
 }
 
 fn learned_recipe(out: &mut String, code: u32) {
-    if let Some((_, name, trade, level)) = gear_info(code) {
-        let _ = write!(out, r#"<div class="drop"><img alt="" src="/scroll.webp"><span>Recipe learned · <b>{}</b><br>{} · Level {}</span></div>"#,
-            name, trade, level);
+    if let Some(piece) = relics::piece(code) {
+        let _ = write!(out, r#"<div class="drop"><img alt="" src="/scroll.webp"><span>Recipe learned · <b>{}</b>"#,
+            escape_html(piece.name));
+        if let Some((_, _, trade, level)) = gear_info(code) {
+            let _ = write!(out, "<br>{} · Level {}", trade, level);
+        }
+        out.push_str("</span></div>");
     }
 }
 
@@ -606,7 +608,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) {
         }
         out.push_str("</div>");
     } else if items.iter().all(|p| p.worn) {
-        out.push_str(r#"<p>No spare equipment. Find wearable gear in caches and site chests at <a href="/map">Forest Edge</a>.</p>"#);
+        out.push_str(r#"<p>No spare equipment to wear. Find more in caches and site chests at <a href="/map">Forest Edge</a>. Check <a href="/inventory">Inventory</a> for other finds.</p>"#);
     }
     out.push_str("</section>");
 }
@@ -672,11 +674,11 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots:
         }
         gear(out, i as u32 / 5 + 1, i as u32 % 5 + 1, count);
     }
-    let known = g.room.as_ref().map(|rooms| rooms.recipes).unwrap_or(0);
+    let known = ruins::learned(g);
     if known != 0 {
-        out.push_str("<h2>Unlocked recipes</h2><p>Site chests teach gear recipes. Crafting this gear isn’t available yet.</p>");
-        for i in 0..4 {
-            if known & (1u32 << i) != 0 { learned_recipe(out, i + 1); }
+        out.push_str("<h2>Unlocked recipes</h2><p>Site chests teach gear recipes. Learned recipes take no backpack space. Crafting this gear isn’t available yet.</p>");
+        for code in 1..=relics::PIECE_COUNT {
+            if known & (1u64 << (code - 1)) != 0 { learned_recipe(out, code); }
         }
     }
     out.push_str("</section>");
@@ -1101,50 +1103,104 @@ fn exits(bits: u32) -> &'static str {
     match bits { 1 => "Deep Forest", 2 => "Cave Entrance", 3 => "Deep Forest and Cave Entrance", _ => "None" }
 }
 
-fn occupant(slot: &dens::Slot) -> String {
-    format!("{} · {} · {} · Level {}", creature(slot.mob).1, variant(slot.prefix),
-        if slot.role == 1 { "Elite" } else { "Ordinary" }, wilds::mob_level(slot.mob))
+fn role_name(role: u32) -> &'static str {
+    match role { 1 => "Elite", 2 => "Mini-boss", _ => "Ordinary" }
 }
 
-fn site_card(out: &mut String, den: &Den, plan: &sitegate::Plan, rev: u32, turns: u64, ready: bool) {
-    let s = &den.site;
-    let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
-<h3>{} · Site #{}</h3><div class="rooms">"#, den.id, site_size(s.size), family(s.family), den.id);
-    for room in 1..=(s.size + 1) {
-        let label = if room == plan.room { "Next" } else if room <= den.status.automatic { "Cleared" }
-            else if plan.count == 0 || room < plan.room { "Expired" } else { "Waiting" };
-        let _ = write!(out, "<section><h4>Room {} · {}</h4><ul>", room, label);
-        for (i, slot) in s.slots.iter().take(s.count as usize).enumerate() {
+fn occupant(slot: &dens::Slot, m: &roster::Mob) -> String {
+    format!("{} · {} · {} · Level {}", escape_html(m.name), variant(slot.prefix),
+        role_name(slot.role), m.level)
+}
+
+fn room_hp(slot: &dens::Slot, m: &roster::Mob) -> u32 {
+    if m.zone == 1 { return wilds::encounter_stats(slot.mob, slot.prefix, slot.role).hp; }
+    arena::opponent(m, slot.prefix, slot.role).hp
+}
+
+fn live_foe(out: &mut String, slot: &dens::Slot, target: bool, leaving: bool) -> Outcome<()> {
+    let m = roster::mob(slot.mob).ok_or("INVALID_MOB")?;
+    let _ = write!(out, r#"<li class="live"><img alt="" src="/{}.webp"><span>{} · <b>{} HP</b>"#,
+        m.icon, occupant(slot, &m), room_hp(slot, &m));
+    if target { out.push_str(" · <em>First target</em>"); }
+    if leaving { out.push_str(" · Next to leave"); }
+    out.push_str("</span></li>");
+    Ok(())
+}
+
+// Plan positions are in combat order. They index the original slots used by
+// decay and the persistent kill mask, even when an elite moved to the back.
+fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, plan: &sitegate::Plan) -> Outcome<()> {
+    let total = slots.last().ok_or("INVALID_SITE")?.room;
+    let order = &plan.positions[..plan.count as usize];
+    let mut target = None;
+    let mut lowest = u32::MAX;
+    let mut leaving = u32::MAX;
+    for &pos in order {
+        leaving = leaving.min(pos);
+        let slot = &slots[pos as usize];
+        let hp = room_hp(slot, &roster::mob(slot.mob).ok_or("INVALID_MOB")?);
+        if hp < lowest { lowest = hp; target = Some(pos); }
+    }
+    let _ = write!(out, r#"<p>{} active of {} · {} defeated · {} expired · Rooms cleared automatically · {} of {}</p>
+<div class="rooms">"#, plan.live.count_ones(), slots.len(), status.killed.count_ones(),
+        plan.decayed.count_ones(), status.automatic, total);
+    for room in 1..=total {
+        let active = room == plan.room;
+        let mut mask = 0u32;
+        for (i, slot) in slots.iter().enumerate() {
+            if slot.room == room { mask |= 1u32 << i; }
+        }
+        // A mixed room can have been cleared or skipped after a partial
+        // defeat. In a two-room site only the first could have earned credit.
+        let label = if active { "Next · Fight order" }
+            else if plan.count != 0 && room > plan.room { "Waiting" }
+            else if plan.decayed & mask == 0 || (total == 2 && room == 1 && status.automatic == 1) { "Cleared" }
+            else if status.killed & mask == 0 || status.automatic == 0 { "Expired · Skipped" }
+            else { "Empty" };
+        let _ = write!(out, r#"<section class="{}"><h4>Room {} · {}</h4><ul>"#,
+            if active { "next" } else { "" }, room, label);
+        if active {
+            for &pos in order {
+                live_foe(out, &slots[pos as usize], target == Some(pos), pos == leaving)?;
+            }
+        }
+        for (i, slot) in slots.iter().enumerate() {
             if slot.room != room { continue; }
             let bit = 1u32 << i;
             if plan.live & bit != 0 {
-                let hp = wilds::encounter_stats(slot.mob, slot.prefix, slot.role).hp;
-                let _ = write!(out, r#"<li class="live"><img alt="" src="/{}.webp"><span>{} · <b>{} HP</b></span></li>"#,
-                    creature(slot.mob).0, occupant(slot), hp);
+                if !active { live_foe(out, slot, false, false)?; }
             } else {
-                let state = if den.status.killed & bit != 0 { "Defeated" } else { "Decayed" };
-                let _ = write!(out, "<li>{} · {}</li>", occupant(slot), state);
+                let m = roster::mob(slot.mob).ok_or("INVALID_MOB")?;
+                let state = if status.killed & bit != 0 { "Defeated" } else { "Decayed" };
+                let _ = write!(out, "<li>{} · {}</li>", occupant(slot, &m), state);
             }
         }
         out.push_str("</ul></section>");
     }
     out.push_str("</div>");
+    Ok(())
+}
+
+fn site_actions(out: &mut String, g: &Game, id: u32, plan: &sitegate::Plan, turns: u64, ready: bool) {
+    let forest = world::current(g, 1);
     if plan.count == 0 {
         out.push_str("<p>Site expired. No opponents or rewards remain.</p>");
     } else {
         let _ = write!(out, "<p>Room {} · {} opponent{} · {} turns</p>",
             plan.room, plan.count, if plan.count == 1 { "" } else { "s" }, plan.price);
         if ready && turns >= plan.price as u64 {
-            let _ = write!(out, r#"<form method="post" action="/play/room">
+            let path = if forest { "/play/room" } else { "/play/world-room" };
+            let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
 <button aria-label="Auto-fight room {} at site #{} for {} turns">Auto-fight room {} · {} turns</button></form>"#,
-                rev, den.id, plan.room, den.id, plan.price, plan.room, plan.price);
+                path, g.version, id, plan.room, id, plan.price, plan.room, plan.price);
         } else if ready {
-            let _ = write!(out, r#"<p>Need {} more turns. <a href="/sites">Check again</a></p>"#,
-                plan.price as u64 - turns);
+            let missing = plan.price as u64 - turns;
+            let _ = write!(out, r#"<p>Need {} more turn{}. <a href="/sites">Check again</a></p>"#,
+                missing, if missing == 1 { "" } else { "s" });
         }
     }
-    abandon(out, rev, den.id, "/play/abandon");
+    abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
     out.push_str("</article>");
 }
 
@@ -1157,51 +1213,26 @@ fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
 <button>Confirm abandonment of site #{}</button></form></details>"#, id, path, rev, id, id);
 }
 
-fn remote_sites(out: &mut String, g: &Game, w: &world::World) -> Outcome<()> {
-    let zone = world::zone(g);
-    let count = w.sites.iter().filter(|s| s.zone == zone).count();
-    let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, count);
-    if count == 0 {
-        out.push_str(r#"<p>No sites to visit. <a href="/explore">Explore this area</a> to discover one.</p>"#);
-    } else {
-        out.push_str("<p>These records show the occupants at discovery. Combat at these sites is coming later.</p>");
-    }
-    for site in w.sites.iter().rev() {
-        if site.zone != zone { continue; }
-        let f = roster::family(site.family).ok_or("INVALID_SITE")?;
-        let kind = match site.size { 0 => f.small, 1 => f.medium, _ => f.large };
-        let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>Site #{} · {} occupants</small>
-<div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}</h3></div><ol class="opponents">"#,
-            site.id, site.id, site.slots.len(), f.icon, escape_html(f.name), escape_html(kind));
-        for slot in &site.slots {
-            let m = roster::mob(slot.mob).ok_or("INVALID_MOB")?;
-            let _ = write!(out, "<li>Room {} · {} · Level {} · {}{}</li>", slot.room, escape_html(m.name),
-                m.level, variant(slot.prefix), if slot.role == 1 { " · Elite" } else { "" });
-        }
-        out.push_str("</ol>");
-        abandon(out, g.version, site.id, "/play/abandon-world");
-        out.push_str("</article>");
-    }
-    out.push_str("</section>");
-    Ok(())
-}
-
 fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
     if in_town(g) {
         out.push_str(r#"<p><a href="/map">Travel to the wilderness</a> to view local sites.</p>"#);
         return Ok(());
     }
-    if !world::current(g, 1) {
-        return remote_sites(out, g, g.world.as_ref().ok_or("INVALID_STATE")?);
-    }
-    let n = g.journey.as_ref().map(|j| j.sites.len()).unwrap_or(0);
+    let zone = world::zone(g);
+    let n = if zone == 1 {
+        g.journey.as_ref().map(|j| j.sites.len()).unwrap_or(0)
+    } else {
+        let w = g.world.as_ref().ok_or("INVALID_STATE")?;
+        w.sites.iter().filter(|s| s.zone == zone).count()
+    };
     let _ = write!(out, r#"<section class="sites"><h2>Discovered sites · {}</h2>"#, n);
     if n == 0 {
-        out.push_str(r#"<p>No sites to visit. <a href="/explore">Explore Forest Edge</a> to discover one.</p></section>"#);
+        let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p></section>"#, here(g));
         return Ok(());
     }
     out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
-<p>Every 4 hours after discovery, one living opponent leaves in order. Empty rooms are skipped. Survivors start each fight at full health.</p>");
+<p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
+<p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -1219,10 +1250,27 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
     } else {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     }
-    if let Some(j) = &g.journey {
+    if zone == 1 {
+        let j = g.journey.as_ref().ok_or("INVALID_STATE")?;
         for den in j.sites.iter().rev() {
             let plan = sitegate::plan(&den.site, den.status, den.at, time)?;
-            site_card(out, den, &plan, g.version, v.turns, locked.is_empty());
+            let s = &den.site;
+            let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
+<h3>{} · Site #{}</h3>"#, den.id, site_size(s.size), family(s.family), den.id);
+            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan)?;
+            site_actions(out, g, den.id, &plan, v.turns, locked.is_empty());
+        }
+    } else if let Some(w) = &g.world {
+        for den in w.sites.iter().rev() {
+            if den.zone != zone { continue; }
+            let plan = sitegate::world_plan(&den.slots, den.status, den.at, time)?;
+            let f = roster::family(den.family).ok_or("INVALID_SITE")?;
+            let kind = match den.size { 0 => f.small, 1 => f.medium, _ => f.large };
+            let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>Site #{} · {} occupants</small>
+<div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}</h3></div>"#,
+                den.id, den.id, den.slots.len(), f.icon, escape_html(f.name), escape_html(kind));
+            site_rooms(out, &den.slots, den.status, &plan)?;
+            site_actions(out, g, den.id, &plan, v.turns, locked.is_empty());
         }
     }
     out.push_str("</section>");
@@ -1384,12 +1432,16 @@ fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool) {
 fn rolled_drops(out: &mut String, items: &[(u32, u32)]) {
     if items.is_empty() { return; }
     out.push_str("<h3>Loot rolled</h3>");
+    rolled_items(out, items);
+    overflow_hint(out);
+}
+
+fn rolled_items(out: &mut String, items: &[(u32, u32)]) {
     for &(key, count) in items {
         let (icon, name) = rolled_item(key);
         let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{} × {}</div>"#,
             icon, amount(count as u64), name);
     }
-    overflow_hint(out);
 }
 
 fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event) {
@@ -1667,35 +1719,68 @@ fn defeat(out: &mut String, escape: escape::Defeat) {
     }
 }
 
-fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
-    out.push_str(r#"<section class="panel content"><small>Forest Edge · Room log</small>"#);
-    let last = match g.room.as_ref().and_then(|rooms| rooms.last.as_ref()) {
-        Some(attempt) => attempt,
-        None => {
-            out.push_str(r#"<h1>No room battles yet</h1><p>Fight a room to record the result here.</p>
-<a class="primary" href="/sites">View sites</a></section>"#);
-            return Ok(());
+// The chest stores individual rolls. Merge for display only, keeping the first
+// occurrence of each stack and leaving the original capacity decisions intact.
+fn world_chest(out: &mut String, chest: &vault::Chest) {
+    let mut items: Vec<(u32, u32)> = Vec::new();
+    for &(id, count) in &chest.stacks {
+        let key = cargo_goods::item(id);
+        if let Some(item) = items.iter_mut().find(|d| d.0 == key) {
+            item.1 += count;
+        } else {
+            items.push((key, count));
         }
+    }
+    if chest.gear != 0 { items.push((cargo_goods::piece(chest.gear, 1), 1)); }
+    rolled_items(out, &items);
+    if chest.recipe != 0 { learned_recipe(out, chest.recipe); }
+    if chest.gear > 4 {
+        out.push_str("<p>This piece takes one backpack slot. You can store it, but can’t equip or sell it yet.</p>");
+    }
+}
+
+fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
+    // Resolve the saved party, never the site's current occupants or location.
+    let remote = g.ruins.as_ref().filter(|h| h.latest).map(|h| &h.last);
+    let forest = g.room.as_ref().and_then(|rooms| rooms.last.as_ref());
+    let (zone, id, party, fight, start, progress, rewards) = if let Some(b) = remote {
+        (b.zone, b.id, &b.party, b.battle()?, (b.level, b.hp, b.stamina, b.mana),
+            (b.room, b.total, b.automatic, b.elites, b.minis), (b.complete, b.skill_xp, b.character_xp))
+    } else if let Some(b) = forest {
+        (1, b.id, &b.party, b.battle()?, (b.level, b.hp, b.stamina, b.mana),
+            (b.room, b.total, b.automatic, b.elites, 0), (b.complete, b.skill_xp, b.character_xp))
+    } else {
+        out.push_str(r#"<section class="panel content"><h1>No room battles yet</h1><p>Fight a room to record the result here.</p>
+<a class="primary" href="/sites">View sites</a></section>"#);
+        return Ok(());
     };
-    // Replay from the original party and rewards context, even after the site has gone.
-    let fight = last.battle()?;
-    let result = if last.complete == 1 { "Site cleared" } else if fight.cleared == 1 { "Room cleared" } else { "Defeat" };
-    let _ = write!(out, r#"<h1>{}</h1><h2>Site #{} · Room {} of {}</h2>
-<p>Automatic battle · {} round{} · Spent {} turns<br>Rooms cleared automatically · {} · Elites defeated · {}</p>"#,
-        result, last.id, last.room, last.total, fight.rounds, if fight.rounds == 1 { "" } else { "s" },
-        last.party.len() * 50, last.automatic, last.elites);
+    let (room, total, automatic, elites, minis) = progress;
+    let (complete, skill_xp, character_xp) = rewards;
+    let result = if complete == 1 { "Site cleared" } else if fight.cleared == 1 { "Room cleared" } else { "Defeat" };
+    let _ = write!(out, r#"<section class="panel content"><small>{} · Room log</small>
+<h1>{}</h1><h2>Site #{} · Room {} of {}</h2>"#, atlas::name(zone), result, id, room, total);
+    if let Some(b) = remote {
+        let f = roster::family(b.family).ok_or("INVALID_SITE")?;
+        let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{}</div>"#, f.icon, escape_html(f.name));
+    }
+    let _ = write!(out, "<p>Automatic battle · {} round{} · Spent {} turns<br>Rooms cleared automatically · {} · Elites defeated · {} · Mini-bosses defeated · {}</p>",
+        fight.rounds, if fight.rounds == 1 { "" } else { "s" }, party.len() * 50, automatic, elites, minis);
     if fight.cleared == 1 {
         let _ = write!(out, r#"<div class="notice">+{} Melee XP · +{} character XP"#,
-            amount(last.skill_xp as u64), amount(last.character_xp as u64));
+            amount(skill_xp as u64), amount(character_xp as u64));
         if fight.hp == 0 {
             out.push_str(r#"<p>You cleared the room as poison took your last HP. Health still regenerates. <a href="/rest">Rest at camp</a> or use a health potion.</p>"#);
         }
-        if last.complete == 1 {
-            let chest = last.chest(&fight)?;
+        if complete == 1 {
             out.push_str("<h3>Site chest · Loot rolled</h3>");
-            drops(out, &chest.stacks);
-            if chest.recipe != 0 { learned_recipe(out, chest.recipe); }
-            if chest.gear != 0 { gear(out, chest.gear, 1, 1); }
+            if let Some(b) = remote {
+                world_chest(out, &b.chest(&fight)?);
+            } else {
+                let chest = forest.ok_or("INVALID_STATE")?.chest(&fight)?;
+                drops(out, &chest.stacks);
+                if chest.recipe != 0 { learned_recipe(out, chest.recipe); }
+                if chest.gear != 0 { gear(out, chest.gear, 1, 1); }
+            }
             overflow_hint(out);
         } else {
             out.push_str("<br>The chest opens when you clear the site.");
@@ -1703,33 +1788,55 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
         out.push_str("</div>");
     } else {
         if fight.rounds == 100 && fight.hp > 0 { out.push_str("<p>Reached the 100-round limit.</p>"); }
-        defeat(out, last.flight(&fight));
+        let escape = match remote {
+            Some(b) => b.flight(&fight),
+            None => forest.ok_or("INVALID_STATE")?.flight(&fight),
+        };
+        defeat(out, escape);
+        out.push_str("<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP on a retry.</p>");
     }
+    let listed = if zone == 1 {
+        g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == id))
+    } else {
+        g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.zone == zone && d.id == id))
+    };
     out.push_str(r#"<div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
-    } else if !world::current(g, 1) {
+    } else if !world::current(g, zone) {
         out.push_str(r#"<a class="primary" href="/map">World map</a>"#);
-    } else if g.journey.as_ref().map(|j| j.sites.iter().any(|den| den.id == last.id)).unwrap_or(false) {
-        let _ = write!(out, r#"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"#, last.id, last.id);
+    } else if listed {
+        let _ = write!(out, r#"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"#, id, id);
     } else {
         out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);
     }
     out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a><a href="/journey">Last journey</a></div>"#);
+    room_history(out, party, &fight, start)
+}
+
+fn room_history(out: &mut String, party: &[dens::Slot], fight: &chamber::Battle,
+    start: (u32, u32, u32, u32)) -> Outcome<()> {
+    let (level, hp, stamina, mana) = start;
+    let (elite, mini) = sitegate::defeated_roles(party, fight.killed);
+    let ordinary = fight.killed.count_ones() - elite - mini;
     let _ = write!(out, r#"<h2>Combat summary</h2><p>Melee level {} · Hits dealt {} · Hits taken {}<br>
-Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p><ol class="opponents">"#,
-        last.level, fight.player_hits, fight.mob_hits, last.hp, fight.hp, last.stamina, fight.stamina, last.mana, fight.mana);
-    for (i, slot) in last.party.iter().enumerate() {
+Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
+<p>Defeated this attempt · {} ordinary · {} elite · {} mini-boss</p><ol class="opponents">"#,
+        level, fight.player_hits, fight.mob_hits, hp, fight.hp, stamina, fight.stamina, mana, fight.mana,
+        ordinary, elite, mini);
+    for (i, slot) in party.iter().enumerate() {
+        let m = roster::mob(slot.mob).ok_or("INVALID_MOB")?;
         let state = if fight.killed & (1u32 << i) != 0 { "Defeated" } else { "Survived" };
-        let _ = write!(out, "<li>{} · <b>{}</b></li>", occupant(slot), state);
+        let _ = write!(out, "<li>{} · <b>{}</b></li>", occupant(slot, &m), state);
     }
     out.push_str(r#"</ol><h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
         let _ = write!(out, r#"<details><summary>Round {} <span>{} HP</span></summary>
 <p><b>You</b> · {} HP · {} stamina · {} mana</p><ol class="opponents">"#,
             i + 1, row.hp, row.hp, row.stamina, row.mana);
-        for (index, slot) in last.party.iter().enumerate() {
-            let _ = write!(out, "<li>{} · <b>{} HP</b></li>", creature(slot.mob).1, row.enemies[index]);
+        for (index, slot) in party.iter().enumerate() {
+            let _ = write!(out, "<li>{} · {} · {} · <b>{} HP</b></li>", escape_html(creature(slot.mob).1),
+                variant(slot.prefix), role_name(slot.role), row.enemies[index]);
         }
         out.push_str("</ol></details>");
     }
@@ -1818,7 +1925,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
-        Receipt::WorldTravel | Receipt::WorldJourney | Receipt::WorldHunt => return,
+        Receipt::WorldTravel | Receipt::WorldJourney | Receipt::WorldHunt | Receipt::WorldRoom => return,
         Receipt::WorldAbandon(id) => format!("Abandoned site #{} · No turns spent", id),
         Receipt::WorldSale(key, qty, earned) => format!("Sold {} × {} · +{} gold",
             amount(qty as u64), item_label(key), amount(earned as u64)),
@@ -2015,7 +2122,7 @@ pub fn error(code: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Game, Item, Receipt, gear_card, render};
+    use super::{Action, Game, Item, Receipt, gear_card, render};
     use crate::cargo;
     use crate::journey::{Den, Journey, Report};
     use crate::{goods, world};
@@ -2101,8 +2208,9 @@ mod tests {
         for (id, resource) in [(3, 3), (4, 6)] {
             w.spots.push(world::Spot { id, resource, at:NOW, node:field::Node { remaining:20, decayed:0 } });
         }
-        for (id, zone, family) in [(5, 2, 3), (6, 3, 8)] {
-            w.sites.push(world::Found { id, zone, family, at:NOW, size:0, slots:Vec::new() });
+        for (id, zone, family, mob) in [(5, 2, 3, 11), (6, 3, 8, 39)] {
+            w.sites.push(world::Found { id, zone, family, at:NOW, size:0, status:sitegate::fresh(),
+                slots:vec![dens::Slot { mob, role:0, prefix:0, room:1 }; 2] });
         }
         let page = render(&g, "/", NOW, None).unwrap();
         assert!(page.contains("Requires Mining level 5") && !page.contains("/play/gather"));
@@ -2119,6 +2227,162 @@ mod tests {
         let sites = render(&g, "/sites", NOW, None).unwrap();
         assert!(sites.contains("Abandon site #5") && sites.contains("/play/abandon-world"));
         assert!(!sites.contains("site #6") && !sites.contains("/play/room") && !sites.contains("site #3"));
+        assert!(sites.contains("Auto-fight room 1 at site #5 for 100 turns"));
+        assert!(!sites.contains("Cave Bat") && sites.matches("/play/world-room").count() == 1);
+        assert!(explore.contains("/play/world-room") && !explore.contains("Cave Bat"));
+        assert!(matches!(g.change(g.version, Action::WorldRoom(6), NOW), Err("WRONG_ZONE")));
+    }
+
+    fn wolf_site(seed: u32) -> Game {
+        let mut g = mapped(2, 1, 0);
+        let site = places::discover(2, 4, seed).unwrap();
+        let w = g.world.as_mut().unwrap();
+        w.progress[2] = atlas::turns_to_explore(2);
+        w.sites.push(world::Found { id:5, zone:2, at:NOW, family:site.family, size:site.size,
+            slots:site.slots, status:sitegate::fresh() });
+        g
+    }
+
+    #[test]
+    fn world_room_price_and_forms_follow_the_active_party_and_save() {
+        // Seed 294 puts an elite first at discovery and last in combat.
+        let mut g = wolf_site(294);
+        g.hero.turns = 199;
+        let short = render(&g, "/sites", NOW, None).unwrap();
+        assert!(short.contains("Need 1 more turn.") && !short.contains("/play/world-room"));
+        assert!(short.contains("/play/abandon-world") && short.contains("You spend no turns"));
+        g.hero.turns = 200;
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        let ready = render(&g, "/sites", NOW, None).unwrap();
+        assert!(ready.contains(r#"action="/play/world-room">
+<input type="hidden" name="rev" value="7"><input type="hidden" name="site" value="5">"#));
+        assert!(ready.contains("Room 1 · 4 opponents · 200 turns"));
+        assert!(ready.find("Dire Wolf · Normal · Ordinary").unwrap() < ready.find("Alpha Wolf · Normal · Elite").unwrap());
+        assert!(ready.contains("45 HP</b> · <em>First target") && ready.contains("104 HP</b> · Next to leave"));
+        g.journey.as_mut().unwrap().gear[0] = 25;
+        let blocked = render(&g, "/sites", NOW, None).unwrap();
+        assert!(blocked.contains("Free up backpack space") && !blocked.contains("/play/world-room"));
+        assert!(blocked.contains("/play/abandon-world"));
+        g.journey.as_mut().unwrap().gear[0] = 0;
+        g.hero.hp = 0;
+        g.hero.cleared_at_zero = true;
+        let zero = render(&g, "/sites", NOW, None).unwrap();
+        assert!(zero.contains("restore health before fighting") && !zero.contains("/play/world-room"));
+        g.hero.cleared_at_zero = false;
+        g.hero.recovery = 125;
+        let down = render(&g, "/sites", NOW, None).unwrap();
+        assert!(down.contains("Recover at camp") && !down.contains("/play/world-room"));
+        g.version = u32::MAX;
+        let locked = render(&g, "/sites", NOW, None).unwrap();
+        assert!(locked.contains("limit for changes") && !locked.contains("/play/"));
+    }
+
+    #[test]
+    fn four_rooms_skip_expired_slots_and_never_charge_for_an_empty_site() {
+        let g = wolf_site(4625);
+        let tick = 14_400_000;
+        let before = render(&g, "/sites", NOW + 5 * tick - 1, None).unwrap();
+        assert!(before.contains("Room 1 · 1 opponent · 50 turns") && before.contains("Room 4 · Waiting"));
+        let after = render(&g, "/sites", NOW + 5 * tick, None).unwrap();
+        assert!(after.contains("Room 1 · Expired · Skipped") && after.contains("Room 2 · 5 opponents · 250 turns"));
+        assert!(after.contains("15 active of 20") && after.contains("Alpha Wolf · Weak · Mini-boss"));
+        let end = NOW + 20 * tick;
+        let page = render(&g, "/sites", end, None).unwrap();
+        assert!(page.contains("Site expired") && !page.contains("/play/world-room"));
+        assert!(matches!(g.change(7, Action::WorldRoom(5), end), Err("SITE_DECAYED")));
+        let (next, receipt) = g.change(7, Action::WorldAbandon(5), end).unwrap();
+        let gone = render(&next, "/sites", end, Some(receipt)).unwrap();
+        assert!(gone.contains("Abandoned site #5 · No turns spent") && gone.contains("No sites to visit"));
+        assert!(matches!(next.change(7, Action::WorldRoom(5), end), Err("STALE_FORM")));
+    }
+
+    #[test]
+    fn partial_defeat_keeps_the_original_log_and_prices_only_survivors() {
+        // The stacked smoke case in arena. Only the middle bandit dies.
+        let mut g = mapped(2, 1, 0);
+        g.hero.melee = 20;
+        g.hero.stamina = 10;
+        g.hero.mana = 0;
+        g.hero.health_bonus = 5;
+        g.field.seed = 42;
+        g.gear = Some(crate::gear::Equipment { slots:[1, 6, 11, 16], edits:Vec::new() });
+        for i in [0, 5, 10, 15] { g.journey.as_mut().unwrap().gear[i] = 1; }
+        let mut slots = Vec::new();
+        for room in 1..=2 {
+            for mob in [15, 16] { slots.push(dens::Slot { mob, prefix:0, role:0, room }); }
+        }
+        for (mob, prefix, role) in [(15,0,1), (16,0,1), (17,1,2)] {
+            slots.push(dens::Slot { mob, prefix, role, room:3 });
+        }
+        let w = g.world.as_mut().unwrap();
+        w.progress[2] = atlas::turns_to_explore(2);
+        w.sites.push(world::Found { id:5, zone:2, family:4, size:2, at:NOW, slots,
+            status:sitegate::Status { killed:15, decayed:0, automatic:2 } });
+        let (mut lost, receipt) = g.change(7, Action::WorldRoom(5), NOW).unwrap();
+        let log = render(&lost, "/room-log", NOW, Some(receipt)).unwrap();
+        assert!(log.contains("Deep Forest · Room log") && log.contains("Defeat") && log.contains("Spent 150 turns"));
+        assert!(log.contains("0 ordinary · 1 elite · 0 mini-boss") && log.contains("No XP this attempt"));
+        assert!(log.contains("Bandit Scout · Normal · Elite · <b>0 HP") && log.contains("Round 7 "));
+        assert!(log.contains("Knocked out") && log.contains("Recover at camp") && !log.contains("Site chest"));
+        assert!(!log.contains("Return to site") && !log.contains("Melee XP"));
+        // Synthetic return from camp. Keep the original attempt and site.
+        lost.hero.hp = 125;
+        lost.hero.recovery = 0;
+        lost.world.as_mut().unwrap().pos = atlas::Position { zone:2, previous:1, home:0, known:atlas::ALL_KNOWN };
+        world::sync(&mut lost);
+        let retry = render(&lost, "/sites", NOW, None).unwrap();
+        assert!(retry.contains("Room 3 · 2 opponents · 100 turns") && retry.contains("5 defeated"));
+        assert!(retry.contains("Bandit Scout · Normal · Elite · Level 4 · Defeated"));
+        assert!(render(&lost, "/room-log", NOW, None).unwrap().contains("Return to site #5"));
+        let (gone, _) = lost.change(8, Action::WorldAbandon(5), NOW).unwrap();
+        let replay = render(&gone, "/room-log", NOW, None).unwrap();
+        assert!(replay.contains("Site #5 · Room 3 of 3") && !replay.contains("Return to site"));
+    }
+
+    #[test]
+    fn world_clear_replays_after_travel_and_merges_recipe_knowledge() {
+        let mut g = mapped(3, 1, 0);
+        g.hero.melee = 100;
+        g.hunt.as_mut().unwrap().melee.xp = 1_000_000;
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        g.field.seed = 0;
+        g.world.as_mut().unwrap().sites.push(world::Found { id:5, zone:3, family:8, size:0,
+            at:NOW, status:sitegate::fresh(), slots:vec![dens::Slot { mob:39, prefix:0, role:0, room:1 }; 2] });
+        let (mut won, receipt) = g.change(7, Action::WorldRoom(5), NOW).unwrap();
+        let log = render(&won, "/room-log", NOW, Some(receipt)).unwrap();
+        assert_eq!(log, render(&won, "/room-log", NOW, None).unwrap());
+        assert!(log.contains("Site cleared") && log.contains("Spent 100 turns") && log.contains("2 ordinary"));
+        assert!(log.contains("Melee XP") && log.contains("character XP") && log.contains("Site chest · Loot rolled"));
+        assert!(log.contains("Pending loot (1)") && !log.contains("/play/world-room"));
+        assert!(!render(&won, "/sites", NOW, None).unwrap().contains("site-5"));
+        won.world.as_mut().unwrap().pos = atlas::Position { zone:7, previous:6, home:7, known:atlas::ALL_KNOWN };
+        world::sync(&mut won);
+        let away = render(&won, "/room-log", NOW, None).unwrap();
+        assert!(away.contains("Cave Entrance · Room log") && away.contains("Cave Bat") && away.contains("Map · Thornwall"));
+        won.room = Some(crate::site::Rooms { recipes:15, last:None });
+        won.ruins.as_mut().unwrap().recipes = (1u64 << 36) - 16;
+        let bag = render(&won, "/inventory", NOW, None).unwrap();
+        assert_eq!(bag.matches("Recipe learned").count(), 36);
+        assert!(bag.contains("Rat Hide Gloves") && bag.contains("Ethereal Robes") && bag.contains("Bandit&#39;s Lucky Ring"));
+        won.world.as_mut().unwrap().pos = atlas::Position { zone:1, previous:2, home:0, known:atlas::ALL_KNOWN };
+        world::sync(&mut won);
+        let (local, _) = won.change(won.version, Action::Room(3), NOW).unwrap();
+        let latest = render(&local, "/room-log", NOW, None).unwrap();
+        assert!(latest.contains("Forest Edge · Room log") && !latest.contains("Cave Bat"));
+        assert!(render(&local, "/inventory", NOW, None).unwrap().contains("Ethereal Robes"));
+    }
+
+    #[test]
+    fn world_chests_merge_in_roll_order_and_distinguish_gear_from_learning() {
+        let mut loot = String::new();
+        super::world_chest(&mut loot, &vault::open(9, 9, 3, 1, 2, 1, 0, 42).unwrap());
+        assert_eq!(loot.matches("Goblin Gold").count(), 1);
+        assert!(loot.find("67 × Goblin Gold").unwrap() < loot.find("4 × Cut Gem").unwrap());
+        assert!(loot.contains("12 × Mithril Ore") && loot.contains("4 × Greater Mana Potion"));
+        assert!(loot.contains("Common Goblin Hex Staff") && !loot.contains("Recipe learned"));
+        let mut learned = String::new();
+        super::world_chest(&mut learned, &vault::open(4, 6, 4, 4, 1, 1, 0, 12).unwrap());
+        assert!(learned.contains("Recipe learned · <b>Ethereal Robes") && !learned.contains("Common"));
     }
 
     #[test]
