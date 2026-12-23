@@ -60,7 +60,7 @@ def batch_options(argv=None, env=None):
         "--jobs",
         type=int,
         default=None,
-        help=f"Maximum concurrent Bazel jobs in batch mode (1..{MAX_JOBS}, default {DEFAULT_JOBS}).",
+        help=f"Maximum concurrent jobs per Bazel invocation (1..{MAX_JOBS}, default {DEFAULT_JOBS}).",
     )
     args = parser.parse_args(argv)
     jobs, serial = resolve_options(jobs=args.jobs, serial=args.serial, env=env)
@@ -209,7 +209,7 @@ def _extract_action_diagnostic(action_event, target, pkg_posix, crate):
             f"Unexpected failed action type {action.get('type')!r} for {target} ({action_label})"
         )
     exit_code = action.get("exitCode")
-    if isinstance(exit_code, bool) or exit_code != 1:
+    if type(exit_code) is not int or exit_code != 1:
         raise ValueError(f"Unexpected exit code {exit_code!r} for {action_label}")
     _check_primary_output(action, primary_output, action_label)
 
@@ -239,7 +239,7 @@ def _extract_action_diagnostic(action_event, target, pkg_posix, crate):
         if spawn.get("code") not in (None, "NON_ZERO_EXIT"):
             raise ValueError(f"Contradictory failureDetail.spawn.code {spawn.get('code')!r} for {action_label}")
         for field in ("spawnExitCode", "exitCode"):
-            if spawn.get(field) is not None and (isinstance(spawn[field], bool) or spawn[field] != 1):
+            if spawn.get(field) is not None and (type(spawn[field]) is not int or spawn[field] != 1):
                 raise ValueError(f"Contradictory failureDetail.spawn.{field} {spawn[field]!r} for {action_label}")
 
     if "stderr" not in action or action["stderr"] is None:
@@ -319,7 +319,7 @@ def extract_batch_diagnostics(bep_path, expected_targets, crate):
     exit_code = finished.get("exitCode")
     if (
         not isinstance(exit_code, dict)
-        or isinstance(exit_code.get("code"), bool)
+        or type(exit_code.get("code")) is not int
         or exit_code.get("code") != 1
         or exit_code.get("name") != "BUILD_FAILURE"
     ):
@@ -445,7 +445,7 @@ def reject_batch(parent, crate, faults, goals, *, jobs=None, serial=None):
     if serial:
         for name, edit in faults.items():
             expected, witnesses = goals(name)
-            reject(parent, crate, name, edit, expected, witnesses)
+            reject(parent, crate, name, edit, expected, witnesses, jobs=jobs)
         return
 
     staged = {}
@@ -481,15 +481,15 @@ def reject_batch(parent, crate, faults, goals, *, jobs=None, serial=None):
             for target, (name, _pkg, edit) in staged.items():
                 expected, witnesses = goals(name)
                 primary_diag, companion_diags = diagnostics[target]
-                payload = primary_diag.encode("utf-8")
-                confirm(payload.decode("utf-8"), edit[0], expected, witnesses)
+                confirm(primary_diag, edit[0], expected, witnesses)
                 for companion_diag in companion_diags:
                     confirm(companion_diag, edit[0], expected, witnesses)
-                verified.append((name, expected, payload))
+                verified.append((name, expected, primary_diag.encode("utf-8")))
         except Exception as exc:
             saved = _save_failed_diagnostics(ROOT, crate, batch_log, bep_path)
             if saved is not None and isinstance(exc, (ValueError, RuntimeError)):
-                raise type(exc)(f"{exc} (raw failed batch diagnostics: {saved})") from exc
+                wrapper = RuntimeError if isinstance(exc, RuntimeError) else ValueError
+                raise wrapper(f"{exc} (raw failed batch diagnostics: {saved})") from exc
             raise
 
     log_dir = ROOT / "ordered" / crate / "controls"

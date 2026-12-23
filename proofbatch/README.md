@@ -1,6 +1,6 @@
 # Faster checks for deliberate faults
 
-The [world boss study](../bossround/README.md) changes the implementation 21 ways and requires the verifier to reject each change for a specific reason. **One three-job build cut the median time for this step from 360 to 132 seconds.** The same 21 rejections and 84 challenges to the saved diagnostics passed in every run. This shortens the research cycle. It has no effect on how fast a player can take a turn.
+The [world boss study](../bossround/README.md) changes the implementation 21 ways and requires the verifier to reject each change for a specific reason. **One three-job build cut the median time for this step from 368 to 133 seconds.** The same 21 rejections and 84 challenges to the saved diagnostics passed in every run. This shortens the research cycle. It has no effect on how fast a player can take a turn.
 
 [Recorded runs](timings.json) · [Trial](trial.py) · [Evidence reader](check.py) · [Bazel event reader](../measure/batch.py) · [Failure tests](../measure/test_mutations.py)
 
@@ -10,15 +10,19 @@ Each entry is elapsed seconds for one complete set of 21 changes. The ratio divi
 
 | Mode | First run | Second run | Median | Speedup |
 |---|---:|---:|---:|---:|
-| serial | 358.395 | 362.531 | 360.463 | 1.00× |
-| one | 302.862 | 316.862 | 309.862 | 1.16× |
-| three | 131.031 | 132.769 | 131.900 | 2.73× |
+| serial | 371.053 | 363.992 | 367.522 | 1.00× |
+| one | 318.099 | 322.587 | 320.343 | 1.15× |
+| three | 134.337 | 132.579 | 133.458 | 2.75× |
 
-The serial mode starts Bazel for each fault. The other modes start it once with `--keep_going` and either one or three jobs. One job saved about 14% relative to separate starts. Three jobs saved a further 57% relative to one. Bazel jobs limit simultaneous actions. They do not limit every compiler thread.
+The serial mode starts Bazel for each fault. The other modes start it once with `--keep_going` and either one or three jobs. One job saved about 13% relative to separate starts. Three jobs saved a further 58% relative to one. Bazel jobs limit simultaneous actions. They do not limit every compiler thread.
 
 We ran serial, one, three, three, one, serial in the same prepared Linux workspace, with the same compiler, Bazel 9.3.1 and a warm local action cache. The serial invocations had a three-job limit each. A new temporary package path was used on every trial. A local lock excluded other scheduled builds and benchmarks during each measurement. Other work could run between trials. The [timer](trial.py) includes staging the changed sources, building, reading and checking diagnostics, writing the individual logs and removing the temporary packages. It excludes the lock wait, source hashing, original proof, positive alternatives, game replays and benchmarks. Those other checks still run in the full scripts.
 
 Two observations per mode on one machine are enough to report these runs. They give little information about variance, cold caches or other hardware. The source hashes identify the local driver, diagnostic readers and changed package inputs. They do not cover all transitive dependencies. The [root setup](../README.md#reproduce-from-source) pins the compiler and source revisions.
+
+### Why we repeated the comparison
+
+In the [initial six trials](initial.json) only the local launcher supplied the serial job limit. The first measurement at [79df59d](https://github.com/Clar17y/PocketRealm-Rattle/tree/79df59d24dc5771dc6af9e26ee61f11466fd461e) gave 360.463, 309.862 and 131.900 seconds. The code now passes the job limit directly even for separate builds. We also corrected reporting for unreadable UTF-8 diagnostics. The run still fails, and the error now identifies the preserved diagnostics. The table above uses a complete repeat with both changes. The first study’s input hashes remain attached to its own data.
 
 ## Deciding which failures count
 
@@ -48,7 +52,7 @@ bash scripts/verify-battle.sh
 bash scripts/verify-bossround.sh
 ```
 
-For a new six-run comparison, first build the unmodified world boss target. Use the same Bazel configuration and cache throughout. For the recorded run, a local launcher added the same disk cache to all builds and a three-job limit when none was specified. The plain commands below use the local Bazel setup. Keep other work off the machine during measurements.
+For a new six-run comparison, first build the unmodified world boss target. Use the same Bazel configuration and cache throughout. The recorded run used the same local disk cache throughout. The trial driver supplies all three job limits directly. The commands below use the local Bazel cache. Keep other work off the machine during measurements.
 
 ```sh
 set -eu

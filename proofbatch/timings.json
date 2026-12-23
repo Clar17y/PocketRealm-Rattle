@@ -1,4 +1,30 @@
 {
+  "runs": [
+    {
+      "mode": "serial",
+      "wall_ns": 371053341042
+    },
+    {
+      "mode": "one",
+      "wall_ns": 318098921176
+    },
+    {
+      "mode": "three",
+      "wall_ns": 134336938601
+    },
+    {
+      "mode": "three",
+      "wall_ns": 132578979805
+    },
+    {
+      "mode": "one",
+      "wall_ns": 322587315261
+    },
+    {
+      "mode": "serial",
+      "wall_ns": 363991552437
+    }
+  ],
   "source_sha256": {
     "bossround/BUILD.bazel": "9846f14e4468b9cf3d43b2beb00abaa08df80daf0a0330c24c070d8aa7d796e5",
     "bossround/controls.py": "46ec0cecb671af0bc43c044b8d21b8e84e9a8105b87c5b620d521d43c0a3b16b",
@@ -7,9 +33,9 @@
     "bossround/specs/Lib.antt": "e6b36cbd1420ee0ea7e2788da97a6c0a8df15718a603bc9ce182a30039e67abc",
     "bossround/src/lib.rt": "4d757160719dad5347d20e67e313c59d077bf62d5f11bf283de541f7c0ff1148",
     "bossround/src/tests.rt": "b7fa084181917484ae66dc78c6bca7be3814f449499accd6531e80d328308292",
-    "measure/batch.py": "fa62dbccdcae5c35ba73491b375a9b56609328bc61b73b85e9070b6be744e65c",
+    "measure/batch.py": "3fe7d63a4328866f21095a67b99c5737d8451dc52c517a8892c8d1f43de3bcaa",
     "measure/diagnostics.py": "eadfa57c9889eb44c39498c8d853a034af3400ed77514a875ac12586a54bfc73",
-    "measure/mutations.py": "e31caf1e9cf888c653bb58458c438a186cbbdb64b62f78e3ce815c2a69906763",
+    "measure/mutations.py": "1966a7aab33fd18a6eb425a4e924ad45b3e14bf0fd8cd5523da14021e80690f9",
     "proofbatch/trial.py": "02abee826a5eb0123b18dc19d3527b48d015e85a3381f736bff82cc3b2b085fe"
   },
   "faults": [
@@ -34,31 +60,5 @@
     "stale-result",
     "drop-holder",
     "reply-before-hits"
-  ],
-  "runs": [
-    {
-      "mode": "serial",
-      "wall_ns": 358395341369
-    },
-    {
-      "mode": "one",
-      "wall_ns": 302861951270
-    },
-    {
-      "mode": "three",
-      "wall_ns": 131030569520
-    },
-    {
-      "mode": "three",
-      "wall_ns": 132769222738
-    },
-    {
-      "mode": "one",
-      "wall_ns": 316862008072
-    },
-    {
-      "mode": "serial",
-      "wall_ns": 362530803968
-    }
   ]
 }

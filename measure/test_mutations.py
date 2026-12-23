@@ -284,9 +284,25 @@ class BatchAttribution(unittest.TestCase):
             root, parent, crate, faults, goals = self._build_fixture(tmp)
             with mock.patch.object(batch, "ROOT", root), \
                  mock.patch.object(batch, "reject") as mock_reject:
-                batch.reject_batch(parent, crate, faults, goals, serial=True)
+                batch.reject_batch(parent, crate, faults, goals, serial=True, jobs=2)
+            self.assertEqual([c.kwargs for c in mock_reject.call_args_list], [{"jobs": 2}] * 3)
             self.assertEqual(mock_reject.call_count, 3)
             self.assertEqual([c.args[2] for c in mock_reject.call_args_list], ["alpha", "beta", "gamma"])
+
+    def test_unreadable_utf8_retains_diagnostics_and_identifies_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, parent, crate, faults, goals = self._build_fixture(tmp)
+
+            def invalid_stderr(targets, wd):
+                events = self._valid_events(targets, wd, faults, goals, crate)
+                (wd / "stderr-1.txt").write_bytes(b"invalid \xff")
+                return events
+
+            with self.assertRaisesRegex(ValueError, "raw failed batch diagnostics") as caught:
+                self._run_with_events(root, parent, crate, faults, goals, invalid_stderr)
+            self.assertIsInstance(caught.exception.__cause__, UnicodeDecodeError)
+            self.assertEqual(len(list((root / "ordered" / crate / ".failed").glob("*/bep.json"))), 1)
+            self.assertFalse((root / "ordered" / crate / "controls" / "alpha.log").exists())
 
     def test_rejects_passing_mutation_and_preserves_prior_logs(self):
         with tempfile.TemporaryDirectory() as tmp:
