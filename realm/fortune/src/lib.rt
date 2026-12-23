@@ -1,0 +1,66 @@
+//! Hidden cache gear at 49b2bb4. The five-vitality profile can allocate
+//! 0..=99 luck. Accept the full starting-plus-earned budget of 0..=104.
+//! At zero the cuts are 50, 80, 95 and 100 with total 101. For each
+//! integer cut, roll < cut iff floor(roll) < cut, exactly the old rule.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+// Common reaches its floor at 90. The other shares continue to grow.
+#[total]
+fn weights(luck: u32) -> (F, F, F, F)
+    requires budget { luck ≤ 104 }
+    ensures common_floor { result.0 ≡ specs.common luck }
+    ensures uncommon { result.1 ≡ specs.raised luck 30 30 }
+    ensures rare { result.2 ≡ specs.raised luck 15 40 }
+    ensures epic { result.3 ≡ specs.raised luck 5 30 }
+{
+    let bonus = fp(luck) * (fp(1) / fp(200));
+    let common = fp(5).max(fp(50) - bonus * fp(100));
+    let share = bonus * fp(30);
+    (common, fp(30) + share, fp(15) + bonus * fp(40), fp(5) + share)
+}
+
+#[total]
+fn tier(roll: F, a: F, b: F, c: F, d: F) -> u32
+    ensures exact { result ≡ specs.tier roll a b c d }
+    ensures bounds { (1 ≤ result) × (result ≤ 5) }
+{
+    if roll < a { 1 }
+    else if roll < b { 2 }
+    else if roll < c { 3 }
+    else if roll < d { 4 }
+    else { 5 }
+}
+
+/// Pass allocated luck and the already consumed final word of a family
+/// or fallback gear grant, including overflow. Returns common (1) through
+/// legendary (5), or 0 for invalid luck. Never advance the cursor here.
+#[total]
+pub fn rarity(luck: u32, word: u32) -> u32
+    ensures outside { 104 < luck → result ≡ 0 }
+    ensures exact { luck ≤ 104 → result ≡ specs.rarity luck word }
+    ensures bounds { luck ≤ 104 → (1 ≤ result) × (result ≤ 5) }
+{
+    if luck > 104 { return 0; }
+    let (common, uncommon, rare, epic) = weights(luck);
+    let b = common + uncommon;
+    let c = b + rare;
+    let d = c + epic;
+    let total = d + fp(1);
+    tier(wilds::draw(word) * total, common, b, c, d)
+}

@@ -1,0 +1,51 @@
+//! Six attributes in Stats order, followed by the arena probe's room fields.
+#![dialect(Rust)]
+use std::io::{self, BufWriter, Write};
+use std::fmt::Write as FmtWrite;
+
+fn battle(x: &[u32]) -> Result<String, &'static str> {
+    if x.len() < 13 { return Err("invalid room"); }
+    let stats = attributes::Stats {
+        vitality: x[0], strength: x[1], dexterity: x[2],
+        intelligence: x[3], luck: x[4], evasion: x[5],
+    };
+    let x = &x[6..];
+    if x[6] == 0 || x[6] > 5 || x.len() != 7 + (x[6] as usize) * 3 {
+        return Err("invalid room");
+    }
+    let mut occupants = Vec::new();
+    for slot in x[7..].chunks_exact(3) {
+        occupants.push(dens::Slot { mob:slot[0], prefix:slot[1], role:slot[2], room:1 });
+    }
+    let b = arena::profiled(&stats, x[0], x[1], x[2], x[3], x[4], &occupants, x[5])?;
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        b.cleared, b.rounds, b.used, b.seed, b.hp, b.stamina, b.mana,
+        b.killed, b.xp, b.player_hits, b.mob_hits);
+    for row in &b.log {
+        let _ = write!(out, "\t{}\t{}\t{}", row.hp, row.stamina, row.mana);
+        for &hp in &row.enemies[..occupants.len()] { let _ = write!(out, "\t{}", hp); }
+    }
+    Ok(out)
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 28];
+    let mut n = 0;
+    for raw in line.split_whitespace() {
+        if n == x.len() { return Err("invalid room"); }
+        x[n] = raw.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    battle(&x[..n])
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

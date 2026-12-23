@@ -1,0 +1,51 @@
+#![dialect(Rust)]
+
+use super::{fp, rarity, tier, weights};
+
+#[test]
+fn weights_stay_in_range_and_preserve_separate_rounding() {
+    for luck in 0..=104 {
+        assert!(luck <= 104);
+        let (a, b, c, d) = weights(luck);
+        assert!(fp(5) <= a && a <= fp(50));
+        assert!(fp(30) <= b && b <= fp(46));
+        assert!(fp(15) <= c && c <= fp(36));
+        assert!(fp(5) <= d && d <= fp(21));
+        assert_eq!(a.to_bits() == fp(5).to_bits(), luck >= 90);
+        let total = a + b + c + d + fp(1);
+        assert!(fp(100) < total && total <= fp(108));
+    }
+    // Replacing luck * 0.005 * 100 with luck / 2 loses these low bits.
+    assert_eq!(weights(57).0.to_bits(), 0x4035_7fff_ffff_ffff);
+    assert_eq!(weights(58).0.to_bits(), 0x4035_0000_0000_0001);
+    let (a, b, c, d) = weights(1);
+    assert_eq!((a + b + c + d + fp(1)).to_bits(), 0x4059_4000_0000_0001);
+}
+
+#[test]
+fn equality_advances_to_the_next_tier() {
+    for (cut, rank) in [(50, 2), (80, 3), (95, 4), (100, 5)] {
+        assert_eq!(tier(fp(cut), fp(50), fp(80), fp(95), fp(100)), rank);
+    }
+}
+
+#[test]
+fn adjacent_words_and_invalid_budget() {
+    for (luck, cuts) in [
+        (0, [2_126_221_434, 3_401_954_294, 4_039_820_724, 4_252_442_868]),
+        (90, [212_622_144, 2_062_434_791, 3_465_740_937, 4_252_442_868]),
+        (99, [203_552_953, 2_029_422_936, 3_446_151_485, 4_254_256_706]),
+        (104, [198_841_079, 2_012_271_715, 3_435_973_837, 4_255_199_081]),
+    ] {
+        assert_eq!(rarity(luck, 0), 1);
+        for (i, word) in cuts.into_iter().enumerate() {
+            assert_eq!(rarity(luck, word - 1), i as u32 + 1);
+            assert_eq!(rarity(luck, word), i as u32 + 2);
+        }
+        assert_eq!(rarity(luck, u32::MAX), 5);
+    }
+    for luck in [105, u32::MAX] {
+        assert_eq!(rarity(luck, 0), 0);
+        assert_eq!(rarity(luck, u32::MAX), 0);
+    }
+}

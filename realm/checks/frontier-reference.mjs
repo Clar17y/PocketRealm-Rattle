@@ -17,6 +17,8 @@ const source = pinned(fileURLToPath(new URL('../../game/', import.meta.url)), {
     'e887fa28e21d53e7148fe87bffad68c4aa3222513265939f54a0b03b70c5f7aa'],
   mobs: ['packages/database/prisma/seed-data/mobs.ts',
     '5c800fef63476e705435d5012854772c19678e46d9ff5b326c9444c6b3cf8cea'],
+  hp: ['packages/game-engine/src/hp/hpCalculator.ts',
+    '16bfb723ed681d697220c1e0db24ffd831df6f2a8379467a45a6a091c53289c8'],
   stamina: ['packages/game-engine/src/resources/staminaCalculator.ts',
     '1e887335784bbb9cd82fbd8a7c51875eb937bbd459bb8807fd0d3af02882b28e'],
   mana: ['packages/game-engine/src/resources/manaCalculator.ts',
@@ -32,6 +34,7 @@ const source = pinned(fileURLToPath(new URL('../../game/', import.meta.url)), {
 const {getAllMobTemplates} = await import(source.urls.mobs);
 const {SKILL_POINT_CONSTANTS} = await import(source.urls.shared);
 const {ALWAYS_AVAILABLE_ACTION_IDS, BASE_ACTION_DEFINITIONS} = await import(source.urls.actions);
+const {calculateMaxHp} = await import(source.urls.hp);
 const {calculateMaxStamina, calculateStaminaRegenPerRound} = await import(source.urls.stamina);
 const {calculateMaxMana, calculateManaRegenPerRound} = await import(source.urls.mana);
 const {countCombatHits} = await import(source.urls.durability);
@@ -51,11 +54,12 @@ for (let mask = 0; mask < 16; mask++) {
 const template = [{id:'default', sortOrder:0, actionId:SKILL_POINT_CONSTANTS.DEFAULT_ACTION_ID}];
 const actionDefinitions = Object.fromEntries(Object.entries(BASE_ACTION_DEFINITIONS)
   .filter(([id]) => ALWAYS_AVAILABLE_ACTION_IDS.has(id)));
-const attributes = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
+const starter = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
 
-function player(hp, stamina, mana, level, mask) {
+function player(hp, stamina, mana, level, mask, attributes) {
   const equipment = sets[mask];
-  const stats = damage.buildPlayerCombatStats(hp, 125 + equipment.health,
+  const maximum = calculateMaxHp({vitalityLevel:attributes.vitality, equipmentHealthBonus:equipment.health});
+  const stats = damage.buildPlayerCombatStats(hp, maximum,
     {attackStyle:'melee', skillLevel:level, attributes}, equipment);
   const maxStamina = calculateMaxStamina({
     meleeLevel:level, rangedLevel:1, evasionLevel:1, equipmentStaminaBonus:0,
@@ -98,14 +102,14 @@ export function checkRotations() {
 }
 
 // Opcodes 6 and 7 follow armed_replay. Retain rounds even for ambushes.
-export function trace(op, mob, prefix, a, b, c, d, e, seed, mask) {
+export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = starter) {
   assert.ok(op === 6 || op === 7);
   const [elite,hp,stamina,mana,level,enemy] = op === 7 ? [a,b,c,d,e,0] : [0,a,b,c,d,e];
   assert.ok([mob,prefix,elite,hp,level,enemy,seed,mask].every(x => x === (x >>> 0)));
   assert.ok(mob < mobs.length && prefix < keys.length && elite <= 1 && mask < sets.length);
   assert.ok(enemy <= (mob < 11 ? 160 : 448));
   if (op === 6) assert.ok(Number.isInteger(stamina) && Number.isInteger(mana));
-  const hero = player(hp, stamina, mana, level, mask);
+  const hero = player(hp, stamina, mana, level, mask, attributes);
   const base = applyMobPrefix(mobs[mob], keys[prefix]);
   const scaled = op === 6 ? base : applyEncounterRoleModifiers(base, elite ? 'elite' : 'trash');
   const foe = converter.mobToTemplateCombatant({...scaled, currentHp:enemy || scaled.hp});

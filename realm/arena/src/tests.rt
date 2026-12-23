@@ -1,7 +1,8 @@
 #![dialect(Rust)]
 
-use super::{action, equipped, leech, rotation, BASIC, CRUSH, DRAIN, ENRAGE, FINISH,
+use super::{action, equipped, leech, profiled, rotation, BASIC, CRUSH, DRAIN, ENRAGE, FINISH,
     FRENZY, LANCE, MAUL, ROOT, SMOKE, VENOM, WEAKEN, WITHER};
+use attributes::{starter, Stats};
 use dens::Slot;
 
 fn slot(mob: u32, prefix: u32, role: u32) -> Slot {
@@ -130,4 +131,84 @@ fn surviving_at_round_limit_is_a_defeat() {
     let b = equipped(125, 103, 53, 1, 1770194807, &party, 0).unwrap();
     assert_eq!((b.cleared,b.rounds,b.hp,b.killed,b.xp), (0,100,8,0,0));
     assert_eq!((b.used,b.seed,b.player_hits,b.mob_hits), (286,3983025757,4,78));
+}
+
+#[test]
+fn profiled_limits_and_legacy_rooms() {
+    let start = starter();
+    let rats = [slot(0,0,0), slot(1,7,0), slot(2,8,1)];
+    let wolves = [slot(11,0,1), slot(12,7,2)];
+    let other = Stats { dexterity: 33, intelligence: 33, luck: 33, ..start };
+    for party in [&rats[..], &wolves[..]] {
+        for mask in 0..16 {
+            let expected = equipped(125, 10, 0, 25, 42, party, mask).unwrap();
+            for s in [start, other] {
+                assert_eq!(profiled(&s, 125, 10, 0, 25, 42, party, mask).unwrap(), expected);
+            }
+        }
+        for vitality in [99,100,101,104] {
+            let s = Stats { vitality, ..start };
+            let cap = 105 + 5 * vitality;
+            assert!(profiled(&s, cap, 202, 53, 100, 0, party, 15).is_ok());
+            assert!(profiled(&s, cap+1, 202, 53, 100, 0, party, 15).is_err());
+            assert!(profiled(&s, cap, 202, 53, 100, 0, party, 0).is_err());
+        }
+        for s in [Stats { vitality: 4, ..start }, Stats { strength: 1, evasion: 99, ..start },
+                  Stats { luck: u32::MAX, ..start }] {
+            assert_eq!(profiled(&s, 1, 0, 0, 1, 0, party, 0), Err("INVALID_STATE"));
+        }
+    }
+    assert!(profiled(&start, 0, 0, 0, 1, 0, &rats, 0).is_err());
+    assert!(profiled(&start, 1, 0, 0, 1, 0, &rats, 16).is_err());
+    assert!(profiled(&start, 1, 0, 0, 1, 0, &[], 0).is_err());
+    assert!(profiled(&start, 1, 0, 0, 1, 0, &[rats[0],wolves[0]], 0).is_err());
+}
+
+// Original room service checkpoints. Speed changes at ten, but only the
+// avoidance checks change the draw cursor. Round one is exhausted Defend.
+#[test]
+fn profiled_evasion_with_gear_and_mixed_basics() {
+    let party = [slot(0,0,0), slot(1,7,0), slot(2,0,1)];
+    for (evasion, rounds, used, seed, hp, hits) in [
+        (9,9,35,3467711431,25,6), (10,8,31,2041658339,48,3), (11,8,30,1483681172,51,2),
+    ] {
+        let s = Stats { evasion, ..starter() };
+        let b = profiled(&s, 130, 9, 52, 50, 70, &party, 15).unwrap();
+        assert_eq!((b.rounds,b.used,b.seed,b.hp,b.mob_hits), (rounds,used,seed,hp,hits));
+        assert_eq!((b.log[0].stamina,b.log[0].mana,b.killed,b.xp), (22,53,7,32));
+    }
+    let s = Stats { evasion: 99, ..starter() };
+    let b = profiled(&s, 130, 10, 0, 100, 0, &[slot(105,7,2)], 15).unwrap();
+    assert_eq!((b.rounds,b.used,b.seed,b.hp,b.mob_hits), (11,33,1592739711,0,7));
+    assert_eq!((b.log[2].enemies[0],b.log[4].enemies[0],b.log[4].hp), (156,156,66));
+}
+
+#[test]
+fn profiled_strength_root_smoke_and_lethal_venom() {
+    let strong = Stats { strength: 99, ..starter() };
+    let spiders = [slot(4,0,1),slot(5,7,1)];
+    let b = profiled(&strong, 130, 10, 0, 1, 0, &spiders, 15).unwrap();
+    assert_eq!((b.rounds,b.used,b.seed,b.hp,b.xp), (3,9,2180890343,127,27));
+    assert_eq!(b.log[0].enemies, [0,22,0,0,0]);
+    assert_eq!(b.log[1].enemies, b.log[0].enemies);
+    let bandits = [slot(15,0,1),slot(16,0,1),slot(17,1,2)];
+    let s = Stats { strength: 12, evasion: 10, ..starter() };
+    let b = profiled(&s, 130, 10, 0, 20, 42, &bandits, 15).unwrap();
+    assert_eq!((b.rounds,b.used,b.seed,b.hp,b.killed,b.xp), (10,60,2501058006,0,2,0));
+    assert_eq!(b.log[1].enemies, [40,10,58,0,0]);
+    let s = Stats { strength: 10, ..s };
+    let b = profiled(&s, 14, 10, 0, 50, 0, &[slot(0,8,2)], 0).unwrap();
+    assert_eq!((b.log[1].hp,b.log[1].enemies[0]), (1,6));
+    assert_eq!((b.rounds,b.used,b.seed,b.hp,b.cleared,b.xp), (3,11,3421909937,0,1,14));
+}
+
+#[test]
+fn profiled_full_vitality_with_wither_drain_and_lance() {
+    let s = Stats { vitality: 104, ..starter() };
+    let party = [slot(71,0,1),slot(73,7,1),slot(72,0,2)];
+    let b = profiled(&s, 625, 10, 0, 100, 0, &party, 15).unwrap();
+    assert_eq!((b.rounds,b.used,b.seed,b.hp,b.xp), (16,84,1818014148,334,236));
+    // Elite loses 25 from 27, then drains 3. Mini loses 17 from 103, then drains 3.
+    assert_eq!((b.log[1].enemies[0],b.log[2].enemies[0],b.log[2].hp), (27,5,551));
+    assert_eq!((b.log[10].enemies[2],b.log[11].enemies[2],b.log[11].hp), (103,89,382));
 }

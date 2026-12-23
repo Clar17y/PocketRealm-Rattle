@@ -69,6 +69,18 @@ fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
     minimum.max(progression::compute_gain(raw, fp(percent) / fp(100)))
 }
 
+// Raid basics check gear dodge plus the evasion attribute. The player phase
+// always precedes the mob phase, so speed never consumes an initiative draw.
+#[total]
+fn avoidance(dodge: u32, evasion: u32) -> u32
+    requires gear { dodge ≤ 3 }
+    requires profile { evasion ≤ 99 }
+    ensures exact { result ≡ dodge + evasion }
+    ensures bound { result ≤ 102 }
+{
+    dodge + evasion
+}
+
 // Event-free loadRoomMobsAsRaidState floors prefix values first, then rounds
 // role multipliers. The rolled slot role overrides the mob's family-list role.
 #[total]
@@ -78,22 +90,29 @@ fn promote(base: prefixes::Stats, role: u32) -> prefixes::Stats
     ensures mini_hp { role ≡ 2 → result.hp ≡ W.promoted base.hp 240 1 }
     ensures elite_xp { role ≡ 1 → result.xp ≡ W.promoted base.xp 140 1 }
     ensures mini_xp { role ≡ 2 → result.xp ≡ W.promoted base.xp 200 1 }
+    ensures elite_accuracy { role ≡ 1 → result.accuracy ≡ W.promoted base.accuracy 108 0 }
+    ensures mini_accuracy { role ≡ 2 → result.accuracy ≡ W.promoted base.accuracy 112 0 }
+    ensures elite_defence { role ≡ 1 → result.defence ≡ W.promoted base.defence 108 0 }
+    ensures mini_defence { role ≡ 2 → result.defence ≡ W.promoted base.defence 112 0 }
+    ensures elite_evasion { role ≡ 1 → result.evasion ≡ base.evasion }
     ensures mini_evasion { role ≡ 2 → result.evasion ≡ W.promoted base.evasion 105 0 }
+    ensures elite_low { role ≡ 1 → result.low ≡ W.promoted base.low 115 1 }
+    ensures elite_high { role ≡ 1 → result.high ≡ W.promoted base.high 115 result.low }
+    ensures mini_low { role ≡ 2 → result.low ≡ W.promoted base.low 130 1 }
+    ensures mini_high { role ≡ 2 → result.high ≡ W.promoted base.high 130 result.low }
     ensures ordered { 0 < role → (1 ≤ result.low) × (result.low ≤ result.high) }
     ensures kind { result.magic ≡ base.magic }
 {
     if role == 0 { return base; }
     let mini = role == 2;
-    let hit = if mini { 112 } else { 108 };
-    let damage = if mini { 130 } else { 115 };
-    let low = promoted(base.low, damage, 1);
+    let low = if mini { promoted(base.low, 130, 1) } else { promoted(base.low, 115, 1) };
     prefixes::Stats {
         hp: if mini { promoted(base.hp, 240, 1) } else { promoted(base.hp, 160, 1) },
-        accuracy: promoted(base.accuracy, hit, 0),
-        defence: promoted(base.defence, hit, 0),
-        magic_defence: promoted(base.magic_defence, hit, 0),
+        accuracy: if mini { promoted(base.accuracy, 112, 0) } else { promoted(base.accuracy, 108, 0) },
+        defence: if mini { promoted(base.defence, 112, 0) } else { promoted(base.defence, 108, 0) },
+        magic_defence: if mini { promoted(base.magic_defence, 112, 0) } else { promoted(base.magic_defence, 108, 0) },
         evasion: if mini { promoted(base.evasion, 105, 0) } else { base.evasion },
-        low, high: promoted(base.high, damage, low),
+        low, high: if mini { promoted(base.high, 130, low) } else { promoted(base.high, 115, low) },
         xp: if mini { promoted(base.xp, 200, 1) } else { promoted(base.xp, 140, 1) },
         magic: base.magic, drop_rate: base.drop_rate,
     }
@@ -124,7 +143,7 @@ fn rotation(id: u32, family: u32, prefix: u32, role: u32, magic: u32) -> (u32, u
 
 #[total]
 fn prepare(
-    party: &[dens::Slot], zone: u32, family: u32, dodge: u32,
+    party: &[dens::Slot], zone: u32, family: u32, avoid: u32,
     foes: &mut [Foe], enemies: &mut [u32], rewards: &mut [u32],
 ) -> bool
     requires capacity { length party.now ≤ length foes.old }
@@ -152,9 +171,9 @@ fn prepare(
             *foe = Foe {
                 role: slot.role, setup, special, maximum: stats.hp,
                 defence: stats.defence, evasion: stats.evasion, magic: stats.magic,
-                low: stats.low, high: stats.high, mob_chance: wilds::chance(stats.accuracy, dodge),
+                low: stats.low, high: stats.high, mob_chance: wilds::chance(stats.accuracy, avoid),
             };
-            prepare(slots, zone, family, dodge, tail, rest, remaining)
+            prepare(slots, zone, family, avoid, tail, rest, remaining)
         }
         _ => true,
     }
@@ -537,8 +556,21 @@ pub fn equipped(
         if slot.mob > 10 || slot.role > 1 { classic = false; }
     }
     if classic { return chamber::equipped(hp, stamina, mana, level, seed, party, mask); }
-    let (stats, energy) = wilds::adventurer(hp, level, mask)?;
+    profiled(&attributes::starter(), hp, stamina, mana, level, seed, party, mask)
+}
+
+/// Automatic melee combat in every zone, including Forest Edge. The caller
+/// supplies current HP and Melee level. Evasion skill remains level one.
+pub fn profiled(
+    s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, level: u32, seed: u32,
+    party: &[dens::Slot], mask: u32,
+) -> Result<chamber::Battle, &'static str> {
+    let count = party.len();
+    if count == 0 || count > 5 { return Err("invalid room size"); }
+    let stats = attributes::combat(s, hp, level, mask)?;
     if mana > 53 { return Err("invalid combat stats"); }
+    if level > 100 { return Err("invalid combat stats"); }
+    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
     if stamina > energy.maximum { return Err("invalid stamina"); }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let hero = Hero {
@@ -557,7 +589,9 @@ pub fn equipped(
         Some(m) => m,
         None => return Err("invalid room occupant"),
     };
-    if !prepare(party, first.zone, first.family, stats.dodge, &mut foes, &mut enemies, &mut rewards) {
+    if stats.dodge > 3 || stats.evasion > 99 { return Err("invalid combat stats"); }
+    let avoid = avoidance(stats.dodge, stats.evasion);
+    if !prepare(party, first.zone, first.family, avoid, &mut foes, &mut enemies, &mut rewards) {
         return Err("invalid room occupant");
     }
     let none = Effects { root: 0, blind: 0, wither: 0, venom: 0 };
