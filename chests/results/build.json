@@ -1,0 +1,23 @@
+{
+  "initial_kernel_commit": "4a904c4082c8c2f9d2d5d9ff151361c63798ac96",
+  "simplification_commit": "24e9f7e61f06e77b4ec6c7d0ab6ef8cbabbefcfd",
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": 483.228,
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 79.041,
+  "first_failure": "Test helper missing size and adjacent bit bounds",
+  "first_attempt_s": 18.6,
+  "original_library_s": 14.81,
+  "original_tests_s": 19.76,
+  "final_library_s": 16.16,
+  "final_tests_s": 17.94,
+  "link_s": 18.29,
+  "link_peak_kib": 1376900,
+  "final_action_us": {
+    "library_theorem": 3474962,
+    "test_theorem": 4277711,
+    "verdict": 5423710
+  },
+  "kernel_sha256": "75ddb68b92df974a7bb7cae6ed0666c8f09d9e84da7ba4c6473aa3c6746e0b42",
+  "binary_sha256": "c61f8347feedcba635cc5be0ed9a2ecfd1cf126a03e966e067d726c79b5cb891"
+}
