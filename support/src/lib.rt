@@ -1,0 +1,231 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+#[derive(Drop)]
+pub struct Selection {
+    pub action: u32,
+    pub target: usize,
+    pub recorded: usize,
+}
+
+#[derive(Drop)]
+pub struct Heal {
+    pub requested: u64,
+    pub after: u32,
+    pub gain: u32,
+    pub debit: u32,
+    pub credited: u64,
+    pub below_zero: u32,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn better(caster: usize, i: usize, hp: u32, best: u32) -> u32
+    ensures exact { result ≡ specs.better caster i hp best }
+    ensures bound { result ≤ 1 }
+{
+    if caster == i {
+        0
+    } else if hp == 0 {
+        0
+    } else if best == 0 {
+        1
+    } else if hp < best {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn lowest(caster: usize, hps: &[u32]) -> usize
+    ensures exact { result ≡ specs.lowest caster 0 0 0 hps.now }
+    ensures bound { result ≤ length hps.now }
+{
+    let mut seen: usize = 0;
+    let mut best: u32 = 0;
+    let mut winner: usize = 0;
+
+    for &hp in hps {
+        if better(caster, seen + 1, hp, best) == 1 {
+            best = hp;
+            winner = seen + 1;
+        }
+        seen += 1;
+    }
+
+    winner
+}
+
+#[total]
+fn mode(hp: u32, supportive: u32, kind: u32) -> u32
+    ensures exact { result ≡ specs.mode hp supportive kind }
+    ensures bound { result ≤ 2 }
+{
+    if hp == 0 {
+        0
+    } else if supportive == 0 {
+        0
+    } else if kind == 1 {
+        1
+    } else if kind == 2 {
+        2
+    } else {
+        0
+    }
+}
+
+#[total]
+fn target_of(action: u32, caster: usize, manual: usize, lowest_index: usize) -> usize
+    ensures exact { result ≡ specs.target action caster manual lowest_index }
+{
+    if action == 0 {
+        0
+    } else if action == 1 {
+        caster
+    } else if 0 < manual {
+        manual
+    } else if 0 < lowest_index {
+        lowest_index
+    } else {
+        caster
+    }
+}
+
+#[total]
+fn recorded_of(action: u32, who: usize) -> usize
+    ensures exact { result ≡ specs.recorded action who }
+{
+    if action == 2 { who } else { 0 }
+}
+
+#[total]
+pub fn select(
+    hp: u32,
+    supportive: u32,
+    kind: u32,
+    caster: usize,
+    manual: usize,
+    lowest_index: usize,
+) -> Selection
+    ensures action { result.action ≡ specs.mode hp supportive kind }
+    ensures target { result.target ≡ specs.target result.action caster manual lowest_index }
+    ensures recorded { result.recorded ≡ specs.recorded result.action result.target }
+    ensures action_bound { result.action ≤ 2 }
+{
+    let action = mode(hp, supportive, kind);
+    let target = target_of(action, caster, manual, lowest_index);
+    let recorded = recorded_of(action, target);
+
+    Selection {
+        action,
+        target,
+        recorded,
+    }
+}
+
+#[total]
+fn amount_of(caster_cap: u32, flat: u32, fraction: F) -> u64
+    ensures exact { result ≡ specs.amount caster_cap flat fraction }
+    ensures bound { result ≤ 8589934590 }
+{
+    let scaled: u32 = FloatCast::cast(fraction * fp(caster_cap));
+    (flat as u64) + (scaled as u64)
+}
+
+#[total]
+fn after_of(hp: u32, cap: u32, requested: u64) -> u32
+    requires { requested ≤ 8589934590 }
+    ensures exact { result ≡ specs.after hp cap requested }
+    ensures le_cap { result ≤ cap }
+    ensures live_positive { (0 < hp) × (0 < cap) → 0 < result }
+{
+    let raw: u64 = (hp as u64) + requested;
+    let limit: u64 = cap as u64;
+    let clamped: u64 = if raw < limit { raw } else { limit };
+    clamped as u32
+}
+
+#[total]
+fn credited_of(matched: u32, prior: u32, gain: u32, debit: u32) -> u64
+    ensures exact { result ≡ specs.credited matched prior gain debit }
+{
+    if matched == 0 {
+        prior as u64
+    } else {
+        let total: u64 = (prior as u64) + (gain as u64);
+        total.saturating_sub(debit as u64)
+    }
+}
+
+#[total]
+fn below_zero_of(matched: u32, prior: u32, gain: u32, debit: u32) -> u32
+    ensures exact { result ≡ specs.below_zero matched prior gain debit }
+{
+    if matched == 0 {
+        0
+    } else {
+        let total: u64 = (prior as u64) + (gain as u64);
+        let under: u64 = (debit as u64).saturating_sub(total);
+        under as u32
+    }
+}
+
+#[total]
+pub fn heal(
+    caster_cap: u32,
+    flat: u32,
+    fraction: F,
+    hp: u32,
+    cap: u32,
+    matched: u32,
+    prior: u32,
+) -> Heal
+    ensures requested { result.requested ≡ specs.amount caster_cap flat fraction }
+    ensures after { result.after ≡ specs.after hp cap result.requested }
+    ensures gain { result.gain ≡ specs.gain hp result.after }
+    ensures debit { result.debit ≡ specs.debit hp result.after }
+    ensures credited { result.credited ≡ specs.credited matched prior result.gain result.debit }
+    ensures below_zero { result.below_zero ≡ specs.below_zero matched prior result.gain result.debit }
+    ensures after_le_cap { result.after ≤ cap }
+    ensures signed_balance { hp + result.gain ≡ result.after + result.debit }
+    ensures exclusive {
+        (0 < result.gain → result.debit ≡ 0) × (0 < result.debit → result.gain ≡ 0)
+    }
+    ensures live_stays_positive { (0 < hp) × (0 < cap) → 0 < result.after }
+    ensures threat_balance {
+        0 < matched → prior + result.gain + result.below_zero ≡ result.credited + result.debit
+    }
+    ensures threat_exclusive {
+        0 < matched
+            → (0 < result.credited → result.below_zero ≡ 0)
+                × (0 < result.below_zero → result.credited ≡ 0)
+    }
+{
+    let requested = amount_of(caster_cap, flat, fraction);
+    let after = after_of(hp, cap, requested);
+    let gain = after.saturating_sub(hp);
+    let debit = hp.saturating_sub(after);
+    let credited = credited_of(matched, prior, gain, debit);
+    let below_zero = below_zero_of(matched, prior, gain, debit);
+
+    Heal {
+        requested,
+        after,
+        gain,
+        debit,
+        credited,
+        below_zero,
+    }
+}

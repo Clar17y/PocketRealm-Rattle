@@ -17,7 +17,7 @@ GROUPS = [
     ("Bounded", "bank", "calculateTurnProgress",
      "Raw fractional carry in successful write proposals, including a newly full bank."),
     ("Partial", "raid", "resolveRaidRound",
-     "One recorded one-on-one configuration. No general action, targeting or effect engine."),
+     "Checked one-on-one configuration and [two-player potion fallback replay](../support/results/REPORT.md). General raid composition remains open."),
     ("Bounded", "inventory", "getBackpackSlots getInventoryCapacity",
      "Resolved tier, rarity, belt bonus and entitlement. Slot counting is external."),
     ("Bounded", "sales", "calculateSellPrice",
@@ -125,6 +125,8 @@ GROUPS = [
      "Verified fields and last matching identifier over finite slices. Caller interning and dictionary assembly use replay."),
     ("Partial", "templates", "mobToTemplateCombatant",
      "Linked checked monster stats and numerical rotation helpers. Assembled objects, unbounded resources and base definitions are fixture observations."),
+    ("Partial", "support", "resolveSupportiveActions",
+     "Per-caster live-target selection, ordered lowest-HP scan, capped heal and signed threat adjustment. Repeated party updates and potion fallback are replay evidence."),
 ]
 
 

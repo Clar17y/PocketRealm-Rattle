@@ -1,0 +1,53 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub better : ℕ → ℕ → ℕ → ℕ → ℕ
+better caster i hp best = cond (eqb caster i) 0 (cond (eqb hp 0) 0
+    (cond (eqb best 0) 1 (cond (ltb hp best) 1 0)))
+
+abbrev pub lowest : ℕ → ℕ → ℕ → ℕ → List ℕ → ℕ
+lowest _ _ _ winner [] = winner
+lowest caster seen best winner (hp ∷ rest) =
+    let take = eqb (better caster (seen + 1) hp best) 1 in
+    lowest caster (seen + 1) (cond take hp best) (cond take (seen + 1) winner) rest
+
+abbrev pub mode : ℕ → ℕ → ℕ → ℕ
+mode hp supportive kind = cond (eqb hp 0) 0 (cond (eqb supportive 0) 0
+    (cond (eqb kind 1) 1 (cond (eqb kind 2) 2 0)))
+
+abbrev pub target : ℕ → ℕ → ℕ → ℕ → ℕ
+target action caster manual lowest_index =
+    cond (eqb action 0) 0 (cond (eqb action 1) caster
+        (cond (ltb 0 manual) manual (cond (ltb 0 lowest_index) lowest_index caster)))
+
+abbrev pub recorded : ℕ → ℕ → ℕ
+recorded action who = cond (eqb action 2) who 0
+
+abbrev pub amount : ℕ → ℕ → Float → ℕ
+amount caster_cap flat fraction =
+    flat + float_as_unsigned 32 (mul binary64 fraction (fp caster_cap))
+
+abbrev pub after : ℕ → ℕ → ℕ → ℕ
+after hp cap requested = min cap (hp + requested)
+
+abbrev pub gain : ℕ → ℕ → ℕ
+gain old new = new - old
+
+abbrev pub debit : ℕ → ℕ → ℕ
+debit old new = old - new
+
+abbrev pub credited : ℕ → ℕ → ℕ → ℕ → ℕ
+credited exists prior plus minus = cond (eqb exists 0) prior ((prior + plus) - minus)
+
+abbrev pub below_zero : ℕ → ℕ → ℕ → ℕ → ℕ
+below_zero exists prior plus minus = cond (eqb exists 0) 0 (minus - (prior + plus))
