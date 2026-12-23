@@ -2,6 +2,8 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
+The [migration ledger](migration/README.md) maps every public runtime export of the pinned game engine to a bounded rule, partial coverage, a fixture observation or an open task. Each linked experiment describes what was proved and what was tested.
+
 | Experiment | What the evidence shows |
 |---|---|
 | [Pure spending](#what-the-proof-caught) | A one-character change rejected exact spends. The verifier supplied balance 1, cost 1. |
