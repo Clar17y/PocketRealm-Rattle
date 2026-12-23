@@ -24,7 +24,7 @@ This increment displays backpack occupancy. It still credits all drops directly 
 
 ## Reproduce
 
-Use Python 3.11 or later for the offline commands. The optional source comparison checks the 332 inputs at the [measured commit](https://github.com/Clar17y/PocketRealm-Rattle/tree/7670bf371937eea28c2a9aafff6849f720837e41). On later commits omit `--verify-sources` to inspect the saved observations and timings independently of source drift.
+Use Python 3.11 or later for the offline commands. The optional source comparison checks the 332 inputs at the [measured commit](https://github.com/Clar17y/PocketRealm-Rattle/tree/2f581233c961a693e69bb377b2bd172631b5418a). On later commits omit `--verify-sources` to inspect the saved observations and timings independently of source drift.
 
 ```sh
 python3 -B realm/kit/results/check.py --verify-sources
