@@ -18,7 +18,7 @@ METRICS = {"ready_ns": "Ready", "first_storage_ns": "First storage response",
            "elapsed_ns": "Process elapsed", "peak_kib": "Server peak"}
 PROBES = ("pack_replay",)
 GAMES = ("pack_compare", "pack_restart")
-SOURCE_COUNT = None
+SOURCE_COUNT = 347
 SOURCES = ("realm/pack/CONTRACT.md", "realm/pack/src/lib.rt", "realm/pack/probe/src/main.rt",
            "inventory/src/lib.rt", "inventory/pinned.mjs",
            *(f"realm/{name}/src/lib.rt" for name in ("coffer", "finds", "spoils")),
