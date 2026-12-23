@@ -38,8 +38,6 @@ GROUPS = [
      "applyXpGain calculateCharacterXpGain calculateEfficiency characterLevelFromXp "
      "getWindowCap getWindowIndex levelFromXp shouldResetWindowCap xpForLevel xpToNextLevel",
      "Resolved categories, local hour, elapsed reset and grant fields. Derived flags are checked in the fixture."),
-    ("Observed", "progression", "getWindowsPerDay",
-     "The reference asserts two windows. There is no separately checked function for this constant."),
     ("Bounded", "rolls", "calculateGemCritChance rollGemCrit rollGemCritBatch",
      "Resolved luck, fixed entitlement factors and complete random inputs."),
     ("Bounded", "rolls", "calculateCritChance calculateRareCraftChance calculateEpicCraftChance",
@@ -147,6 +145,8 @@ GROUPS = [
      "All ordered role codes, section counts and draws for up to four rooms and twenty mobs, including custom chances. The caller groups positions by ascending room ID."),
     ("Bounded", "roster", "filterAndWeightMobsByTier",
      "Full ordered positions and binary64 weights for up to 4,096 mobs and 64 configured keys, plus the travel pick and original fallback position. Object copying and identity are replay evidence."),
+    ("Bounded", "windows", "getWindowsPerDay",
+     "Two 12-hour windows per day, category caps, complete ordered reset and XP credit traces for two skills with shared boost uses. The service split is observed."),
 ]
 
 

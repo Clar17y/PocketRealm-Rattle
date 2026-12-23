@@ -91,7 +91,7 @@ fn compute_index(hour: u32) -> u32
 }
 
 #[total]
-fn compute_reset(last: u64, now: u64) -> u32
+pub fn compute_reset(last: u64, now: u64) -> u32
     ensures exact { result ≡ specs.reset last now }
 {
     if now < last {
@@ -111,7 +111,7 @@ fn compute_active(window: u32, reset: u32) -> u32
 }
 
 #[total]
-fn compute_efficiency(window: u32, limit: u32) -> MaybeNan<f64>
+pub fn compute_efficiency(window: u32, limit: u32) -> MaybeNan<f64>
     ensures exact { result ≡ specs.efficiency window limit }
 {
     let zero: MaybeNan<f64> = FloatCast::cast(0u32);
@@ -127,7 +127,7 @@ fn compute_efficiency(window: u32, limit: u32) -> MaybeNan<f64>
 }
 
 #[total]
-fn compute_gain(raw: u32, factor: MaybeNan<f64>) -> u32
+pub fn compute_gain(raw: u32, factor: MaybeNan<f64>) -> u32
     ensures exact { result ≡ specs.gain raw factor }
 {
     let raw_f: MaybeNan<f64> = FloatCast::cast(raw);
@@ -137,14 +137,14 @@ fn compute_gain(raw: u32, factor: MaybeNan<f64>) -> u32
 }
 
 #[total]
-fn compute_capped(total: u64, limit: u32) -> u32
+pub fn compute_capped(total: u64, limit: u32) -> u32
     ensures exact { result ≡ specs.capped total limit }
 {
     if total < (limit as u64) { 0 } else { 1 }
 }
 
 #[total]
-fn compute_boosted(base: u32, guild: u32, shop: u32) -> u32
+pub fn compute_boosted(base: u32, guild: u32, shop: u32) -> u32
     requires guild_bound { guild ≤ 100 }
     requires shop_bound { shop ≤ 100 }
     ensures exact { result ≡ specs.boosted base guild shop }
@@ -167,7 +167,7 @@ fn compute_boosted(base: u32, guild: u32, shop: u32) -> u32
 }
 
 #[total]
-fn compute_character(boosted_xp: u32) -> u32
+pub fn compute_character(boosted_xp: u32) -> u32
     ensures exact { result ≡ specs.character boosted_xp }
 {
     let boosted_f: MaybeNan<f64> = FloatCast::cast(boosted_xp);

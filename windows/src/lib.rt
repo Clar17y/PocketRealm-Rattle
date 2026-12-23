@@ -1,0 +1,135 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+pub type Config = (u32, u32, u32, u32);
+pub type Window = (u64, u64);
+pub type State = (Window, Window, u32);
+pub type Event = (u32, u64, u32);
+pub type Credit = (u32, u64, u64, u32, u32, u32, u32, u32, u32, F);
+
+#[total]
+pub fn per_day() -> u32
+    ensures exact { result ≡ specs.per_day }
+    ensures bound { (1 ≤ result) × (result ≤ 24) }
+{
+    24 / 12
+}
+
+#[total]
+pub fn limit(category: u32) -> u32
+    ensures exact { result ≡ specs.limit category }
+    ensures bound { (7000 ≤ result) × (result ≤ 10000) }
+{
+    let daily: u32 = if category == 0 { 14_000 } else { 20_000 };
+    daily / per_day()
+}
+
+#[total]
+fn compute_spent(uses: u32) -> u32
+    ensures exact { result ≡ specs.spent uses }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < uses { 1 } else { 0 }
+}
+
+#[total]
+fn compute_anchor(previous: u64, now: u64, reset: u32) -> u64
+    ensures exact { result ≡ specs.anchor previous now reset }
+{
+    if 0 < reset { now } else { previous }
+}
+
+#[total]
+fn compute_earn(current: u64, cap: u32, raw: u32) -> (F, u32)
+    ensures exact { result ≡ specs.earn current cap raw }
+    ensures sum_fits { current + result.1 ≤ 18446744073709551615 }
+{
+    if current < (cap as u64) {
+        let factor = progression::compute_efficiency(current as u32, cap);
+        let base = progression::compute_gain(raw, factor);
+        (factor, base)
+    } else {
+        (FloatCast::cast(0u32), 0)
+    }
+}
+
+#[total]
+fn compute_credit(
+    category: u32,
+    guild: u32,
+    shop: u32,
+    uses: u32,
+    window: Window,
+    now: u64,
+    raw: u32,
+) -> Credit
+    requires guild_bound { guild ≤ 100 }
+    requires shop_bound { shop ≤ 100 }
+    ensures exact { result ≡ specs.credit category guild shop uses window now raw }
+{
+    let cap = limit(category);
+    let reset = progression::compute_reset(window.0, now);
+    let current: u64 = if 0 < reset { 0 } else { window.1 };
+    let (efficiency, base) = compute_earn(current, cap, raw);
+    let post: u64 = current + (base as u64);
+    let active_shop: u32 = if 0 < uses { shop } else { 0 };
+    let boosted = progression::compute_boosted(base, guild, active_shop);
+    let character = progression::compute_character(boosted);
+    let at_cap = progression::compute_capped(post, cap);
+    let used = compute_spent(uses);
+    let remaining: u32 = if 0 < uses { uses - 1 } else { 0 };
+    let next_anchor = compute_anchor(window.0, now, reset);
+    (
+        reset,
+        next_anchor,
+        post,
+        base,
+        boosted,
+        character,
+        at_cap,
+        used,
+        remaining,
+        efficiency,
+    )
+}
+
+#[total]
+fn compute_step(c: Config, state: State, event: Event) -> (State, Credit)
+    requires guild_bound { c.2 ≤ 100 }
+    requires shop_bound { c.3 ≤ 100 }
+    ensures exact { result ≡ specs.step c state event }
+{
+    let first = event.0 == 0;
+    let k = if first { c.0 } else { c.1 };
+    let prev = if first { state.0 } else { state.1 };
+    let row = compute_credit(k, c.2, c.3, state.2, prev, event.1, event.2);
+    let next: Window = (row.1, row.2);
+    let next_state: State = if first {
+        (next, state.1, row.8)
+    } else {
+        (state.0, next, row.8)
+    };
+    (next_state, row)
+}
+
+#[total]
+pub fn grants(c: Config, state: State, events: &[Event], out: &mut [Credit]) -> State
+    requires same_len { length events.now ≡ length out.old }
+    requires max_steps { length events.now ≤ 256 }
+    requires guild_bound { c.2 ≤ 100 }
+    requires shop_bound { c.3 ≤ 100 }
+    ensures exact { (result, out.new) ≡ specs.grants c state events.now }
+{
+    match (events, out) {
+        ([event, rest_events @ ..], [slot, rest_out @ ..]) => {
+            let (next_state, row) = compute_step(c, state, *event);
+            *slot = row;
+            grants(c, next_state, rest_events, rest_out)
+        }
+        _ => state,
+    }
+}
