@@ -1,0 +1,220 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Float use Float
+use Rattle.duel.specs as Duel
+use Rattle.actions.specs as Actions
+use Rattle.damage.specs as Damage
+
+-- HP, stamina, mana, speed, defence, magic defence, low, high, odd slot, even slot.
+abbrev pub Fighter : Type 0
+Fighter = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- HP, stamina, mana, fortify timer, regeneration timer and stamp,
+-- poison timer, potency and stamp. A zero timer makes its payload inactive.
+abbrev pub State : Type 0
+State = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Effective code, fortify snapshot, ready stamina and mana.
+abbrev pub Plan : Type 0
+Plan = ℕ × ℕ × ℕ × ℕ
+
+-- Code, executed, damage dealt, healing received, HP, stamina, mana.
+abbrev pub Side : Type 0
+Side = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- One row, always A then B. Pair corresponding fields for the external layout.
+abbrev pub Trace : Type 0
+Trace = Side × Side
+
+-- Outcome, rounds completed, draws consumed, A's total damage, whole buffer.
+abbrev pub Result : Type 0
+Result = ℕ × ℕ × ℕ × ℕ × List Trace
+
+abbrev pub initial : Fighter → State
+initial f = (f.0, f.1, f.2, 0, 0, 0, 0, 0, 0)
+
+-- Only out-of-range indices default. The caller's 802 entries cover two
+-- initiative rolls plus at most four draws per action for 100 rounds.
+abbrev pub draw : List ℕ → ℕ → ℕ
+draw tape i = get_or (get_elem? tape i) 0
+
+-- Zero means A leads (including ties), one means B leads.
+abbrev pub initiative : Fighter → Fighter → List ℕ → ℕ
+initiative a b tape = Duel.lead a.3 b.3 (draw tape 0) (draw tape 1)
+
+abbrev pub resolve : ℕ → ℕ → ℕ → ℕ
+resolve k s m =
+    let why = Actions.reason (Duel.family k) s m (Duel.stamina k) (Duel.mana k) in
+    Duel.effective k (Actions.exhausted why)
+
+abbrev pub prepare : Fighter → State → ℕ → Plan
+prepare f x turn =
+    let s = Duel.ready turn x.1 10 in
+    let m = Duel.ready turn x.2 5 in
+    let wanted = cond (eqb (Actions.index turn 2) 0) f.8 f.9 in
+    (resolve wanted s m, x.3, s, m)
+
+-- Debit the resolved action even when an earlier blow prevents execution.
+abbrev pub debit : State → Plan → State
+debit x p =
+    (x.0, p.2 - Duel.stamina p.0, p.3 - Duel.mana p.0, x.3, x.4, x.5, x.6, x.7, x.8)
+
+-- Hit flag and first unused index. Forced rolls use only the die.
+abbrev pub hit_check : List ℕ → ℕ → ℕ × ℕ
+hit_check tape i =
+    let roll = Duel.die (draw tape i) in
+    let used = Duel.checked_draw roll in
+    let d = cond (eqb used 0) 0 (draw tape (i + 1)) in
+    (Duel.hit roll d, i + 1 + used)
+
+-- The input is already scaled for the action and channel interaction.
+abbrev pub mitigate : ℕ → ℕ → Float → ℕ
+mitigate raw armour draw =
+    let crit = Damage.critical (Damage.fp 0) draw in
+    let factor = Damage.multiplier crit (Damage.fp 0) in
+    let amount = Damage.scaled raw crit factor in
+    Damage.mitigate amount (Damage.reduction (Damage.fp armour))
+
+-- Direct damage, actual self-healing, poison applied, first unused index.
+abbrev pub Impact : Type 0
+Impact = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub strike : Fighter → Fighter → ℕ → Plan → ℕ → List ℕ → ℕ → Impact
+strike f g k q hp tape i =
+    let raw = Duel.rolled f.6 f.7 (draw tape i) in
+    let bonus = Actions.bonus (Duel.offensive k) (Duel.channel q.0) in
+    let scaled = Duel.scaled k raw bonus in
+    let armour = Duel.armour k g.4 g.5 q.1 in
+    let amount = mitigate scaled armour (Duel.unit (draw tape (i + 1))) in
+    let damage = Duel.final q.0 amount in
+    (damage, Duel.heal k hp damage, Duel.poison k damage, i + 2)
+
+abbrev pub attack : Fighter → Fighter → ℕ → Plan → ℕ → List ℕ → ℕ → Impact
+attack f g k q hp tape i =
+    let test = hit_check tape i in
+    cond (eqb test.0 0) (0, 0, 0, test.1) (strike f g k q hp tape test.1)
+
+abbrev pub impact : Fighter → Fighter → ℕ → Plan → ℕ → List ℕ → ℕ → Impact
+impact f g k q hp tape i =
+    let off = Duel.offensive k in
+    let blocked = Actions.miss off (Duel.magic k) (Duel.guard q.0 3) (Duel.guard q.0 4) in
+    cond (eqb off 0) (0, Duel.heal k hp 0, 0, i)
+        (cond (eqb blocked 1) (0, 0, 0, i) (attack f g k q hp tape i))
+
+-- Only regeneration and poison affect tick order. Fortify only needs a timer.
+abbrev pub self_effect : State → ℕ → ℕ → ℕ → State
+self_effect x k healed stamp =
+    let fort = cond (eqb k 10) 3 x.3 in
+    let hot = cond (eqb k 9) 4 x.4 in
+    let order = cond (eqb k 9) (Duel.refresh x.4 x.5 stamp) x.5 in
+    (x.0 + healed, x.1, x.2, fort, hot, order, x.6, x.7, x.8)
+
+abbrev pub target_effect : State → ℕ → ℕ → ℕ → State
+target_effect y damage venom stamp =
+    let hp = y.0 - damage in
+    cond (eqb venom 0) (hp, y.1, y.2, y.3, y.4, y.5, y.6, y.7, y.8)
+        (hp, y.1, y.2, y.3, y.4, y.5, 3, venom, Duel.refresh y.6 y.8 stamp)
+
+-- First four Side fields before periodic effects.
+abbrev pub Credit : Type 0
+Credit = ℕ × ℕ × ℕ × ℕ
+
+-- Actor, target, actor's credit, cursor.
+abbrev pub Action : Type 0
+Action = State × State × Credit × ℕ
+
+abbrev pub execute : Fighter → Fighter → State → State → Plan → Plan → ℕ → List ℕ → ℕ → Action
+execute f g x y p q stamp tape i =
+    let hit = impact f g p.0 q x.0 tape i in
+    (self_effect x p.0 hit.1 stamp, target_effect y hit.0 hit.2 stamp,
+     (p.0, 1, hit.0, hit.1), hit.3)
+
+abbrev pub act : Fighter → Fighter → State → State → Plan → Plan → ℕ → List ℕ → ℕ → Action
+act f g x y p q stamp tape i =
+    let paid = debit x p in
+    cond (eqb paid.0 0) (paid, y, (p.0, 0, 0, 0), i)
+        (execute f g paid y p q stamp tape i)
+
+-- Two states, corresponding credits, cursor. In ordered the leader comes
+-- first. Both plans stay fixed while the states and cursor advance.
+abbrev pub Exchange : Type 0
+Exchange = State × State × Credit × Credit × ℕ
+
+abbrev pub ordered : Fighter → Fighter → State → State → Plan → Plan → ℕ → List ℕ → ℕ → Exchange
+ordered f g x y p q turn tape i =
+    let stamp = turn + turn in
+    let first = act f g x y p q stamp tape i in
+    let second = act g f first.1 first.0 q p (stamp + 1) tape first.3 in
+    (second.1, second.0, first.2, second.2, second.3)
+
+abbrev pub swap : Exchange → Exchange
+swap e = (e.1, e.0, e.3, e.2, e.4)
+
+abbrev pub exchange : Fighter → Fighter → State → State → ℕ → ℕ → List ℕ → ℕ → Exchange
+exchange a b x y lead turn tape i =
+    let p = prepare a x turn in
+    let q = prepare b y turn in
+    cond (eqb lead 0) (ordered a b x y p q turn tape i)
+        (swap (ordered b a y x q p turn tape i))
+
+-- State before ageing, poison damage received, regeneration received.
+abbrev pub Tick : Type 0
+Tick = State × ℕ × ℕ
+
+abbrev pub periodic : Fighter → State → Tick
+periodic f x =
+    let harm = cond (eqb x.6 0) 0 (mitigate x.7 f.5 (Duel.unit 500)) in
+    let earlier = cond (ltb x.5 x.8) 1 0 in
+    let healed = Duel.restored x.0 harm x.4 earlier in
+    let hp = Duel.tick x.0 harm healed in
+    ((hp, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8), harm, healed)
+
+abbrev pub age : State → State
+age x = (x.0, x.1, x.2, Duel.age x.3, Duel.age x.4, x.5, Duel.age x.6, x.7, x.8)
+
+abbrev pub side_row : Credit → Tick → ℕ → Side
+side_row c t dealt =
+    let x = t.0 in
+    (c.0, c.1, c.2 + dealt, c.3 + t.2, x.0, x.1, x.2)
+
+-- Closing A and B, cursor, trace row, outcome (zero continues).
+abbrev pub Round : Type 0
+Round = State × State × ℕ × Trace × ℕ
+
+abbrev pub close : Exchange → Tick → Tick → ℕ → Round
+close e t u turn =
+    let a = side_row e.2 t u.1 in
+    let b = side_row e.3 u t.1 in
+    (t.0, u.0, e.4, (a, b), Duel.outcome a.4 b.4 turn)
+
+abbrev pub round : Fighter → Fighter → State → State → ℕ → ℕ → List ℕ → ℕ → Round
+round a b x y lead turn tape i =
+    let e = exchange a b x y lead turn tape i in
+    let left = e.0 in
+    let right = e.1 in
+    cond (eqb left.0 0 || eqb right.0 0)
+        (close e (left, 0, 0) (right, 0, 0) turn)
+        (close e (periodic a left) (periodic b right) turn)
+
+abbrev pub prepend : Trace → Result → Result
+prepend row r = (r.0, r.1, r.2, r.3, row ∷ r.4)
+
+-- Recurse only on the remaining old records. On a terminal round the
+-- remaining list is returned verbatim. Round 100 always decides an outcome.
+abbrev pub loop : Fighter → Fighter → State → State → ℕ → ℕ → List ℕ → ℕ → ℕ → List Trace → Result
+loop _ _ x y _ turn _ i total [] = (Duel.outcome x.0 y.0 (turn - 1), turn - 1, i, total, [])
+loop a b x y lead turn tape i total (_ ∷ rest) =
+    let r = round a b x y lead turn tape i in
+    let row = r.3 in
+    let credit = row.0 in
+    let sum = total + credit.2 in
+    cond (eqb r.4 0)
+        (prepend row (loop a b (age r.0) (age r.1) lead (turn + 1) tape r.2 sum rest))
+        (r.4, turn, r.2, sum, row ∷ rest)
+
+abbrev pub battle : Fighter → Fighter → List ℕ → List Trace → Result
+battle a b tape old = loop a b (initial a) (initial b) (initiative a b tape) 1 tape 2 0 old
