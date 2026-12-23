@@ -64,12 +64,13 @@ def confirm(text, function, goals, examples):
             raise ValueError(f"Solver evidence differs for {function}/{goal}")
 
 
-def reject(parent, crate, name, change, goals, examples=()):
+def reject(parent, crate, name, change, goals, examples=(), *, jobs=None):
     pkg = package(parent, crate, name, [change])
     path = ROOT / "ordered" / crate / "controls" / f"{name}.log"
     path.parent.mkdir(exist_ok=True, parents=True)
+    options = [] if jobs is None else [f"--jobs={jobs}"]
     with path.open("wb") as log:
-        result = subprocess.run([*BAZEL, "build", f"//{pkg}:{crate}"], cwd=ROOT,
+        result = subprocess.run([*BAZEL, "build", *options, f"//{pkg}:{crate}"], cwd=ROOT,
                                 stdout=log, stderr=subprocess.STDOUT)
     if result.returncode != 1:
         raise RuntimeError(f"Expected rejected build. Inspect {path}")
