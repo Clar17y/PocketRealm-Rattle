@@ -6,6 +6,8 @@ The goal is to run PocketRealm in Rattle, from the rules to the services, saved 
 
 In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The application still runs TypeScript.
 
+**[The first service substitution](turnbridge/README.md)** ran the original PocketRealm turn service against a verified Rattle calculator. Both transports passed all 46 original tests. The [measurements and outage test](turnbridge/results/REPORT.md) explain why the same design is risky on a live request path.
+
 [Running proof controls in parallel](proofbatch/README.md) reduced a set of 21 deliberate changes from 368 to 133 seconds. Every individual rejection still needs the expected diagnostic.
 
 The [cross-study report](evidence/README.md) compares 28 workloads on numeric Node, Rust and Rattle. It covers warm performance, process overhead, memory, build time and a rule that passed verification but failed against the game.

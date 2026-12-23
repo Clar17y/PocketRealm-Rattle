@@ -1,0 +1,58 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.Path use ◌≡◌
+use Rattle.accrual.specs as A
+
+-- Plus and minus magnitudes encode a signed whole value. At most one is nonzero.
+abbrev pub Signed : Type 0
+Signed = ℕ × ℕ
+
+-- Status, positive part, negative part. 0 = value, 1 = null, 2 = invalid spend.
+abbrev pub Answer : Type 0
+Answer = ℕ × ℕ × ℕ
+
+abbrev pub rate : ℕ → ℕ
+rate tier = cond (eqb tier 0) 100 110
+
+abbrev pub amount : ℕ → ℕ → ℕ → ℕ
+amount back elapsed tier = A.ticks back elapsed * rate tier
+
+-- Uncapped whole credit, debt and nonnegative carry. Reuse signed floor from accrual.
+abbrev pub interval : ℕ → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ
+interval back elapsed tier carry =
+    let scaled = amount back elapsed tier in
+    let plus = A.positive back carry scaled in
+    let minus = A.negative back carry scaled in
+    (A.credit plus, A.debt minus, A.progress plus minus)
+
+abbrev pub offset : ℕ → ℕ → ℕ → ℕ → ℕ → Signed
+offset pos neg credit debt cap =
+    let high = pos + credit in
+    let low = neg + debt in
+    cond (ltb pos cap) (min cap (high - low), low - high) (cap, 0)
+
+abbrev pub current : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Signed
+current pos neg back elapsed tier cap carry =
+    let d = interval back elapsed tier carry in
+    offset pos neg d.0 d.1 cap
+
+abbrev pub missing : ℕ → ℕ → ℕ → ℕ → ℕ
+missing pos neg cap carry = (cap + neg - pos) * 100 - carry
+
+abbrev pub wait_ms : ℕ → ℕ → ℕ
+wait_ms need r = ((need + r - 1) / r) * 1000
+
+abbrev pub wait : ℕ → ℕ → ℕ → ℕ → ℕ → Answer
+wait pos neg tier cap carry =
+    cond (ltb pos cap) (0, wait_ms (missing pos neg cap carry) (rate tier), 0) (1, 0, 0)
+
+abbrev pub Earliest : ℕ → ℕ → ℕ → Type 0
+Earliest need r ms =
+    (0 < ms) × (ms % 1000 ≡ 0) × (need ≤ (ms / 1000) * r) × ((ms / 1000) * r < need + r)
+
+abbrev pub spend : ℕ → ℕ → ℕ → Answer
+spend pos neg cost =
+    let available = pos - neg in
+    cond (eqb cost 0) (2, 0, 0)
+        (cond (ltb available cost) (1, 0, 0) (0, available - cost, 0))
