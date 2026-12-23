@@ -16,4 +16,4 @@ bash scripts/benchmark-duel.sh
 python3 -B duel/results/check.py ordered/duel --verify-sources
 ```
 
-Verification regenerates [both grids](grids.sha256), compares the model, tests the two checked programs, checks their O3 verdicts, compares output files and challenges sixteen faults. The benchmark uses the first grid only. Audit the saved timings and key observations without a compiler using `python3 -B duel/results/check.py`. Add `--verify-sources` to check measured source hashes at this revision.
+Verification regenerates [both grids](grids.sha256), compares the model, tests the two checked programs, checks their O3 verdicts, compares output files and challenges sixteen faults. The benchmark uses the first grid only. Audit the saved timings and key observations without a compiler using `python3 -B duel/results/check.py`. For the archived samples, add `--verify-sources` at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/6690750d85766fb7f640c30b601c82ec086ece50). The shared damage library later gained a helper for the [full battle proof](../battle/README.md).

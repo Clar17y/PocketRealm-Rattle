@@ -1,0 +1,9 @@
+// Both forms have the same mathematical sum. State the original order
+// explicitly so callers can reuse their recursive postconditions.
+#[total]
+fn add_damage(total: u64, credit: u64) -> u64
+    requires enough_room { total + credit ≤ 18446744073709551615 }
+    ensures exact { result ≡ total + credit }
+{
+    credit + total
+}

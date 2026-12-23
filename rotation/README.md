@@ -14,7 +14,7 @@ For each spell the first source with the same normalized name identifies the key
 
 ## Reproduce
 
-From the repository root, `python3 -B rotation/results/check.py` checks the saved counts, timings, table rows and figure offline. Add `--verify-sources` at this revision to compare the measured files.
+From the repository root, `python3 -B rotation/results/check.py` checks the saved counts, timings, table rows and figure offline. For the archived samples, add `--verify-sources` at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/6ec2e2470ca8462c488d1ca8732201b5c2a89a70). The shared damage library later gained a helper for the [full battle proof](../battle/README.md).
 
 For a new run follow the [Linux setup](../README.md#reproduce-from-source) with the pinned game, Node 24.24.0, Python 3.11 or later, Rattle and Bazel. Timing also needs rustc.
 
