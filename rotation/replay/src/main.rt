@@ -1,0 +1,411 @@
+//! Replay checked monster rotations and prefixed spell identifiers from raw ASCII.
+use rotation::{convert, identifier, Alias, F, Raw, Resources, Slot, Spell, Stats};
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::time::Instant;
+
+const BENCH_ROWS: usize = 8192;
+const LIMIT: u32 = 1_000_000;
+const MAX_FIELDS: usize = 18 + 128 * (9 + 256);
+const MAX_LINE: usize = MAX_FIELDS * 21; // Up to 20 decimal digits and a delimiter.
+const UNUSED: Slot = (901, 902, 903, 904);
+
+// A bounded reader keeps the terminator so a truncated final row cannot pass.
+fn read_line<R: Read>(input: &mut R, line: &mut Vec<u8>, limit: usize) -> io::Result<bool> {
+    line.clear();
+    let mut byte = [0u8; 1];
+    while input.read(&mut byte)? != 0 {
+        assert!(line.len() < limit);
+        line.push(byte[0]);
+        if byte[0] == b'\n' {
+            return Ok(true);
+        }
+    }
+    assert!(line.len() == 0);
+    Ok(false)
+}
+
+fn decode(line: &[u8], fields: &mut Vec<u64>) {
+    fields.clear();
+    let mut value = 0u64;
+    let mut started = false;
+    for &b in line {
+        if b == b'\t' || b == b'\n' {
+            assert!(started && fields.len() < MAX_FIELDS);
+            fields.push(value);
+            value = 0;
+            started = false;
+        } else {
+            assert!(b >= b'0' && b <= b'9');
+            assert!(!started || value != 0);
+            assert!(value <= u64::MAX / 10);
+            value = (value * 10).checked_add((b - b'0') as u64).unwrap();
+            started = true;
+        }
+    }
+}
+
+fn bounded(word: &u64, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    assert!(*word <= max as u64);
+    *word as u32
+}
+
+fn modifier(bits: u64) -> F {
+    let limit: f64 = 1_000_000.0;
+    assert!((bits & 0x7fff_ffff_ffff_ffff) <= limit.to_bits());
+    F::new(f64::from_bits(bits))
+}
+
+#[derive(Drop)]
+struct Source {
+    round: u32,
+    start: usize,
+    len: usize,
+    raw: Raw,
+}
+
+#[derive(Drop)]
+struct Request {
+    id: u32,
+    name: u32,
+    stats: Stats,
+    start: usize,
+    base: usize,
+    extra: usize,
+    capacity: usize,
+    ghost valid: {
+        (stats.0 ≤ 1000000) × (stats.1 ≤ 1) × (stats.2 ≤ 1000000) × (stats.3 ≤ 1) ×
+        (stats.4 ≤ 1000000) × (stats.5 ≤ 1000000) × (stats.6 ≤ 1000000) ×
+        (stats.7 ≤ 1000000) × (stats.8 ≤ 1000000) × (stats.9 ≤ 1000000) ×
+        (stats.10 ≤ 1000000) × (stats.11 ≤ 1) × (base + extra ≤ 128) × (capacity ≤ 256)
+    },
+}
+
+fn parse(
+    index: usize,
+    words: &[u64],
+    sources: &mut Vec<Source>,
+    names: &mut Vec<u8>,
+) -> Request {
+    let mut fields = words.iter();
+    assert!(*fields.next().unwrap() == index as u64);
+    let id = bounded(fields.next().unwrap(), u32::MAX);
+    let name = bounded(fields.next().unwrap(), u32::MAX);
+    let stats: Stats = (
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), 1),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), 1),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), LIMIT),
+        bounded(fields.next().unwrap(), 1),
+    );
+    let base = bounded(fields.next().unwrap(), 128) as usize;
+    let extra = bounded(fields.next().unwrap(), 128) as usize;
+    assert!(base + extra <= 128);
+    let capacity = bounded(fields.next().unwrap(), 256) as usize;
+    let start = sources.len();
+    let count = base + extra;
+    for _ in 0..count {
+        let round = bounded(fields.next().unwrap(), 256);
+        let len = bounded(fields.next().unwrap(), 256) as usize;
+        let offset = names.len();
+        for _ in 0..len {
+            names.push(bounded(fields.next().unwrap(), 127) as u8);
+        }
+        let raw: Raw = (
+            bounded(fields.next().unwrap(), LIMIT),
+            bounded(fields.next().unwrap(), 1),
+            bounded(fields.next().unwrap(), LIMIT),
+            bounded(fields.next().unwrap(), 2),
+            bounded(fields.next().unwrap(), 4),
+            modifier(*fields.next().unwrap()),
+            bounded(fields.next().unwrap(), LIMIT),
+        );
+        sources.push(Source { round, start: offset, len, raw });
+    }
+    assert!(fields.next().is_none());
+    Request { id, name, stats, start, base, extra, capacity }
+}
+
+// Borrow only after the byte pool has stopped growing. Keep both lists in input order.
+fn bind<'a>(sources: &[Source], names: &'a [u8]) -> Vec<Spell<'a>> {
+    let mut spells: Vec<Spell<'a>> = Vec::with_capacity(sources.len());
+    for s in sources {
+        assert!(s.start <= names.len() && s.len <= names.len() - s.start);
+        spells.push((s.round, &names[s.start..s.start + s.len], s.raw));
+    }
+    spells
+}
+
+type Header = (u32, u32, Stats, Resources, u32, u32);
+
+#[derive(Drop)]
+struct Output {
+    header: Header,
+    left: Vec<Alias>,
+    right: Vec<Alias>,
+    slots: Vec<Slot>,
+}
+
+fn dirty_table(n: usize) -> Vec<Alias> {
+    let mut table = Vec::with_capacity(n);
+    for _ in 0..n {
+        table.push((901, 902, (9, 9, 9, 9, 9, 9, 9, 9, 9, F::new(9.0), 9, 9, 9, 9, 9)));
+    }
+    table
+}
+
+fn reserve(row: &Request) -> Output {
+    let mut slots = Vec::with_capacity(row.capacity);
+    for _ in 0..row.capacity {
+        slots.push(UNUSED);
+    }
+    Output {
+        header: (9, 9, (9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9), (9, 9, 9, 9, 9, 9), 9, 9),
+        left: dirty_table(row.base),
+        right: dirty_table(row.extra),
+        slots,
+    }
+}
+
+fn compute(row: &Request, spells: &[Spell<'_>], out: &mut Output) {
+    let start = row.start;
+    let count = row.base + row.extra;
+    assert!(start <= spells.len() && count <= spells.len() - start);
+    let split = start + row.base;
+    assert!(out.left.len() == row.base && out.right.len() == row.extra);
+    assert!(out.slots.len() == row.capacity);
+    out.header = convert(
+        row.id, row.name, row.stats, &spells[start..split], &spells[split..start + count],
+        &mut out.left, &mut out.right, &mut out.slots,
+    );
+}
+
+fn batch(rows: &[Request], spells: &[Spell<'_>], output: &mut [Output]) {
+    assert!(rows.len() == output.len());
+    for (row, out) in rows.iter().zip(output.iter_mut()) {
+        compute(row, spells, out);
+    }
+}
+
+// The same projection drives the TSV and checksum. Only binary64 words are folded.
+fn floating(bits: u64, fold: bool) -> u64 {
+    if fold { (bits >> 32) ^ (bits & 0xffff_ffff) } else { bits }
+}
+
+fn header_words(h: Header, fold: bool) -> [u64; 22] {
+    let s = h.2;
+    let r = h.3;
+    [
+        h.0 as u64, h.1 as u64,
+        s.0 as u64, s.1 as u64, s.2 as u64, s.3 as u64, s.4 as u64, s.5 as u64,
+        s.6 as u64, s.7 as u64, s.8 as u64, s.9 as u64, s.10 as u64, s.11 as u64,
+        floating(r.0, fold), floating(r.1, fold), floating(r.2, fold),
+        floating(r.3, fold), floating(r.4, fold), floating(r.5, fold),
+        h.4 as u64, h.5 as u64,
+    ]
+}
+
+fn alias_words(a: Alias, fold: bool) -> [u64; 17] {
+    let d = a.2;
+    [
+        a.0 as u64, a.1 as u64,
+        d.0 as u64, d.1 as u64, d.2 as u64, d.3 as u64, d.4 as u64,
+        d.5 as u64, d.6 as u64, d.7 as u64, d.8 as u64, floating(d.9.to_bits(), fold),
+        d.10 as u64, d.11 as u64, d.12 as u64, d.13 as u64, d.14 as u64,
+    ]
+}
+
+fn used_slots(out: &Output) -> &[Slot] {
+    let n = out.header.4 as usize;
+    let capacity = out.slots.len();
+    assert!(n <= 256 && out.header.5 <= 1);
+    assert!((out.header.5 == 1) == (n <= capacity));
+    let used = if out.header.5 == 1 { n } else { 0 };
+    assert!(used <= capacity);
+    for slot in &out.slots[used..capacity] {
+        assert!(*slot == UNUSED);
+    }
+    &out.slots[0..used]
+}
+
+fn sum_table(table: &[Alias]) -> u64 {
+    let mut sum = 0u64;
+    for a in table {
+        let words = alias_words(*a, true);
+        for &word in words.iter() {
+            sum = sum.checked_add(word).unwrap();
+        }
+    }
+    sum
+}
+
+fn checksum(output: &[Output]) -> u64 {
+    let mut sum = 0u64;
+    for out in output {
+        let words = header_words(out.header, true);
+        for &word in words.iter() {
+            sum = sum.checked_add(word).unwrap();
+        }
+        sum = sum.checked_add(sum_table(&out.left)).unwrap();
+        sum = sum.checked_add(sum_table(&out.right)).unwrap();
+        for s in used_slots(out) {
+            sum = sum.checked_add(s.0 as u64).unwrap();
+            sum = sum.checked_add(s.1 as u64).unwrap();
+            sum = sum.checked_add(s.2 as u64).unwrap();
+            sum = sum.checked_add(s.3 as u64).unwrap();
+        }
+    }
+    sum
+}
+
+fn write_table<W: Write>(writer: &mut W, table: &[Alias]) -> io::Result<()> {
+    for a in table {
+        let words = alias_words(*a, false);
+        for &word in words.iter() {
+            write!(writer, "\t{}", word)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_row<W: Write>(writer: &mut W, index: usize, out: &Output) -> io::Result<()> {
+    write!(writer, "{}", index)?;
+    let words = header_words(out.header, false);
+    for &word in words.iter() {
+        write!(writer, "\t{}", word)?;
+    }
+    write_table(writer, &out.left)?;
+    write_table(writer, &out.right)?;
+    for s in used_slots(out) {
+        write!(writer, "\t{}\t{}\t{}\t{}", s.0, s.1, s.2, s.3)?;
+    }
+    writeln!(writer)
+}
+
+fn write_id<W: Write>(writer: &mut W, index: usize, words: &[u64]) -> io::Result<()> {
+    let mut fields = words.iter();
+    assert!(*fields.next().unwrap() == index as u64);
+    let len = bounded(fields.next().unwrap(), 256) as usize;
+    let mut name = [0u8; 256];
+    for i in 0..len {
+        assert!(i < 256);
+        name[i] = bounded(fields.next().unwrap(), 127) as u8;
+    }
+    assert!(fields.next().is_none());
+    let mut key = [255u8; 266];
+    let size = len + 10;
+    identifier(&name[0..len], &mut key[0..size]);
+    write!(writer, "{}\t{}", index, size)?;
+    for &b in &key[0..size] {
+        write!(writer, "\t{}", b)?;
+    }
+    writeln!(writer)
+}
+
+#[unconfined]
+fn replay(ids: bool) -> io::Result<()> {
+    let stdin = io::stdin();
+    let mut input = BufReader::new(stdin.lock());
+    let mut writer = BufWriter::new(io::stdout());
+    let mut line = Vec::new();
+    let mut words = Vec::new();
+    let mut sources = Vec::new();
+    let mut names = Vec::new();
+    let mut index: usize = 0;
+    while read_line(&mut input, &mut line, MAX_LINE)? {
+        index = index.checked_add(1).unwrap();
+        decode(&line, &mut words);
+        if ids {
+            write_id(&mut writer, index, &words)?;
+        } else {
+            sources.clear();
+            names.clear();
+            let row = parse(index, &words, &mut sources, &mut names);
+            let spells = bind(&sources, &names);
+            let mut out = reserve(&row);
+            compute(&row, &spells, &mut out);
+            write_row(&mut writer, index, &out)?;
+        }
+    }
+    writer.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut input = BufReader::new(File::open("build.in")?);
+    let mut line = Vec::new();
+    let mut words = Vec::new();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    let mut sources = Vec::new();
+    let mut names = Vec::new();
+    while read_line(&mut input, &mut line, MAX_LINE)? {
+        let index = rows.len();
+        assert!(index < BENCH_ROWS);
+        decode(&line, &mut words);
+        rows.push(parse(index + 1, &words, &mut sources, &mut names));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let spells = bind(&sources, &names);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(BENCH_ROWS);
+    for row in &rows {
+        output.push(reserve(row));
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    let stdin = io::stdin();
+    let mut commands = BufReader::new(stdin.lock());
+    let mut ran = false;
+    while read_line(&mut commands, &mut line, 5)? {
+        let command: &[u8] = &line;
+        match command {
+            [b'R', b'U', b'N', b'\n'] => {
+                let begin = Instant::now();
+                batch(&rows, &spells, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+                ran = true;
+            }
+            [b'D', b'U', b'M', b'P', b'\n'] => {
+                assert!(ran);
+                let mut writer = BufWriter::new(File::create("build.rattle.tsv")?);
+                for (i, out) in output.iter().enumerate() {
+                    write_row(&mut writer, i.checked_add(1).unwrap(), out)?;
+                }
+                writer.flush()?;
+                println!("DUMPED");
+            }
+            [b'Q', b'U', b'I', b'T', b'\n'] => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "build" => replay(false),
+        "id" => replay(true),
+        "bench" => bench(),
+        _ => panic!("Expected build, id or bench"),
+    }
+}

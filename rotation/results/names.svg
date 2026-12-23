@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 430" role="img" aria-labelledby="title desc">
+<title id="title">Shorter names in one record reduce Rattle batch time</title>
+<desc id="desc">Rattle falls from 23.97 to 9.34 milliseconds. Numeric Node and Rust change little.</desc>
+<rect width="940" height="430" fill="#fbfbf8"/>
+<g font-family="system-ui, sans-serif" fill="#19293b">
+<text x="24" y="34" font-size="22" font-weight="700">Warm time for all 8,192 conversions</text>
+<text x="24" y="61" font-size="15">Only the 128 names in one record change. Time in milliseconds, lower is faster.</text>
+<path d="M196.0 104V370" stroke="#d7dbd8"/>
+<text x="196.0" y="94" text-anchor="middle" font-size="14">0</text>
+<path d="M326.0 104V370" stroke="#d7dbd8"/>
+<text x="326.0" y="94" text-anchor="middle" font-size="14">5</text>
+<path d="M456.0 104V370" stroke="#d7dbd8"/>
+<text x="456.0" y="94" text-anchor="middle" font-size="14">10</text>
+<path d="M586.0 104V370" stroke="#d7dbd8"/>
+<text x="586.0" y="94" text-anchor="middle" font-size="14">15</text>
+<path d="M716.0 104V370" stroke="#d7dbd8"/>
+<text x="716.0" y="94" text-anchor="middle" font-size="14">20</text>
+<path d="M846.0 104V370" stroke="#d7dbd8"/>
+<text x="846.0" y="94" text-anchor="middle" font-size="14">25</text>
+<text x="24" y="149" fill="#9d3f14" font-size="16" font-weight="700">Rattle</text>
+<text x="177" y="129" text-anchor="end" font-size="13">1 B</text>
+<path d="M430.30 125 H457.11" stroke="#9d3f14" stroke-width="3"/>
+<circle cx="438.73" cy="125" r="5" fill="#9d3f14"/>
+<text x="469.11" y="129" font-size="13">9.34</text>
+<text x="177" y="147" text-anchor="end" font-size="13">16 B</text>
+<path d="M452.66 143 H464.44" stroke="#9d3f14" stroke-width="3"/>
+<circle cx="457.60" cy="143" r="5" fill="#9d3f14"/>
+<text x="476.44" y="147" font-size="13">10.06</text>
+<text x="177" y="165" text-anchor="end" font-size="13">64 B</text>
+<path d="M519.44 161 H551.02" stroke="#9d3f14" stroke-width="3"/>
+<circle cx="534.17" cy="161" r="5" fill="#9d3f14"/>
+<text x="563.02" y="165" font-size="13">13.01</text>
+<text x="177" y="183" text-anchor="end" font-size="13">256 B</text>
+<path d="M796.14 179 H853.73" stroke="#9d3f14" stroke-width="3"/>
+<circle cx="819.15" cy="179" r="5" fill="#9d3f14"/>
+<text x="865.73" y="183" font-size="13">23.97</text>
+<text x="24" y="241" fill="#096659" font-size="16" font-weight="700">Numeric Node</text>
+<text x="177" y="221" text-anchor="end" font-size="13">1 B</text>
+<path d="M338.38 217 H357.37" stroke="#096659" stroke-width="3"/>
+<circle cx="344.91" cy="217" r="5" fill="#096659"/>
+<text x="369.37" y="221" font-size="13">5.73</text>
+<text x="177" y="239" text-anchor="end" font-size="13">16 B</text>
+<path d="M337.87 235 H368.49" stroke="#096659" stroke-width="3"/>
+<circle cx="352.01" cy="235" r="5" fill="#096659"/>
+<text x="380.49" y="239" font-size="13">6.00</text>
+<text x="177" y="257" text-anchor="end" font-size="13">64 B</text>
+<path d="M340.07 253 H363.62" stroke="#096659" stroke-width="3"/>
+<circle cx="353.50" cy="253" r="5" fill="#096659"/>
+<text x="375.62" y="257" font-size="13">6.06</text>
+<text x="177" y="275" text-anchor="end" font-size="13">256 B</text>
+<path d="M339.44 271 H358.01" stroke="#096659" stroke-width="3"/>
+<circle cx="348.47" cy="271" r="5" fill="#096659"/>
+<text x="370.01" y="275" font-size="13">5.86</text>
+<text x="24" y="333" fill="#45589d" font-size="16" font-weight="700">Rust</text>
+<text x="177" y="313" text-anchor="end" font-size="13">1 B</text>
+<path d="M259.20 309 H262.68" stroke="#45589d" stroke-width="3"/>
+<circle cx="261.07" cy="309" r="5" fill="#45589d"/>
+<text x="274.68" y="313" font-size="13">2.50</text>
+<text x="177" y="331" text-anchor="end" font-size="13">16 B</text>
+<path d="M257.94 327 H263.05" stroke="#45589d" stroke-width="3"/>
+<circle cx="261.14" cy="327" r="5" fill="#45589d"/>
+<text x="275.05" y="331" font-size="13">2.51</text>
+<text x="177" y="349" text-anchor="end" font-size="13">64 B</text>
+<path d="M258.91 345 H264.30" stroke="#45589d" stroke-width="3"/>
+<circle cx="260.36" cy="345" r="5" fill="#45589d"/>
+<text x="276.30" y="349" font-size="13">2.48</text>
+<text x="177" y="367" text-anchor="end" font-size="13">256 B</text>
+<path d="M258.59 363 H265.64" stroke="#45589d" stroke-width="3"/>
+<circle cx="261.83" cy="363" r="5" fill="#45589d"/>
+<text x="277.64" y="367" font-size="13">2.53</text>
+<text x="24" y="402" font-size="14">B = bytes per name. Dots show the median of 128 passes. Lines span the eight process medians.</text>
+</g>
+</svg>
