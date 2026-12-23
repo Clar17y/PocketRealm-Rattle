@@ -1,0 +1,313 @@
+use super::{F, Heal, Selection, heal, lowest, select};
+
+fn num(v: f64) -> F {
+    F::new(v)
+}
+
+fn assert_sel(s: &Selection, action: u32, target: usize, recorded: usize) {
+    assert_eq!(s.action, action);
+    assert_eq!(s.target, target);
+    assert_eq!(s.recorded, recorded);
+}
+
+fn assert_heal(
+    h: &Heal,
+    requested: u64,
+    after: u32,
+    gain: u32,
+    debit: u32,
+    credited: u64,
+    below_zero: u32,
+) {
+    assert_eq!(h.requested, requested);
+    assert_eq!(h.after, after);
+    assert_eq!(h.gain, gain);
+    assert_eq!(h.debit, debit);
+    assert_eq!(h.credited, credited);
+    assert_eq!(h.below_zero, below_zero);
+}
+
+#[test]
+fn lowest_empty_single_dead_self_ties_and_extremes() {
+    let empty: [u32; 0] = [];
+    assert_eq!(lowest(1, &empty), 0);
+    assert_eq!(lowest(0, &empty), 0);
+
+    // Single participant: caster is skipped, non-caster live wins, dead skipped.
+    let single_live = [50u32];
+    assert_eq!(lowest(1, &single_live), 0);
+    assert_eq!(lowest(2, &single_live), 1);
+    assert_eq!(lowest(0, &single_live), 1);
+
+    let single_dead = [0u32];
+    assert_eq!(lowest(2, &single_dead), 0);
+
+    // All allies dead, only caster alive -> 0.
+    let only_caster = [0u32, 100, 0, 0];
+    assert_eq!(lowest(2, &only_caster), 0);
+
+    // Caster has strictly lowest positive HP, must still be skipped.
+    let caster_lowest = [10u32, 40, 25, 0, 30];
+    assert_eq!(lowest(1, &caster_lowest), 3);
+    assert_eq!(lowest(3, &caster_lowest), 1);
+
+    // Equal ties preserve FIRST eligible position.
+    let ties = [0u32, 50, 50, 50, 60];
+    assert_eq!(lowest(1, &ties), 2);
+    assert_eq!(lowest(2, &ties), 3);
+    assert_eq!(lowest(3, &ties), 2);
+
+    // Equal tie broken by first position even with lower earlier caster and later equal values.
+    let mixed_ties = [20u32, 0, 30, 30, 20, 30];
+    assert_eq!(lowest(1, &mixed_ties), 5);
+    assert_eq!(lowest(5, &mixed_ties), 1);
+    assert_eq!(lowest(2, &mixed_ties), 1);
+
+    // Extreme u32::MAX values.
+    let extremes = [u32::MAX, u32::MAX, 0, u32::MAX];
+    assert_eq!(lowest(1, &extremes), 2);
+    assert_eq!(lowest(2, &extremes), 1);
+    assert_eq!(lowest(4, &extremes), 1);
+}
+
+#[test]
+fn select_eligibility_manual_self_fallback_and_recording() {
+    // Dead caster -> action 0, target 0, recorded 0 regardless of category, kind, manual, lowest.
+    assert_sel(&select(0, 1, 1, 1, 2, 3), 0, 0, 0);
+    assert_sel(&select(0, 1, 2, 1, 2, 3), 0, 0, 0);
+
+    // Non-supportive category -> action 0, target 0, recorded 0.
+    assert_sel(&select(100, 0, 1, 1, 2, 3), 0, 0, 0);
+    assert_sel(&select(100, 0, 2, 1, 2, 3), 0, 0, 0);
+
+    // Unsupported action types (0, 3, u32::MAX) -> action 0, target 0, recorded 0.
+    assert_sel(&select(100, 1, 0, 1, 2, 3), 0, 0, 0);
+    assert_sel(&select(100, 1, 3, 1, 2, 3), 0, 0, 0);
+    assert_sel(&select(100, 1, u32::MAX, 1, 2, 3), 0, 0, 0);
+
+    // Self-heal (kind == 1): targets caster, recorded stays 0, ignores manual & lowest.
+    assert_sel(&select(100, 1, 1, 2, 3, 4), 1, 2, 0);
+    assert_sel(&select(100, 1, 1, 2, 0, 0), 1, 2, 0);
+    assert_sel(&select(100, 5, 1, 3, 1, 2), 1, 3, 0);
+
+    // Ally-heal (kind == 2) with valid manual target (including manual == caster and full-HP target):
+    // manual wins and is recorded; caller does not even need lowest_index (0 works).
+    assert_sel(&select(100, 1, 2, 2, 4, 0), 2, 4, 4);
+    assert_sel(&select(100, 1, 2, 2, 4, 3), 2, 4, 4);
+    assert_sel(&select(100, 1, 2, 2, 2, 3), 2, 2, 2);
+
+    // Ally-heal with invalid/dead manual (manual == 0): uses lowest_index if positive.
+    assert_sel(&select(100, 1, 2, 2, 0, 3), 2, 3, 3);
+
+    // Ally-heal with no live other ally (manual == 0, lowest_index == 0): falls back to caster and records caster.
+    assert_sel(&select(100, 1, 2, 2, 0, 0), 2, 2, 2);
+}
+
+#[test]
+fn heal_fractions_caps_overcap_missing_threat_and_massive_casts() {
+    // Fractional 0.3 with floor semantics:
+    // 0.3 * 100 = 30.0 -> 30; flat 5 -> requested 35.
+    assert_heal(&heal(100, 5, num(0.3), 40, 100, 1, 10), 35, 75, 35, 0, 45, 0);
+
+    // 0.3 * 3 = 0.8999999999999999 -> truncates/floors to 0; odd flat 1 -> odd half-unit threat.
+    assert_heal(&heal(3, 1, num(0.3), 10, 100, 1, 0), 1, 11, 1, 0, 1, 0);
+
+    // 0.3 * 33 = 9.899999999999999 -> floors to 9; flat 2 -> requested 11 (odd).
+    assert_heal(&heal(33, 2, num(0.3), 20, 100, 1, 7), 11, 31, 11, 0, 18, 0);
+
+    // 0.3 * 1_000_000 = 300_000.0 exact.
+    assert_heal(
+        &heal(1_000_000, 1_000_000, num(0.3), 0, 1_000_000, 1, 1_000_000_000),
+        1_300_000,
+        1_000_000,
+        1_000_000,
+        0,
+        1_001_000_000,
+        0,
+    );
+
+    // Zeros: zero heal, zero hp, zero cap.
+    assert_heal(&heal(0, 0, num(0.0), 0, 0, 1, 0), 0, 0, 0, 0, 0, 0);
+    assert_heal(&heal(100, 0, num(0.0), 50, 100, 1, 25), 0, 50, 0, 0, 25, 0);
+
+    // Target already full at cap: gain = 0, debit = 0, threat unchanged.
+    assert_heal(&heal(100, 50, num(0.5), 100, 100, 1, 40), 100, 100, 0, 0, 40, 0);
+
+    // Over-cap target (hp > cap): actual healing is negative (debit > 0), live HP stays positive.
+    // prior >= debit -> credited = prior - debit, below_zero = 0.
+    assert_heal(&heal(100, 20, num(0.3), 150, 100, 1, 80), 50, 100, 0, 50, 30, 0);
+
+    // Over-cap target with debit exceeding prior -> credited = 0, below_zero = debit - prior.
+    assert_heal(&heal(100, 20, num(0.3), 150, 100, 1, 12), 50, 100, 0, 50, 0, 38);
+
+    // Over-cap with exact tie debit == prior -> credited = 0, below_zero = 0.
+    assert_heal(&heal(100, 0, num(0.0), 125, 100, 1, 25), 0, 100, 0, 25, 0, 0);
+
+    // Missing threat entry (matched == 0): prior preserved, below_zero = 0 even on positive gain or over-cap debit.
+    assert_heal(&heal(100, 20, num(0.3), 40, 100, 0, 99), 50, 90, 50, 0, 99, 0);
+    assert_heal(&heal(100, 20, num(0.3), 150, 100, 0, 12), 50, 100, 0, 50, 12, 0);
+
+    // Massive cast exceeding u32::MAX: flat = u32::MAX, fraction * caster_cap saturates to u32::MAX.
+    // requested = 2 * u32::MAX = 8_589_934_590; after clamps cleanly to cap without overflow.
+    assert_heal(
+        &heal(u32::MAX, u32::MAX, num(10.0), 100, u32::MAX, 1, u32::MAX),
+        8_589_934_590,
+        u32::MAX,
+        u32::MAX - 100,
+        0,
+        (u32::MAX as u64) + ((u32::MAX - 100) as u64),
+        0,
+    );
+
+    // Massive cast with hp = u32::MAX and smaller cap (extreme debit exceeding prior).
+    assert_heal(
+        &heal(1_000_000, 1_000_000, num(10.0), u32::MAX, 1, 1, 5),
+        11_000_000,
+        1,
+        0,
+        u32::MAX - 1,
+        0,
+        u32::MAX - 6,
+    );
+
+    // Negative and NaN fractions saturate float_as_unsigned 32 to 0.
+    assert_heal(&heal(100, 7, num(-2.5), 10, 50, 1, 3), 7, 17, 7, 0, 10, 0);
+    assert_heal(&heal(100, 7, num(f64::NAN), 10, 50, 1, 3), 7, 17, 7, 0, 10, 0);
+}
+
+#[test]
+fn coupled_single_participant_fallback_and_repeated_cap() {
+    // Single live participant casting ally-heal with no manual target:
+    // lowest returns 0 -> select falls back to caster (1) and records 1.
+    let mut hps = [60u32];
+    let caps = [100u32];
+    let mut threat: u32 = 10;
+
+    // Round 1: ally-heal heals self from 60 to 100 (gain = 40), records 1, threat 10 -> 50.
+    let low1 = lowest(1, &hps);
+    assert_eq!(low1, 0);
+    let sel1 = select(hps[0], 1, 2, 1, 0, low1);
+    assert_sel(&sel1, 2, 1, 1);
+    let h1 = heal(caps[0], 10, num(0.3), hps[0], caps[0], 1, threat);
+    assert_heal(&h1, 40, 100, 40, 0, 50, 0);
+    hps[sel1.target - 1] = h1.after;
+    threat = h1.credited as u32;
+
+    // Round 2: repeated ally-heal at cap -> still selects 1 and records 1, gain = 0, threat stays 50.
+    let low2 = lowest(1, &hps);
+    assert_eq!(low2, 0);
+    let sel2 = select(hps[0], 1, 2, 1, 0, low2);
+    assert_sel(&sel2, 2, 1, 1);
+    let h2 = heal(caps[0], 10, num(0.3), hps[0], caps[0], 1, threat);
+    assert_heal(&h2, 40, 100, 0, 0, 50, 0);
+    assert_eq!(hps[0], 100);
+}
+
+#[test]
+fn coupled_multiple_healers_change_lowest_and_break_ties_by_absolute_hp() {
+    // 4 participants:
+    // 1: healer A, HP 90 / 100 (90%)
+    // 2: tank B,   HP 40 / 100 (40%)
+    // 3: tank C,   HP 40 / 400 (10%)  <- same absolute HP (40) as B, much lower %!
+    // 4: healer D, HP 85 / 200 (42.5%)
+    // Tie at absolute HP 40 must pick FIRST position (2), NOT lower fraction (3)!
+    let mut hps = [90u32, 40, 40, 85];
+    let caps = [100u32, 100, 400, 200];
+    let mut threats = [5u32, 0, 0, 20];
+
+    // Healer 1 (pos 1): ally-heal with no manual target -> picks pos 2 (first tie at 40).
+    // Uses caster 1's cap (100): floor(0.3 * 100) + 5 = 35 -> pos 2 rises from 40 to 75.
+    let low1 = lowest(1, &hps);
+    assert_eq!(low1, 2);
+    let sel1 = select(hps[0], 1, 2, 1, 0, low1);
+    assert_sel(&sel1, 2, 2, 2);
+    let h1 = heal(caps[0], 5, num(0.3), hps[sel1.target - 1], caps[sel1.target - 1], 1, threats[0]);
+    assert_heal(&h1, 35, 75, 35, 0, 40, 0);
+    hps[sel1.target - 1] = h1.after;
+    threats[0] = h1.credited as u32;
+
+    // Now hps = [90, 75, 40, 85].
+    // Healer 4 (pos 4): ally-heal with no manual target -> lowest other is now pos 3 (HP 40)!
+    // Uses caster 4's cap (200): floor(0.3 * 200) + 1 = 61 (odd) -> pos 3 rises from 40 to 101.
+    let low4 = lowest(4, &hps);
+    assert_eq!(low4, 3);
+    let sel4 = select(hps[3], 1, 2, 4, 0, low4);
+    assert_sel(&sel4, 2, 3, 3);
+    let h4 = heal(caps[3], 1, num(0.3), hps[sel4.target - 1], caps[sel4.target - 1], 1, threats[3]);
+    assert_heal(&h4, 61, 101, 61, 0, 81, 0);
+    hps[sel4.target - 1] = h4.after;
+    threats[3] = h4.credited as u32;
+
+    // Now hps = [90, 75, 101, 85].
+    // Round 2: Healer 1 scans again -> lowest other is now pos 2 (HP 75), heals +35 -> clamps at cap 100 (gain = 25).
+    let low1_r2 = lowest(1, &hps);
+    assert_eq!(low1_r2, 2);
+    let sel1_r2 = select(hps[0], 1, 2, 1, 0, low1_r2);
+    assert_sel(&sel1_r2, 2, 2, 2);
+    let h1_r2 = heal(caps[0], 5, num(0.3), hps[sel1_r2.target - 1], caps[sel1_r2.target - 1], 1, threats[0]);
+    assert_heal(&h1_r2, 35, 100, 25, 0, 65, 0);
+    hps[sel1_r2.target - 1] = h1_r2.after;
+    threats[0] = h1_r2.credited as u32;
+
+    // Now hps = [90, 100, 101, 85].
+    // Healer 4 scans again -> lowest other is now pos 1 (HP 90, since caster 4 is skipped)!
+    let low4_r2 = lowest(4, &hps);
+    assert_eq!(low4_r2, 1);
+    let sel4_r2 = select(hps[3], 1, 2, 4, 0, low4_r2);
+    assert_sel(&sel4_r2, 2, 1, 1);
+    let h4_r2 = heal(caps[3], 1, num(0.3), hps[sel4_r2.target - 1], caps[sel4_r2.target - 1], 1, threats[3]);
+    assert_heal(&h4_r2, 61, 100, 10, 0, 91, 0);
+    hps[sel4_r2.target - 1] = h4_r2.after;
+    threats[3] = h4_r2.credited as u32;
+
+    assert_eq!(hps, [100, 100, 101, 85]);
+    assert_eq!(threats, [65, 0, 0, 91]);
+}
+
+#[test]
+fn coupled_overcap_manual_self_dead_skipped_and_missing_threat() {
+    // 4 participants:
+    // 1: dead (HP 0 / 100)
+    // 2: over-cap healer (HP 140 / 100), threat prior = 15 (matched = 1)
+    // 3: non-supportive caster (HP 80 / 100)
+    // 4: live ally-healer with missing threat row (HP 70 / 100, matched = 0)
+    let mut hps = [0u32, 140, 80, 70];
+    let caps = [100u32, 100, 100, 100];
+
+    // Participant 1 is dead -> skipped even with valid ally-heal request.
+    let sel1 = select(hps[0], 1, 2, 1, 2, 0);
+    assert_sel(&sel1, 0, 0, 0);
+
+    // Participant 2 casts ally-heal with valid manual target = self (2), even though over-cap!
+    // Drops HP from 140 to 100 -> debit = 40, prior = 15 -> credited = 0, below_zero = 25.
+    // Participant 2 remains alive (100 > 0).
+    let sel2 = select(hps[1], 1, 2, 2, 2, 0);
+    assert_sel(&sel2, 2, 2, 2);
+    let h2 = heal(caps[1], 10, num(0.0), hps[1], caps[1], 1, 15);
+    assert_heal(&h2, 10, 100, 0, 40, 0, 25);
+    hps[sel2.target - 1] = h2.after;
+
+    // Participant 3 has supportive = 0 -> skipped.
+    let sel3 = select(hps[2], 0, 2, 3, 0, lowest(3, &hps));
+    assert_sel(&sel3, 0, 0, 0);
+
+    // Participant 4 casts ally-heal with dead manual target (resolved to 0) -> scans lowest live other:
+    // hps = [0, 100, 80, 70]; pos 1 dead, pos 4 is caster -> lowest other is pos 3 (HP 80).
+    // Threat entry is missing (matched = 0), so prior = 50 stays 50 and below_zero = 0.
+    let low4 = lowest(4, &hps);
+    assert_eq!(low4, 3);
+    let sel4 = select(hps[3], 1, 2, 4, 0, low4);
+    assert_sel(&sel4, 2, 3, 3);
+    let h4 = heal(caps[3], 5, num(0.25), hps[sel4.target - 1], caps[sel4.target - 1], 0, 50);
+    assert_heal(&h4, 30, 100, 20, 0, 50, 0);
+    hps[sel4.target - 1] = h4.after;
+
+    // Participant 4 also tries self-heal (kind = 1): targets 4, recorded = 0.
+    let sel4_self = select(hps[3], 1, 1, 4, 2, 3);
+    assert_sel(&sel4_self, 1, 4, 0);
+    let h4_self = heal(caps[3], 15, num(0.0), hps[3], caps[3], 0, 50);
+    assert_heal(&h4_self, 15, 85, 15, 0, 50, 0);
+    hps[sel4_self.target - 1] = h4_self.after;
+
+    assert_eq!(hps, [0, 100, 100, 85]);
+}
