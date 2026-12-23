@@ -1,0 +1,178 @@
+//! Event codes are assembled in the original order, zone before world.
+use core::num::MaybeNan;
+use events::{applies, cost, fold, gather, mob, Plan};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Request {
+    turns: u32,
+    capacity: u32,
+    per_action: MaybeNan<f64>,
+    event: MaybeNan<f64>,
+}
+
+fn number(text: &str, low: f64, high: f64) -> MaybeNan<f64> {
+    let bits = text.parse::<u64>().unwrap();
+    assert!(low.to_bits() <= bits && bits <= high.to_bits());
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+fn parse(id: usize, line: &str) -> Request {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let turns = fields.next().unwrap().parse::<u32>().unwrap();
+    let capacity = fields.next().unwrap().parse::<u32>().unwrap();
+    let per_action = number(fields.next().unwrap(), 0.1, 100000.0);
+    let event = number(fields.next().unwrap(), 0.01, 16.0);
+    assert!(fields.next().is_none() && turns <= 95040 && capacity >= 1 && capacity <= 1_000_000);
+    Request { turns, capacity, per_action, event }
+}
+
+fn compute(r: &Request) -> Plan {
+    gather(r.turns, r.capacity, r.per_action, r.event)
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Plan) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", id, r.unit_cost, r.actions,
+        r.status, r.spent, r.unclamped, r.raw, r.quantity, r.remaining, r.excess, r.depleted)
+}
+
+fn identifier(text: &str) -> u32 {
+    let id = text.parse::<u32>().unwrap();
+    assert!(id <= 65535);
+    id
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let line = line?;
+        let id = i.wrapping_add(1);
+        if mode == "gather" {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+            continue;
+        }
+        let mut fields = line.split('\t');
+        assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+        match mode {
+            "target" => {
+                let family = identifier(fields.next().unwrap());
+                let resource = identifier(fields.next().unwrap());
+                let who = identifier(fields.next().unwrap());
+                let what = identifier(fields.next().unwrap());
+                writeln!(out, "{}\t{}", id, applies(family, resource, who, what))?;
+            }
+            "mob" => {
+                let hp = fields.next().unwrap().parse::<u32>().unwrap();
+                let low = fields.next().unwrap().parse::<u32>().unwrap();
+                let high = fields.next().unwrap().parse::<u32>().unwrap();
+                assert!(hp <= 1_000_000 && low <= 1_000_000 && high <= 1_000_000);
+                let h = number(fields.next().unwrap(), 0.0, 16.0);
+                let d = number(fields.next().unwrap(), 0.0, 16.0);
+                let result = mob(hp, low, high, h, d);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}", id, result.same, result.hp, result.low, result.high)?;
+            }
+            "effects" => {
+                let who = identifier(fields.next().unwrap());
+                let what = identifier(fields.next().unwrap());
+                let split = fields.next().unwrap().parse::<usize>().unwrap();
+                let n = fields.next().unwrap().parse::<usize>().unwrap();
+                assert!(split <= n);
+                let mut codes = Vec::new();
+                for _ in 0..n {
+                    let tag = fields.next().unwrap().parse::<u32>().unwrap();
+                    let percent = fields.next().unwrap().parse::<u32>().unwrap();
+                    let family = identifier(fields.next().unwrap());
+                    let resource = identifier(fields.next().unwrap());
+                    assert!(tag <= 10 && percent <= 1000);
+                    let code = if applies(family, resource, who, what) > 0 { tag * 1001 + percent } else { 0 };
+                    codes.push(code);
+                }
+                let factor = fold(4, &codes);
+                writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}", id, fold(0, &codes).to_bits(),
+                    fold(1, &codes).to_bits(), fold(2, &codes).to_bits(), fold(3, &codes).to_bits(),
+                    factor.to_bits(), cost(factor).to_bits())?;
+            }
+            _ => panic!("Unknown mode"),
+        }
+        assert!(fields.next().is_none());
+    }
+    out.flush()
+}
+
+fn batch(rows: &[Request], results: &mut [Plan]) {
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn checksum(output: &[Plan]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum.wrapping_add(r.unit_cost as u64).wrapping_add(r.actions as u64)
+            .wrapping_add(r.status as u64).wrapping_add(r.spent)
+            .wrapping_add(r.unclamped as u64).wrapping_add(r.raw as u64)
+            .wrapping_add(r.quantity as u64).wrapping_add(r.remaining as u64)
+            .wrapping_add(r.excess as u64).wrapping_add(r.depleted as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(160_000);
+    for (i, line) in BufReader::new(File::open("gather.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 160_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Plan {
+            unit_cost: 0, actions: 0, status: 0, spent: 0, unclamped: 0, raw: 0,
+            quantity: 0, remaining: 0, excess: 0, depleted: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("gather.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}

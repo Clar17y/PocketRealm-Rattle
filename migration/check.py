@@ -63,6 +63,8 @@ GROUPS = [
      "Bounded damage and read times, fractional minutes and HP cap."),
     ("Bounded", "escape", "calculateContributionScore",
      "Four u32 counts, preserving binary64 operation order. Excludes distribution of loot."),
+    ("Bounded", "events", "applyMobEventModifiers computeResourceYieldMultiplier computeEventTurnCost",
+     "Resolved mob stats, ordered yield effects encoded as integer percentages 0–1,000, and turn costs. Object identity and service calls are replayed separately."),
 ]
 
 

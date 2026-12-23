@@ -1,0 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.events.crate.given use fold-given
+from Rattle.events.specs use accumulate, fp
+from std.Path use ◌≡◌
+
+abbrev pub fold {𝓁} : fold-given {𝓁, _}
+fold = record {
+  loop-code = λ now.
+    accumulate now.channel now.state now.code-iterator
+      ≡ accumulate now.channel (fp 1) now.events.now;
+}

@@ -1,0 +1,294 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Mob {
+    pub same: u32,
+    pub hp: u32,
+    pub low: u32,
+    pub high: u32,
+}
+
+#[derive(Drop)]
+pub struct Plan {
+    pub unit_cost: u32,
+    pub actions: u32,
+    pub status: u32,
+    pub spent: u64,
+    pub unclamped: u32,
+    pub raw: u32,
+    pub quantity: u32,
+    pub remaining: u32,
+    pub excess: u32,
+    pub depleted: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn resource_match(resource: u32, current: u32) -> u32
+    ensures exact { result ≡ specs.resource_match resource current }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < resource && resource == current { 1 } else { 0 }
+}
+
+#[total]
+pub fn applies(family: u32, resource: u32, who: u32, what: u32) -> u32
+    ensures exact { result ≡ specs.applies family resource who what }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < family {
+        if 0 < who {
+            if family == who { 1 } else { 0 }
+        } else {
+            resource_match(resource, what)
+        }
+    } else if 0 < resource {
+        resource_match(resource, what)
+    } else {
+        1
+    }
+}
+
+#[total]
+fn update(channel: u32, prior: MaybeNan<f64>, code: u32) -> MaybeNan<f64>
+    requires channel_bound { channel ≤ 4 }
+    ensures exact { result ≡ specs.update channel prior code }
+{
+    let tag: u32 = code / 1001;
+    let pct: u32 = code % 1001;
+    let value: MaybeNan<f64> = frac(pct, 100);
+    if tag == 2 * channel + 1 {
+        let factor: MaybeNan<f64> = fp(1) + value;
+        prior * factor
+    } else if tag == 2 * channel + 2 {
+        let floor_factor: MaybeNan<f64> = frac(1, 10);
+        let diff: MaybeNan<f64> = fp(1) - value;
+        let factor: MaybeNan<f64> = floor_factor.max(diff);
+        prior * factor
+    } else {
+        prior
+    }
+}
+
+#[total]
+pub fn fold(channel: u32, events: &[u32]) -> MaybeNan<f64>
+    requires channel_bound { channel ≤ 4 }
+    ensures exact { result ≡ specs.accumulate channel (specs.fp 1) events.now }
+{
+    let mut state: MaybeNan<f64> = fp(1);
+    for &code in events {
+        state = update(channel, state, code);
+    }
+    state
+}
+
+#[total]
+fn identity_flag(hp_multiplier: MaybeNan<f64>, damage_multiplier: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.identity hp_multiplier damage_multiplier }
+    ensures bound { result ≤ 1 }
+{
+    let one: MaybeNan<f64> = fp(1);
+    if hp_multiplier == one && damage_multiplier == one { 1 } else { 0 }
+}
+
+#[total]
+fn apply_multiplier(same: u32, value: u32, multiplier: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.apply same value multiplier }
+{
+    if 0 < same {
+        value
+    } else {
+        let clamped: MaybeNan<f64> = frac(1, 10).max(multiplier);
+        let scaled: MaybeNan<f64> = fp(value) * clamped;
+        let rounded: MaybeNan<f64> = scaled.round();
+        let floored: u32 = FloatCast::cast(rounded);
+        floored.max(1)
+    }
+}
+
+#[total]
+pub fn mob(
+    hp: u32,
+    low: u32,
+    high: u32,
+    hp_multiplier: MaybeNan<f64>,
+    damage_multiplier: MaybeNan<f64>,
+) -> Mob
+    ensures same { result.same ≡ specs.identity hp_multiplier damage_multiplier }
+    ensures same_bound { result.same ≤ 1 }
+    ensures hp { result.hp ≡ specs.apply result.same hp hp_multiplier }
+    ensures low { result.low ≡ specs.apply result.same low damage_multiplier }
+    ensures high { result.high ≡ specs.apply result.same high damage_multiplier }
+{
+    let same = identity_flag(hp_multiplier, damage_multiplier);
+    let hp_out = apply_multiplier(same, hp, hp_multiplier);
+    let low_out = apply_multiplier(same, low, damage_multiplier);
+    let high_out = apply_multiplier(same, high, damage_multiplier);
+
+    Mob {
+        same,
+        hp: hp_out,
+        low: low_out,
+        high: high_out,
+    }
+}
+
+#[total]
+pub fn cost(event: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.cost event }
+{
+    if event < fp(1) {
+        let ratio: MaybeNan<f64> = fp(30) / event;
+        ratio.ceil()
+    } else {
+        fp(30)
+    }
+}
+
+#[total]
+fn compute_actions(
+    turns: u32,
+    capacity: u32,
+    per_action: MaybeNan<f64>,
+    event: MaybeNan<f64>,
+    event_cost: MaybeNan<f64>,
+) -> u32
+    requires { event_cost ≡ specs.cost event }
+    ensures exact { result ≡ specs.actions turns capacity per_action event }
+{
+    let affordable_ratio: MaybeNan<f64> = fp(turns) / event_cost;
+    let affordable: u32 = FloatCast::cast(affordable_ratio);
+    let needed_ratio: MaybeNan<f64> = fp(capacity) / per_action;
+    let needed_ceil: MaybeNan<f64> = needed_ratio.ceil();
+    let needed: u32 = FloatCast::cast(needed_ceil);
+    affordable.min(needed)
+}
+
+#[total]
+fn compute_status(actions: u32) -> u32
+    ensures exact { result ≡ specs.active actions }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < actions { 1 } else { 0 }
+}
+
+#[total]
+fn compute_spent(actions: u32, unit_cost: u32) -> u64
+    ensures exact { result ≡ actions * unit_cost }
+{
+    let a: u64 = actions as u64;
+    let c: u64 = unit_cost as u64;
+    prove! { a * c ≤ 18446744065119617025 };
+    a * c
+}
+
+#[total]
+fn compute_unclamped(actions: u32, per_action: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.unclamped actions per_action }
+{
+    if 0 < actions {
+        let prod: MaybeNan<f64> = fp(actions) * per_action;
+        let floored: u32 = FloatCast::cast(prod);
+        floored.max(1)
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_quantity(actions: u32, raw: u32, event: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.quantity actions raw event }
+{
+    if 0 < actions {
+        if fp(1) < event {
+            let prod: MaybeNan<f64> = fp(raw) * event;
+            let floored: u32 = FloatCast::cast(prod);
+            floored.max(1)
+        } else {
+            raw
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_depleted(actions: u32, capacity: u32, quantity: u32) -> u32
+    ensures exact { result ≡ specs.depleted actions capacity quantity }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < actions {
+        if quantity < capacity { 0 } else { 1 }
+    } else {
+        0
+    }
+}
+
+#[total]
+pub fn gather(
+    turns: u32,
+    capacity: u32,
+    per_action: MaybeNan<f64>,
+    event: MaybeNan<f64>,
+) -> Plan
+    ensures unit_cost { result.unit_cost ≡ specs.unit_cost event }
+    ensures actions { result.actions ≡ specs.actions turns capacity per_action event }
+    ensures status { result.status ≡ specs.active result.actions }
+    ensures status_bound { result.status ≤ 1 }
+    ensures spent { result.spent ≡ result.actions * result.unit_cost }
+    ensures unclamped { result.unclamped ≡ specs.unclamped result.actions per_action }
+    ensures raw { result.raw ≡ min capacity result.unclamped }
+    ensures raw_bound { result.raw ≤ capacity }
+    ensures quantity { result.quantity ≡ specs.quantity result.actions result.raw event }
+    ensures remaining { result.remaining ≡ capacity - result.quantity }
+    ensures remaining_bound { result.remaining ≤ capacity }
+    ensures excess { result.excess ≡ result.quantity - capacity }
+    ensures depleted { result.depleted ≡ specs.depleted result.actions capacity result.quantity }
+    ensures depleted_bound { result.depleted ≤ 1 }
+    ensures exclusive {
+        (0 < result.remaining → result.excess ≡ 0)
+            × (0 < result.excess → result.remaining ≡ 0)
+    }
+{
+    let event_cost = cost(event);
+    let unit_cost: u32 = FloatCast::cast(event_cost);
+    let actions = compute_actions(turns, capacity, per_action, event, event_cost);
+    let status = compute_status(actions);
+    let spent = compute_spent(actions, unit_cost);
+    let unclamped = compute_unclamped(actions, per_action);
+    let raw = capacity.min(unclamped);
+    let quantity = compute_quantity(actions, raw, event);
+    let remaining = capacity.saturating_sub(quantity);
+    let excess = quantity.saturating_sub(capacity);
+    let depleted = compute_depleted(actions, capacity, quantity);
+
+    Plan {
+        unit_cost,
+        actions,
+        status,
+        spent,
+        unclamped,
+        raw,
+        quantity,
+        remaining,
+        excess,
+        depleted,
+    }
+}
