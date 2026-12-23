@@ -1,0 +1,115 @@
+{
+  "calls": 313584,
+  "distinctCalls": 313560,
+  "proposals": 250199,
+  "choices": 125,
+  "counts": {
+    "statuses": [
+      229680,
+      864,
+      5575,
+      75195,
+      2270
+    ],
+    "reads": [
+      864,
+      299885,
+      7421,
+      5414
+    ],
+    "updates": [
+      78971,
+      223706,
+      6228,
+      4679
+    ],
+    "lostComparisons": 20519,
+    "successAfterRetry": 7902,
+    "insufficientAfterConflict": 787,
+    "missingAfterConflict": 1876,
+    "nonzeroAfterFullSpend": 49940,
+    "refundsAboveNetIncrease": 125695,
+    "refundsReducingStoredBalance": 42784
+  },
+  "expiry": {
+    "initial": 95040,
+    "downgraded": 64800,
+    "storedAfterRead": 95040,
+    "storedAfterRejection": 95040,
+    "restoredBeforeWrite": 95040,
+    "previousTurns": 64800,
+    "currentTurns": 64799,
+    "restoredAfterWrite": 64799
+  },
+  "lapseRefund": {
+    "answer": [
+      0,
+      1,
+      1,
+      64800,
+      64800,
+      0,
+      1,
+      -1
+    ],
+    "attempts": [
+      [
+        64800,
+        0,
+        1
+      ]
+    ]
+  },
+  "witnesses": {
+    "drop-free-carry": {
+      "row": 86,
+      "field": "progress",
+      "original": 1,
+      "changed": 0
+    },
+    "clear-on-read-cap": {
+      "row": 111,
+      "field": "progress",
+      "original": 1,
+      "changed": 0
+    },
+    "invalid-as-missing": {
+      "row": 80401,
+      "field": "code",
+      "original": 1,
+      "changed": 2
+    },
+    "count-missing-write": {
+      "row": 80617,
+      "field": "updates",
+      "original": 0,
+      "changed": 1
+    },
+    "stop-at-two": {
+      "row": 80701,
+      "field": "reads",
+      "original": 3,
+      "changed": 2
+    },
+    "retry-insufficient": {
+      "row": 80702,
+      "field": "code",
+      "original": 3,
+      "changed": 4
+    },
+    "accept-conflict": {
+      "row": 80703,
+      "field": "code",
+      "original": 4,
+      "changed": 0
+    },
+    "report-zero-refund": {
+      "row": 81747,
+      "field": "reported",
+      "original": 1,
+      "changed": 0
+    }
+  },
+  "additionalInvalidInputs": 8,
+  "mismatches": 0
+}
