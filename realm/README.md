@@ -1,8 +1,8 @@
 # Play PocketRealm in Rattle
 
-**One Rattle executable now serves a small, playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, choose an opponent and two alternating actions, then replay a complete training fight. Close the program, start it again with the same save directory and continue.
+**One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Results and limitations](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -46,5 +46,7 @@ For a full comparison, the test harness also needs Node 24.24.0 to run the uncha
 bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
 ```
+
+The [field checks](field/README.md#reproduce) include exact upgrades from the previous save format, a separate four-action benchmark and the earlier service outcomes on the new server.
 
 The test harness supplies a fixed timestamp through an optional command-line argument. It never changes the machine clock. The [contract and mathematical rule](gate/specs/Lib.antt) were committed at [5ebc946](https://github.com/Clar17y/PocketRealm-Rattle/commit/5ebc946c8611097ce174c6ad13cb22e8e0f33261) before the application integration at [43cd3ed](https://github.com/Clar17y/PocketRealm-Rattle/commit/43cd3edcd459696645f51c9cc96adbcb8a3183f4).
