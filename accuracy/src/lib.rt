@@ -1,0 +1,205 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Prepared {
+    pub hit: MaybeNan<f64>,
+    pub avoid: MaybeNan<f64>,
+    pub ratio: MaybeNan<f64>,
+    pub exponent: MaybeNan<f64>,
+}
+
+#[derive(Drop)]
+pub struct Decision {
+    pub chance: MaybeNan<f64>,
+    pub roll: MaybeNan<f64>,
+    pub landed: u32,
+}
+
+#[derive(Drop)]
+pub struct Guaranteed {
+    pub hit: MaybeNan<f64>,
+    pub avoid: MaybeNan<f64>,
+    pub chance: MaybeNan<f64>,
+    pub roll: MaybeNan<f64>,
+    pub landed: u32,
+}
+
+#[derive(Drop)]
+pub struct Unit {
+    pub value: MaybeNan<f64>,
+    pub used: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+fn safe_hit(x: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.hit x }
+{
+    fp(1).max(x)
+}
+
+#[total]
+fn safe_avoid(x: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.avoid x }
+{
+    fp(0).max(x)
+}
+
+#[total]
+fn mode_low(mode: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.low mode }
+{
+    if mode < 1 {
+        frac(1, 10)
+    } else if mode < 2 {
+        frac(1, 4)
+    } else if mode < 3 {
+        frac(1, 5)
+    } else {
+        frac(7, 20)
+    }
+}
+
+#[total]
+fn mode_high(mode: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.high mode }
+{
+    if mode < 3 {
+        frac(19, 20)
+    } else {
+        frac(49, 50)
+    }
+}
+
+#[total]
+fn mode_bias(mode: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.bias mode }
+{
+    if mode < 1 {
+        fp(5)
+    } else if mode < 3 {
+        fp(3)
+    } else {
+        fp(4)
+    }
+}
+
+#[total]
+fn mode_exponent(mode: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.exponent mode }
+{
+    if mode < 1 {
+        frac(12, 5)
+    } else if mode < 2 {
+        frac(3, 2)
+    } else if mode < 3 {
+        frac(9, 5)
+    } else {
+        frac(27, 20)
+    }
+}
+
+#[total]
+pub fn clamp(x: MaybeNan<f64>, low: MaybeNan<f64>, high: MaybeNan<f64>) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.clamp x low high }
+{
+    low.max(high.min(x))
+}
+
+#[total]
+pub fn random_unit(supplied: u32, value: MaybeNan<f64>, generated: MaybeNan<f64>) -> Unit
+    ensures value { result.value ≡ specs.unit supplied value generated }
+    ensures used { result.used ≡ specs.used supplied }
+    ensures used_bound { result.used ≤ 1 }
+{
+    if 0 < supplied {
+        Unit {
+            value: clamp(value, fp(0), frac(999999999, 1000000000)),
+            used: 0,
+        }
+    } else {
+        Unit {
+            value: generated,
+            used: 1,
+        }
+    }
+}
+
+#[total]
+pub fn prepare(mode: u32, hit: MaybeNan<f64>, avoid: MaybeNan<f64>) -> Prepared
+    ensures hit { result.hit ≡ specs.hit hit }
+    ensures avoid { result.avoid ≡ specs.avoid avoid }
+    ensures ratio { result.ratio ≡ specs.ratio mode hit avoid }
+    ensures exponent { result.exponent ≡ specs.exponent mode }
+{
+    let safe_h = safe_hit(hit);
+    let safe_a = safe_avoid(avoid);
+    let ratio = (safe_a + mode_bias(mode)) / safe_h;
+    let exponent = mode_exponent(mode);
+    Prepared {
+        hit: safe_h,
+        avoid: safe_a,
+        ratio,
+        exponent,
+    }
+}
+
+#[total]
+pub fn native_power(base: f64, exponent: f64) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.native_power base exponent }
+{
+    MaybeNan::new(base.powf(exponent))
+}
+
+#[total]
+pub fn finish(mode: u32, power: MaybeNan<f64>, draw: MaybeNan<f64>) -> Decision
+    ensures chance { result.chance ≡ specs.chance mode power }
+    ensures roll { result.roll ≡ specs.roll draw }
+    ensures landed { result.landed ≡ specs.landed result.chance result.roll }
+    ensures landed_bound { result.landed ≤ 1 }
+{
+    let one = fp(1);
+    let raw_chance = one / (one + power);
+    let chance = clamp(raw_chance, mode_low(mode), mode_high(mode));
+    let roll = clamp(draw, fp(0), one);
+    let landed = if roll < chance { 1 } else { 0 };
+    Decision {
+        chance,
+        roll,
+        landed,
+    }
+}
+
+#[total]
+pub fn guaranteed(hit: MaybeNan<f64>, avoid: MaybeNan<f64>) -> Guaranteed
+    ensures hit { result.hit ≡ specs.hit hit }
+    ensures avoid { result.avoid ≡ specs.avoid avoid }
+    ensures chance { result.chance ≡ specs.fp 1 }
+    ensures roll { result.roll ≡ specs.fp 0 }
+    ensures landed { result.landed ≡ 1 }
+{
+    Guaranteed {
+        hit: safe_hit(hit),
+        avoid: safe_avoid(avoid),
+        chance: fp(1),
+        roll: fp(0),
+        landed: 1,
+    }
+}
