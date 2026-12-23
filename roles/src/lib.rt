@@ -1,0 +1,401 @@
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Drop)]
+pub struct Layout {
+    pub rooms: u32,
+    pub a: u32,
+    pub b: u32,
+    pub c: u32,
+    pub d: u32,
+    pub total: u32,
+    pub used: u32,
+}
+
+#[derive(Drop)]
+pub struct Plan {
+    pub active: u32,
+    pub used: u32,
+    pub mini: u32,
+    pub clear: u32,
+    pub before_early: u32,
+    pub before_final: u32,
+    pub after_early: u32,
+    pub after_final: u32,
+    pub total: u32,
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn below(draw: MaybeNan<f64>, n: u32, d: u32) -> u32
+    ensures exact { result ≡ specs.below draw n d }
+    ensures bound { result ≤ 1 }
+{
+    if draw < fp(n) / fp(d) { 1 } else { 0 }
+}
+
+#[total]
+pub fn elite(site: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.elite site draw }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < site {
+        below(draw, 1, 10)
+    } else {
+        below(draw, 1, 20)
+    }
+}
+
+#[total]
+fn ordinal(width: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.ordinal width draw }
+    ensures bound { result ≤ width - 1 }
+{
+    let scaled: MaybeNan<f64> = draw * fp(width);
+    let idx: u32 = FloatCast::cast(scaled);
+    width.saturating_sub(1).min(idx)
+}
+
+#[total]
+fn room_count(size: u32, draw: MaybeNan<f64>) -> u32
+    requires size_bounds { size ≤ 2 }
+    ensures exact { result ≡ specs.rooms size draw }
+    ensures lower { 1 ≤ result }
+    ensures upper { result ≤ 4 }
+{
+    if size < 2 {
+        size + 1
+    } else {
+        3 + ordinal(2, draw)
+    }
+}
+
+#[total]
+fn room_mobs(size: u32, count: u32, i: u32, draw: MaybeNan<f64>) -> u32
+    requires size_bounds { size ≤ 2 }
+    ensures exact { result ≡ specs.mobs size count i draw }
+    ensures bound { result ≤ 5 }
+{
+    if i < count {
+        if size < 2 {
+            2 + size + ordinal(3, draw)
+        } else {
+            2 + ordinal(4, draw)
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn layout_draws(size: u32, count: u32) -> u32
+    requires count_bounds { count ≤ 4 }
+    ensures exact { result ≡ specs.layout_used size count }
+    ensures bound { result ≤ 5 }
+{
+    count + if size < 2 { 0 } else { 1 }
+}
+
+#[total]
+pub fn layout(
+    size: u32,
+    room_draw: MaybeNan<f64>,
+    d0: MaybeNan<f64>,
+    d1: MaybeNan<f64>,
+    d2: MaybeNan<f64>,
+    d3: MaybeNan<f64>,
+) -> Layout
+    requires size_bounds { size ≤ 2 }
+    ensures rooms { result.rooms ≡ specs.rooms size room_draw }
+    ensures a { result.a ≡ specs.mobs size result.rooms 0 d0 }
+    ensures b { result.b ≡ specs.mobs size result.rooms 1 d1 }
+    ensures c { result.c ≡ specs.mobs size result.rooms 2 d2 }
+    ensures d { result.d ≡ specs.mobs size result.rooms 3 d3 }
+    ensures total { result.total ≡ result.a + result.b + result.c + result.d }
+    ensures used { result.used ≡ specs.layout_used size result.rooms }
+    ensures rooms_min { 1 ≤ result.rooms }
+    ensures rooms_max { result.rooms ≤ 4 }
+    ensures a_bound { result.a ≤ 5 }
+    ensures b_bound { result.b ≤ 5 }
+    ensures c_bound { result.c ≤ 5 }
+    ensures d_bound { result.d ≤ 5 }
+    ensures total_bound { result.total ≤ 20 }
+    ensures used_bound { result.used ≤ 5 }
+{
+    let rooms = room_count(size, room_draw);
+    let a = room_mobs(size, rooms, 0, d0);
+    let b = room_mobs(size, rooms, 1, d1);
+    let c = room_mobs(size, rooms, 2, d2);
+    let d = room_mobs(size, rooms, 3, d3);
+    let total = a + b + c + d;
+    let used = layout_draws(size, rooms);
+
+    Layout {
+        rooms,
+        a,
+        b,
+        c,
+        d,
+        total,
+        used,
+    }
+}
+
+#[total]
+fn promotion_active(count: u32, mobs: u32) -> u32
+    ensures exact { result ≡ specs.active count mobs }
+    ensures bound { result ≤ 1 }
+{
+    if count < 3 {
+        0
+    } else if 0 < mobs {
+        1
+    } else {
+        0
+    }
+}
+
+#[total]
+fn select_boss(enabled: u32, final_size: u32, draw: MaybeNan<f64>) -> u32
+    ensures exact { result ≡ specs.boss enabled final_size draw }
+    ensures bound { result ≤ 1 }
+    ensures fits { 2 * result ≤ final_size }
+{
+    if 0 < enabled {
+        if final_size < 2 {
+            0
+        } else {
+            below(draw, 7, 20)
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_initial_final(other_elites: u32, last: u32, mini: u32) -> u32
+    requires last_bound { last ≤ 1 }
+    requires mini_bound { mini ≤ 1 }
+    requires sum_bound { other_elites + last ≤ 20 }
+    ensures exact { result ≡ specs.initial_final other_elites last mini }
+    ensures sum_le { result ≤ other_elites + last }
+    ensures room_le { result + mini ≤ other_elites + 1 }
+{
+    other_elites + if 0 < mini { 0 } else { last }
+}
+
+#[total]
+fn compute_clear(
+    enabled: u32,
+    final_size: u32,
+    mini: u32,
+    early_elites: u32,
+    before_final: u32,
+) -> u32
+    ensures exact { result ≡ specs.clear enabled final_size mini early_elites before_final }
+    ensures bound { result ≤ 1 }
+    ensures fits_early { result ≤ early_elites }
+{
+    if 0 < enabled {
+        if 0 < final_size {
+            if mini == 0 {
+                if early_elites == 1 {
+                    if before_final == 0 {
+                        1
+                    } else {
+                        0
+                    }
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+#[total]
+fn compute_pressure(
+    early: u32,
+    final_size: u32,
+    before_early: u32,
+    before_final: u32,
+) -> u32
+    requires early_bound { early ≤ 20 }
+    requires before_early_bound { before_early ≤ 20 }
+    requires before_final_bound { before_final ≤ 20 }
+    ensures exact { result ≡ specs.pressure early final_size before_early before_final }
+{
+    if 0 < final_size {
+        before_early + before_final.max(1)
+    } else {
+        early.min(before_early + 1)
+    }
+}
+
+#[total]
+fn compute_desired(
+    count: u32,
+    early: u32,
+    final_size: u32,
+    before_early: u32,
+    before_final: u32,
+    mini: u32,
+) -> u32
+    requires total_bound { early + final_size ≤ 20 }
+    requires before_early_bound { before_early ≤ 20 }
+    requires before_final_bound { before_final ≤ 20 }
+    requires mini_fits { mini ≤ final_size }
+    ensures exact { result ≡ specs.desired count early final_size before_early before_final mini }
+    ensures cap { result + mini ≤ early + final_size }
+{
+    let minimum: u32 = if count < 4 { 0 } else { 2 };
+    let p: u32 = compute_pressure(early, final_size, before_early, before_final);
+    let wanted: u32 = minimum.max(p);
+    ((early + final_size) - mini).min(wanted)
+}
+
+#[total]
+fn compute_finish_final(
+    enabled: u32,
+    final_size: u32,
+    mini: u32,
+    before_final: u32,
+    target: u32,
+) -> u32
+    requires mini_fits { mini ≤ final_size }
+    requires before_fits { before_final + mini ≤ final_size }
+    ensures exact { result ≡ specs.finish_final enabled final_size mini before_final target }
+    ensures fits { result + mini ≤ final_size }
+    ensures active_le_target { 0 < enabled → result ≤ target }
+    ensures active_surplus { 0 < enabled → target - result ≤ target - (final_size - mini) }
+{
+    if 0 < enabled {
+        (final_size - mini).min(target)
+    } else {
+        before_final
+    }
+}
+
+#[total]
+fn compute_finish_early(
+    enabled: u32,
+    before_early: u32,
+    target: u32,
+    assigned: u32,
+) -> u32
+    requires active_assigned { 0 < enabled → assigned ≤ target }
+    ensures exact { result ≡ specs.finish_early enabled before_early target assigned }
+    ensures active_val { 0 < enabled → result ≡ target - assigned }
+    ensures inactive_val { enabled ≡ 0 → result ≡ before_early }
+{
+    if 0 < enabled {
+        target - assigned
+    } else {
+        before_early
+    }
+}
+
+#[total]
+pub fn plan(
+    count: u32,
+    early: u32,
+    final_size: u32,
+    early_elites: u32,
+    other_elites: u32,
+    last: u32,
+    draw: MaybeNan<f64>,
+) -> Plan
+    requires count_bounds { count ≤ 4 }
+    requires total_bounds { early + final_size ≤ 20 }
+    requires early_elites_bounds { early_elites ≤ early }
+    requires last_flag { last ≤ 1 }
+    requires last_fits { last ≤ final_size }
+    requires other_elites_bounds { other_elites ≤ final_size - 1 }
+    ensures active { result.active ≡ specs.active count (early + final_size) }
+    ensures used { result.used ≡ early + final_size + result.active }
+    ensures mini { result.mini ≡ specs.boss result.active final_size draw }
+    ensures before_final { result.before_final ≡ specs.initial_final other_elites last result.mini }
+    ensures clear { result.clear ≡ specs.clear result.active final_size result.mini early_elites result.before_final }
+    ensures before_early { result.before_early ≡ early_elites - result.clear }
+    ensures after_final {
+        let target = specs.desired count early final_size result.before_early result.before_final result.mini in
+        result.after_final ≡ specs.finish_final result.active final_size result.mini result.before_final target
+    }
+    ensures after_early {
+        let target = specs.desired count early final_size result.before_early result.before_final result.mini in
+        result.after_early ≡ specs.finish_early result.active result.before_early target result.after_final
+    }
+    ensures total { result.total ≡ result.after_early + result.after_final }
+    ensures after_early_bound { result.after_early ≤ early }
+    ensures after_final_bound { result.after_final + result.mini ≤ final_size }
+    ensures total_bound { result.total + result.mini ≤ early + final_size }
+    ensures active_bound { result.active ≤ 1 }
+    ensures clear_bound { result.clear ≤ 1 }
+    ensures mini_bound { result.mini ≤ 1 }
+    ensures used_bound { result.used ≤ 21 }
+{
+    let mobs = early + final_size;
+    let active = promotion_active(count, mobs);
+    let used = mobs + active;
+    let mini = select_boss(active, final_size, draw);
+    let before_final = compute_initial_final(other_elites, last, mini);
+    let clear = compute_clear(active, final_size, mini, early_elites, before_final);
+    let before_early = early_elites - clear;
+    let target = compute_desired(count, early, final_size, before_early, before_final, mini);
+    let after_final = compute_finish_final(active, final_size, mini, before_final, target);
+    let after_early = compute_finish_early(active, before_early, target, after_final);
+    let total = after_early + after_final;
+
+    Plan {
+        active,
+        used,
+        mini,
+        clear,
+        before_early,
+        before_final,
+        after_early,
+        after_final,
+        total,
+    }
+}
+
+#[total]
+pub fn place(
+    original: u32,
+    later: u32,
+    before: u32,
+    after: u32,
+    mini: u32,
+) -> u32
+    ensures exact { result ≡ specs.place original later before after mini }
+    ensures bound { result ≤ 2 }
+{
+    if 0 < mini {
+        2
+    } else if 0 < original {
+        if later < before.saturating_sub(after) {
+            0
+        } else {
+            1
+        }
+    } else if later < after.saturating_sub(before) {
+        1
+    } else {
+        0
+    }
+}
