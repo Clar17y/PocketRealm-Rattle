@@ -1,0 +1,1118 @@
+{
+  "binary_sha256": "afebf4f0b52bfbdaa738df900b2581102fa852922db6b823c3acab3f8cf4323c",
+  "warmups": 4,
+  "processes": [
+    {
+      "process": 1,
+      "ready_ns": 4422326,
+      "first_home_ns": 5682906,
+      "peak_kib": 552,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3516823,
+          "gather": 3101291,
+          "return": 3174785,
+          "sell": 3049076
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3292394,
+          "gather": 3320794,
+          "return": 3123936,
+          "sell": 3309905
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3175340,
+          "gather": 3311740,
+          "return": 3163875,
+          "sell": 3110110
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3188970,
+          "gather": 3188780,
+          "return": 3275086,
+          "sell": 3183600
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3087066,
+          "gather": 2998327,
+          "return": 3216465,
+          "sell": 3151365
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3089796,
+          "gather": 3310819,
+          "return": 3144032,
+          "sell": 3318634
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3127735,
+          "gather": 3315754,
+          "return": 3166535,
+          "sell": 3472677
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3374259,
+          "gather": 3213484,
+          "return": 3240840,
+          "sell": 3170046
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3150496,
+          "gather": 3197259,
+          "return": 3490952,
+          "sell": 3167710
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3168295,
+          "gather": 3294624,
+          "return": 3208780,
+          "sell": 3269714
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3175975,
+          "gather": 3133680,
+          "return": 3542862,
+          "sell": 3163859
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3118797,
+          "gather": 3248035,
+          "return": 3303418,
+          "sell": 3383424
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3179819,
+          "gather": 3181720,
+          "return": 3346724,
+          "sell": 3351284
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3394539,
+          "gather": 3354903,
+          "return": 3282234,
+          "sell": 3207745
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3433537,
+          "gather": 3259975,
+          "return": 3180955,
+          "sell": 3440028
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3438799,
+          "gather": 3298014,
+          "return": 3189270,
+          "sell": 3846829
+        }
+      ]
+    },
+    {
+      "process": 2,
+      "ready_ns": 3526842,
+      "first_home_ns": 3873349,
+      "peak_kib": 540,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3233149,
+          "gather": 3603041,
+          "return": 5731740,
+          "sell": 3361348
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3495238,
+          "gather": 3357723,
+          "return": 3292109,
+          "sell": 3417967
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3309678,
+          "gather": 3431058,
+          "return": 3294365,
+          "sell": 3319654
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3208206,
+          "gather": 3213300,
+          "return": 3084550,
+          "sell": 3909344
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3421843,
+          "gather": 3204345,
+          "return": 3175035,
+          "sell": 3165001
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3203184,
+          "gather": 3451278,
+          "return": 3349639,
+          "sell": 3326213
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3265440,
+          "gather": 3497512,
+          "return": 3176035,
+          "sell": 3175005
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3215730,
+          "gather": 3271244,
+          "return": 3262445,
+          "sell": 3264384
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3304157,
+          "gather": 3267451,
+          "return": 3211660,
+          "sell": 3334810
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3376538,
+          "gather": 3376678,
+          "return": 3315754,
+          "sell": 3310238
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3525587,
+          "gather": 3502473,
+          "return": 3376863,
+          "sell": 3186826
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3260870,
+          "gather": 3441673,
+          "return": 3092805,
+          "sell": 3231660
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3171771,
+          "gather": 3069040,
+          "return": 3337379,
+          "sell": 3365329
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3328714,
+          "gather": 3513297,
+          "return": 3342274,
+          "sell": 3467987
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3209668,
+          "gather": 3490449,
+          "return": 3344979,
+          "sell": 3651377
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3321554,
+          "gather": 3161285,
+          "return": 3171495,
+          "sell": 3354418
+        }
+      ]
+    },
+    {
+      "process": 3,
+      "ready_ns": 3264105,
+      "first_home_ns": 3601677,
+      "peak_kib": 548,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3275969,
+          "gather": 3089040,
+          "return": 2929607,
+          "sell": 3390869
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3333954,
+          "gather": 3379684,
+          "return": 3269009,
+          "sell": 3496053
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3386883,
+          "gather": 3363825,
+          "return": 3374359,
+          "sell": 3252004
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3349003,
+          "gather": 3291569,
+          "return": 3391534,
+          "sell": 3610497
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3403793,
+          "gather": 3306254,
+          "return": 3260950,
+          "sell": 3247320
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3273475,
+          "gather": 3392193,
+          "return": 3282589,
+          "sell": 3696441
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3382168,
+          "gather": 3342703,
+          "return": 3266484,
+          "sell": 3444708
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3387604,
+          "gather": 3138611,
+          "return": 3201144,
+          "sell": 3473408
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3353859,
+          "gather": 3712035,
+          "return": 3310754,
+          "sell": 3208040
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3371964,
+          "gather": 3402973,
+          "return": 3380278,
+          "sell": 3279909
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3164081,
+          "gather": 3182756,
+          "return": 3197950,
+          "sell": 3208509
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3230985,
+          "gather": 3379279,
+          "return": 3202350,
+          "sell": 3275369
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3204291,
+          "gather": 3208420,
+          "return": 3290584,
+          "sell": 3172930
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3365039,
+          "gather": 3331719,
+          "return": 3203855,
+          "sell": 3954209
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3196870,
+          "gather": 3257403,
+          "return": 3269134,
+          "sell": 3247484
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3331548,
+          "gather": 3349619,
+          "return": 3351118,
+          "sell": 3252585
+        }
+      ]
+    },
+    {
+      "process": 4,
+      "ready_ns": 3288934,
+      "first_home_ns": 3620802,
+      "peak_kib": 540,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3294798,
+          "gather": 3242450,
+          "return": 3174380,
+          "sell": 3181105
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3271995,
+          "gather": 3192020,
+          "return": 3186654,
+          "sell": 3256234
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3381424,
+          "gather": 3510822,
+          "return": 3264625,
+          "sell": 3316685
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3469377,
+          "gather": 6043108,
+          "return": 3423197,
+          "sell": 3397559
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3261814,
+          "gather": 3252365,
+          "return": 3150955,
+          "sell": 3259274
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3366584,
+          "gather": 3254180,
+          "return": 3203129,
+          "sell": 3349084
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3605532,
+          "gather": 3277424,
+          "return": 3250045,
+          "sell": 3831910
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3799985,
+          "gather": 3542299,
+          "return": 3229889,
+          "sell": 3142561
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3300834,
+          "gather": 3207035,
+          "return": 3242529,
+          "sell": 3376394
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 4669510,
+          "gather": 3354353,
+          "return": 3370013,
+          "sell": 3570562
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3400544,
+          "gather": 3376764,
+          "return": 3268818,
+          "sell": 3415385
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3347578,
+          "gather": 3173814,
+          "return": 3193445,
+          "sell": 3231495
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3190029,
+          "gather": 3865636,
+          "return": 3545207,
+          "sell": 3182731
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3282263,
+          "gather": 3500823,
+          "return": 3599956,
+          "sell": 3479099
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3788894,
+          "gather": 3120945,
+          "return": 3125451,
+          "sell": 3174119
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3265880,
+          "gather": 3170585,
+          "return": 3175261,
+          "sell": 3241400
+        }
+      ]
+    },
+    {
+      "process": 5,
+      "ready_ns": 3453863,
+      "first_home_ns": 3788600,
+      "peak_kib": 536,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3448678,
+          "gather": 3648591,
+          "return": 3192431,
+          "sell": 3187135
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3061176,
+          "gather": 3098415,
+          "return": 3499543,
+          "sell": 3256189
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3098792,
+          "gather": 3041126,
+          "return": 3296878,
+          "sell": 3139531
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3047510,
+          "gather": 3216121,
+          "return": 3247554,
+          "sell": 3176629
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3182441,
+          "gather": 3151105,
+          "return": 3352803,
+          "sell": 3218599
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3463059,
+          "gather": 3059926,
+          "return": 3166545,
+          "sell": 3420452
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3240494,
+          "gather": 3288075,
+          "return": 3071911,
+          "sell": 3512018
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3041116,
+          "gather": 3555716,
+          "return": 3372295,
+          "sell": 3222600
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3205325,
+          "gather": 3472243,
+          "return": 3195805,
+          "sell": 3271744
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3216399,
+          "gather": 3219030,
+          "return": 3429544,
+          "sell": 3399613
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3485057,
+          "gather": 3357019,
+          "return": 3124229,
+          "sell": 3247574
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3206035,
+          "gather": 3156601,
+          "return": 3143036,
+          "sell": 3515463
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 6417154,
+          "gather": 3311598,
+          "return": 3487092,
+          "sell": 3657731
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3334804,
+          "gather": 3076076,
+          "return": 3138735,
+          "sell": 3852899
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3372254,
+          "gather": 3122366,
+          "return": 3134330,
+          "sell": 3037515
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3493683,
+          "gather": 3785776,
+          "return": 3388658,
+          "sell": 3192469
+        }
+      ]
+    },
+    {
+      "process": 6,
+      "ready_ns": 3490273,
+      "first_home_ns": 3865691,
+      "peak_kib": 548,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3371533,
+          "gather": 3137096,
+          "return": 3343674,
+          "sell": 3141215
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3271644,
+          "gather": 3534492,
+          "return": 3281984,
+          "sell": 3152950
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3219435,
+          "gather": 3319959,
+          "return": 3191405,
+          "sell": 3133065
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3307438,
+          "gather": 3766485,
+          "return": 3381723,
+          "sell": 3217170
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3180970,
+          "gather": 3434867,
+          "return": 3318029,
+          "sell": 3319614
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 2993686,
+          "gather": 3447223,
+          "return": 3164475,
+          "sell": 3611137
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3450192,
+          "gather": 3300299,
+          "return": 3155715,
+          "sell": 3397403
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3258835,
+          "gather": 3250815,
+          "return": 3238605,
+          "sell": 4138758
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3394488,
+          "gather": 3341703,
+          "return": 3429984,
+          "sell": 3239655
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3289604,
+          "gather": 3067975,
+          "return": 3107290,
+          "sell": 3125545
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3257439,
+          "gather": 3089131,
+          "return": 3077396,
+          "sell": 3206219
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3327780,
+          "gather": 3033746,
+          "return": 3106625,
+          "sell": 3104596
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3127611,
+          "gather": 3183251,
+          "return": 3290524,
+          "sell": 3387203
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3213135,
+          "gather": 3183759,
+          "return": 3277000,
+          "sell": 3101530
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3245911,
+          "gather": 3127676,
+          "return": 2948717,
+          "sell": 3152395
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3220264,
+          "gather": 3183795,
+          "return": 3165616,
+          "sell": 3165976
+        }
+      ]
+    },
+    {
+      "process": 7,
+      "ready_ns": 3510572,
+      "first_home_ns": 3836270,
+      "peak_kib": 540,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3152721,
+          "gather": 3232724,
+          "return": 3256650,
+          "sell": 3169921
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3104896,
+          "gather": 3124199,
+          "return": 3011816,
+          "sell": 3367509
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3134875,
+          "gather": 3289234,
+          "return": 3230074,
+          "sell": 3084096
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3083656,
+          "gather": 3146435,
+          "return": 3115705,
+          "sell": 3192499
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3235144,
+          "gather": 3129525,
+          "return": 3147936,
+          "sell": 3322499
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3494296,
+          "gather": 3490204,
+          "return": 3130780,
+          "sell": 3314524
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3333444,
+          "gather": 3132886,
+          "return": 3288224,
+          "sell": 3610706
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3057041,
+          "gather": 3385253,
+          "return": 3175074,
+          "sell": 3331664
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3073537,
+          "gather": 3149341,
+          "return": 3387702,
+          "sell": 3305380
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3241809,
+          "gather": 3129050,
+          "return": 3135345,
+          "sell": 3370718
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3112472,
+          "gather": 3171219,
+          "return": 3308004,
+          "sell": 3263294
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3288540,
+          "gather": 3300524,
+          "return": 3256154,
+          "sell": 3542953
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3540355,
+          "gather": 3397730,
+          "return": 3368289,
+          "sell": 3324474
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3356398,
+          "gather": 3794440,
+          "return": 3490103,
+          "sell": 3529778
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3429017,
+          "gather": 3408967,
+          "return": 3545849,
+          "sell": 3506172
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 3277415,
+          "gather": 3371259,
+          "return": 3505347,
+          "sell": 3381743
+        }
+      ]
+    },
+    {
+      "process": 8,
+      "ready_ns": 3609282,
+      "first_home_ns": 3963304,
+      "peak_kib": 548,
+      "final_rev": 81,
+      "save_sha256": "fa23a08e1632be56fe3e83d6cb81fe2d75d82bcc2b2d84280d3c5666f46fd970",
+      "responses_sha256": "b68a309913542a69781086e797dc67078b4bd531f1930171d94b0f3d0ae83b71",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "node": 1,
+          "outward": 3362414,
+          "gather": 3313805,
+          "return": 3339254,
+          "sell": 3277484
+        },
+        {
+          "cycle": 6,
+          "node": 2,
+          "outward": 3369893,
+          "gather": 3319839,
+          "return": 3352153,
+          "sell": 3298264
+        },
+        {
+          "cycle": 7,
+          "node": 0,
+          "outward": 3443373,
+          "gather": 3384208,
+          "return": 3623692,
+          "sell": 3368464
+        },
+        {
+          "cycle": 8,
+          "node": 1,
+          "outward": 3295135,
+          "gather": 3580472,
+          "return": 3154699,
+          "sell": 3376989
+        },
+        {
+          "cycle": 9,
+          "node": 2,
+          "outward": 3240534,
+          "gather": 3187264,
+          "return": 3384463,
+          "sell": 3208618
+        },
+        {
+          "cycle": 10,
+          "node": 0,
+          "outward": 3312390,
+          "gather": 3254595,
+          "return": 3371308,
+          "sell": 3279550
+        },
+        {
+          "cycle": 11,
+          "node": 1,
+          "outward": 3424003,
+          "gather": 3351344,
+          "return": 3173165,
+          "sell": 3487842
+        },
+        {
+          "cycle": 12,
+          "node": 2,
+          "outward": 3409783,
+          "gather": 3339314,
+          "return": 3121770,
+          "sell": 3505948
+        },
+        {
+          "cycle": 13,
+          "node": 0,
+          "outward": 3107635,
+          "gather": 3355369,
+          "return": 3231159,
+          "sell": 3370354
+        },
+        {
+          "cycle": 14,
+          "node": 1,
+          "outward": 3542172,
+          "gather": 3219675,
+          "return": 3265070,
+          "sell": 3610772
+        },
+        {
+          "cycle": 15,
+          "node": 2,
+          "outward": 3581077,
+          "gather": 3334754,
+          "return": 3417317,
+          "sell": 3358578
+        },
+        {
+          "cycle": 16,
+          "node": 0,
+          "outward": 3462302,
+          "gather": 5751194,
+          "return": 3667656,
+          "sell": 3532933
+        },
+        {
+          "cycle": 17,
+          "node": 1,
+          "outward": 3547807,
+          "gather": 3251544,
+          "return": 3270299,
+          "sell": 3269099
+        },
+        {
+          "cycle": 18,
+          "node": 2,
+          "outward": 3406598,
+          "gather": 3499377,
+          "return": 3293799,
+          "sell": 3353709
+        },
+        {
+          "cycle": 19,
+          "node": 0,
+          "outward": 3576007,
+          "gather": 3411124,
+          "return": 3353747,
+          "sell": 3652351
+        },
+        {
+          "cycle": 20,
+          "node": 1,
+          "outward": 4253100,
+          "gather": 3751936,
+          "return": 3842644,
+          "sell": 3523607
+        }
+      ]
+    }
+  ]
+}

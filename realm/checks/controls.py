@@ -1,4 +1,4 @@
-"""Check the native revision decision against five specific mistakes."""
+"""Require the exact gate and field theorem failures in isolated packages."""
 from pathlib import Path
 import subprocess
 import sys
@@ -32,25 +32,44 @@ def goals(name):
     return expected, expected if witnessed else []
 
 
-def main():
-    folder = ROOT / "ordered/realm/controls"
+FIELD_FAULTS = {
+    "bill-return": ("route", "{ 0 } else { 50 }", "{ 50 } else { 50 }"),
+    "extra-turn": ("route", "else { 50 }", "else { 51 }"),
+    "old-location": ("route", "(fare, destination, current)", "(fare, current, current)"),
+    "lost-return": ("route", "(fare, destination, current)", "(fare, destination, destination)"),
+    "charge-decay-twice": ("capacity", "target.saturating_sub(node.decayed)", "target"),
+    "no-decay": ("capacity", "node.remaining.saturating_sub(loss)", "node.remaining"),
+}
+FIELD_ALTERNATE = ("route", "destination == previous", "previous == destination")
+
+
+def field_goals(name):
+    names = {"bill-return": ["price", "free"], "extra-turn": ["price", "outward", "other"],
+             "old-location": ["arrival"], "lost-return": ["return_point"]}
+    expected = ["returns-clause-" + key for key in names.get(name, ["exact"])]
+    return expected, expected
+
+
+def verify(source, target, faults, alternate, expected):
+    folder = ROOT / "ordered/realm/controls" / target
     folder.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="proof_controls_", dir=ROOT) as tmp:
         parent = Path(tmp)
-        alt = package(parent, "realm/gate", "alternate", [ALTERNATE])
-        subprocess.run([*BAZEL, "test", "--test_output=errors", f"//{alt}:revision_test"],
+        alt = package(parent, source, "alternate", [alternate])
+        subprocess.run([*BAZEL, "test", "--test_output=errors", f"//{alt}:{target}_test"],
                        cwd=ROOT, check=True)
-        for name, edit in FAULTS.items():
-            path = package(parent, "realm/gate", name, [edit])
-            result = subprocess.run([*BAZEL, "build", f"//{path}:revision"], cwd=ROOT,
+        for name, edit in faults.items():
+            path = package(parent, source, name, [edit])
+            result = subprocess.run([*BAZEL, "build", f"//{path}:{target}"], cwd=ROOT,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if result.returncode != 1:
                 raise ValueError(f"Expected theorem rejection for {name}, got exit {result.returncode}")
-            confirm(result.stdout.decode(), edit[0], *goals(name))
+            confirm(result.stdout.decode(), edit[0], *expected(name))
             (folder / f"{name}.log").write_bytes(result.stdout)
             print(f"PASS {name}")
-        challenge_logs(folder, FAULTS, goals)
+        challenge_logs(folder, faults, expected)
 
 
 if __name__ == "__main__":
-    main()
+    verify("realm/gate", "revision", FAULTS, ALTERNATE, goals)
+    verify("realm/field", "field", FIELD_FAULTS, FIELD_ALTERNATE, field_goals)
