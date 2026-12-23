@@ -1,0 +1,305 @@
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.templates.specs as T };
+
+#[cfg(test)]
+mod tests;
+
+pub type F = templates::F;
+pub type Raw = (u32, u32, u32, u32, u32, F, u32);
+pub type Spell<'a> = (u32, &'a [u8], Raw);
+pub type Definition = (u32, u32, u32, u32, u32, u32, u32, u32, u32, F, u32, u32, u32, u32, u32);
+pub type Alias = (usize, usize, Definition);
+pub type Slot = (usize, usize, usize, usize);
+pub type Stats = (u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32, u32);
+pub type Resources = (u64, u64, u64, u64, u64, u64);
+type Match = (usize, usize, Raw);
+
+#[total]
+fn bytes(name: &[u8], out: &mut [u8])
+    requires same_len { length name.now ≡ length out.old }
+    ensures exact { out.new ≡ specs.bytes name.now }
+{
+    match (name, out) {
+        ([x, rest @ ..], [dst, tail @ ..]) => {
+            *dst = templates::normalize(*x as u32) as u8;
+            bytes(rest, tail);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+pub fn identifier(name: &[u8], out: &mut [u8])
+    requires name_bound { length name.now ≤ 256 }
+    requires capacity { length out.old ≡ length name.now + 10 }
+    ensures exact { out.new ≡ specs.identifier name.now }
+{
+    if let [a, b, c, d, e, f, g, h, i, j, suffix @ ..] = out {
+        *a = b'm';
+        *b = b'o';
+        *c = b'b';
+        *d = b'_';
+        *e = b's';
+        *f = b'p';
+        *g = b'e';
+        *h = b'l';
+        *i = b'l';
+        *j = b'_';
+        bytes(name, suffix);
+    }
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> u32
+    ensures exact { result ≡ specs.same a.now b.now }
+{
+    match (a, b) {
+        ([], []) => 1,
+        ([], [_, ..]) => 0,
+        ([_, ..], []) => 0,
+        ([x, xs @ ..], [y, ys @ ..]) => {
+            if templates::normalize(*x as u32) == templates::normalize(*y as u32) {
+                same(xs, ys)
+            } else {
+                0
+            }
+        }
+    }
+}
+
+#[total]
+fn present(flag: u32) -> u32
+    ensures exact { result ≡ T.yes flag }
+    ensures bound { result ≤ 1 }
+{
+    if 0 < flag { 1 } else { 0 }
+}
+
+#[total]
+fn define(s: Raw) -> Definition
+    ensures exact { result ≡ specs.define s }
+{
+    let d = templates::define(s.0, present(s.1), s.2, s.3, s.4, s.5, s.6);
+    (
+        d.kind, d.offensive, d.has_multiplier, d.multiplier, d.has_heal, d.heal,
+        d.channel, d.has_effect, d.stat, d.modifier, d.duration, d.debuff,
+        d.magic, d.stamina, d.mana,
+    )
+}
+
+#[total]
+fn empty() -> Match
+    ensures exact { result ≡ specs.empty }
+{
+    let zero: F = FloatCast::cast(0u32);
+    (0, 0, (0, 0, 0, 0, 0, zero, 0))
+}
+
+// Scan back from the end. Each earlier match changes only the handle once
+// a later definition has been found, even if that definition has round zero.
+#[total]
+fn search(name: &[u8], pos: usize, spells: &[Spell<'_>], fallback: Match) -> Match
+    requires positions { pos + length spells.now ≤ 129 }
+    ensures exact { result ≡ specs.search name.now pos spells.now fallback }
+{
+    match spells {
+        [] => fallback,
+        [s, rest @ ..] => {
+            let tail = search(name, pos + 1, rest, fallback);
+            if same(name, s.1) == 1 {
+                if tail.1 == 0 { (pos, pos, s.2) } else { (pos, tail.1, tail.2) }
+            } else {
+                tail
+            }
+        }
+    }
+}
+
+#[total]
+fn alias(name: &[u8], base: &[Spell<'_>], extra: &[Spell<'_>]) -> Alias
+    requires count { length base.now + length extra.now ≤ 128 }
+    ensures exact { result ≡ specs.alias name.now base.now extra.now }
+{
+    let more = search(name, base.len() + 1, extra, empty());
+    let hit = search(name, 1, base, more);
+    (hit.0, hit.1, define(hit.2))
+}
+
+#[total]
+fn table(base: &[Spell<'_>], extra: &[Spell<'_>], spells: &[Spell<'_>], out: &mut [Alias])
+    requires count { length base.now + length extra.now ≤ 128 }
+    requires same_len { length spells.now ≡ length out.old }
+    ensures exact { out.new ≡ specs.table base.now extra.now spells.now }
+{
+    match (spells, out) {
+        ([s, rest @ ..], [dst, tail @ ..]) => {
+            *dst = alias(s.1, base, extra);
+            table(base, extra, rest, tail);
+        }
+        _ => {}
+    }
+}
+
+#[total]
+fn largest(spells: &[Spell<'_>]) -> u32
+    ensures exact { result ≡ specs.largest spells.now }
+{
+    match spells {
+        [] => 0,
+        [s, rest @ ..] => s.0.max(largest(rest)),
+    }
+}
+
+#[total]
+fn size(base: &[Spell<'_>], extra: &[Spell<'_>]) -> u32
+    requires count { length base.now + length extra.now ≤ 128 }
+    ensures exact { result ≡ specs.size base.now extra.now }
+{
+    if base.len() + extra.len() == 0 {
+        1
+    } else {
+        largest(base).max(largest(extra))
+    }
+}
+
+#[total]
+fn locate(i: usize, pos: usize, spells: &[Spell<'_>], defs: &[Alias], fallback: Slot) -> Slot
+    requires index { i < 256 }
+    requires positions { pos + length spells.now ≤ 129 }
+    ensures exact { result ≡ specs.locate i pos spells.now defs.now fallback }
+{
+    match (spells, defs) {
+        ([], _) => fallback,
+        ([_, ..], []) => fallback,
+        ([s, rest @ ..], [d, ds @ ..]) => {
+            if s.0 == (i + 1) as u32 {
+                (i, pos, d.0, d.1)
+            } else {
+                locate(i, pos + 1, rest, ds, fallback)
+            }
+        }
+    }
+}
+
+#[total]
+fn choice(
+    i: usize,
+    base: &[Spell<'_>],
+    extra: &[Spell<'_>],
+    left: &[Alias],
+    right: &[Alias],
+) -> Slot
+    requires index { i < 256 }
+    requires count { length base.now + length extra.now ≤ 128 }
+    ensures exact { result ≡ specs.choice i base.now extra.now left.now right.now }
+{
+    let more = locate(i, base.len() + 1, extra, right, (i, 0, 0, 0));
+    locate(i, 1, base, left, more)
+}
+
+#[total]
+fn slots(
+    i: usize,
+    n: usize,
+    base: &[Spell<'_>],
+    extra: &[Spell<'_>],
+    left: &[Alias],
+    right: &[Alias],
+    out: &mut [Slot],
+)
+    requires rounds { n ≤ 256 }
+    requires count { length base.now + length extra.now ≤ 128 }
+    ensures exact { out.new ≡ specs.slots i n base.now extra.now left.now right.now out.old }
+{
+    if let [dst, tail @ ..] = out {
+        if i < n {
+            *dst = choice(i, base, extra, left, right);
+            slots(i + 1, n, base, extra, left, right, tail);
+        }
+    }
+}
+
+#[total]
+pub fn assemble(
+    base: &[Spell<'_>],
+    extra: &[Spell<'_>],
+    left: &mut [Alias],
+    right: &mut [Alias],
+    out: &mut [Slot],
+) -> (u32, u32)
+    requires left_len { length left.old ≡ length base.now }
+    requires right_len { length right.old ≡ length extra.now }
+    requires count { length base.now + length extra.now ≤ 128 }
+    requires capacity { length out.old ≤ 256 }
+    ensures exact {
+        (result.0, result.1, left.new, right.new, out.new) ≡ specs.assemble base.now extra.now out.old
+    }
+    ensures flag { result.1 ≤ 1 }
+    ensures short { length out.old < result.0 → result.1 ≡ 0 }
+    ensures fits { result.0 ≤ length out.old → result.1 ≡ 1 }
+    ensures refused { result.1 ≡ 0 → out.new ≡ out.old }
+{
+    table(base, extra, base, left);
+    table(base, extra, extra, right);
+    let n = size(base, extra);
+    if (out.len() as u32) < n {
+        (n, 0)
+    } else {
+        slots(0, n as usize, base, extra, &*left, &*right, out);
+        (n, 1)
+    }
+}
+
+#[total]
+fn combat(s: Stats) -> Stats
+    requires hp { (s.0 ≤ 1000000) × (s.1 ≤ 1) × (s.2 ≤ 1000000) × (s.3 ≤ 1) × (s.4 ≤ 1000000) }
+    requires defence { (s.5 ≤ 1000000) × (s.6 ≤ 1000000) × (s.7 ≤ 1000000) × (s.8 ≤ 1000000) }
+    requires attack { (s.9 ≤ 1000000) × (s.10 ≤ 1000000) × (s.11 ≤ 1) }
+    ensures exact { result ≡ specs.combat s }
+{
+    let m = damage::mob(s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8, s.9, s.10, s.11);
+    (
+        m.hp, m.cap, m.attack, m.accuracy, m.defence, m.magic_defence,
+        m.dodge, m.evasion, m.low, m.high, m.speed, m.magical,
+    )
+}
+
+#[total]
+fn resources() -> Resources
+    ensures exact { result ≡ specs.resources }
+{
+    let infinity: u64 = 0x7ff0000000000000;
+    (infinity, infinity, 0, infinity, infinity, 0)
+}
+
+#[total]
+pub fn convert(
+    id: u32,
+    name: u32,
+    s: Stats,
+    base: &[Spell<'_>],
+    extra: &[Spell<'_>],
+    left: &mut [Alias],
+    right: &mut [Alias],
+    out: &mut [Slot],
+) -> (u32, u32, Stats, Resources, u32, u32)
+    requires hp { (s.0 ≤ 1000000) × (s.1 ≤ 1) × (s.2 ≤ 1000000) × (s.3 ≤ 1) × (s.4 ≤ 1000000) }
+    requires defence { (s.5 ≤ 1000000) × (s.6 ≤ 1000000) × (s.7 ≤ 1000000) × (s.8 ≤ 1000000) }
+    requires attack { (s.9 ≤ 1000000) × (s.10 ≤ 1000000) × (s.11 ≤ 1) }
+    requires left_len { length left.old ≡ length base.now }
+    requires right_len { length right.old ≡ length extra.now }
+    requires count { length base.now + length extra.now ≤ 128 }
+    requires capacity { length out.old ≤ 256 }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, result.4, result.5, left.new, right.new, out.new)
+            ≡ specs.convert id name s base.now extra.now out.old
+    }
+    ensures flag { result.5 ≤ 1 }
+    ensures short { length out.old < result.4 → result.5 ≡ 0 }
+    ensures fits { result.4 ≤ length out.old → result.5 ≡ 1 }
+    ensures refused { result.5 ≡ 0 → out.new ≡ out.old }
+{
+    let (n, success) = assemble(base, extra, left, right, out);
+    (id, name, combat(s), resources(), n, success)
+}

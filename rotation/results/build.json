@@ -1,0 +1,25 @@
+{
+  "frozen_contract_commit": "fe8b4b88a315d16235f229b2996309691fa247a9",
+  "initial_kernel_commit": "f38457ef7d64e948803fbfa12e3df02eebc95e8f",
+  "spec_tuple_commit": "133fb8f85e9b280cf3a4aa2516c0a9634576f698",
+  "worker_model": "gpt-6.3-astra",
+  "worker_wall_s": 376.38,
+  "benchmark_worker_model": "gpt-6.3-astra",
+  "benchmark_worker_wall_s": 148.783,
+  "replay_worker_model": "gpt-6.3-astra",
+  "replay_worker_wall_s": 237.486,
+  "failed_library_s": 15.51,
+  "library_s": 17.02,
+  "tests_s": 21.02,
+  "link_s": 25.98,
+  "link_peak_kib": 1381616,
+  "action_us": {
+    "library_theorem": 3954622,
+    "test_theorem": 4681361,
+    "replay_theorem": 7690063,
+    "verdict": 6592641
+  },
+  "kernel_sha256": "6b3dddbde774fcc8f96a40f8f674d65e02e2e126f2aec7ff0bb8a880f2084724",
+  "replay_sha256": "cf63a07340f1e5648506bf374401072a9f45c9fa2e8c55fb7ed2791352b42df8",
+  "binary_sha256": "812e0fa2ad2e37b36a948381ef34cf42fc06848fe6bc354f40213015c3862567"
+}
