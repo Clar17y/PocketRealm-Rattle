@@ -44,12 +44,12 @@ GROUPS = [
      "Resolved luck, fixed entitlement factors and complete random inputs."),
     ("Bounded", "rolls", "calculateCritChance calculateRareCraftChance calculateEpicCraftChance",
      "Signed level gap and bounded integer luck."),
-    ("Partial", "rolls", "calculateCraftingCrit",
-     "Tier, chances and draw count. The bonus components are checked separately, with no combined API theorem."),
+    ("Bounded", "craft", "calculateCraftingCrit",
+     "Multiplier precedence, eligibility, three chances, first bonus and generated draw cursor. The caller marks finite supplied fields."),
     ("Bounded", "bonuses", "getEligibleBonusStats rollBonusStat",
      "Ordered eligibility, selected key and per-pick amount rules for normalized bases and complete roll pairs."),
-    ("Partial", "bonuses", "rollBonusStatsForRarity",
-     "Per-key accumulation is checked. Wiring four picks into all twelve totals is tested only by replay."),
+    ("Bounded", "craft", "rollBonusStatsForRarity",
+     "All four ordered pick records, generated draw count and twelve totals from item bases and partially supplied tapes. JavaScript object and null decoding remain external."),
     ("Bounded", "rarity",
      "calculateCraftingTurnDiscount calculateDropRarityWeights calculateForgeUpgradeSuccessChance "
      "getBonusSlotCount getForgeRerollCost getForgeUpgradeCost getNextRarity rarityFromBonusSlotCount "

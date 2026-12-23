@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "craft",
+    deps = [
+        "//accuracy:accuracy",
+        "//bonuses:bonuses",
+        "//rolls:rolls",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "craft_test",
+    size = "small",
+    crate = ":craft",
+)

@@ -1,0 +1,97 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits
+use Rattle.bonuses.specs as B
+use Rattle.rolls.specs as R
+
+abbrev pub Bases : Type 0
+Bases = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Tape : Type 0
+Tape = Float × Float × Float × Float × Float × Float × Float × Float
+
+-- Each pick has a key, value and cursor after the pair.
+abbrev pub Pick : Type 0
+Pick = ℕ × Float × ℕ
+
+abbrev pub Picks : Type 0
+Picks = Pick × Pick × Pick × Pick
+
+abbrev pub pool : ℕ → ℕ → Bases → ℕ
+pool kind slot b = B.pool kind slot b.0 b.1 b.2 b.3 b.4
+
+abbrev pub base : ℕ → Bases → ℕ
+base key b = B.base key b.0 b.1 b.2 b.3 b.4 b.5 b.6 b.7 b.8 b.9
+
+abbrev pub entry : Tape → ℕ → Float
+entry t i =
+    cond (ltb i 1) t.0 (cond (ltb i 2) t.1 (cond (ltb i 3) t.2
+    (cond (ltb i 4) t.3 (cond (ltb i 5) t.4 (cond (ltb i 6) t.5
+    (cond (ltb i 7) t.6 (cond (ltb i 8) t.7 (B.fp 0))))))))
+
+abbrev pub bit : ℕ → ℕ → ℕ
+bit mask place = (mask / place) % 2
+
+abbrev pub advance : ℕ → ℕ → ℕ
+advance cursor supplied = cond (eqb supplied 0) (cursor + 1) cursor
+
+abbrev pub draw : ℕ → Float → Tape → ℕ → Float
+draw supplied explicit tape cursor =
+    cond (eqb supplied 0) (entry tape cursor) (B.unit 1 (greatest (B.fp 0) explicit))
+
+abbrev pub pick : Bases → ℕ → ℕ → ℕ → ℕ → Float → Float → Tape → ℕ → Pick
+pick bases code count pos mask key_draw amount_draw tape cursor =
+    let k = bit mask 1 in
+    let v = bit mask 2 in
+    let next = advance cursor k in
+    let key = B.selected code count pos 0 (draw k key_draw tape cursor) in
+    let amount = B.amount key (base key bases) 0 (draw v amount_draw tape next) in
+    (key, amount, cond (ltb pos count) (advance next v) cursor)
+
+abbrev pub sequence : Bases → ℕ → ℕ → ℕ → Tape → Tape → Picks
+sequence b code n mask s t =
+    let a = pick b code n 0 mask s.0 s.1 t 0 in
+    let c = pick b code n 1 (mask / 4) s.2 s.3 t a.2 in
+    let d = pick b code n 2 (mask / 16) s.4 s.5 t c.2 in
+    let e = pick b code n 3 (mask / 64) s.6 s.7 t d.2 in
+    (a,c,d,e)
+
+abbrev pub picks : ℕ → ℕ → Bases → ℕ → ℕ → Tape → Tape → Picks
+picks kind slot b rank mask s t =
+    let code = pool kind slot b in
+    sequence b code (B.count code rank) mask s t
+
+abbrev pub total : ℕ → Picks → Float
+total key p =
+    B.total key p.0.0 p.0.1 p.1.0 p.1.1 p.2.0 p.2.1 p.3.0 p.3.1
+
+abbrev pub multiplier : ℕ → ℕ → ℕ → ℕ → Float
+multiplier present value override_present override_value =
+    let raw = cond (ltb 0 override_present) override_value
+                    (cond (ltb 0 present) value 0x3ff0000000000000) in
+    cond (ltb (raw % (2 ^ 63)) 0x7ff0000000000000)
+        (greatest (R.fp 1) (from_bits raw)) (R.fp 1)
+
+abbrev pub chance : ℕ → ℕ → ℕ → ℕ → Float → Float
+chance k skill need luck factor =
+    R.clamp k (mul binary64 (R.chance k skill need luck) factor)
+
+abbrev pub eligible : ℕ → ℕ
+eligible code = cond (ltb 0 code) 1 0
+
+abbrev pub rarity : ℕ → ℕ → ℕ → Float → ℕ → ℕ → Float → Tape → ℕ
+rarity skill need luck factor code mask explicit tape =
+    R.tier (eligible code) (chance 0 skill need luck factor)
+        (chance 1 skill need luck factor) (chance 2 skill need luck factor)
+        (draw (bit mask 1) explicit tape 0)
+
+abbrev pub first_cursor : ℕ → ℕ → ℕ
+first_cursor code mask = cond (ltb 0 code) (advance 0 (bit mask 1)) 0
+
+abbrev pub initial : Bases → ℕ → ℕ → ℕ → Tape → Tape → Pick
+initial b code tier mask s t =
+    pick b code (R.success tier) 0 (mask / 2) s.1 s.2 t (first_cursor code mask)
