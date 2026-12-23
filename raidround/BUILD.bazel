@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "raidround",
+    deps = [
+        "//actions:actions",
+        "//boss:boss",
+        "//healing:healing",
+        "//raid:raid",
+        "//support:support",
+        "//threat:threat",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "raidround_test",
+    size = "small",
+    crate = ":raidround",
+)

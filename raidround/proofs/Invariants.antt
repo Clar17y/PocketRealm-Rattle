@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.healing.specs use Actor, Credit
+from Rattle.raidround.specs use Attack, Counts, Mob, MobRow, Player, PlayerRow, Roll
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub init_mob_hp-size : RefValue (List Mob) → MutValue (List ℕ) → ℕ
+init_mob_hp-size mobs _ = length mobs.now
+
+abbrev pub run_attacks-size :
+    RefValue (List Player) → RefValue (List Mob) → RefValue (List Roll)
+    → MutValue (List ℕ) → Counts → MutValue (List Attack) → ℕ
+run_attacks-size rest _ _ _ _ _ = length rest.now
+
+abbrev pub build_actors-size : RefValue (List Player) → MutValue (List Actor) → ℕ
+build_actors-size players _ = length players.now
+
+abbrev pub prepare_targets-size :
+    ℕ → RefValue (List Player) → RefValue (List Attack) → RefValue (List Credit)
+    → RefValue (List ℕ) → MutValue (List ℕ) → MutValue (List ℕ) → ℕ
+prepare_targets-size _ rest _ _ _ _ _ = length rest.now
+
+abbrev pub run_replies-size :
+    ℕ → RefValue (List Mob) → RefValue (List ℕ) → RefValue (List Player)
+    → RefValue (List Roll) → MutValue (List ℕ) → MutValue (List ℕ) → MutValue (List ℕ)
+    → Counts → MutValue (List MobRow) → ℕ
+run_replies-size _ rest _ _ _ _ _ _ _ _ = length rest.now
+
+abbrev pub run_finish-size :
+    ℕ → ℕ → RefValue (List Player) → RefValue (List Attack) → RefValue (List Credit)
+    → RefValue (List ℕ) → RefValue (List ℕ) → RefValue (List ℕ) → MutValue (List PlayerRow) → ℕ
+run_finish-size _ _ rest _ _ _ _ _ _ = length rest.now
