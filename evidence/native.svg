@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 1190" width="1180" height="1190" role="img" aria-labelledby="title description">
+<title id="title">Warm Rust time divided by warm Rattle time</title>
+<desc id="description">Left of one favors Rust, right of one favors Rattle. Circles show original order and diamonds show shuffled order. See comparison.md for the full table.</desc>
+<rect width="100%" height="100%" fill="#fafbf9"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="34" y="47" text-anchor="start" fill="#172f49" font-size="32" font-weight="700">Which native worker finishes first?</text>
+<text x="35" y="81" text-anchor="start" fill="#455a6d" font-size="20" font-weight="400">Warm median time in Rust divided by Rattle’s time for the same batch</text>
+<text x="300" y="122" text-anchor="start" fill="#453b86" font-size="17" font-weight="700">Rust faster</text>
+<text x="925" y="122" text-anchor="end" fill="#02635f" font-size="17" font-weight="700">Rattle faster</text>
+<text x="1044" y="122" text-anchor="end" fill="#42566e" font-size="16" font-weight="700">Original</text>
+<text x="1145" y="122" text-anchor="end" fill="#42566e" font-size="16" font-weight="700">Shuffled</text>
+<rect x="300" y="158" width="383.4" height="969" fill="#f0eff9"/>
+<rect x="683.4" y="158" width="241.6" height="969" fill="#e7f5f2"/>
+<path d="M313.7 158V1127" stroke="#c6d1d5" stroke-width="1"/>
+<text x="313.7" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">⅓</text>
+<path d="M450.2 158V1127" stroke="#c6d1d5" stroke-width="1"/>
+<text x="450.2" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">0.5</text>
+<path d="M547.0 158V1127" stroke="#c6d1d5" stroke-width="1"/>
+<text x="547.0" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">⅔</text>
+<path d="M683.4 158V1127" stroke="#21374b" stroke-width="2"/>
+<text x="683.4" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">1.0</text>
+<path d="M819.9 158V1127" stroke="#c6d1d5" stroke-width="1"/>
+<text x="819.9" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">1.5</text>
+<path d="M916.7 158V1127" stroke="#c6d1d5" stroke-width="1"/>
+<text x="916.7" y="148" text-anchor="middle" fill="#455a6d" font-size="16" font-weight="400">2.0</text>
+<text x="35" y="186" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Crafting rolls</text>
+<path d="M345.9 178L324.3 184" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="345.9" cy="178" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M324.3 177l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="186" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.367</text>
+<text x="1145" y="186" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.344</text>
+<text x="35" y="220" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Equipment bonuses</text>
+<path d="M424.3 212L432.7 218" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="424.3" cy="212" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M432.7 211l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="220" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.463</text>
+<text x="1145" y="220" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.475</text>
+<text x="35" y="254" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Skill XP</text>
+<path d="M487.8 246L456.2 252" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="487.8" cy="246" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M456.2 245l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="254" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.559</text>
+<text x="1145" y="254" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.509</text>
+<text x="35" y="288" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Monster prefixes</text>
+<path d="M501.6 280L499.7 286" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="501.6" cy="280" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M499.7 279l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="288" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.583</text>
+<text x="1145" y="288" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.579</text>
+<text x="35" y="322" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Encounter roles</text>
+<path d="M526.4 314L522.7 320" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="526.4" cy="314" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M522.7 313l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="322" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.627</text>
+<text x="1145" y="322" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.620</text>
+<text x="35" y="356" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Complete duels</text>
+<path d="M565.2 348L564.3 354" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="565.2" cy="348" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M564.3 347l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="356" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.704</text>
+<text x="1145" y="356" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.702</text>
+<text x="35" y="390" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Spawn selection</text>
+<path d="M567.4 382L565.7 388" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="567.4" cy="382" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M565.7 381l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="390" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.708</text>
+<text x="1145" y="390" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.705</text>
+<text x="35" y="424" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Sale quotes</text>
+<path d="M642.9 416L546.2 422" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="642.9" cy="416" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M546.2 415l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="424" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.886</text>
+<text x="1145" y="424" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.665</text>
+<text x="35" y="458" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Drop and forge</text>
+<path d="M606.7 450L611.1 456" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="606.7" cy="450" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M611.1 449l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="458" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.796</text>
+<text x="1145" y="458" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.807</text>
+<text x="35" y="492" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Exploration tapes</text>
+<path d="M608.3 484L609.6 490" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="608.3" cy="484" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M609.6 483l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="492" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.800</text>
+<text x="1145" y="492" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.803</text>
+<text x="35" y="526" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Expedition layouts</text>
+<path d="M587.5 518L636.8 524" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="587.5" cy="518" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M636.8 517l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="526" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.752</text>
+<text x="1145" y="526" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.871</text>
+<text x="35" y="560" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">After combat</text>
+<path d="M613.3 552L629.7 558" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="613.3" cy="552" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M629.7 551l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="560" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.812</text>
+<text x="1145" y="560" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.852</text>
+<text x="35" y="594" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Turn bank</text>
+<path d="M673.8 586L571.8 592" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="673.8" cy="586" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M571.8 585l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="594" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.972</text>
+<text x="1145" y="594" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.718</text>
+<text x="35" y="628" text-anchor="start" fill="#172f49" font-size="17" font-weight="600">Hit decisions</text>
+<path d="M715.7 620L538.5 626" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="715.7" cy="620" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M538.5 619l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="628" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.101</text>
+<text x="1145" y="628" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.650</text>
+<text x="35" y="662" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Recorded raid</text>
+<path d="M630.2 654L635.7 660" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="630.2" cy="654" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M635.7 653l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="662" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.854</text>
+<text x="1145" y="662" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.868</text>
+<text x="35" y="696" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Wheel settlement</text>
+<path d="M623.3 688L658.5 694" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="623.3" cy="688" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M658.5 687l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="696" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.836</text>
+<text x="1145" y="696" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.929</text>
+<text x="35" y="730" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Damage rolls</text>
+<path d="M648.7 722L642.2 728" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="648.7" cy="722" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M642.2 721l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="730" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.902</text>
+<text x="1145" y="730" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.885</text>
+<text x="35" y="764" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Resource recovery</text>
+<path d="M660.1 756L638.9 762" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="660.1" cy="756" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M638.9 755l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="764" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.933</text>
+<text x="1145" y="764" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.876</text>
+<text x="35" y="798" text-anchor="start" fill="#172f49" font-size="17" font-weight="600">Encounter chests</text>
+<path d="M651.9 790L692.2 796" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="651.9" cy="790" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M692.2 789l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="798" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.910</text>
+<text x="1145" y="798" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.026</text>
+<text x="35" y="832" text-anchor="start" fill="#172f49" font-size="17" font-weight="600">Group healing</text>
+<path d="M684.5 824L679.6 830" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="684.5" cy="824" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M679.6 823l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="832" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.003</text>
+<text x="1145" y="832" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.989</text>
+<text x="35" y="866" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">World boss rounds</text>
+<path d="M692.7 858L690.0 864" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="692.7" cy="858" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M690.0 857l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="866" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.028</text>
+<text x="1145" y="866" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.020</text>
+<text x="35" y="900" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Spell templates</text>
+<path d="M688.6 892L694.9 898" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="688.6" cy="892" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M694.9 891l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="900" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.015</text>
+<text x="1145" y="900" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.035</text>
+<text x="35" y="934" text-anchor="start" fill="#172f49" font-size="17" font-weight="600">Inventory</text>
+<path d="M746.8 926L637.7 932" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="746.8" cy="926" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M637.7 925l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="934" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.207</text>
+<text x="1145" y="934" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">0.873</text>
+<text x="35" y="968" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Combat actions</text>
+<path d="M697.9 960L695.4 966" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="697.9" cy="960" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M695.4 959l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="968" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.044</text>
+<text x="1145" y="968" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.036</text>
+<text x="35" y="1002" text-anchor="start" fill="#172f49" font-size="17" font-weight="600">Turn regeneration</text>
+<path d="M674.9 994L724.2 1000" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="674.9" cy="994" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M724.2 993l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="1002" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">0.975</text>
+<text x="1145" y="1002" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.129</text>
+<text x="35" y="1036" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Threat and taunts</text>
+<path d="M695.2 1028L730.3 1034" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="695.2" cy="1028" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M730.3 1027l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="1036" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.035</text>
+<text x="1145" y="1036" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.150</text>
+<text x="35" y="1070" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">Signed time</text>
+<path d="M715.2 1062L743.7 1068" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="715.2" cy="1062" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M743.7 1061l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="1070" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.099</text>
+<text x="1145" y="1070" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.196</text>
+<text x="35" y="1104" text-anchor="start" fill="#172f49" font-size="17" font-weight="400">World events</text>
+<path d="M849.2 1096L891.8 1102" stroke="#6e7f93" stroke-width="2"/>
+<circle cx="849.2" cy="1096" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M891.8 1095l7 7 -7 7 -7 -7Z" fill="#c25217" stroke="white" stroke-width="1"/>
+<text x="1044" y="1104" text-anchor="end" fill="#17446d" font-size="17" font-weight="400">1.636</text>
+<text x="1145" y="1104" text-anchor="end" fill="#a3400e" font-size="17" font-weight="400">1.857</text>
+<circle cx="42" cy="1159" r="5.5" fill="white" stroke="#17446d" stroke-width="2.5"/>
+<path d="M242 1152l7 7 -7 7 -7 -7Z" fill="#c25217"/>
+<text x="58" y="1164" text-anchor="start" fill="#172f49" font-size="16" font-weight="400">Original order</text>
+<text x="258" y="1164" text-anchor="start" fill="#172f49" font-size="16" font-weight="400">Shuffled</text>
+<text x="400" y="1164" text-anchor="start" fill="#455a6d" font-size="16" font-weight="400">Bold labels indicate a change of leader. Equal distances show equal factors.</text>
+</g>
+</svg>

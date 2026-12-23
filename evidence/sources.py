@@ -67,7 +67,7 @@ def _blobs(root, specs, regular):
             yield content
 
 
-def _unique_keys(pairs):
+def unique_keys(pairs):
     data = dict(pairs)
     if len(data) != len(pairs):
         raise ValueError("Duplicate JSON key in saved measurement")
@@ -100,7 +100,7 @@ def audit(root: Path, measurements: dict[str, str], *, records=None) -> tuple[in
     for (name, commit), recorded in zip(targets.items(), results, strict=True):
         if _working_bytes(root, name) != recorded:
             raise ValueError(f"Saved measurement {name} differs from {commit} or is missing")
-        data = json.loads(recorded, object_pairs_hook=_unique_keys)
+        data = json.loads(recorded, object_pairs_hook=unique_keys)
         if name not in measurements:
             continue
         sources = data.get("source_sha256") if isinstance(data, dict) else None

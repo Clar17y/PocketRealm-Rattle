@@ -13,4 +13,4 @@ its Git blob and checks each listed source against the blob at that same
 commit. A shared file counts once per measurement. The report lists changed
 or missing working sources once each. These differences are informational.
 Missing history, altered results or invalid recorded sources fail verification.
-The initial spending result has no source manifest and is excluded.
+The first spending measurement has no source manifest. The audit checks its saved JSON and the study build records against their pinned Git blobs without counting those as measured source references. Git must have a complete local copy of the pinned commits. The audit never fetches missing objects.

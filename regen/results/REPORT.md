@@ -57,7 +57,7 @@ The original and alternative read algorithms each passed on the first native att
 
 ## Reproduction and limits
 
-From the repository root run `python3 regen/results/check.py` to audit the [saved samples](samples.json), source hashes, sample counts, positions, adjacent pairs and plausible timings. The script prints medians, inclusive quartiles, throughput and per-group ratios. It cannot establish correctness of a binary from timings alone.
+From the repository root run `python3 regen/results/check.py` to audit the [saved samples](samples.json), the expected source list and checksum formats, sample counts, positions, adjacent pairs and plausible timings. Add `--verify-sources` to compare source files in the current checkout with their recorded hashes. The script prints medians, inclusive quartiles, throughput and per-group ratios. It cannot establish correctness of a binary from timings alone.
 
 For a new measurement follow the [root setup](../../README.md#reproduce-from-source) and use a Linux filesystem. The recorded host used a Ryzen 7 5700X3D under Ubuntu 24.04 on WSL 2. The Rust control used rustc 1.99.0-nightly (`d453bdd8f`), edition 2021, opt-level 3 and x86-64-v3. The Rattle executables used whole-program O3 with fallback disabled. Both versions used the same [worker](../bench/src/main.rt).
 
@@ -65,7 +65,7 @@ For a new measurement follow the [root setup](../../README.md#reproduce-from-sou
 bash scripts/prepare.sh
 bash scripts/verify-regeneration.sh
 bash scripts/benchmark-regeneration.sh
-python3 regen/results/check.py ordered/regeneration.json
+python3 regen/results/check.py ordered/regeneration.json --verify-sources
 ```
 
 The [harness](../../measure/regeneration.py) uses the same million distinct six-field inputs, first in generator order and then shuffled as intact input-answer pairs with seed 20261222 and new row IDs. There are 574,000 full reads, 426,000 waits, 276,144 rejected spends, 113,189 exact spends and 610,667 successful spends leaving a positive balance.
