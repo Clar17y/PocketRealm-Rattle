@@ -19,7 +19,7 @@ This version records the composition of new sites and the destinations of exits.
 
 ## Reproduce
 
-Use Python 3.11 or later. The first two commands read the saved records offline. For the source comparison use [the measured version](https://github.com/Clar17y/PocketRealm-Rattle/tree/0b9dc6d93f6c5a34755e23374ef6eb13ade3a13f). Omit `--verify-sources` to inspect this report after subsequent changes. Full verification and timing use the [pinned Linux setup](../../README.md#reproduce-from-source).
+Use Python 3.11 or later. The first two commands read the saved records offline. For the source comparison use [the measured version](https://github.com/Clar17y/PocketRealm-Rattle/tree/7755cb64225593f97e46db37cb88d77982a2e630). Omit `--verify-sources` to inspect this report after subsequent changes. Full verification and timing use the [pinned Linux setup](../../README.md#reproduce-from-source).
 
 ```sh
 python3 -B realm/trail/results/check.py --verify-sources
