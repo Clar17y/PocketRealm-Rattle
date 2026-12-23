@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond
+
+-- The two-zone fixture pays for the outward leg unless the saved
+-- return destination matches. The town and Forest Edge are connected.
+abbrev pub fare : ℕ → ℕ → ℕ
+fare previous destination = cond (eqb previous destination) 0 50

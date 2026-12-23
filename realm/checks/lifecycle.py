@@ -43,7 +43,8 @@ def preserved(save):
     previous, raw = save.stat(), save.read_bytes()
     yield
     unchanged(save, previous)
-    check("preserved PR1", save.read_bytes(), raw)
+    check("preserved save", save.read_bytes(), raw)
+    check("no abandoned save", list(save.parent.glob(".realm.save.tmp.*")), [])
 
 
 def refused_start(binary, assets, save, epoch, reason):
@@ -109,13 +110,13 @@ def receipt(response, rev, spent, remaining):
 def recovery(binary, assets):
     with fixture() as save, server(binary, assets, save.parent, NOW) as port:
         fallen = dict(HERO, turns=86_400, hp=0, recovery=125)
-        check("fallen profile", save.read_bytes(), encode(0, fallen))
+        check("fallen profile", save.read_bytes(), encode(0, fallen, epoch=NOW))
         with preserved(save):
             check("recovery form", 'name="rev" value="0"' in ok(frame(port, "/rest")), True)
         reject(port, save, REST, dict(rev=0, pool=0, turns=1), 400, "IS_RECOVERING")
         receipt(frame(port, RECOVER, dict(rev=0)), 1, 125, 64_675)
         recovered = dict(HERO, turns=64_675, hp=31)
-        check("recovered", save.read_bytes(), encode(1, recovered))
+        check("recovered", save.read_bytes(), encode(1, recovered, epoch=NOW))
         reject(port, save, RECOVER, dict(rev=0), 409, "STALE_FORM")
 
         # Every transport refusal carries an otherwise affordable, current form.
@@ -136,7 +137,7 @@ def recovery(binary, assets):
         reject(port, save, "/play/unknown", rest, 404, "NOT_FOUND")
         receipt(frame(port, REST, rest), 2, 2, 64_673)
         check("combined rest", save.read_bytes(),
-              encode(2, dict(recovered, turns=64_673, hp=37, stamina=28, mana=11)))
+              encode(2, dict(recovered, turns=64_673, hp=37, stamina=28, mana=11), epoch=NOW))
         reject(port, save, REST, rest, 409, "STALE_FORM")
 
 
@@ -159,14 +160,14 @@ def simultaneous(binary, assets):
         winner = statuses.index(200)
         receipt(results[winner], 1, forms[winner]["turns"], outcomes[winner]["turns"])
         error(results[1 - winner], 409, "STALE_FORM")
-        check("winning action", save.read_bytes(), encode(1, outcomes[winner]))
+        check("winning action", save.read_bytes(), encode(1, outcomes[winner], epoch=NOW))
         reject(port, save, REST, forms[winner], 409, "STALE_FORM")
 
 
 def lost_response(binary, assets):
     form = dict(rev=0, pool=2, turns=2)
     initial = encode(0, HERO)
-    expected = encode(1, dict(HERO, turns=998, mana=11))
+    expected = encode(1, dict(HERO, turns=998, mana=11), epoch=NOW)
     with fixture(initial) as save:
         with server(binary, assets, save.parent, NOW) as port:
             frame(port, REST, form, abandon=True)
@@ -208,7 +209,7 @@ def limits(binary, assets):
         (encode(0, HERO).rstrip(), NOW, "INVALID_SAVE"),
         (encode(0, dict(HERO, hp=0)), NOW, "INVALID_STATE"),
         (encode(0, HERO), NOW - 1, "CLOCK_RANGE"),
-        (encode(0, HERO), NOW + 31_536_001_000, "CLOCK_RANGE"),
+        (encode(0, dict(HERO, mana_at=0)), NOW, "INVALID_SAVE"),
     ]:
         with fixture(raw) as save:
             refused_start(binary, assets, save, epoch, reason)
@@ -216,7 +217,8 @@ def limits(binary, assets):
         refused_start(binary, assets, save, NOW, "save directory is already locked by another owner")
         last = dict(rev=MAX_REV - 1, pool=1, turns=1)
         receipt(request(port, REST, last), MAX_REV, 1, 999)
-        check("last write", save.read_bytes(), encode(MAX_REV, dict(HERO, turns=999, stamina=23)))
+        check("last write", save.read_bytes(),
+              encode(MAX_REV, dict(HERO, turns=999, stamina=23), epoch=NOW))
         reject(port, save, REST, last, 409, "STALE_FORM")
         reject(port, save, REST, dict(last, rev=MAX_REV), 409, "REVISION_LIMIT")
 
@@ -252,8 +254,8 @@ def training(binary, assets):
     rev = 370_862_763
     first = dict(rev=rev - 1, mob=0, odd=6, even=11)
     second = dict(rev=rev, mob=2, odd=8, even=5)
-    old = encode(rev, HERO).removesuffix(b"0 0 0 0 0\n") + f"{NOW} 0 6 11 14\n".encode()
-    new = encode(rev + 1, HERO).removesuffix(b"0 0 0 0 0\n") + f"{NOW + 60_000} 2 8 5 1664539\n".encode()
+    old = encode(rev, HERO, epoch=NOW, bout=(NOW, 0, 6, 11, 14))
+    new = encode(rev + 1, HERO, epoch=NOW, bout=(NOW + 60_000, 2, 8, 5, 1664539))
     initial = (1000, 35, 18, 5)
     expired = (1060, 71, 79, 35)
     with fixture(encode(rev - 1, HERO)) as save:

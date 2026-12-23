@@ -2,7 +2,7 @@
 
 **[Play the native game](realm/README.md)** · [Measurements and limitations](realm/results/REPORT.md) · [Application source](realm/app/src/main.rt)
 
-The first Rattle application serves Millbrook, recovery, rest, training and battle replay from one Linux executable. It runs on loopback with a private local save and no Node process. The original game is unchanged.
+Travel from Millbrook to [Forest Edge](realm/field/README.md), mine, cut wood, forage, earn XP and sell your supplies. The same Rattle executable handles recovery, rest, training, replay and local saves. It runs on loopback with no Node process. [See the measured journey](realm/field/results/REPORT.md). The original game is unchanged.
 
 The goal is to run PocketRealm in Rattle, from the rules to the services, saved state and player screens. The [whole-game map](appmap/README.md) groups the work by feature. Its [HTTP index](appmap/HANDLERS.md) links all 278 method and path pairs to the original game source.
 

@@ -8,8 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-from compare import check, instance, request
-from lifecycle import NOW, battle, ok, receipt
+from compare import check, encode, instance, request
+from lifecycle import HERO, NOW, battle, ok, receipt
 
 MODES = ("turns", "town", "rest", "replay")
 GROUPS = 8
@@ -57,7 +57,9 @@ def group(binary, assets, start_at):
                     samples.append(batch)
             peak = int(re.search(r"^VmHWM:\s+(\d+) kB$", Path(f"/proc/{proc.pid}/status").read_text(), re.M)[1])
             final = save.read_bytes()
-            check("final revision and balance", final.split()[:3], [b"PR1", b"22", b"64655"])
+            # Twenty one-turn rests after recovery fill stamina and mana.
+            hero = dict(HERO, turns=64_655, hp=91, stamina=103, mana=53)
+            check("final save", final, encode(22, hero, epoch=NOW, bout=(NOW, 2, 8, 4, 1017233273)))
             return {"ready_ns": ready, "first_home_ns": home, "peak_kib": peak,
                     "responses_sha256": observations.hexdigest(), "save_sha256": sha256(final).hexdigest(),
                     "rounds": replay.count("<summary>Round "), "samples_ns": samples}

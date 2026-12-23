@@ -300,7 +300,19 @@ pub fn act(player: &Player, now: u64, kind: u32, amount: u32) -> Result<Change, 
         }
         used
     };
-    let step = spend(&v, cost)?;
+    debit(&v, next, now, cost)
+}
+
+/// Pay a non-resting activity from the same bank without resetting pool clocks.
+#[total]
+pub fn charge(player: &Player, now: u64, cost: u32) -> Result<Change, &'static str> {
+    let v = validate(player, now)?;
+    debit(&v, *player, now, cost)
+}
+
+#[total]
+fn debit(v: &Validated, mut next: Player, now: u64, cost: u32) -> Result<Change, &'static str> {
+    let step = spend(v, cost)?;
     next.turns = step.balance;
     next.carry = step.progress;
     next.turn_at = now;

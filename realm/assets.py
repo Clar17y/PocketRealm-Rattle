@@ -10,9 +10,13 @@ from evidence.sources import _blobs, _regular_files
 REVISION = "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31"
 IMAGES = {
     "town": "zones/zone_millbrook",
+    "forest": "zones/zone_forest_edge",
+    **{name: f"resources/resource_{name}-pixelated-128" for name in (
+        "copper_ore", "oak_log", "forest_sage", "rough_ruby", "tree_resin", "raw_amber")},
+    **{name: f"skills/skill_{name}-pixelated-128" for name in ("mining", "woodcutting", "foraging")},
     "training": "screens/screen_training",
     "sword": "items/item_iron_longsword-pixelated-128",
-    **{key: f"ui/ui_{key}-pixelated-128" for key in ("rest", "turn", "hp", "attack", "scroll")},
+    **{key: f"ui/ui_{key}-pixelated-128" for key in ("rest", "turn", "hp", "attack", "scroll", "inventory", "explore", "gold", "xp")},
     **{key: f"monsters/monster_forest_{key}-pixelated-128" for key in ("rat", "wolf", "spider")},
     **{key: f"consumables/consumable_{key}_potion-pixelated-128" for key in ("stamina", "mana")},
 }

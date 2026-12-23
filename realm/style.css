@@ -20,11 +20,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visib
 .wordmark {font-size:1.85rem; font-weight:700; letter-spacing:-1px; text-decoration:none}
 .wordmark span,small {color:var(--accent)}
 .wordmark img {width:46px; height:46px; margin-right:10px; image-rendering:pixelated}
-nav {align-self:stretch; gap:2.2rem}
+nav {align-self:stretch; gap:clamp(16px,2.6vw,35px)}
 nav a {height:100%; display:grid; align-items:center; border-bottom:3px solid transparent; text-decoration:none; color:var(--muted); font-size:.97rem; font-weight:600}
 nav a[aria-current],nav a:hover {color:var(--accent); border-color:var(--accent)}
 main.wrap {margin-top:clamp(22px,4.2vw,58px)}
-.layout {display:grid; grid-template-columns:minmax(0,1fr) 304px; align-items:start; gap:24px}
+.layout {display:grid; grid-template-columns:minmax(0,1fr) 304px; align-items:start; gap:24px; overflow-wrap:anywhere}
 .panel,.scene,.choices a,.notice {border:1px solid var(--edge); border-radius:12px; background-color:var(--surface); box-shadow:0 5px 18px #0002,inset 0 1px #ffffff07}
 .panel {padding:24px}
 h1 {font-size:clamp(2rem,4vw,3rem); font-weight:500; letter-spacing:-1px; margin:6px 0 14px}
@@ -35,6 +35,7 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .hint {color:var(--muted); margin-left:.45rem}
 .scene,.arena {display:flex; align-items:flex-end; background-size:cover; background-repeat:no-repeat; background-position:50% 43%; padding:clamp(20px,3.7vw,40px); text-shadow:0 2px 8px #000}
 .scene {background-image:linear-gradient(10deg,#100d09ee 0%,#100d0966 24%,transparent 56%),url(/town.webp); height:clamp(310px,33vw,436px); border-color:#967145}
+.scene.forest {height:clamp(196px,23vw,290px); background-image:linear-gradient(12deg,#0a130df5,transparent 72%),url(/forest.webp); border-color:#6b8152}
 .scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
 .scene small,.arena small {color:#ffda89; font-size:.82rem}
 .scene small::before,.arena small::before {content:"◆"; font-size:.75em; margin-right:9px}
@@ -44,6 +45,23 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .choices img {width:60px; image-rendering:pixelated}
 .choices p {font-size:.86rem; margin:7px 0 0; line-height:1.48}
 .choices strong {margin-left:auto; color:var(--accent); font:2rem Georgia,serif}
+.journey,.entry,.balance,.entry form {display:flex; align-items:center; gap:14px; flex-wrap:wrap}
+.journey,.journey+.ledger {margin-top:18px}
+.journey {padding:16px; background:linear-gradient(110deg,#30291c,#1c1c15); border-color:#826438}
+.journey img,.entry img,.balance img {width:54px; image-rendering:pixelated}
+.journey h2 {margin-top:3px}
+.journey form,.journey a,.entry form,.entry strong {margin-left:auto}
+.journey button,.entry button {margin-right:0}
+.entry {border-top:1px solid var(--edge); padding:16px 0}
+.entry:last-child {padding-bottom:0}
+.journey p,.entry p {margin:5px 0 0; font-size:.9rem}
+.entry strong {color:var(--muted)}
+.entry form {align-items:flex-end; gap:10px}
+.entry label {margin:0 0 4px; font-size:.85rem; flex:1 1 8rem; min-width:0}
+.entry input {width:8rem; font-size:1rem; margin-top:4px; font-variant-numeric:tabular-nums}
+.entry button {flex:auto}
+.balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
+.balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}
 .stats .row a {font-size:.84rem}
 .bank {background:#171510; gap:10px; margin:24px 0; padding:14px 10px; border:1px solid #504329; border-radius:8px}
@@ -91,15 +109,17 @@ footer span {color:var(--accent); margin:0 7px}
   .layout {grid-template-columns:minmax(0,1fr) 274px; gap:16px}
   .choices {grid-template-columns:1fr}
   .stats {padding:18px}
-  nav {gap:1.4rem}
+  nav {gap:1rem}
 }
-@media(max-width:760px) {
+@media(max-width:840px) {
   .top {flex-direction:column; gap:7px; padding-top:12px}
   .wordmark {font-size:1.55rem}
   .wordmark img {width:38px; height:38px}
   nav {justify-content:space-between; gap:8px}
   nav a {font-size:.91rem; padding:11px 2px}
-  .layout {grid-template-columns:1fr}
+}
+@media(max-width:760px) {
+  .layout {grid-template-columns:minmax(0,1fr)}
   .scene {height:clamp(240px,55vw,365px)}
   .choices {margin-top:13px; gap:12px}
   .choices a {padding:15px; gap:12px}
@@ -112,4 +132,15 @@ footer span {color:var(--accent); margin:0 7px}
   .roster label {font-size:.8rem}
   .hint {display:block; margin:10px 0}
   .log summary span {font-size:.8rem}
+}
+@media(max-width:560px), (min-width:761px) and (max-width:960px) {
+  .journey,.entry {gap:12px}
+  .journey form,.journey button,.entry form,.entry input {width:100%}
+  .journey a {width:100%; margin-right:0; text-align:center}
+  .ledger {padding:18px}
+  .entry img {width:44px}
+}
+@media(max-width:560px) {
+  nav {display:grid; grid-template-columns:repeat(3,1fr); gap:0 8px; text-align:center}
+  .journey,.journey+.ledger {margin-top:13px}
 }

@@ -6,6 +6,7 @@ rattle_binary(
     o3 = True,
     fallback = False,
     deps = [
+        "//realm/field:field",
         "//realm/gate:revision",
         "//realm/http:localhttp",
         "//realm/rest:camp",
