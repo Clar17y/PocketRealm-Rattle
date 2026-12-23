@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "turnbridge",
+    deps = [
+        "//:turns",
+        "//accrual:accrual",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "turnbridge_test",
+    size = "small",
+    crate = ":turnbridge",
+)

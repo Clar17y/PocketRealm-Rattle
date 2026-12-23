@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Build a self-contained local game directory. Keep save data outside the build.
+set -euo pipefail
+umask 077
+source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
+check_compiler
+[[ $(uname -sm) == 'Linux x86_64' ]] || fail 'Use x86-64 Linux.'
+sha256sum --strict -c <<'HASHES'
+edf6cf15f019aa6a615b2d9416a015831f2579ca97fcd11e980b26a389e242d6  realm/CONTRACT.md
+42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
+HASHES
+"${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm
+assets=ordered/realm
+mkdir -p "$assets"
+bundle=$(mktemp -d "$assets/game-XXXXXXXX")
+binary=bazel-bin/realm/app/pocketrealm
+cmp "$binary" "$binary.verdict"
+[[ ! -e $binary.verdict.axioms && ! -L $binary.verdict.axioms ]] || fail 'Unexpected application axioms.'
+install -m700 "$binary" "$bundle/pocketrealm"
+cmp "$bundle/pocketrealm" "$binary.verdict"
+python3 -B realm/assets.py "$bundle/assets"
+
+# Preserve the pinned game's license and the compiler and library notices.
+upstream=deps/rattle/rattle
+mkdir "$bundle/notices"
+cp "$upstream/LICENSE" "$upstream/NOTICE" "$bundle/notices/"
+(
+    cd "$upstream"
+    find library -type f \( -name 'LICENSE*' -o -name 'NOTICE*' -o -name 'COPYING*' \) -print0 |
+        tar --null -T - -cf -
+) | tar -C "$bundle/notices" -xf -
+install -m700 scripts/play-realm.sh "$bundle/play"
+sha256sum "$bundle/pocketrealm"
+printf 'Playable directory %s\n' "$bundle"
