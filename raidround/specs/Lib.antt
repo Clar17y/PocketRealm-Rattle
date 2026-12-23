@@ -1,0 +1,219 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+from native.Bool use eqb, ltb
+from native.List use length, get_elem?, set
+from std.Bool use cond, ◌||◌
+from std.Option use get_or
+from std.List use List, [], ◌∷◌
+use Rattle.actions.specs as A
+use Rattle.boss.specs as B
+use Rattle.healing.specs as H
+use Rattle.raid.specs as R
+use Rattle.support.specs as S
+use Rattle.threat.specs as T
+
+-- HP, stamina, mana, slot, armour, preferred mob, manual ally, half threat,
+-- taunt timer, root, burn. Positions start at one, with zero for absence.
+abbrev pub Player : Type 0
+Player = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- HP, armour, magic, pinned, burn.
+abbrev pub Mob : Type 0
+Mob = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Hit thousandths, raw damage, player critical bit.
+abbrev pub Roll : Type 0
+Roll = ℕ × ℕ × ℕ
+
+-- Party size, mob count, live players, live mobs, kills, clear, wipe,
+-- hit checks, raw draws, critical draws.
+abbrev pub Header : Type 0
+Header = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Action, exhaustion, mob, hit, critical, dealt, healed, logged recipient.
+-- Taken, burn, HP, stamina, mana, next turn, dead, half threat, timer.
+abbrev pub PlayerRow : Type 0
+PlayerRow = (ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ) × (ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ)
+
+-- Response, player, dealt, burn, HP.
+abbrev pub MobRow : Type 0
+MobRow = ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub live : ℕ → ℕ
+live hp = cond (ltb 0 hp) 1 0
+
+-- Unsupported slots use the boss table's missing definition.
+abbrev pub resolve : Player → ℕ × ℕ
+resolve p =
+    let k = cond (eqb p.3 2 || eqb p.3 3 || ltb 8 p.3) 11 p.3 in
+    let e = A.exhausted (A.reason (B.family k) p.1 p.2 (B.stamina k) (B.mana k)) in
+    cond (eqb p.0 0 || ltb 0 p.9) (0, 0) (cond (eqb e 1) (0, 1) (k, 0))
+
+-- Hit cursor, raw count, critical count. Each side advances the cursor
+-- at most once per row. Missing rolls totalize short tapes with a miss.
+abbrev pub Counts : Type 0
+Counts = ℕ × ℕ × ℕ
+
+abbrev pub draw : List Roll → Counts → Roll
+draw tape c = get_or (get_elem? tape c.0) (500, 1, 0)
+
+-- These clamps are identities on the armour library's input domain.
+abbrev pub armour : ℕ → ℕ → ℕ → ℕ
+armour raw defence critical =
+    R.damage (min 1024 (max 1 raw)) (min defence 1024) (min critical 1)
+
+abbrev pub initial : List Mob → List ℕ
+initial [] = []
+initial (m ∷ rest) = m.0 ∷ initial rest
+
+abbrev pub preferred : ℕ → List ℕ → ℕ
+preferred pos hp =
+    cond (eqb pos 0 || eqb (H.value hp (pos - 1)) 0) (S.lowest 0 0 0 0 hp) pos
+
+-- Target, hit, critical, full damage including overkill.
+abbrev pub Attack : Type 0
+Attack = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub strike : ℕ → List Mob → Roll → Attack
+strike who mobs r =
+    let m = get_or (get_elem? mobs (who - 1)) (0, 0, 0, 0, 0) in
+    cond (ltb r.0 500) (who, 1, min r.2 1, armour r.1 m.1 r.2) (who, 0, 0, 0)
+
+abbrev pub attacks :
+    List Player → List Mob → List Roll → List ℕ → Counts → List ℕ × Counts × List Attack
+attacks [] _ _ hp c = (hp, c, [])
+attacks (p ∷ rest) mobs tape hp c =
+    let who = cond (eqb (resolve p).0 1) (preferred p.5 hp) 0 in
+    let a = cond (eqb who 0) (0, 0, 0, 0) (strike who mobs (draw tape c)) in
+    let i = who - 1 in
+    let after = cond (eqb a.1 0) hp (set hp i (H.value hp i - a.3)) in
+    let next = (c.0 + live who, c.1 + a.1, c.2 + a.1) in
+    let tail = attacks rest mobs tape after next in
+    (tail.0, tail.1, a ∷ tail.2)
+
+-- Attacks leave player HP untouched. Start every caster's credit at zero.
+abbrev pub actors : List Player → List H.Actor
+actors [] = []
+actors (p ∷ rest) =
+    let k = (resolve p).0 in
+    let kind = B.heal k in
+    (p.0, 1000, live kind, kind, p.6, 0, B.support_rate k, 1, 0, 0, 0, 0) ∷ actors rest
+
+abbrev pub attack_at : List Attack → ℕ → Attack
+attack_at hits i = get_or (get_elem? hits i) (0, 0, 0, 0)
+
+abbrev pub credit_at : List H.Credit → ℕ → H.Credit
+credit_at credits i = get_or (get_elem? credits i) (0, 0, 0, 0, 0)
+
+-- The ally choice survives even a zero gain in H.party. The round log
+-- instead records the actual recipient of either kind of positive heal.
+abbrev pub logged : ℕ → ℕ → H.Credit → ℕ
+logged caster k credit =
+    cond (eqb credit.1 0) 0 (cond (eqb (B.heal k) 1) caster credit.0)
+
+-- Independent per-player updates can be combined at the first threat read.
+-- Keep the unexpired pair available even after this player's score is zeroed.
+abbrev pub standing : Player → Attack → H.Credit → ℕ × ℕ
+standing p a credit =
+    let duration = B.taunt (resolve p).0 in
+    let refresh = cond (ltb 0 duration) 1 0 in
+    let half = T.updated p.7 refresh 3 0 + T.delta 1 a.3 + T.delta 2 credit.1 in
+    (half, T.duration p.8 refresh 3 duration)
+
+-- Current HP, cumulative direct damage, live priority. The taunt partition
+-- in T.priority dominates even the largest allowed threat plus round credit.
+abbrev pub Targets : Type 0
+Targets = List ℕ × List ℕ × List ℕ
+
+abbrev pub prepare :
+    ℕ → List Player → List Attack → List H.Credit → List ℕ → List ℕ × List ℕ
+prepare _ [] _ _ _ = ([], [])
+prepare i (p ∷ rest) hits credits hp =
+    let t = standing p (attack_at hits i) (credit_at credits i) in
+    let tail = prepare (i + 1) rest hits credits hp in
+    (0 ∷ tail.0, T.priority t.0 t.1 (live (H.value hp i)) ∷ tail.1)
+
+-- The single-target boss codes 0 and 1 coincide with the magic bit.
+abbrev pub incoming : Player → ℕ → ℕ → ℕ
+incoming p magic raw =
+    let k = (resolve p).0 in
+    let amount = armour raw (B.defence magic p.4 0 0) 0 in
+    cond (eqb k 0) (R.defend amount)
+        (cond (ltb 0 (B.heal k)) ((amount * 3) / 2) amount)
+
+-- Response, target, full damage. Only responses 4 and 5 use the tape.
+abbrev pub Reply : Type 0
+Reply = ℕ × ℕ × ℕ
+
+abbrev pub attempt : ℕ → Player → ℕ → Roll → Reply
+attempt who p magic r =
+    cond (ltb r.0 500) (5, who, incoming p magic r.1) (4, who, 0)
+
+abbrev pub respond : Mob → ℕ → List Player → List ℕ → List Roll → Counts → Reply
+respond m hp players scores tape c =
+    let who = T.choose 0 0 0 scores in
+    let p = get_or (get_elem? players (who - 1)) (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) in
+    cond (eqb hp 0) (0, 0, 0)
+        (cond (ltb 0 m.3) (1, 0, 0)
+        (cond (eqb who 0) (2, 0, 0)
+        (cond (eqb (B.incoming who m.2 (resolve p).0) 0) (3, who, 0)
+            (attempt who p m.2 (draw tape c)))))
+
+abbrev pub receive : Targets → Reply → Targets
+receive state r =
+    let i = r.1 - 1 in
+    let hp = H.value state.0 i - r.2 in
+    let taken = H.value state.1 i + r.2 in
+    let scores = cond (eqb hp 0) (set state.2 i 0) state.2 in
+    cond (eqb r.0 5) (set state.0 i hp, set state.1 i taken, scores) state
+
+-- No later enemy can affect this mob. Finalize its burn and kill count
+-- after its response, while preserving every position, including dead rows.
+abbrev pub replies :
+    ℕ → List Mob → List ℕ → List Player → List Roll → Targets → Counts →
+    Targets × Counts × List MobRow × ℕ × ℕ
+replies _ [] _ _ _ state c = (state, c, [], 0, 0)
+replies i (m ∷ rest) hp players tape state c =
+    let before = H.value hp i in
+    let r = respond m before players state.2 tape c in
+    let next = (c.0 + cond (ltb 3 r.0) 1 0, c.1 + cond (eqb r.0 5) 1 0, c.2) in
+    let tail = replies (i + 1) rest hp players tape (receive state r) next in
+    let burn = R.tick before 0 m.4 in
+    let left = before - burn in
+    let killed = cond (eqb left 0) (live m.0) 0 in
+    let row = (r.0, r.1, r.2, burn, left) in
+    (tail.0, tail.1, row ∷ tail.2, live left + tail.3, killed + tail.4)
+
+abbrev pub player_row : ℕ → ℕ → Player → Attack → H.Credit → ℕ → ℕ → PlayerRow
+player_row turn i p a credit hp taken =
+    let choice = resolve p in
+    let k = choice.0 in
+    let t = standing p a credit in
+    let burn = R.tick hp 0 p.10 in
+    let left = hp - burn in
+    let stamina = min 100 (p.1 - B.stamina k + 10) in
+    let mana = min 100 (p.2 - B.mana k + 5) in
+    ((k, choice.1, a.0, a.1, a.2, a.3, credit.1, logged (i + 1) k credit),
+     (taken + burn, burn, left, stamina, mana, R.next turn, 1 - live left,
+        T.ticked t.0 t.1, R.timer t.1))
+
+abbrev pub finish :
+    ℕ → ℕ → List Player → List Attack → List H.Credit → Targets → List PlayerRow × ℕ
+finish _ _ [] _ _ _ = ([], 0)
+finish turn i (p ∷ rest) hits credits state =
+    let row = player_row turn i p (attack_at hits i) (credit_at credits i)
+        (H.value state.0 i) (H.value state.1 i) in
+    let tail = finish turn (i + 1) rest hits credits state in
+    (row ∷ tail.0, live (row.1).2 + tail.1)
+
+abbrev pub round : ℕ → List Player → List Mob → List Roll → Header × List PlayerRow × List MobRow
+round turn players mobs tape =
+    let offence = attacks players mobs tape (initial mobs) (0, 0, 0) in
+    let heals = H.party (actors players) in
+    let ready = prepare 0 players offence.2 heals.1 heals.0 in
+    let targets = (heals.0, ready.0, ready.1) in
+    let defence = replies 0 mobs offence.0 players tape targets offence.1 in
+    let party = finish turn 0 players offence.2 heals.1 defence.0 in
+    let c = defence.1 in
+    let header = (length players, length mobs, party.1, defence.3, defence.4,
+        1 - live defence.3, 1 - live party.1, c.0, c.1, c.2) in
+    (header, party.0, defence.2)
