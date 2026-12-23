@@ -69,8 +69,6 @@ GROUPS = [
      "Three fixed size definitions and recorded draws below one."),
     ("Bounded", "roles", "rollNormalExplorationMobRole",
      "Default 0.05 elite chance and one recorded draw below one."),
-    ("Partial", "roles", "assignEncounterRolesToRooms",
-     "Counts, draw use and slot decisions are checked. Ordered mask reconstruction is tested by replay."),
     ("Bounded", "threat", "initThreatTable addDamageThreat addHealThreat applyTaunt getSingleTarget tickTaunts",
      "Zero initialization, first-match updates, half-unit threat, stable live targets and timer expiry. Table assembly and service persistence are outside the proof."),
     ("Bounded", "actions", "evaluateCondition",
@@ -105,8 +103,6 @@ GROUPS = [
      "One checked composition from numeric options to all five probabilities and both expectations. Includes active power and early returns. JavaScript decoding and [simulations](../exploration/README.md) are separate."),
     ("Bounded", "spawns", "selectTierWithBleedthrough",
      "Ordered cutoffs, asymmetric overflow and draw cost. The caller supplies the lowest and highest configured tier numbers."),
-    ("Partial", "spawns", "filterAndWeightMobsByTier",
-     "Thresholds, maximum over finite slices, multiple tiers and per-mob weights. Constructing the ordered filtered list is checked by replay."),
     ("Bounded", "prefixes", "rollMobPrefix",
      "One recorded draw, the pinned weight table, strict boundaries and last-prefix fallback."),
     ("Partial", "prefixes", "applyMobPrefix",
@@ -147,6 +143,10 @@ GROUPS = [
      "All 112 ASCII bytes across six fields, both zero costs and the exact binary64 damage reduction. Shared object identity is observed in the game."),
     ("Bounded", "healing", "resolveSupportiveActions",
      "Ordered updates for up to 4,096 actors, including prior targets, current HP, signed healing and half-point threat. Caller supplies player indices and threat membership."),
+    ("Bounded", "assignment", "assignEncounterRolesToRooms",
+     "All ordered role codes, section counts and draws for up to four rooms and twenty mobs, including custom chances. The caller groups positions by ascending room ID."),
+    ("Bounded", "roster", "filterAndWeightMobsByTier",
+     "Full ordered positions and binary64 weights for up to 4,096 mobs and 64 configured keys, plus the travel pick and original fallback position. Object copying and identity are replay evidence."),
 ]
 
 

@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from RattleIeee.Float use Float
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List
+
+abbrev pub tally-size : Float → RefValue (List Float) → ℕ
+tally-size _ draws = length draws.now
+
+abbrev pub section-size : Float → ℕ → ℕ → ℕ → ℕ → RefValue (List Float) → MutValue (List ℕ) → ℕ
+section-size _ _ _ _ _ draws _ = length draws.now

@@ -1,0 +1,170 @@
+#[cfg(test)]
+mod tests;
+
+pub type F = spawns::F;
+pub type Tier = (u32, F);
+pub type Mob = (u32, F);
+
+#[total]
+fn highest(p: F, tiers: &[Tier]) -> u32
+    ensures exact { result ≡ specs.highest p tiers.now }
+{
+    match tiers {
+        [] => 0,
+        [t, rest @ ..] => {
+            let e = spawns::eligible(t.0, p, t.1);
+            let h = highest(p, rest);
+            e.max(h)
+        }
+    }
+}
+
+#[total]
+fn unlocked(p: F, k: u32, tiers: &[Tier]) -> u32
+    ensures exact { result ≡ specs.unlocked p k tiers.now }
+{
+    match tiers {
+        [] => 0,
+        [t, rest @ ..] => {
+            if k == t.0 {
+                spawns::eligible(k, p, t.1)
+            } else {
+                unlocked(p, k, rest)
+            }
+        }
+    }
+}
+
+#[total]
+fn different(p: F, top: u32, tiers: &[Tier], mobs: &[Mob]) -> u32
+    ensures exact { result ≡ specs.different p top tiers.now mobs.now }
+    ensures bound { result ≤ 1 }
+{
+    match mobs {
+        [] => 0,
+        [m, rest @ ..] => {
+            let k = unlocked(p, m.0, tiers);
+            if k != 0 && k != top {
+                1
+            } else {
+                different(p, top, tiers, rest)
+            }
+        }
+    }
+}
+
+#[total]
+fn fill(
+    p: F,
+    top: u32,
+    other: u32,
+    tiers: &[Tier],
+    pos: usize,
+    mobs: &[Mob],
+    ids: &mut [usize],
+    weights: &mut [F],
+) -> usize
+    requires mobs_bound { length mobs.now ≤ 4096 }
+    requires ids_cap { length mobs.now ≤ length ids.old }
+    requires weights_cap { length mobs.now ≤ length weights.old }
+    requires ids_bound { length ids.old ≤ 4096 }
+    requires weights_bound { length weights.old ≤ 4096 }
+    requires pos_bound { pos + length mobs.now ≤ 4097 }
+    ensures exact {
+        (result, ids.new, weights.new)
+            ≡ specs.fill p top other tiers.now pos mobs.now ids.old weights.old
+    }
+    ensures count_bound { result ≤ length mobs.now }
+    ensures ids_len { length ids.new ≡ length ids.old }
+    ensures weights_len { length weights.new ≡ length weights.old }
+{
+    match mobs {
+        [] => 0,
+        [m, ms @ ..] => {
+            let k = unlocked(p, m.0, tiers);
+            if k == 0 {
+                fill(p, top, other, tiers, pos + 1, ms, ids, weights)
+            } else {
+                match (ids, weights) {
+                    ([i, rest_ids @ ..], [w, rest_weights @ ..]) => {
+                        *i = pos;
+                        *w = spawns::weight(k, top, other, m.1);
+                        let rest = fill(p, top, other, tiers, pos + 1, ms, rest_ids, rest_weights);
+                        rest + 1
+                    }
+                    _ => 0,
+                }
+            }
+        }
+    }
+}
+
+#[total]
+fn chosen(count: usize, hit: usize, ids: &[usize]) -> usize
+    requires count_le_len { count ≤ length ids.now }
+    requires hit_le_count { hit ≤ count }
+    ensures exact { result ≡ specs.chosen count hit ids.now }
+{
+    if count == 0 {
+        0
+    } else if hit == 0 {
+        ids[0]
+    } else {
+        ids[hit - 1]
+    }
+}
+
+#[total]
+pub fn filter(
+    p: F,
+    tiers: &[Tier],
+    mobs: &[Mob],
+    ids: &mut [usize],
+    weights: &mut [F],
+) -> (u32, usize)
+    requires ids_len { length ids.old ≡ length mobs.now }
+    requires weights_len { length weights.old ≡ length mobs.now }
+    requires mobs_bound { length mobs.now ≤ 4096 }
+    requires tiers_bound { length tiers.now ≤ 64 }
+    ensures top { result.0 ≡ specs.highest p tiers.now }
+    ensures exact {
+        (result.1, ids.new, weights.new)
+            ≡ specs.filtered p tiers.now mobs.now ids.old weights.old
+    }
+    ensures count_bound { result.1 ≤ length mobs.now }
+    ensures ids_len_out { length ids.new ≡ length ids.old }
+    ensures weights_len_out { length weights.new ≡ length weights.old }
+{
+    let top = highest(p, tiers);
+    let other = different(p, top, tiers, mobs);
+    let count = fill(p, top, other, tiers, 1, mobs, ids, weights);
+    (top, count)
+}
+
+#[total]
+pub fn travel(
+    p: F,
+    draw: F,
+    tiers: &[Tier],
+    mobs: &[Mob],
+    ids: &mut [usize],
+    weights: &mut [F],
+) -> (u32, usize, F, usize, usize, u32)
+    requires ids_len { length ids.old ≡ length mobs.now }
+    requires weights_len { length weights.old ≡ length mobs.now }
+    requires mobs_bound { length mobs.now ≤ 4096 }
+    requires tiers_bound { length tiers.now ≤ 64 }
+    ensures exact {
+        (result.0, result.1, result.2, result.3, result.4, result.5, ids.new, weights.new)
+            ≡ specs.travel p draw tiers.now mobs.now ids.old weights.old
+    }
+    ensures count_bound { result.1 ≤ length mobs.now }
+    ensures index_bound { result.3 ≤ result.1 }
+    ensures used_bound { result.5 ≤ 1 }
+{
+    let (top, count) = filter(p, tiers, mobs, ids, weights);
+    let (kept, _) = (&*weights).split_at(count);
+    let pick = spawns::pick(kept, draw);
+    let orig = chosen(count, pick.index, &*ids);
+    (top, count, pick.total, pick.index, orig, pick.used)
+}

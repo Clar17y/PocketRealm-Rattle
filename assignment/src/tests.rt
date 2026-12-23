@@ -1,0 +1,489 @@
+use core::num::MaybeNan;
+use super::{F, assign};
+
+fn mf(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+const ZERO: u64 = 0x0000_0000_0000_0000;
+const NEG_ZERO: u64 = 0x8000_0000_0000_0000;
+const CHANCE_05: u64 = 0x3fa9_9999_9999_999a; // 0.05
+const CHANCE_10: u64 = 0x3fb9_9999_9999_999a; // 0.10
+const QUARTER: u64 = 0x3fd0_0000_0000_0000;   // 0.25
+const CHANCE_35: u64 = 0x3fd6_6666_6666_6666; // 0.35
+const HALF: u64 = 0x3fe0_0000_0000_0000;      // 0.50
+const THREE_QUARTERS: u64 = 0x3fe8_0000_0000_0000; // 0.75
+const NEAR_ONE: u64 = 0x3fef_ffff_ffff_ffff;  // largest binary64 < 1.0
+const ONE: u64 = 0x3ff0_0000_0000_0000;       // 1.0
+
+const SENTINEL_A: u32 = 0xDEAD_BEEF;
+const SENTINEL_B: u32 = 0xCAFE_BABE;
+
+fn check_case(
+    rooms: u32,
+    chance: F,
+    boss_chance: F,
+    draw: F,
+    early: &[F],
+    final_draws: &[F],
+    exp_used: u32,
+    exp_first: u32,
+    exp_last: u32,
+    exp_mini: u32,
+    exp_prefix: &[u32],
+    exp_suffix: &[u32],
+) {
+    assert!(rooms <= 4);
+    assert!(early.len() <= 20);
+    assert!(final_draws.len() <= 20);
+    assert!(early.len() + final_draws.len() <= 20);
+    assert!(exp_prefix.len() == early.len());
+    assert!(exp_suffix.len() == final_draws.len());
+
+    let mut prefix: std::vec::Vec<u32> = std::vec::Vec::new();
+    let mut i: usize = 0;
+    while i < early.len() {
+        prefix.push(if i % 2 == 0 { SENTINEL_A } else { SENTINEL_B });
+        i += 1;
+    }
+    let mut suffix: std::vec::Vec<u32> = std::vec::Vec::new();
+    let mut j: usize = 0;
+    while j < final_draws.len() {
+        suffix.push(if j % 2 == 0 { SENTINEL_B } else { SENTINEL_A });
+        j += 1;
+    }
+    assert!(prefix.len() == early.len());
+    assert!(suffix.len() == final_draws.len());
+
+    let res = assign(
+        rooms,
+        chance,
+        boss_chance,
+        draw,
+        early,
+        final_draws,
+        prefix.as_mut_slice(),
+        suffix.as_mut_slice(),
+    );
+    assert_eq!(res.0, exp_used);
+    assert_eq!(res.1, exp_first);
+    assert_eq!(res.2, exp_last);
+    assert_eq!(res.3, exp_mini);
+    assert_eq!(prefix.as_slice(), exp_prefix);
+    assert_eq!(suffix.as_slice(), exp_suffix);
+
+    let mut e_count: u32 = 0;
+    let mut k: usize = 0;
+    while k < prefix.len() {
+        assert!(prefix[k] <= 1);
+        if prefix[k] == 1 {
+            assert!(e_count < 20);
+            e_count += 1;
+        }
+        k += 1;
+    }
+    assert_eq!(e_count, res.1);
+
+    let mut f_elites: u32 = 0;
+    let mut f_minis: u32 = 0;
+    let mut m: usize = 0;
+    while m < suffix.len() {
+        assert!(suffix[m] <= 2);
+        if suffix[m] == 1 {
+            assert!(f_elites < 20);
+            f_elites += 1;
+        } else if suffix[m] == 2 {
+            assert!(f_minis < 20);
+            f_minis += 1;
+        }
+        m += 1;
+    }
+    assert_eq!(f_elites, res.2);
+    assert_eq!(f_minis, res.3);
+}
+
+#[test]
+fn empty_singleton_inactive_and_default_chances() {
+    let c10 = mf(CHANCE_10);
+    let c35 = mf(CHANCE_35);
+    let hit = mf(CHANCE_10 - 1);
+    let miss = mf(CHANCE_10);
+    let yes_mini = mf(CHANCE_35 - 1);
+    let no_mini = mf(CHANCE_35);
+
+    // Empty site across all room counts 0..=4: 0 draws consumed, promotion draw ignored.
+    let mut r: u32 = 0;
+    while r <= 4 {
+        check_case(r, c10, c35, yes_mini, &[], &[], 0, 0, 0, 0, &[], &[]);
+        r += 1;
+    }
+
+    // Fewer than 3 rooms: inactive, exact rolls retained, no promotion draw consumed.
+    check_case(0, c10, c35, yes_mini, &[], &[hit], 1, 0, 1, 0, &[], &[1]);
+    check_case(1, c10, c35, yes_mini, &[], &[miss], 1, 0, 0, 0, &[], &[0]);
+    check_case(1, c10, c35, yes_mini, &[], &[hit, miss, hit], 3, 0, 2, 0, &[], &[1, 0, 1]);
+    check_case(
+        2, c10, c35, yes_mini,
+        &[miss, hit, miss],
+        &[hit, miss, miss, hit],
+        7, 1, 2, 0,
+        &[0, 1, 0],
+        &[1, 0, 0, 1],
+    );
+    // 2 rooms with 0 early and 2 final: still inactive, no mini even when draw < boss_chance.
+    check_case(2, c10, c35, yes_mini, &[], &[miss, miss], 2, 0, 0, 0, &[], &[0, 0]);
+
+    // Active singletons (3 and 4 rooms): consumes promotion draw, no mini fits in final len <= 1.
+    check_case(3, c10, c35, yes_mini, &[], &[miss], 2, 0, 1, 0, &[], &[1]);
+    check_case(4, c10, c35, yes_mini, &[], &[miss], 2, 0, 1, 0, &[], &[1]);
+    check_case(3, c10, c35, yes_mini, &[miss], &[], 2, 1, 0, 0, &[1], &[]);
+    check_case(4, c10, c35, yes_mini, &[miss], &[], 2, 1, 0, 0, &[1], &[]);
+    check_case(3, c10, c35, no_mini, &[hit], &[], 2, 1, 0, 0, &[1], &[]);
+}
+
+#[test]
+fn movement_clear_surplus_reserved_boss_and_four_room_quota() {
+    let c10 = mf(CHANCE_10);
+    let c35 = mf(CHANCE_35);
+    let hit = mf(CHANCE_10 - 1);
+    let miss = mf(CHANCE_10);
+    let yes_mini = mf(CHANCE_35 - 1);
+    let no_mini = mf(CHANCE_35);
+
+    // 1. Earlier lone elite moved (3 rooms, no mini): cleared from early[1], placed at final[2].
+    check_case(
+        3, c10, c35, no_mini,
+        &[miss, hit, miss, miss],
+        &[miss, miss, miss],
+        8, 0, 1, 0,
+        &[0, 0, 0, 0],
+        &[0, 0, 1],
+    );
+
+    // 2. Clear BEFORE 4-room quota with singleton final:
+    // early=[E, T, T], final=[T] -> clear wipes early[0], then quota=2 promotes final[0] and rightmost early[2]!
+    check_case(
+        4, c10, c35, yes_mini,
+        &[hit, miss, miss],
+        &[miss],
+        5, 1, 1, 0,
+        &[0, 0, 1],
+        &[1],
+    );
+
+    // 3. Clear BEFORE 4-room quota with 3-mob final:
+    // early=[E, T, T, T], final=[T, T, T] -> clear wipes early[0], quota=2 promotes rightmost 2 in final.
+    check_case(
+        4, c10, c35, no_mini,
+        &[hit, miss, miss, miss],
+        &[miss, miss, miss],
+        8, 0, 2, 0,
+        &[0, 0, 0, 0],
+        &[0, 1, 1],
+    );
+
+    // 4. Contrast: 2 earlier elites in 4 rooms do NOT clear -> pressure = 2 + 1 = 3, all 3 move into final.
+    check_case(
+        4, c10, c35, no_mini,
+        &[hit, miss, hit, miss],
+        &[miss, miss, miss],
+        8, 0, 3, 0,
+        &[0, 0, 0, 0],
+        &[1, 1, 1],
+    );
+
+    // 5. Latest surplus elite demoted first:
+    // early=[E, T, E, T, E] (3 elites), final=[T, T] (cap 2) -> pressure=4, final gets 2, early keeps 2,
+    // so only rightmost early elite (index 4) is demoted!
+    check_case(
+        3, c10, c35, no_mini,
+        &[hit, miss, hit, miss, hit],
+        &[miss, miss],
+        8, 2, 2, 0,
+        &[1, 0, 1, 0, 0],
+        &[1, 1],
+    );
+
+    // 6. Reserved last elite overwritten by mini-boss:
+    // early=[E, T, T, T], final=[T, T, E], mini=1 -> final[2] becomes 2 (not elite), clear=0 (mini=1),
+    // y=0, pressure = 1 + max(0,1) = 2, both fit in final's 2 non-boss slots!
+    check_case(
+        4, c10, c35, yes_mini,
+        &[hit, miss, miss, miss],
+        &[miss, miss, hit],
+        8, 0, 2, 1,
+        &[0, 0, 0, 0],
+        &[1, 1, 2],
+    );
+
+    // 7. Reserved boss does NOT increment trash or elite rank for earlier positions in final:
+    // early=[T, T], final=[T, T, T, T], 3 rooms, mini=1 -> y=0, target=1, final needs 1 elite in indices 0..3.
+    // Rightmost non-boss trash is index 2 (later=0), NOT index 3 (boss)!
+    check_case(
+        3, c10, c35, yes_mini,
+        &[miss, miss],
+        &[miss, miss, miss, miss],
+        7, 0, 1, 1,
+        &[0, 0],
+        &[0, 0, 1, 2],
+    );
+
+    // 8. Reserved boss does NOT increment elite rank when demoting surplus final elites?
+    // Also check final=[T, E, T, E] with mini=1 in 4 rooms:
+    // y=1 (index 1), last=1 overwritten by boss, early=[T, T], target=2, final gets 2 elites ->
+    // index 2 (rightmost non-boss trash) promoted, index 1 kept, index 3 is mini-boss!
+    check_case(
+        4, c10, c35, yes_mini,
+        &[miss, miss],
+        &[miss, hit, miss, hit],
+        7, 0, 2, 1,
+        &[0, 0],
+        &[0, 1, 1, 2],
+    );
+
+    // 9. Four-room quota capped by mini-boss capacity (0 early, 2 final, mini=1 -> only 1 non-boss slot).
+    check_case(
+        4, c10, c35, yes_mini,
+        &[],
+        &[miss, miss],
+        3, 0, 1, 1,
+        &[],
+        &[1, 2],
+    );
+
+    // 10. Empty final room in 3 and 4 rooms: active=1, consumes promotion draw, promotes rightmost early trash.
+    check_case(
+        3, c10, c35, yes_mini,
+        &[hit, miss, hit, miss],
+        &[],
+        5, 3, 0, 0,
+        &[1, 0, 1, 1],
+        &[],
+    );
+    check_case(
+        4, c10, c35, yes_mini,
+        &[miss, miss, miss],
+        &[],
+        4, 2, 0, 0,
+        &[0, 1, 1],
+        &[],
+    );
+    check_case(
+        3, c10, c35, no_mini,
+        &[hit, hit],
+        &[],
+        3, 2, 0, 0,
+        &[1, 1],
+        &[],
+    );
+}
+
+#[test]
+fn strict_thresholds_custom_chances_zero_one_and_special_floats() {
+    // Custom chances: elite=0.25, boss=0.75, test exact equality and +/- 1 ULP.
+    let e_ch = mf(QUARTER);
+    let b_ch = mf(THREE_QUARTERS);
+
+    // Strict < on elite chance: QUARTER-1 hits, QUARTER and QUARTER+1 miss.
+    // Strict < on boss chance: THREE_QUARTERS-1 hits mini, THREE_QUARTERS and THREE_QUARTERS+1 miss mini.
+    check_case(
+        3, e_ch, b_ch, mf(THREE_QUARTERS - 1),
+        &[mf(QUARTER - 1), mf(QUARTER), mf(QUARTER + 1)],
+        &[mf(QUARTER), mf(QUARTER - 1)],
+        6, 1, 1, 1,
+        &[1, 0, 0],
+        &[1, 2],
+    );
+    check_case(
+        3, e_ch, b_ch, mf(THREE_QUARTERS),
+        &[mf(QUARTER - 1), mf(QUARTER), mf(QUARTER + 1)],
+        &[mf(QUARTER), mf(QUARTER - 1)],
+        6, 0, 2, 0,
+        &[0, 0, 0],
+        &[1, 1],
+    );
+    check_case(
+        3, e_ch, b_ch, mf(THREE_QUARTERS + 1),
+        &[mf(QUARTER), mf(QUARTER)],
+        &[mf(QUARTER), mf(QUARTER)],
+        5, 0, 1, 0,
+        &[0, 0],
+        &[0, 1],
+    );
+
+    // Zero chance: even draw=0.0 and -0.0 miss (strict < 0.0 is false), promotion draw still consumed!
+    check_case(
+        3, mf(ZERO), mf(ZERO), mf(ZERO),
+        &[mf(ZERO), mf(NEG_ZERO)],
+        &[mf(ZERO), mf(NEG_ZERO)],
+        5, 0, 1, 0,
+        &[0, 0],
+        &[0, 1],
+    );
+
+    // Exercise signed thresholds and promotion directly, before wire normalization.
+    check_case(
+        3, mf(NEG_ZERO), mf(NEG_ZERO), mf(NEG_ZERO),
+        &[mf(NEG_ZERO)], &[mf(ZERO), mf(NEG_ZERO)],
+        4, 0, 1, 0, &[0], &[0, 1],
+    );
+    check_case(
+        3, mf(1), mf(1), mf(NEG_ZERO),
+        &[mf(NEG_ZERO)], &[mf(ZERO), mf(NEG_ZERO)],
+        4, 1, 1, 1, &[1], &[1, 2],
+    );
+
+    // One is above every valid draw. The total function also handles equality.
+    check_case(
+        3, mf(ONE), mf(ONE), mf(NEAR_ONE),
+        &[mf(NEAR_ONE), mf(ONE)],
+        &[mf(NEAR_ONE), mf(NEAR_ONE)],
+        5, 1, 1, 1,
+        &[1, 0],
+        &[1, 2],
+    );
+    check_case(
+        3, mf(ONE), mf(ONE), mf(ONE),
+        &[mf(NEAR_ONE), mf(ONE)],
+        &[mf(NEAR_ONE), mf(NEAR_ONE)],
+        5, 1, 2, 0,
+        &[1, 0],
+        &[1, 1],
+    );
+
+    // Custom low boss chance 0.05 vs default 0.35: draw=0.10 misses 0.05 (so mini=0, proving custom gate is used).
+    check_case(
+        3, mf(HALF), mf(CHANCE_05), mf(CHANCE_10),
+        &[mf(HALF)],
+        &[mf(HALF), mf(HALF)],
+        4, 0, 1, 0,
+        &[0],
+        &[0, 1],
+    );
+
+    // Custom high boss chance 0.50 vs default 0.35: draw=0.35 hits 0.50 (so mini=1, proving custom gate overrides 0.35).
+    check_case(
+        3, mf(HALF), mf(HALF), mf(CHANCE_35),
+        &[mf(HALF)],
+        &[mf(HALF), mf(HALF)],
+        4, 0, 1, 1,
+        &[0],
+        &[1, 2],
+    );
+
+    // Total IEEE behavior: NaN and +inf never satisfy <, -inf satisfies < 0.0.
+    let nan = MaybeNan::new(f64::NAN);
+    let pos_inf = MaybeNan::new(f64::INFINITY);
+    let neg_inf = MaybeNan::new(f64::NEG_INFINITY);
+    check_case(
+        3, mf(CHANCE_10), mf(CHANCE_35), nan,
+        &[nan, pos_inf],
+        &[neg_inf, nan],
+        5, 0, 1, 0,
+        &[0, 0],
+        &[1, 0],
+    );
+}
+
+#[test]
+fn dirty_buffers_repeated_calls_and_maximum_twenty_mobs() {
+    let c10 = mf(CHANCE_10);
+    let c35 = mf(CHANCE_35);
+    let hit = mf(CHANCE_10 - 1);
+    let miss = mf(CHANCE_10);
+    let yes_mini = mf(CHANCE_35 - 1);
+    let no_mini = mf(CHANCE_35);
+
+    // Re-use the same mutable buffers across multiple calls with different outcomes.
+    let mut pre = [u32::MAX; 4];
+    let mut suf = [u32::MAX; 3];
+
+    let r1 = assign(
+        4, c10, c35, yes_mini,
+        &[hit, miss, hit, miss],
+        &[miss, miss, hit],
+        &mut pre,
+        &mut suf,
+    );
+    // e=(2,1,0), f=(1,0,1), active=1, mini=1, y=0, clear=0, x=2, target=min(6, max(2, 2+1))=3,
+    // last=min(2,3)=2, first=1 -> early demotes rightmost elite (idx 2 -> 0), final gets [1, 1, 2].
+    assert_eq!(r1, (8, 1, 2, 1));
+    assert_eq!(pre, [1, 0, 0, 0]);
+    assert_eq!(suf, [1, 1, 2]);
+
+    // Second call on the same dirty buffers (inactive 2-room site): must completely overwrite old roles!
+    let r2 = assign(
+        2, c10, c35, yes_mini,
+        &[miss, miss, miss, hit],
+        &[miss, hit, miss],
+        &mut pre,
+        &mut suf,
+    );
+    assert_eq!(r2, (7, 1, 1, 0));
+    assert_eq!(pre, [0, 0, 0, 1]);
+    assert_eq!(suf, [0, 1, 0]);
+
+    // Third call on the same buffers (3-room lone early elite moved into final):
+    let r3 = assign(
+        3, c10, c35, no_mini,
+        &[miss, miss, miss, hit],
+        &[miss, miss, miss],
+        &mut pre,
+        &mut suf,
+    );
+    assert_eq!(r3, (8, 0, 1, 0));
+    assert_eq!(pre, [0, 0, 0, 0]);
+    assert_eq!(suf, [0, 0, 1]);
+
+    // Maximum 20 mobs split 15 + 5 in 4 rooms with mini-boss: 21 draws used, all bounds tight.
+    let early_15 = [
+        hit, miss, hit, miss, hit,
+        miss, miss, hit, miss, miss,
+        hit, miss, miss, hit, miss,
+    ]; // 6 elites at indices 0, 2, 4, 7, 10, 13
+    let final_5 = [miss, hit, miss, miss, hit]; // f=(2, 1, 1)
+    let mut pre_15 = [SENTINEL_A; 15];
+    let mut suf_5 = [SENTINEL_B; 5];
+    let r_max = assign(4, c10, c35, yes_mini, &early_15, &final_5, &mut pre_15, &mut suf_5);
+    // active=1, mini=1, y=1, clear=0, x=6, target=min(19, max(2, 6+1))=7,
+    // last=min(4, 7)=4, first=3 -> early demotes 3 rightmost elites (indices 13, 10, 7), keeping 0, 2, 4!
+    // final promotes all 3 non-boss trash (indices 0, 2, 3), keeps index 1, puts mini at index 4!
+    assert_eq!(r_max, (21, 3, 4, 1));
+    assert_eq!(pre_15, [1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(suf_5, [1, 1, 1, 1, 2]);
+
+    // Maximum 20 mobs all in early (20 + 0) in 4 rooms: 21 draws used, rightmost 2 trash promoted.
+    let early_20 = [miss; 20];
+    let mut pre_20 = [SENTINEL_A; 20];
+    let mut suf_0: [u32; 0] = [];
+    let r_e20 = assign(4, c10, c35, yes_mini, &early_20, &[], &mut pre_20, &mut suf_0);
+    assert_eq!(r_e20, (21, 2, 0, 0));
+    assert_eq!(
+        pre_20,
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]
+    );
+
+    // Maximum 20 mobs all in final (0 + 20) in 4 rooms with mini-boss: 21 draws used, 2 elites + 1 mini.
+    let final_20 = [miss; 20];
+    let mut pre_0: [u32; 0] = [];
+    let mut suf_20 = [SENTINEL_B; 20];
+    let r_f20 = assign(4, c10, c35, yes_mini, &[], &final_20, &mut pre_0, &mut suf_20);
+    assert_eq!(r_f20, (21, 0, 2, 1));
+    assert_eq!(
+        suf_20,
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2]
+    );
+
+    // Unequal split 1 + 19 (all elites) in 4 rooms with mini-boss: 1 + 18 elites + 1 mini, 21 draws used.
+    let early_1 = [hit];
+    let final_19 = [hit; 19];
+    let mut pre_1 = [SENTINEL_A; 1];
+    let mut suf_19 = [SENTINEL_B; 19];
+    let r_1_19 = assign(4, c10, c35, yes_mini, &early_1, &final_19, &mut pre_1, &mut suf_19);
+    assert_eq!(r_1_19, (21, 1, 18, 1));
+    assert_eq!(pre_1, [1]);
+    assert_eq!(
+        suf_19,
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]
+    );
+}
