@@ -1,0 +1,143 @@
+{
+  "curves": {
+    "pr": 32,
+    "title": "Hit decisions and previews",
+    "commit": "febc2e859a9d7ff3fa621581d0ca622a324a8958",
+    "primary": "timing",
+    "additional": [
+      "repeat"
+    ]
+  },
+  "bridge": {
+    "pr": 33,
+    "title": "Duel transport",
+    "commit": "b23f45e0b12d72db3b7dd8e267d0b735285a0f85",
+    "primary": null,
+    "additional": [
+      "build",
+      "timing",
+      "repeat"
+    ]
+  },
+  "craft": {
+    "pr": 34,
+    "title": "Crafting and stored bonuses",
+    "commit": "9341cd4215dc284965ad4e14a41dd783ff73a65e",
+    "primary": "timing",
+    "additional": [
+      "contrast",
+      "contrast-first"
+    ]
+  },
+  "traversal": {
+    "pr": 35,
+    "title": "Exploration sequences",
+    "commit": "ac6bfd6acea1a143da3df3b5e07dd2bb8387c5ad",
+    "primary": "timing",
+    "additional": [
+      "cost"
+    ]
+  },
+  "participants": {
+    "pr": 36,
+    "title": "Party actions",
+    "commit": "ed6f199218bf49cf05181e40c238929f51c0d9f1",
+    "primary": "timing",
+    "additional": [
+      "contrast"
+    ]
+  },
+  "healing": {
+    "pr": 37,
+    "title": "Ordered healing",
+    "commit": "53de7d8971d268fef5994ce60e1cd89bde77a6a1",
+    "primary": "numeric",
+    "additional": [
+      "timing"
+    ]
+  },
+  "assignment": {
+    "pr": 38,
+    "title": "Encounter roles",
+    "commit": "0f39cbe73abbd1aa9f7b453a7f8486af74a54180",
+    "primary": "expanded",
+    "additional": [
+      "numeric",
+      "timing"
+    ]
+  },
+  "roster": {
+    "pr": 39,
+    "title": "Travel spawns",
+    "commit": "f9a42df1e3ec0d5e981ef0deac537fb704fd5482",
+    "primary": "timing",
+    "additional": [
+      "contrast",
+      "repeat"
+    ]
+  },
+  "windows": {
+    "pr": 40,
+    "title": "Rolling XP",
+    "commit": "af0a3fdd03607153bf14a12492e7c9d78adcc5d3",
+    "primary": "timing",
+    "additional": []
+  },
+  "bets": {
+    "pr": 41,
+    "title": "Wheel validation",
+    "commit": "45da9c32bd3ff19221f3066a1830176b2aa2162c",
+    "primary": "timing",
+    "additional": []
+  },
+  "rooms": {
+    "pr": 42,
+    "title": "Expedition rooms",
+    "commit": "55136f72125d95e826c55b64fa9156f6edab2cd8",
+    "primary": "numeric",
+    "additional": [
+      "timing"
+    ]
+  },
+  "spellbook": {
+    "pr": 44,
+    "title": "Ordered spell lists",
+    "commit": "2672e812c747d513b68812fa83c29271d614df63",
+    "primary": "timing",
+    "additional": []
+  },
+  "rotation": {
+    "pr": 45,
+    "title": "Monster rotations",
+    "commit": "6ec2e2470ca8462c488d1ca8732201b5c2a89a70",
+    "primary": "timing",
+    "additional": [
+      "lengths"
+    ]
+  },
+  "battle": {
+    "pr": 46,
+    "title": "Duel loop",
+    "commit": "92addb24d4d483182bb145566b38493261c96614",
+    "primary": "numeric",
+    "additional": [
+      "timing"
+    ]
+  },
+  "bossround": {
+    "pr": 47,
+    "title": "World boss rounds",
+    "commit": "0fa587bd62ec84e0649c8046b8105ca5ddee0f6d",
+    "primary": "numeric",
+    "additional": [
+      "timing"
+    ]
+  },
+  "raidround": {
+    "pr": 48,
+    "title": "Group raid rounds",
+    "commit": "9d569ca37faa8290a791f9e14ecab07d4ca63bc7",
+    "primary": "timing",
+    "additional": []
+  }
+}

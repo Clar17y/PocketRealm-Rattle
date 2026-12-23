@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 994 722" role="img" aria-labelledby="title desc">
+<title id="title">Warm computation compared with Rattle</title>
+<desc id="desc">Each study shows original and shuffled median ratios against numeric Node and Rust. See RESULTS.md for exact values.</desc>
+<rect width="994" height="722" fill="#fbfaf7"/>
+<g font-family="system-ui, sans-serif" fill="#1a2d3a">
+<text x="25" y="36" font-size="22" font-weight="700">How much time did each worker take relative to Rattle?</text>
+<text x="25" y="64" font-size="15">Left of 1×, the other worker finished sooner. Right of 1×, Rattle finished sooner.</text>
+<circle cx="32" cy="94" r="5" fill="#155e75"/><text x="45" y="99" font-size="14">Original order</text>
+<circle cx="190" cy="94" r="5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.6"/>
+<text x="203" y="99" font-size="14">Shuffled</text>
+<text x="408.0" y="128" text-anchor="middle" font-size="16" font-weight="650">Numeric Node / Rattle</text>
+<text x="242.0" y="153" text-anchor="middle" font-size="13">1/16</text>
+<path d="M242.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="304.0" y="153" text-anchor="middle" font-size="13">1/8</text>
+<path d="M304.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="366.0" y="153" text-anchor="middle" font-size="13">1/4</text>
+<path d="M366.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="428.0" y="153" text-anchor="middle" font-size="13">1/2</text>
+<path d="M428.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="490.0" y="153" text-anchor="middle" font-size="13">1×</text>
+<path d="M490.0 164V657" stroke="#49677a" stroke-width="2"/>
+<text x="552.0" y="153" text-anchor="middle" font-size="13">2×</text>
+<path d="M552.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="788.0" y="128" text-anchor="middle" font-size="16" font-weight="650">Rust / Rattle</text>
+<text x="622.0" y="153" text-anchor="middle" font-size="13">1/16</text>
+<path d="M622.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="684.0" y="153" text-anchor="middle" font-size="13">1/8</text>
+<path d="M684.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="746.0" y="153" text-anchor="middle" font-size="13">1/4</text>
+<path d="M746.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="808.0" y="153" text-anchor="middle" font-size="13">1/2</text>
+<path d="M808.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="870.0" y="153" text-anchor="middle" font-size="13">1×</text>
+<path d="M870.0 164V657" stroke="#49677a" stroke-width="2"/>
+<text x="932.0" y="153" text-anchor="middle" font-size="13">2×</text>
+<path d="M932.0 164V657" stroke="#d7dcd9" stroke-width="1"/>
+<text x="25" y="188" font-size="14">Ordered healing</text>
+<path d="M546.6 179L545.6 187" stroke="#788993" stroke-width="1.5"/>
+<circle cx="546.6" cy="179" r="4.5" fill="#155e75"/>
+<circle cx="545.6" cy="187" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M850.7 179L850.8 187" stroke="#788993" stroke-width="1.5"/>
+<circle cx="850.7" cy="179" r="4.5" fill="#155e75"/>
+<circle cx="850.8" cy="187" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="222" font-size="14">Party actions</text>
+<path d="M546.2 213L546.0 221" stroke="#788993" stroke-width="1.5"/>
+<circle cx="546.2" cy="213" r="4.5" fill="#155e75"/>
+<circle cx="546.0" cy="221" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M853.9 213L854.3 221" stroke="#788993" stroke-width="1.5"/>
+<circle cx="853.9" cy="213" r="4.5" fill="#155e75"/>
+<circle cx="854.3" cy="221" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="256" font-size="14">World boss rounds</text>
+<path d="M536.2 247L536.1 255" stroke="#788993" stroke-width="1.5"/>
+<circle cx="536.2" cy="247" r="4.5" fill="#155e75"/>
+<circle cx="536.1" cy="255" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M818.3 247L820.6 255" stroke="#788993" stroke-width="1.5"/>
+<circle cx="818.3" cy="247" r="4.5" fill="#155e75"/>
+<circle cx="820.6" cy="255" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="290" font-size="14">Hit decisions and previews</text>
+<path d="M518.8 281L518.4 289" stroke="#788993" stroke-width="1.5"/>
+<circle cx="518.8" cy="281" r="4.5" fill="#155e75"/>
+<circle cx="518.4" cy="289" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M876.7 281L876.7 289" stroke="#788993" stroke-width="1.5"/>
+<circle cx="876.7" cy="281" r="4.5" fill="#155e75"/>
+<circle cx="876.7" cy="289" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="324" font-size="14">Crafting and stored bonuses</text>
+<path d="M513.2 315L514.6 323" stroke="#788993" stroke-width="1.5"/>
+<circle cx="513.2" cy="315" r="4.5" fill="#155e75"/>
+<circle cx="514.6" cy="323" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M796.0 315L797.1 323" stroke="#788993" stroke-width="1.5"/>
+<circle cx="796.0" cy="315" r="4.5" fill="#155e75"/>
+<circle cx="797.1" cy="323" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="358" font-size="14">Group raid rounds</text>
+<path d="M513.6 349L511.9 357" stroke="#788993" stroke-width="1.5"/>
+<circle cx="513.6" cy="349" r="4.5" fill="#155e75"/>
+<circle cx="511.9" cy="357" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M825.3 349L822.7 357" stroke="#788993" stroke-width="1.5"/>
+<circle cx="825.3" cy="349" r="4.5" fill="#155e75"/>
+<circle cx="822.7" cy="357" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="392" font-size="14">Rolling XP</text>
+<path d="M508.0 383L508.3 391" stroke="#788993" stroke-width="1.5"/>
+<circle cx="508.0" cy="383" r="4.5" fill="#155e75"/>
+<circle cx="508.3" cy="391" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M826.6 383L828.5 391" stroke="#788993" stroke-width="1.5"/>
+<circle cx="826.6" cy="383" r="4.5" fill="#155e75"/>
+<circle cx="828.5" cy="391" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="426" font-size="14">Wheel validation</text>
+<path d="M479.8 417L477.4 425" stroke="#788993" stroke-width="1.5"/>
+<circle cx="479.8" cy="417" r="4.5" fill="#155e75"/>
+<circle cx="477.4" cy="425" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M827.9 417L831.9 425" stroke="#788993" stroke-width="1.5"/>
+<circle cx="827.9" cy="417" r="4.5" fill="#155e75"/>
+<circle cx="831.9" cy="425" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="460" font-size="14">Travel spawns</text>
+<path d="M477.4 451L475.9 459" stroke="#788993" stroke-width="1.5"/>
+<circle cx="477.4" cy="451" r="4.5" fill="#155e75"/>
+<circle cx="475.9" cy="459" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M803.9 451L802.5 459" stroke="#788993" stroke-width="1.5"/>
+<circle cx="803.9" cy="451" r="4.5" fill="#155e75"/>
+<circle cx="802.5" cy="459" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="494" font-size="14">Duel loop</text>
+<path d="M470.5 485L464.1 493" stroke="#788993" stroke-width="1.5"/>
+<circle cx="470.5" cy="485" r="4.5" fill="#155e75"/>
+<circle cx="464.1" cy="493" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M748.9 485L753.0 493" stroke="#788993" stroke-width="1.5"/>
+<circle cx="748.9" cy="485" r="4.5" fill="#155e75"/>
+<circle cx="753.0" cy="493" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="528" font-size="14">Expedition rooms</text>
+<path d="M461.3 519L464.6 527" stroke="#788993" stroke-width="1.5"/>
+<circle cx="461.3" cy="519" r="4.5" fill="#155e75"/>
+<circle cx="464.6" cy="527" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M813.9 519L823.0 527" stroke="#788993" stroke-width="1.5"/>
+<circle cx="813.9" cy="519" r="4.5" fill="#155e75"/>
+<circle cx="823.0" cy="527" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="562" font-size="14">Encounter roles</text>
+<path d="M435.6 553L436.9 561" stroke="#788993" stroke-width="1.5"/>
+<circle cx="435.6" cy="553" r="4.5" fill="#155e75"/>
+<circle cx="436.9" cy="561" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M746.7 553L746.0 561" stroke="#788993" stroke-width="1.5"/>
+<circle cx="746.7" cy="553" r="4.5" fill="#155e75"/>
+<circle cx="746.0" cy="561" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="596" font-size="14">Ordered spell lists</text>
+<path d="M431.6 587L433.1 595" stroke="#788993" stroke-width="1.5"/>
+<circle cx="431.6" cy="587" r="4.5" fill="#155e75"/>
+<circle cx="433.1" cy="595" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M764.4 587L764.6 595" stroke="#788993" stroke-width="1.5"/>
+<circle cx="764.4" cy="587" r="4.5" fill="#155e75"/>
+<circle cx="764.6" cy="595" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="630" font-size="14">Monster rotations</text>
+<path d="M364.8 621L368.2 629" stroke="#788993" stroke-width="1.5"/>
+<circle cx="364.8" cy="621" r="4.5" fill="#155e75"/>
+<circle cx="368.2" cy="629" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<path d="M670.2 621L668.9 629" stroke="#788993" stroke-width="1.5"/>
+<circle cx="670.2" cy="621" r="4.5" fill="#155e75"/>
+<circle cx="668.9" cy="629" r="4.5" fill="#fbfaf7" stroke="#a23e1a" stroke-width="2.4"/>
+<text x="25" y="698" font-size="14">Median of 128 passes per worker and order. Equal distances represent equal factors of two.</text>
+</g>
+</svg>

@@ -2,7 +2,9 @@
 
 Can an AI agent change how a game rule works internally while a verifier checks that the rule still holds?
 
-The [research index for PRs #1–42](reports/README.md) links each pull request to its scope, report or validation script, and primary data at the exact merge commit. For later experiments, use the table below.
+**[What the later studies found](synthesis/README.md)** · [Results and evidence for PRs #32–48](synthesis/RESULTS.md#study-links) · [Index for PRs #1–42](reports/README.md)
+
+In warm runs Rattle beat numeric Node on seven of the fourteen later workloads. Node won the other seven. Rust was fastest of the three on thirteen. The research covers bounded numerical behavior for all 138 public engine names. The application still runs TypeScript.
 
 The [cross-study report](evidence/README.md) compares 28 workloads on numeric Node, Rust and Rattle. It covers warm performance, process overhead, memory, build time and a rule that passed verification but failed against the game.
 

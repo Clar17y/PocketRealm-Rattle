@@ -74,7 +74,8 @@ def unique_keys(pairs):
     return data
 
 
-def audit(root: Path, measurements: dict[str, str], *, records=None) -> tuple[int, list[str]]:
+def audit(root: Path, measurements: dict[str, str], *, records=None,
+          manifest=None) -> tuple[int, list[str]]:
     """Count verified historical references and list working sources that have drifted."""
     root = root.resolve(strict=True)
     # Build summaries and the initial spending result have no comparable
@@ -103,7 +104,9 @@ def audit(root: Path, measurements: dict[str, str], *, records=None) -> tuple[in
         data = json.loads(recorded, object_pairs_hook=unique_keys)
         if name not in measurements:
             continue
-        sources = data.get("source_sha256") if isinstance(data, dict) else None
+        sources = None
+        if isinstance(data, dict):
+            sources = manifest(name, data) if manifest else data.get("source_sha256")
         if not isinstance(sources, dict) or not sources:
             raise ValueError(f"Missing or empty source manifest in {name}")
         for source, digest in sources.items():
