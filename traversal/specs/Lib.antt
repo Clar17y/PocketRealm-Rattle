@@ -1,0 +1,45 @@
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌
+from native.List use get_elem?, drop
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Float use Float
+use Rattle.exploration.specs as E
+
+abbrev pub Rates : Type 0
+Rates = Float × Float × Float × Float × Float
+
+abbrev pub Trace : Type 0
+Trace = List ℕ × ℕ × ℕ × ℕ
+
+abbrev pub rates : Float → Float → Float → ℕ → Float → Float → Float → Rates
+rates spawn site resource present cache exit progress =
+    (E.ambush spawn, E.site spawn site, E.resource resource, E.cache present cache,
+     E.scaled_exit exit progress)
+
+abbrev pub draw : List Float → ℕ → Float
+draw tape i = get_or (get_elem? tape i) (E.fp 0)
+
+-- One mask, actual draw count, exit and event availability after this turn.
+abbrev pub turn : Rates → ℕ → ℕ → List Float → ℕ × ℕ × ℕ × ℕ
+turn r x e tape =
+    let found_exit = E.optional_hit x r.4 (draw tape 4) in
+    let found_event = E.event x e (draw tape 4) (draw tape 5) in
+    let mask = E.flags (E.hit r.0 (draw tape 0)) (E.hit r.1 (draw tape 1))
+        (E.hit r.2 (draw tape 2)) (E.hit r.3 (draw tape 3)) found_exit found_event in
+    (mask, E.used x e, E.remaining x found_exit, E.remaining e found_event)
+
+abbrev pub explore : ℕ → Rates → ℕ → ℕ → List Float → Trace
+explore zero _ x e _ = ([], 0, x, e)
+explore (suc n) r x e tape =
+    let first = turn r x e tape in
+    let rest = explore n r first.2 first.3 (drop first.1 tape) in
+    (first.0 ∷ rest.0, first.1 + rest.1, rest.2, rest.3)
+
+abbrev pub initial : ℕ → Float → Float → Float → ℕ → Float → Float → Float → List Float → Trace
+initial n spawn site resource present cache exit progress tape =
+    let r = rates spawn site resource present cache exit progress in
+    explore n r (E.enabled r.4) 1 tape
+
+abbrev pub travel : List Float → List ℕ
+travel [] = []
+travel (d ∷ rest) = E.travel d ∷ travel rest
