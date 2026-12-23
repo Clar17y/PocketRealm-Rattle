@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.progression.crate.given use level_from_xp-given
+from Rattle.progression.specs use threshold
+
+abbrev pub level_from_xp {𝓁} : level_from_xp-given {𝓁, _}
+level_from_xp = record {
+  loop-level = λ now.
+    (1 ≤ now.level)
+    × (now.level ≤ 100)
+    × (threshold now.level ≤ now.total);
+  loop-level-measure = λ now. 100 - now.level;
+}

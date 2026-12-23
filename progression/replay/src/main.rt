@@ -1,0 +1,201 @@
+//! Compare threshold lookups and independent recorded XP grants.
+use core::num::MaybeNan;
+use progression::{gap, grant, level_from_xp, threshold, Grant};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+#[derive(Drop)]
+struct Input {
+    category: u32,
+    skill_xp: u32,
+    skill_level: u32,
+    window: u32,
+    raw: u32,
+    guild: u32,
+    shop: u32,
+    character_xp: u32,
+    character_level: u32,
+    points: u32,
+    last: u64,
+    now: u64,
+    hour: u32,
+    ghost category_ok: { category ≤ 3 },
+    ghost skill_xp_ok: { skill_xp ≤ 1000000000 },
+    ghost skill_level_ok: { (1 ≤ skill_level) × (skill_level ≤ 100) },
+    ghost window_ok: { window ≤ 1000000000 },
+    ghost raw_ok: { raw ≤ 1000000000 },
+    ghost guild_ok: { guild ≤ 100 },
+    ghost shop_ok: { shop ≤ 100 },
+    ghost character_xp_ok: { character_xp ≤ 1000000000 },
+    ghost character_level_ok: { (1 ≤ character_level) × (character_level ≤ 100) },
+    ghost points_ok: { points ≤ 1000000000 },
+    ghost last_ok: { last ≤ 31536000999 },
+    ghost now_ok: { now ≤ 31536000999 },
+    ghost hour_ok: { hour ≤ 23 },
+}
+
+fn parse(id: usize, line: &str) -> Input {
+    let mut fields = line.split('\t');
+    assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+    let category = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(category <= 3);
+    let skill_xp = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(skill_xp <= 1000000000);
+    let skill_level = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(skill_level > 0 && skill_level <= 100);
+    let window = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(window <= 1000000000);
+    let raw = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(raw <= 1000000000);
+    let guild = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(guild <= 100);
+    let shop = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(shop <= 100);
+    let character_xp = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(character_xp <= 1000000000);
+    let character_level = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(character_level > 0 && character_level <= 100);
+    let points = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(points <= 1000000000);
+    let last = fields.next().unwrap().parse::<u64>().unwrap();
+    assert!(last <= 31536000999);
+    let now = fields.next().unwrap().parse::<u64>().unwrap();
+    assert!(now <= 31536000999);
+    let hour = fields.next().unwrap().parse::<u32>().unwrap();
+    assert!(hour <= 23);
+    assert!(fields.next().is_none());
+    Input {
+        category, skill_xp, skill_level, window, raw,
+        guild, shop, character_xp, character_level, points,
+        last, now, hour,
+    }
+}
+
+fn compute(r: &Input) -> Grant {
+    grant(
+        r.category, r.skill_xp, r.skill_level, r.window,
+        r.raw, r.guild, r.shop, r.character_xp,
+        r.character_level, r.points, r.last, r.now,
+        r.hour,
+    )
+}
+
+fn write_row<W: Write>(out: &mut W, id: usize, r: &Grant) -> io::Result<()> {
+    writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.cap, r.index, r.reset,
+        r.efficiency.to_bits(), r.base_gain, r.base_level, r.window_after,
+        r.at_cap, r.boosted, r.skill_after, r.level,
+        r.skill_points, r.character_gain, r.character_after, r.character_level,
+        r.points_after)
+}
+
+#[unconfined]
+fn replay(curve: bool) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for (i, line) in io::stdin().lines().enumerate() {
+        let id = i.wrapping_add(1);
+        let line = line?;
+        if curve {
+            let mut fields = line.split('\t');
+            assert!(fields.next().unwrap().parse::<usize>().unwrap() == id);
+            let total = fields.next().unwrap().parse::<u64>().unwrap();
+            let supplied = fields.next().unwrap().parse::<u32>().unwrap();
+            assert!(fields.next().is_none() && supplied >= 1 && supplied <= 100);
+            writeln!(out, "{}\t{}\t{}\t{}", id, threshold(supplied), level_from_xp(total), gap(total, supplied))?;
+        } else {
+            write_row(&mut out, id, &compute(&parse(id, &line)))?;
+        }
+    }
+    out.flush()
+}
+
+fn batch(inputs: &[Input], output: &mut [Grant]) {
+    for (row, result) in inputs.iter().zip(output.iter_mut()) {
+        *result = compute(row);
+    }
+}
+
+fn checksum(output: &[Grant]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        let bits = r.efficiency.to_bits();
+        sum = sum.wrapping_add((bits >> 32) ^ (bits & 0xffff_ffff));
+        sum = sum.wrapping_add(r.cap as u64);
+        sum = sum.wrapping_add(r.index as u64);
+        sum = sum.wrapping_add(r.reset as u64);
+        sum = sum.wrapping_add(r.base_gain as u64);
+        sum = sum.wrapping_add(r.base_level as u64);
+        sum = sum.wrapping_add(r.window_after);
+        sum = sum.wrapping_add(r.at_cap as u64);
+        sum = sum.wrapping_add(r.boosted as u64);
+        sum = sum.wrapping_add(r.skill_after);
+        sum = sum.wrapping_add(r.level as u64);
+        sum = sum.wrapping_add(r.skill_points as u64);
+        sum = sum.wrapping_add(r.character_gain as u64);
+        sum = sum.wrapping_add(r.character_after);
+        sum = sum.wrapping_add(r.character_level as u64);
+        sum = sum.wrapping_add(r.points_after);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(200_000);
+    for (i, line) in BufReader::new(File::open("grant.in")?).lines().enumerate() {
+        rows.push(parse(i.wrapping_add(1), &line?));
+    }
+    assert!(rows.len() == 200_000);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(rows.len());
+    for _ in 0..rows.len() {
+        output.push(Grant {
+            cap: 0, index: 0, reset: 0, efficiency: MaybeNan::new(0.0),
+            base_gain: 0, base_level: 0, window_after: 0, at_cap: 0,
+            boosted: 0, skill_after: 0, level: 0, skill_points: 0,
+            character_gain: 0, character_after: 0, character_level: 0, points_after: 0,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("grant.rattle.tsv")?);
+                for (i, result) in output.iter().enumerate() {
+                    write_row(&mut out, i.wrapping_add(1), result)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "curve" => replay(true),
+        "grant" => replay(false),
+        "bench" => bench(),
+        _ => panic!("Expected curve, grant or bench"),
+    }
+}

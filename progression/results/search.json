@@ -1,0 +1,2430 @@
+{
+  "cpu": 15,
+  "rows": 200000,
+  "checksum": 366720378835872,
+  "seed": 20261222,
+  "blocks": 8,
+  "warmups": 12,
+  "rounds": 16,
+  "fresh_count": 12,
+  "fresh_columns": [
+    "startup_ns",
+    "parse_ns",
+    "first_ns",
+    "wall_ns",
+    "peak_kib"
+  ],
+  "memory": "VmHWM after DUMPED, before QUIT",
+  "binary_sha256": {
+    "rust": "ab8d8b28357b9913940c84381b7be56e3c35c898f29cdf6d1b6ce82eadbbd6ba",
+    "rust_binary": "ab8d8b28357b9913940c84381b7be56e3c35c898f29cdf6d1b6ce82eadbbd6ba",
+    "rattle": "2b7ad6c6476635329af65a3b1f5eeb79c1496075397fe74eeb5e55d1008a4b3a",
+    "rattle_binary": "2ee482671f9c8d9df02203a4d09130d20c8c26b99de7761c4ae18afd2845a8ee"
+  },
+  "ordered": {
+    "input_sha256": "21405422799d3013ff988d27a9106d9de48b35e845a0570b104a1e5bf6d12228",
+    "expected_sha256": "a760aac28b527a1f926b090bac4737ef1b59a0359f036a5a3993cba38f188360",
+    "warm_ns": [
+      {
+        "rust": 9421723,
+        "rust_binary": 9832310,
+        "rattle_binary": 12304102,
+        "rattle": 16950155
+      },
+      {
+        "rust_binary": 10274666,
+        "rattle": 16422252,
+        "rust": 9717894,
+        "rattle_binary": 11745189
+      },
+      {
+        "rattle": 16900436,
+        "rattle_binary": 12017507,
+        "rust_binary": 10426591,
+        "rust": 9142421
+      },
+      {
+        "rattle_binary": 11513477,
+        "rust": 9127670,
+        "rattle": 16463092,
+        "rust_binary": 9983660
+      },
+      {
+        "rust": 9402859,
+        "rust_binary": 10750491,
+        "rattle_binary": 12311195,
+        "rattle": 16828160
+      },
+      {
+        "rust_binary": 10698402,
+        "rattle": 16331571,
+        "rust": 9296002,
+        "rattle_binary": 11824161
+      },
+      {
+        "rattle": 16114683,
+        "rattle_binary": 11864559,
+        "rust_binary": 10077997,
+        "rust": 9153822
+      },
+      {
+        "rattle_binary": 11780952,
+        "rust": 9185075,
+        "rattle": 16492861,
+        "rust_binary": 10393776
+      },
+      {
+        "rust": 9153046,
+        "rust_binary": 10051357,
+        "rattle_binary": 12237531,
+        "rattle": 16998221
+      },
+      {
+        "rust_binary": 10053688,
+        "rattle": 16331586,
+        "rust": 9045470,
+        "rattle_binary": 11855430
+      },
+      {
+        "rattle": 16206190,
+        "rattle_binary": 12183469,
+        "rust_binary": 11283458,
+        "rust": 9242043
+      },
+      {
+        "rattle_binary": 12583987,
+        "rust": 9822195,
+        "rattle": 17266317,
+        "rust_binary": 9846025
+      },
+      {
+        "rust": 9537778,
+        "rust_binary": 11103970,
+        "rattle_binary": 12887141,
+        "rattle": 17379128
+      },
+      {
+        "rust_binary": 15382087,
+        "rattle": 17003625,
+        "rust": 9122024,
+        "rattle_binary": 11800092
+      },
+      {
+        "rattle": 17736025,
+        "rattle_binary": 11525121,
+        "rust_binary": 10469185,
+        "rust": 9135103
+      },
+      {
+        "rattle_binary": 11685110,
+        "rust": 9600642,
+        "rattle": 16607147,
+        "rust_binary": 10015319
+      },
+      {
+        "rust_binary": 10905916,
+        "rattle": 17325775,
+        "rust": 9758472,
+        "rattle_binary": 11534964
+      },
+      {
+        "rattle": 17624012,
+        "rattle_binary": 11742233,
+        "rust_binary": 10235710,
+        "rust": 9603483
+      },
+      {
+        "rattle_binary": 11545114,
+        "rust": 8947678,
+        "rattle": 16933598,
+        "rust_binary": 9981884
+      },
+      {
+        "rust": 9280438,
+        "rust_binary": 10064202,
+        "rattle_binary": 11514206,
+        "rattle": 16823910
+      },
+      {
+        "rust_binary": 9723698,
+        "rattle": 17038427,
+        "rust": 9569253,
+        "rattle_binary": 11945675
+      },
+      {
+        "rattle": 16657858,
+        "rattle_binary": 11605596,
+        "rust_binary": 9761517,
+        "rust": 9193956
+      },
+      {
+        "rattle_binary": 12128963,
+        "rust": 10106951,
+        "rattle": 16747667,
+        "rust_binary": 9889443
+      },
+      {
+        "rust": 9309573,
+        "rust_binary": 9796335,
+        "rattle_binary": 11539319,
+        "rattle": 17300754
+      },
+      {
+        "rust_binary": 11283550,
+        "rattle": 16710903,
+        "rust": 9196206,
+        "rattle_binary": 11585796
+      },
+      {
+        "rattle": 17520891,
+        "rattle_binary": 12079940,
+        "rust_binary": 10939188,
+        "rust": 9063550
+      },
+      {
+        "rattle_binary": 11609506,
+        "rust": 9363981,
+        "rattle": 16286681,
+        "rust_binary": 10353318
+      },
+      {
+        "rust": 9153562,
+        "rust_binary": 10177364,
+        "rattle_binary": 12546249,
+        "rattle": 18169919
+      },
+      {
+        "rust_binary": 10157095,
+        "rattle": 16831473,
+        "rust": 9355840,
+        "rattle_binary": 12130213
+      },
+      {
+        "rattle": 17709180,
+        "rattle_binary": 11726541,
+        "rust_binary": 9820045,
+        "rust": 9070050
+      },
+      {
+        "rattle_binary": 12299028,
+        "rust": 9554327,
+        "rattle": 17571756,
+        "rust_binary": 9878183
+      },
+      {
+        "rust": 9110309,
+        "rust_binary": 9948040,
+        "rattle_binary": 11737432,
+        "rattle": 16234123
+      },
+      {
+        "rattle": 16517544,
+        "rattle_binary": 11557872,
+        "rust_binary": 10249154,
+        "rust": 9102947
+      },
+      {
+        "rattle_binary": 11495298,
+        "rust": 9115517,
+        "rattle": 15987288,
+        "rust_binary": 10278780
+      },
+      {
+        "rust": 9093961,
+        "rust_binary": 9995000,
+        "rattle_binary": 12139446,
+        "rattle": 16598288
+      },
+      {
+        "rust_binary": 9879532,
+        "rattle": 17061105,
+        "rust": 9236059,
+        "rattle_binary": 12081872
+      },
+      {
+        "rattle": 17002285,
+        "rattle_binary": 12972560,
+        "rust_binary": 9680825,
+        "rust": 9134523
+      },
+      {
+        "rattle_binary": 11787309,
+        "rust": 8925571,
+        "rattle": 16130423,
+        "rust_binary": 9905618
+      },
+      {
+        "rust": 9329515,
+        "rust_binary": 10532119,
+        "rattle_binary": 12147759,
+        "rattle": 17508833
+      },
+      {
+        "rust_binary": 10478472,
+        "rattle": 16519995,
+        "rust": 9145474,
+        "rattle_binary": 12170280
+      },
+      {
+        "rattle": 16140993,
+        "rattle_binary": 12259026,
+        "rust_binary": 9943756,
+        "rust": 8978154
+      },
+      {
+        "rattle_binary": 12906544,
+        "rust": 9257971,
+        "rattle": 18513282,
+        "rust_binary": 9868287
+      },
+      {
+        "rust": 8907281,
+        "rust_binary": 10251059,
+        "rattle_binary": 11890889,
+        "rattle": 17530470
+      },
+      {
+        "rust_binary": 10103190,
+        "rattle": 16022296,
+        "rust": 9225898,
+        "rattle_binary": 11585466
+      },
+      {
+        "rattle": 17774978,
+        "rattle_binary": 11730775,
+        "rust_binary": 9840674,
+        "rust": 9506255
+      },
+      {
+        "rattle_binary": 11530474,
+        "rust": 9076399,
+        "rattle": 16472832,
+        "rust_binary": 9962522
+      },
+      {
+        "rust": 9246961,
+        "rust_binary": 11067110,
+        "rattle_binary": 11995466,
+        "rattle": 16676174
+      },
+      {
+        "rust_binary": 10191245,
+        "rattle": 16883586,
+        "rust": 9447442,
+        "rattle_binary": 11788198
+      },
+      {
+        "rattle_binary": 11928536,
+        "rust": 9349811,
+        "rattle": 16263751,
+        "rust_binary": 9775966
+      },
+      {
+        "rust": 10138817,
+        "rust_binary": 9926705,
+        "rattle_binary": 11965062,
+        "rattle": 17020685
+      },
+      {
+        "rust_binary": 9847654,
+        "rattle": 16320344,
+        "rust": 9114997,
+        "rattle_binary": 11560869
+      },
+      {
+        "rattle": 16952737,
+        "rattle_binary": 11481254,
+        "rust_binary": 10193031,
+        "rust": 9050789
+      },
+      {
+        "rattle_binary": 11378914,
+        "rust": 9568624,
+        "rattle": 16370028,
+        "rust_binary": 9900073
+      },
+      {
+        "rust": 9072415,
+        "rust_binary": 9793507,
+        "rattle_binary": 11839545,
+        "rattle": 16507999
+      },
+      {
+        "rust_binary": 10155163,
+        "rattle": 16613284,
+        "rust": 8937224,
+        "rattle_binary": 11814538
+      },
+      {
+        "rattle": 16423073,
+        "rattle_binary": 11695442,
+        "rust_binary": 10264520,
+        "rust": 9004936
+      },
+      {
+        "rattle_binary": 11640749,
+        "rust": 9062940,
+        "rattle": 16257313,
+        "rust_binary": 9927140
+      },
+      {
+        "rust": 9060776,
+        "rust_binary": 10091061,
+        "rattle_binary": 11488155,
+        "rattle": 16127126
+      },
+      {
+        "rust_binary": 9647422,
+        "rattle": 16993554,
+        "rust": 9117946,
+        "rattle_binary": 11720970
+      },
+      {
+        "rattle": 16579495,
+        "rattle_binary": 11333969,
+        "rust_binary": 9699041,
+        "rust": 8964350
+      },
+      {
+        "rattle_binary": 11389828,
+        "rust": 9291372,
+        "rattle": 16226184,
+        "rust_binary": 10030043
+      },
+      {
+        "rust": 8904282,
+        "rust_binary": 9812239,
+        "rattle_binary": 12188482,
+        "rattle": 17712582
+      },
+      {
+        "rust_binary": 10283536,
+        "rattle": 18286751,
+        "rust": 9306617,
+        "rattle_binary": 12134788
+      },
+      {
+        "rattle": 16986835,
+        "rattle_binary": 11891676,
+        "rust_binary": 10462512,
+        "rust": 10208278
+      },
+      {
+        "rust": 9904993,
+        "rust_binary": 10085508,
+        "rattle_binary": 11919229,
+        "rattle": 17057736
+      },
+      {
+        "rust_binary": 9741687,
+        "rattle": 17158453,
+        "rust": 9101643,
+        "rattle_binary": 12084455
+      },
+      {
+        "rattle": 16469351,
+        "rattle_binary": 11973173,
+        "rust_binary": 9992505,
+        "rust": 10236324
+      },
+      {
+        "rattle_binary": 11848586,
+        "rust": 9688423,
+        "rattle": 16485140,
+        "rust_binary": 10665173
+      },
+      {
+        "rust": 8970376,
+        "rust_binary": 9838903,
+        "rattle_binary": 12266511,
+        "rattle": 16406203
+      },
+      {
+        "rust_binary": 10447444,
+        "rattle": 16152109,
+        "rust": 8979416,
+        "rattle_binary": 12192303
+      },
+      {
+        "rattle": 16307445,
+        "rattle_binary": 12423997,
+        "rust_binary": 9708037,
+        "rust": 9404011
+      },
+      {
+        "rattle_binary": 12379156,
+        "rust": 9236376,
+        "rattle": 16267750,
+        "rust_binary": 10513451
+      },
+      {
+        "rust": 9245750,
+        "rust_binary": 10203740,
+        "rattle_binary": 12716463,
+        "rattle": 16719568
+      },
+      {
+        "rust_binary": 10027595,
+        "rattle": 16146352,
+        "rust": 9011072,
+        "rattle_binary": 11731059
+      },
+      {
+        "rattle": 16528343,
+        "rattle_binary": 11924525,
+        "rust_binary": 10015515,
+        "rust": 9069170
+      },
+      {
+        "rattle_binary": 12381373,
+        "rust": 9636714,
+        "rattle": 16684819,
+        "rust_binary": 10128307
+      },
+      {
+        "rust": 8966162,
+        "rust_binary": 10115243,
+        "rattle_binary": 11646381,
+        "rattle": 15898960
+      },
+      {
+        "rust_binary": 10454779,
+        "rattle": 17781414,
+        "rust": 9416355,
+        "rattle_binary": 11529516
+      },
+      {
+        "rattle": 16557832,
+        "rattle_binary": 11473316,
+        "rust_binary": 9815736,
+        "rust": 9455535
+      },
+      {
+        "rattle_binary": 11581149,
+        "rust": 8948717,
+        "rattle": 16816134,
+        "rust_binary": 10008975
+      },
+      {
+        "rust_binary": 10073215,
+        "rattle": 16822148,
+        "rust": 9245281,
+        "rattle_binary": 11520820
+      },
+      {
+        "rattle": 16756360,
+        "rattle_binary": 11528140,
+        "rust_binary": 10538387,
+        "rust": 9342564
+      },
+      {
+        "rattle_binary": 11775184,
+        "rust": 9792886,
+        "rattle": 16431559,
+        "rust_binary": 10214566
+      },
+      {
+        "rust": 9034398,
+        "rust_binary": 10641554,
+        "rattle_binary": 12050302,
+        "rattle": 17020118
+      },
+      {
+        "rust_binary": 9724348,
+        "rattle": 16658103,
+        "rust": 8980838,
+        "rattle_binary": 11825153
+      },
+      {
+        "rattle": 16744310,
+        "rattle_binary": 11963439,
+        "rust_binary": 9796427,
+        "rust": 9121885
+      },
+      {
+        "rattle_binary": 13038083,
+        "rust": 9154484,
+        "rattle": 17438712,
+        "rust_binary": 9791387
+      },
+      {
+        "rust": 9573898,
+        "rust_binary": 9957713,
+        "rattle_binary": 11873089,
+        "rattle": 15900787
+      },
+      {
+        "rust_binary": 10462220,
+        "rattle": 16226143,
+        "rust": 9033699,
+        "rattle_binary": 12048002
+      },
+      {
+        "rattle": 16358940,
+        "rattle_binary": 11889636,
+        "rust_binary": 10047786,
+        "rust": 9126121
+      },
+      {
+        "rattle_binary": 12658856,
+        "rust": 9692666,
+        "rattle": 16727454,
+        "rust_binary": 10213892
+      },
+      {
+        "rust": 9142891,
+        "rust_binary": 10271640,
+        "rattle_binary": 11828598,
+        "rattle": 16379644
+      },
+      {
+        "rust_binary": 10132104,
+        "rattle": 16456571,
+        "rust": 9181230,
+        "rattle_binary": 11460818
+      },
+      {
+        "rattle": 17477010,
+        "rattle_binary": 11782464,
+        "rust_binary": 9906540,
+        "rust": 9149951
+      },
+      {
+        "rattle_binary": 12005713,
+        "rust": 9164221,
+        "rattle": 16644546,
+        "rust_binary": 10384377
+      },
+      {
+        "rust": 9010739,
+        "rust_binary": 10188538,
+        "rattle_binary": 12124190,
+        "rattle": 16886960
+      },
+      {
+        "rattle": 17099324,
+        "rattle_binary": 11496073,
+        "rust_binary": 10051859,
+        "rust": 9037633
+      },
+      {
+        "rattle_binary": 11376598,
+        "rust": 9316846,
+        "rattle": 16506991,
+        "rust_binary": 10366539
+      },
+      {
+        "rust": 9362398,
+        "rust_binary": 10040628,
+        "rattle_binary": 11426141,
+        "rattle": 16601231
+      },
+      {
+        "rust_binary": 9789167,
+        "rattle": 16798810,
+        "rust": 9978239,
+        "rattle_binary": 12319706
+      },
+      {
+        "rattle": 16509893,
+        "rattle_binary": 11854879,
+        "rust_binary": 10950637,
+        "rust": 9266309
+      },
+      {
+        "rattle_binary": 12384193,
+        "rust": 10158138,
+        "rattle": 16876893,
+        "rust_binary": 10286779
+      },
+      {
+        "rust": 9525961,
+        "rust_binary": 10424420,
+        "rattle_binary": 13037502,
+        "rattle": 16932752
+      },
+      {
+        "rust_binary": 9960155,
+        "rattle": 16599335,
+        "rust": 9462993,
+        "rattle_binary": 12517207
+      },
+      {
+        "rattle": 16198639,
+        "rattle_binary": 11808155,
+        "rust_binary": 9827885,
+        "rust": 9353444
+      },
+      {
+        "rattle_binary": 12918002,
+        "rust": 9259310,
+        "rattle": 17599213,
+        "rust_binary": 10604895
+      },
+      {
+        "rust": 8930995,
+        "rust_binary": 9877758,
+        "rattle_binary": 11458647,
+        "rattle": 17525960
+      },
+      {
+        "rust_binary": 10102043,
+        "rattle": 16588055,
+        "rust": 9813419,
+        "rattle_binary": 12236818
+      },
+      {
+        "rattle": 16756887,
+        "rattle_binary": 11627395,
+        "rust_binary": 9801615,
+        "rust": 9522241
+      },
+      {
+        "rattle_binary": 12040918,
+        "rust": 9467984,
+        "rattle": 17655638,
+        "rust_binary": 9752482
+      },
+      {
+        "rust": 9096762,
+        "rust_binary": 9737250,
+        "rattle_binary": 12200929,
+        "rattle": 16236782
+      },
+      {
+        "rust_binary": 10025913,
+        "rattle": 16841344,
+        "rust": 9613304,
+        "rattle_binary": 11818778
+      },
+      {
+        "rattle_binary": 12617167,
+        "rust": 10050507,
+        "rattle": 16852599,
+        "rust_binary": 10334323
+      },
+      {
+        "rust": 9695999,
+        "rust_binary": 11350483,
+        "rattle_binary": 12069854,
+        "rattle": 16555432
+      },
+      {
+        "rust_binary": 10504950,
+        "rattle": 17209509,
+        "rust": 9647179,
+        "rattle_binary": 11600549
+      },
+      {
+        "rattle": 17277567,
+        "rattle_binary": 11509214,
+        "rust_binary": 9732157,
+        "rust": 10207747
+      },
+      {
+        "rattle_binary": 11628801,
+        "rust": 9031806,
+        "rattle": 16752254,
+        "rust_binary": 10292466
+      },
+      {
+        "rust": 9884153,
+        "rust_binary": 9816582,
+        "rattle_binary": 11937493,
+        "rattle": 17406127
+      },
+      {
+        "rust_binary": 10557744,
+        "rattle": 17135678,
+        "rust": 10057560,
+        "rattle_binary": 11792449
+      },
+      {
+        "rattle": 16490623,
+        "rattle_binary": 11513034,
+        "rust_binary": 10518171,
+        "rust": 9767539
+      },
+      {
+        "rattle_binary": 12232891,
+        "rust": 9790999,
+        "rattle": 17108182,
+        "rust_binary": 10129275
+      },
+      {
+        "rust": 9102696,
+        "rust_binary": 10057097,
+        "rattle_binary": 12542964,
+        "rattle": 16637384
+      },
+      {
+        "rust_binary": 10658595,
+        "rattle": 16907345,
+        "rust": 9022923,
+        "rattle_binary": 11857326
+      },
+      {
+        "rattle": 17653095,
+        "rattle_binary": 13434891,
+        "rust_binary": 10308165,
+        "rust": 8968167
+      },
+      {
+        "rattle_binary": 12043451,
+        "rust": 9016656,
+        "rattle": 17265254,
+        "rust_binary": 9806829
+      },
+      {
+        "rust": 9193673,
+        "rust_binary": 10362127,
+        "rattle_binary": 12323165,
+        "rattle": 16905286
+      },
+      {
+        "rust_binary": 11178240,
+        "rattle": 16350338,
+        "rust": 9528709,
+        "rattle_binary": 11765967
+      },
+      {
+        "rattle": 16543984,
+        "rattle_binary": 11692468,
+        "rust_binary": 9733871,
+        "rust": 9014416
+      }
+    ],
+    "warm_peak_kib": [
+      {
+        "rust": 31808,
+        "rust_binary": 31808,
+        "rattle_binary": 30024,
+        "rattle": 30028
+      },
+      {
+        "rust_binary": 31808,
+        "rattle": 30028,
+        "rust": 31808,
+        "rattle_binary": 30024
+      },
+      {
+        "rattle": 30020,
+        "rattle_binary": 30028,
+        "rust_binary": 31808,
+        "rust": 31808
+      },
+      {
+        "rattle_binary": 30028,
+        "rust": 31804,
+        "rattle": 30024,
+        "rust_binary": 31808
+      },
+      {
+        "rust": 31832,
+        "rust_binary": 31792,
+        "rattle_binary": 30020,
+        "rattle": 30024
+      },
+      {
+        "rust_binary": 31808,
+        "rattle": 30024,
+        "rust": 31800,
+        "rattle_binary": 30028
+      },
+      {
+        "rattle": 30028,
+        "rattle_binary": 30028,
+        "rust_binary": 31812,
+        "rust": 31808
+      },
+      {
+        "rattle_binary": 30020,
+        "rust": 31808,
+        "rattle": 30024,
+        "rust_binary": 31800
+      }
+    ],
+    "fresh": [
+      {
+        "rust": [
+          841167,
+          47123969,
+          9977794,
+          146832000,
+          31812
+        ],
+        "rust_binary": [
+          863582,
+          43747388,
+          10169345,
+          142713412,
+          31812
+        ],
+        "rattle_binary": [
+          420073,
+          37650633,
+          11565724,
+          111106738,
+          30016
+        ],
+        "rattle": [
+          527740,
+          37833349,
+          17436562,
+          117357316,
+          30016
+        ]
+      },
+      {
+        "rust_binary": [
+          874805,
+          46304660,
+          9770523,
+          142825791,
+          31808
+        ],
+        "rattle": [
+          424385,
+          35992932,
+          17165578,
+          117396893,
+          30024
+        ],
+        "rust": [
+          969940,
+          46027722,
+          9658564,
+          144323950,
+          31804
+        ],
+        "rattle_binary": [
+          453349,
+          40613474,
+          11590400,
+          116934862,
+          30020
+        ]
+      },
+      {
+        "rattle": [
+          457091,
+          36432228,
+          16268401,
+          115057751,
+          30024
+        ],
+        "rattle_binary": [
+          450409,
+          36231674,
+          12439426,
+          113468618,
+          30020
+        ],
+        "rust_binary": [
+          997521,
+          46199078,
+          9906023,
+          143814842,
+          31804
+        ],
+        "rust": [
+          855427,
+          47450886,
+          9660228,
+          142140463,
+          31752
+        ]
+      },
+      {
+        "rattle_binary": [
+          435225,
+          36768105,
+          11595948,
+          111684250,
+          30028
+        ],
+        "rust": [
+          970526,
+          44811146,
+          9238669,
+          139579365,
+          31796
+        ],
+        "rattle": [
+          453188,
+          36997548,
+          17855402,
+          115598619,
+          30028
+        ],
+        "rust_binary": [
+          1109713,
+          44152200,
+          10577511,
+          143763342,
+          31812
+        ]
+      },
+      {
+        "rust": [
+          870006,
+          43011054,
+          9042237,
+          140837453,
+          31808
+        ],
+        "rust_binary": [
+          874108,
+          44860998,
+          10865269,
+          144205658,
+          31812
+        ],
+        "rattle_binary": [
+          457099,
+          37780278,
+          11813704,
+          110804790,
+          30016
+        ],
+        "rattle": [
+          466791,
+          38606883,
+          17035394,
+          116749644,
+          30024
+        ]
+      },
+      {
+        "rust_binary": [
+          855849,
+          44458551,
+          9808176,
+          139899515,
+          31808
+        ],
+        "rattle": [
+          435152,
+          37264525,
+          17144545,
+          119008256,
+          30024
+        ],
+        "rust": [
+          972107,
+          44139467,
+          8954327,
+          138929899,
+          31808
+        ],
+        "rattle_binary": [
+          445324,
+          44608126,
+          11750268,
+          119980292,
+          30028
+        ]
+      },
+      {
+        "rattle": [
+          447345,
+          38222578,
+          18300911,
+          120984396,
+          30028
+        ],
+        "rattle_binary": [
+          530284,
+          39653431,
+          11739216,
+          113968401,
+          30024
+        ],
+        "rust_binary": [
+          874654,
+          44814155,
+          10599650,
+          142196669,
+          31800
+        ],
+        "rust": [
+          921611,
+          44122391,
+          9009433,
+          138715818,
+          31808
+        ]
+      },
+      {
+        "rattle_binary": [
+          443072,
+          38245306,
+          12465744,
+          118548906,
+          30028
+        ],
+        "rust": [
+          940140,
+          44529950,
+          9120198,
+          140646499,
+          31808
+        ],
+        "rattle": [
+          454848,
+          38040416,
+          16520002,
+          115458468,
+          30024
+        ],
+        "rust_binary": [
+          950637,
+          44018863,
+          10072713,
+          142725334,
+          31808
+        ]
+      },
+      {
+        "rust": [
+          959609,
+          45053121,
+          9400668,
+          141471011,
+          31808
+        ],
+        "rust_binary": [
+          852333,
+          43809719,
+          9998305,
+          139162059,
+          31792
+        ],
+        "rattle_binary": [
+          421309,
+          43129153,
+          12606186,
+          118873745,
+          30020
+        ],
+        "rattle": [
+          454286,
+          37465105,
+          16830247,
+          117865088,
+          30020
+        ]
+      },
+      {
+        "rust_binary": [
+          946462,
+          45232837,
+          10030772,
+          142566525,
+          31808
+        ],
+        "rattle": [
+          415537,
+          37270645,
+          17040648,
+          114246695,
+          30020
+        ],
+        "rust": [
+          892100,
+          46120209,
+          9209178,
+          143748753,
+          31808
+        ],
+        "rattle_binary": [
+          496516,
+          37473176,
+          11958353,
+          111986118,
+          30024
+        ]
+      },
+      {
+        "rattle": [
+          422639,
+          37673728,
+          16834426,
+          114296085,
+          30020
+        ],
+        "rattle_binary": [
+          430659,
+          36812646,
+          11666477,
+          110583108,
+          30028
+        ],
+        "rust_binary": [
+          913280,
+          43332461,
+          10211542,
+          140528409,
+          31808
+        ],
+        "rust": [
+          904098,
+          45699436,
+          9952647,
+          143622272,
+          31792
+        ]
+      },
+      {
+        "rattle_binary": [
+          450053,
+          36677308,
+          11768941,
+          111945965,
+          30028
+        ],
+        "rust": [
+          859498,
+          45623379,
+          9202960,
+          140547903,
+          31804
+        ],
+        "rattle": [
+          422178,
+          39504039,
+          16759800,
+          119265182,
+          30020
+        ],
+        "rust_binary": [
+          859208,
+          44664738,
+          10013876,
+          140985074,
+          31808
+        ]
+      }
+    ]
+  },
+  "shuffled": {
+    "input_sha256": "9c1252fad227b57868c53c301d6c4fb9553853b5043c19aa3d3021c3bb755192",
+    "expected_sha256": "7bae5d24636217b4a08b7e402eb4e7534fbdec2bec6b692a1efb98613c2246d6",
+    "warm_ns": [
+      {
+        "rust": 10097216,
+        "rust_binary": 12380133,
+        "rattle_binary": 13696300,
+        "rattle": 20579279
+      },
+      {
+        "rust_binary": 12212432,
+        "rattle": 20947821,
+        "rust": 12518935,
+        "rattle_binary": 16388000
+      },
+      {
+        "rattle": 19723759,
+        "rattle_binary": 13643416,
+        "rust_binary": 12295956,
+        "rust": 10737254
+      },
+      {
+        "rattle_binary": 14271210,
+        "rust": 9976360,
+        "rattle": 19990908,
+        "rust_binary": 12059763
+      },
+      {
+        "rust": 9902403,
+        "rust_binary": 12766680,
+        "rattle_binary": 13598315,
+        "rattle": 20081358
+      },
+      {
+        "rust_binary": 11905349,
+        "rattle": 19840415,
+        "rust": 10004537,
+        "rattle_binary": 13213575
+      },
+      {
+        "rattle": 20424465,
+        "rattle_binary": 13615659,
+        "rust_binary": 11868491,
+        "rust": 10052476
+      },
+      {
+        "rattle_binary": 13344905,
+        "rust": 10008872,
+        "rattle": 20313640,
+        "rust_binary": 11925484
+      },
+      {
+        "rust": 9996674,
+        "rust_binary": 12357990,
+        "rattle_binary": 13249998,
+        "rattle": 21188989
+      },
+      {
+        "rust_binary": 12785414,
+        "rattle": 21500574,
+        "rust": 10926007,
+        "rattle_binary": 14677110
+      },
+      {
+        "rattle": 21203434,
+        "rattle_binary": 14101898,
+        "rust_binary": 11958811,
+        "rust": 10921744
+      },
+      {
+        "rattle_binary": 13864670,
+        "rust": 10040084,
+        "rattle": 19750855,
+        "rust_binary": 12671020
+      },
+      {
+        "rust": 10846639,
+        "rust_binary": 12023466,
+        "rattle_binary": 13303750,
+        "rattle": 19532706
+      },
+      {
+        "rust_binary": 12715915,
+        "rattle": 19825592,
+        "rust": 10213203,
+        "rattle_binary": 13423447
+      },
+      {
+        "rattle": 20111134,
+        "rattle_binary": 13970262,
+        "rust_binary": 12704367,
+        "rust": 10379669
+      },
+      {
+        "rattle_binary": 13409243,
+        "rust": 10211032,
+        "rattle": 19839295,
+        "rust_binary": 12190152
+      },
+      {
+        "rust_binary": 12053261,
+        "rattle": 19579908,
+        "rust": 10502611,
+        "rattle_binary": 14478516
+      },
+      {
+        "rattle": 20006095,
+        "rattle_binary": 13186384,
+        "rust_binary": 12192091,
+        "rust": 10058611
+      },
+      {
+        "rattle_binary": 13355580,
+        "rust": 10018232,
+        "rattle": 20613011,
+        "rust_binary": 12465660
+      },
+      {
+        "rust": 10258764,
+        "rust_binary": 12898252,
+        "rattle_binary": 13936534,
+        "rattle": 20430101
+      },
+      {
+        "rust_binary": 12018933,
+        "rattle": 20371308,
+        "rust": 10004370,
+        "rattle_binary": 13544850
+      },
+      {
+        "rattle": 19560144,
+        "rattle_binary": 13576473,
+        "rust_binary": 11960191,
+        "rust": 9932785
+      },
+      {
+        "rattle_binary": 13921790,
+        "rust": 10811914,
+        "rattle": 20706110,
+        "rust_binary": 12924061
+      },
+      {
+        "rust": 10441521,
+        "rust_binary": 12102900,
+        "rattle_binary": 13307120,
+        "rattle": 20140558
+      },
+      {
+        "rust_binary": 12102366,
+        "rattle": 19954547,
+        "rust": 10600135,
+        "rattle_binary": 13734221
+      },
+      {
+        "rattle": 19531298,
+        "rattle_binary": 13796025,
+        "rust_binary": 12334761,
+        "rust": 10087698
+      },
+      {
+        "rattle_binary": 13175162,
+        "rust": 9869581,
+        "rattle": 20703730,
+        "rust_binary": 11878078
+      },
+      {
+        "rust": 10996684,
+        "rust_binary": 11930144,
+        "rattle_binary": 13455856,
+        "rattle": 21758120
+      },
+      {
+        "rust_binary": 12386706,
+        "rattle": 22335110,
+        "rust": 10399160,
+        "rattle_binary": 13455341
+      },
+      {
+        "rattle": 21510818,
+        "rattle_binary": 13627135,
+        "rust_binary": 11840235,
+        "rust": 11078314
+      },
+      {
+        "rattle_binary": 13368699,
+        "rust": 10349462,
+        "rattle": 19402505,
+        "rust_binary": 12881274
+      },
+      {
+        "rust": 9958012,
+        "rust_binary": 11991471,
+        "rattle_binary": 13396388,
+        "rattle": 19341303
+      },
+      {
+        "rattle": 20075259,
+        "rattle_binary": 13449561,
+        "rust_binary": 12064617,
+        "rust": 10109516
+      },
+      {
+        "rattle_binary": 13805463,
+        "rust": 10252290,
+        "rattle": 20088065,
+        "rust_binary": 11906078
+      },
+      {
+        "rust": 10178462,
+        "rust_binary": 12363966,
+        "rattle_binary": 13323951,
+        "rattle": 21145867
+      },
+      {
+        "rust_binary": 11963858,
+        "rattle": 20532818,
+        "rust": 9973072,
+        "rattle_binary": 13723058
+      },
+      {
+        "rattle": 19699447,
+        "rattle_binary": 13635041,
+        "rust_binary": 12013408,
+        "rust": 10049047
+      },
+      {
+        "rattle_binary": 13498455,
+        "rust": 10320119,
+        "rattle": 20084031,
+        "rust_binary": 12445451
+      },
+      {
+        "rust": 10014380,
+        "rust_binary": 12353594,
+        "rattle_binary": 13570779,
+        "rattle": 20621957
+      },
+      {
+        "rust_binary": 11905466,
+        "rattle": 19998744,
+        "rust": 10326622,
+        "rattle_binary": 14144050
+      },
+      {
+        "rattle": 19653804,
+        "rattle_binary": 13957505,
+        "rust_binary": 12079290,
+        "rust": 10559954
+      },
+      {
+        "rattle_binary": 14216260,
+        "rust": 9931405,
+        "rattle": 20982716,
+        "rust_binary": 11930232
+      },
+      {
+        "rust": 10500034,
+        "rust_binary": 12381410,
+        "rattle_binary": 13851654,
+        "rattle": 20218113
+      },
+      {
+        "rust_binary": 12193894,
+        "rattle": 19707799,
+        "rust": 9956783,
+        "rattle_binary": 13502088
+      },
+      {
+        "rattle": 19715729,
+        "rattle_binary": 13729461,
+        "rust_binary": 12596859,
+        "rust": 10419847
+      },
+      {
+        "rattle_binary": 13820668,
+        "rust": 9959174,
+        "rattle": 19719940,
+        "rust_binary": 11795513
+      },
+      {
+        "rust": 10627142,
+        "rust_binary": 11879149,
+        "rattle_binary": 14072216,
+        "rattle": 19497207
+      },
+      {
+        "rust_binary": 12417111,
+        "rattle": 20190709,
+        "rust": 10270403,
+        "rattle_binary": 13329945
+      },
+      {
+        "rattle_binary": 13644937,
+        "rust": 10385358,
+        "rattle": 21704145,
+        "rust_binary": 12874417
+      },
+      {
+        "rust": 10793484,
+        "rust_binary": 12419318,
+        "rattle_binary": 13896333,
+        "rattle": 19841523
+      },
+      {
+        "rust_binary": 12021153,
+        "rattle": 20111833,
+        "rust": 10297448,
+        "rattle_binary": 13226738
+      },
+      {
+        "rattle": 19744445,
+        "rattle_binary": 13669651,
+        "rust_binary": 12334442,
+        "rust": 10271556
+      },
+      {
+        "rattle_binary": 13389669,
+        "rust": 10052946,
+        "rattle": 20622759,
+        "rust_binary": 12423153
+      },
+      {
+        "rust": 10059533,
+        "rust_binary": 12933814,
+        "rattle_binary": 13478795,
+        "rattle": 20175031
+      },
+      {
+        "rust_binary": 13379687,
+        "rattle": 20609476,
+        "rust": 10250094,
+        "rattle_binary": 14000827
+      },
+      {
+        "rattle": 19399376,
+        "rattle_binary": 13501835,
+        "rust_binary": 12711444,
+        "rust": 10197022
+      },
+      {
+        "rattle_binary": 13732411,
+        "rust": 10169331,
+        "rattle": 20815726,
+        "rust_binary": 13495540
+      },
+      {
+        "rust": 10121777,
+        "rust_binary": 11973922,
+        "rattle_binary": 13547847,
+        "rattle": 20531565
+      },
+      {
+        "rust_binary": 11853540,
+        "rattle": 21055848,
+        "rust": 10073154,
+        "rattle_binary": 13778674
+      },
+      {
+        "rattle": 19959640,
+        "rattle_binary": 13854688,
+        "rust_binary": 12191213,
+        "rust": 10849526
+      },
+      {
+        "rattle_binary": 14102345,
+        "rust": 10412227,
+        "rattle": 20743810,
+        "rust_binary": 12568416
+      },
+      {
+        "rust": 10338804,
+        "rust_binary": 12734862,
+        "rattle_binary": 14028610,
+        "rattle": 20516337
+      },
+      {
+        "rust_binary": 12942831,
+        "rattle": 19776186,
+        "rust": 10596736,
+        "rattle_binary": 13976589
+      },
+      {
+        "rattle": 21272437,
+        "rattle_binary": 14338400,
+        "rust_binary": 13563869,
+        "rust": 10086667
+      },
+      {
+        "rust": 9986415,
+        "rust_binary": 11954824,
+        "rattle_binary": 14203682,
+        "rattle": 20095823
+      },
+      {
+        "rust_binary": 12369923,
+        "rattle": 19900451,
+        "rust": 9899039,
+        "rattle_binary": 13267815
+      },
+      {
+        "rattle": 20143741,
+        "rattle_binary": 13882755,
+        "rust_binary": 12470162,
+        "rust": 10930965
+      },
+      {
+        "rattle_binary": 13309592,
+        "rust": 10134912,
+        "rattle": 19728775,
+        "rust_binary": 12488994
+      },
+      {
+        "rust": 10167818,
+        "rust_binary": 12073317,
+        "rattle_binary": 13643255,
+        "rattle": 19967459
+      },
+      {
+        "rust_binary": 12187027,
+        "rattle": 20334823,
+        "rust": 10831681,
+        "rattle_binary": 13568897
+      },
+      {
+        "rattle": 20912899,
+        "rattle_binary": 13898721,
+        "rust_binary": 11872014,
+        "rust": 10484544
+      },
+      {
+        "rattle_binary": 13832575,
+        "rust": 10750146,
+        "rattle": 19991765,
+        "rust_binary": 12406208
+      },
+      {
+        "rust": 9882622,
+        "rust_binary": 12239579,
+        "rattle_binary": 13431388,
+        "rattle": 20496306
+      },
+      {
+        "rust_binary": 12113566,
+        "rattle": 20543833,
+        "rust": 9889175,
+        "rattle_binary": 14083894
+      },
+      {
+        "rattle": 20732711,
+        "rattle_binary": 13517728,
+        "rust_binary": 12357569,
+        "rust": 9960496
+      },
+      {
+        "rattle_binary": 13839490,
+        "rust": 10264680,
+        "rattle": 19990335,
+        "rust_binary": 12324074
+      },
+      {
+        "rust": 10758307,
+        "rust_binary": 12548063,
+        "rattle_binary": 13294233,
+        "rattle": 20336677
+      },
+      {
+        "rust_binary": 12100744,
+        "rattle": 20527736,
+        "rust": 10140578,
+        "rattle_binary": 13762292
+      },
+      {
+        "rattle": 20915724,
+        "rattle_binary": 13262959,
+        "rust_binary": 11853520,
+        "rust": 10411727
+      },
+      {
+        "rattle_binary": 13613666,
+        "rust": 10438771,
+        "rattle": 20325055,
+        "rust_binary": 12127108
+      },
+      {
+        "rust_binary": 12073750,
+        "rattle": 20354352,
+        "rust": 10736737,
+        "rattle_binary": 13777496
+      },
+      {
+        "rattle": 19581941,
+        "rattle_binary": 13563060,
+        "rust_binary": 12338243,
+        "rust": 10150033
+      },
+      {
+        "rattle_binary": 13849631,
+        "rust": 9997898,
+        "rattle": 20554669,
+        "rust_binary": 12021955
+      },
+      {
+        "rust": 10005218,
+        "rust_binary": 12599335,
+        "rattle_binary": 13689164,
+        "rattle": 20310928
+      },
+      {
+        "rust_binary": 11972293,
+        "rattle": 20424121,
+        "rust": 9887598,
+        "rattle_binary": 13946973
+      },
+      {
+        "rattle": 19798731,
+        "rattle_binary": 13624773,
+        "rust_binary": 12546300,
+        "rust": 10103375
+      },
+      {
+        "rattle_binary": 13913602,
+        "rust": 10117448,
+        "rattle": 23269640,
+        "rust_binary": 12245509
+      },
+      {
+        "rust": 10208842,
+        "rust_binary": 12460976,
+        "rattle_binary": 13758081,
+        "rattle": 20156262
+      },
+      {
+        "rust_binary": 13036113,
+        "rattle": 19576604,
+        "rust": 10757016,
+        "rattle_binary": 13460345
+      },
+      {
+        "rattle": 20449121,
+        "rattle_binary": 13334024,
+        "rust_binary": 12032733,
+        "rust": 10129650
+      },
+      {
+        "rattle_binary": 13820027,
+        "rust": 10243779,
+        "rattle": 19733450,
+        "rust_binary": 12864749
+      },
+      {
+        "rust": 9864244,
+        "rust_binary": 12158119,
+        "rattle_binary": 14815315,
+        "rattle": 20014848
+      },
+      {
+        "rust_binary": 12207518,
+        "rattle": 20017139,
+        "rust": 10154404,
+        "rattle_binary": 13408606
+      },
+      {
+        "rattle": 20982837,
+        "rattle_binary": 13914332,
+        "rust_binary": 13338741,
+        "rust": 9913062
+      },
+      {
+        "rattle_binary": 13275494,
+        "rust": 10391064,
+        "rattle": 20067707,
+        "rust_binary": 12933396
+      },
+      {
+        "rust": 10321952,
+        "rust_binary": 12166306,
+        "rattle_binary": 14133509,
+        "rattle": 20361152
+      },
+      {
+        "rattle": 20029895,
+        "rattle_binary": 13106784,
+        "rust_binary": 12281834,
+        "rust": 10115993
+      },
+      {
+        "rattle_binary": 14069047,
+        "rust": 10556394,
+        "rattle": 19620641,
+        "rust_binary": 12232184
+      },
+      {
+        "rust": 10012148,
+        "rust_binary": 12788305,
+        "rattle_binary": 13217695,
+        "rattle": 20155546
+      },
+      {
+        "rust_binary": 11748838,
+        "rattle": 19479164,
+        "rust": 10927933,
+        "rattle_binary": 13985944
+      },
+      {
+        "rattle": 20616598,
+        "rattle_binary": 14064349,
+        "rust_binary": 13112821,
+        "rust": 10421311
+      },
+      {
+        "rattle_binary": 13104484,
+        "rust": 10167590,
+        "rattle": 19449128,
+        "rust_binary": 12379559
+      },
+      {
+        "rust": 10370838,
+        "rust_binary": 12131803,
+        "rattle_binary": 13211855,
+        "rattle": 20784828
+      },
+      {
+        "rust_binary": 11848249,
+        "rattle": 20152011,
+        "rust": 10710277,
+        "rattle_binary": 13164675
+      },
+      {
+        "rattle": 21311870,
+        "rattle_binary": 13412228,
+        "rust_binary": 12748378,
+        "rust": 10467932
+      },
+      {
+        "rattle_binary": 14324058,
+        "rust": 10589124,
+        "rattle": 20397070,
+        "rust_binary": 12720259
+      },
+      {
+        "rust": 10341291,
+        "rust_binary": 12253114,
+        "rattle_binary": 13742585,
+        "rattle": 20311165
+      },
+      {
+        "rust_binary": 11783288,
+        "rattle": 19768402,
+        "rust": 9960737,
+        "rattle_binary": 13842013
+      },
+      {
+        "rattle": 19739862,
+        "rattle_binary": 13700321,
+        "rust_binary": 11872610,
+        "rust": 10325221
+      },
+      {
+        "rattle_binary": 13905963,
+        "rust": 10037153,
+        "rattle": 19140875,
+        "rust_binary": 11808369
+      },
+      {
+        "rust": 10901164,
+        "rust_binary": 11989152,
+        "rattle_binary": 13324908,
+        "rattle": 20665462
+      },
+      {
+        "rust_binary": 11693940,
+        "rattle": 20089886,
+        "rust": 9971350,
+        "rattle_binary": 13685567
+      },
+      {
+        "rattle_binary": 13673725,
+        "rust": 10386251,
+        "rattle": 20544032,
+        "rust_binary": 12992957
+      },
+      {
+        "rust": 10533868,
+        "rust_binary": 11914355,
+        "rattle_binary": 13316773,
+        "rattle": 20547092
+      },
+      {
+        "rust_binary": 12561054,
+        "rattle": 21416193,
+        "rust": 10766739,
+        "rattle_binary": 14191428
+      },
+      {
+        "rattle": 21304043,
+        "rattle_binary": 13460184,
+        "rust_binary": 12262432,
+        "rust": 10644994
+      },
+      {
+        "rattle_binary": 13811526,
+        "rust": 10390097,
+        "rattle": 20260445,
+        "rust_binary": 13418710
+      },
+      {
+        "rust": 10985341,
+        "rust_binary": 12690336,
+        "rattle_binary": 13850006,
+        "rattle": 19769759
+      },
+      {
+        "rust_binary": 12294932,
+        "rattle": 20322643,
+        "rust": 10363115,
+        "rattle_binary": 13413103
+      },
+      {
+        "rattle": 20300147,
+        "rattle_binary": 13694943,
+        "rust_binary": 13086088,
+        "rust": 10681899
+      },
+      {
+        "rattle_binary": 14214408,
+        "rust": 10603938,
+        "rattle": 20439782,
+        "rust_binary": 11878576
+      },
+      {
+        "rust": 10023365,
+        "rust_binary": 12623623,
+        "rattle_binary": 14208514,
+        "rattle": 19950139
+      },
+      {
+        "rust_binary": 11804344,
+        "rattle": 19923417,
+        "rust": 10058895,
+        "rattle_binary": 13814777
+      },
+      {
+        "rattle": 20485396,
+        "rattle_binary": 13816863,
+        "rust_binary": 11944019,
+        "rust": 9906204
+      },
+      {
+        "rattle_binary": 14072529,
+        "rust": 10133601,
+        "rattle": 21338396,
+        "rust_binary": 12736157
+      },
+      {
+        "rust": 10008484,
+        "rust_binary": 12659791,
+        "rattle_binary": 13248663,
+        "rattle": 20413510
+      },
+      {
+        "rust_binary": 11783948,
+        "rattle": 20162620,
+        "rust": 10795733,
+        "rattle_binary": 14880786
+      },
+      {
+        "rattle": 20504354,
+        "rattle_binary": 14385569,
+        "rust_binary": 13095542,
+        "rust": 10913373
+      }
+    ],
+    "warm_peak_kib": [
+      {
+        "rust": 31804,
+        "rust_binary": 31804,
+        "rattle_binary": 30024,
+        "rattle": 30024
+      },
+      {
+        "rust_binary": 31808,
+        "rattle": 30024,
+        "rust": 31804,
+        "rattle_binary": 30020
+      },
+      {
+        "rattle": 30024,
+        "rattle_binary": 30020,
+        "rust_binary": 31800,
+        "rust": 31804
+      },
+      {
+        "rattle_binary": 30024,
+        "rust": 31808,
+        "rattle": 30020,
+        "rust_binary": 31792
+      },
+      {
+        "rust": 31808,
+        "rust_binary": 31808,
+        "rattle_binary": 30024,
+        "rattle": 30028
+      },
+      {
+        "rust_binary": 31800,
+        "rattle": 30024,
+        "rust": 31808,
+        "rattle_binary": 30024
+      },
+      {
+        "rattle": 30028,
+        "rattle_binary": 30020,
+        "rust_binary": 31792,
+        "rust": 31800
+      },
+      {
+        "rattle_binary": 30020,
+        "rust": 31808,
+        "rattle": 30020,
+        "rust_binary": 31796
+      }
+    ],
+    "fresh": [
+      {
+        "rust": [
+          892239,
+          46537563,
+          10326582,
+          148864944,
+          31808
+        ],
+        "rust_binary": [
+          847210,
+          45440242,
+          11869745,
+          150455974,
+          31808
+        ],
+        "rattle_binary": [
+          427700,
+          39296806,
+          13432776,
+          116002366,
+          30024
+        ],
+        "rattle": [
+          437910,
+          39353590,
+          19770442,
+          122523749,
+          30016
+        ]
+      },
+      {
+        "rust_binary": [
+          927210,
+          44218177,
+          12351615,
+          148842284,
+          31804
+        ],
+        "rattle": [
+          452240,
+          41119225,
+          20473589,
+          125692439,
+          30020
+        ],
+        "rust": [
+          937007,
+          45120271,
+          11087093,
+          148751148,
+          31808
+        ],
+        "rattle_binary": [
+          455058,
+          39434209,
+          13888555,
+          118396509,
+          30016
+        ]
+      },
+      {
+        "rattle": [
+          448058,
+          40183758,
+          19830615,
+          122411855,
+          30024
+        ],
+        "rattle_binary": [
+          481308,
+          40643216,
+          13956148,
+          118806242,
+          30016
+        ],
+        "rust_binary": [
+          1022072,
+          44417543,
+          12275549,
+          153656338,
+          31808
+        ],
+        "rust": [
+          900817,
+          45050151,
+          10162377,
+          150321693,
+          31808
+        ]
+      },
+      {
+        "rattle_binary": [
+          447598,
+          40457155,
+          13404427,
+          116503284,
+          30028
+        ],
+        "rust": [
+          900045,
+          44404779,
+          9996978,
+          146246096,
+          31808
+        ],
+        "rattle": [
+          454517,
+          40264716,
+          20291674,
+          123180642,
+          30024
+        ],
+        "rust_binary": [
+          863765,
+          43783784,
+          12308125,
+          147651162,
+          31792
+        ]
+      },
+      {
+        "rust": [
+          866125,
+          45391729,
+          10271636,
+          145622719,
+          31812
+        ],
+        "rust_binary": [
+          873855,
+          49030577,
+          12417539,
+          150624908,
+          31792
+        ],
+        "rattle_binary": [
+          431258,
+          39806173,
+          13436267,
+          117692107,
+          30020
+        ],
+        "rattle": [
+          519295,
+          40686351,
+          19894751,
+          122846085,
+          30024
+        ]
+      },
+      {
+        "rust_binary": [
+          916472,
+          44363239,
+          12150376,
+          149865957,
+          31808
+        ],
+        "rattle": [
+          433046,
+          41262926,
+          19761031,
+          125683925,
+          30020
+        ],
+        "rust": [
+          1136619,
+          46792464,
+          9933374,
+          149112222,
+          31808
+        ],
+        "rattle_binary": [
+          422023,
+          40611693,
+          13247219,
+          118629826,
+          30024
+        ]
+      },
+      {
+        "rattle": [
+          429995,
+          40349963,
+          19655351,
+          122133801,
+          30024
+        ],
+        "rattle_binary": [
+          489769,
+          39278738,
+          13640024,
+          116204368,
+          30024
+        ],
+        "rust_binary": [
+          930339,
+          44894303,
+          11783834,
+          146816451,
+          31808
+        ],
+        "rust": [
+          958767,
+          47984746,
+          11084678,
+          151901003,
+          31812
+        ]
+      },
+      {
+        "rattle_binary": [
+          411414,
+          39217603,
+          13873016,
+          115655774,
+          30016
+        ],
+        "rust": [
+          875918,
+          44139185,
+          9917443,
+          144437059,
+          31812
+        ],
+        "rattle": [
+          437554,
+          39337650,
+          19827924,
+          123648361,
+          30024
+        ],
+        "rust_binary": [
+          894068,
+          45394983,
+          11995723,
+          147880641,
+          31812
+        ]
+      },
+      {
+        "rust": [
+          908712,
+          44558401,
+          9988484,
+          173550223,
+          31812
+        ],
+        "rust_binary": [
+          847797,
+          45293494,
+          12231164,
+          148444047,
+          31756
+        ],
+        "rattle_binary": [
+          459659,
+          40759094,
+          13160342,
+          116994819,
+          30024
+        ],
+        "rattle": [
+          436245,
+          40142890,
+          19839298,
+          133785780,
+          30020
+        ]
+      },
+      {
+        "rust_binary": [
+          910588,
+          44527515,
+          12530622,
+          150465260,
+          31804
+        ],
+        "rattle": [
+          426486,
+          41746527,
+          19709872,
+          124445223,
+          30024
+        ],
+        "rust": [
+          895875,
+          45037419,
+          10480769,
+          144523645,
+          31812
+        ],
+        "rattle_binary": [
+          431661,
+          39604739,
+          13691614,
+          116906097,
+          30024
+        ]
+      },
+      {
+        "rattle": [
+          475925,
+          39671091,
+          20300635,
+          122986421,
+          30024
+        ],
+        "rattle_binary": [
+          438657,
+          41114651,
+          13222168,
+          118651721,
+          30024
+        ],
+        "rust_binary": [
+          4285767,
+          46050243,
+          12597042,
+          149673742,
+          31804
+        ],
+        "rust": [
+          868123,
+          44997446,
+          9937431,
+          144707511,
+          31800
+        ]
+      },
+      {
+        "rattle_binary": [
+          439447,
+          38998107,
+          13704136,
+          114872284,
+          30028
+        ],
+        "rust": [
+          990674,
+          44466882,
+          10104763,
+          144825426,
+          31804
+        ],
+        "rattle": [
+          457979,
+          39440854,
+          19736951,
+          120979810,
+          30028
+        ],
+        "rust_binary": [
+          849738,
+          44330871,
+          11918306,
+          145839581,
+          31808
+        ]
+      }
+    ]
+  },
+  "node": "v24.24.0",
+  "rustc": "rustc 1.99.0-nightly (d453bdd8f 2026-08-14)",
+  "rust_build_ns": 805010396,
+  "rust_flags": [
+    "--edition=2021",
+    "-C",
+    "opt-level=3",
+    "-C",
+    "target-cpu=x86-64-v3"
+  ],
+  "compiler_sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "alternate_sha256": "4c31a4b53c0aead77fd009393bd02eff711232fbe0dc2aebe906c685ec5af78f",
+  "source_sha256": {
+    "progression/BUILD.bazel": "61863b1f2131174ebb675209b90e37acbe24e2910c994cf9cc63cb69d5bb95dd",
+    "progression/src/lib.rt": "605409041c776f51400c6e3548de906e1754cad3d9f63b68a67a9eaef5dbbec7",
+    "progression/specs/Lib.antt": "75e3f339702ae60520887aa4a32154142dc2f0069a370764e6414bc7f6ec5e62",
+    "progression/proofs/Lib.antt": "a121ccc175f4efa507f18b52c96ca055370b85032a97da1e16f390e094dcb2fe",
+    "progression/proofs/Invariants.antt": "7a78cdadb3968563c6461edf913c2ed9b7960c3027a966fac6593c0d0426f778",
+    "progression/replay/BUILD.bazel": "af7e296147f77874bb76dd1778631787c53b895011ce9d9618e77f2bb2688856",
+    "progression/replay/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+    "progression/replay/src/main.rt": "5bb2962c4eb759940fb41a95a24e39842f886db1781b1e1222c7c07ccd6e1195",
+    "progression/binary/lookup.rt": "63bbc905d1758c2eb49875417a627bcb10fc4483eac0881ad50d397b928d5cf9",
+    "progression/binary/Invariants.antt": "d75faef560c05b57880692ca67a800379335932959211c317551b2398c48ea85",
+    "progression/alternate.py": "7e7c67114174ef62e41fea4f320f78bef5089ae059f19387d6350a4489364148",
+    "progression/bench.rs": "b4abc22d7eb4f44168457100487558550370f8660d27879fa064b687a32ca985",
+    "progression/bench.mjs": "0071510d2099e43a017fa11a4150aeb988b2004a90c087868f31d88a48f08506",
+    "progression/game.mjs": "797b6d3d36153805e674a51ccc54d35fc540cb178d0b3489c54c5978548cad29",
+    "progression/benchmark.py": "3d65c17e7adf1ce39d6a7bfd7f4a3fdd1d5238e6697ba859f487671c4d571c13",
+    "inventory/pinned.mjs": "4a41da7a7e1195845edf314eaa45c7bf907fa154d3876c0b3595fbc7a11a5481",
+    "measure/compare.py": "f9aa3c8e309e336f6d6f00e82b21bc0b851bc018c13451781709ff390de2d36c",
+    "measure/matched.py": "6f87a35d18643c062519695ffa54a1bb638d3297da668330851aaf2a2e116d13",
+    "measure/mutations.py": "5fe7646a20efd9e548b45a5d9d95f79b4aba7312bf68f844e5c44ecd647ab666"
+  },
+  "panel": "search"
+}
