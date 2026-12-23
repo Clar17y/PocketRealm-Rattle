@@ -317,6 +317,9 @@ def build_data():
 
 
 class Evidence(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(check, "SOURCE_COUNT", len(check.SOURCES)))
+
     def test_binding(self):
         build, files = build_data()
         check.verify_build(build)

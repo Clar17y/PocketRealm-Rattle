@@ -159,6 +159,42 @@ def old_log(binary, assets):
             check("journey report", "Last journey" in ok(request(port, "/journey")), True)
 
 
+def direct_after_journey(binary, assets, original):
+    # Start with a genuine journey and a zeroed direct log. Also exercise a
+    # fully explored zone where an elite can leave an injury above 100 HP.
+    r = report(list(map(int, original.split()[1:])))
+    veteran = patch(original, {20:59655, 249:30000, 250:3, r+4:30000, r+5:3})
+    for initial, elite in ((original, False), (veteran, True)):
+        with fixture(initial) as save:
+            if elite:
+                with resume(binary, assets, save, NOW) as port:
+                    ok(request(port, EXPLORE, dict(rev=3, tier=4, turns=100)))
+                    x = read(save)
+                    # A Tough Great Boar is promoted to an elite after prefix
+                    # scaling. It takes one damage, then the hero escapes.
+                    check("elite record", x[222:225], [119, 120, NOW])
+                    check("wounded escape", (x[5], x[20]), (1, 1_255_737_340))
+                    check("abort at turn 11", x[report(x) + 2], 11)
+            with resume(binary, assets, save, NOW) as port:
+                before = read(save)
+                check("no direct hunt yet", before[237:249], [0] * 12)
+                form = dict(rev=before[0], mob=10 if elite else 1)
+                result = request(port, "/play/fight", form)
+                page = ok(result)
+                x = read(save)
+                check("one charge", (x[0], x[1]), (before[0] + 1, before[1] - 50))
+                check("journey retained", x[249:], before[249:])
+                check("direct inputs", x[237:239], [NOW, form["mob"]])
+                if elite:
+                    check("returned injury", x[244:246], [119, 311_754_382])
+                    check("new prefix and level", (x[239], x[243]), (0, 1))
+                    check("returning opponent", "Returning foe" in page, True)
+                    check("new maximum clears injury", x[222:225], [0, 0, 0])
+            with preserved(save), resume(binary, assets, save, NOW, ("/play/fight", form)) as port:
+                check("direct log reopens", request(port, "/encounter"), result)
+                check("journey still readable", "Last journey" in ok(request(port, "/journey")), True)
+
+
 def malformed(binary, assets, same, tour):
     x = list(map(int, same.split()[1:]))
     r = report(x)
@@ -191,10 +227,11 @@ if __name__ == "__main__":
         sys.exit("usage: journey_restart.py BINARY ASSET_DIR")
     binary, assets = (Path(v).resolve() for v in sys.argv[1:])
     same = race(binary, assets)
+    direct_after_journey(binary, assets, same)
     gathering(binary, assets, same)
     tour = abandoned(binary, assets)
     old_log(binary, assets)
     rejected = malformed(binary, assets, same, tour)
     print(canonical({"passed": ["duplicate", "lost_receipt", "separate_deposits", "decay",
                                 "removed_id", "craft_after_gather", "long_clocks", "saved_gear",
-                                "direct_log", "damaged_journals"], "rejected": rejected}))
+                                "direct_log", "hunt_after_journey", "returning_elite", "damaged_journals"], "rejected": rejected}))
