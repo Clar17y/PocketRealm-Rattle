@@ -347,3 +347,17 @@ fn malformed_snapshot_rejected_even_outside_selected_slot() {
         rejected(bad, NOW, "INVALID_STATE");
     }
 }
+
+#[test]
+fn respawn_clears_the_free_route_without_refilling_depleted_nodes() {
+    let first = travel(&new_field(NOW), NOW, 1, false).unwrap().field;
+    let mut town = gather(&first, NOW, 0, 120, false, false).unwrap().field;
+    town.zone = 0;
+    town.previous = super::NO_RETURN;
+    assert_eq!(travel(&town, NOW, 1, true), Err("IS_RECOVERING"));
+    let back = travel(&town, NOW + 1_000, 1, false).unwrap();
+    assert_eq!((back.spent, back.field.previous), (50, 0));
+    assert_eq!(back.field.nodes, town.nodes);
+    assert_eq!(back.field.discovered_at, NOW);
+    assert_eq!(travel(&back.field, NOW + 2_000, 0, false).unwrap().spent, 0);
+}

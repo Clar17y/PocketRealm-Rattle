@@ -37,6 +37,8 @@ small,legend {text-transform:uppercase; letter-spacing:.14em}
 .scene,.arena {display:flex; align-items:flex-end; background-size:cover; background-repeat:no-repeat; background-position:50% 43%; padding:clamp(20px,3.7vw,40px); text-shadow:0 2px 8px #000}
 .scene {background-image:linear-gradient(10deg,#100d09ee 0%,#100d0966 24%,transparent 56%),url(/town.webp); height:clamp(310px,33vw,436px); border-color:#967145}
 .scene.forest {height:clamp(196px,23vw,290px); background-image:linear-gradient(12deg,#0a130df5,transparent 72%),url(/forest.webp); border-color:#6b8152}
+.scene.hunt {height:clamp(140px,17vw,208px); padding:clamp(17px,3vw,32px)}
+.scene.hunt small {font-size:.74rem}
 .scene.workshop {height:clamp(164px,21vw,252px); background-image:linear-gradient(10deg,#150f08fa,transparent 78%),url(/workshop.webp)}
 .scene h1 {font-size:clamp(3.1rem,6vw,4.8rem); margin:0; letter-spacing:-.04em}
 .scene small,.arena small {color:#ffda89; font-size:.82rem}
@@ -118,6 +120,24 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .log summary {padding:14px 0; cursor:pointer; color:var(--accent)}
 .log summary span {float:right; font-size:.87rem; font-variant-numeric:tabular-nums; color:var(--ink)}
 .log p {margin:0 0 15px 18px; font-size:.9rem}
+.bestiary {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:14px; align-items:start}
+.bestiary article {display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px; padding:14px; background:linear-gradient(115deg,#27291e,#1c1a16)}
+.bestiary img,.opponent img,.drop img {image-rendering:pixelated; object-fit:contain}
+.bestiary img {width:62px; height:62px}
+.bestiary p,.bestiary summary {margin:4px 0 0; font-size:.86rem}
+.bestiary button {padding:9px 12px; margin:0 0 3px}
+.bestiary button span {display:block; font-size:.76rem; font-weight:500; margin-top:2px}
+.bestiary article>p,.bestiary details {grid-column:1/-1; border-top:1px solid var(--edge); margin:0; padding-top:9px}
+.bestiary summary {cursor:pointer; color:var(--accent); margin:0; padding:3px 0}
+.opponent,.drop,.continue {display:flex; align-items:center; gap:16px}
+.opponent {margin:14px 0; background:linear-gradient(105deg,#303520,#1b1915); border:1px solid var(--edge); border-radius:8px; padding:14px}
+.opponent img {width:clamp(68px,10vw,112px)}
+.opponent h1 {margin:0 0 6px; color:#ffe3a1}
+.opponent p {margin:4px 0 0; font-size:.9rem}
+.drop {gap:8px; margin-top:6px; color:var(--ink)}
+.drop img {width:32px; height:32px}
+.continue {flex-wrap:wrap; margin:16px 0 24px; row-gap:4px}
+.continue a:not(.primary) {padding:10px 0}
 footer.wrap {text-align:center; color:#a29887; padding:38px 0; font-size:.78rem}
 footer span {color:var(--accent); margin:0 7px}
 @media(max-width:960px) {
@@ -126,7 +146,7 @@ footer span {color:var(--accent); margin:0 7px}
   .stats {padding:18px}
   nav {gap:1rem}
 }
-@media(max-width:840px) {
+@media(max-width:920px) {
   .top {flex-direction:column; gap:7px; padding-top:12px}
   .wordmark {font-size:1.55rem}
   .wordmark img {width:38px; height:38px}
@@ -157,8 +177,15 @@ footer span {color:var(--accent); margin:0 7px}
   .detail {flex-basis:calc(100% - 56px)}
   .recipes .entry strong {margin-left:56px}
 }
+@media(max-width:620px) {
+  nav {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0; text-align:center}
+  nav a {height:auto; font-size:clamp(.8rem,3.8vw,.91rem)}
+}
 @media(max-width:560px) {
-  nav {flex-wrap:wrap; gap:0; text-align:center}
-  nav a {flex:1 0 22%; height:auto; white-space:nowrap}
+  .bestiary article {padding:12px; gap:8px}
+  .bestiary img {width:50px; height:50px}
+  .bestiary button {padding:9px}
+  .opponent {gap:10px; padding:10px}
+  .continue .primary {width:100%; text-align:center; margin-right:0}
   .journey,.journey+.ledger {margin-top:13px}
 }

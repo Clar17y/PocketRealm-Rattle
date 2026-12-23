@@ -1,0 +1,119 @@
+#![dialect(Rust)]
+
+use super::{Injury, drops, encounter, fp, quantity, saved, validate, won};
+
+const NOW: u64 = 1_700_000_000_000;
+const FIRST: u64 = 946_684_800_000;
+const EMPTY: Injury = Injury { hp: 0, maximum: 0, at: 0 };
+
+#[test]
+fn only_the_zero_sentinel_or_a_live_injury_is_valid() {
+    assert_eq!(validate(&EMPTY, NOW), Ok(()));
+    assert_eq!(validate(&saved(1, 2, FIRST), FIRST), Ok(()));
+    assert_eq!(validate(&saved(99, 100, NOW), NOW), Ok(()));
+    for record in [
+        Injury { hp: 0, maximum: 0, at: NOW },
+        Injury { hp: 0, maximum: 12, at: NOW },
+        Injury { hp: 12, maximum: 12, at: NOW },
+        Injury { hp: 13, maximum: 12, at: NOW },
+        Injury { hp: 1, maximum: 101, at: NOW },
+    ] {
+        assert_eq!(validate(&record, NOW), Err("INVALID_STATE"));
+        assert_eq!(encounter(record, NOW, 42), Err("INVALID_STATE"));
+    }
+    for at in [0, FIRST - 1, NOW + 1] {
+        let record = saved(1, 12, at);
+        assert_eq!(validate(&record, NOW), Err("CLOCK_RANGE"));
+        assert_eq!(encounter(record, NOW, 42), Err("CLOCK_RANGE"));
+    }
+}
+
+#[test]
+fn absent_and_healed_enemies_leave_the_stream_untouched() {
+    assert_eq!(encounter(EMPTY, NOW, 42), Ok((EMPTY, 0, 42)));
+    let s = saved(11, 12, NOW);
+    assert_eq!(encounter(s, NOW + 59_999, 0), Ok((s, 11, 1_013_904_223)));
+    assert_eq!(encounter(s, NOW + 60_000, 0), Ok((EMPTY, 0, 0)));
+    let ancient = saved(1, 100, FIRST);
+    assert_eq!(encounter(ancient, NOW, 42), Ok((EMPTY, 0, 42)));
+    assert_eq!(encounter(ancient, u64::MAX, 42), Ok((EMPTY, 0, 42)));
+}
+
+#[test]
+fn regeneration_uses_the_original_clock_on_every_read() {
+    let s = saved(10, 45, NOW);
+    // The minimum point does not recur each minute. The second point
+    // arrives at the first millisecond past 2 * 6_000_000 / 45.
+    for (ms, hp) in [(0, 10), (59_999, 10), (60_000, 11), (266_666, 11), (266_667, 12)] {
+        assert_eq!(encounter(s, NOW + ms, 0), Ok((s, hp, 1_013_904_223)));
+    }
+    assert_eq!(encounter(s, NOW + 266_667, 1_000), Ok((s, 0, 2_678_429_223)));
+}
+
+#[test]
+fn inclusive_return_and_strict_loot_split_at_the_same_threshold() {
+    // Exactly 0.30 is between stream words, so test the kernel tie directly.
+    let tie = fp(3) / fp(10);
+    assert_eq!(escape::encounter(1, 7, 12, NOW, NOW, tie).returned, 7);
+    assert_eq!(won(30, tie), 0);
+    let s = saved(7, 12, NOW);
+    assert_eq!(encounter(s, NOW, 1_079_363_809), Ok((s, 7, 1_288_490_188)));
+    assert_eq!(encounter(s, NOW, 1_060_512_166), Ok((s, 0, 1_288_490_189)));
+}
+
+#[test]
+fn a_new_prefix_can_replace_or_clear_the_old_injury() {
+    let old = saved(13, 15, NOW);
+    let (stored, hp, _) = encounter(old, NOW + 60_000, 0).unwrap();
+    assert_eq!(stored, Injury { hp: 13, maximum: 15, at: NOW });
+    assert_eq!(hp, 14);
+    let later = NOW + 60_000;
+    assert_eq!(saved(hp, 12, later), EMPTY);
+    assert_eq!(saved(12, 12, later), EMPTY);
+    assert_eq!(saved(0, 12, later), EMPTY);
+    assert_eq!(saved(9, 12, later), Injury { hp: 9, maximum: 12, at: later });
+}
+
+#[test]
+fn all_seeded_rows_can_win_their_upper_endpoint_in_order() {
+    for (mob, seed, stacks, draws, after) in [
+        (0, 40, [2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0], 6, 2_277_372_782),
+        (1, 2, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4, 3_186_434_646),
+        (2, 52, [3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 6, 2_159_391_770),
+        (3, 8_263, [5, 3, 0, 0, 0, 4, 0, 0, 1, 0, 0, 1], 10, 1_197_006_297),
+        (4, 50, [0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0], 4, 2_227_735_942),
+        (5, 15, [0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0], 4, 958_260_403),
+        (6, 50, [0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 1], 4, 2_227_735_942),
+        (7, 3_050, [0, 0, 6, 0, 0, 0, 0, 2, 0, 0, 1, 1], 8, 3_893_684_434),
+        (8, 31, [0, 0, 0, 1, 2, 0, 2, 0, 0, 0, 0, 0], 6, 3_439_600_365),
+        (9, 52, [0, 0, 0, 2, 3, 2, 0, 0, 0, 0, 0, 0], 6, 2_159_391_770),
+        (10, 2_354, [0, 0, 0, 3, 4, 3, 0, 0, 0, 1, 0, 1], 10, 3_502_766_428),
+    ] {
+        let mut word = seed;
+        for _ in 0..draws { word = wilds::next(word); }
+        assert_eq!(word, after);
+        assert_eq!(drops(mob, seed), Ok((stacks, after)));
+    }
+    assert_eq!(drops(11, 0), Err("INVALID_MOB"));
+    assert_eq!(drops(u32::MAX, 0), Err("INVALID_MOB"));
+}
+
+#[test]
+fn misses_skip_quantity_but_singleton_hits_consume_it() {
+    // Field Mouse tail chance is exactly 1/2. The next lower word wins.
+    assert_eq!(drops(1, 2_782_269_413), Ok(([0; 12], 3_161_387_871)));
+    assert_eq!(drops(1, 2_801_121_056), Ok(([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2_954_349_705)));
+    assert_eq!(drops(1, 1_001), Ok(([0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 912_742_278)));
+    // Rat King wins tail and pelt, misses copper, wins a potion and misses the ruby.
+    assert_eq!(drops(3, 12_345), Ok(([3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 2_355_140_353)));
+}
+
+#[test]
+fn inclusive_quantity_bins_use_the_full_word() {
+    assert_eq!(quantity(1, 1, wilds::draw(u32::MAX)), 1);
+    assert_eq!(quantity(3, 6, wilds::draw(0)), 3);
+    assert_eq!(quantity(3, 6, wilds::draw(1_073_741_824)), 4);
+    assert_eq!(quantity(3, 6, wilds::draw(u32::MAX)), 6);
+    assert_eq!(quantity(2, 4, wilds::draw(1_431_655_765)), 2);
+    assert_eq!(quantity(2, 4, wilds::draw(1_431_655_766)), 3);
+}

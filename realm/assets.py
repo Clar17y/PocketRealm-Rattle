@@ -11,6 +11,11 @@ REVISION = "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31"
 IMAGES = {
     "town": "zones/zone_millbrook",
     "forest": "zones/zone_forest_edge",
+    **{name: f"monsters/monster_{name}-pixelated-128" for name in (
+        "field_mouse", "giant_rat", "rat_king", "web_spinner", "venomous_spider",
+        "brood_mother", "wild_boar", "tusked_boar", "great_boar")},
+    **{name: f"resources/resource_{name}-pixelated-128" for name in (
+        "rat_tail", "rat_pelt", "spider_silk", "boar_hide", "boar_tusk")},
     **{name: f"resources/resource_{name}-pixelated-128" for name in (
         "copper_ore", "oak_log", "forest_sage", "rough_ruby", "tree_resin", "raw_amber")},
     **{name: f"skills/skill_{name}-pixelated-128" for name in ("mining", "woodcutting", "foraging")},

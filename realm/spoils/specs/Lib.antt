@@ -1,0 +1,10 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleIeee.Arithmetic use mul
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.rolls.specs as R
+
+-- On unit draws the unsigned conversion floors the nonnegative product.
+abbrev pub quantity : ℕ → ℕ → Float → ℕ
+quantity low high draw =
+    low + float_as_unsigned 32 (mul binary64 draw (R.fp (high - low + 1)))

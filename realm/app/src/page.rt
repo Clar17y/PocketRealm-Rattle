@@ -11,8 +11,8 @@ fn start(title: &str, tab: &str) -> String {
 <link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
 <a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>
 <nav aria-label="Game">"#, title);
-    for (path, label) in [("/", "Location"), ("/inventory", "Inventory"), ("/workshop", "Workshop"), ("/skills", "Skills"),
-                          ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
+    for (path, label) in [("/", "Location"), ("/hunt", "Hunt"), ("/inventory", "Inventory"), ("/workshop", "Workshop"),
+                          ("/skills", "Skills"), ("/rest", "Rest"), ("/training", "Training"), ("/log", "Battle log")] {
         let active = if tab == path { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, path, active, label);
     }
@@ -55,12 +55,22 @@ fn goods(index: u32) -> (&'static str, &'static str) {
     }
 }
 
+// The first five drops have their own stacks. The others share the pack
+// with gathered materials and brewed potions.
+fn drop_item(index: u32) -> (&'static str, &'static str) {
+    match index {
+        0 => ("rat_tail", "Rat Tail"), 1 => ("rat_pelt", "Rat Pelt"), 2 => ("spider_silk", "Spider Silk"),
+        3 => ("boar_hide", "Boar Hide"), 4 => ("boar_tusk", "Boar Tusk"),
+        5..=10 => item(index - 5), _ => goods(2),
+    }
+}
+
 fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
     let tier = if v.cap == 95_040 { "Champion" } else { "Free" };
     let _ = write!(out, r#"<aside class="panel stats"><div class="row"><h2>Adventurer</h2><a href="{}">Refresh</a></div>
 <div class="bank"><img src="/turn.webp" alt=""><div><small>Turns · {}</small><strong>{} <span>/ {}</span></strong></div></div>"#,
         path, tier, amount(v.turns), amount(v.cap));
-    for (icon, label, value, max) in [("hp","Health",v.hp,125), ("stamina","Stamina",v.stamina,103), ("mana","Mana",v.mana,53)] {
+    for (icon, label, value, max) in [("hp","Health",v.hp,125), ("stamina","Stamina",v.stamina,v.max_stamina), ("mana","Mana",v.mana,53)] {
         let _ = write!(out, r#"<div class="pool {}"><div class="row"><span><img src="/{}.webp" alt="">{}</span>
 <b>{} <span>/ {}</span></b></div><div class="track"><i style="width:{}%"></i></div></div>"#,
             icon, icon, label, value, max, value * 100 / max);
@@ -71,7 +81,7 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
 
 fn travel(out: &mut String, g: &Game, destination: u32) {
     let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
-    let hint = if destination == 0 { "Craft, sell items and train" } else { "Gather ore, logs and sage" };
+    let hint = if destination == 0 { "Craft, sell items and train" } else { "Hunt or gather ore, logs and sage" };
     let _ = write!(out, r#"<div class="panel journey"><img src="/explore.webp" alt="">
 <div><small>Travel · {}</small><h2>{}</h2><p>{}</p></div>"#, cost, location(destination), hint);
     if g.hero.recovery > 0 {
@@ -102,6 +112,8 @@ fn town(out: &mut String, game: &Game) {
 
 fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(r#"<section><div class="scene forest"><div><small>Wilderness</small><h1>Forest Edge</h1></div></div>"#);
+    out.push_str(r#"<div class="choices"><a class="wide" href="/hunt"><img alt="" src="/rat.webp">
+<div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a></div>"#);
     travel(out, g, 0);
     let _ = write!(out, r#"<div class="panel ledger"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
@@ -213,22 +225,34 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop) {
     if shop.stock.iter().all(|n| *n == 0) {
         out.push_str(r#"<p>Refine materials or brew potions at the <a href="/workshop">Workshop</a>.</p>"#);
     }
-    stacks(out, g, v, &shop.stock, true);
+    stacks(out, g, v, &shop.stock, Stock::Goods);
     out.push_str("<h2>Materials</h2>");
     if g.field.stock.iter().all(|n| *n == 0) {
         out.push_str(r#"<p>Visit <a href="/">Forest Edge</a> to gather materials.</p>"#);
     }
-    stacks(out, g, v, &g.field.stock, false);
+    stacks(out, g, v, &g.field.stock, Stock::Materials);
+    out.push_str("<h2>Hunting loot</h2>");
+    let loot = g.hunt.map(|h| h.stock).unwrap_or([0; 5]);
+    if loot.iter().all(|n| *n == 0) {
+        out.push_str(r#"<p><a href="/hunt">Hunt at Forest Edge</a> for tails, pelts, silk, hides and tusks.</p>"#);
+    }
+    stacks(out, g, v, &loot, Stock::Loot);
     out.push_str("</section>");
 }
 
-fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], crafted: bool) {
-    let path = if crafted { "/play/sell-goods" } else { "/play/sell" };
+#[derive(Clone, Copy)]
+enum Stock { Goods, Materials, Loot }
+
+fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
+    let crafted = matches!(kind, Stock::Goods);
     for (i, &count) in stock.iter().enumerate() {
         if count == 0 { continue; }
         let index = i as u32;
-        let (icon, name) = if crafted { goods(index) } else { item(index) };
-        let price = if crafted { workshop::price(index) } else { 1 };
+        let ((icon, name), price, path) = match kind {
+            Stock::Goods => (goods(index), workshop::price(index), "/play/sell-goods"),
+            Stock::Materials => (item(index), 1, "/play/sell"),
+            Stock::Loot => (drop_item(index), 1, "/play/sell-loot"),
+        };
         let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp">
 <div class="detail"><h3>{}</h3><p>{} in pack · {} gold each</p>"#, icon, name, amount(count as u64), price);
         if crafted && index == 2 && g.version != u32::MAX {
@@ -267,10 +291,16 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     for index in 0..5 {
         let s = if index < 3 { f.skills[index as usize] } else { shop.skills[(index - 3) as usize] };
         let (icon, name) = skill(index);
-        let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
-<p>{} XP · {} skill point{}</p></div></div>"#, icon, name, field::level(s.xp), amount(s.xp as u64), amount(s.points as u64), if s.points == 1 { "" } else { "s" });
+        skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
     }
+    let (xp, points) = g.hunt.map(|h| (h.melee.xp, h.melee.points)).unwrap_or((0, 0));
+    skill_row(out, "sword", "Melee", g.hero.melee, xp, points);
     out.push_str("</section>");
+}
+
+fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, points: u32) {
+    let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
+<p>{} XP · {} skill point{}</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64), if points == 1 { "" } else { "s" });
 }
 
 fn rest(out: &mut String, g: &Game, v: &View) {
@@ -279,7 +309,7 @@ fn rest(out: &mut String, g: &Game, v: &View) {
         let _ = write!(out, r#"<h1>Recovery</h1><p>You were knocked out. Recover to return with 31 of 125 health. Your other resources keep regenerating.</p>
 <form action="/play/recover" method="post"><input type="hidden" name="rev" value="{}">
 <button>Recover for {} turns</button></form>"#, g.version, g.hero.recovery);
-    } else if v.hp == 125 && v.mana == 53 && v.stamina == 103 {
+    } else if v.hp == 125 && v.mana == 53 && v.stamina == v.max_stamina {
         out.push_str(r#"<h1>Fully rested</h1><p>All three resources are full.</p>"#);
         if g.field.zone == 0 {
             out.push_str(r#"<a class="primary" href="/training">Visit the training grounds</a>"#);
@@ -294,6 +324,97 @@ fn rest(out: &mut String, g: &Game, v: &View) {
 <button>Rest at camp</button></form>"#, g.version);
     }
     out.push_str("</section>");
+}
+
+// Field encounters use the Forest Edge seed order, separate from training.
+fn creature(code: u32) -> (&'static str, &'static str, u32) {
+    match code {
+        0 => ("rat", "Forest Rat", 12),
+        1 => ("field_mouse", "Field Mouse", 8),
+        2 => ("giant_rat", "Giant Rat", 22),
+        3 => ("rat_king", "Rat King", 40),
+        4 => ("spider", "Forest Spider", 10),
+        5 => ("web_spinner", "Web Spinner", 14),
+        6 => ("venomous_spider", "Venomous Spider", 20),
+        7 => ("brood_mother", "Brood Mother", 45),
+        8 => ("wild_boar", "Wild Boar", 20),
+        9 => ("tusked_boar", "Tusked Boar", 30),
+        _ => ("great_boar", "Great Boar", 50),
+    }
+}
+
+fn variant(code: u32) -> &'static str {
+    match code {
+        1 => "Weak", 2 => "Frail", 3 => "Tough", 4 => "Gigantic", 5 => "Swift",
+        6 => "Ferocious", 7 => "Shaman", 8 => "Venomous", 9 => "Ancient", 10 => "Spectral",
+        _ => "Normal",
+    }
+}
+
+fn sightings(out: &mut String, g: &Game, mob: u32) {
+    if let Some(hunt) = &g.hunt {
+        let entry = &hunt.entries[mob as usize];
+        if entry.seen != 0 {
+            let mut total = 0u64;
+            for &kills in entry.kills.iter() { total += kills as u64; }
+            let _ = write!(out, "<details><summary>Previous encounters · {} kill{}</summary>",
+                amount(total), if total == 1 { "" } else { "s" });
+            for (i, &kills) in entry.kills.iter().enumerate() {
+                if entry.seen & (1u32 << i) != 0 {
+                    let _ = write!(out, "<p>{} · {} kill{}</p>", variant(i as u32),
+                        amount(kills as u64), if kills == 1 { "" } else { "s" });
+                }
+            }
+            if entry.injury.hp != 0 {
+                let _ = write!(out, "<p>Last wounded at {} / {} HP. It may heal before you meet again.</p>",
+                    entry.injury.hp, entry.injury.maximum);
+            }
+            out.push_str("</details>");
+            return;
+        }
+    }
+    out.push_str("<p>Not yet encountered · 0 kills</p>");
+}
+
+fn hunt(out: &mut String, g: &Game, v: &View) {
+    out.push_str(r#"<section><div class="scene forest hunt"><div><small>Forest Edge · 50 turns per fight</small><h1>Hunt</h1></div></div>"#);
+    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/encounter">Last encounter ›</a></div>"#,
+        location(g.field.zone));
+    let locked = if g.version == u32::MAX {
+        "This save has reached its limit for changes."
+    } else if g.hero.recovery > 0 {
+        r#"You were knocked out. <a href="/rest">Recover at camp</a> before hunting."#
+    } else if g.field.zone != 1 {
+        r#"You’re in Millbrook. <a href="/">Travel to Forest Edge</a> to hunt."#
+    } else if v.hp == 0 {
+        r#"<a href="/rest">Rest at camp</a> to restore health before hunting."#
+    } else if v.turns < 50 {
+        r#"You need 50 turns to fight. Wait for turns to refill, then <a href="/hunt">check again</a>."#
+    } else {
+        ""
+    };
+    if !locked.is_empty() {
+        let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
+    } else {
+        let _ = write!(out, r#"<p><b>{} HP · {} stamina · {} turns</b> · <a href="/rest">Rest at camp</a><br>
+You’ll use Light Attack and defend when tired. Defeat costs gold and can send you back to Millbrook.</p>"#,
+            v.hp, v.stamina, amount(v.turns));
+    }
+    out.push_str(r#"<h2>Bestiary</h2><p>These are base stats. A creature’s traits can change its health, attacks and rewards.</p>
+<div class="bestiary">"#);
+    for mob in 0..11 {
+        let (icon, name, hp) = creature(mob);
+        let _ = write!(out, r#"<article class="panel"><img alt="" src="/{}.webp">
+<div><h3>{}</h3><p>Level {} · {} base HP</p></div>"#, icon, name, wilds::mob_level(mob), hp);
+        if locked.is_empty() {
+            let _ = write!(out, r#"<form method="post" action="/play/fight">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="mob" value="{}">
+<button aria-label="Fight {} for 50 turns">Fight<span>50 turns</span></button></form>"#, g.version, mob, name);
+        }
+        sightings(out, g, mob);
+        out.push_str("</article>");
+    }
+    out.push_str("</div></section>");
 }
 
 fn mob_name(code: u32) -> &'static str {
@@ -370,9 +491,88 @@ fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     Ok(())
 }
 
+fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
+    out.push_str(r#"<section class="panel content"><small>Forest Edge · Last encounter</small>"#);
+    let last = match &g.hunt {
+        Some(h) => &h.last,
+        None => {
+            out.push_str(r#"<h1>No encounters yet</h1><p>Fight a creature at Forest Edge to record your first hunt here.</p>
+<a class="primary" href="/hunt">View bestiary</a> <a href="/log">Training log</a></section>"#);
+            return Ok(());
+        }
+    };
+    let fight = last.fight()?;
+    let (icon, name, _) = creature(last.mob);
+    let result = match fight.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" };
+    let first = if fight.first == 1 { "You" } else { name };
+    let start_hp = if last.enemy == 0 { fight.maximum } else { last.enemy };
+    let mut dealt = 0;
+    let mut taken = 0;
+    for row in fight.log.iter() {
+        dealt += row.player;
+        taken += row.mob;
+    }
+    let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1>
+<h2>{}</h2><p>{} · Level {}{}</p></div></div>
+<p>{} round{} · {} acted first · Spent 50 turns<br>{} damage dealt · {} damage taken</p>"#,
+        icon, result, name, variant(last.prefix), wilds::mob_level(last.mob),
+        if last.enemy != 0 { " · Returning foe" } else { "" },
+        fight.rounds, if fight.rounds == 1 { "" } else { "s" }, first, dealt, taken);
+    match fight.outcome {
+        1 => {
+            let rewards = last.rewards(&fight)?;
+            let _ = write!(out, r#"<div class="notice">+{} Melee XP · +{} character XP"#,
+                last.skill_xp, last.character_xp);
+            if rewards.iter().all(|n| *n == 0) { out.push_str("<br>No items dropped."); }
+            for (i, &qty) in rewards.iter().enumerate() {
+                if qty == 0 { continue; }
+                let (art, label) = drop_item(i as u32);
+                let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp">{} × {}</div>"#, art, qty, label);
+            }
+            out.push_str("</div>");
+        }
+        2 => {
+            let escape = last.flight(&fight);
+            let how = match escape.outcome { 0 => "Knocked out", 1 => "Wounded escape", _ => "Clean escape" };
+            let _ = write!(out, "<p><b>{} · {} HP</b><br>Lost {} gold · {} gold remaining. No rewards.</p>",
+                how, escape.hp, amount(escape.lost as u64), amount(escape.remaining as u64));
+            if escape.outcome == 0 {
+                let _ = write!(out, r#"<p class="notice">You returned to Millbrook. Recovery at camp costs {} turns.</p>"#, escape.cost);
+            }
+        }
+        _ => out.push_str("<p>Time ran out. No rewards. Your health, stamina and mana stayed unchanged.</p>"),
+    }
+    out.push_str(r#"<div class="continue">"#);
+    if fight.outcome == 2 {
+        out.push_str(r#"<a class="primary" href="/rest">Visit camp</a><a href="/hunt">Back to hunt</a>"#);
+    } else {
+        out.push_str(r#"<a class="primary" href="/hunt">Back to hunt</a><a href="/rest">Visit camp</a>"#);
+    }
+    out.push_str(r#"<a href="/inventory">Inventory</a></div>"#);
+    let _ = write!(out, r#"<h2>Combat summary</h2><p>Start → end of combat · Melee level {}<br>
+Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</p>
+<h2>Round history</h2><div class="log">"#, last.level, last.hp, fight.hp, start_hp, fight.enemy,
+        last.stamina, fight.stamina, last.mana, fight.mana);
+    for (i, row) in fight.log.iter().enumerate() {
+        let player = if row.defend == 1 { "Defend" } else { "Light Attack" };
+        let enemy = if row.spell == 1 { "Spell" } else { "Attack" };
+        // Both actions are chosen even if the second actor falls before striking.
+        let player_skip = if fight.first == 0 && row.hp == 0 { " (skipped)" } else { "" };
+        let enemy_skip = if fight.first == 1 && row.enemy == 0 { " (skipped)" } else { "" };
+        let _ = write!(out, r#"<details><summary>Round {} <span>{} HP · {} HP</span></summary>
+<p><b>You</b> · {}{} · {} damage<br>{} HP · {} stamina · {} mana</p>
+<p><b>{}</b> · {}{} · {} damage<br>{} HP</p></details>"#, i + 1, row.hp, row.enemy,
+            player, player_skip, row.player, row.hp, row.stamina, row.mana, name, enemy, enemy_skip, row.mob, row.enemy);
+    }
+    out.push_str(r#"</div><a href="/hunt">‹ Back to hunt</a></section>"#);
+    Ok(())
+}
+
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
-        Receipt::Rest(0) | Receipt::Training => return,
+        Receipt::Rest(0) | Receipt::Training | Receipt::Encounter => return,
+        Receipt::LootSale(index, qty, earned) => format!("Sold {} × {} · +{} gold",
+            amount(qty as u64), drop_item(index).1, amount(earned as u64)),
         Receipt::Rest(cost) => format!("Spent {} turns · {} remaining", cost, amount(v.turns)),
         Receipt::Travel(0) => format!("Arrived at {} · Free travel", location(g.field.zone)),
         Receipt::Travel(cost) => format!("Arrived at {} · Spent {} turns · {} remaining",
@@ -416,10 +616,11 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let local = saved.projected(time)?;
     let g = &local;
     let title = match path {
+        "/hunt" => "Hunt", "/encounter" => "Last encounter",
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => location(g.field.zone),
     };
-    let mut out = start(title, path);
+    let mut out = start(title, if path == "/encounter" { "/hunt" } else { path });
     let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
@@ -434,6 +635,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/rest" => rest(&mut out, g, &v),
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
+        "/hunt" => hunt(&mut out, g, &v),
+        "/encounter" => encounter(&mut out, g)?,
         _ => return Err("NOT_FOUND"),
     }
     stats(&mut out, g, &v, path);
@@ -451,7 +654,8 @@ pub fn error(code: &str) -> String {
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
         "NOT_RECOVERING" => "You are already on your feet.",
         "NOT_IN_TOWN" => "Return to Millbrook to train or sell items.",
-        "WRONG_ZONE" => "Travel to Forest Edge to gather resources.",
+        "WRONG_ZONE" => "Travel to Forest Edge to hunt or gather resources.",
+        "INVALID_MOB" => "Choose a creature from the Forest Edge bestiary.",
         "INVALID_ZONE" => "Choose a destination from your current location.",
         "ALREADY_IN_ZONE" => "You are already at that destination.",
         "INVALID_NODE" => "Choose a known resource at Forest Edge.",

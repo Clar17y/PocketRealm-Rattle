@@ -1,0 +1,121 @@
+"""Compare fixed-clock direct encounters with the pinned route's PR4 projection.
+
+The native process owns HTTP, revisions, save migration and atomic publication.
+Only the oracle supplies game state and combat observations.
+"""
+
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from compare import ROOT, canonical, check, request, server
+from lifecycle import fixture, ok, preserved, reject
+from work_compare import encode as workshop_save
+
+
+def encode(state):
+    if "last" not in state:
+        return workshop_save(state, "PR3" if "goods" in state else "PR2")
+    base = workshop_save(state, "PR3").removeprefix(b"PR3 ").removesuffix(b"\n")
+    check("workshop fields", len(base.split()), 63)
+    fields = [state["melee"][k] for k in ("xp", "window", "reset_at", "points")]
+    check("extra stacks", len(state["extra"]), 5)
+    fields.extend(state["extra"])
+    check("species", len(state["records"]), 11)
+    for row in state["records"]:
+        fields.extend(row[k] for k in ("hp", "maximum", "damaged_at", "mask"))
+        check("prefix counters", len(row["kills"]), 11)
+        fields.extend(row["kills"])
+    check("last encounter", len(state["last"]), 12)
+    fields.extend(state["last"])
+    check("PR4 fields", 63 + len(fields), 249)
+    if any(type(value) is not int or value < 0 for value in fields):
+        raise ValueError("expected unsigned decimal encounter fields")
+    return b"PR4 " + base + b" " + " ".join(map(str, fields)).encode("ascii") + b"\n"
+
+
+def compare_bytes(actual, expected):
+    if actual == expected:
+        return
+    for i, (got, want) in enumerate(zip(actual.split(), expected.split())):
+        if got != want:
+            check("format" if i == 0 else f"field {i - 1}", got, want)
+    check("save bytes", actual, expected)
+
+
+def replay(binary, assets, epoch, game, digest, accepted, refused, outcomes):
+    rev = game["initial"]["rev"]
+    expected = encode(game["initial"])
+    with fixture(expected) as save, server(binary, assets, save.parent, epoch) as port:
+        compare_bytes(save.read_bytes(), expected)
+        with preserved(save):
+            ok(request(port, "/hunt"))
+        for index, step in enumerate(game["steps"], 1):
+            action, form, code = step["action"], step["form"], step["code"]
+            path = "/play/" + action
+            try:
+                check("submitted revision", form["rev"], rev - int(code == "STALE_FORM"))
+                projected = encode(step["stored"])
+                if code:
+                    compare_bytes(projected, expected)
+                    reject(port, save, path, form, step["status"], code)
+                    refused[code] += 1
+                else:
+                    check("accepted status", step["status"], 200)
+                    page = ok(request(port, path, form))
+                    rev += 1
+                    check("receipt revision", re.findall(r"\bSave ([0-9]+)\b", page), [str(rev)])
+                    expected = projected
+                    check("published PR4", expected.startswith(b"PR4 "), True)
+                    accepted[action] += 1
+                    if action == "fight":
+                        result = step["result"]
+                        outcomes[result["flee"] or result["outcome"]] += 1
+                        with preserved(save):
+                            ok(request(port, "/encounter"))
+                check("projected revision", step["stored"]["rev"], rev)
+                actual = save.read_bytes()
+                compare_bytes(actual, expected)
+                digest.update((code or action).encode("ascii"))
+                digest.update(actual)
+            except (AssertionError, OSError, ValueError) as error:
+                raise AssertionError(
+                    f"{game['group']} step {index} {action} {form} ({code or 'success'}) {error}"
+                ) from error
+
+
+def compare(binary, assets):
+    raw = subprocess.run(
+        ["node", "realm/checks/hunt-reference.mjs"], cwd=ROOT, check=True,
+        env={"PATH": os.environ["PATH"]}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, timeout=60,
+    ).stdout
+    oracle = json.loads(raw)
+    accepted, refused, outcomes = Counter(), Counter(), Counter()
+    digest = sha256()
+    for game in oracle["games"]:
+        replay(binary, assets, oracle["epoch"], game, digest, accepted, refused, outcomes)
+    summary = {
+        "games": len(oracle["games"]), "submissions": sum(accepted.values()) + sum(refused.values()),
+        "accepted": accepted, "refused": refused, "outcomes": outcomes,
+    }
+    check("case summary", summary, oracle["summary"])
+    check("minimum fights", accepted["fight"] >= 120, True)
+    check("outcomes", set(outcomes), {"victory", "draw", "knockout", "wounded_escape", "clean_escape"})
+    check("refusals", set(refused), {"STALE_FORM", "INVALID_MOB", "INSUFFICIENT_TURNS",
+                                     "IS_RECOVERING", "WRONG_ZONE", "STOCK_LIMIT"})
+    return {
+        "revision": oracle["revision"], **summary,
+        "oracle_sha256": sha256(raw.strip()).hexdigest(), "replay_sha256": digest.hexdigest(),
+    }
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: hunt_compare.py BINARY ASSET_DIR")
+    print(canonical(compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())))

@@ -1,0 +1,798 @@
+{
+  "binary_sha256": "90128161eec842c05d978be085a80b6946c725b978aa64fb10237491c9edf4ef",
+  "warmups": 4,
+  "processes": [
+    {
+      "process": 1,
+      "ready_ns": 764161,
+      "first_hunt_ns": 2096683,
+      "peak_kib": 720,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3280529,
+          "replay": 283578
+        },
+        {
+          "cycle": 6,
+          "fight": 3310384,
+          "replay": 503485
+        },
+        {
+          "cycle": 7,
+          "fight": 3206080,
+          "replay": 280438
+        },
+        {
+          "cycle": 8,
+          "fight": 3235150,
+          "replay": 306488
+        },
+        {
+          "cycle": 9,
+          "fight": 3167510,
+          "replay": 284698
+        },
+        {
+          "cycle": 10,
+          "fight": 3340352,
+          "replay": 280418
+        },
+        {
+          "cycle": 11,
+          "fight": 3221930,
+          "replay": 248119
+        },
+        {
+          "cycle": 12,
+          "fight": 3239873,
+          "replay": 286134
+        },
+        {
+          "cycle": 13,
+          "fight": 3361545,
+          "replay": 359048
+        },
+        {
+          "cycle": 14,
+          "fight": 3326829,
+          "replay": 275878
+        },
+        {
+          "cycle": 15,
+          "fight": 3395043,
+          "replay": 375642
+        },
+        {
+          "cycle": 16,
+          "fight": 3062515,
+          "replay": 317927
+        },
+        {
+          "cycle": 17,
+          "fight": 3344269,
+          "replay": 324728
+        },
+        {
+          "cycle": 18,
+          "fight": 3130885,
+          "replay": 275748
+        },
+        {
+          "cycle": 19,
+          "fight": 3245349,
+          "replay": 394898
+        },
+        {
+          "cycle": 20,
+          "fight": 3191090,
+          "replay": 305448
+        }
+      ]
+    },
+    {
+      "process": 2,
+      "ready_ns": 544117,
+      "first_hunt_ns": 882175,
+      "peak_kib": 728,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3108991,
+          "replay": 312168
+        },
+        {
+          "cycle": 6,
+          "fight": 3134660,
+          "replay": 342997
+        },
+        {
+          "cycle": 7,
+          "fight": 3109600,
+          "replay": 279408
+        },
+        {
+          "cycle": 8,
+          "fight": 3168085,
+          "replay": 351767
+        },
+        {
+          "cycle": 9,
+          "fight": 3246159,
+          "replay": 293943
+        },
+        {
+          "cycle": 10,
+          "fight": 3324745,
+          "replay": 296358
+        },
+        {
+          "cycle": 11,
+          "fight": 3325739,
+          "replay": 289698
+        },
+        {
+          "cycle": 12,
+          "fight": 3162490,
+          "replay": 258788
+        },
+        {
+          "cycle": 13,
+          "fight": 3178900,
+          "replay": 296959
+        },
+        {
+          "cycle": 14,
+          "fight": 3228654,
+          "replay": 341328
+        },
+        {
+          "cycle": 15,
+          "fight": 3352859,
+          "replay": 238028
+        },
+        {
+          "cycle": 16,
+          "fight": 3204749,
+          "replay": 257289
+        },
+        {
+          "cycle": 17,
+          "fight": 3242514,
+          "replay": 355727
+        },
+        {
+          "cycle": 18,
+          "fight": 3134504,
+          "replay": 314409
+        },
+        {
+          "cycle": 19,
+          "fight": 3092861,
+          "replay": 310898
+        },
+        {
+          "cycle": 20,
+          "fight": 3391323,
+          "replay": 250648
+        }
+      ]
+    },
+    {
+      "process": 3,
+      "ready_ns": 568836,
+      "first_hunt_ns": 907504,
+      "peak_kib": 728,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3489028,
+          "replay": 286748
+        },
+        {
+          "cycle": 6,
+          "fight": 3466873,
+          "replay": 363468
+        },
+        {
+          "cycle": 7,
+          "fight": 3245070,
+          "replay": 319178
+        },
+        {
+          "cycle": 8,
+          "fight": 3433538,
+          "replay": 311864
+        },
+        {
+          "cycle": 9,
+          "fight": 3266300,
+          "replay": 284319
+        },
+        {
+          "cycle": 10,
+          "fight": 3283739,
+          "replay": 272729
+        },
+        {
+          "cycle": 11,
+          "fight": 3160140,
+          "replay": 317649
+        },
+        {
+          "cycle": 12,
+          "fight": 3226465,
+          "replay": 312469
+        },
+        {
+          "cycle": 13,
+          "fight": 3133945,
+          "replay": 265898
+        },
+        {
+          "cycle": 14,
+          "fight": 3129510,
+          "replay": 424767
+        },
+        {
+          "cycle": 15,
+          "fight": 3106146,
+          "replay": 275558
+        },
+        {
+          "cycle": 16,
+          "fight": 3205191,
+          "replay": 310878
+        },
+        {
+          "cycle": 17,
+          "fight": 3293319,
+          "replay": 314428
+        },
+        {
+          "cycle": 18,
+          "fight": 3191205,
+          "replay": 391393
+        },
+        {
+          "cycle": 19,
+          "fight": 3164529,
+          "replay": 352878
+        },
+        {
+          "cycle": 20,
+          "fight": 3199744,
+          "replay": 318918
+        }
+      ]
+    },
+    {
+      "process": 4,
+      "ready_ns": 543467,
+      "first_hunt_ns": 876924,
+      "peak_kib": 728,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3207495,
+          "replay": 382528
+        },
+        {
+          "cycle": 6,
+          "fight": 3216320,
+          "replay": 296823
+        },
+        {
+          "cycle": 7,
+          "fight": 5349721,
+          "replay": 261158
+        },
+        {
+          "cycle": 8,
+          "fight": 3163255,
+          "replay": 277988
+        },
+        {
+          "cycle": 9,
+          "fight": 3035151,
+          "replay": 335112
+        },
+        {
+          "cycle": 10,
+          "fight": 3119820,
+          "replay": 299958
+        },
+        {
+          "cycle": 11,
+          "fight": 3053200,
+          "replay": 268718
+        },
+        {
+          "cycle": 12,
+          "fight": 3121575,
+          "replay": 301938
+        },
+        {
+          "cycle": 13,
+          "fight": 3155520,
+          "replay": 245528
+        },
+        {
+          "cycle": 14,
+          "fight": 3194305,
+          "replay": 333008
+        },
+        {
+          "cycle": 15,
+          "fight": 3125206,
+          "replay": 279019
+        },
+        {
+          "cycle": 16,
+          "fight": 3203745,
+          "replay": 288038
+        },
+        {
+          "cycle": 17,
+          "fight": 3208560,
+          "replay": 324352
+        },
+        {
+          "cycle": 18,
+          "fight": 3093356,
+          "replay": 313898
+        },
+        {
+          "cycle": 19,
+          "fight": 3222155,
+          "replay": 300503
+        },
+        {
+          "cycle": 20,
+          "fight": 3235940,
+          "replay": 240259
+        }
+      ]
+    },
+    {
+      "process": 5,
+      "ready_ns": 608476,
+      "first_hunt_ns": 987554,
+      "peak_kib": 720,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3185549,
+          "replay": 282364
+        },
+        {
+          "cycle": 6,
+          "fight": 3148230,
+          "replay": 296728
+        },
+        {
+          "cycle": 7,
+          "fight": 3132829,
+          "replay": 308958
+        },
+        {
+          "cycle": 8,
+          "fight": 3084371,
+          "replay": 241968
+        },
+        {
+          "cycle": 9,
+          "fight": 3104615,
+          "replay": 283569
+        },
+        {
+          "cycle": 10,
+          "fight": 3153100,
+          "replay": 282479
+        },
+        {
+          "cycle": 11,
+          "fight": 3249154,
+          "replay": 258069
+        },
+        {
+          "cycle": 12,
+          "fight": 3095765,
+          "replay": 239289
+        },
+        {
+          "cycle": 13,
+          "fight": 3067226,
+          "replay": 277318
+        },
+        {
+          "cycle": 14,
+          "fight": 3286809,
+          "replay": 319583
+        },
+        {
+          "cycle": 15,
+          "fight": 3213255,
+          "replay": 306498
+        },
+        {
+          "cycle": 16,
+          "fight": 3200015,
+          "replay": 304819
+        },
+        {
+          "cycle": 17,
+          "fight": 3182620,
+          "replay": 278738
+        },
+        {
+          "cycle": 18,
+          "fight": 3050780,
+          "replay": 331903
+        },
+        {
+          "cycle": 19,
+          "fight": 3160304,
+          "replay": 280348
+        },
+        {
+          "cycle": 20,
+          "fight": 3124090,
+          "replay": 276299
+        }
+      ]
+    },
+    {
+      "process": 6,
+      "ready_ns": 661555,
+      "first_hunt_ns": 995083,
+      "peak_kib": 728,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3109896,
+          "replay": 301998
+        },
+        {
+          "cycle": 6,
+          "fight": 3211375,
+          "replay": 284238
+        },
+        {
+          "cycle": 7,
+          "fight": 3226799,
+          "replay": 273318
+        },
+        {
+          "cycle": 8,
+          "fight": 3556902,
+          "replay": 328583
+        },
+        {
+          "cycle": 9,
+          "fight": 3614087,
+          "replay": 303333
+        },
+        {
+          "cycle": 10,
+          "fight": 3020631,
+          "replay": 289258
+        },
+        {
+          "cycle": 11,
+          "fight": 3004646,
+          "replay": 270058
+        },
+        {
+          "cycle": 12,
+          "fight": 3334229,
+          "replay": 264828
+        },
+        {
+          "cycle": 13,
+          "fight": 2989532,
+          "replay": 268308
+        },
+        {
+          "cycle": 14,
+          "fight": 2932882,
+          "replay": 311498
+        },
+        {
+          "cycle": 15,
+          "fight": 2843042,
+          "replay": 303148
+        },
+        {
+          "cycle": 16,
+          "fight": 3176545,
+          "replay": 266729
+        },
+        {
+          "cycle": 17,
+          "fight": 2995206,
+          "replay": 348348
+        },
+        {
+          "cycle": 18,
+          "fight": 3003641,
+          "replay": 290778
+        },
+        {
+          "cycle": 19,
+          "fight": 3098016,
+          "replay": 303808
+        },
+        {
+          "cycle": 20,
+          "fight": 3008935,
+          "replay": 369963
+        }
+      ]
+    },
+    {
+      "process": 7,
+      "ready_ns": 630581,
+      "first_hunt_ns": 960449,
+      "peak_kib": 724,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3172810,
+          "replay": 306329
+        },
+        {
+          "cycle": 6,
+          "fight": 2939681,
+          "replay": 290328
+        },
+        {
+          "cycle": 7,
+          "fight": 3228769,
+          "replay": 279699
+        },
+        {
+          "cycle": 8,
+          "fight": 3448149,
+          "replay": 255368
+        },
+        {
+          "cycle": 9,
+          "fight": 3071225,
+          "replay": 325557
+        },
+        {
+          "cycle": 10,
+          "fight": 3095335,
+          "replay": 295038
+        },
+        {
+          "cycle": 11,
+          "fight": 3115666,
+          "replay": 311729
+        },
+        {
+          "cycle": 12,
+          "fight": 3121175,
+          "replay": 361578
+        },
+        {
+          "cycle": 13,
+          "fight": 3227930,
+          "replay": 253129
+        },
+        {
+          "cycle": 14,
+          "fight": 3183535,
+          "replay": 349528
+        },
+        {
+          "cycle": 15,
+          "fight": 4376247,
+          "replay": 457467
+        },
+        {
+          "cycle": 16,
+          "fight": 3187079,
+          "replay": 280258
+        },
+        {
+          "cycle": 17,
+          "fight": 3075456,
+          "replay": 297888
+        },
+        {
+          "cycle": 18,
+          "fight": 3232570,
+          "replay": 300393
+        },
+        {
+          "cycle": 19,
+          "fight": 3280160,
+          "replay": 308728
+        },
+        {
+          "cycle": 20,
+          "fight": 4184924,
+          "replay": 326248
+        }
+      ]
+    },
+    {
+      "process": 8,
+      "ready_ns": 513632,
+      "first_hunt_ns": 844785,
+      "peak_kib": 724,
+      "counts": {
+        "fights": 20,
+        "replays": 20,
+        "rounds": 516,
+        "rests": 19,
+        "rest_turns": 255
+      },
+      "final_rev": 40,
+      "save_sha256": "91da592b6a17523b891cc6020b9e99d85df7b6412d9e27771a620f4459ed89f7",
+      "saves_sha256": "809590bb198ab3fa134f2ba78a0d94c951977eb3636b9886d5887cc1d0368e60",
+      "responses_sha256": "41c5f75d461ea2aae799b723d7f8bb3d0bf9a3b581a5b8b60e2c41272c0d053b",
+      "samples_ns": [
+        {
+          "cycle": 5,
+          "fight": 3219719,
+          "replay": 245868
+        },
+        {
+          "cycle": 6,
+          "fight": 3691832,
+          "replay": 280838
+        },
+        {
+          "cycle": 7,
+          "fight": 3125856,
+          "replay": 310478
+        },
+        {
+          "cycle": 8,
+          "fight": 3323744,
+          "replay": 251968
+        },
+        {
+          "cycle": 9,
+          "fight": 3268620,
+          "replay": 303648
+        },
+        {
+          "cycle": 10,
+          "fight": 2968991,
+          "replay": 330858
+        },
+        {
+          "cycle": 11,
+          "fight": 3271731,
+          "replay": 310218
+        },
+        {
+          "cycle": 12,
+          "fight": 4521026,
+          "replay": 317018
+        },
+        {
+          "cycle": 13,
+          "fight": 3372734,
+          "replay": 286908
+        },
+        {
+          "cycle": 14,
+          "fight": 3278064,
+          "replay": 367023
+        },
+        {
+          "cycle": 15,
+          "fight": 3332364,
+          "replay": 308178
+        },
+        {
+          "cycle": 16,
+          "fight": 3169120,
+          "replay": 257728
+        },
+        {
+          "cycle": 17,
+          "fight": 3263794,
+          "replay": 279478
+        },
+        {
+          "cycle": 18,
+          "fight": 3237229,
+          "replay": 322648
+        },
+        {
+          "cycle": 19,
+          "fight": 3312950,
+          "replay": 305618
+        },
+        {
+          "cycle": 20,
+          "fight": 3209329,
+          "replay": 272798
+        }
+      ]
+    }
+  ]
+}

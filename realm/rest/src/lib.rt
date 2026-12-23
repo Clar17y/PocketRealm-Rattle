@@ -1,8 +1,8 @@
 //! Playable adventurer turn bank, rest, and recovery logic for PocketRealm.
 //!
 //! Calls the verified `regen`, `bank`, and `resources` kernels directly under
-//! the fixed stats frozen in `realm/CONTRACT.md` (vitality 5, melee/ranged/
-//! evasion/magic 1, zero equipment bonuses, active season, zero guild tax).
+//! the original adventurer profile, with melee level from earned XP.
+//! Ranged, evasion and magic stay at one. Vitality stays at five.
 //!
 //! Verification boundary:
 //! - Kernel arithmetic is formally proved against AnTT specs in `regen`,
@@ -32,6 +32,7 @@ pub const MAX_REQUEST_TURNS: u32 = 95_042;
 pub const MAX_RECOVERY_COST: u32 = 95_042;
 
 pub const MAX_HP: u32 = 125;
+#[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
 pub const MAX_MANA: u32 = 53;
 pub const RECOVERY_EXIT_HP: u32 = 31;
@@ -41,6 +42,7 @@ const SKILL_LEVEL: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
+    pub melee: u32,
     pub turns: u64,
     pub carry: u64,
     pub turn_at: u64,
@@ -56,6 +58,7 @@ pub struct Player {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct View {
+    pub max_stamina: u32,
     pub turns: u64,
     pub cap: u64,
     pub wait: Option<u64>,
@@ -72,6 +75,7 @@ pub struct Change {
 
 #[derive(Clone, Copy)]
 struct Validated {
+    melee: u32,
     turns: u64,
     carry: u64,
     hp: u32,
@@ -87,7 +91,8 @@ struct Validated {
         (turns ≤ 95041)
         × (carry < 100)
         × (hp ≤ 125)
-        × (stamina ≤ 103)
+        × (stamina ≤ 202)
+        × (melee ≤ 100)
         × (mana ≤ 53)
         × (recovery ≤ 95042)
         × (turn_elapsed ≤ 31536000999)
@@ -98,12 +103,24 @@ struct Validated {
     },
 }
 
+/// Ranged and evasion are still level one. A melee gain from three to
+/// four is the first to change the average used for rest and regeneration.
+#[total]
+fn stamina_cap(melee: u32) -> u32
+    requires valid { melee ≤ 100 }
+    ensures exact { result ≡ 100 + 3 * ((melee + 2) / 3) }
+    ensures bound { result ≤ 202 }
+{
+    100 + 3 * ((melee + 2) / 3)
+}
+
 #[total]
 fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
     if player.turns > MAX_STORED_TURNS || player.carry > MAX_CARRY {
         return Err("INVALID_STATE");
     }
-    if player.stamina > MAX_STAMINA || player.mana > MAX_MANA {
+    if player.melee == 0 || player.melee > 100 { return Err("INVALID_STATE"); }
+    if player.stamina > stamina_cap(player.melee) || player.mana > MAX_MANA {
         return Err("INVALID_STATE");
     }
     if player.recovery == 0 {
@@ -138,6 +155,7 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
     let tier: u32 = if player.champion_until > now { 1 } else { 0 };
 
     Ok(Validated {
+        melee: player.melee,
         turns: player.turns,
         carry: player.carry,
         hp: player.hp,
@@ -173,7 +191,7 @@ fn read_hp(v: &Validated) -> resources::Pool {
 fn read_stamina(v: &Validated) -> resources::Pool {
     resources::read_pool(
         1,
-        SKILL_LEVEL,
+        v.melee,
         SKILL_LEVEL,
         SKILL_LEVEL,
         0,
@@ -181,6 +199,12 @@ fn read_stamina(v: &Validated) -> resources::Pool {
         v.stamina_elapsed,
         0,
     )
+}
+
+/// Rates exposed by the local API come from the same resource calculation.
+#[total]
+pub fn stamina_info(player: &Player, now: u64) -> Result<resources::Pool, &'static str> {
+    Ok(read_stamina(&validate(player, now)?))
 }
 
 #[total]
@@ -236,6 +260,7 @@ pub fn view(player: &Player, now: u64) -> Result<View, &'static str> {
     let stamina = read_stamina(&v);
     let mana = read_mana(&v);
     Ok(View {
+        max_stamina: stamina.maximum,
         turns,
         cap,
         wait,

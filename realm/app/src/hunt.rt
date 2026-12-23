@@ -1,0 +1,208 @@
+//! Resolve a paid open-world fight on the private campaign proposal. The
+//! caller installs it only after validation, rendering and compare-and-save.
+use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, decode_skill, encode_skill};
+use std::fmt::Write;
+
+pub const WORDS: usize = 249;
+const BASE: usize = 72;
+const ENTRY: usize = 15;
+const LAST: usize = BASE + 11 * ENTRY;
+
+#[derive(Clone, Copy)]
+pub struct Log {
+    pub at: u64,
+    pub mob: u32,
+    pub prefix: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub level: u32,
+    pub enemy: u32,
+    pub seed: u32,
+    pub gold: u32,
+    pub skill_xp: u32,
+    pub character_xp: u32,
+}
+
+impl Log {
+    pub fn fight(&self) -> Outcome<wilds::Fight> {
+        wilds::simulate(self.mob, self.prefix, self.hp, self.stamina,
+                        self.mana, self.level, self.enemy, self.seed)
+    }
+
+    pub fn rewards(&self, f: &wilds::Fight) -> Outcome<[u32; 12]> {
+        if f.outcome != 1 { return Ok([0; 12]); }
+        Ok(spoils::drops(self.mob, f.seed)?.0)
+    }
+
+    pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
+        escape::defeat(0, wilds::mob_level(self.mob), camp::MAX_HP, self.gold,
+                       wilds::draw(wilds::next(f.seed)))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub injury: spoils::Injury,
+    pub seen: u32,
+    pub kills: [u32; 11],
+}
+
+fn empty() -> Entry {
+    Entry { injury: spoils::Injury { hp:0, maximum:0, at:0 }, seen:0, kills:[0; 11] }
+}
+
+#[derive(Clone, Copy)]
+pub struct Hunt {
+    pub melee: field::Skill,
+    pub stock: [u32; 5],
+    pub entries: [Entry; 11],
+    pub last: Log,
+}
+
+impl Hunt {
+    pub fn encode(&self, text: &mut String) {
+        encode_skill(text, &self.melee);
+        for n in &self.stock { let _ = write!(text, " {}", n); }
+        for e in &self.entries {
+            let i = &e.injury;
+            let _ = write!(text, " {} {} {} {}", i.hp, i.maximum, i.at, e.seen);
+            for count in &e.kills { let _ = write!(text, " {}", count); }
+        }
+        let b = &self.last;
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {} {}",
+                       b.at, b.mob, b.prefix, b.hp, b.stamina, b.mana, b.level,
+                       b.enemy, b.seed, b.gold, b.skill_xp, b.character_xp);
+    }
+
+    pub fn decode(x: &[u64], now: u64) -> Outcome<Hunt> {
+        if x.len() != WORDS || x[0] == 0 || x[19] == 0 { return Err(BAD_SAVE); }
+        let melee = decode_skill(x, 63)?;
+        let mut stock = [0; 5];
+        for i in 0..5 {
+            stock[i] = as_u32(x[67+i])?;
+            if stock[i] > field::MAX_STOCK { return Err(BAD_SAVE); }
+        }
+        let mut entries = [empty(); 11];
+        let mut kills: u64 = 0;
+        for i in 0..11 {
+            let j = BASE + ENTRY*i;
+            let e = &mut entries[i];
+            e.injury = spoils::Injury { hp:as_u32(x[j])?, maximum:as_u32(x[j+1])?, at:x[j+2] };
+            spoils::validate(&e.injury, now)?;
+            e.seen = as_u32(x[j+3])?;
+            if e.seen >= 2048 || (e.injury.hp > 0 && e.seen == 0) { return Err(BAD_SAVE); }
+            for p in 0..11 {
+                let n = as_u32(x[j+4+p])?;
+                if n != 0 && e.seen & (1 << p) == 0 { return Err(BAD_SAVE); }
+                e.kills[p] = n;
+                kills += n as u64;
+            }
+        }
+        let a = &x[LAST..];
+        let last = Log {
+            at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
+            stamina:as_u32(a[4])?, mana:as_u32(a[5])?, level:as_u32(a[6])?,
+            enemy:as_u32(a[7])?, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
+            skill_xp:as_u32(a[10])?, character_xp:as_u32(a[11])?,
+        };
+        if kills > x[0] || last.mob >= 11 || last.prefix >= 11 || last.at < x[19]
+            || last.gold > 2_147_483_647 || last.level > field::level(melee.xp)
+            || last.skill_xp > melee.xp || last.character_xp as u64 > x[22]
+        { return Err(BAD_SAVE); }
+        let entry = entries[last.mob as usize];
+        if entry.seen & (1 << last.prefix) == 0 { return Err(BAD_SAVE); }
+        let f = last.fight().map_err(|_| BAD_SAVE)?;
+        if f.outcome == 1 {
+            if entry.kills[last.prefix as usize] == 0 || last.skill_xp > f.xp {
+                return Err(BAD_SAVE);
+            }
+        } else if last.skill_xp != 0 || last.character_xp != 0 { return Err(BAD_SAVE); }
+        Ok(Hunt { melee, stock, entries, last })
+    }
+}
+
+fn deposit(stock: &mut u32, won: u32) -> Outcome<()> {
+    if won > field::MAX_STOCK.saturating_sub(*stock) { return Err("STOCK_LIMIT"); }
+    *stock += won;
+    Ok(())
+}
+
+pub fn sell(g: &mut Game, item: u32, quantity: u32) -> Outcome<Receipt> {
+    if g.field.zone != 0 { return Err("NOT_IN_TOWN"); }
+    if item >= 5 { return Err("INVALID_ITEM"); }
+    let h = g.hunt.as_mut().ok_or("NOT_FOUND")?;
+    let slot = &mut h.stock[item as usize];
+    let (left, balance, earned) = field::sell_stack(*slot, quantity, 1, g.field.gold)?;
+    *slot = left;
+    g.field.gold = balance;
+    Ok(Receipt::LootSale(item, quantity, earned))
+}
+
+pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
+    if g.hero.recovery > 0 { return Err("IS_RECOVERING"); }
+    if g.field.zone != 1 { return Err("WRONG_ZONE"); }
+    if mob >= 11 { return Err("INVALID_MOB"); }
+    let v = camp::view(&g.hero, now)?;
+    let mut hero = camp::charge(&g.hero, now, 50)?.player;
+    let (mut entries, mut melee, mut stock) = match g.hunt {
+        Some(h) => (h.entries, h.melee, h.stock),
+        None => ([empty(); 11], field::Skill { xp:0, window:0, reset_at:now, points:0 }, [0; 5]),
+    };
+    let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
+    let mut zone = g.field;
+    let row = &mut entries[mob as usize];
+    let word = wilds::next(zone.seed);
+    let prefix = prefixes::roll(wilds::draw(word));
+    let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
+    let mut last = Log {
+        at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+        level:hero.melee, enemy, seed, gold:zone.gold, skill_xp:0, character_xp:0,
+    };
+    let f = last.fight()?;
+    row.seen |= 1 << prefix;
+    row.injury = stored;
+    zone.seed = f.seed;
+    // The direct service charges for a draw but skips both pool-write branches.
+    if f.outcome != 3 {
+        hero.hp = f.hp;
+        hero.stamina = f.stamina;
+        hero.mana = f.mana;
+        hero.hp_at = now;
+        hero.stamina_at = now;
+        hero.mana_at = now;
+    }
+    if f.outcome == 1 {
+        if enemy != 0 { row.injury = empty().injury; }
+        let count = &mut row.kills[prefix as usize];
+        *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
+        let (won, after) = spoils::drops(mob, f.seed)?;
+        zone.seed = after;
+        for i in 0..5 { deposit(&mut stock[i], won[i])?; }
+        for i in 0..6 { deposit(&mut zone.stock[i], won[5+i])?; }
+        deposit(&mut shop.stock[2], won[11])?;
+        if f.xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
+        let award = field::award(zone, now, melee, field::level(melee.xp), 0, f.xp)?;
+        zone = award.0;
+        melee = award.1;
+        last.skill_xp = award.2;
+        last.character_xp = award.3;
+        hero.melee = field::level(melee.xp);
+    } else if f.outcome == 2 {
+        let escape = last.flight(&f);
+        zone.seed = wilds::next(f.seed);
+        zone.gold = escape.remaining;
+        hero.hp = escape.hp;
+        hero.recovery = escape.cost;
+        if escape.outcome == 0 {
+            zone.zone = 0;
+            zone.previous = field::NO_RETURN;
+        }
+        row.injury = spoils::saved(f.enemy, f.maximum, now);
+    }
+    g.hero = hero;
+    g.field = zone;
+    g.shop = Some(shop);
+    g.hunt = Some(Hunt { melee, stock, entries, last });
+    Ok(Receipt::Encounter)
+}
