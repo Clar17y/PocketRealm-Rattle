@@ -94,6 +94,12 @@ fn chance_all_four_modes_interior_floor_ceiling_and_adjacent_scores() {
     assert_eq!(hi_hit.hit, 0x4026_0000_0000_0000);
     assert_eq!(lo_hit.hit, 0x4022_0000_0000_0000);
 
+    // Each immediate neighbor of five rounds to ten when the bias is added.
+    assert_eq!(chance(0, TEN, FIVE - 1).chance, HALF);
+    assert_eq!(chance(0, TEN, FIVE + 1).chance, HALF);
+    assert!(chance(0, TEN - 1, FIVE).value < base0.value);
+    assert!(chance(0, TEN + 1, FIVE).value > base0.value);
+
     let eight: u64 = 0x4020_0000_0000_0000;
     let base8 = chance(0, eight, THREE);
     let hit_up_ulp = chance(0, eight + 1, THREE);
@@ -153,25 +159,21 @@ fn chance_and_hit_nonfinite_scores_and_signed_zeros() {
         i += 1;
     }
 
-    // Both signed zeros for hit and avoid:
-    // hit = -0.0 and +0.0 both clamp to 1.0; avoid = greatest(+0.0, a) preserves -0.0 when a = -0.0
-    // while mapping +0.0, negative finite values, and nonfinite fallbacks to +0.0.
+    // The game normalizes both zero encodings, including a missing roll
+    // whose generator supplies a signed zero.
     assert_breakdown(&chance(0, ZERO, ZERO), ONE, ZERO, FLOOR_M0);
     assert_breakdown(&chance(0, NEG_ZERO, ZERO), ONE, ZERO, FLOOR_M0);
-    assert_breakdown(&chance(0, ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M0);
-    assert_breakdown(&chance(0, NEG_ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M0);
-    assert_breakdown(&chance(3, NEG_ZERO, NEG_ZERO), ONE, NEG_ZERO, FLOOR_M3);
-
-    // Below-floor negative finite scores normalize to 1.0 and +0.0 (not -0.0).
+    assert_breakdown(&chance(0, ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(0, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M0);
+    assert_breakdown(&chance(3, NEG_ZERO, NEG_ZERO), ONE, ZERO, FLOOR_M3);
     assert_breakdown(&chance(1, NEG_MILLION, NEG_MILLION), ONE, ZERO, FLOOR_M1);
     assert_breakdown(&chance(2, HALF, NEG_ONE), ONE, ZERO, FLOOR_M2);
-
-    // Signed zeros in roll inputs: clamp(draw, +0.0, 1.0) preserves -0.0 when draw = -0.0
-    // and produces +0.0 for +0.0, negative finite values, or nonfinite fallbacks.
-    assert_hit(&hit(0, TEN, FIVE, 1, NEG_ZERO, HALF), TEN, FIVE, HALF, NEG_ZERO, 1, 0);
+    assert_hit(&hit(0, TEN, FIVE, 1, NEG_ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
     assert_hit(&hit(0, TEN, FIVE, 1, ZERO, HALF), TEN, FIVE, HALF, ZERO, 1, 0);
-    assert_hit(&hit(0, TEN, FIVE, 0, HALF, NEG_ZERO), TEN, FIVE, HALF, NEG_ZERO, 1, 1);
+    assert_hit(&hit(0, TEN, FIVE, 0, HALF, NEG_ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
     assert_hit(&hit(0, TEN, FIVE, 0, HALF, ZERO), TEN, FIVE, HALF, ZERO, 1, 1);
+    assert_hit(&hit(0, NEG_ZERO, NEG_ZERO, 1, NEG_ZERO, HALF), ONE, ZERO, FLOOR_M0, ZERO, 1, 0);
+    assert_hit(&hit(0, NEG_ZERO, NEG_ZERO, 0, HALF, NEG_ZERO), ONE, ZERO, FLOOR_M0, ZERO, 1, 1);
 }
 
 #[test]

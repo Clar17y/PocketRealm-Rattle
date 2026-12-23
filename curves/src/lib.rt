@@ -52,7 +52,10 @@ fn fp(n: u32) -> F
 fn finite(raw: u64, fallback: F) -> F
     ensures exact { result ≡ specs.finite raw fallback }
 {
-    if (raw % 0x8000_0000_0000_0000) < 0x7ff0_0000_0000_0000 {
+    let magnitude = raw % 0x8000_0000_0000_0000;
+    if magnitude == 0 {
+        fp(0)
+    } else if magnitude < 0x7ff0_0000_0000_0000 {
         MaybeNan::new(f64::from_bits(raw))
     } else {
         fallback
