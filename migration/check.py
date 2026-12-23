@@ -16,8 +16,6 @@ GROUPS = [
      "Two fixed tiers, elapsed whole seconds, bounded clocks and hundredths."),
     ("Bounded", "bank", "calculateTurnProgress",
      "Raw fractional carry in successful write proposals, including a newly full bank."),
-    ("Partial", "raid", "calculateFinalDamage",
-     "Physical damage field only, raw 1–1,024, defence 0–1,024, default critical multiplier."),
     ("Partial", "raid", "resolveRaidRound",
      "One recorded one-on-one configuration. No general action, targeting or effect engine."),
     ("Bounded", "inventory", "getBackpackSlots getInventoryCapacity",
@@ -87,6 +85,12 @@ GROUPS = [
      "Individual integral current and cost, binary64 regeneration and unconditional round increment."),
     ("Partial", "actions", "resolveParticipantActions",
      "Living actor decisions replayed with a representative HP condition. Participant object mutation is outside the kernel."),
+    ("Bounded", "damage", "resolveScalingStat resolveActionDamageStats buildPlayerCombatStats mobToCombatantStats",
+     "Encoded styles, equipment, attributes and optional HP overrides. The caller resolves strings and defaults."),
+    ("Bounded", "damage", "rollD20 rollDamage rollInitiative isCriticalHit",
+     "Recorded uniform draws, inclusive ranges, speed and the strict bonus-adjusted critical cutoff."),
+    ("Bounded", "damage", "calculateAvoidScore calculateDefenceReduction applyDefenceReduction calculateFinalDamage",
+     "Finite scores, rolls and bonuses, critical scaling and mitigation floors, with multiplier bits. The adapter normalizes signed zero defence."),
 ]
 
 
