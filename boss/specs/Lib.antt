@@ -1,0 +1,122 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use mul, div, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+abbrev pub frac : ℕ → ℕ → Float
+frac n d = div binary64 (fp n) (fp d)
+
+abbrev pub stamina : ℕ → ℕ
+stamina k = cond (eqb k 1) 20
+    (cond (eqb k 3) 35
+    (cond (eqb k 4) 35
+    (cond (eqb k 8) 20
+    (cond (eqb k 9) 15
+    (cond (eqb k 10) 25
+    (cond (eqb k 12) 45
+    (cond (eqb k 13) 5
+    (0))))))))
+
+abbrev pub mana : ℕ → ℕ
+mana k = cond (eqb k 2) 15
+    (cond (eqb k 5) 30
+    (cond (eqb k 6) 35
+    (cond (eqb k 7) 20
+    (cond (eqb k 9) 10
+    (cond (eqb k 10) 15
+    (0))))))
+
+abbrev pub family : ℕ → ℕ
+family k = cond (eqb k 11) 0
+    (cond (eqb k 13) 2
+    (1))
+
+abbrev pub factor : ℕ → ℕ
+factor k = cond (eqb k 1) 10
+    (cond (eqb k 2) 12
+    (cond (eqb k 3) 18
+    (cond (eqb k 12) 25
+    (0))))
+
+abbrev pub heal : ℕ → ℕ
+heal k = cond (eqb k 6) 2
+    (cond (eqb k 7) 1
+    (0))
+
+abbrev pub taunt : ℕ → ℕ
+taunt k = cond (eqb k 8) 2 0
+
+abbrev pub support_rate : ℕ → Float
+support_rate k = cond (eqb k 6) (frac 3 10) (cond (eqb k 7) (frac 1 5) (fp 0))
+
+abbrev pub offensive : ℕ → ℕ
+offensive k = cond (ltb 0 (factor k)) 1 0
+
+abbrev pub check_draw : ℕ → ℕ
+check_draw die = cond (eqb die 1) 0 (cond (eqb die 20) 0 1)
+
+abbrev pub hit : ℕ → Float → ℕ
+hit die draw = cond (eqb die 20) 1 (cond (eqb die 1) 0 (cond (lt draw (frac 1 2)) 1 0))
+
+abbrev pub attack_scale : ℕ → ℕ → ℕ → ℕ
+attack_scale k raw success = cond (eqb success 0) 0
+    (float_as_unsigned 32 (mul binary64 (fp raw) (frac (factor k) 10)))
+
+abbrev pub critical : ℕ → ℕ → ℕ
+critical success recorded = cond (eqb success 0) 0 recorded
+
+abbrev pub armor : ℕ → ℕ → ℕ
+armor k magic = cond (eqb k 2) 50 (cond (eqb magic 1) 50 20)
+
+abbrev pub after : ℕ → ℕ → ℕ
+after hp damage = hp - damage
+
+abbrev pub buffs : ℕ → ℕ → ℕ → ℕ
+buffs k count hp = cond (eqb hp 0) 0 (count + cond (eqb k 9) 1 0)
+
+abbrev pub bonus : ℕ → ℕ → ℕ → ℕ
+bonus k count hp = cond (eqb hp 0) 0 (15 * count + cond (eqb k 9) 30 0)
+
+abbrev pub area : ℕ → ℕ
+area k = cond (eqb k 2) 1
+    (cond (eqb k 3) 1
+    (cond (eqb k 5) 1
+    (0)))
+
+abbrev pub magic_attack : ℕ → ℕ
+magic_attack k = cond (eqb k 1) 1
+    (cond (eqb k 3) 1
+    (cond (eqb k 4) 1
+    (0)))
+
+abbrev pub target : ℕ → ℕ → ℕ → ℕ → ℕ
+target boss k hp holder = cond (eqb boss 0) 0 (cond (eqb hp 0) 0
+    (cond (ltb k 6) (cond (eqb (area k) 1) 1 holder) 0))
+
+abbrev pub incoming : ℕ → ℕ → ℕ → ℕ
+incoming selected k action = cond (eqb selected 0) 0
+    (cond (eqb (magic_attack k) 1) (cond (eqb action 5) 0 1) (cond (eqb action 4) 0 1))
+
+abbrev pub reply_scale : ℕ → ℕ → ℕ
+reply_scale k raw = cond (ltb k 2) raw (cond (ltb k 4) (2 * raw) 0)
+
+abbrev pub defence : ℕ → ℕ → ℕ → ℕ → ℕ
+defence k physical ward added = cond (eqb (magic_attack k) 1) ward (physical + added)
+
+abbrev pub taken : ℕ → ℕ → ℕ → ℕ
+taken used action damage = cond (eqb used 0) 0 (cond (eqb action 0)
+    (max 1 (float_as_unsigned 32 (mul binary64 (fp damage) (sub binary64 (fp 1) (frac 35 100))))) damage)
+
+abbrev pub absorbed : ℕ → ℕ → ℕ
+absorbed holder damage = cond (eqb holder 1) damage 0
+
+abbrev pub close : ℕ → ℕ → ℕ
+close k hp = cond (eqb hp 0) 0 (cond (eqb k 6) (min 10000 (hp + 500)) hp)
