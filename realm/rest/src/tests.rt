@@ -1,0 +1,702 @@
+#![dialect(Rust)]
+
+use super::{
+    ACT_MANA, ACT_RECOVER, ACT_REST, ACT_STAMINA, CHAMPION_CAP, Change, FREE_CAP, MAX_ELAPSED_MS,
+    MAX_HP, MAX_MANA, MAX_RECOVERY_COST, MAX_REQUEST_TURNS, MAX_STAMINA, MAX_STORED_TURNS, Player,
+    RECOVERY_EXIT_HP, View, act, view,
+};
+
+fn base_player(now: u64) -> Player {
+    Player {
+        turns: 1_000,
+        carry: 0,
+        turn_at: now,
+        champion_until: 0,
+        hp: 50,
+        hp_at: now,
+        stamina: 40,
+        stamina_at: now,
+        mana: 20,
+        mana_at: now,
+        recovery: 0,
+    }
+}
+
+fn check_act_ok(player: &Player, now: u64, kind: u32, amount: u32) -> Change {
+    let change = act(player, now, kind, amount).expect("expected action to succeed");
+    let after = view(&change.player, now).expect("view after successful act must succeed");
+    assert!(after.hp <= MAX_HP);
+    assert!(after.stamina <= MAX_STAMINA);
+    assert!(after.mana <= MAX_MANA);
+    change
+}
+
+#[test]
+fn copy_clone_and_basic_view() {
+    let now = 1_700_000_000_000u64;
+    let p = base_player(now);
+    let p_copy = p;
+    let p_clone = p.clone();
+    assert_eq!(p, p_copy);
+    assert_eq!(p, p_clone);
+
+    let v = view(&p, now).unwrap();
+    let v_copy = v;
+    let v_clone = v.clone();
+    assert_eq!(v, v_copy);
+    assert_eq!(v, v_clone);
+    assert_eq!(
+        v,
+        View {
+            turns: 1_000,
+            cap: FREE_CAP,
+            wait: Some((FREE_CAP - 1_000) * 1_000),
+            hp: 50,
+            stamina: 40,
+            mana: 20,
+        }
+    );
+}
+
+#[test]
+fn independent_pool_clocks_and_timestamp_granularity() {
+    let t0 = 1_700_000_000_000u64;
+    let now = t0 + 10_000;
+    let p = Player {
+        turns: 100,
+        carry: 25,
+        turn_at: now - 999,       // < 1s => 0 turns accrued (whole-second tick)
+        champion_until: 0,
+        hp: 50,
+        hp_at: now - 1_667,       // 1.667 * 0.6 = 1.0002 => +1 HP
+        stamina: 40,
+        stamina_at: now - 981,    // 0.981 * 1.02 = 1.00062 => +1 stamina
+        mana: 20,
+        mana_at: now - 1_942,     // 1.942 * 0.515 = 1.00013 => +1 mana
+        recovery: 0,
+    };
+
+    let v = view(&p, now).unwrap();
+    assert_eq!(v.turns, 100);
+    assert_eq!(v.hp, 51);
+    assert_eq!(v.stamina, 41);
+    assert_eq!(v.mana, 21);
+
+    // One millisecond earlier on each pool yields 0 passive gain.
+    let p_just_under = Player {
+        hp_at: now - 1_666,      // 1.666 * 0.6 = 0.9996 => +0 HP
+        stamina_at: now - 980,   // 0.980 * 1.02 = 0.9996 => +0 stamina
+        mana_at: now - 1_941,    // 1.941 * 0.515 = 0.999615 => +0 mana
+        ..p
+    };
+    let v_under = view(&p_just_under, now).unwrap();
+    assert_eq!(v_under.hp, 50);
+    assert_eq!(v_under.stamina, 40);
+    assert_eq!(v_under.mana, 20);
+
+    // Exactly 1_000 ms elapsed on turn_at credits 1 turn for free tier.
+    let p_turn_tick = Player {
+        turn_at: now - 1_000,
+        ..p
+    };
+    assert_eq!(view(&p_turn_tick, now).unwrap().turns, 101);
+}
+
+#[test]
+fn combined_rest_passive_plus_active_and_coupled_max_cost() {
+    let now = 1_700_000_050_000u64;
+    // Different pool clocks:
+    // HP: stored 100, elapsed 25_000 ms => +15 passive => current 115, missing 10 => ceil(10 / 3) = 4 turns
+    // Stamina: stored 80, elapsed 10_000 ms => +10 passive (10.2 -> 10) => current 90, missing 13 => ceil(13 / 5.3) = 3 turns
+    // Mana: stored 48, elapsed 10_000 ms => +5 passive (5.15 -> 5) => current 53 (FULL! 0 turns)
+    let p = Player {
+        turns: 50,
+        carry: 17,
+        turn_at: now - 5_000, // +5 turns => 55 displayed
+        champion_until: 0,
+        hp: 100,
+        hp_at: now - 25_000,
+        stamina: 80,
+        stamina_at: now - 10_000,
+        mana: 48,
+        mana_at: now - 10_000,
+        recovery: 0,
+    };
+
+    // Request 20 turns: HP needs 4, stamina needs 3, mana is full (0). Coupled max = 4.
+    let change = check_act_ok(&p, now, ACT_REST, 20);
+    assert_eq!(change.spent, 4);
+    assert_eq!(change.player.turns, 51);
+    assert_eq!(change.player.carry, 17);
+    assert_eq!(change.player.turn_at, now);
+    assert_eq!(change.player.hp, MAX_HP);
+    assert_eq!(change.player.hp_at, now);
+    assert_eq!(change.player.stamina, MAX_STAMINA);
+    assert_eq!(change.player.stamina_at, now);
+    assert_eq!(change.player.mana, MAX_MANA);
+    assert_eq!(change.player.mana_at, now);
+    assert_eq!(change.player.recovery, 0);
+
+    // Immediate second combined rest at same now fails with FULLY_RESTED.
+    assert_eq!(act(&change.player, now, ACT_REST, 1), Err("FULLY_RESTED"));
+}
+
+#[test]
+fn combined_rest_partial_healing_and_one_pool_driving_cost() {
+    let now = 1_700_000_100_000u64;
+    let p = Player {
+        turns: 100,
+        carry: 0,
+        turn_at: now,
+        champion_until: 0,
+        hp: 124,       // missing 1 => needs 1 turn
+        hp_at: now,
+        stamina: 103,  // full => 0 turns
+        stamina_at: now,
+        mana: 20,      // missing 33 => 3 turns heals floor(3 * 3.2) = 9 -> 29
+        mana_at: now,
+        recovery: 0,
+    };
+
+    // Request 3 turns: HP fills in 1 turn, stamina 0, mana uses 3 turns -> cost = 3.
+    let c1 = check_act_ok(&p, now, ACT_REST, 3);
+    assert_eq!(c1.spent, 3);
+    assert_eq!(c1.player.turns, 97);
+    assert_eq!(c1.player.hp, 125);
+    assert_eq!(c1.player.stamina, 103);
+    assert_eq!(c1.player.mana, 29);
+
+    // Now HP and stamina are full, only mana needs rest (missing 24 -> ceil(24 / 3.2) = 8).
+    let c2 = check_act_ok(&c1.player, now, ACT_REST, 95_042);
+    assert_eq!(c2.spent, 8);
+    assert_eq!(c2.player.turns, 89);
+    assert_eq!(c2.player.mana, 53);
+}
+
+#[test]
+fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
+    let now = 1_700_000_200_000u64;
+    let p = Player {
+        turns: 20,
+        carry: 55,
+        turn_at: now - 2_000,
+        champion_until: 0,
+        hp: 80,
+        hp_at: now - 5_000,
+        stamina: 50,
+        stamina_at: now - 10_000, // +10 passive -> 60
+        mana: 10,
+        mana_at: now - 20_000,    // +10 passive (10.3 -> 10) -> 20
+        recovery: 0,
+    };
+
+    // Stamina rest for 2 turns: floor(2 * 5.3) = 10 -> 70 stamina, spent = 2.
+    let cs = check_act_ok(&p, now, ACT_STAMINA, 2);
+    assert_eq!(cs.spent, 2);
+    assert_eq!(cs.player.turns, 20); // 20 + 2 accrued - 2 spent
+    assert_eq!(cs.player.carry, 55);
+    assert_eq!(cs.player.turn_at, now);
+    assert_eq!(cs.player.stamina, 70);
+    assert_eq!(cs.player.stamina_at, now);
+    // HP and mana stored values and timestamps are untouched!
+    assert_eq!(cs.player.hp, 80);
+    assert_eq!(cs.player.hp_at, now - 5_000);
+    assert_eq!(cs.player.mana, 10);
+    assert_eq!(cs.player.mana_at, now - 20_000);
+
+    // Mana rest at same now for 100 turns: current mana is 20, missing 33 -> ceil(33 / 3.2) = 11.
+    let cm = check_act_ok(&cs.player, now, ACT_MANA, 100);
+    assert_eq!(cm.spent, 11);
+    assert_eq!(cm.player.turns, 9);
+    assert_eq!(cm.player.carry, 55);
+    assert_eq!(cm.player.turn_at, now);
+    assert_eq!(cm.player.mana, 53);
+    assert_eq!(cm.player.mana_at, now);
+    // HP and stamina untouched by mana rest!
+    assert_eq!(cm.player.hp, 80);
+    assert_eq!(cm.player.hp_at, now - 5_000);
+    assert_eq!(cm.player.stamina, 70);
+    assert_eq!(cm.player.stamina_at, now);
+}
+
+#[test]
+fn full_pool_refusals_direct_and_via_passive_regen() {
+    let now = 1_700_000_300_000u64;
+    let full = Player {
+        turns: 100,
+        carry: 0,
+        turn_at: now,
+        champion_until: 0,
+        hp: MAX_HP,
+        hp_at: now,
+        stamina: MAX_STAMINA,
+        stamina_at: now,
+        mana: MAX_MANA,
+        mana_at: now,
+        recovery: 0,
+    };
+
+    assert_eq!(act(&full, now, ACT_REST, 1), Err("FULLY_RESTED"));
+    assert_eq!(act(&full, now, ACT_STAMINA, 1), Err("RESOURCE_FULL"));
+    assert_eq!(act(&full, now, ACT_MANA, 1), Err("RESOURCE_FULL"));
+
+    // Pools stored below max, but passive regen fills all three by `now`.
+    let passive_full = Player {
+        turns: 100,
+        carry: 0,
+        turn_at: now,
+        champion_until: 0,
+        hp: 100,
+        hp_at: now - 100_000,      // +60 -> clamped 125
+        stamina: 90,
+        stamina_at: now - 20_000,  // +20 -> clamped 103
+        mana: 40,
+        mana_at: now - 30_000,     // +15 -> clamped 53
+        recovery: 0,
+    };
+    assert_eq!(act(&passive_full, now, ACT_REST, 1), Err("FULLY_RESTED"));
+    assert_eq!(act(&passive_full, now, ACT_STAMINA, 1), Err("RESOURCE_FULL"));
+    assert_eq!(act(&passive_full, now, ACT_MANA, 1), Err("RESOURCE_FULL"));
+
+    // Only stamina full: single stamina refused, combined rest still heals HP/mana.
+    let stamina_only_full = Player {
+        hp: 120,
+        hp_at: now,
+        stamina: MAX_STAMINA,
+        stamina_at: now,
+        mana: MAX_MANA,
+        mana_at: now,
+        ..full
+    };
+    assert_eq!(act(&stamina_only_full, now, ACT_STAMINA, 1), Err("RESOURCE_FULL"));
+    assert_eq!(act(&stamina_only_full, now, ACT_MANA, 1), Err("RESOURCE_FULL"));
+    let c = check_act_ok(&stamina_only_full, now, ACT_REST, 10);
+    assert_eq!(c.spent, 2); // ceil(5 / 3) = 2
+    assert_eq!(c.player.hp, MAX_HP);
+}
+
+#[test]
+fn clock_bounds_and_reversals_on_every_timestamp() {
+    let now = 50_000_000_000u64;
+    let exact_max = Player {
+        turns: 0,
+        carry: 0,
+        turn_at: now - MAX_ELAPSED_MS,
+        champion_until: 0,
+        hp: 1,
+        hp_at: now - MAX_ELAPSED_MS,
+        stamina: 0,
+        stamina_at: now - MAX_ELAPSED_MS,
+        mana: 0,
+        mana_at: now - MAX_ELAPSED_MS,
+        recovery: 0,
+    };
+    let v = view(&exact_max, now).unwrap();
+    assert_eq!(v.turns, FREE_CAP);
+    assert_eq!(v.wait, None);
+    assert_eq!(v.hp, MAX_HP);
+    assert_eq!(v.stamina, MAX_STAMINA);
+    assert_eq!(v.mana, MAX_MANA);
+
+    // Zero timestamp and u64::MAX boundary.
+    let at_zero = base_player(0);
+    assert!(view(&at_zero, 0).is_ok());
+    let at_max = Player {
+        champion_until: u64::MAX,
+        ..base_player(u64::MAX)
+    };
+    let v_max = view(&at_max, u64::MAX).unwrap();
+    assert_eq!(v_max.cap, FREE_CAP); // champion_until == now => lapsed
+
+    // Exceeding MAX_ELAPSED_MS by 1 ms on each timestamp fails with CLOCK_RANGE.
+    let over = MAX_ELAPSED_MS + 1;
+    let base = base_player(now);
+    let over_cases = [
+        Player { turn_at: now - over, ..base },
+        Player { hp_at: now - over, ..base },
+        Player { stamina_at: now - over, ..base },
+        Player { mana_at: now - over, ..base },
+    ];
+    for p in over_cases {
+        assert_eq!(view(&p, now), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_REST, 1), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_STAMINA, 1), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_MANA, 1), Err("CLOCK_RANGE"));
+    }
+
+    // Reversed clock (ts = now + 1) on each timestamp fails with CLOCK_RANGE.
+    let rev_cases = [
+        Player { turn_at: now + 1, ..base },
+        Player { hp_at: now + 1, ..base },
+        Player { stamina_at: now + 1, ..base },
+        Player { mana_at: now + 1, ..base },
+    ];
+    for p in rev_cases {
+        assert_eq!(view(&p, now), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_REST, 1), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_STAMINA, 1), Err("CLOCK_RANGE"));
+        assert_eq!(act(&p, now, ACT_MANA, 1), Err("CLOCK_RANGE"));
+    }
+}
+
+#[test]
+fn champion_tier_boundary_lapse_and_carry_progression() {
+    let now = 1_700_000_500_000u64;
+    let p = Player {
+        turns: 100,
+        carry: 90,
+        turn_at: now - 1_000, // 1s elapsed
+        champion_until: now + 1,
+        hp: 100,
+        hp_at: now,
+        stamina: 100,
+        stamina_at: now,
+        mana: 50,
+        mana_at: now,
+        recovery: 0,
+    };
+
+    // Active champion (champion_until > now): 100.90 + 1.10 = 102.00 turns, cap 95_040.
+    let v_champ = view(&p, now).unwrap();
+    assert_eq!(v_champ.cap, CHAMPION_CAP);
+    assert_eq!(v_champ.turns, 102);
+    // Remaining: (95_040 - 102) * 100 = 9_493_800 hundredths; ceil(9_493_800 / 110) = 86_308 s.
+    assert_eq!(v_champ.wait, Some(86_308_000));
+
+    // At exact expiry (now == champion_until): lapsed to free tier!
+    // 100.90 + 2.00 (2s elapsed) = 102.90 turns, cap 64_800.
+    let lapsed_now = now + 1;
+    let p_lapsed = Player {
+        turn_at: lapsed_now - 2_000,
+        hp_at: lapsed_now,
+        stamina_at: lapsed_now,
+        mana_at: lapsed_now,
+        champion_until: lapsed_now,
+        ..p
+    };
+    let v_free = view(&p_lapsed, lapsed_now).unwrap();
+    assert_eq!(v_free.cap, FREE_CAP);
+    assert_eq!(v_free.turns, 102);
+    // Remaining: 6_480_000 - 10_290 = 6_469_710 hundredths; ceil(6_469_710 / 100) = 64_698 s.
+    assert_eq!(v_free.wait, Some(64_698_000));
+
+    // Spending 1 turn as champion when 1s pushes freshly to cap preserves uncapped carry = 10.
+    let p_cap_carry = Player {
+        turns: 95_039,
+        carry: 0,
+        turn_at: now - 1_000,
+        champion_until: now + 60_000,
+        hp: 122, // missing 3 -> 1 turn
+        hp_at: now,
+        stamina: MAX_STAMINA,
+        stamina_at: now,
+        mana: MAX_MANA,
+        mana_at: now,
+        recovery: 0,
+    };
+    let v_full = view(&p_cap_carry, now).unwrap();
+    assert_eq!(v_full.turns, CHAMPION_CAP);
+    assert_eq!(v_full.wait, None);
+
+    let c = check_act_ok(&p_cap_carry, now, ACT_REST, 1);
+    assert_eq!(c.spent, 1);
+    assert_eq!(c.player.turns, 95_039);
+    assert_eq!(c.player.carry, 10);
+    assert_eq!(c.player.turn_at, now);
+    let v_after = view(&c.player, now).unwrap();
+    assert_eq!(v_after.turns, 95_039);
+    assert_eq!(v_after.wait, Some(1_000));
+}
+
+#[test]
+fn excess_grant_clamping_without_write_and_carry_on_spend() {
+    let now = 1_700_000_600_000u64;
+    // Free player holding 86_400 starter/lapsed turns above 64_800 cap.
+    let granted = Player {
+        turns: 86_400,
+        carry: 37,
+        turn_at: now - 5_000,
+        champion_until: now, // lapsed -> free
+        hp: 110,
+        hp_at: now,
+        stamina: MAX_STAMINA,
+        stamina_at: now,
+        mana: MAX_MANA,
+        mana_at: now,
+        recovery: 0,
+    };
+
+    // View clamps display at cap 64_800 with no wait, without changing stored turns.
+    let v = view(&granted, now).unwrap();
+    assert_eq!(v.turns, FREE_CAP);
+    assert_eq!(v.cap, FREE_CAP);
+    assert_eq!(v.wait, None);
+    assert_eq!(granted.turns, 86_400);
+
+    // A refused action (e.g. stamina already full) never writes or debits.
+    assert_eq!(act(&granted, now, ACT_STAMINA, 1), Err("RESOURCE_FULL"));
+    assert_eq!(granted.turns, 86_400);
+
+    // A successful spend debits from the capped display (64_800 - 5 = 64_795) and preserves carry.
+    let c = check_act_ok(&granted, now, ACT_REST, 10);
+    assert_eq!(c.spent, 5); // missing 15 HP / 3 = 5 turns
+    assert_eq!(c.player.turns, 64_795);
+    assert_eq!(c.player.carry, 37);
+    assert_eq!(c.player.turn_at, now);
+
+    // Champion stored above Champion cap (95_041 > 95_040) also displays at 95_040.
+    let over_champ = Player {
+        turns: MAX_STORED_TURNS, // 95_041
+        carry: 20,
+        turn_at: now - 2_000,
+        champion_until: now + 10_000,
+        ..granted
+    };
+    let vc = view(&over_champ, now).unwrap();
+    assert_eq!(vc.turns, CHAMPION_CAP);
+    assert_eq!(vc.wait, None);
+    let cc = check_act_ok(&over_champ, now, ACT_REST, 10);
+    assert_eq!(cc.spent, 5);
+    assert_eq!(cc.player.turns, 95_035);
+    // Uncapped champion carry: (20 + 2 * 110) % 100 = 40.
+    assert_eq!(cc.player.carry, 40);
+}
+
+#[test]
+fn invalid_states_and_invalid_actions_refused_without_debit() {
+    let now = 1_700_000_700_000u64;
+    let base = base_player(now);
+
+    let invalid_players = [
+        Player { turns: MAX_STORED_TURNS + 1, ..base },
+        Player { carry: 100, ..base },
+        Player { hp: 0, recovery: 0, ..base },
+        Player { hp: MAX_HP + 1, recovery: 0, ..base },
+        Player { hp: 1, recovery: 1, ..base },
+        Player { hp: 0, recovery: MAX_RECOVERY_COST + 1, ..base },
+        Player { stamina: MAX_STAMINA + 1, ..base },
+        Player { mana: MAX_MANA + 1, ..base },
+    ];
+
+    for bad in invalid_players {
+        assert_eq!(view(&bad, now), Err("INVALID_STATE"));
+        assert_eq!(act(&bad, now, ACT_REST, 1), Err("INVALID_STATE"));
+        assert_eq!(act(&bad, now, ACT_STAMINA, 1), Err("INVALID_STATE"));
+        assert_eq!(act(&bad, now, ACT_MANA, 1), Err("INVALID_STATE"));
+        assert_eq!(act(&bad, now, ACT_RECOVER, 0), Err("INVALID_STATE"));
+    }
+
+    // Invalid action codes and invalid turn amounts on valid state.
+    assert_eq!(act(&base, now, ACT_REST, 0), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_REST, MAX_REQUEST_TURNS + 1), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_STAMINA, 0), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_STAMINA, MAX_REQUEST_TURNS + 1), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_MANA, 0), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_MANA, MAX_REQUEST_TURNS + 1), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_RECOVER, 1), Err("INVALID_TURNS"));
+    assert_eq!(act(&base, now, ACT_RECOVER, 0), Err("NOT_RECOVERING"));
+    assert_eq!(act(&base, now, 4, 1), Err("INVALID_ACTION"));
+    assert_eq!(act(&base, now, u32::MAX, 0), Err("INVALID_ACTION"));
+}
+
+#[test]
+fn insufficient_and_exact_turns_for_rest_and_recovery() {
+    let now = 1_700_000_800_000u64;
+    // HP 115 -> missing 10 -> needs 4 turns.
+    let p = Player {
+        turns: 3,
+        carry: 45,
+        turn_at: now,
+        champion_until: 0,
+        hp: 115,
+        hp_at: now,
+        stamina: MAX_STAMINA,
+        stamina_at: now,
+        mana: MAX_MANA,
+        mana_at: now,
+        recovery: 0,
+    };
+    assert_eq!(act(&p, now, ACT_REST, 10), Err("INSUFFICIENT_TURNS"));
+
+    // Exact turns (4): succeeds and depletes turns to 0 while keeping carry 45.
+    let p_exact = Player { turns: 4, ..p };
+    let c = check_act_ok(&p_exact, now, ACT_REST, 10);
+    assert_eq!(c.spent, 4);
+    assert_eq!(c.player.turns, 0);
+    assert_eq!(c.player.carry, 45);
+    assert_eq!(c.player.hp, MAX_HP);
+
+    // Zero turns cannot rest even 1 turn.
+    let p_empty = Player { turns: 0, hp: 120, ..p };
+    assert_eq!(act(&p_empty, now, ACT_REST, 1), Err("INSUFFICIENT_TURNS"));
+    assert_eq!(act(&Player { stamina: 100, ..p_empty }, now, ACT_STAMINA, 1), Err("INSUFFICIENT_TURNS"));
+    assert_eq!(act(&Player { mana: 50, ..p_empty }, now, ACT_MANA, 1), Err("INSUFFICIENT_TURNS"));
+
+    // Recovery cost at exact Champion cap (95_040) succeeds; 95_041 and 95_042 fail with INSUFFICIENT_TURNS.
+    let ko_cap = Player {
+        turns: CHAMPION_CAP,
+        carry: 12,
+        turn_at: now,
+        champion_until: now + 5_000,
+        hp: 0,
+        hp_at: now - 10_000,
+        stamina: 25,
+        stamina_at: now - 3_000,
+        mana: 10,
+        mana_at: now - 4_000,
+        recovery: 95_040,
+    };
+    let rec = check_act_ok(&ko_cap, now, ACT_RECOVER, 0);
+    assert_eq!(rec.spent, 95_040);
+    assert_eq!(rec.player.turns, 0);
+    assert_eq!(rec.player.carry, 12);
+    assert_eq!(rec.player.hp, RECOVERY_EXIT_HP);
+    assert_eq!(rec.player.recovery, 0);
+
+    for unpayable in [95_041u32, 95_042u32] {
+        let ko_high = Player {
+            turns: MAX_STORED_TURNS,
+            recovery: unpayable,
+            ..ko_cap
+        };
+        let v = view(&ko_high, now).unwrap();
+        assert_eq!(v.hp, 0);
+        assert_eq!(v.turns, CHAMPION_CAP);
+        assert_eq!(act(&ko_high, now, ACT_RECOVER, 0), Err("INSUFFICIENT_TURNS"));
+    }
+}
+
+#[test]
+fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() {
+    let now = 1_700_000_900_000u64;
+    let ko = Player {
+        turns: 124,
+        carry: 50,
+        turn_at: now - 1_000, // +1 free turn => 125 displayed
+        champion_until: 0,
+        hp: 0,
+        hp_at: now - 3_600_000,   // 1 hour elapsed, but KO gets ZERO passive HP regen!
+        stamina: 10,
+        stamina_at: now - 5_000,  // +5 passive stamina -> 15
+        mana: 5,
+        mana_at: now - 10_000,    // +5 passive mana -> 10
+        recovery: 125,
+    };
+
+    // View shows HP 0 (no passive HP regen while KO), while stamina/mana/turns regenerate.
+    let v = view(&ko, now).unwrap();
+    assert_eq!(v.turns, 125);
+    assert_eq!(v.hp, 0);
+    assert_eq!(v.stamina, 15);
+    assert_eq!(v.mana, 10);
+
+    // Combined rest refused while KO; recover with nonzero amount refused.
+    assert_eq!(act(&ko, now, ACT_REST, 1), Err("IS_RECOVERING"));
+    assert_eq!(act(&ko, now, ACT_RECOVER, 125), Err("INVALID_TURNS"));
+
+    // Single stamina rest while KO preserves KO state (matching resourceService.ts).
+    let ko_stam = check_act_ok(&ko, now, ACT_STAMINA, 1);
+    assert_eq!(ko_stam.spent, 1);
+    assert_eq!(ko_stam.player.hp, 0);
+    assert_eq!(ko_stam.player.hp_at, now - 3_600_000);
+    assert_eq!(ko_stam.player.recovery, 125);
+    assert_eq!(ko_stam.player.stamina, 20); // 15 + floor(5.3) = 20
+    assert_eq!(ko_stam.player.stamina_at, now);
+    assert_eq!(ko_stam.player.mana, 5);
+    assert_eq!(ko_stam.player.mana_at, now - 10_000);
+
+    // Insufficient turns on KO recover refuses without debit.
+    let ko_short = Player { turns: 123, ..ko };
+    assert_eq!(act(&ko_short, now, ACT_RECOVER, 0), Err("INSUFFICIENT_TURNS"));
+
+    // Recovery succeeds: HP -> 31, recovery -> 0, hp_at & turn_at -> now, stamina/mana untouched.
+    let rec = check_act_ok(&ko, now, ACT_RECOVER, 0);
+    assert_eq!(rec.spent, 125);
+    assert_eq!(rec.player.turns, 0);
+    assert_eq!(rec.player.carry, 50);
+    assert_eq!(rec.player.turn_at, now);
+    assert_eq!(rec.player.hp, 31);
+    assert_eq!(rec.player.hp_at, now);
+    assert_eq!(rec.player.recovery, 0);
+    assert_eq!(rec.player.stamina, 10);
+    assert_eq!(rec.player.stamina_at, now - 5_000);
+    assert_eq!(rec.player.mana, 5);
+    assert_eq!(rec.player.mana_at, now - 10_000);
+
+    // Second recover fails with NOT_RECOVERING.
+    assert_eq!(act(&rec.player, now, ACT_RECOVER, 0), Err("NOT_RECOVERING"));
+}
+
+#[test]
+fn repeated_back_to_back_writes_and_reads_sequence() {
+    let t0 = 1_700_001_000_000u64;
+    let ko = Player {
+        turns: 200,
+        carry: 0,
+        turn_at: t0,
+        champion_until: t0 + 15_000, // Champion until t0 + 15s
+        hp: 0,
+        hp_at: t0 - 5_000,
+        stamina: 50,
+        stamina_at: t0 - 2_000,
+        mana: 10,
+        mana_at: t0 - 4_000,
+        recovery: 125,
+    };
+
+    // 1. Recover at t0 (Champion): spends 125 -> 75 turns, HP = 31.
+    let c1 = check_act_ok(&ko, t0, ACT_RECOVER, 0);
+    assert_eq!(c1.spent, 125);
+    assert_eq!(c1.player.turns, 75);
+    assert_eq!(c1.player.hp, 31);
+
+    // 2. Back-to-back stamina rest at same t0 (1 turn): passive +2 -> 52, active +5 -> 57.
+    let c2 = check_act_ok(&c1.player, t0, ACT_STAMINA, 1);
+    assert_eq!(c2.spent, 1);
+    assert_eq!(c2.player.turns, 74);
+    assert_eq!(c2.player.stamina, 57);
+    assert_eq!(c2.player.hp_at, t0);
+    assert_eq!(c2.player.mana_at, t0 - 4_000);
+
+    // 3. Back-to-back mana rest at t1 = t0 + 10_000 (still Champion: +11 turns, carry 0):
+    // Mana elapsed = 14_000 ms -> floor(14 * 0.515) = floor(7.21) = 7 -> current 17.
+    // Rest 2 turns -> floor(2 * 3.2) = 6 -> 23 mana.
+    let t1 = t0 + 10_000;
+    let c3 = check_act_ok(&c2.player, t1, ACT_MANA, 2);
+    assert_eq!(c3.spent, 2);
+    assert_eq!(c3.player.turns, 83); // 74 + 11 - 2
+    assert_eq!(c3.player.carry, 0);
+    assert_eq!(c3.player.mana, 23);
+    assert_eq!(c3.player.mana_at, t1);
+    assert_eq!(c3.player.hp_at, t0);
+    assert_eq!(c3.player.stamina_at, t0);
+
+    // 4. Combined rest at t2 = t0 + 20_000 (Champion lapsed at t0 + 15_000 -> now Free!):
+    // Turns: 83 + 10 (10s free) = 93.
+    // HP: 31 + floor(20 * 0.6) = 43, missing 82 -> ceil(82 / 3) = 28 turns.
+    // Stamina: 57 + floor(20 * 1.02) = 77, missing 26 -> ceil(26 / 5.3) = 5 turns.
+    // Mana: 23 + floor(10 * 0.515) = 28, missing 25 -> ceil(25 / 3.2) = 8 turns.
+    let t2 = t0 + 20_000;
+    let v2_before = view(&c3.player, t2).unwrap();
+    assert_eq!(v2_before.cap, FREE_CAP);
+    assert_eq!(v2_before.turns, 93);
+    assert_eq!(v2_before.hp, 43);
+    assert_eq!(v2_before.stamina, 77);
+    assert_eq!(v2_before.mana, 28);
+
+    let c4 = check_act_ok(&c3.player, t2, ACT_REST, 50);
+    assert_eq!(c4.spent, 28);
+    assert_eq!(c4.player.turns, 65);
+    assert_eq!(c4.player.hp, MAX_HP);
+    assert_eq!(c4.player.stamina, MAX_STAMINA);
+    assert_eq!(c4.player.mana, MAX_MANA);
+    assert_eq!(c4.player.hp_at, t2);
+    assert_eq!(c4.player.stamina_at, t2);
+    assert_eq!(c4.player.mana_at, t2);
+    assert_eq!(c4.player.turn_at, t2);
+
+    // 5. Further rest at t2 is refused.
+    assert_eq!(act(&c4.player, t2, ACT_REST, 1), Err("FULLY_RESTED"));
+    assert_eq!(act(&c4.player, t2, ACT_STAMINA, 1), Err("RESOURCE_FULL"));
+    assert_eq!(act(&c4.player, t2, ACT_MANA, 1), Err("RESOURCE_FULL"));
+}

@@ -1,0 +1,195 @@
+"""Replay the pinned service observations against the Linux loopback game.
+
+Compare the three read projections, action decisions and complete PR1 writes.
+The local app owns form revisions and HTTP status codes. The service has no
+stale-form, transport, file durability, training or browser UI counterpart.
+"""
+
+from collections import Counter
+from contextlib import contextmanager
+from hashlib import sha256
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import re
+import select
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic
+from urllib.parse import urlencode
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FIELDS = ("turns", "carry", "turn_at", "champion_until", "hp", "hp_at",
+          "stamina", "stamina_at", "mana", "mana_at", "recovery")
+POOLS = {"rest": 0, "stamina": 1, "mana": 2}
+
+
+def encode(rev, stored):
+    hero = " ".join(str(stored[key]) for key in FIELDS)
+    return f"PR1 {rev} {hero} 0 0 0 0 0\n".encode("ascii")
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def check(label, actual, expected):
+    if actual != expected:
+        raise AssertionError(f"{label} expected {expected!r}, got {actual!r}")
+
+
+def ready(pipe):
+    deadline = monotonic() + 5
+    line = b""
+    while b"\n" not in line and len(line) < 64:
+        if not select.select([pipe], [], [], max(0, deadline - monotonic()))[0]:
+            raise TimeoutError("game did not announce a port")
+        chunk = os.read(pipe.fileno(), 64)
+        if not chunk:
+            break
+        line += chunk
+    match = re.fullmatch(rb"http://127\.0\.0\.1:([1-9][0-9]{0,4})/\n", line)
+    if not match or int(match[1]) > 65535:
+        raise AssertionError("game exited or printed invalid loopback address")
+    return int(match[1])
+
+
+@contextmanager
+def server(binary, assets, directory, epoch):
+    proc = subprocess.Popen(
+        [binary, directory, assets, "0", str(epoch)], cwd=directory, env={},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    try:
+        yield ready(proc.stdout)
+    finally:
+        proc.stdout.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+
+
+def request(port, path, form=None):
+    host = f"127.0.0.1:{port}"
+    headers = {"Host": host}
+    body = None
+    if form is not None:
+        headers["Origin"] = f"http://{host}"
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+        body = urlencode(form)
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET" if form is None else "POST", path, body, headers)
+        with conn.getresponse() as response:
+            return response.status, response.read()
+    finally:
+        conn.close()
+
+
+def unchanged(save, previous):
+    current = save.stat()
+    if current.st_ino != previous.st_ino or current.st_mtime_ns != previous.st_mtime_ns:
+        raise AssertionError("read or refused submission rewrote realm.save")
+
+
+def snapshot(port, save, expected, reads, digest):
+    previous = save.stat()
+    for resource in ("turns", "hp", "resources"):
+        path = f"/api/v1/{resource}"
+        status, body = request(port, path)
+        check(path, status, 200)
+        actual = canonical(json.loads(body))
+        check(path, actual, canonical(reads[resource]))
+        digest.update(actual.encode())
+    unchanged(save, previous)
+    raw = save.read_bytes()
+    check("PR1 after reads", raw, expected)
+    digest.update(raw)
+
+
+def submit(port, rev, step):
+    action = step["action"]
+    form = {"rev": rev}
+    if action == "recover":
+        path = "/play/recover"
+    else:
+        path = "/play/rest"
+        form.update(pool=POOLS[action], turns=step["turns"])
+    status, body = request(port, path, form)
+    code = step["code"]
+    check(f"{path} {code or 'success'}", status, 400 if code else 200)
+    if code:
+        labels = re.findall(rb"<small>([A-Z_]+)</small>", body)
+        check("refusal", labels, [code.encode("ascii")])
+    return code
+
+
+def replay(binary, assets, epoch, game, rev, digest, accepted, refused):
+    expected = encode(rev, game["initial"])
+    with TemporaryDirectory() as directory:
+        save = Path(directory) / "realm.save"
+        save.write_bytes(expected)
+        with server(binary, assets, directory, epoch) as port:
+            # The post-action projection is also the precondition for the
+            # next step. All requests for this game see the same instant.
+            snapshot(port, save, expected, game["before"], digest)
+            for index, step in enumerate(game["steps"], 1):
+                action = step["action"]
+                form_rev = rev
+                previous = save.stat()
+                try:
+                    code = submit(port, form_rev, step)
+                    if code:
+                        refused[code] += 1
+                        unchanged(save, previous)
+                    else:
+                        accepted[action] += 1
+                        rev += 1
+                        expected = encode(rev, step["stored"])
+                    check("PR1 after submission", save.read_bytes(), expected)
+                    digest.update((code or action).encode())
+                    snapshot(port, save, expected, step["after"], digest)
+                except AssertionError as error:
+                    raise AssertionError(f"step {index} {action} at rev {form_rev}: {error}") from error
+
+
+def compare(binary, assets):
+    raw = subprocess.run(
+        ["node", "realm/checks/services.mjs"], cwd=ROOT, check=True,
+        env={"PATH": os.environ["PATH"]}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, timeout=60,
+    ).stdout
+    oracle = json.loads(raw)
+    games = oracle["games"]
+    if not 150 <= len(games) <= 300:
+        raise AssertionError("unexpected service case count")
+    accepted, refused = Counter(), Counter()
+    digest = sha256()
+    for index, game in enumerate(games):
+        # Include the last writable revision for single submissions.
+        rev = (0, 1, 65536, 4294967294)[index % 4] if len(game["steps"]) == 1 else 0
+        try:
+            replay(binary, assets, oracle["epoch"], game, rev, digest, accepted, refused)
+        except (AssertionError, OSError, ValueError) as error:
+            raise RuntimeError(f"game {index} {game['tier']} {game['group']}: {error}") from error
+
+    return {
+        "revision": oracle["revision"], "games": len(games),
+        "submissions": sum(accepted.values()) + sum(refused.values()),
+        "accepted": accepted, "refused": refused,
+        "groups": Counter(game["group"] for game in games),
+        "tiers": Counter(game["tier"] for game in games),
+        "oracle_sha256": sha256(raw.strip()).hexdigest(), "replay_sha256": digest.hexdigest(),
+    }
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: compare.py BINARY ASSET_DIR")
+    print(canonical(compare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())))

@@ -1,0 +1,49 @@
+//! One form revision can authorize at most one successful change.
+
+/// Return status and the revision to save. Only status zero permits a write.
+#[total]
+pub fn advance(actual: u32, submitted: u32, allowed: u32) -> (u32, u32)
+    ensures status { result.0 ≡ specs.status actual submitted allowed }
+    ensures revision { result.1 ≡ specs.revision actual submitted allowed }
+    ensures authorized {
+        result.0 ≡ 0 → (actual ≡ submitted) × (allowed ≡ 1) × (result.1 ≡ actual + 1)
+    }
+    ensures consumed { result.0 ≡ 0 → submitted < result.1 }
+    ensures unchanged { 0 < result.0 → result.1 ≡ actual }
+{
+    if actual != submitted {
+        (1, actual)
+    } else if actual == u32::MAX {
+        (2, actual)
+    } else if allowed != 1 {
+        (3, actual)
+    } else {
+        (0, actual + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance;
+
+    #[test]
+    fn lost_response_and_retry() {
+        let (status, saved) = advance(0, 0, 1);
+        assert_eq!(status, 0);
+        assert_eq!(saved, 1);
+        assert_eq!(advance(saved, 0, 1), (1, 1));
+        assert_eq!(advance(saved, 2, 1), (1, 1));
+        assert_eq!(advance(saved, 1, 0), (3, 1));
+        assert_eq!(advance(saved, 1, 2), (3, 1));
+        assert_eq!(advance(saved, 1, 1), (0, 2));
+    }
+
+    #[test]
+    fn last_usable_revision_and_refusal_order() {
+        let last = u32::MAX;
+        assert_eq!(advance(last - 1, last - 1, 1), (0, last));
+        assert_eq!(advance(last, last, 1), (2, last));
+        assert_eq!(advance(last, last, 0), (2, last));
+        assert_eq!(advance(last, last - 1, 0), (1, last));
+    }
+}

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "pocketrealm",
+    whole_program = True,
+    o3 = True,
+    fallback = False,
+    deps = [
+        "//realm/gate:revision",
+        "//realm/http:localhttp",
+        "//realm/rest:camp",
+        "//realm/save:localsave",
+        "//realm/training:spar",
+        "@rattle//library/std",
+    ],
+)

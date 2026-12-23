@@ -1,0 +1,177 @@
+#![dialect(Rust)]
+
+//! Minimal interactive black-box test driver for `localsave::Store`.
+//!
+//! Takes the target directory path as argv[1] (never echoed) and reads one
+//! command per line from stdin, flushing one response line per command.
+
+use std::env;
+use std::io::{self, Write};
+use std::process;
+
+use localsave::Store;
+
+fn main() {
+    let dir = match env::args().nth(1) {
+        Some(arg) => arg,
+        None => {
+            let _ = writeln!(io::stderr(), "missing directory argument");
+            process::exit(2);
+        }
+    };
+
+    let mut store: Option<Store> = None;
+    let mut stdout = io::stdout();
+
+    for line_res in io::stdin().lines() {
+        let line = match line_res {
+            Ok(line) => line,
+            Err(_) => process::exit(3),
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let mut parts = trimmed.split(' ');
+        let cmd = match parts.next() {
+            Some(c) => c,
+            None => continue,
+        };
+
+        let reply = match cmd {
+            "PID" => format!("PID {}", process::id()),
+            "OPEN" => match Store::open(&dir) {
+                Ok(opened) => {
+                    store = Some(opened);
+                    String::from("OK")
+                }
+                Err(msg) => format!("ERR {}", msg),
+            },
+            "OPEN_SECOND" => match Store::open(&dir) {
+                Ok(_second) => String::from("OK"),
+                Err(msg) => format!("ERR {}", msg),
+            },
+            "CLOSE" => {
+                store = None;
+                String::from("OK")
+            }
+            "READ" => match &store {
+                None => String::from("ERR store is not open"),
+                Some(s) => match s.read() {
+                    Ok(None) => String::from("NONE"),
+                    Ok(Some(bytes)) => format!("SOME {}", encode_hex(&bytes)),
+                    Err(msg) => format!("ERR {}", msg),
+                },
+            },
+            "COMMIT" => match &store {
+                None => String::from("ERR store is not open"),
+                Some(s) => {
+                    let exp_tok = parts.next();
+                    let next_tok = parts.next();
+                    if parts.next().is_some() {
+                        String::from("ERR extra commit arguments")
+                    } else {
+                        match (exp_tok, next_tok) {
+                            (Some(et), Some(nt)) => match (parse_opt_bytes(et), parse_bytes(nt)) {
+                                (Ok(expected), Ok(next)) => {
+                                    let exp_ref = match &expected {
+                                        Some(v) => Some(v.as_slice()),
+                                        None => None,
+                                    };
+                                    match s.commit(exp_ref, &next) {
+                                        Ok(true) => String::from("TRUE"),
+                                        Ok(false) => String::from("FALSE"),
+                                        Err(msg) => format!("ERR {}", msg),
+                                    }
+                                }
+                                (Err(msg), _) | (_, Err(msg)) => format!("ERR {}", msg),
+                            },
+                            _ => String::from("ERR missing commit arguments"),
+                        }
+                    }
+                }
+            },
+            "QUIT" => {
+                let _ = writeln!(stdout, "BYE");
+                let _ = stdout.flush();
+                break;
+            }
+            _ => String::from("ERR unknown command"),
+        };
+
+        if writeln!(stdout, "{}", reply).is_err() || stdout.flush().is_err() {
+            process::exit(4);
+        }
+    }
+}
+
+fn parse_opt_bytes(token: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    if token == "NONE" {
+        Ok(None)
+    } else {
+        Ok(Some(parse_bytes(token)?))
+    }
+}
+
+fn parse_bytes(token: &str) -> Result<Vec<u8>, &'static str> {
+    if token == "EMPTY" {
+        return Ok(Vec::new());
+    }
+    if let Some(hex) = token.strip_prefix("HEX:") {
+        return decode_hex(hex);
+    }
+    if let Some(spec) = token.strip_prefix("FILL:") {
+        let mut iter = spec.split(':');
+        let len_str = iter.next().ok_or("bad fill spec")?;
+        let byte_str = iter.next().ok_or("bad fill spec")?;
+        if iter.next().is_some() {
+            return Err("bad fill spec");
+        }
+        let len = len_str.parse::<usize>().map_err(|_| "bad fill length")?;
+        let byte_vec = decode_hex(byte_str)?;
+        if byte_vec.len() != 1 {
+            return Err("bad fill byte");
+        }
+        return Ok(vec![byte_vec[0]; len]);
+    }
+    Err("bad byte token")
+}
+
+fn decode_hex(hex: &str) -> Result<Vec<u8>, &'static str> {
+    let raw = hex.as_bytes();
+    if raw.len() % 2 != 0 {
+        return Err("odd hex length");
+    }
+    let mut out = Vec::with_capacity(raw.len() / 2);
+    let mut i = 0;
+    while i < raw.len() {
+        let hi = hex_nibble(raw[i])?;
+        let lo = hex_nibble(raw[i + 1])?;
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    Ok(out)
+}
+
+fn hex_nibble(b: u8) -> Result<u8, &'static str> {
+    if b >= b'0' && b <= b'9' {
+        Ok(b - b'0')
+    } else if b >= b'a' && b <= b'f' {
+        Ok(b - b'a' + 10)
+    } else if b >= b'A' && b <= b'F' {
+        Ok(b - b'A' + 10)
+    } else {
+        Err("invalid hex character")
+    }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}

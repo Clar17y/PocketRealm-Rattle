@@ -1,0 +1,238 @@
+use super::{
+    DRAWS, Fight, MAX_ROUNDS, build_tape, enemy_fighter, player_fighter, run_into_buffer, simulate,
+};
+
+fn assert_fight_invariants(f: &Fight) {
+    assert!(f.outcome >= 1 && f.outcome <= 3);
+    assert!(f.rounds >= 1 && f.rounds <= MAX_ROUNDS as u32);
+    assert!(f.log.len() == f.rounds as usize);
+    let max_used = 2usize + 8usize * (f.rounds as usize);
+    assert!(f.used >= 2 && f.used <= max_used && f.used <= DRAWS);
+
+    let mut sum_a: u64 = 0;
+    for row in f.log.iter() {
+        let a = row.0;
+        let b = row.1;
+        assert!(a.0 <= 11 && b.0 <= 11);
+        assert!(a.1 <= 1 && b.1 <= 1);
+        assert!(a.1 + b.1 >= 1);
+        assert!(a.4 <= 100 && b.4 <= 100);
+        assert!(a.5 <= 100 && b.5 <= 100);
+        assert!(a.6 <= 100 && b.6 <= 100);
+        sum_a = sum_a.checked_add(a.2).unwrap();
+    }
+    assert_eq!(sum_a, f.total);
+
+    let last = f.log[f.log.len() - 1];
+    let a_hp = last.0.4;
+    let b_hp = last.1.4;
+    if f.outcome == 1 {
+        assert!(a_hp > 0 && b_hp == 0);
+    } else if f.outcome == 2 {
+        assert!(a_hp == 0 && b_hp > 0);
+    } else {
+        assert!((a_hp == 0 && b_hp == 0) || (f.rounds == 100 && a_hp > 0 && b_hp > 0));
+    }
+}
+
+#[test]
+fn domain_validation_rejects_out_of_range_and_accepts_boundaries() {
+    // Reject invalid opponents.
+    assert!(simulate(3, 0, 0, 0).is_err());
+    assert!(simulate(u32::MAX, 1, 2, 42).is_err());
+
+    // Reject invalid odd/even slots (12 = missing, 13/14 = potions, u32::MAX).
+    assert!(simulate(0, 12, 0, 0).is_err());
+    assert!(simulate(0, 13, 0, 0).is_err());
+    assert!(simulate(0, 14, 0, 0).is_err());
+    assert!(simulate(0, u32::MAX, 0, 0).is_err());
+    assert!(simulate(1, 0, 12, 0).is_err());
+    assert!(simulate(1, 0, 13, 0).is_err());
+    assert!(simulate(2, 0, 14, 0).is_err());
+    assert!(simulate(2, 0, u32::MAX, 0).is_err());
+
+    // Valid boundary opponents (0, 2), slots (0, 11), and extreme u32 seeds.
+    let boundary_seeds = [0u32, 1, 42, 0x7fff_ffff, 0x8000_0000, u32::MAX - 1, u32::MAX];
+    for &seed in boundary_seeds.iter() {
+        for opp in [0u32, 1, 2] {
+            for &(odd, even) in [(0u32, 0u32), (0, 11), (11, 0), (11, 11)].iter() {
+                let fight = simulate(opp, odd, even, seed).unwrap();
+                assert_fight_invariants(&fight);
+            }
+        }
+    }
+}
+
+#[test]
+fn deterministic_repeated_output_and_seed_sensitivity() {
+    let first = simulate(2, 8, 5, 123_456_789).unwrap();
+    let second = simulate(2, 8, 5, 123_456_789).unwrap();
+    assert_eq!(first, second);
+    assert_fight_invariants(&first);
+
+    // Same setup with a different seed produces a distinct trace.
+    let other_seed = simulate(2, 8, 5, 987_654_321).unwrap();
+    assert_fight_invariants(&other_seed);
+    assert!(first != other_seed);
+}
+
+#[test]
+fn no_stale_suffix_leakage_across_long_and_short_fights() {
+    // 1. Sequential public calls: 100-round timeout followed by short knockout, then repeat.
+    let timeout = simulate(0, 0, 9, 0).unwrap();
+    assert_fight_invariants(&timeout);
+    assert_eq!(timeout.rounds, 100);
+    assert_eq!(timeout.outcome, 3);
+    assert_eq!(timeout.log.len(), 100);
+
+    let short_direct = simulate(0, 6, 11, 14).unwrap();
+    assert_fight_invariants(&short_direct);
+    // These lengths come from the pinned game on the same draw tapes.
+    assert_eq!(short_direct.rounds, 2);
+    assert_eq!(simulate(0, 6, 11, 42).unwrap().rounds, 23);
+    assert_eq!(short_direct.log.len(), short_direct.rounds as usize);
+
+    // Repeat timeout then short fight and verify exact equality and exact length.
+    let timeout_again = simulate(0, 0, 9, 0).unwrap();
+    let short_after_long = simulate(0, 6, 11, 14).unwrap();
+    assert_eq!(timeout_again, timeout);
+    assert_eq!(short_after_long, short_direct);
+    assert_eq!(short_after_long.log.len(), short_after_long.rounds as usize);
+
+    // 2. Direct dirty-buffer reuse test: run a 100-round fight into a shared buffer,
+    //    then overwrite with a short fight and confirm zero stale suffix enters Fight.log.
+    let sentinel_side: battle::Side = (99, 9, 9999, 8888, 77, 66, 55);
+    let sentinel: battle::Trace = (sentinel_side, sentinel_side);
+    let mut shared = vec![sentinel; MAX_ROUNDS];
+
+    let a_long = player_fighter(0, 9);
+    let b_rat = enemy_fighter(0);
+    let tape_long = build_tape(0);
+    let f_long = run_into_buffer(a_long, b_rat, &tape_long, &mut shared);
+    assert_eq!(f_long, timeout);
+
+    let a_short = player_fighter(6, 11);
+    let tape_short = build_tape(14);
+    let f_short = run_into_buffer(a_short, b_rat, &tape_short, &mut shared);
+    assert_eq!(f_short, short_direct);
+    assert_eq!(f_short.log.len(), f_short.rounds as usize);
+    // Underlying suffix in `shared` remained populated from `f_long`, yet `f_short.log` excluded it.
+    let active = f_short.rounds as usize;
+    assert!(active < MAX_ROUNDS);
+    assert_eq!(&shared[active], f_long.log.get(active).unwrap());
+    assert_eq!(&shared[MAX_ROUNDS - 1], f_long.log.get(MAX_ROUNDS - 1).unwrap());
+}
+
+#[test]
+fn player_choice_effects_change_actions_and_outcomes() {
+    // Against Forest Rat on seed 42:
+    // Pure Defend (0, 0) deals 0 damage and loses or times out, while offensive (6, 1) deals damage and wins.
+    let passive = simulate(0, 0, 0, 42).unwrap();
+    let aggressive = simulate(0, 6, 1, 42).unwrap();
+    assert_fight_invariants(&passive);
+    assert_fight_invariants(&aggressive);
+    assert_eq!(passive.total, 0);
+    assert_eq!(passive.log.get(0).unwrap().0.0, 0);
+    assert_eq!(aggressive.outcome, 1);
+    assert!(aggressive.total >= 55);
+    assert_eq!(aggressive.log.get(0).unwrap().0.0, 6);
+
+    // Changing only the even slot changes round 2's chosen action and total fight trace.
+    let even_attack = simulate(1, 1, 1, 42).unwrap();
+    let even_heal = simulate(1, 1, 5, 42).unwrap();
+    assert_fight_invariants(&even_attack);
+    assert_fight_invariants(&even_heal);
+    assert!(even_attack.rounds >= 2 && even_heal.rounds >= 2);
+    assert_eq!(even_attack.log.get(1).unwrap().0.0, 1);
+    assert_eq!(even_heal.log.get(1).unwrap().0.0, 5);
+    assert!(even_attack != even_heal);
+
+    // Counter (3) vs Wolf's physical attack (1) on round 1 blocks damage (0 damage taken by player).
+    let countered = simulate(1, 3, 1, 42).unwrap();
+    assert_fight_invariants(&countered);
+    assert_eq!(countered.log.get(0).unwrap().0.0, 3);
+    assert_eq!(countered.log.get(0).unwrap().1.2, 0);
+
+    // Player Regeneration (9) produces positive healing on round 1 when hurt or later rounds.
+    let regen = simulate(1, 9, 1, 42).unwrap();
+    assert_fight_invariants(&regen);
+    let mut total_heal: u64 = 0;
+    for row in regen.log.iter() {
+        total_heal = total_heal.checked_add(row.0.3).unwrap();
+    }
+    assert!(total_heal > 0);
+}
+
+#[test]
+fn opponents_are_distinct_and_spider_applies_poison() {
+    let rat = simulate(0, 1, 2, 42).unwrap();
+    let wolf = simulate(1, 1, 2, 42).unwrap();
+    let spider = simulate(2, 1, 2, 42).unwrap();
+    assert_fight_invariants(&rat);
+    assert_fight_invariants(&wolf);
+    assert_fight_invariants(&spider);
+
+    assert!(rat != wolf);
+    assert!(wolf != spider);
+    assert!(rat != spider);
+
+    // Verify each opponent executes its distinct opening slot: Rat=1, Wolf=1/6, Spider=8(venomous_strike).
+    assert_eq!(rat.log.get(0).unwrap().1.0, 1);
+    assert_eq!(wolf.log.get(0).unwrap().1.0, 1);
+    assert_eq!(spider.log.get(0).unwrap().1.0, 8);
+    if rat.rounds >= 2 {
+        assert_eq!(rat.log.get(1).unwrap().1.0, 0);
+    }
+    if wolf.rounds >= 2 {
+        assert_eq!(wolf.log.get(1).unwrap().1.0, 6);
+    }
+    if spider.rounds >= 2 {
+        assert_eq!(spider.log.get(1).unwrap().1.0, 7);
+    }
+
+    // Verify opponent 2 (Forest Spider) actually poisons the player: find a round where
+    // Spider uses life_drain (7) and misses/is warded (or player wards on even round), yet
+    // Spider still credits periodic poison damage to the player!
+    // With player (0, 4) = (defend, ward) on seed 0:
+    // On even rounds player casts ward (4) which blocks Spider's magic life_drain (7) completely,
+    // so any damage credited to Spider on an even round MUST come from active poison ticks!
+    let mut saw_poison_tick_under_ward = false;
+    for seed in [0u32, 1, 42, 123_456_789] {
+        let f = simulate(2, 0, 4, seed).unwrap();
+        assert_fight_invariants(&f);
+        for (r, row) in f.log.iter().enumerate() {
+            if r % 2 == 0 { continue; }
+            // Even round (0-indexed odd `r`): player chose ward (4), Spider chose life_drain (7).
+            if row.0.0 == 4 && row.1.0 == 7 && row.1.2 > 0 {
+                saw_poison_tick_under_ward = true;
+            }
+        }
+    }
+    assert!(saw_poison_tick_under_ward);
+}
+
+#[test]
+fn all_three_outcomes_occur_across_roster() {
+    let mut saw_win = false;
+    let mut saw_loss = false;
+    let mut saw_draw = false;
+
+    for &(opp, odd, even, seed) in [
+        (0u32, 6u32, 1u32, 42u32),
+        (2, 0, 0, 42),
+        (0, 0, 9, 0),
+    ]
+    .iter()
+    {
+        let f = simulate(opp, odd, even, seed).unwrap();
+        assert_fight_invariants(&f);
+        if f.outcome == 1 {
+            saw_win = true;
+        } else if f.outcome == 2 {
+            saw_loss = true;
+        } else if f.outcome == 3 {
+            saw_draw = true;
+        }
+    }
+    assert!(saw_win && saw_loss && saw_draw);
+}

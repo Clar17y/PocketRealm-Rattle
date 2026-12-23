@@ -1,0 +1,639 @@
+#![dialect(Rust)]
+
+use std::io::{self, ErrorKind, Read};
+
+use super::{
+    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, Request, receive_from, reply_to,
+};
+
+struct ChunkedReader<'a> {
+    data: &'a [u8],
+    pos: usize,
+    step: usize,
+    interrupt_every: usize,
+    calls: usize,
+}
+
+impl<'a> ChunkedReader<'a> {
+    fn new(data: &'a [u8], step: usize) -> Self {
+        Self {
+            data,
+            pos: 0,
+            step,
+            interrupt_every: 0,
+            calls: 0,
+        }
+    }
+
+    fn with_interrupts(data: &'a [u8], step: usize, interrupt_every: usize) -> Self {
+        Self {
+            data,
+            pos: 0,
+            step,
+            interrupt_every,
+            calls: 0,
+        }
+    }
+}
+
+impl<'a> Read for ChunkedReader<'a> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.calls += 1;
+        if self.interrupt_every > 0 && self.calls % self.interrupt_every == 0 {
+            return Err(io::Error::new(ErrorKind::Interrupted, "eintr"));
+        }
+        if self.pos >= self.data.len() {
+            return Ok(0);
+        }
+        let avail = self.data.len() - self.pos;
+        let n = avail.min(self.step).min(buf.len());
+        buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+fn parse(raw: &[u8], port: u16) -> Result<Request, u16> {
+    let mut slice = raw;
+    receive_from(&mut slice, port)
+}
+
+#[test]
+fn browser_get_requests_and_queries() {
+    let raw = concat!(
+        "GET /realm/map?zone=forest&turn=12 HTTP/1.1\r\n",
+        "Host: 127.0.0.1:43123\r\n",
+        "User-Agent: Mozilla/5.0\r\n",
+        "Accept: text/html,application/xhtml+xml\r\n",
+        "Accept-Encoding: gzip, deflate\r\n",
+        "Sec-Fetch-Site: none\r\n",
+        "Connection: keep-alive\r\n",
+        "\r\n"
+    );
+    let req = parse(raw.as_bytes(), 43123).unwrap();
+    assert_eq!(
+        req,
+        Request {
+            post: false,
+            target: String::from("/realm/map?zone=forest&turn=12"),
+            body: String::new(),
+        }
+    );
+
+    // Same-origin GET with mixed-case headers and OWS around values.
+    let mixed = concat!(
+        "GET /status?a=1&b=2%203 HTTP/1.1\r\n",
+        "hOsT:\t 127.0.0.1:8080 \t\r\n",
+        "oRiGiN: http://127.0.0.1:8080\r\n",
+        "cOnTeNt-LeNgTh: 0\r\n",
+        "\r\n"
+    );
+    let req2 = parse(mixed.as_bytes(), 8080).unwrap();
+    assert!(!req2.post);
+    assert_eq!(req2.target, "/status?a=1&b=2%203");
+    assert_eq!(req2.body, "");
+}
+
+#[test]
+fn browser_post_form_and_json_shapes() {
+    let form_body = "action=rest&turns=5";
+    let form_raw = concat!(
+        "POST /action/rest HTTP/1.1\r\n",
+        "Host: 127.0.0.1:9001\r\n",
+        "Origin: http://127.0.0.1:9001\r\n",
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        "Content-Length: 19\r\n",
+        "\r\n",
+        "action=rest&turns=5"
+    );
+    let req = parse(form_raw.as_bytes(), 9001).unwrap();
+    assert_eq!(
+        req,
+        Request {
+            post: true,
+            target: String::from("/action/rest"),
+            body: String::from(form_body),
+        }
+    );
+
+    // Mixed-case headers, charset=UTF-8, quoted charset, and chunked/interrupted TCP reads.
+    let json_raw = concat!(
+        "POST /api/move?mode=fast HTTP/1.1\r\n",
+        "HOST: 127.0.0.1:9002\r\n",
+        "ORIGIN: http://127.0.0.1:9002\r\n",
+        "CONTENT-TYPE: Application/JSON ; CHARSET=\"UTF-8\"\r\n",
+        "CONTENT-LENGTH: 15\r\n",
+        "\r\n",
+        "{\"dir\":\"north\"}"
+    );
+    let mut reader = ChunkedReader::with_interrupts(json_raw.as_bytes(), 3, 4);
+    let req2 = receive_from(&mut reader, 9002).unwrap();
+    assert!(req2.post);
+    assert_eq!(req2.target, "/api/move?mode=fast");
+    assert_eq!(req2.body, "{\"dir\":\"north\"}");
+
+    // Form with unquoted charset=utf-8 and empty POST body.
+    let empty_post = concat!(
+        "POST /action/ping HTTP/1.1\r\n",
+        "Host: 127.0.0.1:9003\r\n",
+        "Origin: http://127.0.0.1:9003\r\n",
+        "Content-Type: application/x-www-form-urlencoded;charset=utf-8\r\n",
+        "Content-Length: 0\r\n",
+        "\r\n"
+    );
+    let req3 = parse(empty_post.as_bytes(), 9003).unwrap();
+    assert!(req3.post);
+    assert_eq!(req3.target, "/action/ping");
+    assert_eq!(req3.body, "");
+}
+
+#[test]
+fn rejects_methods_versions_and_targets() {
+    let base_headers = "Host: 127.0.0.1:8080\r\n\r\n";
+
+    // Unsupported methods -> 405
+    for method in ["HEAD", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "get", "post"] {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(method.as_bytes());
+        raw.extend_from_slice(b" / HTTP/1.1\r\n");
+        raw.extend_from_slice(base_headers.as_bytes());
+        assert_eq!(parse(&raw, 8080), Err(405));
+    }
+
+    // Invalid method syntax and spacing -> 400
+    assert_eq!(parse(b"G@T / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b" / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"GET  / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"GET /  HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"GET / HTTP/1.1 extra\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"", 8080), Err(400));
+    assert_eq!(parse(b"\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"\r\nGET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+
+    // Wrong HTTP version -> 400
+    assert_eq!(parse(b"GET / HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"GET / HTTP/2.0\r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+    assert_eq!(parse(b"GET / HTTP/1.1 \r\nHost: 127.0.0.1:8080\r\n\r\n", 8080), Err(400));
+
+    // Disallowed targets: foreign authority, //, backslash, fragment, non-origin, non-ASCII.
+    let bad_targets: [&[u8]; 10] = [
+        b"http://127.0.0.1:8080/",
+        b"http://evil.test/foo",
+        b"//evil.test/foo",
+        b"/a//b",
+        b"/ok?next=//evil.test",
+        b"/a\\b",
+        b"/ok?p=a\\b",
+        b"/page#frag",
+        b"*",
+        b"/caf\xc3\xa9",
+    ];
+    for target in bad_targets {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"GET ");
+        raw.extend_from_slice(target);
+        raw.extend_from_slice(b" HTTP/1.1\r\n");
+        raw.extend_from_slice(base_headers.as_bytes());
+        assert_eq!(parse(&raw, 8080), Err(400));
+    }
+
+    // Port 0 rejected.
+    assert_eq!(parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:0\r\n\r\n", 0), Err(400));
+}
+
+#[test]
+fn rejects_host_and_origin_violations() {
+    // Missing Host -> 400
+    assert_eq!(parse(b"GET / HTTP/1.1\r\n\r\n", 8080), Err(400));
+    // Empty or whitespace Host -> 400
+    assert_eq!(parse(b"GET / HTTP/1.1\r\nHost: \r\n\r\n", 8080), Err(400));
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080 evil\r\n\r\n", 8080),
+        Err(400)
+    );
+    // Wrong Host -> 403
+    for bad_host in [
+        "localhost:8080",
+        "127.0.0.1:8081",
+        "127.0.0.1",
+        "[::1]:8080",
+        "evil.example:8080",
+    ] {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"GET / HTTP/1.1\r\nHost: ");
+        raw.extend_from_slice(bad_host.as_bytes());
+        raw.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(parse(&raw, 8080), Err(403));
+    }
+
+    // GET with nonmatching Origin -> 403
+    for bad_origin in [
+        "null",
+        "http://localhost:8080",
+        "https://127.0.0.1:8080",
+        "http://127.0.0.1:8081",
+        "http://127.0.0.1:8080/",
+        "HTTP://127.0.0.1:8080",
+    ] {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: ");
+        raw.extend_from_slice(bad_origin.as_bytes());
+        raw.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(parse(&raw, 8080), Err(403));
+    }
+
+    // POST missing Origin -> 403
+    let post_no_origin = concat!(
+        "POST /act HTTP/1.1\r\n",
+        "Host: 127.0.0.1:8080\r\n",
+        "Content-Type: application/json\r\n",
+        "Content-Length: 2\r\n",
+        "\r\n",
+        "{}"
+    );
+    assert_eq!(parse(post_no_origin.as_bytes(), 8080), Err(403));
+
+    // POST wrong Origin -> 403
+    let post_bad_origin = concat!(
+        "POST /act HTTP/1.1\r\n",
+        "Host: 127.0.0.1:8080\r\n",
+        "Origin: http://localhost:8080\r\n",
+        "Content-Type: application/json\r\n",
+        "Content-Length: 2\r\n",
+        "\r\n",
+        "{}"
+    );
+    assert_eq!(parse(post_bad_origin.as_bytes(), 8080), Err(403));
+}
+
+#[test]
+fn rejects_duplicates_transfer_encoding_and_malformed_headers() {
+    // Duplicate Host, Origin, Content-Length, Content-Type -> 400
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nhost: 127.0.0.1:8080\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\norigin: http://127.0.0.1:8080\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 2\r\ncontent-length: 2\r\n\r\n{}",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\ncontent-type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nUser-Agent: a\r\nuser-agent: b\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nReferer: http://127.0.0.1:8080/\r\nreferer: http://127.0.0.1:8080/\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nAuthorization: Basic a\r\nauthorization: Basic b\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Transfer-Encoding always rejected -> 400
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: identity\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Space before colon, obs-fold, bare LF, bare CR, control char in value -> 400
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\r\nHost : 127.0.0.1:8080\r\n\r\n", 8080),
+        Err(400)
+    );
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n folded\r\n\r\n", 8080),
+        Err(400)
+    );
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\nHost: 127.0.0.1:8080\r\n\r\n", 8080),
+        Err(400)
+    );
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\rHost: 127.0.0.1:8080\r\n\r\n", 8080),
+        Err(400)
+    );
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nX-Test: a\x00b\r\n\r\n", 8080),
+        Err(400)
+    );
+}
+
+#[test]
+fn rejects_body_framing_lengths_truncation_and_media_types() {
+    // GET with non-zero or oversized Content-Length or trailing bytes -> 400
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 1\r\n\r\nx",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nContent-Length: 999999\r\n\r\n",
+            8080
+        ),
+        Err(400)
+    );
+    assert_eq!(
+        parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\nextra", 8080),
+        Err(400)
+    );
+
+    // POST missing Content-Length -> 400
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\n\r\n{}",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Non-decimal Content-Length -> 400
+    for bad_len in ["", "+2", "-1", "2, 2", "0x2", "2a", "99999999999999999999999a"] {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: ",
+        );
+        raw.extend_from_slice(bad_len.as_bytes());
+        raw.extend_from_slice(b"\r\n\r\n{}");
+        assert_eq!(parse(&raw, 8080), Err(400));
+    }
+
+    // Oversized Content-Length (4097 and u64 overflow) -> 413
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 4097\r\n\r\n",
+            8080
+        ),
+        Err(413)
+    );
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 999999999999999999999999\r\n\r\n",
+            8080
+        ),
+        Err(413)
+    );
+
+    // Exact max body (4096 bytes) succeeds.
+    let mut max_body_req = Vec::new();
+    max_body_req.extend_from_slice(
+        b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 4096\r\n\r\n",
+    );
+    for _ in 0..MAX_BODY_BYTES {
+        max_body_req.push(b'a');
+    }
+    let mut chunked = ChunkedReader::new(&max_body_req, 513);
+    let ok = receive_from(&mut chunked, 8080).unwrap();
+    assert_eq!(ok.body.len(), MAX_BODY_BYTES);
+
+    // Truncated headers and truncated body -> 400
+    assert_eq!(parse(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n", 8080), Err(400));
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 5\r\n\r\n{\"a\"",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Extra trailing bytes after POST body -> 400
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}EXTRA",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Invalid UTF-8 body -> 400
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n\xff\xfe",
+            8080
+        ),
+        Err(400)
+    );
+
+    // Missing or unsupported Content-Type or Content-Encoding on POST -> 415
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 2\r\n\r\n{}",
+            8080
+        ),
+        Err(415)
+    );
+    for bad_ct in [
+        "text/plain",
+        "multipart/form-data; boundary=abc",
+        "application/json; charset=iso-8859-1",
+        "application/json; charset=utf-8; extra=1",
+        "application/json;",
+        "application/json; charset = utf-8",
+    ] {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: ",
+        );
+        raw.extend_from_slice(bad_ct.as_bytes());
+        raw.extend_from_slice(b"\r\nContent-Length: 2\r\n\r\n{}");
+        assert_eq!(parse(&raw, 8080), Err(415));
+    }
+    assert_eq!(
+        parse(
+            b"POST /a HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
+            8080
+        ),
+        Err(415)
+    );
+}
+
+#[test]
+fn enforces_header_size_and_count_bounds() {
+    // Exactly MAX_HEADER_BYTES succeeds.
+    let prefix = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nX-Pad: ";
+    let suffix = b"\r\n\r\n";
+    let pad_len = MAX_HEADER_BYTES - prefix.len() - suffix.len();
+    let mut exact = Vec::with_capacity(MAX_HEADER_BYTES);
+    exact.extend_from_slice(prefix);
+    for _ in 0..pad_len {
+        exact.push(b'x');
+    }
+    exact.extend_from_slice(suffix);
+    assert_eq!(exact.len(), MAX_HEADER_BYTES);
+    let ok = parse(&exact, 8080).unwrap();
+    assert_eq!(ok.target, "/");
+
+    // 1-byte trickle reads across header terminator and body boundary succeed.
+    let trickle_raw = concat!(
+        "POST /turn HTTP/1.1\r\n",
+        "Host: 127.0.0.1:8080\r\n",
+        "Origin: http://127.0.0.1:8080\r\n",
+        "Content-Type: application/json\r\n",
+        "Content-Length: 8\r\n",
+        "\r\n",
+        "{\"ok\":1}"
+    );
+    let mut trickle = ChunkedReader::new(trickle_raw.as_bytes(), 1);
+    let trickle_req = receive_from(&mut trickle, 8080).unwrap();
+    assert!(trickle_req.post);
+    assert_eq!(trickle_req.target, "/turn");
+    assert_eq!(trickle_req.body, "{\"ok\":1}");
+
+    // MAX_HEADER_BYTES + 1 -> 431
+    let mut too_big = Vec::with_capacity(MAX_HEADER_BYTES + 1);
+    too_big.extend_from_slice(prefix);
+    for _ in 0..(pad_len + 1) {
+        too_big.push(b'x');
+    }
+    too_big.extend_from_slice(suffix);
+    assert_eq!(parse(&too_big, 8080), Err(431));
+
+    // Too many header lines (> MAX_HEADERS) -> 431
+    let mut many = Vec::new();
+    many.extend_from_slice(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n");
+    for _ in 0..MAX_HEADERS {
+        many.extend_from_slice(b"X-H: 1\r\n");
+    }
+    many.extend_from_slice(b"\r\n");
+    assert_eq!(parse(&many, 8080), Err(431));
+}
+
+#[test]
+fn reply_emits_required_headers_statuses_and_rejects_unsafe_inputs() {
+    let mut out = Vec::new();
+    reply_to(&mut out, 200, "text/html; charset=utf-8", b"<h1>Hi</h1>").unwrap();
+    let expected = format!(
+        concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "Content-Length: 11\r\n",
+            "Cache-Control: no-store\r\n",
+            "X-Content-Type-Options: nosniff\r\n",
+            "Referrer-Policy: same-origin\r\n",
+            "Content-Security-Policy: {}\r\n",
+            "Connection: close\r\n",
+            "\r\n",
+            "<h1>Hi</h1>"
+        ),
+        std::str::from_utf8(CSP_HEADER).unwrap()
+    );
+    assert_eq!(out, expected.as_bytes());
+
+    // 405 includes Allow: GET, POST.
+    let mut out_405 = Vec::new();
+    reply_to(&mut out_405, 405, "text/plain; charset=utf-8", b"no").unwrap();
+    let text_405 = String::from_utf8(out_405).unwrap();
+    assert!(text_405.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
+    assert!(text_405.contains("\r\nAllow: GET, POST\r\n"));
+    assert!(text_405.ends_with("\r\n\r\nno"));
+
+    // All required statuses succeed.
+    let statuses = [
+        (200u16, "HTTP/1.1 200 OK\r\n"),
+        (201, "HTTP/1.1 201 Created\r\n"),
+        (400, "HTTP/1.1 400 Bad Request\r\n"),
+        (403, "HTTP/1.1 403 Forbidden\r\n"),
+        (404, "HTTP/1.1 404 Not Found\r\n"),
+        (405, "HTTP/1.1 405 Method Not Allowed\r\n"),
+        (409, "HTTP/1.1 409 Conflict\r\n"),
+        (413, "HTTP/1.1 413 Payload Too Large\r\n"),
+        (415, "HTTP/1.1 415 Unsupported Media Type\r\n"),
+        (422, "HTTP/1.1 422 Unprocessable Content\r\n"),
+        (431, "HTTP/1.1 431 Request Header Fields Too Large\r\n"),
+        (500, "HTTP/1.1 500 Internal Server Error\r\n"),
+        (503, "HTTP/1.1 503 Service Unavailable\r\n"),
+    ];
+    for (code, line) in statuses {
+        let mut buf = Vec::new();
+        reply_to(&mut buf, code, "application/json", b"{}").unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        assert!(text.starts_with(line));
+    }
+
+    // All allowed content types succeed.
+    for ct in [
+        "text/html; charset=utf-8",
+        "text/plain; charset=utf-8",
+        "text/css; charset=utf-8",
+        "application/json",
+        "application/json; charset=utf-8",
+        "image/png",
+        "image/svg+xml",
+        "image/svg+xml; charset=utf-8",
+        "image/webp",
+        "image/x-icon",
+        "font/woff2",
+    ] {
+        let mut buf = Vec::new();
+        reply_to(&mut buf, 200, ct, b"").unwrap();
+    }
+
+    // Content-Length counts bytes, not UTF-8 characters.
+    let utf8_body = "é".as_bytes();
+    assert_eq!(utf8_body.len(), 2);
+    let mut utf8_out = Vec::new();
+    reply_to(&mut utf8_out, 200, "text/plain; charset=utf-8", utf8_body).unwrap();
+    let utf8_text = String::from_utf8(utf8_out).unwrap();
+    assert!(utf8_text.contains("\r\nContent-Length: 2\r\n"));
+    assert!(utf8_text.ends_with("\r\n\r\né"));
+
+    // Unsupported statuses and unsafe/injected content types are rejected cleanly.
+    let mut err_buf = Vec::new();
+    let err_status = reply_to(&mut err_buf, 302, "text/plain; charset=utf-8", b"").unwrap_err();
+    assert_eq!(err_status.kind(), ErrorKind::InvalidInput);
+    assert!(err_buf.is_empty());
+
+    for bad_ct in [
+        "application/javascript",
+        "text/html",
+        "text/plain; charset=utf-8\r\nX-Injected: 1",
+        "application/octet-stream",
+    ] {
+        let mut buf = Vec::new();
+        let err = reply_to(&mut buf, 200, bad_ct, b"x").unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        assert!(buf.is_empty());
+    }
+}

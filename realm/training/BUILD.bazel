@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "spar",
+    deps = [
+        "//battle:battle",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "spar_test",
+    size = "small",
+    crate = ":spar",
+)

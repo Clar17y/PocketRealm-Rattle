@@ -1,0 +1,269 @@
+#![dialect(Rust)]
+
+//! Exclusive, restart-safe local snapshot storage for PocketRealm.
+//!
+//! Stores a single opaque snapshot (`1..=65536` bytes) under a fixed filename
+//! (`realm.save`) inside an existing private directory, protected by a Linux
+//! exclusive `flock` held for the lifetime of [`Store`].
+
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::Mutex;
+
+const STATE_FILE_NAME: &str = "realm.save";
+const MAX_PAYLOAD_LEN: usize = 65_536;
+const READ_CHUNK_LEN: usize = 4_096;
+const MAX_TEMP_ATTEMPTS: u32 = 1_024;
+
+// Linux x86-64 open(2) flags.
+const O_NONBLOCK: i32 = 0o4_000;
+const O_DIRECTORY: i32 = 0o200_000;
+const O_NOFOLLOW: i32 = 0o400_000;
+
+/// Exclusive handle to a single-snapshot local save directory.
+pub struct Store {
+    dir_lock: File,
+    dir_path: PathBuf,
+    state_path: PathBuf,
+    op_lock: Mutex<u64>,
+}
+
+impl Store {
+    /// Opens an existing private save directory and acquires an exclusive
+    /// non-blocking `flock` held until the returned `Store` is dropped.
+    pub fn open(directory: &str) -> Result<Store, &'static str> {
+        if directory.is_empty() {
+            return Err("save directory path is empty");
+        }
+
+        let dir_lock = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_DIRECTORY | O_NONBLOCK)
+            .open(directory)
+            .map_err(|err| match err.kind() {
+                ErrorKind::NotFound => "save directory does not exist",
+                ErrorKind::PermissionDenied => "save directory is not accessible",
+                _ => "save path is not an accessible directory",
+            })?;
+
+        match dir_lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err("save directory is already locked by another owner");
+            }
+            Err(TryLockError::Error(_)) => {
+                return Err("failed to lock save directory");
+            }
+        }
+
+        let dir_path = PathBuf::from(directory);
+        let state_path = dir_path.join(STATE_FILE_NAME);
+
+        Ok(Store {
+            dir_lock,
+            dir_path,
+            state_path,
+            op_lock: Mutex::new(0),
+        })
+    }
+
+    /// Reads the current snapshot bytes, or `Ok(None)` only if `realm.save` is
+    /// genuinely absent. Refuses symlinks, non-regular files, empty files, and
+    /// oversized files without risky opens or unbounded reads.
+    pub fn read(&self) -> Result<Option<Vec<u8>>, &'static str> {
+        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        self.read_locked()
+    }
+
+    /// Atomically replaces `realm.save` with `next` if the current snapshot
+    /// matches `expected` (`None` means absent).
+    ///
+    /// Returns `Ok(true)` after durable write, file sync, rename, and parent
+    /// directory sync. Returns `Ok(false)` on compare conflict without
+    /// modifying disk state. Returns an explicit indeterminate error if
+    /// `rename` succeeded but directory sync failed.
+    pub fn commit(&self, expected: Option<&[u8]>, next: &[u8]) -> Result<bool, &'static str> {
+        validate_payload(next)?;
+
+        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        let current = self.read_locked()?;
+
+        if !snapshots_match(&current, expected) {
+            return Ok(false);
+        }
+
+        let (tmp_path, tmp_file) = create_temp_file(&self.dir_path, &mut *seq_guard)?;
+
+        if let Err(msg) = write_and_sync_temp(tmp_file, next) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(msg);
+        }
+
+        if fs::rename(&tmp_path, &self.state_path).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("failed to replace save file");
+        }
+
+        if self.dir_lock.sync_all().is_err() {
+            return Err("indeterminate commit: save file replaced but directory sync failed");
+        }
+
+        Ok(true)
+    }
+
+    fn read_locked(&self) -> Result<Option<Vec<u8>>, &'static str> {
+        let meta = match fs::symlink_metadata(&self.state_path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("failed to inspect save file"),
+        };
+
+        if meta.is_symlink() {
+            return Err("save file must not be a symlink");
+        }
+        if !meta.is_file() {
+            return Err("save file must be a regular file");
+        }
+        let _ = validate_file_len(meta.len())?;
+
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+            .open(&self.state_path)
+            .map_err(|_| "failed to open save file")?;
+
+        let fd_meta = file.metadata().map_err(|_| "failed to inspect open save file")?;
+        if !fd_meta.is_file() {
+            return Err("save file must be a regular file");
+        }
+        let capacity = validate_file_len(fd_meta.len())?;
+
+        let mut data = Vec::with_capacity(capacity);
+        let mut chunk = [0u8; READ_CHUNK_LEN];
+        loop {
+            let remaining = (MAX_PAYLOAD_LEN + 1) - data.len();
+            let want = if remaining < chunk.len() {
+                remaining
+            } else {
+                chunk.len()
+            };
+            match file.read(&mut chunk[..want]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    data.extend_from_slice(&chunk[..n]);
+                    if data.len() > MAX_PAYLOAD_LEN {
+                        return Err("save file exceeds maximum size");
+                    }
+                }
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(_) => return Err("failed to read save file"),
+            }
+        }
+
+        if data.is_empty() {
+            return Err("save file is empty");
+        }
+
+        Ok(Some(data))
+    }
+}
+
+fn validate_payload(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.is_empty() {
+        return Err("save payload must not be empty");
+    }
+    if bytes.len() > MAX_PAYLOAD_LEN {
+        return Err("save payload exceeds maximum size");
+    }
+    Ok(())
+}
+
+fn validate_file_len(len: u64) -> Result<usize, &'static str> {
+    if len == 0 {
+        return Err("save file is empty");
+    }
+    if len > MAX_PAYLOAD_LEN as u64 {
+        return Err("save file exceeds maximum size");
+    }
+    Ok(len as usize)
+}
+
+fn snapshots_match(current: &Option<Vec<u8>>, expected: Option<&[u8]>) -> bool {
+    match (current, expected) {
+        (None, None) => true,
+        (Some(cur), Some(exp)) => cur.as_slice() == exp,
+        _ => false,
+    }
+}
+
+fn write_and_sync_temp(mut file: File, next: &[u8]) -> Result<(), &'static str> {
+    file.write_all(next)
+        .map_err(|_| "failed to write temporary save file")?;
+    file.sync_all()
+        .map_err(|_| "failed to sync temporary save file")?;
+    file.close()
+        .map_err(|_| "failed to close temporary save file")?;
+    Ok(())
+}
+
+fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &'static str> {
+    let pid = process::id();
+    for _ in 0..MAX_TEMP_ATTEMPTS {
+        let attempt = *seq;
+        *seq = seq.wrapping_add(1);
+        let name = format!(".realm.save.tmp.{}.{}", pid, attempt);
+        let candidate = dir_path.join(&name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("failed to create temporary save file"),
+        }
+    }
+    Err("failed to allocate unique temporary save file")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PAYLOAD_LEN, Store, snapshots_match, validate_file_len, validate_payload};
+
+    #[test]
+    fn payload_bounds() {
+        assert!(validate_payload(&[]).is_err());
+        assert!(validate_payload(&[1]).is_ok());
+        let max_buf = vec![0xABu8; MAX_PAYLOAD_LEN];
+        assert!(validate_payload(&max_buf).is_ok());
+        let over_buf = vec![0xABu8; MAX_PAYLOAD_LEN + 1];
+        assert!(validate_payload(&over_buf).is_err());
+    }
+
+    #[test]
+    fn file_len_bounds() {
+        assert!(validate_file_len(0).is_err());
+        assert_eq!(validate_file_len(1), Ok(1));
+        assert_eq!(validate_file_len(MAX_PAYLOAD_LEN as u64), Ok(MAX_PAYLOAD_LEN));
+        assert!(validate_file_len((MAX_PAYLOAD_LEN as u64) + 1).is_err());
+    }
+
+    #[test]
+    fn compare_semantics() {
+        assert!(snapshots_match(&None, None));
+        assert!(!snapshots_match(&None, Some(b"a")));
+        assert!(!snapshots_match(&Some(vec![1]), None));
+        assert!(snapshots_match(&Some(vec![1, 2]), Some(&[1, 2])));
+        assert!(!snapshots_match(&Some(vec![1, 2]), Some(&[1, 3])));
+    }
+
+    #[test]
+    fn open_rejects_empty_and_missing_dir() {
+        assert!(Store::open("").is_err());
+        assert!(Store::open("/nonexistent-pocketrealm-localsave-dir-404").is_err());
+    }
+}
