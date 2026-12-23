@@ -1,0 +1,202 @@
+{
+  "tours": 4096,
+  "travel": 1024,
+  "rates": 40000,
+  "curve": 200098,
+  "validate": 2512,
+  "turns": 213480,
+  "draws": 1087043,
+  "checksum": 1307279,
+  "sameTurn": 183,
+  "exitFirst": 15,
+  "eventFirst": 163,
+  "outcomes": [
+    44131,
+    19585,
+    374,
+    9802,
+    1988,
+    640
+  ],
+  "travelTurns": 104625,
+  "travelAmbushes": 4224,
+  "first": [
+    {
+      "id": 1,
+      "used": 501,
+      "types": [
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "used": 402,
+      "types": [
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "zone_exit",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "used": 402,
+      "types": [
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "zone_exit",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "used": 500,
+      "types": [
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "ambush",
+          "turnOccurred": 2
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "used": 501,
+      "types": [
+        {
+          "type": "resource_node",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "used": 501,
+      "types": [
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "hidden_cache",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "used": 14,
+      "types": [
+        {
+          "type": "ambush",
+          "turnOccurred": 1
+        },
+        {
+          "type": "encounter_site",
+          "turnOccurred": 1
+        },
+        {
+          "type": "resource_node",
+          "turnOccurred": 1
+        },
+        {
+          "type": "hidden_cache",
+          "turnOccurred": 1
+        },
+        {
+          "type": "zone_exit",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        },
+        {
+          "type": "ambush",
+          "turnOccurred": 2
+        },
+        {
+          "type": "encounter_site",
+          "turnOccurred": 2
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "used": 15,
+      "types": [
+        {
+          "type": "zone_exit",
+          "turnOccurred": 1
+        },
+        {
+          "type": "event_discovery",
+          "turnOccurred": 2
+        },
+        {
+          "type": "ambush",
+          "turnOccurred": 3
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "used": 15,
+      "types": [
+        {
+          "type": "event_discovery",
+          "turnOccurred": 1
+        },
+        {
+          "type": "zone_exit",
+          "turnOccurred": 2
+        },
+        {
+          "type": "ambush",
+          "turnOccurred": 3
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "used": 15000,
+      "types": []
+    }
+  ],
+  "legacy": 3572,
+  "overOne": 867
+}
