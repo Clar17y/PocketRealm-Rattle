@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 354" role="img" aria-labelledby="title desc">
+<title id="title">Pinning the first enemy can move a hit to the second</title>
+<desc id="desc">The player starts at ten HP. The physical hit takes one HP, the magic hit takes ten. Pinning the first enemy leaves zero or ten HP depending on the draw assignment.</desc>
+<rect width="960" height="354" fill="#fbfaf6"/>
+<g fill="#172f3f" font-family="system-ui, sans-serif">
+<text x="28" y="37" font-weight="700" font-size="23">Which attack gets the first roll?</text>
+<text x="28" y="64" font-size="15">One player starts at 10 HP. Armour reduces physical damage. Magic bypasses that armour.</text>
+<text x="28" y="107" font-size="15" font-weight="700">Run</text>
+<text x="300" y="107" font-size="15" font-weight="700">Physical enemy</text>
+<text x="555" y="107" font-size="15" font-weight="700">Magic enemy</text>
+<text x="814" y="107" font-size="15" font-weight="700">HP left</text>
+<path d="M28 120H930" stroke="#cad2d5"/>
+<text x="28" y="155" font-size="16">Neither enemy pinned</text>
+<text x="300" y="143" font-size="16" font-weight="650" fill="#a9431d">0.499  ·  Hit</text>
+<text x="300" y="165" font-size="14" fill="#505e6b">1 damage</text>
+<text x="555" y="143" font-size="16" font-weight="650" fill="#126359">0.500  ·  Miss</text>
+<text x="555" y="165" font-size="14" fill="#505e6b">0 damage</text>
+<text x="832" y="158" text-anchor="middle" font-size="24" font-weight="700">9</text>
+<path d="M28 185H930" stroke="#cad2d5"/>
+<text x="28" y="220" font-size="16">Pinned, same sequence</text>
+<text x="300" y="208" font-size="16" font-weight="650" fill="#596975">Pinned</text>
+<text x="300" y="230" font-size="14" fill="#505e6b">No draw</text>
+<text x="555" y="208" font-size="16" font-weight="650" fill="#a9431d">0.499  ·  Hit</text>
+<text x="555" y="230" font-size="14" fill="#505e6b">10 damage</text>
+<text x="832" y="223" text-anchor="middle" font-size="24" font-weight="700">0</text>
+<path d="M28 250H930" stroke="#cad2d5"/>
+<text x="28" y="285" font-size="16">Pinned, same enemy rolls</text>
+<text x="300" y="273" font-size="16" font-weight="650" fill="#596975">Pinned</text>
+<text x="300" y="295" font-size="14" fill="#505e6b">No draw</text>
+<text x="555" y="273" font-size="16" font-weight="650" fill="#126359">0.500  ·  Miss</text>
+<text x="555" y="295" font-size="14" fill="#505e6b">0 damage</text>
+<text x="832" y="288" text-anchor="middle" font-size="24" font-weight="700">10</text>
+<text x="28" y="334" font-size="14">A hit requires a roll below 0.500. Both attacks have raw damage 10.</text></g></svg>

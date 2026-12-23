@@ -1,0 +1,37 @@
+{
+  "frozen_contract_commit": "2fe751ee455ac188e001f724b7a9c21c3331f829",
+  "initial_kernel_commit": "223894bcd930735e971cfd97b259487e8d8a7d42",
+  "typed_spec_commit": "b40d63f634f5c557fe04cf35589ab775655d45f9",
+  "verified_commit": "608f045645ffa862af429b70a429d68d5d9c12be",
+  "model_author": "gpt-6.3-astra",
+  "model_wall_s": 187.69,
+  "worker_model": "gemini-4-neon-high",
+  "worker_wall_s": [
+    614.112,
+    277.68
+  ],
+  "benchmark_worker_model": "gemini-4-hydrogen-medium",
+  "benchmark_worker_wall_s": 141.162,
+  "replay_worker_model": "gemini-4-neon-high",
+  "replay_worker_wall_s": 690.754,
+  "failed_library_s": [
+    17.73,
+    21.89
+  ],
+  "initial_library_s": 18.06,
+  "initial_tests_s": 22.51,
+  "library_s": 17.47,
+  "tests_s": 20.67,
+  "initial_link_s": 17.55,
+  "link_s": 16.39,
+  "link_peak_kib": 1388864,
+  "action_us": {
+    "library_theorem": 5854287,
+    "test_theorem": 6558479,
+    "replay_theorem": 4625423,
+    "verdict": 5297857
+  },
+  "kernel_sha256": "b291c7a63d511db402d64e27fafd8fcc124c94681e3fe83529a91cd6f5d776e1",
+  "replay_sha256": "6578ac3c592f4c35ca6db7e63cd57d3bdf93fe60dd188d640190513217841930",
+  "binary_sha256": "fb2a6cb835eaaf0766fe973593174f5e3a07e6a9733bb2f8aed5f59df72d4be9"
+}
