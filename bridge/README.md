@@ -14,7 +14,7 @@ bash scripts/benchmark-bridge.sh
 python3 -B bridge/results/check.py ordered/bridge --verify-sources
 ```
 
-Use `python3 -B bridge/results/check.py` to audit the two saved series and the published tables without a compiler. Add `--verify-sources` to compare the measured sources against this revision. The [staging script](stage.py) checks the earlier source hashes, copies the original battle functions into a temporary binary package with the new transport, and requires an identical O3 verdict and executable. It imports no game logic from the network.
+Use `python3 -B bridge/results/check.py` to audit the two saved series and the published tables without a compiler. For the archived samples, add `--verify-sources` at [the measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/b23f45e0b12d72db3b7dd8e267d0b735285a0f85). The shared damage library later gained a helper for the [full battle proof](../battle/README.md). The [staging script](stage.py) checks the earlier source hashes, copies the original battle functions into a temporary binary package with the new transport, and requires an identical O3 verdict and executable. It imports no game logic from the network.
 
 ## Try one batch after verification
 

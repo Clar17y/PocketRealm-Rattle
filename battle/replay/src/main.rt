@@ -1,0 +1,343 @@
+//! Checked replay and benchmark adapter for complete bounded two-fighter battles.
+use battle::{battle, Fighter, Side, Trace};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const BATTLES: usize = 2048;
+const DRAWS: usize = 802;
+const ROUNDS: usize = 100;
+const HEADER: usize = 4;
+const FIELDS: usize = 14;
+
+#[derive(Drop)]
+struct Request {
+    a: Fighter,
+    b: Fighter,
+    tape_start: usize,
+    out_start: usize,
+    ghost valid: {
+        (a.0 ≤ 100)
+            × (a.1 ≤ 100)
+            × (a.2 ≤ 100)
+            × (a.4 ≤ 100)
+            × (a.5 ≤ 100)
+            × (a.6 ≤ a.7)
+            × (a.7 ≤ 60)
+            × (b.0 ≤ 100)
+            × (b.1 ≤ 100)
+            × (b.2 ≤ 100)
+            × (b.4 ≤ 100)
+            × (b.5 ≤ 100)
+            × (b.6 ≤ b.7)
+            × (b.7 ≤ 60)
+    },
+}
+
+#[derive(Drop)]
+struct Header {
+    outcome: u32,
+    rounds: u32,
+    used: usize,
+    total: u64,
+}
+
+fn sentinel_side() -> Side {
+    (
+        u32::MAX,
+        u32::MAX,
+        u64::MAX,
+        u64::MAX,
+        u32::MAX,
+        u32::MAX,
+        u32::MAX,
+    )
+}
+
+fn sentinel_trace() -> Trace {
+    (sentinel_side(), sentinel_side())
+}
+
+fn sentinel_header() -> Header {
+    Header {
+        outcome: u32::MAX,
+        rounds: u32::MAX,
+        used: usize::MAX,
+        total: u64::MAX,
+    }
+}
+
+// Canonical unsigned decimal: nonempty, ASCII digits only, no leading zero unless value is 0.
+fn check_decimal(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+    if bytes.len() > 1 {
+        assert!(bytes[0] != b'0');
+    }
+}
+
+fn parse_u32(raw: &str, max: u32) -> u32
+    ensures { result ≤ max }
+{
+    check_decimal(raw);
+    let v = raw.parse::<u32>().unwrap();
+    assert!(v <= max);
+    v
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_decimal(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn validate_fighter(v: &[u32; 10]) -> Fighter
+    ensures {
+        (result.0 ≤ 100)
+            × (result.1 ≤ 100)
+            × (result.2 ≤ 100)
+            × (result.4 ≤ 100)
+            × (result.5 ≤ 100)
+            × (result.6 ≤ result.7)
+            × (result.7 ≤ 60)
+    }
+{
+    let hp = v[0];
+    let stamina = v[1];
+    let mana = v[2];
+    let speed = v[3];
+    let physical = v[4];
+    let magic = v[5];
+    let low = v[6];
+    let high = v[7];
+    let first = v[8];
+    let second = v[9];
+    assert!(hp >= 1 && hp <= 100);
+    assert!(stamina <= 100 && mana <= 100 && speed <= 30);
+    assert!(physical <= 100 && magic <= 100);
+    assert!(low >= 1 && low <= high && high <= 60);
+    assert!(first <= 14 && second <= 14);
+    (hp, stamina, mana, speed, physical, magic, low, high, first, second)
+}
+
+fn parse_row(id: usize, line: &str, tapes: &mut Vec<u32>, out_start: usize) -> Request {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let mut raw = [0u32; 10];
+    for i in 0..10 {
+        assert!(i < 10);
+        raw[i] = parse_u32(fields.next().unwrap(), 100);
+    }
+    let a = validate_fighter(&raw);
+    for i in 0..10 {
+        assert!(i < 10);
+        raw[i] = parse_u32(fields.next().unwrap(), 100);
+    }
+    let b = validate_fighter(&raw);
+    let tape_start = tapes.len();
+    for _ in 0..DRAWS {
+        tapes.push(parse_u32(fields.next().unwrap(), 999));
+    }
+    assert!(fields.next().is_none());
+    Request {
+        a,
+        b,
+        tape_start,
+        out_start,
+    }
+}
+
+fn solve_row(row: &Request, tapes: &[u32], traces: &mut [Trace]) -> Header {
+    let ts = row.tape_start;
+    let os = row.out_start;
+    assert!(ts <= tapes.len() && DRAWS <= tapes.len() - ts);
+    assert!(os <= traces.len() && ROUNDS <= traces.len() - os);
+    let (outcome, rounds, used, total) = battle(
+        row.a,
+        row.b,
+        &tapes[ts..ts + DRAWS],
+        &mut traces[os..os + ROUNDS],
+    );
+    Header {
+        outcome,
+        rounds,
+        used,
+        total,
+    }
+}
+
+fn batch(rows: &[Request], tapes: &[u32], headers: &mut [Header], traces: &mut [Trace]) {
+    assert!(rows.len() == headers.len());
+    for (row, header) in rows.iter().zip(headers.iter_mut()) {
+        *header = solve_row(row, tapes, traces);
+    }
+}
+
+fn active_traces<'a>(row: &Request, header: &Header, traces: &'a [Trace]) -> &'a [Trace] {
+    let os = row.out_start;
+    let n = header.rounds as usize;
+    assert!(n >= 1 && n <= ROUNDS);
+    assert!(os <= traces.len() && n <= traces.len() - os);
+    &traces[os..os + n]
+}
+
+fn header_fields(h: &Header) -> [u64; HEADER] {
+    assert!(h.outcome >= 1 && h.outcome <= 3);
+    assert!(h.rounds >= 1 && h.rounds <= ROUNDS as u32);
+    assert!(h.used >= 2 && h.used <= DRAWS);
+    [h.outcome as u64, h.rounds as u64, h.used as u64, h.total]
+}
+
+fn trace_fields(t: &Trace) -> [u64; FIELDS] {
+    let a = t.0;
+    let b = t.1;
+    [
+        a.0 as u64, b.0 as u64,
+        a.1 as u64, b.1 as u64,
+        a.2, b.2,
+        a.3, b.3,
+        a.4 as u64, b.4 as u64,
+        a.5 as u64, b.5 as u64,
+        a.6 as u64, b.6 as u64,
+    ]
+}
+
+fn write_row<W: Write>(
+    out: &mut W,
+    id: usize,
+    row: &Request,
+    header: &Header,
+    traces: &[Trace],
+) -> io::Result<()> {
+    write!(out, "{}", id)?;
+    let h = header_fields(header);
+    for i in 0..HEADER {
+        assert!(i < HEADER);
+        write!(out, "\t{}", h[i])?;
+    }
+    for t in active_traces(row, header, traces).iter() {
+        let f = trace_fields(t);
+        for i in 0..FIELDS {
+            assert!(i < FIELDS);
+            write!(out, "\t{}", f[i])?;
+        }
+    }
+    writeln!(out)
+}
+
+fn checksum(rows: &[Request], headers: &[Header], traces: &[Trace]) -> u64 {
+    assert!(rows.len() == headers.len());
+    let mut sum = 0u64;
+    for (row, header) in rows.iter().zip(headers.iter()) {
+        let h = header_fields(header);
+        for i in 0..HEADER {
+            assert!(i < HEADER);
+            sum = sum.checked_add(h[i]).unwrap();
+        }
+        for t in active_traces(row, header, traces).iter() {
+            let f = trace_fields(t);
+            for i in 0..FIELDS {
+                assert!(i < FIELDS);
+                sum = sum.checked_add(f[i]).unwrap();
+            }
+        }
+    }
+    sum
+}
+
+#[unconfined]
+fn replay() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut tapes = Vec::with_capacity(DRAWS);
+    let mut traces = Vec::with_capacity(ROUNDS);
+    let fill = sentinel_trace();
+    for _ in 0..ROUNDS {
+        traces.push(fill);
+    }
+    let mut id: usize = 0;
+    for line in io::stdin().lines() {
+        id = id.checked_add(1).unwrap();
+        tapes.clear();
+        let row = parse_row(id, &line?, &mut tapes, 0);
+        let header = solve_row(&row, &tapes, &mut traces);
+        write_row(&mut out, id, &row, &header, &traces)?;
+    }
+    assert!(id > 0);
+    out.flush()
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BATTLES);
+    let mut tapes = Vec::with_capacity(BATTLES * DRAWS);
+    let mut count: usize = 0;
+    let mut out_len: usize = 0;
+    for line in BufReader::new(File::open("battle.in")?).lines() {
+        assert!(count < BATTLES);
+        count = count.checked_add(1).unwrap();
+        let row = parse_row(count, &line?, &mut tapes, out_len);
+        out_len = out_len.checked_add(ROUNDS).unwrap();
+        rows.push(row);
+    }
+    assert!(rows.len() == BATTLES);
+    let parse_ns = start.elapsed().as_nanos();
+
+    let mut headers = Vec::with_capacity(BATTLES);
+    for _ in 0..BATTLES {
+        headers.push(sentinel_header());
+    }
+    let mut traces = Vec::with_capacity(out_len);
+    let fill = sentinel_trace();
+    for _ in 0..out_len {
+        traces.push(fill);
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &tapes, &mut headers, &mut traces);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&rows, &headers, &traces));
+            }
+            "DUMP" => {
+                assert!(rows.len() == headers.len());
+                {
+                    let mut out = BufWriter::new(File::create("battle.rattle.tsv")?);
+                    let mut id: usize = 0;
+                    for (row, header) in rows.iter().zip(headers.iter()) {
+                        assert!(id < BATTLES);
+                        id = id.checked_add(1).unwrap();
+                        write_row(&mut out, id, row, header, &traces)?;
+                    }
+                    out.flush()?;
+                }
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "battle" => replay(),
+        "bench" => bench(),
+        _ => panic!("Expected battle or bench"),
+    }
+}

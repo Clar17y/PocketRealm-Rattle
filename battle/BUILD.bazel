@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "battle",
+    deps = [
+        "//actions:actions",
+        "//damage:damage",
+        "//duel:duel",
+    ],
+    test_deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "battle_test",
+    size = "small",
+    crate = ":battle",
+)
