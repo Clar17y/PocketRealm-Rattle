@@ -1,0 +1,59 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from RattleIeee.Float use Float
+from RattleIeee.Compare use lt
+use Rattle.roles.specs as R
+
+abbrev pub rolled : Float → Float → ℕ
+rolled chance draw = cond (lt draw chance) 1 0
+
+abbrev pub gate : Float → Float → Float
+gate chance draw = cond (lt draw chance) (R.fp 0) (R.fp 1)
+
+-- Total, elites before the last position, last flag. Empty sections give three zeros.
+abbrev pub tally : Float → List Float → ℕ × ℕ × ℕ
+tally _ [] = (0, 0, 0)
+tally chance (d ∷ ds) =
+    let x = rolled chance d in
+    let s = tally chance ds in
+    cond (eqb (length ds) 0) (x, 0, x) (x + s.0, x + s.1, s.2)
+
+abbrev pub Section : Type 0
+Section = List ℕ × ℕ × ℕ
+
+-- The tail returns the number of later original elites and later original trash.
+abbrev pub section : Float → ℕ → ℕ → ℕ → ℕ → List Float → Section
+section _ _ _ _ _ [] = ([], 0, 0)
+section chance clear mini before after (d ∷ ds) =
+    let rest = section chance clear mini before after ds in
+    let x = cond (ltb 0 clear) 0 (rolled chance d) in
+    let later = cond (ltb 0 x) rest.1 rest.2 in
+    let boss = cond (eqb (length ds) 0) mini 0 in
+    let role = R.place x later before after boss in
+    let elite = cond (ltb 0 boss) 0 x in
+    let trash = cond (ltb 0 boss) 0 (1 - x) in
+    (role ∷ rest.0, rest.1 + elite, rest.2 + trash)
+
+abbrev pub Result : Type 0
+Result = ℕ × ℕ × ℕ × ℕ × List ℕ × List ℕ
+
+abbrev pub assign : ℕ → Float → Float → Float → List Float → List Float → Result
+assign rooms chance boss_chance draw early final =
+    let a = length early in
+    let b = length final in
+    let e = tally chance early in
+    let f = tally chance final in
+    let active = R.active rooms (a + b) in
+    let mini = R.boss active b (gate boss_chance draw) in
+    let y = R.initial_final f.1 f.2 mini in
+    let clear = R.clear active b mini e.0 y in
+    let x = e.0 - clear in
+    let target = R.desired rooms a b x y mini in
+    let last = R.finish_final active b mini y target in
+    let first = R.finish_early active x target last in
+    let p = section chance clear 0 x first early in
+    let q = section chance 0 mini y last final in
+    (a + b + active, first, last, mini, p.0, q.0)

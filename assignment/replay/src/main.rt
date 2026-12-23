@@ -1,0 +1,389 @@
+//! Checked replay and benchmark adapter for ordered encounter role assignments.
+use assignment::{assign, F};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::time::Instant;
+
+const MAX_ROOMS: u32 = 4;
+const MAX_MOBS: usize = 20;
+const BENCH_ROWS: usize = 50_000;
+
+const ZERO_BITS: u64 = 0x0000_0000_0000_0000;
+const NEGATIVE_ZERO_BITS: u64 = 0x8000_0000_0000_0000;
+const DEFAULT_ELITE_BITS: u64 = 0x3fb9_9999_9999_999a; // 0.10
+const DEFAULT_BOSS_BITS: u64 = 0x3fd6_6666_6666_6666; // 0.35
+const ONE_BITS: u64 = 0x3ff0_0000_0000_0000; // 1.0
+
+#[derive(Drop)]
+struct Layout {
+    count: u32,
+    early: usize,
+    last: usize,
+    ghost valid: { (count ≤ 4) × (early + last ≤ 20) },
+}
+
+#[derive(Drop)]
+struct SiteRequest {
+    count: u32,
+    early: usize,
+    last: usize,
+    promo: F,
+    draws: [F; 20],
+    ghost valid: { (count ≤ 4) × (early + last ≤ 20) },
+}
+
+#[derive(Drop)]
+struct SiteOutcome {
+    used: u32,
+    elites: u32,
+    bosses: u32,
+    early: u32,
+    last: u32,
+    total: u32,
+}
+
+fn fp(bits: u64) -> F {
+    F::new(f64::from_bits(bits))
+}
+
+fn check_digits(raw: &str) {
+    let bytes = raw.as_bytes();
+    assert!(!bytes.is_empty());
+    for &b in bytes {
+        assert!(b >= b'0' && b <= b'9');
+    }
+}
+
+fn parse_usize(raw: &str) -> usize {
+    check_digits(raw);
+    raw.parse::<usize>().unwrap()
+}
+
+fn parse_u32(raw: &str) -> u32 {
+    check_digits(raw);
+    raw.parse::<u32>().unwrap()
+}
+
+fn unit_bits(raw: &str) -> u64 {
+    check_digits(raw);
+    let bits = raw.parse::<u64>().unwrap();
+    // Both zero encodings compare equal in the game's strict probability tests.
+    if bits == NEGATIVE_ZERO_BITS { ZERO_BITS } else { bits }
+}
+
+fn parse_draw(raw: &str) -> F {
+    let bits = unit_bits(raw);
+    assert!(bits < ONE_BITS);
+    fp(bits)
+}
+
+fn parse_chance(raw: &str) -> F {
+    let bits = unit_bits(raw);
+    assert!(bits <= ONE_BITS);
+    fp(bits)
+}
+
+fn validate_layout(count: u32, a: u32, b: u32, c: u32, d: u32) -> Layout {
+    assert!(count <= MAX_ROOMS);
+    assert!(a <= 20 && b <= 20 && c <= 20 && d <= 20);
+    assert!((count > 0 || a == 0) && (count > 1 || b == 0));
+    assert!((count > 2 || c == 0) && (count > 3 || d == 0));
+    let n = a + b + c + d;
+    assert!(n <= 20);
+    let last = match count {
+        0 => 0,
+        1 => a,
+        2 => b,
+        3 => c,
+        _ => d,
+    };
+    assert!(last <= n);
+    Layout {
+        count,
+        early: (n - last) as usize,
+        last: last as usize,
+    }
+}
+
+fn parse_site(id: usize, line: &str) -> SiteRequest {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let count = parse_u32(fields.next().unwrap());
+    let a = parse_u32(fields.next().unwrap());
+    let b = parse_u32(fields.next().unwrap());
+    let c = parse_u32(fields.next().unwrap());
+    let d = parse_u32(fields.next().unwrap());
+    let initial = parse_u32(fields.next().unwrap());
+    let promo = parse_draw(fields.next().unwrap());
+    assert!(fields.next().is_none());
+
+    let layout = validate_layout(count, a, b, c, d);
+    let n = layout.early + layout.last;
+    assert!(n <= MAX_MOBS);
+    assert!(initial < (1u32 << (n as u32)));
+
+    let hit = fp(ZERO_BITS);
+    let miss = fp(DEFAULT_ELITE_BITS);
+    let mut draws = [miss; 20];
+    let mut i: usize = 0;
+    while i < n {
+        assert!(i < MAX_MOBS);
+        if ((initial >> (i as u32)) & 1) != 0 {
+            draws[i] = hit;
+        }
+        i += 1;
+    }
+    SiteRequest {
+        count: layout.count,
+        early: layout.early,
+        last: layout.last,
+        promo,
+        draws,
+    }
+}
+
+fn compute_site(
+    row: &SiteRequest,
+    prefix: &mut [u32; 20],
+    suffix: &mut [u32; 20],
+) -> SiteOutcome {
+    let early = row.early;
+    let last = row.last;
+    let total = early + last;
+    assert!(row.count <= MAX_ROOMS && total <= MAX_MOBS);
+    let chance = fp(DEFAULT_ELITE_BITS);
+    let boss_chance = fp(DEFAULT_BOSS_BITS);
+    let (used, early_elites, final_elites, _mini) = assign(
+        row.count,
+        chance,
+        boss_chance,
+        row.promo,
+        &row.draws[0..early],
+        &row.draws[early..total],
+        &mut prefix[0..early],
+        &mut suffix[0..last],
+    );
+
+    let mut elites: u32 = 0;
+    let mut bosses: u32 = 0;
+    let mut i: usize = 0;
+    while i < early {
+        assert!(i < MAX_MOBS);
+        let code = prefix[i];
+        assert!(code <= 1);
+        if code == 1 {
+            elites |= 1u32 << (i as u32);
+        }
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j < last {
+        assert!(j < MAX_MOBS && early + j < MAX_MOBS);
+        let code = suffix[j];
+        assert!(code <= 2);
+        let bit = 1u32 << ((early + j) as u32);
+        if code == 1 {
+            elites |= bit;
+        } else if code == 2 {
+            bosses |= bit;
+        }
+        j += 1;
+    }
+    assert!(early_elites <= early as u32 && final_elites <= last as u32);
+    SiteOutcome {
+        used,
+        elites,
+        bosses,
+        early: early_elites,
+        last: final_elites,
+        total: early_elites + final_elites,
+    }
+}
+
+fn write_site_row<W: Write>(out: &mut W, id: usize, r: &SiteOutcome) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        id, r.used, r.elites, r.bosses, r.early, r.last, r.total
+    )
+}
+
+fn replay_raw_line<W: Write>(
+    out: &mut W,
+    id: usize,
+    line: &str,
+    draws: &mut [F; 20],
+    prefix: &mut [u32; 20],
+    suffix: &mut [u32; 20],
+) -> io::Result<()> {
+    let mut fields = line.split('\t');
+    assert!(parse_usize(fields.next().unwrap()) == id);
+    let count = parse_u32(fields.next().unwrap());
+    let a = parse_u32(fields.next().unwrap());
+    let b = parse_u32(fields.next().unwrap());
+    let c = parse_u32(fields.next().unwrap());
+    let d = parse_u32(fields.next().unwrap());
+    let chance = parse_chance(fields.next().unwrap());
+    let boss_chance = parse_chance(fields.next().unwrap());
+    let promo = parse_draw(fields.next().unwrap());
+
+    let layout = validate_layout(count, a, b, c, d);
+    let early = layout.early;
+    let last = layout.last;
+    let total = early + last;
+    assert!(total <= MAX_MOBS);
+
+    let mut i: usize = 0;
+    while i < total {
+        assert!(i < MAX_MOBS);
+        draws[i] = parse_draw(fields.next().unwrap());
+        i += 1;
+    }
+    assert!(fields.next().is_none());
+
+    let (used, early_elites, final_elites, mini) = assign(
+        layout.count,
+        chance,
+        boss_chance,
+        promo,
+        &draws[0..early],
+        &draws[early..total],
+        &mut prefix[0..early],
+        &mut suffix[0..last],
+    );
+
+    write!(
+        out,
+        "{}\t{}\t{}\t{}\t{}",
+        id, used, early_elites, final_elites, mini
+    )?;
+    let mut k: usize = 0;
+    while k < early {
+        assert!(k < MAX_MOBS);
+        let code = prefix[k];
+        assert!(code <= 1);
+        write!(out, "\t{}", code)?;
+        k += 1;
+    }
+    let mut m: usize = 0;
+    while m < last {
+        assert!(m < MAX_MOBS);
+        let code = suffix[m];
+        assert!(code <= 2);
+        write!(out, "\t{}", code)?;
+        m += 1;
+    }
+    writeln!(out)
+}
+
+#[unconfined]
+fn replay(mode: &str) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    let mut draws = [fp(ZERO_BITS); 20];
+    let mut prefix = [0u32; 20];
+    let mut suffix = [0u32; 20];
+    match mode {
+        "site" => {
+            for (i, line) in io::stdin().lines().enumerate() {
+                assert!(i < usize::MAX);
+                let id = i + 1;
+                let req = parse_site(id, &line?);
+                let res = compute_site(&req, &mut prefix, &mut suffix);
+                write_site_row(&mut out, id, &res)?;
+            }
+        }
+        "raw" => {
+            for (i, line) in io::stdin().lines().enumerate() {
+                assert!(i < usize::MAX);
+                let id = i + 1;
+                replay_raw_line(&mut out, id, &line?, &mut draws, &mut prefix, &mut suffix)?;
+            }
+        }
+        _ => panic!("Expected site, raw or bench"),
+    }
+    out.flush()
+}
+
+fn batch(rows: &[SiteRequest], results: &mut [SiteOutcome]) {
+    let mut prefix = [0u32; 20];
+    let mut suffix = [0u32; 20];
+    for (row, result) in rows.iter().zip(results.iter_mut()) {
+        *result = compute_site(row, &mut prefix, &mut suffix);
+    }
+}
+
+fn checksum(output: &[SiteOutcome]) -> u64 {
+    let mut sum = 0u64;
+    for r in output {
+        sum = sum
+            .wrapping_add(r.used as u64)
+            .wrapping_add(r.elites as u64)
+            .wrapping_add(r.bosses as u64)
+            .wrapping_add(r.early as u64)
+            .wrapping_add(r.last as u64)
+            .wrapping_add(r.total as u64);
+    }
+    sum
+}
+
+#[unconfined]
+fn bench() -> io::Result<()> {
+    println!("START");
+    io::stdout().flush()?;
+    let start = Instant::now();
+    let mut rows = Vec::with_capacity(BENCH_ROWS);
+    for (i, line) in BufReader::new(File::open("site.in")?).lines().enumerate() {
+        assert!(i < BENCH_ROWS);
+        rows.push(parse_site(i + 1, &line?));
+    }
+    assert!(rows.len() == BENCH_ROWS);
+    let parse_ns = start.elapsed().as_nanos();
+    let mut output = Vec::with_capacity(BENCH_ROWS);
+    for _ in 0..BENCH_ROWS {
+        output.push(SiteOutcome {
+            used: 1,
+            elites: 1,
+            bosses: 1,
+            early: 1,
+            last: 1,
+            total: 1,
+        });
+    }
+    println!("READY {}", parse_ns);
+    io::stdout().flush()?;
+    for command in io::stdin().lines() {
+        match command?.as_str() {
+            "RUN" => {
+                let begin = Instant::now();
+                batch(&rows, &mut output);
+                let elapsed = begin.elapsed().as_nanos();
+                println!("RESULT {} {}", elapsed, checksum(&output));
+            }
+            "DUMP" => {
+                let mut out = BufWriter::new(File::create("site.rattle.tsv")?);
+                for (i, row) in output.iter().enumerate() {
+                    assert!(i < BENCH_ROWS);
+                    write_site_row(&mut out, i + 1, row)?;
+                }
+                out.flush()?;
+                println!("DUMPED");
+            }
+            "QUIT" => break,
+            _ => panic!("Unknown command"),
+        }
+        io::stdout().flush()?;
+    }
+    Ok(())
+}
+
+#[unconfined]
+fn main() -> io::Result<()> {
+    let mut args = std::env::args();
+    let _ = args.next();
+    let mode = args.next().unwrap();
+    assert!(args.next().is_none());
+    match mode.as_str() {
+        "bench" => bench(),
+        other => replay(other),
+    }
+}
