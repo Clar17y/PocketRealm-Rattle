@@ -1,0 +1,1174 @@
+{
+  "schema_version": 1,
+  "smoke": false,
+  "node": "v24.24.0",
+  "worker_sha256": "0741f9a74253c62636533ff7149539c5e777c906c84502ee904dd3f5a8bf6186",
+  "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+  "expected_counts": {
+    "cases": 20,
+    "responses": 26,
+    "attempts": 21,
+    "accepted": 11,
+    "native_ops": [
+      0,
+      29,
+      29,
+      16,
+      17,
+      0
+    ]
+  },
+  "modes": [
+    "original",
+    "oneshot",
+    "persistent"
+  ],
+  "permutations": [
+    [
+      "original",
+      "oneshot",
+      "persistent"
+    ],
+    [
+      "original",
+      "persistent",
+      "oneshot"
+    ],
+    [
+      "oneshot",
+      "original",
+      "persistent"
+    ],
+    [
+      "oneshot",
+      "persistent",
+      "original"
+    ],
+    [
+      "persistent",
+      "original",
+      "oneshot"
+    ],
+    [
+      "persistent",
+      "oneshot",
+      "original"
+    ]
+  ],
+  "vmhwm_note": "Node process VmHWM (KiB) read before exit, excluding native child process",
+  "fresh": {
+    "warmups": 5,
+    "samples_per_mode": 12,
+    "schedule": [
+      {
+        "round": 0,
+        "order": [
+          "original",
+          "oneshot",
+          "persistent"
+        ]
+      },
+      {
+        "round": 1,
+        "order": [
+          "original",
+          "persistent",
+          "oneshot"
+        ]
+      },
+      {
+        "round": 2,
+        "order": [
+          "oneshot",
+          "original",
+          "persistent"
+        ]
+      },
+      {
+        "round": 3,
+        "order": [
+          "oneshot",
+          "persistent",
+          "original"
+        ]
+      },
+      {
+        "round": 4,
+        "order": [
+          "persistent",
+          "original",
+          "oneshot"
+        ]
+      },
+      {
+        "round": 5,
+        "order": [
+          "persistent",
+          "oneshot",
+          "original"
+        ]
+      },
+      {
+        "round": 6,
+        "order": [
+          "original",
+          "oneshot",
+          "persistent"
+        ]
+      },
+      {
+        "round": 7,
+        "order": [
+          "original",
+          "persistent",
+          "oneshot"
+        ]
+      },
+      {
+        "round": 8,
+        "order": [
+          "oneshot",
+          "original",
+          "persistent"
+        ]
+      },
+      {
+        "round": 9,
+        "order": [
+          "oneshot",
+          "persistent",
+          "original"
+        ]
+      },
+      {
+        "round": 10,
+        "order": [
+          "persistent",
+          "original",
+          "oneshot"
+        ]
+      },
+      {
+        "round": 11,
+        "order": [
+          "persistent",
+          "oneshot",
+          "original"
+        ]
+      }
+    ],
+    "runs": [
+      {
+        "round": 0,
+        "mode": "original",
+        "duration_ns": 127425584,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 83656
+      },
+      {
+        "round": 0,
+        "mode": "oneshot",
+        "duration_ns": 275679601,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88976
+      },
+      {
+        "round": 0,
+        "mode": "persistent",
+        "duration_ns": 199236686,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 107556
+      },
+      {
+        "round": 1,
+        "mode": "original",
+        "duration_ns": 125665091,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 83544
+      },
+      {
+        "round": 1,
+        "mode": "persistent",
+        "duration_ns": 207954017,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 106844
+      },
+      {
+        "round": 1,
+        "mode": "oneshot",
+        "duration_ns": 277521618,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88852
+      },
+      {
+        "round": 2,
+        "mode": "oneshot",
+        "duration_ns": 273225381,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88956
+      },
+      {
+        "round": 2,
+        "mode": "original",
+        "duration_ns": 117590574,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 83208
+      },
+      {
+        "round": 2,
+        "mode": "persistent",
+        "duration_ns": 190669111,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 106944
+      },
+      {
+        "round": 3,
+        "mode": "oneshot",
+        "duration_ns": 276811663,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88704
+      },
+      {
+        "round": 3,
+        "mode": "persistent",
+        "duration_ns": 192931997,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 106884
+      },
+      {
+        "round": 3,
+        "mode": "original",
+        "duration_ns": 124422832,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 83968
+      },
+      {
+        "round": 4,
+        "mode": "persistent",
+        "duration_ns": 206347240,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 108028
+      },
+      {
+        "round": 4,
+        "mode": "original",
+        "duration_ns": 112415509,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 82892
+      },
+      {
+        "round": 4,
+        "mode": "oneshot",
+        "duration_ns": 268196975,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88264
+      },
+      {
+        "round": 5,
+        "mode": "persistent",
+        "duration_ns": 192435812,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 106832
+      },
+      {
+        "round": 5,
+        "mode": "oneshot",
+        "duration_ns": 262203129,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88736
+      },
+      {
+        "round": 5,
+        "mode": "original",
+        "duration_ns": 119921659,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 82384
+      },
+      {
+        "round": 6,
+        "mode": "original",
+        "duration_ns": 119435957,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 83808
+      },
+      {
+        "round": 6,
+        "mode": "oneshot",
+        "duration_ns": 273251311,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88904
+      },
+      {
+        "round": 6,
+        "mode": "persistent",
+        "duration_ns": 204576114,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 106540
+      },
+      {
+        "round": 7,
+        "mode": "original",
+        "duration_ns": 113430480,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84876
+      },
+      {
+        "round": 7,
+        "mode": "persistent",
+        "duration_ns": 193070822,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 107732
+      },
+      {
+        "round": 7,
+        "mode": "oneshot",
+        "duration_ns": 268970198,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88812
+      },
+      {
+        "round": 8,
+        "mode": "oneshot",
+        "duration_ns": 264017527,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88656
+      },
+      {
+        "round": 8,
+        "mode": "original",
+        "duration_ns": 121058959,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 82692
+      },
+      {
+        "round": 8,
+        "mode": "persistent",
+        "duration_ns": 195025725,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 108548
+      },
+      {
+        "round": 9,
+        "mode": "oneshot",
+        "duration_ns": 262501521,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88676
+      },
+      {
+        "round": 9,
+        "mode": "persistent",
+        "duration_ns": 208058297,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 108368
+      },
+      {
+        "round": 9,
+        "mode": "original",
+        "duration_ns": 129687731,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84004
+      },
+      {
+        "round": 10,
+        "mode": "persistent",
+        "duration_ns": 200025092,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 108028
+      },
+      {
+        "round": 10,
+        "mode": "original",
+        "duration_ns": 118105072,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 85088
+      },
+      {
+        "round": 10,
+        "mode": "oneshot",
+        "duration_ns": 267664822,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88824
+      },
+      {
+        "round": 11,
+        "mode": "persistent",
+        "duration_ns": 202757393,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 108112
+      },
+      {
+        "round": 11,
+        "mode": "oneshot",
+        "duration_ns": 274125401,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 88652
+      },
+      {
+        "round": 11,
+        "mode": "original",
+        "duration_ns": 107791605,
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 81348
+      }
+    ]
+  },
+  "warm": {
+    "warmups_per_child": 5,
+    "samples_per_child": 2,
+    "samples_per_mode": 12,
+    "schedule": [
+      {
+        "block": 0,
+        "order": [
+          "original",
+          "oneshot",
+          "persistent"
+        ]
+      },
+      {
+        "block": 1,
+        "order": [
+          "original",
+          "persistent",
+          "oneshot"
+        ]
+      },
+      {
+        "block": 2,
+        "order": [
+          "oneshot",
+          "original",
+          "persistent"
+        ]
+      },
+      {
+        "block": 3,
+        "order": [
+          "oneshot",
+          "persistent",
+          "original"
+        ]
+      },
+      {
+        "block": 4,
+        "order": [
+          "persistent",
+          "original",
+          "oneshot"
+        ]
+      },
+      {
+        "block": 5,
+        "order": [
+          "persistent",
+          "oneshot",
+          "original"
+        ]
+      }
+    ],
+    "runs": [
+      {
+        "block": 0,
+        "mode": "original",
+        "durations_ns": [
+          489998,
+          569312
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84644
+      },
+      {
+        "block": 0,
+        "mode": "oneshot",
+        "durations_ns": [
+          138302808,
+          133799046
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 90536
+      },
+      {
+        "block": 0,
+        "mode": "persistent",
+        "durations_ns": [
+          36395739,
+          24948870
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 124000
+      },
+      {
+        "block": 1,
+        "mode": "original",
+        "durations_ns": [
+          449723,
+          504482
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84788
+      },
+      {
+        "block": 1,
+        "mode": "persistent",
+        "durations_ns": [
+          34840087,
+          24355871
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 126516
+      },
+      {
+        "block": 1,
+        "mode": "oneshot",
+        "durations_ns": [
+          131856227,
+          133149212
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 90348
+      },
+      {
+        "block": 2,
+        "mode": "oneshot",
+        "durations_ns": [
+          135884454,
+          130932368
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 90484
+      },
+      {
+        "block": 2,
+        "mode": "original",
+        "durations_ns": [
+          394547,
+          464477
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84732
+      },
+      {
+        "block": 2,
+        "mode": "persistent",
+        "durations_ns": [
+          33656379,
+          26164140
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 127424
+      },
+      {
+        "block": 3,
+        "mode": "oneshot",
+        "durations_ns": [
+          136441622,
+          131198856
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 89884
+      },
+      {
+        "block": 3,
+        "mode": "persistent",
+        "durations_ns": [
+          36548729,
+          24624551
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 126892
+      },
+      {
+        "block": 3,
+        "mode": "original",
+        "durations_ns": [
+          355767,
+          416666
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84544
+      },
+      {
+        "block": 4,
+        "mode": "persistent",
+        "durations_ns": [
+          36872379,
+          25407406
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 126648
+      },
+      {
+        "block": 4,
+        "mode": "original",
+        "durations_ns": [
+          412437,
+          931413
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 85044
+      },
+      {
+        "block": 4,
+        "mode": "oneshot",
+        "durations_ns": [
+          135355477,
+          131279311
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 90272
+      },
+      {
+        "block": 5,
+        "mode": "persistent",
+        "durations_ns": [
+          35648235,
+          23630903
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 126908
+      },
+      {
+        "block": 5,
+        "mode": "oneshot",
+        "durations_ns": [
+          145533717,
+          130423484
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": [
+          0,
+          29,
+          29,
+          16,
+          17,
+          0
+        ],
+        "node_vmhwm_kib": 90348
+      },
+      {
+        "block": 5,
+        "mode": "original",
+        "durations_ns": [
+          352615,
+          448713
+        ],
+        "receipt_sha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+        "cases": 20,
+        "responses": 26,
+        "attempts": 21,
+        "accepted": 11,
+        "native_counts": null,
+        "node_vmhwm_kib": 84648
+      }
+    ]
+  }
+}

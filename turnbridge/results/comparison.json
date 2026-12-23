@@ -1,0 +1,766 @@
+{
+  "methods": [
+    "calculateAccruedTurns",
+    "calculateTurnProgress",
+    "calculateCurrentTurns",
+    "calculateTimeToCapMs",
+    "spendTurns",
+    "isValidTurnAmount"
+  ],
+  "bulk": {
+    "count": 72000,
+    "byMethod": [
+      12000,
+      12000,
+      12000,
+      12000,
+      12000,
+      12000
+    ],
+    "inputSha256": "d35fcbdfc87bb8cd76d1875ae490bbd31876a997da584a5b1a5d7d7c41dd90bf",
+    "outputSha256": "207abf7ab2dd5404a8dcdb06a72da70cff312c425840215dd57afa81db7e6164"
+  },
+  "transports": [
+    "oneshot",
+    "persistent"
+  ],
+  "directCalls": 192,
+  "serviceCalls": [
+    0,
+    29,
+    29,
+    16,
+    17,
+    0
+  ],
+  "scenarios": 20,
+  "receipts": 26,
+  "attemptedWrites": 21,
+  "acceptedWrites": 11,
+  "serviceSha256": "eaf3c4395dd8d0f4e36ad15cf30f792b15103d54e151ba2215d6ee89fb425e0a",
+  "mismatches": 0,
+  "observed": {
+    "free": {
+      "responses": [
+        {
+          "ok": {
+            "currentTurns": 101,
+            "timeToCapMs": 64699000,
+            "lastRegenAt": "2026-01-10T14:33:19.901Z"
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 100,
+        "regenProgress": 45,
+        "lastRegenAt": "2026-01-10T14:33:19.901Z"
+      }
+    },
+    "champion": {
+      "responses": [
+        {
+          "ok": {
+            "currentTurns": 101,
+            "timeToCapMs": 86308000,
+            "lastRegenAt": "2026-01-10T14:33:19.901Z"
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 100,
+        "regenProgress": 45,
+        "lastRegenAt": "2026-01-10T14:33:19.901Z"
+      }
+    },
+    "alreadyOverCap": {
+      "responses": [
+        {
+          "ok": {
+            "currentTurns": 64800,
+            "timeToCapMs": null,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 86400,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "exactExpiry": {
+      "responses": [
+        {
+          "ok": {
+            "currentTurns": 64800,
+            "timeToCapMs": null,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 95040,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "clockAhead": {
+      "responses": [
+        {
+          "ok": {
+            "currentTurns": -2,
+            "timeToCapMs": 86401000,
+            "lastRegenAt": "2026-01-10T14:33:21.901Z"
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 0,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.901Z"
+      }
+    },
+    "exact": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 5,
+            "spent": 5,
+            "currentTurns": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 64800000
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 5,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 0,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 0,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "refused": {
+      "responses": [
+        {
+          "code": "INSUFFICIENT_TURNS",
+          "status": 400,
+          "message": "Insufficient turns"
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [],
+      "stored": {
+        "currentTurns": 5,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "invalid": {
+      "responses": [
+        {
+          "code": "INVALID_TURNS",
+          "status": 400,
+          "message": "Turn spend amount must be a positive integer"
+        },
+        {
+          "code": "INVALID_TURNS",
+          "status": 400,
+          "message": "Turn refund amount must be a positive integer"
+        }
+      ],
+      "reads": 0,
+      "entitlements": 0,
+      "writes": [],
+      "stored": {
+        "currentTurns": 5,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "missing": {
+      "responses": [
+        {
+          "code": "NOT_FOUND",
+          "status": 404,
+          "message": "Turn bank not found"
+        },
+        {
+          "code": "NOT_FOUND",
+          "status": 404,
+          "message": "Turn bank not found"
+        },
+        {
+          "code": "NOT_FOUND",
+          "status": 404,
+          "message": "Turn bank not found"
+        }
+      ],
+      "reads": 3,
+      "entitlements": 3,
+      "writes": [],
+      "stored": null
+    },
+    "refundLapse": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 64800,
+            "refunded": 1,
+            "currentTurns": 64800,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": null
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 95040,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 64800,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 64800,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "spendLapse": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 64800,
+            "spent": 1,
+            "currentTurns": 64799,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 1000
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 95040,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 64799,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 64799,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "carry": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 95040,
+            "spent": 2,
+            "currentTurns": 95038,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 1000
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 95039,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:12.900Z"
+          },
+          "data": {
+            "currentTurns": 95038,
+            "regenProgress": 90,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 95038,
+        "regenProgress": 90,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "backwardRefund": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": -2,
+            "refunded": 1,
+            "currentTurns": -1,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 86401000
+          }
+        }
+      ],
+      "reads": 1,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 0,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.901Z"
+          },
+          "data": {
+            "currentTurns": -1,
+            "regenProgress": 90,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": -1,
+        "regenProgress": 90,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "retry": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 5,
+            "spent": 3,
+            "currentTurns": 2,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 86398000
+          }
+        }
+      ],
+      "reads": 3,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 10,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 7,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 8,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 5,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 5,
+            "regenProgress": 90,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 2,
+            "regenProgress": 90,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 2,
+        "regenProgress": 90,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "retryRefused": {
+      "responses": [
+        {
+          "code": "INSUFFICIENT_TURNS",
+          "status": 400,
+          "message": "Insufficient turns"
+        }
+      ],
+      "reads": 2,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 10,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 3,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        }
+      ],
+      "stored": {
+        "currentTurns": 6,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "retryMissing": {
+      "responses": [
+        {
+          "code": "NOT_FOUND",
+          "status": 404,
+          "message": "Turn bank not found"
+        }
+      ],
+      "reads": 2,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 10,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 11,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        }
+      ],
+      "stored": null
+    },
+    "conflict": {
+      "responses": [
+        {
+          "code": "TURN_STATE_CHANGED",
+          "status": 409,
+          "message": "Turn bank state changed; try again"
+        }
+      ],
+      "reads": 3,
+      "entitlements": 1,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 10,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 11,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 12,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 13,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 13,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 14,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        }
+      ],
+      "stored": {
+        "currentTurns": 14,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "race": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 9,
+            "spent": 7,
+            "currentTurns": 2,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 64798000
+          }
+        },
+        {
+          "code": "INSUFFICIENT_TURNS",
+          "status": 400,
+          "message": "Insufficient turns"
+        }
+      ],
+      "reads": 3,
+      "entitlements": 2,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 9,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 2,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 9,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 2,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        }
+      ],
+      "stored": {
+        "currentTurns": 2,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "bothFit": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 9,
+            "spent": 7,
+            "currentTurns": 2,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 64798000
+          }
+        },
+        {
+          "ok": {
+            "previousTurns": 2,
+            "spent": 2,
+            "currentTurns": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 64800000
+          }
+        }
+      ],
+      "reads": 3,
+      "entitlements": 2,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 9,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 2,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 9,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 7,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 2,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 0,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 0,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    },
+    "mixed": {
+      "responses": [
+        {
+          "ok": {
+            "previousTurns": 64799,
+            "refunded": 8,
+            "currentTurns": 64800,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": null
+          }
+        },
+        {
+          "ok": {
+            "previousTurns": 64800,
+            "spent": 4,
+            "currentTurns": 64796,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z",
+            "timeToCapMs": 4000
+          }
+        }
+      ],
+      "reads": 3,
+      "entitlements": 2,
+      "writes": [
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 64799,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 64800,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 64799,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 64795,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 0
+        },
+        {
+          "where": {
+            "playerId": "synthetic",
+            "currentTurns": 64800,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "data": {
+            "currentTurns": 64796,
+            "regenProgress": 0,
+            "lastRegenAt": "2026-01-10T14:33:21.900Z"
+          },
+          "count": 1
+        }
+      ],
+      "stored": {
+        "currentTurns": 64796,
+        "regenProgress": 0,
+        "lastRegenAt": "2026-01-10T14:33:21.900Z"
+      }
+    }
+  }
+}

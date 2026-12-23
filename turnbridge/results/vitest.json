@@ -1,0 +1,117 @@
+{
+  "ok": true,
+  "mode": "full",
+  "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+  "vitestVersion": "4.0.18",
+  "pinnedHashes": {
+    "packages/shared/src/constants/gameConstants.ts": "f01b19810d3b73cf50e1280d163014e29d42658b7ce5bd119fe714352522710e",
+    "packages/game-engine/src/turns/turnCalculator.ts": "d2359382a6fae3297686d6098b2bb42100e84811dfa5400af1bb11602123b84a",
+    "packages/game-engine/src/turns/turnCalculator.test.ts": "9efac0d18fb6ec84357d7952fb21b9142de053bf535ccd93fb137a4861ff0817",
+    "apps/api/src/services/turnBankService.ts": "e9128fae4af1f43120311b3b0d524555d5f9059d2094e60561bb65bb20eb07b6",
+    "apps/api/src/services/turnBankService.test.ts": "85961d6382f9e785e8eda25458413dbe896bfb98df5ad5df8e8e9943f7d23d74",
+    "apps/api/src/services/premiumEntitlement.ts": "cd81f340a2497cef025133f75c8e3e9e3ff0264d4b0ed17e2c5ca28a9cd14d79"
+  },
+  "baseline": {
+    "passed": true,
+    "suites": {
+      "turnCalculator.test.ts": {
+        "total": 28,
+        "passed": 28,
+        "failed": 0
+      },
+      "turnBankService.test.ts": {
+        "total": 18,
+        "passed": 18,
+        "failed": 0
+      }
+    },
+    "totalTests": 46,
+    "passedTests": 46,
+    "failedTests": 0
+  },
+  "replacement": {
+    "executed": true,
+    "passed": true,
+    "suites": {
+      "turnCalculator.test.ts": {
+        "total": 28,
+        "passed": 28,
+        "failed": 0
+      },
+      "turnBankService.test.ts": {
+        "total": 18,
+        "passed": 18,
+        "failed": 0
+      }
+    },
+    "totalTests": 46,
+    "passedTests": 46,
+    "failedTests": 0,
+    "originalCalculatorStaged": false,
+    "nativeEvidence": {
+      "turnCalculator.test.ts": [
+        5,
+        3,
+        6,
+        5,
+        5,
+        6
+      ],
+      "turnBankService.test.ts": [
+        0,
+        16,
+        16,
+        11,
+        8,
+        0
+      ],
+      "allSixOpsExercised": true,
+      "serviceOpsExercised": true
+    }
+  },
+  "persistent": {
+    "executed": true,
+    "passed": true,
+    "suites": {
+      "turnCalculator.test.ts": {
+        "total": 28,
+        "passed": 28,
+        "failed": 0
+      },
+      "turnBankService.test.ts": {
+        "total": 18,
+        "passed": 18,
+        "failed": 0
+      }
+    },
+    "totalTests": 46,
+    "passedTests": 46,
+    "failedTests": 0,
+    "originalCalculatorStaged": false,
+    "nativeEvidence": {
+      "turnCalculator.test.ts": [
+        5,
+        3,
+        6,
+        5,
+        5,
+        6
+      ],
+      "turnBankService.test.ts": [
+        0,
+        16,
+        16,
+        11,
+        8,
+        0
+      ],
+      "allSixOpsExercised": true,
+      "serviceOpsExercised": true
+    }
+  },
+  "limitations": [
+    "Database access uses an in-memory Vitest mock for Prisma (no live PostgreSQL or Prisma client).",
+    "Express error handler is replaced with a minimal AppError class.",
+    "The entitlement helper receives synthetic accounts. Live concurrency, persistent storage and arbitrary input behavior remain outside this test."
+  ]
+}

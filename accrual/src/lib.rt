@@ -22,7 +22,7 @@ fn scale_rate(rate: F) -> u32
 }
 
 #[total]
-fn count_ticks(backward: u32, elapsed: u64) -> u64
+pub fn count_ticks(backward: u32, elapsed: u64) -> u64
     requires { backward ≤ 1 }
     requires { elapsed ≤ 31536000999 }
     ensures exact { result ≡ specs.ticks backward elapsed }
@@ -47,7 +47,7 @@ fn hundredths_amount(ticks: u64, scaled: u32) -> u64
 }
 
 #[total]
-fn split_signed(backward: u32, carry: u32, amount: u64) -> (u64, u64)
+pub fn split_signed(backward: u32, carry: u32, amount: u64) -> (u64, u64)
     requires { backward ≤ 1 }
     requires { carry < 100 }
     requires { amount ≤ 135446092910087295 }
@@ -70,7 +70,7 @@ fn split_signed(backward: u32, carry: u32, amount: u64) -> (u64, u64)
 }
 
 #[total]
-fn decompose_hundredths(pos_part: u64, neg_part: u64) -> (u64, u64, u64)
+pub fn decompose_hundredths(pos_part: u64, neg_part: u64) -> (u64, u64, u64)
     requires { pos_part ≤ 135446092910087394 }
     requires { neg_part ≤ 135446092910087295 }
     requires { (0 < pos_part → neg_part ≡ 0) × (0 < neg_part → pos_part ≡ 0) }

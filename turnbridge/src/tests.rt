@@ -1,0 +1,205 @@
+use core::num::MaybeNan;
+use super::{F, accrued, current, interval, progress, spend, valid, wait};
+
+const FREE_CAP: u32 = 64_800;
+const CHAMP_CAP: u32 = 95_040;
+const MAX_ELAPSED: u64 = 31_536_000_999;
+
+fn f(bits: u64) -> F {
+    MaybeNan::new(f64::from_bits(bits))
+}
+
+#[test]
+fn interval_forward_and_backward_millisecond_boundaries() {
+    // Free rate (100 hundredths/tick): forward floor
+    assert_eq!(interval(0, 0, 0, 0), (0, 0, 0));
+    assert_eq!(interval(0, 999, 0, 0), (0, 0, 0));
+    assert_eq!(interval(0, 1000, 0, 0), (1, 0, 0));
+    assert_eq!(interval(0, 1999, 0, 99), (1, 0, 99));
+    assert_eq!(accrued(0, 1000, 0, 99), (1, 0));
+    assert_eq!(progress(0, 1000, 0, 99), 99);
+
+    // Champion rate (110 hundredths/tick): carry 99 rolls over on 1 tick
+    assert_eq!(interval(0, 1000, 1, 0), (1, 0, 10));
+    assert_eq!(interval(0, 1000, 1, 90), (2, 0, 0));
+    assert_eq!(interval(0, 1000, 1, 99), (2, 0, 9));
+    assert_eq!(accrued(0, 1000, 1, 99), (2, 0));
+    assert_eq!(progress(0, 1000, 1, 99), 9);
+
+    // Signed negative millisecond: -1 ms costs one full tick
+    assert_eq!(interval(1, 0, 0, 0), (0, 0, 0));
+    assert_eq!(interval(1, 0, 1, 99), (0, 0, 99));
+    assert_eq!(interval(1, 1, 0, 0), (0, 1, 0));
+    assert_eq!(interval(1, 1, 0, 99), (0, 1, 99));
+    assert_eq!(interval(1, 1000, 0, 0), (0, 1, 0));
+    assert_eq!(interval(1, 1001, 0, 0), (0, 2, 0));
+
+    // Champion backward tick with carry boundaries: -110 hundredths
+    assert_eq!(interval(1, 1, 1, 0), (0, 2, 90));
+    assert_eq!(interval(1, 1, 1, 9), (0, 2, 99));
+    assert_eq!(interval(1, 1, 1, 10), (0, 1, 0));
+    assert_eq!(interval(1, 1, 1, 99), (0, 1, 89));
+    assert_eq!(interval(1, 1001, 1, 99), (0, 2, 79));
+
+    // Annual bound forward & backward
+    assert_eq!(interval(0, MAX_ELAPSED, 0, 99), (31_536_000, 0, 99));
+    assert_eq!(interval(1, MAX_ELAPSED, 1, 0), (0, 34_689_602, 90));
+}
+
+#[test]
+fn current_cap_rate_combinations_and_backward_shortcut() {
+    // Free cap with Free rate and Champion rate (independent override)
+    assert_eq!(current(64_790, 0, 0, 10_000, 0, FREE_CAP, 0), (FREE_CAP as u64, 0));
+    assert_eq!(current(64_790, 0, 0, 10_000, 1, FREE_CAP, 0), (FREE_CAP as u64, 0));
+    assert_eq!(current(64_788, 0, 0, 10_000, 1, FREE_CAP, 0), (64_799, 0));
+
+    // Champion cap with Free rate and Champion rate (independent override)
+    assert_eq!(current(95_030, 0, 0, 10_000, 0, CHAMP_CAP, 0), (CHAMP_CAP as u64, 0));
+    assert_eq!(current(95_030, 0, 0, 9_000, 1, CHAMP_CAP, 90), (CHAMP_CAP as u64, 0));
+    assert_eq!(current(95_030, 0, 0, 9_000, 1, CHAMP_CAP, 10), (CHAMP_CAP as u64, 0));
+    assert_eq!(current(95_030, 0, 0, 9_000, 1, CHAMP_CAP, 9), (95_039, 0));
+
+    // Already-full or over-cap stored balance returns cap even when clock goes backwards
+    assert_eq!(current(FREE_CAP, 0, 1, 1, 0, FREE_CAP, 0), (FREE_CAP as u64, 0));
+    assert_eq!(current(FREE_CAP, 0, 1, 50_000, 1, FREE_CAP, 0), (FREE_CAP as u64, 0));
+    assert_eq!(current(CHAMP_CAP + 50, 0, 1, 10_000, 1, CHAMP_CAP, 99), (CHAMP_CAP as u64, 0));
+
+    // Just below cap with backward clock DOES subtract debt (can go negative)
+    assert_eq!(current(FREE_CAP - 1, 0, 1, 1, 0, FREE_CAP, 0), ((FREE_CAP - 2) as u64, 0));
+    assert_eq!(current(1, 0, 1, 1, 1, FREE_CAP, 0), (0, 1));
+    assert_eq!(current(0, 5, 1, 1, 0, FREE_CAP, 0), (0, 6));
+
+    // Negative stored recovering across zero and clamping at custom cap
+    assert_eq!(current(0, 5, 0, 3_000, 0, 10, 0), (0, 2));
+    assert_eq!(current(0, 5, 0, 5_000, 0, 10, 0), (0, 0));
+    assert_eq!(current(0, 5, 0, 8_000, 0, 10, 0), (3, 0));
+    assert_eq!(current(0, 5, 0, 20_000, 0, 10, 0), (10, 0));
+
+    // Custom tiny cap (cap = 1) and u32::MAX cap & balance boundaries
+    assert_eq!(current(0, 0, 0, 1_000, 0, 1, 0), (1, 0));
+    assert_eq!(current(1, 0, 1, 5_000, 1, 1, 0), (1, 0));
+    assert_eq!(current(u32::MAX, 0, 1, 1, 0, u32::MAX, 0), (u32::MAX as u64, 0));
+    assert_eq!(current(u32::MAX - 1, 0, 0, 1_000, 0, u32::MAX, 0), (u32::MAX as u64, 0));
+    // Negative u32::MAX going further backward exceeds u32::MAX cleanly in u64
+    assert_eq!(
+        current(0, u32::MAX, 1, MAX_ELAPSED, 1, 1, 0),
+        (0, (u32::MAX as u64) + 34_689_602)
+    );
+}
+
+#[test]
+fn wait_full_carry_negative_custom_cap_and_u32_boundaries() {
+    // Full or above cap -> null (status 1, magnitudes 0)
+    assert_eq!(wait(FREE_CAP, 0, 0, FREE_CAP, 0), (1, 0, 0));
+    assert_eq!(wait(FREE_CAP, 0, 0, FREE_CAP, 99), (1, 0, 0));
+    assert_eq!(wait(CHAMP_CAP + 1, 0, 1, CHAMP_CAP, 0), (1, 0, 0));
+    assert_eq!(wait(u32::MAX, 0, 1, u32::MAX, 99), (1, 0, 0));
+
+    // Exact-full tick and carry 99 boundary
+    assert_eq!(wait(FREE_CAP - 1, 0, 0, FREE_CAP, 0), (0, 1_000, 0));
+    assert_eq!(wait(FREE_CAP - 1, 0, 0, FREE_CAP, 99), (0, 1_000, 0));
+    assert_eq!(wait(FREE_CAP - 2, 0, 0, FREE_CAP, 99), (0, 2_000, 0));
+
+    // Champion rate (110/tick): gap = 11 -> need = 1100 -> exact 10 ticks = 10_000 ms
+    assert_eq!(wait(CHAMP_CAP - 11, 0, 1, CHAMP_CAP, 0), (0, 10_000, 0));
+    // With carry 1: need = 1099 -> still 10 ticks; with carry 0 and gap 12 -> need 1200 -> 11 ticks
+    assert_eq!(wait(CHAMP_CAP - 11, 0, 1, CHAMP_CAP, 1), (0, 10_000, 0));
+    assert_eq!(wait(CHAMP_CAP - 12, 0, 1, CHAMP_CAP, 0), (0, 11_000, 0));
+    // With carry 99 and gap 12: need = 1101 -> 11 ticks (10 * 110 = 1100 < 1101)
+    assert_eq!(wait(CHAMP_CAP - 12, 0, 1, CHAMP_CAP, 99), (0, 11_000, 0));
+    // With carry 99 and gap 11: need = 1001 -> 10 ticks (9 * 110 = 990 < 1001 <= 1100)
+    assert_eq!(wait(CHAMP_CAP - 11, 0, 1, CHAMP_CAP, 99), (0, 10_000, 0));
+
+    // Negative current balance
+    assert_eq!(wait(0, 5, 0, 10, 0), (0, 15_000, 0));
+    assert_eq!(wait(0, 5, 0, 10, 99), (0, 15_000, 0));
+    assert_eq!(wait(0, 1, 1, 10, 0), (0, 10_000, 0)); // need = 1100 -> 10 ticks
+    assert_eq!(wait(0, 1, 1, 10, 1), (0, 10_000, 0)); // need = 1099 -> 10 ticks
+    assert_eq!(wait(0, 1, 1, 10, 99), (0, 10_000, 0)); // need = 1001 -> 10 ticks
+
+    // Custom cap = 1
+    assert_eq!(wait(0, 0, 0, 1, 0), (0, 1_000, 0));
+    assert_eq!(wait(0, 0, 1, 1, 99), (0, 1_000, 0));
+
+    // u32::MAX cap and negative u32::MAX current
+    assert_eq!(wait(0, 0, 0, u32::MAX, 0), (0, (u32::MAX as u64) * 1_000, 0));
+    let max_neg_wait = wait(0, u32::MAX, 1, u32::MAX, 0);
+    assert_eq!(max_neg_wait, (0, 7_809_031_446_000, 0));
+}
+
+#[test]
+fn spend_zero_exact_partial_insufficient_negative_and_u32_max() {
+    // Zero cost -> status 2 (nonpositive spend error), even on negative or zero balance
+    assert_eq!(spend(100, 0, 0), (2, 0, 0));
+    assert_eq!(spend(0, 0, 0), (2, 0, 0));
+    assert_eq!(spend(0, 50, 0), (2, 0, 0));
+
+    // Insufficient -> status 1 (null)
+    assert_eq!(spend(0, 0, 1), (1, 0, 0));
+    assert_eq!(spend(5, 0, 6), (1, 0, 0));
+    assert_eq!(spend(0, 1, 1), (1, 0, 0));
+    assert_eq!(spend(0, u32::MAX, 1), (1, 0, 0));
+
+    // Exact -> status 0, remaining 0
+    assert_eq!(spend(1, 0, 1), (0, 0, 0));
+    assert_eq!(spend(FREE_CAP, 0, FREE_CAP), (0, 0, 0));
+    assert_eq!(spend(u32::MAX, 0, u32::MAX), (0, 0, 0));
+
+    // Partial -> status 0, exact difference
+    assert_eq!(spend(CHAMP_CAP, 0, 1), (0, (CHAMP_CAP - 1) as u64, 0));
+    assert_eq!(spend(u32::MAX, 0, 1), (0, (u32::MAX - 1) as u64, 0));
+}
+
+#[test]
+fn valid_finite_integers_fractionals_neg_zero_and_bounds() {
+    let zero = MaybeNan::new(0.0);
+    let neg_zero = f(0x8000_0000_0000_0000);
+
+    assert_eq!(valid(zero, zero, zero), 1);
+    assert_eq!(valid(neg_zero, zero, zero), 1);
+    assert_eq!(valid(zero, neg_zero, neg_zero), 1);
+    assert_eq!(valid(MaybeNan::new(1.0), MaybeNan::new(1.0), MaybeNan::new(FREE_CAP as f64)), 1);
+    assert_eq!(valid(MaybeNan::new(1.5), MaybeNan::new(0.0), MaybeNan::new(10.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-0.5), MaybeNan::new(-10.0), MaybeNan::new(10.0)), 0);
+    assert_eq!(valid(MaybeNan::new(-3.0), MaybeNan::new(-5.0), MaybeNan::new(-1.0)), 1);
+    assert_eq!(valid(MaybeNan::new(5.0), MaybeNan::new(10.0), MaybeNan::new(0.0)), 0);
+    assert_eq!(valid(f(0x3fef_ffff_ffff_ffff), zero, MaybeNan::new(2.0)), 0);
+    assert_eq!(valid(MaybeNan::new(u32::MAX as f64), zero, MaybeNan::new(u32::MAX as f64)), 1);
+}
+
+#[test]
+fn coupled_lifecycle_transitions_across_all_operations() {
+    // Start with a negative balance (-3), carry 45, custom cap 25, Champion rate (110/tick).
+    let cap: u32 = 25;
+    let tier: u32 = 1;
+    let carry0: u32 = 45;
+
+    // Step 1: Compute wait from (-3, carry 45) to cap 25.
+    // Missing = (25 + 3) * 100 - 45 = 2755; ceil(2755 / 110) = 26 ticks = 26_000 ms.
+    let w1 = wait(0, 3, tier, cap, carry0);
+    assert_eq!(w1, (0, 26_000, 0));
+
+    // Step 2: One tick earlier (25_000 ms) must still be strictly below cap.
+    let before_full = current(0, 3, 0, 25_000, tier, cap, carry0);
+    let prog_before = progress(0, 25_000, tier, carry0);
+    assert_eq!(before_full, (24, 0));
+    assert_eq!(prog_before, 95);
+    assert_eq!(wait(before_full.0 as u32, 0, tier, cap, prog_before as u32), (0, 1_000, 0));
+
+    // Step 3: Advancing by the exact wait (26_000 ms) reaches exact full cap!
+    let at_full = current(0, 3, 0, w1.1, tier, cap, carry0);
+    assert_eq!(at_full, (cap as u64, 0));
+    assert_eq!(wait(at_full.0 as u32, 0, tier, cap, 0), (1, 0, 0));
+
+    // Step 4: Backward clock while full stays at cap (saturated shortcut), while uncapped progress still tracks.
+    let back_full = current(at_full.0 as u32, 0, 1, 1, tier, cap, 0);
+    assert_eq!(back_full, (cap as u64, 0));
+    assert_eq!(accrued(1, 1, tier, 0), (0, 2));
+    assert_eq!(progress(1, 1, tier, 0), 90);
+
+    // Step 5: Validate spend amount and spend 10 turns, then verify new wait with carried progress.
+    assert_eq!(valid(MaybeNan::new(10.0), MaybeNan::new(1.0), MaybeNan::new(cap as f64)), 1);
+    let after_spend = spend(at_full.0 as u32, 0, 10);
+    assert_eq!(after_spend, (0, 15, 0));
+    assert_eq!(wait(after_spend.1 as u32, 0, tier, cap, 90), (0, 9_000, 0));
+}
