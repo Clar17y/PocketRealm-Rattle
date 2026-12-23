@@ -22,7 +22,7 @@ METRICS = {"ready_ns": "Ready", "first_sites_ns": "First sites response",
 REVISION = "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31"
 PROBES = ("room_replay", "coffer_replay")
 GAMES = ("site_compare", "site_restart")
-SOURCE_COUNT = None  # Pin from the isolated build inventory when recording.
+SOURCE_COUNT = 316
 SOURCES = ("realm/app/src/state.rt", "realm/app/src/site.rt", "realm/app/src/journal_store.rt",
            "realm/app/src/page.rt", "realm/rooms/src/lib.rt", "realm/rooms/probe/src/main.rt",
            "realm/coffer/src/lib.rt", "realm/sitegate/src/lib.rt", "realm/wilds/src/lib.rt",

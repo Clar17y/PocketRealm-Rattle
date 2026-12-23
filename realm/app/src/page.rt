@@ -80,7 +80,7 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
     let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
 }
 
-fn travel(out: &mut String, g: &Game, destination: u32) {
+fn travel(out: &mut String, g: &Game, v: &View, destination: u32) {
     let cost = if destination == g.field.previous { "Free" } else { "50 turns" };
     let hint = if destination == 0 {
         "Craft, sell items and train"
@@ -91,6 +91,8 @@ fn travel(out: &mut String, g: &Game, destination: u32) {
 <div><small>Travel · {}</small><h2>{}</h2><p>{}</p></div>"#, cost, location(destination), hint);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Visit camp to recover</a>"#);
+    } else if v.hp == 0 {
+        out.push_str(r#"<a class="primary" href="/rest">Rest before traveling</a>"#);
     } else {
         let verb = if destination == 0 { "Return to" } else { "Travel to" };
         let _ = write!(out, r#"<form method="post" action="/play/travel">
@@ -100,14 +102,14 @@ fn travel(out: &mut String, g: &Game, destination: u32) {
     out.push_str("</div>");
 }
 
-fn town(out: &mut String, game: &Game) {
+fn town(out: &mut String, game: &Game, v: &View) {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
     } else {
         ("Rest", "Spend turns to restore health, stamina and mana.")
     };
     out.push_str(r#"<section class="town"><div class="scene"><div><small>Safe zone</small><h1>Millbrook</h1></div></div>"#);
-    travel(out, game, 1);
+    travel(out, game, v, 1);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions with supplies from Forest Edge.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
@@ -123,7 +125,7 @@ fn forest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
 <div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn melee XP and bring home loot.</p></div><strong>›</strong></a>
 <a class="wide" href="/sites"><img alt="" src="/sword.webp">
 <div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#);
-    travel(out, g, 0);
+    travel(out, g, v, 0);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
     for node in 0..3 {
@@ -865,6 +867,9 @@ fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
     if fight.cleared == 1 {
         let _ = write!(out, r#"<div class="notice">+{} Melee XP · +{} character XP"#,
             amount(last.skill_xp as u64), amount(last.character_xp as u64));
+        if fight.hp == 0 {
+            out.push_str(r#"<p>You cleared the room as poison took your last HP. Health still regenerates. <a href="/rest">Rest at camp</a> or use a health potion.</p>"#);
+        }
         if last.complete == 1 {
             let chest = last.chest(&fight)?;
             out.push_str("<h3>Site chest · Added to inventory</h3>");
@@ -1037,7 +1042,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/" => {
-            if g.field.zone == 0 { town(&mut out, g); } else { forest(&mut out, g, &v, time)?; }
+            if g.field.zone == 0 { town(&mut out, g, &v); } else { forest(&mut out, g, &v, time)?; }
         }
         "/inventory" => inventory(&mut out, g, &v, &shop),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time),
@@ -1066,6 +1071,7 @@ pub fn error(code: &str) -> String {
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
+        "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",
         "NOT_IN_TOWN" => "Return to Millbrook to train or sell items.",
         "WRONG_ZONE" => "Travel to Forest Edge to explore, fight, hunt or gather resources.",

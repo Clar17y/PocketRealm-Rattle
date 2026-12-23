@@ -168,7 +168,7 @@ def compare(binary, assets):
     rewards = {f"{k}_{i}" for k in ("gear", "recipe") for i in range(1, 5)}
     check("rewards", set(counts["rewards"]), rewards | {"elite", "already_known", "skipped_room"})
     check("refusals", set(counts["refused"]), {"STALE_FORM", "NOT_FOUND", "SITE_DECAYED",
-          "INSUFFICIENT_TURNS", "STOCK_LIMIT", "WRONG_ZONE", "IS_RECOVERING"})
+          "INSUFFICIENT_TURNS", "STOCK_LIMIT", "WRONG_ZONE", "IS_RECOVERING", "NO_HP"})
     return {
         "revision": oracle["revision"], "games": len(games), **counts,
         "submissions": sum(len(g["steps"]) for g in games),

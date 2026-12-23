@@ -81,7 +81,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            melee: 1,
+            melee: 1, cleared_at_zero:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -150,7 +150,8 @@ impl Game {
         for v in &mut x[..size] {
             *v = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?;
         }
-        let hero = Player {
+        let mut hero = Player {
+            cleared_at_zero:false,
             melee:if size == hunt::WORDS { field::level(as_u32(x[63])?) } else { 1 },
             turns:x[1], carry:x[2], turn_at:x[3], champion_until:x[4],
             hp:as_u32(x[5])?, hp_at:x[6], stamina:as_u32(x[7])?, stamina_at:x[8],
@@ -216,6 +217,14 @@ impl Game {
             if j.last.at < field.discovered_at { return Err(BAD_SAVE); }
             Some(j)
         } else { None };
+        // Only the exact terminal poison tick of the saved battle explains
+        // zero HP outside recovery. Never accept this state in older formats.
+        if hero.hp == 0 && hero.recovery == 0 {
+            let b = room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
+            let f = b.battle().map_err(|_| BAD_SAVE)?;
+            if b.at != hero.hp_at || f.cleared != 1 || f.hp != 0 { return Err(BAD_SAVE); }
+            hero.cleared_at_zero = true;
+        }
         let game = Game {version:as_u32(x[0])?, hero, last, legacy, field, shop, hunt, journey, room};
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         game.view(time)?;
@@ -312,11 +321,12 @@ impl Game {
                 updated.melee.reset_at = original.melee.reset_at;
             }
         }
+        if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
         Ok((next, receipt))
     }
 
     fn plan(self, version: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
-        camp::view(&self.hero, time)?;
+        let current = camp::view(&self.hero, time)?;
         let mut next = self;
         next.version = version;
         next.legacy = false;
@@ -368,7 +378,7 @@ impl Game {
                 next.shop = Some(result.shop);
                 return Ok((next, Receipt::Workshop(action, result)));
             }
-            Action::Travel(destination) => field::travel(&next.field, time, destination, recovering)?,
+            Action::Travel(destination) => field::travel(&next.field, time, destination, recovering || current.hp == 0)?,
             Action::Gather(id, offer) if id >= 3 && next.journey.is_some() => {
                 let receipt = journey::gather(&mut next, time, id, offer)?;
                 return Ok((next, receipt));
