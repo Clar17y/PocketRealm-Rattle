@@ -18,11 +18,12 @@ def verify(raw, expected, build, report):
     require(release["measured_binary_sha256"] == build["binary_sha256"] != release["binary_sha256"],
             "measured program")
     sources, changed = build["source_sha256"], release["changed_source_sha256"]
-    require(changed and all(sources.get(name, value) != value for name, value in changed.items()), "changed inputs")
+    require(changed and all(name in sources and sources[name] != value for name, value in changed.items()),
+            "changed inputs")
     replays = release["replay_sha256"]
     for name, value in replays.items():
         paths = (*REALM.glob(f"results/{name}.json"), *REALM.glob(f"*/results/{name}.json"))
-        require(value in [sha256(path.read_bytes()).hexdigest() for path in paths], f"release {name}")
+        require(any(sha256(path.read_bytes()).hexdigest() == value for path in paths), f"release {name}")
     # The same private saves must end as they did in the Token shop release.
     shop = read("release", REALM / "tokens/results")
     for name in ("inventories", "protected_after"):

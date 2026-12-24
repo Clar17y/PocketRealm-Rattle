@@ -54,22 +54,17 @@ class Friends(unittest.TestCase):
                 check.evidence(key, data)
 
     def test_release_record(self):
-        build, record = read("build", check.HERE), read("release", check.HERE)
+        raw = (check.HERE / "release.json").read_bytes()
+        build, record = read("build", check.HERE), json.loads(raw)
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+        check.release.verify(raw, check.RELEASE, build, report)
         replays = record["replay_sha256"]
-        name, = record["changed_source_sha256"]
+        (name, merged), = record["changed_source_sha256"].items()
         older = sha256((check.REALM / "arrival/results/arrival_compare.json").read_bytes()).hexdigest()
-
-        def verify(change, pin=None):
-            raw = json.dumps(dict(record, **change)).encode()
-            check.release.verify(raw, pin or sha256(raw).hexdigest(), build, report)
-
-        verify({})
         # Nothing else in the repository contradicts these edits. Only the pin does.
-        for change in (dict(binary_sha256="b"*64), dict(changed_source_sha256={name: "a"*64}),
-                       dict(replay_sha256=dict(replays, arrival_compare=older))):
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "release record"):
-                verify(change, check.RELEASE)
+        for old, new in ((record["binary_sha256"], "b"*64), (merged, "a"*64), (replays["arrival_compare"], older)):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, "release record"):
+                check.release.verify(raw.replace(old.encode(), new.encode()), check.RELEASE, build, report)
         for change, label in [
             (dict(binary_sha256=build["binary_sha256"]), "measured program"),
             (dict(measured_binary_sha256=record["binary_sha256"]), "measured program"),
@@ -86,8 +81,9 @@ class Friends(unittest.TestCase):
             (dict(measured_revision=""), "lacks /tree/"),
             (dict(release_revision="b"*40), "lacks /tree/b"),
         ]:
+            damaged = json.dumps(dict(record, **change)).encode()
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
-                verify(change)
+                check.release.verify(damaged, sha256(damaged).hexdigest(), build, report)
 
     def test_table(self):
         lines = check.coverage_table()
