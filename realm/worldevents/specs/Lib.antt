@@ -1,0 +1,85 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Arithmetic use add, mul, div
+from RattleIeee.Float use Float, binary64
+use Rattle.events.specs as E
+
+-- Templates keep their place in the original list. The first fifteen belong to
+-- one zone and last six hours. The others are everywhere and last four.
+abbrev pub lifetime : ℕ → ℕ
+lifetime template = cond (ltb template 15) 21600000 14400000
+
+-- Template, zone, target and start in milliseconds. Zone zero is everywhere.
+abbrev pub Event : Type 0
+Event = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub over : Event → ℕ → Bool
+over e now = cond (ltb now (e.3 + lifetime e.0)) false true
+
+abbrev pub left : Event → ℕ → ℕ
+left e now = e.3 + lifetime e.0 - now
+
+abbrev pub hours : ℕ → ℕ
+hours milliseconds = milliseconds / 3600000
+
+abbrev pub minutes : ℕ → ℕ
+minutes milliseconds = milliseconds % 3600000 / 60000
+
+-- The latest start of an event or boss, even of one that is over, holds the
+-- clock back. The thirtieth minute still counts.
+abbrev pub latest : ℕ → List Event → ℕ
+latest seen [] = seen
+latest seen (e ∷ rest) = max e.3 (latest seen rest)
+
+abbrev pub resting : ℕ → ℕ → Bool
+resting last now = cond (ltb (last + 1800000) now) false true
+
+abbrev pub crowd : ℕ → List Event → ℕ
+crowd _ [] = 0
+crowd zone (e ∷ rest) = cond (eqb zone e.1) 1 0 + crowd zone rest
+
+-- Effects are numbered in pairs, up before down: damage 1 and 2, health 3 and
+-- 4, enemies 5 and 6, drops 7 and 8, yield 9 and 10.
+abbrev pub effect : ℕ → ℕ
+effect template = get_or (get_elem? [ 9, 10, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 1, 5, 4 ] template) 0
+
+abbrev pub repeated : ℕ → ℕ → List Event → Bool
+repeated _ _ [] = false
+repeated zone kind (e ∷ rest) =
+    cond (eqb zone e.1) (cond (eqb kind (effect e.0)) true (repeated zone kind rest))
+        (repeated zone kind rest)
+
+-- 1 the zone is full, 2 four events are active, 3 the zone has this effect.
+-- An open boss fight has a place in its zone and counts there as raised damage.
+abbrev pub admission : ℕ → ℕ → ℕ → ℕ → List Event → ℕ
+admission zone kind boss active events =
+    let guest = eqb zone boss in
+    cond (ltb (cond guest 1 0 + crowd zone events) 2)
+        (cond (ltb active 4)
+            (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0)) 2) 1
+
+-- The ten zone templates without a target, in the order a journey counts them.
+abbrev pub found : ℕ → ℕ
+found code = cond (ltb code 4) code (code + 2)
+
+-- A random word below 2^31 is a draw below one half.
+abbrev pub everywhere : ℕ → Bool
+everywhere word = ltb word 2147483648
+
+-- Discovery weight and enemy factor of each family in a zone. The original
+-- adds the products from left to right before it divides.
+abbrev pub scaled : Float → Float → List (ℕ × Float) → Float
+scaled _ total [] = total
+scaled general total (row ∷ rest) =
+    scaled general (add binary64 total (mul binary64 (mul binary64 (E.fp row.0) row.1) general)) rest
+
+abbrev pub plain : List (ℕ × Float) → ℕ
+plain [] = 0
+plain (row ∷ rest) = row.0 + plain rest
+
+abbrev pub rate : Float → List (ℕ × Float) → Float
+rate general rows = div binary64 (scaled general (E.fp 0) rows) (E.fp (plain rows))
