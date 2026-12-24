@@ -22,8 +22,8 @@ def verify(raw, expected, build, report):
     require(changed and all(name in sources and sources[name] != value for name, value in changed.items()),
             "changed inputs")
     # A campaign in this area may hash whole pages. A listed digest must replace the measured one, and nothing else
-    # in that result may differ. A later area may record the released pages. Its result then matches without the digest,
-    # and only the pinned hash of the record keeps the digest listed.
+    # in that result may differ. Once a later area records the released pages, a record without the digest would pass
+    # here too. Only the pinned hash of the record refuses that.
     replays, pages = release["replay_sha256"], release.get("page_sha256", {})
     require(pages.keys() <= replays.keys() & build["observations"].keys() and all(map(digest, pages.values())),
             "release pages")
