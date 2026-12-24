@@ -1,4 +1,4 @@
-//! What the bestiary shows about the two world bosses.
+//! The moves of the two world bosses. What a player may see is in lib.rt.
 pub const ROUNDS: u32 = 4;
 
 /// One line of a boss's rotation. Telegraphed moves are announced.
@@ -7,42 +7,6 @@ pub struct Action {
     pub name: &'static str,
     pub area: bool,
     pub telegraphed: bool,
-}
-
-/// What a number of victories reveals, and how many more the next part needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Page {
-    pub health: bool,
-    pub stats: bool,
-    pub rotation: bool,
-    /// Of five.
-    pub progress: u32,
-    pub before_stats: u32,
-    pub before_rotation: u32,
-}
-
-#[total]
-pub fn page(wins: u32) -> Page
-    ensures health { result.health ≡ true ↔ 1 ≤ wins }
-    ensures stats { result.stats ≡ true ↔ 3 ≤ wins }
-    ensures rotation { result.rotation ≡ true ↔ 5 ≤ wins }
-    ensures progress { result.progress ≡ specs.progress wins }
-    ensures next {
-        (result.before_stats ≡ specs.missing wins 3) × (result.before_rotation ≡ specs.missing wins 5)
-    }
-{
-    Page {
-        health: wins >= 1, stats: wins >= 3, rotation: wins >= 5, progress: wins.min(5),
-        before_stats: 3u32.saturating_sub(wins), before_rotation: 5u32.saturating_sub(wins),
-    }
-}
-
-/// Whether a monster's page names the boss move of this round, counted from one.
-#[total]
-pub fn shown(round: u32, survived: u32) -> bool
-    ensures rule { result ≡ specs.revealed round survived }
-{
-    round > 0 && round <= survived
 }
 
 /// The move of a round, counted from one, for Alpha Wolf (0) or Ancient Spirit (1).
