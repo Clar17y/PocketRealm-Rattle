@@ -217,17 +217,17 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     boss?.status === 'active' ? zones.findIndex(z => z.id === boss.zoneId) : 0, boss ? +boss.startedAt : 0];
 
   // One event of the service as its readers get it.
+  const names = {family:id => families[id].name, resource:id => [...items].find(([, i]) => i === id)[0]};
   function data([template, target]) {
     const t = templates[template];
-    const name = t.targeting === 'family' ? families[target].name
-      : t.targeting === 'resource' ? [...items].find(([, id]) => id === target)[0] : undefined;
+    const name = names[t.targeting]?.(target);
     return {...t, title:t.title.replace('{target}', name),
       targetFamily:t.targeting === 'family' ? families[target].id : null,
       targetResource:t.targeting === 'resource' ? name : null};
   }
 
   return {
-    templates, wild, near, facts, world,
+    templates, wild, near, names, facts, world,
     // Every life starts later than the one before, as the scheduler remembers
     // the time of its last run.
     async open(seed, places, time) {
@@ -283,7 +283,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       const all = marks.map(data);
       const local = all.filter(e => e.scope === 'zone'), wide = all.filter(e => e.scope === 'world');
       const enemy = {mobFamilyId:families[family].id};
-      const resource = {resourceType:[...items].find(([, id]) => id === item)[0]};
+      const resource = {resourceType:names.resource(item)};
       const spawns = service.computeSpawnRateModifiers(local, wide);
       const mob = service.computeZoneModifiers(local, wide, enemy);
       const node = service.computeZoneModifiers(local, wide, resource);
