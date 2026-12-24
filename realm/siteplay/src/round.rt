@@ -230,7 +230,10 @@ fn settled(e: &Effect, damage: u32, skill: u32) -> Active {
     }
 }
 
-fn flag(value: bool) -> u32 {
+#[total]
+fn flag(value: bool) -> u32
+    ensures bound { result ≤ 1 }
+{
     if value { 1 } else { 0 }
 }
 
@@ -255,6 +258,7 @@ fn sweeps(action: u32) -> bool {
     matches!(action, 14 | 18 | 25 | 28 | 37 | 40 | 46)
 }
 
+#[derive(Drop)]
 struct Swing {
     rule: Rule,
     spell: bool,
@@ -397,9 +401,10 @@ fn casts(foe: &Foe, kind: u32) -> bool {
 }
 
 /// The stance comes from the chosen action, even when a potion then falls back.
+#[derive(Drop)]
 struct Shield {
     action: u32,
-    open: bool,
+    exposed: bool,
     buffs: Vec<Active>,
 }
 
@@ -442,7 +447,7 @@ fn answer(f: &mut Fight, row: &mut Row, shield: &Shield, round: u32) -> Vec<Acti
                     let (c, d) = shift(&fresh, stat);
                     let (up, _) = shift(&shield.buffs, stat);
                     let armour = super::effective(base, a.saturating_add(c).saturating_add(up), b.saturating_add(d));
-                    reply.damage = super::hurt(raw, armour, shield.open, shield.action == DEFEND);
+                    reply.damage = super::hurt(raw, armour, shield.exposed, shield.action == DEFEND);
                     f.hp = f.hp.saturating_sub(reply.damage);
                     f.mob_hits = f.mob_hits.saturating_add(1);
                     if kind == data::DRAIN {
@@ -500,7 +505,7 @@ pub fn round(f: &mut Fight, slot: &Slot, chosen: u32) -> Result<(), &'static str
         marks: Vec::new(), hp: 0, stamina: fp(0), mana: fp(0), foes: Vec::new(),
     };
     let taken = rotations::action(action).ok_or("UNKNOWN_ACTION")?;
-    let shield = Shield { action, open: taken.channeling, buffs: lift(action) };
+    let shield = Shield { action, exposed: taken.channeling, buffs: lift(action) };
     act(f, &mut row, action, chosen)?;
 
     let mut paid = false;

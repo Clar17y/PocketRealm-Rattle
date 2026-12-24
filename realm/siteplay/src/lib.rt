@@ -88,10 +88,10 @@ pub fn expired(last: u64, now: u64) -> bool
 }
 
 #[total]
-pub fn locked(open: bool, site: u32, here: u32) -> bool
-    ensures exact { result ≡ specs.locked open site here }
+pub fn locked(fighting: bool, site: u32, here: u32) -> bool
+    ensures exact { result ≡ specs.locked fighting site here }
 {
-    open && site == here
+    fighting && site == here
 }
 
 /// The defeated enemies that the site records, as a mask over the fight.
@@ -160,12 +160,9 @@ fn aim(accuracy: u32, gained: u32, lost: u32, bonus: u32) -> u32
 fn target(chosen: usize, health: &[u32]) -> usize
     ensures exact { result ≡ specs.target chosen health.now }
 {
-    if chosen > 0 {
-        if let Some(&hp) = health.get(chosen - 1) {
-            if hp > 0 { return chosen; }
-        }
-    }
-    support::lowest(0, health)
+    let weakest = support::lowest(0, health);
+    if chosen == 0 || chosen > health.len() { return weakest; }
+    if health[chosen - 1] > 0 { chosen } else { weakest }
 }
 
 #[total]
@@ -273,13 +270,13 @@ fn spike(raw: u32, percent: u32, share: u32) -> u32
 }
 
 #[total]
-fn hurt(raw: u32, armour: u32, open: bool, guard: bool) -> u32
-    ensures exact { result ≡ specs.hurt raw armour open guard }
+fn hurt(raw: u32, armour: u32, exposed: bool, guard: bool) -> u32
+    ensures exact { result ≡ specs.hurt raw armour exposed guard }
     ensures least { 1 ≤ result }
 {
     // A draw of one never lands a critical hit.
     let hit = damage::mitigate_scaled(raw, armour, fp(1));
-    let full = if open { hit.saturating_add(hit / 2) } else { hit };
+    let full = if exposed { hit.saturating_add(hit / 2) } else { hit };
     if guard { wilds::guarded(full) } else { full }
 }
 

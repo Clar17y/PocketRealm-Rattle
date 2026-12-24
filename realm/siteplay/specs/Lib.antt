@@ -47,7 +47,7 @@ expired last now = ltb 302400000 (now - last)
 
 -- An activity is locked only in the zone of the open fight.
 abbrev pub locked : Bool → ℕ → ℕ → Bool
-locked open site here = cond open (eqb site here) false
+locked fighting site here = cond fighting (eqb site here) false
 
 -- The fallen enemies that the site records. A manual defeat keeps none.
 abbrev pub kept : ℕ → Bool → ℕ → ℕ
@@ -139,10 +139,10 @@ range low high change =
 -- An enemy never lands a critical hit. A channeling player takes half as much
 -- again, and Defend applies last.
 abbrev pub hurt : ℕ → ℕ → Bool → Bool → ℕ
-hurt raw armour open guard =
+hurt raw armour exposed guard =
     let crit = D.critical (D.fp 0) (D.fp 1) in
     let hit = D.mitigate (D.scaled raw crit (D.multiplier crit (D.fp 0))) (D.reduction (D.fp armour)) in
-    let full = cond open (min 4294967295 (hit + hit / 2)) hit in
+    let full = cond exposed (min 4294967295 (hit + hit / 2)) hit in
     cond guard (W.guarded full) full
 
 abbrev pub leech : ℕ → ℕ → ℕ → ℕ
