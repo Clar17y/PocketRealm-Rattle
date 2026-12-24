@@ -1,0 +1,208 @@
+from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use add, div, mul, sub, ties_away, to_whole, toward_positive
+from RattleIeee.Compare use le, lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.curves.specs as C
+use Rattle.damage.specs as D
+use Rattle.escape.specs as E
+use Rattle.power.specs as P
+use Rattle.tactics.specs as T
+use Rattle.wilds.specs as W
+
+-- A result is seen from one side: 0 draw, 1 win, 2 loss.
+
+abbrev pub flag : Bool → ℕ
+flag b = cond b 1 0
+
+-- Natural subtraction stops at zero, as the bracket does.
+abbrev pub lower : ℕ → ℕ
+lower own = min ((own * 3) / 4) (own - 100)
+
+abbrev pub upper : ℕ → ℕ
+upper own = max ((own * 5 + 3) / 4) (own + 100)
+
+-- Each step moves both ends by 50 points.
+abbrev pub close : ℕ → ℕ → ℕ → Bool
+close own steps rating =
+    cond (ltb rating (lower own - 50 * steps)) false
+        (cond (ltb (upper own + 50 * steps) rating) false true)
+
+abbrev pub tally : ℕ → ℕ → List ℕ → ℕ
+tally _ _ [] = 0
+tally own steps (rating ∷ rest) = flag (close own steps rating) + tally own steps rest
+
+-- Widen while fewer than ten opponents are inside.
+abbrev pub reach : ℕ → ℕ → ℕ → List ℕ → ℕ
+reach zero steps _ _ = steps
+reach (suc left) steps own ratings =
+    cond (ltb (tally own steps ratings) 10) (reach left (steps + 1) own ratings) steps
+
+-- The last attack of one member on another, or zero.
+abbrev pub waiting : ℕ → ℕ → Bool
+waiting last now = cond (eqb last 0) false (ltb now (last + 21600000))
+
+abbrev pub owed : ℕ → ℕ → Bool
+owed last now = cond (eqb last 0) false (cond (ltb (last + 604800000) now) false true)
+
+abbrev pub price : Bool → ℕ
+price revenge = cond revenge 250 500
+
+-- Zero admits. Any other number names the first failed check.
+abbrev pub scouting : Bool → Bool → Bool → Bool → Bool → ℕ → ℕ
+scouting site away down town known turns =
+    cond site 1 (cond away 2 (cond down 3
+        (cond town (cond known (cond (ltb turns 100) 6 0) 5) 4)))
+
+abbrev pub challenger : Bool → Bool → Bool → Bool → ℕ → Bool → ℕ → ℕ
+challenger site away same down hp town level =
+    cond site 1 (cond away 2 (cond same 3 (cond down 4 (cond (eqb hp 0) 5
+        (cond town (cond (ltb level 10) 7 0) 6)))))
+
+abbrev pub opponent : Bool → Bool → ℕ → ℕ → ℕ → ℕ
+opponent waits known level own rating =
+    cond waits 8 (cond known (cond (ltb level 10) 10 (cond (close own 0 rating) 0 11)) 9)
+
+abbrev pub admission : ℕ → ℕ → ℕ → ℕ → ℕ
+admission first second turns cost =
+    cond (eqb first 0) (cond (eqb second 0) (cond (ltb turns cost) 12 0) second) first
+
+abbrev pub sparring : Bool → Bool → Bool → ℕ → ℕ
+sparring friends down blocked turns =
+    cond friends (cond down 2 (cond blocked 3 (cond (ltb turns 200) 4 0))) 1
+
+abbrev pub score : ℕ → Float
+score result = cond (eqb result 1) (W.fp 1) (cond (eqb result 0) (E.frac 1 2) (W.fp 0))
+
+abbrev pub expected : ℕ → ℕ → Float
+expected own other =
+    let exponent = div binary64 (sub binary64 (W.fp other) (W.fp own)) (W.fp 400) in
+    let odds = P.evaluate (C.as_bits (W.fp 10)) (C.as_bits exponent) in
+    div binary64 (W.fp 1) (add binary64 (W.fp 1) odds)
+
+-- Halves round toward the attacker. The other direction converts to zero.
+abbrev pub gain : ℕ → ℕ → ℕ → ℕ
+gain result own other =
+    let swing = mul binary64 (W.fp 32) (sub binary64 (score result) (expected own other)) in
+    min 32 (float_as_unsigned 32 (to_whole ties_away binary64 swing))
+
+abbrev pub loss : ℕ → ℕ → ℕ → ℕ
+loss result own other =
+    let swing = mul binary64 (W.fp 32) (sub binary64 (expected own other) (score result)) in
+    min 32 (float_as_unsigned 32
+        (to_whole toward_positive binary64 (sub binary64 swing (E.frac 1 2))))
+
+-- What the attacker gains the defender loses, down to zero, and the reverse.
+abbrev pub attacker : ℕ → ℕ → ℕ → ℕ
+attacker own up down = min 4294967295 (own + up) - down
+
+abbrev pub defender : ℕ → ℕ → ℕ → ℕ
+defender other up down = min 4294967295 (other - up + down)
+
+abbrev pub more : ℕ → ℕ
+more n = min 4294967295 (n + 1)
+
+-- Rating, wins, losses, draws, streak, best streak and best rating.
+abbrev pub Record : Type 0
+Record = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub entered : Record → ℕ → ℕ → Record
+entered r result rating =
+    let streak = cond (eqb result 0) r.4 (cond (eqb result 1) (more r.4) 0) in
+    (rating, cond (eqb result 1) (more r.1) r.1, cond (eqb result 2) (more r.2) r.2,
+        cond (eqb result 0) (more r.3) r.3, streak, max r.5 streak, max r.6 rating)
+
+abbrev pub mirrored : ℕ → ℕ
+mirrored result = cond (eqb result 1) 2 (cond (eqb result 2) 1 0)
+
+-- The original request fails after an attacker's win, before any credit.
+abbrev pub credited : ℕ → Bool
+credited result = cond (eqb result 1) false true
+
+-- Clean when the draw reaches four fifths of the chance to be caught.
+abbrev pub clean : ℕ → ℕ → Float → Bool
+clean evasion level draw =
+    le (mul binary64 (E.frac 4 5) (sub binary64 (W.fp 1) (E.chance evasion level))) draw
+
+abbrev pub escaped : Bool → ℕ → ℕ
+escaped unhurt cap = E.player_hp (cond unhurt 2 1) cap
+
+-- How many newer fights of the same member there are.
+abbrev pub kept : ℕ → Bool
+kept newer = ltb newer 100
+
+abbrev pub pages : ℕ → ℕ
+pages total = max 1 ((total + 9) / 10)
+
+-- The stream advances once before every draw.
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+abbrev pub leads : ℕ → ℕ → ℕ → Bool
+leads speed other seed =
+    let mine = next seed in
+    let theirs = next mine in
+    cond (ltb (W.roll 1 20 mine + speed) (W.roll 1 20 theirs + other)) false true
+
+-- Only a stamina potion can overdraw a pool.
+abbrev pub pay : Float → ℕ → Bool → Float
+pay pool cost overdraw =
+    let left = sub binary64 pool (W.fp cost) in
+    cond overdraw left (greatest (W.fp 0) left)
+
+-- Actions 6 to 11 are potions, and none works here.
+abbrev pub potion : ℕ → Bool
+potion action = cond (ltb action 6) false (ltb action 12)
+
+abbrev pub usable : ℕ → ℕ → ℕ
+usable action other = T.fallback action other (potion action)
+
+-- Accuracy, dodge with evasion, lowest and highest damage, power in hundredths,
+-- armour, interaction, Defend, critical chance and critical damage bonus.
+abbrev pub Attack : Type 0
+Attack = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float × Bool × Float × Float
+
+abbrev pub chance : ℕ → ℕ → Float
+chance accuracy avoid = C.chance 0 (C.as_bits (W.fp accuracy)) (C.as_bits (W.fp avoid))
+
+-- Raw damage, then the critical draw. Return damage, critical and the last word.
+abbrev pub land : Attack → ℕ → ℕ × ℕ × ℕ
+land a word =
+    let blow = next word in
+    let last = next blow in
+    let crit = D.critical a.8 (W.draw last) in
+    let raw = T.scale (W.roll a.2 a.3 blow) a.4 a.6 in
+    let hit = D.mitigate (D.scaled raw crit (D.multiplier crit a.9)) (D.reduction (D.fp a.5)) in
+    (cond a.7 (W.guarded hit) hit, crit, last)
+
+-- A one misses and a twenty hits without the check draw. A miss stops there.
+abbrev pub strike : Attack → ℕ → ℕ × ℕ × ℕ
+strike a seed =
+    let die = next seed in
+    let face = W.roll 1 20 die in
+    let check = next die in
+    cond (eqb face 1) (0, 0, die)
+        (cond (eqb face 20) (land a die)
+            (cond (lt (W.draw check) (chance a.0 a.1)) (land a check) (0, 0, check)))
+
+abbrev pub tick : ℕ → ℕ → ℕ
+tick amount armour = D.mitigate (D.fp amount) (D.reduction (D.fp armour))
+
+-- Ticks can take HP below zero and back. Count what is missing separately.
+abbrev pub Health : Type 0
+Health = ℕ × ℕ
+
+abbrev pub wound : Health → ℕ → Health
+wound h hit = (h.0 - hit, h.1 + (hit - h.0))
+
+abbrev pub mend : ℕ → Health → ℕ → Health
+mend cap h amount = (min cap (h.0 + (amount - h.1)), h.1 - amount)
+
+-- The attacker's result, or 3 while both stand.
+abbrev pub verdict : ℕ → ℕ → ℕ
+verdict mine theirs =
+    cond (eqb mine 0) (cond (eqb theirs 0) 0 2) (cond (eqb theirs 0) 1 3)
