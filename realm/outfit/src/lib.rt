@@ -8,6 +8,8 @@ ghost { use Rattle.inventory.specs as I };
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod award_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Levels {
@@ -266,6 +268,15 @@ pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
 
 #[total]
 pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
+    for &kind in extra {
+        if matches!(kind, 144..=162) { return Err("INVALID_SLOT"); }
+    }
+    awarded(mask, extra)
+}
+
+/// After the caller has established the ownership of any family rewards.
+#[total]
+pub fn awarded(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     Ok(working(mask, extra)?.0)
 }
 
@@ -314,8 +325,12 @@ pub fn working(mask: u32, extra: &[u32;12]) -> Result<(Stats, u32), &'static str
         let code = extra[i];
         if code == 0 { continue; }
         if slots[i].is_some() { return Err("INVALID_SLOT"); }
-        if matches!(code, 5..=36 | 41..=43 | 136) {
-            slots[i] = Some(Item { kind:code, rarity:1, working:true, bonus:no_bonus() });
+        // Family awards are plain legendary templates with no instance rolls.
+        // Both packed formats exclude these kinds.
+        let award = matches!(code, 144..=162);
+        if matches!(code, 5..=36 | 41..=43 | 136) || award {
+            let rarity = if award { 5 } else { 1 };
+            slots[i] = Some(Item { kind:code, rarity, working:true, bonus:no_bonus() });
         } else {
             let d = forge::decode(code).ok_or("INVALID_SLOT")?;
             // Backpacks have zero durability. Capacity is resolved by the
@@ -349,7 +364,8 @@ pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
     if *extra == [0;12] && s.vitality >= 5 { return attributes::maximum(s, mask); }
     if !attributes::valid_build(s) { return 0; }
     for &kind in extra {
-        if kind > wardrobe::COUNT { return 0; }
+        // This earlier profile predates both rolls and family awards.
+        if kind > 143 { return 0; }
     }
     let Ok(b) = equipped(mask, extra) else { return 0 };
     if b.health > 32 { return 0; }
@@ -396,7 +412,7 @@ fn equipped_health(vitality: u32, mask: u32, extra: &[u32;12]) -> u32
     ensures bound { result ≤ 1028 }
     ensures legacy { vitality ≤ 104 → result ≤ 748 }
 {
-    let Ok(b) = equipped(mask, extra) else { return 0 };
+    let Ok(b) = awarded(mask, extra) else { return 0 };
     if b.health > 128 { return 0; }
     expanded_health(vitality, b.health)
 }

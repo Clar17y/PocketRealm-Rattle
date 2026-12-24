@@ -1,0 +1,72 @@
+#![dialect(Rust)]
+
+use super::{active, award, issue, kind};
+
+// The 5,000-kill rows, in equipment catalogue order starting at 144.
+const AWARDS: [u32; 19] = [
+    54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, 102, 105, 108,
+];
+
+#[test]
+fn each_family_has_one_definition() {
+    for (index, id) in AWARDS.into_iter().enumerate() {
+        let k = 144 + index as u32;
+        assert_eq!(kind(id), k);
+        assert_eq!(award(k), id);
+        for other in 143..=163 {
+            if other != k {
+                assert_eq!(issue(id, other, 1, true, false), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn unrelated_awards_and_missing_definitions_never_match() {
+    for id in (0..=155).chain([u32::MAX]) {
+        if !AWARDS.contains(&id) {
+            assert_eq!(kind(id), 0);
+            assert_eq!(issue(id, 0, 1, true, false), 0);
+            assert_eq!(issue(id, 144, 1, true, false), 0);
+            assert!(!active(id, 1, 1));
+        }
+    }
+    for k in (0..144).chain([163, 164, u32::MAX]) {
+        assert_eq!(award(k), 155);
+        assert_eq!(issue(155, k, 1, true, false), 0);
+        assert_eq!(issue(54, k, 1, true, false), 0);
+    }
+}
+
+#[test]
+fn only_an_unclaimed_unlock_can_use_a_valid_serial() {
+    for (index, id) in AWARDS.into_iter().enumerate() {
+        let k = 144 + index as u32;
+        for serial in [1, 2, 3_000_000] {
+            let expected = 1_000_000_720 + 5 * index as u32 + (serial - 1) * 1_000;
+            assert_eq!(issue(id, k, serial, true, false), expected);
+            assert_eq!(issue(id, k, serial, true, true), 0);
+            assert_eq!(issue(id, k, serial, false, false), 0);
+            assert_eq!(issue(id, k, serial, false, true), 0);
+        }
+        for serial in [0, 3_000_001, u32::MAX] {
+            assert_eq!(issue(id, k, serial, true, false), 0);
+        }
+    }
+    assert_eq!(issue(54, 144, 1, true, false), 1_000_000_720);
+    assert_eq!(issue(108, 162, 3_000_000, true, false), 3_999_999_810);
+}
+
+#[test]
+fn departure_includes_ties_but_never_a_missing_or_future_issue() {
+    for id in AWARDS {
+        assert!(!active(id, 0, 0));
+        assert!(!active(id, 0, u64::MAX));
+        assert!(!active(id, 1, 0));
+        assert!(active(id, 1, 1));
+        assert!(active(id, 1, u64::MAX));
+        assert!(!active(id, u64::MAX, u64::MAX - 1));
+        assert!(active(id, u64::MAX, u64::MAX));
+        assert!(!active(id, 4_294_967_297, 1));
+    }
+}

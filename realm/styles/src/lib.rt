@@ -6,6 +6,8 @@ ghost { use Rattle.damage.specs as D };
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod award_tests;
 
 /// Additional historical inputs. Melee and active gear remain in the
 /// earlier fields. Nonzero broken identifies an inactive main hand.
@@ -42,8 +44,25 @@ pub fn levels(melee: u32, form: Form) -> Levels {
     Levels { character:100, melee, ranged:form.ranged, magic:form.magic }
 }
 
+// Earlier histories cannot contain a family award, working or broken.
+#[total]
+fn legacy(worn: &[u32;12], main: u32) -> Result<(), &'static str> {
+    if main == 148 { return Err("INVALID_SLOT"); }
+    for &code in worn {
+        if matches!(code, 144..=162) { return Err("INVALID_SLOT"); }
+    }
+    Ok(())
+}
+
 #[total]
 pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str> {
+    legacy(worn, form.broken)?;
+    award_hand(mask, worn, form)
+}
+
+/// The caller checks award provenance for both working and broken gear.
+#[total]
+pub fn award_hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str> {
     resolve(outfit::working(mask, worn)?.1, form.broken)
 }
 
@@ -51,8 +70,8 @@ pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str>
 fn resolve(working: u32, broken: u32) -> Result<u32, &'static str> {
     if broken == 0 { return Ok(working); }
     // Main hands through the Ancient Bow are drops, starters or craftable.
-    // The achievement weapon (148) is outside this campaign.
-    if working != 0 || broken > 54 || wardrobe::slot(broken) != 1 {
+    // The Bandit Lord's Blade is the only additional main hand.
+    if working != 0 || (broken > 54 && broken != 148) || wardrobe::slot(broken) != 1 {
         return Err("INVALID_SLOT");
     }
     Ok(broken)
@@ -62,6 +81,15 @@ fn resolve(working: u32, broken: u32) -> Result<u32, &'static str> {
 /// contributing stats. Only that case needs an extra archived identifier.
 #[total]
 pub fn snapshot(
+    mask: u32, worn: &[u32;12], ranged: u32, magic: u32, equipped: u32,
+) -> Result<Form, &'static str> {
+    legacy(worn, equipped)?;
+    award_snapshot(mask, worn, ranged, magic, equipped)
+}
+
+/// Like snapshot for a loadout whose award provenance the caller checks.
+#[total]
+pub fn award_snapshot(
     mask: u32, worn: &[u32;12], ranged: u32, magic: u32, equipped: u32,
 ) -> Result<Form, &'static str> {
     let working = outfit::working(mask, worn)?.1;
@@ -114,6 +142,7 @@ pub fn prepare(
     s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
     worn: &[u32;12], form: Form, room: bool,
 ) -> Result<damage::Player, &'static str> {
+    legacy(worn, form.broken)?;
     prepare_with(s, hp, melee, mask, worn, form, room, 0)
 }
 
@@ -136,8 +165,9 @@ fn prepare_with(
         || form.ranged > 100 || form.magic > 100 || style > 2 {
         return Err("invalid combat stats");
     }
-    // Six legendary armor pieces can add a fourth defense roll.
-    if g.health > 128 || g.armour > 249 || g.attack > 200 || g.accuracy > 200
+    // The Crystal Core Charm adds five to the previous maximum of 249.
+    let armour_limit = if worn[10] == 154 { 254 } else { 249 };
+    if g.health > 128 || g.armour > armour_limit || g.attack > 200 || g.accuracy > 200
         || g.magic_defence > 200 || g.dodge > 200 || g.magic_power > 200
         || g.ranged_power > 200 || g.luck > 200 || g.inventory_slots > 200 {
         return Err("invalid equipment");
