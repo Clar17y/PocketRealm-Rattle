@@ -18,7 +18,7 @@ You can change your template after a trip. Earlier results keep the choices and 
 
 Stop the game before backing up its campaign directory. A journey with an active template adds `PR20` history. Older saves still open. An earlier executable cannot read the new record. The 64 KiB limit includes the saved combat choices and report data. Reduce a very large template if an order would cross that limit.
 
-At the measured revision, check the stored results using Python 3.11 or later. Omit `--verify-sources` on later versions.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/4ccd325d21dd8ce7e947490b1168c899cad03b77), check the stored results using Python 3.11 or later. Omit `--verify-sources` on later versions.
 
 ```sh
 python3 -B realm/ambushes/results/check.py --verify-sources
