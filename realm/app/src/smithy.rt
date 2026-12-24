@@ -19,6 +19,7 @@ pub struct ResultRow {
     pub reroll: bool,
     pub spent: u32,
     pub status: u32,
+    pub consumed: u32,
 }
 
 pub fn path(path: &str) -> bool {
@@ -95,6 +96,8 @@ pub fn compatible(reroll: bool, left: &Choice, right: &Choice) -> bool {
 pub struct Inputs {
     pub recipe: Option<artisan::Recipe>,
     pub gear_luck: u32,
+    pub buff: u32,
+    pub protected: bool,
     pub skill: u32,
     pub known: bool,
     luck: u32,
@@ -110,12 +113,16 @@ pub fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
             field::level(production::skill(g, r.skill).xp), r.required),
         None => (false, 0, 0),
     };
-    Ok(Inputs { recipe, gear_luck, luck, skill, need, known })
+    let buff = if g.purchases.uses[tokens::LUCK as usize] == 0 { 0 } else {
+        tokens::product(tokens::LUCK).ok_or("INVALID_STATE")?.amount
+    };
+    let protected = g.purchases.uses[tokens::PROTECTION as usize] != 0;
+    Ok(Inputs { recipe, gear_luck, luck, skill, need, known, buff, protected })
 }
 
 impl Inputs {
     pub fn terms(&self, rarity: u32, reroll: bool) -> Outcome<forge::Terms> {
-        forge::quote(reroll, rarity, self.luck, self.skill, self.need, self.known, 0)
+        forge::quote(reroll, rarity, self.luck, self.skill, self.need, self.known, self.buff)
     }
 }
 
@@ -148,7 +155,8 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
     // The two selected copies and the actual roll still settle together.
     if quote.cost != 0 { g.hero = camp::charge(&g.hero, now, quote.cost)?.player; }
     let result = forge::apply(reroll, piece.kind, piece.rarity, piece.code, p.luck,
-        p.skill, p.need, p.known, 0, false, g.field.seed)?;
+        p.skill, p.need, p.known, p.buff, p.protected, g.field.seed)?;
+    if result.consumed != 0 { tokens::consume(&mut g.purchases, result.consumed)?; }
     remove(g, sacrifice)?;
     let after = match result.status {
         1 | 4 => {
@@ -158,6 +166,9 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
             g.forge.set(id, result.code)?;
             Some(gear::lookup(g, id)?)
         }
+        // A protected miss is still a completed purchase of an attempt.
+        // Do not materialize a counted copy or write a new roll.
+        2 => Some(before.piece),
         3 => {
             remove(g, before)?;
             None
@@ -165,7 +176,7 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
         _ => return Err("INVALID_STATE"),
     };
     g.field.seed = result.next;
-    Ok(ResultRow { before, sacrifice, after, reroll, spent:quote.cost, status:result.status })
+    Ok(ResultRow { before, sacrifice, after, reroll, spent:quote.cost, status:result.status, consumed:result.consumed })
 }
 
 #[cfg(test)]
@@ -231,6 +242,72 @@ mod tests {
         assert_eq!(made.field.seed, wilds::next(1234));
         assert_eq!(made.hero.turns, g.hero.turns);
         assert_eq!((made.rack.next, made.rack.items.len(), made.forge.changed), (4,1,0));
+    }
+
+    const LATER: u64 = NOW + 7 * 86_400_000;
+
+    // Supply expired awards only. Level-one goals and a week of assignment
+    // IDs leave room for this payment history. All purchases run normally.
+    fn saved_awards() -> Game {
+        let mut g = after(&swords(), Action::QuestOpen);
+        for i in 1..=7 { crate::quest_store::project(&mut g, NOW + i * 86_400_000).unwrap(); }
+        let board = g.quests.as_mut().unwrap();
+        board.past = 110;
+        board.tokens = 110;
+        g.quest_actions += 22;
+        g.version += 22;
+        Game::decode(&g.encode(), LATER).unwrap()
+    }
+
+    fn commit(g: &Game, action: Action) -> Game {
+        let next = g.change(g.version, action, LATER).unwrap().0;
+        Game::decode(&next.encode(), LATER).unwrap()
+    }
+
+    #[test]
+    fn luck_turns_the_same_free_loss_into_a_win_and_keeps_protection() {
+        let mut g = saved_awards();
+        g.field.seed = 1234;
+        let left = g.rack.items[1].id;
+        let right = g.rack.items[2].id;
+        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION));
+        let both = commit(&protected, Action::BuyScroll(tokens::LUCK));
+        assert_eq!(crate::scrolls::balance(&both), 0);
+        assert_eq!(both.field.seed, g.field.seed);
+        let prior = both.encode();
+        assert!(matches!(both.change(both.version, Action::Forge(false,left,left), LATER),
+            Err("FORGE_INVALID_SACRIFICE")));
+        assert_eq!(both.encode(), prior);
+        let quote = crate::page::render(&both, &format!("/forge/{}",left), LATER, None).unwrap();
+        assert!(quote.contains("100.0% success") && quote.contains("target is protected"));
+        let won = commit(&both, Action::Forge(false,left,right));
+        assert_eq!(gear::lookup(&won,left).unwrap().rarity, 2);
+        assert!(gear::lookup(&won,right).is_err());
+        assert_eq!((won.purchases.uses[3],won.purchases.uses[4]), (2,1));
+        assert_eq!((won.hero.turns, won.hero.turn_at), (g.hero.turns,g.hero.turn_at));
+        assert_eq!(won.field.seed, wilds::next(wilds::next(wilds::next(g.field.seed))));
+        assert!(matches!(won.change(both.version, Action::Forge(false,left,right), LATER), Err("STALE_FORM")));
+    }
+
+    #[test]
+    fn a_protected_miss_is_a_paid_attempt_but_never_a_new_roll() {
+        let mut g = saved_awards();
+        g.field.seed = 1234;
+        let left = g.rack.items[1];
+        let right = g.rack.items[2].id;
+        let protected = commit(&g, Action::BuyScroll(tokens::PROTECTION));
+        let kept = commit(&protected, Action::Forge(false,left.id,right));
+        let actual = gear::lookup(&kept,left.id).unwrap();
+        assert_eq!((actual.id,actual.kind,actual.code,actual.rarity), (left.id,left.kind,left.code,left.rarity));
+        assert_eq!((actual.current,actual.maximum,actual.worn), (left.current,left.maximum,left.worn));
+        assert!(gear::lookup(&kept,right).is_err());
+        assert_eq!((kept.purchases.uses[4],kept.purchases.current[4],kept.forge.changed), (0,1,0));
+        assert_eq!(kept.field.seed, wilds::next(g.field.seed));
+        assert_eq!(crate::scrolls::balance(&kept), 35);
+        let monday = quests::week(LATER) + 7 * 86_400_000;
+        let projected = kept.projected(monday).unwrap();
+        assert_eq!((projected.purchases.current[4], kept.purchases.current[4]), (0,1));
+        assert_eq!((projected.purchases.bought[4], crate::scrolls::balance(&projected)), (1,35));
     }
 
     #[test]

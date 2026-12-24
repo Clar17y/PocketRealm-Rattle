@@ -80,19 +80,24 @@ fn bonus(out: &mut String, g: &Game, board: &Board) {
     out.push_str("</div>");
 }
 
+pub fn heading(out: &mut String, g: &Game, title: &str) {
+    let earned = g.quests.as_ref().map_or(0, |b| b.tokens);
+    let _ = write!(out, r#"<div class="row"><h1><img alt="" src="/scroll.webp">{}</h1>
+<b>Quest tokens · {} available</b></div>
+<p>{} earned · {} spent in total</p>"#, escape_html(title), amount(crate::scrolls::balance(g) as u64),
+        amount(earned as u64), amount(g.purchases.spent as u64));
+}
+
 pub fn render(out: &mut String, g: &Game, now: u64) {
-    let board = g.quests.as_ref();
-    let tokens = board.map_or(0, |b| b.tokens);
     let writable = g.version < u32::MAX;
-    let _ = write!(out, r#"<section class="quests"><div class="panel profile">
-<div class="row"><h1><img alt="" src="/scroll.webp">Quest board</h1>
-<b>Quest tokens · {}</b></div>
-<p>Claim rewards before reset. Collected tokens carry over. Spending is not available yet.</p>"#,
-        amount(tokens as u64));
+    out.push_str(r#"<section class="quests"><div class="panel profile">"#);
+    heading(out, g, "Quest board");
+    out.push_str(r#"<p>Claim rewards before reset. Collected tokens carry over.</p>
+<p><a href="/quest-shop">Token shop</a> · Reset talents or buy scrolls for the Forge.</p>"#);
     if !writable {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
     }
-    let Some(board) = board else {
+    let Some(board) = g.quests.as_ref() else {
         out.push_str(r#"<p>Take on three daily quests and one weekly quest. Only adventures after you open the board count.</p>
 <p>Daily quests reset at 00:00 UTC. The weekly quest resets Monday at 00:00 UTC.</p>"#);
         if writable {
@@ -162,8 +167,9 @@ mod tests {
         assert!(html.contains(r#"action="/play/quest-open""#) && html.contains(r#"name="rev" value="7""#));
         assert!(!html.contains("name=\"player\"") && !html.contains("name=\"quest\""));
         assert_eq!(html.matches("<form").count(), 1);
-        assert!(html.contains("Spending is not available yet.") && !html.contains("<script"));
+        assert!(html.contains(r#"href="/quest-shop">Token shop"#) && !html.contains("<script"));
         let html = view(&named, NOW, None);
+        assert!(html.contains(r#"href="/c/Rowan_01/quest-shop">Token shop"#));
         assert!(html.contains(r#"action="/c/Rowan_01/play/quest-open""#));
         assert!(html.contains(r#"name="player" value="Rowan_01"><input type="hidden" name="rev" value="1""#));
         assert!(named.quests.is_none());

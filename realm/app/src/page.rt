@@ -2993,6 +2993,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
+        Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
         Receipt::Forged(row) => forge_page::receipt(row, v),
         Receipt::Template(_, true) => "Template deleted".to_string(),
         Receipt::Template(id, false) => {
@@ -3125,6 +3126,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if tree.is_some() => "Talents",
         "/weapons" => "Starter weapons",
         "/quests" => "Quest board",
+        "/quest-shop" => "Token shop",
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
@@ -3187,6 +3189,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
         "/quests" => crate::quest_page::render(&mut out, g, time),
+        "/quest-shop" => crate::scroll_page::render(&mut out, g)?,
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
@@ -3224,6 +3227,11 @@ pub fn error(code: &str) -> String {
         "INCOMPLETE_DAILIES" => r#"Claim all three <a href="/quests">daily rewards</a> to unlock the bonus."#,
         "NO_ALTERNATIVES" => r#"No other quest is available for that slot. <a href="/quests">View your quests</a>."#,
         "NO_REROLLS" => r#"You used today’s free replacement. <a href="/quests">Check the board</a> again at 00:00 UTC."#,
+        "SHOP_ITEM_NOT_FOUND" => r#"That scroll is unavailable. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
+        "INSUFFICIENT_TOKENS" => r#"You need more quest tokens. <a href="/quests">Claim rewards</a> before returning to the <a href="/quest-shop">token shop</a>."#,
+        "WEEKLY_LIMIT_REACHED" => r#"You reached this scroll’s weekly limit. The <a href="/quest-shop">token shop</a> resets purchase counts Monday at 00:00 UTC."#,
+        "LIFETIME_LIMIT_REACHED" => r#"This character has bought the maximum number of these scrolls. <a href="/quest-shop">View other scrolls</a>."#,
+        "BUFF_ALREADY_ACTIVE" => r#"This scroll is already active. Use its remaining charges at the <a href="/forge">Forge</a> before buying another in the <a href="/quest-shop">token shop</a>."#,
         "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
         "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
         "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,

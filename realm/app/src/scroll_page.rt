@@ -1,0 +1,236 @@
+//! The board and shop share the projected balance. Only a confirmed POST spends it.
+use crate::page::{amount, escape_html, gear_form};
+use crate::scrolls::{self, Purchase};
+use crate::state::{Game, Outcome};
+use std::fmt::Write;
+use tokens::{LUCK, PROTECTION, TALENT};
+
+fn tokens_left(balance: u32) -> String {
+    format!("{} token{} left", amount(balance as u64), if balance == 1 { "" } else { "s" })
+}
+
+fn effect(out: &mut String, g: &Game, id: u32, product: &tokens::Product) {
+    match id {
+        TALENT => {
+            let points = talents::spent(&g.talents);
+            out.push_str("<p>Reset all four talent trees without spending turns. You lose the actions they unlock. You keep your training, attributes and templates.</p>");
+            if points == 0 {
+                let _ = write!(out, r#"<p class="wear-alert">No talents learned. You will spend {} tokens and get 0 points back.</p>"#, product.cost);
+            } else {
+                let _ = write!(out, "<p>You get <b>{} points</b> back to spend again.</p>", points);
+            }
+        }
+        LUCK => {
+            let _ = write!(out, "<p>Double your adjusted upgrade chance for the next {} attempts, up to 100%. Each completed attempt uses one charge, even on failure or a free upgrade.</p>", product.uses);
+        }
+        PROTECTION => out.push_str("<p>Keep the target unchanged on your next failed upgrade. Success leaves protection active. The first failure uses the charge.</p>"),
+        _ => return,
+    }
+}
+
+fn card(out: &mut String, g: &Game, id: u32) -> Outcome<()> {
+    let product = tokens::product(id).ok_or("INVALID_STATE")?;
+    let i = id as usize;
+    let name = escape_html(product.name);
+    let _ = write!(out, r#"<article class="panel" aria-labelledby="scroll-{}">
+<div class="row"><b>{} tokens</b><span>{} / {} this week</span></div>
+<h3 id="scroll-{}">{}</h3>"#, id, product.cost, g.purchases.current[i], product.weekly, id, name);
+    let uses = g.purchases.uses[i];
+    if uses > 0 {
+        let _ = write!(out, r#"<strong class="charges">Active · {} charge{} left</strong>"#, uses, if uses == 1 { "" } else { "s" });
+    }
+    effect(out, g, id, &product);
+    let _ = write!(out, "<p>Lifetime purchases · {}</p>", amount(g.purchases.bought[i] as u64));
+    if g.quests.is_some() && g.version < u32::MAX {
+        match scrolls::offer(g, id) {
+            Ok(left) => {
+                let _ = write!(out, r#"<details><summary aria-label="Review purchase · {} tokens · {}">Review purchase · {} tokens</summary>
+<p>This takes effect immediately and cannot be undone. You will have <b>{}</b>.</p>"#,
+                    product.cost, name, product.cost, tokens_left(left));
+                gear_form(out, g.version, "/play/buy-scroll", "item", id,
+                    &format!("Confirm {} · {} tokens", product.name, product.cost));
+                out.push_str("</details>");
+            }
+            Err("INSUFFICIENT_TOKENS") => {
+                let missing = product.cost.saturating_sub(scrolls::balance(g));
+                let _ = write!(out, "<strong>Need {} more token{}.</strong>", missing, if missing == 1 { "" } else { "s" });
+            }
+            Err("WEEKLY_LIMIT_REACHED") => out.push_str("<strong>Weekly limit reached. Try again Monday at 00:00 UTC.</strong>"),
+            Err("LIFETIME_LIMIT_REACHED") => out.push_str("<strong>Lifetime limit reached.</strong>"),
+            Err("BUFF_ALREADY_ACTIVE") => out.push_str("<strong>Already active. Use the remaining charges first.</strong>"),
+            Err(code) => return Err(code),
+        }
+    }
+    out.push_str("</article>");
+    Ok(())
+}
+
+pub fn render(out: &mut String, g: &Game) -> Outcome<()> {
+    out.push_str(r#"<section class="quests"><div class="panel profile">"#);
+    crate::quest_page::heading(out, g, "Token shop");
+    let _ = write!(out, r#"<div class="row tools"><a href="/quests">‹ Quest board</a>
+<a href="/talents">Talents</a><a href="/forge">Forge ›</a></div>
+<p>Weekly purchase counts reset Monday at 00:00 UTC. Tokens and unused charges carry over.</p>
+<p>You can also reset talents for {} turns on the Talents page.</p>"#, amount(talents::RESET_COST));
+    if g.version == u32::MAX {
+        out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
+    } else if g.quests.is_none() {
+        out.push_str(r#"<p><a href="/quests">Open the quest board</a> and claim rewards before buying scrolls.</p>"#);
+    }
+    out.push_str(r#"</div><div class="row"><h2>Scrolls</h2>
+<p>Luck and Protection work together. Use up each scroll before buying another of its kind. Rerolls use neither. Every completed upgrade consumes the sacrifice.</p></div>
+<div class="scrolls">"#);
+    for id in [TALENT, LUCK, PROTECTION] { card(out, g, id)?; }
+    out.push_str("</div></section>");
+    Ok(())
+}
+
+pub fn receipt(purchase: Purchase) -> String {
+    let Some(product) = tokens::product(purchase.id) else { return "Purchase details unavailable".to_string() };
+    let next = match purchase.id {
+        TALENT => format!(r#"{} points refunded · No turns spent · <a href="/talents">Choose talents</a>"#, purchase.refunded),
+        LUCK | PROTECTION => format!(r#"{} charge{} active · <a href="/forge">Choose an upgrade</a>"#,
+            product.uses, if product.uses == 1 { "" } else { "s" }),
+        _ => return "Purchase details unavailable".to_string(),
+    };
+    format!("Purchased {} · Spent {} tokens · {} · {}", escape_html(product.name),
+        amount(purchase.spent as u64), tokens_left(purchase.balance), next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Game, LUCK, PROTECTION, TALENT};
+    use crate::{api, characters, page};
+    use crate::state::{Action, Receipt};
+
+    const START: u64 = 1_700_000_000_000;
+    const DAY: u64 = 86_400_000;
+    const NOW: u64 = START + 7 * DAY;
+
+    // Supply compacted awards for display cases, keeping real assignment IDs and dates.
+    fn funded(named: bool, earned: u32) -> Game {
+        let player = if named { Game::create(START, "Rowan_01").unwrap() } else {
+            Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", START).unwrap()
+        };
+        let (mut g, _) = player.change(player.version, Action::QuestOpen, START).unwrap();
+        for day in 1..=7 { g = g.projected(START + day * DAY).unwrap(); }
+        let board = g.quests.as_mut().unwrap();
+        board.tokens = earned;
+        board.past = earned;
+        let awards = earned.div_ceil(7);
+        g.quest_actions += awards;
+        g.version += awards;
+        g
+    }
+
+    fn view(g: &Game, time: u64, receipt: Option<Receipt>) -> String {
+        let html = page::render(g, "/quest-shop", time, receipt).unwrap();
+        characters::scoped(html, g.origin.as_ref().map(|o| o.name.as_str()))
+    }
+
+    #[test]
+    fn shop_is_read_only_before_opening_when_short_or_at_revision_limit() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let before = g.encode();
+        let html = view(&g, NOW, None);
+        assert!(html.contains("Quest tokens · 0 available") && html.contains("Open the quest board"));
+        assert_eq!(html.matches("<article").count(), 3);
+        assert!(!html.contains("<form") && !html.contains("<script"));
+        for path in ["quests", "quest-shop", "talents", "forge"] {
+            assert!(html.contains(&format!(r#"href="/c/Rowan_01/{}""#, path)));
+        }
+        assert_eq!(g.encode(), before);
+        let short = view(&funded(true, 34), NOW, None);
+        assert!(short.contains("Need 1 more token.") && !short.contains("<form"));
+        let mut locked = funded(true, 150);
+        locked.version = u32::MAX;
+        let html = view(&locked, NOW, None);
+        assert!(html.contains("limit for changes") && !html.contains("<form"));
+    }
+
+    #[test]
+    fn root_can_spend_the_exact_balance_once() {
+        let g = funded(false, 35);
+        let html = view(&g, NOW, None);
+        assert_eq!(html.matches("<form").count(), 1);
+        assert!(!html.contains("name=\"player\"") && html.contains("0 tokens left"));
+        assert!(html.contains(&format!(r#"<form method="post" action="/play/buy-scroll">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="3">
+<button>Confirm Forge Luck Scroll · 35 tokens</button></form></details>"#, g.version)));
+        let (next, receipt) = g.change(g.version, Action::BuyScroll(LUCK), NOW).unwrap();
+        let paid = view(&next, NOW, Some(receipt));
+        assert!(paid.contains("Saved · Purchased Forge Luck Scroll · Spent 35 tokens · 0 tokens left"));
+        assert!(paid.contains("Active · 3 charges left") && !paid.contains("<form"));
+        let board = page::render(&next, "/quests", NOW, None).unwrap();
+        for html in [board, paid] {
+            assert!(html.contains("Quest tokens · 0 available") && html.contains("35 earned · 35 spent in total"));
+        }
+        assert!(matches!(next.change(g.version, Action::BuyScroll(LUCK), NOW), Err("STALE_FORM")));
+    }
+
+    #[test]
+    fn confirmations_and_receipts_follow_the_character_and_surviving_charges() {
+        let g = funded(true, 185);
+        let html = view(&g, NOW, None);
+        assert_eq!(html.matches("<details>").count(), 3);
+        assert_eq!(html.matches("<form").count(), 3);
+        for (id, name, cost) in [(1, "Talent Reset Scroll", 40), (3, "Forge Luck Scroll", 35), (4, "Forge Protection Scroll", 75)] {
+            assert!(html.contains(&format!(r#"action="/c/Rowan_01/play/buy-scroll">
+<input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}">
+<button>Confirm {} · {} tokens</button></form></details>"#, g.version, id, name, cost)));
+        }
+        let body = format!("player=Rowan_01&rev={}&item=3", g.version);
+        assert!(matches!(characters::submitted(Some("Other"), &body), Err("WRONG_CHARACTER")));
+        let fields = characters::submitted(Some("Rowan_01"), &body).unwrap();
+        assert!(api::form("/play/quest-claim", fields).is_err());
+        let (rev, action) = api::form("/play/buy-scroll", fields).unwrap();
+        let (lucky, _) = g.change(rev, action, NOW).unwrap();
+        let (mut both, receipt) = lucky.change(lucky.version, Action::BuyScroll(PROTECTION), NOW).unwrap();
+        let paid = view(&both, NOW, Some(receipt));
+        assert!(paid.contains("Purchased Forge Protection Scroll · Spent 75 tokens · 75 tokens left"));
+        assert!(paid.contains(r#"1 charge active · <a href="/c/Rowan_01/forge">Choose an upgrade"#));
+        assert_eq!(paid.matches("Already active.").count(), 2);
+        assert_eq!(paid.matches("<form").count(), 1);
+        tokens::consume(&mut both.purchases, 1).unwrap();
+        let before = both.encode();
+        let monday = quests::week(NOW) + 7 * DAY;
+        let refreshed = view(&both, monday, None);
+        assert_eq!(refreshed.matches("0 / 2 this week").count(), 2);
+        assert_eq!(refreshed.matches("Lifetime purchases · 1").count(), 2);
+        assert!(refreshed.contains("Active · 2 charges left") && refreshed.contains("Active · 1 charge left"));
+        assert!(refreshed.contains("185 earned · 110 spent in total") && refreshed.contains("Quest tokens · 75 available"));
+        assert_eq!(refreshed.matches("Already active.").count(), 2);
+        assert_eq!(both.encode(), before);
+    }
+
+    #[test]
+    fn reset_quotes_the_actual_refund_even_when_empty_and_reopens_on_monday() {
+        let g = funded(true, 80);
+        let empty = view(&g, NOW, None);
+        assert!(empty.contains("You will spend 40 tokens and get 0 points back."));
+        assert!(empty.contains("Confirm Talent Reset Scroll · 40 tokens") && !empty.contains("/play/respec"));
+        let (paid, receipt) = g.change(g.version, Action::BuyScroll(TALENT), NOW).unwrap();
+        let html = view(&paid, NOW, Some(receipt));
+        assert!(html.contains("Spent 40 tokens · 40 tokens left · 0 points refunded"));
+        assert!(html.contains("1 / 1 this week") && html.contains("Weekly limit reached."));
+        assert!(!html.contains("Confirm Talent Reset Scroll"));
+        let monday = quests::week(NOW) + 7 * DAY;
+        assert!(!view(&paid, monday - 1, None).contains("Confirm Talent Reset Scroll"));
+        assert!(view(&paid, monday, None).contains("Confirm Talent Reset Scroll"));
+
+        let (trained, _) = g.change(g.version, Action::Talent(0), NOW).unwrap();
+        assert!(view(&trained, NOW, None).contains("You get <b>5 points</b> back"));
+        let (reset, receipt) = trained.change(trained.version, Action::BuyScroll(TALENT), NOW).unwrap();
+        let html = view(&reset, NOW, Some(receipt));
+        assert!(html.contains(r#"5 points refunded · No turns spent · <a href="/c/Rowan_01/talents">Choose talents"#));
+    }
+
+    #[test]
+    fn shop_errors_link_back_to_the_same_character() {
+        for code in ["SHOP_ITEM_NOT_FOUND", "INSUFFICIENT_TOKENS", "WEEKLY_LIMIT_REACHED",
+            "LIFETIME_LIMIT_REACHED", "BUFF_ALREADY_ACTIVE"] {
+            let html = characters::scoped(page::error(code), Some("Rowan_01"));
+            assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/quest-shop""#));
+        }
+    }
+}

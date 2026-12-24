@@ -56,15 +56,18 @@ fn selected(out: &mut String, g: &Game, target: &Choice, inputs: &smithy::Inputs
     Ok(())
 }
 
-fn risk(reroll: bool, terms: forge::Terms) -> String {
+fn risk(reroll: bool, terms: forge::Terms, protected: bool) -> String {
     if reroll {
         return "100% success · Rarity stays the same. All rolled bonuses are replaced and may get worse.".to_string();
     }
     let percent = f64::from_bits(terms.chance.to_bits()) * 100.0;
+    if protected {
+        return format!("{:.1}% success · The target is protected on failure. Protection is spent only if the upgrade fails.", percent);
+    }
     format!("{:.1}% success · {:.1}% chance the target is destroyed.", percent, 100.0 - percent)
 }
 
-fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, reroll: bool, terms: forge::Terms) {
+fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, reroll: bool, terms: forge::Terms, warning: &str) {
     let action = if reroll { "reroll" } else { "upgrade" };
     let cost = amount(terms.cost as u64);
     let _ = write!(out, r#"<details class="abandon"><summary>Review {} · Sacrifice #{} · {} turns</summary>
@@ -73,7 +76,7 @@ fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, rero
 <form method="post" action="/play/forge-{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}"><input type="hidden" name="sacrifice" value="{}">
 <button>Confirm {} · {} turns<br>Target #{} · Sacrifice #{}</button></form></details>"#,
-        action, other.key, cost, label(target), label(other), risk(reroll, terms),
+        action, other.key, cost, label(target), label(other), warning,
         action, version, target.key, other.key, action, cost, target.key, other.key);
 }
 
@@ -101,7 +104,11 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
 <p>Luck · {} allocated + {} from working gear · +0.1 percentage points per point, up to +10.</p>",
             grade(piece.rarity + 1), g.stats.luck, inputs.gear_luck);
     }
-    let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, risk(reroll, terms));
+    let mut warning = risk(reroll, terms, inputs.protected);
+    if !reroll && inputs.buff != 0 {
+        warning.push_str(" Forge Luck doubles the chance up to 100% and uses one charge on every attempt.");
+    }
+    let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, warning);
     if reroll {
         let _ = write!(out, "<p>Sacrifice another copy of {} at the same rarity.</p>",
             escape_html(wardrobe::piece(piece.kind).ok_or("INVALID_STATE")?.name));
@@ -120,7 +127,7 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
         found = true;
         out.push_str(r#"<article class="piece">"#);
         item(out, other)?;
-        if enabled && cost <= v.turns { confirm(out, g.version, target, other, reroll, terms); }
+        if enabled && cost <= v.turns { confirm(out, g.version, target, other, reroll, terms, &warning); }
         out.push_str("</article>");
     }
     if found { out.push_str("</div>"); }
@@ -135,6 +142,10 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> O
 <small>{} · {} turns available</small><h1>Forge</h1></div></div>
 <div class="row tools"><a href="/workshop">‹ Workshop</a><a href="/recipes">Recipes</a>
 <a href="/catalog">Gear catalog</a><a href="/equipment">Equipment ›</a></div>"#, page::here(g), amount(v.turns));
+    if g.quests.is_some() {
+        let _ = write!(out, r#"<p><a href="/quest-shop">Token shop</a> · Forge Luck · {} left · Forge Protection · {} left</p>"#,
+            g.purchases.uses[tokens::LUCK as usize], g.purchases.uses[tokens::PROTECTION as usize]);
+    }
     let lock = match smithy::environment(g) {
         Err("IS_RECOVERING") => r#"<a href="/rest">Recover at camp</a> before using the Forge."#,
         Err("NO_CRAFTING_FACILITY") => r#"Return to <a href="/map">town</a> to use the Forge."#,
@@ -193,7 +204,13 @@ pub fn receipt(row: ResultRow, v: &View) -> String {
     let mut out = format!(r#"<strong>{}</strong> · Spent {} turns · {} remaining
 <br>Target · {}<br>Sacrifice consumed · {}"#, outcome, amount(row.spent as u64),
         amount(v.turns), label(&row.before), label(&row.sacrifice));
-    if let Some(after) = row.after {
+    if row.consumed & 1 != 0 { out.push_str("<br>Used one charge of Forge Luck"); }
+    if row.consumed & 2 != 0 { out.push_str("<br>Used Forge Protection"); }
+    if row.status == 2 && row.before.counted {
+        // Copy selectors are local to the old revision. Removing another
+        // copy can leave only one in the stack, without an equipment ID.
+        out.push_str(r#"<br>Your original item is still in <a href="/forge#targets">the same stack</a>."#);
+    } else if let Some(after) = row.after {
         let _ = write!(out, r#"<br>Result · <a href="/equipment#gear-{}">{}</a> · <a href="/forge/{}">Choose again</a>"#,
             after.id, page::piece_label(after), after.id);
         page::roll_stats(&mut out, after);
