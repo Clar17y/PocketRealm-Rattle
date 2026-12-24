@@ -240,7 +240,8 @@ export async function corpus(game) {
   const levels = Array(15).fill(1);
   const members = Array.from({length: 40}, (_, i) => ({id: i + 1, level: 1, xp: 0, levels, kills: [],
     damage: i % 5 === 0 ? [] : i % 5 === 1 ? [0] : i % 5 === 2 ? [120] : [i * 37, 0, 1000 - i]}));
-  for (const some of [members, members.slice(0, 3), members.slice(0, 1)]) {
+  // The native ranking exists for two to 64 members.
+  for (const some of [members, members.slice(0, 3), members.slice(0, 2)]) {
     const board = await ranks(some, game);
     for (const {id: actor} of some) for (const around of [false, true]) {
       const {count, mine, rows: shown} = await board.read('boss_damage', actor, around);
@@ -272,6 +273,9 @@ async function replay() {
   const input = stream(rows, 'input'), expected = stream(rows, 'expected');
   const result = {revision, referenceOnly, rows: rows.length, ...summary, source_sha256, rank_sha256,
     input_sha256: hash(input), output_sha256: hash(expected)};
+  // Freeze both streams before a candidate runs.
+  assert.equal(result.input_sha256, '3058cce4d67492db1e9869579282d4613ae23f0b3638cc3ffe16b97bf53aded5');
+  assert.equal(result.output_sha256, 'dea470ccfa79311cca35300f708c85310f397d2e4116f6d7c356345a57f9aaef');
   if (!referenceOnly) {
     const run = spawnSync(positionals[0], [], {input, env: {}, timeout: 120000, maxBuffer: 16 * 1024 ** 2});
     assert.deepEqual([run.error, run.status, run.stderr.toString()], [undefined, 0, '']);
