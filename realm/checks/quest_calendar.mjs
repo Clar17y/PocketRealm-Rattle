@@ -11,8 +11,7 @@ const {values, positionals} = parseArgs({allowPositionals:true, options:{
 }});
 assert.equal(positionals.length + Number(!!values['reference-only']), 1,
   'Specify exactly one of PROBE or --reference-only');
-const {step, definitions} = await fixture(values.game);
-const signals = definitions.map(d => definitions.findIndex(other => other.progressType === d.progressType));
+const {step, signals} = await fixture(values.game);
 const day = 86400000, monday = Date.UTC(2024,1,26), first = Date.UTC(2000,0,1);
 const last = Date.UTC(2100,0,1) - 1;
 const requests = [], replies = [], campaigns = [];
