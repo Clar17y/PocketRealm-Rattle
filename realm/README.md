@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** [Create a character at Forest Edge](arrival/README.md) or keep playing your existing campaign. Choose a weapon, gather supplies, fight for loot and [visit Millbrook](field/README.md) to process or sell what you found. Close the program, start it again with the same save directory and continue.
 
-[Talents](talents/README.md) · [New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Migration progress by screen](PROGRESS.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -41,6 +41,8 @@ Choose **Map** to see what you have discovered. [Visit the other nine locations]
 Open **Sites** in any wilderness to fight one room at a time. Each living opponent costs 50 turns. Start at [Forest Edge](rooms/README.md) or [take on a four-room site](vault/README.md) further afield. The [battle comparison](vault/results/REPORT.md) covers partial defeats, retries, chest rewards and a win at zero HP.
 
 Open **Skills → Talents** to [spend your first five talent points](talents/README.md) and see the requirements for later choices. [The service comparison](talents/results/REPORT.md) covers all 68 talents and the 50,000-turn reset.
+
+Open **Hunt → Preview templates** to [build and rearrange a rotation](rotations/README.md). Check [how conditions, locked choices and exhaustion interact](rotations/results/REPORT.md). The preview is free. This version still uses the automatic Light Attack rotation for fights.
 
 Choose **Skills → Character** to [spend earned points](attributes/README.md). See how the [same fight changes with Strength and Evasion](attributes/results/REPORT.md) and why your older logs stay the same.
 

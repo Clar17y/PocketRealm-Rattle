@@ -25,7 +25,7 @@ Unarmed hunts and ambushes use your highest combat skill. A tie favors Melee, th
 
 For the original adventurer, the first accepted training weapon claim adds a `PR13` record. [New characters](../arrival/README.md) include it from creation. New records preserve both additional skill balances, their XP windows and the inputs needed by older logs. Existing campaigns keep their XP, equipment and unspent points. Keep a backup before upgrading. Older executables cannot read the new format.
 
-Each local character uses the automatic Light Attack rotation. Other weapons come from the existing cache and site drops. You can [learn talents](../talents/README.md). Crafting a new weapon, editing rotations and playing with other people are separate milestones.
+Each local character uses the automatic Light Attack rotation. Other weapons come from the existing cache and site drops. You can [learn talents](../talents/README.md) and [preview saved templates](../rotations/README.md). Crafting a weapon and playing with other people are separate milestones.
 
 ## Reproduce
 
