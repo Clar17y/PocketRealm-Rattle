@@ -237,10 +237,12 @@ LOCKED = ((10, 1, 8, 90), (11, 2, 8, 90), (21, 1, 16, 110), (22, 2, 16, 110),
           (30, 1, 25, 130), (31, 2, 25, 130), (32, 2, 30, 150), (35, 2, 16, 130))
 
 
-def threshold_saves(kind, style, level, maximum, broken):
+def threshold_saves(kind, style, level, maximum, broken, *, prior_gear=False):
     """Seed 4. Normal mouse, player first, one Light Attack, one tail."""
     s = veteran(False, seed=4)
     s.update(character_xp=1000000, attributes=19)
+    if prior_gear:
+        s.update(gear=dict(slots=[0]*4, masks=[0]*3, edits=[]), recipes=0, roomLog=[0]*32)
     stats = (5, 0, 80, 0, 0, 0) if style == 1 else (5, 0, 0, 80, 0, 0)
     weapon = 41 + style
     item = tracked(1, weapon)
@@ -393,6 +395,46 @@ def forest(binary, assets):
             logs_match(port, save, logs)
 
 
+def retained_pairs(binary, assets):
+    # Start from the accepted threshold hunt. Melee 100 kills the same
+    # mouse with a broken mace. Strip the sole lifetime grant afterwards.
+    _, original, _ = threshold_saves(*LOCKED[0], True, prior_gear=True)
+    mace = patch(original, {12: 4})
+    # PR4 fields, empty gear and room, then three journey fields.
+    i = mace.split().index(b"PR7") + 249 + 10 + 3 + 15
+    check("one common mace", mace.split()[i+1:i+6], [b"1"] + [b"0"] * 4)
+    yield "unearned broken mace", mace, patch(mace, {i: 0})
+    _, trip, _, room, *_ = forest_saves()
+    # A level-one bow still credits Ranged in the ambush. In the
+    # unarmed room only Melee counts despite the higher Ranged level.
+    bow = patch(trip, {0: 4, 3: 0, 10: 1})
+    yield "journey ranged award", bow, patch(bow, {0: 3})
+    i = room.split().index(b"PR6") + 63
+    melee = patch(room, {i: 8, i+3: 0})
+    yield "room melee award", melee, patch(melee, {i: 7})
+    j = melee.split().index(b"PR12")
+    check("working bow", melee.split()[j+8], b"42")
+    sword = patch(melee, {i: 12, j: 3, j+7: 41})
+    yield "combined melee awards", sword, patch(sword, {i: 11})
+    staff = patch(bow, {4: 4, 7: 0, 11: 1, 12: 43})
+    # A broken staff still selects Magic and grants no bonuses.
+    old, tail = staff.split(b"PR12 ", 1)
+    staff = old + rack(3, [starter(1)]) + b"PR11 " + tail.split(b"PR11 ", 1)[1]
+    yield "journey magic award", staff, patch(staff, {4: 3})
+
+    # Two genuine submissions on the old PR5 to PR6 path.
+    s = initial()
+    s.update(seed=1057, character_xp=0, attributes=0)
+    with fixture(campaign(s)) as save:
+        with resume(binary, assets, save, NOW) as port:
+            submit(port, JOURNEY, 37, turns=100, tier=1)
+            check("first character award", save.read_bytes().split()[23], b"1")
+            submit(port, ROOM, 38, site=22)
+            both = save.read_bytes()
+            check("cumulative character XP", both.split()[23], b"3")
+    yield "combined character awards", both, patch(both, {22: 2})
+
+
 def corruptions():
     base = encode(1, HERO, epoch=NOW)
     bow = rack(2, [starter(1)])
@@ -444,6 +486,16 @@ def invalid(binary, assets):
                 refused_start(binary, assets, save, NOW, "INVALID_SAVE")
             except AssertionError as exc:
                 raise AssertionError(f"PR13 {name}: {exc}") from exc
+        count += 1
+    for name, accepted, invalid_save in retained_pairs(binary, assets):
+        with fixture(accepted) as save:
+            with resume(binary, assets, save, NOW) as port:
+                ok(request(port, "/skills"))
+        with fixture(invalid_save) as save:
+            try:
+                refused_start(binary, assets, save, NOW, "INVALID_SAVE")
+            except AssertionError as exc:
+                raise AssertionError(f"retained {name}: {exc}") from exc
         count += 1
     return count
 

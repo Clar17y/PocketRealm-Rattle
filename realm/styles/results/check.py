@@ -67,7 +67,7 @@ EXPECTED = {
         input_sha256="8ead30175815c4608798f20173db85085f17bd905b93210baf38269b92a54ff7",
         output_sha256="fc73242544db62a422b84ea4d7e2e330084831fc6848085308a7529c96d27bc0"),
     "styles_restart": dict(
-        passed=["claims", "ownership", "resources", "knockout", "thresholds", "forest"], rejected=28, weapons=8),
+        passed=["claims", "ownership", "resources", "knockout", "thresholds", "forest"], rejected=34, weapons=8),
 }
 
 

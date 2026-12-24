@@ -27,7 +27,7 @@ Each fixture uses the [original source](https://github.com/Clar17y/PocketRealm/t
 | [Duels](styles_replay.json) | 1,093 battles, 10,067 rounds, 57,442 random draws, 45 with broken weapons, 28 unarmed |
 | [Squads](squad_replay.json) | 406 battles, 4,680 rounds, 23,941 random draws, 30 with broken weapons, 16 unarmed |
 | [Kessa](kessa_compare.json) | 11 games, 33 restarts, 99 submissions (54 accepted, 45 refused) |
-| [Restart checks](styles_restart.json) | 6 scenarios passed, 8 skill-gated weapons, 28 invalid saves rejected |
+| [Restart checks](styles_restart.json) | 6 scenarios passed, 8 skill-gated weapons, 34 invalid saves rejected |
 
 The [direct](../../checks/styles_replay.mjs) and [room](../../checks/squad_replay.mjs) grids each cover 107 foes and 15 weapon templates, including all three gifts and every weapon in the 36-template loot pool. We matched complete round histories, resource balances, hit counts and random cursors. The direct grid includes 370 hunts, 330 ordinary ambushes and 393 elite ambushes. The room grid includes 188 partial losses, 128 Wither observations and one win at zero HP. These are selected cases, not player win rates.
 
@@ -45,7 +45,11 @@ The first screen test intended to remove a bow after a fight but the character w
 
 The [application](../../app/src/discipline.rt) uses the original award logic for the one contributing combat skill. With this fixed rotation, successful damage and offensive resource spending point to the same skill. A future mixed-action template must split XP between contributors. We have not implemented that general case in the local game.
 
-The final native build passed 326 tests across 33 targets, including 59 application tests. Before the last application cleanup the full [verification script](../../../scripts/verify-realm.sh) passed and rejected all 137 deliberate faults across the playable game. It took 1,671.02 seconds and reported 1,599,564 KiB peak resident memory. We then consolidated the older battle path, reused the skill lookup and removed a second equipment scan when rendering combat stats. The final incremental build took 98.01 seconds with a peak of 3,836,512 KiB. We repeated all 24 earlier campaign comparisons, both new campaign checks, both battle grids and the timing script on this build. The fault controls target unchanged libraries. The measured executable was 1,468,480 bytes. Its bytes matched the compiler's verdict output, with no outstanding axiom file. This check does not prove the compiler correct.
+The final native build passed 326 tests across 33 targets, including 59 application tests. Before the last application changes the full [verification script](../../../scripts/verify-realm.sh) passed and rejected all 137 deliberate faults across the playable game. It took 1,671.02 seconds and reported 1,599,564 KiB peak resident memory. We then consolidated the older battle path, reused the skill lookup and removed a second equipment scan when rendering combat stats. That incremental build took 98.01 seconds with a peak of 3,836,512 KiB.
+
+Review identified two ways that a damaged file could change a historical log. The reader now checks the lifetime mace grant for a broken main hand. It also adds the XP from all seven retained reports, using the original skill selection for each event. The combined awards cannot exceed the current balance for any skill or the character. These checks apply even when two submissions share a clock tick. The previous executable accepted all six altered files in the [paired tests](../../checks/styles_restart.py). The corrected build rejected all six and still opened their counterparts. This is a consistency check on local saves. It cannot establish their provenance.
+
+The corrected build took 102.42 seconds with a peak of 3,846,800 KiB. We repeated all 24 earlier campaign comparisons, both new campaign checks, both battle grids and the timing script on this build. The fault controls target unchanged libraries. The measured executable was 1,460,224 bytes. Its bytes matched the compiler's verdict output, with no outstanding axiom file. This check does not prove the compiler correct.
 
 The successful incremental style and combat checks took 61.03 and 30.33 seconds. Two integrated builds took 110.18 and 101.39 seconds, the latter with a peak of 3,868,172 KiB. These are selected runs with an existing toolchain and cache. Their wall times include native tests. They exclude earlier failed attempts, research and writing time. Automated workers built independent reference fixtures and application code. The solver and the comparisons caught different errors during integration. We have no controlled human-effort comparison.
 
@@ -55,15 +59,15 @@ The successful incremental style and combat checks took 61.03 and 30.33 seconds.
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Claim (ms) | 128 | 3.1501 | 3.3717 | 3.2568 | 3.6157 |
-| Equip (ms) | 128 | 3.1542 | 3.4149 | 3.2616 | 3.7168 |
-| Equipment (ms) | 128 | 0.2922 | 0.3518 | 0.3041 | 0.3794 |
-| Remove (ms) | 128 | 3.1577 | 3.3544 | 3.2679 | 3.9857 |
-| Discard (ms) | 128 | 3.1373 | 3.4087 | 3.2663 | 3.6930 |
-| Ready (ms) | 8 | 0.6587 | 1.2413 | 0.6343 | 0.8299 |
-| First weapons response (ms) | 8 | 0.9881 | 2.4036 | 0.9963 | 2.3295 |
-| Process elapsed (ms) | 8 | 277.9634 | 294.7338 | 287.2416 | 301.8628 |
-| Server peak (KiB) | 8 | 1648.0 | 1652 | 1648.0 | 1656 |
+| Claim (ms) | 128 | 3.0281 | 3.3352 | 3.0457 | 3.5455 |
+| Equip (ms) | 128 | 3.0444 | 3.2485 | 3.0440 | 3.4957 |
+| Equipment (ms) | 128 | 0.3002 | 0.3708 | 0.2977 | 0.3670 |
+| Remove (ms) | 128 | 3.0536 | 3.4516 | 3.0378 | 3.9103 |
+| Discard (ms) | 128 | 3.0349 | 3.3611 | 3.0557 | 3.5897 |
+| Ready (ms) | 8 | 0.6956 | 0.8029 | 0.6764 | 1.0939 |
+| First weapons response (ms) | 8 | 1.0535 | 2.2113 | 1.0135 | 2.5562 |
+| Process elapsed (ms) | 8 | 270.3873 | 276.8472 | 273.1382 | 333.4669 |
+| Server peak (KiB) | 8 | 1638.0 | 1648 | 1642.0 | 1648 |
 
 Each run used eight fresh Linux server processes on CPUs 14 and 15. Each process started with an older Forest Edge journey, a fixed clock and no weapon. We cycled through sword, bow and staff, claiming one, equipping it, reading the equipment screen, removing the weapon and discarding it. Four warmup cycles and sixteen recorded cycles per process give 128 samples per operation per run. The driver checked every written save and compared the equipment response with the previous equip receipt removed. It also tried stale and invalid requests outside the timing samples.
 

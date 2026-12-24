@@ -36,15 +36,20 @@ struct Input {
     mask: u32,
     level: u32,
     form: styles::Form,
+    skill_xp: u32,
+    character_xp: u32,
 }
 
 fn inputs(g: &Game) -> [Option<Input>;7] {
     let w = g.world.as_ref();
-    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form };
-    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form };
+    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+                skill_xp:b.skill_xp, character_xp:b.character_xp };
+    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form,
+                skill_xp:t.skill_xp, character_xp:t.character_xp };
     [
         g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| hunt(&h.last)),
-        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form }),
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+                skill_xp:b.skill_xp, character_xp:b.character_xp }),
         g.journey.as_ref().map(|j| {
             let b = &j.last;
             // Only new PR13 departures record the Melee level. For older
@@ -53,14 +58,16 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
                 let xp = crate::discipline::total(g, 0);
                 field::level(xp.saturating_sub(b.skill_xp))
             } else { b.level };
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form }
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form,
+                skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
         w.and_then(|m| m.hunt.as_ref()).map(|h| hunt(&h.input)),
         w.and_then(|m| m.trip.as_ref()).map(trip),
         w.and_then(|m| m.journey.as_ref()).map(trip),
         g.ruins.as_ref().map(|r| {
             let b = &r.last;
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form }
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+                skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
     ]
 }
@@ -189,19 +196,25 @@ pub fn validate(g: &Game) -> Outcome<()> {
                 (r.form != styles::PLAIN || styles::starter(r.worn[0]))) { return Err(BAD_SAVE); }
         }
     }
-    if let Some(h) = &g.hunt {
-        let b = &h.last;
-        if b.at != 0 {
-            let style = styles::chosen(b.level, b.form, b.mask, &b.worn, false).map_err(|_| BAD_SAVE)?;
-            if b.skill_xp > crate::discipline::total(g, style) { return Err(BAD_SAVE); }
-        }
-    }
+    // All seven records describe distinct actions, including on tied clocks.
+    // No reports can collectively award more XP than the character has.
+    let mut earned = [0u64;3];
+    let mut character = 0u64;
     let history = inputs(g);
-    for b in history.iter().flatten() {
+    for (index, row) in history.iter().enumerate() {
+        let Some(b) = row else { continue };
         if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
             return Err(BAD_SAVE);
         }
-        attire::validate(g, b.level, b.mask, &b.worn, b.form)?;
+        let room = index == ROOM || index == WORLD_ROOM;
+        let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room)?;
+        if b.form.broken == 4 {
+            // A broken mace has no working bonus bit. Its lifetime grant
+            // and level requirement still apply, even after a later sale.
+            crate::world_store::snapshot(g, b.at, b.level, 8)?;
+        }
+        earned[skill as usize] += b.skill_xp as u64;
+        character += b.character_xp as u64;
         // Submissions can share a clock tick. Without a respec the two
         // profiles must still be comparable, even if their order is unknown.
         for a in history.iter().flatten() {
@@ -209,5 +222,9 @@ pub fn validate(g: &Game) -> Outcome<()> {
             if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
         }
     }
+    for (skill, &paid) in earned.iter().enumerate() {
+        if paid > crate::discipline::total(g, skill as u32) as u64 { return Err(BAD_SAVE); }
+    }
+    if character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
     Ok(())
 }

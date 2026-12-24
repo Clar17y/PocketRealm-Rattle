@@ -264,8 +264,6 @@ pub fn validate(g: &Game) -> Outcome<()> {
     if (r.latest && b.at < local) || (!r.latest && local < b.at)
         || b.id < 3 || b.id >= w.next_id || !atlas::known(w.pos.known, b.zone)
         || w.spots.iter().any(|s| s.id == b.id) || b.character_xp > g.field.character_xp
-        || b.skill_xp > crate::discipline::total(g,
-            styles::chosen(b.level, b.form, b.mask, &b.worn, true).map_err(|_| BAD_SAVE)?)
     { return Err(BAD_SAVE); }
     let f = b.battle().map_err(|_| BAD_SAVE)?;
     if b.complete != (f.cleared == 1 && b.room == b.total) as u32

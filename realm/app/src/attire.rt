@@ -19,12 +19,13 @@ fn legacy(worn: &Worn, form: styles::Form) -> bool {
     *worn == EMPTY && form == styles::PLAIN
 }
 
+/// Return the skill that received the award with this archived equipment.
 pub fn validate(
-    g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form,
-) -> Outcome<()> {
-    if legacy(worn, form) { return Ok(()); }
+    g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form, room: bool,
+) -> Outcome<u32> {
+    if legacy(worn, form) { return Ok(0); }
     if g.practice.is_none() && (form != styles::PLAIN || styles::starter(worn[0])) { return Err(BAD_SAVE); }
-    styles::chosen(level, form, mask, worn, false).map_err(|_| BAD_SAVE)?;
+    let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
     if g.world.is_none() && (worn.iter().any(|&kind| kind != 0 && !styles::starter(kind))
         || (form.broken > 4 && !styles::starter(form.broken))) { return Err(BAD_SAVE); }
     if g.rack.next == 1 { return Err(BAD_SAVE); }
@@ -42,7 +43,7 @@ pub fn validate(
     }
     if used >= g.rack.next { return Err(BAD_SAVE); }
     outfit::equipped(mask, worn).map_err(|_| BAD_SAVE)?;
-    Ok(())
+    Ok(skill)
 }
 
 // The gathering service reads equipment luck. Cache gear uses the

@@ -21,12 +21,13 @@
     "stage": "before application-only simplification"
   },
   "final_check": {
-    "run": "training-05",
+    "run": "training-06",
     "prior_campaigns": 24,
-    "observations": 4
+    "observations": 4,
+    "additional_save_pairs": 6
   },
-  "binary_sha256": "e366343e3530f8e90661b4bbd2a27d035423f936209990e2e007e600aa375b6d",
-  "binary_bytes": 1468480,
+  "binary_sha256": "8630c48a223bbe8947f2a67c48b7018a95d4db34f7f61bd3662a4a1ba0c86424",
+  "binary_bytes": 1460224,
   "source_sha256": {
     ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
     "BUILD.bazel": "37e4c532165c05f0a000090814071793797fd45f762211d0452d828b6fcade71",
@@ -146,7 +147,7 @@
     "realm/app/proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
     "realm/app/src/api.rt": "c91b24acab55b31e4d15543866bf1f89101482ea5f6c0299616c8e6c5dc593e3",
     "realm/app/src/art.rt": "f6e5d60d9a672047b63e72a7b51ac0e2cb7bf906f9dacd703aedf1300da761ce",
-    "realm/app/src/attire.rt": "32f5af20db6cfc9f149aadeddee3a1843595af82740a7929d72877cac114ab1c",
+    "realm/app/src/attire.rt": "9de468b9db2d74ad4533160ca63841db79bb4f693d3b811400d4259e4e008f29",
     "realm/app/src/cargo.rt": "8f42f9bf7b5b5719ed6fb775f6823459796fd83d831910797bfc75a309859a44",
     "realm/app/src/discipline.rt": "f1bb3027411fdca45620bbe119bfb433872de7d32a96c072f3bc8dc5981a9dbe",
     "realm/app/src/gear.rt": "499e02a403e2fa2b8f3e5d66d2036ff153bb8a2ddcdf2cdf7457634dfc5be7bf",
@@ -156,13 +157,13 @@
     "realm/app/src/journey.rt": "e5ef1049e0b8c38aac2545ef23967c2c0d1cad51ad568396c7ed8b1328059b74",
     "realm/app/src/main.rt": "439f173ce57fb350948c3114703c2d5bba851a73bfeee423366c2cd932b6b38f",
     "realm/app/src/page.rt": "89ab3ba3f7d4b8bac7d26a562331713bad877f2c87dc14b2048b3bc5a6ea817b",
-    "realm/app/src/profile.rt": "ab61d649b727110b9551cb6b641c389e522720b8c35062852675fa94c78680b2",
+    "realm/app/src/profile.rt": "77086e6015cf6f8cec20d1742a7d47f4963ed7e5a2f92ace7d052ff175f1757b",
     "realm/app/src/rack.rt": "9bb18b092d4ab1f92ce399298b3888e608dca529b05047a92c3bbcfb99d6360f",
-    "realm/app/src/ruins.rt": "c99f2855eeb28f144b7a5f66df7c1f6300b9b833e36d7ed637a38fda7dedf62d",
+    "realm/app/src/ruins.rt": "8140b0aba4e1490a3eedce6ef65b8e1fd1e9876258c72486fa4aac3fba0c84ba",
     "realm/app/src/site.rt": "f4a40682915238657673572e6d349892101fde17476c73f338d9226aaa5b6428",
     "realm/app/src/state.rt": "cc92c20175e1c44066e7eba5eb4d7d6ca7cf3288cc43fc417eaf5c1fb6fb5e66",
     "realm/app/src/world.rt": "179e609bf8669c79f5f00a56f62aa0a195687d74163a460f18da3684cfa31e43",
-    "realm/app/src/world_store.rt": "f92fa8ba762165aa0e8db986e3b24cbdd862f7efc40b4d9876e748a57677f595",
+    "realm/app/src/world_store.rt": "40ef7ae55b553995d0fc85b3b6d83799836819a499500723d6cc19d24f725c14",
     "realm/arena/BUILD.bazel": "7fe75325b59a4992409508de179cf412e6a6b7aceb3d772f8a9eecaf0e1134b0",
     "realm/arena/probe/BUILD.bazel": "2f9a14010e54fab4880f6ebb561494db86726b986eb56cb6db3b8ad2ca4fc61c",
     "realm/arena/probe/src/main.rt": "47ba14922a7ebb8f7643ae839f08b9c0a42553b160be306e90fe4f28a1b8d6fb",
@@ -271,7 +272,7 @@
     "realm/checks/styles-gear.mjs": "606de4280a3cdbfdd6957c5398ca912f941c6e6a7b1bd06c9fd2f5a204e53bc6",
     "realm/checks/styles_bench.py": "fb258c28581e1c5643d640876628b56ec85f3a871c347aa30b33500e6db574fc",
     "realm/checks/styles_replay.mjs": "c72a9679f054780e1426ea7b6dd7c1e45866d6ec620382817ca84c591ca76dd2",
-    "realm/checks/styles_restart.py": "e4c2fe751f804368208992c312065c29ddf157cd7837d930f8f407e542a854e1",
+    "realm/checks/styles_restart.py": "d45d486037876142f833108fe988363a5e4215c6e7e549c61eafca63edd73522",
     "realm/checks/test_art.py": "d2c98510319fc8663daf9e4b77bce61641388bfecdc998684ae16e6495e9140c",
     "realm/checks/trail-reference.mjs": "8765309743da97f16c8a72c2df85d3b9d5f2ffbb4f2c27de145a681ec67920ab",
     "realm/checks/trail_replay.mjs": "e3668fd14d49fd84676abf9dd05f1ceb8ad2bea9c0fcc8738712e8348ab0d7f2",
@@ -582,12 +583,12 @@
       "result_sha256": "d5140f71e87a38aad54400f4b8535ab34adc3e631724589c5ac5927f1e5ae81b"
     },
     "kessa_compare": {
-      "binary_sha256": "e366343e3530f8e90661b4bbd2a27d035423f936209990e2e007e600aa375b6d",
+      "binary_sha256": "8630c48a223bbe8947f2a67c48b7018a95d4db34f7f61bd3662a4a1ba0c86424",
       "result_sha256": "ec638731fd3b9577061cee930839aab3c539304ae991c89ffa7a3bf9148992c1"
     },
     "styles_restart": {
-      "binary_sha256": "e366343e3530f8e90661b4bbd2a27d035423f936209990e2e007e600aa375b6d",
-      "result_sha256": "f660e2c482090cb022cb390162b03e3378f1aad655192fad85ff1e989b3232da"
+      "binary_sha256": "8630c48a223bbe8947f2a67c48b7018a95d4db34f7f61bd3662a4a1ba0c86424",
+      "result_sha256": "e91b0f2eca9867b9e750d9458da077cddbf8763c98b8c25c850c62cf455f89d5"
     }
   },
   "successful_builds": [
@@ -615,6 +616,11 @@
       "run": "training-05",
       "wall_s": 98.01,
       "peak_kib": 3836512
+    },
+    {
+      "run": "training-06",
+      "wall_s": 102.42,
+      "peak_kib": 3846800
     }
   ]
 }

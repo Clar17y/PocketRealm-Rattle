@@ -592,8 +592,6 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     if total > g.version as u64 * 2500 { return Err(BAD_SAVE); }
     // Each retained report covers a different action, even at equal times.
     let mut kills = vec![[0u32; 11]; roster::MOB_COUNT as usize];
-    let mut skill = [0u64;3];
-    let mut character = 0u64;
     if let Some(log) = w.hunt {
         let b = log.input;
         snapshot(g, b.at, b.level, b.mask)?;
@@ -601,9 +599,6 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
         sighting(h, w, &mut kills, b.mob, b.prefix, f.outcome == 1)?;
         if b.skill_xp > f.xp || b.character_xp as u64 != b.skill_xp as u64 * 3 / 10
             || (f.outcome != 1 && b.skill_xp != 0) { return Err(BAD_SAVE); }
-        let style = styles::chosen(b.level, b.form, b.mask, &b.worn, false).map_err(|_| BAD_SAVE)?;
-        skill[style as usize] += b.skill_xp as u64;
-        character += b.character_xp as u64;
     }
     for t in w.trip.iter().chain(w.journey.iter()) {
         snapshot(g, t.at, t.level, t.mask)?;
@@ -615,14 +610,7 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
                 sighting(h, w, &mut kills, id, prefix, result == 1)?;
             }
         }
-        let style = styles::chosen(t.level, t.form, t.mask, &t.worn, false).map_err(|_| BAD_SAVE)?;
-        skill[style as usize] += t.skill_xp as u64;
-        character += t.character_xp as u64;
     }
-    for (style, &paid) in skill.iter().enumerate() {
-        if paid > crate::discipline::total(g, style as u32) as u64 { return Err(BAD_SAVE); }
-    }
-    if character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
     Ok(())
 }
 
