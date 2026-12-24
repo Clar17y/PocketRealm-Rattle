@@ -120,12 +120,49 @@ class Gifts(unittest.TestCase):
 
     def test_report_coverage(self):
         lines = check.coverage_table()
-        with patch.object(Path, "read_text", return_value="\n".join(lines)):
-            check.observations(self.build)
         for damaged in (lines*2, lines[1:], lines[:-1], [*lines[:2], *reversed(lines[2:])]):
             with (patch.object(Path, "read_text", return_value="\n".join(damaged)),
                   self.assertRaisesRegex(ValueError, "coverage")):
                 check.observations(self.build)
+
+    def test_release_and_collection_records(self):
+        # The Friends tests cover the rules shared by every release record.
+        build = check.read("build", check.HERE)
+        check.observations(build)
+        for name in ("RELEASE", "COLLECTION"):
+            with patch.object(check, name, "0"*64), self.assertRaisesRegex(ValueError, name.lower() + " record"):
+                check.observations(build)
+        read = check.read
+        for key in ("binary_sha256", "script_sha256"):
+            changed = lambda name, root: read(name, root) | ({key: "f"*64} if name == "collection" else {})
+            with (self.subTest(key=key), patch.object(check, "read", changed),
+                  self.assertRaisesRegex(ValueError, "collection record")):
+                check.observations(build)
+
+    def test_changed_page_digest(self):
+        """One campaign also hashes its pages. Only that digest may differ, and the report must name it."""
+        build, record = check.read("build", check.HERE), check.read("release", check.HERE)
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+
+        def verify(report, **change):
+            raw = json.dumps(record | change).encode()
+            check.release.verify(raw, sha256(raw).hexdigest(), build, report)
+
+        verify(report)
+        replays, pages = record["replay_sha256"], record["page_sha256"]
+        self.assertEqual(list(pages), ["arrival_compare"])
+        recorded = digest(check.HERE / "arrival_compare.json")
+        for change, label in [
+            (dict(page_sha256={}), "release arrival_compare"),
+            (dict(page_sha256={"arrival_compare": "a"*64}), "release arrival_compare"),
+            (dict(replay_sha256=replays | {"arrival_compare": recorded}), "release arrival_compare"),
+            (dict(replay_sha256=replays | {"gift_restart": "a"*64}), "release gift_restart"),
+            (dict(page_sha256=pages | {"other": "a"*64}), "release pages"),
+        ]:
+            with self.subTest(change=change.keys(), label=label), self.assertRaisesRegex(ValueError, label):
+                verify(report, **change)
+        with self.assertRaisesRegex(ValueError, "lacks `arrival_compare`"):
+            verify(report.replace("`arrival_compare`", "another campaign"))
 
 
 if __name__ == "__main__":

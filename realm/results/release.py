@@ -21,10 +21,16 @@ def verify(raw, expected, build, report):
     sources, changed = build["source_sha256"], release["changed_source_sha256"]
     require(changed and all(name in sources and sources[name] != value for name, value in changed.items()),
             "changed inputs")
-    replays = release["replay_sha256"]
+    # A campaign that hashes whole pages gets a new digest when their text changes. Nothing else may differ.
+    replays, pages = release["replay_sha256"], release.get("page_sha256", {})
+    require(pages.keys() <= replays.keys(), "release pages")
     for name, value in replays.items():
         paths = (*REALM.glob(f"results/{name}.json"), *REALM.glob(f"*/results/{name}.json"))
-        require(any(sha256(path.read_bytes()).hexdigest() == value for path in paths), f"release {name}")
+        outputs = [path.read_bytes() for path in paths]
+        if name in pages:
+            digest = rb"\g<1>" + pages[name].encode()
+            outputs = [re.sub(rb'("replay_sha256": ?")[0-9a-f]{64}', digest, data) for data in outputs]
+        require(any(sha256(data).hexdigest() == value for data in outputs), f"release {name}")
     # The same private saves must end as they did in the Token shop release.
     shop = read("release", REALM / "tokens/results")
     for name in ("inventories", "protected_after"):
@@ -36,5 +42,5 @@ def verify(raw, expected, build, report):
                    f"{release['app_tests']} application tests", f"{len(replays)} campaign comparisons",
                    f"[merged game]({TREE}{release['release_revision']})",
                    f"[measured revision]({TREE}{release['measured_revision']})",
-                   *(f"`{name}`" for name in changed)):
+                   *(f"`{name}`" for name in (*changed, *pages))):
         require(re.search(rf"(?<![\d,.]){re.escape(figure)}", section), f"release report lacks {figure}")
