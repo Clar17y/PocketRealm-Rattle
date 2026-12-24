@@ -1,0 +1,9 @@
+#![dialect(Rust)]
+
+use artisan::Stack;
+use super::*;
+
+const FULL: Stack = Stack { carried: 20, stored: 0, older: 0 };
+
+#[test]
+fn compiles() { assert_eq!(gold(0), 750); assert!(buy(0, 1, 0, false, false, 750, FULL).is_ok()); }
