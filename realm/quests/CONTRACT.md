@@ -1,0 +1,23 @@
+# Daily and weekly quests for a local character
+
+Bring the [quest board](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Quests.tsx), [quest service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questService.ts), [UTC rules](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/dateHelpers.ts) and [template definitions](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/gameConstants.ts) into the single-player game. A player can open the board, progress through actual adventures, replace an active objective and claim earned tokens. Keep the original economy and online accounts untouched.
+
+## Assignments
+
+Use the original fifteen template keys, categories, targets, descriptions, eligibility tests and inclusive reward ranges. Snapshot the bracket at assignment, including the low and middle upper limits of 10 and 25. Use the original shuffle, category spread and fill order, three distinct daily assignments and one weekly assignment. Keep the weekly row across daily changes. Use all ten prefix keys when a matching objective is offered. Distinguish discovery, held items and real kills. Compare the complete original pool and the eligible local subset. Do not assign arena or casino objectives in the local game until those activities can earn real progress. Report this restriction.
+
+The original service assigns lazily. The local game keeps ordinary GETs read-only. Open an unstarted board with a revision-bearing action available from the player pages. Keep older campaign bytes untouched until the feature is used. Thereafter project calendar updates on reads and settle them on the next successful action. Daily reset is at midnight UTC. Weekly reset is Monday midnight UTC. Expire incomplete and unclaimed rows at reset and retain earned balances. Never count work done before assignment. Keep quest selection on an independent reproducible stream so an opening, replacement or calendar reset cannot reroll the next enemy.
+
+One free replacement per day is shared between daily and weekly assignments. Only an active quest is eligible. Exclude every current key of the same cadence, use the current bracket and keep the original expiry. Never let an expired form refer to a different assignment in the same position.
+
+## Actual progress
+
+Credit only successful game actions. Award eligible quests together. Preserve the original distinction between a direct battle, ambush, cleared room and unfinished room. Count monster victories and the exact prefix, exploration turns after refunds, hidden caches, successful zone travel, completed gathering actions, units crafted and rare or better equipment produced. A training simulation, sale, repair or Forge upgrade is not an ordinary craft. Honor the original handling of movement, partial failure, new kills and multi-item orders. Cap progress at the assigned target. A completed or already claimed row cannot improve further.
+
+## Claims and evidence
+
+A completed current objective can pay once. Claiming all three daily rewards enables exactly one additional award of five plus half the current character level rounded down. No character may claim another character's work. A stale revision, old identifier, repeated claim, invalid quantity, rejected gameplay change or unsuccessful save cannot mint tokens, grant progress or consume the day's reroll. Preserve the local 64 KiB bound. Reject malformed or impossible states. Retain enough information to prevent double collection and explain what is lost when an older completed period is compacted.
+
+Compare with original functions under fixed clocks and identical draws. Exercise just before, at and just after UTC day and week boundaries, held weekly progress, missed days, reroll followed by a claim, all level bands, out-of-order and simultaneous forms, clock rollback, interrupted journeys, failed crafting, multiple awards, restart, upgrade and corrupt state. Specify what is formally checked, use negative controls and publish measurements. Document the original service's behavior when expiry and reset race with a claim. Keep local claims and progress in one replacement with the underlying game action.
+
+This step delivers earning, rerolling and collecting. Spending tokens at the shop and the charges and permanent effects of its products have their own checks. Guild objectives, shared seasons and background delivery remain separate.
