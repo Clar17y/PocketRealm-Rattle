@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](rooms/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -34,7 +34,9 @@ At Forest Edge, [Hunt](wilds/README.md) spends 50 turns and uses your own resour
 
 Choose **Map** to see what you have discovered. [Visit the other nine locations](atlas/README.md) when you find their paths. Each wilderness has its own progress, enemies, sites and deposits. Check the [travel results](atlas/results/REPORT.md) for examples of a free return, an interrupted trip and a change of home town.
 
-At Forest Edge, open [Sites](rooms/README.md) to face a whole room at once. Each living opponent costs 50 turns. The [battle comparison](rooms/results/REPORT.md) includes defeat, partial kills, retry, chest rewards and storage limits.
+Open **Sites** in any wilderness to fight one room at a time. Each living opponent costs 50 turns. Start at [Forest Edge](rooms/README.md) or [take on a four-room site](vault/README.md) further afield. The [battle comparison](vault/results/REPORT.md) covers partial defeats, retries, chest rewards and a win at zero HP.
+
+Choose **Skills → Character** to [spend earned points](attributes/README.md). See how the [same fight changes with Strength and Evasion](attributes/results/REPORT.md) and why your older logs stay the same.
 
 Choose **Inventory → Equipment** to [wear, repair or sell individual items](kit/README.md). The [equipment study](kit/results/REPORT.md) follows a full set through combat and checks old saves, repairs, breakage and retained replays.
 
@@ -42,7 +44,7 @@ Open **Inventory → Storage** to [put items away or claim rewards](pack/README.
 
 The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
 
-The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Four local read endpoints return turn, HP, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
+The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 
 ## Reproduce the evidence
 
