@@ -436,7 +436,7 @@ def large(app, run, members):
 def damaged(app, run):
     # Each conflict is terminal for this test. Change only files in the new
     # fixture. Both the old and competing social records are valid at rev 2.
-    for case in ("peer", "graph", "member", "mail"):
+    for case in ("peer", "graph", "member", "mail", "owner", "owner-damaged"):
         with party.fixture(party.world(2, *ACCEPTED)) as save:
             for name in party.NAMES:
                 party.member(save, name).write_bytes(party.campaign(name, 1))
@@ -449,6 +449,10 @@ def damaged(app, run):
                     save.write_bytes(party.world(2, (1, B, C, 2)))
                 elif case == "member":
                     party.member(save, party.C).write_bytes(b"broken")
+                elif case == "owner":
+                    party.member(save, party.A).write_bytes(party.campaign(party.A, 2))
+                elif case == "owner-damaged":
+                    party.member(save, party.A).write_bytes(b"broken")
                 else:
                     save.with_name("mail.save").write_bytes(b"broken")
                 path = ROOT + "/character_xp/friends/me"

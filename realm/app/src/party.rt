@@ -124,6 +124,11 @@ impl Party {
         time: u64, now: u64) -> Outcome<String> {
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
+            // A send can be between its mailbox decision and member
+            // debit. Never mix that state with cached scores and unread counts.
+            if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
+                return Err("SAVE_CONFLICT");
+            }
             return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, path);
         }
         if path == "/friends" || path.starts_with("/play/friend-") {
