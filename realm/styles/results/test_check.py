@@ -135,7 +135,7 @@ class Evidence(unittest.TestCase):
             ("squad_replay", dict(counts=dict(counts, lethalClears=True))), ("squad_replay", dict(smoke=0)),
             ("kessa_compare", dict(accepted=dict(accepted, equip=9, unequip=7))),
             ("kessa_compare", dict(submissions=99.0)), ("kessa_compare", dict(replayed=1)),
-            ("styles_restart", dict(passed=["claims"])), ("styles_restart", dict(rejected=27)),
+            ("styles_restart", dict(passed=["claims"])), ("styles_restart", dict(rejected=33)),
             ("styles_restart", dict(weapons=7)), ("styles_restart", dict(extra=True)),
         ):
             raw = json.dumps(dict(json.loads(self.files[name]), **change)).encode()
@@ -153,7 +153,7 @@ class Evidence(unittest.TestCase):
         for name, data in (("build", self.build), ("timing", first), ("repeat", repeat)):
             self.files[name] = json.dumps(data).encode()
         rows = check.coverage_table()
-        headlines = ("1,093 battles", "406 battles", "99 submissions", "28 invalid saves")
+        headlines = ("1,093 battles", "406 battles", "99 submissions", "34 invalid saves")
         for name, headline, row in zip(self.entries, headlines, rows[2:], strict=True):
             self.assertIn(f"]({name}.json) |", row)
             self.assertIn(headline, row)
