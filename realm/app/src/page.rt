@@ -2867,11 +2867,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
         last.stamina, fight.stamina, last.mana, fight.mana);
     if let (Some(r), Some(b)) = (record, &battle) {
         hunt_loadout(out, last, r, b)?;
-        if r.slots.is_empty() {
-            out.push_str("<small>Starter rotation · Light Attack</small>");
-        } else {
-            let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
-        }
+        let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
     }
     out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
