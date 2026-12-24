@@ -1,0 +1,129 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from RattleIeee.Arithmetic use add, mul, div, to_whole, toward_positive
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+-- Offers in Vex's order: Wayfarer Aegis 0, Spiritbound Aegis 1, tempering
+-- 2 and 3, Fangstone 4, Spiritstone 5. An unknown offer costs nothing.
+abbrev pub gold : ℕ → ℕ
+gold offer = cond (eqb offer 0) 750 (cond (eqb offer 1) 2500 (cond (eqb offer 2) 1000
+    (cond (eqb offer 3) 3000 (cond (eqb offer 4) 1500 (cond (eqb offer 5) 3500 0)))))
+
+-- Even offers take Alpha Wolf Fangs, odd ones Spirit Essences.
+abbrev pub trophies : ℕ → ℕ
+trophies offer = cond (eqb offer 0) 4 (cond (eqb offer 1) 6 (cond (ltb offer 4) 2
+    (cond (ltb offer 6) 3 0)))
+
+abbrev pub within : ℕ → ℕ → ℕ → Bool
+within low n high = cond (ltb n low) false (ltb n (high + 1))
+
+-- Wayfarer Aegis is template 137, Wolfsbane Blade 33, Alpha Pelt Chest 34,
+-- Spirit Staff 35, Ethereal Robes 36.
+abbrev pub fits : ℕ → ℕ → ℕ → ℕ → Bool
+fits offer kind tier durability =
+    cond (eqb offer 1) (eqb kind 137)
+    (cond (eqb offer 2) (cond (ltb 0 durability) (within 1 tier 3) false)
+    (cond (eqb offer 3) (cond (ltb 0 durability) (within 4 tier 5) false)
+    (cond (eqb offer 4) (within 33 kind 34)
+    (cond (eqb offer 5) (within 35 kind 36) false))))
+
+-- One tempering and one boss stone for each piece, ever. The shield upgrade
+-- has no such limit and keeps an earlier tempering.
+abbrev pub taken : ℕ → Bool → ℕ → Bool
+taken offer tempered stone = cond (within 2 offer 3) tempered
+    (cond (within 4 offer 5) (ltb 0 stone) false)
+
+-- Why the list blocks a trade: 1 gold, 2 trophies, 3 nothing suitable, 4 only
+-- pieces that already have the augment. Zero opens it.
+abbrev pub blocked : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+blocked offer purse held suitable fresh =
+    cond (ltb purse (gold offer)) 1 (cond (ltb held (trophies offer)) 2
+        (cond (eqb offer 0) 0 (cond (eqb suitable 0) 3 (cond (eqb fresh 0) 4 0))))
+
+-- A choice is missing 0, unknown 1, in storage 2 or carried 3.
+abbrev pub target : ℕ → ℕ → Bool → Bool → ℕ
+target offer choice suitable applied =
+    cond (eqb offer 0) 0 (cond (eqb choice 0) 3 (cond (eqb choice 1) 4 (cond (eqb choice 2) 5
+        (cond suitable (cond applied 7 0) 6))))
+
+abbrev pub payment : ℕ → ℕ → ℕ → ℕ
+payment offer purse held =
+    cond (ltb purse (gold offer)) 8 (cond (ltb held (trophies offer)) 9 0)
+
+-- First failure of a purchase: 1 unknown offer, 2 full backpack, 3 to 7 the
+-- target, 8 gold, 9 trophies. Zero admits it.
+abbrev pub refusal : ℕ → ℕ → ℕ → Bool → Bool → ℕ → ℕ → ℕ
+refusal offer free choice suitable applied purse held =
+    let piece = target offer choice suitable applied in
+    let rest = cond (eqb piece 0) (payment offer purse held) piece in
+    cond (ltb offer 6) (cond (eqb offer 0) (cond (eqb free 0) 2 rest) rest) 1
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+-- Math.ceil(durability * (1 + 0.2)), rounded after every operation.
+abbrev pub reinforced : ℕ → ℕ
+reinforced durability =
+    let factor = add binary64 (fp 1) (div binary64 (fp 1) (fp 5)) in
+    float_as_unsigned 32 (to_whole toward_positive binary64 (mul binary64 (fp durability) factor))
+
+abbrev pub tempered : ℕ → ℕ → ℕ
+tempered durability maximum = max maximum (reinforced durability)
+
+abbrev pub soulbound : ℕ → Bool
+soulbound kind = within 137 kind 138
+
+-- The level that explains a piece on the body. A Spiritbound Aegis can have
+-- been put on as a Wayfarer Aegis, which needs level 8.
+abbrev pub entry : ℕ → ℕ → ℕ
+entry kind required = cond (eqb kind 138) 8 required
+
+-- Attack, magic power, accuracy, armour, magic defence and health.
+abbrev pub Stone : Type 0
+Stone = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub stone : ℕ → Stone
+stone kind = cond (within 33 kind 34) (2, 0, 2, 1, 0, 3)
+    (cond (within 35 kind 36) (0, 3, 2, 0, 2, 4) (0, 0, 0, 0, 0, 0))
+
+-- The low byte of a gear code names its template. No template uses 163 to
+-- 166, so these name the four boss-crafted pieces with a working stone.
+abbrev pub stoned : ℕ → Bool
+stoned code = within 163 (code % 256) 166
+
+abbrev pub bare : ℕ → ℕ
+bare code = cond (stoned code) (code - 130) code
+
+-- A stone is absent 0, active 1 or spent 2. Only a reroll removes its stats,
+-- and the piece still counts as having had its one stone.
+abbrev pub reworked : Bool → ℕ → ℕ
+reworked reroll stone = cond reroll (cond (eqb stone 1) 2 stone) stone
+
+-- Price of everything ever bought, in the order of the offers.
+abbrev pub spent : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+spent a b c d e f = 750 * a + 2500 * b + 1000 * c + 3000 * d + 1500 * e + 3500 * f
+
+abbrev pub fangs : ℕ → ℕ → ℕ → ℕ
+fangs a c e = 4 * a + 2 * c + 3 * e
+
+abbrev pub essences : ℕ → ℕ → ℕ → ℕ
+essences b d f = 6 * b + 2 * d + 3 * f
+
+-- A victory pays at most four trophies of one kind.
+abbrev pub earned : ℕ → ℕ → Bool
+earned total wins = ltb total (4 * wins + 1)
+
+-- Natural subtraction clamps at zero once enough fights are won.
+abbrev pub missing : ℕ → ℕ → ℕ
+missing wins needed = needed - wins
+
+abbrev pub progress : ℕ → ℕ
+progress wins = min wins 5
+
+-- Row numbers start at one. The highest survived round can exceed them all.
+abbrev pub revealed : ℕ → ℕ → Bool
+revealed round survived = cond (eqb round 0) false (ltb round (survived + 1))
