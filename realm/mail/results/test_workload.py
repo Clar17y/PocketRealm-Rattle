@@ -65,7 +65,7 @@ def page(client, step):
     html = navigation(client) + f"<b>Inbox ({len(inbox)})</b><b>Sent ({len(sent)})</b><b>{unread} unread</b>"
     if mode == "compose":
         html += f'<p>You have {state.balance(actor)} gold.</p><option value="{3-actor}" selected>{peer}</option>'
-        return html + form(client, "/play/mail-send", rev=state.rev, game=state.version(actor), social=2)
+        return html + form(client, "/play/mail-send", game=state.version(actor))
     if mode in ("read", "sent"):
         row = state.history[-1]
         folder = "Inbox" if mode == "read" else "Sent"
@@ -75,7 +75,7 @@ def page(client, step):
                  f'<p class="message" dir="auto">{escape(row.body)}</p>')
         if mode == "read":
             html += f'<a href="{client.base}/mail/reply/{row.key}">Reply</a>'
-        return html + form(client, "/play/mail-delete", rev=state.rev, id=row.key)
+        return html + form(client, "/play/mail-delete", rev=int(mode == "read"), id=row.key)
     if mode == "send":
         html += '<p class="notice" role="status">Mail sent · 25 gold</p>'
     incoming = mode in ("inbox", "delete")
@@ -86,7 +86,7 @@ def page(client, step):
         html += (f'<article class="mail-row"><div><p>{label} <strong>{peer}</strong> · Just now{mark}</p>'
                  f'<h3 dir="auto">{escape(row.subject)}</h3></div></article>')
         for action in ("open", "delete"):
-            html += form(client, "/play/mail-" + action, rev=state.rev, id=row.key)
+            html += form(client, "/play/mail-" + action, rev=0, id=row.key)
     return html
 
 
@@ -169,11 +169,11 @@ class Offline:
         elif mode == "send":
             suffix = "/play/mail-send"
             row = state.history[-1]
-            expected = client.fields(3*i, game=2+i//2, social=2, to=3-step.actor, subject=row.subject, body=row.body)
+            expected = client.fields(game=2+i//2, to=3-step.actor, subject=row.subject,
+                                     body=row.body.replace("\n", "\r\n"))
         else:
             suffix = "/play/mail-open" if mode in ("read", "sent") else "/play/mail-delete"
-            rev = 60 if i == 20 else 3*i + {"read": 1, "delete": 2, "sent": 3}[mode]
-            expected = client.fields(rev, id=min(3*i+1, 58))
+            expected = client.fields(int(mode == "delete"), id=min(3*i+1, 58))
         require(path == client.base+suffix and fields == expected, "ordered owner request")
         if stale:
             self.clock += 1

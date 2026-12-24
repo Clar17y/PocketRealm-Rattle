@@ -16,6 +16,7 @@ import sys
 from threading import Barrier
 from time import monotonic, sleep
 from typing import NamedTuple
+from unittest.mock import patch as replaced
 
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, guard, require, world
@@ -221,8 +222,14 @@ def commit(save, expected):
             require(after[path] == old, "unrelated write")
 
 
-def send_form(client, rev, game, social, row):
-    return client.fields(rev, game=game, social=social, to=row.target, subject=row.subject, body=row.body)
+def send_form(client, game, row):
+    return client.fields(game=game, to=row.target, subject=row.subject, body=row.body)
+
+
+def copy_form(client, rev, number):
+    """Name a letter as that player's page does. Only its recipient sees that it was read."""
+    row = next(r for r in ROWS[rev] if r.id == number)
+    return client.fields(int(client.name == NAMES[row.target-1] and row.flags & 1), id=number)
 
 
 def deny(reply, status=404, code="NOT_FOUND"):
@@ -257,12 +264,13 @@ def page(client, rev, response):
     if not incoming and not sent:
         require(not any(s in html for s in PRIVATE), "empty mail privacy")
     for path, fields in view.forms:
-        logout = path == client.base+"/logout"
-        require(logout or path in (client.base+SEND, client.base+OPEN, client.base+DELETE), "form route")
-        hidden = client.fields(None if logout else rev)
-        tail = [] if logout else ["id"]
+        hidden, tail = client.fields(), []
         if path == client.base+SEND:
-            tail = ["game", "social", "to", "subject", "body"]
+            hidden, tail = client.fields(game=client.rev), ["to", "subject", "body"]
+        elif path in (client.base+OPEN, client.base+DELETE):
+            hidden = copy_form(client, rev, int(fields[-1]["value"]))
+        else:
+            require(path == client.base+"/logout", "form route")
         require([c["name"] for c in fields] == list(hidden)+tail, "ordered controls")
         for field, val in zip(fields, hidden.values()):
             require(field["type"] == "hidden" and field["value"] == str(val), "form scope")
@@ -299,11 +307,9 @@ def read(client, rev, row, response=None, friends=True):
     require((client.base+f"/mail/reply/{row.id}" in view.links) == allowed, "reply offer")
 
 
-def compose(client, rev, social, peer, reply=None):
+def compose(client, rev, peer, reply=None):
     path = f"/mail/reply/{reply.id}" if reply else f"/mail/write/{peer}"
     view = page(client, rev, client.request(path))
-    require(view.values(client.base+SEND, "game") == [str(client.rev)] and
-            view.values(client.base+SEND, "social") == [str(social)], "compose versions")
     require(view.values(client.base+SEND, "subject") == [REPLY.subject if reply else ""], "reply prefix")
     require(re.findall(r'<option value="(\d+)"( selected)?>', view.html) == [(str(peer), " selected")]
             and "25 gold" in view.html, "friend and price")
@@ -314,30 +320,35 @@ def receipt(client, rev, response):
     require(b"Mail sent" in response[2] and b"25 gold" in response[2], "payment receipt")
 
 
-def hidden(client, rev, row):
+def hidden(client, row):
     deny(client.request(f"/mail/read/{row.id}"))
     deny(client.request(f"/mail/reply/{row.id}"))
     for path in (OPEN, DELETE):
-        deny(client.request(path, client.fields(rev, id=row.id)))
+        for seen in (0, 1):
+            deny(client.request(path, client.fields(seen, id=row.id)))
 
 
-def relationships(save, a, b):
-    old = send_form(b, 2, FUNDED, 2, REPLY)
+def others(client):
+    """Everything a player without letters can open. Mail between other people must not show."""
+    return [expect(client.request(path), 200) for path in ("/", "/mail", "/mail/sent/1", "/mail/compose")]
+
+
+def relationships(save, a, b, draft):
+    """Each send checks the friendship as it is now, not as it was when the draft was opened."""
     party.change(save, a, "remove", 2, 1)
     with guard(save):
-        stale(b.request(SEND, old))
-        deny(b.request(SEND, dict(old, social=3)), 400, "NOT_FRIENDS")
+        deny(b.request(SEND, draft), 400, "NOT_FRIENDS")
         deny(b.request("/mail/reply/1"), 400, "NOT_FRIENDS")
         read(b, 2, FIRST, friends=False)
     party.change(save, b, "send", 3, 1, (4, 2, 1, 1))
     with guard(save):
-        deny(b.request(SEND, dict(old, social=4)), 400, "NOT_FRIENDS")
+        deny(b.request(SEND, draft), 400, "NOT_FRIENDS")
     party.change(save, a, "accept", 4, 4, (4, 2, 1, 2))
     party.change(save, b, "block", 5, 1, (6, 2, 1, 3))
     with guard(save):
         for client, row in ((a, FIRST), (b, REPLY)):
             # A block removes the accepted edge. Friendship is checked first.
-            deny(client.request(SEND, send_form(client, 2, client.rev, 6, row)), 400, "NOT_FRIENDS")
+            deny(client.request(SEND, send_form(client, client.rev, row)), 400, "NOT_FRIENDS")
             deny(client.request(f"/mail/write/{row.target}"), 400, "NOT_FRIENDS")
             read(client, 2, FIRST, friends=False)
     party.change(save, b, "unblock", 6, 6)
@@ -353,27 +364,30 @@ def lifecycle(app):
                 a, c = live.login(A, FUNDED), live.login(C)
                 require(a.base+"/mail/write/2" in a.friends(2).links, "write link")
                 folder(a, 0)
-                compose(a, 0, 2, 2)
-                form = send_form(a, 0, FUNDED, 2, FIRST)
+                compose(a, 0, 2)
+                quiet = others(c)
+                form = send_form(a, FUNDED, FIRST)
                 access(a, c, SEND, form)
                 deny(a.request(SEND, dict(form, player=B)), 400, "WRONG_CHARACTER")
-                for key in ("rev", "social", "game"):
-                    stale(a.request(SEND, dict(form, **{key: 7})))
+                stale(a.request(SEND, dict(form, game=7)))
                 for target, code in ((1, "SELF_MAIL"), (3, "NOT_FRIENDS")):
                     deny(a.request(SEND, dict(form, to=target)), 400, code)
                 deny(a.request(SEND, dict(form, to=4)))
-                for bad in (dict(form, subject=" "), dict(form, body=""), [*form.items(), ("to", 3)]):
-                    deny(a.request(SEND, bad), 400, "INVALID_FORM")
+                for blank in ("subject", "body"):
+                    deny(a.request(SEND, dict(form, **{blank: " \r\n"})), 400, "INVALID_LETTER")
+                for extra in (("to", 3), ("rev", 0), ("social", 2)):
+                    deny(a.request(SEND, [*form.items(), extra]), 400, "INVALID_FORM")
             # Recipient has never logged in. Browser whitespace is trimmed before storage.
             with commit(save, files(1)):
                 receipt(a, 1, a.request(SEND, dict(form, subject="  "+FIRST.subject+"  ")))
                 a.rev = FUNDED+1
             with guard(save):
                 stale(a.request(SEND, form))
-                read(a, 1, FIRST, a.request(OPEN, a.fields(1, id=1)))
+                read(a, 1, FIRST, a.request(OPEN, copy_form(a, 1, 1)))
                 deny(a.request("/mail/reply/1"))
                 folder(c, 1)
-                hidden(c, 1, FIRST)
+                hidden(c, FIRST)
+                require(others(c) == quiet, "another player's letter changed this player's pages")
         with party.server(app, save, ("party",)) as live:
             verify(save, files(1))
             with guard(save):
@@ -385,51 +399,54 @@ def lifecycle(app):
                 deny(b.request("/mail/reply/1"))
                 for cookie in (None, c.cookie):
                     deny(party.frame(live.port, b.base+"/mail/read/1", cookie=cookie), 403, None)
-                opening = b.fields(1, id=1)
+                quiet = others(c)
+                sent = a.request("/mail/read/1")[2]
+                opening = copy_form(b, 1, 1)
                 for path in (OPEN, DELETE):
                     access(b, c, path, opening)
             with commit(save, files(2)):
                 read(b, 2, FIRST, b.request(OPEN, opening))
             with guard(save):
                 stale(b.request(OPEN, opening))
-                read(b, 2, FIRST, b.request(OPEN, b.fields(2, id=1)))
+                require(a.request("/mail/read/1")[2] == sent and others(c) == quiet, "the first read is private")
+                read(b, 2, FIRST, b.request(OPEN, copy_form(b, 2, 1)))
                 for cookie in (None, c.cookie):
                     deny(party.frame(live.port, b.base+"/mail/read/1", cookie=cookie), 403, None)
-                hidden(c, 2, FIRST)
-                compose(b, 2, 2, 1, FIRST)
-                denied = send_form(b, 2, FUNDED, 2, REPLY)
-                stale(b.request(SEND, dict(denied, rev=1)))
-            relationships(save, a, b)
+                hidden(c, FIRST)
+                compose(b, 2, 1, FIRST)
+                draft = send_form(b, FUNDED, REPLY)
+            relationships(save, a, b, draft)
             with guard(save):
-                compose(b, 2, 9, 1, FIRST)
+                compose(b, 2, 1, FIRST)
             with commit(save, files(3)):
-                receipt(b, 3, b.request(SEND, send_form(b, 2, FUNDED, 9, REPLY)))
+                receipt(b, 3, b.request(SEND, draft))
                 b.rev = FUNDED+1
             with guard(save):
                 folder(a, 3)
-                hidden(c, 3, REPLY)
-                deny(b.request(SEND, send_form(b, 3, FUNDED+1, 9, REPLY)), 400, "INSUFFICIENT_GOLD")
+                hidden(c, REPLY)
+                deny(b.request(SEND, send_form(b, FUNDED+1, REPLY)), 400, "INSUFFICIENT_GOLD")
             with commit(save, files(4)):
-                read(a, 4, REPLY, a.request(OPEN, a.fields(3, id=3)))
+                read(a, 4, REPLY, a.request(OPEN, copy_form(a, 3, 3)))
             with guard(save):
-                compose(a, 4, 9, 2, REPLY)
+                compose(a, 4, 2, REPLY)
             for rev, client, row in ((5, a, FIRST), (6, b, FIRST), (7, a, REPLY), (8, b, REPLY)):
-                remove = client.fields(rev-1, id=row.id)
+                remove = copy_form(client, rev-1, row.id)
+                with guard(save):
+                    stale(client.request(DELETE, dict(remove, rev=1-remove["rev"])))
                 with commit(save, files(rev)):
                     page(client, rev, client.request(DELETE, remove))
                 with guard(save):
-                    stale(client.request(DELETE, remove))
-                    hidden(client, rev, row)
+                    hidden(client, row)
                     folder(client, rev, client.name == NAMES[row.actor-1])
                     if rev in (5, 7):
                         read(b, rev, row)
                     else:
-                        hidden(a, rev, row)
+                        hidden(a, row)
         with party.server(app, save) as live:
             verify(save, files(8))
             a = live.login(A, FUNDED+1)
             with commit(save, files(9)):
-                receipt(a, 9, a.request(SEND, send_form(a, 8, FUNDED+1, 9, LAST)))
+                receipt(a, 9, a.request(SEND, send_form(a, FUNDED+1, LAST)))
                 a.rev = FUNDED+2
             with commit(save, files(9, allocated=True)):
                 resp = a.request("/play/allocate", a.fields(FUNDED+2, attribute=1, points=1))
@@ -444,7 +461,7 @@ def retries(app, lost):
     with root(files(0)) as save:
         with party.server(app, save) as live:
             a = live.login(A, FUNDED)
-            form = send_form(a, 0, FUNDED, 2, FIRST)
+            form = send_form(a, FUNDED, FIRST)
             with commit(save, files(1)):
                 if lost:
                     a.request(SEND, form, abandon=True)
@@ -469,7 +486,7 @@ def retries(app, lost):
                 stale(a.request(SEND, form))
         with guard(save), party.server(app, save) as live:
             again = live.login(A, FUNDED+1)
-            stale(again.request(SEND, send_form(again, 0, FUNDED, 2, FIRST)))
+            stale(again.request(SEND, send_form(again, FUNDED, FIRST)))
             folder(live.login(B, FUNDED), 1)
             verify(save, files(1))
 
@@ -478,13 +495,15 @@ def recover(app, row, paid):
     prior = interrupted(row, paid)
     expected = files(row.id)
     with root(prior) as save:
-        with commit(save, expected), party.server(app, save, ("party",)) as live:
+        # An hour passes before the restart. The letter and its payment keep the time of the decision.
+        with (commit(save, expected), replaced.object(party, "NOW", NOW+3_600_000),
+              party.server(app, save, ("party",)) as live):
             verify(save, expected)
             with guard(save):
                 old = FUNDED + int(row == LAST)
                 sender = live.login(NAMES[row.actor-1], old+1)
                 folder(sender, row.id, True)
-                stale(sender.request(SEND, send_form(sender, row.id-1, old, 2 if row == FIRST else 9, row)))
+                stale(sender.request(SEND, send_form(sender, old, row)))
         with guard(save), party.server(app, save) as live:
             folder(live.login(NAMES[row.target-1], FUNDED + int(row != FIRST)), row.id)
             verify(save, expected)
@@ -501,7 +520,7 @@ def conflicts(app):
             new.write_bytes(raw)
             new.replace(save.with_name(key))
             with guard(save):
-                deny(b.request(SEND, send_form(b, 2, FUNDED, 2, REPLY)), 503, "SAVE_CONFLICT")
+                deny(b.request(SEND, send_form(b, FUNDED, REPLY)), 503, "SAVE_CONFLICT")
                 require(live.proc.wait(timeout=5) == 1, "conflict fail-stop")
 
 
@@ -516,8 +535,8 @@ def compatibility(app):
     poor = files(0) | {ALDER: funded(A, 24)}
     with root(poor) as save, guard(save), party.server(app, save) as live:
         a = live.login(A, FUNDED)
-        compose(a, 0, 2, 2)
-        deny(a.request(SEND, send_form(a, 0, FUNDED, 2, FIRST)), 400, "INSUFFICIENT_GOLD")
+        compose(a, 0, 2)
+        deny(a.request(SEND, send_form(a, FUNDED, FIRST)), 400, "INSUFFICIENT_GOLD")
 
 
 def run(game, binary=None, assets=None):

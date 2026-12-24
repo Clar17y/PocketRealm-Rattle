@@ -46,6 +46,12 @@ fn reply_subject(subject: &str) -> String {
     result
 }
 
+/// A copy changes once, when its recipient first reads it. Only that player's forms show it. The mailbox's own
+/// revision would tell every player that someone else's mail had changed.
+pub fn revision(letter: &Letter, actor: u32) -> u32 {
+    if letter.recipient == actor && letter.read { 1 } else { 0 }
+}
+
 fn delete(out: &mut String, rev: u32, id: u32) {
     let _ = write!(out, r#"<details class="abandon"><summary aria-label="Delete letter {}">Delete</summary>
 <p>Permanently delete your copy? The other player’s copy won’t change.</p>"#, id);
@@ -94,8 +100,9 @@ impl Mail<'_> {
                 out.push_str(if letter.read { " · Read" } else { " · <strong class=\"unread\">Unread</strong>" });
             }
             let _ = write!(out, r#"</p><h3 dir="auto">{}</h3></div>"#, escape_html(&letter.subject));
-            gear_form(out, self.post.revision, "/play/mail-open", "id", id, "Open");
-            delete(out, self.post.revision, id);
+            let rev = revision(letter, self.actor);
+            gear_form(out, rev, "/play/mail-open", "id", id, "Open");
+            delete(out, rev, id);
             out.push_str("</article>");
         }
         let pages = total.div_ceil(20);
@@ -122,7 +129,7 @@ impl Mail<'_> {
         if received && self.friends().contains(&letter.sender) {
             let _ = write!(out, r#"<a class="primary" href="/mail/reply/{}">Reply</a>"#, letter.id);
         }
-        delete(out, self.post.revision, letter.id);
+        delete(out, revision(letter, self.actor), letter.id);
         out.push_str("</div>");
         Ok(())
     }
@@ -140,9 +147,8 @@ impl Mail<'_> {
         for id in friends { recipients.push((id, self.group.name(id)?)); }
         recipients.sort_by_key(|(_, name)| name.to_ascii_lowercase());
         let _ = write!(out, r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="game" value="{}"><input type="hidden" name="social" value="{}">
-<label>To<select name="to" required><option value="">Select a friend</option>"#,
-            self.post.revision, g.version, self.group.revision);
+<input type="hidden" name="game" value="{}">
+<label>To<select name="to" required><option value="">Select a friend</option>"#, g.version);
         for (id, name) in recipients {
             let selected = if id == to { " selected" } else { "" };
             let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, id, selected, escape_html(name));
@@ -270,7 +276,7 @@ mod tests {
         assert!(inbox.contains(r#"<details class="abandon"><summary aria-label="Delete letter 1">Delete"#));
         for action in ["open", "delete"] {
             assert!(inbox.contains(&format!(r#"<form method="post" action="/play/mail-{}">
-<input type="hidden" name="rev" value="1"><input type="hidden" name="id" value="1">"#, action)));
+<input type="hidden" name="rev" value="0"><input type="hidden" name="id" value="1">"#, action)));
         }
         assert_eq!(inbox.matches("<input").count(), 4);
         let scoped = characters::scoped(inbox, Some("Fir"));
@@ -291,7 +297,10 @@ mod tests {
         post.open(2, 1, NOW).unwrap();
         let read = show(&post, 2, &fir, "/mail/read/1").unwrap();
         assert!(read.contains("Back to Inbox") && read.contains("/mail/reply/1") && read.contains(&escape_html(body)));
-        assert!(show(&post, 2, &fir, "/mail").unwrap().contains(" · Read"));
+        let seen = show(&post, 2, &fir, "/mail").unwrap();
+        assert!(seen.contains(" · Read") && seen.matches(r#"name="rev" value="1""#).count() == 2);
+        // The sender is not told that the letter was read.
+        assert_eq!(show(&post, 1, &ash, "/mail/read/1").unwrap(), sent);
         let reply = show(&post, 2, &fir, "/mail/reply/1").unwrap();
         assert!(reply.contains(r#"<option value="1" selected>Ash"#));
         assert!(reply.contains(&format!(r#"value="Re: {}""#, escape_html(subject))));
@@ -330,6 +339,21 @@ mod tests {
     }
 
     #[test]
+    fn other_players_mail_never_changes_a_page() {
+        let group = group();
+        let oak = game("Oak", 25);
+        let mut post = BoxState::new(NOW);
+        let pages = |post: &BoxState| ["/mail", "/mail/sent/1", "/mail/compose"]
+            .map(|path| render(&group, post, 3, &oak, path, NOW, "").unwrap());
+        let quiet = pages(&post);
+        send(&mut post, "Hidden", "Private");
+        assert_eq!(pages(&post), quiet);
+        post.open(2, 1, NOW).unwrap();
+        post.delete(2, 1, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+    }
+
+    #[test]
     fn compose_scopes_revisions_cost_and_only_accepted_recipients() {
         let group = group();
         let mut post = BoxState::new(NOW);
@@ -343,7 +367,7 @@ mod tests {
         }
         let html = show(25, "/mail/write/2").unwrap();
         assert!(html.contains(r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="rev" value="1"><input type="hidden" name="game" value="11"><input type="hidden" name="social" value="7">
+<input type="hidden" name="game" value="11">
 <label>To<select name="to" required>"#));
         assert!(html.contains(r#"<option value="2" selected>Fir</option>"#) && !html.contains("Oak"));
         let subject = html.find(r#"name="subject" required maxlength="100""#).unwrap();
@@ -353,7 +377,7 @@ mod tests {
         assert!(!html.contains("name=\"player\"") && !html.contains("name=\"csrf\""));
         let scoped = characters::scoped(html, Some("Ash"));
         assert!(scoped.contains(r#"action="/c/Ash/play/mail-send""#));
-        assert!(scoped.contains(r#"name="player" value="Ash"><input type="hidden" name="rev""#));
+        assert!(scoped.contains(r#"name="player" value="Ash"><input type="hidden" name="game""#));
         assert!(scoped.contains(r#"href="/c/Ash/mail/inbox/1""#));
         let sent = render(&group, &post, 1, &game("Ash", 0), "/mail/sent/1", NOW, "Done <&>").unwrap();
         assert!(sent.contains(r#"role="status">Done &lt;&amp;&gt;</p>"#) && sent.contains("To <strong>Fir"));

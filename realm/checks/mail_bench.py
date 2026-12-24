@@ -50,6 +50,9 @@ class Letter:
     def recipient(self):
         return 3 - self.sender
 
+    def seen(self, actor):
+        return int(actor == self.recipient and bool(self.flags & READ))
+
     def encode(self):
         return (pack("<IBBQB", self.key, self.sender, self.recipient, NOW, self.flags)
                 + encoded(self.subject) + encoded(self.body))
@@ -122,10 +125,11 @@ class Step:
             return "/mail/sent/1", None
         row = self.after.history[-1]
         if self.mode == "send":
-            return MAIL+"send", client.fields(before.rev, game=before.version(self.actor), social=SOCIAL,
-                                               to=row.recipient, subject=row.subject, body=row.body)
+            # Browsers submit a line break as CR LF.
+            return MAIL+"send", client.fields(game=before.version(self.actor), to=row.recipient,
+                                               subject=row.subject, body=row.body.replace("\n", "\r\n"))
         op = {"read": "open", "sent": "open", "delete": "delete", "retire": "delete"}[self.mode]
-        return MAIL+op, client.fields(before.rev, id=row.key)
+        return MAIL+op, client.fields(before.history[-1].seen(self.actor), id=row.key)
 
 
 def schedule():
@@ -195,7 +199,7 @@ def verify(step, client, reply, responses):
         require(f"You have {state.balance(actor)} gold." in html and "<button>Send (25 gold)</button>" in html,
                 "available balance")
         require(f'<option value="{3-actor}" selected>{peer}</option>' in html, "selected friend")
-        offers.append((MAIL+"send", client.fields(state.rev, game=state.version(actor), social=SOCIAL)))
+        offers.append((MAIL+"send", client.fields(game=state.version(actor))))
     elif opened:
         row = state.history[-1]
         visible = [row]
@@ -206,7 +210,7 @@ def verify(step, client, reply, responses):
         require(f'<h2 dir="auto">{escape(row.subject)}</h2>' in html and
                 f'<p class="message" dir="auto">{escape(row.body)}</p>' in html, "letter text")
         require((client.base+f"/mail/reply/{row.key}" in page.links) == (mode == "read"), "reply audience")
-        offers.append((MAIL+"delete", client.fields(state.rev, id=row.key)))
+        offers.append((MAIL+"delete", client.fields(row.seen(actor), id=row.key)))
     else:
         sent = mode in ("send", "list", "retire")
         visible = outgoing if sent else incoming
@@ -218,7 +222,7 @@ def verify(step, client, reply, responses):
         require(rows == [(caption, escape(row.subject)) for row in visible], "ordered visible letters")
         for row in visible:
             for op in ("open", "delete"):
-                offers.append((MAIL+op, client.fields(state.rev, id=row.key)))
+                offers.append((MAIL+op, client.fields(row.seen(actor), id=row.key)))
     require(html.count("Dispatch ") == len(visible) and html.count("Route ") == int(opened), "private copies")
     controls(page, client, offers)
     record(responses, reply[1], page, client, peer=peer if visible or mode == "compose" else None)

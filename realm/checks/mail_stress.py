@@ -26,22 +26,27 @@ EDGES = {4: [(1, A, B, 2), (3, B, C, 2)],
 MAIL = "/play/mail-"
 SEND = MAIL + "send"
 MAXIMUM = ("界" * 100, "森" * 1000)
-SPLIT = ("q" * 95 + "🌲xyz", "🌲" * 500)
+# Browsers submit each line break as two characters but count it once: fifty lines, 1,000 units.
+SPLIT = ("q" * 95 + "🌲xyz", "\r\n".join(["🌲" * 9 + "z"] * 50) + "z")
 CONTROLS = "".join(chr(i) for i in (*range(32), *range(127, 160)) if i not in (9, 10, 13))
 MARKUP = ('QZ100!<form action="/play/x">&\'{{title}} + %2F',
           'ZX100!<script>probe()</script>\r\n\thttps://example.invalid/?a=1&b=2 + %26 日本語 🌲')
 DIRTY = tuple(" \t" + s[:3] + controls + s[3:] + "\u00a0 "
               for s, controls in zip(MARKUP, (CONTROLS[::4], CONTROLS)))
-PRIVATE = ("QZ", "ZX", "界" * 10, "森" * 10, "q" * 40, "🌲" * 10, "probe()", "example.invalid")
+PRIVATE = ("QZ", "ZX", "界" * 10, "森" * 10, "q" * 40, "🌲" * 9, "probe()", "example.invalid")
+
+
+def typed(s):
+    return re.sub(r"\r\n?", "\n", s)
 
 
 def units(s):
-    return len(s.encode("utf-16-le")) // 2
+    return len(typed(s).encode("utf-16-le")) // 2
 
 
 def clean(s):
     require(0 < units(s) <= 1000, "fixture length")
-    result = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", s).strip()
+    result = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", typed(s)).strip()
     require(result, "blank fixture")
     return result
 
@@ -204,8 +209,7 @@ class Live(Forecast):
             client = self.clients[p]
             self.reject(party.frame(server.port, stale.base + "/mail", cookie=client.cookie), 403)
             self.reject(party.frame(server.port, client.base + "/mail", cookie=stale.cookie), 403)
-            self.reject(client.request(SEND, stale.fields(self.rev, game=self.game[p], social=self.social,
-                                                         to=B, subject="QZ!", body="ZX!")), 403)
+            self.reject(client.request(SEND, stale.fields(game=self.game[p], to=B, subject="QZ!", body="ZX!")), 403)
 
     def reject(self, reply, status, code=None):
         private_free(expect(reply, status, code))
@@ -230,20 +234,15 @@ class Live(Forecast):
                       f">{self.unread(p)} unread<"):
             require(label in page.html, "folder totals")
         for path, controls in page.forms:
-            keys = ["csrf", "player"]
-            values = [client.csrf, client.name]
-            if path != client.base + "/logout":
-                require(path in [client.base + MAIL + op for op in ("open", "delete", "send")], "mail form")
-                keys.append("rev")
-                values.append(str(self.rev))
-                if path.endswith("-send"):
-                    keys.extend(["game", "social", "to", "subject", "body"])
-                    values.extend([str(self.game[p]), str(self.social)])
-                else:
-                    keys.append("id")
-                    values.append(controls[-1]["value"])
-            require([a["name"] for a in controls] == keys, "field order")
-            require([a.get("value") for a in controls if a.get("type") == "hidden"] == values, "hidden values")
+            hidden, inputs = client.fields(), []
+            if path == client.base + SEND:
+                hidden, inputs = client.fields(game=self.game[p]), ["to", "subject", "body"]
+            elif path != client.base + "/logout":
+                require(path in [client.base + MAIL + op for op in ("open", "delete")], "mail form")
+                hidden = self.copy(p, int(controls[-1]["value"]))
+            require([a["name"] for a in controls] == [*hidden, *inputs], "field order")
+            require([a.get("value") for a in controls if a.get("type") == "hidden"]
+                    == list(map(str, hidden.values())), "hidden values")
         self.pages += 1
         return page
 
@@ -298,8 +297,17 @@ class Live(Forecast):
         require(all(quoted(row.body) not in page.html for row in self.letters.values()), "reply leaked body")
 
     def form(self, p, to, subject="QZ!", body="ZX!"):
-        return self.clients[p].fields(self.rev, game=self.game[p], social=self.social,
-                                      to=to, subject=subject, body=body)
+        return self.clients[p].fields(game=self.game[p], to=to, subject=subject, body=body)
+
+    def copy(self, p, i):
+        """Name a letter as this player's page does. Only its recipient sees that it was read."""
+        row = self.letters[i]
+        return self.clients[p].fields(int(p == row.target and row.read), id=i)
+
+    def private(self, p):
+        """This player's own pages in full. Mail between other people must not show."""
+        return [expect(self.get(p, path), 200)
+                for path in ("/", "/mail", "/mail/sent/1", "/mail/sent/2", "/mail/sent/3", "/mail/compose")]
 
     def send(self, p, to, subject, body):
         reply = self.clients[p].request(SEND, self.form(p, to, subject, body))
@@ -323,14 +331,14 @@ class Live(Forecast):
     def open(self, p, i):
         client = self.clients[p]
         before = self.rev
-        reply = client.request(MAIL + "open", client.fields(before, id=i))
+        reply = client.request(MAIL + "open", self.copy(p, i))
         super().open(p, i)
         self.verify(*(["mail.save"] if self.rev != before else []))
         self.read(p, i, reply)
 
     def delete(self, p, i):
         client = self.clients[p]
-        reply = client.request(MAIL + "delete", client.fields(self.rev, id=i))
+        reply = client.request(MAIL + "delete", self.copy(p, i))
         super().delete(p, i)
         self.verify("mail.save")
         self.page(p, reply)
@@ -341,17 +349,18 @@ class Live(Forecast):
         for view in ("read", "reply"):
             self.reject(client.request(f"/mail/{view}/{i}"), 404, "NOT_FOUND")
         for op in ("open", "delete"):
-            self.reject(client.request(MAIL + op, client.fields(self.rev, id=i)), 404, "NOT_FOUND")
+            for seen in (0, 1):
+                self.reject(client.request(MAIL + op, client.fields(seen, id=i)), 404, "NOT_FOUND")
 
     def relationship(self):
-        stale = self.form(B, A)
+        draft = self.form(B, A)
         client = self.clients[B]
         op = "remove" if self.social == 4 else "block"
         reply = client.action(op, self.social, 1)
         super().relationship()
         self.verify("realm.save")
         client.page(reply, self.social, saved=True)
-        self.reject(client.request(SEND, stale), 409, "STALE_FORM")
+        self.reject(client.request(SEND, draft), 400, "NOT_FRIENDS")
         for p, to in ((A, B), (B, A)):
             self.compose(p, "/mail/compose")
             self.read(p, 100)
@@ -363,16 +372,16 @@ class Live(Forecast):
         client = self.clients[A]
         valid = self.form(A, B)
         for key, length in (("subject", 100), ("body", 1000)):
-            for text in ("", " \t\r\n\u00a0", CONTROLS, "🌲" * (length // 2) + "x", "x" * (length+1)):
-                self.reject(client.request(SEND, {**valid, key: text}), 400, "INVALID_FORM")
+            for text in ("", " \t\r\n\u00a0", CONTROLS, "🌲" * (length // 2) + "x", "x" * (length+1),
+                         "x" * (length//2) + "\r\n" + "x" * (length//2)):
+                self.reject(client.request(SEND, {**valid, key: text}), 400, "INVALID_LETTER")
             for malformed in ("%", "%2", "%GG", "%80", "%C0%AF", "%ED%A0%80", "%F4%90%80%80", "%E2%82"):
                 wire = urlencode({**valid, key: "badescape"}).replace("badescape", malformed)
                 self.reject(raw_post(client, wire), 400, "INVALID_FORM")
-        for key in ("rev", "game", "social", "to", "subject", "body"):
-            fields = [*valid.items(), (key, "3" if key == "to" else valid[key])]
+        for key in ("game", "to", "subject", "body", "rev", "social"):
+            fields = [*valid.items(), (key, "3" if key == "to" else valid.get(key, 0))]
             self.reject(client.request(SEND, fields), 400, "INVALID_FORM")
-        for key in ("rev", "game", "social"):
-            self.reject(client.request(SEND, {**valid, key: valid[key]+1}), 409, "STALE_FORM")
+        self.reject(client.request(SEND, dict(valid, game=valid["game"]+1)), 409, "STALE_FORM")
         self.reject(client.request(SEND, dict(valid, to=A)), 400, "SELF_MAIL")
         self.reject(client.request(SEND, dict(valid, to=C)), 400, "NOT_FRIENDS")
         for path in ("/mail/sent/4", "/mail/inbox/6", "/mail/inbox/0", "/mail/read/4294967296"):
@@ -382,7 +391,8 @@ class Live(Forecast):
         # Letter 100 belongs to A and B. C is a friend of B and owns other letters.
         sender, owner, other = (self.clients[p] for p in PLAYERS)
         self.hidden(C, 100)
-        self.reject(sender.request(SEND, dict(self.form(A, B), subject=SPLIT[0] + "x")), 400, "INVALID_FORM")
+        for key, text in zip(("subject", "body"), SPLIT):
+            self.reject(sender.request(SEND, {**self.form(A, B), key: text + "x"}), 400, "INVALID_LETTER")
         self.reject(sender.request(SEND, dict(self.form(A, B), game=self.game[A]-1)), 409, "STALE_FORM")
         for view in ("read", "reply"):
             self.reject(owner.request(f"/mail/{view}/100"), 404, "NOT_FOUND")
@@ -393,13 +403,14 @@ class Live(Forecast):
             self.reject(party.frame(owner.port, owner.base + path, cookie=other.cookie), 403)
         for op in ("open", "delete", "send"):
             path = MAIL + op
-            fields = self.form(B, A) if op == "send" else owner.fields(self.rev, id=100)
+            fields = self.form(B, A) if op == "send" else self.copy(B, 100)
             self.reject(party.frame(owner.port, owner.base + path, fields), 403)
             self.reject(party.frame(owner.port, owner.base + path, fields, cookie=other.cookie), 403)
             self.reject(owner.request(path, dict(fields, csrf=other.csrf)), 403)
             self.reject(owner.request(path, list(fields.items())[1:]), 403)
             self.reject(owner.request(path, dict(fields, player=other.name)), 400, "WRONG_CHARACTER")
-            self.reject(owner.request(path, dict(fields, rev=self.rev-1)), 409, "STALE_FORM")
+            version = "game" if op == "send" else "rev"
+            self.reject(owner.request(path, {**fields, version: fields[version]+1}), 409, "STALE_FORM")
             if op != "send":
                 self.reject(owner.request(path, [*fields.items(), ("id", 99)]), 400, "INVALID_FORM")
         self.read(A, 100)
@@ -422,6 +433,8 @@ def exercise(m):
         require(m.rev == i and m.unread(B) == min(i, 100), "delivery horizon")
         if live and i in (20, 21, 50, 70, 71, 99, 100, 101, 103):
             m.folders()
+        if live and i == 50:
+            quiet = m.private(C)
         if i == 100:
             require(m.sent[C] == list(range(50, 0, -1)) and m.sent[A] == list(range(100, 50, -1))
                     and m.inbox[B] == list(range(100, 0, -1)), "exact capacities")
@@ -429,6 +442,7 @@ def exercise(m):
             require(m.flags() == {**dict.fromkeys(range(1, 102), 6), 1: 2, 51: 4}, "independent evictions")
             require(m.gold(C) == 25, "last affordable send")
             if live:
+                require(m.private(C) == quiet, "another player's mail changed this player's pages")
                 m.reject(m.clients[A].request(SEND, replay), 409, "STALE_FORM")
                 m.hidden(B, 1)
                 m.hidden(A, 51)
@@ -495,12 +509,13 @@ def final_state(m):
     require([m.gold(p) for p in PLAYERS] == [700, 24, 0], "charges")
     require([m.unread(p) for p in PLAYERS] == [0, 94, 1], "unread")
     for i, (subject, body) in ((99, MAXIMUM), (100, MARKUP), (101, SPLIT)):
-        require(m.letters[i] == Letter(A, B, subject, body, True), "exact decoded text")
+        require(m.letters[i] == Letter(A, B, subject, typed(body), True), "exact decoded text")
 
 
 def self_test():
     for pair in (MAXIMUM, SPLIT):
         require(list(map(units, pair)) == [100, 1000], "UTF-16 bounds")
+    require(SPLIT[1].count("\r\n") == 49 and "\r" not in clean(SPLIT[1]), "line breaks at the limit")
     require(len(urlencode(dict(zip(("subject", "body"), MAXIMUM)))) == 9914, "encoded size")
     m = Forecast()
     before = m.files()
