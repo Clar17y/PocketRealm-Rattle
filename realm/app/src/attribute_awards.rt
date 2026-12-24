@@ -39,7 +39,7 @@ impl Paid {
         let count = entry()?;
         if !(1..=32).contains(&count) { return Err(BAD_SAVE); }
         let mut out = Self::new();
-        let mut seen = [false;155];
+        let mut seen = [false; badges::COUNT as usize];
         let mut prior = (0, 0);
         for _ in 0..count {
             let id = as_u32(entry()?)?;
