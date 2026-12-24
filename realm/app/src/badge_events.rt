@@ -34,6 +34,10 @@ pub struct Counters {
     pub seen: [u32; 107],
 }
 
+impl Counters {
+    pub fn empty() -> Self { Self { values:[0; badges::METRICS], seen:[0;107] } }
+}
+
 fn bit(key: usize) -> u64 { 1u64 << key }
 
 // Travel out of Forest Edge writes to the original eleven rows too.
@@ -72,7 +76,7 @@ fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
 }
 
 pub fn initial(g: &Game) -> Counters {
-    let mut c = Counters { values:[0; badges::METRICS], seen:[0;107] };
+    let mut c = Counters::empty();
     for (id, mask) in c.seen.iter_mut().enumerate() {
         if let Some(row) = entry(g, id) { *mask = confirmed(g, id, row); }
     }

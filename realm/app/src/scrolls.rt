@@ -27,7 +27,7 @@ pub fn balance(g: &Game) -> u32 {
 }
 
 pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
-    if matches!(id, 16 | 17) {
+    if crate::honors::PRESTIGE.contains(&id) {
         let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
         return tokens::check(id, balance(g), 0, (crate::honors::owned(r, id) != 0) as u32, false);
     }
@@ -38,7 +38,7 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
 }
 
 pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
-    if matches!(id, 16 | 17) { return crate::honors::buy(g, id, now); }
+    if crate::honors::PRESTIGE.contains(&id) { return crate::honors::buy(g, id, now); }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
     let before = g.purchases.spent;
