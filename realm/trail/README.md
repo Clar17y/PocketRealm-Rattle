@@ -4,7 +4,7 @@
 
 ## Start a journey
 
-1. Recover and rest in Millbrook. Travel to Forest Edge and choose **Explore**. Check your health before you start. Losing an ambush can cost gold or send you home.
+1. Recover and rest in Millbrook. Travel to Forest Edge and choose **Explore**. Check your health before you start. Losing an ambush can cost gold or send you home. [Set your combat template](../ambushes/README.md) and move any potions you want to use into your backpack before the trip.
 2. Choose an unlocked tier and offer 100 to 2,500 turns. The whole offer must be available. If a fight ends the journey, you get the unused turns back.
 3. Open **Last journey** to see what happened in order. Every find before an escape or knockout is retained. Stamina and mana carry from one fight to the next. Melee and character XP are awarded after each win.
 4. Check **Location** for newly discovered gathering spots. Each has its own capacity and age. Taking ore from one leaves nearby deposits alone. Return to Millbrook to sell your findings and use the [workshop](../workshop/README.md).
