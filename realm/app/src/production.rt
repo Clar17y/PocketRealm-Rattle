@@ -405,11 +405,16 @@ mod tests {
 
     #[test]
     fn advanced_orders_need_real_unlocks_and_charge_only_on_success() {
-        let mut g = town();
-        assert_eq!(quote(&g,NOW,155,1), Err("RECIPE_NOT_UNLOCKED"));
-        g.room = Some(crate::site::Rooms { recipes:1, last:None });
-        assert!(learned(&g,1));
-        for kind in [0,2,4,5,36,37,u32::MAX] { assert!(!learned(&g,kind)); }
+        assert_eq!(quote(&town(),NOW,155,1), Err("RECIPE_NOT_UNLOCKED"));
+        let fresh = Game::create(NOW, "Hazel").unwrap();
+        let mut forest = apply(&fresh, Action::Room(3), NOW);
+        // Supply recipe knowledge together with its required room record.
+        let history = forest.room.as_mut().unwrap();
+        history.last.as_mut().unwrap().known = 15;
+        history.recipes = 15;
+        let mut g = apply(&forest, Action::Travel(0), NOW);
+        for kind in 1..=4 { assert!(learned(&g,kind)); }
+        for kind in [0,5,36,37,u32::MAX] { assert!(!learned(&g,kind)); }
         assert_eq!(quote(&g,NOW,155,1), Err("INSUFFICIENT_ITEMS"));
         for (key,n) in artisan::recipe(155).unwrap().inputs {
             *cargo::balances(&mut g,key).unwrap().0 = n;

@@ -249,7 +249,10 @@ fn equipped_capacity(g: &Game, champion: bool, used: u32) -> inventory::Capacity
             _ => {}
         }
     }
-    inventory::capacity(tier, rank, belt, champion as u32, used)
+    // A decoded rack permits at most one belt and one pack. Invalid
+    // equipment never grants capacity while a proposal is being checked.
+    if tier > 5 || rank > 4 || belt > 8 { return pack::capacity(used, champion); }
+    inventory::capacity(tier, rank, belt, if champion { 1 } else { 0 }, used)
 }
 
 pub fn capacity(g: &Game, time: u64) -> inventory::Capacity {

@@ -757,13 +757,24 @@ mod tests {
         let mut start = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
         let mut w = read(EMPTY).unwrap();
         w.next_id = 4;
+        w.progress[2] = 100;
+        w.recent = 1;
+        w.journey = Some(Trip {
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, mask:0,
+            at:NOW, from:2, to:2, end:2, offered:100, spent:100, level:1, tier:1,
+            before:0, after:100, revealed:0, skill_xp:0, character_xp:0,
+            lost:0, start_hp:125, end_hp:125, drops:Vec::new(),
+            events:vec![Event::Site(1, 3, 3, 0, 2)],
+        });
         w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0, status:sitegate::fresh(),
             slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
         start.world = Some(w);
         start.hero.hp = 125;
         start.hero.stamina = 100;
         world::sync(&mut start);
+        let start = Game::decode(&start.encode(), NOW).expect("world discovery");
         let mut base = start.change(start.version, Action::WorldRoom(3), NOW).unwrap().0;
+        Game::decode(&base.encode(), NOW).expect("resolved world site");
         let history = base.ruins.as_mut().unwrap();
         history.last.known = (1u64 << 36) - 1;
         history.recipes = history.last.known;
@@ -774,6 +785,7 @@ mod tests {
         base.hero.hp = 100;
         base.hero.recovery = 0;
         world::sync(&mut base);
+        Game::decode(&base.encode(), NOW).expect("trained town fixture");
         for id in artisan::STACKS..artisan::COUNT {
             let r = artisan::recipe(id).unwrap();
             let mut g = base.clone();
