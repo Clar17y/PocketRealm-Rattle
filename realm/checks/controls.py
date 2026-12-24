@@ -239,6 +239,22 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "badges": (("fresh", "value >= threshold as u64", "threshold as u64 <= value"), {
+        "hide-progress": ("clamp", "{ threshold }", "{ 0 }", "exact reached"),
+        "late-achievement": ("fresh", "value >= threshold as u64", "value > threshold as u64", "exact eligible"),
+        "repeat-unlock": ("fresh", "at == 0 && ", "", "exact eligible once"),
+        "all-events": ("fresh", "subscribed && ", "", "exact eligible"),
+        "prioritize-collected": ("priority", "reward && !claimed", "reward && claimed", "exact pending"),
+        "skip-first-pending": ("prefer", "next < best", "next <= best", "exact first_pending first_missing"),
+        "keep-first-completed": ("prefer", "best == 2 || ", "", "exact last_settled"),
+        "locked-title": ("title_status", "else if at == 0 { 2 }", "else if at == 0 { 0 }", "exact earned"),
+        "cannot-clear": ("title_status", "id == NONE { 0 }", "id == NONE { 1 }", "exact clear"),
+        "claim-locked": ("claim_status", "at == 0 { 1 }", "at == 0 { 0 }", "exact eligible locked"),
+        "claim-again": ("claim_status", "claimed { 2 }", "claimed { 0 }", "exact eligible repeat"),
+        "wrong-title": ("prestige_id", "16 { 153 }", "16 { 154 }", "master hoarder"),
+        "unearned-discovery": ("local", "metric < 14", "metric <= 14", "exact unavailable"),
+        "omit-last-family": ("local", "metric < 55", "metric < 54", "exact"),
+    }),
     "tokens": (("gate", "balance < cost", "cost > balance"), {
         "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
         "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
@@ -496,6 +512,8 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name == "prioritize-collected":
+                return goals, ["returns-clause-pending"]
             if name in ("miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
             if name == "award-incomplete":
