@@ -71,7 +71,7 @@ impl Party {
         let (group, levels) = Circle::open(store, directory, names, now)?;
         let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
         let sessions = Sessions::new(group.members.len())?;
-        let mut standings = Vec::new();
+        let mut standings = Vec::with_capacity(admitted.len());
         for bytes in &admitted {
             standings.push(crate::rankings::Summary::from_game(&state::Game::decode(bytes, now)?));
         }

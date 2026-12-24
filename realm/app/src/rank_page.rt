@@ -32,7 +32,7 @@ fn route(path: &str) -> Outcome<(usize, &str, &str)> {
 
 fn board(group: &Circle, actor: u32, all: &[Summary], metric: usize, friends_only: bool, around: bool) -> Outcome<Board> {
     if all.len() != group.members.len() || !(2..=64).contains(&all.len()) { return Err("INVALID_STATE"); }
-    let mut scores = Vec::new();
+    let mut scores = Vec::with_capacity(all.len());
     for (i, player) in all.iter().enumerate() {
         scores.push(Score {
             id: i as u32 + 1, score: player.scores[metric],
@@ -54,8 +54,9 @@ fn board(group: &Circle, actor: u32, all: &[Summary], metric: usize, friends_onl
     standings::rank(all.len() as u32, actor, friends_only, around, &scores).map_err(|_| "INVALID_STATE")
 }
 
-fn current(selected: bool) -> &'static str {
-    if selected { r#" aria-current="page""# } else { "" }
+fn link(out: &mut String, slug: &str, scope: &str, window: &str, selected: bool, label: &str) {
+    let here = if selected { r#" aria-current="page""# } else { "" };
+    let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#, slug, scope, window, here, label);
 }
 
 fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
@@ -66,20 +67,17 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];
-            let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
-                key, scope, window, current(i == metric), name);
+            link(out, key, scope, window, i == metric, name);
         }
         out.push_str("</div>");
     }
     out.push_str(r#"</nav></details><div class="rank-filters"><nav aria-label="Compare with">"#);
     for (key, name) in [("party", "Party"), ("friends", "Friends")] {
-        let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
-            slug, key, window, current(key == scope), name);
+        link(out, slug, key, window, key == scope, name);
     }
     out.push_str(r#"</nav><nav aria-label="Positions">"#);
     for (key, name) in [("top", "Top 25"), ("me", "View my rank")] {
-        let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
-            slug, scope, key, current(key == window), name);
+        link(out, slug, scope, key, key == window, name);
     }
     out.push_str("</nav></div>");
 }
@@ -122,7 +120,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcom
 <div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, row.score, if mine { r#" class="rank-me""# } else { "" },
             medal, row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
         if !player.title.is_empty() {
-            let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(&player.title));
+            let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(player.title));
         }
         let _ = write!(out, r#"Level {}</div><div class="rank-score">Score <strong>{}</strong></div></article>"#,
             player.level, amount(row.score));
@@ -142,7 +140,7 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], recorded: false, title: String::new() });
+            all.push(Summary { level: 7, scores: [7; 18], recorded: false, title: "" });
         }
         (group, all)
     }
@@ -157,7 +155,7 @@ mod tests {
                 accepted: if kind == ACCEPTED { group.created } else { 0 } });
         }
         for i in [4, 5] {
-            all[i].title = "Hidden honor".to_string();
+            all[i].title = "Hidden honor";
             all[i].scores[0] = 99;
         }
         let party = render(&group, 1, &all, "/leaderboard").unwrap();
@@ -179,7 +177,7 @@ mod tests {
     fn bestiary_absence_zero_and_exact_large_totals() {
         let (mut group, mut all) = players(2);
         group.members[1] = "Ash<&>".to_string();
-        all[1].title = "Hero \"<&>'".to_string();
+        all[1].title = "Hero \"<&>'";
         all[0].scores[KILLS] = 0;
         all[1].scores[KILLS] = u64::MAX;
         let path = "/leaderboard/total_kills/party/me";

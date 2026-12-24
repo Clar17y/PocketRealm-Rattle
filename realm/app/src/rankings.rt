@@ -9,7 +9,7 @@ pub struct Summary {
     pub level: u32,
     pub scores: [u64;18],
     pub recorded: bool,
-    pub title: String,
+    pub title: &'static str,
 }
 
 impl Summary {
@@ -22,7 +22,7 @@ impl Summary {
             *value = standings::score(i as u32, level, game.field.character_xp, &skills, bestiary.unwrap_or(0));
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
-            .map(|d| d.honor).unwrap_or("").to_string();
+            .map(|d| d.honor).unwrap_or("");
         Self { level, scores, recorded:bestiary.is_some(), title }
     }
 }
