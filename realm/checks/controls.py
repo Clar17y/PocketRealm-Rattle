@@ -239,6 +239,41 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "badges": (("fresh", "value >= threshold as u64", "threshold as u64 <= value"), {
+        "hide-progress": ("clamp", "{ threshold }", "{ 0 }", "exact reached"),
+        "late-achievement": ("fresh", "value >= threshold as u64", "value > threshold as u64", "exact eligible"),
+        "repeat-unlock": ("fresh", "at == 0 && ", "", "exact eligible once"),
+        "all-events": ("fresh", "subscribed && ", "", "exact eligible"),
+        "prioritize-collected": ("priority", "reward && !claimed", "reward && claimed", "exact pending"),
+        "skip-first-pending": ("prefer", "next < best", "next <= best", "exact first_pending first_missing"),
+        "keep-first-completed": ("prefer", "best == 2 || ", "", "exact last_settled"),
+        "locked-title": ("title_status", "else if at == 0 { 2 }", "else if at == 0 { 0 }", "exact earned"),
+        "cannot-clear": ("title_status", "id == NONE { 0 }", "id == NONE { 1 }", "exact clear"),
+        "claim-locked": ("claim_status", "at == 0 { 1 }", "at == 0 { 0 }", "exact eligible locked"),
+        "claim-again": ("claim_status", "claimed { 2 }", "claimed { 0 }", "exact eligible repeat"),
+        "wrong-title": ("prestige_id", "16 { 153 }", "16 { 154 }", "master hoarder"),
+        "unearned-discovery": ("local", "metric < 14", "metric <= 14", "exact unavailable"),
+        "omit-last-family": ("local", "metric < 55", "metric < 54", "exact"),
+    }),
+    "friends": (("capacity", "mine >= 50", "50 <= mine"), {
+        "allow-zero-account": ("enrolled", "id > 0", "id != 1", "exact"),
+        "exclude-final-account": ("enrolled", "id <= players", "id < players", "exact"),
+        "wrong-self-block": ("address", "if blocking { 9 }", "if blocking { 1 }", "returns-then-actor-target-clause-exact"),
+        "admit-friend-fifty-one": ("capacity", "mine >= 50", "mine > 50", "exact room first"),
+        "skip-recipient-cap": ("capacity", "other >= 50", "other > 50", "exact room"),
+        "skip-pending-cap": ("admission", "outgoing >= 20", "outgoing > 20", "exact free"),
+        "wrong-block-priority": ("admission", "BLOCKED { return 3", "BLOCKED { return 5", "returns-then-kind-eq3-clause-exact returns-then-kind-eq3-clause-blocked"),
+        "accept-own-request": ("authority", "PENDING && receiver", "PENDING && sender", "returns-then-op-eq2-clause-exact returns-then-op-eq2-clause-accept"),
+        "cancel-other-request": ("authority", "PENDING && (sender || receiver)", "PENDING", "returns-then-op-eq3-clause-exact"),
+        "unfriend-pending": ("authority", "ACCEPTED && (sender || receiver)", "PENDING && (sender || receiver)", "returns-then-op-eq4-clause-exact"),
+        "unblock-by-target": ("authority", "BLOCKED && sender", "BLOCKED && receiver", "exact unblock"),
+        "reverse-block": ("block_effect", "if forward { 1 }", "if !forward { 1 }", "preserve reuse"),
+        "allow-opposite-request": ("vacant", "|| !reverse", "|| reverse", "mutual"),
+        "wrong-recipient": ("accepted", "to: row.to", "to: row.from", "identity"),
+        "reset-request-date": ("accepted", "created: row.created", "created: now", "times"),
+        "change-request-id": ("fresh", "id: next", "id: actor", "identity"),
+        "auto-approve": ("fresh", "else { PENDING }", "else { ACCEPTED }", "request"),
+    }),
     "tokens": (("gate", "balance < cost", "cost > balance"), {
         "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
         "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
@@ -496,6 +531,12 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name == "prioritize-collected":
+                return goals, ["returns-clause-pending"]
+            if name == "admit-friend-fifty-one":
+                return goals, ["returns-clause-room"]
+            if name == "reverse-block":
+                return goals, ["returns-clause-preserve"]
             if name in ("miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
             if name == "award-incomplete":
