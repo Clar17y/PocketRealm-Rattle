@@ -50,7 +50,7 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
             // Only new PR13 departures record the Melee level. For older
             // trips the prior bound comes from XP before the trip award.
             let level = if b.level == 0 {
-                let xp = g.hunt.as_ref().map(|h| h.melee.xp).unwrap_or(0);
+                let xp = crate::discipline::total(g, 0);
                 field::level(xp.saturating_sub(b.skill_xp))
             } else { b.level };
             Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form }
