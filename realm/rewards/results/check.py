@@ -70,11 +70,12 @@ EXPECTED = {
 def coverage_table():
     replay = EXPECTED["reward_replay"]
     restart = EXPECTED["reward_restart"]
+    local = sum(replay["local"].values())
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
-        f"| [Reward decisions](reward_replay.json) | {replay['rows']:,} comparisons including "
-        f"{sum(replay['local'].values())} local cases, {replay['negativeControls']} negative controls |",
+        f"| [Native rules](reward_replay.json) | {replay['rows'] - local:,} comparisons with the original, "
+        f"{local} local cases and {replay['negativeControls']} negative controls |",
         f"| [Point budgets](reward_replay.json) | {replay['pointDefinitions']} definitions worth "
         f"{replay['earned']} points, synthetic limit of {replay['limit']} points |",
         f"| [Luck and combat](reward_replay.json) | {replay['boundaryPairs']} Luck boundary pairs and "

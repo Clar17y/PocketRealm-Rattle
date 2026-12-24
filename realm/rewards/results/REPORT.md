@@ -24,13 +24,13 @@ Old combat records store time in milliseconds. If two actions share that time, t
 
 | Recorded check | Coverage |
 |---|---|
-| [Reward decisions](reward_replay.json) | 8,700 comparisons including 219 local cases, 41 negative controls |
+| [Native rules](reward_replay.json) | 8,481 comparisons with the original, 219 local cases and 41 negative controls |
 | [Point budgets](reward_replay.json) | 32 definitions worth 56 points, synthetic limit of 160 points |
 | [Luck and combat](reward_replay.json) | 644 Luck boundary pairs and 52 combat profiles |
 | [Saved campaigns](reward_restart.json) | 4 supplied starts, 18 projected writes and 25 damaged saves |
 | [Earlier character path](arrival_compare.json) | 16 saved snapshots |
 
-The [reference](../../checks/reward-reference.mjs) and [strict comparison](../../checks/reward_replay.mjs) cover 503 credit decisions, 333 allocations, 1,258 health inputs, 1,614 Luck cases and 4,992 combat inputs. The 219 local-only rows are explicit rejection and admission rules. The combat input comparison uses the earlier melee equipment masks. It does not replay every possible template, accessory and journey. The 160-point cases use supplied entitlements.
+The [reference](../../checks/reward-reference.mjs) and [strict comparison](../../checks/reward_replay.mjs) run 503 credit decisions, 333 allocations, 1,258 health inputs, 1,614 Luck cases and 4,992 combat inputs. The 219 local-only rows are explicit rejection and admission rules. The combat input comparison uses the earlier melee equipment masks. It does not replay every possible template, accessory and journey. The 160-point cases use supplied entitlements.
 
 The [independent plans](../../checks/reward-plans.mjs) and [actual HTTP changes](../../checks/reward_restart.py) include a named veteran, a hunter, an expedition and a knockout. They cover competing claims, lost replies, conflicts, recovery, restarts and 25 damaged files. One hunter reached 107 Vitality, while the browser example used 108 Strength. Prior characters retain their earlier payment-free format.
 
@@ -38,15 +38,15 @@ The [independent plans](../../checks/reward-plans.mjs) and [actual HTTP changes]
 
 The native contracts constrain credit and debit arithmetic, valid budgets, invalid inputs, resource bounds and combat helpers. The whole browser interaction, event routing, payment serialization and storage transaction are tested. No single proof establishes that every campaign transition is correct.
 
-Fourteen new deliberate faults were refused. Thirteen had at least one concrete witness. They include removing payment, reusing the earlier Luck cap and offering points without credit. The first diagnostic run exposed the solver's branch-specific goal labels and an exact-boundary rejection without an example. The corrected checks preserve those distinctions. Test development also required explicit combat bounds, a probe proof file and a legal character upgrade instead of changing a private test flag. Simplify reused combat dispatch, the catalogue size and parsed balance fields.
+Fourteen new deliberate faults were refused. Thirteen had at least one concrete witness. They include removing payment, reusing the earlier Luck cap and offering points without credit. The first diagnostic run exposed the solver's branch-specific goal labels and an exact-boundary rejection without an example. The corrected checks preserve those distinctions. Test development also required explicit combat bounds, a probe proof file and a legal character upgrade instead of changing a private test flag. A cleanup pass reused combat dispatch, the catalogue size and parsed balance fields.
 
 ## Measured cost
 
-The final game build took 562.52 seconds and reached 6,708,912 KiB. All 634 tests across 47 targets passed, including 214 application tests. The 2,526,984-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 773 inputs and the three observations above.
+The final game build took 562.52 seconds and reached 6,708,912 KiB. All 634 tests across 47 targets passed, including 214 application tests. The 2,526,984-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 773 inputs and the records of the [rules](reward_replay.json), [campaigns](reward_restart.json) and [earlier path](arrival_compare.json).
 
 We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 40 parts and ran up to 5 at once. They finished in 1,815.57 seconds. Added together, the parts ran for 8,028.86 seconds. The largest process reached 1,659,764 KiB. Together they rejected all 320 deliberate faults across the native game and completed the historical replays with the same executable.
 
-This release follows Achievements. Merging that release changed only guides, reports and their checkers. All 773 inputs still match the manifest, so we publish the measured executable without another build. The [private-group check](../../badges/results/group.py) from that release also ended with the [same four saves](../../badges/results/group.json) here.
+This release follows Achievements. Merging that release changed only guides, reports and their checkers. All 773 inputs still match the manifest, so we publish the measured executable without another build. The [private-group check](../../badges/results/group.py) from that release also ended with the [same four saves](../../badges/results/group.json) on this executable. That run has no checked-in record.
 
 Builds used the existing compiler and action cache and could overlap other compilation. The work included separate rule, service comparison, private game and workload tasks. Build cost excludes design, review and repair time.
 
