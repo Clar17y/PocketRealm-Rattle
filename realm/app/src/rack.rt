@@ -21,7 +21,7 @@ pub fn empty() -> Rack {
     Rack { next: 1, first_craft: 0, items: Vec::new() }
 }
 
-fn gift(kind: u32) -> bool { gifts::award(kind) != 155 }
+pub fn gift(kind: u32) -> bool { gifts::award(kind) != badges::NONE }
 
 fn plain(id: u32, kind: u32, rarity: u32) -> bool {
     (5..=relics::PIECE_COUNT).contains(&kind) || (styles::starter(kind) && rarity == 1)
@@ -124,7 +124,7 @@ impl Rack {
     // for a lost roll, and the first craft and buckler have fixed sources.
     pub fn retired(&self, named: bool, kind: u32, craft: bool, deliveries: &Ledger) -> bool {
         if kind == arrival::BUCKLER {
-            return named && self.next > 1 && !reserved(deliveries, 1)
+            return named && self.next > 1 && !deliveries.reserved(1)
                 && !self.items.iter().any(|item| item.kind == kind);
         }
         let first = if craft { self.first_craft } else { 1 + named as u32 };
@@ -218,17 +218,12 @@ impl Rack {
     }
 }
 
-// A validated rack serial is at most LIMIT - 1, including reserved holes.
-fn reserved(deliveries: &Ledger, serial: u32) -> bool {
-    deliveries.any() && deliveries.since(serial) != deliveries.since(serial + 1)
-}
-
 pub fn validate(g: &Game) -> Outcome<()> {
     let q = &g.rack;
     if q.next == 0 || q.next > LIMIT || q.items.len() >= q.next as usize
         || q.first_craft >= q.next
-        || (g.origin.is_some() && (q.first_craft == 1 || reserved(&g.deliveries, 1)))
-        || (q.first_craft != 0 && reserved(&g.deliveries, q.first_craft))
+        || (g.origin.is_some() && (q.first_craft == 1 || g.deliveries.reserved(1)))
+        || (q.first_craft != 0 && g.deliveries.reserved(q.first_craft))
     { return Err(BAD_SAVE); }
     // Without drops or training weapons, every serial before the first
     // craft (or the whole rack if there was none) must be a delivery.
@@ -261,7 +256,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
             // A fresh delivery can precede training. Wear or a reduced
             // maximum proves the owner has already used the piece.
             if !item.worn && item.maximum == 200 && item.current == 20_000 { continue; }
-        } else if reserved(&g.deliveries, serial) {
+        } else if g.deliveries.reserved(serial) {
             return Err(BAD_SAVE);
         } else if item.code != 0 {
             if item.maximum > trained(g, item.kind, u64::MAX)? { return Err(BAD_SAVE); }

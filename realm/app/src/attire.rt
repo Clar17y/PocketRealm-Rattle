@@ -70,7 +70,7 @@ pub fn validate(
         if code == 0 { continue; }
         let kind = smith::kind(code);
         outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
-        if gifts::award(code) != 155 {
+        if rack::gift(code) {
             if !g.deliveries.active(code, at) { return Err(BAD_SAVE); }
             continue;
         }
