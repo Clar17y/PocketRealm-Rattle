@@ -1,6 +1,6 @@
 from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?
+from native.List use get_elem?, length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌∷◌
 from std.Option use get_or
@@ -85,7 +85,8 @@ abbrev pub target : ℕ → List ℕ → ℕ
 target chosen health =
     let weakest = S.lowest 0 0 0 0 health in
     cond (eqb chosen 0) weakest
-        (cond (ltb 0 (get_or (get_elem? health (chosen - 1)) 0)) chosen weakest)
+        (cond (ltb (length health) chosen) weakest
+            (cond (ltb 0 (get_or (get_elem? health (chosen - 1)) 0)) chosen weakest))
 
 abbrev pub next : ℕ → ℕ
 next seed = (seed * 1664525 + 1013904223) % 4294967296
