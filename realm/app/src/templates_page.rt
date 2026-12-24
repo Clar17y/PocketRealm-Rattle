@@ -157,6 +157,19 @@ fn active_title<'a>(out: &mut String, g: &'a Game) -> &'a [Slot] {
     }
 }
 
+pub fn ambush_plan(out: &mut String, g: &Game) {
+    if let Some(item) = g.templates.get(g.templates.active) {
+        let _ = write!(out, r#"<p>Active template · <a href="/templates/{}">{}</a><br>Each ambush starts at step one. HP, stamina, mana and the potions you pack carry over between fights. Victories can earn XP for multiple skills."#,
+            item.id, escape_html(&item.name));
+        if item.slots.iter().any(|s| locked(g, s)) {
+            out.push_str(r#"<br><b class="rotation-alert">Locked actions use Defend.</b> <a href="/talents">Relearn talents</a>"#);
+        }
+        out.push_str("</p>");
+    } else {
+        out.push_str(r#"<p>Light Attack and Defend · <a href="/templates">Choose a combat template</a></p>"#);
+    }
+}
+
 pub fn hunt_preview(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let slots = active_title(out, g);
     if slots.is_empty() {
@@ -376,7 +389,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     } else {
         out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
     }
-    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a> uses your active template. Travel, exploration and rooms keep the automatic rotation. Training has its own choices.</p>
+    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a> and ambushes during <a href="/explore">exploration</a> and <a href="/map">travel</a> use your active template. Site rooms keep the automatic rotation. Training has its own choices.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
                                      ("mana", "Mana", v.mana, v.max_mana)] {
@@ -518,7 +531,7 @@ mod tests {
         assert_eq!(html.matches("Defend · Free</strong>").count(), 2);
         assert!(html.contains("Not enough stamina for Heavy Attack"));
         assert!(html.contains("Not enough mana for Ward"));
-        assert!(html.contains("automatic rotation"));
+        assert!(html.contains("use your active template. Site rooms keep the automatic rotation"));
     }
 
     #[test]

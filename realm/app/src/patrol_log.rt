@@ -88,17 +88,18 @@ struct Window {
 }
 
 impl Window {
-    fn new(skill: field::Skill, level: u32, at: u64) -> Self {
-        if skill.reset_at > at { return Window { low:0, high:7001, ceiling:u32::MAX }; }
+    fn new(skill: field::Skill, level: u32, at: u64) -> Outcome<Self> {
+        if level == 0 || level > 100 { return Err(BAD_SAVE); }
+        if skill.reset_at > at { return Ok(Window { low:0, high:7001, ceiling:u32::MAX }); }
         // A positive raw grant would have reset an expired window.
         if progression::compute_reset(skill.reset_at, at) != 0 {
-            return Window { low:0, high:0, ceiling:0 };
+            return Ok(Window { low:0, high:0, ceiling:0 });
         }
         // Gains since departure can account for at most the XP above the
         // opening level's threshold. Counters at or above 7000 pay zero.
         let gains = skill.xp.saturating_sub(progression::threshold(level));
         let low = skill.window.saturating_sub(gains).min(7000);
-        Window { low, high:skill.window.min(7000) + 1, ceiling:skill.window }
+        Ok(Window { low, high:skill.window.min(7000) + 1, ceiling:skill.window })
     }
 
     // First counter in [low, high) yielding less than target, or high.
@@ -205,8 +206,8 @@ impl<'a> Replay<'a> {
                 || r.stock != [0;14] || !r.slots.is_empty() { return Err(BAD_SAVE); }
             styles::prepare(&d.stats, d.hp, d.level, d.mask, &d.worn, d.form, false)?;
         }
-        let windows = [Window::new(h.melee,d.level,d.at), Window::new(p.ranged,d.form.ranged,d.at),
-            Window::new(p.magic,d.form.magic,d.at)];
+        let windows = [Window::new(h.melee,d.level,d.at)?, Window::new(p.ranged,d.form.ranged,d.at)?,
+            Window::new(p.magic,d.form.magic,d.at)?];
         Ok(Self { record:r, lane, hp:d.hp, start:d, turns, cursor,
             stamina:FloatCast::cast(r.stamina), mana:FloatCast::cast(r.mana), stock:r.stock,
             windows, skill:0, character:0, lost:0, stopped:false, scenes:Vec::new(),
@@ -446,12 +447,15 @@ mod tests {
 
     #[test]
     fn overlapping_efficiency_constraints_survive_window_reset() {
-        let mut window = Window::new(field::Skill { xp:0, points:0, window:0, reset_at:NOW+1 }, 1, NOW);
+        let fresh = field::Skill { xp:0, points:0, window:0, reset_at:NOW+1 };
+        assert!(Window::new(fresh, 0, NOW).is_err());
+        assert!(Window::new(fresh, 101, NOW).is_err());
+        let mut window = Window::new(fresh, 1, NOW).unwrap();
         window.accept(10,9).unwrap();
         window.accept(10,9).unwrap();
         assert!(window.accept(10,10).is_err());
         assert!(window.accept(0,1).is_err());
-        let mut current = Window::new(field::Skill { xp:10, points:0, window:10, reset_at:NOW }, 1, NOW);
+        let mut current = Window::new(field::Skill { xp:10, points:0, window:10, reset_at:NOW }, 1, NOW).unwrap();
         assert!(current.accept(10,9).is_err());
         current.accept(10,10).unwrap();
         assert!(current.accept(1,1).is_err());

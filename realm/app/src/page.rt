@@ -2,7 +2,7 @@
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, goods as cargo_goods, production, production_page, rack, ruins, templates_page, world};
+use crate::{art, discipline, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -196,7 +196,11 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
     }
     out.push_str("</div>");
     // Preview the route even if payment or recovery currently blocks it.
-    if !in_town(g) { preview(out, g, "Travel ambushes", false); }
+    if in_town(g) {
+        out.push_str(r#"<p>Safe departure · <a href="/templates">Plan for wilderness ambushes</a></p>"#);
+    } else {
+        ambush_preview(out, g, "Travel ambushes");
+    }
     for target in 0..atlas::ZONE_COUNT {
         let Ok(plan) = atlas::plan(pos, target, true, u32::MAX) else { continue };
         let cost = if plan.breadcrumb { "Free return".to_string() } else { format!("{} turns", plan.fare) };
@@ -609,7 +613,7 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
                 out.push_str(r#"<h2>Template saved</h2><p>Try its choices in <a href="/templates">Combat templates</a> or continue to your attributes.</p>"#);
             } else {
                 out.push_str(r#"<h2>Save a combat template</h2>
-<p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. Your first template becomes active on <a href="/hunt">Hunt</a>. You can change the order and add conditions later.</p>"#);
+<p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. Your first template becomes active for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. You can change the order and add conditions later.</p>"#);
             }
         }
         _ => out.push_str(r#"<h2>Attribute points</h2>
@@ -919,7 +923,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     };
     let _ = write!(out, "<p><b>{}</b> · Light Attack · {} level {} · 10 stamina</p>", a.weapon, a.skill, a.level);
     if !g.templates.current().is_empty() {
-        out.push_str(r#"<p>These stats describe your weapon attack. <a href="/hunt">Hunt</a> uses your active template. Talent actions can use a different skill and cost.</p>"#);
+        out.push_str(r#"<p>These stats describe your weapon attack. <a href="/hunt">Hunt</a> and ambushes during exploration and travel use your active template. Talent actions can use a different skill and cost.</p>"#);
     }
     let _ = write!(out, r#"<div class="bonuses"><span>Attack <b>{}</b></span><span>Accuracy <b>{}</b></span><span>Base damage <b>{}–{}</b></span><span>Armor <b>{}</b></span><span>Dodge <b>{}</b></span><span>HP bonus <b>+{}</b></span></div>
 <div class="bonuses"><span>Avoidance <b>{}</b></span><span>Speed <b>{}</b></span></div>
@@ -1634,10 +1638,10 @@ fn skills(out: &mut String, g: &Game) {
         skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s.xp, s.points);
         out.push_str("</a>");
     }
-    out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. Hunt victories split XP across skills using damage and resource costs. Each skill has its own XP and points.</p>"#);
+    out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. In hunts and ambushes, your <a href="/templates">active template</a> can earn XP for multiple skills based on damage and resource costs. Each skill has its own XP and points.</p>"#);
     starter_link(out, g);
     let weapon_label = if g.templates.current().is_empty() { "Hunts and ambushes" }
-        else { "Weapon attacks and ambushes" };
+        else { "Weapon attacks" };
     preview(out, g, weapon_label, false);
     preview(out, g, "Automatic rooms", true);
     for (icon, name, level, skill) in [
@@ -1740,7 +1744,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
-<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>. Automatic combat still uses Light Attack during travel, exploration and rooms. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. Automatic combat still uses Light Attack in site rooms. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
@@ -1868,6 +1872,32 @@ fn potion_list(out: &mut String, counts: &[u32; 14]) {
     out.push_str("</ul>");
 }
 
+fn uses_potions(g: &Game) -> bool {
+    g.templates.current().iter().any(|s| (6..=11).contains(&s.normal) || (6..=11).contains(&s.then))
+}
+
+fn carried_potions(out: &mut String, g: &Game, open: bool) {
+    let stock = crate::direct::stock(g);
+    let mut count = 0u64;
+    for &n in &stock { count += n as u64; }
+    let _ = write!(out, "<details{}><summary>Carried potions · {}</summary>", if open { " open" } else { "" }, amount(count));
+    if count > 0 { potion_list(out, &stock); }
+    out.push_str(r#"<p>Potion actions use the strongest matching potion in your backpack. Stashed items stay in storage. <a href="/recipes/1">Brew potions</a></p>
+<p>With no supply or during Potion Sickness, you try the affordable alternative or Defend. <a href="/storage">Manage supplies</a></p></details>"#);
+}
+
+fn ambush_preview(out: &mut String, g: &Game, activity: &str) {
+    out.push_str(r#"<div class="ambush-plan">"#);
+    if g.templates.current().is_empty() {
+        preview(out, g, activity, false);
+    } else {
+        preview(out, g, &format!("{} · Weapon skill", activity), false);
+    }
+    templates_page::ambush_plan(out, g);
+    if uses_potions(g) { carried_potions(out, g, false); }
+    out.push_str("</div>");
+}
+
 fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     let zone = world::zone(g);
     out.push_str("<section>");
@@ -1877,15 +1907,8 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     out.push_str(r#"<div class="rotations hunt-plan"><div class="panel rotation-active">"#);
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
-    let stock = crate::direct::stock(g);
-    let mut count = 0u64;
-    for &n in &stock { count += n as u64; }
-    let uses_potions = g.templates.current().iter().any(|s| (6..=11).contains(&s.normal) || (6..=11).contains(&s.then));
-    let _ = write!(out, "<details{}><summary>Carried potions · {}</summary>", if uses_potions { " open" } else { "" }, amount(count));
-    if count > 0 { potion_list(out, &stock); }
-    out.push_str(r#"<p>Potion actions use the strongest matching potion in your backpack. Stashed items stay in storage. <a href="/recipes/1">Brew potions</a></p>
-<p>With no supply or during Potion Sickness, you try the affordable alternative or Defend. <a href="/storage">Manage supplies</a></p></details>
-<p>Travel, exploration and rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
+    carried_potions(out, g, uses_potions(g));
+    out.push_str(r#"<p>Your active template applies to Hunt and ambushes during exploration and travel. Site rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -2160,7 +2183,7 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
     let _ = write!(out, r#"<b>{} / {} HP · {} turns available</b> · <a href="/rest">Visit camp</a>
 <p>Offer 100–2,500 turns up front. An ambush can cost you gold or knock you out. If you escape or fall, the journey ends and unused turns are refunded.</p>"#,
         v.hp, v.max_hp, amount(v.turns));
-    preview(out, g, "Ambushes", false);
+    ambush_preview(out, g, "Ambushes");
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -2219,7 +2242,46 @@ fn ambush_result(code: u32) -> &'static str {
     match code { 1 => "Victory", 2 => "Knocked out", 3 => "Wounded escape", _ => "Clean escape" }
 }
 
-fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool) {
+// Inspect only the journal being displayed. The inspector pairs scenes with
+// combat events in order and checks the trip totals against the saved grants.
+fn journey_rewards(out: &mut String, g: &Game, lane: usize, skill: &str, xp: u32,
+                   character: u32) -> Outcome<Vec<patrol_log::Scene>> {
+    if g.patrol.rows[lane].is_none() {
+        combat_rewards(out, skill, xp, character);
+        return Ok(Vec::new());
+    }
+    let scenes = patrol_log::inspect(g, lane)?;
+    let mut paid = [0u32;3];
+    for fight in &scenes {
+        for (total, n) in paid.iter_mut().zip(fight.paid) {
+            *total = total.checked_add(n).ok_or(crate::state::BAD_SAVE)?;
+        }
+    }
+    hunt_rewards(out, &paid, character);
+    Ok(scenes)
+}
+
+fn ambush_details(out: &mut String, fight: &patrol_log::Scene, weapon_skill: &str) {
+    let b = &fight.battle;
+    let character = fight.paid.iter().map(|&n| progression::compute_character(n)).sum::<u32>();
+    hunt_rewards(out, &fight.paid, character);
+    out.push_str("</div>");
+    let result = match b.fight.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" };
+    let _ = write!(out, r#"<details class="ambush"><summary>Combat template · {} · Round history</summary>"#, result);
+    if b.consumed != [0;14] {
+        out.push_str("<h3>Potions consumed</h3>");
+        potion_list(out, &b.consumed);
+    }
+    let name = escape_html(creature(fight.mob).1);
+    out.push_str(r#"<div class="log">"#);
+    for (i, (row, step)) in b.fight.log.iter().zip(&b.steps).enumerate() {
+        hunt_round(out, i + 1, row, step, &name, weapon_skill);
+    }
+    out.push_str("</div></details>");
+}
+
+fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool,
+             replay: Option<&patrol_log::Scene>, skill: &str) {
     let [a, b, c, d, e, f] = event.data;
     let (icon, title) = match event.kind {
         1 => (creature(a).0, "Ambush"),
@@ -2236,6 +2298,7 @@ fn discovery(out: &mut String, event: &Event, j: &Journey, local: bool) {
             let _ = write!(out, "<p>{} · {}{}<br>{} · {} round{} · {} HP left</p>",
                 creature(a).1, variant(b), if c == 1 { " · Elite" } else { "" },
                 ambush_result(d), e, if e == 1 { "" } else { "s" }, f);
+            if let Some(fight) = replay { ambush_details(out, fight, skill); }
         }
         2 => {
             if !local {
@@ -2288,7 +2351,8 @@ fn rolled_items(out: &mut String, items: &[(u32, u32)]) {
     }
 }
 
-fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event) {
+fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event,
+              replay: Option<&patrol_log::Scene>, skill: &str) {
     use crate::world::Event as E;
     let (turn, icon, title, detail) = match *event {
         E::Combat(turn, mob, prefix, elite, result, rounds, hp) => {
@@ -2327,8 +2391,10 @@ fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event) {
             (turn, icon, "Boss signs", format!("{} · Local sighting only.", escape_html(name)))
         }
     };
-    let _ = write!(out, r#"<li><img alt="" src="/{}.webp"><div><small>Turn {}</small><h3>{}</h3><p>{}</p></div></li>"#,
+    let _ = write!(out, r#"<li><img alt="" src="/{}.webp"><div><small>Turn {}</small><h3>{}</h3><p>{}</p>"#,
         icon, turn, title, detail);
+    if let Some(fight) = replay { ambush_details(out, fight, skill); }
+    out.push_str("</div></li>");
 }
 
 fn combat_rewards(out: &mut String, skill: &str, xp: u32, character_xp: u32) {
@@ -2336,8 +2402,8 @@ fn combat_rewards(out: &mut String, skill: &str, xp: u32, character_xp: u32) {
         amount(xp as u64), skill, amount(character_xp as u64));
 }
 
-fn trip_log(out: &mut String, g: &Game, trip: &world::Trip) {
-    let travel = trip.tier == 0;
+fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outcome<()> {
+    let travel = lane == patrol::TRAVEL;
     let abort = trip.events.iter().find_map(|event| match *event {
         world::Event::Combat(_, _, _, _, code, _, _) if code != 1 => Some(code),
         _ => None,
@@ -2376,7 +2442,7 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip) {
     if trip.revealed != 0 {
         let _ = write!(out, r#"<p>New paths · <a href="/map">{}</a></p>"#, zone_names(trip.revealed));
     }
-    combat_rewards(out, a.skill, trip.skill_xp, trip.character_xp);
+    let scenes = journey_rewards(out, g, lane, a.skill, trip.skill_xp, trip.character_xp)?;
     rolled_drops(out, &trip.drops);
     out.push_str(r#"</div><div class="continue">"#);
     if g.hero.recovery > 0 {
@@ -2391,26 +2457,31 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip) {
     if !trip.events.is_empty() {
         out.push_str(if travel { "<h2>Along the route</h2>" } else { "<h2>Journey log</h2>" });
         out.push_str(r#"<ol class="discoveries">"#);
-        for event in &trip.events { trip_event(out, g, trip.from, event); }
+        let mut fights = scenes.iter();
+        for event in &trip.events {
+            let replay = if matches!(event, world::Event::Combat(..)) { fights.next() } else { None };
+            trip_event(out, g, trip.from, event, replay, a.skill);
+        }
         out.push_str("</ol>");
     } else if trip.spent > 0 {
         out.push_str("<p>No encounters or discoveries this time.</p>");
     }
     out.push_str("</section>");
+    Ok(())
 }
 
-fn travel_log(out: &mut String, g: &Game) {
+fn travel_log(out: &mut String, g: &Game) -> Outcome<()> {
     if let Some(trip) = g.world.as_ref().and_then(|w| w.trip.as_ref()) {
-        trip_log(out, g, trip);
+        trip_log(out, g, trip, patrol::TRAVEL)?;
     } else {
         out.push_str(r#"<section class="panel content"><h1>Travel log</h1><p>No recorded trips yet. The travel log begins when you venture beyond Forest Edge.</p><a class="primary" href="/map">World map</a></section>"#);
     }
+    Ok(())
 }
 
-fn journey(out: &mut String, g: &Game) {
+fn journey(out: &mut String, g: &Game) -> Outcome<()> {
     if let Some(trip) = g.world.as_ref().filter(|w| w.recent & 1 != 0).and_then(|w| w.journey.as_ref()) {
-        trip_log(out, g, trip);
-        return;
+        return trip_log(out, g, trip, patrol::WORLD);
     }
     out.push_str(r#"<section class="panel content"><small>Forest Edge · Last journey</small>"#);
     let j = match g.journey.as_ref().filter(|j| g.origin.is_none() || j.last.at != 0) {
@@ -2418,7 +2489,7 @@ fn journey(out: &mut String, g: &Game) {
         None => {
             out.push_str(r#"<h1>No journeys yet</h1><p>Explore Forest Edge to record your first discoveries.</p>
 <a class="primary" href="/explore">Plan a journey</a></section>"#);
-            return;
+            return Ok(());
         }
     };
     let r = &j.last;
@@ -2447,7 +2518,7 @@ fn journey(out: &mut String, g: &Game) {
     if r.level != 0 {
         let _ = write!(out, "<p>At departure · {} · {} level {}</p>", a.weapon, a.skill, a.level);
     }
-    combat_rewards(out, a.skill, r.skill_xp, r.character_xp);
+    let scenes = journey_rewards(out, g, patrol::FOREST, a.skill, r.skill_xp, r.character_xp)?;
     let ambush_loot = r.drops.iter().any(|n| *n != 0);
     if ambush_loot {
         out.push_str("<h3>Ambush loot rolled</h3>");
@@ -2469,10 +2540,15 @@ fn journey(out: &mut String, g: &Game) {
         out.push_str("<p>The forest was quiet. No encounters or discoveries this time.</p>");
     } else {
         out.push_str(r#"<ol class="discoveries">"#);
-        for event in &r.events { discovery(out, event, j, world::current(g, 1)); }
+        let mut fights = scenes.iter();
+        for event in &r.events {
+            let replay = if event.kind == 1 { fights.next() } else { None };
+            discovery(out, event, j, world::current(g, 1), replay, a.skill);
+        }
         out.push_str("</ol>");
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 fn overflow_hint(out: &mut String) {
@@ -3073,7 +3149,10 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
             if in_town(g) { town(&mut out, g, &v, blocked); } else { wilderness(&mut out, g, &v, time, &space)?; }
         }
         "/map" => world_map(&mut out, g, &v, blocked),
-        "/travel-log" => travel_log(&mut out, g),
+        // Historical replay needs the original discovery and XP window dates.
+        // The projected ages used by previews can be shorter after long gaps.
+        "/travel-log" => travel_log(&mut out, saved)?,
+        "/journey" => journey(&mut out, saved)?,
         "/inventory" => inventory(&mut out, g, &v, &shop, space.slots),
         "/equipment" => equipment(&mut out, g, &v, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
@@ -3090,7 +3169,6 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
         "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
         "/room-log" => room_log(&mut out, g)?,
-        "/journey" => journey(&mut out, g),
         "/encounter" => encounter(&mut out, g)?,
         _ if template_path(path) => crate::templates_page::render(&mut out, g, &v, path, time)?,
         _ => talent_page(&mut out, g, &v, tree.ok_or("NOT_FOUND")?)?,
@@ -3189,7 +3267,7 @@ mod tests {
     use crate::cargo;
     use crate::journey::{Den, Journey, Report};
     use crate::playbook::Edit;
-    use crate::{goods, world};
+    use crate::{goods, patrol, world};
     use rotations::plain;
 
     const NOW: u64 = 1_700_000_000_000;
@@ -3982,7 +4060,7 @@ mod tests {
         let (created, _) = learned.change(2, Action::Template(new), NOW).unwrap();
         let (ready, _) = created.change(3, Action::Template(Edit::Add(1, plain(1))), NOW).unwrap();
         let skills = render(&ready, "/skills", NOW, None).unwrap();
-        assert!(skills.contains("Weapon attacks and ambushes") && !skills.contains("Hunts and ambushes"));
+        assert!(skills.contains("Weapon attacks · <b>") && skills.contains("earn XP for multiple skills"));
         let page = crate::characters::scoped(render(&ready, "/hunt", NOW, None).unwrap(), Some("Rowan_01"));
         assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
         assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
@@ -4102,6 +4180,129 @@ mod tests {
         assert!(sales.contains("Cannot be equipped") && !sales.contains("/play/equip"));
         assert!(render(&g, "/training", NOW, None).unwrap().contains("/play/train"));
         assert!(!render(&g, "/hunt", NOW, None).unwrap().contains("/play/fight"));
+    }
+
+    fn change(g: &Game, action: Action) -> Game {
+        g.change(g.version, action, NOW).unwrap().0
+    }
+
+    #[test]
+    fn named_ambush_plans_link_to_the_escaped_rotation_even_when_blocked() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        assert!(render(&g, "/explore", NOW, None).unwrap().contains(r#"href="/templates">Choose a combat template"#));
+        let learned = change(&g, Action::Talent(36));
+        let active = change(&learned, Action::Template(Edit::New("Ember <&>".to_string(), plain(34))));
+        let ready = change(&active, Action::Template(Edit::Add(1, plain(7))));
+        let mut reset = change(&ready, Action::Respec);
+        reset.hero.turns = 0;
+        for path in ["/", "/map", "/explore"] {
+            let html = crate::characters::scoped(render(&reset, path, NOW, None).unwrap(), Some("Rowan_01"));
+            assert!(html.contains(r#"href="/c/Rowan_01/templates/1">Ember &lt;&amp;&gt;</a>"#));
+            assert!(html.contains("Locked actions use Defend") && html.contains("Carried potions"));
+            assert!(!html.contains("/play/explore"));
+        }
+    }
+
+    // Synthetic veteran and fixed schedules shared with the patrol replay cases.
+    fn veteran(seed: u32) -> Game {
+        let mut g = legacy();
+        g.hero.turns = 60_000;
+        g.hero.stamina = 100;
+        g.hero.mana = 50;
+        let mut g = change(&g, Action::Travel(1));
+        let mut hunt = crate::hunt::Hunt::new(NOW);
+        hunt.melee.xp = progression::threshold(20);
+        g.hunt = Some(hunt);
+        g.hero.melee = 20;
+        g.field.seed = seed;
+        g
+    }
+
+    #[test]
+    fn journey_shows_one_drink_then_the_actual_fallback_after_restart() {
+        let mut g = change(&veteran(2), Action::Talent(18));
+        g.shop = Some(workshop::new_shop(NOW));
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        g.bag.stored[9] = 2;
+        let g = change(&g, Action::Template(Edit::New("Road".to_string(), plain(7))));
+        let slots = vec![plain(7), plain(23), plain(1), plain(1), plain(1)];
+        let ready = change(&g, Action::Template(Edit::Set(1, slots)));
+        let trip = change(&change(&ready, Action::Respec), Action::Explore(100,1));
+        let edited = change(&trip, Action::Template(Edit::Set(1, vec![plain(2)])));
+        let mut loaded = Game::decode(&edited.encode(), NOW).unwrap();
+        let html = render(&loaded, "/journey", NOW + 32_000_000_000, None).unwrap();
+        assert_eq!(html.matches(r#"<details class="ambush">"#).count(), 2);
+        assert_eq!(html.matches("Consumed 1 × Minor Stamina Potion").count(), 1);
+        let (first, second) = html.split_once("<small>Turn 91</small>").unwrap();
+        assert!(first.contains("Round 1 · Use Stamina Potion") && first.contains("Talent locked · Intended Aimed Shot"));
+        assert!(second.contains("Potion unavailable · Intended Use Stamina Potion") && !second.contains("Potions consumed"));
+        assert!(!html.contains("Road") && !html.contains("Round 1 · Heavy Attack"));
+        loaded.patrol.rows[patrol::FOREST].as_mut().unwrap().fights.truncate(1);
+        assert_eq!(render(&loaded, "/journey", NOW, None), Err(crate::state::BAD_SAVE));
+    }
+
+    #[test]
+    fn journey_uses_actual_split_awards_after_a_reset() {
+        let mut g = legacy();
+        g.hero.turns = 60_000;
+        let mut g = change(&g, Action::Travel(1));
+        g.field.skills[0].xp = progression::threshold(6);
+        let g = change(&change(&g, Action::Talent(18)), Action::Talent(36));
+        let g = change(&g, Action::Template(Edit::New("Trail".to_string(), plain(34))));
+        let mut ready = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
+        ready.field.seed = 63;
+        ready.hero.stamina = 100;
+        ready.hero.mana = 50;
+        let trip = change(&ready, Action::Explore(100,1));
+        let reset = change(&trip, Action::Respec);
+        let claimed = change(&reset, Action::Starter(1));
+        let armed = change(&claimed, Action::Equip(crate::discipline::owned(&claimed).unwrap()));
+        let html = render(&armed, "/journey", NOW, None).unwrap();
+        let paid = trip.patrol.rows[patrol::FOREST].as_ref().unwrap().fights[0].paid;
+        assert!(paid[1] > 0 && paid[2] > 0);
+        let mixed = format!("+{} Ranged XP · +{} Magic XP", paid[1], paid[2]);
+        let (summary, events) = html.split_once("<h2>Journey log</h2>").unwrap();
+        assert!(summary.contains("At departure · Unarmed · Melee level 1"));
+        assert!(summary.contains(&mixed) && events.contains(&mixed));
+        assert!(events.contains("Round 1 · Fire Bolt") && events.contains("Round 2 · Aimed Shot"));
+        assert!(!events.contains("Talent locked"));
+    }
+
+    #[test]
+    fn interrupted_journey_distinguishes_a_draw_from_the_escape() {
+        let mut g = change(&veteran(26), Action::Template(Edit::New("Hold".to_string(), plain(3))));
+        g.field.gold = 1000;
+        let mut trip = change(&g, Action::Explore(100,1));
+        let lost = trip.journey.as_ref().unwrap().last.lost;
+        trip.field.gold = 0;
+        let html = render(&trip, "/journey", NOW, None).unwrap();
+        assert!(html.contains(&format!("34 turns refunded · Lost {} gold", super::amount(lost as u64))));
+        assert!(html.contains("Draw · Round history") && html.contains("No skill XP · +0 character XP"));
+    }
+
+    #[test]
+    fn world_exploration_and_travel_show_only_their_own_ambushes() {
+        let ready = change(&veteran(0), Action::Template(Edit::New("Road".to_string(), plain(1))));
+        let mut g = change(&ready, Action::Explore(100,1));
+        assert!(!render(&g, "/journey", NOW, None).unwrap().contains("Round history"));
+        // Synthetic unlocked crossing. Seed five avoids all travel encounters.
+        let j = g.journey.as_mut().unwrap();
+        j.last.before = 12_000;
+        j.last.prior_exits = 1;
+        j.exits = 1;
+        j.progress = 12_000;
+        g.field.seed = 5;
+        let mut away = change(&g, Action::Travel(2));
+        away.field.seed = 1;
+        let explored = change(&away, Action::Explore(100,1));
+        let world = render(&explored, "/journey", NOW, None).unwrap();
+        assert!(world.contains("Deep Forest · Last journey") && world.contains("Round 1 · Normal Attack"));
+        assert!(!render(&explored, "/travel-log", NOW, None).unwrap().contains("Round history"));
+        g.field.seed = 1;
+        let moved = change(&g, Action::Travel(2));
+        let travel = render(&moved, "/travel-log", NOW, None).unwrap();
+        assert!(travel.contains("<small>Turn 9</small>") && travel.contains("Round 1 · Normal Attack"));
+        assert!(!render(&moved, "/journey", NOW, None).unwrap().contains("Round history"));
     }
 
     #[test]

@@ -256,7 +256,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .scout label {flex:1 1 8rem; margin:0 0 4px; min-width:0}
 .scout input[type=number] {max-width:none}
 .scout button {margin-right:0}
-.borders,.discoveries li {border-top:1px solid var(--edge); padding-top:16px}
+.borders,.discoveries>li {border-top:1px solid var(--edge); padding-top:16px}
 .borders {margin-top:20px}
 .borders p {margin-bottom:0}
 .sites,.site {margin-top:18px}
@@ -489,10 +489,15 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .opponents {padding-left:2rem; margin:0 0 18px; font-variant-numeric:tabular-nums}
 .opponents b {color:var(--ink)}
 .discoveries {list-style:none; padding:0; margin-bottom:0}
-.discoveries li {display:grid; grid-template-columns:50px minmax(0,1fr); gap:14px; margin-top:16px}
-.discoveries li>img {width:100%; image-rendering:pixelated}
+.discoveries>li {display:grid; grid-template-columns:50px minmax(0,1fr); gap:14px; margin-top:16px}
+.discoveries>li>img {width:100%; image-rendering:pixelated}
 .discoveries h3 {margin:4px 0}
 .discoveries p {font-size:.92rem; margin:4px 0 0}
+.discoveries .notice {margin:8px 0 0; padding:6px 10px; font-size:.9rem; width:fit-content}
+.ambush-plan {margin:10px 0 16px}
+.ambush-plan p {margin:5px 0}
+.ambush-plan summary,.ambush>summary {cursor:pointer; color:var(--accent); padding:11px 0}
+.ambush .log {margin:0}
 /* Combat templates share the game's form controls and pool icons. */
 .rotations {display:grid; grid-template-columns:minmax(0,1fr); gap:16px}
 .rotations .panel {padding:clamp(16px,3vw,24px)}
@@ -525,7 +530,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
   color:var(--accent); border:1px solid #846635; border-radius:50%; background:var(--panel);
 }
 .rotation-pick {display:block; padding-top:3px; color:#ffe3a1; font-size:1.05rem}
-.rotations .rotation-alert,.rotations .abandon summary {color:#ffb598}
+.rotations .rotation-alert,.rotations .abandon summary,.ambush-plan .rotation-alert {color:#ffb598}
 .rotation-tools {margin-top:6px; gap:4px 10px; font-size:.9rem}
 .rotation-tools a {padding:10px 0}
 .rotation-tools .abandon {margin:0; border:0}
@@ -592,7 +597,7 @@ footer span {color:var(--accent); margin:0 7px}
   .site button {width:100%; margin-right:0; padding:13px 10px}
   .scout form {gap:10px}
   .scout label {font-size:1rem}
-  .discoveries li {grid-template-columns:38px minmax(0,1fr); gap:10px}
+  .discoveries>li {grid-template-columns:38px minmax(0,1fr); gap:10px}
   .ledger {padding:18px}
   .entry>img {width:44px}
   .detail {flex-basis:calc(100% - 56px)}
