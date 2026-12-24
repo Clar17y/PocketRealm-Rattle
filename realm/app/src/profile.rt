@@ -336,7 +336,7 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let Some(b) = row else { continue };
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
-        let geared = b.form.broken == 148 || b.worn.iter().any(|&code| forge::forged(code) || gifts::award(code) != 155)
+        let geared = b.form.broken == 148 || b.worn.iter().any(|&code| forge::forged(code) || crate::rack::gift(code))
             || (g.rack.first_craft != 0 && (b.form.broken != 0 || b.worn.iter().any(|&code| code > wardrobe::COUNT)));
         if !direct && trips[index].is_none() && !geared { continue; }
         let mut before = totals;

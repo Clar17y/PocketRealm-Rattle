@@ -37,6 +37,10 @@ impl Ledger {
         self.rows.iter().filter(|d| d.serial >= first && d.removed != 0).count() as u32
     }
 
+    pub fn reserved(&self, serial: u32) -> bool {
+        self.rows.iter().any(|d| d.serial == serial)
+    }
+
     pub fn owns(&self, kind: u32, serial: u32) -> bool {
         self.rows.iter().any(|d| d.serial == serial && d.removed == 0 && gifts::kind(d.id) == kind)
     }
@@ -102,15 +106,12 @@ impl Ledger {
             events.push((d.rev, d.at));
             if d.removed != 0 { events.push((d.removed, d.until)); }
             let item = d.item();
-            let live = g.rack.items.binary_search_by_key(&item, |v| v.id).is_ok();
-            if live != (d.removed == 0) || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
-            if !live {
-                // Other suffixes in this thousand-wide block share the same serial.
-                let start = item - item % 1000;
-                if g.rack.items.iter().any(|v| v.id > start && v.id < start + 1000) {
-                    return Err(BAD_SAVE);
-                }
-            }
+            // The validated rack is strictly ordered by serial. Ignore the
+            // suffix for lookup so even a different item cannot reuse it.
+            let actual = g.rack.items.binary_search_by_key(&(item / 1000), |v| v.id / 1000)
+                .ok().map(|i| g.rack.items[i].id);
+            let expected = if d.removed == 0 { Some(item) } else { None };
+            if actual != expected || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
         }
         events.sort_by_key(|e| e.0);
         let mut last = (0, 0);
