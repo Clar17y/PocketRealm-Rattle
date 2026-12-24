@@ -1,0 +1,40 @@
+#![dialect(Rust)]
+
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+const BAD: &str = "INVALID_REQUEST";
+
+// The original game supplies the seed rows. Join the local recipe to its
+// equipment before rolling, then read the item exactly as a save would.
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut values = [0u32; 5];
+    let mut fields = line.split('\t');
+    for v in &mut values {
+        *v = fields.next().ok_or(BAD)?.parse().map_err(|_| BAD)?;
+    }
+    let [id, level, luck, champion, seed] = values;
+    if champion > 1 || fields.next().is_some() { return Err(BAD); }
+    let recipe = artisan::recipe(id).ok_or(BAD)?;
+    if recipe.equipment == 0 { return Err(BAD); }
+    let item = smith::roll(recipe.equipment, level, recipe.required, luck, champion == 1, seed)?;
+    let detail = smith::decode(item.code).ok_or("INVALID_ROLL")?;
+    if detail.kind != recipe.equipment || detail.rarity != item.rarity { return Err("INCONSISTENT_ROLL"); }
+    let mut result = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}", detail.kind, detail.rarity,
+        item.maximum, item.next, item.draws, item.code);
+    for (key, value) in detail.picks {
+        let _ = write!(result, "\t{}\t{}", key, value);
+    }
+    Ok(result)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

@@ -44,6 +44,22 @@ pub fn repair(maximum: u32, rarity: u32, word: u32) -> u32
     maximum.saturating_sub(kit::decay(6 - rarity, word))
 }
 
+/// The caller checks the original bonus and repair history before paying.
+#[total]
+pub fn crafted_repair(maximum: u32, rarity: u32, word: u32) -> u32
+    ensures smaller { 0 < maximum → result < maximum }
+    ensures valid {
+        (0 < maximum) × (maximum ≤ 290) × (1 ≤ rarity) × (rarity ≤ 5)
+            → result ≡ maximum - K.decay (6 - rarity) word
+    }
+    ensures bound { result ≤ 289 }
+    ensures destroyed { maximum ≡ 1 → result ≡ 0 }
+    ensures excess { 290 < maximum → result ≡ 0 }
+{
+    if maximum == 0 || maximum > 290 || rarity == 0 || rarity > 5 { return 0; }
+    maximum.saturating_sub(kit::decay(6 - rarity, word))
+}
+
 /// Use landed player hits for weapons and landed enemy hits for armor.
 #[total]
 pub fn wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> kit::Wear
@@ -58,6 +74,21 @@ pub fn wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> kit::Wear
     }
 {
     kit::wear_extended(current, maximum, hits, enhanced)
+}
+
+#[total]
+pub fn crafted_wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> kit::Wear
+    ensures bound { result.remaining ≤ current }
+    ensures crossing { result.broken ≡ true ↔ ((0 < current) × (result.remaining ≡ 0)) }
+    ensures functional { result.warning ≡ true → 0 < result.remaining }
+    ensures idle { hits ≡ 0 → (result.remaining ≡ current) × (result.warning ≡ false) }
+    ensures applied {
+        (0 < maximum) × (maximum ≤ 290) × (current ≤ maximum * 100) × (0 < hits) × (hits ≤ 500)
+            → (result.remaining ≡ K.remaining current (K.loss hits enhanced))
+            × (result.warning ≡ K.warning current result.remaining maximum)
+    }
+{
+    kit::wear_crafted(current, maximum, hits, enhanced)
 }
 
 #[total]
@@ -86,12 +117,50 @@ pub fn price(kind: u32, rarity: u32, current: u32, maximum: u32) -> u32
     ensures excess { 200 < maximum → result ≡ 0 }
     ensures invalid { maximum * 100 < current → result ≡ 0 }
 {
-    if rarity == 0 || rarity > 5 || maximum > 200 || current > maximum * 100 { return 0; }
+    if maximum > 200 { return 0; }
+    catalog_price(kind, rarity, current, maximum, false)
+}
+
+/// Includes reduced maxima after repairs. Only backpacks have no durability.
+#[total]
+pub fn crafted_price(kind: u32, rarity: u32, current: u32, maximum: u32) -> u32
+    ensures bound { result ≤ 1200 }
+    ensures absent { kind ≡ 0 → result ≡ 0 }
+    ensures outside { 162 < kind → result ≡ 0 }
+    ensures excess { 290 < maximum → result ≡ 0 }
+    ensures invalid { maximum * 100 < current → result ≡ 0 }
+{
+    catalog_price(kind, rarity, current, maximum, true)
+}
+
+// Compare whole maxima against the rational ceiling without rounding up.
+#[total]
+fn admits(base: u32, maximum: u32, crafted: bool) -> bool
+    ensures pack { base ≡ 0 → (result ≡ true ↔ maximum ≡ 0) }
+    ensures ordinary {
+        crafted ≡ false → 0 < base → (result ≡ true ↔ ((0 < maximum) × (maximum ≤ base)))
+    }
+    ensures boosted {
+        crafted ≡ true → 0 < base → (result ≡ true ↔ ((0 < maximum) × (maximum * 100 ≤ base * 145)))
+    }
+{
+    if base == 0 { return maximum == 0; }
+    if maximum == 0 { return false; }
+    if crafted { (maximum as u64) * 100 <= (base as u64) * 145 } else { maximum <= base }
+}
+
+#[total]
+fn catalog_price(kind: u32, rarity: u32, current: u32, maximum: u32, crafted: bool) -> u32
+    ensures bound { result ≤ 1200 }
+    ensures absent { kind ≡ 0 → result ≡ 0 }
+    ensures outside { 162 < kind → result ≡ 0 }
+    ensures excess { 290 < maximum → result ≡ 0 }
+    ensures invalid { maximum * 100 < current → result ≡ 0 }
+{
+    if rarity == 0 || rarity > 5 || maximum > 290 || current > maximum * 100 { return 0; }
     match wardrobe::piece(kind) {
         Some(p) => {
-            if p.price == 0 || p.price > 75 || maximum > p.durability
-                || (maximum == 0 && p.durability != 0)
-            {
+            if p.price == 0 || p.price > 75 || !admits(p.durability, maximum, crafted) {
                 return 0;
             }
             quote(p.price, rarity, current, maximum)

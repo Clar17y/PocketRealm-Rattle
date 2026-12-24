@@ -12,7 +12,7 @@ fn base_player(now: u64) -> Player {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 1_000,
         carry: 0,
@@ -76,7 +76,7 @@ fn independent_pool_clocks_and_timestamp_granularity() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 25,
@@ -129,7 +129,7 @@ fn combined_rest_passive_plus_active_and_coupled_max_cost() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 50,
         carry: 17,
@@ -170,7 +170,7 @@ fn combined_rest_partial_healing_and_one_pool_driving_cost() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -208,7 +208,7 @@ fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 20,
         carry: 55,
@@ -260,7 +260,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -285,7 +285,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -328,7 +328,7 @@ fn clock_bounds_and_reversals_on_every_timestamp() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 0,
         carry: 0,
@@ -398,7 +398,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 90,
@@ -443,7 +443,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 95_039,
         carry: 0,
@@ -480,7 +480,7 @@ fn excess_grant_clamping_without_write_and_carry_on_spend() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 86_400,
         carry: 37,
@@ -590,7 +590,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 3,
         carry: 45,
@@ -626,7 +626,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: CHAMPION_CAP,
         carry: 12,
@@ -668,7 +668,7 @@ fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() 
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 124,
         carry: 50,
@@ -735,7 +735,7 @@ fn repeated_back_to_back_writes_and_reads_sequence() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false, original_start: false,
+        health_bonus: 0, expanded_gear: false, crafted_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 200,
         carry: 0,
@@ -1147,4 +1147,73 @@ fn expanded_hp_preserves_legacy_limits_and_clamps_after_gear_loss() {
     assert!(view(&Player { hp:653, ..high }, now).is_err());
     let stripped = view(&Player { health_bonus:0, ..high }, now).unwrap();
     assert_eq!((stripped.hp, stripped.max_hp), (620, 620));
+}
+
+#[test]
+fn craft_history_preserves_the_start_profile_and_requires_expanded_gear() {
+    let now = 1_700_000_000_000;
+    for (original_start, vitality, cap) in [(true, 0, 228), (false, 5, 253), (false, 104, 748)] {
+        let p = Player {
+            original_start, vitality, expanded_gear: true, crafted_gear: true,
+            health_bonus: 128, hp: cap, ..base_player(now)
+        };
+        let full = view(&p, now).unwrap();
+        assert_eq!((full.hp, full.max_hp), (cap, cap));
+        for bad in [
+            Player { hp: cap + 1, health_bonus: 0, ..p },
+            Player { hp: 1, health_bonus: 129, ..p },
+            Player { hp: 1, original_start: false, vitality: 4, ..p },
+            Player { vitality: 105, ..p },
+            Player { expanded_gear: false, health_bonus: 0, ..p },
+            Player { expanded_gear: false, hp: 1, health_bonus: 33, ..p },
+            Player { crafted_gear: false, health_bonus: 0, ..p },
+            Player { crafted_gear: false, hp: 1, health_bonus: 33, ..p },
+        ] {
+            assert_eq!(view(&bad, now), Err("INVALID_STATE"));
+        }
+    }
+    let starter = Player { crafted_gear: true, health_bonus: 5, hp: 130, ..base_player(now) };
+    assert_eq!(view(&starter, now).unwrap().hp, 130);
+    assert_eq!(view(&Player { health_bonus: 6, ..starter }, now), Err("INVALID_STATE"));
+}
+
+#[test]
+fn crafted_health_tracks_the_existing_clock_and_keeps_surplus_until_rest() {
+    let now = 1_700_000_000_000;
+    let p = Player {
+        vitality: 104, expanded_gear: true, crafted_gear: true, health_bonus: 128, hp: 725,
+        stamina: MAX_STAMINA, mana: MAX_MANA, ..base_player(now)
+    };
+    assert_eq!(view(&p, now + 219).unwrap().hp, 725);
+    assert_eq!(view(&p, now + 220).unwrap().hp, 726);
+    let full = act(&p, now + 220, ACT_REST, 1).unwrap();
+    assert_eq!((full.spent, full.player.hp, full.player.hp_at), (1, 748, now + 220));
+    let lost = Player { health_bonus: 0, stamina: 100, ..full.player };
+    let paid = charge(&lost, now + 221, 1).unwrap().player;
+    assert_eq!((paid.hp, paid.hp_at), (748, now + 220));
+    assert_eq!(view(&paid, now + 221).unwrap().hp, 620);
+    assert_eq!(view(&Player { health_bonus: 128, ..paid }, now + 221).unwrap().hp, 748);
+    let rested = act(&paid, now + 221, ACT_REST, 1).unwrap().player;
+    assert_eq!((rested.hp, rested.hp_at), (620, now + 221));
+    assert_eq!(view(&Player { health_bonus: 128, ..rested }, now + 221).unwrap().hp, 620);
+    assert_eq!(view(&rested, now + 220), Err("CLOCK_RANGE"));
+}
+
+#[test]
+fn crafted_knockout_charges_the_saved_price_and_exits_at_the_live_quarter() {
+    let now = 1_700_000_000_000;
+    let p = Player {
+        vitality: 104, expanded_gear: true, crafted_gear: true, health_bonus: 128,
+        turns: 748, ..base_player(now)
+    };
+    let price = hp_info(&p, now).unwrap().recovery_cost;
+    assert_eq!(price, 748);
+    for (health_bonus, exit) in [(128, 187), (0, 155)] {
+        let ko = Player { hp: 0, hp_at: now - 60_000, recovery: price, health_bonus, ..p };
+        assert_eq!(view(&ko, now).unwrap().hp, 0);
+        assert_eq!(act(&ko, now, ACT_REST, 1), Err("IS_RECOVERING"));
+        assert_eq!(act(&Player { turns: 747, ..ko }, now, ACT_RECOVER, 0), Err("INSUFFICIENT_TURNS"));
+        let paid = act(&ko, now, ACT_RECOVER, 0).unwrap();
+        assert_eq!(paid.player, Player { hp: exit, turns: 0, hp_at: now, recovery: 0, ..ko });
+    }
 }

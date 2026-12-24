@@ -1,0 +1,168 @@
+#![dialect(Rust)]
+
+use super::{Details, Roll, bases, category, decode, fp, kind, roll};
+
+#[test]
+fn discarded_pick_and_adjacent_rolls() {
+    // Wooden Sword at the exact recipe level. The rare roll throws away
+    // 11% crit damage. The next craft must start after both retained pairs.
+    let rare = roll(37, 1, 1, 0, false, 1975).unwrap();
+    assert_eq!(rare, Roll {
+        code: 0x00a4_7125, rarity: 3, maximum: 70, next: 2_756_787_808, draws: 7,
+    });
+    assert_eq!(decode(rare.code).unwrap().picks, [(7, 1), (10, 4), (0, 0)]);
+    assert_eq!(roll(37, 1, 1, 0, false, rare.next), Ok(Roll {
+        code: 0x8125, rarity: 2, maximum: 70, next: 1_037_667_811, draws: 5,
+    }));
+    // The same first draw sits between the ordinary and Champion thresholds.
+    assert_eq!(roll(37, 1, 1, 0, false, 2101), Ok(Roll {
+        code: 0xff25, rarity: 1, maximum: 70, next: 216_103_952, draws: 1,
+    }));
+    assert_eq!(roll(37, 1, 1, 0, true, 2101), Ok(Roll {
+        code: 0xb725, rarity: 2, maximum: 70, next: 2_704_476_228, draws: 5,
+    }));
+    assert_eq!(roll(37, 1, 1, 1_000_000, true, u32::MAX), Ok(Roll {
+        code: 0x7125, rarity: 2, maximum: 70, next: 3_082_116_262, draws: 5,
+    }));
+}
+
+#[test]
+fn all_slots_and_both_positive_offensive_bases() {
+    // Same epic stream, different eligibility and magnitudes. Wraith Bow
+    // (kind 30) has both magic and ranged power in the filtered pool.
+    for (id, required, code) in [
+        (1, 1, 0x71a4_1101), (2, 1, 0x9141_8102), (3, 1, 0x4161_9103),
+        (4, 8, 0xa412_7104), (5, 5, 0x5151_8105), (6, 5, 0x7181_b806),
+        (9, 5, 0x7181_a409), (14, 12, 0x9141_510e), (30, 25, 0x3521_b81e),
+        (32, 30, 0xa426_7120), (55, 1, 0x9141_7137), (56, 1, 0x9141_5138),
+        (63, 5, 0x9141_613f), (143, 45, 0xcac7_818f),
+    ] {
+        let r = roll(id, required, required, 0, false, 1972).unwrap();
+        assert_eq!((r.code, r.rarity, r.draws, r.next), (code, 4, 9, 2_980_798_347));
+        assert_eq!(decode(code).unwrap().kind, id);
+    }
+}
+
+#[test]
+fn durability_buckets_preserve_binary64_floor() {
+    for (id, required, level, expected) in [
+        (37, 1, 1, 70), (37, 1, 10, 70), (37, 1, 11, 73), (37, 1, 12, 73),
+        (37, 1, 21, 77), (37, 1, 100, 101), (32, 30, 100, 202),
+        // 90 * 1.40 and 100 * 1.15 both land just below an integer.
+        (4, 8, 88, 125), (63, 5, 35, 114), (143, 45, 100, 0),
+    ] {
+        assert_eq!(roll(id, level, required, 0, false, 0).unwrap().maximum, expected);
+    }
+}
+
+#[test]
+fn invalid_inputs_and_forged_layouts() {
+    for id in [0, 41, 42, 43, 136, 137, 138, 144, 162, 163, 255, 257, u32::MAX] {
+        assert!(roll(id, 1, 1, 0, false, 0).is_err());
+    }
+    for (level, required, luck) in [(0, 1, 0), (1, 0, 0), (4, 5, 0), (101, 1, 0),
+        (100, 101, 0), (100, 1, 1_000_001), (u32::MAX, 1, 0)] {
+        assert!(roll(37, level, required, luck, false, 0).is_err());
+    }
+    for code in [
+        0, 1, 2, 3, 4, 37, 0xff00, 0xff29, 0x8129, 0xff88, 0xff90,
+        0x0011_0025, 0x1100_7125, 0x0011_ff25, 0x00ff_1125, 0xff11_7125,
+        0x0125, 0x1025, 0x1225, 0x2125, 0x3125, 0x4125, 0x8225, 0xd125,
+        0xa225, 0xa625, 0xb025, 0xbc25, 0x00b0_1125, 0x1211_1125, u32::MAX,
+    ] {
+        assert_eq!(decode(code), None);
+    }
+    assert_eq!(kind(u32::MAX), 255);
+    assert_eq!(kind(41), 41);
+    assert_eq!(kind(0x1234_5629), 41);
+    for id in 1..=4 {
+        assert_eq!(decode(0xff00 + id), Some(Details {
+            kind: id, rarity: 1, picks: [(0, 0); 3],
+        }));
+    }
+}
+
+#[test]
+fn legal_endpoints_and_repeated_picks() {
+    assert_eq!(decode(0xb1a5_a325).unwrap().picks, [(10, 3), (10, 5), (11, 10)]);
+    assert_eq!(decode(0xbb25).unwrap().picks, [(11, 20), (0, 0), (0, 0)]);
+    assert_eq!(decode(0xcccc_cc8f).unwrap().picks, [(12, 12); 3]);
+    assert_eq!(decode(0xc38f), None);
+    assert_eq!(decode(0xcd8f), None);
+    assert!(decode(0xc48f).is_some());
+    // Spectral Robe has 15 magic defence. The exact 10% tie rounds up
+    // while 30% is unreachable. A zero-base belt slot still awards one.
+    assert_eq!(decode(0x9174), None);
+    assert!(decode(0x0094_9274).is_some());
+    assert_eq!(decode(0x9574), None);
+    assert!(decode(0xc102).is_some());
+    assert_eq!(decode(0xc202), None);
+    assert_eq!(decode(0xc105), None);
+    let epic = roll(37, 1, 1, 0, false, 840_568).unwrap();
+    assert_eq!(epic, Roll {
+        code: 0xb3b4_b725, rarity: 4, maximum: 70, next: 730_328_831, draws: 9,
+    });
+    let d = decode(epic.code).unwrap();
+    assert_eq!(d.picks, [(11, 16), (11, 13), (11, 12)]);
+    let mut total = fp(0);
+    for (_, value) in d.picks { total = total + fp(value) / fp(100); }
+    assert_ne!(total.to_bits(), (fp(41) / fp(100)).to_bits());
+    check_totals(d, 840_568);
+}
+
+// Rebuild the retained tape independently, then compare all twelve totals
+// bit for bit against the checked craft helper, including absent keys.
+fn check_totals(d: Details, seed: u32) {
+    assert!(d.rarity >= 1 && d.rarity <= 4);
+    let mut word = seed;
+    let mut tape = [fp(0); 8];
+    if d.rarity > 1 {
+        for _ in 0..3 { word = wilds::next(word); }
+        for i in 0..2 * (d.rarity - 1) {
+            word = wilds::next(word);
+            tape[i as usize] = wilds::draw(word);
+        }
+    }
+    let t = (tape[0], tape[1], tape[2], tape[3], tape[4], tape[5], tape[6], tape[7]);
+    let (item, slot) = category(wardrobe::slot(d.kind));
+    let stats = bases(wardrobe::piece(d.kind).unwrap(), wardrobe::inventory_slots(d.kind));
+    assert!(super::bounded(stats));
+    let p = craft::bonus(item, slot, stats, d.rarity - 1, 0, t, t);
+    let expected = [p.attack, p.magic_power, p.ranged_power, p.armor, p.health,
+        p.dodge, p.accuracy, p.luck, p.magic_defence, p.crit_chance, p.crit_damage, p.inventory_slots];
+    let mut totals = [fp(0); 12];
+    for (key, points) in d.picks {
+        if key == 0 { assert_eq!(points, 0); continue; }
+        let value = if key == 10 || key == 11 { fp(points) / fp(100) } else { fp(points) };
+        let index = (key - 1) as usize;
+        totals[index] = totals[index] + value;
+    }
+    for j in 0..12 { assert_eq!(totals[j].to_bits(), expected[j].to_bits()); }
+}
+
+#[test]
+fn every_recipe_every_rarity_and_only_craftable_kinds() {
+    let mut seen = [false; 256];
+    assert_eq!(artisan::COUNT - artisan::STACKS, 137);
+    for recipe in artisan::STACKS..artisan::COUNT {
+        let r = artisan::recipe(recipe).unwrap();
+        let id = r.equipment;
+        assert!(!seen[id as usize]);
+        seen[id as usize] = true;
+        for (seed, rarity, draws) in [(0, 1, 1), (1992, 2, 5), (1975, 3, 7), (1972, 4, 9)] {
+            let result = roll(id, r.required, r.required, 0, false, seed).unwrap();
+            let mut word = seed;
+            for _ in 0..draws { word = wilds::next(word); }
+            assert_eq!((result.rarity, result.draws, result.next), (rarity, draws, word));
+            assert_eq!(result.maximum, wardrobe::piece(id).unwrap().durability);
+            let d = decode(result.code).unwrap();
+            assert_eq!((kind(result.code), d.kind, d.rarity), (id, id, rarity));
+            check_totals(d, seed);
+        }
+    }
+    for id in 0..256 {
+        assert_eq!(decode(id), None);
+        assert_eq!(decode(0xff00 + id).is_some(), seen[id as usize]);
+        assert_eq!(roll(id, 100, 1, 0, false, 0).is_ok(), seen[id as usize]);
+    }
+}

@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 
-use super::{action, armed, equipped, fp, leech, profiled, rotation, styled, BASIC, CRUSH, DRAIN, ENRAGE, FINISH,
-    FRENZY, LANCE, MAUL, ROOT, SMOKE, VENOM, WEAKEN, WITHER};
+use super::{action, armed, crafted, equipped, fp, leech, profiled, rotation, styled, BASIC, CRUSH, DRAIN,
+    ENRAGE, FINISH, FRENZY, LANCE, MAUL, ROOT, SMOKE, VENOM, WEAKEN, WITHER};
 use attributes::{starter, Stats};
 use dens::Slot;
 use outfit::Levels;
@@ -370,4 +370,24 @@ fn styled_rejects_inconsistent_players_and_invalid_pool_levels() {
     p.cap = 653;
     assert!(styled(p, 10, 0, levels, 0, &party).is_err());
     assert!(armed(staff(), 10, 0, 100, 0, &party).is_err());
+}
+
+#[test]
+fn crafted_rooms_only_extend_the_prepared_cap() {
+    let levels = Levels { character: 1, melee: 100, ranged: 100, magic: 100 };
+    let party = [slot(1,0,0)];
+    assert_eq!(crafted(staff(), 10, 0, levels, 0, &party).unwrap(),
+        styled(staff(), 10, 0, levels, 0, &party).unwrap());
+    // Synthetic working stats above the old equipment envelope.
+    let p = damage::player(3, 2, 100, 100, 100, 0, 0, 60, 0, 0, 0, 10,
+        748, 748, 90, 50, 30, 0, fp(0), fp(0));
+    let b = crafted(p, 301, 350, levels, 0, &party).unwrap();
+    assert_eq!((b.rounds, b.hp, b.stamina, b.mana, b.seed), (1, 748, 301, 350, 3519870697));
+    for (hp, cap, stamina, mana) in [(748,749,301,350), (748,747,301,350),
+                                    (748,748,302,350), (748,748,301,351)] {
+        let mut p = staff();
+        p.hp = hp;
+        p.cap = cap;
+        assert!(crafted(p, stamina, mana, levels, 0, &party).is_err());
+    }
 }

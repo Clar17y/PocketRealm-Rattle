@@ -6,9 +6,11 @@ rattle_library(
         "//inventory:inventory",
         "//damage:damage",
         "//realm/attributes:attributes",
+        "//realm/smith:smith",
         "//realm/wardrobe:wardrobe",
         "@rattle//library/std",
     ],
+    test_deps = ["//realm/artisan:artisan"],
 )
 
 rattle_test(

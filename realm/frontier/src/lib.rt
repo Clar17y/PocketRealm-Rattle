@@ -502,9 +502,16 @@ pub fn styled(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
     enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    let species = encounter(mob, prefix, 0)?;
-    if p.cap > 652 { return Err("invalid combat stats"); }
-    let (fight, _, _) = resolve(p, species, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed)?;
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 652)?;
+    Ok(fight)
+}
+
+/// Hunt with a validated working set that permits crafted bonuses.
+pub fn crafted(
+    p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
+    enemy: u32, seed: u32,
+) -> Result<Fight, &'static str> {
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 748)?;
     Ok(fight)
 }
 
@@ -513,9 +520,24 @@ pub fn styled_ambush(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 652)
+}
+
+/// Fresh encounter with crafted gear and the exact pools from the previous fight.
+pub fn crafted_ambush(
+    p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    levels: Levels, seed: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 748)
+}
+
+fn prepared(
+    p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: F, mana: F,
+    levels: Levels, enemy: u32, seed: u32, cap_limit: u32,
+) -> Result<(Fight, F, F), &'static str> {
     let species = encounter(mob, prefix, elite)?;
-    if p.cap > 652 { return Err("invalid combat stats"); }
-    resolve(p, species, prefix, elite, stamina, mana, levels, 0, seed)
+    if p.cap > cap_limit { return Err("invalid combat stats"); }
+    resolve(p, species, prefix, elite, stamina, mana, levels, enemy, seed)
 }
 
 fn resolve(

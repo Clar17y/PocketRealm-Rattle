@@ -195,6 +195,15 @@ fn capacity(tier: u32, rank: u32, belt: u32, champion: bool, used: u32) -> inven
 pub fn loadout(
     slots: &[Option<Item>; 12], champion: bool, used: u32,
 ) -> Result<(Stats, inventory::Capacity), &'static str> {
+    calculate(slots, &[(fp(0), fp(0)); 12], champion, used)
+}
+
+// Legacy Item bonuses use whole percentage points. Crafted items instead
+// supply their already accumulated binary64 fractions in the same slot.
+#[total]
+fn calculate(
+    slots: &[Option<Item>; 12], fractions: &[(F, F); 12], champion: bool, used: u32,
+) -> Result<(Stats, inventory::Capacity), &'static str> {
     let mut s = Stats {
         attack: 0, ranged_power: 0, magic_power: 0, accuracy: 0, armour: 0,
         magic_defence: 0, health: 0, dodge: 0, luck: 0, crit_chance: fp(0),
@@ -234,6 +243,10 @@ pub fn loadout(
             s.luck = sum(s.luck, p.luck, b.luck, w);
             s.crit_chance = critical(s.crit_chance, p.crit_chance_percent, b.crit_chance_percent, w);
             s.crit_damage = critical(s.crit_damage, p.crit_damage_percent, b.crit_damage_percent, w);
+            if w {
+                s.crit_chance = s.crit_chance + fractions[i].0;
+                s.crit_damage = s.crit_damage + fractions[i].1;
+            }
             s.inventory_slots = sum(s.inventory_slots, wardrobe::inventory_slots(kind), b.inventory_slots, w);
         }
     }
@@ -241,9 +254,7 @@ pub fn loadout(
     Ok((s, capacity(tier, rank, belt, champion, used)))
 }
 
-/// Saved fights keep the original four working bits plus the additional
-/// working template in each slot. None of these drops has instance bonuses.
-/// Rarity affects upkeep but not damage, so the replay needs no item ID.
+/// Early fights only stored unmodified drops alongside the four kit bits.
 #[total]
 pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     // Earlier callers have only Melee, with no training weapon grants.
@@ -255,8 +266,44 @@ pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
 
 #[total]
 pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
+    Ok(working(mask, extra)?.0)
+}
+
+// smith::decode checks the item's pool and amount ranges. At most three
+// picks contribute to each field. Divide each critical pick before adding.
+#[total]
+fn rolled(details: smith::Details) -> (Bonus, F, F) {
+    let mut b = no_bonus();
+    let mut chance = fp(0);
+    let mut damage = fp(0);
+    for i in 0..3 {
+        let (key, n) = details.picks[i];
+        match key {
+            1 => b.attack = b.attack.saturating_add(n),
+            2 => b.magic_power = b.magic_power.saturating_add(n),
+            3 => b.ranged_power = b.ranged_power.saturating_add(n),
+            4 => b.armour = b.armour.saturating_add(n),
+            5 => b.health = b.health.saturating_add(n),
+            6 => b.dodge = b.dodge.saturating_add(n),
+            7 => b.accuracy = b.accuracy.saturating_add(n),
+            8 => b.luck = b.luck.saturating_add(n),
+            9 => b.magic_defence = b.magic_defence.saturating_add(n),
+            10 => chance = chance + fp(n) / fp(100),
+            11 => damage = damage + fp(n) / fp(100),
+            12 => b.inventory_slots = b.inventory_slots.saturating_add(n),
+            _ => {}
+        }
+    }
+    (b, chance, damage)
+}
+
+/// Resolve the working stats and plain main-hand kind together. The saved
+/// code retains the original picks even after the owned item disappears.
+#[total]
+pub fn working(mask: u32, extra: &[u32;12]) -> Result<(Stats, u32), &'static str> {
     if mask > 15 { return Err("INVALID_SLOT"); }
     let mut slots = empty();
+    let mut fractions = [(fp(0), fp(0)); 12];
     for bit in 0..4u32 {
         if mask & (1 << bit) == 0 { continue; }
         let kind = bit + 1;
@@ -265,15 +312,23 @@ pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
         slots[(at-1) as usize] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
     }
     for i in 0..12 {
-        let kind = extra[i];
-        if kind == 0 { continue; }
-        // Drops, Kessa's weapons and the Wayfinder Buckler. loadout checks each slot.
-        if !matches!(kind, 5..=36 | 41..=43 | 136) || slots[i].is_some() {
-            return Err("INVALID_SLOT");
+        let code = extra[i];
+        if code == 0 { continue; }
+        if slots[i].is_some() { return Err("INVALID_SLOT"); }
+        if matches!(code, 5..=36 | 41..=43 | 136) {
+            slots[i] = Some(Item { kind:code, rarity:1, working:true, bonus:no_bonus() });
+        } else {
+            let d = smith::decode(code).ok_or("INVALID_SLOT")?;
+            // Backpacks have zero durability. Capacity is resolved by the
+            // live rack, and no backpack pick contributes to a fight.
+            let working = wardrobe::slot(d.kind) != 12;
+            let (bonus, chance, damage) = if working { rolled(d) } else { (no_bonus(), fp(0), fp(0)) };
+            fractions[i] = (chance, damage);
+            slots[i] = Some(Item { kind:d.kind, rarity:d.rarity, working, bonus });
         }
-        slots[i] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
     }
-    Ok(loadout(&slots, false, 0)?.0)
+    let hand = if let Some(item) = slots[0] { item.kind } else { 0 };
+    Ok((calculate(&slots, &fractions, false, 0)?.0, hand))
 }
 
 #[total]
@@ -294,9 +349,33 @@ pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
 {
     if *extra == [0;12] && s.vitality >= 5 { return attributes::maximum(s, mask); }
     if !attributes::valid_build(s) { return 0; }
+    for &kind in extra {
+        if kind > wardrobe::COUNT { return 0; }
+    }
     let Ok(b) = equipped(mask, extra) else { return 0 };
     if b.health > 32 { return 0; }
     health(s.vitality, b.health)
+}
+
+#[total]
+pub fn expanded_health(vitality: u32, bonus: u32) -> u32
+    requires vitality_range { vitality ≤ 104 }
+    requires gear { bonus ≤ 128 }
+    ensures exact { result ≡ 100 + 5 * vitality + bonus }
+    ensures bound { (100 ≤ result) × (result ≤ 748) }
+{
+    100 + vitality * 5 + bonus
+}
+
+/// Like maximum, but accepts crafted history and its wider health range.
+#[total]
+pub fn expanded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
+    ensures bound { result ≤ 748 }
+{
+    if !attributes::valid_build(s) { return 0; }
+    let Ok(b) = equipped(mask, extra) else { return 0 };
+    if b.health > 128 { return 0; }
+    expanded_health(s.vitality, b.health)
 }
 
 /// Prepare the same Light Attack used in the current local game. Use the

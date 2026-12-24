@@ -1,0 +1,101 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from RattleIeee.Arithmetic use add, mul, div, to_whole, ties_away
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.bonuses.specs as B
+use Rattle.craft.specs as C
+use Rattle.wilds.specs as W
+
+-- The image of artisan recipes 59..195 in wardrobe order.
+abbrev pub craftable : ℕ → Bool
+craftable id = cond (ltb id 1) false (cond (ltb id 41) true
+    (cond (ltb id 44) false (cond (ltb id 136) true
+    (cond (ltb id 139) false (ltb id 144)))))
+
+abbrev pub slot : ℕ → ℕ
+slot n = cond (eqb n 10) 8 (cond (eqb n 8) 9 (cond (eqb n 9) 10 n))
+
+-- A pool contains at most seven base-16 digits. Test only positive keys.
+abbrev pub member : ℕ → ℕ → Bool
+member pool k =
+    cond (eqb k (pool % 16)) true (cond (eqb k ((pool / 16) % 16)) true
+    (cond (eqb k ((pool / 256) % 16)) true (cond (eqb k ((pool / 4096) % 16)) true
+    (cond (eqb k ((pool / 65536) % 16)) true (cond (eqb k ((pool / 1048576) % 16)) true
+    (eqb k ((pool / 16777216) % 16)))))))
+
+abbrev pub between : ℕ → ℕ → ℕ → Bool
+between lo n hi = cond (ltb n lo) false (cond (ltb hi n) false true)
+
+-- Ordinary draws range from 10% inclusive to 30% exclusive, with
+-- positive half ties rounded up and a minimum award of one.
+abbrev pub legal : ℕ → ℕ → ℕ → Bool
+legal key base points = cond (eqb key 10) (between 3 points 5)
+    (cond (eqb key 11) (between 10 points 20)
+        (between (max 1 ((base + 5) / 10)) points (max 1 ((3 * base + 4) / 10))))
+
+abbrev pub unpack : ℕ → ℕ × ℕ
+unpack byte = let key = byte / 16 in
+    (key, byte % 16 + cond (eqb key 11) 9 0)
+
+-- Zero denotes an invalid layout. Actual picks still need pool/range checks.
+abbrev pub layout : ℕ → ℕ → ℕ → ℕ
+layout a b c = cond (eqb a 0) 0
+    (cond (eqb b 0) (cond (eqb c 0) (cond (eqb a 255) 1 2) 0)
+        (cond (eqb a 255) 0 (cond (eqb c 0) 3 4)))
+
+abbrev pub packed : ℕ → ℕ → ℕ → ℕ → ℕ
+packed id a b c = id + 256 * (a + 256 * (b + 256 * c))
+
+abbrev pub points : ℕ → Float → ℕ
+points key value =
+    let percent = to_whole ties_away binary64 (mul binary64 value (B.fp 100)) in
+    float_as_unsigned 32 (cond (eqb key 10) percent (cond (eqb key 11) percent value))
+
+-- Reserve 256 for an unrepresentable pick. Never wrap a key or amount.
+abbrev pub field : ℕ → ℕ → ℕ
+field key value =
+    let offset = cond (eqb key 11) 9 0 in
+    cond (ltb key 13) (cond (between offset value (offset + 15))
+        (key * 16 + (value - offset)) 256) 256
+
+abbrev pub encoded : C.Pick → ℕ
+encoded p = field p.0 (points p.0 p.1)
+
+abbrev pub factor : Bool → ℕ
+factor champion = cond champion 0x3ff199999999999a 0x3ff0000000000000
+
+abbrev pub maximum : ℕ → ℕ → ℕ → ℕ
+maximum base level required =
+    let pct = B.fp (((level - required) / 10) * 5) in
+    float_as_unsigned 32 (mul binary64 (B.fp base)
+        (add binary64 (B.fp 1) (div binary64 pct (B.fp 100))))
+
+abbrev pub step : ℕ → ℕ
+step seed = (seed * 1664525 + 1013904223) % 4294967296
+
+abbrev pub pair : ℕ → ℕ
+pair seed = step (step seed)
+
+-- On a hit, words two and three belong to the discarded bonus.
+abbrev pub first : ℕ → C.Tape
+first seed = (W.draw (step seed), W.draw (pair seed), W.draw (step (pair seed)),
+    B.fp 0, B.fp 0, B.fp 0, B.fp 0, B.fp 0)
+
+abbrev pub retained : ℕ → C.Tape
+retained seed =
+    let second = pair seed in
+    let fourth = pair second in
+    (W.draw (step seed), W.draw second, W.draw (step second), W.draw fourth,
+        W.draw (step fourth), W.draw (pair fourth), B.fp 0, B.fp 0)
+
+abbrev pub cursor : ℕ → ℕ → ℕ
+cursor seed tier =
+    let miss = step seed in
+    let uncommon = pair (pair miss) in
+    cond (eqb tier 0) miss (cond (eqb tier 1) uncommon
+        (cond (eqb tier 2) (pair uncommon) (pair (pair uncommon))))
+
+abbrev pub cost : ℕ → ℕ
+cost tier = cond (eqb tier 0) 1 (3 + 2 * tier)

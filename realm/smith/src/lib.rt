@@ -1,0 +1,334 @@
+//! One individual craft. The caller owns the recipe check and commits the
+//! returned cursor only with the complete order. Historical codes carry the
+//! retained picks in order, including duplicate percentage bonuses.
+
+use core::num::casts::FloatCast;
+use craft::{Bases, F, Tape};
+use wilds::{draw, next};
+
+ghost { use Rattle.bonuses.specs as B };
+ghost { use Rattle.craft.specs as C };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roll {
+    pub code: u32,
+    pub rarity: u32,
+    pub maximum: u32,
+    pub next: u32,
+    pub draws: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub kind: u32,
+    pub rarity: u32,
+    /// Keys 10 and 11 use whole percentage points. Divide each by 100
+    /// before adding to the item's running total, in this order.
+    pub picks: [(u32, u32); 3],
+}
+
+/// Extract the wardrobe ID from either representation without validating it.
+#[total]
+pub fn kind(code: u32) -> u32
+    ensures low_byte { result ≡ code % 256 }
+    ensures bound { result < 256 }
+{
+    code % 256
+}
+
+#[total]
+fn craftable(id: u32) -> bool
+    ensures catalogue { result ≡ specs.craftable id }
+    ensures range { result ≡ true → (1 ≤ id) × (id ≤ 143) }
+{
+    (id >= 1 && id <= 40) || (id >= 44 && id <= 135) || (id >= 139 && id <= 143)
+}
+
+// Wardrobe orders belt, ring, neck. The bonus pools order neck, belt, ring.
+#[total]
+fn category(slot: u32) -> (u32, u32)
+    ensures weapon { slot ≡ 1 → result.0 ≡ 1 }
+    ensures armour { 1 < slot → result.0 ≡ 2 }
+    ensures pool_slot { result.1 ≡ specs.slot slot }
+{
+    let position = match slot { 8 => 9, 9 => 10, 10 => 8, _ => slot };
+    (if slot == 1 { 1 } else { 2 }, position)
+}
+
+#[total]
+fn bases(p: relics::Piece, slots: u32) -> Bases
+    ensures offense { (result.0 ≡ p.attack) × (result.1 ≡ p.magic_power) × (result.2 ≡ p.ranged_power) }
+    ensures defense { (result.3 ≡ p.armour) × (result.4 ≡ p.health) × (result.5 ≡ p.dodge) }
+    ensures utility { (result.6 ≡ p.accuracy) × (result.7 ≡ p.luck) × (result.8 ≡ p.magic_defence) × (result.9 ≡ slots) }
+{
+    (p.attack, p.magic_power, p.ranged_power, p.armour, p.health,
+        p.dodge, p.accuracy, p.luck, p.magic_defence, slots)
+}
+
+#[total]
+fn bounded(b: Bases) -> bool
+    ensures offense { result ≡ true → (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
+    ensures defense { result ≡ true → (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
+    ensures utility { result ≡ true → (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
+{
+    b.0 <= 1_000_000 && b.1 <= 1_000_000 && b.2 <= 1_000_000 && b.3 <= 1_000_000
+        && b.4 <= 1_000_000 && b.5 <= 1_000_000 && b.6 <= 1_000_000
+        && b.7 <= 1_000_000 && b.8 <= 1_000_000 && b.9 <= 1_000_000
+}
+
+#[total]
+fn member(pool: u32, key: u32) -> bool
+    ensures exact { result ≡ specs.member pool key }
+{
+    pool % 16 == key || (pool / 16) % 16 == key || (pool / 256) % 16 == key
+        || (pool / 4096) % 16 == key || (pool / 65536) % 16 == key
+        || (pool / 1048576) % 16 == key || (pool / 16777216) % 16 == key
+}
+
+#[total]
+fn legal(key: u32, base: u32, points: u32) -> bool
+    requires bound { base ≤ 1000000 }
+    ensures range { result ≡ specs.legal key base points }
+    ensures positive { result ≡ true → 0 < points }
+{
+    if key == 10 { return points >= 3 && points <= 5; }
+    if key == 11 { return points >= 10 && points <= 20; }
+    // Draw zero is attainable. At the other end even the largest LCG
+    // word is strictly below a half tie at 30% (e.g. 15 armour gives 2..4).
+    let low = 1u32.max((base + 5) / 10);
+    let high = 1u32.max((3 * base + 4) / 10);
+    low <= points && points <= high
+}
+
+#[total]
+fn unpack(byte: u32) -> (u32, u32)
+    ensures exact { result ≡ specs.unpack byte }
+    ensures padding { byte ≡ 0 → result ≡ (0, 0) }
+{
+    let key = byte / 16;
+    let digit = byte % 16;
+    (key, if key == 11 { digit + 9 } else { digit })
+}
+
+#[total]
+fn valid(pool: u32, b: Bases, pick: (u32, u32)) -> bool
+    requires offense { (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
+    requires defense { (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
+    requires utility { (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
+    ensures allowed {
+        result ≡ true ↔ ((1 ≤ pick.0) × (pick.0 ≤ 12) × (specs.member pool pick.0 ≡ true)
+            × (specs.legal pick.0 (C.base pick.0 b) pick.1 ≡ true))
+    }
+{
+    let (key, points) = pick;
+    if key == 0 || key > 12 || !member(pool, key) { return false; }
+    let base = bonuses::base(key, b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9);
+    legal(key, base, points)
+}
+
+#[total]
+fn layout(a: u32, b: u32, c: u32) -> u32
+    ensures rarity { result ≡ specs.layout a b c }
+    ensures marker { result ≡ 1 ↔ ((a ≡ 255) × (b ≡ 0) × (c ≡ 0)) }
+    ensures gap { (b ≡ 0) × (0 < c) → result ≡ 0 }
+    ensures plain { a ≡ 0 → result ≡ 0 }
+{
+    if a == 0 || (b == 0 && c != 0) { return 0; }
+    if a == 255 {
+        if b == 0 { 1 } else { 0 }
+    } else if c != 0 { 4 } else if b != 0 { 3 } else { 2 }
+}
+
+#[total]
+pub fn decode(code: u32) -> Option<Details>
+    ensures plain { code < 256 → result ≡ None }
+    ensures missing { code % 256 ≡ 0 → result ≡ None }
+{
+    let id = kind(code);
+    if !craftable(id) { return None; }
+    let a = (code / 256) % 256;
+    let b = (code / 65536) % 256;
+    let c = code / 16777216;
+    let rarity = layout(a, b, c);
+    if rarity == 0 { return None; }
+    if rarity == 1 {
+        return Some(Details { kind: id, rarity, picks: [(0, 0); 3] });
+    }
+    let p = match wardrobe::piece(id) { Some(p) => p, None => return None };
+    let stats = bases(p, wardrobe::inventory_slots(id));
+    if !bounded(stats) { return None; }
+    let (item, slot) = category(wardrobe::slot(id));
+    let pool = bonuses::pool(item, slot, stats.0, stats.1, stats.2, stats.3, stats.4);
+    let first = unpack(a);
+    let second = unpack(b);
+    let third = unpack(c);
+    if !valid(pool, stats, first) || (b != 0 && !valid(pool, stats, second))
+        || (c != 0 && !valid(pool, stats, third))
+    {
+        return None;
+    }
+    Some(Details { kind: id, rarity, picks: [first, second, third] })
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ B.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn maximum(base: u32, level: u32, required: u32) -> u32
+    requires levels { (required ≤ level) × (level ≤ 100) }
+    ensures original { result ≡ specs.maximum base level required }
+{
+    let percent = ((level - required) / 10) * 5;
+    FloatCast::cast(fp(base) * (fp(1) + fp(percent) / fp(100)))
+}
+
+#[total]
+fn points(key: u32, value: F) -> u32
+    ensures exact { result ≡ specs.points key value }
+{
+    if key == 10 || key == 11 {
+        FloatCast::cast((value * fp(100)).round())
+    } else {
+        FloatCast::cast(value)
+    }
+}
+
+#[total]
+fn field(key: u32, value: u32) -> u32
+    ensures encoded { result ≡ specs.field key value }
+    ensures bound { result ≤ 256 }
+    ensures inverse { result < 256 → specs.unpack result ≡ (key, value) }
+{
+    let offset = if key == 11 { 9u32 } else { 0u32 };
+    if key > 12 || value < offset || value > offset + 15 { return 256; }
+    key * 16 + (value - offset)
+}
+
+#[total]
+fn pack(id: u32, a: u32, b: u32, c: u32) -> u32
+    requires bytes { (id < 256) × (a < 256) × (b < 256) × (c < 256) }
+    ensures encoded { result ≡ specs.packed id a b c }
+    ensures template { result % 256 ≡ id }
+    ensures first { (result / 256) % 256 ≡ a }
+    ensures second { (result / 65536) % 256 ≡ b }
+    ensures third { result / 16777216 ≡ c }
+{
+    id + 256 * a + 65536 * b + 16777216 * c
+}
+
+#[total]
+fn initial(seed: u32) -> Tape
+    ensures order { result ≡ specs.first seed }
+{
+    let one = next(seed);
+    let two = next(one);
+    let three = next(two);
+    let z = fp(0);
+    (draw(one), draw(two), draw(three), z, z, z, z, z)
+}
+
+// These tapes are pure lookahead. Only the end word for the selected
+// tier advances the stream. On a miss even words two and three are unused.
+#[total]
+fn continuation(seed: u32, tier: u32) -> (Tape, u32, u32)
+    requires tier_bound { tier ≤ 3 }
+    ensures order { 0 < tier → result.0 ≡ specs.retained (specs.step (specs.pair seed)) }
+    ensures cursor { result.1 ≡ specs.cursor seed tier }
+    ensures cost { result.2 ≡ specs.cost tier }
+    ensures miss { tier ≡ 0 → result.2 ≡ 1 }
+    ensures hit { 0 < tier → result.2 ≡ 3 + 2 * tier }
+{
+    let z = fp(0);
+    if tier == 0 {
+        return ((z, z, z, z, z, z, z, z), next(seed), 1);
+    }
+    let discarded = next(next(next(seed)));
+    let a = next(discarded);
+    let b = next(a);
+    let c = next(b);
+    let d = next(c);
+    let e = next(d);
+    let f = next(e);
+    let end = if tier == 1 { b } else if tier == 2 { d } else { f };
+    ((draw(a), draw(b), draw(c), draw(d), draw(e), draw(f), z, z), end, 3 + 2 * tier)
+}
+
+#[total]
+fn factor(champion: bool) -> u64
+    ensures exact { result ≡ specs.factor champion }
+{
+    if champion { 0x3ff1_9999_9999_999a } else { 0x3ff0_0000_0000_0000 }
+}
+
+// With mask zero no supplied entry is read. Reuse the same tape in both
+// arguments so no separate array of placeholder draws is needed.
+#[total]
+fn critical(
+    item: u32, slot: u32, b: Bases, level: u32, required: u32, luck: u32,
+    champion: bool, t: Tape,
+) -> (u32, u32)
+    requires offense { (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
+    requires defense { (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
+    requires utility { (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
+    ensures tier {
+        result.0 ≡ C.rarity level required luck (C.multiplier 1 (specs.factor champion) 0 0)
+            (C.pool item slot b) 0 t.0 t
+    }
+    ensures discarded { result.1 ≡ (C.initial b (C.pool item slot b) result.0 0 t t).2 }
+    ensures range { (result.0 ≤ 3) × (result.1 ≤ 3) }
+{
+    let hit = craft::crit(item, slot, b, level, required, luck, 1, factor(champion), 0, 0, 0, t, t);
+    (hit.tier, hit.used)
+}
+
+#[total]
+fn stored(item: u32, slot: u32, b: Bases, tier: u32, t: Tape) -> (u32, u32, u32, u32)
+    requires offense { (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
+    requires defense { (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
+    requires utility { (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
+    requires rank { tier ≤ 3 }
+    ensures first { result.0 ≡ specs.encoded (C.picks item slot b tier 0 t t).0 }
+    ensures second { result.1 ≡ specs.encoded (C.picks item slot b tier 0 t t).1 }
+    ensures third { result.2 ≡ specs.encoded (C.picks item slot b tier 0 t t).2 }
+    ensures consumed { result.3 ≡ (C.picks item slot b tier 0 t t).3.2 }
+    ensures bound { result.3 ≤ 8 }
+{
+    let picks = craft::bonus(item, slot, b, tier, 0, t, t);
+    let a = field(picks.p0.key, points(picks.p0.key, picks.p0.value));
+    let b1 = field(picks.p1.key, points(picks.p1.key, picks.p1.value));
+    let c = field(picks.p2.key, points(picks.p2.key, picks.p2.value));
+    (a, b1, c, picks.used)
+}
+
+/// Use the production level and the recipe requirement before the award.
+#[total]
+pub fn roll(
+    kind: u32, level: u32, required: u32, luck: u32, champion: bool, seed: u32,
+) -> Result<Roll, &'static str> {
+    if !craftable(kind) { return Err("NOT_FOUND"); }
+    if required == 0 || level < required || level > 100 { return Err("INVALID_LEVEL"); }
+    if luck > 1_000_000 { return Err("INVALID_LUCK"); }
+    let p = wardrobe::piece(kind).ok_or("NOT_FOUND")?;
+    let stats = bases(p, wardrobe::inventory_slots(kind));
+    if !bounded(stats) { return Err("INVALID_STATE"); }
+    let (item, slot) = category(wardrobe::slot(kind));
+    let maximum = maximum(p.durability, level, required);
+    let (tier, used) = critical(item, slot, stats, level, required, luck, champion, initial(seed));
+    let (tape, end, draws) = continuation(seed, tier);
+    let (a, b, c, more) = if tier == 0 {
+        (255, 0, 0, 0)
+    } else {
+        stored(item, slot, stats, tier, tape)
+    };
+    if used + more != draws || a >= 256 || b >= 256 || c >= 256 || layout(a, b, c) != tier + 1 {
+        return Err("INVALID_STATE");
+    }
+    Ok(Roll { code: pack(kind, a, b, c), rarity: tier + 1, maximum, next: end, draws })
+}
