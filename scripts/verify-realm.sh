@@ -20,7 +20,8 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/vault:vault_test //realm/arena:arena_test \
     //realm/attributes:attributes_test //realm/fortune:fortune_test \
     //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test \
-    //realm/shares:shares_test //realm/tactics:tactics_test //realm/artisan:artisan_test //realm/smith:smith_test //realm/forge:forge_test //realm/quests:quests_test //realm/tokens:tokens_test //realm/friends:friends_test //realm/badges:badges_test //realm/rewards:rewards_test //realm/gifts:gifts_test //realm/mail:mail_test //realm/standings:standings_test //realm/vex:vex_test
+    //realm/shares:shares_test //realm/tactics:tactics_test //realm/artisan:artisan_test //realm/smith:smith_test //realm/forge:forge_test //realm/quests:quests_test //realm/tokens:tokens_test //realm/friends:friends_test //realm/badges:badges_test //realm/rewards:rewards_test //realm/gifts:gifts_test //realm/mail:mail_test //realm/standings:standings_test \
+    //damage:damage_test //realm/encounters:encounters_test //realm/bossfight:bossfight_test //realm/bossloot:bossloot_test //realm/vex:vex_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -29,8 +30,9 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/vault/probe:probe //realm/arena/probe:probe //realm/sitegate/probe:probe \
     //realm/attributes/probe:probe //realm/duels/probe:probe //realm/formation/probe:probe //realm/fortune/probe:probe \
     //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe \
-    //realm/shares/probe:probe //realm/tactics/probe:probe //realm/artisan/probe:probe //realm/smith/probe:probe //realm/forge/probe:probe //realm/quests/probe:probe //realm/tokens/probe:probe //realm/friends/probe:probe //realm/badges/probe:probe //realm/rewards/probe:probe //realm/gifts/probe:probe //realm/mail/probe:probe //realm/standings/probe:probe //realm/vex/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,vex}/probe/probe; do
+    //realm/shares/probe:probe //realm/tactics/probe:probe //realm/artisan/probe:probe //realm/smith/probe:probe //realm/forge/probe:probe //realm/quests/probe:probe //realm/tokens/probe:probe //realm/friends/probe:probe //realm/badges/probe:probe //realm/rewards/probe:probe //realm/gifts/probe:probe //realm/mail/probe:probe //realm/standings/probe:probe \
+    //realm/encounters/probe:probe //realm/bossfight/probe:probe //realm/bossloot/probe:probe //realm/vex/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,encounters,bossfight,bossloot,vex}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -142,6 +144,10 @@ check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
 check_campaign standings arrival_compare rank_restart
+check_probe encounters encounter_replay
+for area in bossfight bossloot; do
+    compare_probe encounters "$area" "${area}_replay"
+done
 check_probe vex vex_replay vex_outfit
 compare_probe vex forge vex_forge
 python3 -B -m unittest discover -s measure -p test_mutations.py

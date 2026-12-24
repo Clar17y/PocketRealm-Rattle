@@ -12,6 +12,11 @@ pub fn commit(save: &Store, name: &str, previous: Option<&[u8]>, bytes: &[u8]) -
     save.commit_character(name, previous, bytes).map_err(|_| "SAVE_UNCONFIRMED")
 }
 
+/// The same confirmation for a decision that must replace exactly what was read.
+pub fn published(result: Result<bool, &'static str>) -> Outcome<()> {
+    if result.map_err(|_| "SAVE_UNCONFIRMED")? { Ok(()) } else { Err("SAVE_CONFLICT") }
+}
+
 /// Split exactly one profile segment. The suffix retains its opening slash.
 pub fn split(target: &str) -> Outcome<(Option<&str>, &str)> {
     let Some(tail) = target.strip_prefix("/c/") else { return Ok((None, target)) };
@@ -31,7 +36,7 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
     let pair = open_as(save, name, name, time)?;
-    if pair.0.posted != 0 { return Err(DOWN); }
+    if pair.0.posted != 0 || pair.0.bosses.mark != 0 { return Err(DOWN); }
     Ok(pair)
 }
 

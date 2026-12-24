@@ -1,0 +1,95 @@
+//! One TSV reply per round. Boss, HP, cap, round, seed and party size, then each
+//! member: six attributes, three combat levels, basic gear mask, physical main
+//! hand, twelve other pieces, HP, the stamina and mana binary64 words, threat in
+//! half points, the template position and its slots. A slot is normal, condition,
+//! pool, threshold, then and effect. A dash denotes an absent effect.
+#![dialect(Rust)]
+
+use bossfight::{Boss, Carried, Member, fighter, resolve};
+use core::num::MaybeNan;
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+type Fields<'a> = std::str::Split<'a, char>;
+
+fn natural<'a>(fields: &mut Fields<'a>) -> Result<&'a str, &'static str> {
+    let raw = fields.next().ok_or("missing field")?;
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("bad word"); }
+    Ok(raw)
+}
+
+fn word(fields: &mut Fields<'_>) -> Result<u32, &'static str> {
+    natural(fields)?.parse().map_err(|_| "bad word")
+}
+
+fn pool(fields: &mut Fields<'_>) -> Result<MaybeNan<f64>, &'static str> {
+    let bits = natural(fields)?.parse().map_err(|_| "bad pool bits")?;
+    Ok(MaybeNan::new(f64::from_bits(bits)))
+}
+
+fn member(fields: &mut Fields<'_>) -> Result<Member, &'static str> {
+    let stats = attributes::Stats {
+        vitality: word(fields)?, strength: word(fields)?, dexterity: word(fields)?,
+        intelligence: word(fields)?, luck: word(fields)?, evasion: word(fields)?,
+    };
+    let melee = word(fields)?;
+    let ranged = word(fields)?;
+    let magic = word(fields)?;
+    let mask = word(fields)?;
+    let main = word(fields)?;
+    let mut worn = [0u32; 12];
+    for id in &mut worn { *id = word(fields)?; }
+    let form = styles::award_snapshot(mask, &worn, ranged, magic, main)?;
+    let hp = word(fields)?;
+    let stamina = pool(fields)?;
+    let mana = pool(fields)?;
+    let threat = fields.next().ok_or("missing field")?.parse().map_err(|_| "bad threat")?;
+    let turn = word(fields)?;
+    let mut slots = Vec::new();
+    for _ in 0..word(fields)? {
+        let mut slot = rotations::plain(word(fields)?);
+        slot.condition = word(fields)?;
+        slot.resource = word(fields)?;
+        slot.threshold = word(fields)?;
+        slot.then = word(fields)?;
+        let effect = fields.next().ok_or("missing field")?;
+        if effect != "-" { slot.effect = String::from(effect); }
+        slots.push(slot);
+    }
+    Ok(Member {
+        fighter: fighter(&stats, melee, mask, &worn, form, slots)?,
+        now: Carried { hp, stamina, mana, threat, turn },
+    })
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let boss = Boss {
+        mob: word(&mut fields)?, hp: word(&mut fields)?, cap: word(&mut fields)?, round: word(&mut fields)?,
+    };
+    let seed = word(&mut fields)?;
+    let mut party = Vec::new();
+    for _ in 0..word(&mut fields)? { party.push(member(&mut fields)?); }
+    if fields.next().is_some() { return Err("extra fields"); }
+    let round = resolve(&boss, &party, seed)?;
+    if round.turns.len() != party.len() { return Err("party size changed"); }
+    let mut out = format!("OK\t{}\t{}\t{}", round.hp, round.seed, round.kind);
+    for (m, t) in party.iter().zip(round.turns.iter()) {
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            m.fighter.stats.cap, t.action, t.exhausted as u32, (t.damage > 0) as u32,
+            t.critical as u32, t.targeted as u32, t.damage, t.healing, t.taken, t.absorbed,
+            t.after.hp, t.after.stamina.to_bits(), t.after.mana.to_bits(), t.after.threat, t.after.turn);
+    }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}

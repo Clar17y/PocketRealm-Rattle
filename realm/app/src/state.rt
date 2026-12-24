@@ -71,6 +71,7 @@ pub struct Game {
     pub paid: crate::attribute_awards::Paid,
     pub deliveries: crate::deliveries::Ledger,
     pub posted: u32,
+    pub bosses: crate::boss_log::Log,
     pub quest_actions: u32,
     pub quest_prefix: bool,
     pub templates: crate::playbook::Library,
@@ -123,7 +124,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -163,6 +164,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.bosses.encode(&mut text);
         if self.posted != 0 { let _ = write!(text, "PR27 {} ", self.posted); }
         self.deliveries.encode(&mut text);
         self.paid.encode(&mut text);
@@ -228,6 +230,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let bosses = if tag == Some("PR28") {
+            let log = crate::boss_log::Log::decode(&mut fields)?;
+            tag = fields.next();
+            log
+        } else { crate::boss_log::Log::new() };
         let posted = if tag == Some("PR27") {
             let id = as_u32(word(fields.next())?)?;
             if id == 0 { return Err(BAD_SAVE); }
@@ -502,15 +509,16 @@ impl Game {
         let trips = patrol.rows.iter().flatten().count() as u64;
         if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
             + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
-            + badges.as_ref().map_or(0, |r| r.changes(named)) > x[0]
+            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
+        crate::boss_log::validate(&game)?;
         rack::validate(&game)?;
         crate::forge_store::validate(&game)?;
         crate::origin::validate(&game)?;
@@ -679,7 +687,7 @@ impl Game {
         next.legacy = false;
         let recovering = next.hero.recovery > 0;
         match &action {
-            Action::Travel(_) | Action::Explore(..) | Action::Fight(_) | Action::Room(_) =>
+            Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Room(_) =>
                 cargo::admit(&next, time, 0, false)?,
             Action::Gather(node, _) if world::zone(&next) < 2 => {
                 let kind = if *node < 3 { *node } else {
@@ -699,6 +707,11 @@ impl Game {
                 next.field.gold = next.field.gold.checked_sub(mail::PRICE).ok_or("INSUFFICIENT_GOLD")?;
                 next.posted = id;
                 return Ok((next, Receipt::Posted));
+            }
+            // Shared fights use the same path, one decision at a time.
+            Action::Boss(mark, effect) => {
+                let note = crate::boss_log::apply(&mut next, mark, effect, time)?;
+                return Ok((next, Receipt::Boss(note)));
             }
             Action::Template(edit) => {
                 let deleted = matches!(&edit, crate::playbook::Edit::Delete(_));
@@ -802,7 +815,17 @@ impl Game {
                 return Ok((next, Receipt::Abandoned(id)));
             }
             Action::Explore(offer, tier) if location >= 2 => {
-                world::explore(&mut next, time, offer, tier)?;
+                world::explore(&mut next, time, offer, tier, true)?;
+                return Ok((next, Receipt::WorldJourney));
+            }
+            // In a party the bosses are real. The coordinator passes the next
+            // shared decision, or zero while a boss is already out there.
+            Action::Scout(offer, tier, mark) => {
+                if next.origin.is_none() || location < 2 || (mark != 0 && mark <= next.bosses.mark) {
+                    return Err("INVALID_STATE");
+                }
+                world::explore(&mut next, time, offer, tier, mark != 0)?;
+                if world::sighted(&next).is_some() { next.bosses.mark = mark; }
                 return Ok((next, Receipt::WorldJourney));
             }
             Action::Explore(offer, tier) => {
@@ -895,6 +918,8 @@ impl Game {
 #[derive(Clone)]
 pub enum Action {
     Post(u32),
+    Boss(u32, crate::boss_log::Effect),
+    Scout(u32, u32, u32),
     Track,
     Title(u32),
     Reward(u32),
@@ -941,6 +966,7 @@ pub enum Action {
 #[derive(Clone)]
 pub enum Receipt {
     Posted,
+    Boss(crate::boss_log::Note),
     Achievement(Action, u32),
     Purchase(crate::scrolls::Purchase),
     Quest(Action, u32),

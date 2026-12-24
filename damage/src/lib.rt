@@ -157,7 +157,7 @@ fn roll_range(low: u32, high: u32, draw: MaybeNan<f64>) -> u64
 }
 
 #[total]
-fn compute_critical(bonus: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
+pub fn compute_critical(bonus: MaybeNan<f64>, draw: MaybeNan<f64>) -> u32
     ensures exact { result ≡ specs.critical bonus draw }
     ensures bound { result ≤ 1 }
 {

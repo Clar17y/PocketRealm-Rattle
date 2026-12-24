@@ -1,9 +1,12 @@
 #![dialect(Rust)]
 
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, ErrorKind, Read, Write};
+use std::lang::rust::native::thread;
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 
 use super::{
-    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, read_request,
+    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, Timed, read_request,
     receive_from, reply_party_to, reply_to,
 };
 
@@ -822,5 +825,38 @@ fn party_replies_preserve_protections_and_scope_cookie_changes() {
             std::str::from_utf8(CSP_HEADER).unwrap(), WORLD, value, WORLD, age
         );
         assert_eq!(out, expected.as_bytes());
+    }
+}
+
+// A connection with a client on another thread, and the time it was held.
+fn held(client: fn(TcpStream), serve: fn(&mut Timed)) -> Duration {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let to = listener.local_addr().unwrap();
+    let other = thread::spawn(move || client(TcpStream::connect(to).unwrap()));
+    let (mut stream, _) = listener.accept().unwrap();
+    let start = Instant::now();
+    serve(&mut Timed { stream:&mut stream, end:start + Duration::from_millis(400) });
+    let time = start.elapsed();
+    drop(stream);
+    other.join();
+    time
+}
+
+#[test]
+fn one_deadline_covers_every_piece_of_a_request_and_a_reply() {
+    // Each byte comes long before a new timeout of its own would end.
+    let slow = held(|mut to| {
+        while to.write_all(b"x").is_ok() { std::thread::sleep(Duration::from_millis(20)); }
+    }, |from| assert_eq!(receive_from(from, 80).err(), Some(400)));
+    // This client reads a little at a time and never enough.
+    let deaf = held(|mut from| {
+        let mut some = [0; 512];
+        for _ in 0..40 {
+            from.read_exact(&mut some).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }, |to| assert!(reply_to(to, 200, "text/html; charset=utf-8", &vec![b'x'; 32 << 20]).is_err()));
+    for time in [slow, deaf] {
+        assert!(time >= Duration::from_millis(390) && time < Duration::from_secs(2), "{time:?}");
     }
 }

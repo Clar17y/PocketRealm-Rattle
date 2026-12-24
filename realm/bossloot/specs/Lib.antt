@@ -1,0 +1,45 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.rolls.specs as R
+
+-- A member's totals over every round of the won fight. Points are damage plus healing,
+-- and lost is the excess health that healing took away. Rounds count those survived.
+abbrev pub score : ℕ → ℕ → ℕ → ℕ → Float
+score points lost absorbed rounds =
+    add binary64
+        (add binary64 (sub binary64 (R.fp points) (R.fp lost))
+            (mul binary64 (R.fp absorbed) (R.frac 9 10)))
+        (mul binary64 (R.fp rounds) (R.fp 10))
+
+-- Everyone gets an equal part when the total is not positive.
+abbrev pub portion : Float → Float → ℕ → Float
+portion score total count =
+    cond (lt (R.fp 0) total) (div binary64 score total) (R.frac 1 count)
+
+-- An equal part is worth one. Champions earn a tenth more after the limits.
+abbrev pub multiplier : Float → ℕ → Bool → Float
+multiplier portion count champion =
+    mul binary64
+        (greatest (R.frac 1 4) (least (R.fp 2) (mul binary64 portion (R.fp count))))
+        (cond champion (R.frac 11 10) (R.fp 1))
+
+-- The zone's tier, from 1 to 5.
+abbrev pub base : ℕ → ℕ
+base tier = cond (ltb tier 2) 100 (cond (eqb tier 2) 250
+    (cond (eqb tier 3) 500 (cond (eqb tier 4) 1000 2000)))
+
+abbrev pub experience : ℕ → Float → ℕ
+experience tier multiplier =
+    float_as_unsigned 32
+        (to_whole ties_away binary64 (mul binary64 (R.fp (base tier)) multiplier))
+
+-- One draw decides whether a member learns a recipe. A second picks it, only if the
+-- boss's family still has one that the member does not know.
+abbrev pub lesson : Float → ℕ
+lesson draw = R.hit (R.frac 15 100) draw

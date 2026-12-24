@@ -168,6 +168,9 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
         || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
     let values = badge_events::project(g, &r.counters);
     if !badges::valid_delivered(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    // Only a recipe from a boss unlocks the recipe goals.
+    if g.bosses.recipes == 0 && r.book.at.iter().enumerate().any(|(i, &at)| at != 0
+        && badges::definition(i as u32).is_some_and(|d| d.metric == 14)) { return Err(BAD_SAVE); }
     g.deliveries.validate(g, r.first, r.updated, &r.book)?;
     g.paid.validate(g, r.first, r.updated, &r.book)?;
     let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
