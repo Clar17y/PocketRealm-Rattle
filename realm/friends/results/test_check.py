@@ -51,6 +51,24 @@ class Friends(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 check.evidence(key, data)
 
+    def test_release_is_not_the_measured_program(self):
+        build, record = check.read("build", check.HERE), check.read("release", check.HERE)
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
+        check.release.verify(record, build, report)
+        name, = record["changed_source_sha256"]
+        for change, label in [
+            (dict(binary_sha256=build["binary_sha256"]), "release program"),
+            (dict(measured_binary_sha256=record["binary_sha256"]), "measured program"),
+            (dict(changed_source_sha256={}), "changed inputs"),
+            (dict(changed_source_sha256={"other.rt": "a"*64}), "changed inputs"),
+            (dict(changed_source_sha256={name: build["source_sha256"][name]}), "changed inputs"),
+            (dict(replay_sha256={"friend_restart": "a"*64}), "friend_restart"),
+            (dict(protected_after=[]), "protected_after"),
+            (dict(app_tests=195), "report lacks 195"),
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
+                check.release.verify(dict(record, **change), build, report)
+
     def test_table(self):
         lines = check.coverage_table()
         check.recorded.check_table(lines, lines, "coverage")

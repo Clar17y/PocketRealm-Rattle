@@ -7,8 +7,8 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import friends_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.field.results.check import require
-from realm.results import recorded
+from realm.field.results.check import read, require
+from realm.results import recorded, release
 from realm.rooms.results.check import REVISION
 from realm.tokens.results.check import EXPECTED as PREVIOUS, SOURCES as PRIOR
 from realm.wilds.results.check import exact
@@ -81,8 +81,9 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    release.verify(read("release", HERE), build, report)
 
 
 if __name__ == "__main__":

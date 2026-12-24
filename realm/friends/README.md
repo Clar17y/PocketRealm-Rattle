@@ -6,6 +6,8 @@ Two people can play separate characters on the same machine, send each other a r
 
 **Keep the game on the local computer.** The party server uses loopback HTTP. The person operating it can see the invitation codes and the save directory. Use a private terminal and a separate empty directory on a Linux filesystem. Do not publish the port, share the terminal, capture its output or reuse a solo save directory.
 
+Open only the game in the browser profile where you play. Browsers send a cookie to every port on the same address, so another program serving pages on this computer could collect a player's session. The game also answers one request at a time. A stuck local connection can hold up everyone.
+
 ## Start a group
 
 In the directory that contains the built `play` launcher, run the following with your own names.
@@ -17,10 +19,12 @@ In the directory that contains the built `play` launcher, run the following with
 1. The game chooses a local port. Open the address it prints in two separate browser profiles on this computer.
 2. Give each player only their own single-use invitation. Enter it on **Join game**. A successful sign-in replaces any previous session for that player and prints the next invitation to the operator.
 3. As Alder, open **Friends**. Enter **Briar** under **Find a player**, press **Search** and choose **Send request**. Part of the name works too.
-4. As Briar, refresh **Friends** and choose **Accept** under incoming requests. Reload Alder's page. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save.
+4. As Briar, open **Friends** and choose **Accept** under incoming requests. Then open **Friends** again as Alder. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save.
 5. A player can cancel an outgoing request or decline a received one. Removing a friend allows a later request. Blocking removes any relationship. Unblocking does not recreate it.
 
-The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. Sessions last one hour. **Sign out** ends yours immediately. If a form is stale, refresh the page before trying again. The list may have changed in another player's browser.
+The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. Sessions last one hour. **Sign out** ends yours immediately. If a form is out of date, open the page again from its link. Refreshing would only resend the old form. The list may have changed in another player's browser.
+
+If the very first launch is cut off before it prints an address, the next one may report `DIRECTORY_NOT_EMPTY`. Choose another new directory. Nobody has played in the first one yet.
 
 ## Return to the same world
 
