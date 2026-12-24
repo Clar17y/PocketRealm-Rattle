@@ -13,7 +13,7 @@ Open **Hunt** in any wilderness. The active template tells your character what t
 
 ## Reading a result
 
-The preview uses your current resources for every slot. A fight checks conditions again against the live effects and fractional pools each round. A locked or unaffordable action can become Defend. When a selected potion is unavailable the character can instead use the affordable alternative on the step. Only carried supplies count. If a consumable is missing from the local game, choosing its action does not give you the item.
+The preview uses your current resources for every slot. A fight checks conditions again against the live effects and fractional pools each round. A locked or unaffordable action can become Defend. When a selected potion is unavailable the character can instead use the affordable alternative on the step. Only carried supplies count. The [expanded workshop](../artisan/README.md) offers fourteen potion recipes across the map. A missing item is never supplied by the action.
 
 A weapon still influences weapon attacks. A spell can earn Magic XP in the same fight as a sword swing earns Melee XP. A victory divides its combat XP among the contributors. Each skill applies its own efficiency window and character XP rounding. A defeat or draw pays no XP.
 
