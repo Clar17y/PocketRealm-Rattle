@@ -588,12 +588,13 @@ mod tests {
         for id in [0, 1, 21, 41, 61, 121, u32::MAX] {
             assert_eq!(gear::second_copy(&g, id), Err("NOT_FOUND"));
         }
-        assert_eq!((gear::held(&g, 0), gear::held(&g, 1), gear::used(&g)), (3, 1, 3));
+        assert_eq!((gear::held(&g, 0), gear::held(&g, 1), gear::used(&g)), (3, 0, 3));
         assert!(crate::forge_store::validate(&g).is_ok());
         assert_eq!(gear::base(&g, 61).unwrap().rarity, 1);
         cargo::single(&mut g, NOW, true, 61+18, 1).unwrap();
         equip(&mut g, 61);
         assert_eq!((gear::mask(&g), worn(&g)[6], attire::luck(&g)), (0, code, Ok(1)));
+        assert_eq!((gear::held(&g, 0), gear::held(&g, 1)), (3, 0));
         gear::degrade(g.gear.as_mut().unwrap(), 0, 1, false).unwrap();
         assert_eq!(gear::stored(&g)[1].current, 5997);
         assert_eq!(gear::list(&g)[0].code, code);
