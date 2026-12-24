@@ -208,7 +208,7 @@ fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
     actions(out, &entries, "normal", "Normal action", slot.normal);
     let open = if slot.condition == 0 { "" } else { " open" };
     let _ = write!(out, r#"<details class="rotation-condition"{}><summary>Conditional action · Optional</summary>
-<p>Choose a condition and the action to use when it matches. To remove the rule, set both to None and clear the effect name.</p>
+<p>Choose a condition and the action to use when it matches. To remove the rule, set Condition and Then use to None.</p>
 <label>Condition<select name="condition">"#, open);
     for (i, label) in CONDITIONS.iter().enumerate() {
         option(out, i as u32, slot.condition, label);
