@@ -4,6 +4,9 @@
 mod api;
 mod origin;
 mod study;
+mod playbook;
+mod template_form;
+mod templates_page;
 mod characters;
 mod profile;
 mod discipline;
@@ -67,6 +70,15 @@ impl Server {
             _ => "/",
         };
         let (next, receipt) = game.change(version, action, time)?;
+        let template;
+        let target = match &receipt {
+            state::Receipt::Template(_, true) => "/templates",
+            state::Receipt::Template(id, false) => {
+                template = format!("/templates/{}", id);
+                template.as_str()
+            }
+            _ => target,
+        };
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
@@ -74,7 +86,7 @@ impl Server {
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
-            || next.talents != talents::EMPTY || game.talents != talents::EMPTY {
+            || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty() {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -128,7 +140,7 @@ impl Server {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)
-        } else if req.post || api_read || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
+        } else if req.post || api_read || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
             let mut local;
             let game = if let Some(player) = name {
                 local = characters::open(&self.save, player, time);
@@ -149,6 +161,8 @@ impl Server {
             Err(code) => {
                 let status = match code {
                     "NOT_FOUND" | "NODE_NOT_FOUND" => 404,
+                    "INVALID_TEMPLATE_NAME" | "TEMPLATE_LIMIT" | "EMPTY_TEMPLATE" | "ACTIVE_TEMPLATE" |
+                    "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
                     "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
                     "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
