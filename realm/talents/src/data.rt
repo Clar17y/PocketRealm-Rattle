@@ -1,0 +1,117 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/talents.mjs --write
+pub const COUNT: u32 = 68;
+
+/// Trees 0 through 3 are melee, ranged, magic and survival. A zero gate means no skill
+/// requirement. Missing parents use COUNT. Passive text describes the original bonus.
+#[derive(Clone, Copy)]
+pub struct Node {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub action: &'static str,
+    pub passive: &'static str,
+    pub tree: u32,
+    pub tier: u32,
+    pub cost: u32,
+    pub gate: u32,
+    pub first: u32,
+    pub second: u32,
+}
+
+#[total]
+pub fn node(index: u32) -> Option<Node>
+    ensures outside { 68 ≤ index → result ≡ None }
+{
+    if index >= COUNT { return None; }
+    let (id, name, description, action, passive, tree, tier, cost, gate, first, second) = match index {
+        0 => ("melee_power_strike", "Power Strike", "A focused strike with extra force behind it.", "power_strike", "", 0, 1, 5, 0, 68, 68),
+        1 => ("melee_rending_slash", "Rending Slash", "A brutal slash that causes deep bleeding.", "rending_slash", "", 0, 1, 5, 0, 68, 68),
+        2 => ("melee_iron_skin", "Iron Skin", "Toughened body grants passive defence bonus.", "", "+5% defence", 0, 1, 5, 0, 68, 68),
+        3 => ("melee_endurance_training", "Endurance Training", "Increased stamina pool through physical conditioning.", "", "+10% stamina pool", 0, 1, 5, 0, 68, 68),
+        4 => ("melee_cleave", "Cleave", "A wide swing that hits all enemies in raids.", "cleave", "", 0, 2, 10, 15, 0, 68),
+        5 => ("melee_venomous_strike", "Venomous Strike", "Coat your weapon in poison, applying a lingering toxin.", "venomous_strike", "", 0, 2, 10, 15, 1, 68),
+        6 => ("melee_battle_cry", "Battle Cry", "A war cry that boosts attack power.", "battle_cry", "", 0, 2, 10, 15, 2, 68),
+        7 => ("melee_stamina_surge", "Stamina Surge", "Improved stamina recovery during combat.", "", "+15% stamina regen", 0, 2, 10, 15, 3, 68),
+        8 => ("melee_devastating_blow", "Devastating Blow", "A devastating overhead strike. Leaves you open.", "devastating_blow", "", 0, 3, 20, 35, 4, 68),
+        9 => ("melee_whirlwind", "Whirlwind", "A spinning strike hitting all enemies in raids.", "whirlwind", "", 0, 3, 20, 35, 4, 68),
+        10 => ("melee_berserker_rage", "Berserker Rage", "Enter a frenzy, greatly boosting attack power.", "berserker_rage", "", 0, 3, 20, 35, 6, 68),
+        11 => ("melee_weapon_mastery", "Weapon Mastery", "Deep weapon training increases all weapon damage.", "", "+10% weapon damage", 0, 3, 20, 35, 7, 68),
+        12 => ("melee_execute", "Execute", "A finishing strike that deals bonus damage to wounded targets.", "execute", "", 0, 4, 35, 60, 8, 68),
+        13 => ("melee_flame_sword", "Flame Sword", "Engulf your blade in fire, dealing magic damage that bypasses physical armour.", "flame_sword", "", 0, 4, 35, 60, 11, 68),
+        14 => ("melee_unbreakable", "Unbreakable", "Hardened constitution grants a massive HP bonus.", "", "+20% max HP", 0, 4, 35, 60, 10, 68),
+        15 => ("melee_iron_will", "Iron Will", "Mental fortitude reduces debuff duration.", "", "Reduce debuff duration by 1 round", 0, 4, 35, 60, 11, 68),
+        16 => ("melee_titans_wrath", "Titan's Wrath", "Ultimate melee strike of devastating power. Leaves you open.", "titans_wrath", "", 0, 5, 50, 85, 12, 68),
+        17 => ("melee_champions_resolve", "Champion's Resolve", "Peak physical conditioning boosts stamina regen and pool.", "", "+25% stamina regen + pool", 0, 5, 50, 85, 14, 15),
+        18 => ("ranged_aimed_shot", "Aimed Shot", "A carefully aimed shot with increased damage.", "aimed_shot", "", 1, 1, 5, 0, 68, 68),
+        19 => ("ranged_barbed_arrow", "Barbed Arrow", "A serrated arrowhead tears flesh, causing deep bleeding.", "barbed_arrow", "", 1, 1, 5, 0, 68, 68),
+        20 => ("ranged_quick_draw", "Quick Draw", "Faster weapon handling increases critical chance.", "", "+5% crit chance", 1, 1, 5, 0, 68, 68),
+        21 => ("ranged_keen_eye", "Keen Eye", "Sharper focus increases accuracy.", "", "+10% accuracy", 1, 1, 5, 0, 68, 68),
+        22 => ("ranged_scatter_shot", "Scatter Shot", "A spread of arrows hitting all enemies and reducing their accuracy in raids.", "scatter_shot", "", 1, 2, 10, 15, 18, 68),
+        23 => ("ranged_crippling_shot", "Crippling Shot", "A precise shot that pins the target, forcing them to defend next turn.", "crippling_shot", "", 1, 2, 10, 15, 19, 68),
+        24 => ("ranged_eagle_eye", "Eagle Eye", "Intense focus grants a massive accuracy boost.", "eagle_eye", "", 1, 2, 10, 15, 21, 68),
+        25 => ("ranged_steady_hands", "Steady Hands", "Improved precision increases critical damage.", "", "+15% crit damage", 1, 2, 10, 15, 20, 68),
+        26 => ("ranged_volley", "Volley", "A rain of arrows that suppresses all enemies in raids.", "volley", "", 1, 3, 20, 35, 22, 68),
+        27 => ("ranged_snipers_mark", "Sniper's Mark", "Mark a target, reducing their evasion. Always hits.", "snipers_mark", "", 1, 3, 20, 35, 24, 68),
+        28 => ("ranged_flame_arrow", "Flame Arrow", "Ignite your arrow, scorching the target on impact.", "flame_arrow", "", 1, 3, 20, 35, 25, 68),
+        29 => ("ranged_evasive_maneuver", "Evasive Maneuver", "Combat agility increases dodge chance.", "", "+10% dodge", 1, 3, 20, 35, 25, 68),
+        30 => ("ranged_piercing_shot", "Piercing Shot", "An armour-piercing shot that punches through defences.", "piercing_shot", "", 1, 4, 35, 60, 26, 68),
+        31 => ("ranged_shadow_arrow", "Shadow Arrow", "An arrow infused with dark energy that siphons life on impact.", "shadow_arrow", "", 1, 4, 35, 60, 28, 68),
+        32 => ("ranged_quick_reflexes", "Quick Reflexes", "Faster reactions reduce Counter stamina cost.", "", "Counter costs -10 stamina", 1, 4, 35, 60, 27, 68),
+        33 => ("ranged_fleet_foot", "Fleet Foot", "Superior agility increases evasion.", "", "+15% evasion", 1, 4, 35, 60, 29, 68),
+        34 => ("ranged_death_mark", "Death Mark", "Ultimate ranged shot that marks the target for death.", "death_mark", "", 1, 5, 50, 85, 30, 68),
+        35 => ("ranged_windwalker", "Windwalker", "One with the wind — massive dodge and evasion bonus.", "", "+25% dodge + evasion", 1, 5, 50, 85, 32, 33),
+        36 => ("magic_fire_bolt", "Fire Bolt", "Hurl a bolt of fire dealing magic damage.", "fire_bolt", "", 2, 1, 5, 0, 68, 68),
+        37 => ("magic_enfeeble", "Enfeeble", "Sap the target's strength, reducing their attack power.", "enfeeble", "", 2, 1, 5, 0, 68, 68),
+        38 => ("magic_minor_heal", "Minor Heal", "Channel healing energy to restore HP.", "minor_heal", "", 2, 1, 5, 0, 68, 68),
+        39 => ("magic_arcane_focus", "Arcane Focus", "Deeper mana reserves through arcane study.", "", "+10% mana pool", 2, 1, 5, 0, 68, 68),
+        40 => ("magic_frost_nova", "Frost Nova", "A blast of frost that freezes all enemies in raids.", "frost_nova", "", 2, 2, 10, 15, 36, 68),
+        41 => ("magic_curse", "Curse", "Curse the target, weakening their magical defences.", "curse", "", 2, 2, 10, 15, 37, 68),
+        42 => ("magic_enhanced_fortitude", "Enhanced Fortitude", "A magical barrier that boosts defence.", "enhanced_fortitude", "", 2, 2, 10, 15, 38, 68),
+        43 => ("magic_mana_flow", "Mana Flow", "Improved mana circulation increases regen.", "", "+15% mana regen", 2, 2, 10, 15, 39, 68),
+        44 => ("magic_blizzard", "Blizzard", "A storm of ice hitting all enemies and freezing them in raids.", "blizzard", "", 2, 3, 20, 35, 40, 68),
+        45 => ("magic_earth_spikes", "Earth Spikes", "Conjure jagged stone that pierces armour, dealing physical damage.", "earth_spikes", "", 2, 3, 20, 35, 43, 68),
+        46 => ("magic_heal_ally", "Heal Ally", "Powerful healing spell targeting an ally in raids.", "heal_ally", "", 2, 3, 20, 35, 42, 68),
+        47 => ("magic_spell_penetration", "Spell Penetration", "Spells bypass a portion of magic defence.", "", "Ignore 15% magic defence", 2, 3, 20, 35, 43, 68),
+        48 => ("magic_arcane_blast", "Arcane Blast", "Concentrated arcane energy dealing heavy magic damage.", "arcane_blast", "", 2, 4, 35, 60, 44, 68),
+        49 => ("magic_life_drain", "Life Drain", "Siphon the target's life force to heal yourself.", "life_drain", "", 2, 4, 35, 60, 47, 68),
+        50 => ("magic_regeneration", "Regeneration", "Healing magic that restores HP over time.", "regeneration", "", 2, 4, 35, 60, 46, 68),
+        51 => ("magic_mind_shield", "Mind Shield", "Mental barriers reduce Ward mana cost.", "", "Ward costs -10 mana", 2, 4, 35, 60, 47, 68),
+        52 => ("magic_meteor_strike", "Meteor Strike", "Call down a meteor dealing massive AoE magic damage. Leaves you open.", "meteor_strike", "", 2, 5, 50, 85, 48, 68),
+        53 => ("magic_archmage", "Archmage", "Peak arcane mastery boosts mana regen and pool.", "", "+25% mana regen + pool", 2, 5, 50, 85, 50, 51),
+        54 => ("survival_improved_defend", "Improved Defend", "Defend reduces 45% damage instead of 35%.", "", "Defend reduces 45% instead of 35%", 3, 1, 5, 0, 68, 68),
+        55 => ("survival_first_aid", "First Aid", "Better potion application increases effectiveness.", "", "+10% potion effectiveness", 3, 1, 5, 0, 68, 68),
+        56 => ("survival_toughness", "Toughness", "Hardier constitution grants extra HP.", "", "+5% max HP", 3, 1, 5, 0, 68, 68),
+        57 => ("survival_taunt", "Taunt", "Force a boss to target you. Raid only.", "taunt", "", 3, 2, 10, 0, 56, 68),
+        58 => ("survival_quick_recovery", "Quick Recovery", "Faster metabolism reduces potion sickness duration.", "", "Reduce potion sickness by 1 round", 3, 2, 10, 0, 55, 68),
+        59 => ("survival_resourceful", "Resourceful", "Efficient resource usage improves both stamina and mana regen.", "", "+10% stamina + mana regen", 3, 2, 10, 0, 54, 68),
+        60 => ("survival_fortify", "Fortify", "Magical fortification that boosts defence and magic defence.", "fortify", "", 3, 3, 20, 0, 57, 59),
+        61 => ("survival_brace", "Brace", "Brace for impact, reducing physical damage taken.", "", "+10% physical damage reduction", 3, 3, 20, 0, 58, 68),
+        62 => ("survival_second_wind", "Second Wind", "Regenerate HP when health is critical.", "", "Regen 3% max HP/rd when below 40% HP", 3, 3, 20, 0, 58, 68),
+        63 => ("survival_last_stand", "Last Stand", "When HP drops below 20%, gain +30% defence for 2 rounds. Once per fight.", "", "Trigger +30% defence at low HP (once per fight)", 3, 4, 35, 0, 60, 68),
+        64 => ("survival_rally", "Rally", "Rally allies, boosting the whole group's defence.", "rally", "", 3, 4, 35, 0, 61, 68),
+        65 => ("survival_thick_skin", "Thick Skin", "Toughened hide reduces magic damage taken.", "", "+10% magic damage reduction", 3, 4, 35, 0, 62, 68),
+        66 => ("survival_undying", "Undying", "Survive a lethal hit once per fight with 1 HP.", "", "Survive lethal hit once per fight with 1 HP", 3, 5, 50, 0, 63, 68),
+        67 => ("survival_bulwark", "Bulwark", "An immovable fortress — increased HP and defence.", "", "+15% max HP, +10% defence", 3, 5, 50, 0, 64, 65),
+        _ => return None,
+    };
+    Some(Node { id, name, description, action, passive, tree, tier, cost, gate, first, second })
+}
+
+#[total]
+pub fn base(index: u32) -> &'static str {
+    match index {
+        0 => "light_attack",
+        1 => "normal_attack",
+        2 => "heavy_attack",
+        3 => "defend",
+        4 => "counter",
+        5 => "ward",
+        6 => "use_hp_potion",
+        7 => "use_stamina_potion",
+        8 => "use_mana_potion",
+        9 => "use_cleanse_potion",
+        10 => "use_resist_potion",
+        11 => "use_elixir_of_power",
+        _ => "",
+    }
+}

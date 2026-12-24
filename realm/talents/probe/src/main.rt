@@ -1,0 +1,66 @@
+//! Request: read|buy|reset index turns levels[15] masks[4]. Only buy uses index.
+//! Reply (TSV): OK or error code, earned, spent, left, turns left, masks[4], action IDs.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+use talents::{Book, COUNT, RESET_COST};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut words = line.split_whitespace();
+    let op = words.next().ok_or("missing command")?;
+    let index: u32 = words.next().ok_or("missing index")?.parse().map_err(|_| "bad index")?;
+    let turns: u64 = words.next().ok_or("missing turns")?.parse().map_err(|_| "bad turns")?;
+    let mut levels = [0u32; 15];
+    let mut book: Book = talents::EMPTY;
+    for level in &mut levels {
+        *level = words.next().ok_or("missing level")?.parse().map_err(|_| "bad level")?;
+    }
+    for mask in &mut book {
+        *mask = words.next().ok_or("missing mask")?.parse().map_err(|_| "bad mask")?;
+    }
+    if words.next().is_some() { return Err("extra fields"); }
+    if !talents::validate(&book, &levels) { return Err("INVALID_STATE"); }
+
+    let result = match op {
+        "read" => Ok(book),
+        "buy" => talents::buy(&book, &levels, index),
+        "reset" => talents::reset(&book, turns),
+        _ => return Err("unknown command"),
+    };
+    // A refused transition still returns the complete original state.
+    let (code, next, debit) = match result {
+        Ok(after) => ("OK", after, if op == "reset" { RESET_COST } else { 0 }),
+        Err(code) => (code, book, 0),
+    };
+    if !talents::validate(&next, &levels) { return Err("invalid result"); }
+    let earned = talents::earned(&levels);
+    let spent = talents::spent(&next);
+    let left = turns.checked_sub(debit).ok_or("turn overdraft")?;
+    let mut row = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        code, earned, spent, earned - spent, left, next[0], next[1], next[2], next[3]);
+    for i in 0..12 {
+        row.push('\t');
+        row.push_str(talents::base(i));
+    }
+    for i in 0..COUNT {
+        if talents::has(&next, i) {
+            let n = talents::node(i).ok_or("missing node")?;
+            if !n.action.is_empty() {
+                row.push('\t');
+                row.push_str(n.action);
+            }
+        }
+    }
+    Ok(row)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}

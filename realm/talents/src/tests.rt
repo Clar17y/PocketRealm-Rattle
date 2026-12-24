@@ -1,0 +1,175 @@
+#![dialect(Rust)]
+
+use super::{Book, COUNT, EMPTY, RESET_COST, base, buy, earned, has, node, reset, spent, validate};
+
+const START: [u32; 15] = [1; 15];
+const MAX: [u32; 15] = [100; 15];
+const FULL: Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
+
+#[test]
+fn each_skill_adds_to_the_same_invested_budget() {
+    assert_eq!(earned(&START), 5);
+    assert_eq!(earned(&MAX), 1490);
+    let book = buy(&EMPTY, &START, 0).unwrap();
+    for i in 0..15 {
+        let mut levels = START;
+        levels[i] = 2;
+        assert_eq!(earned(&levels) - spent(&book), 1);
+        levels[i] = 5;
+        assert_eq!(buy(&book, &levels, 18), Err("INSUFFICIENT_POINTS"));
+        levels[i] = 6;
+        let both = buy(&book, &levels, 18).unwrap();
+        assert_eq!(both, [1, 1, 0, 0]);
+        assert_eq!(spent(&both), earned(&levels));
+        assert!(!validate(&both, &START));
+        assert_eq!(buy(&both, &START, 36), Err("INVALID_STATE"));
+        for bad in [0, 101, u32::MAX] {
+            levels[i] = bad;
+            assert_eq!(earned(&levels), 0);
+            assert!(!validate(&EMPTY, &levels));
+            assert_eq!(buy(&book, &levels, 1), Err("INVALID_STATE"));
+        }
+    }
+}
+
+#[test]
+fn all_fifteen_first_choices_and_refusal_order() {
+    for index in [0, 1, 2, 3, 18, 19, 20, 21, 36, 37, 38, 39, 54, 55, 56] {
+        let book = buy(&EMPTY, &START, index).unwrap();
+        assert_eq!(spent(&book), 5);
+        assert!(has(&book, index));
+        assert!(validate(&book, &START));
+        assert_eq!(buy(&book, &START, index), Err("ALREADY_ALLOCATED"));
+        assert_eq!(buy(&book, &START, 4), Err("INSUFFICIENT_POINTS"));
+        for bad in [COUNT, u32::MAX] {
+            assert!(!has(&book, bad));
+            assert_eq!(buy(&book, &START, bad), Err("NODE_NOT_FOUND"));
+        }
+    }
+    let mut levels = START;
+    levels[14] = 11;
+    assert_eq!(buy(&EMPTY, &levels, 4), Err("PREREQUISITE_NOT_MET"));
+    let strike = buy(&EMPTY, &levels, 0).unwrap();
+    assert_eq!(buy(&strike, &levels, 4), Err("SKILL_GATE_NOT_MET"));
+    assert_eq!(spent(&strike), 5);
+}
+
+#[test]
+fn combat_gates_use_the_matching_skill_and_survival_needs_none() {
+    for tree in 0..3 {
+        let mut book = EMPTY;
+        let mut prior_tiers = EMPTY;
+        for offset in 0..18 {
+            if offset % 4 == 0 { prior_tiers = book; }
+            let index = tree * 18 + offset;
+            let gate = [0, 15, 35, 60, 85][(offset / 4) as usize];
+            let mut levels = MAX;
+            if gate != 0 {
+                levels[tree as usize] = gate - 1;
+                assert_eq!(buy(&prior_tiers, &levels, index), Err("SKILL_GATE_NOT_MET"));
+                levels[tree as usize] = gate;
+            }
+            book = buy(&book, &levels, index).unwrap();
+            assert!(validate(&book, &levels));
+            if gate != 0 {
+                levels[tree as usize] -= 1;
+                assert!(!validate(&book, &levels));
+            }
+        }
+        assert_eq!(spent(&book), 380);
+    }
+    let mut levels = MAX;
+    for i in 0..4 { levels[i] = 1; }
+    let mut book = EMPTY;
+    for index in 54..COUNT { book = buy(&book, &levels, index).unwrap(); }
+    assert_eq!(book, [0, 0, 0, 0x3fff]);
+    assert_eq!(spent(&book), 310);
+    assert!(validate(&book, &levels));
+}
+
+#[test]
+fn neither_parent_alone_opens_a_join() {
+    for (join, first, second) in [(17, 14, 15), (35, 32, 33), (53, 50, 51), (60, 57, 59), (67, 64, 65)] {
+        for missing in [first, second] {
+            let mut book = EMPTY;
+            for i in (join / 18) * 18..join {
+                if i != missing { book = buy(&book, &MAX, i).unwrap(); }
+            }
+            assert!(validate(&book, &MAX));
+            assert_eq!(buy(&book, &MAX, join), Err("PREREQUISITE_NOT_MET"));
+            let mut broken = book;
+            broken[(join / 18) as usize] |= 1 << (join % 18);
+            assert!(!validate(&broken, &MAX));
+            assert_eq!(reset(&broken, RESET_COST), Err("INVALID_STATE"));
+            book = buy(&book, &MAX, missing).unwrap();
+            assert!(buy(&book, &MAX, join).is_ok());
+        }
+    }
+}
+
+#[test]
+fn complete_catalog_in_order_and_exact_last_debit() {
+    assert_eq!(COUNT, 68);
+    let mut book = EMPTY;
+    let mut actions = 0;
+    let mut passives = 0;
+    for i in 0..COUNT {
+        let n = node(i).unwrap();
+        assert!(!has(&book, i));
+        assert_eq!(n.tree, i / 18);
+        assert_eq!(n.cost, [5, 10, 20, 35, 50][(n.tier - 1) as usize]);
+        if !n.action.is_empty() { actions += 1; }
+        if !n.passive.is_empty() { passives += 1; }
+        if i == 67 {
+            let mut levels = MAX;
+            levels[14] = 59;
+            assert_eq!(earned(&levels) - spent(&book), 49);
+            assert_eq!(buy(&book, &levels, i), Err("INSUFFICIENT_POINTS"));
+            assert!(!validate(&FULL, &levels));
+            levels[14] = 60;
+            assert_eq!(buy(&book, &levels, i), Ok(FULL));
+            assert!(validate(&FULL, &levels));
+        }
+        let before = spent(&book);
+        book = buy(&book, &MAX, i).unwrap();
+        assert!(has(&book, i));
+        assert_eq!(spent(&book), before + n.cost);
+        assert!(validate(&book, &MAX));
+    }
+    assert_eq!(book, FULL);
+    assert_eq!(spent(&book), 1450);
+    assert_eq!((actions, passives), (38, 30));
+    for i in 0..12 { assert!(!base(i).is_empty()); }
+    assert_eq!(base(12), "");
+    assert!(node(COUNT).is_none());
+}
+
+#[test]
+fn bad_masks_and_orphans_are_never_repaired_by_a_transition() {
+    for i in 0..4 {
+        let mut book = FULL;
+        book[i] += 1;
+        assert!(!validate(&book, &MAX));
+        assert_eq!(buy(&book, &MAX, 0), Err("INVALID_STATE"));
+        assert_eq!(reset(&book, 86_400), Err("INVALID_STATE"));
+    }
+    let orphan = [1 << 4, 0, 0, 0];
+    assert!(!validate(&orphan, &MAX));
+    assert_eq!(buy(&orphan, &MAX, 0), Err("INVALID_STATE"));
+    assert_eq!(reset(&orphan, 86_400), Err("INVALID_STATE"));
+}
+
+#[test]
+fn reset_requires_an_investment_and_the_full_price() {
+    assert_eq!(RESET_COST, 50_000);
+    assert_eq!(reset(&EMPTY, 0), Err("NOTHING_TO_RESPEC"));
+    assert_eq!(reset(&EMPTY, RESET_COST), Err("NOTHING_TO_RESPEC"));
+    assert_eq!(reset(&FULL, 49_999), Err("INSUFFICIENT_TURNS"));
+    for turns in [50_000, 50_001, 86_400, u64::MAX] {
+        let cleared = reset(&FULL, turns).unwrap();
+        assert_eq!(cleared, EMPTY);
+        assert_eq!(spent(&cleared), 0);
+        assert_eq!(reset(&cleared, turns), Err("NOTHING_TO_RESPEC"));
+        assert_eq!(buy(&cleared, &START, 0), Ok([1, 0, 0, 0]));
+    }
+}
