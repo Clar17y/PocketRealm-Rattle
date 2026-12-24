@@ -2,11 +2,13 @@
 // database, with a supplied clock and supplied draws, and compare a native
 // probe with their answers.
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
+import {stripTypeScriptTypes} from 'node:module';
 import {resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
+import {compileFunction} from 'node:vm';
 import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
 
 const service = name => 'apps/api/src/services/' + name + '.ts';
@@ -21,9 +23,19 @@ const files = {
   paths:[service('guildSpecializationService'), 'a8c936ad5667ff7a70b3e4a5beaa6b6b85eadaec1fe94a29075cd1c20ae13490'],
   dates:['apps/api/src/utils/dateHelpers.ts', 'be81e1270f709b028340d34770df3ce2b0bbe8711e9a40e6a85c7327ea88bdfb'],
   random:['apps/api/src/utils/random.ts', '7f8f1de28a54d0096b1761ba2507317290ac258f7341a02f53f1eb9895523aa8'],
+  xp:[service('xpService'), '75d55de977d0e104ddaf632159273cceb96a2ea6d288fa69509b9753c0a61c2c'],
+};
+// Larger files of which only the named statements run.
+const parts = {
+  fight:[service('combatOrchestrationService'), '190f0423c4b0d886004469d425989ac9403b6d982db8ff9e3bd1a14744129bed'],
+  travel:[service('zoneRoutesService'), '4c90675d010c408836f0ce16d66592079cfff798f5e05d0f5e48a2f751335369'],
+  repair:['apps/api/src/routes/inventory.ts', '7221b53dbab155ea5fccf5a75401a388a8c788e6a0deb61cb4a8c3592c1d6833'],
+  craft:[service('crafting/craftRouteService'), '47cfe749203abaa8ce4b6452e4aa60fea7da4384dd7c30c17eee71a39f6c05f5'],
+  gather:[service('gatheringRouteService'), 'ae6d3b595659f734318fc3d4af3b4bb275a18afa32261fa58bab176c1e95383a'],
+  shop:[service('questShopService'), 'dd2fc370bc65d8ab59e6eaea1adf6307bbba9f1d0c4c97bddbf3caaf10746363'],
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const source_sha256 = hash(JSON.stringify(files));
+const source_sha256 = hash(JSON.stringify([files, parts]));
 
 // The original's texts, numbered as in the native specifications.
 const refusals = [
@@ -39,6 +51,20 @@ const refusals = [
   [20, 'Cannot kick yourself'], [21, 'Target is not in your guild'], [22, 'Cannot kick the leader'],
   [23, 'Officers cannot kick other officers'], [24, 'Can only promote members to officer'],
   [25, 'Can only demote officers to member'], [26, 'Not your guild'], [27, 'Tax rate must be 0-20%'],
+  [31, 'Unknown upgrade type'], [32, 'Invalid upgrade tier'], [33, 'Not in this guild'],
+  [34, /^Guild level \d+ required for this tier$/], [35, 'Insufficient treasury funds'],
+  [36, 'An upgrade of this type is already active'], [41, 'Unknown project key'],
+  [42, 'Guild already has an active project'], [43, 'This project has already been completed'],
+  [44, 'Prerequisites not met'], [45, 'Project not found or not active'],
+  [46, 'Guild turn bank can only fund the War Room'], [47, 'Project turn goal already met'],
+  [48, 'Insufficient guild turn bank turns'], [49, /^Exceeds per-project (turn|material) contribution cap/],
+  [50, 'This material is not needed for this project'], [51, /^\w+ materials already fully contributed$/],
+  [52, /^(Amount|Quantity) must be a positive integer$/], [61, 'Invalid specialization path'],
+  [62, 'Guild must be level 10 to select a specialization'],
+  [63, 'Guild already has a specialization. Use respec to change.'],
+  [64, 'Guild has no specialization to respec from'], [65, 'Cannot respec to same specialization'],
+  [66, 'Insufficient treasury (need 500,000 turns)'], [71, 'Must be guild leader or officer'],
+  [72, 'Invalid contract'],
 ];
 
 export function refusal(error) {
@@ -63,6 +89,7 @@ const defaults = {
   guildLog:now => ({createdAt:now}),
   guildExpedition:() => ({}),
   itemTemplate:() => ({}),
+  playerSkill:() => ({}),
 };
 
 function matches(row, where = {}) {
@@ -179,18 +206,56 @@ export function memory() {
   };
 }
 
+/// Statements of a pinned file, from one text up to the end of another, as a
+/// function of the names that they use.
+function excerpt(game, [path, digest], names, from, to, result) {
+  const bytes = execFileSync('git', ['-C', game, 'show', revision + ':' + path], {timeout:10000, maxBuffer:1 << 24});
+  assert.equal(hash(bytes), digest, path);
+  const source = bytes.toString(), start = source.indexOf(from), end = source.indexOf(to, start) + to.length;
+  assert.ok(start >= 0 && end > start + to.length, path);
+  const code = stripTypeScriptTypes(source.slice(start, end).replace(/^export /, ''));
+  return compileFunction(code + '\nreturn ' + result + ';', names);
+}
+
+/// The original's statements that apply a bonus to a number.
+function applied(game, constants) {
+  const {CRAFTING_CONSTANTS} = constants;
+  const fight = excerpt(game, parts.fight, [], 'export function applyGuildCombatModifiers(', '\n}', 'applyGuildCombatModifiers')();
+  const travel = excerpt(game, parts.travel, ['guildMods', 'baseTravelCost'],
+    'const guildReducedCost =', ': baseTravelCost;', 'guildReducedCost');
+  const repair = excerpt(game, parts.repair, ['guildMods', 'baseCost'],
+    'const turnCost = guildMods.repairCostReduction > 0', ': baseCost;', 'turnCost');
+  const craft = excerpt(game, parts.craft, ['guildMods', 'shopCraftingCrit', 'equipStats', 'CRAFTING_CONSTANTS'],
+    'const combinedCritBonus =', ': equipStats.luck;', 'effectiveLuck');
+  const gather = excerpt(game, parts.gather, ['guildMods', 'shopGatheringYield', 'yieldMultiplier', 'championMultiplier'],
+    'const combinedYieldBonus =', '* championMultiplier;', 'totalMultiplier');
+  return {
+    fight(stats, combatDamage, defenseBoost) { fight(stats, {combatDamage, defenseBoost}); return stats; },
+    travel:(cost, travelCostReduction) => travel({travelCostReduction}, cost),
+    repair:(cost, repairCostReduction) => repair({repairCostReduction}, cost),
+    luck:(luck, craftingCrit, scroll) => craft({craftingCrit}, scroll, {luck}, CRAFTING_CONSTANTS),
+    harvest:(gatheringYield, scroll, level, champion) => gather({gatheringYield}, scroll, level, champion),
+  };
+}
+
 export async function fixture(game = fileURLToPath(new URL('../../game/', import.meta.url))) {
   process.env.GIT_NO_LAZY_FETCH = '1';
   process.env.GIT_ALLOW_PROTOCOL = 'none';
   const constants = pathToFileURL(resolve(game, shared[0])).href;
   const achievements = stub(`export const calls = [], emitAchievementNotifications = () => {};
     export const checkAchievements = (player, {statKeys}) => { calls.push([player, statKeys]); return []; };`);
+  const scrolls = stub('export const scroll = {value:0}, consumeBuffIfActive = () => scroll.value;');
   const source = pinned(game, files, {
     '@pocketrealm/database':database,
     // guildService imports four names of types without saying so.
     '@pocketrealm/shared':stub(`export * from ${JSON.stringify(constants)};
       export const GuildData = 0, GuildMemberData = 0, GuildLogEntry = 0, GuildSearchResult = 0;`),
-    '@pocketrealm/game-engine':stub('export const calculateCurrentTurns = 0, calculateTimeToCapMs = 0, calculateTurnProgress = 0;'),
+    // Efficiency and levels belong to the progression kernel.
+    '@pocketrealm/game-engine':stub(`export const calculateCurrentTurns = 0, calculateTimeToCapMs = 0,
+      calculateTurnProgress = 0, applyXpGain = (xp, level, used, gain) => ({xpAfterEfficiency:gain}),
+      calculateCharacterXpGain = xp => xp, characterLevelFromXp = () => 1, levelFromXp = () => 1,
+      shouldResetWindowCap = () => false;`),
+    './buffService':scrolls,
     '../middleware/errorHandler':errors,
     '../logger':stub('export const logger = {info(){}, warn(x){throw Error(JSON.stringify(x))}, error({err}){throw err}};'),
     './turnBankService':stub(`import {AppError} from ${JSON.stringify(errors)};
@@ -212,8 +277,8 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     './guildService':'guilds', './guildUpgradeService':'upgrades',
   });
   try {
-    const names = ['guilds', 'members', 'tax', 'upgrades', 'contracts', 'projects', 'paths'];
-    const [guilds, members, tax, upgrades, contracts, projects, paths] =
+    const names = ['guilds', 'members', 'tax', 'upgrades', 'contracts', 'projects', 'paths', 'xp', 'dates', 'random'];
+    const [guilds, members, tax, upgrades, contracts, projects, paths, xp, dates, random] =
       await Promise.all(names.map(name => import(source.urls[name])));
     const {prisma} = await import(database);
     const db = memory();
@@ -228,9 +293,22 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     async function outcome(work) {
       try { await work(); return 0; } catch (error) { return refusal(error); }
     }
-    return {db, clock, outcome, guilds, members, tax, upgrades, contracts, projects, paths,
-      constants:await import(constants), achieved:(await import(achievements)).calls,
-      close:() => { globalThis.Date = Real; }};
+    /// Feed Math.random with the words of the native generator.
+    const chance = {seed:0, draws:0}, random01 = Math.random;
+    Math.random = () => {
+      chance.seed = Math.imul(chance.seed, 1664525) + 1013904223 >>> 0;
+      chance.draws++;
+      return chance.seed / 2 ** 32;
+    };
+    const values = await import(constants), {AppError} = await import(errors);
+    const reroll = excerpt(game, parts.shop, ['AppError', 'GUILD_CONTRACT_DEFINITIONS', 'GUILD_CONTRACT_CONSTANTS',
+      'getLevelBracket', 'randomIntInclusive'], 'async function applyContractReroll(', '\n}', 'applyContractReroll')(
+      AppError, values.GUILD_CONTRACT_DEFINITIONS, values.GUILD_CONTRACT_CONSTANTS, dates.getLevelBracket,
+      random.randomIntInclusive);
+    return {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, xp, reroll,
+      applied:applied(game, values), scroll:(await import(scrolls)).scroll, constants:values,
+      achieved:(await import(achievements)).calls,
+      close:() => { globalThis.Date = Real; Math.random = random01; }};
   } finally {
     source.close();
   }
@@ -243,7 +321,7 @@ export const product = (...lists) =>
 export function recorder() {
   const inputs = [], outputs = [], coverage = {};
   return {inputs, outputs, coverage, record(verb, fields, ...answer) {
-    inputs.push([verb, ...fields.map(Number)].join('\t'));
+    inputs.push([verb, ...fields.map(x => typeof x === 'boolean' ? Number(x) : x)].join('\t'));
     outputs.push(['OK', ...answer].join('\t'));
     coverage[verb] = (coverage[verb] ?? 0) + 1;
   }};
@@ -263,8 +341,9 @@ function compare(inputs, expected, actual) {
 // Each wrong answer names a rule that the comparison has to notice.
 function controls({inputs, outputs}, expected, wrong) {
   compare(inputs, expected, encode(outputs));
-  const changed = wrong.map(([name, line, answer]) => {
-    const index = inputs.indexOf(line);
+  const listed = typeof wrong === 'function' ? wrong({inputs, outputs}) : wrong;
+  const changed = listed.map(([name, line, answer]) => {
+    const index = typeof line === 'number' ? line : inputs.indexOf(line);
     assert.ok(index >= 0 && outputs[index] !== answer, name);
     return [name, encode(outputs.with(index, answer))];
   });
@@ -284,7 +363,7 @@ export async function replay({corpus, wrong, frozen, observed, supplied}) {
     throw Error('Usage: node ' + process.argv[1] + ' PROBE|--reference-only [--game PATH]');
   }
   const f = await fixture(values.game), cases = recorder();
-  await corpus(f, cases.record);
+  const coverage = await corpus(f, cases.record) ?? cases.coverage;
   f.close();
   const requests = encode(cases.inputs), expected = encode(cases.outputs);
   const negativeControls = controls(cases, expected, wrong);
@@ -299,5 +378,5 @@ export async function replay({corpus, wrong, frozen, observed, supplied}) {
     compare(cases.inputs, expected, result.stdout);
   }
   console.log(JSON.stringify({revision, compared:!!positionals.length, rows:cases.inputs.length,
-    coverage:cases.coverage, negativeControls, ...hashes, observed, supplied}));
+    coverage, negativeControls, ...hashes, observed, supplied}));
 }
