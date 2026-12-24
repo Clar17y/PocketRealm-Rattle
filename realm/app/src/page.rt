@@ -3688,6 +3688,10 @@ mod tests {
         for path in ["/forge/1", "/inventory", "/storage"] {
             let html = render(&g, path, NOW, None).unwrap();
             assert!(html.contains("Uncommon Rat Hide Gloves #1") && html.contains("Forged"));
+            if path == "/inventory" {
+                assert_eq!(html.matches("Rat Hide Gloves").count(), 1);
+                assert!(!html.contains("× Rat Hide Gloves"));
+            }
             assert!(!html.contains("Common Rat Hide Gloves #1"));
         }
         let equipped = crate::gear::put_on(&mut g, 1).unwrap();

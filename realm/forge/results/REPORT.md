@@ -29,7 +29,7 @@ The [original fixture](../../checks/forge-reference.mjs) uses the pinned handler
 
 A controlled common upgrade used a draw near 60.45%. The advanced recipe was unknown. Ten levels of training therefore gave no discount. The character's single allocated Luck point and four points from a working ring took the chance to 60.5%. The upgrade succeeded. Losing either the allocated point or the ring's contribution put that same draw outside the winning interval.
 
-The [boundary tests](../src/tests.rt) include a rare upgrade with capped Luck. Its chance is exactly one quarter. The word immediately below the cutoff succeeds. Equality fails. Across the corpus eight inputs were exactly on a cutoff. The price, probability and ability to wear the result are separate decisions.
+The [boundary tests](../src/tests.rt) include a rare upgrade with capped Luck. Its chance is exactly one quarter. The word immediately below the cutoff succeeds. Equality fails. Eight chance settings landed exactly on a cutoff. Each was compared with and without Protection, giving sixteen rows. The price, probability and ability to wear the result are separate decisions.
 
 ### Four picks must survive the file format
 
@@ -47,7 +47,7 @@ The file checks ownership, legal stat ranges, a lower bound on changes and wheth
 
 ## Checks and repairs
 
-The [contract](https://github.com/Clar17y/PocketRealm-Rattle/commit/f1294e250e048f46ba89bb57bc8dfad966097bf2) precedes the [rules and representation](https://github.com/Clar17y/PocketRealm-Rattle/commit/bd1264d2f85a18896f2babd10f23b2d01edaf8dc) and [first application version](https://github.com/Clar17y/PocketRealm-Rattle/commit/3fef990c3d9adea7661d4c04292a3af24056eff8). New checked postconditions cover admission, matching, representation, ordered draws, prices, chances and failed outcomes. They reuse [earlier verified rarity decisions](../../../rarity/results/REPORT.md). Comparisons with TypeScript, inventory transitions, replay and page behavior are empirical.
+The [contract](https://github.com/Clar17y/PocketRealm-Rattle/commit/f1294e250e048f46ba89bb57bc8dfad966097bf2) precedes the [rules and representation](https://github.com/Clar17y/PocketRealm-Rattle/commit/bd1264d2f85a18896f2babd10f23b2d01edaf8dc) and [first application version](https://github.com/Clar17y/PocketRealm-Rattle/commit/3fef990c3d9adea7661d4c04292a3af24056eff8). New checked postconditions cover admission, matching, representation, ordered draws, prices, chances and failed outcomes. They reuse [earlier verified rarity decisions](../../../rarity/results/REPORT.md). The composed upgrade in `apply` and the full catalogue round trip through `encode` and `decode` rely on tests and comparisons. No end-to-end proof covers them. Comparisons with TypeScript, inventory transitions, replay and page behavior are empirical.
 
 The first comparison looked for the Windows fixture path on Linux. It now uses the same Linux game checkout as the other comparisons. We corrected the expected diagnostic evidence for two deliberate faults. All seventeen new changes were refused and fifteen yielded a concrete solver example. We also extended the armor bound to 249, handled forged starter-region weapons in the old history reader and tested equivalent forms of the eligibility check.
 
