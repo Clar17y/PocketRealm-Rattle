@@ -55,6 +55,8 @@ fn skill_score(metric: u32, skills: &[u32]) -> u64
 pub fn score(metric: u32, level: u32, xp: u32, skills: &[u32; 15], kills: u64) -> u64
     ensures character { metric ≡ 0 → result ≡ level }
     ensures experience { metric ≡ 1 → result ≡ xp }
+    ensures all { metric ≡ 2 → result ≡ specs.total skills.now }
+    ensures individual { (3 ≤ metric) × (metric ≤ 16) → result ≡ specs.individual skills.now metric }
     ensures levels { metric ≤ 16 → result ≤ 15 * 4294967295 }
     ensures bestiary { metric ≡ 17 → result ≡ kills }
     ensures unknown { 18 ≤ metric → result ≡ 0 }

@@ -1,8 +1,9 @@
 """Independent private standings. Run python3 -B rank_restart.py --reference-only
 or, on Linux, supply BINARY ASSETS. Only newly created temporary games are used.
 
-The small party starts at birth. The larger roster, including old kills, earned
-honors and training, is supplied. Neither HTTP nor decoded saves feed the forecast.
+The small party starts at birth. Three friends at different levels and the larger
+roster, including old kills, earned honors and training, are supplied. Neither HTTP
+nor decoded saves feed the forecast.
 """
 from collections import Counter
 from hashlib import sha256
@@ -13,6 +14,7 @@ import sys
 from typing import NamedTuple
 
 import friend_restart as party
+import mail_restart as mail
 from artisan_restart import ledger, starter_path
 from badge_restart import NONE, TITLE, envelope
 from compare import server as solo
@@ -105,6 +107,16 @@ ACCEPTED = ((1, A, B, 2),)
 BLOCK = ((3, B, A, 3),)
 REVERSE = ((4, A, B, 3),)
 HIDE = ((1, LEADER, A, 3),)
+FRIENDS = ((1, A, B, 2), (3, A, C, 2))
+
+# Levels 1, 10 and 100. Three more points take the first player to level 2.
+APART = tuple(map(Profile, party.NAMES, (79, 10_000, 1_000_000)))
+CLOSER = (APART[0]._replace(xp=82), *APART[1:])
+# Who acts on which letter, then the unread letters of A and B. The order is that of mail.ROWS.
+LETTERS = ((A, mail.SEND, mail.FIRST, 0, 1), (B, mail.OPEN, mail.FIRST, 0, 0),
+           (B, mail.SEND, mail.REPLY, 1, 0), (A, mail.OPEN, mail.REPLY, 0, 0),
+           (A, mail.DELETE, mail.FIRST, 0, 0), (B, mail.DELETE, mail.FIRST, 0, 0),
+           (A, mail.DELETE, mail.REPLY, 0, 0), (B, mail.DELETE, mail.REPLY, 0, 0))
 
 
 def plans():
@@ -138,6 +150,11 @@ def plans():
     add("hidden", titled, HIDE, (A,), (LEVEL, XP, SUM, KILLS), both, windows)
     add("restored", titled, (), (A,), (XP, KILLS), windows=windows)
     add("title_restart", titled, (), (A,), (XP, KILLS), windows=windows)
+    add("apart", APART, FRIENDS, (A, B), (LEVEL, XP), both)
+    for key in ("closer", "closer_restart"):
+        add(key, CLOSER, FRIENDS, (A, B), (LEVEL, XP), both)
+    for rev in range(1, len(LETTERS)+1):
+        add(f"letter_{rev}", CLOSER, FRIENDS, (A, B), (XP,), ("friends",))
     return phases
 
 
@@ -207,8 +224,10 @@ class RankingPage(party.named.Page):
                 self.anchors.append((attrs["href"], text))
 
 
-def check_page(client, view, html):
+def check_page(client, view, html, unread=0):
     page = RankingPage(html)
+    letters = f"Mail ({unread})" if unread else "Mail"
+    require((client.base + "/mail", letters) in page.anchors, "unread letters")
     require(page.headings == ["Rankings"], "heading")
     require(page.summary == [(str(view.total), str(view.rank), str(view.score))], "personal placement")
     require(len(page.forms) == 1 and page.forms[0][0] == client.base + "/logout", "logout only")
@@ -245,7 +264,9 @@ def check_page(client, view, html):
     outside = " ".join(" ".join(page.outside).split()).lower()
     for label in (LABELS[view.metric], "Party", "Friends", "Top 25", "View my rank"):
         require(label.lower() in outside, "current selection")
-    amounts = numbers(outside.replace("top 25", "").replace(client.name.lower(), ""))
+    for text in ("top 25", client.name, letters):
+        outside = outside.replace(text.lower(), "")
+    amounts = numbers(outside)
     required = [str(view.total)]
     if view.rank:
         required.extend([str(view.rank), f"{view.score:,}"])
@@ -264,7 +285,8 @@ def check_page(client, view, html):
 class Driver:
     def __init__(self, phases):
         self.phases = phases.copy()
-        self.pages = self.refused = self.writes = 0
+        self.pages = self.refused = self.writes = self.social_pages = self.letters = self.stops = 0
+        self.unread = {}
 
     def login(self, save, server, names, revisions):
         self.save, self.server, self.names = save, server, names
@@ -292,7 +314,7 @@ class Driver:
                 if client is not other:
                     require(other.csrf not in html and other.cookie.split("=")[1] not in html,
                             "foreign session")
-            check_page(client, view, html)
+            check_page(client, view, html, self.unread.get(view.actor, 0))
         self.pages += 1
 
     def phase(self, key):
@@ -368,6 +390,42 @@ class Driver:
         self.writes += 1
         self.phase(phase)
 
+    def levels(self, actor, rev, players):
+        """The Friends page and search show the levels of the saved campaigns."""
+        client = self.clients[actor]
+        expected = [(p.name, str(level(p.xp))) for p in players]
+        with party.guard(self.save):
+            rows = re.findall(r'<article class="friend-row"[^>]*><h3>(\w+) <span>Level (\d+)</span>',
+                              client.friends(rev).html)
+            require(sorted(rows) == sorted(expected), "friend levels")
+            for name, value in expected:
+                found = client.page(client.request(party.FRIEND+"search", client.fields(rev, query=name)), rev)
+                require(f"<h3>{name} <span>Level {value}</span></h3>" in found.html, "level in search")
+        self.social_pages += 1 + len(expected)
+
+    def letter(self, rev):
+        """Take one step in LETTERS, then read the rankings of both players."""
+        actor, path, row, *unread = LETTERS[rev-1]
+        client, sent = self.clients[actor], path == mail.SEND
+        form = mail.send_form(client, row) if sent else mail.copy_form(client, rev-1, row.id)
+        before = party.snapshot(self.save)
+        reply = client.request(path, form)
+        client.rev += sent
+        mail.page(client, rev, reply)
+        after = party.snapshot(self.save)
+        box = self.save.with_name(mail.MAIL)
+        changed = {p for p in after if before.get(p) != after[p]}
+        require(changed == {box, *([party.member(self.save, client.name)] if sent else [])} and
+                before.keys() | {box} == after.keys() and
+                after[box][2] == mail.files(rev)[mail.MAIL], "one letter and its payment")
+        self.letters += 1
+        self.unread = dict(zip((A, B), unread))
+        self.phase(f"letter_{rev}")
+
+    def stopped(self):
+        require(self.server.proc.wait(timeout=5) == 1, "stop after a conflict")
+        self.stops += 1
+
 
 def fresh(app, run):
     with party.fixture() as save:
@@ -433,10 +491,46 @@ def large(app, run, members):
             run.phase("title_restart")
 
 
+def together(app, run):
+    """Three friends at different levels. One gains a level, two exchange letters."""
+    def supplied(player):
+        # Two letters cost fifty gold. Every level after the first gave one point.
+        head, body = party.player(party.campaign(player.name))
+        return head + party.patch(body, {0: 2, 21: 50, 22: player.xp, 23: 4 + level(player.xp)})
+
+    with party.fixture(party.world(4, *FRIENDS)) as save:
+        for player in APART:
+            party.member(save, player.name).write_bytes(supplied(player))
+        with party.server(app, save, ("party",)) as server:
+            a, _ = run.login(save, server, party.NAMES, {A: 2, B: 2})
+            run.levels(A, 4, APART[1:])
+            run.levels(B, 4, APART[:1])
+            run.phase("apart")
+            head, body = party.player(starter_path(supplied(APART[0]))[0])
+            run.commit(A, GATHER, a.fields(2, node=0, turns=60),
+                       head + party.patch(body, {0: 3, 22: CLOSER[0].xp, 23: 6}))
+            run.levels(A, 4, CLOSER[1:])
+            run.levels(B, 4, CLOSER[:1])
+            run.phase("closer")
+            for rev in (1, 2, 3):
+                run.letter(rev)
+        before = party.snapshot(save)
+        with party.server(app, save, ("party",)) as server:
+            # The reply is still unread when the game starts again.
+            run.login(save, server, party.NAMES, {A: 4, B: 3})
+            require(party.snapshot(save) == before, "restart preservation")
+            run.levels(A, 4, CLOSER[1:])
+            run.levels(B, 4, CLOSER[:1])
+            run.phase("closer_restart")
+            for rev in range(4, len(LETTERS)+1):
+                run.letter(rev)
+    run.unread = {}
+
+
 def damaged(app, run):
-    # Each conflict is terminal for this test. Change only files in the new
-    # fixture. Both the old and competing social records are valid at rev 2.
-    for case in ("peer", "graph", "member", "mail", "owner", "owner-damaged"):
+    # Each conflict stops the game. Change only files in the new fixture.
+    # Both the old and competing social records are valid at rev 2.
+    for case in ("peer", "graph", "older-graph", "member", "missing", "mail", "owner", "owner-damaged"):
         with party.fixture(party.world(2, *ACCEPTED)) as save:
             for name in party.NAMES:
                 party.member(save, name).write_bytes(party.campaign(name, 1))
@@ -447,8 +541,12 @@ def damaged(app, run):
                     party.member(save, party.B).write_bytes(party.campaign(party.B, 2))
                 elif case == "graph":
                     save.write_bytes(party.world(2, (1, B, C, 2)))
+                elif case == "older-graph":
+                    save.write_bytes(party.world(1, *PENDING))
                 elif case == "member":
                     party.member(save, party.C).write_bytes(b"broken")
+                elif case == "missing":
+                    party.member(save, party.C).unlink()
                 elif case == "owner":
                     party.member(save, party.A).write_bytes(party.campaign(party.A, 2))
                 elif case == "owner-damaged":
@@ -458,6 +556,7 @@ def damaged(app, run):
                 path = ROOT + "/character_xp/friends/me"
                 run.reject(403, party.frame, a.port, a.base + path)
                 run.reject(503, a.request, path, owner=a.name)
+                run.stopped()
 
 
 def native(binary, assets, phases, members):
@@ -468,6 +567,7 @@ def native(binary, assets, phases, members):
     run = Driver(phases)
     fresh(app, run)
     large(app, run, members)
+    together(app, run)
     damaged(app, run)
     with party.fixture(party.named.ROOT) as save:
         party.named.sibling(save, party.A).write_bytes(party.campaign(party.A))
@@ -479,7 +579,8 @@ def native(binary, assets, phases, members):
                             "solo disclosure")
                     run.refused += 1
     require(not run.phases, "missing checkpoint")
-    return dict(pages=run.pages, writes=run.writes, refused=run.refused)
+    return dict(pages=run.pages, writes=run.writes, refused=run.refused,
+                socialPages=run.social_pages, letters=run.letters, stops=run.stops)
 
 
 def self_test(phases, members):
@@ -524,7 +625,7 @@ def self_test(phases, members):
     base = client.base + ROOT
     links = "".join(f'<a href="{base}/{slug}/friends/me">{label}</a>'
                     for slug, label in zip(SLUGS, LABELS))
-    html = (f'<h1>Rankings</h1><a href="{base}">Rankings</a>{links}'
+    html = (f'<h1>Rankings</h1><a href="{base}">Rankings</a><a href="{client.base}/mail">Mail (1)</a>{links}'
             f'<a href="{base}/character_xp/party/me">Party</a> Friends '
             f'<a href="{base}/character_xp/friends/top">Top 25</a> View my rank '
             f'<form method="post" action="{client.base}/logout">'
@@ -533,8 +634,8 @@ def self_test(phases, members):
             '<section data-total="2" data-rank="2" data-score="3">2 players · #2 · 3 XP'
             '<article data-place="1" data-value="10005">1 Fern The Warrior Level 10 · 10,005</article>'
             '<article data-place="2" data-value="3">2 Birch Level 1 · 3</article></section>')
-    check_page(client, view, html)
-    mutations = (("<h1>Rankings", "<h1>Other"), ('data-rank="2"', 'data-rank="1"'),
+    check_page(client, view, html, 1)
+    mutations = (("<h1>Rankings", "<h1>Other"), ("Mail (1)", "Mail (2)"), ('data-rank="2"', 'data-rank="1"'),
                  ('data-total="2"', 'data-total="3"'), ('data-score="3"', 'data-score="0"'),
                  ('data-place="1"', 'data-place="2"'), ("10005", "10004"), ("10,005", "10005"),
                  ("Level 10", "Level 11"), ("The Warrior", ""), ("Fern", "Birch"),
@@ -544,7 +645,7 @@ def self_test(phases, members):
                  ("</section>", '<article data-place="2" data-value="3"></article></section>'))
     for old, new in mutations:
         try:
-            check_page(client, view, html.replace(old, new, 1))
+            check_page(client, view, html.replace(old, new, 1), 1)
         except AssertionError:
             continue
         raise AssertionError("corruption missed")
