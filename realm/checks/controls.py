@@ -286,6 +286,18 @@ WORLD_CONTROLS = {
         "change-request-id": ("fresh", "id: next", "id: actor", "identity"),
         "auto-approve": ("fresh", "else { PENDING }", "else { ACCEPTED }", "request"),
     }),
+    "gifts": (("active", "issued_at <= at", "at >= issued_at"), {
+        "reward-every-tier": ("kind", "offset % 3 == 0", "offset % 3 != 1", "exact inverse"),
+        "omit-last-family": ("kind", "id > 108", "id >= 108", "returns-then-id-ge108-clause-exact"),
+        "award-wrong-stride": ("award", "3 * (kind - 144)", "2 * (kind - 144)", "exact inverse"),
+        "wrong-legendary-suffix": ("item", "5 * kind", "4 * kind", "exact bounds suffix"),
+        "retire-early": ("issue", "serial > 3_000_000", "serial >= 3_000_000", "returns-then-serial-ge3000000-clause-delivery"),
+        "grant-before-unlock": ("issue", "!unlocked || claimed", "claimed", "delivery"),
+        "repeat-gift": ("issue", "!unlocked || claimed", "!unlocked", "delivery"),
+        "wrong-family": ("issue", " || award(kind) != id", "", "delivery"),
+        "late-delivery": ("active", "issued_at <= at", "issued_at < at", "exact"),
+        "undated-delivery": ("active", "issued_at != 0 && ", "", "exact"),
+    }),
     "tokens": (("gate", "balance < cost", "cost > balance"), {
         "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
         "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
