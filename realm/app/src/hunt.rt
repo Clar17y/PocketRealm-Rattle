@@ -193,7 +193,7 @@ pub fn credit(
 
 
 fn flee(mob: u32, gold: u32, word: u32, stats: &attributes::Stats, mask: u32, worn: &crate::attire::Worn) -> escape::Defeat {
-    escape::defeat(stats.evasion, wilds::mob_level(mob), outfit::maximum(stats, mask, worn), gold, wilds::draw(word))
+    escape::defeat(stats.evasion, wilds::mob_level(mob), outfit::expanded_maximum(stats, mask, worn), gold, wilds::draw(word))
 }
 
 pub fn defeat(

@@ -379,7 +379,7 @@ fn route(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
         || t.revealed & !known != 0 || t.before > atlas::turns_to_explore(t.from)
         || t.spent > t.offered || (t.offered != 0 && t.spent == 0)
         || t.mask > 15 || t.level == 0 || t.level > 100 || t.start_hp == 0
-        || t.start_hp > outfit::maximum(&t.stats, t.mask, &t.worn) { return Err(BAD_SAVE); }
+        || t.start_hp > outfit::expanded_maximum(&t.stats, t.mask, &t.worn) { return Err(BAD_SAVE); }
     if travel {
         let safe = atlas::town(t.from);
         let fare = atlas::cost(if safe { t.to } else { t.from });
@@ -485,7 +485,7 @@ fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
                     if left == 0 || left > hp { return Err(BAD_SAVE); }
                     rewards.win(m, prefix, elite)?;
                 } else {
-                    let max = outfit::maximum(&t.stats, t.mask, &t.worn);
+                    let max = outfit::expanded_maximum(&t.stats, t.mask, &t.worn);
                     let (remaining, rate) = match result {
                         2 if atlas::town(t.end) => (0, 30),
                         3 if t.end == t.from => (1, 15),
@@ -740,6 +740,76 @@ mod tests {
                 assert_eq!(production::skill(&loaded, i).xp, production::skill(&g, i).xp + gain);
             }
             assert!(matches!(loaded.change(g.version, Action::Craft(id, 1), NOW), Err("STALE_FORM")));
+            assert!(matches!(loaded.change(loaded.version, Action::Craft(id, 1), NOW), Err("INSUFFICIENT_ITEMS")));
+        }
+    }
+
+    // Use a real resolved site to retain a valid earlier battle, then
+    // supply synthetic training, recipe knowledge and exact ingredients.
+    // The test exercises production, not the source of all boss trophies.
+    #[test]
+    fn every_equipment_recipe_debits_a_batch_and_reopens_each_individual() {
+        use crate::{cargo, production, world};
+        use crate::state::{Action, Receipt};
+        let mut start = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        let mut w = read(EMPTY).unwrap();
+        w.next_id = 4;
+        w.sites.push(Found { id:3, zone:2, at:NOW, family:3, size:0, status:sitegate::fresh(),
+            slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
+        start.world = Some(w);
+        start.hero.hp = 125;
+        start.hero.stamina = 100;
+        world::sync(&mut start);
+        let mut base = start.change(start.version, Action::WorldRoom(3), NOW).unwrap().0;
+        let history = base.ruins.as_mut().unwrap();
+        history.last.known = (1u64 << 36) - 1;
+        history.recipes = history.last.known;
+        base.world.as_mut().unwrap().pos = atlas::Position {
+            zone:atlas::THORNWALL, home:atlas::THORNWALL, previous:atlas::NO_RETURN,
+            known:atlas::reveal_town(7, atlas::THORNWALL),
+        };
+        base.hero.hp = 100;
+        base.hero.recovery = 0;
+        world::sync(&mut base);
+        for id in artisan::STACKS..artisan::COUNT {
+            let r = artisan::recipe(id).unwrap();
+            let mut g = base.clone();
+            let level = 45;
+            let xp = progression::threshold(level);
+            g.production.skills[(r.skill-2) as usize] =
+                Some(field::Skill { xp, reset_at:NOW, window:0, points:level-1 });
+            for (key,n) in r.inputs {
+                if key == 0 { continue; }
+                let (held, stored) = cargo::balances(&mut g, key).unwrap();
+                *held = n;
+                *stored = n;
+            }
+            g.field.seed = 1972;
+            let g = Game::decode(&g.encode(), NOW).unwrap();
+            let first = smith::roll(r.equipment, level, r.required, 0, false, g.field.seed).unwrap();
+            let second = smith::roll(r.equipment, level, r.required, 0, false, first.next).unwrap();
+            let (next, receipt) = g.change(g.version, Action::Craft(id, 2), NOW).unwrap();
+            let Receipt::Produced(which, size, paid, gained, character) = receipt else { panic!() };
+            assert_eq!((which, size, paid, gained), (id, 2, r.turns * 2, r.xp * 2));
+            assert_eq!(character, progression::compute_character(2 * r.xp));
+            let raw = next.encode();
+            let loaded = Game::decode(&raw, NOW).unwrap();
+            assert_eq!(loaded.encode(), raw);
+            assert_eq!(loaded.hero.turns, g.hero.turns - paid as u64);
+            assert_eq!(loaded.field.seed, second.next);
+            assert_eq!(production::skill(&loaded,r.skill).xp, xp + gained);
+            assert_eq!(loaded.rack.items.len(), 2);
+            assert_eq!(loaded.rack.items[0].id + 1000 - first.rarity + second.rarity, loaded.rack.items[1].id);
+            for (item, roll) in loaded.rack.items.iter().zip([first, second]) {
+                assert_eq!((item.kind,item.code,item.rarity), (r.equipment,roll.code,roll.rarity));
+                assert_eq!((item.maximum,item.current,item.worn), (roll.maximum,roll.maximum*100,false));
+            }
+            for (key,_) in r.inputs {
+                if key == 0 { continue; }
+                let row = production::stack(&loaded, key);
+                assert_eq!((row.carried,row.stored,row.older), (0,0,0));
+            }
+            assert!(matches!(loaded.change(g.version, Action::Craft(id, 2), NOW), Err("STALE_FORM")));
             assert!(matches!(loaded.change(loaded.version, Action::Craft(id, 1), NOW), Err("INSUFFICIENT_ITEMS")));
         }
     }

@@ -1,5 +1,5 @@
 //! Recipe cards and offers use the same projected game as the rest of the page.
-use crate::page::{amount, escape_html};
+use crate::page::{Holdings, amount, catalog_stock, escape_html};
 use crate::state::{Game, Outcome};
 use crate::{production, world};
 use std::fmt::Write;
@@ -38,17 +38,16 @@ fn reason(code: &str) -> Option<&'static str> {
         "STOCK_LIMIT" => "Output stack full",
         "PROGRESS_LIMIT" => "Progress limit reached",
         "REVISION_LIMIT" => "Save limit reached",
-        "EQUIPMENT_RECIPE" => "Equipment crafting is unavailable",
+        "CAMPAIGN_LIMIT" => "This save has reached its limit for new equipment",
         _ => return None,
     })
 }
 
 // Check one first so a blocked card gives the actual refusal. Once admitted,
-// increasing the batch can only tighten the material, turn and stock limits.
+// increasing the batch can only tighten material, turn, slot and save limits.
 pub fn offer(g: &Game, time: u64, id: u32, mut high: u32) -> Outcome<u32> {
     if g.version == u32::MAX { return Err("REVISION_LIMIT"); }
     production::quote(g, time, id, 1)?;
-    if id >= artisan::STACKS { return Err("EQUIPMENT_RECIPE"); }
     let mut low = 1;
     let mut qty = high;
     while low < high {
@@ -62,7 +61,7 @@ pub fn offer(g: &Game, time: u64, id: u32, mut high: u32) -> Outcome<u32> {
     Ok(low)
 }
 
-fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe) -> Outcome<()> {
+fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe, stock: &[Holdings]) -> Outcome<()> {
     let (_, trade) = *TRADES.get(r.skill as usize).ok_or("INVALID_STATE")?;
     let level = field::level(production::skill(g, r.skill).xp);
     let equipment = r.equipment != 0;
@@ -79,7 +78,7 @@ fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe) -
 <img loading="lazy" alt="" src="/{}.webp"><div><small>{}</small><h3>{}</h3></div></div>
 <p>{} level {} · Yours {}</p><p>Forge · {}</p>
 <p>{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
-        if equipment { "Equipment preview" } else { "Stackable" }, name, trade, r.required, level,
+        if equipment { "Equipment" } else { "Stackable" }, name, trade, r.required, level,
         station, r.turns, r.xp);
     if equipment {
         if r.advanced {
@@ -90,6 +89,12 @@ fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe) -
             out.push_str("<p>Standard recipe");
         }
         let _ = write!(out, r#" · <a href="/catalog#template-{}">Gear details</a></p>"#, r.equipment);
+        let held = stock.get(r.equipment as usize).ok_or("INVALID_STATE")?;
+        if held.count > 0 {
+            out.push_str("<p>");
+            held.links(out, g);
+            out.push_str("</p>");
+        }
     } else {
         let stock = production::stack(g, r.output);
         let _ = write!(out, "<p>Owned · {} in pack · {} in stash</p>",
@@ -122,13 +127,13 @@ fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe) -
     Ok(())
 }
 
-pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64) -> Outcome<()> {
+pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64, space: &inventory::Capacity) -> Outcome<()> {
     let selected = TRADES.iter().position(|t| t.0 == path);
     if selected.is_none() && path != "/recipes" { return Err("NOT_FOUND"); }
     let title = selected.map(|i| TRADES[i].1).unwrap_or("All recipes");
     let _ = write!(out, r#"<section class="production"><small>Workshop · {} turns available</small>
 <h1>{}</h1><div class="row tools"><a href="/workshop">‹ Workshop</a>
-<a href="/storage">Storage</a><a href="/skills">Skills ›</a></div>"#, amount(v.turns), title);
+<a href="/storage">Storage</a><a href="/equipment">Equipment</a><a href="/skills">Skills ›</a></div>"#, amount(v.turns), title);
     match artisan::station(world::zone(g)) {
         0 => out.push_str(r#"<p>No forge here. <a href="/map">Return to town</a> to craft.</p>"#),
         20 => out.push_str("<p>Millbrook forge · Recipes through level 20. Visit Thornwall for higher levels.</p>"),
@@ -140,28 +145,31 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64)
         let active = if selected == Some(i) { " aria-current=\"page\"" } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, link, active, name);
     }
-    out.push_str("</div>");
+    out.push_str("</div><p>Amounts are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
+    out.push_str(r#"<input id="ready" type="checkbox"><label for="ready">Show only recipes I can craft now</label>"#);
     for ids in [0..artisan::STACKS, artisan::STACKS..artisan::COUNT] {
         let gear = ids.start == artisan::STACKS;
         let mut shown = false;
+        let mut stock = Vec::new();
         for id in ids {
             let r = artisan::recipe(id).ok_or("INVALID_STATE")?;
             if selected.is_some_and(|i| i != r.skill as usize) { continue; }
             if !shown {
+                out.push_str("<section>");
                 if gear {
-                    out.push_str(r#"<section class="previews"><h2>Equipment previews</h2><p>Gear recipes are for reference only. Learning one records the unlock, but you cannot craft gear yet.</p>"#);
+                    stock = catalog_stock(g);
+                    let _ = write!(out, r#"<h2>Equipment</h2><p>Each piece needs one free slot before ingredients are used. <a href="/storage">Backpack · {} free of {}</a></p>
+<p>Each piece rolls its own rarity and bonuses. Gain 5% base durability for every 10 skill levels above the requirement. Site chests teach advanced recipes.</p>"#, space.available, space.slots);
                 } else {
-                    out.push_str("<h2>Materials and potions</h2><p>Amounts are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
-                    out.push_str(r#"<input id="ready" type="checkbox"><label for="ready">Show only recipes I can craft now</label>"#);
+                    out.push_str("<h2>Materials and potions</h2>");
                 }
                 out.push_str(r#"<div class="formulae">"#);
                 shown = true;
             }
-            card(out, g, time, v.turns, r)?;
+            card(out, g, time, v.turns, r, &stock)?;
         }
         if shown {
-            out.push_str(r##"</div><a class="back" href="#trades">Recipe filters ↑</a>"##);
-            if gear { out.push_str("</section>"); }
+            out.push_str(r##"</div><a class="back" href="#trades">Recipe filters ↑</a></section>"##);
         }
     }
     out.push_str("</section>");

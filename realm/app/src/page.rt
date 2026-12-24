@@ -159,7 +159,7 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
         }
         for piece in &g.rack.items {
             if piece.worn {
-                if let Some(warning) = wear_warning(piece.current, piece.maximum) {
+                if let Some(warning) = item_warning(*piece) {
                     let _ = write!(out, r#"<p class="wear-alert">{} · {}</p>"#, gear_label(piece.id), warning);
                 }
             }
@@ -660,6 +660,7 @@ fn weapons(out: &mut String, g: &Game, space: &Capacity) {
 }
 
 fn repair_option(out: &mut String, g: &Game, v: &View, piece: Item) {
+    if piece.maximum == 0 { return; }
     if piece.current == piece.maximum * 100 {
         out.push_str("<p>Full durability</p>");
         return;
@@ -705,9 +706,41 @@ fn sale_option(out: &mut String, g: &Game, key: u32, price: u32, worn: bool) {
 }
 
 fn wear_warning(current: u32, maximum: u32) -> Option<&'static str> {
+    if maximum == 0 { return None; }
     if current == 0 { Some("Broken · No bonuses until repaired") }
     else if current <= maximum * 10 { Some("Low durability · 10% or less") }
     else { None }
+}
+
+fn item_warning(piece: Item) -> Option<&'static str> {
+    if piece.current == 0 && piece.code != 0 && wardrobe::slot(piece.kind) == 8 {
+        return Some("Broken · No combat bonuses until repaired. Any extra pack slots still apply when worn.");
+    }
+    wear_warning(piece.current, piece.maximum)
+}
+
+// Keep repeated rolls visible in creation order. A backpack's slot roll is
+// descriptive only. Its actual capacity depends on tier and rarity instead.
+fn crafted_stats(out: &mut String, piece: Item) {
+    if piece.code == 0 { return; }
+    let Some(details) = smith::decode(piece.code) else { return };
+    let pack = wardrobe::inventory_slots(piece.kind);
+    out.push_str(r#"<span class="rolls">Crafted"#);
+    if pack > 0 {
+        let _ = write!(out, " · +{} pack slots when worn", pack + 2 * (piece.rarity - 1));
+        if details.rarity > 1 { out.push_str("<br>Inactive rolls"); }
+    }
+    for (key, value) in details.picks {
+        let stat = match key {
+            1 => "attack", 2 => "magic power", 3 => "ranged power", 4 => "armor",
+            5 => "health", 6 => "dodge", 7 => "accuracy", 8 => "luck",
+            9 => "magic defense", 10 => "critical chance", 11 => "critical damage",
+            12 if value == 1 => "pack slot", 12 => "pack slots", _ => continue,
+        };
+        let unit = if key == 10 || key == 11 { "%" } else { "" };
+        let _ = write!(out, " · +{}{} {}", value, unit, stat);
+    }
+    out.push_str("</span>");
 }
 
 fn template_stats(out: &mut String, p: relics::Piece, broken: bool) {
@@ -759,38 +792,40 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
 fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
     let stored = g.bag.stowed(piece.id);
     let Some(p) = wardrobe::piece(piece.kind) else { return };
+    let price = crate::gear::price(&piece);
     gear_header(out, p, piece.rarity, piece.id);
     if piece.kind == BUCKLER {
         out.push_str(r#"<p>Starting gear · <a href="/storage#stash">View stash</a></p>"#);
     }
     if stored {
         out.push_str(if piece.worn { "<p>Equipped from stash · Removing leaves it in the stash.</p>" }
-            else if p.price != 0 { "<p>In stash · Withdraw before selling.</p>" }
+            else if price != 0 { "<p>In stash · Withdraw before selling.</p>" }
             else { "<p>In stash</p>" });
     }
     if piece.copies > 1 {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
-    let _ = write!(out, "<p>Requires {} {}<br>Durability <b>{}.{:02} / {}</b></p>",
-        requirement(piece.kind), p.required, piece.current / 100, piece.current % 100, piece.maximum);
-    if let Some(warning) = wear_warning(piece.current, piece.maximum) {
+    let _ = write!(out, "<p>Requires {} {}<br>", requirement(piece.kind), p.required);
+    if piece.maximum == 0 { out.push_str("No durability</p>"); }
+    else {
+        let _ = write!(out, "Durability <b>{}.{:02} / {}</b></p>", piece.current / 100, piece.current % 100, piece.maximum);
+    }
+    if let Some(warning) = item_warning(piece) {
         let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, warning);
     }
-    template_stats(out, p, piece.current == 0);
+    if piece.maximum > 0 { template_stats(out, p, piece.current == 0); }
+    crafted_stats(out, piece);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
             out.push_str(r#"<p><a href="/rest">Recover at camp</a> to change equipment.</p>"#);
         } else if piece.worn {
-            let slot = if piece.kind <= 4 { piece.kind } else { 100 + wardrobe::slot(piece.kind) };
+            let slot = if piece.code == 0 && piece.kind <= 4 { piece.kind } else { 100 + wardrobe::slot(piece.kind) };
             gear_form(out, g.version, "/play/unequip", "slot", slot, &format!("Remove #{}", piece.id));
         } else {
             equip_option(out, g, p, piece.id, previous);
         }
         repair_option(out, g, v, piece);
-        if !stored {
-            let price = upkeep::price(piece.kind, piece.rarity, piece.current, piece.maximum);
-            sale_option(out, g, piece.id, price, piece.worn);
-        }
+        if !stored { sale_option(out, g, piece.id, price, piece.worn); }
     }
     out.push_str("</article>");
 }
@@ -915,7 +950,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
         here(g), g.hero.melee, g.hero.ranged, g.hero.magic, v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana, amount(v.turns),
         amount(g.field.gold as u64));
     combat_stats(out, g, v)?;
-    out.push_str("<p>Gear attack bonuses apply to Melee. Ranged and Magic use their own power bonuses. Health bonuses raise your maximum without healing you. Broken gear gives no bonuses. A broken weapon still sets the skill for weapon attacks.</p></div>");
+    out.push_str("<p>Gear attack bonuses apply to Melee. Ranged and Magic use their own power bonuses. Health bonuses raise your maximum without healing you. Broken gear gives no combat bonuses. A broken weapon still sets the skill for weapon attacks.</p></div>");
     welcome(out, g, "/equipment");
     if g.version == u32::MAX {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
@@ -964,12 +999,23 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
 }
 
 #[derive(Clone, Copy)]
-struct Holdings {
-    count: u32,
+pub struct Holdings {
+    pub count: u32,
     worn: Option<Item>,
 }
 
-fn catalog_stock(g: &Game) -> Vec<Holdings> {
+impl Holdings {
+    pub fn links(&self, out: &mut String, g: &Game) {
+        let _ = write!(out, r#"<a href="/equipment">Owned × {}</a>"#, amount(self.count as u64));
+        if let Some(piece) = self.worn {
+            let _ = write!(out, r#" · <a href="/equipment#gear-{}">Worn #{}</a>"#, piece.id, piece.id);
+            if g.bag.stowed(piece.id) { out.push_str(" from stash"); }
+            if piece.maximum > 0 && piece.current == 0 { out.push_str(r#" · <b class="wear-alert">Broken</b>"#); }
+        }
+    }
+}
+
+pub fn catalog_stock(g: &Game) -> Vec<Holdings> {
     let mut stock = vec![Holdings { count:0, worn:None }; wardrobe::COUNT as usize + 1];
     for piece in crate::gear::list(g) {
         let row = &mut stock[piece.kind as usize];
@@ -989,33 +1035,35 @@ fn catalog_stock(g: &Game) -> Vec<Holdings> {
     stock
 }
 
-fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, recipes: u64) {
+fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, recipe: Option<artisan::Recipe>) {
     let kind = p.id;
     let available = kind <= relics::PIECE_COUNT;
     let grant = kind == BUCKLER && g.origin.is_some();
     let status = if held.count > 0 { "owned" } else if grant { "grant" }
-        else if available || styles::starter(kind) { "find" } else { "unavailable" };
+        else if available || styles::starter(kind) || recipe.is_some() { "find" } else { "unavailable" };
     let _ = write!(out, r#"<article id="template-{}" class="{}"><img loading="lazy" alt="" src="/{}.webp">
 <div><small>Tier {} · No. {}</small><h3>{}</h3><p>"#,
         kind, status, escape_html(p.icon), p.tier, kind, escape_html(p.name));
     if held.count > 0 {
-        let _ = write!(out, r#"<a href="/equipment">Owned × {}</a>"#, amount(held.count as u64));
-        if let Some(piece) = held.worn {
-            let _ = write!(out, r#" · <a href="/equipment#gear-{}">Worn #{}</a>"#, piece.id, piece.id);
-            if g.bag.stowed(piece.id) { out.push_str(" from stash"); }
-            if piece.current == 0 { out.push_str(r#" · <b class="wear-alert">Broken</b>"#); }
-        }
+        held.links(out, g);
     } else if available {
         out.push_str("Unowned · Can drop");
     } else if styles::starter(kind) {
         out.push_str(r#"Unowned · <a href="/weapons">Starter weapon</a>"#);
     } else if grant {
         out.push_str("No longer owned");
+    } else if recipe.is_some() {
+        out.push_str("Unowned");
     } else {
         out.push_str("Unavailable · Catalog only");
     }
     if grant { out.push_str(" · Granted once at character creation"); }
-    if available && recipes & (1u64 << (kind - 1)) != 0 { out.push_str(" · Recipe learned"); }
+    if let Some(r) = recipe {
+        if r.advanced && production::learned(g, kind) { out.push_str(" · Recipe learned"); }
+        if let Some((path, trade)) = production_page::TRADES.get(r.skill as usize) {
+            let _ = write!(out, r#" · <a href="{}#recipe-{}">{} recipe · Level {}</a>"#, path, r.id, trade, r.required);
+        }
+    }
     let _ = write!(out, "</p><p>Requires {} {} · {}", requirement(kind), p.required,
         if meets_level(g, kind) { "Level met" } else { "Level too low" });
     if !p.weight_class.is_empty() { let _ = write!(out, " · {}", escape_html(p.weight_class)); }
@@ -1031,13 +1079,12 @@ fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, r
 
 fn catalog(out: &mut String, g: &Game) {
     let stock = catalog_stock(g);
-    let recipes = ruins::learned(g);
     let levels = rack::levels(g);
     let _ = write!(out, r#"<section class="catalog"><small>{} templates · 12 slots</small><h1>Gear catalog</h1>
 <div class="row tools"><a href="/equipment">‹ Equipment</a><a href="/inventory">Inventory</a><a href="/character">Character</a></div>
 <div class="panel loadout"><h2>Requirements</h2>
 <p>Character {} · Melee {} · Ranged {} · Magic {}<br>Equip a weapon to train its <a href="/skills">combat skill</a>.</p>
-<p>Caches and site chests can drop {} templates. Kessa offers <a href="/weapons">three training weapons</a>. Learned recipes cannot be crafted yet.</p>
+<p>Caches and site chests can drop {} templates. Kessa offers <a href="/weapons">three training weapons</a>. See <a href="/recipes">workshop recipes</a> for ingredients and forge requirements.</p>
 <p>Stats and sale prices show common gear at full durability. Owned counts include your stash.</p></div>
 <div id="slots" class="slot-index" role="navigation" aria-label="Equipment slots">"#,
         wardrobe::COUNT, levels.character, levels.melee, levels.ranged, levels.magic, relics::PIECE_COUNT);
@@ -1053,13 +1100,32 @@ fn catalog(out: &mut String, g: &Game) {
             if wardrobe::slot(kind) != slot { continue; }
             if let Some(p) = wardrobe::piece(kind) {
                 if kind <= relics::PIECE_COUNT { available = true; }
-                catalog_entry(out, g, p, stock[kind as usize], recipes);
+                catalog_entry(out, g, p, stock[kind as usize], production::recipe_for(kind));
             }
         }
         if !available { out.push_str(r#"<p class="no-drops">No drops for this slot.</p>"#); }
         out.push_str("</div></section>");
     }
     out.push_str("</section>");
+}
+
+fn individual_item(out: &mut String, g: &Game, piece: Item) {
+    let Some(p) = wardrobe::piece(piece.kind) else { return };
+    let place = match (piece.worn, g.bag.stowed(piece.id)) {
+        (true, true) => "Equipped from stash", (true, false) => "Equipped",
+        (false, true) => "Stash", (false, false) => "Backpack",
+    };
+    let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp"><span><a href="/equipment#gear-{}">{}</a> · {}"#,
+        escape_html(p.icon), piece.id, gear_label(piece.id), place);
+    if piece.maximum > 0 && piece.current == 0 { out.push_str(" · Broken"); }
+    if piece.code != 0 {
+        let _ = write!(out, " · {} slot", slot_name(wardrobe::slot(piece.kind)));
+        if piece.maximum > 0 {
+            let _ = write!(out, " · Durability {}.{:02} / {}", piece.current / 100, piece.current % 100, piece.maximum);
+        }
+        crafted_stats(out, piece);
+    }
+    out.push_str("</span></div>");
 }
 
 fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots: u32) {
@@ -1139,21 +1205,11 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots:
     }
     if !g.rack.items.is_empty() {
         out.push_str("<h2>Individual equipment</h2>");
-        for piece in &g.rack.items {
-            let Some(p) = wardrobe::piece(piece.kind) else { continue };
-            let place = match (piece.worn, g.bag.stowed(piece.id)) {
-                (true, true) => "Equipped from stash", (true, false) => "Equipped",
-                (false, true) => "Stash", (false, false) => "Backpack",
-            };
-            let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp"><span><a href="/equipment#gear-{}">{}</a> · {}"#,
-                escape_html(p.icon), piece.id, gear_label(piece.id), place);
-            if piece.current == 0 { out.push_str(" · Broken"); }
-            out.push_str("</span></div>");
-        }
+        for &piece in &g.rack.items { individual_item(out, g, piece); }
     }
     let known = ruins::learned(g);
     if known != 0 {
-        out.push_str(r#"<h2>Unlocked recipes</h2><p>Site chests teach <a href="/recipes">gear recipes</a>. Learned recipes take no backpack space. Crafting this gear isn’t available yet.</p>"#);
+        out.push_str(r#"<h2>Unlocked recipes</h2><p>Site chests teach <a href="/recipes">gear recipes</a>. Learned recipes take no backpack space.</p>"#);
         for code in 1..=relics::PIECE_COUNT {
             if known & (1u64 << (code - 1)) != 0 { learned_recipe(out, code); }
         }
@@ -1362,8 +1418,12 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
     let mut worn = false;
     if let Some(piece) = row.piece {
         worn = piece.worn;
-        let _ = write!(out, "<p>Durability {}.{:02} / {}</p>", piece.current / 100, piece.current % 100, piece.maximum);
-        if piece.current == 0 { out.push_str(r#"<p class="wear-alert">Broken</p>"#); }
+        if piece.maximum == 0 { out.push_str("<p>No durability</p>"); }
+        else {
+            let _ = write!(out, "<p>Durability {}.{:02} / {}</p>", piece.current / 100, piece.current % 100, piece.maximum);
+            if piece.current == 0 { out.push_str(r#"<p class="wear-alert">Broken</p>"#); }
+        }
+        crafted_stats(out, piece);
         if !worn { let _ = write!(out, r#"<p><a href="/equipment#gear-{}">Manage equipment</a></p>"#, piece.id); }
         if worn { out.push_str(r#"<p>Equipped · <a href="/equipment">Remove before discarding</a></p>"#); }
         if piece.copies > 1 {
@@ -1567,7 +1627,7 @@ fn skills(out: &mut String, g: &Game) {
         let (icon, name) = skill(index);
         skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
     }
-    out.push_str(r#"<h2>Processing &amp; crafting</h2><p><a href="/recipes">Browse all recipes</a> · Equipment recipes are previews.</p>"#);
+    out.push_str(r#"<h2>Processing &amp; crafting</h2><p><a href="/recipes">Browse all recipes</a> · <a href="/equipment">Manage equipment</a></p>"#);
     for (index, (path, name)) in production_page::TRADES.iter().enumerate() {
         let s = production::skill(g, index as u32);
         let _ = write!(out, r#"<a class="trade" href="{}">"#, path);
@@ -2918,11 +2978,18 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         }
         Receipt::Produced(id, qty, spent, skill_xp, character_xp) => {
             let Some(r) = artisan::recipe(id) else { return };
-            let Some(p) = artisan::part(r.output) else { return };
+            let name = if r.equipment != 0 { wardrobe::piece(r.equipment).map(|p| p.name) }
+                else { artisan::part(r.output).map(|p| p.name) };
+            let Some(name) = name else { return };
             let Some((_, trade)) = production_page::TRADES.get(r.skill as usize) else { return };
-            format!("Crafted {} × {} · +{} {} XP · +{} character XP · Spent {} turns · {} remaining",
-                amount(qty as u64), escape_html(p.name), skill_xp, trade, character_xp,
-                amount(spent as u64), amount(v.turns))
+            let mut message = format!("Crafted {} × {} · +{} {} XP · +{} character XP · Spent {} turns · {} remaining",
+                amount(qty as u64), escape_html(name), skill_xp, trade, character_xp,
+                amount(spent as u64), amount(v.turns));
+            if r.equipment != 0 {
+                let Some(first) = g.rack.items.len().checked_sub(qty as usize) else { return };
+                for &piece in &g.rack.items[first..] { individual_item(&mut message, g, piece); }
+            }
+            message
         }
         Receipt::Workshop(action, change) => match action {
             Action::Craft(recipe, qty) => {
@@ -3014,7 +3081,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/catalog" => catalog(&mut out, g),
         "/storage" => storage(&mut out, g, &v, time, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
-        _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time)?,
+        _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
@@ -3094,7 +3161,6 @@ pub fn error(code: &str) -> String {
         "NO_CRAFTING_FACILITY" => "Return to town to craft.",
         "FORGE_LEVEL_TOO_LOW" => r#"Use the forge in <a href="/map">Thornwall</a> for recipes above level 20."#,
         "RECIPE_NOT_UNLOCKED" => r#"This advanced recipe has not been learned. <a href="/recipes">Browse recipes</a>."#,
-        "EQUIPMENT_RECIPE" => r#"Equipment recipes are previews only. <a href="/recipes">Browse recipes</a>."#,
         "INSUFFICIENT_ITEMS" => "Gather more materials or choose a smaller batch.",
         "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack.",
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
@@ -3199,7 +3265,7 @@ mod tests {
         assert!(kit.contains("Remove #1000000676") && !kit.contains("/play/equip"));
         assert!(kit.contains(r#"href="/storage#stash""#));
         let guide = render(&g, "/catalog", NOW, None).unwrap();
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 122);
+        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 21);
         assert!(guide.contains(r#"id="template-136" class="owned""#));
         let (removed, _) = g.change(g.version, Action::Remove(102), NOW).unwrap();
         let spare = render(&removed, "/equipment", NOW, None).unwrap();
@@ -3413,7 +3479,7 @@ mod tests {
     }
 
     #[test]
-    fn catalogue_partitions_every_recipe_and_only_offers_stackable_outputs() {
+    fn catalogue_partitions_every_recipe_and_checks_advanced_unlocks() {
         // Synthetic skills and stash, including ingredients with no live source.
         let mut g = mapped(7, 6, 7);
         let trained = field::Skill { xp:progression::threshold(45), window:0, reset_at:NOW, points:44 };
@@ -3426,8 +3492,9 @@ mod tests {
         g.room = Some(crate::site::Rooms { recipes:1, last:None });
         let all = render(&g, "/recipes", NOW, None).unwrap();
         assert_eq!(all.matches(r#"id="recipe-"#).count(), 196);
-        assert_eq!(all.matches(r#"action="/play/craft""#).count(), 59);
-        assert_eq!(all.matches("Equipment preview</small>").count(), 137);
+        assert_eq!(all.matches(r#"action="/play/craft""#).count(), 161);
+        assert_eq!(all.matches("Equipment</small>").count(), 137);
+        assert_eq!(all.matches("Recipe not learned").count(), 35);
         assert_eq!(all.matches("Advanced · Learned").count(), 1);
         assert_eq!(all.matches("Advanced · Not learned").count(), 35);
         assert!(all.contains("Rat Hide Gloves") && all.contains("Alpha Wolf Fang") && all.contains("Spirit Essence"));
@@ -3440,9 +3507,11 @@ mod tests {
             let page = render(&g, path, NOW, None).unwrap();
             assert!(page.contains(format!("<h1>{}</h1>", name).as_str()));
             for id in 0..artisan::COUNT {
-                let here = artisan::recipe(id).unwrap().skill == i as u32;
+                let r = artisan::recipe(id).unwrap();
+                let here = r.skill == i as u32;
                 assert_eq!(page.contains(format!(r#"id="recipe-{}""#, id).as_str()), here);
-                assert_eq!(page.contains(format!(r#"name="recipe" value="{}""#, id).as_str()), here && id < 59);
+                assert_eq!(page.contains(format!(r#"name="recipe" value="{}""#, id).as_str()),
+                    here && (!r.advanced || r.equipment == 1));
             }
         }
         assert!(super::recipe_path("/recipes") && !super::recipe_path("/recipes-other"));
@@ -3491,6 +3560,80 @@ mod tests {
         assert!(refining(&hurt).contains("Recover at camp first") && !refining(&hurt).contains("/play/craft"));
         g.version = u32::MAX;
         assert!(refining(&g).contains("Save limit reached"));
+    }
+
+    #[test]
+    fn equipment_offer_reserves_slots_and_ids_before_spending() {
+        let mut g = with_gloves(21);
+        g.shop.as_mut().unwrap().stock[1] = 9;
+        let page = |g: &Game| render(g, "/recipes/4", NOW, None).unwrap();
+        assert!(page(&g).contains(r#"Batch size for Wooden Sword" min="1" max="2""#));
+        assert!(matches!(g.change(g.version, Action::Craft(59, 3), NOW), Err("BACKPACK_FULL")));
+        g.journey.as_mut().unwrap().gear[0] = 23;
+        assert!(page(&g).contains("Needs a free backpack slot") && !page(&g).contains("/play/craft"));
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        assert!(page(&g).contains("Backpack over capacity") && !page(&g).contains("/play/craft"));
+        g.journey.as_mut().unwrap().gear[0] = 0;
+        g.rack.next = crate::rack::LIMIT - 1;
+        assert!(page(&g).contains(r#"Batch size for Wooden Sword" min="1" max="1""#));
+        g.rack.next = crate::rack::LIMIT;
+        assert!(page(&g).contains("limit for new equipment") && !page(&g).contains("/play/craft"));
+    }
+
+    #[test]
+    fn named_order_links_only_the_new_results_in_creation_order() {
+        let start = Game::create(NOW, "Rowan_01").unwrap();
+        let (mut g, _) = start.change(1, Action::Travel(0), NOW).unwrap();
+        g.shop.as_mut().unwrap().stock[1] = 6;
+        let before = crate::characters::scoped(render(&g, "/recipes/4", NOW, None).unwrap(), Some("Rowan_01"));
+        assert!(before.contains(r#"action="/c/Rowan_01/play/craft""#) && before.contains(r#"name="player" value="Rowan_01""#));
+        assert!(before.contains(r#"name="recipe" value="59""#) && before.contains("Batch · Max 2"));
+        let (made, receipt) = g.change(g.version, Action::Craft(59, 2), NOW).unwrap();
+        let after = crate::characters::scoped(render(&made, "/recipes/4", NOW, Some(receipt)).unwrap(), Some("Rowan_01"));
+        assert!(after.contains("Crafted 2 × Wooden Sword") && after.contains("Spent 20 turns"));
+        assert!(after.contains("Owned × 2") && after.contains("Missing ingredients") && !after.contains("/play/craft"));
+        let first = made.rack.items[1];
+        let second = made.rack.items[2];
+        let link = |p: Item| format!(r#"href="/c/Rowan_01/equipment#gear-{}">{} Wooden Sword #{}"#, p.id, super::grade(p.rarity), p.id);
+        assert!(after.find(link(first).as_str()).unwrap() < after.find(link(second).as_str()).unwrap());
+        assert_eq!(after.matches(r#"class="rolls""#).count(), 2);
+        let (stored, _) = made.change(made.version, Action::Move(true, first.id + 18, 1), NOW).unwrap();
+        let (worn, _) = stored.change(stored.version, Action::Equip(first.id), NOW).unwrap();
+        let recipes = render(&worn, "/recipes/4", NOW, None).unwrap();
+        assert!(recipes.contains("Owned × 2") && recipes.contains(format!("Worn #{}</a> from stash", first.id).as_str()));
+        let inventory = render(&worn, "/inventory", NOW, None).unwrap();
+        assert!(inventory.contains("Equipped from stash · Main hand") && inventory.contains("Backpack · Main hand"));
+    }
+
+    #[test]
+    fn crafted_equipment_distinguishes_capacity_condition_and_rolled_points() {
+        // Synthetic rolls for a rare satchel, a broken uncommon belt and a
+        // higher-level epic dagger with two identical critical chance picks.
+        let mut g = mapped(0, 1, 0);
+        g.rack.next = 4;
+        g.rack.items.push(Item { id:1_000_000_693, kind:139, code:0x0081_c18b, rarity:3,
+            maximum:0, current:0, worn:true, copies:1 });
+        g.rack.items.push(Item { id:1_000_001_007, kind:2, code:0xc102, rarity:2,
+            maximum:60, current:0, worn:true, copies:1 });
+        g.rack.items.push(Item { id:1_000_002_199, kind:40, code:0xbba3_a328, rarity:4,
+            maximum:73, current:7300, worn:false, copies:1 });
+        let pack = card(&g, g.rack.items[0]);
+        assert!(pack.contains("No durability") && pack.contains("+12 pack slots when worn"));
+        assert!(!pack.contains("Broken") && !pack.contains("repair") && !pack.contains("Full durability"));
+        let belt = card(&g, g.rack.items[1]);
+        assert!(belt.contains(r#"name="slot" value="108""#) && belt.contains("Confirm repair"));
+        assert!(belt.contains("+1 pack slot") && belt.contains("pack slots still apply"));
+        let dagger = card(&g, g.rack.items[2]);
+        assert!(dagger.contains("reach Melee 3") && !dagger.contains("/play/equip"));
+        assert!(dagger.contains("73.00 / 73") && dagger.contains("Confirm sale · 80 gold"));
+        for path in ["/equipment", "/inventory", "/storage"] {
+            let page = render(&g, path, NOW, None).unwrap();
+            assert!(page.contains("1 / 37 slots used"));
+            assert!(page.contains("+3% critical chance · +3% critical chance · +20% critical damage"));
+            assert!(page.contains("Copper Dagger #1000002199"));
+        }
+        let guide = render(&g, "/catalog", NOW, None).unwrap();
+        assert!(guide.contains(r#"Worn #1000000693</a> · <a href="/recipes/7#recipe-191""#));
     }
 
     #[test]
@@ -4273,7 +4416,9 @@ mod tests {
         let g = legacy();
         let guide = render(&g, "/catalog", NOW, None).unwrap();
         assert_eq!(guide.matches(r#"<article id="template-"#).count(), 162);
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 123);
+        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 22);
+        assert_eq!(guide.matches("#recipe-").count(), 137);
+        assert!(guide.contains(r#"href="/recipes/4#recipe-59""#) && guide.contains(r#"href="/recipes/7#recipe-195""#));
         assert_eq!(guide.matches(r#"Unowned · <a href="/weapons">Starter weapon</a>"#).count(), 3);
         assert_eq!(guide.matches("Unowned · Can drop").count(), 36);
         assert_eq!(guide.matches("Goblin King&#39;s Crown").count(), 2);
@@ -4330,7 +4475,7 @@ mod tests {
         g.journey.as_mut().unwrap().gear[0] = 1;
         g.world.as_mut().unwrap().goods.carried[98] = 2;
         g.rack.next = 2;
-        g.rack.items.push(Item { id:1_000_000_031, kind:7, rarity:1, maximum:80, current:0, worn:true, copies:1 });
+        g.rack.items.push(Item { id:1_000_000_031, kind:7, code:0, rarity:1, maximum:80, current:0, worn:true, copies:1 });
         g.bag.gear.push(1_000_000_031);
         let page = render(&g, "/equipment", NOW, None).unwrap();
         assert_eq!(page.matches("piece empty").count(), 11);
@@ -4360,8 +4505,8 @@ mod tests {
         g.journey.as_mut().unwrap().gear[0] = 1;
         g.gear = Some(crate::gear::Equipment { slots:[1, 0, 0, 0], edits:Vec::new() });
         g.rack.next = 3;
-        g.rack.items.push(Item { id:1_000_000_021, kind:5, rarity:1, maximum:80, current:8000, worn:true, copies:1 });
-        g.rack.items.push(Item { id:1_000_001_180, kind:36, rarity:5, maximum:140, current:14000, worn:true, copies:1 });
+        g.rack.items.push(Item { id:1_000_000_021, kind:5, code:0, rarity:1, maximum:80, current:8000, worn:true, copies:1 });
+        g.rack.items.push(Item { id:1_000_001_180, kind:36, code:0, rarity:5, maximum:140, current:14000, worn:true, copies:1 });
         crate::attire::update(&mut g).unwrap();
         assert_eq!(g.hero.health_bonus, 12);
         for path in ["/equipment", "/character"] {
@@ -4384,7 +4529,7 @@ mod tests {
         let mut g = mapped(7, 6, 7);
         g.hero.melee = 25;
         g.rack.next = 3_000_001;
-        g.rack.items.push(Item { id:3_999_999_145, kind:29, rarity:5, maximum:130, current:6500, worn:false, copies:1 });
+        g.rack.items.push(Item { id:3_999_999_145, kind:29, code:0, rarity:5, maximum:130, current:6500, worn:false, copies:1 });
         let page = render(&g, "/equipment", NOW, None).unwrap();
         assert_eq!(page.matches(r#"name="item" value="3999999145""#).count(), 3);
         assert!(page.contains("Equip #3999999145") && page.contains("Confirm sale · 640 gold"));
@@ -4429,7 +4574,7 @@ mod tests {
     #[test]
     fn mace_actions_depend_on_level_location_condition_and_recovery() {
         let mut g = legacy();
-        let mut mace = Item { id:16, kind:4, rarity:1, current:9000, maximum:90, worn:false, copies:3 };
+        let mut mace = Item { id:16, kind:4, code:0, rarity:1, current:9000, maximum:90, worn:false, copies:3 };
         let stack = card(&g, mace);
         assert!(stack.contains("3 pristine copies") && stack.contains("/play/sell-gear"));
         assert!(!stack.contains("/play/equip") && !stack.contains("/play/repair"));

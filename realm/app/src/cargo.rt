@@ -224,12 +224,44 @@ fn set_older(g: &mut Game, key: u32, n: u32) {
     }
 }
 
+// Inventory reads equipped rows even when broken or stowed. A backpack
+// contributes its tier and rank, a belt only its rolled inventory picks.
+fn equipped_capacity(g: &Game, champion: bool, used: u32) -> inventory::Capacity {
+    let mut tier = 0;
+    let mut rank = 0;
+    let mut belt = 0;
+    for item in &g.rack.items {
+        if !item.worn || item.code == 0 { continue; }
+        match wardrobe::slot(item.kind) {
+            12 => {
+                if let Some(p) = wardrobe::piece(item.kind) {
+                    tier = p.tier;
+                    rank = item.rarity - 1;
+                }
+            }
+            8 => {
+                if let Some(d) = smith::decode(item.code) {
+                    for (key, points) in d.picks {
+                        if key == 12 { belt += points; }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    inventory::capacity(tier, rank, belt, champion as u32, used)
+}
+
 pub fn capacity(g: &Game, time: u64) -> inventory::Capacity {
-    pack::capacity(gear::used(g), g.hero.champion_until > time)
+    equipped_capacity(g, g.hero.champion_until > time, gear::used(g))
 }
 
 pub fn admit(g: &Game, time: u64, action: u32, merging: bool) -> Outcome<()> {
-    match pack::admission(gear::used(g), g.hero.champion_until > time, action, merging) {
+    let champion = g.hero.champion_until > time;
+    // Remove only the extra slots from occupancy. This keeps both full
+    // and overfull boundaries and all action-specific merge priorities.
+    let extra = equipped_capacity(g, champion, 0).slots - pack::capacity(0, champion).slots;
+    match pack::admission(gear::used(g).saturating_sub(extra), champion, action, merging) {
         0 => Ok(()),
         1 => Err("OVER_ENCUMBERED"),
         _ => Err("INVENTORY_FULL"),
@@ -510,6 +542,51 @@ mod tests {
             trip:None, hunt:None, journey:None, recent:0,
         });
         g
+    }
+
+    #[test]
+    fn equipped_storage_survives_break_stash_claim_and_overfull_swap() {
+        let mut g = campaign(40);
+        let epic = smith::roll(139, 5, 5, 0, false, 1972).unwrap();
+        let common = smith::roll(139, 5, 5, 0, false, 2101).unwrap();
+        assert_eq!((epic.rarity, common.rarity), (4, 1));
+        let large = crate::rack::crafted(&mut g.rack, epic).unwrap();
+        let small = crate::rack::crafted(&mut g.rack, common).unwrap();
+        // Synthetic legal belt with three inventory picks. Broken armor
+        // contributes no combat stats but inventory still reads its picks.
+        let belt = crate::rack::crafted(&mut g.rack, smith::Roll {
+            code:0xc1c1_c102, rarity:4, maximum:60, next:0, draws:9,
+        }).unwrap();
+        single(&mut g, NOW, true, large+18, 1).unwrap();
+        gear::put_on(&mut g, large).unwrap();
+        gear::put_on(&mut g, belt).unwrap();
+        g.rack.items[2].current = 3;
+        crate::rack::degrade(&mut g.rack, 0, 1, false).unwrap();
+        assert_eq!(crate::rack::worn(&g), [0;12]);
+        let full = capacity(&g, NOW);
+        assert_eq!((gear::used(&g), full.slots, full.available, full.blocked), (41, 41, 0, 0));
+        assert_eq!(super::admit(&g, NOW, 0, false), Ok(()));
+        assert_eq!(super::admit(&g, NOW, 2, false), Err("INVENTORY_FULL"));
+        let before = (g.field.seed, g.hero.turns);
+        assert!(matches!(gear::repair(&mut g, large, NOW), Ok(Receipt::Repaired(_, 0, 0))));
+        assert_eq!((g.field.seed, g.hero.turns), before);
+        let mut a = Awards::new(&g, NOW);
+        assert!(!a.receive(&mut g, 1, 1).unwrap());
+        a.flush(&mut g.bag, NOW).unwrap();
+        single(&mut g, NOW, true, 19, 1).unwrap();
+        assert_eq!(capacity(&g, NOW).available, 1);
+        assert!(matches!(claim(&mut g, NOW, 1, &[0]), Ok(Receipt::Claimed(1, 0))));
+        gear::put_on(&mut g, small).unwrap();
+        assert!(g.bag.stowed(large));
+        assert_eq!((gear::used(&g), capacity(&g, NOW).slots), (40, 35));
+        assert_eq!(super::admit(&g, NOW, 0, false), Err("OVER_ENCUMBERED"));
+        assert_eq!(super::admit(&g, NOW, 1, true), Ok(()));
+        assert_eq!(super::admit(&g, NOW, 2, true), Err("OVER_ENCUMBERED"));
+        assert!(matches!(single(&mut g, NOW, false, large+18, 1), Err("INVENTORY_FULL")));
+        g.hero.champion_until = NOW+1;
+        assert_eq!((capacity(&g, NOW).available, capacity(&g, NOW+1).blocked), (3, 1));
+        single(&mut g, NOW, false, large+18, 1).unwrap();
+        assert!(matches!(gear::sell(&mut g, large), Ok(Receipt::GearSold(_, 120))));
     }
 
     #[test]

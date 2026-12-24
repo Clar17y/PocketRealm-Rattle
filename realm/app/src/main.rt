@@ -97,7 +97,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -177,7 +177,7 @@ impl Server {
                     "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
-                    "FORGE_LEVEL_TOO_LOW" | "EQUIPMENT_RECIPE" | "BACKPACK_FULL" => 400,
+                    "FORGE_LEVEL_TOO_LOW" | "BACKPACK_FULL" => 400,
                     "INVALID_NAME" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
                     "INVALID_STYLE" | "ALREADY_CLAIMED" | "INVALID_POINTS" | "INVALID_ATTRIBUTE" | "INSUFFICIENT_ATTRIBUTE_POINTS" |
                     "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |

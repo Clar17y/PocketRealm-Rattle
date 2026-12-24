@@ -272,7 +272,7 @@ fn cache(data: [u32; 6], gear: &mut [u32; 20], overflow: bool) -> Outcome<()> {
 fn validate_report(j: &Journey, overflow: bool) -> Outcome<()> {
     let r = &j.last;
     let highest = trail::unlocked(r.before);
-    let max_hp = outfit::maximum(&r.stats, r.mask, &r.worn);
+    let max_hp = outfit::expanded_maximum(&r.stats, r.mask, &r.worn);
     if !(100..=2500).contains(&r.offered) || r.spent == 0 || r.spent > r.offered
         || r.before > 30_000 || r.prior_exits > 3 || r.tier == 0 || r.tier > highest
         || trail::advance(r.before, r.tier, r.spent) != j.progress
