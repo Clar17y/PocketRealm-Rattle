@@ -1,0 +1,299 @@
+"""Site rooms by hand and with a template, over HTTP, with a restart after every round."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+
+from arrival_restart import Page, ROOT, sibling
+from compare import canonical, check, instance, request, server
+from lifecycle import NOW, error, fixture, frame, ok, preserved, refused_start
+from site_restart import rooms
+
+NAME = "Ash"
+KEEP = 302_400_000
+ROUND = "/play/site-round"
+START = "/play/site-start"
+LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
+          ("/play/gather", dict(node=0, turns=30)), ("/play/train", dict(mob=0, odd=1, even=1)),
+          ("/play/craft", dict(recipe=1, quantity=1)), ("/play/forge-reroll", dict(item=1, sacrifice=2)),
+          ("/play/room", dict(site=4))]
+
+
+class Player:
+    """One character's pages and file. An empty name is the older solo game."""
+
+    def __init__(self, binary, assets, save, name):
+        self.game, self.save, self.home = (binary, assets), save, f"/c/{name}" if name else ""
+        self.file = sibling(save, name) if name else save
+
+    @contextmanager
+    def serve(self, epoch=NOW):
+        raw = self.file.read_bytes() if self.file.exists() else None
+        with server(*self.game, self.save.parent, epoch) as port:
+            if raw is not None:
+                check("reopened", self.file.read_bytes(), raw)
+            self.port = port
+            yield
+
+    def get(self, path):
+        with preserved(self.file):
+            return Page(ok(request(self.port, self.home + path)))
+
+    def form(self, page, action, **choice):
+        """What a browser sends: hidden fields and the selected choices."""
+        for path, fields in page.forms:
+            if path == self.home + action:
+                sent = {a["name"]: a["value"] for a in fields
+                        if a.get("type") == "hidden" or (a.get("type") == "radio" and "checked" in a)}
+                return sent | choice
+        raise AssertionError(f"no form for {action}")
+
+    def offers(self, page, action):
+        return any(path == self.home + action for path, _ in page.forms)
+
+    def post(self, action, form):
+        return request(self.port, self.home + action, form)
+
+    def refuse(self, action, form, status, code):
+        with preserved(self.file):
+            error(self.post(action, form), status, code)
+
+    def turns(self):
+        with preserved(self.file):
+            return json.loads(ok(request(self.port, self.home + "/api/v1/turns")))["currentTurns"]
+
+
+def create(player, gathers):
+    ok(request(player.port, "/play/create", dict(name=NAME)))
+    for _ in range(gathers):
+        form = player.form(player.get("/"), "/play/gather", node=0, turns=10)
+        ok(player.post("/play/gather", form))
+
+
+def enter(player, site=3):
+    page = player.get("/sites")
+    form = player.form(page, START)
+    check("site", form["site"], str(site))
+    page = Page(ok(player.post(START, form)))
+    check("first round", "<h1>Round 1</h1>" in page.html and player.offers(page, "/play/room"), True)
+    player.refuse(START, form, 409, "STALE_FORM")
+
+
+def lost(player, action, form):
+    """The browser goes away. The round must count once all the same."""
+    before = player.file.read_bytes()
+    frame(player.port, player.home + action, form, abandon=True)
+    deadline = monotonic() + 5
+    while player.file.read_bytes() == before:
+        if monotonic() >= deadline:
+            raise TimeoutError("the round did not reach the file")
+        sleep(.01)
+
+
+def fight(player, target=0, epoch=NOW):
+    """Every round in a new process. Returns the report and the round count."""
+    rounds = 0
+    while True:
+        with player.serve(epoch):
+            page = player.get("/site-fight")
+            check("round shown", f"<h1>Round {rounds + 1}</h1>" in page.html, True)
+            check("automatic offer", player.offers(page, "/play/room") or player.offers(page, "/play/world-room"), rounds == 0)
+            form = player.form(page, ROUND, target=target)
+            turns = player.turns()
+            if rounds == 1:
+                rev = {k: form[k] for k in form if k != "target"}
+                for action, fields in LOCKED:
+                    player.refuse(action, rev | fields, 400, "ENCOUNTER_SITE_LOCKED")
+                player.refuse(ROUND, rev | dict(target=6), 400, "INVALID_FORM")
+                player.refuse(ROUND, rev, 400, "INVALID_FORM")
+                check("banner", "A site fight is in progress" in player.get("/").html, True)
+            if rounds % 3 == 1:
+                lost(player, ROUND, form)
+            else:
+                ok(player.post(ROUND, form))
+            player.refuse(ROUND, form, 409, "STALE_FORM")
+            rounds += 1
+            page = player.get("/site-fight")
+            if "No fight in progress" not in page.html:
+                check("nothing charged yet", player.turns(), turns)
+                continue
+            report = player.get("/room-log").html
+            spent = turns - player.turns()
+        with player.serve(epoch):
+            check("report after a restart", player.get("/room-log").html, report)
+        check("rounds", f"Fought by hand · {rounds} round" in report, True)
+        check("cost", f"Spent {spent} turns" in report and spent % 50 == 0 and spent > 0, True)
+        check("listed rounds", report.count('<details class="hunt-round"'), rounds)
+        return report
+
+
+def by_hand(binary, assets):
+    """New characters differ only in how often they gathered before."""
+    results = {}
+    for gathers in range(12):
+        with fixture(ROOT) as save:
+            player = Player(binary, assets, save, NAME)
+            with player.serve():
+                create(player, gathers)
+                enter(player)
+            report = fight(player, target=gathers % 4)
+            result = re.search(r"<h1>([^<]*)</h1>", report)[1]
+            results[result] = results.get(result, 0) + 1
+            with player.serve():
+                sites = player.get("/sites").html
+                check("site after " + result, "site-3" in sites, result != "Site cleared")
+                if result != "Site cleared":
+                    check("everyone is back", "0 defeated" in sites, True)
+                rev = re.search(r"Save (\d+)", sites)[1]
+                player.refuse(ROUND, dict(player=NAME, rev=rev, target=0), 400, "NO_COMBAT_SESSION")
+    check("both ends seen", len(results) >= 2 and "Site cleared" in results, True)
+    return results
+
+
+def templates(binary, assets):
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 1)
+            for name, action in (("Heavy", 1), ("Careful", 3)):
+                page = player.get("/templates")
+                rev = dict(player=NAME, rev=re.search(r"Save (\d+)", page.html)[1])
+                ok(player.post("/play/template-new", rev | dict(name=name, normal=action, condition=0, resource=1,
+                                                               threshold=50, effect="", then=50)))
+            enter(player)
+            before = player.file.read_bytes()
+        with player.serve():
+            page = player.get("/site-fight")
+            chosen = re.search(r"Active template · (\w+)", page.html)[1]
+            ok(player.post(ROUND, player.form(page, ROUND)))
+            page = player.get("/site-fight")
+            other = [m for m in re.findall(r'<option value="(\d+)">', page.html)]
+            check("one other template", len(other), 1)
+            ok(player.post("/play/site-template", player.form(page, "/play/site-template", template=other[0])))
+            page = player.get("/site-fight")
+            check("switched", re.search(r"Active template · (\w+)", page.html)[1] != chosen, True)
+            check("same fight", "<h1>Round 2</h1>" in page.html, True)
+        # The same start fought at once, with the first template.
+        player.file.write_bytes(before)
+        with player.serve():
+            form = player.form(player.get("/site-fight"), "/play/room")
+            turns = player.turns()
+            report = Page(ok(player.post("/play/room", form))).html
+            check("automatic report", "Automatic battle" in report and "Fought by hand" not in report, True)
+            check("automatic price", (turns - player.turns()) % 50, 0)
+            check("fight closed", "No fight in progress" in player.get("/site-fight").html, True)
+            player.refuse(ROUND, dict(player=NAME, rev=int(form["rev"]) + 1, target=0), 400, "NO_COMBAT_SESSION")
+            report = player.get("/room-log").html
+        with player.serve():
+            check("automatic replay", player.get("/room-log").html, report)
+
+
+def leaving(binary, assets):
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 0)
+            enter(player)
+            ok(player.post(ROUND, player.form(player.get("/site-fight"), ROUND)))
+            turns = player.turns()
+        started = player.file.read_bytes()
+        with player.serve(NOW + KEEP):
+            check("kept for 84 hours", player.offers(player.get("/site-fight"), ROUND), True)
+        with player.serve(NOW + KEEP + 1):
+            page = player.get("/site-fight")
+            check("gone after 84 hours", "No fight in progress" in page.html, True)
+            check("free again", "A site fight is in progress" in player.get("/").html, False)
+        with player.serve():
+            check("reading wrote nothing", player.file.read_bytes(), started)
+            page = player.get("/site-fight")
+            ok(player.post("/play/abandon", player.form(page, "/play/abandon")))
+            check("no charge", player.turns(), turns)
+            check("no fight", "No fight in progress" in player.get("/site-fight").html, True)
+            check("no site", "site-3" in player.get("/sites").html, False)
+        with player.serve():
+            check("free to travel", "A site fight is in progress" in player.get("/map").html, False)
+
+
+def killed(binary, assets):
+    """The process dies at any moment of a round. The file is old or new."""
+    seen = set()
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 0)
+            enter(player)
+            form = player.form(player.get("/site-fight"), ROUND)
+        before = player.file.read_bytes()
+        with player.serve():
+            ok(player.post(ROUND, form))
+        after = player.file.read_bytes()
+        for delay in [0, .0005, .001, .002, .003, .005, .01, .05] * 3:
+            player.file.write_bytes(before)
+            with instance(binary, assets, save.parent, NOW) as (port, process):
+                frame(port, player.home + ROUND, form, abandon=True)
+                sleep(delay)
+                process.kill()
+                process.wait()
+            now = player.file.read_bytes()
+            check("old or new", now in (before, after), True)
+            seen.add(now == after)
+            with player.serve():
+                check("next round", f"<h1>Round {1 + (now == after)}</h1>" in player.get("/site-fight").html, True)
+    return sorted(seen)
+
+
+def older(binary, assets):
+    """A save from before this record, with one of its two rooms cleared."""
+    one = rooms(binary, assets)
+    check("older format", one.startswith(b"PR6 "), True)
+    with fixture(one) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve():
+            for path in ("/", "/sites", "/room-log", "/site-fight"):
+                player.get(path)
+            check("opens unchanged", save.read_bytes(), one)
+            check("older report", "Room cleared" in player.get("/room-log").html, True)
+            page = player.get("/sites")
+            form = player.form(page, START, site=3)
+            page = Page(ok(player.post(START, form)))
+            ok(player.post(ROUND, player.form(page, ROUND)))
+        middle = save.read_bytes()
+        check("record", middle.startswith(b"PR35 0 0 "), True)
+        for old, new in ((b" 0 0 1 ", b" 0 0 2 "), (b"PR35 0 0", b"PR35 1 0"), (b"PR35 ", b"PR35 PR35 ")):
+            with TemporaryDirectory() as directory:
+                copy = Path(directory).resolve() / "realm.save"
+                copy.write_bytes(middle.replace(old, new, 1))
+                refused_start(binary, assets, copy, NOW, "INVALID_SAVE")
+        with player.serve():
+            for _ in range(200):
+                page = player.get("/site-fight")
+                if "No fight in progress" in page.html:
+                    break
+                ok(player.post(ROUND, player.form(page, ROUND)))
+            report = player.get("/room-log").html
+            check("second room", "<h1>Site cleared</h1>" in report and "Room 2 of 2" in report, True)
+            check("site gone", 'id="site-3"' in player.get("/sites").html, False)
+        words = save.read_bytes().split()
+        check("still the older part", b"PR6" in words and words[0] == b"PR35", True)
+        with player.serve():
+            check("report", player.get("/room-log").html, report)
+
+
+def run(binary, assets):
+    results = by_hand(binary, assets)
+    templates(binary, assets)
+    leaving(binary, assets)
+    # How often the round was already saved depends on the machine.
+    print("killed with the round saved:", killed(binary, assets), file=sys.stderr)
+    older(binary, assets)
+    return dict(ends=results, passed=["round_restarts", "lost_responses", "stale_forms", "locks",
+                                                  "templates", "automatic", "expiry", "abandon", "older_save", "damage"])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: siteplay_restart.py BINARY ASSETS")
+    print(canonical(run(*(Path(arg).resolve() for arg in sys.argv[1:]))))
