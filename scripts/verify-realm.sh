@@ -19,7 +19,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test \
     //realm/vault:vault_test //realm/arena:arena_test \
     //realm/attributes:attributes_test //realm/fortune:fortune_test \
-    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test
+    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -27,8 +27,8 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/harvest/probe:probe //realm/places/probe:probe //realm/relics/probe:probe \
     //realm/vault/probe:probe //realm/arena/probe:probe //realm/sitegate/probe:probe \
     //realm/attributes/probe:probe //realm/duels/probe:probe //realm/formation/probe:probe //realm/fortune/probe:probe \
-    //realm/outfit/probe:probe //realm/upkeep/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep}/probe/probe; do
+    //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -97,5 +97,12 @@ check_campaign outfit outfit_compare outfit_restart
 compare_probe styles duels styles_replay
 compare_probe styles formation squad_replay
 check_campaign styles kessa_compare styles_restart
+check_probe arrival birth_replay
+check_campaign arrival arrival_restart
+node realm/checks/talents.mjs
+check_probe talents lessons_replay
+# Character and Skills now show the talent balance. Keep the earlier
+# transcript intact and compare the expanded pages to this build's capture.
+check_campaign talents arrival_compare talents_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

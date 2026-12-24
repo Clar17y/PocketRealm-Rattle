@@ -15,12 +15,17 @@ pub fn update(g: &mut Game) -> Outcome<()> {
     Ok(())
 }
 
+fn legacy(worn: &Worn, form: styles::Form) -> bool {
+    *worn == EMPTY && form == styles::PLAIN
+}
+
+/// Return the skill that received the award with this archived equipment.
 pub fn validate(
-    g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form,
-) -> Outcome<()> {
-    if *worn == EMPTY && form == styles::PLAIN { return Ok(()); }
+    g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form, room: bool,
+) -> Outcome<u32> {
+    if legacy(worn, form) { return Ok(0); }
     if g.practice.is_none() && (form != styles::PLAIN || styles::starter(worn[0])) { return Err(BAD_SAVE); }
-    styles::chosen(level, form, mask, worn, false).map_err(|_| BAD_SAVE)?;
+    let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
     if g.origin.is_none() && worn[1] == arrival::BUCKLER { return Err(BAD_SAVE); }
     if g.world.is_none() && (worn.iter().any(|&kind| kind != 0 && !styles::starter(kind) && kind != arrival::BUCKLER)
         || (form.broken > 4 && !styles::starter(form.broken))) { return Err(BAD_SAVE); }
@@ -39,7 +44,7 @@ pub fn validate(
     }
     if used >= g.rack.next { return Err(BAD_SAVE); }
     outfit::equipped(mask, worn).map_err(|_| BAD_SAVE)?;
-    Ok(())
+    Ok(skill)
 }
 
 // The gathering service reads equipment luck. Cache gear uses the
@@ -50,7 +55,7 @@ pub fn luck(g: &Game) -> Outcome<u32> {
 }
 
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
-    if b.worn == EMPTY && b.form == styles::PLAIN && attributes::valid(&b.stats) {
+    if legacy(&b.worn, b.form) && attributes::valid(&b.stats) {
         return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
             b.level, b.enemy, b.seed, b.mask);
     }
@@ -64,7 +69,7 @@ pub fn ambush(
     stats: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32,
     stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form,
 ) -> Outcome<(wilds::Fight, F, F)> {
-    if *worn == EMPTY && form == styles::PLAIN && attributes::valid(stats) {
+    if legacy(worn, form) && attributes::valid(stats) {
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
     let p = styles::prepare(stats, hp, level, mask, worn, form, false)?;
@@ -75,7 +80,7 @@ pub fn battle(
     stats: &attributes::Stats, hp: u32, stamina: u32, mana: u32,
     level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form,
 ) -> Outcome<chamber::Battle> {
-    if *worn == EMPTY && form == styles::PLAIN && attributes::valid(stats) {
+    if legacy(worn, form) && attributes::valid(stats) {
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
     }
     let p = styles::prepare(stats, hp, level, mask, worn, form, true)?;

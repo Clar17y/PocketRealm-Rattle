@@ -239,6 +239,32 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "talents": (("refusal", "level < gate", "gate > level"), {
+        "credit-start": ("credit", "level - 1", "level", "exact baseline bound"),
+        "unknown-allowed": ("refusal", "index >= COUNT", "index > COUNT", "priority allowed"),
+        "duplicate-cost": ("refusal", "else if owned", "else if owned && available >= cost", "priority"),
+        "deny-exact-purchase": ("refusal", "available < cost", "available <= cost", "priority allowed"),
+        "one-parent": ("refusal", "!first || !second", "!first && !second", "priority allowed"),
+        "level-before-parent": ("refusal", "!first || !second", "(!first || !second) && level >= gate", "priority"),
+        "gate-one-late": ("refusal", "level < gate", "level <= gate", "priority allowed"),
+        "free-empty-reset": ("respec", "if empty", "if empty && turns < RESET_COST", "priority allowed"),
+        "reset-one-early": ("respec", "turns < RESET_COST", "turns < RESET_COST - 1", "priority allowed short"),
+        "reset-one-late": ("respec", "turns < RESET_COST", "turns <= RESET_COST", "priority allowed exact"),
+    }),
+    "arrival": (("budget", "level > 100", "100 < level"), {
+        "store-only-cap": ("first_day", "stored_turns:86_400", "stored_turns:64_800", "bank"),
+        "preheal-buckler": ("first_day", "hp:100", "hp:104", "vitality"),
+        "fill-first-mana": ("first_day", "mana:50", "mana:53", "pools"),
+        "auto-spend-points": ("first_day", "attributes:5", "attributes:0", "points"),
+        "start-in-town": ("first_day", "current:1", "current:0", "zone"),
+        "grant-weapon-wear": ("first_day", "durability:40", "durability:70", "buckler"),
+        "empty-deposit": ("first_day", "allocation:6", "allocation:0", "capacity"),
+        "extra-attribute": ("budget", "level + 4", "level + 5", "valid bound"),
+        "repeat-tutorial-step": ("tutorial", "current + 1", "current", "exact"),
+        "unskip-tutorial": ("tutorial", "current >= FINISHED", "current > FINISHED", "exact terminal"),
+        "allow-third-deposit": ("starter_node", "index >= 2", "index > 2", "absent"),
+        "ignore-items-gathered": ("starter_node", "lost <= 6 - remaining", "lost <= 6", "ore"),
+    }),
     "styles": (("starter", "kind >= 41", "41 <= kind"), {
         "claim-over-owned": ("claim", "style > 2 || owned", "style > 2", "exact absent"),
         "omit-staff": ("claim", "style > 2", "style >= 2", "exact grant"),
@@ -334,9 +360,12 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name in ("one-parent", "unknown-allowed"):
+                return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
+            no_example = {"deny-exact-purchase", "duplicate-cost", "gate-one-late",
+                          "level-before-parent", "reset-one-late", "charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",

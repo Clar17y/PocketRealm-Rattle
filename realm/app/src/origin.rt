@@ -74,13 +74,10 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let Some(o) = &g.origin else { return Ok(()) };
     let at = o.created;
     if o.tutorial == 5 && g.templates.items.is_empty() { return Err(BAD_SAVE); }
-    if g.version == 0 || g.field.discovered_at != at || g.rack.next < 2 || g.practice.is_none()
-        || g.hero.champion_until != 0 || g.shop.is_none() || g.hunt.is_none() || g.journey.is_none()
+    if g.version == 0 || g.field.discovered_at != at || g.rack.next < 2 || g.hero.champion_until != 0
         || g.hero.turn_at < at || g.hero.hp_at < at || g.hero.stamina_at < at || g.hero.mana_at < at
     { return Err(BAD_SAVE); }
-    let s = g.stats;
-    let total = s.vitality as u64 + s.strength as u64 + s.dexterity as u64 + s.intelligence as u64
-        + s.luck as u64 + s.evasion as u64 + g.field.attributes as u64;
+    let total = attributes::allocated(&g.stats) + g.field.attributes as u64;
     if total != arrival::budget(field::level(g.field.character_xp)) as u64 { return Err(BAD_SAVE); }
     for (i,n) in g.field.nodes.iter().enumerate() {
         if !arrival::starter_node(i as u32, n.remaining, n.decayed) { return Err(BAD_SAVE); }

@@ -121,6 +121,18 @@ pub fn validate(book: &Book, levels: &[u32; 15]) -> bool {
     balance(book, levels).is_some()
 }
 
+/// A screen can test every choice against the same validated balance.
+/// Submissions still validate again against the latest character.
+#[total]
+pub fn offers(book: &Book, levels: &[u32; 15]) -> Option<(u32, [bool;68])> {
+    let left = balance(book, levels)?;
+    let mut choices = [false;68];
+    for index in 0..COUNT {
+        choices[index as usize] = check(book, levels, index, has(book, index), left).0 == 0;
+    }
+    Some((left, choices))
+}
+
 #[total]
 pub fn buy(book: &Book, levels: &[u32; 15], index: u32) -> Result<Book, &'static str> {
     let left = balance(book, levels).ok_or("INVALID_STATE")?;

@@ -32,7 +32,7 @@ pub fn starter() -> Stats
 
 // Widen before summing even for malformed saves with several u32::MAX fields.
 #[total]
-fn allocated(s: &Stats) -> u64
+pub fn allocated(s: &Stats) -> u64
     ensures exact {
         result ≡ s.now.vitality + s.now.strength + s.now.dexterity
             + s.now.intelligence + s.now.luck + s.now.evasion

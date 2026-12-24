@@ -23,11 +23,11 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
     Ok(rest)
 }
 
-pub fn open(save: &Store, name: &str, time: u64) -> Outcome<Game> {
+pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
     let data = save.read_character(name).map_err(|_| DOWN)?.ok_or("NOT_FOUND")?;
     let g = Game::decode(&data, time).map_err(|_| DOWN)?;
     if !g.origin.as_ref().is_some_and(|o| o.name == name) { return Err(DOWN); }
-    Ok(g)
+    Ok((g, data))
 }
 
 pub fn create(save: &Store, form: &str, time: u64) -> Outcome<String> {
@@ -49,20 +49,29 @@ pub fn scoped(html: String, name: Option<&str>) -> String {
     let Some(name) = name else { return html };
     let prefix = format!("/c/{}/", name);
     let mut out = String::with_capacity(html.len());
-    let mut rest = html.as_str();
-    while let Some((before, after)) = rest.split_once("href=\"/") {
-        out.push_str(before);
-        out.push_str("href=\"");
-        if after.starts_with("characters\"") || after.starts_with("style.css\"") || after.starts_with("sword.webp\"") {
-            out.push('/');
-        } else { out.push_str(&prefix); }
-        rest = after;
+    let player = format!(r#"<input type="hidden" name="player" value="{}">"#, name);
+    // Walk the generated tags once. Text from the game is already escaped.
+    let mut tags = html.split('<');
+    out.push_str(tags.next().unwrap_or(""));
+    for tag in tags {
+        if tag.starts_with(r#"input type="hidden" name="rev""#) { out.push_str(&player); }
+        out.push('<');
+        if let Some((before, path)) = tag.split_once("href=\"/") {
+            out.push_str(before);
+            out.push_str("href=\"");
+            if path.starts_with("characters\"") || path.starts_with("style.css\"") || path.starts_with("sword.webp\"") {
+                out.push('/');
+            } else { out.push_str(&prefix); }
+            out.push_str(path);
+        } else if let Some((before, path)) = tag.split_once("action=\"/play/") {
+            out.push_str(before);
+            out.push_str("action=\"");
+            out.push_str(&prefix);
+            out.push_str("play/");
+            out.push_str(path);
+        } else { out.push_str(tag); }
     }
-    out.push_str(rest);
-    let action = format!("action=\"{}play/", prefix);
-    let rev = r#"<input type="hidden" name="rev""#;
-    let hidden = format!(r#"<input type="hidden" name="player" value="{}">{}"#, name, rev);
-    out.replace("action=\"/play/", &action).replace(rev, &hidden)
+    out
 }
 
 #[cfg(test)]
@@ -88,7 +97,9 @@ mod tests {
 <link href="/style.css"><img src="/item.webp"><a href="#details">Details</a>
 <form method="post" action="/play/fight"><input type="hidden" name="rev" value="1"></form>"##;
         assert_eq!(scoped(body.to_string(), None), body);
-        let body = scoped(body.to_string(), Some("Test_1"));
+        let body = scoped(body.repeat(2), Some("Test_1"));
+        assert_eq!(body.matches("action=\"/c/Test_1/play/fight\"").count(), 2);
+        assert_eq!(body.matches("name=\"player\" value=\"Test_1\"><input type=\"hidden\" name=\"rev\"").count(), 2);
         assert!(body.contains("href=\"/c/Test_1/map#route-1\""));
         assert!(body.contains("action=\"/c/Test_1/play/fight\""));
         assert!(body.contains("name=\"player\" value=\"Test_1\""));

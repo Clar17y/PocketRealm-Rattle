@@ -607,7 +607,7 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             }
         }
         3 => {
-            advance = talents::spent(&g.talents) > 0;
+            advance = g.talents != talents::EMPTY;
             if advance {
                 out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to build a combat template.</p>"#);
             } else {
@@ -867,13 +867,15 @@ fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: boo
 }
 
 fn current_attack(g: &Game, room: bool) -> Attack {
-    let mut form = discipline::form(g);
-    let mask = crate::gear::mask(g);
+    display_attack(g, discipline::form(g), crate::gear::mask(g), &rack::worn(g), room)
+}
+
+fn display_attack(g: &Game, mut form: styles::Form, mask: u32, worn: &[u32;12], room: bool) -> Attack {
     // Pre-claim saves use PLAIN for combat, but still show the slotted mace.
     if g.practice.is_none() && mask & 8 == 0 && g.gear.as_ref().is_some_and(|q| q.slots[3] != 0) {
         form.broken = 4;
     }
-    attack(g.hero.melee, form, mask, &rack::worn(g), room)
+    attack(g.hero.melee, form, mask, worn, room)
 }
 
 fn preview(out: &mut String, g: &Game, activity: &str, room: bool) {
@@ -886,7 +888,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let mask = crate::gear::mask(g);
     let extra = rack::worn(g);
     let form = discipline::form(g);
-    let a = current_attack(g, false);
+    let a = display_attack(g, form, mask, &extra, false);
     // Attack and defence are independent of HP. Preview them even at zero
     // without replacing the actual health displayed by the resource view.
     let p = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
@@ -1634,9 +1636,10 @@ fn talent_reset(out: &mut String, g: &Game, turns: u64, used: u32) {
     out.push_str("</details>");
 }
 
-fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, index: u32, n: talents::Node) {
+fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32,
+    index: u32, n: talents::Node, offered: bool) {
     let learned = talents::has(&g.talents, index);
-    let ready = g.version < u32::MAX && talents::buy(&g.talents, levels, index).is_ok();
+    let ready = g.version < u32::MAX && offered;
     let state = if learned { "Learned" } else if ready { "Available" } else { "Locked" };
     let name = escape_html(n.name);
     let _ = write!(out, r#"<article class="piece" id="talent-{}" data-state="{}">
@@ -1672,8 +1675,8 @@ fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, i
 fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()> {
     let levels = crate::study::levels(g);
     let earned = talents::earned(&levels);
-    let used = talents::spent(&g.talents);
-    let available = earned.saturating_sub(used);
+    let (available, offers) = talents::offers(&g.talents, &levels).ok_or("INVALID_STATE")?;
+    let used = earned - available;
     let _ = write!(out, r#"<section class="talents"><div class="panel profile">
 <div class="row"><h1>Talents</h1><a href="/templates">Combat templates</a><a href="/skills">Skills ›</a></div>
 <small>Skill points · All trees</small><div class="talent-balance">
@@ -1712,7 +1715,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
             let _ = write!(out, r##"<div class="row tools" id="tier-{}"><h2>{} · Tier {}</h2>
 <a href="#trees">All trees ↑</a></div><div class="pieces">"##, tier, TREES[tree].1, tier);
         }
-        talent_card(out, g, &levels, available, index, n);
+        talent_card(out, g, &levels, available, index, n, offers[index as usize]);
     }
     out.push_str("</div></section>");
     Ok(())

@@ -38,6 +38,10 @@ STARTERS = {
 }
 
 
+def starters_for_tree(tree):
+    return [i for i in STARTERS if i//18 == tree]
+
+
 def book(*nodes):
     masks = [0] * 4
     for node in nodes:
@@ -101,7 +105,7 @@ def starters(binary, assets):
                     balance(page, 5, 0)
                     choices = controls(page, BUY)
                     check(path, choices, [[("rev", "7"), ("node", str(i))]
-                                          for i in STARTERS if i//18 == tree])
+                                          for i in starters_for_tree(tree)])
                     check("no reset", controls(page, RESET), [])
                     for label in ("Automatic combat still uses Light Attack", "bonuses are inactive"):
                         check(label, label in page.html, True)
