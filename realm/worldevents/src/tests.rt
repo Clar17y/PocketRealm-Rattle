@@ -2,10 +2,267 @@
 
 use super::*;
 
+const START: u64 = 1_700_000_000_000;
+const HOUR: u64 = 3_600_000;
+// One character in Forest Edge.
+const ALONE: Facts = Facts { zones: 2, boss: 0, seen: 0 };
+
+fn event(template: u32, zone: u32, target: u32, start: u64) -> Event {
+    Event { template, zone, target, start }
+}
+
+fn world(events: &[Event]) -> World {
+    let mut all = [NONE; 4];
+    for (i, &e) in events.iter().enumerate() { all[i] = e; }
+    World { checked: START, seed: 7, events: all }
+}
+
+fn count(w: &World) -> usize {
+    w.events.iter().filter(|&&e| e != NONE).count()
+}
+
 #[test]
 fn an_event_is_over_at_the_millisecond_of_its_end() {
-    let e = Event { template:14, zone:1, target:0, start:1_700_000_000_000 };
-    assert_eq!(left(e, e.start + 21_599_999), 1);
-    assert!(!over(e, e.start + 21_599_999));
-    assert!(over(e, e.start + 21_600_000));
+    for (template, life) in [(14, 6 * HOUR), (15, 4 * HOUR)] {
+        let e = event(template, 1, 0, START);
+        assert_eq!(left(e, START + life - 1), 1);
+        assert!(!over(e, START + life - 1));
+        assert!(over(e, START + life));
+        assert_eq!(left(e, START - 1), life);
+    }
+    let w = world(&[event(0, 1, 0, START - 6 * HOUR + 5), event(6, 1, 0, START)]);
+    assert_eq!(settle(w, ALONE, START + 4), w);
+    assert_eq!(settle(w, ALONE, START + 5), world(&[event(6, 1, 0, START)]));
+    assert_eq!(clock(4 * HOUR - 1), (3, 59));
+    assert_eq!(clock(59_999), (0, 0));
+    assert_eq!(clock(u64::MAX), (5_124_095_576_030, 25));
+}
+
+#[test]
+fn the_thirtieth_minute_still_holds_the_clock_back() {
+    let seen = START - 1_800_000;
+    let quiet = open(1, Facts { seen, ..ALONE }, START);
+    assert_eq!(quiet, World { checked: START, seed: 1, events: [NONE; 4] });
+    assert_eq!(count(&open(1, Facts { seen: seen - 1, ..ALONE }, START)), 1);
+    // An event holds it back like a boss.
+    let one = world(&[event(0, 1, 0, seen + MINUTE)]);
+    assert_eq!(settle(one, ALONE, START + MINUTE), World { checked: START + MINUTE, ..one });
+    assert_ne!(settle(one, ALONE, START + 2 * MINUTE).seed, one.seed);
+    // A full record waits without a draw.
+    let old = START - HOUR;
+    let full = world(&[event(0, 1, 0, old), event(6, 2, 0, old), event(8, 3, 0, old), event(2, 4, 0, old)]);
+    assert_eq!(settle(full, ALONE, START + HOUR), World { checked: START + HOUR, ..full });
+}
+
+#[test]
+fn a_start_with_no_boss_always_brings_one_event() {
+    for seed in 0..4000 {
+        for zones in [0, 2, 1918] {
+            let w = open(seed, Facts { zones, ..ALONE }, START);
+            assert_eq!(count(&w), 1);
+            assert!(valid(&w, START));
+        }
+    }
+}
+
+// The limits of the original, counted without the kernel's own functions.
+fn limited(w: &World) {
+    let active: Vec<Event> = w.events.iter().copied().filter(|&e| e != NONE).collect();
+    assert_eq!(&w.events[..active.len()], &active[..]);
+    for zone in 0..11 {
+        let effects: Vec<u32> = active.iter().filter(|e| e.zone == zone)
+            .map(|e| effect(e.template).0).collect();
+        assert!(effects.len() <= if zone == 0 { 1 } else { 2 });
+        assert!(effects.len() < 2 || effects[0] != effects[1]);
+    }
+}
+
+#[test]
+fn a_year_in_any_pieces() {
+    let mut whole = open(99, ALONE, START);
+    let mut pieces = whole;
+    let mut word = 5;
+    let mut now = START;
+    let mut templates = [false; 68];
+    let mut families = [false; 19];
+    let mut items = [false; 33];
+    let mut most = 0;
+    while now < START + 365 * 24 * HOUR {
+        word = next(word);
+        // Characters move, bosses come and go and nobody looks for hours.
+        let boss = [0, 0, 4, 2][(word >> 28) as usize % 4];
+        let facts = Facts { zones: (word >> 5) & 1918, boss, seen: if boss == 0 { 0 } else { now } };
+        let until = now + roll(0, 5 * 3_600_000, word) as u64;
+        whole = settle(whole, facts, until);
+        while now < until {
+            word = next(word);
+            now = until.min(now + roll(1, 900_000, word) as u64);
+            pieces = settle(pieces, facts, now);
+            assert!(valid(&pieces, now));
+            limited(&pieces);
+        }
+        assert_eq!(pieces, whole);
+        most = most.max(count(&whole));
+        for e in whole.events {
+            if e != NONE {
+                templates[e.template as usize] = true;
+                match numbers(e.template).3 {
+                    1 => families[e.target as usize] = true,
+                    2 => items[e.target as usize] = true,
+                    _ => {}
+                }
+            }
+        }
+        // A journey now and then finds something.
+        if word % 3 == 0 {
+            let zone = WILD[(word >> 20) as usize % 9];
+            if let Some(w) = discover(whole, zone, (word >> 8) % 10, boss, now) {
+                limited(&w);
+                assert!(valid(&w, now));
+                whole = w;
+                pieces = w;
+            }
+        }
+    }
+    assert_eq!(most, 4);
+    assert!(templates.iter().all(|&seen| seen));
+    assert!(families.iter().all(|&seen| seen));
+    assert_eq!(items.iter().filter(|&&seen| seen).count(), 24);
+}
+
+#[test]
+fn a_template_needs_a_character_near_its_target() {
+    // Forest Edge has spiders but no golems. Those live in the Deep Mines.
+    let spiders = 26;
+    let golems = 23;
+    assert!(possible(2, spiders) && !possible(2, golems));
+    assert!(possible(0, golems) && possible(2 + 32, golems));
+    let mut seen = [false; 68];
+    for seed in 0..20_000 {
+        let e = open(seed, ALONE, START).events[0];
+        seen[e.template as usize] = true;
+    }
+    for template in WIDE..COUNT {
+        assert_eq!(seen[template as usize], possible(2, template), "{template}");
+    }
+}
+
+#[test]
+fn a_find_obeys_the_limits_but_not_the_clock() {
+    let old = START - HOUR;
+    let empty = world(&[]);
+    let found = discover(empty, 1, 4, 0, START + 9).unwrap();
+    assert_eq!(found, World { events: world(&[event(6, 1, 0, START + 9)]).events, ..empty });
+    assert!(valid(&found, START + 9));
+    // It holds the clock back from then on.
+    assert_eq!(settle(found, ALONE, START + 1_800_000).seed, 7);
+    assert_ne!(settle(found, ALONE, START + 1_860_000).seed, 7);
+    for zone in [0, 7, 11, 31, 32, u32::MAX] { assert_eq!(discover(empty, zone, 0, 0, START), None); }
+    for code in [10, 66, u32::MAX] { assert_eq!(discover(empty, 1, code, 0, START), None); }
+
+    let one = world(&[event(6, 1, 0, START)]);
+    assert_eq!(discover(one, 1, 4, 0, START), None);
+    assert!(discover(one, 2, 4, 0, START).is_some());
+    // Raised damage for one family is the same effect.
+    assert_eq!(discover(world(&[event(12, 1, 2, START)]), 1, 4, 0, START), None);
+    let two = discover(one, 1, 5, 0, START).unwrap();
+    for code in 0..10 { assert_eq!(discover(two, 1, code, 0, START), None); }
+    let four = world(&[event(6, 1, 0, old), event(6, 2, 0, old), event(6, 3, 0, old), event(15, 0, 18, START)]);
+    for zone in WILD { assert_eq!(discover(four, zone, 0, 0, START), None); }
+
+    // The boss takes a place in its own zone and counts as raised damage.
+    assert_eq!(discover(empty, 1, 4, 1, START), None);
+    assert!(discover(empty, 2, 4, 1, START).is_some());
+    let guest = discover(empty, 1, 0, 1, START).unwrap();
+    for code in 0..10 { assert_eq!(discover(guest, 1, code, 1, START), None); }
+}
+
+#[test]
+fn a_scheduled_boss_needs_a_place() {
+    assert!(hosts(&world(&[]), 2));
+    assert!(hosts(&world(&[event(0, 2, 0, START)]), 2));
+    assert!(!hosts(&world(&[event(12, 2, 3, START)]), 2));
+    assert!(hosts(&world(&[event(12, 1, 2, START), event(18, 0, 2, START)]), 2));
+    assert!(!hosts(&world(&[event(0, 2, 0, START), event(8, 2, 0, START)]), 2));
+}
+
+#[test]
+fn damaged_records_are_refused() {
+    let old = START - HOUR;
+    let good = world(&[event(0, 1, 0, old), event(34, 0, 32, old + 31 * MINUTE)]);
+    assert!(valid(&good, START));
+    assert!(valid(&world(&[]), START));
+    assert!(!valid(&good, START - 1));
+    assert!(!valid(&World { checked: 946_684_799_999, ..world(&[]) }, START));
+
+    let mut gap = good;
+    gap.events[0] = NONE;
+    assert!(!valid(&gap, START));
+    let bad: [&[Event]; 17] = [
+        // Unknown templates, zones and targets.
+        &[event(68, 1, 0, old)], &[event(u32::MAX, 0, 0, old)],
+        &[event(0, 0, 0, old)], &[event(0, 7, 0, old)], &[event(0, 11, 0, old)],
+        &[event(34, 1, 32, old)], &[event(34, 0, 0, old)], &[event(34, 0, 33, old)],
+        &[event(0, 1, 1, old)], &[event(12, 1, 10, old)], &[event(4, 1, 99, old)], &[event(58, 0, 19, old)],
+        // One that is over, one from the future and one off the clock's minutes.
+        &[event(0, 1, 0, START - 6 * HOUR)], &[event(0, 1, 0, START + 1)], &[event(58, 0, 18, old + 1)],
+        // Too soon after the last one, and before it.
+        &[event(0, 1, 0, old), event(34, 0, 32, old + 30 * MINUTE)],
+        &[event(0, 1, 0, old), event(2, 1, 0, old - 1)],
+    ];
+    for events in bad { assert!(!valid(&world(events), START), "{events:?}"); }
+    let crowded: [&[Event]; 3] = [
+        &[event(58, 0, 18, old), event(34, 0, 32, START)],
+        &[event(0, 1, 0, old), event(0, 1, 0, START)],
+        &[event(0, 1, 0, old), event(2, 1, 0, old), event(6, 1, 0, START)],
+    ];
+    for events in crowded { assert!(!valid(&world(events), START), "{events:?}"); }
+    // A journey may come up to the last millisecond before the next check.
+    let late = START + MINUTE - 1;
+    assert!(valid(&world(&[event(0, 1, 0, late)]), late));
+    assert!(!valid(&world(&[event(0, 1, 0, late + 1)]), late + 1));
+}
+
+#[test]
+fn factors_multiply_in_the_order_of_the_original() {
+    // The Deep Forest has wolves.
+    let w = world(&[event(0, 2, 0, START), event(62, 0, 3, START), event(13, 2, 3, START)]);
+    assert_eq!(here(&w, 2), [(13, 3), (0, 0), (62, 3)]);
+    assert_eq!(here(&w, 1), [(62, 3)]);
+    assert_eq!(here(&w, 0), []);
+    assert_eq!(here(&w, 7), []);
+    assert_eq!(here(&w, 32), []);
+    let marks = here(&w, 2);
+    let one: F = 1.0.into();
+    assert_eq!(swarm(&marks, 3), ((1.75 * 1.5).into(), one));
+    assert_eq!(swarm(&marks, 0), (one, one));
+    assert_eq!(harvest(&marks, 32), 1.25.into());
+    assert_eq!(strength(&marks, 3), (one, one));
+    assert_eq!(strength(&[(8, 0), (60, 3), (6, 0), (58, 4)], 3), ((1.3 * 1.3).into(), 1.25.into()));
+    assert_eq!(rate(&[], 2), one);
+    assert_eq!(rate(&marks, 0), one);
+    assert_eq!(rate(&[(10, 0)], 2), 1.5.into());
+}
+
+#[test]
+fn a_page_names_only_what_concerns_it() {
+    // Everything here, wolves and maples.
+    for (m, enemy, resource) in [((6, 0), true, false), ((0, 0), false, true), ((2, 0), false, true),
+        ((58, 3), true, false), ((34, 3), false, true)] {
+        assert_eq!(shown(m, ENEMY, 3), enemy);
+        assert_eq!(shown(m, RESOURCE, 3), resource);
+        assert_eq!(shown(m, ENEMY, 4), enemy && m.1 == 0);
+        assert_eq!(shown(m, RESOURCE, 4), resource && m.1 == 0);
+        assert!(!shown(m, 0, 0));
+    }
+}
+
+#[test]
+fn marks_of_a_report_fit_together() {
+    let good: [&[Mark]; 4] = [&[], &[(0, 0)], &[(13, 3), (0, 0), (62, 3)], &[(62, 3)]];
+    for marks in good { assert!(coherent(marks, 2), "{marks:?}"); }
+    let bad: [&[Mark]; 8] = [&[(62, 3), (0, 0)], &[(62, 3), (58, 3)], &[(0, 0), (0, 0)],
+        &[(0, 0), (2, 0), (6, 0)], &[(6, 0), (12, 3)], &[(12, 10)], &[(68, 0)], &[(0, 1)]];
+    for marks in bad { assert!(!coherent(marks, 2), "{marks:?}"); }
+    assert!(!coherent(&[(0, 0)], 7));
 }
