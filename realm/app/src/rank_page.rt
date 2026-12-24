@@ -82,7 +82,7 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
     out.push_str("</nav></div>");
 }
 
-fn placement(out: &mut String, board: &Board, metric: usize) {
+fn open_board(out: &mut String, board: &Board, metric: usize) {
     let (rank, score) = match board.mine {
         Some(me) => (me.rank, me.score),
         None => (0, 0),
@@ -109,7 +109,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcom
     out.push_str(r#"<div class="rank-page"><h1>Rankings</h1>
 <p>Scores reflect current local saves. There are no weekly or seasonal resets.</p>"#);
     controls(&mut out, metric, scope, window);
-    placement(&mut out, &board, metric);
+    open_board(&mut out, &board, metric);
     for row in &board.rows {
         let name = group.name(row.id).map_err(|_| "INVALID_STATE")?;
         let player = &all[row.id as usize - 1];

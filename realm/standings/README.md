@@ -8,7 +8,7 @@ Open **Rankings** after signing in. Select **Category** to choose a score. Switc
 - **Total Skill Level** adds all fifteen skill levels. Fourteen skills also have their own boards. Jewelcrafting contributes to the total.
 - **Total Kills** uses recorded bestiary results across areas. A character without an entry is unranked. Even a lost direct encounter can create an entry with zero kills. Training opponents do not count.
 
-Every rank belongs to one player. Ties go by the original roster slots, with the later slot first. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
+Every rank belongs to one player. Between equal scores, the player listed later when the game was created ranks higher. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
 
 Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
 
