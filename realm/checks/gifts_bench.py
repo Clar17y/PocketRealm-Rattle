@@ -56,7 +56,7 @@ def checkpoints():
     check("gift actions", (claim.path, equip.path), (reward.CLAIM, EQUIP))
     check("pending award", (gift.AWARD in start.view["owned"], b"PR26 " in start.raw), (True, False))
     x = reward.fields(start.raw)
-    check("supplied bag and balance", (x[252], x[23]), (CAPACITY, 106))
+    check("supplied bag and balance", (x[254], x[23]), (CAPACITY, 106))
     issue = reward.header("PR26", [1, gift.AWARD, 2, start.rev+1, AT, 0, 0])
     for step, worn in ((claim, 0), (equip, 1)):
         state = step.after

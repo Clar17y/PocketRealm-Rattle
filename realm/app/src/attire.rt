@@ -30,6 +30,11 @@ fn legacy(worn: &Worn, form: styles::Form) -> bool {
     *worn == EMPTY && form == styles::PLAIN
 }
 
+// Older direct, ambush and room entry points all enforce these limits.
+fn beyond_ordinary(p: &damage::Player) -> bool {
+    p.cap > 652 || p.evasion > 99
+}
+
 fn crafted(worn: &Worn) -> bool {
     worn.iter().any(|&code| code > wardrobe::COUNT)
 }
@@ -107,7 +112,7 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
             b.level, b.enemy, b.seed, b.mask);
     }
     let p = styles::rewarded(&b.stats, b.hp, b.level, b.mask, &b.worn, b.form, false)?;
-    if p.cap > 652 || p.evasion > 99 {
+    if beyond_ordinary(&p) {
         return frontier::rewarded(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed);
     }
     if crafted(&b.worn) {
@@ -126,7 +131,7 @@ pub fn ambush(
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
     let p = styles::rewarded(stats, hp, level, mask, worn, form, false)?;
-    if p.cap > 652 || p.evasion > 99 {
+    if beyond_ordinary(&p) {
         return frontier::rewarded_ambush(p, mob, prefix, elite, stamina, mana, styles::levels(level,form), seed);
     }
     if crafted(worn) {
@@ -143,7 +148,7 @@ pub fn battle(
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
     }
     let p = styles::rewarded(stats, hp, level, mask, worn, form, true)?;
-    if p.cap > 652 || p.evasion > 99 {
+    if beyond_ordinary(&p) {
         return arena::rewarded(p, stamina, mana, styles::levels(level,form), seed, party);
     }
     if crafted(worn) {
@@ -328,10 +333,13 @@ mod tests {
         let party = [dens::Slot { mob:1, prefix:0, role:0, room:1 }];
         let record = crate::direct::Record { slots:vec![rotations::plain(0)], book:talents::EMPTY,
             stock:[0;14], paid:[0;3] };
-        for (gear, vitality, hp, defence) in [(health,160,981,32), (armour,5,125,254)] {
-            for (hand, broken, attack) in [(148,0,42), (0,148,30)] {
+        // At the armor ceiling the Boar Tusk Mace adds one point. A
+        // working or broken Blade occupies that slot instead.
+        for (gear, vitality, hp, defence) in [(health,160,981,32), (armour,5,125,253)] {
+            for (mask, hand, broken, attack) in [(0,148,0,42), (0,0,148,30), (8,0,0,40)] {
                 let mut b = hunt::Hunt::new(NOW).last;
                 b.stats.vitality = vitality;
+                b.mask = mask;
                 b.worn = gear;
                 b.worn[0] = hand;
                 b.form = styles::Form { ranged:50, magic:60, broken };
@@ -340,17 +348,17 @@ mod tests {
                 b.mob = 1;
                 b.stamina = 100;
                 b.mana = 50;
-                let p = styles::rewarded(&b.stats, hp, 30, 0, &b.worn, b.form, false).unwrap();
-                assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence));
+                let p = styles::rewarded(&b.stats, hp, 30, mask, &b.worn, b.form, false).unwrap();
+                assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence + (mask == 8) as u32));
                 let direct = b.fight().unwrap();
                 let (surprise, _, _) = ambush(&b.stats, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
-                    30, 0, 0, &b.worn, b.form).unwrap();
+                    30, 0, mask, &b.worn, b.form).unwrap();
                 assert_eq!(direct, surprise);
-                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, 0, &b.worn, b.form).unwrap();
+                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form).unwrap();
                 assert_eq!(room, arena::rewarded(p, 100, 50, styles::levels(30, b.form), 0, &party).unwrap());
                 let active = record.replay(&b).unwrap();
                 let (trip, _, _) = tactics::ambush(&b.stats, hp, F::new(100.0), F::new(50.0), 30,
-                    0, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock).unwrap();
+                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock).unwrap();
                 assert_eq!(active, trip);
             }
         }

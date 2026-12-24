@@ -1,6 +1,6 @@
 """Forecast two synthetic campaigns before any optional Linux loopback checks.
 
-python3 -B realm/checks/gift_restart.py --reference-only --game ../turns-lab
+python3 -B realm/checks/gift_restart.py --reference-only --game game
 python3 -B realm/checks/gift_restart.py BINARY ASSETS [--game PATH]
 
 The root has 4,999 supplied kills. The named owner already has an earned
@@ -56,12 +56,20 @@ def reference(game, seed):
 
 
 def full_bag(paid, capacity):
-    # Copy just the old vermin records and the paid achievement book.
-    # Keep the named PR14/13/12 envelopes, site, attributes and resources.
+    # Copy the vermin records and the paid achievement book. A named
+    # PR5 with its untouched starting site cannot already have cache gear.
+    # Supply a PR6 after abandoning that site, with no recorded room fight.
     old = fields(paid.raw)
     edits = {0: paid.rev, 1: 64800, 22: old[22], 23: old[23]+5, 252: capacity}
     edits.update({i: old[i] for i in range(72, 102)})
-    return State(player(paid.raw)[0] + update(birth(), edits), paid.at, paid.view)
+    head, _ = player(birth())
+    base = fields(update(birth(), edits))
+    check("starting discovery", base[249:252], [0, 0, 4])
+    # Two empty room fields before the journey. Then zero nodes, sites,
+    # site changes and retained exploration report.
+    values = base[:249] + [0, 0] + base[249:272] + [0, 0, 0, 0]
+    raw = player(paid.raw)[0] + head + header("PR6", values).rstrip() + b"\n"
+    return State(raw, paid.at, paid.view)
 
 
 def lifecycle(start, plan, *, name=""):
@@ -497,10 +505,15 @@ def run(game, binary=None, assets=None):
     retries(binary, assets, claim, plan)
     retries(binary, assets, next(s for s in hunt if s.path == DISCARD), plan)
     reward.barriers(binary, assets, claim)
-    head, base = player(start.raw)
-    with fixture(head + rack(3_000_001) + base) as save, preserved(save):
-        with resume(binary, assets, save, claim.after.at) as port:
-            error(request(port, *post("", claim)), 400, "CAMPAIGN_LIMIT")
+    # The named player has a pre-existing rack and training history.
+    # The root without any prior serial source would be an invalid save.
+    with fixture(named.ROOT) as save:
+        edge = games["full"][0]
+        target = named.sibling(save, named.FIRST)
+        target.write_bytes(replace_fields(edge.before.raw, b"PR12", {0: 3_000_001}))
+        with named.untouched(save), resume(binary, assets, save, edge.after.at) as port:
+            ok(request(port, scope(named.FIRST) + PAGE))
+            error(request(port, *post(named.FIRST, edge)), 400, "CAMPAIGN_LIMIT")
     invalid(binary, assets, bad)
     return dict(summary, http=True)
 
@@ -508,7 +521,7 @@ def run(game, binary=None, assets=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-only", action="store_true")
-    parser.add_argument("--game", type=Path, default=ROOT.parent / "turns-lab")
+    parser.add_argument("--game", type=Path, default=ROOT / "game")
     parser.add_argument("binary", type=Path, nargs="?")
     parser.add_argument("assets", type=Path, nargs="?")
     args = parser.parse_args()
