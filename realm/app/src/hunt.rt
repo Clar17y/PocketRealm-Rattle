@@ -241,12 +241,7 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     zone.seed = f.seed;
     // The direct service charges for a draw but skips both pool-write branches.
     if f.outcome != 3 {
-        hero.hp = f.hp;
-        hero.stamina = f.stamina;
-        hero.mana = f.mana;
-        hero.hp_at = now;
-        hero.stamina_at = now;
-        hero.mana_at = now;
+        crate::world::pools(&mut hero, now, f.hp, f.stamina, f.mana);
     }
     if f.outcome == 1 {
         if enemy != 0 { row.injury = empty().injury; }

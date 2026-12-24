@@ -117,21 +117,15 @@ pub fn validate(g: &Game) -> Outcome<()> {
         let serial = checked_serial(item, q.next)?;
         if serial <= last { return Err(BAD_SAVE); }
         last = serial;
+        // A counter only becomes an instance on a successful first
+        // equip. Levels cannot fall after a later removal or breakage.
+        let slot = wardrobe::slot(item.kind);
+        outfit::eligible(item.kind, slot, levels(g), true, 1).map_err(|_| BAD_SAVE)?;
         if item.worn {
-            let slot = wardrobe::slot(item.kind);
-            outfit::eligible(item.kind, slot, levels(g), true, 1).map_err(|_| BAD_SAVE)?;
             let taken = &mut occupied[(slot - 1) as usize];
             if *taken { return Err(BAD_SAVE); }
             *taken = true;
         }
-    }
-    // The bag indexes live instances in both generations. Validate order
-    // before relying on binary search for inventory accounting.
-    let mut previous = 0;
-    for &id in &g.bag.gear {
-        if id <= previous { return Err(BAD_SAVE); }
-        crate::gear::lookup(g, id).map_err(|_| BAD_SAVE)?;
-        previous = id;
     }
     Ok(())
 }
@@ -421,7 +415,8 @@ mod tests {
             "3 2 1000000031 1 1 0 1000000032 1 1 0",
             "3 2 1000001031 1 1 0 1000000031 1 1 0",
             "3 2 1000000031 0 1 1 1000001032 1 1 1",
-            "2 1 1000000096 1 1 1",
+            "2 1 1000000096 1 1 1", "2 1 1000000096 1 1 0",
+            "2 1 1000000171 1 1 0",
         ] {
             if let Ok(rack) = Rack::decode(&mut text.split(' ')) {
                 g.rack = rack;
@@ -437,11 +432,11 @@ mod tests {
         equip(&mut g, 1);
         assert!(validate(&g).is_ok());
         g.bag.gear.push(1_000_000_031);
-        assert!(validate(&g).is_err());
+        assert!(g.bag.validate(&g).is_err());
         g.bag.gear = vec![1_000_001_031, 1_000_001_031];
-        assert!(validate(&g).is_err());
+        assert!(g.bag.validate(&g).is_err());
         g.bag.gear.pop();
-        assert!(validate(&g).is_ok());
+        assert!(g.bag.validate(&g).is_ok());
         g.rack.items[0].copies = 2;
         assert!(validate(&g).is_err());
         g.rack.items[0].copies = 1;

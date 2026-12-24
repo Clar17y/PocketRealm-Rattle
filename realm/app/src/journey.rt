@@ -233,12 +233,8 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     }
     g.hero.turns = trail::refund(g.hero.turns, offer, trip.last.spent);
     g.hero.melee = field::level(h.melee.xp);
-    g.hero.hp = party.hp;
-    g.hero.stamina = FloatCast::cast(party.stamina);
-    g.hero.mana = FloatCast::cast(party.mana);
-    g.hero.hp_at = now;
-    g.hero.stamina_at = now;
-    g.hero.mana_at = now;
+    crate::world::pools(&mut g.hero, now, party.hp,
+        FloatCast::cast(party.stamina), FloatCast::cast(party.mana));
     g.shop = Some(shop);
     g.hunt = Some(h);
     g.journey = Some(trip);
