@@ -1,0 +1,84 @@
+//! The item identifiers in storage can disappear on sale or destruction.
+//! Battles instead keep the working templates from their departure time.
+use crate::state::{Game, Outcome, BAD_SAVE};
+use crate::{gear, rack};
+use core::num::MaybeNan;
+
+pub type Worn = [u32;12];
+pub const EMPTY: Worn = [0;12];
+
+pub fn update(g: &mut Game) -> Outcome<()> {
+    g.hero.expanded_gear = g.rack.next > 1;
+    g.hero.health_bonus = if g.hero.expanded_gear {
+        outfit::bonuses(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.health
+    } else { kit::stats(gear::mask(g)).health };
+    Ok(())
+}
+
+pub fn validate(
+    g: &Game, level: u32, mask: u32, worn: &Worn,
+) -> Outcome<()> {
+    if *worn == EMPTY { return Ok(()); }
+    if g.rack.next == 1 { return Err(BAD_SAVE); }
+    // A retained report need not still have a live item. Check the old
+    // skill level and all slot collisions, including the old four bits.
+    let mut levels = rack::levels(g);
+    levels.melee = level;
+    let mut used = 0;
+    for (i, &kind) in worn.iter().enumerate() {
+        if kind == 0 { continue; }
+        outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
+        used += 1;
+    }
+    if used >= g.rack.next { return Err(BAD_SAVE); }
+    outfit::bonuses(mask, worn).map_err(|_| BAD_SAVE)?;
+    Ok(())
+}
+
+// The gathering service reads equipment luck. Cache gear uses the
+// character's allocated luck instead. Broken accessories contribute zero.
+pub fn luck(g: &Game) -> Outcome<u32> {
+    if g.rack.next == 1 { return Ok(0); }
+    Ok(outfit::bonuses(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.luck)
+}
+
+pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
+    if b.worn == EMPTY {
+        return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
+            b.level, b.enemy, b.seed, b.mask);
+    }
+    let p = outfit::combat(&b.stats, b.hp, b.level, b.mask, &b.worn)?;
+    frontier::armed(p, b.mob, b.prefix, b.stamina, b.mana, b.level, b.enemy, b.seed)
+}
+
+type F = MaybeNan<f64>;
+
+pub fn ambush(
+    stats: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32,
+    stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn,
+) -> Outcome<(wilds::Fight, F, F)> {
+    if *worn == EMPTY {
+        return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
+    }
+    let p = outfit::combat(stats, hp, level, mask, worn)?;
+    frontier::armed_ambush(p, mob, prefix, elite, stamina, mana, level, seed)
+}
+
+pub fn battle(
+    stats: &attributes::Stats, hp: u32, stamina: u32, mana: u32,
+    level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn,
+) -> Outcome<chamber::Battle> {
+    if *worn == EMPTY {
+        return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
+    }
+    let p = outfit::combat(stats, hp, level, mask, worn)?;
+    arena::armed(p, stamina, mana, level, seed, party)
+}
+
+pub fn wear(
+    gear: &mut Option<gear::Equipment>, rack: &mut rack::Rack,
+    player: u32, enemy: u32, enhanced: bool,
+) -> Outcome<()> {
+    if let Some(q) = gear { gear::degrade(q, player, enemy, enhanced)?; }
+    rack::degrade(rack, player, enemy, enhanced)
+}

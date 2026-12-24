@@ -1,6 +1,9 @@
-//! The journal counts lifetime grants. Each bucket owns every twentieth
-//! ID, so later grants never reuse a sold or destroyed item's identity.
+//! The journal counts lifetime grants for the first four kinds. Each bucket
+//! owns every twentieth ID. Activated world pieces live separately in rack.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE};
+use crate::{goods, rack};
+
+const LEGACY_MAX: u32 = 20 * field::MAX_STOCK;
 
 #[derive(Clone)]
 pub struct Equipment {
@@ -40,7 +43,7 @@ fn slot(id: u32) -> usize {
 }
 
 fn granted(stock: &[u32; 20], id: u32) -> bool {
-    id != 0 && (id - 1) / 20 < stock[bucket(id)]
+    id != 0 && id <= LEGACY_MAX && (id - 1) / 20 < stock[bucket(id)]
 }
 
 fn pristine(id: u32) -> Condition {
@@ -111,6 +114,7 @@ pub fn mask(g: &Game) -> u32 {
 }
 
 pub fn lookup(g: &Game, id: u32) -> Outcome<Item> {
+    if id > LEGACY_MAX { return Ok(g.rack.items[g.rack.position(id)?]); }
     let j = g.journey.as_ref().ok_or("NOT_FOUND")?;
     if !granted(&j.gear, id) { return Err("NOT_FOUND"); }
     if let Some(q) = &g.gear {
@@ -126,35 +130,46 @@ pub fn stored(g: &Game) -> Vec<Item> {
 }
 
 pub fn list(g: &Game) -> Vec<Item> {
-    match &g.journey {
+    let mut out = match &g.journey {
         Some(j) => rows(g.gear.as_ref().unwrap_or(&empty()), &j.gear, &g.bag.gear),
         None => Vec::new(),
+    };
+    for item in &g.rack.items {
+        if item.worn || !g.bag.stowed(item.id) { out.push(*item); }
     }
+    out
 }
 
 fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32]) -> Vec<Item> {
     let mut out = Vec::new();
     let mut copies = *stock;
     for &id in &q.slots {
-        if id == 0 { continue; }
-        copies[bucket(id)] -= 1;
+        if !granted(stock, id) { continue; }
+        let count = &mut copies[bucket(id)];
+        *count = count.saturating_sub(1);
         out.push(q.condition(id).row(true, 1));
     }
     for e in &q.edits {
-        if q.slots[slot(e.id)] == e.id { continue; }
-        copies[bucket(e.id)] -= 1;
+        if !granted(stock, e.id) || q.slots[slot(e.id)] == e.id { continue; }
+        let count = &mut copies[bucket(e.id)];
+        *count = count.saturating_sub(1);
         if e.maximum > 0 && stored.binary_search(&e.id).is_err() { out.push(e.row(false, 1)); }
     }
     for &id in stored {
-        if q.slots[slot(id)] != id && q.position(id).is_err() { copies[bucket(id)] -= 1; }
+        if granted(stock, id) && q.slots[slot(id)] != id && q.position(id).is_err() {
+            let count = &mut copies[bucket(id)];
+            *count = count.saturating_sub(1);
+        }
     }
     for (i, &count) in copies.iter().enumerate() {
         if count == 0 { continue; }
         // Each skip accounts for an explicit edit or the single worn
         // piece or a stored copy. Remaining pristine copies need one row.
         let mut id = i as u32 + 1;
-        while q.slots[i / 5] == id || q.position(id).is_ok() || stored.binary_search(&id).is_ok() { id += 20; }
-        out.push(pristine(id).row(false, count));
+        while granted(stock, id) && (q.slots[i / 5] == id || q.position(id).is_ok() || stored.binary_search(&id).is_ok()) {
+            id += 20;
+        }
+        if granted(stock, id) { out.push(pristine(id).row(false, count)); }
     }
     out
 }
@@ -163,10 +178,14 @@ pub fn held(g: &Game, index: usize) -> u32 {
     if index >= 20 { return 0; }
     let j = match &g.journey { Some(j) => j, None => return 0 };
     let mut count = j.gear[index];
-    for &id in &g.bag.gear { if bucket(id) == index { count -= 1; } }
+    for &id in &g.bag.gear {
+        if granted(&j.gear, id) && bucket(id) == index { count = count.saturating_sub(1); }
+    }
     if let Some(q) = &g.gear {
         for e in &q.edits {
-            if e.maximum == 0 && bucket(e.id) == index { count -= 1; }
+            if e.maximum == 0 && granted(&j.gear, e.id) && bucket(e.id) == index {
+                count = count.saturating_sub(1);
+            }
         }
     }
     count
@@ -181,27 +200,38 @@ pub fn used(g: &Game) -> u32 {
     if let Some(shop) = &g.shop { total += occupied(&shop.stock); }
     if let Some(h) = &g.hunt { total += occupied(&h.stock); }
     if let Some(j) = &g.journey {
-        for &count in &j.gear { total += count; }
-        total -= g.bag.gear.len() as u32;
+        let mut legacy = 0u32;
+        for &count in &j.gear { legacy += count.min(field::MAX_STOCK); }
+        let stored = g.bag.gear.iter().filter(|id| granted(&j.gear, **id)).count() as u32;
+        legacy = legacy.saturating_sub(stored);
         if let Some(q) = &g.gear {
-            total -= q.slots.iter().filter(|id| **id != 0 && !g.bag.stowed(**id)).count() as u32;
-            total -= q.edits.iter().filter(|e| e.maximum == 0).count() as u32;
+            let worn = q.slots.iter().filter(|id| **id != 0 && !g.bag.stowed(**id)).count() as u32;
+            legacy = legacy.saturating_sub(worn);
+            legacy = legacy.saturating_sub(q.edits.iter().filter(|e| e.maximum == 0).count() as u32);
         }
+        total += legacy;
     }
-    total + crate::goods::occupied(g)
+    total += g.rack.items.iter().filter(|item| !item.worn && !g.bag.stowed(item.id)).count() as u32;
+    total + goods::occupied(g)
 }
 
 pub fn put_on(g: &mut Game, id: u32) -> Outcome<Receipt> {
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    if id > LEGACY_MAX { return rack::put_on(g, id); }
     let item = lookup(g, id)?;
     if !kit::eligible(item.kind, g.hero.melee) { return Err("INSUFFICIENT_LEVEL"); }
+    g.rack.clear(wardrobe::slot(item.kind));
     g.gear.get_or_insert_with(empty).slots[slot(id)] = id;
     Ok(Receipt::Equipped(id))
 }
 
 pub fn remove(g: &mut Game, kind: u32) -> Outcome<Receipt> {
-    if kind == 0 || kind > 4 { return Err("INVALID_SLOT"); }
+    if !matches!(kind, 1..=4 | 101..=112) { return Err("INVALID_SLOT"); }
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    if kind > 100 {
+        if !g.rack.clear(kind - 100) { return Err("NOT_FOUND"); }
+        return Ok(Receipt::Removed(kind));
+    }
     let q = g.gear.as_mut().ok_or("NOT_FOUND")?;
     let selected = &mut q.slots[(kind - 1) as usize];
     if *selected == 0 { return Err("NOT_FOUND"); }
@@ -211,40 +241,62 @@ pub fn remove(g: &mut Game, kind: u32) -> Outcome<Receipt> {
 
 pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let item = lookup(g, id)?;
+    if item.maximum == 0 || item.maximum > 200 || item.current > 100 * item.maximum {
+        return Err("INVALID_STATE");
+    }
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
     }
-    let cost = kit::repair_cost(item.kind, item.current == 0);
+    let cost = upkeep::cost(item.kind, item.current == 0);
     let paid = camp::charge(&g.hero, now, cost)?;
-    g.hero = paid.player;
-    g.field.seed = wilds::next(g.field.seed);
-    let maximum = kit::repaired(item.maximum, item.rarity, g.field.seed);
-    let q = g.gear.get_or_insert_with(empty);
-    q.record(Condition { id, current: maximum * 100, maximum });
-    if maximum == 0 {
-        if item.worn { q.slots[slot(id)] = 0; }
-        g.bag.unstore(id);
+    let seed = wilds::next(g.field.seed);
+    let maximum = upkeep::repair(item.maximum, item.rarity, seed);
+    if id > LEGACY_MAX {
+        let i = g.rack.position(id)?;
+        if maximum == 0 {
+            g.rack.items.remove(i);
+        } else {
+            g.rack.items[i].maximum = maximum;
+            g.rack.items[i].current = maximum * 100;
+        }
+    } else {
+        let q = g.gear.get_or_insert_with(empty);
+        q.record(Condition { id, current: maximum * 100, maximum });
+        if maximum == 0 && item.worn { q.slots[slot(id)] = 0; }
     }
+    if maximum == 0 { g.bag.unstore(id); }
+    g.hero = paid.player;
+    g.field.seed = seed;
     Ok(Receipt::Repaired(id, paid.spent, maximum))
 }
 
 pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {
     if lookup(g, id)?.worn { return Err("ITEM_EQUIPPED"); }
+    if id > LEGACY_MAX {
+        let i = g.rack.position(id)?;
+        g.rack.items.remove(i);
+    } else {
+        g.gear.get_or_insert_with(empty).record(Condition { id, current: 0, maximum: 0 });
+    }
     g.bag.unstore(id);
-    g.gear.get_or_insert_with(empty).record(Condition { id, current: 0, maximum: 0 });
     Ok(())
 }
 
 pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
     if !crate::cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
-    let item = lookup(g, id)?;
-    if item.worn { return Err("ITEM_EQUIPPED"); }
-    if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }
-    let earned = kit::price(item.kind, item.rarity, item.current, item.maximum);
+    let earned = if goods::extra(id) {
+        let (kind, rarity, maximum) = rack::counted(g, id)?;
+        upkeep::price(kind, rarity, maximum * 100, maximum)
+    } else {
+        let item = lookup(g, id)?;
+        if item.worn { return Err("ITEM_EQUIPPED"); }
+        if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }
+        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
+    };
     if earned == 0 { return Err("NOT_SELLABLE"); }
     if g.field.gold > 2_147_483_647 - earned { return Err("GOLD_LIMIT"); }
+    if goods::extra(id) { rack::consume(g, id)?; } else { discard(g, id)?; }
     g.field.gold += earned;
-    discard(g, id)?;
     Ok(Receipt::GearSold(id, earned))
 }
 

@@ -121,11 +121,11 @@ const {calculateNodeDecay, mineResourceNode, calculateGemCritChance, xpForLevel,
     getBuffValue:() => 0, getHasActivePremiumEntitlement:() => current.champion,
     getPlayerTaxRateTx:() => ({taxRate:0}), spendPlayerTurnsTx:(_tx,_id,spent) => ({spent}),
     applyGuildTaxTx:noop, addStackableItemTx:(_tx,_id,itemId) => ({itemId,created:true}),
-    grantSkillXp:noop, trackProgress:noop, getEquipmentStats:() => ({luck:0})},
+    grantSkillXp:noop, trackProgress:noop, getEquipmentStats:() => ({luck:current.luck})},
   'calculateNodeDecay, mineResourceNode, calculateGemCritChance, xpForLevel, levelFromXp');
 export {xpForLevel, levelFromXp};
-export const chance = (level, need, champion) =>
-  calculateGemCritChance(level, need, 0, champion ? PREMIUM_CONSTANTS.BONUS_MULTIPLIER : 1);
+export const chance = (level, need, champion, luck=0) =>
+  calculateGemCritChance(level, need, luck, champion ? PREMIUM_CONSTANTS.BONUS_MULTIPLIER : 1);
 
 // Validate the campaign representation before projecting into the service.
 // The local field contract adds a maximum offer and rejects backward clocks.
@@ -143,7 +143,7 @@ export function available(...args) {
   const d = deposit(...args);
   return typeof d === 'string' ? d : [d.decay.effectiveCapacity];
 }
-export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed) {
+export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed, luck=0) {
   const d = deposit(id, remaining, decayed, at, time);
   if (typeof d === 'string') return d;
   const n = d.row.resourceNode;
@@ -152,7 +152,7 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
     if (offer > 95040) return 'INVALID_TURNS';
   }
   now = time;
-  current = {level, champion:!!champion, skill:n.skillRequired};
+  current = {level, champion:!!champion, skill:n.skillRequired, luck};
   let saved;
   prisma.player = {findUnique:() => ({currentZoneId:zones[zone]?.id})};
   prisma.playerResourceNode = {

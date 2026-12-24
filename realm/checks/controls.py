@@ -239,6 +239,21 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "outfit": (("gate", "current < required", "required > current"), {
+        "deny-equal-level": ("gate", "current < required", "current <= required", "priority allowed"),
+        "permit-unowned": ("gate", "if !owned", "if !owned && fits", "priority"),
+        "drop-magic-level": ("level", "_ => levels.magic", "_ => levels.melee", "magic"),
+        "broken-base": ("sum", "else { total }", "else { total.saturating_add(base) }", "broken"),
+        "exclude-instance": ("sum", ".saturating_add(bonus)", "", "applied"),
+        "percent-as-tenths": ("critical", "fp(bonus) / fp(100)", "fp(bonus) / fp(10)", "exact"),
+        "forget-gear-hp": ("health", " + bonus", "", "exact"),
+    }),
+    "upkeep": (("turns", "tier == 0", "0 == tier"), {
+        "broken-floor": ("turns", "3 * base + 1", "3 * base", "exact"),
+        "discard-top-durability": ("repair", "maximum > 200", "maximum >= 200", "returns-then-rarity-gt5-clause-valid"),
+        "light-prefixed": ("wear", "hits, enhanced", "hits, false", "applied"),
+        "underprice-epic": ("quote", "4 => base * 8", "4 => base * 7", "intact adjusted"),
+    }),
     "attributes": (("valid", "allocated(s) <= 104", "104 >= allocated(s)"), {
         "reject-104": ("valid", "allocated(s) <= 104", "allocated(s) < 104", "profile"),
         "forget-luck": ("allocated", "(s.luck as u64)", "0u64", "exact"),
@@ -255,6 +270,9 @@ WORLD_CONTROLS = {
     "arena": (("outcome", "alive == 0", "0 == alive"), {
         "mini-reward": ("promote", "promoted(base.xp, 200, 1)", "promoted(base.xp, 140, 1)", "mini_xp"),
         "mini-health": ("promote", "promoted(base.hp, 240, 1)", "promoted(base.hp, 160, 1)", "mini_hp"),
+        "wither-magic": ("withered", "magic: armour.magic", "magic: armour.magic.saturating_sub(loss)", "magic"),
+        "unmitigated-venom": ("venom", "incoming(raw, magic).min(raw)", "raw", "exact"),
+        "venom-physical": ("resistance", "kind == MAUL ||", "kind == VENOM || kind == MAUL ||", "venom"),
         "skip-poison": ("tick", ".saturating_sub(older)", "", "exact"),
         "paid-defeat": ("outcome", "(0, 0)", "(0, total)", "xp defeat"),
         "wrong-scale": ("spike", "fp(scale) / fp(100)", "fp(scale) / fp(90)", "exact"),
@@ -303,8 +321,13 @@ def check_world():
         faults = {name: rule[:3] for name, rule in changes.items()}
 
         def expected(name):
-            goals = ["returns-clause-" + field for field in changes[name][3].split()]
-            no_example = {"missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
+            goals = [field if field.startswith("returns-") else "returns-clause-" + field
+                     for field in changes[name][3].split()]
+            if name == "underprice-epic":
+                return goals, ["returns-clause-intact"]
+            no_example = {"deny-equal-level", "permit-unowned",
+                          "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
+                          "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
                           "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
             return goals, [] if name in no_example else goals

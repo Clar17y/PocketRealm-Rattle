@@ -10,6 +10,8 @@ mod world_store;
 mod cargo;
 mod hunt;
 mod gear;
+mod rack;
+mod attire;
 mod journey;
 mod site;
 mod ruins;
@@ -108,7 +110,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);

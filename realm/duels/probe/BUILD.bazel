@@ -4,6 +4,7 @@ rattle_binary(
     name = "probe",
     deps = [
         "//realm/attributes:attributes",
+        "//realm/outfit:outfit",
         "//realm/frontier:frontier",
         "//realm/wilds:wilds",
         "@rattle//library/std",

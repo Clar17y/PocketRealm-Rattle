@@ -8,7 +8,7 @@ import sys
 from threading import Barrier
 from time import monotonic, sleep
 
-from compare import canonical, check, request
+from compare import ROOT, canonical, check, request
 from gear_compare import encode
 from gear_restart import dressed, supplies
 from hunt_restart import patch
@@ -16,6 +16,8 @@ from lifecycle import NOW, fixture, frame, ok, preserved, refused_start, reject
 from pack_restart import packed, storage
 from upgrade import resume
 from world_compare import BASE, TRACKS, prefix
+
+sys.path.insert(0, str(ROOT))
 
 TRAVEL = "/play/travel"
 EXPLORE = "/play/explore"
@@ -312,7 +314,9 @@ def invalid(binary, assets):
 
 def artwork(binary, assets):
     # Compare every visible WebP with the pinned staging output.
+    from realm.assets import ALL_IMAGES, IMAGES
     files = sorted(assets.glob("*.webp"))
+    check("all staged keys", {p.stem for p in files}, set(ALL_IMAGES))
     with fixture(encode(veteran())) as save, resume(binary, assets, save, NOW) as port:
         with preserved(save):
             for file in files:
@@ -321,7 +325,8 @@ def artwork(binary, assets):
                 check("image digest", sha256(body).digest(), sha256(file.read_bytes()).digest())
             for path in ("/LICENSE", "/town.webp.webp", "/unknown.webp", "/Town.webp", "/deep_forest.jpg"):
                 check(path, request(port, path)[0], 404)
-    return len(files)
+    # Keep the recorded map count stable while exercising the new catalog too.
+    return len(IMAGES)
 
 
 def run(binary, assets):

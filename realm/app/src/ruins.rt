@@ -15,6 +15,7 @@ pub struct History {
 #[derive(Clone)]
 pub struct Attempt {
     pub stats: attributes::Stats,
+    pub worn: crate::attire::Worn,
     pub at: u64,
     pub id: u32,
     pub zone: u32,
@@ -50,8 +51,8 @@ fn unlock(known: u64, code: u32) -> u64 {
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        arena::profiled(&self.stats, self.hp, self.stamina, self.mana, self.level,
-            self.seed, &self.party, self.mask).map_err(|_| "INVALID_STATE")
+        crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level,
+            self.seed, &self.party, self.mask, &self.worn).map_err(|_| "INVALID_STATE")
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<vault::Chest> {
@@ -61,7 +62,7 @@ impl Attempt {
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
-        site::flight(&self.stats, self.mask, self.gold, f.seed)
+        site::flight(&self.stats, self.mask, &self.worn, self.gold, f.seed)
     }
 }
 
@@ -80,7 +81,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     if plan.count == 0 { return Err("SITE_DECAYED"); }
     let mut awards = cargo::Awards::new(g, now);
     let mut b = Attempt {
-        stats:g.stats, at:now, id, zone:den.zone, family:den.family, room:plan.room,
+        stats:g.stats, worn:crate::rack::worn(g), at:now, id, zone:den.zone, family:den.family, room:plan.room,
         total:den.slots.last().ok_or("INVALID_STATE")?.room,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
         seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
@@ -94,7 +95,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let status = sitegate::world_apply(&plan, den.status, f.killed, f.cleared)?;
     b.automatic = status.automatic;
     (b.elites, b.minis) = sitegate::defeated_roles(&den.slots, status.killed);
-    site::after_battle(&mut g.hero, &mut g.gear, &f, now)?;
+    site::after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;
     g.field.seed = f.seed;
     let mut recipes = b.known;
     if f.cleared == 1 {
@@ -145,7 +146,7 @@ impl History {
             b.minis, b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats)
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn)
         -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let latest = word()?;
@@ -166,7 +167,7 @@ impl History {
         if at < 946_684_800_000 { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
         let mut b = Attempt {
-            stats, at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
+            stats, worn, at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
             room:as_u32(word()?)?, total:as_u32(word()?)?, hp:as_u32(word()?)?,
             stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
             mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,

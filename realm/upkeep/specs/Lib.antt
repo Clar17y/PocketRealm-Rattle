@@ -1,0 +1,19 @@
+from Prim.Native.Nat use ℕ, ◌*◌
+from native.Bool use eqb
+from std.Bool use Bool, cond
+
+-- Pinned tier table with the broken surcharge rounded up.
+abbrev pub turns : ℕ → Bool → ℕ
+turns tier broken =
+    cond (eqb tier 1) (cond broken 75 50)
+    (cond (eqb tier 2) (cond broken 113 75)
+    (cond (eqb tier 3) (cond broken 150 100)
+    (cond (eqb tier 4) (cond broken 188 125)
+    (cond (eqb tier 5) (cond broken 225 150) 0))))
+
+abbrev pub scaled : ℕ → ℕ → ℕ
+scaled base rarity =
+    cond (eqb rarity 1) base
+    (cond (eqb rarity 2) (base * 2)
+    (cond (eqb rarity 3) (base * 4)
+    (cond (eqb rarity 4) (base * 8) (base * 16))))

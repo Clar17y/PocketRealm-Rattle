@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "outfit",
+    deps = [
+        "//inventory:inventory",
+        "//damage:damage",
+        "//realm/attributes:attributes",
+        "//realm/wardrobe:wardrobe",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "outfit_test",
+    size = "small",
+    crate = ":outfit",
+)

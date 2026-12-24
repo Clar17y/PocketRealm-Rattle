@@ -1,5 +1,5 @@
 use super::{
-    F, Fight, action, avoidance, channel, clear, equipped, equipped_ambush,
+    F, Fight, action, armed, armed_ambush, avoidance, channel, clear, equipped, equipped_ambush,
     profiled, profiled_ambush, rotation, tick,
 };
 
@@ -198,4 +198,68 @@ fn full_strength_and_vitality_are_independent() {
     ).unwrap();
     assert_eq!((f.outcome, f.rounds, f.used, f.seed), (2, 37, 253, 2_413_926_139));
     assert_eq!((f.hp, f.enemy, f.player_hits, f.mob_hits), (0, 186, 31, 29));
+}
+
+#[test]
+fn prepared_players_replay_forest_healing_and_timeout() {
+    let s = attributes::starter();
+    for mask in [0, 15] {
+        let p = attributes::combat(&s, 125, 24, mask).unwrap();
+        let f = armed(p, 7, 8, 103, 0, 24, 160, 0).unwrap();
+        assert_eq!(f, equipped(7, 8, 125, 103, 0, 24, 160, 0, mask).unwrap());
+        for mob in [7, 25] {
+            let p = attributes::combat(&s, 125, 40, mask).unwrap();
+            let (st, mp) = (F::new(10.25), F::new(0.875));
+            let (f, a, b) = armed_ambush(p, mob, 0, 1, st, mp, 40, 1).unwrap();
+            let (old, x, y) = equipped_ambush(mob, 0, 1, 125, st, mp, 40, 1, mask).unwrap();
+            assert_eq!(f, old);
+            assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()));
+        }
+    }
+    let p = attributes::combat(&s, 125, 1, 0).unwrap();
+    let f = armed(p, 35, 10, 0, 0, 1, 160, u32::MAX).unwrap();
+    assert_eq!((f.outcome, f.rounds, f.used, f.seed), (3, 100, 587, 210_339_260));
+}
+
+#[test]
+fn prepared_speed_accuracy_and_fractional_crit_finish_a_returning_boar() {
+    // Speed ties the 9 vs 10 initiative. Accuracy 10 clears the 0.604 hit
+    // check, then 0.07586 crits. Roll 17 -> Light 10 -> crit 16 -> armour 14.
+    let p = damage::player(0, 0, 10, 1, 1, 20, 0, 0, 0, 0, 0, 5,
+        900, 900, 24, 60, 20, 10, F::new(0.03), F::new(0.19));
+    let f = armed(p, 10, 0, 10, 53, 10, 14, 3078).unwrap();
+    assert_eq!((f.first, f.rounds, f.used, f.seed), (1, 1, 6, 325_800_668));
+    assert!(!f.log.is_empty());
+    assert_eq!((f.log[0].player, f.enemy, f.hp, f.mob_hits, f.stamina), (14, 0, 900, 0, 0));
+}
+
+#[test]
+fn prepared_ambush_uses_magic_only_for_spells_and_curses_physical_armour() {
+    let mut p = attributes::combat(&attributes::starter(), 130, 40, 15).unwrap();
+    p.defence = 20;
+    p.magic_defence = 100;
+    let (f, _, _) = armed_ambush(p, 82, 0, 1, F::new(10.25), F::new(0.875), 40, 44).unwrap();
+    assert!(f.log.len() > 6);
+    // Same rolls as player_first_poison_cloud_and_defence_curse. Cloud
+    // drops from 9 to 4. The next basic after Curse uses 20 - 4 armour.
+    assert_eq!((f.log[3].mob, f.log[5].mob, f.log[6].mob), (4, 0, 11));
+    assert_eq!((f.rounds, f.used, f.seed), (17, 106, 2_349_403_270));
+}
+
+#[test]
+fn prepared_rejects_dead_players_and_out_of_domain_encounters() {
+    let s = attributes::starter();
+    let mut p = attributes::combat(&s, 1, 1, 0).unwrap();
+    p.hp = 0;
+    assert!(armed(p, 0, 0, 0, 0, 1, 0, 0).is_err());
+    let mut p = attributes::combat(&s, 1, 1, 0).unwrap();
+    p.dodge = u32::MAX;
+    p.evasion = 1;
+    assert!(armed(p, 0, 0, 0, 0, 1, 0, 0).is_err());
+    let p = attributes::combat(&s, 1, 1, 0).unwrap();
+    assert!(armed(p, 7, 0, 0, 0, 1, 161, 0).is_err());
+    let p = attributes::combat(&s, 1, 1, 0).unwrap();
+    assert!(armed_ambush(p, 7, 0, 2, F::new(0.0), F::new(0.0), 1, 0).is_err());
+    let p = attributes::combat(&s, 1, 1, 0).unwrap();
+    assert!(armed_ambush(p, 37, 0, 1, F::new(f64::NAN), F::new(0.0), 1, 0).is_err());
 }

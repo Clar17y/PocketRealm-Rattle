@@ -8,7 +8,10 @@ process.env.GIT_NO_LAZY_FETCH = '1';
 process.env.GIT_ALLOW_PROTOCOL = 'none';
 const {converter, damage, runTemplateCombat} = await import('../../measure/combat.mjs');
 const {applyEncounterRoleModifiers, applyMobPrefix, keys} = await import('../../prefixes/game.mjs');
-const {kit} = await import('./kit-reference.mjs');
+// The outfit and kit fixtures bind equipmentService to different Prisma stubs.
+// With supplied equipment the caller has already run the outfit service.
+const supplied = new URL(import.meta.url).searchParams.has('supplied');
+const {kit} = supplied ? {} : await import('./kit-reference.mjs');
 const source = pinned(fileURLToPath(new URL('../../game/', import.meta.url)), {
   shared,
   actions: ['packages/shared/src/constants/combatActionDefinitions.ts',
@@ -46,7 +49,7 @@ assert.deepEqual(mobs.flatMap((m,i) => m.isBoss ? [i] : []), [14,26]);
 assert.equal(keys.length, 11);
 
 const sets = [];
-for (let mask = 0; mask < 16; mask++) {
+for (let mask = 0; !supplied && mask < 16; mask++) {
   const [attack, armor, health, dodge] = await kit(1, mask);
   sets.push({attack, armor, health, dodge, rangedPower:0, magicPower:0, accuracy:0,
     magicDefence:0, critChance:0, critDamage:0, weaponRequiredSkill:mask & 8 ? 'melee' : null});
@@ -56,8 +59,7 @@ const actionDefinitions = Object.fromEntries(Object.entries(BASE_ACTION_DEFINITI
   .filter(([id]) => ALWAYS_AVAILABLE_ACTION_IDS.has(id)));
 const starter = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
 
-function player(hp, stamina, mana, level, mask, attributes) {
-  const equipment = sets[mask];
+function player(hp, stamina, mana, level, equipment, attributes) {
   const maximum = calculateMaxHp({vitalityLevel:attributes.vitality, equipmentHealthBonus:equipment.health});
   const stats = damage.buildPlayerCombatStats(hp, maximum,
     {attackStyle:'melee', skillLevel:level, attributes}, equipment);
@@ -102,14 +104,14 @@ export function checkRotations() {
 }
 
 // Opcodes 6 and 7 follow armed_replay. Retain rounds even for ambushes.
-export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = starter) {
+export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = starter, equipment = sets[mask]) {
   assert.ok(op === 6 || op === 7);
   const [elite,hp,stamina,mana,level,enemy] = op === 7 ? [a,b,c,d,e,0] : [0,a,b,c,d,e];
   assert.ok([mob,prefix,elite,hp,level,enemy,seed,mask].every(x => x === (x >>> 0)));
-  assert.ok(mob < mobs.length && prefix < keys.length && elite <= 1 && mask < sets.length);
+  assert.ok(mob < mobs.length && prefix < keys.length && elite <= 1 && mask < 16 && equipment);
   assert.ok(enemy <= (mob < 11 ? 160 : 448));
   if (op === 6) assert.ok(Number.isInteger(stamina) && Number.isInteger(mana));
-  const hero = player(hp, stamina, mana, level, mask, attributes);
+  const hero = player(hp, stamina, mana, level, equipment, attributes);
   const base = applyMobPrefix(mobs[mob], keys[prefix]);
   const scaled = op === 6 ? base : applyEncounterRoleModifiers(base, elite ? 'elite' : 'trash');
   const foe = converter.mobToTemplateCombatant({...scaled, currentHp:enemy || scaled.hp});

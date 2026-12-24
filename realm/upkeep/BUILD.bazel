@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "upkeep",
+    deps = [
+        "//realm/kit:kit",
+        "//realm/wardrobe:wardrobe",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "upkeep_test",
+    size = "small",
+    crate = ":upkeep",
+)

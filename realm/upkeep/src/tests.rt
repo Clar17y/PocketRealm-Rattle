@@ -1,0 +1,90 @@
+#![dialect(Rust)]
+
+use super::{cost, price, repair, wear};
+use kit::Wear;
+
+#[test]
+fn quotes_across_the_catalog() {
+    let costs = [(50, 75), (75, 113), (100, 150), (125, 188), (150, 225)];
+    let mut free = 0;
+    let mut packs = 0;
+    for kind in 1..=wardrobe::COUNT {
+        let p = wardrobe::piece(kind).unwrap();
+        assert_eq!((cost(kind, false), cost(kind, true)), costs[(p.tier - 1) as usize]);
+        let cap = p.durability;
+        if p.price == 0 { free += 1; }
+        if cap == 0 { packs += 1; }
+        for (rarity, multiplier) in [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16)] {
+            let full = multiplier * p.price;
+            assert_eq!(price(kind, rarity, cap * 100, cap), full);
+            assert_eq!(price(kind, rarity, cap * 50, cap), full);
+            if cap > 0 {
+                assert_eq!(price(kind, rarity, 0, cap), if full == 0 { 0 } else { 1 });
+                assert_eq!(price(kind, rarity, cap * 50 - 1, cap), full.saturating_sub(1) / 2);
+                assert_eq!(price(kind, rarity, 0, 0), 0);
+            }
+            assert_eq!(price(kind, rarity, 0, cap + 1), 0);
+        }
+    }
+    assert_eq!((free, packs), (51, 5));
+    assert_eq!(price(143, 5, 0, 0), 1200);
+    assert_eq!(price(30, 4, 15, 3), 15);
+    assert_eq!(price(30, 4, 16, 3), 17);
+}
+
+#[test]
+fn maximum_loss_and_destruction() {
+    for rarity in 1..=5 {
+        let limit = 6 - rarity;
+        for maximum in [90, 91, 150, 199, 200] {
+            assert_eq!(repair(maximum, rarity, 0), maximum - 1);
+            assert_eq!(repair(maximum, rarity, u32::MAX), maximum - limit);
+        }
+        assert_eq!(repair(limit + 1, rarity, u32::MAX), 1);
+        assert_eq!(repair(limit, rarity, u32::MAX), 0);
+        assert_eq!(repair(1, rarity, 0), 0);
+    }
+    assert_eq!(repair(200, 1, 3_579_139_413), 196);
+    assert_eq!(repair(200, 1, 3_579_139_414), 195);
+}
+
+#[test]
+fn fractional_wear_and_crossings() {
+    assert_eq!(wear(20000, 200, 11, true).remaining, 19951);
+    assert_eq!(wear(20000, 200, 500, true).remaining, 17750);
+    assert_eq!(wear(2049, 200, 11, true), Wear { remaining: 2000, warning: true, broken: false });
+    assert!(!wear(2000, 200, 11, true).warning);
+    assert_eq!(wear(50, 91, 11, true), Wear { remaining: 1, warning: false, broken: false });
+    assert_eq!(wear(49, 91, 11, true), Wear { remaining: 0, warning: false, broken: true });
+    for maximum in [0, 91, 200] {
+        assert_eq!(wear(0, maximum, 1, false), Wear { remaining: 0, warning: false, broken: false });
+    }
+}
+
+#[test]
+fn legacy_limits_and_invalid_inputs() {
+    assert_eq!(kit::repaired(91, 1, 0), 0);
+    assert_eq!(kit::wear(9100, 91, 1, false).remaining, 9100);
+    assert_eq!(kit::price(4, 1, 0, 91), 0);
+    assert_eq!(wear(9100, 91, 1, false).remaining, 9097);
+    for kind in [0, 163, u32::MAX] {
+        assert_eq!(cost(kind, false), 0);
+        assert_eq!(cost(kind, true), 0);
+        assert_eq!(price(kind, 1, 1, 1), 0);
+    }
+    for rarity in [0, 6, u32::MAX] {
+        assert_eq!(repair(200, rarity, 0), 0);
+        assert_eq!(price(143, rarity, 0, 0), 0);
+    }
+    for maximum in [0, 201, u32::MAX] {
+        assert_eq!(repair(maximum, 1, 0), 0);
+        assert_eq!(price(30, 1, 0, maximum), 0);
+    }
+    assert_eq!(price(30, 1, 13001, 130), 0);
+    assert_eq!(price(143, 1, 1, 0), 0);
+    for (current, maximum, hits) in [(20001, 200, 1), (1, 201, 1), (1, 0, 1),
+                                     (1, 200, 501), (u32::MAX, u32::MAX, u32::MAX)] {
+        assert_eq!(wear(current, maximum, hits, true),
+            Wear { remaining: current, warning: false, broken: false });
+    }
+}

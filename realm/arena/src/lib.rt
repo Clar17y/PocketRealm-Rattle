@@ -16,9 +16,17 @@ mod tests;
 type F = MaybeNan<f64>;
 
 #[derive(Clone, Copy)]
+struct Defence {
+    physical: u32,
+    magic: u32,
+}
+
+#[derive(Clone, Copy)]
 struct Hero {
     accuracy: u32,
-    defence: u32,
+    defence: Defence,
+    crit_chance: F,
+    crit_damage: F,
     low: u32,
     high: u32,
     cap: u32,
@@ -65,10 +73,10 @@ fn fp(n: u32) -> F
 // always precedes the mob phase, so speed never consumes an initiative draw.
 #[total]
 fn avoidance(dodge: u32, evasion: u32) -> u32
-    requires gear { dodge ≤ 3 }
+    requires gear { dodge + evasion ≤ 4294967295 }
     requires profile { evasion ≤ 99 }
     ensures exact { result ≡ dodge + evasion }
-    ensures bound { result ≤ 102 }
+    ensures bound { dodge ≤ 3 → result ≤ 102 }
 {
     dodge + evasion
 }
@@ -245,7 +253,9 @@ fn offensive(
     let damage_word = next(word);
     let crit = next(damage_word);
     let raw = roll(hero.low, hero.high, damage_word);
-    let damage = damage::mitigate_scaled(wilds::light(raw), foes[i].defence, draw(crit));
+    let damage = damage::mitigate_scaled_with_bonuses(
+        wilds::light(raw), foes[i].defence, draw(crit), hero.crit_chance, hero.crit_damage,
+    );
     enemies[i] = enemies[i].saturating_sub(damage);
     (crit, 3 + extra, if extra == 0 { 1 } else { 2 })
 }
@@ -304,11 +314,34 @@ fn incoming(base: u32, armour: u32) -> u32
     reduced.max(1)
 }
 
+// Basics and finishers follow the mob type. Other actions have their own
+// damage type, even on a mob whose prefix changed its basic attack.
+#[total]
+fn resistance(armour: Defence, kind: u32, magic: u32) -> u32
+    ensures basic_physical { kind ≡ 0 → magic ≡ 0 → result ≡ armour.physical }
+    ensures basic_magic { kind ≡ 0 → 0 < magic → result ≡ armour.magic }
+    ensures finish_physical { kind ≡ 12 → magic ≡ 0 → result ≡ armour.physical }
+    ensures finish_magic { kind ≡ 12 → 0 < magic → result ≡ armour.magic }
+    ensures venom { kind ≡ 7 → result ≡ armour.magic }
+    ensures maul { kind ≡ 8 → result ≡ armour.physical }
+    ensures crush { kind ≡ 9 → result ≡ armour.physical }
+    ensures lance { kind ≡ 10 → result ≡ armour.magic }
+    ensures drain { kind ≡ 11 → result ≡ armour.magic }
+{
+    if kind == BASIC || kind == FINISH {
+        if magic == 0 { armour.physical } else { armour.magic }
+    } else if kind == MAUL || kind == CRUSH || kind == SMOKE {
+        armour.physical
+    } else {
+        armour.magic
+    }
+}
+
 // Only basics roll hit chance. Buffs consume no random words. The four
 // debuffs still roll damage with a zero multiplier, dealing minimum damage.
 // Weaken changes attack, which Light Attack never reads in raidPlayerPhase.
 #[total]
-fn respond(foe: Foe, kind: u32, bonus: u32, armour: u32, guard: u32, seed: u32) -> (u32, u32, u32)
+fn respond(foe: Foe, kind: u32, bonus: u32, armour: Defence, guard: u32, seed: u32) -> (u32, u32, u32)
     ensures draws { result.2 ≤ 2 }
     ensures buff { result.2 ≡ 0 → result ≡ (0, seed, 0) }
     ensures special { 3 ≤ kind → (1 ≤ result.0) × (result.2 ≡ 1) }
@@ -322,20 +355,20 @@ fn respond(foe: Foe, kind: u32, bonus: u32, armour: u32, guard: u32, seed: u32) 
         (next(seed), 1u32)
     };
     let raw = roll(foe.low.saturating_add(bonus), foe.high.saturating_add(bonus), word);
-    let (base, resistance) = if kind == BASIC {
-        (raw, wilds::resistance(armour, foe.magic))
+    let base = if kind == BASIC {
+        raw
     } else if kind == FINISH {
-        (spike(raw, 210, 190), wilds::resistance(armour, foe.magic))
+        spike(raw, 210, 190)
     } else if kind < VENOM {
-        (0, 0)
+        0
     } else {
         let scale = if foe.role == 2 { 145 } else { 150 };
-        if kind == MAUL { (spike(raw, 160, scale), armour) }
-        else if kind == CRUSH { (spike(raw, 170, scale), armour) }
-        else if kind == LANCE { (spike(raw, 165, scale), 0) }
-        else { (spike(raw, 150, scale), 0) } // Venom and Drain are magic.
+        if kind == MAUL { spike(raw, 160, scale) }
+        else if kind == CRUSH { spike(raw, 170, scale) }
+        else if kind == LANCE { spike(raw, 165, scale) }
+        else { spike(raw, 150, scale) }
     };
-    let damage = incoming(base, resistance);
+    let damage = incoming(base, resistance(armour, kind, foe.magic));
     (if guard == 1 { wilds::guarded(damage) } else { damage }, word, used)
 }
 
@@ -366,12 +399,32 @@ struct Replies {
     applied: Effects,
 }
 
+// Wither affects later physical hits in the same phase, then two more
+// rounds. Each stack subtracts 8 (elite) or 10 (mini-boss).
+#[total]
+fn withered(armour: Defence, loss: u32) -> Defence
+    ensures physical { result.physical ≡ armour.physical - loss }
+    ensures magic { result.magic ≡ armour.magic }
+    ensures legacy { armour.physical ≤ 3 → 8 ≤ loss → result.physical ≡ 0 }
+{
+    Defence { physical: armour.physical.saturating_sub(loss), magic: armour.magic }
+}
+
+// Each stack rounds separately. Base magic defence is constant throughout
+// the room, so all three ticks of this stack have the same value.
+#[total]
+fn venom(raw: u32, magic: u32) -> u32
+    requires amount { (1 ≤ raw) × (raw ≤ 5) }
+    ensures exact { result ≡ min raw (D.mitigate (D.fp raw) (D.reduction (D.fp magic))) }
+    ensures bounds { (1 ≤ result) × (result ≤ raw) }
+{
+    incoming(raw, magic).min(raw)
+}
+
 // Keep the current round's applications separate from the previous two.
-// One Wither (-8 or -10) already consumes the entire available armour (0..3)
-// and affects subsequent physical attacks in this same phase.
 #[total]
 fn replies(
-    turn: u32, guard: u32, armour: u32, hp: u32, seed: u32, foes: &[Foe], enemies: &mut [u32],
+    turn: u32, guard: u32, armour: Defence, hp: u32, seed: u32, foes: &[Foe], enemies: &mut [u32],
 ) -> Replies
     requires sizes { length foes.now ≡ length enemies.old }
     requires capacity { length foes.now ≤ 5 }
@@ -380,7 +433,8 @@ fn replies(
     ensures draws { result.used ≤ 2 * length foes.now }
     ensures hits { result.hits ≤ length foes.now }
     ensures root { result.applied.root ≤ 2 }
-    ensures armour_loss { result.applied.wither ≤ 1 }
+    ensures armour_loss { result.applied.wither ≤ 10 * length foes.now }
+    ensures stack { 0 < result.applied.wither → 8 ≤ result.applied.wither }
     ensures blind { result.applied.blind ≤ 10 * length foes.now }
     ensures poison { result.applied.venom ≤ 5 * length foes.now }
     ensures knockout { hp ≡ 0 → (result.seed ≡ seed) × (result.used ≡ 0) × (result.hits ≡ 0) }
@@ -398,16 +452,16 @@ fn replies(
             }
             let left = hp.saturating_sub(damage);
             let applies = damage > 0 && left > 0;
-            let wither = applies && kind == WITHER;
-            let defence = if wither { 0 } else { armour };
-            let later = replies(turn, guard, defence, left, word, tail, rest);
+            let mini = foe.role == 2;
+            let penalty = if mini { 10 } else { 8 };
+            let loss = if applies && kind == WITHER { penalty } else { 0 };
+            let later = replies(turn, guard, withered(armour, loss), left, word, tail, rest);
             let mut applied = later.applied;
+            applied.wither += loss;
             if applies {
-                let mini = foe.role == 2;
                 if kind == ROOT { applied.root = applied.root.max(if mini { 2 } else { 1 }); }
-                if kind == SMOKE { applied.blind += if mini { 10 } else { 8 }; }
-                if kind == VENOM { applied.venom += if mini { 5 } else { 4 }; }
-                if wither { applied.wither = 1; }
+                if kind == SMOKE { applied.blind += penalty; }
+                if kind == VENOM { applied.venom += venom(if mini { 5 } else { 4 }, armour.magic); }
             }
             Replies {
                 hp: later.hp, seed: later.seed, used: used + later.used,
@@ -422,7 +476,7 @@ fn replies(
 }
 
 // Venom ticks on application and twice thereafter, even after the last kill.
-// Magic defence is zero for every supported kit. Defend never reduces DOT.
+// Defend never reduces DOT.
 #[total]
 fn tick(hp: u32, fresh: u32, previous: u32, older: u32) -> u32
     ensures exact { result ≡ ((hp - fresh) - previous) - older }
@@ -472,11 +526,7 @@ fn run(hero: Hero, foes: &[Foe], state: State, out: &mut [Snapshot]) -> Trace
             let guard = defend(rooted, state.stamina);
             let mut attacker = hero;
             attacker.accuracy = hero.accuracy.saturating_sub(state.previous.blind);
-            let armour = if state.previous.wither > 0 || state.older.wither > 0 {
-                0
-            } else {
-                hero.defence
-            };
+            let armour = withered(withered(hero.defence, state.older.wither), state.previous.wither);
             let mut enemies = state.enemies;
             let (word, used, hits) = offensive(attacker, guard, foes, &mut enemies, state.seed);
             let response = replies(turn, guard, armour, state.hp, word, foes, &mut enemies);
@@ -565,14 +615,28 @@ pub fn profiled(
     let count = party.len();
     if count == 0 || count > 5 { return Err("invalid room size"); }
     let stats = attributes::combat(s, hp, level, mask)?;
+    armed(stats, stamina, mana, level, seed, party)
+}
+
+/// Resolve a room in combat order with a prepared melee player.
+pub fn armed(
+    p: damage::Player, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
+) -> Result<chamber::Battle, &'static str> {
+    let count = party.len();
+    if count == 0 || count > 5 { return Err("invalid room size"); }
+    let hp = p.hp;
+    if hp == 0 || hp > p.cap || p.skill != 0 || p.magical != 0 || p.low > p.high {
+        return Err("invalid combat stats");
+    }
     if mana > 53 { return Err("invalid combat stats"); }
-    if level > 100 { return Err("invalid combat stats"); }
+    if level == 0 || level > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
     if stamina > energy.maximum { return Err("invalid stamina"); }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let hero = Hero {
-        accuracy: stats.accuracy, defence: stats.defence,
-        low: stats.low, high: stats.high, cap: energy.maximum,
+        accuracy: p.accuracy, defence: Defence { physical: p.defence, magic: p.magic_defence },
+        crit_chance: p.crit_chance, crit_damage: p.crit_damage,
+        low: p.low, high: p.high, cap: energy.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };
     let empty = Foe {
@@ -586,8 +650,8 @@ pub fn profiled(
         Some(m) => m,
         None => return Err("invalid room occupant"),
     };
-    if stats.dodge > 3 || stats.evasion > 99 { return Err("invalid combat stats"); }
-    let avoid = avoidance(stats.dodge, stats.evasion);
+    if p.evasion > 99 || p.dodge > u32::MAX - p.evasion { return Err("invalid combat stats"); }
+    let avoid = avoidance(p.dodge, p.evasion);
     if !prepare(party, first.zone, first.family, avoid, &mut foes, &mut enemies, &mut rewards) {
         return Err("invalid room occupant");
     }

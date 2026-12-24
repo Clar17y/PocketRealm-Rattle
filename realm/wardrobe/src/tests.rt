@@ -1,0 +1,86 @@
+#![dialect(Rust)]
+
+use super::{COUNT, inventory_slots, piece, skill, slot};
+
+#[test]
+fn complete_catalog_and_bounds() {
+    assert_eq!((relics::PIECE_COUNT, COUNT), (36, 162));
+    for id in [0, COUNT + 1, u32::MAX] {
+        assert!(piece(id).is_none());
+        assert_eq!((slot(id), skill(id), inventory_slots(id)), (0, 0, 0));
+    }
+    let slots = ["", "main_hand", "off_hand", "head", "chest", "legs", "boots",
+        "gloves", "belt", "ring", "neck", "charm", "backpack"];
+    let skills = ["", "melee", "ranged", "magic"];
+    let mut counts = [0; 13];
+    let mut by_skill = [0; 4];
+    let mut keys = Vec::new();
+    for id in 1..=COUNT {
+        let p = piece(id).unwrap();
+        assert_eq!(p.id, id);
+        assert!(!keys.contains(&p.key));
+        keys.push(p.key);
+        assert!(!p.icon.is_empty() && p.required > 0);
+        let position = slot(id) as usize;
+        let requirement = skill(id) as usize;
+        assert_ne!(position, 0);
+        assert_eq!((p.slot, p.skill), (slots[position], skills[requirement]));
+        assert_eq!(position == 1, requirement != 0);
+        counts[position] += 1;
+        by_skill[requirement] += 1;
+        if id <= relics::PIECE_COUNT {
+            let old = relics::piece(id).unwrap();
+            assert_eq!((p.key, p.family), (old.key, old.family));
+        } else {
+            assert_eq!(p.family, 19);
+        }
+        assert_eq!(p.durability == 0, position == 12);
+        assert_eq!(inventory_slots(id), if position == 12 { 8 * p.tier } else { 0 });
+    }
+    assert_eq!(counts, [0, 31, 6, 19, 20, 13, 13, 14, 11, 11, 8, 11, 5]);
+    assert_eq!(by_skill, [131, 12, 9, 10]);
+}
+
+#[test]
+fn weapons_and_seed_order() {
+    let mace = piece(4).unwrap();
+    assert_eq!((mace.name, mace.required, mace.price), ("Boar Tusk Mace", 8, 20));
+    assert_eq!((mace.attack, mace.armour, mace.durability), (10, 1, 90));
+    let bow = piece(30).unwrap();
+    assert_eq!((bow.skill, bow.ranged_power, bow.magic_power), ("ranged", 22, 4));
+    assert_eq!(piece(36).unwrap().key, "bossGear.etherealRobes");
+    let sword = piece(37).unwrap();
+    assert_eq!((sword.key, sword.required, sword.price), ("wep.woodenSword", 1, 10));
+    for id in 41..=43 {
+        let starter = piece(id).unwrap();
+        assert_eq!((starter.price, starter.required, starter.durability), (0, 1, 70));
+        assert_eq!(starter.icon, piece(id - 4).unwrap().icon);
+    }
+    let blade = piece(148).unwrap();
+    assert_eq!((blade.required, blade.attack, blade.crit_chance_percent), (30, 12, 5));
+}
+
+#[test]
+fn armor_jewelry_and_backpacks() {
+    assert_eq!(piece(60).unwrap().key, "arm.t1_light_chest");
+    assert_eq!(piece(61).unwrap().key, "arm.t2_heavy_head");
+    let robe = piece(116).unwrap();
+    assert_eq!((robe.armour, robe.magic_defence, robe.dodge), (6, 15, 5));
+    let ring = piece(133).unwrap();
+    assert_eq!((ring.crit_chance_percent, ring.crit_damage_percent), (4, 10));
+    assert_eq!((ring.required, ring.luck, ring.accuracy), (28, 7, 5));
+    let shield = piece(138).unwrap();
+    assert_eq!((shield.accuracy, shield.armour, shield.magic_defence, shield.health), (14, 5, 8, 12));
+    for id in 139..=143 {
+        let pack = piece(id).unwrap();
+        let tier = id - 138;
+        assert_eq!((pack.tier, pack.required, pack.price), (tier, 1, 15 * tier));
+        assert_eq!((slot(id), pack.durability, inventory_slots(id)), (12, 0, 8 * tier));
+    }
+    let crown = piece(153).unwrap();
+    assert_eq!(crown.name, piece(28).unwrap().name);
+    assert_ne!(crown.key, piece(28).unwrap().key);
+    assert_eq!((crown.required, crown.luck, crown.durability), (1, 12, 200));
+    let vest = piece(COUNT).unwrap();
+    assert_eq!((vest.name, vest.required, vest.health), ("Fleshknit Vest", 1, 20));
+}

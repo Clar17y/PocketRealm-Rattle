@@ -156,7 +156,13 @@ impl Bag {
             if self.older[i] > carried(g, i as u32 + 1) || (i >= 6 && g.shop.is_none())
                 || (i >= 13 && g.hunt.is_none()) { return Err(BAD_SAVE); }
         }
-        for &id in &self.gear { gear::lookup(g, id).map_err(|_| BAD_SAVE)?; }
+        // Both generations use the same sorted index for stashed instances.
+        let mut previous = 0;
+        for &id in &self.gear {
+            if id <= previous { return Err(BAD_SAVE); }
+            gear::lookup(g, id).map_err(|_| BAD_SAVE)?;
+            previous = id;
+        }
         if self.next > 1 && g.journey.is_none() && g.world.is_none() { return Err(BAD_SAVE); }
         for session in &self.pending {
             for item in &session.items {
@@ -495,7 +501,7 @@ mod tests {
         g.journey = Some(Journey {
             progress:100, exits:0, next_id:3, gear, nodes:Vec::new(), sites:Vec::new(),
             last:Report {
-                stats:attributes::starter(),
+                stats:attributes::starter(), worn:[0;12],
                 mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
                 drops:[0; 12], events:Vec::new(),

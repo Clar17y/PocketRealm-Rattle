@@ -1,0 +1,312 @@
+//! Pure equipment checks and effects. The caller resolves owned instances,
+//! owns swaps and wear, and supplies level one for a missing weapon skill.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.inventory.specs as I };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Levels {
+    pub character: u32,
+    pub melee: u32,
+    pub ranged: u32,
+    pub magic: u32,
+}
+
+// Only main-hand weapons use a skill in this catalog.
+#[total]
+fn typed_slot(slot: u32, skill: u32) -> bool
+    ensures weapon { slot ≡ 1 → (result ≡ true ↔ ((1 ≤ skill) × (skill ≤ 3))) }
+    ensures armour { (2 ≤ slot) × (slot ≤ 12) → (result ≡ true ↔ skill ≡ 0) }
+    ensures position { result ≡ true → (1 ≤ slot) × (slot ≤ 12) }
+{
+    if slot == 1 { skill >= 1 && skill <= 3 }
+    else { slot >= 2 && slot <= 12 && skill == 0 }
+}
+
+#[total]
+fn level(skill: u32, levels: Levels) -> u32
+    ensures character { skill ≡ 0 → result ≡ levels.character }
+    ensures melee { skill ≡ 1 → result ≡ levels.melee }
+    ensures ranged { skill ≡ 2 → result ≡ levels.ranged }
+    ensures magic { skill ≡ 3 → result ≡ levels.magic }
+{
+    match skill {
+        0 => levels.character,
+        1 => levels.melee,
+        2 => levels.ranged,
+        _ => levels.magic,
+    }
+}
+
+#[total]
+fn gate(owned: bool, fits: bool, quantity: u32, current: u32, required: u32) -> u32
+    ensures priority { result ≡ specs.gate owned fits quantity current required }
+    ensures allowed {
+        result ≡ 0 ↔ ((owned ≡ true) × (fits ≡ true) × (quantity ≡ 1) × (required ≤ current))
+    }
+    ensures bound { result ≤ 4 }
+{
+    if !owned { 1 }
+    else if !fits { 2 }
+    else if quantity != 1 { 3 }
+    else if current < required { 4 }
+    else { 0 }
+}
+
+/// Check equipItem in service order without spending turns or modifying gear.
+/// requested is the one-based wardrobe slot. Ownership is independent of storage location.
+#[total]
+pub fn eligible(
+    kind: u32, requested: u32, levels: Levels, owned: bool, quantity: u32,
+) -> Result<(), &'static str> {
+    if levels.character == 0 || levels.character > 100 || levels.melee == 0
+        || levels.melee > 100 || levels.ranged == 0 || levels.ranged > 100
+        || levels.magic == 0 || levels.magic > 100
+    {
+        return Err("INVALID_LEVEL");
+    }
+    let piece = wardrobe::piece(kind).ok_or("NOT_FOUND")?;
+    if piece.id != kind { return Err("NOT_FOUND"); }
+    let slot = wardrobe::slot(kind);
+    let skill = wardrobe::skill(kind);
+    let fits = slot == requested && typed_slot(slot, skill);
+    match gate(owned, fits, quantity, level(skill, levels), piece.required) {
+        0 => Ok(()),
+        1 => Err("NOT_FOUND"),
+        2 => Err("INVALID_SLOT"),
+        3 => Err("INVALID_STACK"),
+        _ => Err("INSUFFICIENT_LEVEL"),
+    }
+}
+
+/// Instance fields only. Critical bonuses are whole percentage points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bonus {
+    pub attack: u32,
+    pub ranged_power: u32,
+    pub magic_power: u32,
+    pub accuracy: u32,
+    pub armour: u32,
+    pub magic_defence: u32,
+    pub health: u32,
+    pub dodge: u32,
+    pub luck: u32,
+    pub crit_chance_percent: u32,
+    pub crit_damage_percent: u32,
+    pub inventory_slots: u32,
+}
+
+#[total]
+pub fn no_bonus() -> Bonus {
+    Bonus {
+        attack: 0, ranged_power: 0, magic_power: 0, accuracy: 0, armour: 0,
+        magic_defence: 0, health: 0, dodge: 0, luck: 0, crit_chance_percent: 0,
+        crit_damage_percent: 0, inventory_slots: 0,
+    }
+}
+
+#[total]
+fn valid_bonus(b: Bonus) -> bool {
+    b.attack <= 50 && b.ranged_power <= 50 && b.magic_power <= 50 && b.accuracy <= 50
+        && b.armour <= 50 && b.magic_defence <= 50 && b.health <= 50 && b.dodge <= 50
+        && b.luck <= 50 && b.crit_chance_percent <= 50 && b.crit_damage_percent <= 50
+        && b.inventory_slots <= 8
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub kind: u32,
+    /// Common through legendary are 1 through 5.
+    pub rarity: u32,
+    /// True exactly when current durability is positive.
+    pub working: bool,
+    pub bonus: Bonus,
+}
+
+#[total]
+pub fn empty() -> [Option<Item>; 12] {
+    [None; 12]
+}
+
+type F = MaybeNan<f64>;
+
+#[derive(Clone, Copy)]
+pub struct Stats {
+    pub attack: u32,
+    pub ranged_power: u32,
+    pub magic_power: u32,
+    pub accuracy: u32,
+    pub armour: u32,
+    pub magic_defence: u32,
+    pub health: u32,
+    pub dodge: u32,
+    pub luck: u32,
+    pub crit_chance: F,
+    pub crit_damage: F,
+    pub inventory_slots: u32,
+}
+
+// The catalog test checks all 12 positions fit even at maximum bonus.
+#[total]
+fn sum(total: u32, base: u32, bonus: u32, working: bool) -> u32
+    ensures broken { working ≡ false → result ≡ total }
+    ensures applied {
+        (working ≡ true) × (total + base + bonus ≤ 4294967295) → result ≡ total + base + bonus
+    }
+{
+    if working { total.saturating_add(base).saturating_add(bonus) } else { total }
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ specs.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn critical(total: F, base: u32, bonus: u32, working: bool) -> F
+    ensures exact { result ≡ specs.critical total base bonus working }
+{
+    if working { total + fp(base) / fp(100) + fp(bonus) / fp(100) } else { total }
+}
+
+#[total]
+fn capacity(tier: u32, rank: u32, belt: u32, champion: bool, used: u32) -> inventory::Capacity
+    requires equipped { (tier ≤ 5) × (rank ≤ 4) × (belt ≤ 8) }
+    ensures pack { result.backpack ≡ I.backpack tier rank }
+    ensures ordinary { champion ≡ false → result.slots ≡ 24 + result.backpack + belt }
+    ensures entitled { champion ≡ true → result.slots ≡ 32 + result.backpack + belt }
+    ensures available { result.available ≡ result.slots - used }
+    ensures blocked { result.blocked ≡ I.blocked result.slots used }
+{
+    inventory::capacity(tier, rank, belt, if champion { 1 } else { 0 }, used)
+}
+
+/// Index by wardrobe slot minus one. A template can only occur in its own
+/// position. Accumulate in this array's order, base before instance each time.
+/// The second result is effective bag capacity, independent of broken stats.
+#[total]
+pub fn loadout(
+    slots: &[Option<Item>; 12], champion: bool, used: u32,
+) -> Result<(Stats, inventory::Capacity), &'static str> {
+    let mut s = Stats {
+        attack: 0, ranged_power: 0, magic_power: 0, accuracy: 0, armour: 0,
+        magic_defence: 0, health: 0, dodge: 0, luck: 0, crit_chance: fp(0),
+        crit_damage: fp(0), inventory_slots: 0,
+    };
+    let mut tier = 0;
+    let mut rank = 0;
+    let mut belt = 0;
+    for i in 0..12 {
+        if let Some(item) = slots[i] {
+            let kind = item.kind;
+            let p = wardrobe::piece(kind).ok_or("NOT_FOUND")?;
+            if p.id != kind { return Err("NOT_FOUND"); }
+            let slot = wardrobe::slot(kind);
+            if slot != (i as u32) + 1 || !typed_slot(slot, wardrobe::skill(kind)) {
+                return Err("INVALID_SLOT");
+            }
+            let b = item.bonus;
+            let w = item.working;
+            if item.rarity == 0 || item.rarity > 5 || (w && p.durability == 0) || !valid_bonus(b) {
+                return Err("INVALID_ITEM");
+            }
+            if slot == 12 {
+                tier = p.tier;
+                rank = item.rarity - 1;
+            } else if slot == 8 {
+                belt = b.inventory_slots;
+            }
+            s.attack = sum(s.attack, p.attack, b.attack, w);
+            s.ranged_power = sum(s.ranged_power, p.ranged_power, b.ranged_power, w);
+            s.magic_power = sum(s.magic_power, p.magic_power, b.magic_power, w);
+            s.accuracy = sum(s.accuracy, p.accuracy, b.accuracy, w);
+            s.armour = sum(s.armour, p.armour, b.armour, w);
+            s.magic_defence = sum(s.magic_defence, p.magic_defence, b.magic_defence, w);
+            s.health = sum(s.health, p.health, b.health, w);
+            s.dodge = sum(s.dodge, p.dodge, b.dodge, w);
+            s.luck = sum(s.luck, p.luck, b.luck, w);
+            s.crit_chance = critical(s.crit_chance, p.crit_chance_percent, b.crit_chance_percent, w);
+            s.crit_damage = critical(s.crit_damage, p.crit_damage_percent, b.crit_damage_percent, w);
+            s.inventory_slots = sum(s.inventory_slots, wardrobe::inventory_slots(kind), b.inventory_slots, w);
+        }
+    }
+    if tier > 5 || rank > 4 || belt > 8 { return Err("INVALID_CAPACITY"); }
+    Ok((s, capacity(tier, rank, belt, champion, used)))
+}
+
+/// Saved fights keep the original four working bits plus the additional
+/// working template in each slot. None of these drops has instance bonuses.
+/// Rarity affects upkeep but not damage, so the replay needs no item ID.
+#[total]
+pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
+    if mask > 15 { return Err("INVALID_SLOT"); }
+    let mut slots = empty();
+    for bit in 0..4u32 {
+        if mask & (1 << bit) == 0 { continue; }
+        let kind = bit + 1;
+        let at = wardrobe::slot(kind);
+        if at == 0 || at > 12 { return Err("INVALID_SLOT"); }
+        slots[(at-1) as usize] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
+    }
+    for i in 0..12 {
+        let kind = extra[i];
+        if kind == 0 { continue; }
+        // Advanced drops are the only new source so far. No catalog-only
+        // object or ranged or magic weapon can enter a saved melee fight.
+        if kind < 5 || kind > 36 || wardrobe::skill(kind) > 1 || slots[i].is_some() {
+            return Err("INVALID_SLOT");
+        }
+        slots[i] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
+    }
+    Ok(loadout(&slots, false, 0)?.0)
+}
+
+#[total]
+fn health(vitality: u32, bonus: u32) -> u32
+    requires vitality_range { (5 ≤ vitality) × (vitality ≤ 104) }
+    requires gear { bonus ≤ 32 }
+    ensures exact { result ≡ 100 + 5 * vitality + bonus }
+    ensures bound { (125 ≤ result) × (result ≤ 652) }
+{
+    100 + vitality * 5 + bonus
+}
+
+/// Zero marks an invalid snapshot, including a collision with the original kit.
+#[total]
+pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
+    ensures bound { result ≤ 652 }
+{
+    if !attributes::valid(s) { return 0; }
+    if *extra == [0;12] { return attributes::maximum(s, mask); }
+    let Ok(b) = bonuses(mask, extra) else { return 0 };
+    if b.health > 32 { return 0; }
+    health(s.vitality, b.health)
+}
+
+/// Prepare the same Light Attack used in the current local game. Use the
+/// original damage kernel for skill selection, accuracy and attack range.
+#[total]
+pub fn combat(
+    s: &attributes::Stats, hp: u32, level: u32, mask: u32, extra: &[u32;12],
+) -> Result<damage::Player, &'static str> {
+    if *extra == [0;12] { return attributes::combat(s, hp, level, mask); }
+    if !attributes::valid(s) || level == 0 || level > 100 { return Err("invalid combat stats"); }
+    let b = bonuses(mask, extra)?;
+    // Upper bounds from summing the largest eligible base bonus in each
+    // slot among the 36 drop templates, before applying level restrictions.
+    if b.health > 32 || b.attack > 43 || b.accuracy > 4 || b.armour > 30
+        || b.magic_defence > 26 || b.dodge > 23 { return Err("invalid equipment"); }
+    let cap = health(s.vitality, b.health);
+    if hp == 0 || hp > cap { return Err("invalid combat stats"); }
+    Ok(damage::player(
+        0, 3, level, 1, 1, b.attack, 0, 0, s.strength, s.dexterity, s.intelligence, b.accuracy,
+        hp, cap, b.armour, b.magic_defence, b.dodge, s.evasion, b.crit_chance, b.crit_damage,
+    ))
+}

@@ -1,6 +1,8 @@
-# Wear and repair equipment
+# Wear and repair Forest Edge equipment
 
 [Build and play](../README.md#build-and-launch) · [Comparisons and performance](results/REPORT.md) · [Rules](CONTRACT.md) · [Native source](src/lib.rt)
+
+For gear from other regions, see the [wider equipment guide](../outfit/README.md).
 
 1. [Explore Forest Edge](../trail/README.md) for hidden caches or clear the last room of a [site](../rooms/README.md) to open a chest.
 2. Choose **Inventory → Equipment**. Look for the numbered item. Identical new copies share a card until one changes. An action affects only the numbered copy.

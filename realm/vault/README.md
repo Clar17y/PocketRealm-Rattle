@@ -4,7 +4,7 @@
 
 Start at [Forest Edge](../rooms/README.md). Once you discover a path to Deep Forest, travel there and choose **Explore**. When you find a site, open **Sites** in the same zone. Other regions work the same way.
 
-1. **Check your opponents.** A site has one to four rooms, each with up to five occupants. The next room shows fight order, starting HP and your first target. A mini-boss may appear in a large site. Check your own health and [equipment](../kit/README.md) before you commit.
+1. **Check your opponents.** A site has one to four rooms, each with up to five occupants. The next room shows fight order, starting HP and your first target. A mini-boss may appear in a large site. Check your own health and [equipment](../outfit/README.md) before you commit.
 2. **Pay for one room.** Each living enemy costs 50 turns when the fight starts. Three enemies cost 150 turns even if you lose. Every four hours after discovery one living enemy leaves in discovery order. The game skips empty rooms. The next room and price can therefore change while the page is open.
 3. **Read the room log.** Expand a round to see your health, stamina and mana and each opponent's remaining HP. A win earns XP. On a defeat you keep the kills, lose the XP for that attempt and risk gold or a knockout. Survivors return at full HP. Recover at home if necessary, then travel back for another attempt.
 4. **Open the chest by clearing the last room.** Its contents depend on the family, site size, automatic clears, elite and mini-boss kills and recipes you already know. Look in [Inventory](../pack/README.md) for materials, gear and learned recipes. Claim overflow within ten minutes. You can make one selection, and unclaimed items are lost.

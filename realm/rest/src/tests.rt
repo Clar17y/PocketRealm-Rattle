@@ -10,7 +10,7 @@ fn base_player(now: u64) -> Player {
     Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 1_000,
         carry: 0,
@@ -71,7 +71,7 @@ fn independent_pool_clocks_and_timestamp_granularity() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 25,
@@ -122,7 +122,7 @@ fn combined_rest_passive_plus_active_and_coupled_max_cost() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 50,
         carry: 17,
@@ -161,7 +161,7 @@ fn combined_rest_partial_healing_and_one_pool_driving_cost() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -197,7 +197,7 @@ fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 20,
         carry: 55,
@@ -247,7 +247,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     let full = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -270,7 +270,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     let passive_full = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -311,7 +311,7 @@ fn clock_bounds_and_reversals_on_every_timestamp() {
     let exact_max = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 0,
         carry: 0,
@@ -379,7 +379,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 90,
@@ -422,7 +422,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     let p_cap_carry = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 95_039,
         carry: 0,
@@ -457,7 +457,7 @@ fn excess_grant_clamping_without_write_and_carry_on_spend() {
     let granted = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 86_400,
         carry: 37,
@@ -554,7 +554,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     let p = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 3,
         carry: 45,
@@ -588,7 +588,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     let ko_cap = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: CHAMPION_CAP,
         carry: 12,
@@ -628,7 +628,7 @@ fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() 
     let ko = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 124,
         carry: 50,
@@ -693,7 +693,7 @@ fn repeated_back_to_back_writes_and_reads_sequence() {
     let ko = Player {
         melee: 1,
         vitality: 5,
-        health_bonus: 0,
+        health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
         turns: 200,
         carry: 0,
@@ -952,4 +952,17 @@ fn knockout_keeps_its_price_across_gear_loss_and_vitality_gains() {
     assert_eq!(act(&win, now, ACT_RECOVER, 0), Err("NOT_RECOVERING"));
     assert_eq!(view(&win, now + 220).unwrap().hp, 1);
     assert_eq!(act(&win, now, ACT_REST, 1).unwrap().player.hp, 22);
+}
+
+#[test]
+fn expanded_hp_preserves_legacy_limits_and_clamps_after_gear_loss() {
+    let now = 1_700_000_000_000u64;
+    let high = Player { vitality:104, hp:652, health_bonus:32, expanded_gear:true, ..base_player(now) };
+    let full = view(&high, now).unwrap();
+    assert_eq!((full.hp, full.max_hp), (652, 652));
+    assert!(view(&Player { expanded_gear:false, ..high }, now).is_err());
+    assert!(view(&Player { health_bonus:33, ..high }, now).is_err());
+    assert!(view(&Player { hp:653, ..high }, now).is_err());
+    let stripped = view(&Player { health_bonus:0, ..high }, now).unwrap();
+    assert_eq!((stripped.hp, stripped.max_hp), (620, 620));
 }

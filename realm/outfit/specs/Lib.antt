@@ -1,0 +1,21 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+
+-- First failure in equipItem, restricted to the weapon and armor catalog.
+abbrev pub gate : Bool → Bool → ℕ → ℕ → ℕ → ℕ
+gate owned fits quantity level required =
+    cond owned (cond fits (cond (eqb quantity 1) (cond (ltb level required) 4 0) 3) 2) 1
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+-- Both divisions and both additions round independently in binary64.
+abbrev pub critical : Float → ℕ → ℕ → Bool → Float
+critical total base bonus working =
+    cond working (add binary64 (add binary64 total (div binary64 (fp base) (fp 100)))
+        (div binary64 (fp bonus) (fp 100))) total

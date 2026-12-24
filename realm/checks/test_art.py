@@ -43,6 +43,19 @@ class ArtTests(unittest.TestCase):
         for key in keys:
             self.assertRegex(key, r"\A[a-z0-9_]+\Z")
 
+    def test_equipment_catalog(self):
+        source = (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8")
+        items = assets._icons(source, "piece", 126, r'"', first=37)
+        self.assertEqual(len(assets.ALL_IMAGES), 417)
+        self.assertEqual(set(assets.IMAGES) | {key for _, key in items}, set(assets.ALL_IMAGES))
+        for _, key in items:
+            self.assertEqual(assets.ALL_IMAGES[key], f"items/item_{key}-pixelated-128")
+        for bad in ("../town", "town", "sword.webp", "a/b"):
+            with self.subTest(key=bad), self.assertRaises(ValueError):
+                assets._with_gear(assets.IMAGES, source.replace('"wooden_sword"', f'"{bad}"'))
+        with self.assertRaises(ValueError):
+            assets._with_gear(assets.IMAGES, source.replace(assets.REVISION, "wrong"))
+
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES
         for key in ("rat", "wolf", "spider"):

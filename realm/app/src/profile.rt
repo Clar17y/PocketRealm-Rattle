@@ -1,6 +1,7 @@
 //! A PR11 record stores only real spending and non-starter encounter inputs.
 //! Never recalculate a saved result with the player's later allocation.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use crate::attire::{self, Worn, EMPTY};
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -15,6 +16,7 @@ pub const WORLD_ROOM: usize = 6;
 pub struct Profiles {
     pub current: Stats,
     pub past: [Stats;7],
+    pub worn: [Worn;7],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -25,31 +27,52 @@ fn write_stats(text: &mut String, stats: Stats) {
     for n in values(stats) { let _ = write!(text, " {}", n); }
 }
 
-fn inputs(g: &Game) -> [Option<(u64,Stats)>;7] {
+type Input = (u64, Stats, Worn, u32, u32);
+
+fn inputs(g: &Game) -> [Option<Input>;7] {
     let w = g.world.as_ref();
     [
-        g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (h.last.at,h.last.stats)),
-        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (b.at,b.stats)),
-        g.journey.as_ref().map(|j| (j.last.at,j.last.stats)),
-        w.and_then(|m| m.hunt.as_ref()).map(|h| (h.input.at,h.input.stats)),
-        w.and_then(|m| m.trip.as_ref()).map(|t| (t.at,t.stats)),
-        w.and_then(|m| m.journey.as_ref()).map(|t| (t.at,t.stats)),
-        g.ruins.as_ref().map(|r| (r.last.at,r.last.stats)),
+        g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (h.last.at,h.last.stats,h.last.worn,h.last.mask,h.last.level)),
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (b.at,b.stats,b.worn,b.mask,b.level)),
+        // PR5 only recorded XP awarded on this trip. Subtract that award
+        // from the current total to bound the level on entry.
+        g.journey.as_ref().map(|j| {
+            let xp = g.hunt.as_ref().map(|h| h.melee.xp).unwrap_or(0);
+            (j.last.at,j.last.stats,j.last.worn,j.last.mask,field::level(xp.saturating_sub(j.last.skill_xp)))
+        }),
+        w.and_then(|m| m.hunt.as_ref()).map(|h| (h.input.at,h.input.stats,h.input.worn,h.input.mask,h.input.level)),
+        w.and_then(|m| m.trip.as_ref()).map(|t| (t.at,t.stats,t.worn,t.mask,t.level)),
+        w.and_then(|m| m.journey.as_ref()).map(|t| (t.at,t.stats,t.worn,t.mask,t.level)),
+        g.ruins.as_ref().map(|r| (r.last.at,r.last.stats,r.last.worn,r.last.mask,r.last.level)),
     ]
 }
 
 pub fn encode(g: &Game, text: &mut String) {
+    let previous = inputs(g);
+    if g.rack.next > 1 {
+        text.push_str("PR12 ");
+        g.rack.encode(text);
+        let mut used = 0u32;
+        for (i, row) in previous.iter().enumerate() {
+            if row.is_some_and(|(_,_,w,_,_)| w != EMPTY) { used |= 1 << i; }
+        }
+        let _ = write!(text, "{} ", used);
+        for (_,_,w,_,_) in previous.iter().flatten() {
+            if *w != EMPTY {
+                for kind in w { let _ = write!(text, "{} ", kind); }
+            }
+        }
+    }
     let first = attributes::starter();
     if g.stats == first { return; }
     text.push_str("PR11");
     write_stats(text, g.stats);
-    let previous = inputs(g);
     let mut mask = 0u32;
     for (i, row) in previous.iter().enumerate() {
-        if row.is_some_and(|(_,s)| s != first) { mask |= 1 << i; }
+        if row.is_some_and(|(_,s,_,_,_)| s != first) { mask |= 1 << i; }
     }
     let _ = write!(text, " {}", mask);
-    for (_,s) in previous.iter().flatten() {
+    for (_,s,_,_,_) in previous.iter().flatten() {
         if *s != first { write_stats(text, *s); }
     }
     text.push(' ');
@@ -68,9 +91,21 @@ fn read_stats(fields: &mut std::str::Split<'_, char>) -> Outcome<Stats> {
     Ok(s)
 }
 
+pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7]> {
+    let used = field(fields)?;
+    if used >= 128 { return Err(BAD_SAVE); }
+    let mut past = [EMPTY;7];
+    for (i, worn) in past.iter_mut().enumerate() {
+        if used & (1 << i) == 0 { continue; }
+        for kind in worn.iter_mut() { *kind = field(fields)?; }
+        if *worn == EMPTY { return Err(BAD_SAVE); }
+    }
+    Ok(past)
+}
+
 impl Profiles {
     pub fn starter() -> Self {
-        Profiles { current:attributes::starter(), past:[attributes::starter();7] }
+        Profiles { current:attributes::starter(), past:[attributes::starter();7], worn:[EMPTY;7] }
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
@@ -92,16 +127,19 @@ fn precedes(a: Stats, b: Stats) -> bool {
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
+    let history = inputs(g);
+    for &(_,_,worn,mask,level) in history.iter().flatten() {
+        attire::validate(g, level, mask, &worn)?;
+    }
     if g.stats == attributes::starter() { return Ok(()); }
     let mut total = g.field.attributes as u64;
     for n in values(g.stats) { total += n as u64; }
     if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
-    let history = inputs(g);
-    for &(at, s) in history.iter().flatten() {
+    for &(at, s, ..) in history.iter().flatten() {
         if !precedes(s,g.stats) { return Err(BAD_SAVE); }
         // Two submissions can share a clock tick. Their exact order may
         // be unknown, but without a respec the builds are still comparable.
-        for &(then, earlier) in history.iter().flatten() {
+        for &(then, earlier, ..) in history.iter().flatten() {
             if then < at && !precedes(earlier,s) { return Err(BAD_SAVE); }
             if then == at && !precedes(s,earlier) && !precedes(earlier,s) { return Err(BAD_SAVE); }
         }
