@@ -66,7 +66,7 @@ impl Circle {
             out.extend_from_slice(&edge.id.to_le_bytes());
             out.extend_from_slice(&[edge.from as u8, edge.to as u8, edge.kind as u8]);
             out.extend_from_slice(&edge.created.to_le_bytes());
-            if edge.kind == 2 { out.extend_from_slice(&edge.accepted.to_le_bytes()); }
+            if edge.kind == friends::ACCEPTED { out.extend_from_slice(&edge.accepted.to_le_bytes()); }
         }
         out
     }
@@ -100,7 +100,7 @@ impl Circle {
             let to = byte(&mut input)? as u32;
             let kind = byte(&mut input)? as u32;
             let at = time(&mut input)?;
-            let accepted = if kind == 2 { time(&mut input)? } else { 0 };
+            let accepted = if kind == friends::ACCEPTED { time(&mut input)? } else { 0 };
             rows.push(Edge { id, from, to, kind, created:at, accepted });
         }
         if !input.is_empty() || !friends::valid(&rows, count as u32, revision, created, updated) {
@@ -109,7 +109,7 @@ impl Circle {
         Ok((Self { members, rows, revision, created, updated }, pending == 1))
     }
 
-    pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<Self> {
+    pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<(Self, Vec<u32>)> {
         let dir = fs::symlink_metadata(path).map_err(|_| "PRIVATE_DIRECTORY")?;
         if !dir.is_dir() || dir.mode() & 0o077 != 0 { return Err("PRIVATE_DIRECTORY"); }
         let (circle, preparing) = match store.read()? {
@@ -134,9 +134,12 @@ impl Circle {
         let present = store.characters()?;
         if present.iter().any(|name| !circle.members.contains(name)) { return Err("ROSTER_MISMATCH"); }
         let mut missing = Vec::new();
+        let mut levels = Vec::new();
         for name in &circle.members {
             if preparing {
-                let start = Game::create(circle.created, name)?.encode();
+                let player = Game::create(circle.created, name)?;
+                levels.push(field::level(player.field.character_xp));
+                let start = player.encode();
                 match store.read_character(name)? {
                     Some(bytes) if bytes == start => {}
                     Some(_) => return Err("ROSTER_MISMATCH"),
@@ -144,7 +147,8 @@ impl Circle {
                 }
             } else {
                 let (g, _) = characters::open(store, name, now)?;
-                if g.origin.as_ref().map(|o| o.created) != Some(circle.created) { return Err(BAD_SAVE); }
+                circle.check_birth(&g)?;
+                levels.push(field::level(g.field.character_xp));
             }
         }
         if preparing {
@@ -153,7 +157,12 @@ impl Circle {
             }
             if !store.commit(Some(&circle.encode(true)), &circle.encode(false))? { return Err("SAVE_CONFLICT"); }
         }
-        Ok(circle)
+        Ok((circle, levels))
+    }
+
+    pub fn check_birth(&self, game: &Game) -> Outcome<()> {
+        if game.origin.as_ref().map(|o| o.created) != Some(self.created) { return Err(BAD_SAVE); }
+        Ok(())
     }
 
     pub fn name(&self, id: u32) -> Outcome<&str> {
@@ -165,7 +174,7 @@ impl Circle {
         let needle = query.to_ascii_lowercase();
         self.members.iter().enumerate().find_map(|(i, name)| {
             let id = i as u32 + 1;
-            if friends::visible(&self.rows, actor, id) && name.to_ascii_lowercase().contains(needle.as_str()) {
+            if name.to_ascii_lowercase().contains(needle.as_str()) && friends::visible(&self.rows, actor, id) {
                 Some(id)
             } else { None }
         })
@@ -188,5 +197,30 @@ impl Circle {
         }
         *self = next;
         Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_names_and_every_directed_block_fit_one_snapshot() {
+        let mut g = Circle { members:Vec::new(), rows:Vec::new(), revision:0, created:FIRST, updated:FIRST };
+        for i in 1..=64 {
+            g.members.push(format!("Player_{:025}", i));
+            for j in 1..=64 {
+                if i == j { continue; }
+                g.revision += 1;
+                g.rows.push(Edge { id:g.revision, from:i, to:j, kind:friends::BLOCKED, created:FIRST, accepted:0 });
+            }
+        }
+        let bytes = g.encode(false);
+        assert_eq!(bytes.len(), 28 + 64 * 33 + 4032 * 15);
+        let (restored, preparing) = Circle::decode(&bytes, FIRST).unwrap();
+        assert!(!preparing);
+        assert_eq!(restored.encode(false), bytes);
+        assert!(Circle::decode(&bytes[..bytes.len()-1], FIRST).is_err());
+        assert!(Circle::decode(&g.encode(true), FIRST).is_err());
     }
 }

@@ -61,13 +61,8 @@ fn denied(stream: &mut TcpStream) {
 
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
-        let group = Circle::open(store, directory, names, now)?;
+        let (group, levels) = Circle::open(store, directory, names, now)?;
         let sessions = Sessions::new(group.members.len())?;
-        let mut levels = Vec::new();
-        for name in &group.members {
-            let (g, _) = characters::open(store, name, now)?;
-            levels.push(field::level(g.field.character_xp));
-        }
         Ok(Party { group, sessions, levels })
     }
 
@@ -120,6 +115,7 @@ impl Party {
         }
         let name = self.group.name(actor)?;
         let (mut g, raw) = characters::open(save, name, time)?;
+        self.group.check_birth(&g)?;
         let response = Server::play(&mut g, save, Some((name, &raw)), path, fields, time)?;
         self.levels[actor as usize - 1] = field::level(g.field.character_xp);
         Ok(response)

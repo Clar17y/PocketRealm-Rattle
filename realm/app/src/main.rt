@@ -154,7 +154,7 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" | "WRONG_OWNER" => 403,
+            "SIGN_IN_REQUIRED" => 403,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
             "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" => 400,
@@ -276,7 +276,7 @@ fn run() -> Outcome<()> {
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(addr.as_str()).map_err(|_| "BIND_FAILED")?;
     let bound = listener.local_addr().map_err(|_| "LOCAL_ADDRESS_FAILED")?.port();
-    let save = Store::open(&args[1])?;
+    let save = if shared { Store::open_party(&args[1])? } else { Store::open(&args[1])? };
     let now = state::now(fixed)?;
     let mode = if shared {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)

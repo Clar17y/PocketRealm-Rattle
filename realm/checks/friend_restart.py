@@ -90,11 +90,15 @@ def snapshot(save):
     return files
 
 
+def member(save, name):
+    return save.with_name(f"member-{name}.save")
+
+
 def records(save, group, strengths=None, names=NAMES):
     strengths = strengths or {}
     expected = {save: group}
     for name in names:
-        expected[named.sibling(save, name)] = campaign(name, strengths.get(name, 0))
+        expected[member(save, name)] = campaign(name, strengths.get(name, 0))
     require({p: entry[2] for p, entry in snapshot(save).items()} == expected, "complete save set")
 
 
@@ -373,7 +377,7 @@ def games(save, a, b, c):
     for who in (a, b):
         points = STRENGTH[who.name]
         fields = who.fields(1, attribute=1, points=points)
-        with guard(save, named.sibling(save, who.name), campaign(who.name, points)):
+        with guard(save, member(save, who.name), campaign(who.name, points)):
             result = who.request("/play/allocate", fields)
             who.rev += 1
             who.page(result)
@@ -563,10 +567,18 @@ def storage(app, bad):
             save.parent.chmod(0o700)
     with fixture(named.ROOT) as save:
         refused(app, save)
+    # A missing social record must never turn these into unsigned solo games.
+    with fixture() as save:
+        member(save, A).write_bytes(campaign(A))
+        refused(app, save, ("wounded",))
+        refused(app, save)
+    with fixture() as save:
+        named.sibling(save, A).write_bytes(campaign(A))
+        refused(app, save)
     with fixture(world(pending=True)) as save:
         # A partially completed birth must neither reset an advanced member
         # nor write missing members before validating the remaining files.
-        last = named.sibling(save, C)
+        last = member(save, C)
         last.write_bytes(campaign(C, 1))
         refused(app, save)
         last.write_bytes(campaign(C))
@@ -577,7 +589,7 @@ def storage(app, bad):
                     "preserve completed birth")
         with guard(save), server(app, save):
             records(save, world())
-        extra = named.sibling(save, "Extra")
+        extra = member(save, "Extra")
         extra.write_bytes(campaign("Extra"))
         refused(app, save)
         extra.unlink()
