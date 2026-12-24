@@ -1,0 +1,47 @@
+//! Who may found, join, lead and leave a guild. A decision returns zero or the
+//! first failed check in the original's order, numbered in the specification.
+//! The caller supplies the committed level, turns, seats and text lengths.
+
+#[cfg(test)]
+mod tests;
+
+/// Turns for a new guild, free of tax.
+pub const PRICE: u64 = 50_000;
+
+#[total]
+fn within(low: u32, high: u32, n: u32) -> bool
+    ensures exact { result ≡ specs.within low high n }
+    ensures range { result ≡ true ↔ ((low ≤ n) × (n ≤ high)) }
+{
+    low <= n && n <= high
+}
+
+/// Members a guild of this level can hold.
+#[total]
+pub fn room(level: u32) -> u32
+    ensures exact { result ≡ specs.room level }
+    ensures least { 10 ≤ result }
+{
+    10 + level / 2
+}
+
+/// Lengths count UTF-16 units of the trimmed name, the trimmed tag in
+/// capitals and the trimmed description.
+#[total]
+pub fn founding(
+    name: u32, tag: u32, text: u32, level: u32, seated: bool, taken: bool, turns: u64,
+) -> u32
+    ensures order { result ≡ specs.founding name tag text level seated taken turns }
+    ensures allowed {
+        result ≡ 0 ↔ ((3 ≤ name) × (name ≤ 32) × (2 ≤ tag) × (tag ≤ 4) × (text ≤ 200)
+            × (20 ≤ level) × (seated ≡ false) × (taken ≡ false) × (50000 ≤ turns))
+    }
+{
+    if !within(3, 32, name) { return 1; }
+    if !within(2, 4, tag) { return 2; }
+    if text > 200 { return 3; }
+    if level < 20 { return 4; }
+    if seated { return 5; }
+    if taken { return 6; }
+    if turns < PRICE { 7 } else { 0 }
+}

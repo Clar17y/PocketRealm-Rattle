@@ -1,0 +1,44 @@
+//! One independent decision per line, as a verb and decimal fields.
+#![dialect(Rust)]
+
+use guilds::{founding, room};
+use std::io::{self, BufWriter, Write};
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn wide(raw: &str) -> Result<u64, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn flag(raw: &str) -> Result<bool, &'static str> {
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn command(line: &str) -> Result<u32, &'static str> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    Ok(match fields.as_slice() {
+        ["ROOM", level] => room(word(level)?),
+        ["FOUND", name, tag, text, level, seated, taken, turns] => founding(
+            word(name)?, word(tag)?, word(text)?, word(level)?, flag(seated)?, flag(taken)?, wide(turns)?,
+        ),
+        _ => return Err("INVALID_FORM"),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(code) => writeln!(out, "OK\t{}", code)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
