@@ -70,7 +70,7 @@ def run(binary, assets):
                 with party.guard(save):
                     if step.before.view:
                         tracked(a, step.before, data)
-                    # The other session at this address, with this token, then with only the wrong name.
+                    # B's session posts A's form to A's address, then to B's own, then with B's token and A's name.
                     party.expect(party.frame(server.port, a.base+step.path, fields, cookie=b.cookie), 403)
                     party.expect(b.request(step.path, fields), 403)
                     party.expect(b.request(step.path, dict(fields, csrf=b.csrf)), 400, "WRONG_CHARACTER")
