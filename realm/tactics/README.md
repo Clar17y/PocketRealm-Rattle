@@ -23,7 +23,7 @@ The saved encounter keeps the rotation, talent choices, equipment, supplies and 
 
 Stop the game and back up the entire save directory before upgrading. A direct fight with a saved template uses a `PR17` history record. Earlier files remain readable. Older programs cannot open files with this prefix. A file is limited to 64 KiB. Keep this single-player server on loopback.
 
-At the measured revision, run these commands from the repository root with Python 3.11 or later. Omit `--verify-sources` when reading historical results from a later checkout.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/e0cf7b444765c3931f86a12e1e099b2643939693), run these commands from the repository root with Python 3.11 or later. Omit `--verify-sources` when reading historical results from a later checkout.
 
 ```sh
 python3 -B realm/tactics/results/check.py --verify-sources
