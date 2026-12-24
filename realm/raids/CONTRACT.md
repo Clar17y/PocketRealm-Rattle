@@ -47,7 +47,7 @@ Rounds follow every 120 seconds, or 180 seconds against a mini boss or final bos
 
 Everyone standing chooses an action from the active template, with the pools carried from the last round compared with the maxima taken at the start of the room. Equipment, attributes and guild bonuses are read once per room. Template, actions and potions are read every round. An unaffordable action becomes Defend. A frightened or rooted member defends. Every action named in the template counts as unlocked, as in the original.
 
-The order inside a round is fixed: taunts, stances, attacks member by member, the phase of the boss, heals, buffs, potions, actions that replace a refused potion, enemy actions in order, summoned enemies, the hazard of an event room, the cost of every action with regeneration, damage over time on enemies, damage over time on members, the end of taunts. Draws are taken in that order and only where the original takes them: hit, damage and critical for each target, then two for a summon.
+The order inside a round is fixed: taunts, stances, attacks member by member, the phase of the boss, heals, buffs, potions, actions that replace a refused potion, enemy actions in order, summoned enemies, the hazard of an event room, the cost of every action with regeneration, damage over time on enemies, damage over time on members, the end of taunts. Draws are taken in that order and only where the original takes them: hit, damage and critical for each enemy attacked, hit and damage for each member attacked, where most special attacks skip the hit, and for a summon one draw without effect and one for each enemy called.
 
 - An attack hits its chosen enemy while that enemy stands, otherwise the enemy with the least health, the first of equals. Area attacks hit every living enemy.
 - A hit needs a draw below the expedition curve, between one in five and nineteen in twenty. Critical hits start at one in twenty for half as much again.
@@ -55,7 +55,10 @@ The order inside a round is fixed: taunts, stances, attacks member by member, th
 - Counter avoids physical attacks, Ward magical ones, Defend takes away 35 percent, and a channelled action takes half as much again.
 - A heal without a living chosen ally goes to the one with the least health. Health above the snapshot's maximum falls to it, and the threat falls with it.
 - One potion per member at most, then four rounds without another. A refused potion uses the other action of its condition if there is one, pays its cost and regenerates twice.
-- The boss turns to its second pattern at half its health and to its third at a quarter.
+- Effects do not replace each other. Each copy counts and ends for itself. A wound hurts after the actions of the round, at least one point after armour.
+- Execution Strike on a member marked for death and magic on a cursed one count three times, before armour.
+- A summon calls one enemy of each of the theme's two kinds, while fewer than eight summoned ones are there. They act from the next round on.
+- The boss turns to its second pattern at half its health and to its third at a quarter. In an instant room the original changes between the two every round below a quarter.
 
 A round ends the room when no enemy stands, even if no member stands either. Otherwise it is a wipe when no member stands.
 
@@ -89,7 +92,7 @@ The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A 
 
 ## Findings that stay as they are
 
-No enemy of an expedition has a drop table, so rooms give no items. No item template carries the name of a shop entry, so every purchase in the original ends at its last check. Recovery of a knocked out member is never possible, because rooms and wipes both end the knockout first. It is left out. The bestiary of expeditions counts under one name and reads under another. Set bonuses exist only as text. Several effects change nothing in a raid: attack buffs, weakening, reduced evasion, life leech, execution and armour piercing.
+No enemy of an expedition has a drop table, so rooms give no items. No item template carries the name of a shop entry, so every purchase in the original ends at its last check. Recovery of a knocked out member is never possible, because rooms and wipes both end the knockout first. It is left out. The bestiary of expeditions counts under one name and reads under another. Set bonuses exist only as text. Several effects change nothing in a raid: attack buffs, weakening, reduced evasion, life leech, execution and armour piercing. The draw for a third summoned enemy never matters, because each kind comes once. A summoned enemy that still stands counts as killed in the summary of a round.
 
 ## Left out
 

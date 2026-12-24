@@ -1,0 +1,121 @@
+from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from native.Bool use eqb
+from std.Bool use Bool, cond
+from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least, greatest
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.curves.specs as C
+use Rattle.damage.specs as D
+use Rattle.tactics.specs as T
+use Rattle.wilds.specs as W
+
+-- The stream advances once before every draw.
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+-- Accuracy, dodge with evasion, lowest and highest damage, power in hundredths,
+-- the enemy's armour, critical chance bonus and critical damage bonus.
+abbrev pub Attack : Type 0
+Attack = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float × Float
+
+-- Rolled damage, damage, critical and the last word. No damage is a miss.
+abbrev pub Hit : Type 0
+Hit = ℕ × ℕ × ℕ × ℕ
+
+-- Curve 2 is the one for expeditions, for both sides.
+abbrev pub chance : ℕ → ℕ → Float
+chance accuracy avoid = C.chance 2 (C.as_bits (W.fp accuracy)) (C.as_bits (W.fp avoid))
+
+abbrev pub land : Attack → ℕ → Hit
+land a word =
+    let blow = next word in
+    let last = next blow in
+    let raw = W.roll a.2 a.3 blow in
+    let crit = D.critical a.6 (W.draw last) in
+    let hit = D.scaled (T.scale raw a.4 (W.fp 1)) crit (D.multiplier crit a.7) in
+    (raw, D.mitigate hit (D.reduction (D.fp a.5)), crit, last)
+
+-- The hit is drawn first. A miss draws nothing more.
+abbrev pub strike : Attack → ℕ → Hit
+strike a seed =
+    let word = next seed in
+    cond (lt (W.draw word) (chance a.0 a.1)) (land a word) (0, 0, 0, word)
+
+-- What armour leaves of a hit that is not critical. A draw of one never is.
+abbrev pub soften : ℕ → ℕ → ℕ
+soften raw armour =
+    let crit = D.critical (D.fp 0) (D.fp 1) in
+    D.mitigate (D.scaled raw crit (D.multiplier crit (D.fp 0))) (D.reduction (D.fp armour))
+
+-- Lowest and highest damage, power in hundredths, whether a curse triples it, armour,
+-- and whether the member channels or defends.
+abbrev pub Blow : Type 0
+Blow = ℕ × ℕ × ℕ × Bool × ℕ × Bool × Bool
+
+-- Rolled damage and damage. Curses count before armour, stances after it.
+abbrev pub blow : Blow → ℕ → ℕ × ℕ
+blow b word =
+    let raw = W.roll b.0 b.1 word in
+    let base = T.scale raw b.2 (W.fp 1) in
+    let hit = soften (cond b.3 (min 4294967295 (base * 3)) base) b.4 in
+    let open = cond b.5 (T.scale hit 150 (W.fp 1)) hit in
+    (raw, cond b.6 (W.guarded open) open)
+
+-- Enfeeble takes 35 percent for each copy, one after the other.
+abbrev pub vigour : ℕ → Float
+vigour zero = W.fp 0
+vigour (suc copies) = sub binary64 (vigour copies) (div binary64 (W.fp 35) (W.fp 100))
+
+-- What an enemy rolls between, with its own strength and every Enfeeble on it.
+abbrev pub reach : ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+reach low high gain copies =
+    let bottom = max 1 (min 4294967295 (low + gain)) in
+    let top = max bottom (min 4294967295 (high + gain)) in
+    let kept = add binary64 (W.fp 1) (vigour copies) in
+    let first = max 1 (float_as_unsigned 32 (mul binary64 (W.fp bottom) kept)) in
+    cond (eqb copies 0) (bottom, top)
+        (first, max first (float_as_unsigned 32 (mul binary64 (W.fp top) kept)))
+
+-- Effects on a value add up first. It never falls below zero.
+abbrev pub shifted : ℕ → ℕ → ℕ → ℕ
+shifted base gain loss = min 4294967295 (base + gain) - loss
+
+abbrev pub share : ℕ → ℕ → ℕ
+share percent whole =
+    float_as_unsigned 32 (mul binary64 (div binary64 (W.fp percent) (W.fp 100)) (W.fp whole))
+
+-- What a wound takes each round.
+abbrev pub lasting : ℕ → ℕ → ℕ → ℕ
+lasting flat percent damage = min 4294967295 (flat + share percent damage)
+
+-- Pay, then recover up to the maximum. A pool can be below zero in between.
+abbrev pub refill : Float → ℕ → Float → ℕ → Float
+refill pool cost regen cap = least (add binary64 (sub binary64 pool (W.fp cost)) regen) (W.fp cap)
+
+-- A potion restores its amount, or less when less is missing.
+abbrev pub drunk : Float → ℕ → ℕ → Float
+drunk pool amount cap = add binary64 pool (least (W.fp amount) (sub binary64 (W.fp cap) pool))
+
+-- No pool ends a round below zero.
+abbrev pub settled : Float → Float
+settled pool = greatest (W.fp 0) pool
+
+-- A timed round stores whole numbers.
+abbrev pub stored : Float → Float
+stored pool = W.fp (float_as_unsigned 32 pool)
+
+-- A summon calls two, once each, while fewer than eight summoned enemies are there.
+abbrev pub arrivals : ℕ → ℕ
+arrivals present = min 2 (8 - present)
+
+-- A guild's bonus on a stat. Halves round up.
+abbrev pub boosted : ℕ → Float → ℕ
+boosted value by =
+    let whole = to_whole ties_away binary64 (mul binary64 (W.fp value) (add binary64 (W.fp 1) by)) in
+    cond (lt (W.fp 0) by) (float_as_unsigned 32 whole) value
+
+-- Every pattern starts again after its last step.
+abbrev pub position : ℕ → ℕ → ℕ
+position round count = (round - 1) % count
