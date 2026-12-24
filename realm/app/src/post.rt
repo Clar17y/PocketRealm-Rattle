@@ -62,6 +62,7 @@ fn published(result: Result<bool, &'static str>) -> Outcome<()> {
 
 struct Delivery {
     next: Mailbox,
+    validated: Game,
     debit: Vec<u8>,
     final_mail: Vec<u8>,
 }
@@ -96,11 +97,11 @@ impl Mailbox {
         next.last[d.actor as usize - 1] = id;
         let debit = charged.encode();
         if debit.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
-        let check = Game::decode(&debit, d.at).map_err(|_| "INVALID_STATE")?;
-        next.check_member(group, d.actor, &check)?;
+        let validated = Game::decode(&debit, d.at).map_err(|_| "INVALID_STATE")?;
+        next.check_member(group, d.actor, &validated)?;
         if !next.valid(group, d.at) { return Err("INVALID_STATE"); }
         let final_mail = next.encode(group, None);
-        Ok(Delivery { next, debit, final_mail })
+        Ok(Delivery { next, validated, debit, final_mail })
     }
 
     // The pending decision stays on disk on any error here. Never send a
@@ -139,7 +140,7 @@ impl Mailbox {
         Ok((value, admitted))
     }
 
-    pub fn visit(&mut self, store: &Store, group: &Circle, actor: u32, g: &mut Game, raw: &[u8],
+    pub fn visit(&mut self, store: &Store, group: &Circle, actor: u32, g: &mut Game, raw: Vec<u8>,
         path: &str, fields: Option<&str>, now: u64) -> Outcome<String> {
         let name = group.name(actor)?;
         let page = |mail: &Mailbox, game: &Game, route: &str, notice: &str| {
@@ -159,17 +160,16 @@ impl Mailbox {
             let body = text(form.value("body=")?, 1000)?;
             form.end()?;
             if version != g.version || social != group.revision { return Err("STALE_FORM"); }
-            let d = Draft { social, actor, target, at:now, subject, body, before:raw.to_vec() };
+            let d = Draft { social, actor, target, at:now, subject, body, before:raw };
             let delivery = self.prepare(group, &d)?;
-            let game = Game::decode(&delivery.debit, now)?;
-            let html = page(&delivery.next, &game, "/mail/sent/1", "Mail sent · Spent 25 gold")?;
+            let html = page(&delivery.next, &delivery.validated, "/mail/sent/1", "Mail sent · Spent 25 gold")?;
             let pending = self.encode(group, Some(&d));
             let checked = Self::decode(group, &pending, now)?;
             if checked.1.is_none() { return Err("INVALID_STATE"); }
-            published(store.commit_mail(self.stable(group).as_deref(), &pending, &root, Some((&key, raw))))?;
+            published(store.commit_mail(self.stable(group).as_deref(), &pending, &root, Some((&key, &d.before))))?;
             Self::finish(store, &root, &pending, &d, &delivery)?;
             *self = delivery.next;
-            *g = game;
+            *g = delivery.validated;
             return Ok(html);
         }
         let id = form.word("id=")?;
@@ -190,7 +190,7 @@ impl Mailbox {
         if next.post.revision != self.post.revision {
             if !next.valid(group, now) { return Err("INVALID_STATE"); }
             let bytes = next.encode(group, None);
-            published(store.commit_mail(self.stable(group).as_deref(), &bytes, &root, Some((&key, raw))))?;
+            published(store.commit_mail(self.stable(group).as_deref(), &bytes, &root, Some((&key, &raw))))?;
             *self = next;
         }
         Ok(html)

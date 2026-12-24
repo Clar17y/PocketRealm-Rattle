@@ -193,18 +193,14 @@ impl Store {
         if let Some((key, bytes)) = member {
             let member_path = self.snapshot_path(Some(key))?;
             validate_payload(bytes, MAX_PAYLOAD_LEN)?;
-            let current = Self::read_locked(&member_path, true, MAX_PAYLOAD_LEN)?;
-            if !snapshots_match(&current, Some(bytes)) {
+            if !Self::matches_locked(&member_path, true, MAX_PAYLOAD_LEN, Some(bytes))? {
                 return Ok(false);
             }
         }
 
-        let realm = Self::read_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN)?;
-        if !snapshots_match(&realm, Some(group)) {
-            return Ok(false);
-        }
-        let current = Self::read_locked(&path, true, MAX_MAIL_LEN)?;
-        if !snapshots_match(&current, expected) {
+        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))?
+            || !Self::matches_locked(&path, true, MAX_MAIL_LEN, expected)?
+        {
             return Ok(false);
         }
         self.replace_locked(&path, next, &mut *seq_guard)
@@ -241,13 +237,16 @@ impl Store {
         validate_payload(next, MAX_PAYLOAD_LEN)?;
 
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        let current = Self::read_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN)?;
-
-        if !snapshots_match(&current, expected) {
+        if !Self::matches_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN, expected)? {
             return Ok(false);
         }
 
         self.replace_locked(&path, next, &mut *seq_guard)
+    }
+
+    fn matches_locked(path: &Path, unique: bool, limit: usize, expected: Option<&[u8]>)
+        -> Result<bool, &'static str> {
+        Ok(snapshots_match(&Self::read_locked(path, unique, limit)?, expected))
     }
 
     fn replace_locked(&self, path: &Path, next: &[u8], seq: &mut u64) -> Result<bool, &'static str> {
