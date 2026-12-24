@@ -131,3 +131,112 @@ pub fn reason(bet: Bet) -> u32
     let over: u32 = 1001;
     roulette::validate(kind, over.min(bet.1), 1, 1, a, b, c, d)
 }
+
+#[total]
+fn opens(number: u32, elapsed: u32) -> bool
+    ensures exact { result ≡ specs.opens number elapsed }
+    ensures numbered { result ≡ true → number < 4294967295 }
+{
+    number == 0 || (elapsed >= 65_000 && number < u32::MAX)
+}
+
+#[total]
+fn waits(number: u32, elapsed: u32, held: u32) -> bool
+    ensures exact { result ≡ specs.waits number elapsed held }
+{
+    held != 0 && (held != number || elapsed >= 60_000)
+}
+
+/// `held` is the round of the player's open bets, `count` how many there are.
+#[total]
+pub fn admit(number: u32, elapsed: u32, held: u32, count: u32, gold: u32, bet: Bet) -> Admission
+    ensures reason { result.reason ≡ specs.admit number elapsed held count gold bet }
+    ensures debit { result.reason ≡ 0 → result.gold + bet.1 ≡ gold }
+    ensures stake { result.reason ≡ 0 → (bet.0 < 129) × (1 ≤ bet.1) × (bet.1 ≤ 1000) }
+    ensures refused { 0 < result.reason → (result.gold ≡ gold) × (result.fresh ≡ false) }
+    ensures fresh { result.reason ≡ 0 → result.fresh ≡ specs.opens number elapsed }
+    ensures next { result.fresh ≡ true → result.round ≡ number + 1 }
+    ensures joined { result.fresh ≡ false → result.round ≡ number }
+    ensures closed { (0 < number) × (50000 ≤ elapsed) × (elapsed < 65000) → 0 < result.reason }
+{
+    let error = reason(bet);
+    if waits(number, elapsed, held) {
+        return Admission { reason: 14, gold, round: number, fresh: false };
+    }
+    let fresh = opens(number, elapsed);
+    let over: u32 = 1001;
+    let start = if fresh { 0 } else { elapsed };
+    let mine = if held == 0 { 0 } else { count };
+    let gate = roulette::admit(error, start, gold, over.min(bet.1), mine);
+    if gate.reason != 0 { return Admission { reason: gate.reason, gold, round: number, fresh: false }; }
+    Admission { reason: 0, gold: gate.balance, round: if fresh { number + 1 } else { number }, fresh }
+}
+
+#[total]
+fn spin(word: u32) -> u32
+    ensures exact { result ≡ specs.spin word }
+    ensures wheel { result ≤ 36 }
+{
+    let last: u32 = 36;
+    last.min(roulette::spin(wilds::draw(word)))
+}
+
+/// Nothing before the wheel stops.
+#[total]
+pub fn reveal(elapsed: u32, word: u32) -> Option<u32>
+    ensures silent { elapsed < 60000 → result ≡ None }
+    ensures exact { 60000 ≤ elapsed → result ≡ Some (specs.spin word) }
+{
+    if elapsed < 60_000 { None } else { Some(spin(word)) }
+}
+
+#[total]
+pub fn pays(bet: Bet, n: u32) -> u32
+    ensures exact { result ≡ specs.pays bet n }
+    ensures bound { result ≤ 36000 }
+{
+    if n > 36 { return 0; }
+    let (kind, a, b, c, d) = spot(bet.0);
+    let over: u32 = 1001;
+    roulette::settle(kind, over.min(bet.1), 1, 1, a, b, c, d, n).payout
+}
+
+#[total]
+fn winnings(bets: &[Bet], n: u32) -> u32
+    requires size { length bets.now ≤ 12 }
+    ensures exact { result ≡ specs.winnings bets.now n }
+    ensures bound { result ≤ 36000 * length bets.now }
+{
+    match bets {
+        [] => 0,
+        [first, rest @ ..] => pays(*first, n) + winnings(rest, n),
+    }
+}
+
+/// State 0 waits for the wheel, 1 is paid, 2 has no room for the payment.
+#[total]
+pub fn settle(elapsed: u32, word: u32, gold: u32, peak: u32, bets: &[Bet]) -> Settlement
+    ensures silent {
+        elapsed < 60000 → (result.state ≡ 0) × (result.number ≡ 37) × (result.payout ≡ 0)
+            × (result.gold ≡ gold) × (result.peak ≡ peak)
+    }
+    ensures number { 60000 ≤ elapsed → result.number ≡ specs.spin word }
+    ensures payout { 60000 ≤ elapsed → result.payout ≡ specs.winnings (take 12 bets.now) (specs.spin word) }
+    ensures state { result.state ≡ specs.settled elapsed gold result.payout }
+    ensures paid { result.state ≡ 1 → result.gold ≡ gold + result.payout }
+    ensures highest { result.state ≡ 1 → 0 < result.payout → result.peak ≡ max peak result.gold }
+    ensures unchanged { result.payout ≡ 0 → result.peak ≡ peak }
+    ensures waiting { result.state ≡ 2 → (result.gold ≡ gold) × (result.peak ≡ peak) }
+    ensures limit { gold ≤ 2147483647 → result.gold ≤ 2147483647 }
+{
+    if elapsed < 60_000 { return Settlement { state: 0, number: 37, payout: 0, gold, peak }; }
+    let (mine, _) = bets.split_at(bets.len().min(BETS));
+    let number = spin(word);
+    let payout = winnings(mine, number);
+    if gold as u64 + payout as u64 > LIMIT as u64 {
+        return Settlement { state: 2, number, payout, gold, peak };
+    }
+    let gold = gold + payout;
+    let peak = if payout == 0 { peak } else { peak.max(gold) };
+    Settlement { state: 1, number, payout, gold, peak }
+}

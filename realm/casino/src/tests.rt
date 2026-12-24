@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
-fn placeholder() {
-    assert_eq!(phase(0), 1);
+fn a_twelfth_bet_fits_and_a_thirteenth_does_not() {
+    let bet = (17, 10);
+    let first = admit(0, 0, 0, 0, 10, bet);
+    assert_eq!(first, Admission { reason: 0, gold: 0, round: 1, fresh: true });
+    assert_eq!(admit(1, 49_999, 1, 11, 10, bet), Admission { reason: 0, gold: 0, round: 1, fresh: false });
+    assert_eq!(admit(1, 49_999, 1, 12, 10, bet).reason, 13);
+    assert_eq!(admit(1, 49_999, 1, 12, 9, bet).reason, 12);
+    assert_eq!(admit(1, 50_000, 1, 12, 9, bet).reason, 11);
+    assert_eq!(admit(1, 60_000, 1, 0, 9, bet).reason, 14);
 }
