@@ -32,7 +32,7 @@ A reroll needs the same template and rarity. It replaces all bonuses. The result
 
 Stop the game before copying the entire save directory. A successfully transformed piece introduces a `PR21` record. Older campaigns open normally. An earlier executable cannot load that new record. The limit remains 64 KiB per campaign.
 
-At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/3af86b2469210ab7df11d3a756eb837d830586c6), check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
 
 ```sh
 python3 -B realm/forge/results/check.py --verify-sources
