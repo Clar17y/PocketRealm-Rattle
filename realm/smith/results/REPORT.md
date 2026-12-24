@@ -38,9 +38,9 @@ The [linked campaign cases](../../checks/smith-campaigns.mjs) include a ring wit
 
 ## What survives a restart
 
-The server checks backpack space for the entire order before taking ingredients. The [rack](../../app/src/rack.rt) reserves individual serial numbers and never reuses a retired one. A load test swapped a 38-slot backpack for a 32-slot one while carrying 33 occupied slots. The swap succeeded. The next order failed until the larger backpack was back in place.
+The server checks backpack space for the entire order before taking ingredients. The [rack](../../app/src/rack.rt) reserves individual serial numbers and never reuses a retired one. A load test swapped a 38-slot backpack for a 32-slot one while carrying 33 occupied slots. The swap succeeded. The next order was refused. Equipping the larger backpack again restored five free slots. The test ended there.
 
-One game deposited the rolled sword, equipped it from storage, fought two mice, paid for a repair, removed it, withdrew it in town and sold it. The old number no longer worked. The next sword had another number and the earlier room still replayed with its departure bonuses. The save keeps the first crafted serial even after all crafted gear is gone. Old reports retain effects without an inventory of every former owner or sale.
+One game deposited the rolled sword, equipped it from storage, fought two mice, paid for a repair, removed it, withdrew it in town and sold it. The old number no longer worked. The next sword had another number and the earlier room still replayed with its departure bonuses. The save keeps the first crafted serial even after all crafted gear is gone. Old reports retain the effects. A retired serial after the first craft can also have belonged to a drop. The file cannot distinguish those origins once the item is gone, so a hand-edited history could use such a gap to account for a missing craft.
 
 The HTTP checks cover 31 accepted actions, nine barriers, a last-unit race and a lost reply. An order that cannot fit its new record within 64 KiB leaves the old save intact. The other supplied cases cover a learned design, a rejected sale, the final ten turns, an entitlement boundary, exhausted numbers and malformed saves. These are local requests with a single writer. We did not inject physical storage faults.
 
