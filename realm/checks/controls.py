@@ -321,6 +321,8 @@ WORLD_CONTROLS = {
     "standings": (("ahead", "a.1 > b.1", "b.1 < a.1"), {
         "ignore-skill-level": ("total", "(*level as u64) + total(rest)", "total(rest)", "exact"),
         "rank-xp-as-level": ("score", "return xp as u64", "return level as u64", "returns-then-metric-eq1-clause-experience"),
+        "zero-skill-boards": ("score", "return skill_score(metric, skills)", "return 0",
+                              "returns-then-metric-le16-clause-all returns-then-metric-le16-clause-individual"),
         "count-every-kill-twice": ("score", "{ kills }", "{ kills.saturating_add(kills) }", "bestiary"),
         "exclude-roster-64": ("roster", "players <= 64", "players < 64", "exact"),
         "unlisted-viewer": ("roster", "actor > 0 && ", "", "exact"),
@@ -658,6 +660,8 @@ def check_world():
                 return goals, ["returns-clause-preserve"]
             if name in ("cap-rewarded-luck", "miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
+            if name == "zero-skill-boards":
+                return goals, goals[:1]
             if name == "award-incomplete":
                 return goals, ["returns-clause-payable"]
             if name == "reuse-replacement":

@@ -30,7 +30,14 @@ class Standings(unittest.TestCase):
         cls.build = dict(binary_sha256="a"*64, probe_sha256={"rank_replay": "b"*64},
                          contract_commit="eaa0cd378920971d6aa3237e43abc2d943154f3d",
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
-                         source_count=824, observations=observations)
+                         source_count=824, observations=observations, binary_bytes=2345678,
+                         native_targets=50, native_tests=610, app_tests=210, added_faults=14, added_witnesses=9,
+                         final_check=dict(run="last"),
+                         successful_builds=[
+                             dict(run="trial-01", revision="1"*40, wall_s=1234.5, peak_kib=7654321),
+                             dict(run="last", revision="2"*40, wall_s=12.25, peak_kib=765432)],
+                         verification=dict(parts=40, wall_s=2345.6, total_s=6789.1, peak_kib=1234567,
+                                           faults_refused=310))
 
     def test_manifest(self):
         check.verify_build(self.build, verify_sources=True)
@@ -89,12 +96,14 @@ class Standings(unittest.TestCase):
     def test_private_forecasts(self):
         expected = read("rank_restart", check.HERE)
         observed = rank_restart.run(["--reference-only"])
-        http = ("pages", "refused", "writes")
+        http = ("letters", "pages", "refused", "socialPages", "stops", "writes")
         self.assertEqual(observed, {**{k: v for k, v in expected.items() if k not in http}, "mode": "reference"})
         phases = rank_restart.plans()
         views = [v for group in phases.values() for v in group]
         defaults = sum(v.path() == "/leaderboard/character_level/party/top" for v in views)
-        self.assertEqual(expected["pages"], len(views) + defaults + 6)  # Six damage scenarios.
+        # Every conflict reads one view before the change and again after the repair.
+        self.assertEqual(expected["pages"], len(views) + defaults + 2*expected["stops"])
+        self.assertEqual(expected["letters"], len(rank_restart.LETTERS))
         self.assertEqual(phases["refused"], phases["gather"][::2])
         self.assertEqual(phases["restored"], phases["title_restart"])
         self.assertEqual([v.rank for v in phases["combat"][3::4]], [0, 1, 2])
@@ -129,14 +138,32 @@ class Standings(unittest.TestCase):
                 check.recorded.observations(dict(observations={name: record}), check.HERE, check.evidence)
             self.assertTrue(str(failure.exception) == name)
 
-    def test_coverage_table(self):
-        lines = check.coverage_table()
-        with patch.object(Path, "read_text", return_value="\n".join(lines)):
-            check.observations(self.build)
+    def test_report_table_and_figures(self):
+        def observe(lines, build=self.build):
+            with patch.object(Path, "read_text", return_value="\n".join(lines)):
+                check.observations(build)
+
+        lines, figures = check.coverage_table(), check.figures(self.build)
+        observe(lines + figures)
         for damaged in (lines*2, lines[1:], lines[:-1], [*lines[:2], *reversed(lines[2:])]):
-            with (patch.object(Path, "read_text", return_value="\n".join(damaged)),
-                  self.assertRaisesRegex(ValueError, "coverage")):
-                check.observations(self.build)
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                observe(damaged + figures)
+        for figure in figures:
+            for damaged in (figures + [figure], [f for f in figures if f != figure]):
+                with self.subTest(figure=figure), self.assertRaisesRegex(ValueError, "stale figure"):
+                    observe(lines + damaged)
+        full = self.build["verification"]
+        changes = [dict(self.build, **{key: self.build[key]+1})
+                   for key in ("added_faults", "added_witnesses", "binary_bytes", "native_targets",
+                               "native_tests", "app_tests", "source_count")]
+        changes += [dict(self.build, verification=dict(full, **{key: full[key]+1})) for key in full]
+        for run, key, wrong in (("trial-01", "revision", "3"*40), ("trial-01", "wall_s", 1234.6),
+                                ("trial-01", "peak_kib", 1), ("last", "revision", "3"*40), ("last", "wall_s", 12.26)):
+            changes.append(dict(self.build, successful_builds=[
+                dict(row, **{key: wrong}) if row["run"] == run else row for row in self.build["successful_builds"]]))
+        for build in changes:
+            with self.assertRaisesRegex(ValueError, "stale figure"):
+                observe(lines + figures, build)
 
 
 if __name__ == "__main__":
