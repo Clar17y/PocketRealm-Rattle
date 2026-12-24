@@ -1012,7 +1012,7 @@ fn health_preview(out: &mut String, g: &Game, time: u64) -> Outcome<()> {
 // Order is the allocation form's numeric ID, shared with the receipt.
 fn attribute_rows(s: &attributes::Stats) -> [(&'static str, u32, &'static str, &'static str); 6] {
     [
-        ("Vitality", s.vitality, "hp", "Each point adds 5 maximum HP and increases passive regeneration and healing per rest turn. Spending points gives no instant heal."),
+        ("Vitality", s.vitality, "hp", "Each point adds 5 maximum HP and improves healing. The new rate applies to time since your last health update, so your current HP may rise too."),
         ("Strength", s.strength, "attack", "Each point adds 1 melee attack and 1 accuracy. Higher attack raises your damage range."),
         ("Dexterity", s.dexterity, "explore", "Benefits ranged attacks. Your adventurer currently fights in melee, so this has no effect yet."),
         ("Intelligence", s.intelligence, "scroll", "Benefits magic attacks. Your adventurer currently fights in melee, so this has no effect yet."),

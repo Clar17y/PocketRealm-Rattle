@@ -1,0 +1,43 @@
+# Spend character points
+
+[Build and launch](../README.md#build-and-launch) · [Rules](CONTRACT.md) · [Results and limits](results/REPORT.md) · [Allocation code](src/lib.rt)
+
+Choose **Skills → Character** or use the **Character** link in your adventurer panel. Your level, character XP and unspent points appear at the top. The bar shows progress to your next level. The level cap is 100.
+
+Your local adventurer started with all five starting points in Vitality. Each character level earned after that gives you one point. Earlier campaigns keep the unspent balance they already earned. A level in a skill such as Mining or Melee has its own separate progression.
+
+Choose **Raise** under an attribute and select how many points to spend. Check the new total in the menu before you confirm. **Spending is permanent.** You can leave points unspent as long as you like. A second tab with an old form needs a refresh.
+
+| Attribute | Effect in this build |
+|---|---|
+| Vitality | Each point adds five maximum HP and increases passive regeneration and healing per rest turn. A new rate also applies to time since the last HP update. |
+| Strength | Each point adds one melee attack and one accuracy. Your attack determines your base damage range. |
+| Evasion | Helps with avoidance and fleeing. Every ten points adds one speed for initiative rolls. Automatic room fights always start with the player phase. |
+| Luck | Can improve the rarity of equipment from hidden caches. Gathering and crafting read equipment luck separately. |
+| Dexterity | Affects ranged attacks. Your current melee attacks receive no benefit. |
+| Intelligence | Affects magic attacks. Your current melee attacks receive no benefit. |
+
+Check **Combat & health** to see your current stats with working [gear](../kit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. Training uses a separate fighter.
+
+## Saves and replays
+
+Keep a backup before upgrading. Reading the game never spends a point or converts an old file. The first successful allocation adds a `PR11` record. Previous executables cannot open the new format. It preserves your earlier battle inputs, so spending points after a fight cannot make you stronger in that replay. The local campaign retains the 64 KiB file limit.
+
+You can inspect the current character via `GET /api/v1/player/attributes`. Allocation uses the local `POST /play/allocate` form with the save revision, attribute number and number of points. It does not spend turns. This is a local single-character implementation.
+
+## Reproduce
+
+Use Python 3.11 or later. At the measured revision use `--verify-sources` to compare the recorded source bytes. Omit the option on later versions to check the saved data and timing table.
+
+```sh
+python3 -B realm/attributes/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/attributes/results
+```
+
+For new comparisons, follow the [pinned Linux setup](../../README.md#reproduce-from-source) and run from the repository root.
+
+```sh
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/attributes/results/check.py --timings ordered/realm/attributes
+```
