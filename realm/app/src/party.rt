@@ -114,9 +114,10 @@ impl Party {
             return self.friends(save, actor, path, fields, time, now);
         }
         let name = self.group.name(actor)?;
-        let (mut g, raw) = characters::open(save, name, time)?;
+        let key = crate::circle::member_key(actor);
+        let (mut g, raw) = characters::open_as(save, &key, name, time)?;
         self.group.check_birth(&g)?;
-        let response = Server::play(&mut g, save, Some((name, &raw)), path, fields, time)?;
+        let response = Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?;
         self.levels[actor as usize - 1] = field::level(g.field.character_xp);
         Ok(response)
     }
@@ -143,12 +144,11 @@ impl Party {
         let now = self.sessions.now()?;
         let joining = req.post && req.target == "/join";
         let (actor, path, fields) = if joining {
-            let actor = match self.sessions.admit(&req.body, now) {
+            let actor = match self.sessions.invitee(&req.body) {
                 Ok(actor) => actor,
                 Err(DENIED) => { denied(stream); return Ok(()); }
                 Err(e) => return Err(e),
             };
-            self.sessions.announce(actor, self.group.name(actor)?)?;
             (actor, "/", None)
         } else {
             let Ok(actor) = self.sessions.actor(received.session.as_deref(), now) else {
@@ -177,6 +177,17 @@ impl Party {
 
         let result = self.member(save, actor, path, fields, time, now);
         let name = self.group.name(actor)?;
+        if joining {
+            if result.is_err() {
+                let form = friend_page::login("This campaign could not be opened. Your invitation is still valid.");
+                let _ = reply(stream, 503, crate::HTML, form.as_bytes());
+                return Ok(());
+            }
+            // All game data has been admitted and the page rendered. A failed
+            // open must leave the previous session and invitation untouched.
+            self.sessions.admit(&req.body, now)?;
+            self.sessions.announce(actor, name)?;
+        }
         let (status, html) = match result {
             Ok(body) if !joining && !req.post && path.starts_with("/api/") => {
                 let _ = reply(stream, 200, JSON, body.as_bytes());
@@ -199,7 +210,9 @@ impl Party {
         };
         let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?);
         let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
-        let _ = reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie);
+        if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
+            self.sessions.logout(actor)?;
+        }
         Ok(())
     }
 }

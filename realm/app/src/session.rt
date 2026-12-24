@@ -66,10 +66,15 @@ impl Sessions {
             .map_err(|_| "OPERATOR_UNAVAILABLE")
     }
 
-    pub fn admit(&mut self, body: &str, now: u64) -> Outcome<u32> {
+    pub fn invitee(&self, body: &str) -> Outcome<u32> {
         let value = body.strip_prefix("code=").ok_or(DENIED)?;
         if value.len() != 64 { return Err(DENIED); }
         let i = self.players.iter().position(|p| p.invite == value).ok_or(DENIED)?;
+        Ok(i as u32 + 1)
+    }
+
+    pub fn admit(&mut self, body: &str, now: u64) -> Outcome<u32> {
+        let i = (self.invitee(body)? - 1) as usize;
         let session = Session { cookie:random(32)?, csrf:random(32)?, issued:now };
         self.players[i] = Place { invite:random(32)?, session:Some(session) };
         Ok(i as u32 + 1)

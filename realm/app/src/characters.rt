@@ -30,9 +30,13 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 }
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
-    let data = save.read_character(name).map_err(|_| DOWN)?.ok_or("NOT_FOUND")?;
+    open_as(save, name, name, time)
+}
+
+pub fn open_as(save: &Store, key: &str, owner: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
+    let data = save.read_character(key).map_err(|_| DOWN)?.ok_or("NOT_FOUND")?;
     let g = Game::decode(&data, time).map_err(|_| DOWN)?;
-    if !g.origin.as_ref().is_some_and(|o| o.name == name) { return Err(DOWN); }
+    if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err(DOWN); }
     Ok((g, data))
 }
 
