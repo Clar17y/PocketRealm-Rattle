@@ -1,0 +1,305 @@
+#![dialect(Rust)]
+
+use super::{
+    Edge, SEND, ACCEPT, DECLINE, REMOVE, BLOCK, UNBLOCK, PENDING, ACCEPTED, BLOCKED,
+    address, admission, capacity, authority, block_effect, vacant, apply, visible, valid,
+};
+
+const T: u64 = 946_684_800_000;
+const END: u64 = 4_102_444_800_000;
+
+fn edge(id: u32, from: u32, to: u32, kind: u32) -> Edge {
+    Edge { id, from, to, kind, created: T, accepted: if kind == ACCEPTED { T } else { 0 } }
+}
+
+struct Game {
+    rows: Vec<Edge>,
+    rev: u32,
+}
+
+impl Game {
+    fn new() -> Self { Self { rows: Vec::new(), rev: 0 } }
+
+    fn play(&mut self, actor: u32, op: u32, arg: u32, now: u64) -> u32 {
+        let next = self.rev + 1;
+        let id = apply(&mut self.rows, 64, actor, op, arg, next, now).unwrap();
+        assert!(valid(&self.rows, 64, next, T, now));
+        self.rev = next;
+        id
+    }
+
+    fn refuse(&mut self, actor: u32, op: u32, arg: u32, code: &'static str) {
+        let before = self.rows.clone();
+        assert_eq!(apply(&mut self.rows, 64, actor, op, arg, self.rev + 1, END - 1), Err(code));
+        assert_eq!(self.rows, before);
+    }
+}
+
+#[test]
+fn precedence_and_roles() {
+    assert_eq!(address(2, 0, 0, false), 1);
+    assert_eq!(address(2, 3, 3, true), 9);
+    assert_eq!(address(2, 1, 0, true), 2);
+    assert_eq!(address(2, 1, 2, false), 0);
+    for (kind, expected) in [(BLOCKED, 3), (ACCEPTED, 4), (PENDING, 5), (0, 6)] {
+        assert_eq!(admission(kind, 20, 50, 50), expected);
+    }
+    assert_eq!(admission(0, 19, 50, 50), 7);
+    assert_eq!(admission(0, 19, 49, 50), 8);
+    assert_eq!(admission(0, 19, 49, 49), 0);
+    assert_eq!(capacity(50, 50), 7);
+    assert_eq!(capacity(49, 50), 8);
+    assert_eq!(capacity(49, 49), 0);
+    for kind in 1..=3 {
+        for op in 0..=7 {
+            assert!(!authority(op, kind, false, false));
+            assert_eq!(authority(op, kind, true, false),
+                matches!((op, kind), (DECLINE, PENDING) | (REMOVE, ACCEPTED) | (UNBLOCK, BLOCKED)));
+            assert_eq!(authority(op, kind, false, true),
+                matches!((op, kind), (ACCEPT, PENDING) | (DECLINE, PENDING) | (REMOVE, ACCEPTED)));
+        }
+        assert!(!vacant(kind, true, false));
+        assert!(vacant(kind, false, false));
+        assert_eq!(vacant(kind, false, true), kind == BLOCKED);
+        assert_eq!(block_effect(kind, true), if kind == BLOCKED { 1 } else { 2 });
+        assert_eq!(block_effect(kind, false), if kind == BLOCKED { 0 } else { 2 });
+    }
+}
+
+#[test]
+fn self_absent_and_bad_verb() {
+    let mut g = Game::new();
+    g.refuse(1, SEND, 1, "SELF_REQUEST");
+    g.refuse(1, BLOCK, 1, "SELF_BLOCK");
+    for absent in [0, 65, u32::MAX] {
+        for op in [SEND, BLOCK] {
+            g.refuse(1, op, absent, "NOT_FOUND");
+            g.refuse(absent, op, 1, "NOT_FOUND");
+        }
+        g.refuse(absent, ACCEPT, 1, "NOT_FOUND");
+        g.refuse(1, absent, 1, "INVALID_FORM");
+    }
+}
+
+#[test]
+fn receiver_only_then_either_participant_and_no_reuse() {
+    let mut g = Game::new();
+    assert_eq!(g.play(1, SEND, 2, T), 1);
+    assert_eq!(g.rows, vec![edge(1, 1, 2, PENDING)]);
+    g.refuse(2, SEND, 1, "ALREADY_PENDING");
+    g.refuse(1, SEND, 2, "ALREADY_PENDING");
+    g.refuse(1, ACCEPT, 1, "NOT_FOUND");
+    g.refuse(3, ACCEPT, 1, "NOT_FOUND");
+    g.refuse(3, DECLINE, 1, "NOT_FOUND");
+    g.refuse(2, REMOVE, 1, "NOT_FOUND");
+    assert_eq!(g.play(2, ACCEPT, 1, T + 1), 1);
+    assert_eq!(g.rows, vec![Edge { accepted: T + 1, ..edge(1, 1, 2, ACCEPTED) }]);
+    g.refuse(2, ACCEPT, 1, "NOT_FOUND");
+    g.refuse(1, DECLINE, 1, "NOT_FOUND");
+    g.refuse(3, REMOVE, 1, "NOT_FOUND");
+    g.refuse(2, SEND, 1, "ALREADY_FRIENDS");
+    assert_eq!(g.play(1, REMOVE, 1, T + 1), 1);
+    assert!(g.rows.is_empty());
+    for who in [1, 2] {
+        let id = g.play(1, SEND, 2, T + 1);
+        assert_eq!(id, g.rev);
+        g.refuse(2, ACCEPT, 1, "NOT_FOUND");
+        assert_eq!(g.play(who, DECLINE, id, T + 1), id);
+        assert!(g.rows.is_empty());
+    }
+    assert_eq!(g.play(2, SEND, 1, T + 2), 8);
+    assert_eq!(g.play(1, ACCEPT, 8, T + 2), 8);
+    assert_eq!(g.play(1, REMOVE, 8, T + 2), 8);
+    assert!(g.rows.is_empty());
+}
+
+#[test]
+fn block_replacement_repetition_and_direction() {
+    let mut g = Game::new();
+    assert!(!visible(&g.rows, 1, 1));
+    g.play(1, SEND, 2, T);
+    g.play(3, SEND, 4, T);
+    assert_eq!(g.play(2, BLOCK, 1, T), 3);
+    let keep = edge(2, 3, 4, PENDING);
+    assert_eq!(g.rows, vec![keep, edge(3, 2, 1, BLOCKED)]);
+    assert!(!visible(&g.rows, 1, 2));
+    assert!(visible(&g.rows, 2, 1));
+    assert!(visible(&g.rows, 3, 2));
+    g.refuse(2, ACCEPT, 1, "NOT_FOUND");
+    g.refuse(1, UNBLOCK, 3, "NOT_FOUND");
+    g.refuse(1, SEND, 2, "BLOCKED");
+    g.refuse(2, SEND, 1, "BLOCKED");
+    assert_eq!(g.play(1, BLOCK, 2, T), 4);
+    let both = vec![keep, edge(3, 2, 1, BLOCKED), edge(4, 1, 2, BLOCKED)];
+    assert_eq!(g.rows, both);
+    assert!(!visible(&g.rows, 2, 1));
+    assert_eq!(g.play(1, BLOCK, 2, T + 1), 4);
+    assert_eq!(g.play(2, BLOCK, 1, T + 2), 3);
+    assert_eq!(g.rows, both);
+    assert_eq!(g.play(2, UNBLOCK, 3, T + 2), 3);
+    assert!(visible(&g.rows, 1, 2));
+    assert!(!visible(&g.rows, 2, 1));
+    g.refuse(2, SEND, 1, "BLOCKED");
+    assert_eq!(g.play(1, UNBLOCK, 4, T + 2), 4);
+    assert_eq!(g.rows, vec![keep]);
+    assert_eq!(g.play(1, SEND, 2, T + 2), 9);
+    g.refuse(2, ACCEPT, 1, "NOT_FOUND");
+    g.play(2, ACCEPT, 9, T + 2);
+    assert_eq!(g.play(1, BLOCK, 2, T + 3), 11);
+    assert_eq!(g.rows, vec![keep, Edge { created: T + 3, ..edge(11, 1, 2, BLOCKED) }]);
+    g.refuse(1, REMOVE, 9, "NOT_FOUND");
+    g.play(1, UNBLOCK, 11, T + 3);
+    assert_eq!(g.rows, vec![keep]);
+}
+
+#[test]
+fn outgoing_limit_excludes_incoming_and_releases_slots() {
+    let mut g = Game::new();
+    for target in 2..=21 { g.play(1, SEND, target, T); }
+    g.refuse(1, SEND, 22, "MAX_PENDING");
+    g.refuse(1, SEND, 21, "ALREADY_PENDING");
+    let mut bad = g.rows.clone();
+    bad.push(edge(21, 1, 22, PENDING));
+    assert!(!valid(&bad, 64, 21, T, T));
+    // Final counts fit, but the 21st send preceded the first free slot.
+    bad[0] = edge(1, 1, 2, ACCEPTED);
+    assert!(!valid(&bad, 64, 22, T, T));
+    bad[20].id = 22;
+    assert!(valid(&bad, 64, 22, T, T));
+    bad[0].accepted = T + 1;
+    bad[20].created = T + 1;
+    assert!(valid(&bad, 64, 22, T, T + 1));
+    // Another sender's early acceptance cannot free a slot for player 1.
+    bad.insert(0, edge(1, 23, 24, ACCEPTED));
+    for row in &mut bad[1..] { row.id += 1; }
+    bad[21].created = T;
+    assert!(!valid(&bad, 64, 24, T, T + 1));
+    bad[21].created = T + 1;
+    assert!(valid(&bad, 64, 24, T, T + 1));
+    for sender in 22..=64 { g.play(sender, SEND, 1, T); }
+    g.refuse(1, SEND, 22, "ALREADY_PENDING");
+    g.play(1, DECLINE, 1, T);
+    g.play(1, SEND, 2, T);
+    g.play(3, ACCEPT, 2, T);
+    g.play(1, DECLINE, 21, T);
+    g.play(1, SEND, 22, T);
+    g.refuse(1, SEND, 3, "ALREADY_FRIENDS");
+}
+
+#[test]
+fn both_ends_rechecked_on_acceptance() {
+    let mut g = Game::new();
+    g.play(1, SEND, 2, T);
+    for target in 1..=2 {
+        for sender in 3..=52 {
+            let id = g.play(sender, SEND, target, T);
+            assert_eq!(g.play(target, ACCEPT, id, T), id);
+        }
+        g.refuse(target, SEND, 53, "MAX_FRIENDS");
+        g.refuse(53, SEND, target, "TARGET_MAX_FRIENDS");
+        g.refuse(target, SEND, 3, "ALREADY_FRIENDS");
+        g.refuse(2, ACCEPT, 1, if target == 1 { "TARGET_MAX_FRIENDS" } else { "MAX_FRIENDS" });
+        let mut bad = g.rows.clone();
+        bad.push(edge(g.rev + 1, target, 53, ACCEPTED));
+        assert!(!valid(&bad, 64, g.rev + 2, T, T));
+        for (from, to) in [(target, 53), (53, target)] {
+            let mut late = g.rows.clone();
+            late.push(Edge { created: T + 1, ..edge(g.rev + 1, from, to, PENDING) });
+            assert!(!valid(&late, 64, g.rev + 1, T, T + 1));
+        }
+    }
+    g.play(1, REMOVE, 2, T);
+    g.refuse(2, ACCEPT, 1, "MAX_FRIENDS");
+    g.play(2, REMOVE, 102, T);
+    assert_eq!(g.play(2, ACCEPT, 1, T), 1);
+    assert_eq!(g.rows[0], edge(1, 1, 2, ACCEPTED));
+}
+
+#[test]
+fn roster_clock_and_revision_extremes() {
+    for players in [0, 1, 65, u32::MAX] { assert!(!valid(&[], players, 0, T, T)); }
+    assert!(valid(&[], 2, 0, T, T));
+    assert!(valid(&[], 64, 0, END - 1, END - 1));
+    assert!(!valid(&[], 2, 0, T - 1, T - 1));
+    assert!(!valid(&[], 2, 0, END, END));
+    assert!(!valid(&[], 2, 0, T, T + 1));
+    assert!(!valid(&[], 2, 2, T + 1, T));
+    assert!(!valid(&[], 2, 2, T, END));
+    assert!(!valid(&[], 2, 1, T, T));
+    assert!(valid(&[], 2, 2, T, T));
+    assert!(valid(&[], 2, 3, T, T + 2));
+    let p = edge(1, 1, 2, PENDING);
+    assert!(valid(&[p], 2, 1, T, T));
+    assert!(!valid(&[p], 2, 0, T, T));
+    assert!(!valid(&[p], 2, 1, T, T + 1));
+    assert!(!valid(&[p], 2, 1, T + 1, T + 1));
+    assert!(!valid(&[p], 2, 2, T, T));
+    assert!(!valid(&[p], 2, 3, T, T));
+    assert!(valid(&[p], 3, 3, T, T));
+    assert!(valid(&[edge(2, 1, 2, BLOCKED)], 2, 2, T, T));
+    assert!(valid(&[edge(1, 1, 2, BLOCKED)], 2, u32::MAX, T, END - 1));
+    assert!(valid(&[edge(u32::MAX, 64, 1, PENDING)], 64, u32::MAX, T, T));
+}
+
+#[test]
+fn damaged_rows_and_conflicting_pairs() {
+    let p = edge(1, 1, 2, PENDING);
+    for bad in [
+        Edge { id: 0, ..p }, Edge { id: 2, ..p }, Edge { from: 0, ..p },
+        Edge { to: 0, ..p }, Edge { from: 3, ..p }, Edge { to: u32::MAX, ..p },
+        Edge { to: 1, ..p }, Edge { kind: 0, ..p }, Edge { kind: 4, ..p },
+        Edge { created: T + 1, ..p }, Edge { accepted: T, ..p },
+        Edge { kind: BLOCKED, accepted: T, ..p },
+    ] { assert!(!valid(&[bad], 2, 1, T, T)); }
+    assert!(!valid(&[p, edge(1, 2, 3, PENDING)], 3, 2, T, T));
+    assert!(!valid(&[edge(2, 2, 3, PENDING), p], 3, 2, T, T));
+    assert!(!valid(&[Edge { created: T + 1, ..p }, edge(2, 2, 3, PENDING)], 3, 2, T, T));
+    for first in 1..=3 {
+        for second in 1..=3 {
+            let a = edge(1, 1, 2, first);
+            let rev = 2 + (first == ACCEPTED) as u32 + (second == ACCEPTED) as u32;
+            assert!(!valid(&[a, edge(2, 1, 2, second)], 3, rev, T, T));
+            assert_eq!(valid(&[a, edge(2, 2, 1, second)], 3, rev, T, T),
+                first == BLOCKED && second == BLOCKED);
+        }
+    }
+}
+
+#[test]
+fn acceptance_needs_a_free_revision_in_its_time_window() {
+    let a = edge(1, 1, 2, ACCEPTED);
+    assert!(!valid(&[a], 3, 1, T, T));
+    assert!(!valid(&[a], 3, 2, T, T + 1));
+    assert!(!valid(&[Edge { accepted: 0, ..a }], 3, 2, T, T));
+    assert!(!valid(&[Edge { accepted: T + 1, ..a }], 3, 2, T, T));
+    assert!(!valid(&[Edge { created: T + 1, ..a }], 3, 2, T, T + 1));
+    assert!(!valid(&[Edge { id: 4, ..a }], 3, 4, T, T));
+    assert!(valid(&[Edge { id: 3, ..a }], 3, 4, T, T));
+    let b = edge(2, 2, 3, ACCEPTED);
+    let c = Edge { created: T + 1, ..edge(4, 3, 4, PENDING) };
+    // Slot 3 cannot hold both acceptances before the later creation.
+    assert!(!valid(&[a, b, c], 4, 5, T, T + 1));
+    assert!(valid(&[a, Edge { accepted: T + 1, ..b }, c], 4, 5, T, T + 1));
+    assert!(valid(&[Edge { accepted: T + 1, ..a }, b, c], 4, 5, T, T + 1));
+    assert!(valid(&[a, b, Edge { created: T, ..c }], 4, 5, T, T));
+    assert!(!valid(&[a, edge(2, 2, 3, ACCEPTED), edge(3, 1, 3, PENDING)], 3, 4, T, T));
+    assert!(valid(&[a, b, edge(3, 1, 3, PENDING)], 3, 5, T, T));
+}
+
+#[test]
+fn every_directed_block_and_no_extra_row() {
+    let mut rows = Vec::new();
+    for from in 1..=64 {
+        for to in 1..=64 {
+            if from != to { rows.push(edge(rows.len() as u32 + 1, from, to, BLOCKED)); }
+        }
+    }
+    assert_eq!(rows.len(), 4032);
+    assert!(valid(&rows, 64, 4032, T, T));
+    assert!(!visible(&rows, 64, 1));
+    assert_eq!(apply(&mut rows, 64, 64, BLOCK, 63, 4033, T + 1), Ok(4032));
+    assert!(valid(&rows, 64, 4033, T, T + 1));
+    assert_eq!(rows.len(), 4032);
+    rows.push(edge(4033, 1, 2, BLOCKED));
+    assert!(!valid(&rows, 64, 4033, T, T));
+}
