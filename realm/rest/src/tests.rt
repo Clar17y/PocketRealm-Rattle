@@ -3,12 +3,14 @@
 use super::{
     ACT_MANA, ACT_RECOVER, ACT_REST, ACT_STAMINA, CHAMPION_CAP, Change, FREE_CAP, MAX_ELAPSED_MS,
     MAX_HP, MAX_MANA, MAX_RECOVERY_COST, MAX_REQUEST_TURNS, MAX_STAMINA, MAX_STORED_TURNS, Player,
-    RECOVERY_EXIT_HP, View, act, charge, hp_info, view,
+    RECOVERY_EXIT_HP, View, act, charge, hp_info, mana_info, stamina_info, view,
 };
 
 fn base_player(now: u64) -> Player {
     Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -29,9 +31,9 @@ fn base_player(now: u64) -> Player {
 fn check_act_ok(player: &Player, now: u64, kind: u32, amount: u32) -> Change {
     let change = act(player, now, kind, amount).expect("expected action to succeed");
     let after = view(&change.player, now).expect("view after successful act must succeed");
-    assert!(after.hp <= MAX_HP);
-    assert!(after.stamina <= MAX_STAMINA);
-    assert!(after.mana <= MAX_MANA);
+    assert!(after.hp <= after.max_hp);
+    assert!(after.stamina <= after.max_stamina);
+    assert!(after.mana <= after.max_mana);
     change
 }
 
@@ -54,6 +56,7 @@ fn copy_clone_and_basic_view() {
         View {
             max_hp: MAX_HP,
             max_stamina: 103,
+            max_mana: MAX_MANA,
             turns: 1_000,
             cap: FREE_CAP,
             wait: Some((FREE_CAP - 1_000) * 1_000),
@@ -70,6 +73,8 @@ fn independent_pool_clocks_and_timestamp_granularity() {
     let now = t0 + 10_000;
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -121,6 +126,8 @@ fn combined_rest_passive_plus_active_and_coupled_max_cost() {
     // Mana: stored 48, elapsed 10_000 ms => +5 passive (5.15 -> 5) => current 53 (FULL! 0 turns)
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -160,6 +167,8 @@ fn combined_rest_partial_healing_and_one_pool_driving_cost() {
     let now = 1_700_000_100_000u64;
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -196,6 +205,8 @@ fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
     let now = 1_700_000_200_000u64;
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -246,6 +257,8 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     let now = 1_700_000_300_000u64;
     let full = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -269,6 +282,8 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
     // Pools stored below max, but passive regen fills all three by `now`.
     let passive_full = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -310,6 +325,8 @@ fn clock_bounds_and_reversals_on_every_timestamp() {
     let now = 50_000_000_000u64;
     let exact_max = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -378,6 +395,8 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     let now = 1_700_000_500_000u64;
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -421,6 +440,8 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
     // Spending 1 turn as champion when 1s pushes freshly to cap preserves uncapped carry = 10.
     let p_cap_carry = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -456,6 +477,8 @@ fn excess_grant_clamping_without_write_and_carry_on_spend() {
     // Free player holding 86_400 starter/lapsed turns above 64_800 cap.
     let granted = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -524,10 +547,21 @@ fn invalid_states_and_invalid_actions_refused_without_debit() {
         Player { hp: 0, recovery: MAX_RECOVERY_COST + 1, ..base },
         Player { stamina: MAX_STAMINA + 1, ..base },
         Player { mana: MAX_MANA + 1, ..base },
+        Player { ranged: 0, ..base },
+        Player { ranged: 101, ..base },
+        Player { magic: 0, ..base },
+        Player { magic: 101, ..base },
+        Player { ranged: 4, stamina: 107, ..base },
+        Player { magic: 2, mana: 57, ..base },
+        Player { melee: 100, ranged: 100, stamina: 302, ..base },
+        Player { magic: 100, mana: 351, ..base },
     ];
 
     for bad in invalid_players {
         assert_eq!(view(&bad, now), Err("INVALID_STATE"));
+        assert!(stamina_info(&bad, now).is_err());
+        assert!(mana_info(&bad, now).is_err());
+        assert_eq!(charge(&bad, now, 1), Err("INVALID_STATE"));
         assert_eq!(act(&bad, now, ACT_REST, 1), Err("INVALID_STATE"));
         assert_eq!(act(&bad, now, ACT_STAMINA, 1), Err("INVALID_STATE"));
         assert_eq!(act(&bad, now, ACT_MANA, 1), Err("INVALID_STATE"));
@@ -553,6 +587,8 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     // HP 115 -> missing 10 -> needs 4 turns.
     let p = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -587,6 +623,8 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
     // Recovery cost at exact Champion cap (95_040) succeeds; 95_041 and 95_042 fail with INSUFFICIENT_TURNS.
     let ko_cap = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -627,6 +665,8 @@ fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() 
     let now = 1_700_000_900_000u64;
     let ko = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -692,6 +732,8 @@ fn repeated_back_to_back_writes_and_reads_sequence() {
     let t0 = 1_700_001_000_000u64;
     let ko = Player {
         melee: 1,
+        ranged: 1,
+        magic: 1,
         vitality: 5,
         health_bonus: 0, expanded_gear: false,
         cleared_at_zero: false,
@@ -843,6 +885,73 @@ fn melee_changes_rest_cap_and_passive_clock_together() {
     ] {
         assert_eq!(view(&bad, now), Err("INVALID_STATE"));
     }
+}
+
+#[test]
+fn ranged_and_magic_gains_reuse_clocks_and_floor_each_pool_separately() {
+    let now = 1_700_000_000_000;
+    let p = Player {
+        melee: 2, ranged: 2, hp: MAX_HP, turns: 3,
+        stamina: 0, stamina_at: now - 962, mana: 0, mana_at: now - 1_887,
+        ..base_player(now)
+    };
+    let before = view(&p, now).unwrap();
+    assert_eq!((before.stamina, before.max_stamina, before.mana, before.max_mana), (0, 103, 0, 53));
+    let raised = Player { ranged: 3, magic: 2, ..p };
+    let under = Player { stamina_at: now - 961, mana_at: now - 1_886, ..raised };
+    let early = view(&under, now).unwrap();
+    assert_eq!((early.stamina, early.mana), (0, 0));
+    let s = stamina_info(&raised, now).unwrap();
+    let m = mana_info(&raised, now).unwrap();
+    assert_eq!((s.level, s.current, s.maximum), (2, 1, 106));
+    assert_eq!((m.level, m.current, m.maximum), (2, 1, 56));
+    assert_eq!(charge(&raised, now, 1).unwrap().player, Player { turns: 2, ..raised });
+
+    // Floor after multiplying by three turns, then add the one passive point.
+    let rested = check_act_ok(&raised, now, ACT_REST, 3);
+    assert_eq!(rested.spent, 3);
+    assert_eq!(rested.player, Player {
+        turns: 0, stamina: 17, stamina_at: now, mana: 11, mana_at: now, ..raised
+    });
+    let old_full = Player { stamina: 103, mana: 53, ..raised };
+    let paid = check_act_ok(&old_full, now, ACT_MANA, 3);
+    assert_eq!(paid.player, Player { turns: 2, mana: 56, mana_at: now, ..old_full });
+    assert_eq!(act(&paid.player, now, ACT_MANA, 1), Err("RESOURCE_FULL"));
+}
+
+#[test]
+fn maximum_skills_cap_passive_and_paid_rest_and_preserve_knockout_clocks() {
+    let now = 1_700_000_000_000;
+    let p = Player {
+        melee: 100, ranged: 100, magic: 100, hp: MAX_HP, turns: 16,
+        stamina: 0, stamina_at: now - 1_000, mana: 0, mana_at: now - 1_000,
+        ..base_player(now)
+    };
+    let s = stamina_info(&p, now).unwrap();
+    let m = mana_info(&p, now).unwrap();
+    assert_eq!((s.level, s.current, s.maximum), (67, 2, 301));
+    assert_eq!((m.level, m.current, m.maximum), (100, 2, 350));
+    let capped = view(&p, now + MAX_ELAPSED_MS - 1_000).unwrap();
+    assert_eq!((capped.stamina, capped.mana), (301, 350));
+    // Stamina needs 12 turns, mana needs 16. Only the larger cost is charged.
+    let short = Player { turns: 15, ..p };
+    assert_eq!(act(&short, now, ACT_REST, 16), Err("INSUFFICIENT_TURNS"));
+    let partial = check_act_ok(&short, now, ACT_REST, 15);
+    assert_eq!((partial.spent, partial.player.stamina, partial.player.mana), (15, 301, 347));
+    let full = check_act_ok(&p, now, ACT_REST, MAX_REQUEST_TURNS);
+    assert_eq!(full.spent, 16);
+    assert_eq!(full.player, Player {
+        turns: 0, stamina: 301, stamina_at: now, mana: 350, mana_at: now, ..p
+    });
+    assert_eq!(act(&full.player, now, ACT_REST, 1), Err("FULLY_RESTED"));
+
+    let ko = Player { hp: 0, recovery: 125, turns: 137, ..p };
+    assert_eq!(act(&ko, now, ACT_REST, 1), Err("IS_RECOVERING"));
+    let paid = check_act_ok(&ko, now, ACT_STAMINA, 12);
+    assert_eq!(paid.player, Player { turns: 125, stamina: 301, stamina_at: now, ..ko });
+    let recovered = check_act_ok(&paid.player, now, ACT_RECOVER, 0);
+    assert_eq!(recovered.player, Player { turns: 0, hp: 31, recovery: 0, ..paid.player });
+    assert_eq!(view(&recovered.player, now).unwrap().mana, 2);
 }
 
 #[test]

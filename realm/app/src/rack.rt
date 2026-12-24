@@ -19,13 +19,16 @@ pub fn empty() -> Rack {
     Rack { next: 1, items: Vec::new() }
 }
 
-// Only the world relics have a source for these instances. A catalog
-// entry by itself cannot justify a saved item. The suffix is one-based.
+// Only actual world drops and the three training weapons have a source.
+// The suffix is one-based.
 pub fn identity(id: u32) -> Option<(u32, u32)> {
     if id <= BASE || id >= BASE + (LIMIT - 1) * STRIDE { return None; }
     let suffix = (id - BASE) % STRIDE;
-    if suffix <= 20 || suffix > relics::PIECE_COUNT * 5 { return None; }
-    Some(((suffix - 1) / 5 + 1, (suffix - 1) % 5 + 1))
+    if suffix <= 20 { return None; }
+    let kind = (suffix - 1) / 5 + 1;
+    let rarity = (suffix - 1) % 5 + 1;
+    if kind > relics::PIECE_COUNT && !(styles::starter(kind) && rarity == 1) { return None; }
+    Some((kind, rarity))
 }
 
 fn checked_serial(item: &Item, next: u32) -> Outcome<u32> {
@@ -42,7 +45,7 @@ fn checked_serial(item: &Item, next: u32) -> Outcome<u32> {
 
 pub fn levels(g: &Game) -> outfit::Levels {
     outfit::Levels {
-        character: field::level(g.field.character_xp), melee: g.hero.melee, ranged: 1, magic: 1,
+        character: field::level(g.field.character_xp), melee: g.hero.melee, ranged: g.hero.ranged, magic: g.hero.magic,
     }
 }
 
@@ -104,7 +107,7 @@ impl Rack {
 pub fn validate(g: &Game) -> Outcome<()> {
     let q = &g.rack;
     if q.next == 0 || q.next > LIMIT || q.items.len() >= q.next as usize
-        || (q.next > 1 && g.world.is_none())
+        || (q.next > 1 && g.world.is_none() && g.practice.is_none())
     { return Err(BAD_SAVE); }
     let mut occupied = [false; 12];
     if let Some(old) = &g.gear {
@@ -113,12 +116,17 @@ pub fn validate(g: &Game) -> Outcome<()> {
         }
     }
     let mut last = 0;
+    let mut training = false;
     for item in &q.items {
         let serial = checked_serial(item, q.next)?;
         if serial <= last { return Err(BAD_SAVE); }
         last = serial;
-        // A counter only becomes an instance on a successful first
-        // equip. Levels cannot fall after a later removal or breakage.
+        if styles::starter(item.kind) {
+            if training || g.practice.is_none() { return Err(BAD_SAVE); }
+            training = true;
+        } else if g.world.is_none() { return Err(BAD_SAVE); }
+        // All dropped pieces first receive an ID on a successful equip.
+        // All three training weapons require level one.
         let slot = wardrobe::slot(item.kind);
         outfit::eligible(item.kind, slot, levels(g), true, 1).map_err(|_| BAD_SAVE)?;
         if item.worn {
@@ -149,19 +157,30 @@ pub fn consume(g: &mut Game, key: u32) -> Outcome<()> {
     Ok(())
 }
 
+fn create(rack: &mut Rack, kind: u32, rarity: u32, maximum: u32) -> Outcome<u32> {
+    let serial = rack.next;
+    if serial == 0 || serial >= LIMIT { return Err("CAMPAIGN_LIMIT"); }
+    let id = BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity;
+    rack.next += 1;
+    rack.items.push(Item {
+        id, kind, rarity, current:maximum*100, maximum, worn:false, copies:1,
+    });
+    Ok(id)
+}
+
+pub fn grant(g: &mut Game, kind: u32, rarity: u32) -> Outcome<u32> {
+    if !styles::starter(kind) || rarity != 1 { return Err("INVALID_STYLE"); }
+    let item = wardrobe::piece(kind).ok_or("INVALID_STATE")?;
+    create(&mut g.rack, kind, rarity, item.durability)
+}
+
 pub fn put_on(g: &mut Game, key: u32) -> Outcome<Receipt> {
     let index = if goods::extra(key) {
         let (kind, rarity, maximum) = counted(g, key)?;
         outfit::eligible(kind, wardrobe::slot(kind), levels(g), true, 1)?;
-        let serial = g.rack.next;
-        if serial == 0 || serial >= LIMIT { return Err("CAMPAIGN_LIMIT"); }
-        let id = BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity;
-        consume(g, key)?;
-        g.rack.next += 1;
         let index = g.rack.items.len();
-        g.rack.items.push(Item {
-            id, kind, rarity, current: maximum * 100, maximum, worn: false, copies: 1,
-        });
+        create(&mut g.rack, kind, rarity, maximum)?;
+        consume(g, key)?;
         index
     } else {
         let index = g.rack.position(key)?;
@@ -211,7 +230,7 @@ mod tests {
         g.journey = Some(Journey {
             progress:100, exits:0, next_id:3, gear, nodes:Vec::new(), sites:Vec::new(),
             last:Report {
-                stats:attributes::starter(), mask:0, worn:[0;12], at:NOW, offered:100, spent:100, tier:1,
+                stats:attributes::starter(), mask:0, worn:[0;12], form:styles::PLAIN, level:0, at:NOW, offered:100, spent:100, tier:1,
                 before:0, prior_exits:0, skill_xp:0, character_xp:0, lost:0, start_hp:125,
                 end_hp:125, drops:[0; 12], events:Vec::new(),
             },

@@ -239,6 +239,15 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "styles": (("starter", "kind >= 41", "41 <= kind"), {
+        "claim-over-owned": ("claim", "style > 2 || owned", "style > 2", "exact absent"),
+        "omit-staff": ("claim", "style > 2", "style >= 2", "exact grant"),
+        "bow-as-sword": ("claim", "41 + style", "41 + (style / 2) * 2", "exact grant"),
+        "staff-not-starter": ("starter", "kind <= 43", "kind < 43", "exact"),
+        "empty-room-highest": ("scaling", "room && weapon >= 3", "room && weapon > 3", "fallback"),
+        "empty-hunt-melee": ("scaling", "room && weapon >= 3", "weapon >= 3", "direct"),
+        "swap-ranged-magic": ("scaling", "melee, ranged, magic", "melee, magic, ranged", "direct"),
+    }),
     "outfit": (("gate", "current < required", "required > current"), {
         "deny-equal-level": ("gate", "current < required", "current <= required", "priority allowed"),
         "permit-unowned": ("gate", "if !owned", "if !owned && fits", "priority"),
@@ -268,6 +277,7 @@ WORLD_CONTROLS = {
         "wrong-total": ("rarity", "d + fp(1)", "d + fp(2)", "exact"),
     }),
     "arena": (("outcome", "alive == 0", "0 == alive"), {
+        "charge-mana-on-light": ("recover_pools", "recover(1, mana", "recover(guard, mana", "magic"),
         "mini-reward": ("promote", "promoted(base.xp, 200, 1)", "promoted(base.xp, 140, 1)", "mini_xp"),
         "mini-health": ("promote", "promoted(base.hp, 240, 1)", "promoted(base.hp, 160, 1)", "mini_hp"),
         "wither-magic": ("withered", "magic: armour.magic", "magic: armour.magic.saturating_sub(loss)", "magic"),
@@ -304,6 +314,7 @@ WORLD_CONTROLS = {
         "wrong-last-room": ("room", "else { 4 }", "else { 3 }", "fourth"),
     }),
     "frontier": (("heal", "amount == 0", "0 == amount"), {
+        "spell-uses-armour": ("outgoing", "{ f.foe_magic_defence }", "{ player.armour }", "magic"),
         "uncapped-heal": ("heal", "hp.saturating_add(amount).min(cap)", "hp.saturating_add(amount)", "capped"),
         "wrong-channel": ("channel", "fp(6) / fp(10)", "fp(5) / fp(10)", "exact"),
         "ignore-curse": ("incoming", "mob.armour.saturating_sub(active.curse)", "mob.armour", "physical"),
@@ -325,7 +336,7 @@ def check_world():
                      for field in changes[name][3].split()]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"deny-equal-level", "permit-unowned",
+            no_example = {"charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",

@@ -1,9 +1,10 @@
-//! One default melee fight against a filtered roster key. Selection, wear,
+//! One Light Attack fight against a filtered roster key. Selection, wear,
 //! rewards and any flee decision belong to the caller. A boss key exercises
 //! its numerical template only and grants no access to a boss encounter.
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
+use outfit::Levels;
 use wilds::{Fight, Round, draw, next, promoted, roll};
 
 ghost { use Rattle.wilds.specs as W };
@@ -167,6 +168,8 @@ struct Attack {
 struct Encounter {
     player: Attack,
     mob: Attack,
+    magical: u32,
+    foe_magic_defence: u32,
     accuracy: u32,
     avoid: u32,
     mob_accuracy: u32,
@@ -177,6 +180,7 @@ struct Encounter {
     first: u32,
     pattern: Rotation,
     max_stamina: u32,
+    max_mana: u32,
     stamina_regen: F,
     mana_regen: F,
 }
@@ -205,6 +209,10 @@ fn avoidance(dodge: u32, evasion: u32, loss: u32) -> u32
 #[total]
 fn outgoing(f: &Encounter, active: Effect, applied: Effect) -> Attack
     ensures range { (1 ≤ result.low) × (result.low ≤ result.high) }
+    ensures magic { f.now.magical ≡ 1 → result.armour ≡ f.now.foe_magic_defence }
+    ensures physical {
+        f.now.magical ≡ 0 → result.armour ≡ min 4294967295 (f.now.player.armour + active.defence)
+    }
     ensures chance_bonus { result.crit_chance ≡ f.now.player.crit_chance }
     ensures damage_bonus { result.crit_damage ≡ f.now.player.crit_damage }
 {
@@ -214,7 +222,9 @@ fn outgoing(f: &Encounter, active: Effect, applied: Effect) -> Attack
     let blind = active.blind.saturating_add(fresh.blind);
     player.low = player.low.saturating_sub(weak).max(1);
     player.high = player.high.saturating_sub(weak).max(player.low);
-    player.armour = player.armour.saturating_add(active.defence);
+    // Royal Guard and similar buffs affect physical defence only.
+    player.armour = if f.magical == 1 { f.foe_magic_defence }
+        else { player.armour.saturating_add(active.defence) };
     if blind > 0 || active.evasion > 0 {
         player.chance = wilds::chance(f.accuracy.saturating_sub(blind), f.avoid.saturating_add(active.evasion));
     }
@@ -350,7 +360,17 @@ fn landed(damage: u32) -> u32
     if damage == 0 { 0 } else { 1 }
 }
 
-// Share the wilds pool specification, including the empty suffix at timeout.
+// State the level-one specialization at the point that produces the
+// round input, so both recursive replay specifications see the same pool.
+#[total]
+fn mana_ready(turn: u32, pool: F, regen: F, cap: u32) -> F
+    ensures exact { result ≡ W.ready turn pool regen cap }
+    ensures starter { cap ≡ 53 → result ≡ W.ready turn pool regen 53 }
+{
+    ready(turn, pool, regen, cap)
+}
+
+// Level-one magic also retains the original wilds replay obligation.
 // The second actor still pays the resolved cost on a lethal first strike.
 #[total]
 fn run(
@@ -365,8 +385,12 @@ fn run(
     ensures mob_hits { result.6 ≤ result.0 }
     ensures preserved { length out.new ≡ length out.old }
     ensures pools {
-        (result.3, result.4) ≡ W.pools result.0 (length out.old) stamina mana
+        f.now.max_mana ≡ 53 → (result.3, result.4) ≡ W.pools result.0 (length out.old) stamina mana
             f.now.stamina_regen f.now.mana_regen f.now.max_stamina
+    }
+    ensures dynamic_pools {
+        (result.3, result.4) ≡ specs.pools result.0 (length out.old) stamina mana
+            f.now.stamina_regen f.now.mana_regen f.now.max_stamina f.now.max_mana
     }
 {
     let turn = 101 - out.len() as u32;
@@ -374,7 +398,7 @@ fn run(
         [] => (0, 0, seed, stamina, mana, 0, 0),
         [row, rest @ ..] => {
             let (defend, energy) = debit(ready(turn, stamina, f.stamina_regen, f.max_stamina));
-            let magic = ready(turn, mana, f.mana_regen, 53);
+            let magic = mana_ready(turn, mana, f.mana_regen, f.max_mana);
             let cast = action(&f.pattern, turn);
             let (player, mob, target, word, used) = exchange(f, active, cast, hp, enemy, defend, seed);
             let remaining = hp.saturating_sub(mob);
@@ -438,7 +462,7 @@ fn combat(
 ) -> Result<(Fight, F, F), &'static str> {
     let species = encounter(mob, prefix, elite)?;
     let hero = attributes::combat(s, hp, level, mask)?;
-    resolve(hero, species, prefix, elite, stamina, mana, level, enemy, seed)
+    melee(hero, species, prefix, elite, stamina, mana, level, enemy, seed)
 }
 
 fn encounter(mob: u32, prefix: u32, elite: u32) -> Result<roster::Mob, &'static str> {
@@ -451,7 +475,7 @@ pub fn armed(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, level: u32, enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
     let species = encounter(mob, prefix, 0)?;
-    let (fight, _, _) = resolve(p, species, prefix, 0, fp(stamina), fp(mana), level, enemy, seed)?;
+    let (fight, _, _) = melee(p, species, prefix, 0, fp(stamina), fp(mana), level, enemy, seed)?;
     Ok(fight)
 }
 
@@ -461,27 +485,62 @@ pub fn armed_ambush(
     level: u32, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
     let species = encounter(mob, prefix, elite)?;
-    resolve(p, species, prefix, elite, stamina, mana, level, 0, seed)
+    melee(p, species, prefix, elite, stamina, mana, level, 0, seed)
+}
+
+fn melee(
+    hero: damage::Player, species: roster::Mob, prefix: u32, elite: u32, stamina: F, mana: F,
+    level: u32, enemy: u32, seed: u32,
+) -> Result<(Fight, F, F), &'static str> {
+    if hero.skill != 0 { return Err("invalid combat stats"); }
+    let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
+    resolve(hero, species, prefix, elite, stamina, mana, levels, enemy, seed)
+}
+
+/// Hunt with the caller's weapon-scaled Light Attack and optional returning enemy.
+pub fn styled(
+    p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
+    enemy: u32, seed: u32,
+) -> Result<Fight, &'static str> {
+    let species = encounter(mob, prefix, 0)?;
+    if p.cap > 652 { return Err("invalid combat stats"); }
+    let (fight, _, _) = resolve(p, species, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed)?;
+    Ok(fight)
+}
+
+/// Fresh ambush. Preserve the exact returned pools between encounters.
+pub fn styled_ambush(
+    p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    levels: Levels, seed: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    let species = encounter(mob, prefix, elite)?;
+    if p.cap > 652 { return Err("invalid combat stats"); }
+    resolve(p, species, prefix, elite, stamina, mana, levels, 0, seed)
 }
 
 fn resolve(
     hero: damage::Player, species: roster::Mob, prefix: u32, elite: u32, stamina: F, mana: F,
-    level: u32, enemy: u32, seed: u32,
+    levels: Levels, enemy: u32, seed: u32,
 ) -> Result<(Fight, F, F), &'static str> {
     let mob = species.id;
     let hp = hero.hp;
-    if hp == 0 || hp > hero.cap || hero.skill != 0 || hero.magical != 0 || hero.low > hero.high {
+    let magical = if hero.skill == 2 { 1 } else { 0 };
+    if hp == 0 || hp > hero.cap || hero.skill > 2 || hero.magical != magical || hero.low > hero.high {
         return Err("invalid combat stats");
     }
     if hero.evasion > 99 || hero.dodge > u32::MAX - hero.evasion { return Err("invalid combat stats"); }
     // Persisted HP may come from another prefix or an elite. The largest
     // world template has 140 HP before the 2x prefix and 1.6x promotion.
     let limit = if mob <= 10 { 160 } else { 448 };
-    if valid_pool(mana, 53) == 0 || enemy > limit { return Err("invalid combat stats"); }
-    if level == 0 || level > 100 { return Err("invalid combat stats"); }
-    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
+    if enemy > limit || levels.melee == 0 || levels.melee > 100 || levels.ranged == 0
+        || levels.ranged > 100 || levels.magic == 0 || levels.magic > 100
+    {
+        return Err("invalid combat stats");
+    }
+    let magic = resources::read_pool(2, levels.magic, 0, 0, 0, 0, 0, 0);
+    if valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
+    let energy = resources::read_pool(1, levels.melee, levels.ranged, 1, 0, 0, 0, 0);
     if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
-    let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let foe = stats(species, prefix, elite);
     let target = if enemy == 0 { foe.hp } else { enemy };
     let a = next(seed);
@@ -501,8 +560,8 @@ fn resolve(
         },
         accuracy: hero.accuracy, avoid: foe.evasion, maximum: foe.hp, first,
         mob_accuracy: foe.accuracy, dodge: hero.dodge, evasion: hero.evasion,
-        magic_defence: hero.magic_defence,
-        pattern: rotation(mob, prefix), max_stamina: energy.maximum,
+        magical, foe_magic_defence: foe.magic_defence, magic_defence: hero.magic_defence,
+        pattern: rotation(mob, prefix), max_stamina: energy.maximum, max_mana: magic.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };
     let empty = Round {

@@ -257,6 +257,36 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .piece .abandon summary {color:#ffb598}
 .piece details p {margin-top:0}
 .piece:target,.templates article:target {outline:2px solid var(--accent); outline-offset:3px; scroll-margin-top:16px}
+.starter-link {
+  display:flex; align-items:center; gap:14px; margin:16px 0; padding:12px 16px;
+  border:1px solid #916e39; border-radius:10px; text-decoration:none;
+  background:linear-gradient(105deg,#392b18,#211e18 76%);
+}
+.starter-link img {width:48px; height:48px; image-rendering:pixelated}
+.starter-link strong {display:block; color:var(--ink); font:600 1.18rem/1.3 Georgia,serif}
+.starter-link:hover,.starter-set .piece:focus-within {border-color:var(--accent)}
+.starter-link:hover strong {color:#ffda89}
+.starter-set {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-bottom:16px}
+.starter-set .piece {
+  --glow:#624425;
+  display:flex; flex-direction:column; align-items:center; text-align:center;
+  background:radial-gradient(ellipse 85% 160px at 50% 62px,var(--glow),transparent),var(--panel);
+}
+.starter-set .piece:nth-child(2) {--glow:#314d37}
+.starter-set .piece:nth-child(3) {--glow:#403556}
+.starter-set img {width:96px; height:96px; object-fit:contain; image-rendering:pixelated; margin:4px auto 16px}
+.starter-set h2 {margin-top:8px; text-wrap:balance}
+.starter-set form {margin-top:auto; width:100%}
+.starter-set button {padding-inline:8px}
+@media(max-width:640px), (min-width:761px) and (max-width:1050px) {
+  .starter-set {grid-template-columns:minmax(0,1fr)}
+  .starter-set .piece {
+    display:grid; grid-template-columns:24% minmax(0,1fr); column-gap:14px; text-align:left;
+    background:radial-gradient(ellipse 42% 130px at 14% 35%,var(--glow),transparent),var(--panel);
+  }
+  .starter-set img {grid-row:1/5; width:100%; height:auto; max-width:96px; margin:auto}
+  .starter-set form {grid-column:1/-1}
+}
 .vacancies,.slot-index {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:8px; margin-top:14px}
 .vacancies .empty {padding:6px 10px; gap:0 6px; font-size:.85rem}
 .vacancies a {display:inline-block; padding:8px 0}

@@ -100,7 +100,7 @@ def verify_equipment(response, plan):
     check("unexpected receipt", 'role="status"' in page, False)
     check("revision", re.findall(r"\bSave (\d+)\b", page), [str(plan.rev)])
     attack = 103 if worn and not amulet else 100
-    for phrase in ("<h1>Equipment</h1>", "<b>125 / 125 HP</b> · 202 / 202 stamina · 64,000 turns · 119 gold",
+    for phrase in ("<h1>Equipment</h1>", "<b>125 / 125 HP</b> · 202 / 202 stamina · 53 / 53 mana · 64,000 turns · 119 gold",
                    f"<b>{23 if worn else 24} / 24 slots used</b>", f"Attack <b>{attack}</b>",
                    "Accuracy <b>50</b>", f"Base damage <b>21–{5+attack//2}</b>", "HP bonus <b>+0</b>"):
         check(phrase, page.count(phrase), 1)

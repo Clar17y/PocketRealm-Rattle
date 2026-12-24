@@ -24,7 +24,7 @@ AMULET = 1_000_001_121
 def equipment(p, receipt=True):
     """Relevant fragments of page.rt, including all available neck controls."""
     parts = [f"<span>Save {p.rev}</span><h1>Equipment</h1>",
-             "<b>125 / 125 HP</b> · 202 / 202 stamina · 64,000 turns · 119 gold",
+             "<b>125 / 125 HP</b> · 202 / 202 stamina · 53 / 53 mana · 64,000 turns · 119 gold",
              "Accuracy <b>50</b> HP bonus <b>+0</b>"]
     if p.worn and p.worn != AMULET:
         parts.append("Attack <b>103</b> Base damage <b>21–56</b> Critical chance <b>+1%</b>")

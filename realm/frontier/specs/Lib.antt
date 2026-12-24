@@ -1,6 +1,6 @@
-from Prim.Native.Nat use ℕ, min, ◌+◌
+from Prim.Native.Nat use ℕ, zero, suc, min, ◌+◌, ◌-◌
 from RattleIeee.Arithmetic use mul, div
-from RattleIeee.Float use binary64
+from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 use Rattle.wilds.specs as W
 
@@ -12,3 +12,12 @@ channel raw =
 
 abbrev pub heal : ℕ → ℕ → ℕ → ℕ
 heal hp amount cap = min cap (hp + amount)
+
+-- Replay exact carried pools, including an empty suffix at the round limit.
+abbrev pub pools : ℕ → ℕ → Float → Float → Float → Float → ℕ → ℕ → Float × Float
+pools zero _ stamina mana _ _ _ _ = (stamina, mana)
+pools (suc n) space stamina mana energy_regen magic_regen energy_cap magic_cap =
+    let turn = 101 - space in
+    let energy = W.debit (W.ready turn stamina energy_regen energy_cap) in
+    let magic = W.ready turn mana magic_regen magic_cap in
+    pools n (space - 1) energy magic energy_regen magic_regen energy_cap magic_cap

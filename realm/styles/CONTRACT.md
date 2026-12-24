@@ -1,0 +1,19 @@
+# Kessa’s weapons and three combat skills
+
+Bring the [starter weapon action](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/player.ts#L284-L331), the [main-hand lookup](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/combatStatsService.ts), [per-action scaling](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/damageCalculator.ts), [resource preparation and XP](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/combatOrchestrationService.ts) and the [default action](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/combatActionDefinitions.ts) to the same local adventurer.
+
+## Claim and equip
+
+Offer Kessa Ironweld’s Training Sword, Bow or Staff. The original route checks whether the player currently owns any of the three, even if broken or stashed. It does not consult tutorial progress. Existing local adventurers can claim through this route. A successful claim creates one common item with 70 durability and zero sale price. It does not equip the weapon, modify a skill or charge turns. The original claim has no capacity check. Preserve the resulting over-capacity behavior. Distinguish a repeated request, a current owner and a later claim after ownership ends. Preserve existing item IDs, wear, stash, deduplication and pending awards. No catalog entry by itself grants an item.
+
+## Combat
+
+Keep the local default Light Attack and the original fallback behavior. Determine the main-hand skill from the equipped template even when broken. Broken gear supplies no bonuses. An unarmed weapon-scaled attack uses the highest current combat skill, with ties ordered Melee, Ranged, Magic. Preserve the distinction between the skill used to prepare a fight and the skill that scales an action. Select the matching power, attribute and accuracy, honor the original damage type, costs, random draws, initiative, armor and effects. A staff does not convert a stamina cost into a mana cost.
+
+Maintain distinct Melee, Ranged and Magic skills with their own XP, rolling windows and talent points. Start absent skills at level one, zero XP. Use the pinned damage and half-resource contributions and fallback to decide who receives combat XP. In this default rotation there is a single offensive action and no mixed attack template. Respect caps, defeat, draws, partial kills, a win at zero HP, multi-opponent battles, an ambush interrupted by a knockout and subsequent recovery. All direct hunts, ambushes, travel, exploration, rooms and recorded results must agree on the same preparation rules. Keep the old resource clocks across gear changes. Use the actual stamina and mana maxima and rates on reads, spending, combat and rest.
+
+## Saves and evidence
+
+Keep character allocation, skill balances and gear distinct. Do not grant another five points to older characters. Snapshot the inputs needed to replay a hunt, journey or room after changing style, breaking a weapon or leveling up. Reject malformed, stale or unaffordable actions without altering stored state. Preserve existing campaign formats on read and leave the player’s save alone during tests.
+
+Compare the three styles with the pinned original helpers, including unarmed ties, broken weapons, exact rolls near a threshold, all eight formerly skill-locked cache weapons, higher-level eligibility, healing and skill advancement. Exercise the controls through the game, including simultaneous claims, lost replies, restart and retirement of a weapon. Identify all unproved boundaries. New character creation and other tutorial steps, player-edited rotations, unlockable actions and nonstarter crafting are separate milestones.

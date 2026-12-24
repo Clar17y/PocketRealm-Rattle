@@ -32,3 +32,4 @@ measure_campaign atlas world_bench
 measure_campaign vault vault_bench
 measure_campaign attributes attribute_bench
 measure_campaign outfit outfit_bench
+measure_campaign styles styles_bench

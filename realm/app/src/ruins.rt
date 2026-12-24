@@ -16,6 +16,7 @@ pub struct History {
 pub struct Attempt {
     pub stats: attributes::Stats,
     pub worn: crate::attire::Worn,
+    pub form: styles::Form,
     pub at: u64,
     pub id: u32,
     pub zone: u32,
@@ -52,7 +53,7 @@ fn unlock(known: u64, code: u32) -> u64 {
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
         crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level,
-            self.seed, &self.party, self.mask, &self.worn).map_err(|_| "INVALID_STATE")
+            self.seed, &self.party, self.mask, &self.worn, self.form).map_err(|_| "INVALID_STATE")
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<vault::Chest> {
@@ -81,7 +82,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     if plan.count == 0 { return Err("SITE_DECAYED"); }
     let mut awards = cargo::Awards::new(g, now);
     let mut b = Attempt {
-        stats:g.stats, worn:crate::rack::worn(g), at:now, id, zone:den.zone, family:den.family, room:plan.room,
+        stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:now, id, zone:den.zone, family:den.family, room:plan.room,
         total:den.slots.last().ok_or("INVALID_STATE")?.room,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
         seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
@@ -100,7 +101,8 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let mut recipes = b.known;
     if f.cleared == 1 {
         let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-        (b.skill_xp, b.character_xp) = hunt::experience(&mut g.field, h, now, f.xp)?;
+        (b.skill_xp, b.character_xp) = crate::discipline::award(&mut g.field, h, &mut g.practice, now, f.xp,
+            styles::chosen(b.level, b.form, b.mask, &b.worn, true)?)?;
         g.hero.melee = field::level(h.melee.xp);
         if status.killed & plan.live == plan.live {
             b.complete = 1;
@@ -146,7 +148,7 @@ impl History {
             b.minis, b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn)
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form)
         -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let latest = word()?;
@@ -167,7 +169,7 @@ impl History {
         if at < 946_684_800_000 { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
         let mut b = Attempt {
-            stats, worn, at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
+            stats, worn, form, at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
             room:as_u32(word()?)?, total:as_u32(word()?)?, hp:as_u32(word()?)?,
             stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
             mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,
@@ -262,7 +264,6 @@ pub fn validate(g: &Game) -> Outcome<()> {
     if (r.latest && b.at < local) || (!r.latest && local < b.at)
         || b.id < 3 || b.id >= w.next_id || !atlas::known(w.pos.known, b.zone)
         || w.spots.iter().any(|s| s.id == b.id) || b.character_xp > g.field.character_xp
-        || b.skill_xp > g.hunt.as_ref().ok_or(BAD_SAVE)?.melee.xp
     { return Err(BAD_SAVE); }
     let f = b.battle().map_err(|_| BAD_SAVE)?;
     if b.complete != (f.cleared == 1 && b.room == b.total) as u32

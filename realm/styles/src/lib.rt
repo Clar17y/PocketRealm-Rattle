@@ -1,0 +1,123 @@
+//! The template of a broken weapon still selects a skill. Its numeric
+//! bonuses are absent from the ordered set of working gear.
+use outfit::Levels;
+
+ghost { use Rattle.damage.specs as D };
+
+#[cfg(test)]
+mod tests;
+
+/// Additional historical inputs. Melee and active gear remain in the
+/// earlier fields. Nonzero broken identifies an inactive main hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Form {
+    pub ranged: u32,
+    pub magic: u32,
+    pub broken: u32,
+}
+
+pub const PLAIN: Form = Form { ranged:1, magic:1, broken:0 };
+
+#[total]
+pub fn starter(kind: u32) -> bool
+    ensures exact { result ≡ true ↔ ((41 ≤ kind) × (kind ≤ 43)) }
+{
+    kind >= 41 && kind <= 43
+}
+
+/// The route tests ownership, including stowed and broken items.
+#[total]
+pub fn claim(style: u32, owned: bool) -> u32
+    ensures exact { result ≡ specs.claim style owned }
+    ensures absent { owned ≡ true → result ≡ 0 }
+    ensures outside { 2 < style → result ≡ 0 }
+    ensures grant { (owned ≡ false) × (style ≤ 2) → result ≡ 41 + style }
+    ensures template { 0 < result → (41 ≤ result) × (result ≤ 43) }
+{
+    if style > 2 || owned { 0 } else { 41 + style }
+}
+
+#[total]
+pub fn levels(melee: u32, form: Form) -> Levels {
+    Levels { character:100, melee, ranged:form.ranged, magic:form.magic }
+}
+
+#[total]
+pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str> {
+    if mask > 15 { return Err("INVALID_SLOT"); }
+    let tool = worn[0];
+    let mace = mask & 8 != 0;
+    if (mace && tool != 0) || (form.broken != 0 && (mace || tool != 0)) {
+        return Err("INVALID_SLOT");
+    }
+    let kind = if mace { 4 } else if tool != 0 { tool } else { form.broken };
+    if kind != 0 && (!(kind >= 4 && kind <= 36 || starter(kind)) || wardrobe::slot(kind) != 1) {
+        return Err("INVALID_SLOT");
+    }
+    Ok(kind)
+}
+
+/// At preparation the actual main-hand template can be present without
+/// contributing stats. Only that case needs an extra archived identifier.
+#[total]
+pub fn snapshot(
+    mask: u32, worn: &[u32;12], ranged: u32, magic: u32, equipped: u32,
+) -> Result<Form, &'static str> {
+    let working = if mask & 8 != 0 { 4 } else { worn[0] };
+    if working != 0 && working != equipped { return Err("INVALID_SLOT"); }
+    let broken = if working == 0 { equipped } else { 0 };
+    let f = Form { ranged, magic, broken };
+    hand(mask, worn, f)?;
+    Ok(f)
+}
+
+/// Weapon is 0, 1, 2 for melee, ranged, magic or 3 for an empty hand.
+/// The room constructs the participant once. Direct combat instead
+/// resolves weapon scaling for each Light Attack.
+#[total]
+pub fn scaling(weapon: u32, melee: u32, ranged: u32, magic: u32, room: bool) -> u32
+    ensures bound { result ≤ 2 }
+    ensures equipped { weapon < 3 → result ≡ weapon }
+    ensures fallback { (room ≡ true) × (3 ≤ weapon) → result ≡ 0 }
+    ensures direct { room ≡ false → result ≡ D.skill 3 weapon melee ranged magic }
+{
+    let mode = if room && weapon >= 3 { 0 } else { 3 };
+    damage::select_skill(mode, weapon, melee, ranged, magic)
+}
+
+#[total]
+pub fn chosen(melee: u32, form: Form, mask: u32, worn: &[u32;12], room: bool) -> Result<u32, &'static str> {
+    if melee == 0 || melee > 100 || form.ranged == 0 || form.ranged > 100
+        || form.magic == 0 || form.magic > 100 { return Err("invalid combat stats"); }
+    let kind = hand(mask, worn, form)?;
+    let weapon = if kind == 0 {
+        3
+    } else {
+        outfit::eligible(kind, 1, levels(melee, form), true, 1)?;
+        let skill = wardrobe::skill(kind);
+        if skill == 0 || skill > 3 { return Err("INVALID_SLOT"); }
+        skill - 1
+    };
+    Ok(scaling(weapon, melee, form.ranged, form.magic, room))
+}
+
+#[total]
+pub fn prepare(
+    s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
+    worn: &[u32;12], form: Form, room: bool,
+) -> Result<damage::Player, &'static str> {
+    let style = chosen(melee, form, mask, worn, room)?;
+    if !attributes::valid(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
+        return Err("invalid combat stats");
+    }
+    let g = outfit::equipped(mask, worn)?;
+    if g.health > 32 || g.attack > 43 || g.accuracy > 4 || g.armour > 30
+        || g.magic_defence > 26 || g.dodge > 23 || g.magic_power > 200 || g.ranged_power > 200 {
+        return Err("invalid equipment");
+    }
+    let cap = 100 + 5 * s.vitality + g.health;
+    if hp == 0 || hp > cap { return Err("invalid combat stats"); }
+    Ok(damage::player(style, 3, melee, form.ranged, form.magic, g.attack, g.ranged_power, g.magic_power,
+        s.strength, s.dexterity, s.intelligence, g.accuracy, hp, cap, g.armour, g.magic_defence,
+        g.dodge, s.evasion, g.crit_chance, g.crit_damage))
+}

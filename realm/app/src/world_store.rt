@@ -173,11 +173,11 @@ impl Reader<'_, '_> {
         Ok(Found { id, zone, at, family, size, slots, status:sitegate::fresh() })
     }
 
-    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn) -> Outcome<Option<HuntLog>> {
+    fn hunt(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Option<HuntLog>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let input = hunt::Log {
-            stats, worn, at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
+            stats, worn, form, at, mob:self.n()?, prefix:self.n()?, hp:self.n()?, stamina:self.n()?, mana:self.n()?,
             level:self.n()?, enemy:self.n()?, seed:self.n()?, gold:self.n()?, skill_xp:self.n()?,
             character_xp:self.n()?, mask:self.n()?,
         };
@@ -202,11 +202,11 @@ impl Reader<'_, '_> {
         })
     }
 
-    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn) -> Outcome<Option<Trip>> {
+    fn trip(&mut self, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Option<Trip>> {
         let at = self.stamp()?;
         if at == 0 { return Ok(None); }
         let mut t = Trip {
-            stats, worn, at, from:self.n()?, to:self.n()?, end:self.n()?, offered:self.n()?, spent:self.n()?,
+            stats, worn, form, at, from:self.n()?, to:self.n()?, end:self.n()?, offered:self.n()?, spent:self.n()?,
             level:self.n()?, tier:self.n()?, before:self.n()?, after:self.n()?, revealed:self.n()?,
             skill_xp:self.n()?, character_xp:self.n()?, lost:self.n()?, start_hp:self.n()?,
             end_hp:self.n()?, mask:self.n()?, drops:Vec::new(), events:Vec::new(),
@@ -280,9 +280,9 @@ pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &prof
     }
     let mut sites = Vec::new();
     for _ in 0..r.n()? { sites.push(r.site(pos.known, &progress)?); }
-    let hunt = r.hunt(profiles.past[profile::WORLD_HUNT], profiles.worn[profile::WORLD_HUNT])?;
-    let trip = r.trip(profiles.past[profile::TRAVEL], profiles.worn[profile::TRAVEL])?;
-    let journey = r.trip(profiles.past[profile::WORLD_JOURNEY], profiles.worn[profile::WORLD_JOURNEY])?;
+    let hunt = r.hunt(profiles.past[profile::WORLD_HUNT], profiles.worn[profile::WORLD_HUNT], profiles.forms[profile::WORLD_HUNT])?;
+    let trip = r.trip(profiles.past[profile::TRAVEL], profiles.worn[profile::TRAVEL], profiles.forms[profile::TRAVEL])?;
+    let journey = r.trip(profiles.past[profile::WORLD_JOURNEY], profiles.worn[profile::WORLD_JOURNEY], profiles.forms[profile::WORLD_JOURNEY])?;
     if (recent & 1 != 0 && journey.is_none()) || (recent & 2 != 0 && hunt.is_none()) {
         return Err(BAD_SAVE);
     }
@@ -592,8 +592,6 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     if total > g.version as u64 * 2500 { return Err(BAD_SAVE); }
     // Each retained report covers a different action, even at equal times.
     let mut kills = vec![[0u32; 11]; roster::MOB_COUNT as usize];
-    let mut skill = 0u64;
-    let mut character = 0u64;
     if let Some(log) = w.hunt {
         let b = log.input;
         snapshot(g, b.at, b.level, b.mask)?;
@@ -601,8 +599,6 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
         sighting(h, w, &mut kills, b.mob, b.prefix, f.outcome == 1)?;
         if b.skill_xp > f.xp || b.character_xp as u64 != b.skill_xp as u64 * 3 / 10
             || (f.outcome != 1 && b.skill_xp != 0) { return Err(BAD_SAVE); }
-        skill += b.skill_xp as u64;
-        character += b.character_xp as u64;
     }
     for t in w.trip.iter().chain(w.journey.iter()) {
         snapshot(g, t.at, t.level, t.mask)?;
@@ -614,10 +610,7 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
                 sighting(h, w, &mut kills, id, prefix, result == 1)?;
             }
         }
-        skill += t.skill_xp as u64;
-        character += t.character_xp as u64;
     }
-    if skill > h.melee.xp as u64 || character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
     Ok(())
 }
 
@@ -690,7 +683,7 @@ mod tests {
                 assert_eq!(original.encode().as_slice(), inner.as_bytes());
                 let mut w = read(EMPTY).unwrap();
                 w.trip = Some(Trip {
-                    stats:attributes::starter(), worn:[0;12],
+                    stats:attributes::starter(), worn:[0;12], form:styles::PLAIN,
                     at:NOW, from:1, to:2, end:2, offered:50, spent:50, level:1, tier:0,
                     before:12100, after:12100, revealed:0, skill_xp:0, character_xp:0,
                     lost:0, start_hp:35, end_hp:35, mask:0, drops:Vec::new(), events:Vec::new(),
@@ -736,12 +729,12 @@ mod tests {
             slots:vec![dens::Slot { mob:11, role:0, prefix:0, room:1 }; 2] });
         w.spots.push(Spot { id:4, resource:3, at:NOW, node:field::Node { remaining:20, decayed:0 } });
         w.hunt = Some(HuntLog { input:hunt::Log {
-            stats:attributes::starter(), worn:[0;12],
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN,
             at:NOW, mob:11, prefix:0, hp:35, stamina:18, mana:5, level:1, enemy:0,
             seed:u32::MAX, gold:0, skill_xp:0, character_xp:0, mask:0,
         } });
         w.journey = Some(Trip {
-            stats:attributes::starter(), worn:[0;12],
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN,
             at:NOW, from:2, to:2, end:2, offered:100, spent:100, level:1, tier:3,
             before:22_500, after:22_600, revealed:16, skill_xp:18, character_xp:5,
             lost:0, start_hp:35, end_hp:30, mask:0,
@@ -783,7 +776,7 @@ mod tests {
     fn paid_abort_free_return_and_completion_after_ko() {
         let mut w = read(EMPTY).unwrap();
         let mut t = Trip {
-            stats:attributes::starter(), worn:[0;12], at:NOW, from:2, to:1, end:2, offered:150, spent:150, level:1, tier:0, before:0, after:0,
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, at:NOW, from:2, to:1, end:2, offered:150, spent:150, level:1, tier:0, before:0, after:0,
             revealed:0, skill_xp:0, character_xp:0, lost:15, start_hp:35, end_hp:1, mask:0,
             drops:Vec::new(), events:vec![Event::Combat(150, 11, 0, 0, 3, 5, 1)],
         };

@@ -44,6 +44,7 @@ pub struct Found {
 pub struct Trip {
     pub stats: attributes::Stats,
     pub worn: crate::attire::Worn,
+    pub form: styles::Form,
     pub at: u64,
     pub from: u32,
     pub to: u32,
@@ -213,7 +214,7 @@ fn remember(drops: &mut Vec<(u32, u32)>, key: u32, number: u32) -> Outcome<()> {
     }
 }
 
-fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight,
+fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight, style: u32,
     awards: &mut cargo::Awards, drops: &mut Vec<(u32,u32)>,
 ) -> Outcome<(u32,u32)> {
     let count = &mut entry(g, mob)?.kills[prefix as usize];
@@ -226,7 +227,7 @@ fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight,
         remember(drops, key, n)?;
     }
     let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    let grants = hunt::experience(&mut g.field, h, time, f.xp)?;
+    let grants = crate::discipline::award(&mut g.field, h, &mut g.practice, time, f.xp, style)?;
     g.hero.melee = field::level(h.melee.xp);
     Ok(grants)
 }
@@ -272,7 +273,7 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         enemy = check.returned;
     }
     let mask = gear::mask(g);
-    let mut record = HuntLog { input:hunt::Log { stats:g.stats, worn:crate::rack::worn(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+    let mut record = HuntLog { input:hunt::Log { stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0, mask } };
     let f = record.fight()?;
     crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
@@ -281,7 +282,9 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
     if f.outcome == 1 {
         if enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
         let mut awards = cargo::Awards::new(g, now);
-        let (xp, character) = victory(g, now, mob, prefix, &f, &mut awards, &mut Vec::new())?;
+        let b = &record.input;
+        let style = styles::chosen(b.level, b.form, b.mask, &b.worn, false)?;
+        let (xp, character) = victory(g, now, mob, prefix, &f, style, &mut awards, &mut Vec::new())?;
         awards.flush(&mut g.bag, now)?;
         record.input.skill_xp = xp;
         record.input.character_xp = character;
@@ -316,14 +319,15 @@ impl Party {
         };
         entry(g, mob)?.seen |= 1 << prefix;
         let (f, energy, magic) = crate::attire::ambush(
-            &r.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask, &r.worn,
+            &r.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask, &r.worn, r.form,
         ).map_err(|_| "INVALID_STATE")?;
         crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
         self.stamina = energy;
         self.mana = magic;
         let result = if f.outcome == 1 {
             self.hp = f.hp;
-            let (xp, character) = victory(g, r.at, mob, prefix, &f, &mut self.awards, &mut r.drops)?;
+            let style = styles::chosen(r.level, r.form, r.mask, &r.worn, false)?;
+            let (xp, character) = victory(g, r.at, mob, prefix, &f, style, &mut self.awards, &mut r.drops)?;
             r.skill_xp += xp;
             r.character_xp += character;
             // Travel reports one combined group. An exploration win has its own.
@@ -354,7 +358,7 @@ impl Trip {
         let from = zone(g);
         let before = progress(g, from);
         Trip {
-            stats:g.stats, worn:crate::rack::worn(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
+            stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g),
         }

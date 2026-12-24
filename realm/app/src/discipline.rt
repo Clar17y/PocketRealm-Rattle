@@ -1,0 +1,101 @@
+//! A weapon determines its skill even after it breaks. Only working
+//! equipment contributes stats. Preserve that distinction in old reports.
+use crate::{gear, hunt, rack};
+use crate::attire::Worn;
+use crate::state::{Game, Outcome, Receipt, BAD_SAVE, decode_skill, encode_skill, number};
+
+#[derive(Clone, Copy)]
+pub struct Practice {
+    pub ranged: field::Skill,
+    pub magic: field::Skill,
+}
+
+impl Practice {
+    fn new(now: u64) -> Self {
+        let fresh = field::Skill { xp:0, window:0, reset_at:now, points:0 };
+        Practice { ranged:fresh, magic:fresh }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        text.push_str("PR13");
+        encode_skill(text, &self.ranged);
+        encode_skill(text, &self.magic);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut x = [0u64;8];
+        for n in &mut x { *n = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?; }
+        let skills = Practice { ranged:decode_skill(&x, 0)?, magic:decode_skill(&x, 4)? };
+        for s in [skills.ranged, skills.magic] {
+            // No other source of talent points for these skills yet.
+            // The rolling counter can refer to an expired window. Its
+            // own bound and clock are checked by field::validate_skill.
+            if s.points > field::level(s.xp) - 1 { return Err(BAD_SAVE); }
+        }
+        Ok(skills)
+    }
+}
+
+pub fn owned(g: &Game) -> Option<u32> {
+    g.rack.items.iter().find(|item| styles::starter(item.kind)).map(|item| item.id)
+}
+
+pub fn claim(g: &mut Game, style: u32, now: u64) -> Outcome<Receipt> {
+    if style > 2 { return Err("INVALID_STYLE"); }
+    let kind = styles::claim(style, owned(g).is_some());
+    if kind == 0 { return Err("ALREADY_CLAIMED"); }
+    let id = rack::grant(g, kind, 1)?;
+    if g.practice.is_none() { g.practice = Some(Practice::new(now)); }
+    Ok(Receipt::Starter(id))
+}
+
+pub fn form(g: &Game) -> styles::Form {
+    if g.practice.is_none() { return styles::PLAIN; }
+    let mace = g.gear.as_ref().map(|q| q.slots[3]).unwrap_or(0);
+    let broken = if mace != 0 && gear::mask(g) & 8 == 0 {
+        4
+    } else {
+        g.rack.items.iter().find(|item| item.worn && item.current == 0 && wardrobe::slot(item.kind) == 1)
+            .map(|item| item.kind).unwrap_or(0)
+    };
+    styles::Form { ranged:g.hero.ranged, magic:g.hero.magic, broken }
+}
+
+pub fn label(
+    melee: u32, form: styles::Form, mask: u32, worn: &Worn, room: bool,
+) -> (&'static str, u32) {
+    match styles::chosen(melee, form, mask, worn, room) {
+        Ok(1) => ("Ranged", form.ranged),
+        Ok(2) => ("Magic", form.magic),
+        _ => ("Melee", melee.max(1)),
+    }
+}
+
+pub fn total(g: &Game, skill: u32) -> u32 {
+    match skill {
+        0 => g.hunt.as_ref().map(|h| h.melee.xp).unwrap_or(0),
+        1 => g.practice.map(|s| s.ranged.xp).unwrap_or(0),
+        2 => g.practice.map(|s| s.magic.xp).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+// In the default rotation every damaging attack uses the same scaling
+// stat. Its positive contribution therefore receives the entire grant.
+// An encounter never grants XP on defeat or a draw.
+pub fn award(
+    zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
+    now: u64, xp: u32, skill: u32,
+) -> Outcome<(u32,u32)> {
+    if xp > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
+    let record = match skill {
+        0 => &mut h.melee,
+        1 => &mut practice.as_mut().ok_or("INVALID_STATE")?.ranged,
+        2 => &mut practice.as_mut().ok_or("INVALID_STATE")?.magic,
+        _ => return Err("INVALID_STATE"),
+    };
+    let (next, updated, amount, character) = field::award(*zone, now, *record, field::level(record.xp), 0, xp)?;
+    *zone = next;
+    *record = updated;
+    Ok((amount, character))
+}
