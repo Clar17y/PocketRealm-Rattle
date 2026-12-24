@@ -151,13 +151,17 @@ class Gifts(unittest.TestCase):
         verify(report)
         replays, pages = record["replay_sha256"], record["page_sha256"]
         self.assertEqual(list(pages), ["arrival_compare"])
-        recorded = digest(check.HERE / "arrival_compare.json")
+        recorded = replays | {"arrival_compare": digest(check.HERE / "arrival_compare.json")}
+        page = check.EXPECTED["arrival_compare"]["replay_sha256"]
         for change, label in [
             (dict(page_sha256={}), "release arrival_compare"),
             (dict(page_sha256={"arrival_compare": "a"*64}), "release arrival_compare"),
-            (dict(replay_sha256=replays | {"arrival_compare": recorded}), "release arrival_compare"),
             (dict(replay_sha256=replays | {"gift_restart": "a"*64}), "release gift_restart"),
-            (dict(page_sha256=pages | {"other": "a"*64}), "release pages"),
+            # A listed campaign must belong to this area and have a page digest that changed.
+            (dict(replay_sha256=recorded, page_sha256={"arrival_compare": page}), "release arrival_compare"),
+            (dict(page_sha256=pages | {"gift_restart": "a"*64}), "release gift_restart"),
+            (dict(page_sha256=pages | {"site_compare": "a"*64}), "release pages"),
+            (dict(page_sha256={"arrival_compare": "a"*63}), "release pages"),
         ]:
             with self.subTest(change=change.keys(), label=label), self.assertRaisesRegex(ValueError, label):
                 verify(report, **change)

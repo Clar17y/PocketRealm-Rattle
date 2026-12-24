@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from evidence.sources import unique_keys
-from realm.field.results.check import read, require
+from realm.field.results.check import digest, read, require
 from realm.wilds.results.check import exact
 
 REALM = Path(__file__).resolve().parents[1]
@@ -21,15 +21,18 @@ def verify(raw, expected, build, report):
     sources, changed = build["source_sha256"], release["changed_source_sha256"]
     require(changed and all(name in sources and sources[name] != value for name, value in changed.items()),
             "changed inputs")
-    # A campaign that hashes whole pages gets a new digest when their text changes. Nothing else may differ.
+    # A campaign in this area may hash whole pages. A listed digest must replace the measured one, and nothing else
+    # in that result may differ.
     replays, pages = release["replay_sha256"], release.get("page_sha256", {})
-    require(pages.keys() <= replays.keys(), "release pages")
+    require(pages.keys() <= replays.keys() & build["observations"].keys() and all(map(digest, pages.values())),
+            "release pages")
     for name, value in replays.items():
         paths = (*REALM.glob(f"results/{name}.json"), *REALM.glob(f"*/results/{name}.json"))
         outputs = [path.read_bytes() for path in paths]
         if name in pages:
-            digest = rb"\g<1>" + pages[name].encode()
-            outputs = [re.sub(rb'("replay_sha256": ?")[0-9a-f]{64}', digest, data) for data in outputs]
+            measured, field = build["observations"][name]["result_sha256"], rb"\g<1>" + pages[name].encode()
+            outputs = [re.sub(rb'("replay_sha256": ?")[0-9a-f]{64}', field, data) for data in outputs
+                       if sha256(data).hexdigest() == measured != value]
         require(any(sha256(data).hexdigest() == value for data in outputs), f"release {name}")
     # The same private saves must end as they did in the Token shop release.
     shop = read("release", REALM / "tokens/results")
