@@ -10,7 +10,7 @@
 //! effect. A dash denotes an absent effect.
 #![dialect(Rust)]
 
-use pvp::{Challenge, Event, Loadout, Standing};
+use pvp::{Challenge, Event, Kind, Loadout, Standing};
 use std::fmt::Write as FmtWrite;
 use std::io::{self, BufWriter, Write};
 
@@ -82,6 +82,10 @@ fn event(out: &mut String, e: &Event) {
         None => out.push_str("\t-\t-\t-\t-\t-"),
     }
     match e.applied {
+        // The original names the effect of a tick and nothing else.
+        Some(a) if e.kind == Kind::Harm || e.kind == Kind::Cure => {
+            let _ = write!(out, "\t{}\t-\t-\t-\t{}", a.effect.name, a.defender as u32);
+        }
         Some(a) => {
             let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}",
                 a.effect.name, a.effect.stat, a.effect.modifier, a.effect.duration, a.defender as u32);
@@ -103,7 +107,7 @@ fn request(line: &str) -> Result<String, &'static str> {
             let mut ratings = Vec::new();
             for _ in 0..word(f)? { ratings.push(word(f)?); }
             let steps = pvp::widening(own, &ratings);
-            let _ = write!(out, "\t{}\t{}\t{}", pvp::lower(own), pvp::upper(own), steps);
+            let _ = write!(out, "\t{}\t{}", pvp::lower(own), pvp::upper(own));
             for rating in &ratings { let _ = write!(out, "\t{}", pvp::close(own, steps, *rating) as u32); }
         }
         Some("CLOCK") => {

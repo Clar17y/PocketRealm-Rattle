@@ -1,0 +1,174 @@
+#![dialect(Rust)]
+// Whole fights. Exact logs are compared with the original engine elsewhere.
+use super::*;
+
+const TALENTS: talents::Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
+const TOUGH: [u32; 6] = [104, 0, 0, 0, 0, 0];
+const FRAIL: [u32; 6] = [0; 6];
+const STRONG: [u32; 6] = [0, 104, 0, 0, 0, 0];
+
+fn loadout(points: [u32; 6], level: u32, slots: Vec<rotations::Slot>) -> Loadout {
+    let [vitality, strength, dexterity, intelligence, luck, evasion] = points;
+    Loadout {
+        stats: attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion },
+        melee: level, form: styles::Form { ranged: level, magic: level, broken: 0 },
+        mask: 0, worn: [0; 12], slots, book: TALENTS,
+    }
+}
+
+fn plain(ids: &[u32]) -> Vec<rotations::Slot> {
+    ids.iter().map(|&id| rotations::plain(id)).collect()
+}
+
+fn clash(a: &Loadout, b: &Loadout, seed: u32) -> Fight {
+    let (a, b) = (fighter(a).unwrap(), fighter(b).unwrap());
+    fight(&a, [a.hp, a.stamina, a.mana], &b, seed).unwrap()
+}
+
+fn own(f: &Fight, defender: bool) -> Vec<Event> {
+    f.log.iter().filter(|e| e.defender == defender && e.kind != Kind::Recovery).copied().collect()
+}
+
+#[test]
+fn the_seed_decides_the_whole_fight() {
+    let a = loadout([20, 20, 20, 20, 12, 12], 80, plain(&[0, 12, 26, 34]));
+    let one = clash(&a, &a, 7);
+    let two = clash(&a, &a, 7);
+    assert_eq!((one.outcome, one.rounds, one.hp, one.hits, one.damage, one.seed, one.log.len()),
+        (two.outcome, two.rounds, two.hp, two.hits, two.damage, two.seed, two.log.len()));
+    assert!((8..40u32).any(|seed| clash(&a, &a, seed).seed != one.seed));
+    assert!((8..40u32).any(|seed| clash(&a, &a, seed).outcome != one.outcome));
+}
+
+#[test]
+fn two_walls_stand_for_a_hundred_rounds() {
+    let wall = loadout(TOUGH, 50, plain(&[3]));
+    let f = clash(&wall, &wall, 9);
+    let hp = fighter(&wall).unwrap().hp;
+    assert_eq!((f.outcome, f.rounds, f.hp, f.hits), (DRAW, 100, [hp, hp], [0, 0]));
+    // Only the two initiative rolls were drawn.
+    assert_eq!((f.seed, f.log.len()), (wilds::next(wilds::next(9)), 200));
+    assert!(f.log.iter().all(|e| e.kind == Kind::Stance && e.action == 3 && !e.exhausted));
+}
+
+#[test]
+fn a_side_without_health_falls_after_one_round() {
+    let wall = loadout(TOUGH, 50, plain(&[3]));
+    let (a, b) = (fighter(&wall).unwrap(), fighter(&wall).unwrap());
+    let f = fight(&a, [0, 0, 0], &b, 1).unwrap();
+    assert_eq!((f.outcome, f.rounds, f.hp[0]), (LOSS, 1, 0));
+    // Healing in that round saves it.
+    let healer = fighter(&loadout(FRAIL, 100, plain(&[36]))).unwrap();
+    let f = fight(&healer, [0, healer.stamina, healer.mana], &b, 1).unwrap();
+    assert_eq!((f.outcome, f.rounds), (DRAW, 100));
+    assert!(fight(&a, [a.hp + 1, 0, 0], &b, 1).is_err());
+    assert!(fight(&a, [1, a.stamina + 1, 0], &b, 1).is_err());
+    assert!(fight(&a, [1, 0, a.mana + 1], &b, 1).is_err());
+}
+
+#[test]
+fn the_slower_side_pays_even_when_it_never_acts() {
+    let strong = loadout(STRONG, 100, plain(&[17]));
+    let weak = loadout(FRAIL, 1, plain(&[1]));
+    let full = fighter(&weak).unwrap().stamina;
+    let mut seen = 0;
+    for seed in 0..60 {
+        let f = clash(&strong, &weak, seed);
+        if f.rounds != 1 || !own(&f, true).is_empty() { continue; }
+        assert_eq!((f.outcome, f.hp[1]), (WIN, 0));
+        assert_eq!(f.log.last().unwrap().kind, Kind::Fall);
+        // The last line was written before that payment.
+        assert!(f.log.last().unwrap().stamina[1] == fp(full) && f.stamina[1] < fp(full));
+        seen += 1;
+    }
+    assert!(seen > 0);
+}
+
+#[test]
+fn counter_stops_weapons_and_ward_magic() {
+    let sword = loadout(STRONG, 60, plain(&[0]));
+    let bolt = loadout(STRONG, 60, plain(&[34]));
+    for (attack, stance, stops) in [(&sword, 4, true), (&sword, 5, false), (&bolt, 4, false), (&bolt, 5, true)] {
+        let f = clash(attack, &loadout(TOUGH, 60, plain(&[stance])), 3);
+        let guards = own(&f, true);
+        let mut held = 0;
+        for e in own(&f, false) {
+            if e.exhausted { continue; }
+            // Without stamina the other side only defends.
+            let ready = guards.iter().any(|g| g.round == e.round && g.action == stance);
+            assert_eq!(e.kind == Kind::Avoided, ready && stops);
+            if ready { held += 1; }
+        }
+        assert!(held > 0);
+    }
+}
+
+#[test]
+fn nobody_drinks_in_the_arena() {
+    let wall = loadout(TOUGH, 50, plain(&[3]));
+    let alone = clash(&loadout(TOUGH, 50, plain(&[6])), &wall, 5);
+    assert!(own(&alone, false).iter().all(|e| e.action == 3 && e.exhausted));
+    // HP above nothing always holds, so the potion is the first choice.
+    let slot = |normal, then| rotations::Slot { condition: 2, then, ..rotations::plain(normal) };
+    let other = clash(&loadout(TOUGH, 50, vec![slot(3, 8)]), &wall, 5);
+    assert!(own(&other, false).iter().all(|e| e.action == 3 && !e.exhausted));
+    let both = clash(&loadout(TOUGH, 50, vec![slot(9, 8)]), &wall, 5);
+    let first = own(&both, false)[0];
+    assert_eq!((first.kind, first.action, first.healed), (Kind::NoPotion, 9, 0));
+    assert!(first.stamina[0] < fp(fighter(&wall).unwrap().stamina));
+}
+
+#[test]
+fn a_fourth_buff_finds_no_room() {
+    let f = clash(&loadout(TOUGH, 100, plain(&[16, 27, 39, 48])), &loadout(TOUGH, 50, plain(&[3])), 2);
+    let turns = own(&f, false);
+    assert_eq!((turns[3].action, turns[3].kind), (48, Kind::Spell));
+    assert!(turns[..3].iter().all(|e| e.applied.is_some()) && turns[3].applied.is_none());
+    // Two of the three have run out by the fifth round.
+    assert!(turns[4].applied.is_some());
+}
+
+#[test]
+fn a_pin_costs_one_turn_and_leaves_immunity() {
+    let archer = loadout(FRAIL, 100, plain(&[26]));
+    let target = loadout(TOUGH, 100, plain(&[0]));
+    let (mut pins, mut again) = (0, 0);
+    for seed in 0..40 {
+        let f = clash(&archer, &target, seed);
+        let shots = own(&f, false);
+        let Some(pin) = shots.iter().find(|e| e.applied.is_some()) else { continue; };
+        pins += 1;
+        for e in own(&f, true) {
+            if e.round == pin.round + 1 { assert!(e.pinned && e.action == 3); }
+            if e.round > pin.round + 1 && e.round < pin.round + 5 { assert!(!e.pinned); }
+        }
+        for e in &shots {
+            if e.kind != Kind::Hit { continue; }
+            if e.round > pin.round && e.round < pin.round + 4 { assert!(e.applied.is_none()); }
+            if e.round == pin.round + 4 {
+                assert!(e.applied.is_some());
+                again += 1;
+            }
+        }
+    }
+    assert!(pins > 0 && again > 0);
+}
+
+#[test]
+fn burning_can_fell_both_at_once() {
+    // HP and seed from the original engine.
+    let burn = loadout([0, 0, 0, 104, 0, 0], 100, plain(&[30, 21, 24, 15]));
+    let f = fighter(&burn).unwrap();
+    let end = fight(&f, [45, f.stamina, f.mana], &f, 12).unwrap();
+    assert_eq!((end.outcome, end.rounds, end.hp), (DRAW, 2, [0, 0]));
+    assert_eq!(end.log.last().unwrap().kind, Kind::Harm);
+}
+
+#[test]
+fn a_slot_must_be_valid() {
+    let mut l = loadout(TOUGH, 50, plain(&[51]));
+    assert_eq!(fighter(&l).err(), Some("INVALID_SLOT"));
+    l.slots = plain(&[0]);
+    l.melee = 101;
+    assert!(fighter(&l).is_err());
+}

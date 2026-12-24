@@ -3,11 +3,14 @@
 //! A result is seen from one side: 0 draw, 1 win, 2 loss.
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
+use wilds::{draw, next, roll};
 
 ghost { use Rattle.escape.specs as E };
 ghost { use Rattle.wilds.specs as W };
 
 mod fight;
+#[cfg(test)]
+mod fight_tests;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +21,8 @@ type F = MaybeNan<f64>;
 pub const DRAW: u32 = 0;
 pub const WIN: u32 = 1;
 pub const LOSS: u32 = 2;
+// Both sides of a fight still stand.
+const OPEN: u32 = 3;
 
 pub const LEVEL: u32 = 10;
 pub const SCOUT: u32 = 100;
@@ -325,6 +330,137 @@ pub fn credited(outcome: u32) -> bool
     ensures defect { outcome ≡ 1 → result ≡ false }
 {
     outcome != WIN
+}
+
+// Single steps of a fight. Module fight puts them in order.
+
+/// The attacker also acts first on equal initiative.
+#[total]
+fn leads(speed: u32, other: u32, seed: u32) -> bool
+    ensures exact { result ≡ specs.leads speed other seed }
+{
+    let mine = next(seed);
+    let theirs = next(mine);
+    let own = (roll(1, 20, mine) as u64) + (speed as u64);
+    (roll(1, 20, theirs) as u64) + (other as u64) <= own
+}
+
+#[total]
+fn pay(pool: F, cost: u32, overdraw: bool) -> F
+    ensures exact { result ≡ specs.pay pool cost overdraw }
+{
+    let left = pool - fp(cost);
+    if overdraw { left } else { fp(0).max(left) }
+}
+
+#[total]
+fn potion(action: u32) -> bool
+    ensures exact { result ≡ specs.potion action }
+{
+    action >= 6 && action < 12
+}
+
+#[total]
+fn usable(action: u32, other: u32) -> u32
+    ensures exact { result ≡ specs.usable action other }
+    ensures plain { specs.potion action ≡ false → result ≡ action }
+{
+    tactics::fallback(action, other, potion(action))
+}
+
+/// Accuracy, dodge with evasion, lowest and highest damage, power, armour,
+/// interaction, whether the target defends, and both critical bonuses.
+type Attack = (u32, u32, u32, u32, u32, u32, F, bool, F, F);
+
+/// The first two fields are for the log only.
+#[derive(Clone, Copy)]
+struct Blow {
+    face: u32,
+    sample: F,
+    raw: u32,
+    damage: u32,
+    critical: u32,
+    last: u32,
+}
+
+#[total]
+fn land(a: Attack, face: u32, sample: F, word: u32) -> Blow
+    ensures exact { (result.damage, result.critical, result.last) ≡ specs.land a word }
+    ensures some { 1 ≤ result.damage }
+{
+    let blow = next(word);
+    let last = next(blow);
+    let luck = draw(last);
+    let raw = tactics::scale(roll(a.2, a.3, blow), a.4, a.6);
+    let hit = damage::mitigate_scaled_with_bonuses(raw, a.5, luck, a.8, a.9);
+    Blow {
+        face, sample, raw, last,
+        damage: if a.7 { wilds::guarded(hit) } else { hit },
+        critical: damage::compute_critical(a.8, luck),
+    }
+}
+
+#[total]
+fn chance(accuracy: u32, avoid: u32) -> F
+    ensures exact { result ≡ specs.chance accuracy avoid }
+{
+    curves::chance(0, power::key_bits(fp(accuracy)), power::key_bits(fp(avoid))).value
+}
+
+#[total]
+fn strike(a: Attack, seed: u32) -> Blow
+    ensures exact { (result.damage, result.critical, result.last) ≡ specs.strike a seed }
+{
+    let die = next(seed);
+    let face = roll(1, 20, die);
+    if face == 1 { return Blow { face, sample: fp(1), raw: 0, damage: 0, critical: 0, last: die }; }
+    if face == 20 { return land(a, face, fp(0), die); }
+    let check = next(die);
+    let sample = draw(check);
+    if sample < chance(a.0, a.1) {
+        land(a, face, sample, check)
+    } else {
+        Blow { face, sample, raw: 0, damage: 0, critical: 0, last: check }
+    }
+}
+
+#[total]
+fn tick(amount: u32, armour: u32) -> u32
+    ensures exact { result ≡ specs.tick amount armour }
+    ensures some { 1 ≤ result }
+{
+    // A draw of one never lands a critical hit.
+    damage::mitigate_scaled(amount, armour, fp(1))
+}
+
+/// HP and what is missing below zero. Several ticks can end above zero again.
+type Health = (u32, u32);
+
+#[total]
+fn wound(h: Health, hit: u32) -> Health
+    requires room { h.1 + hit < 4294967296 }
+    ensures exact { result ≡ specs.wound h hit }
+{
+    (h.0.saturating_sub(hit), h.1 + hit.saturating_sub(h.0))
+}
+
+#[total]
+fn mend(cap: u32, h: Health, amount: u32) -> Health
+    requires room { h.0 + amount < 4294967296 }
+    ensures exact { result ≡ specs.mend cap h amount }
+    ensures bound { result.0 ≤ cap }
+{
+    (cap.min(h.0 + amount.saturating_sub(h.1)), h.1.saturating_sub(amount))
+}
+
+#[total]
+fn verdict(mine: u32, theirs: u32) -> u32
+    ensures exact { result ≡ specs.verdict mine theirs }
+    ensures standing { result ≡ 3 ↔ ((0 < mine) × (0 < theirs)) }
+{
+    if mine == 0 {
+        if theirs == 0 { DRAW } else { LOSS }
+    } else if theirs == 0 { WIN } else { OPEN }
 }
 
 /// How an attacker without HP gets away, and with how much.
