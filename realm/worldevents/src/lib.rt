@@ -162,9 +162,15 @@ fn admission(zone: u32, kind: u32, boss: u32, events: &[Event; 4]) -> u32
     }
 {
     let guest = zone == boss;
-    if crowd(zone, events) + (guest as u32) >= 2 { return 1; }
-    if crowd(NOWHERE, events) == 0 { return 2; }
-    if (guest && kind == 1) || repeated(zone, kind, events) { 3 } else { 0 }
+    if crowd(zone, events) + (guest as u32) >= 2 {
+        1
+    } else if crowd(NOWHERE, events) == 0 {
+        2
+    } else if (guest && kind == 1) || repeated(zone, kind, events) {
+        3
+    } else {
+        0
+    }
 }
 
 #[total]
@@ -428,33 +434,58 @@ pub fn settle(w: World, facts: Facts, now: u64) -> World
     World { checked: state.checked, seed: state.seed, events: current(&state.events, now) }
 }
 
-// The limits, for an event that joins these. Bosses are not known here.
+// A find neither moves the minutes of the clock nor draws from its stream.
 #[total]
-fn room(e: Event, events: &[Event; 4]) -> bool {
-    if e.zone == 0 { crowd(0, events) == 0 } else { admission(e.zone, numbers(e.template).0, 0, events) == 0 }
+fn joined(w: World, e: Event) -> World
+    ensures minutes { result.checked ≡ w.checked }
+    ensures stream { result.seed ≡ w.seed }
+{
+    World { checked: w.checked, seed: w.seed, events: add(w.events, e) }
 }
 
 /// A journey finds the event with this code at the time to which the record is
 /// settled. None if the limits refuse it.
 #[total]
-pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<World> {
+pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<World>
+    ensures unknown { 10 ≤ code → result ≡ None }
+    ensures limited {
+        0 < specs.admission zone (specs.effect (specs.found code)) boss
+                (map (λ e. (e.zone, e.template)) w.events)
+            → result ≡ None
+    }
+{
     let template = found(code);
-    if bit(zone) == 0 || template >= WIDE
-        || admission(zone, numbers(template).0, boss, &w.events) != 0 { return None; }
-    let e = Event { template, zone, target: 0, start: now };
-    Some(World { checked: w.checked, seed: w.seed, events: add(w.events, e) })
+    if bit(zone) == 0 || template >= WIDE || admission(zone, numbers(template).0, boss, &w.events) > 0 {
+        None
+    } else {
+        Some(joined(w, Event { template, zone, target: 0, start: now }))
+    }
 }
 
 /// Whether the clock can bring a boss to this zone at the time to which the
 /// record is settled. A boss that a journey meets does not ask.
 #[total]
-pub fn hosts(w: &World, zone: u32) -> bool {
+pub fn hosts(w: &World, zone: u32) -> bool
+    ensures exact { result ≡ specs.hosts zone (map (λ e. (e.zone, e.template)) w.now.events) }
+{
     crowd(zone, &w.events) < 2 && !repeated(zone, 1, &w.events)
+}
+
+// The limits, for an event that joins these. Bosses are not known here.
+#[total]
+fn room(e: Event, events: &[Event; 4]) -> bool
+    ensures exact {
+        result ≡ specs.room e.zone e.template (map (λ e. (e.zone, e.template)) events.now)
+    }
+{
+    if e.zone == 0 { crowd(0, events) == 0 } else { admission(e.zone, numbers(e.template).0, 0, events) == 0 }
 }
 
 // Whether the event has a possible zone and target.
 #[total]
-fn fits(e: Event) -> bool {
+fn fits(e: Event) -> bool
+    ensures known { result ≡ true → e.template < 68 }
+{
     if e.template >= COUNT || (e.zone == 0) != (e.template >= WIDE) { return false; }
     let zones = if e.zone == 0 { u32::MAX } else { bit(e.zone) };
     let (_, _, _, aim, fixed) = numbers(e.template);
@@ -464,14 +495,18 @@ fn fits(e: Event) -> bool {
 
 // No journey finds an event with a target or one that is everywhere.
 #[total]
-fn timed(e: Event) -> bool {
+fn timed(e: Event) -> bool
+    ensures exact { result ≡ specs.timed e.zone e.template }
+{
     e.zone == 0 || numbers(e.template).3 != 0
 }
 
 // Whether the clock or a journey can have added the event after one that
 // started at this moment. A journey may have come after the last check.
 #[total]
-fn placed(e: Event, last: u64, checked: u64) -> bool {
+fn placed(e: Event, last: u64, checked: u64) -> bool
+    ensures exact { result ≡ specs.placed e.zone e.template e.start last checked }
+{
     if timed(e) {
         e.start <= checked && checked.saturating_sub(e.start) % MINUTE == 0 && !resting(last, e.start)
     } else {
@@ -482,7 +517,9 @@ fn placed(e: Event, last: u64, checked: u64) -> bool {
 /// Whether the clock and journeys can have left this record at some moment up
 /// to now, wherever the characters were.
 #[total]
-pub fn valid(w: &World, now: u64) -> bool {
+pub fn valid(w: &World, now: u64) -> bool
+    ensures time { result ≡ true → (946684800000 ≤ w.now.checked) × (w.now.checked ≤ now) }
+{
     if w.checked < 946_684_800_000 || w.checked > now { return false; }
     let mut before = [NONE; 4];
     let mut last = 0;

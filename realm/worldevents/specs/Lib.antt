@@ -90,6 +90,27 @@ admission zone kind boss events =
         (cond (eqb (crowd nowhere events) 0) 2
             (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0))) 1
 
+-- Raised damage is effect 1, so the zone may not have it when a boss comes.
+abbrev pub hosts : ℕ → List Place → Bool
+hosts zone events = cond (ltb (crowd zone events) 2) (cond (repeated zone 1 events) false true) false
+
+-- The limits for an event that joins these, apart from bosses.
+abbrev pub room : ℕ → ℕ → List Place → Bool
+room zone template events = cond (eqb zone 0) (eqb (crowd 0 events) 0)
+    (eqb (admission zone (effect template) 0 events) 0)
+
+-- Only the clock brings events with a target or everywhere.
+abbrev pub timed : ℕ → ℕ → Bool
+timed zone template = cond (eqb zone 0) true (cond (eqb (aim template) 0) false true)
+
+-- The clock adds an event at one of its minutes after a rest. A journey may
+-- add one at any time before the next check.
+abbrev pub placed : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+placed zone template start last checked = cond (timed zone template)
+    (cond (ltb checked start) false
+        (cond (eqb ((checked - start) % 60000) 0) (cond (resting last start) false true) false))
+    (cond (ltb start last) false (ltb (start - checked) 60000))
+
 -- The ten zone templates without a target, in the order a journey counts them.
 abbrev pub found : ℕ → ℕ
 found code = cond (ltb code 4) code (cond (ltb code 10) (code + 2) 68)
