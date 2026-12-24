@@ -1,7 +1,7 @@
 """Independent private standings. Run python3 -B rank_restart.py --reference-only
 or, on Linux, supply BINARY ASSETS. Only newly created temporary games are used.
 
-The small party starts at birth. Three friends at different levels and the larger
+The small party starts at birth. Three players at different levels and the larger
 roster, including old kills, earned honors and training, are supplied. Neither HTTP
 nor decoded saves feed the forecast.
 """
@@ -109,7 +109,7 @@ REVERSE = ((4, A, B, 3),)
 HIDE = ((1, LEADER, A, 3),)
 FRIENDS = ((1, A, B, 2), (3, A, C, 2))
 
-# Levels 1, 10 and 100. Three more points take the first player to level 2.
+# Levels 1, 10 and 100. Three more XP take the first player to level 2.
 APART = tuple(map(Profile, party.NAMES, (79, 10_000, 1_000_000)))
 CLOSER = (APART[0]._replace(xp=82), *APART[1:])
 # Who acts on which letter, then the unread letters of A and B. The order is that of mail.ROWS.
@@ -390,18 +390,20 @@ class Driver:
         self.writes += 1
         self.phase(phase)
 
-    def levels(self, actor, rev, players):
-        """The Friends page and search show the levels of the saved campaigns."""
-        client = self.clients[actor]
-        expected = [(p.name, str(level(p.xp))) for p in players]
-        with party.guard(self.save):
-            rows = re.findall(r'<article class="friend-row"[^>]*><h3>(\w+) <span>Level (\d+)</span>',
-                              client.friends(rev).html)
-            require(sorted(rows) == sorted(expected), "friend levels")
-            for name, value in expected:
-                found = client.page(client.request(party.FRIEND+"search", client.fields(rev, query=name)), rev)
-                require(f"<h3>{name} <span>Level {value}</span></h3>" in found.html, "level in search")
-        self.social_pages += 1 + len(expected)
+    def friend_levels(self, rev, players):
+        """The Friends page and search show the levels of the saved campaigns. B and C are strangers."""
+        for actor, friends in ((A, players[1:]), (B, players[:1])):
+            client = self.clients[actor]
+            expected = [(p.name, str(level(p.xp))) for p in friends]
+            with party.guard(self.save):
+                rows = re.findall(r'<article class="friend-row"[^>]*><h3>(\w+) <span>Level (\d+)</span>',
+                                  client.friends(rev).html)
+                require(sorted(rows) == sorted(expected), "friend levels")
+                for name, value in expected:
+                    found = client.page(
+                        client.request(party.FRIEND+"search", client.fields(rev, query=name)), rev)
+                    require(f"<h3>{name} <span>Level {value}</span></h3>" in found.html, "level in search")
+            self.social_pages += 1 + len(expected)
 
     def letter(self, rev):
         """Take one step in LETTERS, then read the rankings of both players."""
@@ -417,14 +419,10 @@ class Driver:
         changed = {p for p in after if before.get(p) != after[p]}
         require(changed == {box, *([party.member(self.save, client.name)] if sent else [])} and
                 before.keys() | {box} == after.keys() and
-                after[box][2] == mail.files(rev)[mail.MAIL], "one letter and its payment")
+                after[box][2] == mail.files(rev)[mail.MAIL], "one mailbox change and one sender write")
         self.letters += 1
         self.unread = dict(zip((A, B), unread))
         self.phase(f"letter_{rev}")
-
-    def stopped(self):
-        require(self.server.proc.wait(timeout=5) == 1, "stop after a conflict")
-        self.stops += 1
 
 
 def fresh(app, run):
@@ -492,25 +490,23 @@ def large(app, run, members):
 
 
 def together(app, run):
-    """Three friends at different levels. One gains a level, two exchange letters."""
+    """Three players at different levels. One gains a level, two exchange letters."""
     def supplied(player):
         # Two letters cost fifty gold. Every level after the first gave one point.
-        head, body = party.player(party.campaign(player.name))
-        return head + party.patch(body, {0: 2, 21: 50, 22: player.xp, 23: 4 + level(player.xp)})
+        head, body = party.player(mail.funded(player.name, 50))
+        return head + party.patch(body, {22: player.xp, 23: 4 + level(player.xp)})
 
     with party.fixture(party.world(4, *FRIENDS)) as save:
         for player in APART:
             party.member(save, player.name).write_bytes(supplied(player))
         with party.server(app, save, ("party",)) as server:
             a, _ = run.login(save, server, party.NAMES, {A: 2, B: 2})
-            run.levels(A, 4, APART[1:])
-            run.levels(B, 4, APART[:1])
+            run.friend_levels(4, APART)
             run.phase("apart")
             head, body = party.player(starter_path(supplied(APART[0]))[0])
             run.commit(A, GATHER, a.fields(2, node=0, turns=60),
                        head + party.patch(body, {0: 3, 22: CLOSER[0].xp, 23: 6}))
-            run.levels(A, 4, CLOSER[1:])
-            run.levels(B, 4, CLOSER[:1])
+            run.friend_levels(4, CLOSER)
             run.phase("closer")
             for rev in (1, 2, 3):
                 run.letter(rev)
@@ -519,44 +515,48 @@ def together(app, run):
             # The reply is still unread when the game starts again.
             run.login(save, server, party.NAMES, {A: 4, B: 3})
             require(party.snapshot(save) == before, "restart preservation")
-            run.levels(A, 4, CLOSER[1:])
-            run.levels(B, 4, CLOSER[:1])
+            run.friend_levels(4, CLOSER)
             run.phase("closer_restart")
             for rev in range(4, len(LETTERS)+1):
                 run.letter(rev)
-    run.unread = {}
 
 
-def damaged(app, run):
-    # Each conflict stops the game. Change only files in the new fixture.
-    # Both the old and competing social records are valid at rev 2.
-    for case in ("peer", "graph", "older-graph", "member", "missing", "mail", "owner", "owner-damaged"):
+def conflicts(app, run):
+    """Change one file behind a running game. It stops, and needs usable files to start again."""
+    def put(path, raw):
+        if raw is None:
+            path.unlink()
+        else:
+            path.write_bytes(raw)
+
+    view = forecast(tuple(map(Profile, party.NAMES)), ACCEPTED, A, XP)
+    path = ROOT + "/character_xp/friends/me"
+    social = "realm.save"
+    for target, raw, usable in (
+            (party.B, party.campaign(party.B, 2), True), (party.A, party.campaign(party.A, 2), True),
+            (party.C, b"broken", False), (party.A, b"broken", False), (party.C, None, False),
+            (social, party.world(2, (1, B, C, 2)), True), (social, party.world(1, *PENDING), True),
+            (mail.MAIL, b"broken", False)):
         with party.fixture(party.world(2, *ACCEPTED)) as save:
             for name in party.NAMES:
                 party.member(save, name).write_bytes(party.campaign(name, 1))
+            changed = party.member(save, target) if target in party.NAMES else save.with_name(target)
+            saved = changed.read_bytes() if changed.exists() else None
             with party.server(app, save, ("party",)) as server:
                 a, = run.login(save, server, party.NAMES, {A: 2})
-                run.read(forecast(tuple(map(Profile, party.NAMES)), ACCEPTED, A, XP))
-                if case == "peer":
-                    party.member(save, party.B).write_bytes(party.campaign(party.B, 2))
-                elif case == "graph":
-                    save.write_bytes(party.world(2, (1, B, C, 2)))
-                elif case == "older-graph":
-                    save.write_bytes(party.world(1, *PENDING))
-                elif case == "member":
-                    party.member(save, party.C).write_bytes(b"broken")
-                elif case == "missing":
-                    party.member(save, party.C).unlink()
-                elif case == "owner":
-                    party.member(save, party.A).write_bytes(party.campaign(party.A, 2))
-                elif case == "owner-damaged":
-                    party.member(save, party.A).write_bytes(b"broken")
-                else:
-                    save.with_name("mail.save").write_bytes(b"broken")
-                path = ROOT + "/character_xp/friends/me"
+                run.read(view)
+                put(changed, raw)
                 run.reject(403, party.frame, a.port, a.base + path)
                 run.reject(503, a.request, path, owner=a.name)
-                run.stopped()
+                require(server.proc.wait(timeout=5) == 1, "stop after a conflict")
+                run.stops += 1
+            if not usable:
+                party.refused(app, save, ("party",))
+                run.refused += 1
+            put(changed, saved)
+            with party.server(app, save, ("party",)) as server:
+                run.login(save, server, party.NAMES, {A: 2})
+                run.read(view)
 
 
 def native(binary, assets, phases, members):
@@ -568,7 +568,7 @@ def native(binary, assets, phases, members):
     fresh(app, run)
     large(app, run, members)
     together(app, run)
-    damaged(app, run)
+    conflicts(app, run)
     with party.fixture(party.named.ROOT) as save:
         party.named.sibling(save, party.A).write_bytes(party.campaign(party.A))
         with party.guard(save), solo(*app, save.parent, NOW) as port:
