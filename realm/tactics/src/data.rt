@@ -1,0 +1,92 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/tactics_data.mjs --write
+use super::{Effect, Rule};
+
+pub const BUFF_LIMIT: u32 = 3;
+pub const IMMUNITY: u32 = 2;
+pub const SICKNESS: u32 = 4;
+
+#[total]
+pub fn rule(id: u32) -> Rule {
+    let (power, accuracy, magic, pierce, leech, heal) = match id {
+        0 => (60, 0, false, 0, 0, 0), // light_attack
+        2 => (200, 5, false, 0, 0, 0), // heavy_attack
+        12 => (130, 0, false, 0, 0, 0), // power_strike
+        13 => (110, 0, false, 0, 0, 0), // rending_slash
+        14 => (80, 0, false, 0, 0, 0), // cleave
+        15 => (90, 0, false, 0, 0, 0), // venomous_strike
+        17 => (200, 0, false, 0, 0, 0), // devastating_blow
+        20 => (250, 0, false, 0, 0, 0), // execute
+        21 => (120, 0, true, 0, 0, 0), // flame_sword
+        22 => (250, 0, false, 0, 0, 0), // titans_wrath
+        23 => (130, 5, false, 0, 0, 0), // aimed_shot
+        24 => (90, 0, false, 0, 0, 0), // barbed_arrow
+        25 => (70, 0, false, 0, 0, 0), // scatter_shot
+        26 => (80, 0, false, 0, 0, 0), // crippling_shot
+        28 => (90, 0, false, 0, 0, 0), // volley
+        30 => (110, 0, true, 0, 0, 0), // flame_arrow
+        31 => (180, 0, false, 50, 0, 0), // piercing_shot
+        32 => (120, 0, true, 0, 25, 0), // shadow_arrow
+        33 => (250, 0, false, 0, 0, 0), // death_mark
+        34 => (120, 0, true, 0, 0, 0), // fire_bolt
+        35 => (50, 0, true, 0, 0, 0), // enfeeble
+        36 => (100, 0, false, 0, 0, 20), // minor_heal
+        37 => (70, 0, true, 0, 0, 0), // frost_nova
+        38 => (80, 0, true, 0, 0, 0), // curse
+        40 => (100, 0, true, 0, 0, 0), // blizzard
+        41 => (130, 0, false, 0, 0, 0), // earth_spikes
+        42 => (100, 0, false, 0, 0, 30), // heal_ally
+        43 => (200, 0, true, 0, 0, 0), // arcane_blast
+        44 => (100, 0, true, 0, 25, 0), // life_drain
+        46 => (130, 0, true, 0, 0, 0), // meteor_strike
+        _ => (100, 0, false, 0, 0, 0),
+    };
+    Rule { power, accuracy, magic, pierce, leech, heal }
+}
+
+#[total]
+pub fn effect(id: u32) -> Option<Effect> {
+    let (name, stat, modifier, duration, debuff, always, flat, percent, physical, heal) = match id {
+        13 => ("Bleed", "attack", 0, 3, true, false, 4, 15, true, 0),
+        15 => ("Poison", "attack", 0, 3, true, false, 5, 20, false, 0),
+        16 => ("Battle Cry", "attack", 15, 4, false, false, 0, 0, false, 0),
+        19 => ("Berserker Rage", "attackPercent", 30, 5, false, false, 0, 0, false, 0),
+        21 => ("Burn", "attack", 0, 3, true, false, 5, 15, false, 0),
+        24 => ("Bleed", "attack", 0, 3, true, false, 4, 15, true, 0),
+        25 => ("Suppressed", "accuracy", -15, 2, true, false, 0, 0, false, 0),
+        26 => ("Pinned", "pinned", 0, 1, true, false, 0, 0, false, 0),
+        27 => ("Eagle Eye", "accuracy", 30, 3, false, false, 0, 0, false, 0),
+        28 => ("Suppressed", "accuracy", -15, 3, true, false, 0, 0, false, 0),
+        29 => ("Sniper's Mark", "evasion", -20, 3, true, true, 0, 0, false, 0),
+        30 => ("Burn", "attack", 0, 2, true, true, 6, 15, false, 0),
+        33 => ("Death Mark", "defence", -40, 4, true, false, 5, 0, false, 0),
+        35 => ("Enfeeble", "attackPercent", -35, 3, true, false, 0, 0, false, 0),
+        37 => ("Frozen", "evasion", -15, 2, true, true, 0, 0, false, 0),
+        38 => ("Curse", "magicDefence", -20, 3, true, false, 0, 0, false, 0),
+        39 => ("Fortitude", "defence", 20, 4, false, false, 0, 0, false, 0),
+        40 => ("Frozen", "evasion", -15, 3, true, true, 0, 0, false, 0),
+        41 => ("Armor Break", "defence", -15, 3, true, false, 0, 0, false, 0),
+        43 => ("Arcane Burn", "magicDefence", -15, 3, true, false, 0, 0, false, 0),
+        45 => ("Regeneration", "hp", 0, 4, false, false, 0, 0, false, 8),
+        48 => ("Fortified", "defence", 30, 3, false, false, 0, 0, false, 0),
+        49 => ("Rally", "defence", 15, 3, false, false, 0, 0, false, 0),
+        _ => return None,
+    };
+    Some(Effect { name, stat, modifier, duration, debuff, always, flat, percent, physical, heal })
+}
+
+/// Action index, amount (percentage points for Elixir), duration.
+#[total]
+pub fn potion(index: u32) -> (u32, u32, u32) {
+    match index {
+        0 => (6, 50, 0), // Minor Health Potion
+        1 => (7, 75, 0), // Minor Stamina Potion
+        2 => (6, 150, 0), // Health Potion
+        3 => (6, 400, 0), // Greater Health Potion
+        4 => (10, 15, 5), // Resist Potion
+        5 => (11, 25, 5), // Elixir of Power
+        6 => (8, 45, 0), // Mana Potion
+        7 => (8, 65, 0), // Focused Mana Potion
+        8 => (8, 80, 0), // Greater Mana Potion
+        _ => (50, 0, 0),
+    }
+}

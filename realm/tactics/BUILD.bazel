@@ -1,0 +1,28 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "tactics",
+    deps = [
+        "//actions:actions",
+        "//damage:damage",
+        "//prefixes:prefixes",
+        "//realm/attributes:attributes",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "//templates:templates",
+        "@rattle//library/std",
+    ],
+    test_deps = ["//realm/frontier:frontier"],
+)
+
+rattle_test(
+    name = "tactics_test",
+    size = "small",
+    crate = ":tactics",
+)

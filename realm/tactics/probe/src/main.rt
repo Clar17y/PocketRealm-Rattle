@@ -1,0 +1,103 @@
+//! One TSV request per hunt. Stats[6], pools[3], combat levels[3], mask,
+//! physical hand, working extras[12], mob, prefix, enemy HP, seed, book[4],
+//! stock[9], slot count, then (normal, condition, pool, threshold, then, effect).
+//! A dash denotes an absent effect. The empty rotation is passed through.
+#![dialect(Rust)]
+
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn word(fields: &mut std::str::Split<'_, char>) -> Result<u32, &'static str> {
+    fields.next().ok_or("missing field")?.parse().map_err(|_| "bad word")
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let stats = attributes::Stats {
+        vitality: word(&mut fields)?, strength: word(&mut fields)?,
+        dexterity: word(&mut fields)?, intelligence: word(&mut fields)?,
+        luck: word(&mut fields)?, evasion: word(&mut fields)?,
+    };
+    let hp = word(&mut fields)?;
+    let stamina = word(&mut fields)?;
+    let mana = word(&mut fields)?;
+    let melee = word(&mut fields)?;
+    let ranged = word(&mut fields)?;
+    let magic = word(&mut fields)?;
+    let mask = word(&mut fields)?;
+    let main = word(&mut fields)?;
+    let mut worn = [0u32; 12];
+    for id in &mut worn { *id = word(&mut fields)?; }
+    let form = styles::snapshot(mask, &worn, ranged, magic, main)?;
+    let mob = word(&mut fields)?;
+    let prefix = word(&mut fields)?;
+    let enemy = word(&mut fields)?;
+    let seed = word(&mut fields)?;
+    let mut book = talents::EMPTY;
+    for bits in &mut book { *bits = word(&mut fields)?; }
+    // Noncombat levels are not hunt inputs. Allow the full shared point budget.
+    let mut levels = [100u32; 15];
+    levels[0] = melee;
+    levels[1] = ranged;
+    levels[2] = magic;
+    if !talents::validate(&book, &levels) { return Err("invalid book"); }
+    let mut stock = [0u32; 9];
+    for n in &mut stock { *n = word(&mut fields)?; }
+    let count = word(&mut fields)?;
+    let mut slots = Vec::new();
+    for _ in 0..count {
+        let mut slot = rotations::plain(word(&mut fields)?);
+        slot.condition = word(&mut fields)?;
+        slot.resource = word(&mut fields)?;
+        slot.threshold = word(&mut fields)?;
+        slot.then = word(&mut fields)?;
+        let effect = fields.next().ok_or("missing effect")?;
+        if effect != "-" { slot.effect = String::from(effect); }
+        // A respec can leave a valid slot referencing a locked definition.
+        if !rotations::valid(&slot) { return Err("invalid slot"); }
+        slots.push(slot);
+    }
+    if fields.next().is_some() { return Err("extra fields"); }
+
+    let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
+        mob, prefix, enemy, seed, &slots, &book, &stock)?;
+    let f = &battle.fight;
+    if f.log.len() != f.rounds as usize || battle.steps.len() != f.log.len() {
+        return Err("round count");
+    }
+    let xp = if f.outcome == 1 {
+        // The service fallback uses the physical weapon or melee if unarmed.
+        // Direct weapon-scaled actions can choose a different unarmed skill.
+        let fallback = styles::chosen(melee, form, mask, &worn, true)?;
+        shares::split(f.xp, fallback, &battle.damage, &battle.cost)?
+    } else { [0u32; 3] };
+
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        f.outcome, f.rounds, f.used, f.seed, f.hp, f.stamina, f.mana, f.enemy, f.maximum,
+        f.xp, f.first, f.player_hits, f.mob_hits);
+    for n in &battle.damage { let _ = write!(out, "\t{}", n); }
+    for n in &battle.cost { let _ = write!(out, "\t{}", n); }
+    for n in &battle.consumed { let _ = write!(out, "\t{}", n); }
+    for n in &xp { let _ = write!(out, "\t{}", n); }
+    for i in 0..f.log.len() {
+        let r = &f.log[i];
+        let s = &battle.steps[i];
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            r.player, r.mob, r.hp, r.enemy, r.stamina, r.mana, r.defend, r.spell);
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            s.intended, s.action, s.reason, s.executed as u32, s.potion,
+            s.healed, s.enemy_healed, s.player_tick, s.enemy_tick);
+    }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}

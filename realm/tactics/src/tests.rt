@@ -1,0 +1,207 @@
+#![dialect(Rust)]
+
+use super::{Battle, cast, hunt, pattern, threshold, F};
+use rotations::{Slot, plain};
+
+// Unit tests supply all definitions independently of the simulated levels.
+// The integration grid checks the skill gates on each supplied allocation.
+const ALL: talents::Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
+const NONE: [u32; 9] = [0; 9];
+
+fn run(
+    mob: u32, seed: u32, slots: &[Slot], hp: u32, stamina: u32, mana: u32,
+    level: u32, stock: &[u32; 9],
+) -> Battle {
+    let form = styles::Form { ranged: level, magic: level, broken: 0 };
+    hunt(&attributes::starter(), hp, stamina, mana, level, 0, &[0; 12], form,
+        mob, 0, 0, seed, slots, &ALL, stock).unwrap()
+}
+
+fn actions(indices: &[u32]) -> Vec<Slot> {
+    indices.iter().map(|&i| plain(i)).collect()
+}
+
+// Expected cursor, pools, hit counts and awards below come from isolated
+// runTemplateCombat cases at 49b2bb4, with the LCG starting before initiative.
+#[test]
+fn both_lethal_orders_and_a_lethal_tick() {
+    let mut stock = NONE;
+    stock[1] = 1;
+    let loss = run(0, 1, &[plain(7)], 1, 0, 0, 1, &stock);
+    assert_eq!((loss.fight.first, loss.fight.outcome, loss.fight.stamina), (0, 2, 0));
+    assert_eq!((loss.fight.used, loss.fight.seed), (6, 1_587_069_247));
+    assert_eq!((loss.steps[0].action, loss.steps[0].executed, loss.steps[0].potion), (7, false, 9));
+    assert_eq!(loss.consumed, NONE);
+    assert_eq!(loss.cost, [0; 3]);
+    let interrupted = run(0, 1, &[plain(15)], 1, 30, 20, 1, &NONE);
+    assert_eq!((interrupted.fight.stamina, interrupted.fight.mana), (5, 10));
+    assert_eq!(interrupted.cost, [0; 3]);
+    let win = run(0, 44, &[plain(2)], 125, 100, 50, 20, &NONE);
+    assert_eq!((win.fight.first, win.fight.used, win.fight.seed), (1, 6, 2_238_045_778));
+    assert_eq!(win.damage, [23, 0, 0]);
+    assert!(!win.steps[0].mob_executed);
+    let tick = run(0, 44, &[plain(24)], 125, 100, 50, 20, &NONE);
+    assert_eq!((tick.fight.rounds, tick.fight.outcome, tick.fight.player_hits), (1, 1, 2));
+    assert_eq!((tick.fight.log[0].player, tick.steps[0].enemy_tick), (9, 4));
+    assert_eq!(tick.damage, [0, 13, 0]);
+    assert_eq!(tick.cost, [0, 20, 0]);
+    assert_eq!((tick.fight.used, tick.fight.seed), (8, 4_083_508_564));
+}
+
+#[test]
+fn miss_applies_burn_refresh_changes_skill_and_heal_channels() {
+    let b = run(25, 1, &actions(&[30, 21, 43, 44]), 50, 100, 100, 20, &NONE);
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (3, 17, 3_697_481_916));
+    assert_eq!((b.fight.log[0].player, b.steps[0].enemy_tick), (0, 5));
+    assert_eq!(b.steps[0].effects[0].name, "Burn");
+    assert!(b.steps[0].effects[0].enemy);
+    assert_eq!((b.fight.log[1].player, b.steps[1].enemy_tick), (8, 5));
+    assert_eq!((b.steps[2].enemy_healed, b.fight.log[2].player, b.steps[2].enemy_tick), (8, 38, 0));
+    assert_eq!(b.damage, [13, 5, 38]);
+    assert_eq!(b.cost, [40, 35, 40]);
+    assert_eq!((b.fight.stamina, b.fight.mana), (80, 46));
+}
+
+#[test]
+fn pin_immunity_keeps_the_original_rotation_and_block_skips_rolls() {
+    let pin = run(3, 0, &[plain(26)], 125, 100, 50, 40, &NONE);
+    assert_eq!((pin.fight.rounds, pin.fight.used, pin.fight.seed), (4, 27, 4_224_358_465));
+    assert_eq!(pin.steps[0].effects[0].name, "Pinned");
+    assert_eq!(pin.steps[1].mob_action, "Defend");
+    assert_eq!(pin.steps[2].mob_action, "Frenzy");
+    assert_eq!(pin.steps[3].mob_action, "Normal Attack");
+    assert!(pin.steps[1..].iter().all(|s| s.effects[0].name.is_empty()));
+    assert_eq!(pin.damage, [0, 40, 0]);
+    let b = run(3, 44, &actions(&[4, 4, 5, 2, 34, 13]), 125, 100, 50, 20, &NONE);
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (10, 30, 1_268_429_578));
+    assert_eq!((b.fight.hp, b.fight.stamina, b.fight.mana), (113, 13, 47));
+    assert_eq!(b.cost, [260, 0, 15]);
+    assert_eq!(b.damage, [31, 0, 14]);
+}
+
+#[test]
+fn multiple_ticks_solo_heals_and_fractional_carry() {
+    let b = run(106, 4, &actions(&[13, 24, 30, 42, 15, 45, 32]), 80, 135, 110, 20, &NONE);
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (16, 86, 1_662_110_586));
+    assert_eq!((b.fight.enemy, b.fight.stamina, b.fight.mana), (37, 83, 39));
+    assert_eq!((b.fight.player_hits, b.fight.mob_hits), (22, 13));
+    assert_eq!((b.steps[2].enemy_tick, b.steps[3].healed, b.steps[5].healed), (8, 37, 8));
+    assert_eq!(b.damage, [55, 48, 0]);
+    assert_eq!(b.cost, [145, 150, 100]);
+    let b = run(34, 44, &actions(&[35, 19, 21, 43, 33, 31, 44]), 50, 160, 160, 40, &NONE);
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (10, 48, 333_351_452));
+    assert_eq!((b.fight.log[2].player, b.fight.log[2].mob, b.fight.hp), (25, 4, 14));
+    assert_eq!(b.damage, [75, 0, 21]);
+}
+
+#[test]
+fn resist_hits_buff_cap_and_sickness_does_not_take_a_slot() {
+    let mut stock = NONE;
+    stock[4] = 1;
+    stock[5] = 1;
+    let b = run(106, 10, &actions(&[16, 45, 10, 11, 49, 48, 27, 19, 32, 44]),
+        100, 180, 175, 50, &stock);
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (18, 61, 2_717_189_021));
+    assert_eq!((b.steps[2].effects[0].name, b.steps[2].effects[1].name),
+        ("Resist Potion", "Potion Sickness"));
+    assert_eq!((b.steps[3].action, b.steps[3].reason), (3, 6));
+    assert_eq!(b.steps[4].effects[0].name, "Rally");
+    assert!(b.steps[6].effects[0].name.is_empty());
+    assert_eq!(b.steps[8].healed, 4);
+    assert_eq!(b.consumed[4], 1);
+    // Round four was sick. The elixir is still available on round fourteen.
+    assert_eq!((b.steps[13].action, b.steps[13].potion), (11, 5));
+    assert_eq!(b.consumed[5], 1);
+    assert_eq!(b.cost, [240, 70, 95]);
+}
+
+#[test]
+fn stamina_exception_draw_strongest_stock_and_single_fallback() {
+    let mut stock = NONE;
+    stock[1] = 1;
+    let b = run(0, 44, &[plain(7)], 125, 0, 0, 1, &stock);
+    assert_eq!((b.fight.rounds, b.fight.outcome, b.fight.hp), (100, 3, 28));
+    assert_eq!((b.fight.used, b.fight.seed), (355, 2_082_395_877));
+    assert_eq!(b.fight.log[0].stamina, 70);
+    assert_eq!(b.consumed, stock);
+    assert_eq!(b.cost, [5, 0, 0]);
+    for (id, order) in [(6, [3, 2, 0]), (8, [8, 7, 6])] {
+        let b = run(0, 44, &[plain(id)], 125, 100, 0, 20, &[1; 9]);
+        assert_eq!([b.steps[0].potion, b.steps[4].potion, b.steps[8].potion], order);
+        assert!(b.steps[1..4].iter().all(|s| s.reason == 6 && s.potion == 9));
+        assert_eq!(b.steps[12].action, 3);
+        if id == 8 { assert_eq!(b.fight.log[0].mana, 80); }
+    }
+    let slot = Slot { condition: 2, then: 9, ..plain(7) };
+    let b = run(3, 44, &[slot, plain(3), plain(0)], 125, 0, 0, 1, &NONE);
+    assert_eq!((b.steps[0].reason, b.steps[0].action), (1, 3));
+    assert_eq!((b.steps[3].intended, b.steps[3].action, b.steps[3].potion), (9, 7, 9));
+    assert_eq!((b.fight.rounds, b.fight.used, b.fight.seed), (36, 157, 1_284_269_847));
+    assert_eq!(b.cost, [175, 0, 0]);
+}
+
+#[test]
+fn strict_conditions_live_unlocks_and_named_effects() {
+    assert_eq!(threshold(1, F::new(29.0), 100, 29), 1);
+    assert_eq!(threshold(2, F::new(25.0), 50, 50), 0);
+    let slot = Slot { condition: 2, resource: 2, threshold: 34, then: 4, ..plain(3) };
+    // Round two has 18.15/53 mana. Using 18 instead would select Defend.
+    let b = run(0, 44, &[plain(3), slot], 125, 100, 13, 1, &NONE);
+    assert_eq!(b.steps[1].action, 4);
+    let slot = Slot { condition: 2, resource: 1, threshold: 34, then: 0, ..plain(3) };
+    // 35.2/103 exceeds 34%, while 35/103 does not.
+    let b = run(0, 44, &[plain(3), slot], 125, 25, 0, 1, &NONE);
+    assert_eq!(b.steps[1].action, 0);
+    let slots = [
+        plain(16),
+        Slot { condition: 4, effect: "Battle Cry".into(), then: 47, ..plain(3) },
+        Slot { condition: 7, then: 49, ..plain(3) },
+        Slot { condition: 3, effect: "Battle Cry".into(), then: 29, ..plain(3) },
+        Slot { condition: 5, effect: "Battle Cry".into(), then: 36, ..plain(3) },
+    ];
+    let b = run(31, 4, &slots, 125, 100, 50, 20, &NONE);
+    assert_eq!(b.steps[..5].iter().map(|s| s.action).collect::<Vec<_>>(), [16, 47, 49, 29, 36]);
+    let slot = Slot { condition: 2, then: 9, ..plain(12) };
+    let locked = hunt(&attributes::starter(), 125, 100, 50, 1, 0, &[0; 12], styles::PLAIN,
+        0, 0, 0, 44, &[plain(12), slot], &talents::EMPTY, &NONE).unwrap();
+    assert_eq!((locked.steps[0].intended, locked.steps[0].reason), (12, 4));
+    assert_eq!((locked.steps[1].action, locked.steps[1].reason), (3, 6));
+}
+
+#[test]
+fn all_ids_and_named_extreme_build() {
+    let mut s = attributes::starter();
+    s.vitality = 0;
+    s.evasion = 104;
+    let form = styles::Form { ranged: 40, magic: 60, broken: 42 };
+    for id in 0..50 {
+        let b = hunt(&s, 100, 100, 100, 40, 0, &[0; 12], form, 0, 0, 1, 44,
+            &[plain(id)], &ALL, &[1; 9]).unwrap();
+        let step = b.steps[0];
+        assert_eq!(step.intended, id);
+        assert_eq!(step.action, if id == 9 { 3 } else { id });
+        assert!(step.executed);
+        assert_eq!(b.steps.len(), b.fight.log.len());
+        assert_eq!(b.fight.log.len(), b.fight.rounds as usize);
+        if id == 2 { assert_eq!(b.cost, [0, 35, 0]); }
+    }
+}
+
+#[test]
+fn merged_cast_order_and_untemplated_regression() {
+    assert_eq!(cast(pattern(25, 0), 3, false).heal, 8);
+    assert_eq!(cast(pattern(25, 7), 3, false).name, "Shamanic Bolt");
+    assert_eq!(cast(pattern(26, 8), 100, false).name, "Venom Spit");
+    assert_eq!(cast(pattern(106, 10), 2, false).name, "Spectral Burst");
+    assert_eq!(cast(pattern(106, 0), 9, false).name, "Consume");
+    for id in 0..107 {
+        let prefix = id % 11;
+        let s = attributes::starter();
+        let form = styles::Form { ranged: 8, magic: 5, broken: 0 };
+        let p = styles::prepare(&s, 130, 20, 15, &[0; 12], form, false).unwrap();
+        let old = frontier::styled(p, id, prefix, 100, 50, styles::levels(20, form), 0, id).unwrap();
+        let b = hunt(&s, 130, 100, 50, 20, 15, &[0; 12], form, id, prefix,
+            0, id, &[], &talents::EMPTY, &NONE).unwrap();
+        assert_eq!(b.fight, old, "mob {}", id);
+    }
+}
