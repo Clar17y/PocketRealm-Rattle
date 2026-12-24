@@ -1,0 +1,60 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use artisan::Stack;
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let (op, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
+    let fields: Vec<u32> = text.split('\t')
+        .map(|f| f.parse().map_err(|_| "INVALID_FORM"))
+        .collect::<Result<_, _>>()?;
+    match (op, fields.as_slice()) {
+        ("OFFER", &[i]) => {
+            let o = vex::offer(i).ok_or("INVALID_EXCHANGE")?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", o.key, o.name, o.category, o.description,
+                o.summary, o.details.join("|"), vex::gold(i), vex::trophies(i), vex::trophy(i)))
+        }
+        ("FITS", &[offer, kind]) => Ok(format!("OK\t{}", vex::fits(offer, kind) as u32)),
+        ("LIST", &[offer, purse, held, suitable, fresh]) =>
+            Ok(format!("OK\t{}", vex::blocked(offer, purse, held, suitable, fresh))),
+        // The chosen piece is given by its template and its marks.
+        ("BUY", &[offer, free, choice, kind, tempered, stone, purse, carried, stored, older]) => {
+            let applied = vex::taken(offer, tempered == 1, stone);
+            let (left, s) = vex::buy(offer, free, choice, vex::fits(offer, kind), applied, purse,
+                Stack { carried, stored, older })?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}", left, s.carried, s.stored, s.older))
+        }
+        ("TEMPER", &[kind, maximum]) =>
+            Ok(format!("OK\t{}", vex::temper(kind, maximum).ok_or("INVALID_TARGET")?)),
+        ("STONE", &[kind]) => {
+            let s = vex::stone(kind);
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}",
+                s.attack, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health))
+        }
+        ("FORGE", &[reroll, stone]) => Ok(format!("OK\t{}", vex::reworked(reroll == 1, stone))),
+        ("PAGE", &[wins]) => {
+            let p = vex::page(wins);
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}", p.health as u32, p.stats as u32, p.rotation as u32,
+                p.progress, p.before_stats, p.before_rotation))
+        }
+        ("ROUND", &[boss, round]) => {
+            let a = vex::action(boss, round).ok_or("NOT_FOUND")?;
+            Ok(format!("OK\t{}\t{}\t{}", a.name, a.area as u32, a.telegraphed as u32))
+        }
+        ("SHOWN", &[round, survived]) => Ok(format!("OK\t{}", vex::shown(round, survived) as u32)),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
