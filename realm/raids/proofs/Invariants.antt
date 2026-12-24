@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.raids.crate.given as given
+from native.List use length
+
+abbrev pub completion-size {𝓁} : given.completion-size-type {𝓁}
+completion-size kinds _ = length kinds.now
+
+abbrev pub fill-size {𝓁} : given.fill-size-type {𝓁}
+fill-size _ out = length out.old

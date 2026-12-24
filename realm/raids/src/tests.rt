@@ -1,0 +1,192 @@
+#![dialect(Rust)]
+use super::*;
+
+const NOW: u64 = 1_800_000_000_000;
+const EMPTY: Frame = (8, 0, 0, (8, 0, 0), (8, 0, 0), (8, 0, 0), (8, 0, 0), (8, 0, 0));
+
+#[test]
+fn a_launch_is_refused_for_the_first_reason() {
+    let ask = |tier, member, officer, active, until, last, treasury| {
+        reason(launch(tier, member, officer, active, until, last, NOW, treasury))
+    };
+    let busy = (NOW + 1, NOW);
+    assert_eq!(ask(0, false, false, true, busy.0, busy.1, 0), "INVALID_TIER");
+    assert_eq!(ask(4, false, false, true, busy.0, busy.1, 0), "INVALID_TIER");
+    assert_eq!(ask(1, false, false, true, busy.0, busy.1, 0), "NOT_IN_GUILD");
+    assert_eq!(ask(1, true, false, true, busy.0, busy.1, 0), "INSUFFICIENT_ROLE");
+    assert_eq!(ask(1, true, true, true, busy.0, busy.1, 0), "ACTIVE_EXPEDITION_EXISTS");
+    assert_eq!(ask(1, true, true, false, busy.0, busy.1, 0), "WEEKLY_COOLDOWN");
+    assert_eq!(ask(1, true, true, false, 0, busy.1, 0), "BETWEEN_COOLDOWN");
+    assert_eq!(ask(1, true, true, false, 0, 0, 49_999), "INSUFFICIENT_TREASURY");
+    assert_eq!(ask(1, true, true, false, 0, 0, 50_000), "");
+    assert_eq!(ask(2, true, true, false, 0, 0, 124_999), "INSUFFICIENT_TREASURY");
+    assert_eq!(ask(2, true, true, false, 0, 0, 125_000), "NO_THEMES");
+    assert_eq!(ask(3, true, true, false, 0, 0, 249_999), "INSUFFICIENT_TREASURY");
+    assert_eq!(ask(3, true, true, false, 0, 0, u64::MAX), "NO_THEMES");
+}
+
+#[test]
+fn lockout_and_pause_end_on_their_millisecond() {
+    let ask = |until, last| launch(1, true, true, false, until, last, NOW, 50_000);
+    assert_eq!(ask(NOW, 0), 0);
+    assert_eq!(ask(NOW + 1, 0), 5);
+    assert_eq!(ask(0, NOW - PAUSE), 0);
+    assert_eq!(ask(0, NOW - PAUSE + 1), 6);
+    assert_eq!(launch(1, true, true, false, 0, 0, 0, 50_000), 0);
+}
+
+#[test]
+fn a_sign_up_is_refused_for_the_first_reason() {
+    let ask = |found, status, same, level, signed, recovering, turns| {
+        reason(signup(found, status, same, level, 1, signed, recovering, turns))
+    };
+    assert_eq!(ask(false, 0, false, 1, true, true, 0), "NOT_FOUND");
+    for status in [0, RUNNING, COMPLETED, FAILED, 5] {
+        assert_eq!(ask(true, status, false, 1, true, true, 0), "NOT_RECRUITING");
+    }
+    assert_eq!(ask(true, 1, false, 1, true, true, 0), "WRONG_GUILD");
+    assert_eq!(ask(true, 1, true, 9, true, true, 0), "LEVEL_TOO_LOW");
+    assert_eq!(ask(true, 1, true, 10, true, true, 0), "ALREADY_SIGNED_UP");
+    assert_eq!(ask(true, 1, true, 10, false, true, 0), "IS_RECOVERING");
+    assert_eq!(ask(true, 1, true, 10, false, false, 299), "INSUFFICIENT_TURNS");
+    assert_eq!(ask(true, 1, true, 10, false, false, 300), "");
+    for (tier, level) in [(1, 10), (2, 16), (3, 23)] {
+        assert_eq!(signup(true, 1, true, level - 1, tier, false, false, 300), 12);
+        assert_eq!(signup(true, 1, true, level, tier, false, false, 300), 0);
+    }
+}
+
+#[test]
+fn only_officers_command_and_only_what_the_state_allows() {
+    for status in 0..6 {
+        assert_eq!(reason(start(status, false, false, 0)), if status == 1 { "NOT_IN_GUILD" } else { "NOT_RECRUITING" });
+        for what in 0..3 {
+            assert_eq!(command(what, false, false, false, status, 1), 9);
+            assert_eq!(command(what, true, false, false, status, 1), 2);
+            assert_eq!(command(what, true, true, false, status, 1), 3);
+            for round in 0..3 {
+                let expected = match (what, status, round) {
+                    (1, 2, 1..) => "ROUND_IN_PROGRESS",
+                    (_, 2, _) | (2, 1, _) => "",
+                    _ => "NOT_ACTIVE",
+                };
+                assert_eq!(reason(command(what, true, true, true, status, round)), expected);
+            }
+        }
+    }
+    assert_eq!(reason(start(1, true, false, 0)), "INSUFFICIENT_ROLE");
+    assert_eq!(reason(start(1, true, true, 0)), "NO_PARTICIPANTS");
+    assert_eq!(start(1, true, true, 1), 0);
+}
+
+#[test]
+fn targets_need_someone_who_still_fights() {
+    assert_eq!(reason(fighting(false, 1, false, false)), "NOT_FOUND");
+    assert_eq!(reason(fighting(true, 1, false, false)), "NOT_IN_PROGRESS");
+    assert_eq!(reason(fighting(true, 2, false, false)), "NOT_A_MEMBER");
+    assert_eq!(reason(fighting(true, 2, true, false)), "KNOCKED_OUT");
+    assert_eq!(fighting(true, 2, true, true), 0);
+    for code in [9, 19, 21, 23] {
+        assert_eq!((target(code, true, true), patient(code, true, true, true)), (code, code));
+    }
+    assert_eq!(reason(target(0, false, false)), "INVALID_TARGET");
+    assert_eq!((target(0, true, false), target(0, false, true)), (0, 0));
+    assert_eq!(reason(patient(0, false, false, true)), "INVALID_HEAL_TARGET");
+    assert_eq!(reason(patient(0, false, true, false)), "TARGET_KNOCKED_OUT");
+    assert_eq!((patient(0, true, false, false), patient(0, false, true, true)), (0, 0));
+}
+
+#[test]
+fn only_open_expeditions_are_due_and_only_running_ones_hold_their_members() {
+    for status in 0..6 {
+        let open = status == RECRUITING || status == RUNNING;
+        assert!(!due(status, NOW + 1, NOW));
+        assert_eq!(due(status, NOW, NOW), open);
+        assert_eq!(due(status, 0, NOW), open);
+        assert_eq!(engaged(status, true), status == RUNNING);
+        assert!(!engaged(status, false));
+    }
+}
+
+#[test]
+fn every_end_and_every_beginning_has_its_deadline() {
+    let step = |status, room, wipes, next| Step { status, room, wipes, next };
+    assert_eq!(window(4, 0, 2, NOW), step(FAILED, 0, 2, 0));
+    assert_eq!(window(5, 0, 2, NOW), step(RUNNING, 0, 2, NOW + 120_000));
+    assert_eq!(window(64, 4, 0, NOW), step(RUNNING, 0, 0, NOW + 180_000));
+    assert_eq!((0..5).map(interval).collect::<Vec<_>>(), [120_000, 120_000, 180_000, 120_000, 180_000]);
+    assert_eq!(cleared(0, 5, 1, NOW), step(RUNNING, 1, 1, NOW + 300_000));
+    assert_eq!(cleared(3, 5, 0, NOW), step(RUNNING, 4, 0, NOW + 300_000));
+    assert_eq!(cleared(4, 5, 1, NOW), step(COMPLETED, 4, 1, 0));
+    assert_eq!(wiped(3, 0, NOW), step(RECRUITING, 0, 1, NOW + 600_000));
+    assert_eq!(wiped(3, 1, NOW), step(RECRUITING, 0, 2, NOW + 600_000));
+    assert_eq!(wiped(3, 2, NOW), step(FAILED, 3, 3, 0));
+}
+
+#[test]
+fn rest_never_lifts_a_pool_above_its_maximum() {
+    assert_eq!(rest(0, 105, 20), 21);
+    assert_eq!(rest(1, 109, 30), 33);
+    assert_eq!(rest(100, 105, 20), 105);
+    assert_eq!(rest(400, 105, 20), 105);
+    assert_eq!(rest(0, 0, 30), 0);
+    assert_eq!(rest(u32::MAX, u32::MAX, 30), u32::MAX);
+}
+
+#[test]
+fn every_room_pays_and_the_last_pays_them_all_again() {
+    let base = [5, 8, 12, 8, 20];
+    for (tier, scale) in [(1, 1), (2, 2), (3, 4)] {
+        for kind in 0..5 { assert_eq!(tokens(kind, tier), base[kind as usize] * scale); }
+    }
+    assert_eq!(completion(&[], 3), 0);
+    assert_eq!(completion(&[0, 1, 0, 0, 4], 1), 43);
+    assert_eq!(completion(&[0, 1, 0, 0, 2, 4], 2), 110);
+    assert_eq!(completion(&[0, 1, 0, 0, 2, 1, 3, 4], 3), 284);
+    assert_eq!((bonus(5), bonus(8), bonus(20), bonus(80)), (1, 2, 5, 20));
+}
+
+#[test]
+fn a_purchase_is_refused_for_the_first_reason() {
+    let ask = |item, balance, town, used, template| reason(purchase(item, balance, town, used, 10, template));
+    assert_eq!(ask(15, 0, false, 10, false), "INVALID_ITEM");
+    assert_eq!(ask(0, 79, false, 10, false), "INSUFFICIENT_TOKENS");
+    assert_eq!(ask(0, 80, false, 10, false), "NOT_IN_TOWN");
+    assert_eq!(ask(0, 80, true, 10, false), "INVENTORY_FULL");
+    assert_eq!(ask(0, 80, true, 9, false), "TEMPLATE_NOT_FOUND");
+    assert_eq!(ask(0, 80, true, 9, true), "");
+    for item in 0..PIECES {
+        let cost = [80, 120, 60, 100, 60][item as usize % 5];
+        assert_eq!(price(item % 5), cost);
+        assert_eq!(purchase(item, cost - 1, true, 0, 1, true), 28);
+        assert_eq!(purchase(item, cost, true, 0, 1, true), 0);
+    }
+}
+
+#[test]
+fn rooms_follow_from_the_seed() {
+    let mut seen = [0u32; 4];
+    for seed in 0..400u32 {
+        seen[theme(seed.wrapping_mul(0x9E37_79B9)) as usize] += 1;
+        for tier in 1..4 {
+            let (draws, expected): (u32, &[u32]) = match tier {
+                1 => (18, &[0, 0, 0, 1, 4]),
+                2 => (26, &[0, 0, 0, 1, 2, 4]),
+                _ => (36, &[0, 0, 0, 1, 1, 2, 3, 4]),
+            };
+            let size = expected.len();
+            let mut out = [EMPTY; 8];
+            let (count, last) = generate(tier, seed, &mut out);
+            assert_eq!(count as usize, size);
+            assert_eq!(last, (0..draws).fold(seed, |s, _| wilds::next(s)));
+            let mut again = [(9, 9, 9, (9, 9, 9), (9, 9, 9), (9, 9, 9), (9, 9, 9), (9, 9, 9)); 8];
+            generate(tier, seed, &mut again);
+            assert_eq!(again[..size], out[..size]);
+            assert_eq!(out[size - 1].0, 4);
+            let mut kinds: Vec<u32> = out[..size].iter().map(|r| r.0).collect();
+            kinds.sort();
+            assert_eq!(kinds, expected);
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 60), "{seen:?}");
+}

@@ -1,0 +1,373 @@
+//! Guild expeditions: who may launch, join and command, what a room pays and
+//! what follows from its end. One round of combat is the crate raidfight. The
+//! caller supplies clock, counts, balances and the last seed.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use rooms::Frame;
+
+ghost { use Rattle.rooms.specs as R };
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+pub const RECRUITING: u32 = 1;
+pub const RUNNING: u32 = 2;
+pub const COMPLETED: u32 = 3;
+pub const FAILED: u32 = 4;
+
+pub const TURNS: u32 = 300;
+pub const PAUSE: u64 = 64_800_000;
+pub const LOCKOUT: u64 = 604_800_000;
+pub const ROOM_EXPERIENCE: u32 = 25;
+pub const VICTORY_EXPERIENCE: u32 = 100;
+pub const PIECES: u32 = 15;
+
+/// Where an expedition stands after its window, a room or a wipe. No deadline
+/// is left once it has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub status: u32,
+    pub room: u32,
+    pub wipes: u32,
+    pub next: u64,
+}
+
+/// The names behind the numbers of all refusals.
+#[total]
+pub fn reason(code: u32) -> &'static str {
+    match code {
+        1 => "INVALID_TIER",
+        2 => "NOT_IN_GUILD",
+        3 => "INSUFFICIENT_ROLE",
+        4 => "ACTIVE_EXPEDITION_EXISTS",
+        5 => "WEEKLY_COOLDOWN",
+        6 => "BETWEEN_COOLDOWN",
+        7 => "INSUFFICIENT_TREASURY",
+        8 => "NO_THEMES",
+        9 => "NOT_FOUND",
+        10 => "NOT_RECRUITING",
+        11 => "WRONG_GUILD",
+        12 => "LEVEL_TOO_LOW",
+        13 => "ALREADY_SIGNED_UP",
+        14 => "IS_RECOVERING",
+        15 => "INSUFFICIENT_TURNS",
+        16 => "NO_PARTICIPANTS",
+        17 => "NOT_ACTIVE",
+        18 => "ROUND_IN_PROGRESS",
+        19 => "NOT_IN_PROGRESS",
+        21 => "NOT_A_MEMBER",
+        23 => "KNOCKED_OUT",
+        24 => "INVALID_TARGET",
+        25 => "INVALID_HEAL_TARGET",
+        26 => "TARGET_KNOCKED_OUT",
+        27 => "INVALID_ITEM",
+        28 => "INSUFFICIENT_TOKENS",
+        29 => "NOT_IN_TOWN",
+        30 => "INVENTORY_FULL",
+        31 => "TEMPLATE_NOT_FOUND",
+        _ => "",
+    }
+}
+
+#[total]
+pub fn cost(tier: u32) -> u32
+    ensures exact { result ≡ specs.cost tier }
+{
+    if tier == 1 { 50_000 } else if tier == 2 { 125_000 } else if tier == 3 { 250_000 } else { 0 }
+}
+
+#[total]
+pub fn least_level(tier: u32) -> u32
+    ensures exact { result ≡ specs.least_level tier }
+{
+    if tier == 1 { 10 } else if tier == 2 { 16 } else { 23 }
+}
+
+/// Every theme of the original belongs to the first tier.
+#[total]
+pub fn themes(tier: u32) -> u32
+    ensures exact { result ≡ specs.themes tier }
+{
+    if tier == 1 { 4 } else { 0 }
+}
+
+/// `until` ends the caller's own lockout, `last` is when the guild's latest
+/// expedition ended. Zero stands for neither.
+#[total]
+pub fn launch(
+    tier: u32, member: bool, officer: bool, active: bool,
+    until: u64, last: u64, now: u64, treasury: u64,
+) -> u32
+    ensures order { result ≡ specs.launch tier member officer active until last now treasury }
+    ensures paid { result ≡ 0 → specs.cost tier ≤ treasury }
+{
+    if tier < 1 || tier > 3 { return 1; }
+    if !member { return 2; }
+    if !officer { return 3; }
+    if active { return 4; }
+    if now < until { return 5; }
+    if now.saturating_sub(PAUSE) < last { return 6; }
+    if treasury < cost(tier) as u64 { return 7; }
+    if themes(tier) == 0 { 8 } else { 0 }
+}
+
+/// Neither the size of the party nor the caller's own lockout matters.
+#[total]
+pub fn signup(
+    found: bool, status: u32, same: bool, level: u32, tier: u32,
+    signed: bool, recovering: bool, turns: u64,
+) -> u32
+    ensures order { result ≡ specs.signup found status same level tier signed recovering turns }
+    ensures paid { result ≡ 0 → 300 ≤ turns }
+{
+    if !found { return 9; }
+    if status != RECRUITING { return 10; }
+    if !same { return 11; }
+    if level < least_level(tier) { return 12; }
+    if signed { return 13; }
+    if recovering { return 14; }
+    if turns < TURNS as u64 { 15 } else { 0 }
+}
+
+/// An officer ends the sign-up early. An unknown expedition has no status.
+#[total]
+pub fn start(status: u32, member: bool, officer: bool, count: u32) -> u32
+    ensures order { result ≡ specs.start status member officer count }
+{
+    if status != RECRUITING { return 10; }
+    if !member { return 2; }
+    if !officer { return 3; }
+    if count == 0 { 16 } else { 0 }
+}
+
+/// 0 asks for the next round now, 1 for the whole room, 2 to give up.
+#[total]
+pub fn command(what: u32, found: bool, member: bool, officer: bool, status: u32, round: u32) -> u32
+    ensures order { result ≡ specs.command what found member officer status round }
+{
+    if !found { return 9; }
+    if !member { return 2; }
+    if !officer { return 3; }
+    if status == RUNNING { return if what == 1 && round != 0 { 18 } else { 0 }; }
+    if what == 2 && status == RECRUITING { 0 } else { 17 }
+}
+
+/// What both choices of a target require first.
+#[total]
+pub fn fighting(found: bool, status: u32, signed: bool, standing: bool) -> u32
+    ensures order { result ≡ specs.fighting found status signed standing }
+{
+    if !found { return 9; }
+    if status != RUNNING { return 19; }
+    if !signed { return 21; }
+    if standing { 0 } else { 23 }
+}
+
+/// `none` clears the choice. Only a living enemy of this room can be chosen.
+#[total]
+pub fn target(code: u32, none: bool, living: bool) -> u32
+    ensures order { result ≡ specs.target code none living }
+{
+    if code != 0 { return code; }
+    if none || living { 0 } else { 24 }
+}
+
+#[total]
+pub fn patient(code: u32, none: bool, known: bool, standing: bool) -> u32
+    ensures order { result ≡ specs.patient code none known standing }
+{
+    if code != 0 { return code; }
+    if none { return 0; }
+    if !known { return 25; }
+    if standing { 0 } else { 26 }
+}
+
+/// Only a running expedition keeps its members from everything else.
+#[total]
+pub fn engaged(status: u32, signed: bool) -> bool
+    ensures exact { result ≡ specs.engaged status signed }
+{
+    status == RUNNING && signed
+}
+
+#[total]
+pub fn due(status: u32, at: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.due status at now }
+{
+    (status == RECRUITING || status == RUNNING) && at <= now
+}
+
+#[total]
+pub fn interval(kind: u32) -> u64
+    ensures exact { result ≡ specs.interval kind }
+    ensures bound { result ≤ 180000 }
+{
+    if kind == 2 || kind == 4 { 180_000 } else { 120_000 }
+}
+
+/// The sign-up window has closed. `kind` is the first room's.
+#[total]
+pub fn window(count: u32, kind: u32, wipes: u32, now: u64) -> Step
+    requires clock { now ≤ 4102444800000 }
+    ensures exact {
+        (result.status, result.room, result.wipes, result.next) ≡ specs.window count kind wipes now
+    }
+{
+    if count < 5 {
+        Step { status: FAILED, room: 0, wipes, next: 0 }
+    } else {
+        Step { status: RUNNING, room: 0, wipes, next: now + interval(kind) }
+    }
+}
+
+#[total]
+pub fn cleared(room: u32, rooms: u32, wipes: u32, now: u64) -> Step
+    requires clock { now ≤ 4102444800000 }
+    requires inside { room < rooms }
+    ensures exact {
+        (result.status, result.room, result.wipes, result.next) ≡ specs.cleared room rooms wipes now
+    }
+    ensures inside { result.room < rooms }
+{
+    if room + 1 < rooms {
+        Step { status: RUNNING, room: room + 1, wipes, next: now + 300_000 }
+    } else {
+        Step { status: COMPLETED, room, wipes, next: 0 }
+    }
+}
+
+#[total]
+pub fn wiped(room: u32, wipes: u32, now: u64) -> Step
+    requires clock { now ≤ 4102444800000 }
+    requires tries { wipes ≤ 2 }
+    ensures exact {
+        (result.status, result.room, result.wipes, result.next) ≡ specs.wiped room wipes now
+    }
+    ensures tries { result.wipes ≤ 3 }
+{
+    if wipes + 1 < 3 {
+        Step { status: RECRUITING, room: 0, wipes: wipes + 1, next: now + 600_000 }
+    } else {
+        Step { status: FAILED, room, wipes: wipes + 1, next: 0 }
+    }
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn portion(cap: u32, percent: u32) -> u32
+    ensures exact { result ≡ specs.portion cap percent }
+{
+    FloatCast::cast(fp(cap) * (fp(percent) / fp(100)))
+}
+
+/// One pool after the rest between two rooms.
+#[total]
+pub fn rest(pool: u32, cap: u32, percent: u32) -> u32
+    ensures exact { result ≡ specs.rest pool cap percent }
+    ensures bound { result ≤ cap }
+{
+    (pool as u64 + portion(cap, percent) as u64).min(cap as u64) as u32
+}
+
+/// What a cleared room pays every member of the party.
+#[total]
+pub fn tokens(kind: u32, tier: u32) -> u32
+    ensures exact { result ≡ specs.tokens kind tier }
+    ensures bound { result ≤ 80 }
+{
+    let base: u32 = if kind == 0 { 5 } else if kind == 2 { 12 } else if kind == 4 { 20 } else { 8 };
+    let scale: u32 = if tier == 3 { 4 } else if tier == 2 { 2 } else { 1 };
+    base * scale
+}
+
+/// The last room pays all rooms once more.
+#[total]
+pub fn completion(kinds: &[u32], tier: u32) -> u32
+    requires size { length kinds.now ≤ 8 }
+    ensures exact { result ≡ specs.completion kinds.now tier }
+    ensures bound { result ≤ 80 * length kinds.now }
+{
+    match kinds {
+        [] => 0,
+        [kind, rest @ ..] => tokens(*kind, tier) + completion(rest, tier),
+    }
+}
+
+/// The extra for a room that was resolved at once.
+#[total]
+pub fn bonus(tokens: u32) -> u32
+    ensures exact { result ≡ tokens / 4 }
+{
+    tokens / 4
+}
+
+#[total]
+pub fn price(slot: u32) -> u32
+    ensures exact { result ≡ specs.price slot }
+    ensures bound { result ≤ 120 }
+{
+    if slot == 0 { 80 } else if slot == 1 { 120 } else if slot == 3 { 100 } else { 60 }
+}
+
+/// Three sets of head, chest, gloves, legs and boots.
+#[total]
+pub fn purchase(item: u32, balance: u32, town: bool, used: u32, capacity: u32, template: bool) -> u32
+    ensures order { result ≡ specs.purchase item balance town used capacity template }
+    ensures paid { result ≡ 0 → specs.price (item - 5 * (item / 5)) ≤ balance }
+{
+    if item >= PIECES { return 27; }
+    if balance < price(item % 5) { return 28; }
+    if !town { return 29; }
+    if used >= capacity { return 30; }
+    if template { 0 } else { 31 }
+}
+
+/// The theme of a launch takes the first draw, before the rooms.
+#[total]
+pub fn theme(word: u32) -> u32
+    ensures exact { result ≡ specs.theme word }
+    ensures bound { result ≤ 3 }
+{
+    expedition::index(3, wilds::draw(word))
+}
+
+#[total]
+fn fill(seed: u32, out: &mut [F]) -> u32
+    ensures exact { out.new ≡ specs.tape (length out.old) seed }
+    ensures last { result ≡ specs.after (length out.old) seed }
+{
+    match out {
+        [] => seed,
+        [first, rest @ ..] => {
+            let word = wilds::next(seed);
+            *first = wilds::draw(word);
+            fill(word, rest)
+        }
+    }
+}
+
+/// Rooms with the codes of their enemies, and the seed after their draws.
+#[total]
+pub fn generate(tier: u32, seed: u32, out: &mut [Frame]) -> (u32, u32)
+    requires tier_bounds { (1 ≤ tier) × (tier ≤ 3) }
+    requires space { length out.old ≡ 8 }
+    ensures exact { (result.0, out.new) ≡ specs.layout tier seed out.old }
+    ensures last { result.1 ≡ specs.after (R.need (tier - 1)) seed }
+    ensures rooms { result.0 ≤ 8 }
+{
+    let mut tape: [F; 36] = [FloatCast::cast(0u32); 36];
+    let need: usize = if tier == 1 { 18 } else if tier == 2 { 26 } else { 36 };
+    let used = &mut tape[..need];
+    let last = fill(seed, used);
+    let (count, _) = rooms::generate(tier - 1, used, &[(0, 0); 8], out);
+    (count, last)
+}
