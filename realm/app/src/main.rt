@@ -8,12 +8,7 @@ mod badge_page;
 mod honors;
 mod attribute_awards;
 mod boss_log;
-mod boss_page { // STUB until the screens are written.
-    use crate::{boss_store::State, circle::Circle, state::{Game, Outcome}};
-    pub fn render(_: &Circle, _: &State, _: u32, _: &Game, path: &str, _: u64, notice: Option<&str>, _: bool) -> Outcome<String> {
-        Ok(format!("{} {}", path, notice.unwrap_or("")))
-    }
-}
+mod boss_page;
 mod boss_store;
 mod bosses;
 mod deliveries;
