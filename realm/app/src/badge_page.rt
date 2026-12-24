@@ -32,6 +32,9 @@ pub fn receipt(action: Action, credited: u32) -> String {
         Action::Track => "Achievement tracking started".to_string(),
         Action::Title(badges::NONE) => "Title cleared".to_string(),
         Action::Title(_) => "Title equipped".to_string(),
+        Action::Reward(id) if badges::definition(id).is_some_and(|d| d.points != 0) =>
+            format!(r#"Reward claimed · +{} attribute point{} · <a href="/character">Spend points</a>"#,
+                credited, if credited == 1 { "" } else { "s" }),
         Action::Reward(_) if credited == 0 => "Reward claimed · 0 turns added at the turn cap".to_string(),
         Action::Reward(_) => format!("Reward claimed · +{} turn{}", amount(credited as u64), if credited == 1 { "" } else { "s" }),
         _ => String::new(),
@@ -63,7 +66,7 @@ struct Entry {
 impl Entry {
     fn priority(&self) -> u32 {
         if !self.owned { return 2; }
-        if !self.claimed && (self.d.points != 0 || self.d.turns != 0 || self.d.item != 0) { 0 } else { 1 }
+        if !self.claimed && badges::has_reward(&self.d) { 0 } else { 1 }
     }
 }
 
@@ -99,10 +102,11 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     if let Some(record) = &g.badges {
         let book = &record.book;
-        let earned = book.at.iter().filter(|&&at| at != 0).count();
+        let earned = entries.iter().filter(|e| e.owned).count();
+        let pending = entries.iter().filter(|e| e.priority() == 0).count();
         let _ = write!(out, r#"<div class="row"><b>{} / {} unlocked</b><span>{} unclaimed</span></div>
 <progress aria-label="Achievements unlocked" value="{}" max="{}"></progress>"#,
-            earned, badges::COUNT, badges::unclaimed(book), earned, badges::COUNT);
+            earned, badges::COUNT, pending, earned, badges::COUNT);
         titles(out, book, g.version, entries);
     } else {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>
@@ -113,7 +117,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
-<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Attribute points and legendary gear stay pending until the local game can grant them.</p>
+<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Legendary equipment rewards remain pending.</p>
 <p>Some milestones need features unavailable here, including bosses, duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
@@ -150,15 +154,17 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
 
 fn reward(out: &mut String, rev: u32, v: &camp::View, e: &Entry) -> Outcome<()> {
     let d = &e.d;
-    if d.points != 0 || d.item != 0 {
-        let prize = if d.item != 0 {
-            let piece = wardrobe::piece(d.item).ok_or("INVALID_STATE")?;
-            format!("Legendary gear · {}", escape_html(piece.name))
-        } else {
-            format!("{} attribute point{}", d.points, if d.points == 1 { "" } else { "s" })
-        };
-        let _ = write!(out, "<p><b>{}</b> · {}</p>", prize,
+    if d.item != 0 {
+        let piece = wardrobe::piece(d.item).ok_or("INVALID_STATE")?;
+        let _ = write!(out, "<p><b>Legendary gear · {}</b> · {}</p>", escape_html(piece.name),
             if e.owned { "Pending · Cannot claim yet" } else { "Claims unavailable" });
+    }
+    if d.points != 0 {
+        let _ = write!(out, "<p><b>{} attribute point{}</b>{}</p>", d.points,
+            if d.points == 1 { "" } else { "s" }, if e.claimed { " · Claimed" } else { "" });
+        if rev < u32::MAX && e.owned && !e.claimed {
+            gear_form(out, rev, "/play/achievement-claim", "achievement", e.id, "Claim points");
+        }
     }
     if d.turns != 0 {
         let turns = d.turns as u64;
@@ -383,11 +389,12 @@ mod tests {
         assert!(html.contains("<h3>Slayer</h3>") && html.contains("View all tiers · 5 / 5 unlocked"));
         assert!(html.contains("<h3>Naturalist</h3>") && !html.contains("<h3>Monster Scholar</h3>"));
         assert!(html.contains("Ratcatcher&#39;s Gloves") && html.contains("Pending · Cannot claim yet"));
-        assert!(!html.contains("/play/achievement-claim"));
+        assert_eq!(html.matches("/play/achievement-claim").count(), 1);
+        assert_eq!(html.matches("Claim points").count(), 1);
         assert!(html.contains(r#"action="/c/Rowan_01/play/achievement-title""#));
         assert!(html.contains(r#"name="player" value="Rowan_01"><input type="hidden" name="rev" value="1"><input type="hidden" name="achievement" value="3""#));
         let tiers = view(&g, "/achievements/detail/2", None);
-        assert_eq!(tiers.matches("Pending · Cannot claim yet").count(), 3);
+        assert_eq!(tiers.matches("Claim points").count(), 3);
         assert!(tiers.find("<h3>Warrior</h3>").unwrap() < tiers.find("<h3>Monster Hunter</h3>").unwrap());
         let (rev, action) = api::form("/play/achievement-title", "rev=1&achievement=3").unwrap();
         let (mut on, receipt) = g.change(rev, action, NOW).unwrap();

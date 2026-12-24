@@ -160,7 +160,7 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
 
 pub fn flight(stats: &attributes::Stats, mask: u32, worn: &crate::attire::Worn, gold: u32, seed: u32) -> escape::Defeat {
     // The original site service uses level one for a group defeat.
-    escape::defeat(stats.evasion, 1, outfit::expanded_maximum(stats, mask, worn), gold, wilds::draw(wilds::next(seed)))
+    escape::defeat(stats.evasion, 1, outfit::rewarded_maximum(stats, mask, worn), gold, wilds::draw(wilds::next(seed)))
 }
 
 pub fn after_battle(

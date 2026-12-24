@@ -19,6 +19,10 @@ pub struct Circle {
     updated: u64,
 }
 
+// The slot is the account identity shared by relationships. A campaign
+// stores its own name, independently checking the roster on every open.
+pub fn member_key(id: u32) -> String { format!("P{:02}", id) }
+
 fn roster(names: &[String]) -> bool {
     (2..=MAX_PLAYERS).contains(&names.len()) && names.iter().enumerate().all(|(i, name)| {
         localsave::valid_name(name) && !names[..i].iter().any(|other| name.eq_ignore_ascii_case(other))
@@ -132,28 +136,29 @@ impl Circle {
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
         let present = store.characters()?;
-        if present.iter().any(|name| !circle.members.contains(name)) { return Err("ROSTER_MISMATCH"); }
+        let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
+        if present.iter().any(|key| !keys.contains(key)) { return Err("ROSTER_MISMATCH"); }
         let mut missing = Vec::new();
         let mut levels = Vec::new();
-        for name in &circle.members {
+        for (name, key) in circle.members.iter().zip(keys.iter()) {
             if preparing {
                 let player = Game::create(circle.created, name)?;
                 levels.push(field::level(player.field.character_xp));
                 let start = player.encode();
-                match store.read_character(name)? {
+                match store.read_character(key)? {
                     Some(bytes) if bytes == start => {}
                     Some(_) => return Err("ROSTER_MISMATCH"),
-                    None => missing.push((name, start)),
+                    None => missing.push((key, start)),
                 }
             } else {
-                let (g, _) = characters::open(store, name, now)?;
+                let (g, _) = characters::open_as(store, key, name, now)?;
                 circle.check_birth(&g)?;
                 levels.push(field::level(g.field.character_xp));
             }
         }
         if preparing {
-            for (name, raw) in missing {
-                if !characters::commit(store, name, None, &raw)? { return Err("SAVE_CONFLICT"); }
+            for (key, raw) in missing {
+                if !characters::commit(store, key, None, &raw)? { return Err("SAVE_CONFLICT"); }
             }
             if !store.commit(Some(&circle.encode(true)), &circle.encode(false))? { return Err("SAVE_CONFLICT"); }
         }
