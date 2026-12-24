@@ -56,7 +56,10 @@ EXPECTED = {
         observed="Pinned refresh, categories, personal scores and Top/Around reads on synthetic data.",
         supplied="In-memory Redis reverse ASCII ties, local eligibility and invalid inputs. "
                  "Exact u64 cases use source-derived BigInt arithmetic and numeric ID ordering."),
-    "arrival_compare": PRIOR_CASES["arrival_compare"],
+    # Measured before the family gear release corrected the catalog, which this campaign opens and hashes.
+    "arrival_compare": dict(
+        PRIOR_CASES["arrival_compare"],
+        replay_sha256="5d9e4815dbd2bc178550eb0169d0ab2c22ddf5d1261bfa2f24e7f9e312074de7"),
     "rank_restart": dict(
         checkpoints=17, corruptions=16, forecasts=176, metrics=18, mode="http", pages=190, refused=49,
         rows=1496, writes=12,

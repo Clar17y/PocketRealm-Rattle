@@ -10,6 +10,7 @@ use localsave::Store;
 const FAILED: &str = "SAVE_UNCONFIRMED";
 const CONFLICT: &str = "SAVE_CONFLICT";
 const INVALID: &str = "INVALID_FORM";
+const UNUSABLE: &str = "INVALID_LETTER";
 
 fn digit(b: u8) -> Outcome<u8> {
     match b {
@@ -21,6 +22,7 @@ fn digit(b: u8) -> Outcome<u8> {
 }
 
 // Split fields before decoding. An encoded & or = belongs to the letter.
+// Browsers count a line break once against the limit but submit it as CR LF.
 fn text(raw: &str, limit: usize) -> Outcome<String> {
     let mut data = Vec::with_capacity(raw.len());
     let mut bytes = raw.bytes();
@@ -31,13 +33,13 @@ fn text(raw: &str, limit: usize) -> Outcome<String> {
             _ => b,
         });
     }
-    let input = String::from_utf8(data).map_err(|_| INVALID)?;
+    let input = String::from_utf8(data).map_err(|_| INVALID)?.replace("\r\n", "\n").replace('\r', "\n");
     let space = |c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
     let trimmed = input.trim_matches(space);
-    if trimmed.encode_utf16().count() > limit { return Err(INVALID); }
-    let clean: String = trimmed.chars().filter(|&c| !c.is_control() || matches!(c, '\t' | '\r' | '\n')).collect();
+    if trimmed.encode_utf16().count() > limit { return Err(UNUSABLE); }
+    let clean: String = trimmed.chars().filter(|&c| !c.is_control() || matches!(c, '\t' | '\n')).collect();
     let value = clean.trim_matches(space);
-    if value.is_empty() { return Err(INVALID); }
+    if value.is_empty() { return Err(UNUSABLE); }
     Ok(value.to_string())
 }
 
@@ -147,20 +149,20 @@ impl Mailbox {
             post_page::render(group, &mail.post, actor, game, route, now, notice)
                 .map(|html| characters::scoped(html, Some(name)))
         };
-        let Some(body) = fields else { return page(self, g, path, ""); };
-        let mut form = Form { fields:characters::submitted(Some(name), body)?.split('&') };
-        if form.word("rev=")? != self.post.revision { return Err("STALE_FORM"); }
+        let Some(request) = fields else { return page(self, g, path, ""); };
+        let mut form = Form { fields:characters::submitted(Some(name), request)?.split('&') };
+        let rev = form.word("rev=")?;
         let root = group.encode(false);
         let key = member_key(actor);
         if path == "/play/mail-send" {
-            let version = form.word("game=")?;
-            let social = form.word("social=")?;
             let target = form.word("to=")?;
             let subject = text(form.value("subject=")?, 100)?;
             let body = text(form.value("body=")?, 1000)?;
             form.end()?;
-            if version != g.version || social != group.revision { return Err("STALE_FORM"); }
-            let d = Draft { social, actor, target, at:now, subject, body, before:raw };
+            // The form names the last letter this player sent. Every send changes it, so no form can
+            // pay twice. Other mail and the rest of this player's game never make a letter stale.
+            if rev != g.posted { return Err("STALE_FORM"); }
+            let d = Draft { social:group.revision, actor, target, at:now, subject, body, before:raw };
             let delivery = self.prepare(group, &d)?;
             let html = page(&delivery.next, &delivery.validated, "/mail/sent/1", "Mail sent · Spent 25 gold")?;
             let pending = self.encode(group, Some(&d));
@@ -174,6 +176,8 @@ impl Mailbox {
         }
         let id = form.word("id=")?;
         form.end()?;
+        let letter = self.post.get(actor, id).ok_or("NOT_FOUND")?;
+        if rev != post_page::copy_rev(letter, actor) { return Err("STALE_FORM"); }
         let mut next = self.clone();
         let html = match path {
             "/play/mail-open" => {
@@ -181,9 +185,8 @@ impl Mailbox {
                 page(&next, g, &format!("/mail/read/{}", id), "")?
             }
             "/play/mail-delete" => {
-                let outgoing = self.post.get(actor, id).ok_or("NOT_FOUND")?.sender == actor;
                 next.post.delete(actor, id, now)?;
-                page(&next, g, if outgoing { "/mail/sent/1" } else { "/mail" }, "Mail deleted")?
+                page(&next, g, if letter.sender == actor { "/mail/sent/1" } else { "/mail" }, "Mail deleted")?
             }
             _ => return Err("NOT_FOUND"),
         };
@@ -194,5 +197,21 @@ impl Mailbox {
             *self = next;
         }
         Ok(html)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_break_counts_once_and_is_stored_as_one_line_feed() {
+        // Exactly what a browser submits for 499 letters, a line break and 500 letters.
+        let typed = format!("{}%0D%0A{}", "x".repeat(499), "y".repeat(500));
+        assert_eq!(text(&typed, 1000), Ok(format!("{}\n{}", "x".repeat(499), "y".repeat(500))));
+        assert_eq!(text(&format!("{}z", typed), 1000), Err(UNUSABLE));
+        assert_eq!(text("a%0D%0Ab%0Dc%0Ad%0D%0D%0Ae", 10), Ok("a\nb\nc\nd\n\ne".to_string()));
+        for blank in ["", "+%0D%0A%09", "%00%0D%0A%7F"] { assert_eq!(text(blank, 9), Err(UNUSABLE)); }
+        for broken in ["%", "%0", "%0G", "%FF"] { assert_eq!(text(broken, 9), Err(INVALID)); }
     }
 }

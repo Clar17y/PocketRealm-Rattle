@@ -29,25 +29,9 @@ fn age(now: u64, at: u64) -> String {
     else { format!("{}d ago", minutes / 1440) }
 }
 
-// The campaign clock spans 2000–2099. Every fourth year is leap in this interval.
 fn timestamp(at: u64) -> String {
-    let mut days = (at - 946_684_800_000) / 86_400_000;
-    let mut year = 2000;
-    loop {
-        let length = if year % 4 == 0 { 366 } else { 365 };
-        if days < length { break; }
-        days -= length;
-        year += 1;
-    }
-    let february = if year % 4 == 0 { 29 } else { 28 };
-    let mut month = 1;
-    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
-        if days < length { break; }
-        days -= length;
-        month += 1;
-    }
-    format!("{}-{:02}-{:02} {:02}:{:02}:{:02} UTC", year, month, days + 1,
-        at / 3_600_000 % 24, at / 60_000 % 60, at / 1000 % 60)
+    let text = crate::api::iso(at);
+    format!("{} {} UTC", &text[..10], &text[11..19])
 }
 
 fn reply_subject(subject: &str) -> String {
@@ -60,6 +44,12 @@ fn reply_subject(subject: &str) -> String {
         result.push(ch);
     }
     result
+}
+
+/// A copy changes once, when its recipient first reads it. Only that player's forms show it. The mailbox's own
+/// revision would tell every player that someone else's mail had changed.
+pub fn copy_rev(letter: &Letter, actor: u32) -> u32 {
+    if letter.recipient == actor && letter.read { 1 } else { 0 }
 }
 
 fn delete(out: &mut String, rev: u32, id: u32) {
@@ -110,8 +100,9 @@ impl Mail<'_> {
                 out.push_str(if letter.read { " · Read" } else { " · <strong class=\"unread\">Unread</strong>" });
             }
             let _ = write!(out, r#"</p><h3 dir="auto">{}</h3></div>"#, escape_html(&letter.subject));
-            gear_form(out, self.post.revision, "/play/mail-open", "id", id, "Open");
-            delete(out, self.post.revision, id);
+            let rev = copy_rev(letter, self.actor);
+            gear_form(out, rev, "/play/mail-open", "id", id, "Open");
+            delete(out, rev, id);
             out.push_str("</article>");
         }
         let pages = total.div_ceil(20);
@@ -138,7 +129,7 @@ impl Mail<'_> {
         if received && self.friends().contains(&letter.sender) {
             let _ = write!(out, r#"<a class="primary" href="/mail/reply/{}">Reply</a>"#, letter.id);
         }
-        delete(out, self.post.revision, letter.id);
+        delete(out, copy_rev(letter, self.actor), letter.id);
         out.push_str("</div>");
         Ok(())
     }
@@ -156,9 +147,8 @@ impl Mail<'_> {
         for id in friends { recipients.push((id, self.group.name(id)?)); }
         recipients.sort_by_key(|(_, name)| name.to_ascii_lowercase());
         let _ = write!(out, r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="game" value="{}"><input type="hidden" name="social" value="{}">
-<label>To<select name="to" required><option value="">Select a friend</option>"#,
-            self.post.revision, g.version, self.group.revision);
+<input type="hidden" name="rev" value="{}">
+<label>To<select name="to" required><option value="">Select a friend</option>"#, g.posted);
         for (id, name) in recipients {
             let selected = if id == to { " selected" } else { "" };
             let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, id, selected, escape_html(name));
@@ -286,7 +276,7 @@ mod tests {
         assert!(inbox.contains(r#"<details class="abandon"><summary aria-label="Delete letter 1">Delete"#));
         for action in ["open", "delete"] {
             assert!(inbox.contains(&format!(r#"<form method="post" action="/play/mail-{}">
-<input type="hidden" name="rev" value="1"><input type="hidden" name="id" value="1">"#, action)));
+<input type="hidden" name="rev" value="0"><input type="hidden" name="id" value="1">"#, action)));
         }
         assert_eq!(inbox.matches("<input").count(), 4);
         let scoped = characters::scoped(inbox, Some("Fir"));
@@ -307,7 +297,10 @@ mod tests {
         post.open(2, 1, NOW).unwrap();
         let read = show(&post, 2, &fir, "/mail/read/1").unwrap();
         assert!(read.contains("Back to Inbox") && read.contains("/mail/reply/1") && read.contains(&escape_html(body)));
-        assert!(show(&post, 2, &fir, "/mail").unwrap().contains(" · Read"));
+        let seen = show(&post, 2, &fir, "/mail").unwrap();
+        assert!(seen.contains(" · Read") && seen.matches(r#"name="rev" value="1""#).count() == 2);
+        // The sender is not told that the letter was read.
+        assert_eq!(show(&post, 1, &ash, "/mail/read/1").unwrap(), sent);
         let reply = show(&post, 2, &fir, "/mail/reply/1").unwrap();
         assert!(reply.contains(r#"<option value="1" selected>Ash"#));
         assert!(reply.contains(&format!(r#"value="Re: {}""#, escape_html(subject))));
@@ -346,11 +339,39 @@ mod tests {
     }
 
     #[test]
+    fn other_players_mail_never_changes_a_page() {
+        // Oak has a friend and a letter each way, so every page below holds a form.
+        let mut group = group();
+        group.rows.push(Edge { id: 8, from: 3, to: 2, kind: ACCEPTED, created: NOW, accepted: NOW });
+        let mut oak = game("Oak", 25);
+        oak.posted = 1;
+        let mut post = BoxState::new(NOW);
+        for (from, to) in [(3, 2), (2, 3)] {
+            post.send(3, from, to, true, false, PRICE, NOW, "Ours".to_string(), "Shared".to_string()).unwrap();
+        }
+        post.open(3, 2, NOW).unwrap();
+        let pages = |post: &BoxState| ["/mail", "/mail/sent/1", "/mail/read/1", "/mail/reply/2", "/mail/compose"]
+            .map(|path| render(&group, post, 3, &oak, path, NOW, "").unwrap());
+        let quiet = pages(&post);
+        for html in &quiet { assert!(html.contains(r#"<input type="hidden" name="rev""#)); }
+        send(&mut post, "Hidden", "Private");
+        assert_eq!(pages(&post), quiet);
+        post.open(2, 4, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+        post.delete(2, 4, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+    }
+
+    #[test]
     fn compose_scopes_revisions_cost_and_only_accepted_recipients() {
         let group = group();
         let mut post = BoxState::new(NOW);
         send(&mut post, "First", "Message");
-        let show = |gold: u32, path: &str| render(&group, &post, 1, &game("Ash", gold), path, NOW, "");
+        let show = |gold: u32, path: &str| {
+            let mut ash = game("Ash", gold);
+            ash.posted = 1;
+            render(&group, &post, 1, &ash, path, NOW, "")
+        };
         let low = show(24, "/mail/compose").unwrap();
         assert!(low.contains("You have 24 gold") && low.contains("Insufficient gold"));
         assert!(low.contains("<button disabled>Send (25 gold)") && !low.contains(" selected"));
@@ -359,7 +380,7 @@ mod tests {
         }
         let html = show(25, "/mail/write/2").unwrap();
         assert!(html.contains(r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="rev" value="1"><input type="hidden" name="game" value="11"><input type="hidden" name="social" value="7">
+<input type="hidden" name="rev" value="1">
 <label>To<select name="to" required>"#));
         assert!(html.contains(r#"<option value="2" selected>Fir</option>"#) && !html.contains("Oak"));
         let subject = html.find(r#"name="subject" required maxlength="100""#).unwrap();

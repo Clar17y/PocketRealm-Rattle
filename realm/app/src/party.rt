@@ -141,8 +141,9 @@ impl Party {
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         let before = g.version;
-        let response = if path == "/mail" || path.starts_with("/mail/") || path.starts_with("/play/mail-") {
-            if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
+        let submit = path.starts_with("/play/mail-");
+        let response = if submit || path == "/mail" || path.starts_with("/mail/") {
+            if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else {
             Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?

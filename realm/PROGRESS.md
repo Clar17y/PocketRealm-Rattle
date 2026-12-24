@@ -6,21 +6,24 @@
 
 ## What you can play
 
-Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. Anyone who can reach this local server can open any of them.
+Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
-There are playable features in **16 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+There are playable features in **19 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
 | `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Ambushes](ambushes/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
-| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) |
-| `skills` | Train combat, gathering and production skills, see XP and spend character points. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) |
+| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) · [Family rewards](gifts/results/REPORT.md) |
+| `skills` | Train combat, gathering and production skills, see XP and spend character points from levels and achievements. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
 | `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
 | `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
-| `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent or Forge scrolls. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
+| `achievements` | Track progress, uncover lore, claim attribute points, legendary family gear and the discovery turn award, and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) · [Family gear](gifts/results/REPORT.md) |
+| `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. | [Private accounts](friends/results/REPORT.md) |
+| `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
+| `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent scrolls, Forge scrolls or two titles. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
 | `forge` | Review a sacrifice, upgrade rarity or replace bonuses and use the surviving piece. | [Upgrades and rerolls](forge/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
 | `combat` | Use a saved rotation in hunts and ambushes, share XP and replay rounds. Site rooms still resolve automatically. | [Hunt outcomes](tactics/results/REPORT.md) · [Journeys](ambushes/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
@@ -34,13 +37,12 @@ There are playable features in **16 of the 27 areas** in the [original screen sw
 | Original areas | Outstanding work |
 |---|---|
 | `vex` | The Vex exchange. |
-| `achievements` | Track achievements across activities and collect rewards. |
 | `worldEvents`, `arena`, `casino` | Shared events and bosses, player battles and timed casino rounds. |
-| `guild`, `friends`, `mail`, `leaderboard` | Guilds and expeditions, social connections, mail and competitive rankings. |
+| `guild`, `leaderboard` | Guilds and expeditions, and competitive rankings. |
 | `settings`, `admin` | Account controls and administration. |
 
 ## Work beyond the screen list
 
-The game currently listens on loopback and holds a lock on a private save directory. It has no account authentication. Keep it local. The online version needs account ownership and sessions, shared durable state, atomic changes across players, real-time chat and notifications, background jobs, recovery after interruptions and operating tools. The [application map](../appmap/README.md#real-time-worker-and-job-boundaries) also tracks external services and pages outside the game switch.
+The game currently listens on loopback and holds a lock on a private save directory. A private group has one character per invited account. The host controls enrollment. Keep it local. The online version needs public identity and account recovery, shared gameplay, atomic changes across players, real-time chat and notifications, background jobs, recovery after interruptions and operating tools. The [application map](../appmap/README.md#real-time-worker-and-job-boundaries) also tracks external services and pages outside the game switch.
 
 The [engine studies](../migration/README.md) test individual rules. The [application inventory](../appmap/appmap.json) counts original registrations. Neither number tracks how many complete player journeys work in Rattle. A local battle does not establish that a raid with several connected players will work. For each release, the linked reports distinguish the properties covered by formal proofs from those checked by playing, comparing recorded inputs and restarting the server.

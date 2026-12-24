@@ -1,4 +1,4 @@
-"""Offline controls for the mail release reader and its four saved captures."""
+"""Offline controls for the mail reader and its four saved captures."""
 from copy import deepcopy
 from hashlib import sha256
 import json
