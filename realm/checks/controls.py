@@ -246,8 +246,10 @@ WORLD_CONTROLS = {
         "require-extra-level": ("access", "level < required", "level <= required", "priority"),
         "ignore-station-limit": ("access", "forge < required", "forge == 0", "priority"),
         "unlocked-by-mistake": ("access", "advanced && !learned", "advanced && learned", "priority"),
-        "forget-stash-debit": ("fifo", "stored: row.stored - rest", "stored: row.stored", "second conserved"),
-        "skip-oldest": ("fifo", "older: row.older - quantity", "older: 0", "first second"),
+        "forget-stash-debit": ("fifo", "stored: row.stored - rest", "stored: row.stored",
+                              "returns-then-rest-stored-clause-second returns-then-rest-stored-clause-conserved"),
+        "skip-oldest": ("fifo", "older: row.older - quantity", "older: 0",
+                        "returns-then-quantity-older-clause-first returns-then-quantity-older-clause-second"),
         "single-ingredient": ("demand", "    units * quantity", "    units", "exact"),
         "charge-once": ("totals", "(turns * quantity, xp * quantity)", "(turns, xp * quantity)", "cost"),
         "award-once": ("totals", "(turns * quantity, xp * quantity)", "(turns * quantity, xp)", "reward"),
@@ -421,7 +423,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",
+            no_example = {"deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",
+                          "resume-while-hurt", "unlocked-by-mistake", "magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",
                           "early-regen", "keep-unavailable", "miss-channel", "no-armour-piercing",
                           "exhausted-potion", "deny-exact-purchase", "duplicate-cost", "gate-one-late",
                           "level-before-parent", "reset-one-late", "charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
