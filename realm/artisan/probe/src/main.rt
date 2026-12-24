@@ -1,0 +1,73 @@
+#![dialect(Rust)]
+
+use artisan::Stack;
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+const INVALID: &str = "INVALID_REQUEST";
+
+fn key(id: u32) -> Result<&'static str, &'static str> {
+    if id == 0 { return Ok("-"); }
+    Ok(artisan::part(id).ok_or("UNKNOWN_PART")?.key)
+}
+
+// zone recovering overfull recipe level learned quantity output free turns
+// followed by three (carried, stored, older) rows in seed order.
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split_whitespace();
+    let first = fields.next().ok_or(INVALID)?;
+    if first == "station" {
+        let zone = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+        if fields.next().is_some() { return Err(INVALID); }
+        return Ok(format!("{}", artisan::station(zone)));
+    }
+    let zone = first.parse().map_err(|_| INVALID)?;
+    let mut head = [0u32; 8];
+    for word in &mut head {
+        *word = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    }
+    let [recovering, overfull, id, level, learned, quantity, output, free] = head;
+    if recovering > 1 || overfull > 1 || learned > 1 { return Err(INVALID); }
+    let turns = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    let mut rows = [Stack { carried: 0, stored: 0, older: 0 }; 3];
+    for row in &mut rows {
+        row.carried = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+        row.stored = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+        row.older = fields.next().ok_or(INVALID)?.parse().map_err(|_| INVALID)?;
+    }
+    if fields.next().is_some() { return Err(INVALID); }
+
+    let r = match artisan::gate(zone, recovering == 1, overfull == 1, id, level, learned == 1, quantity) {
+        Err(code) => return Ok(format!("GATE\t{}", code)),
+        Ok(recipe) => recipe,
+    };
+    let mut out = match artisan::plan(id, quantity, rows, output, free, turns) {
+        Err(code) => format!("PLAN\t{}", code),
+        Ok(plan) => {
+            let mut text = format!("OK\t{}\t{}\t{}", plan.cost, plan.reward, plan.produced);
+            for row in plan.left {
+                let _ = write!(text, "\t{}\t{}\t{}", row.carried, row.stored, row.older);
+            }
+            text
+        }
+    };
+    // Include the admitted recipe even on planning refusals. Equal costs
+    // and quantities alone cannot distinguish swapped inputs or products.
+    let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}", r.id, artisan::skill(r.skill),
+        r.required, r.advanced as u32, r.turns, r.xp, key(r.output)?);
+    for (part, units) in r.inputs {
+        let _ = write!(out, "\t{}\t{}", key(part)?, units);
+    }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

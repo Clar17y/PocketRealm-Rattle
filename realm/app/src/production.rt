@@ -1,0 +1,425 @@
+//! PR18 stores only information absent from earlier campaigns. PR9 still
+//! owns all world quantities. A pre-PR18 split has no recoverable dates,
+//! so its stash row precedes all carried units (zero older units).
+use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill, number};
+use crate::{cargo, goods, ruins, world};
+use artisan::{Plan, Recipe, Stack};
+use field::Skill;
+use std::fmt::Write;
+
+const ADDED: usize = 35;
+const WORLD_STACKS: usize = 88;
+const EMPTY: Stack = Stack { carried:0, stored:0, older:0 };
+const FRESH: Skill = Skill { xp:0, window:0, reset_at:0, points:0 };
+
+pub fn index(key: u32) -> Option<usize> {
+    if key < artisan::EXTRA || key >= artisan::EXTRA + ADDED as u32 { return None; }
+    Some((key - artisan::EXTRA) as usize)
+}
+
+#[derive(Clone)]
+pub struct Ledger {
+    pub skills: [Option<Skill>;7],
+    pub stock: [Stack;ADDED],
+    pub older: [u32;WORLD_STACKS],
+}
+
+impl Ledger {
+    pub fn empty() -> Self {
+        Ledger { skills:[None;7], stock:[EMPTY;ADDED], older:[0;WORLD_STACKS] }
+    }
+
+    // Bit i selects skill i+2. Both sparse tables use ascending cargo keys.
+    pub fn encode(&self, text: &mut String) {
+        let mut mask = 0u32;
+        for (i, s) in self.skills.iter().enumerate() {
+            if s.is_some() { mask |= 1 << i; }
+        }
+        let stocks = self.stock.iter().filter(|r| r.carried != 0 || r.stored != 0).count();
+        let orders = self.older.iter().filter(|n| **n != 0).count();
+        if mask == 0 && stocks == 0 && orders == 0 { return; }
+        let _ = write!(text, "PR18 {}", mask);
+        for s in self.skills.iter().flatten() { encode_skill(text, s); }
+        let _ = write!(text, " {}", stocks);
+        for (i, row) in self.stock.iter().enumerate() {
+            if row.carried != 0 || row.stored != 0 {
+                let _ = write!(text, " {} {} {} {}", artisan::EXTRA + i as u32, row.carried, row.stored, row.older);
+            }
+        }
+        let _ = write!(text, " {}", orders);
+        for (i, &n) in self.older.iter().enumerate() {
+            if n != 0 { let _ = write!(text, " {} {}", goods::BASE + i as u32, n); }
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut ledger = Ledger::empty();
+        let mask = as_u32(word()?)?;
+        if mask >= 128 { return Err(BAD_SAVE); }
+        for (i, slot) in ledger.skills.iter_mut().enumerate() {
+            if mask & (1 << i) == 0 { continue; }
+            let s = decode_skill(&[word()?, word()?, word()?, word()?], 0)?;
+            if s.xp == 0 || s.window > s.xp || s.points > field::level(s.xp) - 1 { return Err(BAD_SAVE); }
+            *slot = Some(s);
+        }
+        let stocks = as_u32(word()?)?;
+        if stocks > ADDED as u32 { return Err(BAD_SAVE); }
+        let mut last = 0;
+        for _ in 0..stocks {
+            let key = as_u32(word()?)?;
+            let i = index(key).ok_or(BAD_SAVE)?;
+            let carried = as_u32(word()?)?;
+            let stored = as_u32(word()?)?;
+            let older = as_u32(word()?)?;
+            if key <= last || (carried == 0 && stored == 0)
+                || carried > field::MAX_STOCK || stored > field::MAX_STOCK
+                || older > carried || (stored == 0 && older != 0) { return Err(BAD_SAVE); }
+            ledger.stock[i] = Stack { carried, stored, older };
+            last = key;
+        }
+        let orders = as_u32(word()?)?;
+        if orders > WORLD_STACKS as u32 || (mask == 0 && stocks == 0 && orders == 0) { return Err(BAD_SAVE); }
+        last = 0;
+        for _ in 0..orders {
+            let key = as_u32(word()?)?;
+            let n = as_u32(word()?)?;
+            if key <= last || key < goods::BASE || key >= goods::BASE + WORLD_STACKS as u32
+                || n == 0 || n > field::MAX_STOCK { return Err(BAD_SAVE); }
+            ledger.older[(key - goods::BASE) as usize] = n;
+            last = key;
+        }
+        Ok(ledger)
+    }
+
+    pub fn validate(&self, g: &Game, time: u64) -> Outcome<()> {
+        for s in self.skills.iter().flatten() {
+            if s.reset_at > time { return Err("CLOCK_RANGE"); }
+            if s.reset_at > g.hero.turn_at || g.origin.as_ref().is_some_and(|o| s.reset_at < o.created) {
+                return Err(BAD_SAVE);
+            }
+        }
+        for (i, &n) in self.older.iter().enumerate() {
+            if n == 0 { continue; }
+            let w = g.world.as_ref().ok_or(BAD_SAVE)?;
+            if n > w.goods.carried[i] || w.goods.stored[i] == 0 { return Err(BAD_SAVE); }
+        }
+        Ok(())
+    }
+}
+
+pub fn skill(g: &Game, index: u32) -> Skill {
+    match index {
+        0..=1 => g.shop.as_ref().map(|s| s.skills[index as usize]).unwrap_or(FRESH),
+        2..=8 => g.production.skills[(index-2) as usize].unwrap_or(FRESH),
+        _ => FRESH,
+    }
+}
+
+pub fn stack(g: &Game, key: u32) -> Stack {
+    if artisan::part(key).is_none() { return EMPTY; }
+    let stored = if key <= 18 { g.bag.stored[(key-1) as usize] } else { goods::count(g, key, true) };
+    Stack { carried:cargo::carried(g, key), stored, older:cargo::older(g, key) }
+}
+
+pub fn learned(g: &Game, kind: u32) -> bool {
+    (1..=36).contains(&kind) && ruins::learned(g) & (1u64 << (kind - 1)) != 0
+}
+
+struct Proposal {
+    recipe: Recipe,
+    plan: Plan,
+    field: field::Field,
+    trained: Skill,
+    xp: u32,
+    character: u32,
+}
+
+// The renderer already has both projections. Reuse them for every card
+// and batch probe. A submitted order always takes a new snapshot.
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub turns: u64,
+    time: u64,
+    free: u32,
+    overfull: bool,
+}
+
+pub fn budget(time: u64, view: &camp::View, space: &inventory::Capacity) -> Budget {
+    Budget { time, turns:view.turns, free:space.available, overfull:space.blocked != 0 }
+}
+
+fn current(g: &Game, time: u64) -> Outcome<Budget> {
+    Ok(budget(time, &camp::view(&g.hero, time)?, &cargo::capacity(g, time)))
+}
+
+fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal> {
+    let time = limit.time;
+    let recipe = artisan::recipe(id);
+    let mut record = recipe.map(|r| skill(g, r.skill)).unwrap_or(FRESH);
+    let level = field::level(record.xp);
+    let known = recipe.is_some_and(|r| learned(g, r.equipment));
+    let r = artisan::gate(world::zone(g), g.hero.recovery != 0, limit.overfull, id, level, known, quantity)?;
+    let mut rows = [EMPTY;3];
+    for (i, &(key, _)) in r.inputs.iter().enumerate() { rows[i] = stack(g, key); }
+    let plan = artisan::plan(id, quantity, rows, cargo::carried(g, r.output), limit.free, limit.turns)?;
+    if r.equipment != 0 { return Err("EQUIPMENT_RECIPE"); }
+    if record.reset_at == 0 {
+        // Named skills exist from birth. Older local campaigns have no
+        // birth clock, so their first award opens the first window.
+        let start = g.origin.as_ref().map(|o| o.created).unwrap_or(time);
+        record.reset_at = time - field::represented_age(time.checked_sub(start).ok_or("CLOCK_RANGE")?);
+    }
+    // Bound the award at the service boundary even if a future recipe
+    // exceeds today's maximum of 140 XP per unit.
+    if plan.reward > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
+    let category = if r.skill == 1 { 3 } else { 2 };
+    let (field, trained, xp, character) = field::award(g.field, time, record, level, category, plan.reward)?;
+    Ok(Proposal { recipe:r, plan, field, trained, xp, character })
+}
+
+pub fn preview(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Plan> {
+    Ok(proposal(g, limit, id, quantity)?.plan)
+}
+
+#[cfg(test)]
+pub fn quote(g: &Game, time: u64, id: u32, quantity: u32) -> Outcome<Plan> {
+    preview(g, current(g, time)?, id, quantity)
+}
+
+pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt> {
+    let q = match proposal(g, current(g, time)?, id, quantity) {
+        Err("BACKPACK_FULL") if id < 7 => return Err("INVENTORY_FULL"),
+        result => result?,
+    };
+    let paid = camp::charge(&g.hero, time, q.plan.cost)?;
+    g.hero = paid.player;
+    g.field = q.field;
+    let shop = g.shop.get_or_insert_with(|| workshop::new_shop(time));
+    match q.recipe.skill {
+        0..=1 => shop.skills[q.recipe.skill as usize] = q.trained,
+        2..=8 => g.production.skills[(q.recipe.skill-2) as usize] = Some(q.trained),
+        _ => return Err("INVALID_STATE"),
+    }
+    // Write quantities only. cargo::settle applies the prefix debit once,
+    // along with any merge into an existing carried output.
+    for (i, &(key, _)) in q.recipe.inputs.iter().enumerate() {
+        if key == 0 { continue; }
+        let (held, stored) = cargo::balances(g, key)?;
+        *held = q.plan.left[i].carried;
+        *stored = q.plan.left[i].stored;
+    }
+    crate::hunt::deposit(cargo::balances(g, q.recipe.output)?.0, q.plan.produced)?;
+    if id < 7 {
+        return Ok(Receipt::Workshop(Action::Craft(id, quantity), workshop::Change {
+            shop:g.shop.ok_or("INVALID_STATE")?, field:g.field, hero:g.hero,
+            spent:paid.spent, skill_xp:q.xp, character_xp:q.character, earned:0, healed:0,
+        }));
+    }
+    Ok(Receipt::Produced(id, quantity, paid.spent, q.xp, q.character))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{gear, study};
+
+    const NOW: u64 = 1_700_000_000_000;
+    const LEATHER: u32 = 100_000_261;
+
+    fn town() -> Game {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        assert_eq!(quote(&g, NOW, 20, 1), Err("NO_CRAFTING_FACILITY"));
+        g.change(1, Action::Travel(0), NOW).unwrap().0
+    }
+
+    fn apply(g: &Game, action: Action, at: u64) -> Game {
+        let next = g.change(g.version, action, at).unwrap().0;
+        let bytes = next.encode();
+        let loaded = Game::decode(&bytes, at).unwrap();
+        assert_eq!(loaded.encode(), bytes);
+        loaded
+    }
+
+    #[test]
+    fn legacy_upgrade_preserves_workshop_bytes_and_fractional_bank() {
+        let old = b"PR1 7 113 37 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n";
+        let g = Game::decode(old, NOW).unwrap();
+        assert_eq!(g.encode().as_slice(), old);
+        assert_eq!(skill(&g,0), FRESH);
+        assert_eq!(quote(&g,NOW,7,1), Err("INSUFFICIENT_LEVEL"));
+        for id in 0..7 {
+            let mut g = g.clone();
+            g.field.stock[workshop::material(id) as usize] = 6;
+            let expected = workshop::craft(&g.field,&g.hero,&workshop::new_shop(NOW),NOW,id,3).unwrap();
+            let result = apply(&g, Action::Craft(id,3), NOW);
+            assert!(result.encode().starts_with(b"PR3 "));
+            assert_eq!((result.field,result.hero,result.shop), (expected.field,expected.hero,Some(expected.shop)));
+            assert_eq!(result.hero.carry, 37);
+        }
+    }
+
+    #[test]
+    fn named_skill_windows_level_points_and_unrelated_clocks() {
+        let mut g = town();
+        g.hunt.as_mut().unwrap().stock[1] = 2600;
+        g.hunt.as_mut().unwrap().stock[2] = 3;
+        let g = apply(&g, Action::Craft(20,1251), NOW+1);
+        let s = skill(&g,2);
+        assert_eq!((s.xp,s.window,s.reset_at,s.points), (10008,10008,NOW,9));
+        assert_eq!(g.field.character_xp, 3002);
+        assert_eq!(g.hero.turns, 64_800-6255);
+        assert_eq!(study::levels(&g)[7], 10);
+        assert_eq!(talents::earned(&study::levels(&g)), 14);
+        let boundary = NOW + 43_200_000;
+        let (g, receipt) = g.change(g.version,Action::Craft(20,1),boundary-1).unwrap();
+        assert!(matches!(receipt, Receipt::Produced(20,1,5,0,0)));
+        assert_eq!(skill(&g,2), s);
+        let g = apply(&g, Action::Craft(22,1), boundary-1);
+        assert_eq!(skill(&g,3).xp, 8);
+        assert_eq!(skill(&g,2), s);
+        let g = apply(&g, Action::Craft(20,1), boundary);
+        assert_eq!(skill(&g,2), Skill { xp:10016, window:8, reset_at:boundary, points:9 });
+        let late = NOW + 40_000_000_123;
+        let g = apply(&g, Action::Move(true,LEATHER,3), late);
+        assert_eq!(skill(&g,2).reset_at, boundary);
+        assert_eq!(skill(&g,3).reset_at, NOW);
+        let g = apply(&g, Action::Craft(20,1), late);
+        assert_eq!(skill(&g,2).reset_at, late);
+        assert_eq!(skill(&g,3).reset_at, NOW);
+        assert_eq!((g.hero.hp_at,g.hero.stamina_at,g.hero.mana_at,g.field.discovered_at), (NOW,NOW,NOW,NOW));
+        assert_eq!(stack(&g,LEATHER), Stack { carried:1251, stored:3, older:1251 });
+        assert!(matches!(g.change(g.version,Action::Craft(20,1),late-1), Err("CLOCK_RANGE")));
+    }
+
+    #[test]
+    fn all_new_stacks_transfer_sell_discard_and_never_enter_loot_tables() {
+        let mut pristine = goods::Goods::empty();
+        for key in artisan::EXTRA..=100_000_282 {
+            let p = artisan::part(key).unwrap();
+            assert!(goods::extra(key) && goods::stackable(key));
+            assert_eq!(goods::label(key), p.name);
+            assert_eq!((goods::icon(key),goods::price(key)), (p.icon,p.price));
+            assert!(pristine.balances(key).is_err());
+            let mut g = town();
+            assert!(cargo::credit(&mut g, key, 1).is_err());
+            *cargo::balances(&mut g,key).unwrap().0 = 7;
+            let mut g = apply(&g, Action::Move(true,key,3), NOW);
+            assert_eq!(gear::used(&g), 1);
+            assert_eq!(stack(&g,key), Stack { carried:4, stored:3, older:4 });
+            assert!(gear::put_on(&mut g,key).is_err() && gear::sell(&mut g,key).is_err());
+            let g = apply(&g, Action::WorldSell(key,2), NOW);
+            assert_eq!(g.field.gold, 2*p.price);
+            assert_eq!(stack(&g,key), Stack { carried:2, stored:3, older:2 });
+            let g = apply(&g, Action::Batch(true,vec![key,key]), NOW);
+            assert_eq!((gear::used(&g),goods::count(&g,key,true)), (0,5));
+            assert!(matches!(g.change(g.version,Action::WorldSell(key,1),NOW),Err("NOT_FOUND")));
+            let g = apply(&g, Action::Discard(key,1,true), NOW);
+            let g = apply(&g, Action::Batch(false,vec![key,key]), NOW);
+            assert_eq!(stack(&g,key), Stack { carried:4, stored:0, older:0 });
+            let g = apply(&g, Action::Discard(key,99,false), NOW);
+            assert!(g.world.is_none() && g.encode().starts_with(b"PR14 "));
+        }
+    }
+
+    #[test]
+    fn carried_only_use_and_same_action_replacement_respect_stash() {
+        for key in 100_000_276..=100_000_280 {
+            let mut g = town();
+            *cargo::balances(&mut g,key).unwrap().0 = 5;
+            let g = apply(&g, Action::Move(true,key,3), NOW);
+            for used in 1..=2 {
+                let mut next = g.clone();
+                cargo::consume(&mut next,key,used).unwrap();
+                *cargo::balances(&mut next,key).unwrap().0 += 2;
+                cargo::settle(&g,&mut next,false,NOW);
+                let row = stack(&Game::decode(&next.encode(),NOW).unwrap(),key);
+                assert_eq!(row, Stack { carried:4-used, stored:3, older:if used == 1 { 3 } else { 0 } });
+            }
+            let mut g = apply(&g, Action::Move(true,key,2), NOW);
+            assert!(cargo::consume(&mut g,key,1).is_err());
+            assert_eq!(stack(&g,key), Stack { carried:0, stored:5, older:0 });
+        }
+    }
+
+    #[test]
+    fn refusal_priority_preconsumption_space_and_limits() {
+        let mut g = town();
+        for n in [0,100_000,u32::MAX] { assert_eq!(quote(&g,NOW,20,n), Err("INVALID_QUANTITY")); }
+        assert_eq!(quote(&g,NOW,u32::MAX,1), Err("NOT_FOUND"));
+        for key in [0,19,goods::BASE+88,100_000_283,u32::MAX] {
+            assert_eq!(stack(&g,key), EMPTY);
+        }
+        g.hunt.as_mut().unwrap().stock[1] = 199_998;
+        assert_eq!(quote(&g,NOW,20,99_999), Err("INSUFFICIENT_TURNS"));
+        g.hunt.as_mut().unwrap().stock[1] = 2;
+        g.production.stock[index(LEATHER).unwrap()].stored = 1;
+        for row in &mut g.production.stock[0..12] { row.carried = 1; }
+        for row in &mut g.production.stock[14..25] { row.carried = 1; }
+        assert_eq!(gear::used(&g),24);
+        assert_eq!(quote(&g,NOW,20,1), Err("BACKPACK_FULL"));
+        let before = g.encode();
+        assert!(matches!(g.change(g.version,Action::Craft(20,1),NOW),Err("BACKPACK_FULL")));
+        assert_eq!(g.encode(), before);
+        assert!(matches!(g.change(g.version,Action::Move(false,LEATHER,1),NOW),Err("INVENTORY_FULL")));
+        *cargo::balances(&mut g,LEATHER).unwrap().0 = 1;
+        assert_eq!(quote(&g,NOW,20,1), Err("OVER_ENCUMBERED"));
+        g.hero.hp = 0;
+        g.hero.recovery = 100;
+        assert_eq!(quote(&g,NOW,20,1), Err("IS_RECOVERING"));
+        g.hero.hp = 100;
+        g.hero.recovery = 0;
+        g.production.stock[0].carried = 0;
+        let next = apply(&g,Action::Craft(20,1),NOW);
+        assert_eq!(stack(&next,LEATHER), Stack { carried:2, stored:1, older:0 });
+        assert_eq!(gear::used(&next),23);
+        g.field.gold = 2_147_483_647;
+        assert!(matches!(g.change(g.version,Action::WorldSell(LEATHER,1),NOW),Err("GOLD_LIMIT")));
+        *cargo::balances(&mut g,LEATHER).unwrap().0 = field::MAX_STOCK;
+        assert_eq!(quote(&g,NOW,20,1), Err("STOCK_LIMIT"));
+        assert!(matches!(g.change(g.version,Action::Batch(false,vec![LEATHER]),NOW),Err("STOCK_LIMIT")));
+        *cargo::balances(&mut g,LEATHER).unwrap().0 = 1;
+        g.production.skills[0] = Some(Skill { xp:1_000_000_000, reset_at:NOW, window:0, points:99 });
+        assert_eq!(quote(&g,NOW,20,1), Err("PROGRESS_LIMIT"));
+        assert!(matches!(g.change(g.version,Action::Craft(20,1),NOW),Err("PROGRESS_LIMIT")));
+    }
+
+    #[test]
+    fn equipment_never_pays_and_needs_real_unlocks() {
+        let mut g = town();
+        assert_eq!(quote(&g,NOW,155,1), Err("RECIPE_NOT_UNLOCKED"));
+        g.room = Some(crate::site::Rooms { recipes:1, last:None });
+        assert!(learned(&g,1));
+        for kind in [0,2,4,5,36,37,u32::MAX] { assert!(!learned(&g,kind)); }
+        assert_eq!(quote(&g,NOW,155,1), Err("INSUFFICIENT_ITEMS"));
+        for (key,n) in artisan::recipe(155).unwrap().inputs {
+            *cargo::balances(&mut g,key).unwrap().0 = n;
+        }
+        assert_eq!(quote(&g,NOW,155,1), Err("EQUIPMENT_RECIPE"));
+        assert!(matches!(g.change(g.version,Action::Craft(155,1),NOW),Err("EQUIPMENT_RECIPE")));
+        g.shop.as_mut().unwrap().stock[1] = 3;
+        assert_eq!(quote(&g,NOW,59,1), Err("EQUIPMENT_RECIPE"));
+        assert!(matches!(g.change(g.version,Action::Craft(59,1),NOW),Err("EQUIPMENT_RECIPE")));
+    }
+
+    #[test]
+    fn bounded_canonical_ledger_rejects_impossible_rows() {
+        let g = town();
+        let inner = String::from_utf8(g.encode()).unwrap();
+        for head in [
+            "128", "0 0 0", "0 36", "0 4294967295", "0 0 89", "0 0 1 100000000 1",
+            "0 1 100000247 1 0 0 0", "0 1 100000283 1 0 0 0", "0 1 100000248 0 0 0 0",
+            "0 1 100000248 1000001 0 0 0", "0 1 100000248 1 1000001 0 0",
+            "0 1 100000248 1 0 1 0", "0 1 100000248 1 1 2 0", "0 1 100000248 1 1",
+            "0 2 100000248 1 1 0 100000248 1 1 0 0", "0 0 1 100000088 1",
+            "1 0 0 1700000000000 0 0 0", "1 1 2 1700000000000 0 0 0",
+            "1 8 8 1699999999999 0 0 0", "1 8 8 1700000000001 0 0 0",
+            "1 8 8 1700000000000 1 0 0", "1 1000000001 0 1700000000000 0 0 0",
+            "1 8 8 1700000000000 0 0 0 PR18 1 8 8 1700000000000 0 0 0",
+        ] {
+            assert!(Game::decode(format!("PR18 {} {}",head,inner).as_bytes(),NOW).is_err());
+        }
+        assert!(Game::decode(&vec![0;localsave::MAX_PAYLOAD_LEN+1], NOW).is_err());
+    }
+}

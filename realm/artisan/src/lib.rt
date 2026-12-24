@@ -1,0 +1,209 @@
+//! Pure crafting proposals. The caller checks access and supplies the same
+//! snapshot to plan, then commits materials, payment and rewards together.
+
+mod data;
+pub use data::{COUNT, STACKS, PARTS, EXTRA, Recipe, Part, recipe, part, part_key};
+
+#[cfg(test)]
+mod tests;
+
+const MAX_QUANTITY: u32 = 99_999;
+const MAX_STOCK: u32 = 1_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stack {
+    pub carried: u32,
+    pub stored: u32,
+    /// Carried units preceding the stash row in creation order, zero without a stash.
+    pub older: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub left: [Stack; 3],
+    pub cost: u32,
+    pub reward: u32,
+    pub produced: u32,
+}
+
+#[total]
+pub fn station(zone: u32) -> u32
+    ensures exact { result ≡ specs.station zone }
+{
+    if zone == 0 { 20 } else if zone == 7 { 100 } else { 0 }
+}
+
+#[total]
+pub fn skill(index: u32) -> &'static str {
+    match index {
+        0 => "refining",
+        1 => "alchemy",
+        2 => "tanning",
+        3 => "weaving",
+        4 => "weaponsmithing",
+        5 => "armorsmithing",
+        6 => "leatherworking",
+        7 => "tailoring",
+        8 => "jewelcrafting",
+        _ => "",
+    }
+}
+
+#[total]
+fn preflight(quantity: u32, recovering: bool, overfull: bool, zone: u32) -> u32
+    ensures priority { result ≡ specs.preflight quantity recovering overfull zone }
+    ensures bound { result ≤ 4 }
+{
+    if quantity == 0 || quantity > MAX_QUANTITY { 1 }
+    else if recovering { 2 }
+    else if overfull { 3 }
+    else if station(zone) == 0 { 4 }
+    else { 0 }
+}
+
+#[total]
+fn access(level: u32, forge: u32, required: u32, advanced: bool, learned: bool) -> u32
+    ensures priority { result ≡ specs.access level forge required advanced learned }
+    ensures bound { result ≤ 3 }
+{
+    if level < required { 1 }
+    else if forge < required { 2 }
+    else if advanced && !learned { 3 }
+    else { 0 }
+}
+
+#[total]
+pub fn gate(
+    zone: u32, recovering: bool, overfull: bool, id: u32,
+    skill_level: u32, learned: bool, quantity: u32,
+) -> Result<Recipe, &'static str> {
+    match preflight(quantity, recovering, overfull, zone) {
+        0 => {}
+        1 => return Err("INVALID_QUANTITY"),
+        2 => return Err("IS_RECOVERING"),
+        3 => return Err("OVER_ENCUMBERED"),
+        _ => return Err("NO_CRAFTING_FACILITY"),
+    }
+    let r = recipe(id).ok_or("NOT_FOUND")?;
+    match access(skill_level, station(zone), r.required, r.advanced, learned) {
+        0 => Ok(r),
+        1 => Err("INSUFFICIENT_LEVEL"),
+        2 => Err("FORGE_LEVEL_TOO_LOW"),
+        _ => Err("RECIPE_NOT_UNLOCKED"),
+    }
+}
+
+#[total]
+fn fifo(row: Stack, quantity: u32) -> Stack
+    requires bounds { (row.carried ≤ 1000000) × (row.stored ≤ 1000000) }
+    requires order { (row.older ≤ row.carried) × (row.stored ≡ 0 → row.older ≡ 0) }
+    requires enough { (0 < quantity) × (quantity ≤ row.carried + row.stored) }
+    ensures first { result.older ≡ specs.prefix row.older quantity }
+    ensures second { result.older + result.stored ≡ specs.prefix (row.older + row.stored) quantity }
+    ensures conserved { result.carried + result.stored + quantity ≡ row.carried + row.stored }
+    ensures remaining { (result.carried ≤ row.carried) × (result.stored ≤ row.stored) }
+    ensures ordered { (result.older ≤ result.carried) × (result.stored ≡ 0 → result.older ≡ 0) }
+{
+    if quantity <= row.older {
+        return Stack {
+            carried: row.carried - quantity, stored: row.stored, older: row.older - quantity,
+        };
+    }
+    let rest = quantity - row.older;
+    if rest < row.stored {
+        return Stack { carried: row.carried - row.older, stored: row.stored - rest, older: 0 };
+    }
+    Stack { carried: row.carried - (quantity - row.stored), stored: 0, older: 0 }
+}
+
+/// Material demand can exceed the limit on the number of crafts.
+#[total]
+pub fn consume(row: Stack, quantity: u32) -> Result<Stack, &'static str> {
+    if quantity == 0 { return Err("INVALID_QUANTITY"); }
+    if row.carried > MAX_STOCK || row.stored > MAX_STOCK || row.older > row.carried
+        || (row.stored == 0 && row.older != 0)
+    {
+        return Err("INVALID_STATE");
+    }
+    if quantity > row.carried + row.stored { return Err("INSUFFICIENT_ITEMS"); }
+    Ok(fifo(row, quantity))
+}
+
+#[total]
+fn demand(units: u32, quantity: u32) -> u32
+    requires input { units ≤ 10 }
+    requires size { quantity ≤ 99999 }
+    ensures exact { (result ≡ units * quantity) × (result ≤ 999990) }
+{
+    prove! { units * quantity ≤ 999990 };
+    units * quantity
+}
+
+#[total]
+fn totals(turns: u32, xp: u32, quantity: u32) -> (u32, u32)
+    requires unit { (turns ≤ 110) × (xp ≤ 140) }
+    requires size { quantity ≤ 99999 }
+    ensures cost { (result.0 ≡ turns * quantity) × (result.0 ≤ 10999890) }
+    ensures reward { (result.1 ≡ xp * quantity) × (result.1 ≤ 13999860) }
+{
+    prove! { turns * quantity ≤ 10999890 };
+    prove! { xp * quantity ≤ 13999860 };
+    (turns * quantity, xp * quantity)
+}
+
+#[total]
+fn slots(gear: bool, output: u32, quantity: u32) -> u32
+    ensures exact { result ≡ specs.slots gear output quantity }
+{
+    if gear { quantity } else if output == 0 { 1 } else { 0 }
+}
+
+#[total]
+fn payment(free: u32, needed: u32, turns: u64, cost: u32, output: u32, quantity: u32) -> u32
+    requires bounds { (output ≤ 1000000) × (quantity ≤ 99999) }
+    ensures priority { result ≡ specs.payment free needed turns cost output quantity }
+    ensures bound { result ≤ 3 }
+    ensures admitted {
+        result ≡ 0 ↔ ((needed ≤ free) × (cost ≤ turns) × (output + quantity ≤ 1000000))
+    }
+{
+    if free < needed { 1 }
+    else if turns < cost as u64 { 2 }
+    else if output + quantity > MAX_STOCK { 3 }
+    else { 0 }
+}
+
+/// Rows follow the recipe's input order, with empty rows for padding.
+/// Supply only carried output and free slots before consuming anything.
+#[total]
+pub fn plan(
+    id: u32, quantity: u32, rows: [Stack; 3], output: u32, free: u32, turns: u64,
+) -> Result<Plan, &'static str> {
+    if quantity == 0 || quantity > MAX_QUANTITY { return Err("INVALID_QUANTITY"); }
+    let r = recipe(id).ok_or("NOT_FOUND")?;
+    let gear = r.equipment != 0;
+    if r.turns > 110 || r.xp > 140 || output > MAX_STOCK || (gear && output != 0) {
+        return Err("INVALID_STATE");
+    }
+    let mut left = rows;
+    for i in 0..3 {
+        let (key, units) = r.inputs[i];
+        let row = rows[i];
+        if key == 0 {
+            if units != 0 || row.carried != 0 || row.stored != 0 || row.older != 0 {
+                return Err("INVALID_STATE");
+            }
+        } else {
+            if units == 0 || units > 10 { return Err("INVALID_STATE"); }
+            left[i] = consume(row, demand(units, quantity))?;
+        }
+    }
+    let (cost, reward) = totals(r.turns, r.xp, quantity);
+    let needed = slots(gear, output, quantity);
+    match payment(free, needed, turns, cost, output, quantity) {
+        0 => Ok(Plan { left, cost, reward, produced: quantity }),
+        1 => Err("BACKPACK_FULL"),
+        2 => Err("INSUFFICIENT_TURNS"),
+        _ => Err("STOCK_LIMIT"),
+    }
+}

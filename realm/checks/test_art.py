@@ -46,8 +46,8 @@ class ArtTests(unittest.TestCase):
     def test_equipment_catalog(self):
         source = (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8")
         items = assets._icons(source, "piece", 126, r'"', first=37)
-        self.assertEqual(len(assets.ALL_IMAGES), 417)
-        self.assertEqual(set(assets.IMAGES) | {key for _, key in items}, set(assets.ALL_IMAGES))
+        self.assertEqual(len(assets.GEAR_IMAGES), 417)
+        self.assertEqual(set(assets.IMAGES) | {key for _, key in items}, set(assets.GEAR_IMAGES))
         for _, key in items:
             self.assertEqual(assets.ALL_IMAGES[key], f"items/item_{key}-pixelated-128")
         for bad in ("../town", "town", "sword.webp", "a/b"):
@@ -55,6 +55,19 @@ class ArtTests(unittest.TestCase):
                 assets._with_gear(assets.IMAGES, source.replace('"wooden_sword"', f'"{bad}"'))
         with self.assertRaises(ValueError):
             assets._with_gear(assets.IMAGES, source.replace(assets.REVISION, "wrong"))
+
+    def test_workshop_catalog(self):
+        data = (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8")
+        keys = re.findall(r'=> \("[^"]+", "[^"]+", "([a-z0-9_]+)", [0-9]+, [0-9]+, "', data)
+        self.assertEqual(len(keys), 141)
+        self.assertFalse(set(keys) - assets.ALL_IMAGES.keys())
+        self.assertEqual(len(assets.ALL_IMAGES), 458)
+        self.assertEqual(assets.ALL_IMAGES["greater_mana_potion"], assets.IMAGES["greater_mana_potion"])
+        for key in ("../bad", "town", "oak/log", "broken.png"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                assets._with_materials(assets.GEAR_IMAGES, data.replace('"tin_ingot"', f'"{key}"'))
+        with self.assertRaises(ValueError):
+            assets._with_materials(assets.GEAR_IMAGES, data.replace(assets.REVISION, "old"))
 
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES

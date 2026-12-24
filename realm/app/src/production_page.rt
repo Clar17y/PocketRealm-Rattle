@@ -1,0 +1,169 @@
+//! Recipe cards and offers use the same projected game as the rest of the page.
+use crate::page::{amount, escape_html};
+use crate::state::{Game, Outcome};
+use crate::{production, world};
+use std::fmt::Write;
+
+// In artisan::skill order. Only these literal paths reach the refresh link.
+pub const TRADES: [(&str, &str); 9] = [
+    ("/recipes/0", "Refining"),
+    ("/recipes/1", "Alchemy"),
+    ("/recipes/2", "Tanning"),
+    ("/recipes/3", "Weaving"),
+    ("/recipes/4", "Weaponsmithing"),
+    ("/recipes/5", "Armorsmithing"),
+    ("/recipes/6", "Leatherworking"),
+    ("/recipes/7", "Tailoring"),
+    ("/recipes/8", "Jewelcrafting"),
+];
+
+pub fn craft_form(out: &mut String, rev: u32, recipe: u32, name: &str, max: u32) {
+    let _ = write!(out, r#"<form method="post" action="/play/craft">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
+<label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="1" required></label>
+<button aria-label="Craft {}">Craft</button></form>"#, rev, recipe, amount(max as u64), name, max, name);
+}
+
+fn reason(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "IS_RECOVERING" => "Recover at camp first",
+        "OVER_ENCUMBERED" => "Backpack over capacity",
+        "NO_CRAFTING_FACILITY" => "No forge here · Return to town",
+        "INSUFFICIENT_LEVEL" => "Skill level too low",
+        "FORGE_LEVEL_TOO_LOW" => "Forge level too low · Visit Thornwall",
+        "RECIPE_NOT_UNLOCKED" => "Recipe not learned",
+        "INSUFFICIENT_ITEMS" => "Missing ingredients",
+        "BACKPACK_FULL" | "INVENTORY_FULL" => "Needs a free backpack slot",
+        "INSUFFICIENT_TURNS" => "Not enough turns",
+        "STOCK_LIMIT" => "Output stack full",
+        "PROGRESS_LIMIT" => "Progress limit reached",
+        "REVISION_LIMIT" => "Save limit reached",
+        "EQUIPMENT_RECIPE" => "Equipment crafting is unavailable",
+        _ => return None,
+    })
+}
+
+// Check one first so a blocked card gives the actual refusal. Once admitted,
+// increasing the batch can only tighten the material, turn and stock limits.
+pub fn offer(g: &Game, limit: production::Budget, id: u32, mut high: u32) -> Outcome<u32> {
+    if g.version == u32::MAX { return Err("REVISION_LIMIT"); }
+    production::preview(g, limit, id, 1)?;
+    let mut low = 1;
+    let mut qty = high;
+    while low < high {
+        match production::preview(g, limit, id, qty) {
+            Ok(_) => low = qty,
+            Err(code) if reason(code).is_some() => high = qty - 1,
+            Err(code) => return Err(code),
+        }
+        qty = (low + high + 1) / 2;
+    }
+    Ok(low)
+}
+
+fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recipe) -> Outcome<()> {
+    let (_, trade) = *TRADES.get(r.skill as usize).ok_or("INVALID_STATE")?;
+    let level = field::level(production::skill(g, r.skill).xp);
+    let equipment = r.equipment != 0;
+    let (icon, name, family) = if equipment {
+        let p = wardrobe::piece(r.equipment).ok_or("INVALID_STATE")?;
+        (p.icon, p.name, roster::family(p.family))
+    } else {
+        let p = artisan::part(r.output).ok_or("INVALID_STATE")?;
+        (p.icon, p.name, None)
+    };
+    let name = escape_html(name);
+    let station = if r.required > artisan::station(0) { "Thornwall" } else { "Millbrook or Thornwall" };
+    let _ = write!(out, r#"<article class="panel" id="recipe-{}"><div class="result">
+<img loading="lazy" alt="" src="/{}.webp"><div><small>{}</small><h3>{}</h3></div></div>
+<p>{} level {} · Yours {}</p><p>Forge · {}</p>
+<p>{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
+        if equipment { "Equipment preview" } else { "Stackable" }, name, trade, r.required, level,
+        station, r.turns, r.xp);
+    if equipment {
+        if r.advanced {
+            let family = family.ok_or("INVALID_STATE")?;
+            let unlock = if production::learned(g, r.equipment) { "Learned" } else { "Not learned" };
+            let _ = write!(out, "<p>Advanced · {} · {}", unlock, escape_html(family.name));
+        } else {
+            out.push_str("<p>Standard recipe");
+        }
+        let _ = write!(out, r#" · <a href="/catalog#template-{}">Gear details</a></p>"#, r.equipment);
+    } else {
+        let stock = production::stack(g, r.output);
+        let _ = write!(out, "<p>Owned · {} in pack · {} in stash</p>",
+            amount(stock.carried as u64), amount(stock.stored as u64));
+        if r.output == 9 { out.push_str("<p>Restores up to 50 HP</p>"); }
+        else if r.skill == 1 { out.push_str("<p>Combat only</p>"); }
+    }
+    let mut high = (limit.turns / r.turns as u64).min(99_999) as u32;
+    out.push_str(r#"<ul aria-label="Ingredients per item">"#);
+    for (key, units) in r.inputs {
+        if key == 0 { continue; }
+        let p = artisan::part(key).ok_or("INVALID_STATE")?;
+        let s = production::stack(g, key);
+        let total = s.carried + s.stored;
+        high = high.min(total / units);
+        let _ = write!(out, r#"<li><img loading="lazy" alt="" src="/{}.webp"><div>{} × {}"#,
+            escape_html(p.icon), units, escape_html(p.name));
+        if total < units { let _ = write!(out, r#" <b class="short">Need {} more</b>"#, units - total); }
+        let _ = write!(out, "<p>{} in pack · {} in stash</p></div></li>", amount(s.carried as u64), amount(s.stored as u64));
+    }
+    out.push_str("</ul>");
+    match offer(g, limit, r.id, high) {
+        Ok(max) => craft_form(out, g.version, r.id, &name, max),
+        Err(code) => {
+            let message = reason(code).ok_or(code)?;
+            let _ = write!(out, r#"<p class="refusal">{}</p>"#, message);
+        }
+    }
+    out.push_str("</article>");
+    Ok(())
+}
+
+pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64, space: &inventory::Capacity) -> Outcome<()> {
+    let selected = TRADES.iter().position(|t| t.0 == path);
+    if selected.is_none() && path != "/recipes" { return Err("NOT_FOUND"); }
+    let title = selected.map(|i| TRADES[i].1).unwrap_or("All recipes");
+    let _ = write!(out, r#"<section class="production"><small>Workshop · {} turns available</small>
+<h1>{}</h1><div class="row tools"><a href="/workshop">‹ Workshop</a>
+<a href="/storage">Storage</a><a href="/skills">Skills ›</a></div>"#, amount(v.turns), title);
+    match artisan::station(world::zone(g)) {
+        0 => out.push_str(r#"<p>No forge here. <a href="/map">Return to town</a> to craft.</p>"#),
+        20 => out.push_str("<p>Millbrook forge · Recipes through level 20. Visit Thornwall for higher levels.</p>"),
+        _ => out.push_str("<p>Thornwall forge · All recipe levels.</p>"),
+    }
+    let _ = write!(out, r#"<div class="trades" id="trades" role="navigation" aria-label="Filter recipes">
+<a href="/recipes"{}>All {}</a>"#, if selected.is_none() { " aria-current=\"page\"" } else { "" }, artisan::COUNT);
+    for (i, (link, name)) in TRADES.iter().enumerate() {
+        let active = if selected == Some(i) { " aria-current=\"page\"" } else { "" };
+        let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, link, active, name);
+    }
+    out.push_str("</div>");
+    let limit = production::budget(time, v, space);
+    for ids in [0..artisan::STACKS, artisan::STACKS..artisan::COUNT] {
+        let gear = ids.start == artisan::STACKS;
+        let mut shown = false;
+        for id in ids {
+            let r = artisan::recipe(id).ok_or("INVALID_STATE")?;
+            if selected.is_some_and(|i| i != r.skill as usize) { continue; }
+            if !shown {
+                if gear {
+                    out.push_str(r#"<section class="previews"><h2>Equipment previews</h2><p>Gear recipes are for reference only. Learning one records the unlock, but you cannot craft gear yet.</p>"#);
+                } else {
+                    out.push_str("<h2>Materials and potions</h2><p>Amounts are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
+                    out.push_str(r#"<input id="ready" type="checkbox"><label for="ready">Show only recipes I can craft now</label>"#);
+                }
+                out.push_str(r#"<div class="formulae">"#);
+                shown = true;
+            }
+            card(out, g, limit, r)?;
+        }
+        if shown {
+            out.push_str(r##"</div><a class="back" href="#trades">Recipe filters ↑</a>"##);
+            if gear { out.push_str("</section>"); }
+        }
+    }
+    out.push_str("</section>");
+    Ok(())
+}

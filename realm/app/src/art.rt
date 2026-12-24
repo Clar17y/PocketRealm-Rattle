@@ -57,6 +57,12 @@ pub fn allowed(path: &str) -> bool {
     for id in 3..relics::GEM_COUNT {
         if relics::gem(id).is_some_and(|g| g.icon == key) { return true; }
     }
+    for id in 2..9 {
+        if artisan::skill(id) == key { return true; }
+    }
+    for id in artisan::EXTRA..artisan::EXTRA + 35 {
+        if artisan::part(id).is_some_and(|p| p.icon == key) { return true; }
+    }
     for id in 5..=wardrobe::COUNT {
         if wardrobe::piece(id).is_some_and(|p| p.icon == key) { return true; }
     }
@@ -89,6 +95,13 @@ mod tests {
         }
         for id in 1..=wardrobe::COUNT {
             assert!(allowed(&format!("/{}.webp", wardrobe::piece(id).unwrap().icon)));
+        }
+        for i in 0..artisan::PARTS {
+            let part = artisan::part(artisan::part_key(i)).unwrap();
+            assert!(allowed(&format!("/{}.webp", part.icon)));
+        }
+        for i in 0..9 {
+            assert!(allowed(&format!("/{}.webp", artisan::skill(i))));
         }
         assert!(allowed("/sword.webp"));
     }

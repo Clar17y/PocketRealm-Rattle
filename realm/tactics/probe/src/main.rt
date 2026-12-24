@@ -2,6 +2,8 @@
 //! physical hand, working extras[12], mob, prefix, enemy HP, seed, book[4],
 //! stock[9], slot count, then (normal, condition, pool, threshold, then, effect).
 //! A dash denotes an absent effect. The empty rotation is passed through.
+//! Prefix the request with P14 and a tab for 14 stocks and an OK14 reply.
+//! Each mode uses its stock count as the no-potion sentinel.
 #![dialect(Rust)]
 
 use std::fmt::Write as FmtWrite;
@@ -12,6 +14,10 @@ fn word(fields: &mut std::str::Split<'_, char>) -> Result<u32, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
+    let (line, width, status) = match line.strip_prefix("P14\t") {
+        Some(body) => (body, 14, "OK14"),
+        None => (line, 9, "OK"),
+    };
     let mut fields = line.split('\t');
     let stats = attributes::Stats {
         vitality: word(&mut fields)?, strength: word(&mut fields)?,
@@ -41,8 +47,8 @@ fn request(line: &str) -> Result<String, &'static str> {
     levels[1] = ranged;
     levels[2] = magic;
     if !talents::validate(&book, &levels) { return Err("invalid book"); }
-    let mut stock = [0u32; 9];
-    for n in &mut stock { *n = word(&mut fields)?; }
+    let mut stock = [0u32; 14];
+    for n in &mut stock[..width] { *n = word(&mut fields)?; }
     let count = word(&mut fields)?;
     let mut slots = Vec::new();
     for _ in 0..count {
@@ -72,20 +78,21 @@ fn request(line: &str) -> Result<String, &'static str> {
         shares::split(f.xp, fallback, &battle.damage, &battle.cost)?
     } else { [0u32; 3] };
 
-    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+    let mut out = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", status,
         f.outcome, f.rounds, f.used, f.seed, f.hp, f.stamina, f.mana, f.enemy, f.maximum,
         f.xp, f.first, f.player_hits, f.mob_hits);
     for n in &battle.damage { let _ = write!(out, "\t{}", n); }
     for n in &battle.cost { let _ = write!(out, "\t{}", n); }
-    for n in &battle.consumed { let _ = write!(out, "\t{}", n); }
+    for n in &battle.consumed[..width] { let _ = write!(out, "\t{}", n); }
     for n in &xp { let _ = write!(out, "\t{}", n); }
     for i in 0..f.log.len() {
         let r = &f.log[i];
         let s = &battle.steps[i];
         let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             r.player, r.mob, r.hp, r.enemy, r.stamina, r.mana, r.defend, r.spell);
+        let potion = if s.potion == 14 { width as u32 } else { s.potion };
         let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            s.intended, s.action, s.reason, s.executed as u32, s.potion,
+            s.intended, s.action, s.reason, s.executed as u32, potion,
             s.healed, s.enemy_healed, s.player_tick, s.enemy_tick);
     }
     Ok(out)

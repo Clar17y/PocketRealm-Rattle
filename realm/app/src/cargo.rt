@@ -4,7 +4,7 @@
 //! instead uses 18 + the one-based template and rarity bucket. World
 //! goods keep their high keys in both forms and pending grants.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, number, as_u32};
-use crate::{gear, goods, hunt};
+use crate::{gear, goods, hunt, production};
 use std::fmt::Write;
 
 const STACKS: u32 = 18;
@@ -12,14 +12,14 @@ const HEALTH: usize = 8;
 const ALL_STACKS: usize = 18 + 76 + 12;
 
 fn stack_index(code: u32) -> Option<usize> {
-    if !goods::stackable(code) { return None; }
+    if !goods::stackable(code) || code >= artisan::EXTRA { return None; }
     let index = if code <= STACKS { code - 1 } else { STACKS + (code - goods::BASE) };
     Some(index as usize)
 }
 
 fn valid_drop(code: u32, quantity: u32) -> bool {
     quantity > 0 && quantity <= field::MAX_STOCK
-        && ((code > 0 && code <= 38) || goods::extra(code))
+        && ((code > 0 && code <= 38) || goods::world_key(code))
         && (quantity == 1 || goods::stackable(code))
 }
 
@@ -30,7 +30,7 @@ fn has_destination(g: &Game, code: u32) -> bool {
         7..=13 => g.shop.is_some(),
         14..=18 => g.hunt.is_some(),
         19..=38 => g.journey.is_some(),
-        _ => goods::extra(code) && g.world.is_some(),
+        _ => goods::world_key(code) && g.world.is_some(),
     }
 }
 
@@ -193,7 +193,11 @@ pub fn carried(g: &Game, key: u32) -> u32 {
 }
 
 // Old equipment has an identity and never uses these counters.
-fn balances(g: &mut Game, key: u32) -> Outcome<(&mut u32, &mut u32)> {
+pub fn balances(g: &mut Game, key: u32) -> Outcome<(&mut u32, &mut u32)> {
+    if let Some(i) = production::index(key) {
+        let row = &mut g.production.stock[i];
+        return Ok((&mut row.carried, &mut row.stored));
+    }
     let held = match key {
         1..=6 => &mut g.field.stock[(key-1) as usize],
         7..=13 => &mut g.shop.as_mut().ok_or("NOT_FOUND")?.stock[(key-7) as usize],
@@ -201,6 +205,23 @@ fn balances(g: &mut Game, key: u32) -> Outcome<(&mut u32, &mut u32)> {
         _ => return g.world.as_mut().ok_or("NOT_FOUND")?.goods.balances(key),
     };
     Ok((held, &mut g.bag.stored[(key-1) as usize]))
+}
+
+// Only material keys have an age prefix. PR8 retains the first eighteen.
+pub fn older(g: &Game, key: u32) -> u32 {
+    if let Some(i) = production::index(key) { return g.production.stock[i].older; }
+    match stack_index(key) {
+        Some(i) if i < 18 => g.bag.older[i],
+        Some(i) => g.production.older[i-18],
+        None => 0,
+    }
+}
+
+fn set_older(g: &mut Game, key: u32, n: u32) {
+    if let Some(i) = production::index(key) { g.production.stock[i].older = n; }
+    else if let Some(i) = stack_index(key) {
+        if i < 18 { g.bag.older[i] = n; } else { g.production.older[i-18] = n; }
+    }
 }
 
 pub fn capacity(g: &Game, time: u64) -> inventory::Capacity {
@@ -218,28 +239,30 @@ pub fn admit(g: &Game, time: u64, action: u32, merging: bool) -> Outcome<()> {
 // Debit the carried stack before the loot pass. If the last older row
 // went away, even a drop of this same kind now sits behind the stash.
 pub fn consume(g: &mut Game, key: u32, count: u32) -> Outcome<()> {
+    if !goods::stackable(key) { return Err("INVALID_STATE"); }
     let (held, _) = balances(g, key)?;
     *held = held.checked_sub(count).ok_or("INVALID_STATE")?;
-    if key > 0 && key <= STACKS {
-        let older = &mut g.bag.older[(key-1) as usize];
-        if count >= *older { *older = 0; }
-    }
+    let remaining = older(g, key).saturating_sub(count);
+    set_older(g, key, remaining);
     Ok(())
 }
 
 // Finalize only a successful write. Purchases and ordinary grants merge
 // into existing rows. Claims always create newer material rows.
 pub fn settle(before: &Game, after: &mut Game, claim: bool, now: u64) {
-    for i in 0..18 {
-        let was = after.bag.older[i];
-        let key = i as u32 + 1;
-        let old = carried(before, key);
-        let new = carried(after, key);
-        after.bag.older[i] = if after.bag.stored[i] == 0 { 0 }
-            else if before.bag.stored[i] == 0 { new }
-            else if old > new { was.saturating_sub(old-new) }
-            else if !claim && was != 0 { was + (new-old) }
-            else { was };
+    for i in 0..artisan::PARTS {
+        let key = artisan::part_key(i);
+        let new = production::stack(after, key);
+        if new.stored == 0 && new.older == 0 { continue; }
+        let old = production::stack(before, key);
+        // Debits (including crafting) remove the oldest carried units.
+        // A hunt may consume then replenish the same potion. Only merge
+        // the net change into a prefix that survived the initial debit.
+        let prefix = if new.stored == 0 { 0 }
+            else if old.stored == 0 { new.carried }
+            else if new.older == 0 || claim { new.older }
+            else { new.carried.saturating_sub(old.carried - old.older) };
+        set_older(after, key, prefix);
     }
     after.bag.pending.retain(|s| pack::active(s.at, now));
 }
@@ -335,44 +358,6 @@ pub fn drink(g: &mut Game, time: u64) -> Outcome<Receipt> {
     g.bag.stored[HEALTH] = result.shop.stock[2];
     g.hero = result.hero;
     Ok(Receipt::DrankStored(result.healed))
-}
-
-fn proposal(
-    g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, count: u32,
-) -> Outcome<(workshop::Change, u32)> {
-    if recipe >= 7 { return Err("NOT_FOUND"); }
-    admit(g, time, 2, shop.stock[recipe as usize] > 0)?;
-    let input = workshop::material(recipe) as usize;
-    let carried = g.field.stock[input];
-    let stored = g.bag.stored[input];
-    let mut f = g.field;
-    // The recipe consumes at most 199,998 units. Give the existing checked
-    // calculator that much headroom, then debit the real rows in age order.
-    f.stock[input] = (carried + stored).min(field::MAX_STOCK);
-    let mut r = workshop::craft(&f, &g.hero, shop, time, recipe, count)?;
-    let needed = count * 2;
-    let early = g.bag.older[input].min(needed);
-    let (left, saved) = if early == needed {
-        (carried - needed, stored)
-    } else {
-        pack::consume(carried - early, stored, true, needed - early)?
-    };
-    r.field.stock[input] = left;
-    Ok((r, saved))
-}
-
-pub fn craft_preview(
-    g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, quantity: u32,
-) -> Outcome<workshop::Change> {
-    Ok(proposal(g, shop, time, recipe, quantity)?.0)
-}
-
-pub fn craft(
-    g: &mut Game, shop: &workshop::Shop, time: u64, recipe: u32, quantity: u32,
-) -> Outcome<workshop::Change> {
-    let (change, stored) = proposal(g, shop, time, recipe, quantity)?;
-    g.bag.stored[workshop::material(recipe) as usize] = stored;
-    Ok(change)
 }
 
 // Pending codes 19..=38 name buckets, never existing gear IDs. Only an

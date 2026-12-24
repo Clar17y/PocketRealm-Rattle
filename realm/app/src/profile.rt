@@ -201,9 +201,10 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let b = history[index].ok_or(BAD_SAVE)?;
         // A deleted first template has no surviving creation timestamp.
         if b.at > g.hero.turn_at || g.templates.get(1).is_some_and(|t| t.created > b.at)
-            || (g.world.is_none() && r.stock[2..].iter().any(|&n| n != 0))
+            // Only the seven PR9 potions require a world record.
+            || (g.world.is_none() && r.stock[2..9].iter().any(|&n| n != 0))
         { return Err(BAD_SAVE); }
-        let mut levels = crate::study::levels(g);
+        let mut levels = crate::study::levels_at(g, b.at);
         levels[0] = b.level;
         levels[1] = b.form.ranged;
         levels[2] = b.form.magic;

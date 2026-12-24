@@ -87,6 +87,11 @@ pub fn potion(index: u32) -> (u32, u32, u32) {
         6 => (8, 45, 0), // Mana Potion
         7 => (8, 65, 0), // Focused Mana Potion
         8 => (8, 80, 0), // Greater Mana Potion
+        9 => (9, 1, 0), // Cleansing Potion
+        10 => (7, 100, 0), // Stamina Potion
+        11 => (7, 150, 0), // Greater Stamina Potion
+        12 => (8, 25, 0), // Minor Mana Potion
+        13 => (8, 100, 0), // Supreme Mana Potion
         _ => (50, 0, 0),
     }
 }

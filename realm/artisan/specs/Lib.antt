@@ -1,0 +1,32 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+
+abbrev pub station : ℕ → ℕ
+station zone = cond (eqb zone 7) 100 (cond (eqb zone 0) 20 0)
+
+-- The route parses quantity before checking the character and location.
+abbrev pub preflight : ℕ → Bool → Bool → ℕ → ℕ
+preflight quantity recovering overfull zone =
+    cond (ltb 0 quantity) (cond (ltb quantity 100000)
+        (cond recovering 2 (cond overfull 3 (cond (eqb (station zone) 0) 4 0))) 1) 1
+
+-- After lookup, training takes priority over forge tier and discovery.
+abbrev pub access : ℕ → ℕ → ℕ → Bool → Bool → ℕ
+access level forge required advanced learned =
+    cond (ltb level required) 1 (cond (ltb forge required) 2
+        (cond learned 0 (cond advanced 3 0)))
+
+-- FIFO leaves exactly the positive excess in every chronological prefix.
+-- The first two prefixes end immediately before and after the stash row.
+abbrev pub prefix : ℕ → ℕ → ℕ
+prefix units debit = units - debit
+
+-- Only a carried stack permits merging. Gear reserves one slot per unit.
+abbrev pub slots : Bool → ℕ → ℕ → ℕ
+slots gear output quantity = cond gear quantity (cond (ltb 0 output) 0 1)
+
+abbrev pub payment : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+payment free needed turns cost output quantity =
+    cond (ltb free needed) 1 (cond (ltb turns cost) 2
+        (cond (ltb 1000000 (output + quantity)) 3 0))
