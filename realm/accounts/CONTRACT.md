@@ -2,18 +2,13 @@
 
 Port the account pages and the player settings of the original to the private group game. Today an invitation opens the game for one hour and is worth nothing after a restart. With accounts, a member uses the invitation once to choose a password and signs in with name and password from then on. The rules come from the [account service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authRouteService.ts), the [password check](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/passwordValidation.ts), the [lockout](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/lockoutService.ts), the [reset tokens](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authTokenService.ts), the [session limits](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/middleware/auth.ts), the [settings route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/player.ts) and the [settings screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Settings.tsx).
 
-## The password hash is still undecided
+## The password hash
 
-A stored password needs a slow, salted hash. The original uses bcrypt with cost 10. The pinned Rattle library supplies secure random numbers, but no SHA-2, HMAC, PBKDF2, scrypt, Argon2 or bcrypt that a program can call. Its logic defines the SHA-256 round functions of FIPS 180-4, only to describe two compiler operations. The general-purpose hashes in the library (SipHash and wyhash) are unsuitable for passwords.
+The original uses bcrypt with cost 10. The pinned Rattle library supplies secure random numbers, but no password hash and no SHA-2 that a program can call. This feature therefore adds one crate, `realm/digest`, with three published functions: SHA-256 (FIPS 180-4), HMAC-SHA-256 (RFC 2104) and PBKDF2-HMAC-SHA-256 (RFC 8018). Its formal rules reuse the SHA-256 round and schedule definitions that the pinned logic already contains. The crate must agree with the published test vectors and with Node's `crypto` for many lengths around every block limit before the game uses it.
 
-There is no verified hash to build on, so this increment stops at that point. The game does not ask for, check or store a password, and invitations keep working as they do today, until one of these is chosen:
+Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. The number of rounds is measured, so that one sign-in takes about 0.3 to 0.5 seconds on the PC that hosts the game. It is stored with each password, so a later change leaves older passwords valid.
 
-1. Prove SHA-256 against the definitions already in the logic, then HMAC and PBKDF2 on top of it, and check all three against the published NIST and RFC vectors. Passwords would then use PBKDF2-HMAC-SHA-256 with a random 16-byte salt and 600,000 rounds in place of bcrypt. This is the recommended choice because no step leaves the proof.
-2. Ask the Linux kernel for SHA-256. This is less work, but the hash would be trusted instead of proved.
-3. Link a C library. This breaks the rule that the game adds no unproved assumptions.
-4. Keep invitations as the only way in.
-
-The rest of this contract describes the finished feature. Decisions that do not depend on the hash are proved now, and the settings do not need it at all.
+PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below keep a guesser from using up that time.
 
 ## What a member can do
 
@@ -86,4 +81,4 @@ No public registration, email, social sign-in, second factor, administrator role
 
 ## Evidence
 
-Prove the password order, attempt windows, lock, recovery code, session limits, setting ranges, confirmations and quick rest for all inputs. Compare them with the pinned original on both sides of each limit, on every common password in several spellings and on whole sequences of attempts. Add faults that break one rule each. In the running game, show registration, several sessions, ending them, a changed password, recovery, a restart, damaged and foreign account files, interrupted writes, stale and repeated forms, and requests for another member's account. Search every page, error, log and save for the secrets used. Keep proved decisions, comparisons and observed behaviour apart in the report.
+Prove the SHA-256 steps, and prove the password order, attempt windows, lock, recovery code, session limits, setting ranges, confirmations and quick rest for all inputs. Check the hash functions against the FIPS and RFC vectors and against Node. Compare them with the pinned original on both sides of each limit, on every common password in several spellings and on whole sequences of attempts. Add faults that break one rule each. In the running game, show registration, several sessions, ending them, a changed password, recovery, a restart, damaged and foreign account files, interrupted writes, stale and repeated forms, and requests for another member's account. Search every page, error, log and save for the secrets used. Keep proved decisions, comparisons and observed behaviour apart in the report.
