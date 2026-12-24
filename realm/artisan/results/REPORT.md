@@ -12,7 +12,7 @@ The original [seed data](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67
 
 Millbrook accepts required levels through 20, covering 157 catalogue entries. Of these, 50 are stackable recipes. Thornwall has no further level restriction beyond the player's training. The station checks the recipe's requirement. Having level 45 does not let a character make a level 28 recipe in Millbrook. Some gear entries also require an unlock from a particular family.
 
-All 59 stackable outputs can be produced with the right supplies and training. The four producing trades are Refining, Alchemy, Tanning and Weaving. The remaining five trades are represented in the character and catalogue. Individual gear is shown as a preview in this release. A successful inventory check for one of the 137 equipment entries still cannot spend turns or create a piece of gear. Some advanced materials are only available in the test setup.
+All 59 stackable outputs can be produced with the right supplies and training. The four producing trades are Refining, Alchemy, Tanning and Weaving. The remaining five trades are represented in the character and catalogue. Individual gear was a preview in this measured release. The [subsequent equipment report](../../smith/results/REPORT.md) covers production and use of those pieces. In this experiment even a successful inventory check for one of the 137 equipment entries could not spend turns or create a piece of gear. Some advanced materials are only available in the test setup.
 
 ## What matched
 
