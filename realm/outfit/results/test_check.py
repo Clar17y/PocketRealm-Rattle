@@ -143,9 +143,23 @@ class Evidence(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "^" + name + " "):
                 check.observations(self.build)
 
+    def test_coverage_rows(self):
+        report = (check.HERE / "REPORT.md").read_text(encoding="utf-8")
+        check.check_counts(report)
+        rows = report.splitlines()
+        for name in check.EXPECTED:
+            row, = [r for r in rows if r.startswith("| [") and f"]({name}.json) |" in r]
+            for replacement in ("", row + "\n" + row, row.replace(" | ", " | 999 ", 1)):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                    check.check_counts(report.replace(row, replacement))
+        with self.assertRaisesRegex(ValueError, "stale company_replay"):
+            check.check_counts(report.replace("139 partial losses", "188 partial losses"))
+
     def test_report(self):
         files = dict(build=self.build, timing=timings(), repeat=timings(2))
-        report = "\n".join(check.table(files["timing"], files["repeat"]))
+        timing = check.table(files["timing"], files["repeat"])
+        rows = (check.HERE / "REPORT.md").read_text(encoding="utf-8").split("## Local HTTP timings")[0]
+        report = rows + "\n".join(timing)
         read_bytes = Path.read_bytes
 
         def read(path):
@@ -154,7 +168,7 @@ class Evidence(unittest.TestCase):
         with patch.object(sys, "argv", ["check.py"]), patch.object(Path, "read_bytes", read), \
                 patch.object(Path, "read_text", return_value=report) as text, patch("builtins.print") as output:
             check.main()
-            self.assertEqual(output.call_args.args, tuple(report.splitlines()))
+            self.assertEqual(output.call_args.args, tuple(timing))
             text.return_value = report.replace("64.5000", "64.0000")
             with self.assertRaisesRegex(ValueError, "stale timings"):
                 check.main()

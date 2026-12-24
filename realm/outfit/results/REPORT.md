@@ -42,10 +42,10 @@ We used [PocketRealm at the pinned revision](https://github.com/Clar17y/PocketRe
 | [Equipment](outfit_replay.json) | 3,642 eligibility calls and 6,762 stat and capacity projections matched, including 1,952 with fractional bonuses and 128 broken-belt cases. |
 | [Wear, repair and sale](upkeep_replay.json) | 36,245 rows matched across all 162 templates. The grid included 870 destructive repairs, 157 unpaid attempts and 2,324 breakages. |
 | [Hunts and ambushes](loadout_replay.json) | 1,041 fights over 15,893 rounds matched, including 244 criticals. |
-| [Room battles](company_replay.json) | 357 fights over 3,891 rounds matched, including 188 partial losses, 639 venom ticks and one win at zero HP. |
-| [Gathering](lucky_replay.json) | 1,400 rows matched at seven equipment Luck values, two skill levels and both account tiers. |
-| [Campaigns](outfit_compare.json) | 144 submissions across 23 games and 13 restarts. The comparison checked each of the 24 new wearable templates at and below its threshold, plus all eight locked weapons. |
-| [Persistence](outfit_restart.json) | Thirteen groups include a real chest roll, duplicate requests, a lost response, full bags, replacements, destruction, retained logs and 31 rejected saves. |
+| [Room battles](company_replay.json) | 357 fights over 3,891 rounds matched, including 139 partial losses, 639 venom ticks and 1 win at zero HP. |
+| [Gathering](lucky_replay.json) | 1,400 rows matched at 7 equipment Luck values, two skill levels and both account tiers. |
+| [Campaigns](outfit_compare.json) | 144 submissions across 23 games and 13 restarts. The comparison checked each of the 24 new wearable templates at and below its threshold, plus all 8 locked weapons. |
+| [Persistence](outfit_restart.json) | 13 groups include a real chest roll, duplicate requests, a lost response, full bags, replacements, destruction, retained logs and 31 rejected saves. |
 
 Stacked gear counts needed a careful migration. A new drop stays in its original bucket until first equip. The accepted action consumes exactly one carried copy and creates an individual identity with its own condition. A later swap preserves both identities and which item was stashed. A retained report records the working templates present at departure. It can still be read after the items break or leave the inventory.
 
@@ -59,9 +59,11 @@ The generated catalog initially lacked its proof tactic. A zero-based loop estab
 
 The first fault runs corrected a mutation that missed its intended branch and several expectations about the exact goals and witnesses the solver returns. The final checks match named obligations and reject corrupted diagnostics. The last simplification shared the post-battle pool update with the remaining Forest Edge paths and checked the inventory's sorted stash index in one place. A native test also guards against a removed item with an impossible original activation level.
 
-All 304 native tests across 32 game targets passed, including 52 application tests. The full verification script completed in 1,665.60 seconds with 128 rejected faults, the earlier campaigns and the new comparisons. We also added the four ring and character Luck cases to the Forest Edge test, ran it directly and repeated all seven comparisons on the same executable. The offline reader has eleven tests and verifies 525 recorded inputs.
+All 304 native tests across 32 game targets passed, including 52 application tests. The full verification script completed in 1,665.60 seconds with 128 rejected faults, the earlier campaigns and the new comparisons. We also added the four ring and character Luck cases to the Forest Edge test, ran it directly and repeated all seven comparisons on the same executable. Review caught a reporting error. The room grid contains 139 partial losses. We corrected the table and added a regression check that compares the counts in all seven rows with the validated data. The offline reader now has twelve tests and verifies 525 recorded inputs.
 
-The final integrated build and test command took 96.93 seconds with peak RSS of 3,537,640 KiB. The executable was 1,418,248 bytes. Builds were incremental with cached actions. Separate workers prepared the catalog, equipment calculations, combat and inventory integration, screens and comparison harnesses. The repairs required no manual corrections from the developer. The measured build and verification times exclude the time spent authoring and reviewing code.
+Following that review, the confirmation page and both item generations use the same repair and sale calculations. The screen and the server also share the serial limit. A pristine copy no longer shows an internal stock key as an individual ID. We repeated all 304 native tests, the seven comparisons, 22 earlier campaign suites and both timing runs. The [build record](build.json) identifies the earlier full fault run separately.
+
+The final integrated build and test command took 126.57 seconds with peak RSS of 3,629,684 KiB. The executable was 1,414,152 bytes. Builds were incremental with cached actions. Separate workers prepared the catalog, equipment calculations, combat and inventory integration, screens and comparison harnesses. The repairs required no manual corrections from the developer. The measured build and verification times exclude the time spent authoring and reviewing code.
 
 ## Local HTTP timings
 
@@ -69,14 +71,14 @@ The final integrated build and test command took 96.93 seconds with peak RSS of 
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| First wear (ms) | 128 | 3.2414 | 3.4294 | 3.2184 | 3.4011 |
-| Swap (ms) | 128 | 3.2303 | 3.4803 | 3.2112 | 3.6559 |
-| Equipment (ms) | 128 | 0.3097 | 0.3889 | 0.3203 | 0.3946 |
-| Remove (ms) | 128 | 3.2403 | 3.4985 | 3.2132 | 3.4183 |
-| Ready (ms) | 8 | 0.6770 | 0.8797 | 0.6827 | 0.8924 |
-| First equipment response (ms) | 8 | 1.0445 | 2.0925 | 1.0629 | 2.2521 |
-| Process elapsed (ms) | 8 | 227.3848 | 231.3097 | 225.2236 | 229.2003 |
-| Server peak (KiB) | 8 | 1714.0 | 1720 | 1716.0 | 1720 |
+| First wear (ms) | 128 | 3.1168 | 3.4012 | 3.0830 | 3.3036 |
+| Swap (ms) | 128 | 3.0919 | 3.3990 | 3.0582 | 3.2586 |
+| Equipment (ms) | 128 | 0.3069 | 0.3872 | 0.3125 | 0.3863 |
+| Remove (ms) | 128 | 3.1249 | 3.3700 | 3.0592 | 3.2581 |
+| Ready (ms) | 8 | 0.6634 | 0.8213 | 0.6758 | 0.8863 |
+| First equipment response (ms) | 8 | 1.0365 | 2.0040 | 1.0448 | 2.2868 |
+| Process elapsed (ms) | 8 | 218.0070 | 225.2044 | 215.5704 | 220.6852 |
+| Server peak (KiB) | 8 | 1706.0 | 1712 | 1712.0 | 1712 |
 
 Each run started eight Linux processes on CPUs 14 and 15. Each process began with twenty identical Wolf Fang Necklaces and a Coven Amulet. In every cycle we equipped one new necklace, swapped to the amulet, read the equipment screen and removed the amulet. Four warmup cycles left 128 measurements per operation across the eight processes. The game finished at revision 97 with 21 identified items, all 24 backpack slots occupied and no gold or turns spent. The driver checked every saved file and repeated the final stale removal.
 

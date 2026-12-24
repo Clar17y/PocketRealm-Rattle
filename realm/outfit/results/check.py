@@ -1,5 +1,6 @@
 """Check offline equipment evidence and print both HTTP timing distributions."""
 from pathlib import Path
+import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -117,8 +118,34 @@ def evidence(name, data):
         exact(data[key], value, f"{name} {key}")
 
 
+def coverage(data):
+    """Numeric columns in the prose table in REPORT.md, in reading order."""
+    gear, upkeep, hunts, rooms, gems = (data[name] for name in PROBES)
+    game, restart = (data[name] for name in GAMES)
+    repairs = upkeep["outcomes"]
+    fight = rooms["counts"]
+    return {
+        "outfit_replay": [gear["eligibility"], gear["projections"], gear["fractional"], gear["brokenBelts"]],
+        "upkeep_replay": [upkeep["rows"], upkeep["templates"], repairs["destroyed"], repairs["unpaid"], repairs["breaks"]],
+        "loadout_replay": [hunts["rows"], hunts["counts"]["rounds"], hunts["counts"]["criticals"]],
+        "company_replay": [rooms["rows"], fight["rounds"], fight["partialLosses"], fight["venomTicks"], fight["lethalClears"]],
+        "lucky_replay": [gems["rows"], len(gems["luckValues"])],
+        "outfit_compare": [game["submissions"], game["games"], game["restarts"], game["eligible"], game["locked"]],
+        "outfit_restart": [len(restart["passed"]), restart["rejected"]],
+    }
+
+
+def check_counts(report):
+    for name, expected in coverage(EXPECTED).items():
+        rows = [row for row in report.splitlines() if row.startswith("| [") and f"]({name}.json) |" in row]
+        require(len(rows) == 1, f"missing or duplicate {name} row")
+        numbers = re.findall(r"\b[0-9]+(?:,[0-9]{3})*\b", rows[0].split("|")[2])
+        require(numbers == [f"{value:,}" for value in expected], f"stale {name} coverage")
+
+
 def observations(build):
     recorded.observations(build, HERE, evidence)
+    check_counts((HERE / "REPORT.md").read_text(encoding="utf-8"))
 
 
 def main():

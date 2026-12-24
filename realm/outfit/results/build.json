@@ -19,8 +19,8 @@
     "rejected_faults": 128,
     "exit_code": 0
   },
-  "binary_sha256": "c221dc11b8de0fc076eb036ca0b956d48d6aac88c9b790f135cd8fa2e9ea6436",
-  "binary_bytes": 1418248,
+  "binary_sha256": "ceb7353b0eb1522c28808ae296aaffe3086e997d67afc101af9a6df1c835d5d5",
+  "binary_bytes": 1414152,
   "source_sha256": {
     ".bazelversion": "ea5c03ac72d50565d704d4bb619237f8cdbd0f1f72f91c49762e66521e9a6126",
     "BUILD.bazel": "37e4c532165c05f0a000090814071793797fd45f762211d0452d828b6fcade71",
@@ -142,15 +142,15 @@
     "realm/app/src/art.rt": "f6e5d60d9a672047b63e72a7b51ac0e2cb7bf906f9dacd703aedf1300da761ce",
     "realm/app/src/attire.rt": "aa0e9f5340de778c711e3b0404c42d2c5e0886c0b9b06bc88919b16f130250a8",
     "realm/app/src/cargo.rt": "f09acc338c4292d7db24b6360705b598ec17db256f9b02c527d84a4e27adfa52",
-    "realm/app/src/gear.rt": "fc26e45ce23938dcab3ee043251a2e1889c03ec6e6e3d13ae2bba3e1cc2642ad",
+    "realm/app/src/gear.rt": "499e02a403e2fa2b8f3e5d66d2036ff153bb8a2ddcdf2cdf7457634dfc5be7bf",
     "realm/app/src/goods.rt": "e0ed5260cf7f9a37aa630946e82c060aab3cb8b9b2e26e7e6965e74547887899",
     "realm/app/src/hunt.rt": "a01edaa5118f4c3f6f1f2615a068aa976cb236cae8adacb2b9c2e1574aea05d3",
     "realm/app/src/journal_store.rt": "34f3bd8febe28b90c53c426810388b281e9c5749d5f3d837618599a57b1b8cec",
     "realm/app/src/journey.rt": "8b47fa22734088e1cf1db117ccd0537044e09f504b087ef5cc4e50fa5f96c39f",
     "realm/app/src/main.rt": "0924847acebe5861052a25b1b76cd403517e7b6cb78b27cc237d4ea9ff9a1dea",
-    "realm/app/src/page.rt": "460f056d808db57e248e99522c74992ef40ad781df1c85f0a7ed17ef0205f633",
+    "realm/app/src/page.rt": "7cd90301a1dd46e322b2c0fda209491a23e2ee8013dae59c67717842bd553b7a",
     "realm/app/src/profile.rt": "ee876761f362f0c5888d0da44123d1ade441840092b180e3b92befb2ed82ade4",
-    "realm/app/src/rack.rt": "3056c6334545b69a7374fd7c05517acc7389090c8854bb7ca4ee00600dfdf87a",
+    "realm/app/src/rack.rt": "368ba16113c923fc4175e7d43081ebdd9929bc1e7d51fc160be43bb521c1042d",
     "realm/app/src/ruins.rt": "e2d84c2235f50b95e97dda657a3533fe93953b4b8bf10ea31880ec957edec3b7",
     "realm/app/src/site.rt": "d7a1a7844089ccb5bed8c718f4aeb6ad2de4023bee38ddda47caffc0388ca0fa",
     "realm/app/src/state.rt": "fbb5a98c6b841d070c7a9cf9338016b3f7c25ed4f80c4c5235d0a39a0d62115e",
@@ -577,11 +577,11 @@
       "result_sha256": "738d6e3444f7df6833ee65d1a080f3dca5b02f57a9ae0e6d2313b1beabb15aa4"
     },
     "outfit_compare": {
-      "binary_sha256": "c221dc11b8de0fc076eb036ca0b956d48d6aac88c9b790f135cd8fa2e9ea6436",
+      "binary_sha256": "ceb7353b0eb1522c28808ae296aaffe3086e997d67afc101af9a6df1c835d5d5",
       "result_sha256": "5d900be0d15263d02acaed0b6483ad2702c65db5b9ef0a622564c7c5741108dd"
     },
     "outfit_restart": {
-      "binary_sha256": "c221dc11b8de0fc076eb036ca0b956d48d6aac88c9b790f135cd8fa2e9ea6436",
+      "binary_sha256": "ceb7353b0eb1522c28808ae296aaffe3086e997d67afc101af9a6df1c835d5d5",
       "result_sha256": "b8ebba55500b07370d6ed302bb4dab65a2f6c50685cd0783b825f6843974ad2b"
     }
   },
@@ -620,6 +620,11 @@
       "run": "ward-05",
       "wall_s": 96.93,
       "peak_kib": 3537640
+    },
+    {
+      "run": "ward-06",
+      "wall_s": 126.57,
+      "peak_kib": 3629684
     }
   ]
 }

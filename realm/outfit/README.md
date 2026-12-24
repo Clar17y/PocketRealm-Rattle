@@ -22,7 +22,7 @@ The local file limit remains 64 KiB. The identifier format allows three million 
 
 ## Reproduce
 
-Use Python 3.11 or later. At the measured revision, include `--verify-sources` to compare the recorded source bytes. On later revisions omit that option to inspect the saved evidence.
+Use Python 3.11 or later. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/c9210083d9cf834d60dc5e7b2f7bb11f255454e9), include `--verify-sources` to compare the recorded source bytes. On later revisions omit that option to inspect the saved evidence.
 
 ```sh
 python3 -B realm/outfit/results/check.py --verify-sources
