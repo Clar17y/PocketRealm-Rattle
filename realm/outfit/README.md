@@ -12,13 +12,15 @@ Open **Inventory → Equipment**. You can see all twelve positions, your effecti
 4. Check condition after combat. Weapons wear when you land hits. Armor wears when enemies hit you. Broken pieces stay in place and supply no bonuses. You can remove them or pay to repair them. Each paid repair lowers the maximum. At zero the item is destroyed.
 5. Return to town to sell an unequipped item with a sale price. A stashed item must be withdrawn before sale. Discarding pays nothing. Both operations affect only the chosen copy.
 
-The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. [Named characters](../arrival/README.md) also start with a Wayfinder Buckler. The remaining 122 entries show original item data. The original adventurer has no buckler grant. Learning an advanced recipe does not yet add it to the workshop.
+The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. [Named characters](../arrival/README.md) also start with a Wayfinder Buckler. The original adventurer has no buckler grant. The [workshop](../smith/README.md) offers 137 equipment recipes, including the 36 designs shared with drops. The other 21 catalogue entries have no local source. Some recipes also need unavailable ingredients.
+
+Use the [Forge](../forge/README.md) in town to change an unequipped piece. The Forge lists the risk and the other item you must lose before you can confirm.
 
 ## Existing saves
 
 The first time you wear one of the later drops, the game adds a `PR12` record. It tracks individual pieces and the gear that affected each retained battle or journey. You can sell, break or replace gear later and still reopen the old log. Untouched copies keep their original grouped counts. Old campaigns remain readable. Back up your save before using the new version because earlier executables cannot read the new format.
 
-The local file limit remains 64 KiB. The identifier format allows three million first equips of later items over the lifetime of a save. An exhausted identifier range rejects another activation. It never reuses a deleted number.
+The local file limit remains 64 KiB. Crafted copies and first equips of later drops share the same three million serials over the lifetime of a save. An exhausted identifier range rejects another activation. It never reuses a deleted number.
 
 ## Reproduce
 
