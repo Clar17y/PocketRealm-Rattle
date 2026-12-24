@@ -1,0 +1,102 @@
+# Take a guild through a dungeon together
+
+Port the original guild expeditions to the private local game. An officer spends guild treasury on an expedition. Members sign up with their own characters, fight timed rounds with their own combat templates through five to eight generated rooms, and win, wipe or are called back. Everyone who took part receives the same expedition tokens once, waits for the same lockout, and can spend tokens in the expedition shop. The clock moves the expedition on when nobody is online. A stopped server continues with the step that was due.
+
+The rules come from the [expedition service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionService.ts), its [rounds](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionRoundService.ts), [transitions](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionTransitionService.ts), [lockouts](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionLockoutService.ts), [loot](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionLootService.ts) and [shop](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/expeditionShopService.ts), the [round resolver](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidRoundResolver.ts) with its [player](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidPlayerPhase.ts) and [enemy](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidMobPhase.ts) phases, the [room generator](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/expedition/roomGenerator.ts) and the [themes and shop items](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/expeditionDefinitions.ts).
+
+## What the proved kernels already cover
+
+| Original function | Existing kernel | Covered for | Missing here |
+| --- | --- | --- | --- |
+| `generateExpeditionRooms` | `rooms::generate` | every tier, order of rooms and members, all draws | choice of theme, enemy data, the draws from one seed |
+| `checkPhaseTransition` | `expedition::phase` | health up to 1,000,000, timed and instant rooms | nothing |
+| `resolveAction`, `evaluateCondition` | `actions::{condition,choose}` | whole pools | pools with fractions, named effects |
+| `resolveInteraction` | `actions::interact` | one attacker and one defender | nothing |
+| `rollDamage`, `applyDefenceReduction`, critical hits | `damage::{mitigate_scaled,mitigate_scaled_with_bonuses}` | all character values | power as a decimal, effects on the attack |
+| hit chance | `curves::chance` mode 2 | all scores | nothing |
+| `resolvePlayerHeals`, lowest ally | `support::{lowest,heal}`, `healing::party` | threat that is not negative | healing that lowers health and threat |
+| `applyDamageThreat`, `applyHealThreat`, `getTarget` | `threat::priority` | threat of zero or more | threat below zero, the stored taunt |
+| party members and pools | `participants::party` | 32 members, whole pools | 64 members, fractions |
+| `resolveRaidRound` | `raidround::round`, `raid` | 8 a side, health up to 1,000, single physical attacks | everything a real character brings |
+| exploration roles and rewards | `roles`, `assignment` | sites only, another feature | not used |
+| launch, sign-up, clocks, lockouts, attempts, tokens, shop | none | | all of it |
+
+A kernel is reused where its limits admit real characters. Otherwise this area composes the smaller kernels and proves the rest itself. No existing kernel changes. Decisions, rooms, transitions and the shop are the crate `raids`. One combat round is the crate `raidfight`. This contract governs both.
+
+## Launch, sign-up and lockouts
+
+A launch is refused in this order: unknown tier, not in a guild, neither officer nor leader, an expedition of the guild already recruiting or running, the launcher's own weekly lockout for the tier, the guild's last expedition ended less than 18 hours ago, too little treasury, no theme for the tier. It then takes 50,000, 125,000 or 250,000 turns from the treasury, draws the theme, draws the rooms and recruits for ten minutes. The launcher is not signed up. The launcher's level is not checked by the server. All four themes belong to tier 1, so tiers 2 and 3 are always refused at the last step, after every other check. The kernel still generates and fights all three tiers.
+
+Only the launcher's lockout matters for a launch. A member with a lockout may sign up, as in the original.
+
+Sign-up is refused in this order: unknown expedition, not recruiting, another guild's, level below 10, 16 or 23, already signed up, recovering from a knockout, fewer than 300 turns. It costs 300 turns, which are never refunded. The member joins with full health, stamina and mana. There is no upper limit on the party and nobody can withdraw.
+
+At the deadline an expedition with at least five members starts. With fewer it fails, gives no lockout, returns nothing and still begins the 18 hour pause. An officer may start early with one member or more. The first round follows after the interval of the first room.
+
+A weekly lockout lasts seven days from the end of the expedition for its tier. It falls on everyone signed up when the expedition is completed, fails by its third wipe or is abandoned, even while recruiting. It has passed when the clock reaches it. The pause of 18 hours counts from every end, whatever the reason.
+
+A member of a running expedition cannot start a fight, exploration, gathering, crafting, forging, salvage, training, travel, a duel or a quest shop purchase. Recruiting does not lock. Equipment, templates, talents and potions may change at any time. Leaving the guild does not leave the expedition.
+
+## Rooms
+
+Tier 1 has three trash rooms, one elite room and the final boss. Tier 2 adds a mini boss, tier 3 adds a second elite room, a mini boss and an event. The final boss always comes last. All other rooms are shuffled as in the original, and then every enemy is drawn room by room. Trash rooms hold 4 enemies in tier 1 and 5 above, elites and events 3 and 4, mini boss rooms the boss with 2 or 3 adds. A wipe generates new rooms of the same theme.
+
+## One round
+
+Rounds follow every 120 seconds, or 180 seconds against a mini boss or final boss. An officer may resolve the next round now. A party of up to 64 is resolved in sign-up order against up to 5 enemies and 8 summoned ones.
+
+Everyone standing chooses an action from the active template, with the pools carried from the last round compared with the maxima taken at the start of the room. Equipment, attributes and guild bonuses are read once per room. Template, actions and potions are read every round. An unaffordable action becomes Defend. A frightened or rooted member defends. Every action named in the template counts as unlocked, as in the original.
+
+The order inside a round is fixed: taunts, stances, attacks member by member, the phase of the boss, heals, buffs, potions, actions that replace a refused potion, enemy actions in order, summoned enemies, the hazard of an event room, the cost of every action with regeneration, damage over time on enemies, damage over time on members, the end of taunts. Draws are taken in that order and only where the original takes them: hit, damage and critical for each target, then two for a summon.
+
+- An attack hits its chosen enemy while that enemy stands, otherwise the enemy with the least health, the first of equals. Area attacks hit every living enemy.
+- A hit needs a draw below the expedition curve, between one in five and nineteen in twenty. Critical hits start at one in twenty for half as much again.
+- An enemy attacks the living taunter or else the member with the most threat, the first of equals. Threat is one per damage and a half per health restored. A taunt adds 500.
+- Counter avoids physical attacks, Ward magical ones, Defend takes away 35 percent, and a channelled action takes half as much again.
+- A heal without a living chosen ally goes to the one with the least health. Health above the snapshot's maximum falls to it, and the threat falls with it.
+- One potion per member at most, then four rounds without another. A refused potion uses the other action of its condition if there is one, pays its cost and regenerates twice.
+- The boss turns to its second pattern at half its health and to its third at a quarter.
+
+A round ends the room when no enemy stands, even if no member stands either. Otherwise it is a wipe when no member stands.
+
+An instant room resolves up to 100 rounds at once before its first round. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe.
+
+## Between rooms, wipes and the end
+
+A cleared room pays every member the tokens of its kind, standing or not, and gives the guild 25 experience. The party then rests for five minutes: every member stands, regains a fifth of maximum health and three tenths of stamina and mana up to the maxima of the sign-up, and loses threat, targets and effects.
+
+A wipe ends the attempt. After the first and second the expedition recruits again for ten minutes with new rooms, and everybody must sign up and pay again. The third wipe ends it with lockouts. An officer may abandon at any time.
+
+The last room completes the expedition. Every member receives once more the sum of the tokens of all rooms, the guild another 100 experience, and lockouts begin. A room resolved instantly adds a quarter of its tokens, rounded down.
+
+The guild history keeps launches, starts, wipes and ends with the words of the original. Each attempt keeps the room it reached, its rounds and what every member contributed.
+
+## Tokens and the shop
+
+Trash rooms pay 5 tokens, elites and events 8, mini bosses 12 and the final boss 20, times 1, 2 or 4 for the tier. Tokens belong to the character and survive the guild.
+
+The shop sells three sets of five epic soulbound pieces for 60 to 120 tokens. A purchase is refused in this order: unknown item, too few tokens, not in a town, no free inventory slot, no template for the item. It takes the tokens and gives one item with twice the durability of its template and the bonuses of the shop entry.
+
+## Local adaptations
+
+- The guild, its members, roles, treasury, experience, history and combat bonuses belong to the guild area. This area asks whether a member may start an expedition and reads the bonuses at the start of a room.
+- One saved step contains a round and everything that follows from it. In the original a crash between the two leaves an expedition without a next step.
+- Members fight in sign-up order. The original leaves the order to the database.
+- The snapshot of a room lasts as long as the room. The original loses it after two hours.
+- The original stores stamina and mana after a timed round in whole-number columns. The port drops the fraction there.
+- Long effects from stacked poisons and old rounds are kept in a bounded form. The totals stay exact.
+- No theme exists for tiers 2 and 3. The page says so before the launch, as the original's does.
+
+## Findings that stay as they are
+
+No enemy of an expedition has a drop table, so rooms give no items. No item template carries the name of a shop entry, so every purchase in the original ends at its last check. Recovery of a knocked out member is never possible, because rooms and wipes both end the knockout first. It is left out. The bestiary of expeditions counts under one name and reads under another. Set bonuses exist only as text. Several effects change nothing in a raid: attack buffs, weakening, reduced evasion, life leech, execution and armour piercing.
+
+## Left out
+
+Push notifications, invitations by link, bots, administrator commands and the public wiki. Expeditions change no character experience, achievement or quest, in the original and here.
+
+## Evidence
+
+Run the original services with their database, clock and draws replaced, and compare every decision, refusal and transition, including equal clocks, one unit on either side of each limit, one to 64 members, all kinds of rooms and three wipes. Compare every generated layout for the same draws. Compare whole rounds of the original resolver with real equipment, attributes, talents, all 50 actions, all potions, all enemy patterns, all phases, summons, area attacks, stacked effects, falling health, event rooms and instant rooms, in state, contribution, potion use and the order of what happened. Expected values come only from the original.
+
+Prove every formula and decision against its rule. Prove that a stopped clock pays nothing twice at the level of decisions. Change important rules on purpose and show that the named clause refuses each change. Keep what is proved, what was compared and what is assumed apart. The database's handling of fractions is an assumption until it is observed.
