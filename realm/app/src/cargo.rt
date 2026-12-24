@@ -156,7 +156,13 @@ impl Bag {
             if self.older[i] > carried(g, i as u32 + 1) || (i >= 6 && g.shop.is_none())
                 || (i >= 13 && g.hunt.is_none()) { return Err(BAD_SAVE); }
         }
-        for &id in &self.gear { gear::lookup(g, id).map_err(|_| BAD_SAVE)?; }
+        // Both generations use the same sorted index for stashed instances.
+        let mut previous = 0;
+        for &id in &self.gear {
+            if id <= previous { return Err(BAD_SAVE); }
+            gear::lookup(g, id).map_err(|_| BAD_SAVE)?;
+            previous = id;
+        }
         if self.next > 1 && g.journey.is_none() && g.world.is_none() { return Err(BAD_SAVE); }
         for session in &self.pending {
             for item in &session.items {

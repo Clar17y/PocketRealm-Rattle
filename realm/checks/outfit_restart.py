@@ -283,7 +283,32 @@ def earned(binary, assets):
     return hunted
 
 
+def equipment_luck(binary, assets):
+    # The next roll lies between 3% at zero and 3.9% with the ring.
+    # The original route reads equipment Luck, not the character attribute.
+    ring = key(6)
+    for equipped in (False, True):
+        for luck in (0, 99):
+            s = veteran(False, seed=2007565284)
+            s.update(character_xp=1_000_000, attributes=99)
+            s["skills"][0].update(xp=0, points=0)
+            raw = prefix(1, 0, 0, 15, goods=[(ring-BASE, 1, 0)]) + encode(s)
+            with fixture(raw) as save, resume(binary, assets, save, NOW) as port:
+                rev = 37
+                if luck:
+                    submit(port, "/play/allocate", rev, attribute=4, points=luck)
+                    rev += 1
+                if equipped:
+                    submit(port, EQUIP, rev, item=ring)
+                    rev += 1
+                submit(port, "/play/gather", rev, node=0, turns=30)
+                fields = base_fields(save.read_bytes())
+                check("single gem draw", fields[20], 148176371)
+                check("ore and gear-only gem", fields[42:48], [1, 0, 0, int(equipped), 0, 0])
+
+
 def forest(binary, assets):
+    equipment_luck(binary, assets)
     # A second copy will displace the broken blade. The old gloves and
     # mace share their physical slots with the tracked gloves and blade.
     s = veteran(seed=9)
