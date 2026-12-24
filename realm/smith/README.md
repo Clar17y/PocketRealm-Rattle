@@ -24,7 +24,7 @@ A backpack has zero durability and never needs repair. Capacity depends on its t
 
 Back up the entire campaign directory with the game stopped. The first equipment order adds `PR19` to the earlier format. Earlier saves stay readable, and the new game keeps past battle effects when a piece is repaired, sold or destroyed. Older executables cannot read the new record. The 64 KiB limit still applies.
 
-At the measured revision, use Python 3.11 or later to check the stored observations, timing tables and bound inputs. Omit `--verify-sources` when reading older evidence from another revision.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/0dcee55d392eca86ee1a57917d6a1df75ba795bf), use Python 3.11 or later to check the stored observations, timing tables and bound inputs. Omit `--verify-sources` when reading older evidence from another revision.
 
 ```sh
 python3 -B realm/smith/results/check.py --verify-sources
