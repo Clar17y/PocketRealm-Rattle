@@ -1,0 +1,99 @@
+//! Named games use explicit URLs. No request changes the active player
+//! of another tab. This isolates local saves, not users of the same PC.
+use crate::state::{Game, Outcome};
+use crate::page;
+use localsave::Store;
+
+const DOWN: &str = "CHARACTER_UNAVAILABLE";
+
+/// Split exactly one profile segment. The suffix retains its opening slash.
+pub fn split(target: &str) -> Outcome<(Option<&str>, &str)> {
+    let Some(tail) = target.strip_prefix("/c/") else { return Ok((None, target)) };
+    let index = tail.find('/').ok_or("NOT_FOUND")?;
+    let (name, path) = tail.split_at(index);
+    if !localsave::valid_name(name) { return Err("NOT_FOUND"); }
+    Ok((Some(name), path))
+}
+
+pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
+    let Some(player) = name else { return Ok(body) };
+    let (first, rest) = body.split_once('&').ok_or("WRONG_CHARACTER")?;
+    if first.strip_prefix("player=") != Some(player)
+        || rest.split('&').any(|field| field.starts_with("player=")) { return Err("WRONG_CHARACTER"); }
+    Ok(rest)
+}
+
+pub fn open(save: &Store, name: &str, time: u64) -> Outcome<Game> {
+    let data = save.read_character(name).map_err(|_| DOWN)?.ok_or("NOT_FOUND")?;
+    let g = Game::decode(&data, time).map_err(|_| DOWN)?;
+    if !g.origin.as_ref().is_some_and(|o| o.name == name) { return Err(DOWN); }
+    Ok(g)
+}
+
+pub fn create(save: &Store, form: &str, time: u64) -> Outcome<String> {
+    let name = form.strip_prefix("name=").ok_or("INVALID_FORM")?;
+    if name.contains('&') { return Err("INVALID_FORM"); }
+    if !localsave::valid_name(name) { return Err("INVALID_NAME"); }
+    let g = Game::create(time, name)?;
+    let bytes = g.encode();
+    Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
+    let page = scoped(page::render(&g, "/", time, None)?, Some(name));
+    if !save.commit_character(name, None, &bytes).map_err(|_| DOWN)? { return Err("NAME_TAKEN"); }
+    Ok(page)
+}
+
+/// All game links and action forms are generated from trusted templates.
+/// Static files and the directory remain shared. Names are single validated
+/// ASCII segments. The body check also prevents a replay under a different URL.
+pub fn scoped(html: String, name: Option<&str>) -> String {
+    let Some(name) = name else { return html };
+    let prefix = format!("/c/{}/", name);
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html.as_str();
+    while let Some((before, after)) = rest.split_once("href=\"/") {
+        out.push_str(before);
+        out.push_str("href=\"");
+        if after.starts_with("characters\"") || after.starts_with("style.css\"") || after.starts_with("sword.webp\"") {
+            out.push('/');
+        } else { out.push_str(&prefix); }
+        rest = after;
+    }
+    out.push_str(rest);
+    let action = format!("action=\"{}play/", prefix);
+    let rev = r#"<input type="hidden" name="rev""#;
+    let hidden = format!(r#"<input type="hidden" name="player" value="{}">{}"#, name, rev);
+    out.replace("action=\"/play/", &action).replace(rev, &hidden)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{scoped, split, submitted};
+
+    #[test]
+    fn one_name_per_request() {
+        for bad in ["/c/ab/", "/c/Bad-Name/", "/c/abc", "/c/%2e%2e/", "/c/alice.ok/"] {
+            assert!(split(bad).is_err());
+        }
+        assert_eq!(split("/c/Will_01/map"), Ok((Some("Will_01"), "/map")));
+        assert_eq!(split("/api/v1/hp"), Ok((None, "/api/v1/hp")));
+        assert_eq!(submitted(Some("Will_01"), "player=Will_01&rev=1"), Ok("rev=1"));
+        for body in ["rev=1", "player=Will_02&rev=1", "player=Will_01&rev=1&player=Will_01"] {
+            assert!(submitted(Some("Will_01"), body).is_err());
+        }
+    }
+
+    #[test]
+    fn forms_and_links_stay_with_their_player() {
+        let body = r##"<a href="/characters">All</a><a href="/map#route-1">Map</a>
+<link href="/style.css"><img src="/item.webp"><a href="#details">Details</a>
+<form method="post" action="/play/fight"><input type="hidden" name="rev" value="1"></form>"##;
+        assert_eq!(scoped(body.to_string(), None), body);
+        let body = scoped(body.to_string(), Some("Test_1"));
+        assert!(body.contains("href=\"/c/Test_1/map#route-1\""));
+        assert!(body.contains("action=\"/c/Test_1/play/fight\""));
+        assert!(body.contains("name=\"player\" value=\"Test_1\""));
+        for path in ["/characters", "/style.css", "/item.webp", "#details"] {
+            assert!(body.contains(&format!("\"{}\"", path)));
+        }
+    }
+}

@@ -8,6 +8,7 @@ rattle_binary(
     deps = [
         "//escape:escape",
         "//progression:progression",
+        "//realm/arrival:arrival",
         "//realm/attributes:attributes",
         "//realm/styles:styles",
         "//realm/wardrobe:wardrobe",

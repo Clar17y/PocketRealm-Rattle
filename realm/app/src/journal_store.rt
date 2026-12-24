@@ -30,6 +30,7 @@ pub fn encode(j: &Journey, text: &mut String, played: bool) {
         }
     }
     let r = &j.last;
+    if r.at == 0 { text.push_str(" 0"); return; }
     let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {}", r.at, r.offered, r.spent,
                    r.tier, r.before, r.prior_exits, r.skill_xp, r.character_xp, r.lost,
                    r.start_hp, r.end_hp);
@@ -69,11 +70,13 @@ impl Words<'_> {
         Ok(n)
     }
 
-    fn site(&mut self) -> Outcome<dens::Site> {
+    fn site(&mut self, starter: bool) -> Outcome<dens::Site> {
         let family = self.number()?;
         let size = self.number()?;
         let count = self.number()?;
-        if family > 2 || !matches!((size, count), (0, 2..=4) | (1, 6..=10)) {
+        if starter {
+            if (family, size, count) != (0, 0, 1) { return Err(BAD_SAVE); }
+        } else if family > 2 || !matches!((size, count), (0, 2..=4) | (1, 6..=10)) {
             return Err(BAD_SAVE);
         }
         let mut slots = [dens::Slot { mob:0, role:0, prefix:0, room:0 }; 10];
@@ -83,6 +86,7 @@ impl Words<'_> {
             *slot = dens::Slot {
                 mob:self.number()?, role:self.number()?, prefix:self.number()?, room:self.number()?,
             };
+            if starter && (slot.mob,slot.role,slot.prefix,slot.room) != (1,0,0,1) { return Err(BAD_SAVE); }
             if slot.mob > 10 || slot.mob / 4 != family || slot.role > 1 || slot.prefix > 10 {
                 return Err(BAD_SAVE);
             }
@@ -120,7 +124,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -143,12 +147,15 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, 
         field::available_one(node, at, now).map_err(|e| if e == "CLOCK_RANGE" { e } else { BAD_SAVE })?;
         nodes.push(Spot { id, kind, at, node });
     }
-    let count = input.count(13)?; // Five header words and at least two slots.
+    // Only the creation grant can have one occupant.
+    let count = input.count(if created == 0 { 13 } else { 9 })?;
     let mut sites = Vec::with_capacity(count);
     for _ in 0..count {
         let id = input.number()?;
         let at = input.time(now)?;
-        let site = input.site()?;
+        let starter = created != 0 && id == 3;
+        if starter && at != created { return Err(BAD_SAVE); }
+        let site = input.site(starter)?;
         sites.push(Den { id, at, site, status:sitegate::fresh() });
     }
     if played {
@@ -162,6 +169,14 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, 
             };
             sitegate::plan(&d.site, d.status, d.at, now).map_err(|e| if e == "CLOCK_RANGE" { e } else { BAD_SAVE })?;
         }
+    }
+    if created != 0 && input.rest == [0] {
+        if progress != 0 || exits != 0 || next_id != 4 || !nodes.is_empty()
+            || sites.len() > 1 || sites.iter().any(|d| d.id != 3 || d.status != sitegate::fresh())
+            || (sites.is_empty() && !played) || mask != 0 || level != 0
+            || (sites.len() == 1 && gear != [0;20])
+        { return Err(BAD_SAVE); }
+        return Ok(Journey { progress, exits, next_id, gear, nodes, sites, last:crate::origin::no_journey() });
     }
     let last = input.report(now, mask, stats, worn, form, level)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };

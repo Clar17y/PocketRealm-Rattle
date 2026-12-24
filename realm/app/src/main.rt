@@ -2,6 +2,8 @@
 #![dialect(Rust)]
 
 mod api;
+mod origin;
+mod characters;
 mod profile;
 mod discipline;
 mod art;
@@ -20,7 +22,7 @@ mod journal_store;
 mod page;
 mod state;
 
-use localhttp::{Request, receive, reply};
+use localhttp::{receive, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
 use std::env;
@@ -41,14 +43,14 @@ struct Server {
 }
 
 impl Server {
-    fn submit(&mut self, req: &Request, time: u64) -> Outcome<String> {
-        let (version, action) = api::form(&req.target, &req.body)?;
+    fn submit(game: &mut Game, save: &Store, name: Option<&str>, path: &str, form: &str, time: u64) -> Outcome<String> {
+        let (version, action) = api::form(path, characters::submitted(name, form)?)?;
         let target = match &action {
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
             Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
-            Action::Travel(id) if self.game.world.is_some() || *id > 1 => "/travel-log",
+            Action::Travel(id) if game.world.is_some() || *id > 1 => "/travel-log",
             Action::WorldAbandon(_) => "/sites",
             Action::WorldSell(..) => "/inventory",
             Action::Room(_) | Action::WorldRoom(_) => "/room-log",
@@ -61,7 +63,7 @@ impl Server {
             Action::Craft(_, _) => "/workshop",
             _ => "/",
         };
-        let (next, receipt) = self.game.change(version, action, time)?;
+        let (next, receipt) = game.change(version, action, time)?;
         // Planning includes the full receipt. No game calculation or additional
         // read of the worker or save is required after accepting the charge.
         let bytes = next.encode();
@@ -72,11 +74,15 @@ impl Server {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
-        let body = page::render(&next, target, time, Some(receipt))?;
+        let body = characters::scoped(page::render(&next, target, time, Some(receipt))?, name);
         if unchanged { return Ok(body); }
-        let previous = self.game.encode();
-        if !self.save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
-        self.game = next;
+        let previous = game.encode();
+        if let Some(player) = name {
+            if !save.commit_character(player, Some(&previous), &bytes).map_err(|_| "CHARACTER_UNAVAILABLE")? {
+                return Err("STALE_FORM");
+            }
+        } else if !save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
+        *game = next;
         Ok(body)
     }
 
@@ -105,17 +111,33 @@ impl Server {
                 return Ok(());
             }
         };
-        let path = req.target.as_str();
+        let (name, path) = match characters::split(&req.target) {
+            Ok(scope) => scope,
+            Err(_) => {
+                let _ = reply(stream, 404, TEXT, b"Not found");
+                return Ok(());
+            }
+        };
         let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
-        let result = if req.post {
-            self.submit(&req, time)
-        } else if api_read {
-            api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
-            page::render(&self.game, path, time, None)
+        let result = if name.is_none() && path == "/characters" && !req.post {
+            self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
+        } else if name.is_none() && path == "/play/create" && req.post {
+            characters::create(&self.save, &req.body, time)
+        } else if req.post || api_read || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
+            let mut local;
+            let game = if let Some(player) = name {
+                local = characters::open(&self.save, player, time);
+                local.as_mut().map_err(|e| *e)
+            } else { Ok(&mut self.game) };
+            match game {
+                Err(e) => Err(e),
+                Ok(g) if req.post => Self::submit(g, &self.save, name, path, &req.body, time),
+                Ok(g) if api_read => api::read(g, path, time),
+                Ok(g) => page::render(g, path, time, None).map(|body| characters::scoped(body,name)),
+            }
         } else {
-            self.asset(path, stream);
+            self.asset(&req.target, stream);
             return Ok(());
         };
         match result {
@@ -125,6 +147,7 @@ impl Server {
                     "NOT_FOUND" => 404,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" => 403,
+                    "INVALID_NAME" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
                     "INVALID_STYLE" | "ALREADY_CLAIMED" | "INVALID_POINTS" | "INVALID_ATTRIBUTE" | "INSUFFICIENT_ATTRIBUTE_POINTS" |
                     "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
                     "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
@@ -134,15 +157,15 @@ impl Server {
                     "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
                     "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
                     "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
-                    "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
+                    "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
                     "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
                     "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
-                    "CLOCK_RANGE" | "INVALID_STATE" => 503,
+                    "CHARACTER_UNAVAILABLE" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
                     _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,
                     _ => 500,
                 };
-                let body = page::error(if status == 500 { "SAVE_FAILURE" } else { code });
+                let body = characters::scoped(page::error(if status == 500 { "SAVE_FAILURE" } else { code }), name);
                 let _ = reply(stream, status, HTML, body.as_bytes());
                 // A failed directory sync can leave a new visible revision.
                 // Stop here and reload from disk on restart.
