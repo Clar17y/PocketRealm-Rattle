@@ -103,9 +103,12 @@ pub fn validate(g: &Game) -> Outcome<()> {
     // must have consumed a numbered sacrifice. An empty ledger additionally
     // requires the last surviving target to have been retired.
     let legacy = g.gear.as_ref().map(|q| q.edits.iter().filter(|e| e.maximum == 0).count()).unwrap_or(0);
-    let retired = (g.rack.next as usize).checked_sub(1 + g.rack.items.len()).ok_or(BAD_SAVE)? + legacy;
+    // Live gifts are already in items. Retired gifts can never have been
+    // sacrifices or the last surviving target of a Forge operation.
+    let retired = (g.rack.next as usize).checked_sub(1 + g.rack.items.len())
+        .and_then(|n| n.checked_sub(g.deliveries.retired(1) as usize)).ok_or(BAD_SAVE)?;
     let sacrifices = if g.world.is_none() { ledger.changed as u64 } else { 0 };
-    if (retired as u64) < sacrifices + ledger.rows.is_empty() as u64 { return Err(BAD_SAVE); }
+    if (retired as u64 + legacy as u64) < sacrifices + ledger.rows.is_empty() as u64 { return Err(BAD_SAVE); }
     covers(g, &[])
 }
 
@@ -150,14 +153,14 @@ pub fn source(g: &Game, code: u32, level: u32, at: u64) -> Outcome<Source> {
     if styles::starter(kind) || kind == arrival::BUCKLER {
         let granted = if styles::starter(kind) { g.practice.is_some() } else { named };
         if !granted || !steps(1, 0, d).is_some_and(|n| n <= changed) { return Err(BAD_SAVE); }
-        if drop || g.rack.retired(named, kind, false) { return Ok(Source::Drop); }
+        if drop || g.rack.retired(named, kind, false, &g.deliveries) { return Ok(Source::Drop); }
         return Err(BAD_SAVE);
     }
     if (5..=relics::PIECE_COUNT).contains(&kind) && g.world.is_some()
-        && (drop || g.rack.retired(named, kind, false)) { return Ok(Source::Drop); }
+        && (drop || g.rack.retired(named, kind, false, &g.deliveries)) { return Ok(Source::Drop); }
     // A retired craft had a full set of picks even before its first change.
     if d.picks[(d.rarity - 2) as usize].0 == 0
-        || (!craft && !g.rack.retired(named, kind, true)) { return Err(BAD_SAVE); }
+        || (!craft && !g.rack.retired(named, kind, true, &g.deliveries)) { return Err(BAD_SAVE); }
     Ok(Source::Craft)
 }
 

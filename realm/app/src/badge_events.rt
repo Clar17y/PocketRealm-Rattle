@@ -99,13 +99,15 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
         || v[RARES] > v[CRAFTS] || v[EPICS] > v[CRAFTS] - v[RARES] { return false; }
     // Cheapest consumable costs five turns, cheapest individual item ten.
     // Serials survive even after selling or sacrificing the whole batch.
+    // A delivery in that range never counts as a roll, even after retirement.
     let rolls = v[RARES] + v[EPICS];
+    let first = g.rack.first_craft;
     let orders = v[GATHERS].div_ceil(MAX_GATHER as u64)
         + v[CRAFTS].div_ceil(camp::CHAMPION_CAP / MIN_CRAFT_COST);
     if orders + v[UPGRADES] + v[DEATHS] > revisions
         || v[GATHERS] * GATHER_COST + (v[CRAFTS] + rolls) * MIN_CRAFT_COST > v[TURNS]
-        || (rolls != 0 && (g.rack.first_craft == 0
-            || g.rack.first_craft as u64 + rolls > g.rack.next as u64)) { return false; }
+        || (rolls != 0 && (first == 0
+            || first as u64 + rolls + g.deliveries.since(first) as u64 > g.rack.next as u64)) { return false; }
     for (id, &mask) in c.seen.iter().enumerate() {
         if let Some(row) = entry(g, id) {
             let required = confirmed(g, id, row);
@@ -461,6 +463,28 @@ mod tests {
         let saved = c.clone();
         assert_eq!(step(&pots, &mut c, Action::SellGoods(0,1)).1, 0);
         assert_eq!(c, saved);
+    }
+
+    #[test]
+    fn rare_and_epic_rolls_exclude_live_and_retired_deliveries() {
+        let mut g = Game::create(NOW, "Sage").unwrap();
+        g.version = 8;
+        g.deliveries.record(54, 2, 3, NOW);
+        g.deliveries.retire(2, 4, NOW);
+        g.rack.first_craft = 3;
+        g.deliveries.record(57, 4, 6, NOW);
+        g.rack.next = 5;
+        let mut c = initial(&g);
+        c.values[TURNS] = 20;
+        c.values[CRAFTS] = 2;
+        c.values[RARES] = 1;
+        assert!(valid(&g, &c));
+        c.values[EPICS] = 1;
+        assert!(!valid(&g, &c));
+        g.deliveries.retire(4, 7, NOW);
+        assert!(!valid(&g, &c));
+        g.rack.next += 1;
+        assert!(valid(&g, &c));
     }
 
     #[test]

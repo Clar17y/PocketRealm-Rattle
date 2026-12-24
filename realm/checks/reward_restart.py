@@ -239,7 +239,8 @@ def button(page, expected):
             inputs[key] = value
         else:
             if path.endswith(CLAIM) and args["achievement"] != 13:
-                check("point button", bool(re.search(r"<button\b[^>]*>[^<]*claim[^<]*point", html, re.I)), True)
+                prize = "gear" if args["achievement"] == 54 else "point"
+                check("reward button", bool(re.search(r"<button\b[^>]*>[^<]*claim[^<]*" + prize, html, re.I)), True)
             matches.append(inputs)
     check("one offered action " + str(expected), len(matches), 1)
     return path, matches[0]
@@ -310,7 +311,6 @@ def denials(port, name, state):
         reject(CLAIM, "NOT_UNLOCKED", achievement=32 if name else 3)
     if 54 in v["owned"]:
         reject(CLAIM, "NO_REWARD", achievement=0)
-        reject(CLAIM, "REWARD_PENDING", achievement=54)
     for i in v["owned"]:
         if i in (2, 3, 13, 32, 33, 46) and i not in v["payable"]:
             reject(CLAIM, "ALREADY_CLAIMED", achievement=i)

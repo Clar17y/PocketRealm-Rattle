@@ -269,17 +269,23 @@ fn local(metric: u32) -> bool
 /// Validate recorded awards without inferring any from the counters alone.
 #[total]
 pub fn valid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
-    recorded(b, values, started, updated, false)
+    recorded(b, values, started, updated, false, false)
 }
 
 /// The application additionally requires the separate payment history.
 #[total]
 pub fn valid_paid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
-    recorded(b, values, started, updated, true)
+    recorded(b, values, started, updated, true, false)
+}
+
+/// Each claimed item also needs a matching, durable delivery record.
+#[total]
+pub fn valid_delivered(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
+    recorded(b, values, started, updated, true, true)
 }
 
 #[total]
-fn recorded(b: &Book, values: &Values, started: u64, updated: u64, points: bool) -> bool {
+fn recorded(b: &Book, values: &Values, started: u64, updated: u64, points: bool, gear: bool) -> bool {
     if started < 946_684_800_000 || started > updated || updated >= 4_102_444_800_000
         || title(b, b.active) != 0 { return false; }
     for id in 0..COUNT {
@@ -294,7 +300,7 @@ fn recorded(b: &Book, values: &Values, started: u64, updated: u64, points: bool)
             Some(d) => d,
             None => return false,
         };
-        if b.claimed[i] && d.turns == 0 && (!points || d.points == 0) { return false; }
+        if b.claimed[i] && d.turns == 0 && (!points || d.points == 0) && (!gear || d.item == 0) { return false; }
         if id != prestige_id(16) && id != prestige_id(17) {
             if !local(d.metric) || progress(&d, values) != d.threshold { return false; }
         }

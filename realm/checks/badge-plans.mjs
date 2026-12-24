@@ -99,7 +99,7 @@ function profile(initial = {}) {
       cards.push({id,title,progress,goal:api.catalogue[id].threshold});
     }
     const claimable = cards.filter(({id}) => status[id] === 1 &&
-      (catalogue[id].reward[0] || catalogue[id].reward[1])).map(({id}) => id);
+      catalogue[id].reward.some(Boolean)).map(({id}) => id);
     views[key] = {fresh,unclaimed,claimable,cards,values:{...values},owned:status.flatMap((s,i) => s ? [i] : [])};
     if (product) views[key].balance = balance;
   };

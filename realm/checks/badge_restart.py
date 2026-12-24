@@ -203,7 +203,7 @@ def hunter(data):
     g = Campaign(data, patch(fights[0].rest_save, history), masks={0: 6})
     g.activate("hunter")
     g.play("/play/fight", "victory", page="/hunt", body=patch(fights[1].fight_save, history), mob=1)
-    g.denials.extend([refusal(CLAIM, "REWARD_PENDING", 54), refusal(CLAIM, "NOT_UNLOCKED", 4)])
+    g.denials.append(refusal(CLAIM, "NOT_UNLOCKED", 4))
     return g
 
 
@@ -369,7 +369,7 @@ def browse(port, name, state, data, *, categories=False):
         tiers = sorted((d for d in catalogue if d["metric"] == 9), key=lambda d: d["rank"])
         check("all gathering tiers", re.findall(r"<h3>(.*?)</h3>", detail.html), [d["title"] for d in tiers])
     if state.view and 54 in state.view["owned"]:
-        check("pending gear", "Pending" in get(PAGE+"/detail/54").html, True)
+        check("earned gear", "Claim gear" in get(PAGE+"/detail/54").html, True)
     if state.view and 30 in state.view["owned"]:
         check("claimable points", "Claim points" in get(PAGE+"/detail/30").html, True)
     if b"PR22 " in state.raw:

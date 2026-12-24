@@ -131,8 +131,10 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
                 let (player, added) = camp::refund(&g.hero, now, def.turns)?;
                 g.hero = player;
                 granted = added;
+            } else if def.item != 0 {
+                granted = crate::deliveries::deliver(&mut g.rack, &mut g.deliveries, id, def.item, g.version, now)?;
             } else {
-                return Err(if def.item != 0 { "REWARD_PENDING" } else { "NO_REWARD" });
+                return Err("NO_REWARD");
             }
         }
         _ => return Err("INVALID_FORM"),
@@ -143,6 +145,7 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
 
 pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
     if before.version == after.version || before.badges.is_none() { return Ok(()); }
+    crate::deliveries::settle(after, receipt, now);
     let mut r = after.badges.take().ok_or("INVALID_STATE")?;
     let mask = badge_events::record(&mut r.counters, before, after, receipt)?;
     if mask != 0 {
@@ -164,7 +167,8 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
         || g.hero.stamina_at > r.updated || g.hero.mana_at > r.updated
         || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
     let values = badge_events::project(g, &r.counters);
-    if !badges::valid_paid(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    if !badges::valid_delivered(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    g.deliveries.validate(g, r.first, r.updated, &r.book)?;
     g.paid.validate(g, r.first, r.updated, &r.book)?;
     let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
     for id in PRESTIGE {

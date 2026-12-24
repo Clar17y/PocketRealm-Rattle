@@ -907,7 +907,7 @@ struct Attack {
 
 fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: bool) -> Attack {
     let (skill, level) = discipline::label(melee, form, mask, worn, room);
-    let hand = styles::hand(mask, worn, form).unwrap_or(0);
+    let hand = styles::award_hand(mask, worn, form).unwrap_or(0);
     let weapon = match wardrobe::piece(hand) {
         Some(p) if form.broken != 0 => format!("{} · Broken · No bonuses", escape_html(p.name)),
         Some(p) => escape_html(p.name),
@@ -942,7 +942,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     // Attack and defence are independent of HP. Preview them even at zero
     // without replacing the actual health displayed by the resource view.
     let p = styles::rewarded(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
-    let bonus = outfit::equipped(mask, &extra)?;
+    let bonus = outfit::awarded(mask, &extra)?;
     let (attribute, points, power) = match p.skill {
         1 => ("Dexterity", g.stats.dexterity, bonus.ranged_power),
         2 => ("Intelligence", g.stats.intelligence, bonus.magic_power),
@@ -2822,7 +2822,7 @@ fn hunt_loadout(out: &mut String, last: &crate::hunt::Log, record: &crate::direc
         out.push_str("<h3>Potions consumed</h3>");
         potion_list(out, &battle.consumed);
     }
-    let gear = outfit::equipped(last.mask, &last.worn)?;
+    let gear = outfit::awarded(last.mask, &last.worn)?;
     let _ = write!(out, r#"<details class="hunt-loadout"><summary>At the start of the hunt</summary>
 <p>Melee {} · Ranged {} · Magic {}<br>Gear bonuses · Melee +{} · Ranged +{} · Magic +{}<br>
 Accuracy +{} · Armor +{} · Magic defense +{} · Dodge +{} · HP +{}<br>
@@ -3234,7 +3234,6 @@ pub fn error(code: &str) -> String {
         "NO_TITLE_REWARD" => r#"Choose an unlocked title in <a href="/achievements">Achievements</a>."#,
         "NOT_UNLOCKED" => r#"You haven’t unlocked this <a href="/achievements">achievement</a> yet."#,
         "NO_REWARD" => r#"This <a href="/achievements">achievement</a> has no reward to claim."#,
-        "REWARD_PENDING" => r#"Legendary gear is still pending in <a href="/achievements">Achievements</a>. You can equip unlocked titles now."#,
         "QUEST_ALREADY_OPEN" => r#"You already have assignments. <a href="/quests">View your quests</a>."#,
         "QUEST_NOT_STARTED" => r#"Open the <a href="/quests">quest board</a> to start earning tokens."#,
         "QUEST_NOT_ACTIVE" => r#"That assignment is no longer active. <a href="/quests">Check your current quests</a>."#,

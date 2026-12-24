@@ -1,0 +1,147 @@
+//! PR26 binds each claimed family achievement to its original rack serial.
+//! Discard and destructive repair leave a tombstone. The retained reports
+//! name templates and millisecond times, not the issuing revision.
+use crate::gear::Item;
+use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
+use std::fmt::Write;
+
+#[derive(Clone)]
+struct Delivery {
+    id: u32,
+    serial: u32,
+    rev: u32,
+    at: u64,
+    removed: u32,
+    until: u64,
+}
+
+impl Delivery {
+    fn item(&self) -> u32 { gifts::issue(self.id, gifts::kind(self.id), self.serial, true, false) }
+}
+
+#[derive(Clone)]
+pub struct Ledger {
+    rows: Vec<Delivery>,
+}
+
+impl Ledger {
+    pub fn new() -> Self { Self { rows: Vec::new() } }
+    pub fn any(&self) -> bool { !self.rows.is_empty() }
+    pub fn len(&self) -> u32 { self.rows.len() as u32 }
+
+    pub fn since(&self, first: u32) -> u32 {
+        self.rows.iter().filter(|d| d.serial >= first).count() as u32
+    }
+
+    pub fn retired(&self, first: u32) -> u32 {
+        self.rows.iter().filter(|d| d.serial >= first && d.removed != 0).count() as u32
+    }
+
+    pub fn owns(&self, kind: u32, serial: u32) -> bool {
+        self.rows.iter().any(|d| d.serial == serial && d.removed == 0 && gifts::kind(d.id) == kind)
+    }
+
+    pub fn active(&self, kind: u32, at: u64) -> bool {
+        self.rows.iter().any(|d| gifts::kind(d.id) == kind && gifts::active(d.id, d.at, at)
+            && (d.until == 0 || at <= d.until))
+    }
+
+    pub fn record(&mut self, id: u32, serial: u32, rev: u32, at: u64) {
+        self.rows.push(Delivery { id, serial, rev, at, removed:0, until:0 });
+    }
+
+    pub fn retire(&mut self, serial: u32, rev: u32, at: u64) {
+        if let Some(d) = self.rows.iter_mut().find(|d| d.serial == serial && d.removed == 0) {
+            d.removed = rev;
+            d.until = at;
+        }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        let _ = write!(text, "PR26 {} ", self.rows.len());
+        for d in &self.rows {
+            let _ = write!(text, "{} {} {} {} {} {} ", d.id, d.serial, d.rev, d.at, d.removed, d.until);
+        }
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let count = word()?;
+        if !(1..=19).contains(&count) { return Err(BAD_SAVE); }
+        let mut out = Self::new();
+        let mut prior = (0, 0, 0);
+        for _ in 0..count {
+            let d = Delivery { id:as_u32(word()?)?, serial:as_u32(word()?)?, rev:as_u32(word()?)?,
+                at:word()?, removed:as_u32(word()?)?, until:word()? };
+            if d.item() == 0 || d.serial <= prior.0 || d.rev <= prior.1 || d.at < prior.2
+                || out.rows.iter().any(|r| r.id == d.id)
+                || (d.removed == 0) != (d.until == 0)
+                || (d.removed != 0 && (d.removed <= d.rev || d.until < d.at)) { return Err(BAD_SAVE); }
+            prior = (d.serial, d.rev, d.at);
+            out.rows.push(d);
+        }
+        Ok(out)
+    }
+
+    pub fn validate(&self, g: &Game, first: u32, updated: u64, book: &badges::Book) -> Outcome<()> {
+        let mut needed = 0;
+        for (i, &claimed) in book.claimed.iter().enumerate() {
+            if claimed && gifts::kind(i as u32) != 0 { needed += 1; }
+        }
+        if self.rows.len() != needed { return Err(BAD_SAVE); }
+        if !self.any() { return Ok(()); }
+        let mut events = g.paid.chronology();
+        for d in &self.rows {
+            let i = d.id as usize;
+            if d.serial >= g.rack.next || d.serial == g.rack.first_craft
+                || (d.serial == 1 && g.origin.is_some()) || !book.claimed[i]
+                || book.at[i] == 0 || book.at[i] > d.at || d.rev as u64 <= first as u64 + 1 {
+                return Err(BAD_SAVE);
+            }
+            events.push((d.rev, d.at));
+            if d.removed != 0 { events.push((d.removed, d.until)); }
+            let item = d.item();
+            let live = g.rack.items.binary_search_by_key(&item, |v| v.id).is_ok();
+            if live != (d.removed == 0) || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
+            if !live {
+                // Other suffixes in this thousand-wide block share the same serial.
+                let start = item - item % 1000;
+                if g.rack.items.iter().any(|v| v.id > start && v.id < start + 1000) {
+                    return Err(BAD_SAVE);
+                }
+            }
+        }
+        events.sort_by_key(|e| e.0);
+        let mut last = (0, 0);
+        for (rev, at) in events {
+            if rev <= last.0 || rev > g.version || at < last.1 || at > updated { return Err(BAD_SAVE); }
+            last = (rev, at);
+        }
+        Ok(())
+    }
+}
+
+// badges::claim has already checked ownership and marked the issue on a
+// private candidate. The original creates one item even with no free slot.
+pub fn deliver(q: &mut crate::rack::Rack, list: &mut Ledger, id: u32, kind: u32,
+    revision: u32, at: u64) -> Outcome<u32> {
+    crate::rack::admit_batch(q, 1)?;
+    let serial = q.next;
+    let number = gifts::issue(id, kind, serial, true, false);
+    if number == 0 || list.rows.iter().any(|r| r.id == id) { return Err("INVALID_STATE"); }
+    let p = wardrobe::piece(kind).ok_or("INVALID_STATE")?;
+    if p.durability != 200 { return Err("INVALID_STATE"); }
+    q.items.push(Item { id:number, kind, code:0, rarity:5, current:p.durability * 100,
+        maximum:p.durability, worn:false, copies:1 });
+    q.next += 1;
+    list.record(id, serial, revision, at);
+    Ok(number)
+}
+
+pub fn settle(g: &mut Game, receipt: &Receipt, at: u64) {
+    if !matches!(receipt, Receipt::Discarded(_, _) | Receipt::Repaired(_, _, 0)) { return; }
+    let removed = g.deliveries.rows.iter().find(|d| d.removed == 0 &&
+        g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial);
+    if let Some(serial) = removed { g.deliveries.retire(serial, g.version, at); }
+}

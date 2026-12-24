@@ -65,7 +65,7 @@ pub fn valid_build(s: &Stats) -> bool
 
 // Include unspent points in the same ceiling as all six allocated fields.
 #[total]
-fn funded(s: &Stats, balance: u32, named: bool, earned: u32) -> bool
+pub fn funded(s: &Stats, balance: u32, named: bool, earned: u32) -> bool
     ensures budget {
         result ≡ true ↔ ((earned ≤ 56) × ((named ≡ true) ⊎ (5 ≤ s.now.vitality))
             × (s.now.vitality + s.now.strength + s.now.dexterity + s.now.intelligence
