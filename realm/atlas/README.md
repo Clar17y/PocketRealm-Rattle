@@ -9,7 +9,7 @@ Open **Map** to see places you know and the paths leading out of them. A questio
 1. Recover in Millbrook and travel to Forest Edge. Rest to replenish health and stamina. [Equipment](../kit/README.md) can help you survive longer journeys.
 2. Choose **Explore** and offer 100 to 2,500 turns. The highest unlocked tier advances exploration. A lower tier pauses it. At each quarter of a zone a new tier opens.
 3. Deep Forest becomes discoverable at 40% of Forest Edge. Cave Entrance becomes discoverable at 60%. Once you find either path, choose its card on the map and review the fare.
-4. Travel from the forest costs 50 turns and can trigger several ambushes. Open **Travel log** to check how many turns you used. A defeat can end the trip early. You keep earlier rewards and get back unplayed turns.
+4. Travel from the forest costs 50 turns and can trigger several ambushes. Your [active template](../ambushes/README.md) starts again for each opponent. Open **Travel log** to check how many turns you used. A defeat can end the trip early. You keep earlier rewards and get back unplayed turns.
 5. In the new zone you can hunt, explore, gather and check your [backpack](../pack/README.md). Check the required skill before gathering. New nodes belong to their discovery zone.
 
 ## How much does travel cost?
