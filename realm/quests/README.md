@@ -21,7 +21,7 @@ A victory can advance more than one assignment. A prefix objective needs the nam
 
 Stop the game before backing up the entire save directory. Opening the board adds a `PR22` record to that character. The previous release cannot read the new record. Loading an older campaign or viewing a board preview leaves the file alone.
 
-At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/3f8203f7200f26589bec9fa050de2130e1ac9115), check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
 
 ```sh
 python3 -B realm/quests/results/check.py --verify-sources
