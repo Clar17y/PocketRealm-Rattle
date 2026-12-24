@@ -1,0 +1,175 @@
+use super::*;
+
+const NOW: u64 = 1_700_000_000_000;
+const HOUR: u64 = 3_600_000;
+
+#[test]
+fn the_bracket_is_the_wider_of_a_quarter_and_a_hundred_points() {
+    for (own, low, high) in [
+        (0, 0, 100u32), (50, 0, 150), (100, 0, 200), (399, 299, 499), (400, 300, 500),
+        (401, 300, 502), (402, 301, 503), (1000, 750, 1250), (1001, 750, 1252),
+    ] {
+        assert_eq!((lower(own), upper(own)), (low, high as u64));
+        assert!(close(own, 0, low));
+        assert!(close(own, 0, high));
+        assert!(low == 0 || !close(own, 0, low - 1));
+        assert!(!close(own, 0, high.saturating_add(1)));
+    }
+    assert_eq!(upper(u32::MAX), 5_368_709_119);
+    assert!(close(u32::MAX, 0, u32::MAX));
+}
+
+#[test]
+fn the_ladder_widens_until_ten_opponents_are_in_reach() {
+    let near = [1000u32; 10];
+    assert_eq!(widening(1000, &near), 0);
+    assert_eq!(widening(1000, &near[..9]), 10);
+    assert_eq!(widening(1000, &[]), 10);
+    let mut far = [1000u32; 10];
+    far[4] = 1251;
+    assert_eq!(widening(1000, &far), 1);
+    far[4] = 1300;
+    assert_eq!(widening(1000, &far), 1);
+    far[4] = 1301;
+    assert_eq!(widening(1000, &far), 2);
+    far[4] = 1750;
+    assert_eq!(widening(1000, &far), 10);
+    far[4] = 250;
+    assert_eq!(widening(1000, &far), 10);
+    // The shown list still ends at the tenth step.
+    assert!(close(1000, 10, 250) && !close(1000, 10, 249));
+    assert!(close(1000, 10, 1750) && !close(1000, 10, 1751));
+}
+
+#[test]
+fn cooldown_and_revenge_end_on_the_millisecond() {
+    assert!(!waiting(0, NOW) && !owed(0, NOW));
+    assert!(waiting(NOW, NOW));
+    assert!(waiting(NOW, NOW + 6 * HOUR - 1));
+    assert!(!waiting(NOW, NOW + 6 * HOUR));
+    assert!(owed(NOW, NOW + 168 * HOUR));
+    assert!(!owed(NOW, NOW + 168 * HOUR + 1));
+    assert_eq!((price(false), price(true)), (500, 250));
+}
+
+fn open() -> Challenge {
+    Challenge {
+        site: false, away: false, same: false, down: false, hp: 1, town: true, level: 10,
+        waits: false, known: true, target: 10, own: 1000, rating: 1250, revenge: false, turns: 500,
+    }
+}
+
+#[test]
+fn a_challenge_names_the_first_failed_check() {
+    assert_eq!(challenge(open()), 0);
+    let mut c = open();
+    // Break every check from the last to the first. The newest always wins.
+    c.turns = 499;
+    assert_eq!(challenge(c), 12);
+    c.rating = 1251;
+    assert_eq!(challenge(c), 11);
+    c.target = 9;
+    assert_eq!(challenge(c), 10);
+    c.known = false;
+    assert_eq!(challenge(c), 9);
+    c.waits = true;
+    assert_eq!(challenge(c), 8);
+    c.level = 9;
+    assert_eq!(challenge(c), 7);
+    c.town = false;
+    assert_eq!(challenge(c), 6);
+    c.hp = 0;
+    assert_eq!(challenge(c), 5);
+    c.down = true;
+    assert_eq!(challenge(c), 4);
+    c.same = true;
+    assert_eq!(challenge(c), 3);
+    c.away = true;
+    assert_eq!(challenge(c), 2);
+    c.site = true;
+    assert_eq!(challenge(c), 1);
+    let cheap = Challenge { revenge: true, turns: 250, ..open() };
+    assert_eq!(challenge(cheap), 0);
+    assert_eq!(challenge(Challenge { turns: 249, ..cheap }), 12);
+    assert_eq!(challenge(Challenge { waits: true, ..cheap }), 8);
+}
+
+#[test]
+fn scouting_and_spars_check_in_their_own_order() {
+    assert_eq!(scouting(false, false, false, true, true, 100), 0);
+    assert_eq!(scouting(false, false, false, true, true, 99), 6);
+    assert_eq!(scouting(false, false, false, true, false, 99), 5);
+    assert_eq!(scouting(false, false, false, false, false, 0), 4);
+    assert_eq!(scouting(false, false, true, false, false, 0), 3);
+    assert_eq!(scouting(false, true, true, false, false, 0), 2);
+    assert_eq!(scouting(true, true, true, false, false, 0), 1);
+    assert_eq!(sparring(true, false, false, 200), 0);
+    assert_eq!(sparring(true, false, false, 199), 4);
+    assert_eq!(sparring(true, false, true, 0), 3);
+    assert_eq!(sparring(true, true, true, 0), 2);
+    assert_eq!(sparring(false, true, true, 0), 1);
+}
+
+#[test]
+fn points_follow_the_rating_difference() {
+    // The wiki's own examples, attacker against defender.
+    for (outcome, own, other, up, down) in [
+        (WIN, 1000, 1000, 16, 0), (DRAW, 1000, 1000, 0, 0), (LOSS, 1000, 1000, 0, 16),
+        (WIN, 1200, 800, 3, 0), (LOSS, 1200, 800, 0, 29), (WIN, 800, 1200, 29, 0),
+        (LOSS, 800, 1200, 0, 3), (WIN, 1500, 1000, 2, 0), (LOSS, 1500, 1000, 0, 30),
+        (WIN, 0, 4_000_000_000, 32, 0), (LOSS, 4_000_000_000, 0, 0, 32),
+        (WIN, 4_000_000_000, 0, 0, 0), (LOSS, 0, 4_000_000_000, 0, 0),
+    ] {
+        assert_eq!(points(outcome, own, other), (up, down));
+    }
+}
+
+#[test]
+fn ratings_stop_at_zero_and_records_keep_their_best() {
+    assert_eq!(ratings(1000, 1000, 16, 0), (1016, 984));
+    assert_eq!(ratings(1000, 1000, 0, 16), (984, 1016));
+    assert_eq!(ratings(40, 5, 18, 0), (58, 0));
+    assert_eq!(ratings(5, 40, 0, 14), (0, 54));
+    assert_eq!(ratings(u32::MAX, u32::MAX, 0, 1), (u32::MAX - 1, u32::MAX));
+
+    let won = enter(enter(NEW, WIN, 1016), WIN, 1030);
+    assert_eq!((won.wins, won.streak, won.best_streak, won.best_rating), (2, 2, 2, 1030));
+    let drawn = enter(won, DRAW, 1025);
+    assert_eq!((drawn.draws, drawn.streak, drawn.best_streak), (1, 2, 2));
+    assert_eq!((drawn.rating, drawn.best_rating), (1025, 1030));
+    let lost = enter(drawn, LOSS, 1009);
+    assert_eq!((lost.wins, lost.losses, lost.draws), (2, 1, 1));
+    assert_eq!((lost.streak, lost.best_streak, lost.best_rating), (0, 2, 1030));
+    assert_eq!((mirrored(WIN), mirrored(LOSS), mirrored(DRAW)), (LOSS, WIN, DRAW));
+    assert!(!credited(WIN) && credited(LOSS) && credited(DRAW));
+}
+
+#[test]
+fn a_beaten_attacker_always_escapes() {
+    // Even evasion and level leave half a chance, so the limit is 0.4.
+    let at = |n: u32| frac(n, 1000);
+    assert_eq!(escape(10, 10, 200, at(399)), (false, 1));
+    assert_eq!(escape(10, 10, 200, at(400)), (true, 30));
+    assert_eq!(escape(10, 10, 199, at(999)), (true, 29));
+    assert_eq!(escape(10, 10, 6, at(999)), (true, 1));
+    // The chance stays between 5 and 95 percent.
+    assert_eq!(escape(0, 100, 200, at(759)), (false, 1));
+    assert_eq!(escape(0, 100, 200, at(761)), (true, 30));
+    assert_eq!(escape(160, 10, 200, at(41)), (true, 30));
+    assert_eq!(escape(160, 10, 200, at(39)), (false, 1));
+}
+
+#[test]
+fn history_has_at_least_one_page() {
+    assert_eq!((pages(0), pages(1), pages(10), pages(11), pages(100)), (1, 1, 1, 2, 10));
+    assert!(kept(99) && !kept(100));
+}
+
+#[test]
+fn a_scouting_report_adds_and_counts() {
+    let s = attributes::Stats { vitality: 1, strength: 2, dexterity: 3, intelligence: 4, luck: 5, evasion: 6 };
+    let gear = outfit::awarded(0, &[0; 12]).unwrap();
+    assert_eq!(might(&gear, &s, 7, styles::Form { ranged: 8, magic: 9, broken: 0 }), 45);
+    let slots = [rotations::plain(0), rotations::plain(3), rotations::plain(36), rotations::plain(47)];
+    assert_eq!(breakdown(&slots), [1, 2, 1]);
+}

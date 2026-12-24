@@ -1,0 +1,379 @@
+//! Arena decisions between two members of one private group. The caller owns
+//! the roster, clock, files and text and supplies every level, time and draw.
+//! A result is seen from one side: 0 draw, 1 win, 2 loss.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.escape.specs as E };
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+pub const DRAW: u32 = 0;
+pub const WIN: u32 = 1;
+pub const LOSS: u32 = 2;
+
+pub const LEVEL: u32 = 10;
+pub const SCOUT: u32 = 100;
+pub const SPAR: u32 = 200;
+/// Fights and unread scouting notices that each member keeps.
+pub const FIGHTS: u32 = 100;
+pub const NOTICES: u32 = 50;
+
+const COOLDOWN: u64 = 21_600_000;
+const REVENGE: u64 = 604_800_000;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn frac(n: u32, d: u32) -> F
+    ensures exact { result ≡ E.frac n d }
+{
+    fp(n) / fp(d)
+}
+
+#[total]
+pub fn lower(own: u32) -> u32
+    ensures exact { result ≡ specs.lower own }
+    ensures width { result ≤ own - 100 }
+{
+    let own = own as u64;
+    (own * 3 / 4).min(own.saturating_sub(100)) as u32
+}
+
+#[total]
+pub fn upper(own: u32) -> u64
+    ensures exact { result ≡ specs.upper own }
+    ensures width { own + 100 ≤ result }
+    ensures bound { result ≤ 5368709119 }
+{
+    let own = own as u64;
+    ((own * 5 + 3) / 4).max(own + 100)
+}
+
+/// Whether a rating lies in the bracket after this many widening steps.
+#[total]
+pub fn close(own: u32, steps: u32, rating: u32) -> bool
+    ensures exact { result ≡ specs.close own steps rating }
+{
+    let span = 50 * (steps as u64);
+    let rating = rating as u64;
+    if rating < (lower(own) as u64).saturating_sub(span) { return false; }
+    if upper(own) + span < rating { return false; }
+    true
+}
+
+#[total]
+fn tally(own: u32, steps: u32, ratings: &[u32]) -> u32
+    requires size { length ratings.now ≤ 64 }
+    ensures exact { result ≡ specs.tally own steps ratings.now }
+    ensures bound { result ≤ length ratings.now }
+{
+    match ratings {
+        [] => 0,
+        [rating, rest @ ..] => {
+            let others = tally(own, steps, rest);
+            if close(own, steps, *rating) { 1 + others } else { others }
+        }
+    }
+}
+
+#[total]
+fn reach(left: u32, steps: u32, own: u32, ratings: &[u32]) -> u32
+    requires size { length ratings.now ≤ 64 }
+    requires range { left + steps ≤ 10 }
+    ensures exact { result ≡ specs.reach left steps own ratings.now }
+    ensures bound { (steps ≤ result) × (result ≤ left + steps) }
+{
+    if left == 0 { return steps; }
+    if tally(own, steps, ratings) < 10 { reach(left - 1, steps + 1, own, ratings) } else { steps }
+}
+
+/// How often the ladder widens for the ratings of all available opponents.
+#[total]
+pub fn widening(own: u32, ratings: &[u32]) -> u32
+    ensures exact { length ratings.now ≤ 64 → result ≡ specs.reach 10 0 own ratings.now }
+    ensures bound { result ≤ 10 }
+{
+    if ratings.len() > 64 { return 0; }
+    reach(10, 0, own, ratings)
+}
+
+/// Until six hours after the attacker's last fight against this defender.
+#[total]
+pub fn waiting(last: u64, now: u64) -> bool
+    requires clock { last < 4102444800000 }
+    ensures exact { result ≡ specs.waiting last now }
+    ensures never { last ≡ 0 → result ≡ false }
+    ensures over { last + 21600000 ≤ now → result ≡ false }
+{
+    last != 0 && now < last + COOLDOWN
+}
+
+/// The opponent attacked during the last seven days, whoever won.
+#[total]
+pub fn owed(last: u64, now: u64) -> bool
+    requires clock { last < 4102444800000 }
+    ensures exact { result ≡ specs.owed last now }
+    ensures never { last ≡ 0 → result ≡ false }
+    ensures over { last + 604800000 < now → result ≡ false }
+{
+    last != 0 && now <= last + REVENGE
+}
+
+#[total]
+pub fn price(revenge: bool) -> u32
+    ensures exact { result ≡ specs.price revenge }
+{
+    if revenge { 250 } else { 500 }
+}
+
+/// Zero admits. Otherwise the number of the first failed check.
+#[total]
+pub fn scouting(site: bool, away: bool, down: bool, town: bool, known: bool, turns: u32) -> u32
+    ensures exact { result ≡ specs.scouting site away down town known turns }
+    ensures paid { result ≡ 0 → 100 ≤ turns }
+{
+    if site { return 1; }
+    if away { return 2; }
+    if down { return 3; }
+    if !town { return 4; }
+    if !known { return 5; }
+    if turns < SCOUT { 6 } else { 0 }
+}
+
+#[total]
+fn challenger(site: bool, away: bool, same: bool, down: bool, hp: u32, town: bool, level: u32) -> u32
+    ensures exact { result ≡ specs.challenger site away same down hp town level }
+{
+    if site { return 1; }
+    if away { return 2; }
+    if same { return 3; }
+    if down { return 4; }
+    if hp == 0 { return 5; }
+    if !town { return 6; }
+    if level < LEVEL { 7 } else { 0 }
+}
+
+#[total]
+fn opponent(waits: bool, known: bool, level: u32, own: u32, rating: u32) -> u32
+    ensures exact { result ≡ specs.opponent waits known level own rating }
+{
+    if waits { return 8; }
+    if !known { return 9; }
+    if level < LEVEL { return 10; }
+    if close(own, 0, rating) { 0 } else { 11 }
+}
+
+#[total]
+fn admission(first: u32, second: u32, turns: u32, cost: u32) -> u32
+    ensures exact { result ≡ specs.admission first second turns cost }
+    ensures paid { result ≡ 0 → (first ≡ 0) × (second ≡ 0) × (cost ≤ turns) }
+{
+    if first != 0 { return first; }
+    if second != 0 { return second; }
+    if turns < cost { 12 } else { 0 }
+}
+
+/// Everything the challenge service checks before it spends turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Challenge {
+    pub site: bool,
+    pub away: bool,
+    pub same: bool,
+    pub down: bool,
+    pub hp: u32,
+    pub town: bool,
+    pub level: u32,
+    pub waits: bool,
+    pub known: bool,
+    pub target: u32,
+    pub own: u32,
+    pub rating: u32,
+    pub revenge: bool,
+    pub turns: u32,
+}
+
+#[total]
+pub fn challenge(c: Challenge) -> u32
+    ensures exact {
+        result ≡ specs.admission
+            (specs.challenger c.site c.away c.same c.down c.hp c.town c.level)
+            (specs.opponent c.waits c.known c.target c.own c.rating)
+            c.turns (specs.price c.revenge)
+    }
+{
+    admission(
+        challenger(c.site, c.away, c.same, c.down, c.hp, c.town, c.level),
+        opponent(c.waits, c.known, c.target, c.own, c.rating),
+        c.turns, price(c.revenge),
+    )
+}
+
+#[total]
+pub fn sparring(friends: bool, down: bool, blocked: bool, turns: u32) -> u32
+    ensures exact { result ≡ specs.sparring friends down blocked turns }
+    ensures paid { result ≡ 0 → 200 ≤ turns }
+{
+    if !friends { return 1; }
+    if down { return 2; }
+    if blocked { return 3; }
+    if turns < SPAR { 4 } else { 0 }
+}
+
+#[total]
+fn score(outcome: u32) -> F
+    ensures exact { result ≡ specs.score outcome }
+{
+    if outcome == WIN { fp(1) } else if outcome == DRAW { frac(1, 2) } else { fp(0) }
+}
+
+#[total]
+fn expected(own: u32, other: u32) -> F
+    ensures exact { result ≡ specs.expected own other }
+{
+    let exponent = (fp(other) - fp(own)) / fp(400);
+    let odds = power::evaluate(power::key_bits(fp(10)), power::key_bits(exponent));
+    fp(1) / (fp(1) + odds)
+}
+
+/// Points for and against the attacker. At most one of them is positive.
+#[total]
+pub fn points(outcome: u32, own: u32, other: u32) -> (u32, u32)
+    ensures up { result.0 ≡ specs.gain outcome own other }
+    ensures down { result.1 ≡ specs.loss outcome own other }
+    ensures bound { (result.0 ≤ 32) × (result.1 ≤ 32) }
+{
+    let score = score(outcome);
+    let chance = expected(own, other);
+    // f64::round takes halves away from zero, so a loss rounds down instead.
+    let up: u32 = FloatCast::cast((fp(32) * (score - chance)).round());
+    let down: u32 = FloatCast::cast((fp(32) * (chance - score) - frac(1, 2)).ceil());
+    (up.min(32), down.min(32))
+}
+
+/// New ratings of attacker and defender.
+#[total]
+pub fn ratings(own: u32, other: u32, up: u32, down: u32) -> (u32, u32)
+    ensures attacker { result.0 ≡ specs.attacker own up down }
+    ensures defender { result.1 ≡ specs.defender other up down }
+{
+    (own.saturating_add(up).saturating_sub(down), other.saturating_sub(up).saturating_add(down))
+}
+
+/// The same result from the other side.
+#[total]
+pub fn mirrored(outcome: u32) -> u32
+    ensures exact { result ≡ specs.mirrored outcome }
+{
+    if outcome == WIN { LOSS } else if outcome == LOSS { WIN } else { DRAW }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub rating: u32,
+    pub wins: u32,
+    pub losses: u32,
+    pub draws: u32,
+    pub streak: u32,
+    pub best_streak: u32,
+    pub best_rating: u32,
+}
+
+pub const NEW: Standing = Standing {
+    rating: 1000, wins: 0, losses: 0, draws: 0, streak: 0, best_streak: 0, best_rating: 1000,
+};
+
+/// Enter one result from this member's side together with the new rating.
+#[total]
+pub fn enter(s: Standing, outcome: u32, rating: u32) -> Standing
+    ensures exact {
+        (result.rating, result.wins, result.losses, result.draws, result.streak,
+            result.best_streak, result.best_rating)
+        ≡ specs.entered (s.rating, s.wins, s.losses, s.draws, s.streak,
+            s.best_streak, s.best_rating) outcome rating
+    }
+{
+    let streak = if outcome == DRAW { s.streak }
+        else if outcome == WIN { s.streak.saturating_add(1) } else { 0 };
+    Standing {
+        rating,
+        wins: if outcome == WIN { s.wins.saturating_add(1) } else { s.wins },
+        losses: if outcome == LOSS { s.losses.saturating_add(1) } else { s.losses },
+        draws: if outcome == DRAW { s.draws.saturating_add(1) } else { s.draws },
+        streak,
+        best_streak: s.best_streak.max(streak),
+        best_rating: s.best_rating.max(rating),
+    }
+}
+
+/// Whether the original request survives to give quest and achievement credit.
+#[total]
+pub fn credited(outcome: u32) -> bool
+    ensures exact { result ≡ specs.credited outcome }
+    ensures defect { outcome ≡ 1 → result ≡ false }
+{
+    outcome != WIN
+}
+
+/// How an attacker without HP gets away, and with how much.
+#[total]
+pub fn escape(evasion: u32, level: u32, cap: u32, draw: MaybeNan<f64>) -> (bool, u32)
+    ensures manner { result.0 ≡ specs.clean evasion level draw }
+    ensures hp { result.1 ≡ specs.escaped result.0 cap }
+    ensures alive { 1 ≤ result.1 }
+{
+    // Only the chance is shared. That kernel's own outcome allows a knockout.
+    let chance = escape::defeat(evasion, level, cap, 0, draw).chance;
+    let clean = frac(4, 5) * (fp(1) - chance) <= draw;
+    if !clean { return (false, 1); }
+    let hp: u32 = FloatCast::cast(fp(cap) * frac(3, 20));
+    (true, hp.max(1))
+}
+
+/// Count this member's newer fights. The other side decides for itself.
+#[total]
+pub fn kept(newer: u32) -> bool
+    ensures exact { result ≡ specs.kept newer }
+{
+    newer < FIGHTS
+}
+
+#[total]
+pub fn pages(total: u32) -> u32
+    ensures exact { result ≡ specs.pages total }
+    ensures some { 1 ≤ result }
+{
+    (((total as u64) + 9) / 10).max(1) as u32
+}
+
+/// Gear, attributes and combat levels, added as a scouting report does.
+pub fn might(gear: &outfit::Stats, s: &attributes::Stats, melee: u32, form: styles::Form) -> u32 {
+    let parts = [
+        gear.attack, gear.ranged_power, gear.magic_power, gear.armour, gear.magic_defence,
+        gear.health, gear.dodge, gear.accuracy, s.vitality, s.strength, s.dexterity,
+        s.intelligence, s.luck, s.evasion, melee, form.ranged, form.magic,
+    ];
+    let mut sum = 0u32;
+    for part in parts { sum = sum.saturating_add(part); }
+    sum
+}
+
+/// Normal actions that attack, defend and support. Conditions do not count.
+pub fn breakdown(slots: &[rotations::Slot]) -> [u32; 3] {
+    let mut counts = [0u32; 3];
+    for slot in slots {
+        let Some(action) = rotations::action(slot.normal) else { continue; };
+        let at = if action.category == "offensive" { 0 } else if action.category == "defensive" { 1 } else { 2 };
+        counts[at] = counts[at].saturating_add(1);
+    }
+    counts
+}
