@@ -1,0 +1,109 @@
+//! One independent decimal TSV request and response per line. A record is the
+//! time of its last check, its random word, the number of events and four
+//! fields for each. Factors are the bits of a binary64.
+#![dialect(Rust)]
+
+use std::fmt::Write as _;
+use std::io::{self, BufWriter, Write};
+use worldevents::{ENEMY, Event, Facts, Mark, NONE, RESOURCE, World};
+
+type Reply<T> = Result<T, &'static str>;
+
+struct Fields<'a>(std::str::Split<'a, char>);
+
+impl Fields<'_> {
+    fn wide(&mut self) -> Reply<u64> {
+        let raw = self.0.next().ok_or("INVALID_FORM")?;
+        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+        raw.parse().map_err(|_| "INVALID_FORM")
+    }
+
+    fn word(&mut self) -> Reply<u32> {
+        self.wide()?.try_into().map_err(|_| "INVALID_FORM")
+    }
+
+    fn world(&mut self) -> Reply<World> {
+        let (checked, seed, count) = (self.wide()?, self.word()?, self.word()?);
+        if count > 4 { return Err("INVALID_FORM"); }
+        let mut events = [NONE; 4];
+        for place in &mut events[..count as usize] {
+            *place = Event {
+                template: self.word()?, zone: self.word()?, target: self.word()?, start: self.wide()?,
+            };
+        }
+        Ok(World { checked, seed, events })
+    }
+
+    fn facts(&mut self) -> Reply<Facts> {
+        Ok(Facts { zones: self.word()?, boss: self.word()?, seen: self.wide()? })
+    }
+
+    fn marks(&mut self) -> Reply<Vec<Mark>> {
+        let count = self.word()?;
+        if count > 4 { return Err("INVALID_FORM"); }
+        let mut marks = Vec::new();
+        for _ in 0..count { marks.push((self.word()?, self.word()?)); }
+        Ok(marks)
+    }
+}
+
+fn record(w: &World) -> String {
+    let active: Vec<_> = w.events.iter().filter(|&&e| e != NONE).collect();
+    let mut out = format!("{}\t{}\t{}", w.checked, w.seed, active.len());
+    for e in active { let _ = write!(out, "\t{}\t{}\t{}\t{}", e.template, e.zone, e.target, e.start); }
+    out
+}
+
+fn effects(marks: &[Mark], zone: u32, family: u32, item: u32) -> String {
+    let (own, general) = worldevents::swarm(marks, family);
+    let (health, damage) = worldevents::strength(marks, family);
+    let mut out = format!("{}", worldevents::coherent(marks, zone) as u32);
+    for factor in [worldevents::rate(marks, zone), own, general, health, damage, worldevents::harvest(marks, item)] {
+        let _ = write!(out, "\t{}", factor.to_bits());
+    }
+    for (kind, id) in [(ENEMY, family), (RESOURCE, item)] {
+        for &m in marks { let _ = write!(out, "\t{}", worldevents::shown(m, kind, id) as u32); }
+    }
+    out
+}
+
+fn answer(line: &str) -> Reply<String> {
+    let mut fields = Fields(line.split('\t'));
+    let verb = fields.0.next().ok_or("INVALID_FORM")?;
+    let f = &mut fields;
+    let out = match verb {
+        "OPEN" => record(&worldevents::open(f.word()?, f.facts()?, f.wide()?)),
+        "SETTLE" => record(&worldevents::settle(f.world()?, f.facts()?, f.wide()?)),
+        "FIND" => match worldevents::discover(f.world()?, f.word()?, f.word()?, f.word()?, f.wide()?) {
+            Some(w) => record(&w),
+            None => String::from("REFUSED"),
+        },
+        "HOST" => format!("{}", worldevents::hosts(&f.world()?, f.word()?) as u32),
+        "VALID" => format!("{}", worldevents::valid(&f.world()?, f.wide()?) as u32),
+        "HERE" => {
+            let marks = worldevents::here(&f.world()?, f.word()?);
+            marks.iter().map(|m| format!("{}\t{}", m.0, m.1)).collect::<Vec<_>>().join("\t")
+        }
+        "EFFECTS" => effects(&f.marks()?, f.word()?, f.word()?, f.word()?),
+        "LEFT" => {
+            let e = Event { template: f.word()?, zone: 0, target: 0, start: f.wide()? };
+            let now = f.wide()?;
+            let (hours, minutes) = worldevents::clock(worldevents::left(e, now));
+            format!("{}\t{}\t{}", worldevents::over(e, now) as u32, hours, minutes)
+        }
+        _ => return Err("INVALID_FORM"),
+    };
+    if fields.0.next().is_some() { return Err("INVALID_FORM"); }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match answer(&line?) {
+            Ok(text) => writeln!(out, "{}", text)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}
