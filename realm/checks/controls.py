@@ -239,6 +239,23 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "rotations": (("shape", "kind > 8", "8 < kind"), {
+        "missing-then": ("shape", "(kind != 0) != present", "kind == 0 && present",
+                         "returns-then-kind-eq2-clause-exact returns-then-kind-eq2-clause-paired exact paired"),
+        "fourth-resource": ("shape", "pool < 3", "pool < 4",
+                            "returns-then-kind-eq2-clause-exact returns-then-kind-eq2-clause-bounds"),
+        "hundred-excluded": ("shape", "threshold <= 100", "threshold < 100", "returns-then-kind-eq2-clause-exact"),
+        "empty-buff-name": ("shape", "kind >= 3", "kind >= 4", "exact"),
+        "allow-locked-action": ("admission", "else if !allowed { 2 }", "else if !allowed { 0 }", "priority known"),
+        "accept-action-fifty": ("admission", "id >= COUNT", "id > COUNT", "priority known unknown"),
+        "free-limit-six": ("limit", "else { 5 }", "else { 6 }", "exact free"),
+        "champion-limit-five": ("limit", "champion { 20 }", "champion { 5 }", "exact premium"),
+        "remove-active": ("deletion", "if active { 2 }", "if active { 0 }", "priority allowed"),
+        "start-at-second": ("position", "(round - 1) % count", "round % count", "exact"),
+        "exhausted-potion": ("kind", "id == STAMINA_POTION", "id == 6", "exact"),
+        "fallback-to-light": ("picked", "{ DEFEND }", "{ 0 }", "exact fallback"),
+        "wrong-alternate": ("alternate", "if branch == 1 { normal }", "if branch == 1 { other }", "exact"),
+    }),
     "talents": (("refusal", "level < gate", "gate > level"), {
         "credit-start": ("credit", "level - 1", "level", "exact baseline bound"),
         "unknown-allowed": ("refusal", "index >= COUNT", "index > COUNT", "priority allowed"),
@@ -360,11 +377,13 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name == "accept-action-fifty":
+                return goals, ["returns-clause-known"]
             if name in ("one-parent", "unknown-allowed"):
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"deny-exact-purchase", "duplicate-cost", "gate-one-late",
+            no_example = {"exhausted-potion", "deny-exact-purchase", "duplicate-cost", "gate-one-late",
                           "level-before-parent", "reset-one-late", "charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
