@@ -11,7 +11,7 @@ Open **Characters** and type a unique name with 3 to 32 ASCII letters, numbers o
 3. Open **Sites**. The first Small Vermin Nest holds one ordinary Field Mouse. It costs 50 turns to enter. A win earns skill and character XP and opens a chest. The mouse can leave if you wait four hours.
 4. Gather Copper Ore or Oak Logs from the two starting deposits. Each starts with six units. Explore to find more. Take the free return to Millbrook to sell or process your supplies.
 
-You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Seven processing and crafting skills have no playable recipes yet. The guide covers the welcome, weapon choice, equipment and [your first talent](../talents/README.md). You can then [save a combat template](../rotations/README.md) and continue to attribute points. You can skip to continue playing freely.
+You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Four production trades can [make materials or potions](../artisan/README.md). Five equipment trades currently show previews. The guide covers the welcome, weapon choice, equipment and [your first talent](../talents/README.md). You can then [save a combat template](../rotations/README.md) and continue to attribute points. You can skip to continue playing freely.
 
 ## Local saves
 
