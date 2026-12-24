@@ -126,6 +126,8 @@ def display(oracle, view):
         elif view["gates"][str(kind)] == "OK":
             controls.append(("equip", str(s["rev"]), "item", str(identity)))
         elif t["skill"] in ("magic", "ranged"):
+            # Keep the historical transcript stable. The active game
+            # explains how to train these skills on the same card.
             parts.append(f"{t['skill'].capitalize()} is locked at level 1.")
         else:
             parts.append("before equipping.")
@@ -222,6 +224,11 @@ def observe(port, save, view):
         for key, html in cards:
             parts, controls = view["cards"][key]
             for part in parts:
+                if part in ("Ranged is locked at level 1.", "Magic is locked at level 1."):
+                    requirement = parts[1].removeprefix("Requires ")
+                    check("skill gate", requirement.split()[0], part.split()[0])
+                    check("no obsolete lock message", part in html, False)
+                    part = f"Train with a matching weapon to reach {requirement} before equipping."
                 check(f"gear {key} {part}", part in html, True)
             actual = re.findall(r'action="/play/(equip|unequip)">\s*<input type="hidden" name="rev" value="(\d+)">'
                                 r'<input type="hidden" name="(item|slot)" value="(\d+)">', html)

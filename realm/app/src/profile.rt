@@ -17,6 +17,7 @@ pub struct Profiles {
     pub current: Stats,
     pub past: [Stats;7],
     pub worn: [Worn;7],
+    pub forms: [styles::Form;7],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -27,39 +28,71 @@ fn write_stats(text: &mut String, stats: Stats) {
     for n in values(stats) { let _ = write!(text, " {}", n); }
 }
 
-type Input = (u64, Stats, Worn, u32, u32);
+#[derive(Clone, Copy)]
+struct Input {
+    at: u64,
+    stats: Stats,
+    worn: Worn,
+    mask: u32,
+    level: u32,
+    form: styles::Form,
+}
 
 fn inputs(g: &Game) -> [Option<Input>;7] {
     let w = g.world.as_ref();
+    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form };
+    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form };
     [
-        g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (h.last.at,h.last.stats,h.last.worn,h.last.mask,h.last.level)),
-        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (b.at,b.stats,b.worn,b.mask,b.level)),
-        // PR5 only recorded XP awarded on this trip. Subtract that award
-        // from the current total to bound the level on entry.
+        g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| hunt(&h.last)),
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form }),
         g.journey.as_ref().map(|j| {
-            let xp = g.hunt.as_ref().map(|h| h.melee.xp).unwrap_or(0);
-            (j.last.at,j.last.stats,j.last.worn,j.last.mask,field::level(xp.saturating_sub(j.last.skill_xp)))
+            let b = &j.last;
+            // Only new PR13 departures record the Melee level. For older
+            // trips the prior bound comes from XP before the trip award.
+            let level = if b.level == 0 {
+                let xp = g.hunt.as_ref().map(|h| h.melee.xp).unwrap_or(0);
+                field::level(xp.saturating_sub(b.skill_xp))
+            } else { b.level };
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form }
         }),
-        w.and_then(|m| m.hunt.as_ref()).map(|h| (h.input.at,h.input.stats,h.input.worn,h.input.mask,h.input.level)),
-        w.and_then(|m| m.trip.as_ref()).map(|t| (t.at,t.stats,t.worn,t.mask,t.level)),
-        w.and_then(|m| m.journey.as_ref()).map(|t| (t.at,t.stats,t.worn,t.mask,t.level)),
-        g.ruins.as_ref().map(|r| (r.last.at,r.last.stats,r.last.worn,r.last.mask,r.last.level)),
+        w.and_then(|m| m.hunt.as_ref()).map(|h| hunt(&h.input)),
+        w.and_then(|m| m.trip.as_ref()).map(trip),
+        w.and_then(|m| m.journey.as_ref()).map(trip),
+        g.ruins.as_ref().map(|r| {
+            let b = &r.last;
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form }
+        }),
     ]
 }
 
 pub fn encode(g: &Game, text: &mut String) {
     let previous = inputs(g);
+    if let Some(p) = &g.practice {
+        p.encode(text);
+        let mut used = 0u32;
+        for (i,row) in previous.iter().enumerate() {
+            if row.is_some_and(|b| b.form != styles::PLAIN) { used |= 1 << i; }
+        }
+        let level = g.journey.as_ref().map(|j| j.last.level).unwrap_or(0);
+        let _ = write!(text, " {} {} ", level, used);
+        for b in previous.iter().flatten() {
+            let f = b.form;
+            if f != styles::PLAIN {
+                let _ = write!(text, "{} {} {} ", f.ranged, f.magic, f.broken);
+            }
+        }
+    }
     if g.rack.next > 1 {
         text.push_str("PR12 ");
         g.rack.encode(text);
         let mut used = 0u32;
         for (i, row) in previous.iter().enumerate() {
-            if row.is_some_and(|(_,_,w,_,_)| w != EMPTY) { used |= 1 << i; }
+            if row.is_some_and(|b| b.worn != EMPTY) { used |= 1 << i; }
         }
         let _ = write!(text, "{} ", used);
-        for (_,_,w,_,_) in previous.iter().flatten() {
-            if *w != EMPTY {
-                for kind in w { let _ = write!(text, "{} ", kind); }
+        for b in previous.iter().flatten() {
+            if b.worn != EMPTY {
+                for kind in b.worn { let _ = write!(text, "{} ", kind); }
             }
         }
     }
@@ -69,11 +102,11 @@ pub fn encode(g: &Game, text: &mut String) {
     write_stats(text, g.stats);
     let mut mask = 0u32;
     for (i, row) in previous.iter().enumerate() {
-        if row.is_some_and(|(_,s,_,_,_)| s != first) { mask |= 1 << i; }
+        if row.is_some_and(|b| b.stats != first) { mask |= 1 << i; }
     }
     let _ = write!(text, " {}", mask);
-    for (_,s,_,_,_) in previous.iter().flatten() {
-        if *s != first { write_stats(text, *s); }
+    for b in previous.iter().flatten() {
+        if b.stats != first { write_stats(text, b.stats); }
     }
     text.push(' ');
 }
@@ -91,6 +124,18 @@ fn read_stats(fields: &mut std::str::Split<'_, char>) -> Outcome<Stats> {
     Ok(s)
 }
 
+pub fn read_forms(fields: &mut std::str::Split<'_, char>) -> Outcome<[styles::Form;7]> {
+    let used = field(fields)?;
+    if used >= 128 { return Err(BAD_SAVE); }
+    let mut forms = [styles::PLAIN;7];
+    for (i, f) in forms.iter_mut().enumerate() {
+        if used & (1 << i) == 0 { continue; }
+        *f = styles::Form { ranged:field(fields)?, magic:field(fields)?, broken:field(fields)? };
+        if *f == styles::PLAIN { return Err(BAD_SAVE); }
+    }
+    Ok(forms)
+}
+
 pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7]> {
     let used = field(fields)?;
     if used >= 128 { return Err(BAD_SAVE); }
@@ -105,7 +150,7 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 
 impl Profiles {
     pub fn starter() -> Self {
-        Profiles { current:attributes::starter(), past:[attributes::starter();7], worn:[EMPTY;7] }
+        Profiles { current:attributes::starter(), past:[attributes::starter();7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
@@ -126,22 +171,42 @@ fn precedes(a: Stats, b: Stats) -> bool {
     (0..6).all(|i| left[i] <= right[i])
 }
 
+fn ordered(a: &Input, b: &Input) -> bool {
+    precedes(a.stats,b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
+}
+
 pub fn validate(g: &Game) -> Outcome<()> {
-    let history = inputs(g);
-    for &(_,_,worn,mask,level) in history.iter().flatten() {
-        attire::validate(g, level, mask, &worn)?;
+    if g.stats != attributes::starter() {
+        let mut total = g.field.attributes as u64;
+        for n in values(g.stats) { total += n as u64; }
+        if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
     }
-    if g.stats == attributes::starter() { return Ok(()); }
-    let mut total = g.field.attributes as u64;
-    for n in values(g.stats) { total += n as u64; }
-    if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
-    for &(at, s, ..) in history.iter().flatten() {
-        if !precedes(s,g.stats) { return Err(BAD_SAVE); }
-        // Two submissions can share a clock tick. Their exact order may
-        // be unknown, but without a respec the builds are still comparable.
-        for &(then, earlier, ..) in history.iter().flatten() {
-            if then < at && !precedes(earlier,s) { return Err(BAD_SAVE); }
-            if then == at && !precedes(s,earlier) && !precedes(earlier,s) { return Err(BAD_SAVE); }
+    if g.practice.is_some() {
+        if g.version == 0 || g.rack.next < 2 { return Err(BAD_SAVE); }
+        if let Some(j) = &g.journey {
+            let r = &j.last;
+            if r.level > g.hero.melee || (r.level == 0 &&
+                (r.form != styles::PLAIN || styles::starter(r.worn[0]))) { return Err(BAD_SAVE); }
+        }
+    }
+    if let Some(h) = &g.hunt {
+        let b = &h.last;
+        if b.at != 0 {
+            let style = styles::chosen(b.level, b.form, b.mask, &b.worn, false).map_err(|_| BAD_SAVE)?;
+            if b.skill_xp > crate::discipline::total(g, style) { return Err(BAD_SAVE); }
+        }
+    }
+    let history = inputs(g);
+    for b in history.iter().flatten() {
+        if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
+            return Err(BAD_SAVE);
+        }
+        attire::validate(g, b.level, b.mask, &b.worn, b.form)?;
+        // Submissions can share a clock tick. Without a respec the two
+        // profiles must still be comparable, even if their order is unknown.
+        for a in history.iter().flatten() {
+            if a.at < b.at && !ordered(a,b) { return Err(BAD_SAVE); }
+            if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
         }
     }
     Ok(())

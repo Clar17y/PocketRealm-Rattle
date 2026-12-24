@@ -53,12 +53,15 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
                 a.strength, a.dexterity, a.intelligence, a.luck, a.evasion))
         }
         "/api/v1/resources" => {
-            let pool = camp::stamina_info(&bounded.hero, time)?;
+            let stamina = camp::stamina_info(&bounded.hero, time)?;
+            let mana = camp::mana_info(&bounded.hero, time)?;
             Ok(format!(
-            r#"{{"stamina":{{"current":{},"max":{},"regenPerRound":{},"regenPerSecond":{},"restHealPerTurn":{}}},"mana":{{"current":{},"max":53,"regenPerRound":5.15,"regenPerSecond":0.515,"restHealPerTurn":3.2}},"lastStaminaRegenAt":"{}","lastManaRegenAt":"{}"}}"#,
-            v.stamina, v.max_stamina, f64::from_bits(pool.combat.to_bits()),
-            f64::from_bits(pool.passive.to_bits()), f64::from_bits(pool.per_turn.to_bits()),
-            v.mana, iso(p.stamina_at), iso(p.mana_at)))
+                r#"{{"stamina":{{"current":{},"max":{},"regenPerRound":{},"regenPerSecond":{},"restHealPerTurn":{}}},"mana":{{"current":{},"max":{},"regenPerRound":{},"regenPerSecond":{},"restHealPerTurn":{}}},"lastStaminaRegenAt":"{}","lastManaRegenAt":"{}"}}"#,
+                v.stamina, v.max_stamina, f64::from_bits(stamina.combat.to_bits()),
+                f64::from_bits(stamina.passive.to_bits()), f64::from_bits(stamina.per_turn.to_bits()),
+                v.mana, v.max_mana, f64::from_bits(mana.combat.to_bits()),
+                f64::from_bits(mana.passive.to_bits()), f64::from_bits(mana.per_turn.to_bits()),
+                iso(p.stamina_at), iso(p.mana_at)))
         }
         "/api/v1/training/cooldown" => Ok(format!(
             r#"{{"cooldownSeconds":{}}}"#, game.cooldown(time))),
@@ -178,6 +181,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::SellGoods(a[1], a[2])))
         }
+        "/play/starter-weapon" => {
+            let a = fields(text, &["rev", "style"])?;
+            Ok((a[0], Action::Starter(a[1])))
+        }
         "/play/equip" | "/play/repair" | "/play/sell-gear" => {
             let a = fields(text, &["rev", "item"])?;
             let action = match path {
@@ -214,4 +221,34 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         }
         _ => Err("NOT_FOUND"),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn starter_weapon_requires_one_revision_and_one_unsigned_style() {
+    let path = "/play/starter-weapon";
+    assert!(matches!(form(path, "style=2&rev=7"), Ok((7, Action::Starter(2)))));
+    // Style eligibility belongs to the action handler.
+    assert!(matches!(form(path, "rev=0&style=99"), Ok((0, Action::Starter(99)))));
+    for body in [
+        "style=1", "rev=7", "rev=07&style=1", "rev=4294967296&style=0",
+        "rev=7&style=-1", "rev=7&style=1&style=2", "rev=7&rev=7&style=1",
+        "rev=7&style=1&item=0",
+    ] {
+        assert!(matches!(form(path, body), Err("INVALID_FORM")));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn resource_reads_use_live_skills_and_original_timestamps() {
+    let now = 1_700_000_000_000;
+    let mut game = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1699999999000 0 0 0 0 0 0\n", now).unwrap();
+    let path = "/api/v1/resources";
+    assert_eq!(read(&game, path, now).unwrap(),
+        r#"{"stamina":{"current":103,"max":103,"regenPerRound":10.2,"regenPerSecond":1.02,"restHealPerTurn":5.3},"mana":{"current":53,"max":53,"regenPerRound":5.15,"regenPerSecond":0.515,"restHealPerTurn":3.2},"lastStaminaRegenAt":"2023-11-14T22:13:20.000Z","lastManaRegenAt":"2023-11-14T22:13:19.000Z"}"#);
+    game.hero.ranged = 4;
+    game.hero.magic = 2;
+    assert_eq!(read(&game, path, now + camp::MAX_ELAPSED_MS + 1).unwrap(),
+        r#"{"stamina":{"current":106,"max":106,"regenPerRound":10.4,"regenPerSecond":1.04,"restHealPerTurn":5.6},"mana":{"current":56,"max":56,"regenPerRound":5.3,"regenPerSecond":0.53,"restHealPerTurn":3.4},"lastStaminaRegenAt":"2023-11-14T22:13:20.000Z","lastManaRegenAt":"2023-11-14T22:13:19.000Z"}"#);
 }

@@ -3,6 +3,7 @@
 
 mod api;
 mod profile;
+mod discipline;
 mod art;
 mod goods;
 mod world;
@@ -44,6 +45,7 @@ impl Server {
         let (version, action) = api::form(&req.target, &req.body)?;
         let target = match &action {
             Action::Allocate(..) => "/character",
+            Action::Starter(_) => "/equipment",
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
             Action::Equip(_) | Action::Remove(_) | Action::Repair(_) | Action::SellGear(_) => "/equipment",
             Action::Travel(id) if self.game.world.is_some() || *id > 1 => "/travel-log",
@@ -66,7 +68,7 @@ impl Server {
         if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
-        if next.world.is_some() || next.stats != attributes::starter() {
+        if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter() {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -110,7 +112,7 @@ impl Server {
             self.submit(&req, time)
         } else if api_read {
             api::read(&self.game, path, time)
-        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog") {
+        } else if matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
             page::render(&self.game, path, time, None)
         } else {
             self.asset(path, stream);
@@ -123,7 +125,7 @@ impl Server {
                     "NOT_FOUND" => 404,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" => 403,
-                    "INVALID_POINTS" | "INVALID_ATTRIBUTE" | "INSUFFICIENT_ATTRIBUTE_POINTS" |
+                    "INVALID_STYLE" | "ALREADY_CLAIMED" | "INVALID_POINTS" | "INVALID_ATTRIBUTE" | "INSUFFICIENT_ATTRIBUTE_POINTS" |
                     "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
                     "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
                     "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" | "TIER_LOCKED" |
