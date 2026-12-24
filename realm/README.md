@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** [Create a character at Forest Edge](arrival/README.md) or keep playing your existing campaign. Choose a weapon, gather supplies, fight for loot and [visit Millbrook](field/README.md) to process or sell what you found. Close the program, start it again with the same save directory and continue.
 
-[Migration progress by screen](PROGRESS.md) · [Hunt with a template](tactics/README.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Migration progress by screen](PROGRESS.md) · [Hunt with a template](tactics/README.md) · [Combat templates](rotations/README.md) · [Talents](talents/README.md) · [New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](artisan/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -50,7 +50,7 @@ Choose **Inventory → Equipment** to [manage your gear and browse the catalog](
 
 Open **Inventory → Storage** to [put items away or claim rewards](pack/README.md). Full and over-capacity backpacks have different rules. [See why a chest can list gear that you do not own](pack/results/REPORT.md).
 
-The [Millbrook workshop](workshop/README.md) uses the same saved resources. Refine ore, wood and gems or brew and use potions. All seven recipes have a [service comparison](workshop/results/REPORT.md).
+Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The equipment recipes are previews.
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 

@@ -2,7 +2,7 @@
 
 [Build and launch the game](../README.md#build-and-launch) · [Results and measurements](results/REPORT.md) · [Seven recipes](CONTRACT.md) · [Native logic](src/lib.rt)
 
-You can now refine ore, logs and gems, brew two potions, sell crafted goods and drink a health potion. The workshop is part of the existing Rattle application. It shares one turn bank, inventory and save with the [Forest Edge journey](../field/README.md).
+This guide covers the first seven workshop recipes. The [expanded catalogue](../artisan/README.md) includes Tanning, Weaving and all fourteen potions. The workshop is part of the existing Rattle application. It shares one turn bank, inventory and save with the [Forest Edge journey](../field/README.md).
 
 ## Try it
 
@@ -17,7 +17,7 @@ All seven outputs stack. The [stash](../pack/README.md) can supply ingredients. 
 
 The server opens both earlier save formats. It keeps an existing Forest Edge save unchanged on reads and refusals. The first successful craft writes PR3, with seven product counts and two additional skill records. When reopening, use the same private directory and an application at least as recent as the last successful write. The older binary cannot open this format.
 
-This version uses a synthetic player and two zones. It does not yet include all materials, equipment crafting, every unlock or consumable effect, world services or multiplayer. Web forms use local item numbers, and the original TypeScript application is unchanged.
+The measurements here used a synthetic player and two zones. The [current game](../PROGRESS.md) also supports named characters and travel across the map. Web forms use local item numbers, and the original TypeScript application is unchanged.
 
 ## Reproduce
 
