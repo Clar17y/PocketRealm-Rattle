@@ -25,7 +25,7 @@ A free character can create five templates. An active Champion can create twenty
 
 Stop the game before backing up the entire save directory. A saved library uses a `PR16` prefix. Older executables cannot read that prefix. Each local campaign has a 64 KiB limit and each form a 4 KiB body limit. The editor accepts up to 40 characters in a name. The local server trims it and checks up to 64 UTF-16 code units.
 
-At the measured revision, run both offline commands with Python 3.11 or later. Omit `--verify-sources` to inspect the historical results on later checkouts.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/500648ae60747821cbdfabacea2064a3992d97af), run both offline commands with Python 3.11 or later. Omit `--verify-sources` to inspect the historical results on later checkouts.
 
 ```sh
 python3 -B realm/rotations/results/check.py --verify-sources
