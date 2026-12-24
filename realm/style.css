@@ -679,3 +679,42 @@ footer span {color:var(--accent); margin:0 7px}
   nav a {font-size:clamp(.78rem,3.6vw,.91rem); min-height:40px; padding:6px 1px}
   nav a:nth-last-child(-n+2) {grid-column:span 2}
 }
+
+/* Private invitation and Friends pages */
+.party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
+.party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
+.party-join label,.friends-page label {margin:0}
+.party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
+.party-join #invite-help {font-size:.9rem; margin:6px 0 14px}
+.party-join button {width:100%; margin-right:0}
+.friends-page {max-width:52rem; font-variant-numeric:tabular-nums}
+.friends-page .tools span,.friends-page h3 span {color:var(--muted); font:normal .94rem system-ui,sans-serif}
+.friends-page .panel {padding:clamp(16px,3vw,24px); margin-bottom:16px; scroll-margin-top:12px}
+.friends-page h2 {display:flex; align-items:center; gap:8px; color:#ffe3a1}
+.friends-page h2 span {margin-left:auto; color:var(--accent); font:600 .94rem system-ui,sans-serif}
+.friends-page .panel>p:last-child {margin-bottom:0}
+.friends-page .friend-search {background:linear-gradient(115deg,#30291c,#1c1c15); border-color:#826438; margin-bottom:0}
+.friends-page .friend-search>form {display:flex; align-items:end; gap:12px}
+.friends-page label {flex:1; min-width:0}
+.friends-page button {padding:11px 16px; margin:0 0 3px; min-height:44px}
+.friends-page .friend-links {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:6px 0}
+.friends-page .friend-links a {text-align:center; padding:11px 0; font-weight:600; font-size:.94rem}
+.friends-page .friend-row {display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding-top:14px; margin-top:14px; border-top:1px solid var(--edge); scroll-margin-top:12px}
+.friends-page :target {outline:2px solid var(--accent); outline-offset:4px}
+.friends-page h3 {flex:1 1 15rem; min-width:0; line-height:1.4}
+.friends-page h3 span {display:inline-block; margin-left:6px}
+.friends-page .online {color:#c4e997}
+.friends-page .online::before {content:"● "; font-size:.8em}
+.friends-page .friend-row p {margin:0; font-size:.94rem}
+.friends-page .abandon {margin:0; border:0; min-width:0}
+.friends-page .abandon summary {font-weight:600; padding:12px 4px}
+.friends-page .abandon[open] {flex-basis:100%; background:var(--panel); padding:0 14px 12px; border-radius:8px}
+.friends-page .abandon button {margin-top:12px}
+@media(max-width:560px) {
+  .friends-page .tools h1,.friends-page h3 {flex-basis:100%; margin-bottom:0}
+  .friends-page .friend-links {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .friends-page .friend-row {column-gap:12px}
+  .friends-page button {padding-inline:12px}
+  .friends-page .friend-row form {flex:auto}
+  .friends-page .friend-row button {width:100%}
+}

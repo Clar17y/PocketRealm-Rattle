@@ -1,0 +1,209 @@
+//! The signed-in owner is determined by the session before a character file
+//! is opened. Solo requests never enter this dispatcher.
+use crate::{art, characters, friend_page, page, state, Server, JSON, TEXT};
+use crate::circle::Circle;
+use crate::session::Sessions;
+use crate::state::{Outcome, as_u32, number};
+use localhttp::{receive_party, reply, reply_party};
+use localsave::Store;
+use std::net::TcpStream;
+
+const DENIED: &str = "SIGN_IN_REQUIRED";
+
+pub struct Party {
+    group: Circle,
+    sessions: Sessions,
+    levels: Vec<u32>,
+}
+
+// Only server-generated tags are rewritten. All player text has already
+// been escaped. The public, random path separates cookies across local
+// games on the same host. It is never an authorization credential.
+fn member_page(html: &str, world: &str, name: &str, csrf: &str) -> String {
+    let base = format!("/w/{}/c/{}/", world, name);
+    let prefix = format!("/c/{}/", name);
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a>
+<form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
+        prefix, prefix, name, name);
+    let switch = r#"<a href="/characters">Characters</a>"#;
+    let mut out = if html.contains(switch) {
+        html.replace(switch, &bar)
+    } else {
+        html.replace(r#"<main class="wrap">"#, &format!(r#"<main class="wrap">{}"#, bar))
+    };
+    for attribute in ["href", "action"] {
+        out = out.replace(&format!("{}=\"{}", attribute, prefix), &format!("{}=\"{}", attribute, base));
+    }
+    let field = format!(r#"<input type="hidden" name="csrf" value="{}">"#, csrf);
+    let mut page = String::with_capacity(out.len());
+    let mut parts = out.split("<form ");
+    page.push_str(parts.next().unwrap_or(""));
+    for part in parts {
+        if let Some((tag, rest)) = part.split_once('>') {
+            page.push_str("<form ");
+            page.push_str(tag);
+            page.push('>');
+            page.push_str(&field);
+            page.push_str(rest);
+        }
+    }
+    page
+}
+
+fn numeric(value: &str) -> Outcome<u32> {
+    as_u32(number(value).ok_or("INVALID_FORM")?).map_err(|_| "INVALID_FORM")
+}
+
+fn denied(stream: &mut TcpStream) {
+    let body = friend_page::login("Use a fresh invitation for this game.");
+    let _ = reply(stream, 403, crate::HTML, body.as_bytes());
+}
+
+impl Party {
+    pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
+        let group = Circle::open(store, directory, names, now)?;
+        let sessions = Sessions::new(group.members.len())?;
+        let mut levels = Vec::new();
+        for name in &group.members {
+            let (g, _) = characters::open(store, name, now)?;
+            levels.push(field::level(g.field.character_xp));
+        }
+        Ok(Party { group, sessions, levels })
+    }
+
+    pub fn announce(&self) -> Outcome<()> {
+        for (i, name) in self.group.members.iter().enumerate() {
+            self.sessions.announce(i as u32 + 1, name)?;
+        }
+        Ok(())
+    }
+
+    fn friends(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
+        time: u64, now: u64) -> Outcome<String> {
+        let mut result = None;
+        let mut notice = "";
+        if let Some(body) = fields {
+            let values = characters::submitted(Some(self.group.name(actor)?), body)?;
+            let (revision, arg) = values.split_once('&').ok_or("INVALID_FORM")?;
+            let rev = numeric(revision.strip_prefix("rev=").ok_or("INVALID_FORM")?)?;
+            let action = path.strip_prefix("/play/friend-").ok_or("INVALID_FORM")?;
+            if action == "search" {
+                let query = arg.strip_prefix("query=").ok_or("INVALID_FORM")?;
+                if query.is_empty() || query.len() > 32
+                    || !query.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+                    return Err("INVALID_FORM");
+                }
+                result = Some(self.group.search(actor, query).unwrap_or(0));
+            } else {
+                let target = numeric(arg.strip_prefix("target=").ok_or("INVALID_FORM")?)?;
+                let (op, receipt) = match action {
+                    "send" => (friends::SEND, "Friend request sent"),
+                    "accept" => (friends::ACCEPT, "Friend request accepted"),
+                    "decline" => (friends::DECLINE, "Pending request removed"),
+                    "remove" => (friends::REMOVE, "Friend removed"),
+                    "block" => (friends::BLOCK, "Player blocked"),
+                    "unblock" => (friends::UNBLOCK, "Player unblocked"),
+                    _ => return Err("INVALID_FORM"),
+                };
+                self.group.change(save, actor, rev, op, target, time)?;
+                notice = receipt;
+            }
+        } else if path != "/friends" { return Err("NOT_FOUND"); }
+        let html = friend_page::render(&self.group, actor, &self.levels, &self.sessions.online(now), result, notice)?;
+        Ok(characters::scoped(html, Some(self.group.name(actor)?)))
+    }
+
+    fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
+        time: u64, now: u64) -> Outcome<String> {
+        if path == "/friends" || path.starts_with("/play/friend-") {
+            return self.friends(save, actor, path, fields, time, now);
+        }
+        let name = self.group.name(actor)?;
+        let (mut g, raw) = characters::open(save, name, time)?;
+        let response = Server::play(&mut g, save, Some((name, &raw)), path, fields, time)?;
+        self.levels[actor as usize - 1] = field::level(g.field.character_xp);
+        Ok(response)
+    }
+
+    pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
+        stream: &mut TcpStream, port: u16) -> Outcome<()> {
+        let received = match receive_party(stream, port, &self.sessions.world) {
+            Ok(value) => value,
+            Err(status) => {
+                let _ = reply(stream, status, TEXT, b"Request refused");
+                return Ok(());
+            }
+        };
+        let req = received.request;
+        if !req.post && (req.target == "/style.css" || art::allowed(&req.target)) {
+            Server::asset(assets, &req.target, stream);
+            return Ok(());
+        }
+        if !req.post && req.target == "/" {
+            let _ = reply(stream, 200, crate::HTML, friend_page::login("").as_bytes());
+            return Ok(());
+        }
+        let time = state::now(clock)?;
+        let now = self.sessions.now()?;
+        let joining = req.post && req.target == "/join";
+        let (actor, path, fields) = if joining {
+            let actor = match self.sessions.admit(&req.body, now) {
+                Ok(actor) => actor,
+                Err(DENIED) => { denied(stream); return Ok(()); }
+                Err(e) => return Err(e),
+            };
+            self.sessions.announce(actor, self.group.name(actor)?)?;
+            (actor, "/", None)
+        } else {
+            let Ok(actor) = self.sessions.actor(received.session.as_deref(), now) else {
+                denied(stream); return Ok(());
+            };
+            let owner = self.group.name(actor)?;
+            let base = format!("/w/{}/c/{}", self.sessions.world, owner);
+            let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
+                denied(stream); return Ok(());
+            };
+            let fields = if req.post {
+                let Ok(body) = self.sessions.submitted(actor, &req.body, now) else {
+                    denied(stream); return Ok(());
+                };
+                if path == "/logout" {
+                    if body.strip_prefix("player=") != Some(owner) { denied(stream); return Ok(()); }
+                    self.sessions.logout(actor)?;
+                    let html = friend_page::login("Signed out.");
+                    let _ = reply_party(stream, 200, html.as_bytes(), &self.sessions.world, Some(""));
+                    return Ok(());
+                }
+                Some(body)
+            } else { None };
+            (actor, path, fields)
+        };
+
+        let result = self.member(save, actor, path, fields, time, now);
+        let name = self.group.name(actor)?;
+        let (status, html) = match result {
+            Ok(body) if !joining && !req.post && path.starts_with("/api/") => {
+                let _ = reply(stream, 200, JSON, body.as_bytes());
+                return Ok(());
+            }
+            Ok(body) => (200, body),
+            Err(code) => {
+                // A conflicting world snapshot, uncertain write or unavailable
+                // operator channel requires recovery from disk, never a retry
+                // using this process's cached relationship state.
+                let stop = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
+                let status = if stop { 503 } else { Server::status(code) };
+                if stop || status == 500 {
+                    let safe = if stop { code } else { "SAVE_FAILURE" };
+                    let _ = reply(stream, status, TEXT, safe.as_bytes());
+                    return Err(code);
+                }
+                (status, characters::scoped(page::error(code), Some(name)))
+            }
+        };
+        let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?);
+        let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
+        let _ = reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie);
+        Ok(())
+    }
+}
