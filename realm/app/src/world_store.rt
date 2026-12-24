@@ -595,13 +595,11 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     if let Some(log) = w.hunt {
         let b = log.input;
         snapshot(g, b.at, b.level, b.mask)?;
-        let f = match &g.direct.world {
-            Some(record) => record.checked(&b)?,
-            None => log.fight().map_err(|_| BAD_SAVE)?,
-        };
-        sighting(h, w, &mut kills, b.mob, b.prefix, f.outcome == 1)?;
-        if b.skill_xp > f.xp || (g.direct.world.is_none() && b.character_xp as u64 != b.skill_xp as u64 * 3 / 10)
-            || (f.outcome != 1 && b.skill_xp != 0) { return Err(BAD_SAVE); }
+        let won = crate::direct::validated_win(&b, g.direct.world.as_ref())?;
+        sighting(h, w, &mut kills, b.mob, b.prefix, won)?;
+        if g.direct.world.is_none() && b.character_xp as u64 != b.skill_xp as u64 * 3 / 10 {
+            return Err(BAD_SAVE);
+        }
     }
     for t in w.trip.iter().chain(w.journey.iter()) {
         snapshot(g, t.at, t.level, t.mask)?;

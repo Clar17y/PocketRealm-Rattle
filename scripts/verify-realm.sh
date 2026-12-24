@@ -19,7 +19,8 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test \
     //realm/vault:vault_test //realm/arena:arena_test \
     //realm/attributes:attributes_test //realm/fortune:fortune_test \
-    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test
+    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test \
+    //realm/shares:shares_test //realm/tactics:tactics_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -27,8 +28,9 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/harvest/probe:probe //realm/places/probe:probe //realm/relics/probe:probe \
     //realm/vault/probe:probe //realm/arena/probe:probe //realm/sitegate/probe:probe \
     //realm/attributes/probe:probe //realm/duels/probe:probe //realm/formation/probe:probe //realm/fortune/probe:probe \
-    //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations}/probe/probe; do
+    //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe \
+    //realm/shares/probe:probe //realm/tactics/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -101,11 +103,17 @@ check_probe arrival birth_replay
 check_campaign arrival arrival_restart
 node realm/checks/talents.mjs
 check_probe talents lessons_replay
-# Character and Skills now show the talent balance. Keep the earlier
-# transcript intact and compare the expanded pages to this build's capture.
-check_campaign talents arrival_compare talents_restart
+check_campaign talents talents_restart
 node realm/checks/rotations.mjs
 check_probe rotations choice_replay
 check_campaign rotations rotations_restart
+node realm/checks/tactics_data.mjs
+check_probe tactics tactics_replay
+compare_probe tactics shares shares_replay
+python3 -B realm/checks/tactics_restart.py --reference-only --game game > "$out/hunt-plans.json"
+cmp realm/tactics/results/hunt-plans.json "$out/hunt-plans.json"
+# Preserve earlier creation transcripts. The latest capture also exercises
+# the direct-hunt guide on the character's equipment and skill pages.
+check_campaign tactics arrival_compare tactics_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

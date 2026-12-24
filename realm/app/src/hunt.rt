@@ -135,15 +135,9 @@ impl Hunt {
         { return Err(BAD_SAVE); }
         let entry = entries[last.mob as usize];
         if entry.seen & (1 << last.prefix) == 0 { return Err(BAD_SAVE); }
-        let f = match record {
-            Some(r) => r.checked(&last)?,
-            None => last.fight().map_err(|_| BAD_SAVE)?,
-        };
-        if f.outcome == 1 {
-            if entry.kills[last.prefix as usize] == 0 || last.skill_xp > f.xp {
-                return Err(BAD_SAVE);
-            }
-        } else if last.skill_xp != 0 || last.character_xp != 0 { return Err(BAD_SAVE); }
+        if crate::direct::validated_win(&last, record)? && entry.kills[last.prefix as usize] == 0 {
+            return Err(BAD_SAVE);
+        }
         Ok(Hunt { melee, stock, entries, last })
     }
 }

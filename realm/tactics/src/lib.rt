@@ -280,12 +280,9 @@ fn condition(slot: &Slot, state: &State, limits: Limits) -> u32 {
 // Encode exact shortfalls as 0 or 1 against a zero balance. This lets the
 // checked integer resolver decide branch priority without rounding pools.
 fn costs(index: u32, book: &talents::Book, state: &State) -> (u32, u32, u32) {
-    if !rotations::available(index, book) { return (0, 0, 0); }
-    match rotations::action(index) {
-        None => (0, 0, 0),
-        Some(a) => (if index == 7 { 2 } else { 1 },
-            flag(state.stamina < fp(a.stamina)), flag(state.mana < fp(a.mana))),
-    }
+    let (kind, stamina, mana) = rotations::costs(index, book);
+    if kind == 0 { return (0, 0, 0); }
+    (kind, flag(state.stamina < fp(stamina)), flag(state.mana < fp(mana)))
 }
 
 fn potion(id: u32, state: &State, stock: &[u32; 9]) -> u32 {

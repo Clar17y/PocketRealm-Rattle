@@ -259,6 +259,7 @@ WORLD_CONTROLS = {
         "miss-channel": ("scale", " * interaction", "", "exact"),
         "no-armour-piercing": ("pierce", "fp(1) - fp(percent) / fp(100)", "fp(1)", "exact"),
         "award-mutual-knockout": ("outcome", "hp > 0 && enemy == 0", "enemy == 0", "victory simultaneous"),
+    }),
     "rotations": (("shape", "kind > 8", "8 < kind"), {
         "missing-then": ("shape", "(kind != 0) != present", "kind == 0 && present",
                          "returns-then-kind-eq2-clause-exact returns-then-kind-eq2-clause-paired exact paired"),

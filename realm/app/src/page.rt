@@ -1573,7 +1573,9 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     }
     out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. Hunt victories split XP across skills using damage and resource costs. Each skill has its own XP and points.</p>"#);
     starter_link(out, g);
-    preview(out, g, "Hunts and ambushes", false);
+    let weapon_label = if g.templates.current().is_empty() { "Hunts and ambushes" }
+        else { "Weapon attacks and ambushes" };
+    preview(out, g, weapon_label, false);
     preview(out, g, "Automatic rooms", true);
     for (icon, name, level, skill) in [
         ("sword", "Melee", g.hero.melee, g.hunt.as_ref().map(|h| &h.melee)),
@@ -3661,6 +3663,8 @@ mod tests {
         let new = Edit::New("Flame <&>".to_string(), slot);
         let (created, _) = learned.change(2, Action::Template(new), NOW).unwrap();
         let (ready, _) = created.change(3, Action::Template(Edit::Add(1, plain(1))), NOW).unwrap();
+        let skills = render(&ready, "/skills", NOW, None).unwrap();
+        assert!(skills.contains("Weapon attacks and ambushes") && !skills.contains("Hunts and ambushes"));
         let page = crate::characters::scoped(render(&ready, "/hunt", NOW, None).unwrap(), Some("Rowan_01"));
         assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
         assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
