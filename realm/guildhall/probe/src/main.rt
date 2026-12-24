@@ -117,7 +117,7 @@ impl Group {
         self.hall.apply(player, at, &act);
         if act.paid() {
             let mine = player as usize - 1;
-            if !self.journals[mine].open(&self.stored) {
+            if !self.journals[mine].open(self.stored.place) {
                 let done = std::mem::replace(&mut self.hall, Hall::new(0, 0));
                 let journals: Vec<&Journal> = self.journals.iter().collect();
                 self.hall = self.stored.present(&journals).ok_or("LOST_STATE")?.0;
@@ -126,7 +126,7 @@ impl Group {
             }
             self.last += 1;
             let entry = Entry { serial: self.last, at, act };
-            self.journals[mine] = self.journals[mine].with(&self.stored, Some(entry));
+            self.journals[mine] = self.journals[mine].with(self.stored.place, Some(entry));
         } else {
             self.store()?;
         }
