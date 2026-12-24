@@ -1,0 +1,428 @@
+//! One character's ordered combat templates. An empty library has no save
+//! prefix and leaves the implicit Light Attack to the rotation chooser.
+use crate::state::{Outcome, BAD_SAVE, as_u32, number};
+use rotations::Slot;
+use std::fmt::Write;
+use std::str::Split;
+
+const FIRST: u64 = 946_684_800_000;
+const END: u64 = 4_102_444_800_000;
+
+#[derive(Clone)]
+pub struct Library {
+    pub next: u32,
+    pub active: u32,
+    pub items: Vec<Template>,
+}
+
+#[derive(Clone)]
+pub struct Template {
+    pub id: u32,
+    pub name: String,
+    pub created: u64,
+    pub updated: u64,
+    pub slots: Vec<Slot>,
+}
+
+#[derive(Clone)]
+pub enum Edit {
+    New(String, Slot),
+    Rename(u32, String),
+    Add(u32, Slot),
+    Replace(u32, u32, Slot),
+    Remove(u32, u32),
+    Move(u32, u32, u32),
+    Set(u32, Vec<Slot>),
+    Activate(u32),
+    Delete(u32),
+}
+
+// Match the API's JavaScript string length. Trimming belongs to the editor.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.encode_utf16().count() <= 64 && !name.chars().any(|c| c.is_control())
+}
+
+fn hex(text: &mut String, value: &str) {
+    if value.is_empty() { text.push('-'); return; }
+    let digits = b"0123456789abcdef";
+    for byte in value.bytes() {
+        text.push(digits[(byte >> 4) as usize] as char);
+        text.push(digits[(byte & 15) as usize] as char);
+    }
+}
+
+fn digit(b: u8) -> Outcome<u8> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        _ => Err(BAD_SAVE),
+    }
+}
+
+fn unhex(fields: &mut Split<'_, char>) -> Outcome<String> {
+    let word = fields.next().ok_or(BAD_SAVE)?;
+    if word == "-" { return Ok(String::new()); }
+    if word.is_empty() || word.len() % 2 != 0 { return Err(BAD_SAVE); }
+    let mut bytes = Vec::new();
+    for pair in word.as_bytes().chunks_exact(2) {
+        bytes.push((digit(pair[0])? << 4) | digit(pair[1])?);
+    }
+    String::from_utf8(bytes).map_err(|_| BAD_SAVE)
+}
+
+fn word(fields: &mut Split<'_, char>) -> Outcome<u64> {
+    number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
+}
+
+fn field(fields: &mut Split<'_, char>) -> Outcome<u32> {
+    as_u32(word(fields)?)
+}
+
+impl Library {
+    pub fn new() -> Self {
+        Library { next:1, active:0, items:Vec::new() }
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Template> {
+        self.items.iter().find(|item| item.id == id)
+    }
+
+    pub fn current(&self) -> &[Slot] {
+        match self.get(self.active) {
+            Some(item) => item.slots.as_slice(),
+            None => &[],
+        }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if self.next == 1 && self.active == 0 && self.items.is_empty() { return; }
+        let _ = write!(text, "PR16 {} {} {}", self.next, self.active, self.items.len());
+        for item in &self.items {
+            let _ = write!(text, " {} {} {} ", item.id, item.created, item.updated);
+            hex(text, &item.name);
+            let _ = write!(text, " {}", item.slots.len());
+            for slot in &item.slots {
+                let _ = write!(text, " {} {} {} {} ", slot.normal, slot.condition, slot.resource, slot.threshold);
+                hex(text, &slot.effect);
+                let _ = write!(text, " {}", slot.then);
+            }
+        }
+        text.push(' ');
+    }
+
+    /// The caller consumed PR16 and owns the following campaign fields.
+    pub fn decode(fields: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
+        if now < FIRST || now >= END { return Err("CLOCK_RANGE"); }
+        let next = field(fields)?;
+        let active = field(fields)?;
+        let count = field(fields)?;
+        if count == 0 || count > rotations::limit(true) || next <= count { return Err(BAD_SAVE); }
+        let mut library = Library { next, active, items:Vec::new() };
+        let mut last_id = 0;
+        let mut last_created = FIRST;
+        for _ in 0..count {
+            let id = field(fields)?;
+            let created = word(fields)?;
+            let updated = word(fields)?;
+            if id <= last_id || id >= next || created < last_created || updated < created {
+                return Err(BAD_SAVE);
+            }
+            if updated > now { return Err("CLOCK_RANGE"); }
+            let name = unhex(fields)?;
+            let size = field(fields)?;
+            if !valid_name(&name) || size == 0 { return Err(BAD_SAVE); }
+            // Grow only for complete rows from the bounded campaign. A reset
+            // may lock either action, but both must still be in the registry.
+            let mut slots = Vec::new();
+            for _ in 0..size {
+                let slot = Slot {
+                    normal:field(fields)?, condition:field(fields)?, resource:field(fields)?,
+                    threshold:field(fields)?, effect:unhex(fields)?, then:field(fields)?,
+                };
+                if slot.effect.chars().any(|c| c.is_control()) || !rotations::valid(&slot) { return Err(BAD_SAVE); }
+                slots.push(slot);
+            }
+            library.items.push(Template { id, name, created, updated, slots });
+            last_id = id;
+            last_created = created;
+        }
+        if library.get(active).is_none() { return Err(BAD_SAVE); }
+        Ok(library)
+    }
+
+    fn index(&self, id: u32) -> Outcome<usize> {
+        self.items.iter().position(|item| item.id == id).ok_or("NOT_FOUND")
+    }
+
+    fn draft(&self, id: u32) -> Outcome<(usize, Vec<Slot>)> {
+        let i = self.index(id)?;
+        Ok((i, self.items[i].slots.clone()))
+    }
+
+    pub fn apply(&mut self, edit: Edit, book: &talents::Book, champion: bool, now: u64) -> Outcome<u32> {
+        if now < FIRST || now >= END || self.items.iter().any(|item| item.updated > now) {
+            return Err("CLOCK_RANGE");
+        }
+        let (i, slots) = match edit {
+            Edit::New(name, slot) => {
+                if !valid_name(&name) { return Err("INVALID_TEMPLATE_NAME"); }
+                let slots = vec![slot];
+                rotations::create(self.items.len() as u32, champion, &slots, book)?;
+                let id = self.next;
+                self.next = id.checked_add(1).ok_or("CAMPAIGN_LIMIT")?;
+                if self.items.is_empty() { self.active = id; }
+                self.items.push(Template { id, name, created:now, updated:now, slots });
+                return Ok(id);
+            }
+            Edit::Rename(id, name) => {
+                let i = self.index(id)?;
+                if !valid_name(&name) { return Err("INVALID_TEMPLATE_NAME"); }
+                let item = &mut self.items[i];
+                if item.name != name {
+                    item.name = name;
+                    item.updated = now;
+                }
+                return Ok(id);
+            }
+            Edit::Activate(id) => {
+                let i = self.index(id)?;
+                if self.active != id {
+                    let old = self.index(self.active)?;
+                    self.items[old].updated = now;
+                    self.items[i].updated = now;
+                    self.active = id;
+                }
+                return Ok(id);
+            }
+            Edit::Delete(id) => {
+                let index = self.index(id);
+                rotations::removal(index.is_ok(), self.active == id)?;
+                self.items.remove(index?);
+                return Ok(id);
+            }
+            Edit::Set(id, slots) => (self.index(id)?, slots),
+            Edit::Add(id, slot) => {
+                let (i, mut slots) = self.draft(id)?;
+                slots.push(slot);
+                (i, slots)
+            }
+            Edit::Replace(id, at, slot) => {
+                let (i, mut slots) = self.draft(id)?;
+                *slots.get_mut(at as usize).ok_or("INVALID_SLOT")? = slot;
+                (i, slots)
+            }
+            Edit::Remove(id, at) => {
+                let (i, mut slots) = self.draft(id)?;
+                if at as usize >= slots.len() { return Err("INVALID_SLOT"); }
+                slots.remove(at as usize);
+                (i, slots)
+            }
+            Edit::Move(id, from, to) => {
+                let (i, mut slots) = self.draft(id)?;
+                if from as usize >= slots.len() || to as usize >= slots.len() { return Err("INVALID_SLOT"); }
+                slots.swap(from as usize, to as usize);
+                (i, slots)
+            }
+        };
+        // Check the entire proposed rotation, including untouched slots,
+        // before publishing any part of an edit.
+        rotations::validate(&slots, book)?;
+        let item = &mut self.items[i];
+        if item.slots != slots {
+            item.slots = slots;
+            item.updated = now;
+        }
+        Ok(item.id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn encode(lib: &Library) -> String {
+        let mut text = String::new();
+        lib.encode(&mut text);
+        text
+    }
+
+    fn restart(lib: &Library, now: u64) -> Library {
+        let mut text = encode(lib);
+        text.push_str("PR15 0 0 0 0 PR2");
+        let mut fields = text.split(' ');
+        assert_eq!(fields.next(), Some("PR16"));
+        let loaded = Library::decode(&mut fields, now).unwrap();
+        assert_eq!(fields.next(), Some("PR15"));
+        assert_eq!(encode(&loaded), encode(lib));
+        loaded
+    }
+
+    fn new(name: &str) -> Edit {
+        Edit::New(name.to_string(), plain(0))
+    }
+
+    fn apply(lib: &mut Library, edit: Edit, now: u64) -> u32 {
+        lib.apply(edit, &talents::EMPTY, false, now).unwrap()
+    }
+
+    fn refused(lib: &mut Library, edit: Edit, now: u64, reason: &str) {
+        let before = encode(lib);
+        assert_eq!(lib.apply(edit, &talents::EMPTY, false, now), Err(reason));
+        assert_eq!(encode(lib), before);
+    }
+
+    #[test]
+    fn stable_ids_selection_and_order_survive_restart() {
+        let mut lib = Library::new();
+        assert!(lib.current().is_empty());
+        assert_eq!(encode(&lib), "");
+        assert_eq!(apply(&mut lib, new("A"), NOW), 1);
+        assert_eq!(lib.active, 1);
+        assert_eq!(apply(&mut lib, new("B"), NOW + 1), 2);
+        assert_eq!(lib.active, 1);
+        apply(&mut lib, Edit::Add(1, plain(3)), NOW + 2);
+        apply(&mut lib, Edit::Add(1, plain(7)), NOW + 3);
+        apply(&mut lib, Edit::Move(1, 0, 2), NOW + 4);
+        assert_eq!(lib.current(), &[plain(7), plain(3), plain(0)]);
+        apply(&mut lib, Edit::Replace(1, 1, plain(1)), NOW + 5);
+        apply(&mut lib, Edit::Remove(1, 2), NOW + 6);
+        assert_eq!(lib.current(), &[plain(7), plain(1)]);
+        assert_eq!(lib.items[0].created, NOW);
+        assert_eq!(lib.items[0].updated, NOW + 6);
+        assert_eq!(lib.items[1].updated, NOW + 1);
+        let mut lib = restart(&lib, NOW + 6);
+        refused(&mut lib, Edit::Delete(1), NOW + 7, "ACTIVE_TEMPLATE");
+        apply(&mut lib, Edit::Activate(2), NOW + 7);
+        assert_eq!(lib.current(), &[plain(0)]);
+        assert_eq!(lib.items[0].updated, NOW + 7);
+        assert_eq!(lib.items[1].updated, NOW + 7);
+        assert_eq!(apply(&mut lib, Edit::Delete(1), NOW + 8), 1);
+        let mut lib = restart(&lib, NOW + 8);
+        refused(&mut lib, Edit::Delete(1), NOW + 8, "NOT_FOUND");
+        assert_eq!(apply(&mut lib, new("C"), NOW + 8), 3);
+        assert_eq!(lib.active, 2);
+        assert_eq!(lib.items[0].name, "B");
+        assert!(lib.get(1).is_none());
+    }
+
+    #[test]
+    fn canonical_utf8_and_api_name_boundary() {
+        let mut lib = Library::new();
+        let slot = Slot { normal:3, condition:4, resource:0, threshold:0, effect:"冰 & 火".to_string(), then:7 };
+        apply(&mut lib, new("<É> 🐉"), NOW);
+        apply(&mut lib, Edit::Add(1, slot), NOW);
+        assert_eq!(encode(&lib), "PR16 2 1 1 1 1700000000000 1700000000000 3cc3893e20f09f9089 2 0 0 0 0 - 50 3 4 0 0 e586b0202620e781ab 7 ");
+        let mut lib = restart(&lib, NOW);
+        let mut name = "🐉".repeat(32);
+        apply(&mut lib, Edit::Rename(1, name.clone()), NOW + 1);
+        assert_eq!(lib.items[0].updated, NOW + 1);
+        name.push('x');
+        refused(&mut lib, new(&name), NOW + 2, "INVALID_TEMPLATE_NAME");
+        for bad in ["", "x\n", "\u{85}", name.as_str()] {
+            refused(&mut lib, Edit::Rename(1, bad.to_string()), NOW + 2, "INVALID_TEMPLATE_NAME");
+        }
+    }
+
+    #[test]
+    fn respec_retains_both_branches_until_repaired() {
+        let book = talents::buy(&talents::EMPTY, &[1; 15], 0).unwrap();
+        let mut lib = Library::new();
+        apply(&mut lib, new("First"), NOW);
+        let slot = Slot { normal:0, condition:1, resource:1, threshold:50, effect:String::new(), then:12 };
+        let edit = Edit::New("Second".to_string(), slot);
+        refused(&mut lib, edit.clone(), NOW, "ACTION_UNAVAILABLE");
+        assert_eq!(lib.apply(edit, &book, false, NOW), Ok(2));
+        assert_eq!(lib.apply(Edit::Add(2, plain(12)), &book, false, NOW), Ok(2));
+        let mut lib = restart(&lib, NOW);
+        apply(&mut lib, Edit::Rename(2, "Saved".to_string()), NOW + 1);
+        apply(&mut lib, Edit::Activate(2), NOW + 2);
+        assert_eq!(lib.current()[0].then, 12);
+        assert_eq!(lib.current()[1].normal, 12);
+        for edit in [Edit::Replace(2, 0, plain(0)), Edit::Remove(2, 1), Edit::Move(2, 1, 0),
+                     Edit::Add(2, plain(0)), Edit::Set(2, vec![plain(0), plain(12)])] {
+            refused(&mut lib, edit, NOW + 3, "ACTION_UNAVAILABLE");
+        }
+        apply(&mut lib, Edit::Set(2, vec![plain(3)]), NOW + 3);
+        assert_eq!(lib.active, 2);
+        assert_eq!(lib.current(), &[plain(3)]);
+        assert_eq!(lib.items[1].name, "Saved");
+        assert_eq!(lib.items[1].created, NOW);
+        assert_eq!(lib.items[1].updated, NOW + 3);
+    }
+
+    #[test]
+    fn champion_expiry_only_limits_creation() {
+        let mut lib = Library::new();
+        for id in 1..=5 { assert_eq!(apply(&mut lib, new("A"), NOW), id); }
+        refused(&mut lib, Edit::New("B".to_string(), plain(12)), NOW, "TEMPLATE_LIMIT");
+        for id in 6..=20 { assert_eq!(lib.apply(new("B"), &talents::EMPTY, true, NOW), Ok(id)); }
+        let before = encode(&lib);
+        assert_eq!(lib.apply(new("C"), &talents::EMPTY, true, NOW), Err("TEMPLATE_LIMIT"));
+        assert_eq!(encode(&lib), before);
+        let mut lib = restart(&lib, NOW);
+        apply(&mut lib, Edit::Activate(20), NOW + 1);
+        apply(&mut lib, Edit::Set(20, vec![plain(3); 21]), NOW + 1);
+        apply(&mut lib, Edit::Delete(1), NOW + 1);
+        refused(&mut lib, new("C"), NOW + 1, "TEMPLATE_LIMIT");
+        assert_eq!(restart(&lib, NOW + 1).current().len(), 21);
+    }
+
+    #[test]
+    fn rejected_edits_are_atomic() {
+        let mut lib = Library::new();
+        refused(&mut lib, Edit::Delete(0), NOW, "NOT_FOUND");
+        refused(&mut lib, new("A"), FIRST - 1, "CLOCK_RANGE");
+        refused(&mut lib, new("A"), END, "CLOCK_RANGE");
+        assert_eq!((lib.next, lib.active), (1, 0));
+        apply(&mut lib, new("A"), NOW);
+        refused(&mut lib, Edit::Remove(1, 0), NOW, "EMPTY_TEMPLATE");
+        refused(&mut lib, Edit::Set(1, Vec::new()), NOW, "EMPTY_TEMPLATE");
+        for edit in [Edit::Activate(2), Edit::Rename(2, String::new()), Edit::Add(2, plain(12)),
+                     Edit::Set(2, Vec::new()), Edit::Replace(2, 1, plain(3)), Edit::Remove(2, 1), Edit::Move(2, 0, 1)] {
+            refused(&mut lib, edit, NOW, "NOT_FOUND");
+        }
+        for edit in [Edit::Replace(1, 1, plain(3)), Edit::Remove(1, u32::MAX), Edit::Move(1, 1, 0), Edit::Move(1, 0, 1)] {
+            refused(&mut lib, edit, NOW, "INVALID_SLOT");
+        }
+        let mut unknown = plain(0);
+        unknown.normal = rotations::COUNT;
+        refused(&mut lib, Edit::Add(1, unknown), NOW, "UNKNOWN_ACTION");
+        apply(&mut lib, new("B"), NOW + 1);
+        refused(&mut lib, Edit::Rename(1, "C".to_string()), NOW, "CLOCK_RANGE");
+        lib.next = u32::MAX;
+        refused(&mut lib, new("C"), NOW + 1, "CAMPAIGN_LIMIT");
+    }
+
+    #[test]
+    fn reject_malformed_prefixes() {
+        let mut oversized = String::from("22 1 21");
+        for id in 1..=21 {
+            let _ = write!(oversized, " {} 1700000000000 1700000000000 41 1 0 0 0 0 - 50", id);
+        }
+        assert!(Library::decode(&mut oversized.split(' '), NOW).is_err());
+        let row = "1 1700000000000 1700000000000 41 1 0 0 0 0 - 50";
+        for header in ["1 0 0", "0 1 1", "1 1 1", "2 0 1", "3 2 1", "3 1 2",
+                       "02 1 1", "2 +1 1", "2 1 4294967296", "2  1 1"] {
+            let text = format!("{} {}", header, row);
+            assert!(Library::decode(&mut text.split(' '), NOW).is_err());
+        }
+        for second in [row, "2 1699999999999 1700000000000 42 1 0 0 0 0 - 50"] {
+            let text = format!("3 1 2 {} {}", row, second);
+            assert!(Library::decode(&mut text.split(' '), NOW).is_err());
+        }
+        for tail in ["- 1 0 0 0 0 - 50", "0a 1 0 0 0 0 - 50", "4A 1 0 0 0 0 - 50",
+                     "ff 1 0 0 0 0 - 50", "4 1 0 0 0 0 - 50", "41 0", "41 4294967295 0 0 0 0 - 50",
+                     "41 1 0 0 0 0 -", "41 1 50 0 0 0 - 50", "41 1 0 1 0 101 - 3",
+                     "41 1 0 0 0 0 41 50", "41 1 0 3 0 0 ff 3", "41 1 0 3 0 0 41 51"] {
+            let text = format!("2 1 1 1 1700000000000 1700000000000 {}", tail);
+            assert!(Library::decode(&mut text.split(' '), NOW).is_err());
+        }
+        for times in ["946684799999 1700000000000", "1700000000000 1699999999999", "1700000000000 1700000000001"] {
+            let text = format!("2 1 1 1 {} 41 1 0 0 0 0 - 50", times);
+            assert!(Library::decode(&mut text.split(' '), NOW).is_err());
+        }
+    }
+}

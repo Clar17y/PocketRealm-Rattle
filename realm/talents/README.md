@@ -15,7 +15,7 @@ Each character starts with five talent points. These are separate from the five 
 | Magic | Fire Bolt, Enfeeble, Minor Heal | Arcane Focus |
 | Survival | None | Improved Defend, First Aid, Toughness |
 
-A learned action is saved on the character. Fights in this release still choose Light Attack automatically. Passive choices count toward prerequisites. Their advertised stat bonuses are inactive. See the [comparison with the original game](results/REPORT.md).
+A learned action becomes available in the [combat template editor](../rotations/README.md). Fights in this release still choose Light Attack automatically. Passive choices count toward prerequisites. Their advertised stat bonuses are inactive. See the [comparison with the original game](results/REPORT.md).
 
 ## Opening the next tier
 
@@ -27,7 +27,7 @@ Follow the links on a locked talent to find its prerequisites. When two are list
 
 **Reset all talents** clears every tree. Confirming costs **50,000 turns** and returns every point you invested. From a full free bank this leaves 14,800 turns. Your skills, attributes and inventory stay intact. A reset is unavailable if the character has no investments or cannot pay.
 
-The guide now lets you learn a talent and continue to the combat template preview. You can skip the guide and play normally. Both new and existing characters can use the talent screens. Each file stores its own choices in a `PR15` record. Back up the save directory before upgrading. Older executables cannot open that record.
+The guide lets you learn a talent, save a combat template and continue to attribute points. You can skip the guide and play normally. Both new and existing characters can use the talent screens. Each file stores its own choices in a `PR15` record. Back up the save directory before upgrading. Older executables cannot open that record.
 
 ## Reproduce
 

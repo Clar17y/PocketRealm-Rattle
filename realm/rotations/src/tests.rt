@@ -1,0 +1,215 @@
+#![dialect(Rust)]
+
+use super::{COUNT, Choice, Flags, Slot, action, available, choose, create, limit, lookup,
+    plain, removal, valid, validate};
+use talents::{EMPTY, RESET_COST, buy, reset};
+
+const FULL: [u32; 3] = [100; 3];
+
+fn conditional(normal: u32, condition: u32, then: u32) -> Slot {
+    let mut slot = plain(normal);
+    slot.condition = condition;
+    slot.then = then;
+    if (3..=6).contains(&condition) { slot.effect = String::from("Battle Cry"); }
+    slot
+}
+
+fn expect(c: Choice, index: u32, intended: u32, actual: u32, reason: u32, pinned: bool, alt: u32) {
+    assert_eq!(c.index, index);
+    assert_eq!(c.intended, intended);
+    assert_eq!(c.actual, actual);
+    assert_eq!(c.reason, reason);
+    assert_eq!(c.pinned, pinned);
+    assert_eq!(c.alternate, alt);
+}
+
+#[test]
+fn ownership_and_creation_priority() {
+    assert_eq!(removal(false, true), Err("NOT_FOUND"));
+    assert_eq!(removal(false, false), Err("NOT_FOUND"));
+    assert_eq!(removal(true, true), Err("ACTIVE_TEMPLATE"));
+    assert_eq!(removal(true, false), Ok(()));
+    for (champion, cap) in [(false, 5), (true, 20)] {
+        assert_eq!(limit(champion), cap);
+        assert_eq!(create(cap - 1, champion, &[plain(0)], &EMPTY), Ok(()));
+        assert_eq!(create(cap - 1, champion, &[], &EMPTY), Err("EMPTY_TEMPLATE"));
+        for count in [cap, cap + 1, u32::MAX] {
+            assert_eq!(create(count, champion, &[], &EMPTY), Err("TEMPLATE_LIMIT"));
+            assert_eq!(create(count, champion, &[plain(COUNT)], &EMPTY), Err("TEMPLATE_LIMIT"));
+        }
+    }
+}
+
+#[test]
+fn only_the_corresponding_talent_opens_each_action() {
+    let mut next = 12;
+    for i in 0..12 {
+        assert_eq!(lookup(talents::base(i)), i);
+        assert!(available(i, &EMPTY));
+        assert_eq!(validate(&[plain(i)], &EMPTY), Ok(()));
+    }
+    let mut book = EMPTY;
+    for node in 0..talents::COUNT {
+        let id = talents::node(node).unwrap().action;
+        let before = book;
+        book = buy(&book, &[100; 15], node).unwrap();
+        if id.is_empty() { continue; }
+        assert_eq!(lookup(id), next);
+        assert_eq!(action(next).unwrap().unlock, node);
+        assert!(!available(next, &before));
+        assert!(available(next, &book));
+        assert_eq!(validate(&[plain(next)], &book), Ok(()));
+        next += 1;
+    }
+    assert_eq!(next, COUNT);
+    assert_eq!(lookup("missing"), COUNT);
+    assert!(!available(COUNT, &book));
+    assert!(!available(u32::MAX, &book));
+}
+
+#[test]
+fn reject_malformed_slots_even_when_pinned_or_not_selected() {
+    let mut bad = vec![conditional(0, 0, 3), conditional(0, 9, 3), conditional(0, 1, COUNT)];
+    bad.push(Slot { resource: 3, ..conditional(0, 1, 3) });
+    bad.push(Slot { threshold: 101, ..conditional(0, 2, 3) });
+    bad.push(Slot { effect: String::from("extra"), ..conditional(0, 1, 3) });
+    for kind in 3..=6 {
+        bad.push(Slot { effect: String::new(), ..conditional(0, kind, 3) });
+        bad.push(Slot { resource: 1, ..conditional(0, kind, 3) });
+    }
+    for slot in [plain(0), conditional(0, 7, 3), conditional(0, 8, 3)] {
+        bad.push(Slot { threshold: 1, ..slot.clone() });
+        bad.push(Slot { effect: String::from("extra"), ..slot });
+    }
+    let pin = Flags { pinned: true, ..Flags::default() };
+    for slot in bad {
+        assert!(!valid(&slot));
+        let slots = [plain(0), slot];
+        assert_eq!(validate(&slots, &EMPTY), Err("INVALID_SLOT"));
+        assert_eq!(choose(&slots, &EMPTY, 1, FULL, FULL, pin).unwrap_err(), "INVALID_SLOT");
+    }
+}
+
+#[test]
+fn check_normal_before_then_and_before_later_slots() {
+    let locked = lookup("power_strike");
+    for slot in [plain(COUNT), plain(u32::MAX), conditional(0, 7, COUNT + 1)] {
+        assert!(!valid(&slot));
+        let slots = [plain(0), slot, plain(locked)];
+        assert_eq!(validate(&slots, &EMPTY), Err("UNKNOWN_ACTION"));
+        assert_eq!(choose(&slots, &EMPTY, 1, FULL, FULL, Flags::default()).unwrap_err(), "UNKNOWN_ACTION");
+    }
+    assert_eq!(validate(&[conditional(COUNT, 7, locked)], &EMPTY), Err("UNKNOWN_ACTION"));
+    assert_eq!(validate(&[conditional(locked, 7, COUNT + 1)], &EMPTY), Err("ACTION_UNAVAILABLE"));
+    assert_eq!(validate(&[conditional(0, 7, locked), plain(COUNT)], &EMPTY), Err("ACTION_UNAVAILABLE"));
+}
+
+#[test]
+fn implicit_light_attack_and_one_based_wraparound() {
+    let f = Flags::default();
+    assert_eq!(choose(&[], &EMPTY, 0, FULL, FULL, f).unwrap_err(), "INVALID_ROUND");
+    expect(choose(&[], &EMPTY, 9, FULL, FULL, f).unwrap(), 0, 0, 0, 0, false, COUNT);
+    expect(choose(&[], &EMPTY, 1, [1, 9, 0], FULL, f).unwrap(), 0, 0, 3, 1, false, COUNT);
+    let mut slots = vec![plain(0); 65];
+    slots[64] = plain(2);
+    assert_eq!(validate(&slots, &EMPTY), Ok(()));
+    for round in [1, 65, 66, 130, u32::MAX] {
+        let i = (round - 1) % 65;
+        let id = slots[i as usize].normal;
+        expect(choose(&slots, &EMPTY, round, FULL, FULL, f).unwrap(), i, id, id, 0, false, COUNT);
+    }
+}
+
+#[test]
+fn strict_resource_tests_keep_division_before_multiplication() {
+    for (kind, pool, current, cap, threshold, matched) in [
+        (1, 0, 29, 100, 29, true), // (29 / 100) * 100 rounds just below 29
+        (2, 0, 29, 100, 29, false),
+        (1, 1, 25, 50, 50, false),
+        (2, 1, 25, 50, 50, false),
+        (1, 2, 1, 4, 26, true),
+        (2, 1, 26, 50, 50, true),
+        (2, 2, 1, 0, 0, false),
+        (1, 0, 0, 0, 1, true),
+        (1, 2, 100, 100, 100, false),
+        (2, 0, 101, 100, 100, true),
+    ] {
+        let slot = Slot { resource: pool, threshold, ..conditional(3, kind, 7) };
+        assert!(valid(&slot));
+        let mut now = FULL;
+        let mut max = FULL;
+        now[pool as usize] = current;
+        max[pool as usize] = cap;
+        let c = choose(&[slot], &EMPTY, 1, now, max, Flags::default()).unwrap();
+        let (id, alt) = if matched { (7, 3) } else { (3, 7) };
+        expect(c, 0, id, id, 0, false, alt);
+    }
+}
+
+#[test]
+fn named_debuff_also_matches_a_positive_effect() {
+    let none = Flags::default();
+    for (flags, matches) in [
+        (none, [false, false, true, true, false, false]),
+        (Flags { named: true, buff: true, ..none }, [true, true, false, false, false, false]),
+        (Flags { named: true, ..none }, [false, true, true, false, false, false]),
+        (Flags { debuff: true, ..none }, [false, false, true, true, true, false]),
+        (Flags { dot: true, ..none }, [false, false, true, true, true, true]),
+    ] {
+        for kind in 3..=8 {
+            let slot = conditional(0, kind, 2);
+            assert_eq!(validate(&[slot.clone()], &EMPTY), Ok(()));
+            let c = choose(&[slot], &EMPTY, 1, FULL, FULL, flags).unwrap();
+            let (id, alt) = if matches[(kind - 3) as usize] { (2, 0) } else { (0, 2) };
+            expect(c, 0, id, id, 0, false, alt);
+        }
+    }
+}
+
+#[test]
+fn costs_exhaustion_stamina_waiver_and_pin_priority() {
+    let none = Flags::default();
+    let strike = lookup("flame_sword");
+    let mut book = EMPTY;
+    for i in [3, 7, 11, 13] { book = buy(&book, &[100; 15], i).unwrap(); }
+    let a = action(strike).unwrap();
+    assert_eq!((a.stamina, a.mana), (25, 15));
+    let slots = [conditional(7, 8, strike)];
+    let dot = Flags { dot: true, ..none };
+    for (s, m, reason) in [(25, 15, 0), (24, 15, 1), (25, 14, 2), (24, 14, 3)] {
+        let now = [1, s, m];
+        let alt = if reason == 0 { 7 } else { COUNT };
+        let actual = if reason == 0 { strike } else { 3 };
+        expect(choose(&slots, &book, 1, now, FULL, dot).unwrap(), 0, strike, actual, reason, false, alt);
+        let other = if reason == 0 { strike } else { COUNT };
+        expect(choose(&slots, &book, 1, now, FULL, none).unwrap(), 0, 7, 7, 0, false, other);
+        let pin = Flags { pinned: true, ..dot };
+        expect(choose(&slots, &book, 1, now, FULL, pin).unwrap(), 0, strike, 3, 0, true, COUNT);
+    }
+    assert_eq!(action(7).unwrap().stamina, 5);
+    for (id, actual, reason) in [(6, 3, 1), (7, 7, 0), (8, 3, 1), (5, 3, 2)] {
+        expect(choose(&[plain(id)], &EMPTY, 1, [1, 0, 0], FULL, none).unwrap(),
+            0, id, actual, reason, false, COUNT);
+    }
+}
+
+#[test]
+fn respec_keeps_both_references_but_blocks_edits_and_locked_alternates() {
+    let book = buy(&EMPTY, &[1; 15], 0).unwrap();
+    let cleared = reset(&book, RESET_COST).unwrap();
+    let strike = lookup("power_strike");
+    for normal in [true, false] {
+        let (a, b) = if normal { (strike, 0) } else { (0, strike) };
+        let slots = [conditional(a, 7, b)];
+        assert_eq!(create(0, false, &slots, &book), Ok(()));
+        assert!(valid(&slots[0]));
+        assert_eq!(validate(&slots, &cleared), Err("ACTION_UNAVAILABLE"));
+        let select = Flags { debuff: !normal, ..Flags::default() };
+        let avoid = Flags { debuff: normal, ..Flags::default() };
+        expect(choose(&slots, &book, 1, FULL, FULL, select).unwrap(), 0, strike, strike, 0, false, 0);
+        expect(choose(&slots, &cleared, 1, FULL, FULL, select).unwrap(), 0, strike, 3, 4, false, COUNT);
+        expect(choose(&slots, &cleared, 1, FULL, FULL, avoid).unwrap(), 0, 0, 0, 0, false, COUNT);
+        let pin = Flags { pinned: true, ..select };
+        expect(choose(&slots, &cleared, 1, FULL, FULL, pin).unwrap(), 0, strike, 3, 0, true, COUNT);
+    }
+}

@@ -1,0 +1,121 @@
+//! Local editor forms carry one command and one revision. Only the two
+//! free-text controls use application/x-www-form-urlencoded text decoding.
+use crate::playbook::Edit;
+use crate::state::{Action, Outcome, number};
+use rotations::Slot;
+
+const INVALID: &str = "INVALID_FORM";
+
+fn digit(byte: Option<u8>) -> Outcome<u8> {
+    match byte.ok_or(INVALID)? {
+        b @ b'0'..=b'9' => Ok(b - b'0'),
+        b @ b'a'..=b'f' => Ok(b - b'a' + 10),
+        b @ b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(INVALID),
+    }
+}
+
+fn text(encoded: &str, invalid_value: &'static str) -> Outcome<String> {
+    let mut raw = encoded.bytes();
+    let mut bytes = Vec::with_capacity(encoded.len());
+    while let Some(b) = raw.next() {
+        bytes.push(match b {
+            b'+' => b' ',
+            b'%' => (digit(raw.next())? << 4) | digit(raw.next())?,
+            _ => b,
+        });
+    }
+    let result = String::from_utf8(bytes).map_err(|_| INVALID)?;
+    if result.chars().any(|c| c.is_control()) { return Err(invalid_value); }
+    Ok(result)
+}
+
+struct Form<'a> {
+    parts: std::str::Split<'a, char>,
+}
+
+impl<'a> Form<'a> {
+    fn read(&mut self, key: &str) -> Outcome<&'a str> {
+        let pair = self.parts.next().ok_or(INVALID)?;
+        let (field, value) = pair.split_once('=').ok_or(INVALID)?;
+        if field != key { return Err(INVALID); }
+        Ok(value)
+    }
+
+    fn number(&mut self, key: &str) -> Outcome<u32> {
+        number(self.read(key)?).and_then(|n| u32::try_from(n).ok()).ok_or(INVALID)
+    }
+
+    fn name(&mut self) -> Outcome<String> {
+        Ok(text(self.read("name")?, "INVALID_TEMPLATE_NAME")?.trim().to_string())
+    }
+
+    fn slot(&mut self) -> Outcome<Slot> {
+        let normal = self.number("normal")?;
+        let condition = self.number("condition")?;
+        let resource = self.number("resource")?;
+        let threshold = self.number("threshold")?;
+        let effect = text(self.read("effect")?, "INVALID_SLOT")?;
+        let then = self.number("then")?;
+        // All controls submit even when their condition is not selected.
+        // Discard inactive settings so the stored representation is unique.
+        if resource > 2 || threshold > 100 { return Err("INVALID_SLOT"); }
+        let pool = matches!(condition, 1 | 2);
+        Ok(Slot {
+            normal, condition, then,
+            resource:if pool { resource } else { 0 },
+            threshold:if pool { threshold } else { 0 },
+            effect:if (3..=6).contains(&condition) { effect } else { String::new() },
+        })
+    }
+}
+
+pub fn parse(operation: &str, body: &str) -> Outcome<(u32, Action)> {
+    let mut f = Form { parts:body.split('&') };
+    let version = f.number("rev")?;
+    let edit = match operation {
+        "new" => Edit::New(f.name()?, f.slot()?),
+        "rename" => Edit::Rename(f.number("id")?, f.name()?),
+        "add" => Edit::Add(f.number("id")?, f.slot()?),
+        "replace" => Edit::Replace(f.number("id")?, f.number("at")?, f.slot()?),
+        "set" => Edit::Set(f.number("id")?, vec![f.slot()?]),
+        "move" => Edit::Move(f.number("id")?, f.number("at")?, f.number("to")?),
+        "remove" => Edit::Remove(f.number("id")?, f.number("at")?),
+        "activate" => Edit::Activate(f.number("id")?),
+        "delete" => Edit::Delete(f.number("id")?),
+        _ => return Err("NOT_FOUND"),
+    };
+    if f.parts.next().is_some() { return Err(INVALID); }
+    Ok((version, Action::Template(edit)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_condition_and_one_decoding_pass() {
+        let body = "rev=8&name=+Sun+%26+Moon+&normal=2&condition=4&resource=2&threshold=100&effect=Frost%2B%25&then=3";
+        let (v, Action::Template(Edit::New(name, s))) = parse("new", body).unwrap() else { panic!() };
+        assert_eq!(v, 8);
+        assert_eq!(name, "Sun & Moon");
+        assert_eq!(s, Slot { normal:2, condition:4, resource:0, threshold:0, effect:"Frost+%".to_string(), then:3 });
+        assert_eq!(text("%c3%89toile+%2526", INVALID).unwrap(), "Étoile %26");
+        for bad in ["%", "%02", "%0A", "%Fa", "%f", "%xy", "%C0%AF"] { assert!(text(bad, INVALID).is_err()); }
+        assert_eq!(text("A%0AB", "INVALID_TEMPLATE_NAME"), Err("INVALID_TEMPLATE_NAME"));
+        assert_eq!(text("A%0AB", "INVALID_SLOT"), Err("INVALID_SLOT"));
+        assert_eq!(text("%zz", "INVALID_TEMPLATE_NAME"), Err("INVALID_FORM"));
+        for bad in ["rev=1&id=2&id=3", "rev=1", "rev=1&id=3&", "rev=1&id=04",
+            "rev=0&rev=2&id=4", "rev=1&id=4294967296"] { assert!(parse("activate", bad).is_err()); }
+    }
+
+    #[test]
+    fn a_move_is_ordered_and_a_set_replaces_the_locked_list() {
+        assert!(matches!(parse("move", "rev=17&id=5&at=2&to=3"),
+            Ok((17, Action::Template(Edit::Move(5, 2, 3))))));
+        let raw = "rev=2&id=1&normal=1&condition=0&resource=1&threshold=50&effect=unused&then=50";
+        let (_, Action::Template(Edit::Set(1, slots))) = parse("set", raw).unwrap() else { panic!() };
+        assert_eq!(slots, vec![rotations::plain(1)]);
+        assert!(parse("set", raw.trim_end_matches("&then=50")).is_err());
+    }
+}

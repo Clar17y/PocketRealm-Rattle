@@ -1,0 +1,546 @@
+//! One character's combat templates. The preview spends nothing, and each
+//! step starts from the same projected pools as the Adventurer panel.
+use crate::page::{amount, escape_html, gear_form};
+use crate::playbook::Template;
+use crate::state::{Game, Outcome, number};
+use camp::View;
+use rotations::{COUNT, Flags, Slot, action, available, plain};
+use std::fmt::Write;
+
+const POOLS: [&str; 3] = ["HP", "Stamina", "Mana"];
+const CONDITIONS: [&str; 9] = [
+    "None", "Resource below", "Resource above", "Has named buff", "Has named debuff",
+    "Missing named buff", "Missing named debuff", "Any debuff", "Any magic damage over time",
+];
+
+fn action_label(index: u32) -> String {
+    let Some(a) = action(index) else { return String::new() };
+    let mut label = escape_html(a.name);
+    label.push_str(" · ");
+    match (a.stamina, a.mana) {
+        (0, 0) => label.push_str("Free"),
+        (s, 0) => { let _ = write!(label, "{} stamina", s); }
+        (0, m) => { let _ = write!(label, "{} mana", m); }
+        (s, m) => { let _ = write!(label, "{} stamina + {} mana", s, m); }
+    }
+    label
+}
+
+fn locked(g: &Game, slot: &Slot) -> bool {
+    !available(slot.normal, &g.talents) || (slot.then != COUNT && !available(slot.then, &g.talents))
+}
+
+// Replacement and removal revalidate every untouched step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Locks { None, One(usize), Many }
+
+impl Locks {
+    fn inspect(g: &Game, slots: &[Slot]) -> Self {
+        let mut hits = slots.iter().enumerate().filter(|(_, slot)| locked(g, slot));
+        let Some((i, _)) = hits.next() else { return Self::None };
+        if hits.next().is_some() { Self::Many } else { Self::One(i) }
+    }
+
+    fn can_change(self, i: usize) -> bool {
+        self == Self::None || self == Self::One(i)
+    }
+}
+
+fn saved_action(out: &mut String, g: &Game, index: u32) {
+    out.push_str(&action_label(index));
+    if !available(index, &g.talents) {
+        out.push_str(r#" <b class="rotation-alert">Locked</b>"#);
+    }
+}
+
+fn rule(out: &mut String, g: &Game, slot: &Slot) {
+    out.push_str("<p>Normally ");
+    saved_action(out, g, slot.normal);
+    if slot.condition != 0 {
+        out.push_str("<br>");
+        if slot.condition <= 2 {
+            let test = if slot.condition == 1 { "below" } else { "above" };
+            let _ = write!(out, "{} {} {}%", POOLS[slot.resource as usize], test, slot.threshold);
+        } else {
+            out.push_str(CONDITIONS[slot.condition as usize]);
+            if !slot.effect.is_empty() {
+                let _ = write!(out, " “{}”", escape_html(&slot.effect));
+            }
+        }
+        out.push_str(" → ");
+        saved_action(out, g, slot.then);
+    }
+    out.push_str("</p>");
+}
+
+fn choice(out: &mut String, g: &Game, v: &View, step: &[Slot]) -> Outcome<()> {
+    let pick = rotations::choose(step, &g.talents, 1, [v.hp, v.stamina, v.mana],
+        [v.max_hp, v.max_stamina, v.max_mana], Flags::default())?;
+    let _ = write!(out, r#"<strong class="rotation-pick">{}</strong>"#, action_label(pick.actual));
+    if pick.reason != 0 {
+        let why = match pick.reason {
+            1 => "Not enough stamina", 2 => "Not enough mana",
+            3 => "Not enough stamina and mana", _ => "Talent locked",
+        };
+        let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, why, action_label(pick.intended));
+    }
+    if let Some(slot) = step.first() {
+        if slot.condition != 0 { rule(out, g, slot); }
+    }
+    if pick.alternate != COUNT {
+        let _ = write!(out, "<p>Affordable alternative · {}</p>", action_label(pick.alternate));
+    }
+    Ok(())
+}
+
+fn begin(out: &mut String, rev: u32, op: &str, id: u32, at: Option<usize>) {
+    let _ = write!(out, r#"<form method="post" action="/play/template-{}">
+<input type="hidden" name="rev" value="{}">"#, op, rev);
+    if id != 0 {
+        let _ = write!(out, r#"<input type="hidden" name="id" value="{}">"#, id);
+    }
+    if let Some(i) = at {
+        let _ = write!(out, r#"<input type="hidden" name="at" value="{}">"#, i);
+    }
+}
+
+fn step_tools(out: &mut String, rev: u32, id: u32, i: usize, count: usize, can_move: bool) {
+    let _ = write!(out, r#"<div class="rotation-tools"><a href="/templates/{}/{}">Edit step {}</a>"#, id, i, i+1);
+    if can_move {
+        for (to, label) in [(i.saturating_sub(1), "Up"), (i+1, "Down")] {
+            if to == i || to >= count { continue; }
+            begin(out, rev, "move", id, Some(i));
+            let _ = write!(out, r#"<input type="hidden" name="to" value="{}"><button aria-label="{} · Step {}">{}</button></form>"#,
+                to, label, i+1, label);
+        }
+    }
+    if count > 1 {
+        let _ = write!(out, r#"<details class="abandon"><summary aria-label="Remove step {}">Remove</summary>"#, i+1);
+        begin(out, rev, "remove", id, Some(i));
+        let _ = write!(out, "<button>Confirm removal of step {}</button></form></details>", i+1);
+    }
+    out.push_str("</div>");
+}
+
+fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option<u32>, locks: Locks) -> Outcome<()> {
+    out.push_str(r#"<ol class="rotation-steps">"#);
+    // The chooser validates its whole input. Select the round here so one
+    // pass over a long template stays linear. Empty means implicit starter.
+    for i in 0..slots.len().max(1) {
+        let _ = write!(out, r#"<li><span class="rotation-number">{}</span><div>"#, i+1);
+        let step = if slots.is_empty() { slots } else { &slots[i..i+1] };
+        choice(out, g, v, step)?;
+        if let Some(id) = edit_id {
+            if locks.can_change(i) {
+                step_tools(out, g.version, id, i, slots.len(), locks == Locks::None);
+            }
+        }
+        out.push_str("</div></li>");
+    }
+    out.push_str("</ol>");
+    Ok(())
+}
+
+fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+    out.push_str(r#"<div class="panel rotation-active">"#);
+    let slots: &[Slot] = if let Some(item) = g.templates.get(g.templates.active) {
+        let _ = write!(out, r#"<small>Active template</small><h2><a href="/templates/{}">{}</a></h2>"#,
+            item.id, escape_html(&item.name));
+        &item.slots
+    } else {
+        out.push_str("<small>Starter rotation</small><h2>Light Attack</h2>");
+        &[]
+    };
+    preview(out, g, v, slots, None, Locks::None)?;
+    out.push_str("</div>");
+    Ok(())
+}
+
+fn name_input(out: &mut String, name: &str) {
+    let _ = write!(out, r#"<label>Template name<input name="name" required maxlength="40" value="{}" placeholder="Morning patrol"></label>"#,
+        escape_html(name));
+}
+
+fn option(out: &mut String, value: u32, current: u32, label: &str) {
+    let selected = if value == current { " selected" } else { "" };
+    let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, value, selected, label);
+}
+
+fn actions(out: &mut String, entries: &[(u32, String)], field: &str, label: &str, current: u32) {
+    let _ = write!(out, r#"<label>{}<select name="{}" required>"#, label, field);
+    if current != COUNT && !entries.iter().any(|e| e.0 == current) {
+        out.push_str(r#"<option value="" selected disabled>Choose an unlocked action</option>"#);
+    }
+    if field == "then" { option(out, COUNT, current, "None"); }
+    for (index, text) in entries {
+        option(out, *index, current, text);
+    }
+    out.push_str("</select></label>");
+}
+
+fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
+    let entries: Vec<_> = (0..COUNT).filter(|&i| available(i, &g.talents))
+        .map(|i| (i, action_label(i))).collect();
+    actions(out, &entries, "normal", "Normal action", slot.normal);
+    let open = if slot.condition == 0 { "" } else { " open" };
+    let _ = write!(out, r#"<details class="rotation-condition"{}><summary>Conditional action · Optional</summary>
+<p>Choose a condition and the action to use when it matches. To remove the rule, set Condition and Then use to None.</p>
+<label>Condition<select name="condition">"#, open);
+    for (i, label) in CONDITIONS.iter().enumerate() {
+        option(out, i as u32, slot.condition, label);
+    }
+    out.push_str(r#"</select></label><div class="rotation-pair">
+<label>Resource<select name="resource">"#);
+    for (i, label) in POOLS.iter().enumerate() {
+        option(out, i as u32, slot.resource, label);
+    }
+    let _ = write!(out, r#"</select></label><label>Threshold (%)<input type="number" name="threshold" min="0" max="100" required value="{}"></label></div>
+<label>Effect name<input name="effect" value="{}" placeholder="Required for named effects"></label>"#,
+        slot.threshold, escape_html(&slot.effect));
+    actions(out, &entries, "then", "Then use", slot.then);
+    out.push_str("</details>");
+}
+
+fn editor(out: &mut String, g: &Game, op: &str, id: u32, at: Option<usize>, slot: &Slot) {
+    let (title, submit) = match op {
+        "new" => ("New template", "Save template"),
+        "replace" => ("Edit step", "Save step"),
+        "set" => ("Replace all steps", "Confirm replacement"),
+        _ => ("Add a step", "Add step"),
+    };
+    let _ = write!(out, r#"<div class="panel rotation-editor" id="editor"><h2>{}"#, title);
+    if let Some(i) = at { let _ = write!(out, " {}", i+1); }
+    out.push_str("</h2>");
+    if op == "new" {
+        out.push_str("<p>Start with one action. Add more steps after saving.");
+        if g.templates.items.is_empty() { out.push_str(" Your first template becomes active."); }
+        out.push_str("</p>");
+    } else if op == "set" {
+        out.push_str(r#"<p class="rotation-alert">This permanently replaces every step with a single action. The name and active status stay the same.</p>"#);
+    } else if op == "replace" {
+        rule(out, g, slot);
+    }
+    begin(out, g.version, op, id, at);
+    if op == "new" { name_input(out, ""); }
+    slot_inputs(out, g, slot);
+    let _ = write!(out, "<button>{}</button>", submit);
+    if op == "replace" || op == "set" {
+        let _ = write!(out, r#" <a href="/templates/{}">Cancel</a>"#, id);
+    }
+    out.push_str("</form></div>");
+}
+
+fn library(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let count = g.templates.items.len();
+    let limit = rotations::limit(g.hero.champion_until > time) as usize;
+    let create = g.version < u32::MAX && count < limit && g.templates.next < u32::MAX;
+    let _ = write!(out, r#"<div class="panel"><div class="row tools"><h2>Saved templates · {} / {}</h2>"#, count, limit);
+    if create { out.push_str(r##"<a href="#editor">New template ↓</a>"##); }
+    out.push_str("</div>");
+    for item in &g.templates.items {
+        let length = item.slots.len();
+        let _ = write!(out, r#"<a class="rotation-link" href="/templates/{}"><b>{}</b><span>"#,
+            item.id, escape_html(&item.name));
+        if item.id == g.templates.active { out.push_str("<strong>Active</strong> · "); }
+        if item.slots.iter().any(|s| locked(g, s)) { out.push_str(r#"<b class="rotation-alert">Locked actions</b> · "#); }
+        let _ = write!(out, "{} step{} ›</span></a>", amount(length as u64), if length == 1 { "" } else { "s" });
+    }
+    if count >= limit {
+        out.push_str("<p>At capacity. Keep all saved templates or delete inactive ones to make room.</p>");
+    } else if g.templates.next == u32::MAX {
+        out.push_str("<p>This save has no more template IDs.</p>");
+    }
+    out.push_str("</div>");
+    active(out, g, v)?;
+    if create { editor(out, g, "new", 0, None, &plain(0)); }
+    Ok(())
+}
+
+fn manage(out: &mut String, g: &Game, item: &Template) {
+    out.push_str(r#"<div class="panel rotation-manage"><h2>Manage template</h2>"#);
+    begin(out, g.version, "rename", item.id, None);
+    name_input(out, &item.name);
+    out.push_str("<button>Rename</button></form>");
+    let _ = write!(out, r#"<a href="/templates/{}/set">Replace all steps…</a>"#, item.id);
+    if g.templates.active != item.id {
+        let _ = write!(out, r#"<details class="abandon"><summary>Delete template</summary>
+<p>Permanently delete “{}” and all its steps?</p>"#, escape_html(&item.name));
+        gear_form(out, g.version, "/play/template-delete", "id", item.id, "Confirm deletion");
+        out.push_str("</details>");
+    } else {
+        out.push_str("<p>Activate another template before deleting this one.</p>");
+    }
+    out.push_str("</div>");
+}
+
+enum Mode { Add, Replace(usize), Set }
+
+fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -> Outcome<()> {
+    let editable = g.version < u32::MAX;
+    let current = item.id == g.templates.active;
+    let locks = Locks::inspect(g, &item.slots);
+    if locks != Locks::None {
+        out.push_str(r#"<div class="panel"><b class="rotation-alert">Locked actions</b>
+<p>Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
+        if editable {
+            if let Locks::One(i) = locks {
+                let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
+            }
+        }
+        if editable { let _ = write!(out, r#" or <a href="/templates/{}/set">replace all steps</a>"#, item.id); }
+        out.push_str(".</p></div>");
+    }
+    let mut tools = None;
+    if editable {
+        match mode {
+            Mode::Set => editor(out, g, "set", item.id, None, &plain(0)),
+            Mode::Replace(i) => {
+                let slot = &item.slots[i];
+                if locks.can_change(i) {
+                    editor(out, g, "replace", item.id, Some(i), slot);
+                }
+            }
+            Mode::Add => tools = Some(item.id),
+        }
+    }
+    out.push_str(r#"<div class="panel"><div class="row tools">"#);
+    if current { out.push_str("<h2>Active rotation</h2>"); }
+    else {
+        out.push_str("<h2>Saved rotation</h2>");
+        if tools.is_some() { gear_form(out, g.version, "/play/template-activate", "id", item.id, "Make active"); }
+    }
+    if tools.is_some() && locks == Locks::None { out.push_str(r##"<a href="#editor">Add a step ↓</a>"##); }
+    out.push_str("</div>");
+    preview(out, g, v, &item.slots, tools, locks)?;
+    out.push_str("</div>");
+    if tools.is_some() {
+        if locks == Locks::None { editor(out, g, "add", item.id, None, &plain(0)); }
+        manage(out, g, item);
+    }
+    if !current { active(out, g, v)?; }
+    Ok(())
+}
+
+fn path_number(text: &str) -> Outcome<u32> {
+    u32::try_from(number(text).ok_or("NOT_FOUND")?).map_err(|_| "NOT_FOUND")
+}
+
+fn target<'a>(g: &'a Game, path: &str) -> Outcome<Option<(&'a Template, Mode)>> {
+    if path == "/templates" { return Ok(None); }
+    let mut parts = path.strip_prefix("/templates/").ok_or("NOT_FOUND")?.split('/');
+    let id = path_number(parts.next().ok_or("NOT_FOUND")?)?;
+    if id == 0 { return Err("NOT_FOUND"); }
+    let item = g.templates.get(id).ok_or("NOT_FOUND")?;
+    let mode = match parts.next() {
+        None => Mode::Add,
+        Some("set") => Mode::Set,
+        Some(index) => {
+            let i = path_number(index)? as usize;
+            if i >= item.slots.len() { return Err("NOT_FOUND"); }
+            Mode::Replace(i)
+        }
+    };
+    if parts.next().is_some() { return Err("NOT_FOUND"); }
+    Ok(Some((item, mode)))
+}
+
+pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Outcome<()> {
+    let page = target(g, path)?;
+    out.push_str(r#"<section class="rotations"><div class="panel rotation-banner">"#);
+    if let Some((item, _)) = &page {
+        let _ = write!(out, r#"<a href="/templates">‹ Combat templates</a><h1>{}</h1>"#, escape_html(&item.name));
+    } else {
+        out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
+    }
+    out.push_str(r#"<p>Save and preview for free. Fights still use the automatic rotation.</p>
+<div class="rotation-pools">"#);
+    for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
+                                     ("mana", "Mana", v.mana, v.max_mana)] {
+        let _ = write!(out, r#"<span><img alt="" src="/{}.webp">{} {}/{}</span>"#, icon, label, value, max);
+    }
+    out.push_str(r#"</div><p>Each step uses these same pools, with no active effects or inventory checks.</p>
+<details><summary>How choices work</summary>
+<p>Steps repeat in order. A matching condition switches the action. A pin forces Defend, as does a locked action or a cost you cannot pay. You can use a stamina potion even at zero stamina.</p>
+<p>The preview spends nothing. It shows the other action when both are affordable.</p></details>"#);
+    if g.version == u32::MAX {
+        out.push_str(r#"<p class="rotation-alert">This save has reached its limit for changes.</p>"#);
+    }
+    out.push_str("</div>");
+    match page {
+        Some((item, mode)) => selected(out, g, v, item, mode)?,
+        None => library(out, g, v, time)?,
+    }
+    out.push_str("</section>");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn apply(g: &mut Game, edit: Edit) {
+        g.templates.apply(edit, &g.talents, g.hero.champion_until > NOW, NOW).unwrap();
+    }
+
+    fn page(g: &Game, path: &str) -> String {
+        let mut out = String::new();
+        render(&mut out, g, &camp::view(&g.hero, NOW).unwrap(), path, NOW).unwrap();
+        assert_eq!(out.matches("<section").count(), 1);
+        assert!(out.ends_with("</section>"));
+        out
+    }
+
+    fn fields(html: &str, op: &str, expected: &str) {
+        let marker = format!(r#"action="/play/template-{}">"#, op);
+        let tail = html.split_once(marker.as_str()).unwrap().1;
+        let body = tail.split_once("</form>").unwrap().0;
+        let mut names = body.split("name=\"");
+        assert!(names.next().unwrap().trim() == "<input type=\"hidden\"");
+        for key in expected.split(' ') {
+            assert_eq!(names.next().unwrap().split_once('"').unwrap().0, key);
+        }
+        assert!(names.next().is_none());
+    }
+
+    #[test]
+    fn legacy_starter_and_creation_limits() {
+        let mut g = Game::decode(b"PR1 0 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let first = page(&g, "/templates");
+        assert!(first.contains("Starter rotation") && first.contains("Light Attack · 10 stamina</strong>"));
+        assert!(first.contains(r#"name="rev" value="0""#));
+        fields(&first, "new", "rev name normal condition resource threshold effect then");
+        assert!(first.contains(r#"<option value="0" selected>Light Attack"#));
+        assert!(first.contains(r#"<option value="50" selected>None"#));
+        for label in CONDITIONS { assert!(first.contains(&format!(">{}</option>", label))); }
+        assert!(!first.contains("Power Strike"));
+        for _ in 0..5 { apply(&mut g, Edit::New("Free".to_string(), plain(0))); }
+        assert!(!page(&g, "/templates").contains("template-new"));
+        g.hero.champion_until = NOW + 1;
+        assert!(page(&g, "/templates").contains("template-new"));
+        for _ in 5..20 { apply(&mut g, Edit::New("Extra".to_string(), plain(3))); }
+        let full = page(&g, "/templates");
+        assert!(full.contains("20 / 20") && !full.contains("template-new"));
+        g.hero.champion_until = NOW;
+        let expired = page(&g, "/templates");
+        assert!(expired.contains("20 / 5") && expired.contains(r#"href="/templates/20""#));
+        assert!(!expired.contains("template-new"));
+    }
+
+    #[test]
+    fn exact_forms_and_named_navigation_escape_both_fields() {
+        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        apply(&mut g, Edit::New("A".to_string(), plain(0)));
+        let first = page(&g, "/templates/1");
+        fields(&first, "add", "rev id normal condition resource threshold effect then");
+        fields(&first, "rename", "rev id name");
+        for op in ["remove", "move", "activate", "delete"] {
+            assert!(!first.contains(&format!("/play/template-{}", op)));
+        }
+        let mut slot = plain(3);
+        slot.condition = 5;
+        slot.effect = "火<&\"'".to_string();
+        slot.then = 7;
+        apply(&mut g, Edit::New("É<\"&>".to_string(), slot));
+        apply(&mut g, Edit::Add(2, plain(0)));
+        let second = page(&g, "/templates/2");
+        fields(&second, "activate", "rev id");
+        fields(&second, "delete", "rev id");
+        fields(&second, "remove", "rev id at");
+        fields(&second, "move", "rev id at to");
+        assert!(second.contains("Confirm deletion"));
+        assert!(second.contains(r#"name="at" value="0"><input type="hidden" name="to" value="1""#));
+        assert!(second.contains(r#"name="at" value="1"><input type="hidden" name="to" value="0""#));
+        assert_eq!(second.matches("rotation-pick").count(), 3);
+        assert_eq!(second.matches(r#"name="normal""#).count(), 1);
+        assert!(second.contains("<h1>É&lt;&quot;&amp;&gt;</h1>"));
+        assert!(second.contains(r#"value="É&lt;&quot;&amp;&gt;""#));
+        let scoped = crate::characters::scoped(second, Some("Rowan_01"));
+        assert!(scoped.contains(r#"href="/c/Rowan_01/templates/2/0""#));
+        assert!(scoped.contains(r##"href="#editor""##) && scoped.contains(r#"src="/hp.webp""#));
+        assert!(scoped.contains(r#"action="/c/Rowan_01/play/template-add">
+<input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="1"><input type="hidden" name="id" value="2">"#));
+        assert_eq!(scoped.matches("name=\"player\"").count(), scoped.matches("<form ").count());
+        let replace = page(&g, "/templates/2/0");
+        fields(&replace, "replace", "rev id at normal condition resource threshold effect then");
+        assert!(replace.contains(r#"value="火&lt;&amp;&quot;&#39;""#));
+        assert!(replace.contains(r#"value="5" selected>Missing named buff"#));
+        assert!(replace.contains(r#"value="7" selected>Use Stamina Potion"#));
+        assert!(!replace.contains("template-add"));
+        let set = page(&g, "/templates/2/set");
+        fields(&set, "set", "rev id normal condition resource threshold effect then");
+        assert!(set.contains("Confirm replacement") && !set.contains("template-add"));
+    }
+
+    #[test]
+    fn preview_uses_the_same_pools_for_each_step() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        let mut slot = plain(3);
+        slot.condition = 1;
+        slot.resource = 1;
+        slot.threshold = 100;
+        slot.then = 7;
+        apply(&mut g, Edit::New("Rest".to_string(), slot));
+        apply(&mut g, Edit::Add(1, plain(2)));
+        apply(&mut g, Edit::Add(1, plain(5)));
+        g.hero.stamina = 0;
+        g.hero.mana = 0;
+        let html = page(&g, "/templates");
+        assert!(html.contains("Use Stamina Potion · 5 stamina</strong>"));
+        assert!(html.contains("Affordable alternative · Defend · Free"));
+        assert!(html.contains("Stamina below 100%"));
+        assert_eq!(html.matches("Defend · Free</strong>").count(), 2);
+        assert!(html.contains("Not enough stamina for Heavy Attack"));
+        assert!(html.contains("Not enough mana for Ward"));
+        assert!(html.contains("automatic rotation"));
+    }
+
+    #[test]
+    fn reset_recovery_and_repurchase_preserve_choices() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        g.talents = talents::buy(&g.talents, &[1; 15], 0).unwrap();
+        apply(&mut g, Edit::New("Strike".to_string(), plain(12)));
+        g.talents = talents::reset(&g.talents, talents::RESET_COST).unwrap();
+        let repair = page(&g, "/templates/1/0");
+        assert!(repair.contains("Choose an unlocked action") && repair.contains("template-replace"));
+        assert!(!repair.contains(r#"<option value="12""#));
+        g.talents = talents::buy(&g.talents, &[1; 15], 0).unwrap();
+        let mut slot = plain(0);
+        slot.condition = 8;
+        slot.then = 12;
+        apply(&mut g, Edit::Add(1, slot));
+        g.talents = talents::reset(&g.talents, talents::RESET_COST).unwrap();
+        let after = page(&g, "/templates/1");
+        assert!(after.contains("Talent locked for Power Strike") && after.contains("Defend · Free</strong>"));
+        assert!(after.contains(r#"href="/templates/1/set""#));
+        assert!(!after.contains("template-add") && !after.contains("template-remove"));
+        let set = page(&g, "/templates/1/set");
+        assert!(set.contains("template-set") && !set.contains(r#"<option value="12""#));
+        g.talents = talents::buy(&g.talents, &[1; 15], 0).unwrap();
+        let restored = page(&g, "/templates/1");
+        assert!(restored.contains("Power Strike · 15 stamina</strong>"));
+        assert!(restored.contains("template-add") && !restored.contains("Locked"));
+        assert!(page(&g, "/templates/1/1").contains(r#"value="12" selected>Power Strike"#));
+    }
+
+    #[test]
+    fn strict_routes_and_read_only_revision() {
+        let mut g = Game::create(NOW, "Rowan").unwrap();
+        apply(&mut g, Edit::New("First".to_string(), plain(0)));
+        apply(&mut g, Edit::New("Second".to_string(), plain(3)));
+        g.version = u32::MAX;
+        let v = camp::view(&g.hero, NOW).unwrap();
+        for path in ["/templates", "/templates/1", "/templates/2", "/templates/2/0", "/templates/2/set"] {
+            assert!(!page(&g, path).contains("<form"));
+        }
+        for path in ["/", "/templates/", "/templates/0", "/templates/01", "/templates/3",
+                     "/templates/1/", "/templates/1/1", "/templates/1/-1", "/templates/1/00",
+                     "/templates/1/set/", "/templates/1/0/x", "/templates/1?edit", "/templates/4294967297"] {
+            let mut out = String::new();
+            assert_eq!(render(&mut out, &g, &v, path, NOW), Err("NOT_FOUND"));
+            assert!(out.is_empty());
+        }
+    }
+}

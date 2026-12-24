@@ -1,0 +1,44 @@
+# How much of PocketRealm runs in Rattle?
+
+**You can start a character, play and resume a local campaign.** One native Rattle process serves the pages, applies the rules and writes the saves. The long-term goal includes the whole game, player accounts, shared world, multiplayer and operations. The original online game still uses TypeScript.
+
+[Play from source](README.md#build-and-launch) · [Original game inventory](../appmap/README.md) · [All 278 original HTTP handlers](../appmap/HANDLERS.md) · [Server entry point](app/src/main.rt)
+
+## What you can play
+
+Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. Anyone who can reach this local server can open any of them.
+
+There are playable features in **14 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+
+| Original area | What the local player can do | Evidence |
+|---|---|---|
+| `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
+| `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
+| `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
+| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) |
+| `skills` | Train combat and gathering skills, see XP and spend character points. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) |
+| `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
+| `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
+| `crafting` | Refine materials and brew potions with seven recipes. | [Workshop](workshop/results/REPORT.md) |
+| `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
+| `combat` | Spend turns on hunts and rooms, win loot or suffer defeat, then inspect the log. Fights use an automatic rotation. | [Encounters](wilds/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
+| `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |
+| `templates` | Save, edit, switch and preview ordered actions with eight kinds of conditions. | [Template editor](rotations/results/REPORT.md) |
+| `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
+| `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |
+
+## What still needs a player-facing implementation
+
+| Original areas | Outstanding work |
+|---|---|
+| `forge`, `vex` | The dedicated forge and Vex exchange. |
+| `achievements`, `quests` | Progress tracking and rewards across activities. |
+| `worldEvents`, `arena`, `casino` | Shared events and bosses, player battles and timed casino rounds. |
+| `guild`, `friends`, `mail`, `leaderboard` | Guilds and expeditions, social connections, mail and competitive rankings. |
+| `settings`, `admin` | Account controls and administration. |
+
+## Work beyond the screen list
+
+The game currently listens on loopback and holds a lock on a private save directory. It has no account authentication. Keep it local. The online version needs account ownership and sessions, shared durable state, atomic changes across players, real-time chat and notifications, background jobs, recovery after interruptions and operating tools. The [application map](../appmap/README.md#real-time-worker-and-job-boundaries) also tracks external services and pages outside the game switch.
+
+The [engine studies](../migration/README.md) test individual rules. The [application inventory](../appmap/appmap.json) counts original registrations. Neither number tracks how many complete player journeys work in Rattle. A local battle does not establish that a raid with several connected players will work. For each release, the linked reports distinguish the properties covered by formal proofs from those checked by playing, comparing recorded inputs and restarting the server.

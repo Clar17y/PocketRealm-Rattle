@@ -1,0 +1,39 @@
+from Prim.Native.Nat use ℕ, ◌-◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false
+
+abbrev pub limit : Bool → ℕ
+limit champion = cond champion 20 5
+
+-- Check ownership before protecting the active template.
+abbrev pub deletion : Bool → Bool → ℕ
+deletion found active = cond found (cond active 2 0) 1
+
+-- A missing definition takes priority over a missing unlock.
+abbrev pub admission : ℕ → Bool → ℕ
+admission id allowed = cond (ltb id 50) (cond allowed 0 2) 1
+
+-- Only resource conditions carry a pool and threshold. Only conditions
+-- 3 through 6 carry an effect name. Every condition has a second action.
+abbrev pub shape : ℕ → ℕ → ℕ → Bool → Bool → Bool
+shape kind pool threshold named present =
+    let clear = cond (eqb pool 0) (eqb threshold 0) false in
+    let blank = cond named false clear in
+    let resource = cond named false (cond (ltb pool 3) (ltb threshold 101) false) in
+    let effect = cond named clear false in
+    cond (eqb kind 0) (cond present false blank)
+        (cond present (cond (ltb kind 3) resource
+            (cond (ltb kind 7) effect (cond (ltb kind 9) blank false))) false)
+
+abbrev pub index : ℕ → ℕ → ℕ
+index round count = (round - 1) % count
+
+-- The action resolver distinguishes unavailable, ordinary and stamina potion.
+abbrev pub kind : ℕ → Bool → ℕ
+kind id unlocked = cond unlocked (cond (eqb id 7) 2 1) 0
+
+abbrev pub picked : ℕ → ℕ → ℕ → ℕ
+picked branch normal other = cond (eqb branch 0) normal (cond (eqb branch 1) other 3)
+
+abbrev pub alternate : ℕ → ℕ → ℕ → ℕ
+alternate branch normal other = cond (eqb branch 1) normal (cond (eqb branch 2) other 50)

@@ -115,6 +115,9 @@ fn selection(path: &str, text: &str) -> Outcome<(u32, Action)> {
 }
 
 pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
+    if let Some(op) = path.strip_prefix("/play/template-") {
+        return crate::template_form::parse(op, text);
+    }
     match path {
         "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" => selection(path, text),
         "/play/deposit" | "/play/withdraw" => {
