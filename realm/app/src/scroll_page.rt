@@ -72,7 +72,7 @@ fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
         return Ok(());
     };
     out.push_str(r#"<div class="scrolls">"#);
-    for id in [16,17] {
+    for id in crate::honors::PRESTIGE {
         let p = tokens::product(id).ok_or("INVALID_STATE")?;
         let title = badges::definition(badges::prestige_id(id)).ok_or("INVALID_STATE")?;
         let _ = write!(out, r#"<article class="panel"><small>One per character</small><h3>{}</h3><p>{} tokens</p>"#,
@@ -127,7 +127,7 @@ pub fn receipt(purchase: Purchase) -> String {
         TALENT => format!(r#"{} points refunded · No turns spent · <a href="/talents">Choose talents</a>"#, purchase.refunded),
         LUCK | PROTECTION => format!(r#"{} charge{} active · <a href="/forge">Choose an upgrade</a>"#,
             product.uses, if product.uses == 1 { "" } else { "s" }),
-        16 | 17 => r#"Title unlocked · <a href="/achievements">Choose a title</a>"#.to_string(),
+        id if crate::honors::PRESTIGE.contains(&id) => r#"Title unlocked · <a href="/achievements">Choose a title</a>"#.to_string(),
         _ => return "Purchase details unavailable".to_string(),
     };
     format!("Purchased {} · Spent {} tokens · {} · {}", escape_html(product.name),

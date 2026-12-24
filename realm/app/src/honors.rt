@@ -1,11 +1,11 @@
 //! The board owns gross quest earnings. Prestige ownership is permanent,
 //! so it also records an unambiguous lifetime debit for those two products.
-use crate::badge_events::{self, Counters};
+use crate::badge_events::{self, Counters, STORED};
 use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
 use badges::{Book, COUNT, NONE};
 use std::fmt::Write;
 
-use crate::badge_events::STORED;
+pub const PRESTIGE: [u32;2] = [16,17];
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
 
@@ -48,7 +48,7 @@ impl Record {
         let commands = as_u32(word()?)?;
         let mut book = badges::EMPTY;
         book.active = as_u32(word()?)?;
-        let mut counters = Counters { values:[0;badges::METRICS], seen:[0;107] };
+        let mut counters = Counters::empty();
         for i in STORED { counters.values[i] = word()?; }
         let masks = word()?;
         if masks > counters.seen.len() as u64 { return Err(BAD_SAVE); }
@@ -91,7 +91,7 @@ pub fn owned(record: &Record, product: u32) -> u64 {
 pub fn spent_before(g: &Game, until: u64) -> u32 {
     let Some(r) = &g.badges else { return 0 };
     let mut total = 0;
-    for id in [16,17] {
+    for id in PRESTIGE {
         let at = owned(r,id);
         if at != 0 && at < until {
             if let Some(p) = tokens::product(id) { total += p.cost; }
@@ -167,7 +167,7 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if !badges::valid_paid(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
     g.paid.validate(g, r.first, r.updated, &r.book)?;
     let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
-    for id in [16,17] {
+    for id in PRESTIGE {
         let at = owned(r,id);
         if at != 0 {
             let b = g.quests.as_ref().ok_or(BAD_SAVE)?;

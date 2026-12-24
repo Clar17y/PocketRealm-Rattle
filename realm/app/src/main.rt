@@ -75,7 +75,8 @@ struct Server {
 impl Server {
     fn submit(game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>,
         path: &str, form: &str, time: u64) -> Outcome<String> {
-        let name = snapshot.map(|(player, _)| player);
+        let name = game.origin.as_ref().map(|o| o.name.as_str());
+        if name.is_some() != snapshot.is_some() { return Err("INVALID_STATE"); }
         let (version, action) = api::form(path, characters::submitted(name, form)?)?;
         let target = match &action {
             Action::Talent(index) => page::talent_path(*index),
@@ -131,8 +132,8 @@ impl Server {
         let view = page::render(&next, target, time, Some(receipt))?;
         let body = characters::scoped(honors::notify(game, &next, view), name);
         if unchanged { return Ok(body); }
-        if let Some((player, previous)) = snapshot {
-            if !characters::commit(save, player, Some(previous), &bytes)? {
+        if let Some((key, previous)) = snapshot {
+            if !characters::commit(save, key, Some(previous), &bytes)? {
                 return Err("STALE_FORM");
             }
         } else if !save.commit(Some(&game.encode()), &bytes)? { return Err("SAVE_CONFLICT"); }
@@ -149,7 +150,7 @@ impl Server {
         if let Some(fields) = form { return Self::submit(game, save, prior, path, fields, time); }
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        page::render(game, path, time, None).map(|html| characters::scoped(html, prior.map(|(name, _)| name)))
+        page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
     fn status(code: &str) -> u16 {

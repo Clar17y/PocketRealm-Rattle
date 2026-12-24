@@ -51,7 +51,7 @@ EXPECTED = {
         output_sha256="563596c7639130a566f17be511769a2654f3089d67ad8620cc156ddfa6d6a1ff"),
     "arrival_compare": PREVIOUS["arrival_compare"],
     "friend_restart": dict(
-        players=3, gameChanges=2, socialChanges=17, races=1, conflicts=1, lostReplies=1, corruptions=29,
+        players=3, gameChanges=2, socialChanges=17, races=1, conflicts=1, lostReplies=1, corruptions=30, failedEnrollments=1,
         members_sha256="af2db0ea0d839d67f5bcd98016152ba6d342b55052f2d6ff80812b7351aee8ff",
         world_sha256="8c5c0eb4afa363ca7fb7a287f1b76a10580ecc4cafc88953a6a56662ae425a51"),
 }

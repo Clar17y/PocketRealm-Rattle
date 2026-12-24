@@ -92,10 +92,11 @@ pub fn check(b: &mut Book, values: &Values, mask: u64, now: u64) -> Vec<u32> {
     let mut added: Vec<u32> = Vec::new();
     if now == 0 { return added; }
     for id in 0..COUNT {
+        let i = id as usize;
+        if b.at[i] != 0 { continue; }
         if let Some(d) = definition(id) {
             if d.metric >= 55 { continue; }
             let subscribed = mask & (1u64 << d.metric) != 0;
-            let i = id as usize;
             if fresh(b.at[i], subscribed, values[d.metric as usize], d.threshold) {
                 b.at[i] = now;
                 added.push(id);
@@ -116,12 +117,17 @@ fn priority(at: u64, claimed: bool, reward: bool) -> u32
 }
 
 #[total]
+pub fn has_reward(d: &Definition) -> bool {
+    d.points != 0 || d.turns != 0 || d.item != 0
+}
+
+#[total]
 fn rank(b: &Book, id: u32) -> u32
     requires index { id < 155 }
     ensures bound { result ≤ 2 }
 {
     let reward = match definition(id) {
-        Some(d) => d.points != 0 || d.turns != 0 || d.item != 0,
+        Some(d) => has_reward(&d),
         None => false,
     };
     priority(b.at[id as usize], b.claimed[id as usize], reward)

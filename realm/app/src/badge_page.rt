@@ -66,7 +66,7 @@ struct Entry {
 impl Entry {
     fn priority(&self) -> u32 {
         if !self.owned { return 2; }
-        if !self.claimed && (self.d.points != 0 || self.d.turns != 0 || self.d.item != 0) { 0 } else { 1 }
+        if !self.claimed && badges::has_reward(&self.d) { 0 } else { 1 }
     }
 }
 
@@ -102,10 +102,11 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     if let Some(record) = &g.badges {
         let book = &record.book;
-        let earned = book.at.iter().filter(|&&at| at != 0).count();
+        let earned = entries.iter().filter(|e| e.owned).count();
+        let pending = entries.iter().filter(|e| e.priority() == 0).count();
         let _ = write!(out, r#"<div class="row"><b>{} / {} unlocked</b><span>{} unclaimed</span></div>
 <progress aria-label="Achievements unlocked" value="{}" max="{}"></progress>"#,
-            earned, badges::COUNT, badges::unclaimed(book), earned, badges::COUNT);
+            earned, badges::COUNT, pending, earned, badges::COUNT);
         titles(out, book, g.version, entries);
     } else {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>

@@ -90,15 +90,15 @@ def snapshot(save):
     return files
 
 
-def member(save, name):
-    return save.with_name(f"member-{name}.save")
+def member(save, name, names=NAMES):
+    return save.with_name(f"member-P{names.index(name)+1:02}.save")
 
 
 def records(save, group, strengths=None, names=NAMES):
     strengths = strengths or {}
     expected = {save: group}
     for name in names:
-        expected[member(save, name)] = campaign(name, strengths.get(name, 0))
+        expected[member(save, name, names)] = campaign(name, strengths.get(name, 0))
     require({p: entry[2] for p, entry in snapshot(save).items()} == expected, "complete save set")
 
 
@@ -505,6 +505,25 @@ def delivery(save, a, b, c):
     records(save, FINAL, STRENGTH)
 
 
+def failed_replacement(app):
+    with fixture() as save, server(app, save) as live:
+        client = live.login(A)
+        other = live.login(B)
+        file = member(save, A)
+        original = file.read_bytes()
+        file.write_bytes(b"invalid")
+        with guard(save):
+            expect(frame(live.port, "/join", dict(code=live.codes[A])), 503)
+            other.page(other.request("/"))
+        file.write_bytes(original)
+        with guard(save):
+            client.page(client.request("/"))
+            again = live.login(A)
+            expect(client.request("/"), 403)
+            again.page(again.request("/"))
+            other.page(other.request("/"))
+
+
 def restart(app):
     with fixture() as save:
         require(save.parent.stat().st_mode & 0o777 == 0o700, "private directory")
@@ -589,7 +608,7 @@ def storage(app, bad):
                     "preserve completed birth")
         with guard(save), server(app, save):
             records(save, world())
-        extra = member(save, "Extra")
+        extra = save.with_name("member-P04.save")
         extra.write_bytes(campaign("Extra"))
         refused(app, save)
         extra.unlink()
@@ -603,6 +622,10 @@ def storage(app, bad):
         save.write_bytes(good)
         with guard(save), server(app, save):
             records(save, good)
+        # With no names repeated at launch the member files still anchor
+        # numeric account slots. A swapped roster cannot transfer an edge.
+        save.write_bytes(world(3, (1, 1, 2, 2), (3, 2, 3, 1), names=(C, B, A)))
+        refused(app, save, ("party",))
         for raw in bad:
             save.write_bytes(raw)
             refused(app, save)
@@ -613,10 +636,11 @@ def run(binary, assets):
     bad = list(corruptions())
     require(len(bad) == len(set(bad)), "distinct damaged records")
     restart(app)
+    failed_replacement(app)
     storage(app, bad)
     games = b"".join(campaign(n, STRENGTH.get(n, 0)) for n in NAMES)
     return dict(players=len(NAMES), gameChanges=len(STRENGTH), socialChanges=17,
-                races=1, lostReplies=1, conflicts=1, corruptions=len(bad),
+                races=1, lostReplies=1, conflicts=1, corruptions=len(bad)+1, failedEnrollments=1,
                 world_sha256=sha256(FINAL).hexdigest(), members_sha256=sha256(games).hexdigest())
 
 
