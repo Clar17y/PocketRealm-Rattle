@@ -94,6 +94,14 @@ class Rewards(unittest.TestCase):
             with (patch.object(Path, "read_text", return_value="\n".join(damaged)),
                   self.assertRaisesRegex(ValueError, "coverage")):
                 check.observations(build)
+        with patch.object(check, "OUTINGS", "f"*64), self.assertRaisesRegex(ValueError, "outings record"):
+            check.observations(build)
+        read = check.read
+        for key in ("binary_sha256", "script_sha256"):
+            changed = lambda name, root: read(name, root) | ({key: "f"*64} if name == "outings" else {})
+            with (self.subTest(key=key), patch.object(check, "read", changed),
+                  self.assertRaisesRegex(ValueError, "outings record")):
+                check.observations(build)
 
 
 if __name__ == "__main__":

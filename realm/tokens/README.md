@@ -2,7 +2,7 @@
 
 [Launch the game](../README.md#build-and-launch) · [Earn tokens](../quests/README.md) · [Choose talents](../talents/README.md) · [Visit the Forge](../forge/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
 
-Open **Quests**, collect completed objectives and follow the link to the **Token shop**. Each character has a separate balance. The board and shop show what you can still spend. Check the effect and then confirm a purchase. A scroll takes effect immediately.
+Open **Quest board**, collect completed objectives and follow the link to the **Token shop**. Each character has a separate balance. The board and shop show what you can still spend. Check the effect and then confirm a purchase. A scroll takes effect immediately.
 
 | Scroll | Cost | Weekly limit | Effect |
 |---|---:|---:|---|
@@ -26,7 +26,7 @@ You can keep Luck and Protection active together. Finish the charges on a scroll
 
 If Protection saves a numbered target, the receipt takes you back to that exact copy in the Forge. A counted world drop stays in its original stack.
 
-A discounted upgrade that costs zero turns still uses the sacrifice and applicable charges. Check the quote before you confirm. The first shop release offers three of the original eighteen products. The other effects require separate work.
+A discounted upgrade that costs zero turns still uses the sacrifice and applicable charges. Check the quote before you confirm. With [achievement tracking](../badges/README.md), the shop also sells Questmaster for 500 tokens and Token Hoarder for 1,000 tokens. Each title can be bought once. Open Achievements to equip it. Five of the original eighteen products are available here.
 
 ## Saves and reproduction
 
