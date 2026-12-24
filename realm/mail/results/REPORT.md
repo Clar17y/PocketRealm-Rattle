@@ -69,3 +69,13 @@ Builds used shared cached inputs. Development, review and repair time are exclud
 | Server peak (KiB) | 8 | 3006.0 | 3012 | 3008.0 | 3012 |
 
 Each process sends twenty letters at 25 gold each. Four warmups leave sixteen measured cycles. In the first cycle the driver resends the same form and requires a refusal. It compares the member and mailbox files after every request, then restarts the game and checks them again. The local costs include serialized persistence. No distributed or internet latency was measured.
+
+## Checking the merged release
+
+Merging the Legendary family gear release changed three program inputs, `realm/app/src/badge_page.rt`, `realm/app/src/deliveries.rt` and `realm/app/src/page.rt`. The merged game built and passed its application tests. A cleanup pass then found that letters had their own copy of the calendar arithmetic already used by the API. They now share it. The pass also renamed one variable and tested one condition once instead of twice. This changed `realm/app/src/api.rt`, `realm/app/src/party.rt`, `realm/app/src/post.rt` and `realm/app/src/post_page.rt`. We built the [merged game](https://github.com/Clar17y/PocketRealm-Rattle/tree/8bcdbb3551b43e954de651db929d8bd81fc22b7f) again in a separate directory.
+
+That build took 207.70 seconds and reached 7,094,916 KiB. Most results were already up to date from the first merged build, so this is not the time of a clean build. The shared cache supplied 1 of its 17 steps. All 232 application tests passed, and the program matched its verification output with no outstanding axiom file.
+
+The packaged game then repeated all 44 campaign comparisons. Of the outputs, 43 matched their recorded files byte for byte. The other campaign, `arrival_compare`, passed every check, but it also hashes each page it opens and that digest changed. We compared its 263 responses from both programs. Only its 16 views of the catalog differed, because the family gear release corrected that page. The [receipt cases](../../tokens/results/protected.py) opened the exact copy, and the [inventory check](../../forge/results/inventory.py) still showed 4, 3, 2 and 0 pairs.
+
+The [release record](release.json) lists the changed files, the rebuilt program and every digest. The [checker](check.py) compares it with this report and the recorded campaigns. It does not check the digests of the rebuilt program and the changed files. We recorded those from the build. The first merged build and the comparison of responses are only in logs that we do not publish. We did not repeat the full verification or the timings. Those sections describe the program at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/17c8538a12adaad98b69814ea654eed641fe116d).

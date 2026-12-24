@@ -9,13 +9,14 @@ import mail_bench as bench
 from realm.arrival.results.check import LIBRARY
 from realm.field.results.check import read, require
 from realm.gifts.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
-from realm.results import recorded
+from realm.results import recorded, release
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
 
 PROBES = ("mail_replay",)
 GAMES = ("arrival_compare", "mail_restart", "mail_stress")
 SOURCE_COUNT = 809
+RELEASE = "d1fe155e697c2264611b00d2386eb6229e711987d8636f9d324bf3a535fd875a"
 ADDED = (
     *(f"realm/mail/{path}" for path in (*LIBRARY, "src/validate.rt", "probe/BUILD.bazel", "probe/src/main.rt")),
     "realm/app/src/post.rt", "realm/app/src/post_page.rt", "realm/app/src/post_store.rt",
@@ -118,8 +119,9 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    release.verify((HERE / "release.json").read_bytes(), RELEASE, build, report)
 
 
 if __name__ == "__main__":

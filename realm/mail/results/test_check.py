@@ -150,12 +150,17 @@ class Mail(unittest.TestCase):
 
     def test_report_coverage(self):
         lines = check.coverage_table()
-        with patch.object(Path, "read_text", return_value="\n".join(lines)):
-            check.observations(self.build)
         for damaged in (lines*2, lines[1:], lines[:-1], [*lines[:2], *reversed(lines[2:])]):
             with (patch.object(Path, "read_text", return_value="\n".join(damaged)),
                   self.assertRaisesRegex(ValueError, "coverage")):
                 check.observations(self.build)
+
+    def test_release_record(self):
+        # The Friends and Legendary family gear tests cover the rules shared by every release record.
+        build = check.read("build", check.HERE)
+        check.observations(build)
+        with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
+            check.observations(build)
 
 
 if __name__ == "__main__":
