@@ -11,11 +11,11 @@ Choose **Raise** under an attribute and select how many points to spend. Check t
 | Attribute | Effect in this build |
 |---|---|
 | Vitality | Each point adds five maximum HP and increases passive regeneration and healing per rest turn. A new rate also applies to time since the last HP update. |
-| Strength | Each point adds one melee attack and one accuracy. Your attack determines your base damage range. |
+| Strength | Each point adds one attack and one accuracy when using Melee. Your attack determines your base damage range. |
 | Evasion | Helps with avoidance and fleeing. Every ten points adds one speed for initiative rolls. Automatic room fights always start with the player phase. |
 | Luck | Can improve the rarity of equipment from hidden caches. Gathering and crafting read equipment luck separately. |
-| Dexterity | Affects ranged attacks. Your current melee attacks receive no benefit. |
-| Intelligence | Affects magic attacks. Your current melee attacks receive no benefit. |
+| Dexterity | Improves attack and accuracy with Ranged, including [Kessa’s bow](../styles/README.md). |
+| Intelligence | Improves attack and accuracy with Magic, including [Kessa’s staff](../styles/README.md). |
 
 Check **Combat & health** to see your current stats with working [gear](../outfit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. Training uses a separate fighter.
 

@@ -44,7 +44,9 @@ struct Server {
 }
 
 impl Server {
-    fn submit(game: &mut Game, save: &Store, name: Option<&str>, path: &str, form: &str, time: u64) -> Outcome<String> {
+    fn submit(game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>,
+        path: &str, form: &str, time: u64) -> Outcome<String> {
+        let name = snapshot.map(|(player, _)| player);
         let (version, action) = api::form(path, characters::submitted(name, form)?)?;
         let target = match &action {
             Action::Talent(index) => page::talent_path(*index),
@@ -80,12 +82,11 @@ impl Server {
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
         let body = characters::scoped(page::render(&next, target, time, Some(receipt))?, name);
         if unchanged { return Ok(body); }
-        let previous = game.encode();
-        if let Some(player) = name {
-            if !save.commit_character(player, Some(&previous), &bytes).map_err(|_| "CHARACTER_UNAVAILABLE")? {
+        if let Some((player, previous)) = snapshot {
+            if !save.commit_character(player, Some(previous), &bytes).map_err(|_| "CHARACTER_UNAVAILABLE")? {
                 return Err("STALE_FORM");
             }
-        } else if !save.commit(Some(&previous), &bytes)? { return Err("SAVE_CONFLICT"); }
+        } else if !save.commit(Some(&game.encode()), &bytes)? { return Err("SAVE_CONFLICT"); }
         *game = next;
         Ok(body)
     }
@@ -132,13 +133,13 @@ impl Server {
             let mut local;
             let game = if let Some(player) = name {
                 local = characters::open(&self.save, player, time);
-                local.as_mut().map_err(|e| *e)
-            } else { Ok(&mut self.game) };
+                local.as_mut().map(|(g, bytes)| (g, Some((player, bytes.as_slice())))).map_err(|e| *e)
+            } else { Ok((&mut self.game, None)) };
             match game {
                 Err(e) => Err(e),
-                Ok(g) if req.post => Self::submit(g, &self.save, name, path, &req.body, time),
-                Ok(g) if api_read => api::read(g, path, time),
-                Ok(g) => page::render(g, path, time, None).map(|body| characters::scoped(body,name)),
+                Ok((g, prior)) if req.post => Self::submit(g, &self.save, prior, path, &req.body, time),
+                Ok((g, _)) if api_read => api::read(g, path, time),
+                Ok((g, _)) => page::render(g, path, time, None).map(|body| characters::scoped(body,name)),
             }
         } else {
             self.asset(&req.target, stream);

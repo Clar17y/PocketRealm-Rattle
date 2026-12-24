@@ -1,0 +1,82 @@
+//! Each line carries six attributes followed by a spend or a level-one snapshot.
+//! Main hand is a template and working bit. Buckler is absent (0), working (1)
+//! or broken (2). The last three words are stored HP, elapsed ms and recovery.
+#![dialect(Rust)]
+
+use attributes::Stats;
+use std::io::{self, BufWriter, Write};
+
+fn snapshot(s: &Stats, main: u32, active: u32, shield: u32,
+    stored: u32, elapsed: u32, recovering: u32) -> Result<String, &'static str> {
+    if !attributes::valid_build(s) || s.vitality > 104 || (main != 0 && !styles::starter(main))
+        || active > 1 || (main == 0 && active != 0) || shield > 2
+        || stored > 1_000_000 || recovering > 1 {
+        return Err("INVALID_REQUEST");
+    }
+    // Compare the physical slots (including broken items) with the working
+    // templates retained by a fight. A broken main hand still selects a skill.
+    let mut slots = outfit::empty();
+    let mut worn = [0;12];
+    if main != 0 {
+        slots[0] = Some(outfit::Item { kind:main, rarity:1, working:active == 1, bonus:outfit::no_bonus() });
+        if active == 1 { worn[0] = main; }
+    }
+    if shield != 0 {
+        slots[1] = Some(outfit::Item { kind:arrival::BUCKLER, rarity:1, working:shield == 1, bonus:outfit::no_bonus() });
+        if shield == 1 { worn[1] = arrival::BUCKLER; }
+    }
+    let (gear, _) = outfit::loadout(&slots, false, 0)?;
+    let g = outfit::equipped(0, &worn)?;
+    if gear.attack != g.attack || gear.ranged_power != g.ranged_power || gear.magic_power != g.magic_power
+        || gear.accuracy != g.accuracy || gear.health != g.health || g.health > 32 {
+        return Err("INVALID_EQUIPMENT");
+    }
+    let hp = resources::read_at_level(0, s.vitality, g.health, stored, elapsed as u64, recovering);
+    if hp.maximum != outfit::maximum(s, 0, &worn) || hp.maximum == 0
+        || hp.maximum > 1_000_000 || hp.current > hp.maximum {
+        return Err("INVALID_MAXIMUM");
+    }
+    let pools = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        g.attack, g.ranged_power, g.magic_power, g.accuracy, g.health, hp.maximum, hp.current,
+        hp.passive.to_bits(), hp.per_turn.to_bits(), hp.recovery_cost, hp.exit_hp);
+    if recovering == 1 { return Ok(pools); }
+    let form = styles::snapshot(0, &worn, 1, 1, main)?;
+    let p = styles::prepare(s, hp.current, 1, 0, &worn, form, false)?;
+    let rest = resources::rest_at_level(0, s.vitality, hp.maximum, hp.current, 1);
+    Ok(format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        pools, rest.used, rest.credit.to_bits(), rest.restored.to_bits(),
+        p.skill, p.hp, p.cap, p.attack, p.accuracy, p.defence, p.magic_defence, p.dodge, p.evasion,
+        p.low, p.high, p.speed, p.magical, p.crit_chance.to_bits(), p.crit_damage.to_bits()))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 13];
+    let mut n = 0;
+    for word in line.split_whitespace() {
+        if n == x.len() { return Err("extra fields"); }
+        x[n] = word.parse().map_err(|_| "bad word")?;
+        n += 1;
+    }
+    let s = Stats { vitality:x[1], strength:x[2], dexterity:x[3],
+        intelligence:x[4], luck:x[5], evasion:x[6] };
+    match (x[0], n) {
+        (1, 10) => {
+            let (a, left) = attributes::allocate(&s, x[7], x[8], x[9])?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                a.vitality, a.strength, a.dexterity, a.intelligence, a.luck, a.evasion, left))
+        }
+        (2, 13) => snapshot(&s, x[7], x[8], x[9], x[10], x[11], x[12]),
+        _ => Err("unknown request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}
