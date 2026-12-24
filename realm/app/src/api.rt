@@ -172,6 +172,16 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Sell(a[1], a[2])))
         }
+        "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),
+        "/play/quest-claim" | "/play/quest-reroll" | "/play/quest-bonus" => {
+            let a = fields(text, &["rev", "quest"])?;
+            let action = match path {
+                "/play/quest-claim" => Action::QuestClaim(a[1]),
+                "/play/quest-reroll" => Action::QuestReroll(a[1]),
+                _ => Action::QuestBonus(a[1]),
+            };
+            Ok((a[0], action))
+        }
         "/play/forge-upgrade" | "/play/forge-reroll" => {
             let a = fields(text, &["rev", "item", "sacrifice"])?;
             Ok((a[0], Action::Forge(path == "/play/forge-reroll", a[1], a[2])))

@@ -435,6 +435,36 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .character select {font-size:1rem; max-width:100%}
 .character .loadout {margin-top:16px; scroll-margin-top:16px}
 .character .loadout p+.row {border-top:1px solid var(--edge); padding-top:16px; margin-top:16px}
+.quests {font-variant-numeric:tabular-nums}
+.quests .row {flex-wrap:wrap; gap:4px 12px}
+.quests h1 {margin:0}
+.quests h1 img {width:1em; margin-right:10px; vertical-align:middle; image-rendering:pixelated}
+.quests b,.quests h2 {color:#ffe3a1}
+.quests .profile b {font-size:1.1rem}
+.quests p {margin:6px 0 0; font-size:.92rem}
+.quests .profile form {margin-top:12px}
+.quests>.row:not(.panel) {margin:24px 0 12px}
+.quests>.row p {margin:0}
+.quests .dailies {display:grid; gap:12px}
+@media(min-width:1110px) {
+  .quests .dailies {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+.quests article,.quest-bonus {padding:16px; font-size:.93rem}
+.quests article {display:flex; flex-direction:column; min-width:0}
+.quests article:has(progress[value="0"]) strong {color:var(--muted)}
+.quests h3 {margin-top:8px}
+.quests article>p {margin-bottom:14px}
+.quests progress {width:100%; height:12px; margin:6px 0 4px; accent-color:var(--accent)}
+.quests article>a,.quests summary {padding:11px 0; width:fit-content; max-width:100%}
+.quests details {border-top:1px solid var(--edge); margin-top:auto}
+.quests summary {color:var(--muted); cursor:pointer}
+.quests summary:hover {color:var(--ink)}
+.quests details p {margin:0 0 10px}
+.quests button {max-width:100%; margin-right:0}
+.quests article>form {margin-top:10px}
+.quest-bonus {margin-top:12px; border-color:#896a37; background:linear-gradient(110deg,#362b1a,var(--panel))}
+.quest-bonus h3 {margin:0 0 4px}
+.quest-bonus strong {color:#cceda4}
 .talents {font-variant-numeric:tabular-nums}
 .talents .profile p {margin:8px 0; font-size:.92rem}
 .talents .abandon summary {padding-bottom:4px}
