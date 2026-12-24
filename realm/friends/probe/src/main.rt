@@ -1,0 +1,93 @@
+//! Stateful decimal TSV over synthetic local account numbers.
+#![dialect(Rust)]
+
+use friends::{Edge, apply, valid, visible};
+use std::io::{self, BufWriter, Write};
+
+struct World {
+    players: u32,
+    born: u64,
+    updated: u64,
+    revision: u32,
+    rows: Vec<Edge>,
+}
+
+enum Reply {
+    State(u32),
+    Visible(bool),
+}
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn time(raw: &str) -> Result<u64, &'static str> {
+    let now: u64 = raw.parse().map_err(|_| "CLOCK_RANGE")?;
+    if now < 946_684_800_000 || now >= 4_102_444_800_000 { return Err("CLOCK_RANGE"); }
+    Ok(now)
+}
+
+fn command(world: &mut World, line: &str) -> Result<Reply, &'static str> {
+    let (verb, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
+    let fields: Vec<_> = text.split('\t').collect();
+    if fields.iter().any(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("INVALID_FORM");
+    }
+    match (verb, fields.as_slice()) {
+        ("NEW", [count, clock]) => {
+            let players = word(count)?;
+            let now = time(clock)?;
+            if !valid(&[], players, 0, now, now) { return Err("INVALID_STATE"); }
+            *world = World { players, born: now, updated: now, revision: 0, rows: Vec::new() };
+            Ok(Reply::State(0))
+        }
+        _ if world.players == 0 => Err("INVALID_STATE"),
+        ("SHOW", [actor, target]) => {
+            let a = word(actor)?;
+            let b = word(target)?;
+            if a == 0 || b == 0 || a > world.players || b > world.players { return Err("NOT_FOUND"); }
+            Ok(Reply::Visible(visible(&world.rows, a, b)))
+        }
+        ("DO", [actor, op, arg, clock]) => {
+            let now = time(clock)?;
+            if now < world.updated { return Err("CLOCK_RANGE"); }
+            let next = world.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+            let mut rows = world.rows.clone();
+            let result = apply(&mut rows, world.players, word(actor)?, word(op)?, word(arg)?, next, now);
+            let id = match result {
+                Ok(id) => id,
+                Err(code) => {
+                    assert_eq!(rows, world.rows);
+                    return Err(code);
+                }
+            };
+            assert!(valid(&rows, world.players, next, world.born, now));
+            world.rows = rows;
+            world.revision = next;
+            world.updated = now;
+            Ok(Reply::State(id))
+        }
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut world = World { players: 0, born: 0, updated: 0, revision: 0, rows: Vec::new() };
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&mut world, &line?) {
+            Ok(Reply::State(id)) => {
+                write!(out, "OK\t{}\t{}\t{}", world.revision, id, world.rows.len())?;
+                for row in &world.rows {
+                    write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}", row.id, row.from, row.to,
+                        row.kind, row.created, row.accepted)?;
+                }
+                writeln!(out)?;
+            }
+            Ok(Reply::Visible(found)) => writeln!(out, "VISIBLE\t{}", found as u32)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

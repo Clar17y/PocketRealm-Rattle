@@ -239,6 +239,25 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "friends": (("capacity", "mine >= 50", "50 <= mine"), {
+        "allow-zero-account": ("enrolled", "id > 0", "id != 1", "exact"),
+        "exclude-final-account": ("enrolled", "id <= players", "id < players", "exact"),
+        "wrong-self-block": ("address", "if blocking { 9 }", "if blocking { 1 }", "returns-then-actor-target-clause-exact"),
+        "admit-friend-fifty-one": ("capacity", "mine >= 50", "mine > 50", "exact room first"),
+        "skip-recipient-cap": ("capacity", "other >= 50", "other > 50", "exact room"),
+        "skip-pending-cap": ("admission", "outgoing >= 20", "outgoing > 20", "exact free"),
+        "wrong-block-priority": ("admission", "BLOCKED { return 3", "BLOCKED { return 5", "returns-then-kind-eq3-clause-exact returns-then-kind-eq3-clause-blocked"),
+        "accept-own-request": ("authority", "PENDING && receiver", "PENDING && sender", "returns-then-op-eq2-clause-exact returns-then-op-eq2-clause-accept"),
+        "cancel-other-request": ("authority", "PENDING && (sender || receiver)", "PENDING", "returns-then-op-eq3-clause-exact"),
+        "unfriend-pending": ("authority", "ACCEPTED && (sender || receiver)", "PENDING && (sender || receiver)", "returns-then-op-eq4-clause-exact"),
+        "unblock-by-target": ("authority", "BLOCKED && sender", "BLOCKED && receiver", "exact unblock"),
+        "reverse-block": ("block_effect", "if forward { 1 }", "if !forward { 1 }", "preserve reuse"),
+        "allow-opposite-request": ("vacant", "|| !reverse", "|| reverse", "mutual"),
+        "wrong-recipient": ("accepted", "to: row.to", "to: row.from", "identity"),
+        "reset-request-date": ("accepted", "created: row.created", "created: now", "times"),
+        "change-request-id": ("fresh", "id: next", "id: actor", "identity"),
+        "auto-approve": ("fresh", "else { PENDING }", "else { ACCEPTED }", "request"),
+    }),
     "tokens": (("gate", "balance < cost", "cost > balance"), {
         "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
         "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
@@ -496,6 +515,10 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name == "admit-friend-fifty-one":
+                return goals, ["returns-clause-room"]
+            if name == "reverse-block":
+                return goals, ["returns-clause-preserve"]
             if name in ("miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
             if name == "award-incomplete":

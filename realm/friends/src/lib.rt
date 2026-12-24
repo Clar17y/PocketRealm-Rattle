@@ -1,0 +1,228 @@
+//! Shared relationship rows. The owner authenticates the actor, advances
+//! the global revision and clock, and publishes a private copy after saving.
+//! Numeric decisions are specified separately from the collection scans.
+
+mod ledger;
+pub use ledger::valid;
+
+#[cfg(test)]
+mod tests;
+
+pub const SEND: u32 = 1;
+pub const ACCEPT: u32 = 2;
+pub const DECLINE: u32 = 3;
+pub const REMOVE: u32 = 4;
+pub const BLOCK: u32 = 5;
+pub const UNBLOCK: u32 = 6;
+
+pub const PENDING: u32 = 1;
+pub const ACCEPTED: u32 = 2;
+pub const BLOCKED: u32 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub id: u32,
+    pub from: u32,
+    pub to: u32,
+    pub kind: u32,
+    pub created: u64,
+    pub accepted: u64,
+}
+
+#[total]
+fn enrolled(players: u32, id: u32) -> bool
+    ensures exact { result ≡ specs.enrolled players id }
+{
+    id > 0 && id <= players
+}
+
+/// Player identities have already been resolved to local account numbers.
+/// The services test identical IDs even before looking up either account.
+#[total]
+pub fn address(players: u32, actor: u32, target: u32, blocking: bool) -> u32
+    ensures exact { result ≡ specs.address players actor target blocking }
+    ensures present { result ≡ 0 → (0 < actor) × (actor ≤ players) × (0 < target) × (target ≤ players) }
+{
+    if actor == target { return if blocking { 9 } else { 1 }; }
+    if !enrolled(players, actor) || !enrolled(players, target) { return 2; }
+    0
+}
+
+#[total]
+pub fn capacity(mine: u32, other: u32) -> u32
+    ensures exact { result ≡ specs.capacity mine other }
+    ensures room { result ≡ 0 ↔ ((mine < 50) × (other < 50)) }
+    ensures first { 50 ≤ mine → result ≡ 7 }
+{
+    if mine >= 50 { 7 } else if other >= 50 { 8 } else { 0 }
+}
+
+/// Called after address resolution. Kind zero denotes an empty pair.
+#[total]
+pub fn admission(kind: u32, outgoing: u32, mine: u32, other: u32) -> u32
+    ensures exact { result ≡ specs.admission kind outgoing mine other }
+    ensures free { result ≡ 0 → (outgoing < 20) × (mine < 50) × (other < 50) }
+    ensures blocked { kind ≡ 3 → result ≡ 3 }
+{
+    if kind == BLOCKED { return 3; }
+    if kind == ACCEPTED { return 4; }
+    if kind == PENDING { return 5; }
+    if outgoing >= 20 { return 6; }
+    capacity(mine, other)
+}
+
+/// For an exact ID match, sender and receiver indicate the actor's role.
+#[total]
+pub fn authority(op: u32, kind: u32, sender: bool, receiver: bool) -> bool
+    ensures exact { result ≡ specs.authority op kind sender receiver }
+    ensures accept { (op ≡ 2) × (result ≡ true) → (kind ≡ 1) × (receiver ≡ true) }
+    ensures unblock { (op ≡ 6) × (result ≡ true) → (kind ≡ 3) × (sender ≡ true) }
+{
+    if op == ACCEPT { return kind == PENDING && receiver; }
+    if op == DECLINE { return kind == PENDING && (sender || receiver); }
+    if op == REMOVE { return kind == ACCEPTED && (sender || receiver); }
+    op == UNBLOCK && kind == BLOCKED && sender
+}
+
+/// For the same unordered pair, preserve the reverse block (0), reuse
+/// an existing forward block (1), or retire a friendship or request (2).
+#[total]
+pub fn block_effect(kind: u32, forward: bool) -> u32
+    ensures preserve { result ≡ 0 ↔ ((kind ≡ 3) × (forward ≡ false)) }
+    ensures reuse { result ≡ 1 ↔ ((kind ≡ 3) × (forward ≡ true)) }
+    ensures replace { kind < 3 → result ≡ 2 }
+{
+    if kind != BLOCKED { 2 } else if forward { 1 } else { 0 }
+}
+
+/// Friendships reserve both directions. Blocks reserve only their own.
+#[total]
+pub fn vacant(kind: u32, forward: bool, reverse: bool) -> bool
+    ensures unique { result ≡ true → forward ≡ false }
+    ensures block { kind ≡ 3 → (result ≡ true ↔ forward ≡ false) }
+    ensures mutual { kind < 3 → (result ≡ true ↔ ((forward ≡ false) × (reverse ≡ false))) }
+{
+    !forward && (kind == BLOCKED || !reverse)
+}
+
+#[total]
+pub fn accepted(row: Edge, now: u64) -> Edge
+    ensures identity { (result.id ≡ row.id) × (result.from ≡ row.from) × (result.to ≡ row.to) }
+    ensures times { (result.created ≡ row.created) × (result.accepted ≡ now) }
+    ensures status { result.kind ≡ 2 }
+{
+    Edge {
+        id: row.id, from: row.from, to: row.to,
+        kind: ACCEPTED, created: row.created, accepted: now,
+    }
+}
+
+#[total]
+fn fresh(next: u32, actor: u32, target: u32, blocking: bool, now: u64) -> Edge
+    ensures identity { (result.id ≡ next) × (result.from ≡ actor) × (result.to ≡ target) }
+    ensures times { (result.created ≡ now) × (result.accepted ≡ 0) }
+    ensures request { blocking ≡ false → result.kind ≡ 1 }
+    ensures block { blocking ≡ true → result.kind ≡ 3 }
+{
+    Edge {
+        id: next, from: actor, to: target, kind: if blocking { BLOCKED } else { PENDING },
+        created: now, accepted: 0,
+    }
+}
+
+#[total]
+fn check(code: u32) -> Result<(), &'static str> {
+    match code {
+        0 => Ok(()),
+        1 => Err("SELF_REQUEST"),
+        2 => Err("NOT_FOUND"),
+        3 => Err("BLOCKED"),
+        4 => Err("ALREADY_FRIENDS"),
+        5 => Err("ALREADY_PENDING"),
+        6 => Err("MAX_PENDING"),
+        7 => Err("MAX_FRIENDS"),
+        8 => Err("TARGET_MAX_FRIENDS"),
+        9 => Err("SELF_BLOCK"),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+/// Both accounts must have been found in the external roster.
+#[total]
+pub fn visible(rows: &[Edge], actor: u32, target: u32) -> bool {
+    if actor == target { return false; }
+    for row in rows {
+        if row.kind == BLOCKED && row.from == target && row.to == actor { return false; }
+    }
+    true
+}
+
+#[total]
+pub fn counts(rows: &[Edge], actor: u32) -> (u32, u32) {
+    let mut pending = 0u32;
+    let mut friends = 0u32;
+    for row in rows {
+        if row.kind == PENDING && row.from == actor {
+            pending = pending.saturating_add(1);
+        }
+        if row.kind == ACCEPTED && (row.from == actor || row.to == actor) {
+            friends = friends.saturating_add(1);
+        }
+    }
+    (pending, friends)
+}
+
+fn connect(
+    rows: &mut Vec<Edge>, actor: u32, target: u32, blocking: bool, next: u32, now: u64,
+) -> Result<u32, &'static str> {
+    let mut kind = 0;
+    let mut retire = 0;
+    for row in rows.iter() {
+        let forward = row.from == actor && row.to == target;
+        if forward || (row.from == target && row.to == actor) {
+            kind = row.kind;
+            if blocking {
+                let effect = block_effect(kind, forward);
+                if effect == 1 { return Ok(row.id); }
+                if effect == 2 { retire = row.id; }
+            }
+        }
+    }
+    if !blocking {
+        let (outgoing, mine) = counts(rows, actor);
+        check(admission(kind, outgoing, mine, counts(rows, target).1))?;
+    } else if retire != 0 {
+        rows.retain(|r| r.id != retire);
+    }
+    rows.push(fresh(next, actor, target, blocking, now));
+    Ok(next)
+}
+
+/// Apply one action to a valid ledger. The caller checks the next revision
+/// and monotone timestamp before entry. Refusals leave every row unchanged.
+pub fn apply(
+    rows: &mut Vec<Edge>, players: u32, actor: u32, op: u32, arg: u32, next: u32, now: u64,
+) -> Result<u32, &'static str> {
+    if op == SEND || op == BLOCK {
+        check(address(players, actor, arg, op == BLOCK))?;
+        return connect(rows, actor, arg, op == BLOCK, next, now);
+    }
+    if op != ACCEPT && op != DECLINE && op != REMOVE && op != UNBLOCK {
+        return Err("INVALID_FORM");
+    }
+    if !enrolled(players, actor) { return Err("NOT_FOUND"); }
+    for i in 0..rows.len() {
+        if i >= rows.len() { return Err("NOT_FOUND"); }
+        let row = rows[i];
+        if row.id != arg { continue; }
+        if !authority(op, row.kind, row.from == actor, row.to == actor) { return Err("NOT_FOUND"); }
+        if op == ACCEPT {
+            check(capacity(counts(rows, actor).1, counts(rows, row.from).1))?;
+            rows[i] = accepted(row, now);
+        } else {
+            rows.retain(|r| r.id != arg);
+        }
+        return Ok(arg);
+    }
+    Err("NOT_FOUND")
+}

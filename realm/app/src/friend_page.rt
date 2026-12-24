@@ -1,0 +1,339 @@
+//! Private party pages. Character and session scoping happen after rendering.
+use crate::circle::Circle;
+use crate::page::{self, escape_html, gear_form};
+use crate::state::Outcome;
+use friends::{ACCEPTED, BLOCKED, PENDING};
+use std::fmt::Write;
+
+pub fn login(message: &str) -> String {
+    let mut out = page::start("Join game", "/characters");
+    out.push_str(r#"<section class="panel party-join"><small>Private local game</small>
+<h1>Join game</h1><p>Ask the host for your one-use invitation. Keep it private.
+You’ll need a fresh invitation if you sign out or the game restarts.</p>"#);
+    if !message.is_empty() {
+        let _ = write!(out, r#"<p class="wear-alert" role="alert">{}</p>"#, escape_html(message));
+    }
+    out.push_str(r#"<form method="post" action="/join">
+<label>Invitation code<input type="password" name="code" required minlength="64" maxlength="64"
+pattern="[0-9a-f]{64}" autocomplete="one-time-code" aria-describedby="invite-help"></label>
+<p id="invite-help">Paste all 64 characters from the host.</p>
+<button>Join game</button></form></section>"#);
+    page::finish(&mut out);
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List { Friends, Incoming, Outgoing, Blocked }
+
+struct Contact<'a> {
+    player: u32,
+    name: &'a str,
+    relation: u32,
+    list: List,
+}
+
+fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<Contact<'a>>> {
+    let mut entries = Vec::new();
+    for row in &group.rows {
+        let sent = row.from == actor;
+        if !sent && row.to != actor { continue; }
+        let list = match row.kind {
+            ACCEPTED => List::Friends,
+            PENDING => if sent { List::Outgoing } else { List::Incoming },
+            BLOCKED if sent => List::Blocked,
+            BLOCKED => continue,
+            _ => return Err("INVALID_STATE"),
+        };
+        let player = if sent { row.to } else { row.from };
+        entries.push(Contact { player, name: group.name(player)?, relation: row.id, list });
+    }
+    // Even the order of requests and blocks must not disclose presence.
+    entries.sort_by_key(|c| {
+        let present = c.list == List::Friends && online[c.player as usize - 1];
+        (!present, c.name.to_ascii_lowercase())
+    });
+    Ok(entries)
+}
+
+fn confirm_block(out: &mut String, rev: u32, player: u32, name: &str) {
+    let _ = write!(out, r#"<details class="abandon"><summary aria-label="Block {}">Block</summary>
+<p>Block {}? This ends any friendship or request and prevents new requests in either direction.
+Unblocking won’t restore the friendship.</p>"#, escape_html(name), escape_html(name));
+    gear_form(out, rev, "/play/friend-block", "target", player, "Confirm block");
+    out.push_str("</details>");
+}
+
+fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
+    let rev = group.revision;
+    if rev == u32::MAX { return; }
+    match c.list {
+        List::Friends => {
+            let _ = write!(out, r#"<details class="abandon"><summary aria-label="Remove {}">Remove</summary>
+<p>Remove {} from your friends? You can send another request later.</p>"#,
+                escape_html(c.name), escape_html(c.name));
+            gear_form(out, rev, "/play/friend-remove", "target", c.relation, "Confirm removal");
+            out.push_str("</details>");
+        }
+        List::Incoming => {
+            if friends::capacity(mine, friends::counts(&group.rows, c.player).1) == 0 {
+                gear_form(out, rev, "/play/friend-accept", "target", c.relation, "Accept");
+            } else {
+                out.push_str("<p>Can’t accept while a friends list is full.</p>");
+            }
+            gear_form(out, rev, "/play/friend-decline", "target", c.relation, "Decline");
+        }
+        List::Outgoing => gear_form(out, rev, "/play/friend-decline", "target", c.relation, "Cancel"),
+        List::Blocked => {
+            gear_form(out, rev, "/play/friend-unblock", "target", c.relation, "Unblock");
+            return;
+        }
+    }
+    confirm_block(out, rev, c.player, c.name);
+}
+
+fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
+    entries: &[Contact<'_>], player: u32, counts: (u32, u32)) -> Outcome<()> {
+    if player == 0 || !friends::visible(&group.rows, actor, player) {
+        out.push_str("<p>No matching player.</p>");
+        return Ok(());
+    }
+    let name = group.name(player)?;
+    let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#,
+        escape_html(name), levels[player as usize - 1]);
+    if let Some(c) = entries.iter().find(|c| c.player == player) {
+        let state = match c.list {
+            List::Friends => "Already friends",
+            List::Incoming => "Incoming request",
+            List::Outgoing => "Request sent",
+            List::Blocked => "You blocked this player",
+        };
+        let _ = write!(out, r##"<a href="#relation-{}">{} ↓</a>"##, c.relation, state);
+    } else if group.revision < u32::MAX {
+        match friends::admission(0, counts.0, counts.1, friends::counts(&group.rows, player).1) {
+            0 => gear_form(out, group.revision, "/play/friend-send", "target", player, "Send request"),
+            6 => out.push_str("<p>You have 20 outgoing requests. Cancel one to send another.</p>"),
+            _ => out.push_str("<p>Can’t send a request while a friends list is full.</p>"),
+        }
+        confirm_block(out, group.revision, player, name);
+    }
+    out.push_str("</div>");
+    Ok(())
+}
+
+pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
+    search: Option<u32>, message: &str) -> Outcome<String> {
+    group.name(actor)?;
+    if levels.len() != group.members.len() || online.len() != group.members.len() {
+        return Err("INVALID_STATE");
+    }
+    let entries = contacts(group, actor, online)?;
+    let (pending, mine) = friends::counts(&group.rows, actor);
+    let mut out = page::start("Friends", "/friends");
+    let _ = write!(out, r#"<div class="friends-page">
+<div class="row tools"><h1>Friends</h1><span>Social revision {}</span><a href="/">Back to game</a></div>"#, group.revision);
+    if !message.is_empty() {
+        let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(message));
+    }
+    if group.revision == u32::MAX {
+        out.push_str("<p class=\"wear-alert\">Social revision limit reached. You can still search and view your lists, but changes are disabled.</p>");
+    }
+    let _ = write!(out, r#"<section class="panel friend-search"><h2>Find a player</h2>
+<p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
+<form method="post" action="/play/friend-search">
+<input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
+maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="search-help"></label>
+<button>Search</button></form>"#, group.revision);
+    if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
+    out.push_str("</section><div class=\"friend-links\">");
+
+    let lists = [
+        (List::Friends, "Friends", " / 50", "No friends yet. Search for a player to send a request."),
+        (List::Incoming, "Incoming", "", "No incoming requests."),
+        (List::Outgoing, "Outgoing", " / 20", "No outgoing requests."),
+        (List::Blocked, "Blocked", "", "You haven’t blocked anyone."),
+    ];
+    for (list, title, _, _) in lists {
+        let count = entries.iter().filter(|c| c.list == list).count();
+        let _ = write!(out, r##"<a href="#{}">{} ({})</a>"##, title, title, count);
+    }
+    out.push_str("</div>");
+    for (list, title, limit, empty) in lists {
+        let rows = entries.iter().filter(|c| c.list == list);
+        let count = rows.clone().count();
+        let _ = write!(out, r#"<section class="panel" id="{}"><h2>{} <span>{}{}</span></h2>"#, title, title, count, limit);
+        if count == 0 {
+            let _ = write!(out, "<p>{}</p>", empty);
+        } else if list == List::Blocked {
+            out.push_str("<p>Unblocking won’t restore a previous friendship or request.</p>");
+        }
+        for c in rows {
+            let i = c.player as usize - 1;
+            let _ = write!(out, r#"<article class="friend-row" id="relation-{}"><h3>{}"#, c.relation, escape_html(c.name));
+            if list != List::Blocked { let _ = write!(out, " <span>Level {}</span>", levels[i]); }
+            if list == List::Friends {
+                out.push_str(if online[i] { " <span class=\"online\">Online</span>" } else { " <span>Offline</span>" });
+            }
+            out.push_str("</h3>");
+            actions(&mut out, group, c, mine);
+            out.push_str("</article>");
+        }
+        out.push_str("</section>");
+    }
+    out.push_str("</div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Circle, login, render, ACCEPTED, BLOCKED, PENDING};
+    use friends::Edge;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn edge(id: u32, from: u32, to: u32, kind: u32) -> Edge {
+        Edge { id, from, to, kind, created: NOW, accepted: if kind == ACCEPTED { NOW } else { 0 } }
+    }
+
+    fn view(group: &Circle, actor: u32, search: Option<u32>) -> String {
+        let n = group.members.len();
+        render(group, actor, &vec![1; n], &vec![false; n], search, "").unwrap()
+    }
+
+    fn offers(html: &str, action: &str, rev: u32, target: u32, label: &str) -> bool {
+        html.contains(&format!(r#"<form method="post" action="/play/friend-{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}">
+<button>{}</button></form>"#, action, rev, target, label))
+    }
+
+    #[test]
+    fn invitation_is_the_only_public_form() {
+        let html = login("");
+        assert!(html.contains(r#"<form method="post" action="/join">"#));
+        assert_eq!(html.matches("<input").count(), 1);
+        assert!(html.contains(r#"type="password" name="code" required"#));
+        assert!(html.contains("<button>Join game</button>"));
+        for absent in ["<nav", "/characters", "/play/", "role=\"alert\"", "value="] {
+            assert!(!html.contains(absent));
+        }
+        assert!(login("<expired> & retry").contains(r#"role="alert">&lt;expired&gt; &amp; retry</p>"#));
+    }
+
+    #[test]
+    fn empty_lists_and_search_are_private_and_ready_for_scoping() {
+        let group = Circle::fixture(&["Ash", "Fir", "Oak"], 0, vec![]);
+        let html = view(&group, 1, None);
+        assert!(html.contains("<h1>Friends</h1>") && html.contains("Social revision 0"));
+        for label in ["Friends (0)", "Incoming (0)", "Outgoing (0)", "Blocked (0)"] {
+            assert!(html.contains(label));
+        }
+        for absent in ["Ash", "Fir", "Oak", "No matching player", "role=\"status\"", "/c/", "name=\"player\"", "name=\"csrf\""] {
+            assert!(!html.contains(absent));
+        }
+        assert!(html.contains(r#"<form method="post" action="/play/friend-search">
+<input type="hidden" name="rev" value="0"><label>Player name<input type="search" name="query" required"#));
+        assert_eq!(html.matches("<form").count(), 1);
+        let miss = view(&group, 1, Some(0));
+        assert!(miss.contains("No matching player") && miss == view(&group, 1, Some(1)));
+        let hit = view(&group, 1, Some(3));
+        assert!(hit.contains("Oak <span>Level 1") && !hit.contains("Fir") && !hit.contains("Offline"));
+        assert!(offers(&hit, "send", 0, 3, "Send request"));
+        assert!(offers(&hit, "block", 0, 3, "Confirm block"));
+        assert!(render(&group, 0, &[1; 3], &[false; 3], None, "").is_err());
+        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(3), "").is_err());
+        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(4), "").is_err());
+    }
+
+    #[test]
+    fn pending_roles_and_identity_follow_the_current_revision() {
+        let mut group = Circle::fixture(&["Ash", "Fir"], 10, vec![edge(10, 1, 2, PENDING)]);
+        let sender = view(&group, 1, Some(2));
+        let receiver = view(&group, 2, Some(1));
+        assert!(sender.contains("Request sent") && offers(&sender, "decline", 10, 10, "Cancel"));
+        assert!(!sender.contains("friend-accept"));
+        assert!(receiver.contains("Incoming request") && offers(&receiver, "decline", 10, 10, "Decline"));
+        assert!(offers(&receiver, "accept", 10, 10, "Accept"));
+        for html in [&sender, &receiver] {
+            assert!(!html.contains("friend-send") && !html.contains("friend-remove"));
+            assert!(!html.contains("Offline") && !html.contains("Online"));
+        }
+        for (rev, actor, op, target) in [(11, 2, friends::ACCEPT, 10), (12, 1, friends::REMOVE, 10),
+            (13, 2, friends::SEND, 1)] {
+            friends::apply(&mut group.rows, 2, actor, op, target, rev, NOW).unwrap();
+            group.revision = rev;
+            let html = view(&group, 1, Some(2));
+            assert!(!html.contains(&format!(r#"name="rev" value="{}""#, rev - 1)));
+            if rev == 11 {
+                assert!(html.contains("Already friends") && offers(&html, "remove", 11, 10, "Confirm removal"));
+            } else if rev == 12 {
+                assert!(offers(&html, "send", 12, 2, "Send request"));
+            } else {
+                assert!(offers(&html, "accept", 13, 13, "Accept"));
+                assert!(!html.contains(r#"name="target" value="10""#));
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_lists_hide_other_players_and_nonfriend_presence() {
+        let group = Circle::fixture(&["Ash", "Elm", "Yew", "Beech", "Maple", "Cedar", "Birch", "Pine"], 25, vec![
+            edge(10, 1, 2, ACCEPTED), edge(12, 3, 1, ACCEPTED), edge(14, 4, 1, PENDING),
+            edge(15, 5, 1, PENDING), edge(16, 1, 6, PENDING), edge(17, 7, 8, ACCEPTED),
+        ]);
+        let levels = [1, 2, 3, 4, 5, 6, 7, 8];
+        let show = |online: &[bool]| render(&group, 1, &levels, online, None, "Done <&>").unwrap();
+        let html = show(&[false, false, true, false, true, true, false, true]);
+        assert!(html == show(&[true, false, true, true, false, false, true, false]));
+        assert!(!html.contains("Birch") && !html.contains("Pine"));
+        assert!(html.contains(r#"role="status">Done &lt;&amp;&gt;</p>"#));
+        assert!(html.find("Yew").unwrap() < html.find("Elm").unwrap());
+        assert_eq!(html.matches(">Online<").count(), 1);
+        assert_eq!(html.matches(">Offline<").count(), 1);
+        assert!(html.contains("Beech <span>Level 4") && html.contains("Cedar <span>Level 6"));
+        assert!(offers(&html, "block", 25, 3, "Confirm block"));
+        assert!(offers(&html, "remove", 25, 12, "Confirm removal"));
+        assert_eq!(html.matches(r#"<details class="abandon"><summary"#).count(), 7);
+        assert!(html.contains(r#"aria-label="Remove Yew""#) && html.contains(r#"aria-label="Block Yew""#));
+    }
+
+    #[test]
+    fn only_the_callers_own_block_can_be_seen_or_undone() {
+        let mut group = Circle::fixture(&["Ash", "Fir"], 18, vec![edge(16, 1, 2, BLOCKED)]);
+        let own = view(&group, 1, None);
+        assert!(offers(&own, "unblock", 18, 16, "Unblock"));
+        assert!(!own.contains("Level ") && !own.contains("Offline"));
+        let hit = view(&group, 1, Some(2));
+        assert!(hit.contains("You blocked this player") && !hit.contains("friend-send") && !hit.contains("friend-block"));
+        let hidden = view(&group, 2, Some(1));
+        assert!(hidden == view(&group, 2, Some(0)) && !hidden.contains("Ash") && !hidden.contains("friend-unblock"));
+        group.rows.push(edge(18, 2, 1, BLOCKED));
+        assert!(own == view(&group, 1, None));
+        assert!(view(&group, 1, Some(2)) == view(&group, 1, Some(0)));
+        assert!(offers(&view(&group, 2, None), "unblock", 18, 18, "Unblock"));
+    }
+
+    #[test]
+    fn limits_keep_independent_actions_available() {
+        let names: Vec<String> = (1..=53).map(|i| format!("Test_{}", i)).collect();
+        let roster: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let mut group = Circle::fixture(&roster, 20, (2..=21).map(|i| edge(i - 1, 1, i, PENDING)).collect());
+        let html = view(&group, 1, Some(53));
+        assert!(!html.contains("friend-send") && html.contains("20 outgoing requests"));
+        assert!(offers(&html, "block", 20, 53, "Confirm block"));
+        group.revision = 120;
+        group.rows = (2..=51).map(|i| edge(i - 1, 1, i, ACCEPTED)).collect();
+        group.rows.push(edge(120, 52, 1, PENDING));
+        let full = view(&group, 1, Some(53));
+        assert!(!full.contains("friend-accept") && !full.contains("friend-send"));
+        assert!(offers(&full, "decline", 120, 120, "Decline"));
+        assert!(!view(&group, 53, Some(1)).contains("friend-send"));
+        group.rows[50] = edge(120, 1, 52, PENDING);
+        assert!(!view(&group, 52, None).contains("friend-accept"));
+        group.revision = u32::MAX;
+        let locked = view(&group, 1, Some(53));
+        assert!(locked.contains("Social revision 4294967295") && locked.contains("changes are disabled"));
+        assert!(locked.contains("friend-search") && locked.contains("Test_53"));
+        assert_eq!(locked.matches("<form").count(), 1);
+        assert!(!locked.contains("<details"));
+    }
+}

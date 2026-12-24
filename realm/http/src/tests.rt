@@ -3,7 +3,8 @@
 use std::io::{self, ErrorKind, Read};
 
 use super::{
-    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, Request, receive_from, reply_to,
+    CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, read_request,
+    receive_from, reply_party_to, reply_to,
 };
 
 struct ChunkedReader<'a> {
@@ -636,5 +637,169 @@ fn reply_emits_required_headers_statuses_and_rejects_unsafe_inputs() {
         let err = reply_to(&mut buf, 200, bad_ct, b"x").unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
         assert!(buf.is_empty());
+    }
+}
+
+const WORLD: &str = "0123456789abcdef0123456789abcdef";
+const SESSION: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn party(raw: &[u8]) -> Result<PartyRequest, u16> {
+    let mut reader = raw;
+    read_request(&mut reader, 8080, Some(WORLD))
+}
+
+fn get_with(headers: &str) -> String {
+    format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n{}\r\n", headers)
+}
+
+#[test]
+fn party_selects_only_the_exact_world_cookie() {
+    let other = format!(
+        "pr_session_00000000000000000000000000000000=1; PR_session_{}=2; pr_session_{}0=3",
+        WORLD, WORLD
+    );
+    let unrelated = format!("Cookie: {}\r\n", other);
+    for headers in ["", unrelated.as_str()] {
+        let raw = get_with(headers);
+        let got = party(raw.as_bytes()).unwrap();
+        assert!(got.session.is_none());
+        assert_eq!(got.request, parse(raw.as_bytes(), 8080).unwrap());
+    }
+
+    let get = get_with(&format!("Cookie: pr_session_{}={}\r\n", WORLD, SESSION));
+    let got = party(get.as_bytes()).unwrap();
+    assert_eq!(got.session.as_deref(), Some(SESSION));
+    assert_eq!(got.request, parse(get.as_bytes(), 8080).unwrap());
+
+    let raw = format!(
+        concat!(
+            "POST /submit HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n",
+            "Origin: http://127.0.0.1:8080\r\n",
+            "cOoKiE:\t{}; pr_session_{}={}; x=\"1==\"; y=\r\n",
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 3\r\n\r\na=1"
+        ),
+        other, WORLD, SESSION
+    );
+    let mut reader = ChunkedReader::with_interrupts(raw.as_bytes(), 3, 4);
+    let got = read_request(&mut reader, 8080, Some(WORLD)).unwrap();
+    assert_eq!(got.session.as_deref(), Some(SESSION));
+    assert_eq!(got.request, parse(raw.as_bytes(), 8080).unwrap());
+}
+
+#[test]
+fn party_rejects_ambiguous_headers_without_changing_solo() {
+    let pair = format!("pr_session_{}={}", WORLD, SESSION);
+    for headers in [
+        format!("Cookie: x=1\r\nCOOKIE: {}\r\n", pair),
+        format!("Cookie: {}; x=1; {}\r\n", pair, pair),
+        format!("Cookie: {}; pr_session_{}=1\r\n", pair, WORLD),
+        format!("Cookie: {}, x=1\r\n", pair),
+        format!("Cookie: x=1,{}\r\n", pair),
+        format!("Cookie: {}; broken\r\n", pair),
+        format!("Cookie: pr_session_{} ={}\r\n", WORLD, SESSION),
+        format!("Cookie: pr_session_{}=\"{}\"\r\n", WORLD, SESSION),
+        format!("Cookie: {}\r\naUtHoRiZaTiOn: 1\r\n", pair),
+        String::from("Authorization:\r\n"),
+        String::from("Cookie:\r\n"),
+    ] {
+        let raw = get_with(&headers);
+        assert_eq!(party(raw.as_bytes()).err(), Some(400));
+        assert!(parse(raw.as_bytes(), 8080).is_ok());
+    }
+}
+
+fn refused_reply(status: u16, world: &str, session: Option<&str>) {
+    let mut out = Vec::new();
+    let err = reply_party_to(&mut out, status, b"1", world, session).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    assert!(out.is_empty());
+}
+
+#[test]
+fn party_checks_world_and_session_on_both_boundaries() {
+    for world in [
+        String::new(),
+        String::from(&WORLD[..31]),
+        format!("{}0", WORLD),
+        format!("A{}", &WORLD[1..]),
+        format!("\r\nX: 1{}", &WORLD[6..]),
+    ] {
+        let raw = get_with("");
+        let mut reader = raw.as_bytes();
+        assert_eq!(read_request(&mut reader, 8080, Some(&world)).err(), Some(400));
+        refused_reply(200, &world, None);
+        refused_reply(200, &world, Some(SESSION));
+        refused_reply(200, &world, Some(""));
+    }
+    for value in [
+        String::from(&SESSION[..63]),
+        format!("{}0", SESSION),
+        format!("{}F", &SESSION[..63]),
+        format!("g{}", &SESSION[1..]),
+        format!("{} {}", &SESSION[..32], &SESSION[33..]),
+    ] {
+        let raw = get_with(&format!("Cookie: pr_session_{}={}\r\n", WORLD, value));
+        assert_eq!(party(raw.as_bytes()).err(), Some(400));
+        refused_reply(200, WORLD, Some(&value));
+    }
+    let empty = get_with(&format!("Cookie: pr_session_{}=\r\n", WORLD));
+    assert_eq!(party(empty.as_bytes()).err(), Some(400));
+    refused_reply(200, WORLD, Some(&format!("\r\nX: 1{}", &SESSION[6..])));
+    for status in [201, 403, 500] {
+        refused_reply(status, WORLD, Some(SESSION));
+        refused_reply(status, WORLD, Some(""));
+    }
+}
+
+#[test]
+fn party_cookie_does_not_relax_transport_checks() {
+    let head = format!(
+        "POST / HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nCookie: pr_session_{}={}\r\nContent-Type: application/json\r\n",
+        WORLD, SESSION
+    );
+    let origin = "Origin: http://127.0.0.1:8080\r\n";
+    for bad in ["", "Origin: http://127.0.0.1:8081\r\n"] {
+        let raw = format!("{}{}Content-Length: 2\r\n\r\n{{}}", head, bad);
+        assert_eq!(party(raw.as_bytes()).err(), Some(403));
+    }
+    for (tail, status) in [
+        ("Host: 127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", 400),
+        ("Content-Length: 0\r\ncontent-length: 0\r\n\r\n", 400),
+        ("Transfer-Encoding: identity\r\nContent-Length: 0\r\n\r\n", 400),
+        ("Content-Length: 4097\r\n\r\n", 413),
+        ("Content-Length: 2\r\n\r\n1", 400),
+        ("Content-Length: 0\r\n\r\n1", 400),
+    ] {
+        let raw = format!("{}{}{}", head, origin, tail);
+        assert_eq!(party(raw.as_bytes()).err(), Some(status));
+    }
+    let huge = get_with(&format!("Cookie: x={}\r\n", "1".repeat(MAX_HEADER_BYTES)));
+    assert_eq!(party(huge.as_bytes()).err(), Some(431));
+}
+
+#[test]
+fn party_replies_preserve_protections_and_scope_cookie_changes() {
+    for status in [200, 403, 405] {
+        let mut out = Vec::new();
+        let mut ordinary = Vec::new();
+        reply_party_to(&mut out, status, b"1", WORLD, None).unwrap();
+        reply_to(&mut ordinary, status, "text/html; charset=utf-8", b"1").unwrap();
+        assert_eq!(out, ordinary);
+    }
+    for (value, age) in [(SESSION, 3600), ("", 0)] {
+        let mut out = Vec::new();
+        reply_party_to(&mut out, 200, b"1", WORLD, Some(value)).unwrap();
+        let expected = format!(
+            concat!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n",
+                "Content-Length: 1\r\nCache-Control: no-store\r\n",
+                "X-Content-Type-Options: nosniff\r\nReferrer-Policy: same-origin\r\n",
+                "Content-Security-Policy: {}\r\n",
+                "Set-Cookie: pr_session_{}={}; Path=/w/{}/; HttpOnly; SameSite=Strict; Max-Age={}\r\n",
+                "Connection: close\r\n\r\n1"
+            ),
+            std::str::from_utf8(CSP_HEADER).unwrap(), WORLD, value, WORLD, age
+        );
+        assert_eq!(out, expected.as_bytes());
     }
 }

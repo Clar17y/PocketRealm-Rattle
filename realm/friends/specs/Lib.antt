@@ -1,0 +1,27 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+
+abbrev pub enrolled : ℕ → ℕ → Bool
+enrolled players id = cond (ltb id 1) false (cond (ltb players id) false true)
+
+abbrev pub address : ℕ → ℕ → ℕ → Bool → ℕ
+address players actor target blocking =
+    cond (eqb actor target) (cond blocking 9 1)
+    (cond (enrolled players actor) (cond (enrolled players target) 0 2) 2)
+
+-- At acceptance the receiver is the caller, so the sender is the other account.
+abbrev pub capacity : ℕ → ℕ → ℕ
+capacity mine other = cond (ltb mine 50) (cond (ltb other 50) 0 8) 7
+
+abbrev pub admission : ℕ → ℕ → ℕ → ℕ → ℕ
+admission kind outgoing mine other =
+    cond (eqb kind 3) 3 (cond (eqb kind 2) 4 (cond (eqb kind 1) 5
+        (cond (ltb outgoing 20) (capacity mine other) 6)))
+
+abbrev pub authority : ℕ → ℕ → Bool → Bool → Bool
+authority op kind sender receiver =
+    cond (eqb op 2) (cond (eqb kind 1) receiver false)
+    (cond (eqb op 3) (cond (eqb kind 1) (cond sender true receiver) false)
+    (cond (eqb op 4) (cond (eqb kind 2) (cond sender true receiver) false)
+    (cond (eqb op 6) (cond (eqb kind 3) sender false) false)))

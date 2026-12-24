@@ -1,0 +1,231 @@
+//! Separate from solo mode. The directory lock covers all member games.
+//! A relationship change replaces only the group record in realm.save.
+use crate::characters;
+use crate::state::{BAD_SAVE, Game, Outcome};
+use friends::Edge;
+use localsave::Store;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+
+const MAX_PLAYERS: usize = 64;
+const FIRST: u64 = 946_684_800_000;
+
+#[derive(Clone)]
+pub struct Circle {
+    pub members: Vec<String>,
+    pub rows: Vec<Edge>,
+    pub revision: u32,
+    created: u64,
+    updated: u64,
+}
+
+// The slot is the account identity shared by relationships. A campaign
+// stores its own name, independently checking the roster on every open.
+pub fn member_key(id: u32) -> String { format!("P{:02}", id) }
+
+fn roster(names: &[String]) -> bool {
+    (2..=MAX_PLAYERS).contains(&names.len()) && names.iter().enumerate().all(|(i, name)| {
+        localsave::valid_name(name) && !names[..i].iter().any(|other| name.eq_ignore_ascii_case(other))
+    })
+}
+
+fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Outcome<&'a [u8]> {
+    if bytes.len() < n { return Err(BAD_SAVE); }
+    let (head, rest) = bytes.split_at(n);
+    *bytes = rest;
+    Ok(head)
+}
+
+fn byte(bytes: &mut &[u8]) -> Outcome<u8> { Ok(take(bytes, 1)?[0]) }
+
+fn word(bytes: &mut &[u8]) -> Outcome<u32> {
+    Ok(u32::from_le_bytes(take(bytes, 4)?.try_into().map_err(|_| BAD_SAVE)?))
+}
+
+fn time(bytes: &mut &[u8]) -> Outcome<u64> {
+    Ok(u64::from_le_bytes(take(bytes, 8)?.try_into().map_err(|_| BAD_SAVE)?))
+}
+
+impl Circle {
+    #[cfg(test)]
+    pub fn fixture(names: &[&str], revision: u32, rows: Vec<Edge>) -> Self {
+        Self { members:names.iter().map(|s| s.to_string()).collect(), rows, revision, created:FIRST, updated:FIRST }
+    }
+
+    // At most 2 directional blocks (30 bytes) or 1 accepted relationship
+    // (23 bytes) per pair. The largest 64-player graph fits the 64 KiB cap.
+    pub fn encode(&self, preparing: bool) -> Vec<u8> {
+        let mut out = b"PRF1".to_vec();
+        out.push(preparing as u8);
+        out.extend_from_slice(&self.created.to_le_bytes());
+        out.extend_from_slice(&self.updated.to_le_bytes());
+        out.extend_from_slice(&self.revision.to_le_bytes());
+        out.push(self.members.len() as u8);
+        for name in &self.members {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+        }
+        out.extend_from_slice(&(self.rows.len() as u16).to_le_bytes());
+        for edge in &self.rows {
+            out.extend_from_slice(&edge.id.to_le_bytes());
+            out.extend_from_slice(&[edge.from as u8, edge.to as u8, edge.kind as u8]);
+            out.extend_from_slice(&edge.created.to_le_bytes());
+            if edge.kind == friends::ACCEPTED { out.extend_from_slice(&edge.accepted.to_le_bytes()); }
+        }
+        out
+    }
+
+    fn decode(raw: &[u8], now: u64) -> Outcome<(Self, bool)> {
+        let mut input = raw;
+        if raw.len() > localsave::MAX_PAYLOAD_LEN || take(&mut input, 4)? != b"PRF1" { return Err(BAD_SAVE); }
+        let pending = byte(&mut input)?;
+        let created = time(&mut input)?;
+        let updated = time(&mut input)?;
+        let revision = word(&mut input)?;
+        let count = byte(&mut input)? as usize;
+        if pending > 1 || !(2..=MAX_PLAYERS).contains(&count)
+            || created < FIRST || updated < created || updated > now
+            || (revision == 0 && created != updated) || (pending == 1 && revision != 0) {
+            return Err(BAD_SAVE);
+        }
+        let mut members = Vec::new();
+        for _ in 0..count {
+            let size = byte(&mut input)? as usize;
+            let name = std::str::from_utf8(take(&mut input, size)?).map_err(|_| BAD_SAVE)?;
+            members.push(name.to_string());
+        }
+        if !roster(&members) { return Err(BAD_SAVE); }
+        let n = u16::from_le_bytes(take(&mut input, 2)?.try_into().map_err(|_| BAD_SAVE)?) as usize;
+        if n > count * (count - 1) || n > input.len() / 15 { return Err(BAD_SAVE); }
+        let mut rows = Vec::new();
+        for _ in 0..n {
+            let id = word(&mut input)?;
+            let from = byte(&mut input)? as u32;
+            let to = byte(&mut input)? as u32;
+            let kind = byte(&mut input)? as u32;
+            let at = time(&mut input)?;
+            let accepted = if kind == friends::ACCEPTED { time(&mut input)? } else { 0 };
+            rows.push(Edge { id, from, to, kind, created:at, accepted });
+        }
+        if !input.is_empty() || !friends::valid(&rows, count as u32, revision, created, updated) {
+            return Err(BAD_SAVE);
+        }
+        Ok((Self { members, rows, revision, created, updated }, pending == 1))
+    }
+
+    pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<(Self, Vec<u32>)> {
+        let dir = fs::symlink_metadata(path).map_err(|_| "PRIVATE_DIRECTORY")?;
+        if !dir.is_dir() || dir.mode() & 0o077 != 0 { return Err("PRIVATE_DIRECTORY"); }
+        let (circle, preparing) = match store.read()? {
+            Some(raw) => {
+                let (group, pending) = Self::decode(&raw, now)?;
+                if !names.is_empty() && group.members != names { return Err("ROSTER_MISMATCH"); }
+                (group, pending)
+            }
+            None => {
+                if !roster(names) { return Err("INVALID_ROSTER"); }
+                if fs::read_dir(path).map_err(|_| "PRIVATE_DIRECTORY")?.next().is_some() {
+                    return Err("DIRECTORY_NOT_EMPTY");
+                }
+                let group = Self { members:names.to_vec(), rows:Vec::new(), revision:0, created:now, updated:now };
+                if !store.commit(None, &group.encode(true))? { return Err("SAVE_CONFLICT"); }
+                (group, true)
+            }
+        };
+        // Never repair an active world by regenerating missing progress.
+        // Only a pending birth can resume, and any existing member must
+        // still be byte-identical to that character's expected birth.
+        let present = store.characters()?;
+        let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
+        if present.iter().any(|key| !keys.contains(key)) { return Err("ROSTER_MISMATCH"); }
+        let mut missing = Vec::new();
+        let mut levels = Vec::new();
+        for (name, key) in circle.members.iter().zip(keys.iter()) {
+            if preparing {
+                let player = Game::create(circle.created, name)?;
+                levels.push(field::level(player.field.character_xp));
+                let start = player.encode();
+                match store.read_character(key)? {
+                    Some(bytes) if bytes == start => {}
+                    Some(_) => return Err("ROSTER_MISMATCH"),
+                    None => missing.push((key, start)),
+                }
+            } else {
+                let (g, _) = characters::open_as(store, key, name, now)?;
+                circle.check_birth(&g)?;
+                levels.push(field::level(g.field.character_xp));
+            }
+        }
+        if preparing {
+            for (key, raw) in missing {
+                if !characters::commit(store, key, None, &raw)? { return Err("SAVE_CONFLICT"); }
+            }
+            if !store.commit(Some(&circle.encode(true)), &circle.encode(false))? { return Err("SAVE_CONFLICT"); }
+        }
+        Ok((circle, levels))
+    }
+
+    pub fn check_birth(&self, game: &Game) -> Outcome<()> {
+        if game.origin.as_ref().map(|o| o.created) != Some(self.created) { return Err(BAD_SAVE); }
+        Ok(())
+    }
+
+    pub fn name(&self, id: u32) -> Outcome<&str> {
+        let index = id.checked_sub(1).ok_or("NOT_FOUND")? as usize;
+        self.members.get(index).map(|s| s.as_str()).ok_or("NOT_FOUND")
+    }
+
+    pub fn search(&self, actor: u32, query: &str) -> Option<u32> {
+        let needle = query.to_ascii_lowercase();
+        self.members.iter().enumerate().find_map(|(i, name)| {
+            let id = i as u32 + 1;
+            if name.to_ascii_lowercase().contains(needle.as_str()) && friends::visible(&self.rows, actor, id) {
+                Some(id)
+            } else { None }
+        })
+    }
+
+    pub fn change(&mut self, store: &Store, actor: u32, rev: u32, op: u32, arg: u32, now: u64) -> Outcome<u32> {
+        let (code, version) = revision::advance(self.revision, rev, 1);
+        if code == 1 { return Err("STALE_FORM"); }
+        if code != 0 { return Err("REVISION_LIMIT"); }
+        if now < self.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.clone();
+        next.updated = now;
+        next.revision = version;
+        let id = friends::apply(&mut next.rows, self.members.len() as u32, actor, op, arg, version, now)?;
+        let bytes = next.encode(false);
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        Self::decode(&bytes, now).map_err(|_| "INVALID_STATE")?;
+        if !store.commit(Some(&self.encode(false)), &bytes).map_err(|_| "SAVE_UNCONFIRMED")? {
+            return Err("SAVE_CONFLICT");
+        }
+        *self = next;
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn longest_names_and_every_directed_block_fit_one_snapshot() {
+        let mut g = Circle { members:Vec::new(), rows:Vec::new(), revision:0, created:FIRST, updated:FIRST };
+        for i in 1..=64 {
+            g.members.push(format!("Player_{:025}", i));
+            for j in 1..=64 {
+                if i == j { continue; }
+                g.revision += 1;
+                g.rows.push(Edge { id:g.revision, from:i, to:j, kind:friends::BLOCKED, created:FIRST, accepted:0 });
+            }
+        }
+        let bytes = g.encode(false);
+        assert_eq!(bytes.len(), 28 + 64 * 33 + 4032 * 15);
+        let (restored, preparing) = Circle::decode(&bytes, FIRST).unwrap();
+        assert!(!preparing);
+        assert_eq!(restored.encode(false), bytes);
+        assert!(Circle::decode(&bytes[..bytes.len()-1], FIRST).is_err());
+        assert!(Circle::decode(&g.encode(true), FIRST).is_err());
+    }
+}

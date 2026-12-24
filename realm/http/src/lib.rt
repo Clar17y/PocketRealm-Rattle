@@ -22,8 +22,18 @@ pub struct Request {
     pub body: String,
 }
 
+// Keep the session out of Request's Debug output.
+pub struct PartyRequest {
+    pub request: Request,
+    pub session: Option<String>,
+}
+
 pub fn receive(stream: &mut TcpStream, port: u16) -> Result<Request, u16> {
     receive_from(stream, port)
+}
+
+pub fn receive_party(stream: &mut TcpStream, port: u16, world: &str) -> Result<PartyRequest, u16> {
+    read_request(stream, port, Some(world))
 }
 
 pub fn reply(
@@ -37,6 +47,18 @@ pub fn reply(
     Ok(())
 }
 
+pub fn reply_party(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &[u8],
+    world: &str,
+    session: Option<&str>,
+) -> std::io::Result<()> {
+    reply_party_to(stream, status, body, world, session)?;
+    let _ = stream.shutdown(Shutdown::Write);
+    Ok(())
+}
+
 enum ParsedLength {
     Value(usize),
     Oversized,
@@ -45,6 +67,7 @@ enum ParsedLength {
 struct HeaderSet<'a> {
     host: Option<&'a [u8]>,
     origin: Option<&'a [u8]>,
+    cookie: Option<&'a [u8]>,
     content_type: Option<&'a [u8]>,
     content_length: Option<ParsedLength>,
     has_content_encoding: bool,
@@ -55,8 +78,21 @@ struct HeaderSet<'a> {
 }
 
 fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
+    Ok(read_request(reader, port, None)?.request)
+}
+
+fn read_request<R: Read>(
+    reader: &mut R,
+    port: u16,
+    world: Option<&str>,
+) -> Result<PartyRequest, u16> {
     if port == 0 {
         return Err(400);
+    }
+    if let Some(id) = world {
+        if !is_lower_hex(id.as_bytes(), 32) {
+            return Err(400);
+        }
     }
 
     let (buf, header_end) = read_header_block(reader)?;
@@ -67,6 +103,7 @@ fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
     let mut headers = HeaderSet {
         host: None,
         origin: None,
+        cookie: None,
         content_type: None,
         content_length: None,
         has_content_encoding: false,
@@ -83,12 +120,16 @@ fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
             return Err(431);
         }
         let (line, next) = next_crlf_line(remaining)?;
-        parse_header_line(line, &mut headers)?;
+        parse_header_line(line, &mut headers, world.is_some())?;
         rest = next;
     }
 
     validate_host(headers.host, port)?;
     validate_origin(headers.origin, port, post)?;
+    let session = match (world, headers.cookie) {
+        (Some(id), Some(value)) => parse_party_cookie(value, id)?,
+        _ => None,
+    };
 
     let leftover = &buf[header_end..];
     if !post {
@@ -99,10 +140,9 @@ fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
         if !leftover.is_empty() {
             return Err(400);
         }
-        return Ok(Request {
-            post: false,
-            target,
-            body: String::new(),
+        return Ok(PartyRequest {
+            request: Request { post, target, body: String::new() },
+            session,
         });
     }
 
@@ -129,10 +169,9 @@ fn receive_from<R: Read>(reader: &mut R, port: u16) -> Result<Request, u16> {
     read_exact_body(reader, &mut body_bytes, content_length)?;
 
     let body = String::from_utf8(body_bytes).map_err(|_| 400u16)?;
-    Ok(Request {
-        post: true,
-        target,
-        body,
+    Ok(PartyRequest {
+        request: Request { post, target, body },
+        session,
     })
 }
 
@@ -241,7 +280,11 @@ fn parse_request_line(line: &[u8]) -> Result<(bool, String), u16> {
     Ok((post, target))
 }
 
-fn parse_header_line<'a>(line: &'a [u8], headers: &mut HeaderSet<'a>) -> Result<(), u16> {
+fn parse_header_line<'a>(
+    line: &'a [u8],
+    headers: &mut HeaderSet<'a>,
+    party: bool,
+) -> Result<(), u16> {
     let colon = find_byte(line, b':').ok_or(400u16)?;
     let name = &line[..colon];
     let raw_value = &line[colon + 1..];
@@ -282,8 +325,13 @@ fn parse_header_line<'a>(line: &'a [u8], headers: &mut HeaderSet<'a>) -> Result<
             return Err(400);
         }
         headers.has_content_encoding = true;
+    } else if party && eq_ignore_ascii_case(name, b"cookie") {
+        if headers.cookie.is_some() {
+            return Err(400);
+        }
+        headers.cookie = Some(value);
     } else if eq_ignore_ascii_case(name, b"authorization") {
-        if headers.has_authorization {
+        if party || headers.has_authorization {
             return Err(400);
         }
         headers.has_authorization = true;
@@ -305,6 +353,42 @@ fn parse_header_line<'a>(line: &'a [u8], headers: &mut HeaderSet<'a>) -> Result<
     }
 
     Ok(())
+}
+
+fn is_lower_hex(bytes: &[u8], len: usize) -> bool {
+    bytes.len() == len && bytes.iter().all(|&b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn parse_party_cookie(value: &[u8], world: &str) -> Result<Option<String>, u16> {
+    let expected = format!("pr_session_{}", world);
+    let mut session = None;
+    for raw in value.split(|&b| b == b';') {
+        let pair = trim_ows(raw);
+        let eq = find_byte(pair, b'=').ok_or(400u16)?;
+        let name = &pair[..eq];
+        let mut token = &pair[eq + 1..];
+        if name.is_empty() || !is_valid_token(name) {
+            return Err(400);
+        }
+        if name == expected.as_bytes() {
+            if session.is_some() || !is_lower_hex(token, 64) {
+                return Err(400);
+            }
+            session = Some(String::from_utf8(token.to_vec()).map_err(|_| 400u16)?);
+            continue;
+        }
+
+        // Other cookies can be quoted or empty, but must not hide delimiters.
+        if token.len() >= 2 && token[0] == b'"' && token[token.len() - 1] == b'"' {
+            token = &token[1..token.len() - 1];
+        }
+        for &b in token {
+            if b < 0x21 || b > 0x7e || matches!(b, b'"' | b',' | b'\\' | b';') {
+                return Err(400);
+            }
+        }
+    }
+    Ok(session)
 }
 
 fn validate_host(host: Option<&[u8]>, port: u16) -> Result<(), u16> {
@@ -457,6 +541,38 @@ fn reply_to<W: Write>(
     content_type: &str,
     body: &[u8],
 ) -> io::Result<()> {
+    write_response(writer, status, content_type, body, None)
+}
+
+fn reply_party_to<W: Write>(
+    writer: &mut W,
+    status: u16,
+    body: &[u8],
+    world: &str,
+    session: Option<&str>,
+) -> io::Result<()> {
+    if !is_lower_hex(world.as_bytes(), 32) {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid world"));
+    }
+    let cookie = match session {
+        None => None,
+        Some(value) => {
+            if status != 200 || (!value.is_empty() && !is_lower_hex(value.as_bytes(), 64)) {
+                return Err(Error::new(ErrorKind::InvalidInput, "invalid session cookie"));
+            }
+            Some((world, value))
+        }
+    };
+    write_response(writer, status, "text/html; charset=utf-8", body, cookie)
+}
+
+fn write_response<W: Write>(
+    writer: &mut W,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    cookie: Option<(&str, &str)>,
+) -> io::Result<()> {
     let reason = status_reason(status)
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "unsupported status"))?;
     let safe_ct = safe_content_type(content_type)
@@ -480,6 +596,16 @@ fn reply_to<W: Write>(
     head.extend_from_slice(CSP_HEADER);
     if status == 405 {
         head.extend_from_slice(b"\r\nAllow: GET, POST");
+    }
+    if let Some((world, value)) = cookie {
+        head.extend_from_slice(b"\r\nSet-Cookie: pr_session_");
+        head.extend_from_slice(world.as_bytes());
+        head.push(b'=');
+        head.extend_from_slice(value.as_bytes());
+        head.extend_from_slice(b"; Path=/w/");
+        head.extend_from_slice(world.as_bytes());
+        head.extend_from_slice(b"/; HttpOnly; SameSite=Strict; Max-Age=");
+        push_usize(&mut head, if value.is_empty() { 0 } else { 3600 });
     }
     head.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
 

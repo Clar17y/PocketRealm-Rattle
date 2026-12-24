@@ -9,7 +9,7 @@ use camp::View;
 use inventory::Capacity;
 use std::fmt::Write;
 
-fn start(title: &str, tab: &str) -> String {
+pub fn start(title: &str, tab: &str) -> String {
     let mut out = format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{} · PocketRealm</title><link rel="stylesheet" href="/style.css">
@@ -29,7 +29,7 @@ fn start(title: &str, tab: &str) -> String {
     out
 }
 
-fn finish(out: &mut String) {
+pub fn finish(out: &mut String) {
     out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
 }
 
