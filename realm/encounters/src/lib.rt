@@ -1,5 +1,9 @@
 //! The caller checks clock order, form freshness and roster identity, and
 //! persists each accepted signup and its turn balance together.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.rolls.specs as R };
 
 #[cfg(test)]
 mod tests;
@@ -66,7 +70,7 @@ pub fn outcome(count: u32, defeated: bool, wiped: bool) -> u32
     if defeated { 3 } else { 1 }
 }
 
-/// Scaled maximum only. The caller rescales current HP using the old ratio.
+/// The maximum for this many fighters. The boss's current health follows by [`rescaled`].
 #[total]
 pub fn health(tier: u32, count: u32) -> u32
     requires size { (1 ≤ count) × (count ≤ 64) }
@@ -78,6 +82,23 @@ pub fn health(tier: u32, count: u32) -> u32
     if tier == 3 { return 600 * count; }
     if tier == 4 { return 1000 * count; }
     1500 * count
+}
+
+#[total]
+fn fp(n: u32) -> MaybeNan<f64>
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// Health after a change of maximum from `cap` to `scaled`. A boss with a sliver
+/// of health left can round down to zero. It then falls in the round that follows.
+#[total]
+pub fn rescaled(hp: u32, cap: u32, scaled: u32) -> u32
+    ensures exact { result ≡ specs.rescaled hp cap scaled }
+{
+    if cap == 0 { return scaled; }
+    FloatCast::cast((fp(scaled) * (fp(hp) / fp(cap))).round())
 }
 
 #[total]

@@ -57,7 +57,7 @@ const counts = {
   tauntSingle: 0, tauntMulti: 0, threatTie: 0, negativeThreatIn: 0, negativeThreatOut: 0,
   healAllyLowest: 0, healAllyTie: 0, healAllySolo: 0, negativeHealing: 0, minorHealFull: 0,
   stackedDefenceBuffs: 0, weakenMinDamage: 0, areaAttack: 0, arcaneStorm: 0,
-  bossHealBelowCap: 0, bossHealAtCap: 0,
+  bossHealBelowCap: 0, bossHealAtCap: 0, bossStartsBeaten: 0, bothSidesDown: 0,
   deadBeforeRound: 0, roundDeaths: 0, fullWipe: 0,
   poolAboveMax: 0, fractionalCondition: 0,
   condNoBuff: 0, condNoDebuff: 0, condHasBuff: 0, condHasDebuff: 0, condAnyDebuff: 0, condAnyMagicDot: 0,
@@ -454,12 +454,30 @@ for (const boss of [ALPHA, SPIRIT]) {
   }
 }
 
+// 13. A boss that rescaling left without health. The living still act, then it falls without a move.
+for (const boss of [ALPHA, SPIRIT]) {
+  for (const round of [1, 2, 3, 4]) {
+    const out = record({boss, hp: 0, cap: 600, round, members: [
+      member(wolfBlade, bruiser, capLvl, slots(22)), member(lichStaff, mage, capLvl, slots(36), {hp: 40, mana: 100}),
+      member(bare, starter, novice, slots(47)), member(bare, tank, novice, slots(0), {hp: 0, turn: 3}),
+    ]});
+    assert.deepEqual([out.bossDefeated, out.allPlayersDead, out.bossHp], [true, false, 0]);
+    assert.ok(out.draws > 0 && out.members[1].healing > 0 && out.members[2].threat === 500);
+    counts.bossStartsBeaten++;
+    const down = record({boss, hp: 0, cap: 600, round, members: [
+      member(bare, starter, novice, slots(0), {hp: 0}), member(sword, starter, novice, slots(1), {hp: 0}),
+    ]});
+    assert.deepEqual([down.bossDefeated, down.allPlayersDead, down.bossHp, down.draws], [true, true, 0, 0]);
+    counts.bothSidesDown++;
+  }
+}
+
 assert.equal(Math.random, random);
 assert.equal(executed.size, 50, 'Missing executed actions: ' +
   [...actions.keys()].filter(i => !executed.has(i)).join(','));
 for (const [key, count] of Object.entries(counts)) assert.ok(count > 0, 'Missing coverage for ' + key);
 
-// 13. Native refusal requests (sent in the same single probe process).
+// 14. Native refusal requests (sent in the same single probe process).
 const sample = resolve({boss: ALPHA, hp: 300, cap: 300, round: 1, seed: 1,
   members: [member(bare, starter, novice, slots(0))]}).request.split('\t');
 assert.deepEqual([sample.length, sample[29], sample[33], sample[34]], [41, '125', '1', '1']);
@@ -470,7 +488,7 @@ const refusalRequests = [
   [ALPHA, 300, 300, 1, 1, 0].join('\t'),
   [ALPHA, 300, 300, 1, 1, 65, ...Array(65).fill(memberTail).flat()].join('\t'),
   withField(0, 0), withField(0, 107),
-  withField(1, 0), withField(1, 301),
+  [ALPHA, 0, 0, 1, 1, 1, ...memberTail].join('\t'), withField(1, 301),
   withField(3, 0), withField(33, 0), withField(29, 1029),
   withField(30, poolBits(NaN)), withField(31, poolBits(NaN)),
   withField(30, poolBits(Infinity)), withField(31, poolBits(-Infinity)),
@@ -518,7 +536,7 @@ if (compared) {
   }));
 }
 
-// 14. Negative controls on compare().
+// 15. Negative controls on compare().
 const controlLines = [...answers, ...refusalRequests.map(() => 'ERR\trefused')];
 const controlOutput = controlLines.join('\n') + '\n';
 compare(controlOutput);

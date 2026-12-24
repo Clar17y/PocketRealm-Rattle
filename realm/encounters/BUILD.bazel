@@ -2,7 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "encounters",
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
 )
 
 rattle_test(

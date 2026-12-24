@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{deadline, due, health, outcome, registration, remaining, renew, scheduled, trophies};
+use super::{deadline, due, health, outcome, registration, remaining, renew, rescaled, scheduled, trophies};
 
 #[test]
 fn round_clock() {
@@ -99,5 +99,28 @@ fn scaled_maximum_clamps_both_tier_extremes() {
         assert_eq!(health(tier, 1), single);
         assert_eq!(health(tier, 8), eight);
         assert_eq!(health(tier, 64), full);
+    }
+}
+
+#[test]
+fn rescaling_keeps_the_share_and_can_round_a_boss_down_to_zero() {
+    for (hp, cap, scaled, expected) in [
+        (650, 650, 300, 300), (325, 650, 1200, 600), (1400, 1400, 38_400, 38_400),
+        (1, 1400, 38_400, 27), (0, 600, 38_400, 0), (0, 0, 600, 600),
+        // Four players left one health. A single player finds the boss beaten.
+        (1, 2400, 600, 0), (2, 2400, 600, 1),
+        // Exactly 27.5 and 61.5, but the quotient has already rounded down.
+        (55, 300, 150, 27), (574, 1400, 150, 61), (165, 300, 150, 83),
+    ] {
+        assert_eq!(rescaled(hp, cap, scaled), expected);
+    }
+    for cap in [650, 1400, 2400, 96_000] {
+        let mut before = 0;
+        for hp in 0..cap + 1 {
+            let now = rescaled(hp, cap, 600);
+            assert!(before <= now && now <= 600);
+            before = now;
+        }
+        assert_eq!(before, 600);
     }
 }

@@ -1,7 +1,7 @@
 //! One decimal TSV response per request, including malformed requests.
 #![dialect(Rust)]
 
-use encounters::{deadline, due, health, outcome, registration, remaining, renew, scheduled, trophies};
+use encounters::{deadline, due, health, outcome, registration, remaining, renew, rescaled, scheduled, trophies};
 use std::io::{self, BufRead, BufWriter, Write};
 
 fn word(raw: &str) -> Option<u32> {
@@ -61,6 +61,7 @@ fn command(line: &str) -> Option<String> {
             if count == 0 || count > 64 { return None; }
             health(word(tier)?, count).to_string()
         }
+        ("LEFT", [hp, cap, scaled]) => rescaled(word(hp)?, word(cap)?, word(scaled)?).to_string(),
         ("DROP", [won, contributed, draw]) => {
             let draw = word(draw)?;
             if draw > 2 { return None; }

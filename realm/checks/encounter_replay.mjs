@@ -71,6 +71,8 @@ const spec = {
     const per = tier < 2 ? 150 : tier === 2 ? 300 : tier === 3 ? 600 : tier === 4 ? 1000 : 1500;
     return per * count;
   },
+  // The original divides first, which decides some halves.
+  left: (hp, cap, scaled) => (cap === 0 ? scaled : Math.round(scaled * (hp / cap))),
   drop: (won, contributed, draw) => (won && contributed ? 2 + draw : 0),
 };
 
@@ -514,6 +516,8 @@ export async function corpus(game) {
     bothBossTrophiesVerified: 0,
     earlierContributorRewarded: 0,
     nonVictoryZeroTrophies: 0,
+    healthRoundedToZero: 0,
+    divisionOrderDecided: 0,
     nullAndEndedDueRefused: 0,
     leadingZeroCases: 0,
   };
@@ -958,12 +962,13 @@ export async function corpus(game) {
   }
 
   // -------------------------------------------------------------------------
-  // 7. HP: resolution.ts dynamic scaling by clamped tier and group size 1..64
+  // 7. HP and LEFT: resolution.ts scales the maximum by clamped tier and group
+  //    size 1..64, then rescales the health that is left
   // -------------------------------------------------------------------------
-  async function observeHpDirect(tier, count, mark) {
+  async function observeHealth(tier, count, hp, cap) {
     store.reset();
     store.seedEncounter({id: 'enc-h', status: 'in_progress', roundNumber: 0, nextRoundAt: BASE_EPOCH,
-      zoneTier: tier, baseHp: 650, currentHp: 325, maxHp: 650});
+      zoneTier: tier, baseHp: 650, currentHp: hp, maxHp: cap});
     for (let i = 1; i <= count; i++) store.state.participants.push(participantRow('enc-h', 'p' + i));
     let observedMaxHp = null, observedCurrentHp = null;
     f.engine.resolveBossRound = input => {
@@ -979,16 +984,45 @@ export async function corpus(game) {
     await withClock(BASE_EPOCH, () => f.resolution.resolveBossRound('enc-h', null));
     const expected = spec.hp(tier, count);
     assert.equal(observedMaxHp, expected);
-    assert.equal(observedCurrentHp, Math.round(expected * (325 / 650)));
-    add('direct', `HP\t${tier}\t${count}`, String(observedMaxHp), mark);
+    assert.equal(observedCurrentHp, spec.left(hp, cap, expected));
+    return [observedMaxHp, observedCurrentHp];
   }
 
   for (const tier of [0, 1, 2, 3, 4, 5, 6, 100, max32]) {
     for (const count of [1, 8, 64]) {
       const mark = tier === 0 && count === 1 ? 'hpClampLow' : tier === max32 && count === 64 ? 'hpClampHigh' : undefined;
-      await observeHpDirect(tier, count, mark);
+      const [maximum] = await observeHealth(tier, count, 325, 650);
+      add('direct', `HP\t${tier}\t${count}`, String(maximum), mark);
     }
   }
+
+  async function observeLeft(tier, count, hp, cap, mark) {
+    const [maximum, left] = await observeHealth(tier, count, hp, cap);
+    if (hp > 0 && left === 0) serviceChecks.healthRoundedToZero++;
+    if (cap > 0 && left !== Math.round(maximum * hp / cap)) serviceChecks.divisionOrderDecided++;
+    add('direct', `LEFT\t${hp}\t${cap}\t${maximum}`, String(left), mark);
+  }
+
+  // Alpha Wolf first fights in a tier 2 or 3 zone, Ancient Spirit in tier 3. Later
+  // rounds start from the maximum of the round before.
+  for (const [tier, bases] of [[2, [650]], [3, [650, 1400]]]) {
+    for (const cap of [...bases, spec.hp(tier, 1), spec.hp(tier, 4), spec.hp(tier, 64)]) {
+      for (const count of [1, 3, 64]) {
+        for (const hp of [0, 1, 2, cap >> 1, cap - 1, cap]) {
+          const mark = tier === 3 && cap === 2400 && count === 1 && hp === 1 ? 'leftNothing' : undefined;
+          await observeLeft(tier, count, hp, cap, mark);
+        }
+      }
+    }
+  }
+  // Multiplying first would give one more in each of these.
+  for (const [tier, count, hp, cap] of [[1, 1, 55, 300], [2, 1, 55, 600], [2, 3, 41, 600],
+    [3, 1, 55, 1200], [3, 5, 46, 2400], [4, 3, 9, 2000], [5, 1, 203, 1400]]) {
+    await observeLeft(tier, count, hp, cap, tier === 2 && count === 1 ? 'leftOrder' : undefined);
+  }
+  assert.ok(serviceChecks.divisionOrderDecided >= 7 && serviceChecks.healthRoundedToZero > 0);
+  await observeLeft(2, 2, 0, 0, 'leftUnset');
+  await observeLeft(2, 2, 650, 0);
 
   // -------------------------------------------------------------------------
   // 8. DROP: bossLootService.ts distributeBossLoot + resolution.ts non-victory
@@ -1068,7 +1102,7 @@ export async function corpus(game) {
   }
 
   // -------------------------------------------------------------------------
-  // 9. Valid ASCII leading zeros across all 8 verbs
+  // 9. Valid ASCII leading zeros across all 9 verbs
   // -------------------------------------------------------------------------
   const leadingZeros = [
     ['TIME\t0000\t01', String(spec.time(0n, true))],
@@ -1079,6 +1113,7 @@ export async function corpus(game) {
     ['AUTO\t01\t01\t01\t000200', spec.auto(true, true, true, 200).join('\t')],
     ['END\t0001\t00\t00', String(spec.end(1, false, false))],
     ['HP\t00002\t0008', String(spec.hp(2, 8))],
+    ['LEFT\t0325\t00650\t01200', String(spec.left(325, 650, 1200))],
     ['DROP\t01\t01\t02', String(spec.drop(true, true, 2))],
   ];
   for (const [cmd, out] of leadingZeros) {
@@ -1103,14 +1138,14 @@ export async function corpus(game) {
     [' TIME\t0\t0'],
     // Missing arguments (truncated)
     ['TIME'], ['TIME\t0'], ['DUE\t1\t0'], ['SPAWN\t0\t0\t0'],
-    ['JOIN\t1\t0\t0\t0'], ['AUTO\t1\t1\t1'], ['END\t1\t0'], ['HP\t1'], ['DROP\t1\t1'],
+    ['JOIN\t1\t0\t0\t0'], ['AUTO\t1\t1\t1'], ['END\t1\t0'], ['HP\t1'], ['LEFT\t1\t1'], ['DROP\t1\t1'],
     // Extra tokens / trailing tab / empty middle token
     ['TIME\t0\t0\t0'], ['TIME\t0\t0\t'], ['TIME\t\t0'],
     ['DUE\t1\t0\t0\t0'], ['SPAWN\t0\t0\t0\t0\t0'], ['JOIN\t1\t0\t0\t0\t200\t0'],
-    ['AUTO\t1\t1\t1\t200\t0'], ['END\t1\t0\t0\t0'], ['HP\t1\t1\t1'], ['HP\t1\t'], ['DROP\t1\t1\t0\t0'],
+    ['AUTO\t1\t1\t1\t200\t0'], ['END\t1\t0\t0\t0'], ['HP\t1\t1\t1'], ['HP\t1\t'], ['LEFT\t1\t1\t1\t1'], ['DROP\t1\t1\t0\t0'],
     // Signed numbers
     ['TIME\t-1\t0'], ['TIME\t+1\t0'], ['DUE\t1\t-0\t0'], ['SPAWN\t0\t+0\t0\t0'],
-    ['JOIN\t1\t0\t0\t0\t-200'], ['AUTO\t1\t1\t1\t+200'], ['END\t-1\t0\t0'], ['HP\t-1\t1'], ['DROP\t1\t1\t-0'],
+    ['JOIN\t1\t0\t0\t0\t-200'], ['AUTO\t1\t1\t1\t+200'], ['END\t-1\t0\t0'], ['HP\t-1\t1'], ['LEFT\t-0\t1\t1'], ['DROP\t1\t1\t-0'],
     // Invalid booleans
     ['TIME\t0\t2'], ['TIME\t0\ttrue'], ['DUE\t2\t0\t0'],
     ['SPAWN\t2\t0\t0\t0'], ['SPAWN\t0\t0\t2\t0'],
@@ -1127,7 +1162,8 @@ export async function corpus(game) {
     [`SPAWN\t0\t${max64 + 1n}\t0\t0`], [`SPAWN\t0\t43200000\t1\t${max64 + 1n}`], [`SPAWN\t0\t43200000\t0\t${max64 + 1n}`],
     [`JOIN\t1\t0\t0\t0\t${max32 + 1}`], [`JOIN\t0\t0\t0\t0\t${max32 + 1}`],
     [`AUTO\t1\t1\t1\t${max32 + 1}`], [`AUTO\t0\t0\t0\t${max32 + 1}`],
-    [`END\t${max32 + 1}\t0\t0`], [`HP\t${max32 + 1}\t1`], [`HP\t1\t${max32 + 1}`], [`DROP\t1\t1\t${max32 + 1}`],
+    [`END\t${max32 + 1}\t0\t0`], [`HP\t${max32 + 1}\t1`], [`HP\t1\t${max32 + 1}`],
+    [`LEFT\t${max32 + 1}\t1\t1`], [`LEFT\t1\t${max32 + 1}\t1`], [`LEFT\t1\t1\t${max32 + 1}`], [`DROP\t1\t1\t${max32 + 1}`],
     // Malformed numbers (hex, underscore, decimal, whitespace, alpha, non-ASCII digit)
     ['TIME\t0x10\t0'], ['TIME\t1_000\t0'], ['TIME\t1.0\t0'],
     ['TIME\t 1\t0'], ['TIME\t1 \t0'], ['TIME\t1a\t0'], ['TIME\t\u0660\t0'],
@@ -1187,6 +1223,9 @@ function controls(inputs, outputs, expected, marks) {
   change('endWipePrecedence', marks.endWipePrecedence, '3');
   change('hpClampLow', marks.hpClampLow, '0');
   change('hpClampHigh', marks.hpClampHigh, '64000');
+  change('leftNothingSurvives', marks.leftNothing, '1');
+  change('leftMultipliedFirst', marks.leftOrder, '28');
+  change('leftWithoutMaximum', marks.leftUnset, '0');
   change('dropNoContribution', marks.dropNoContrib, '2');
   change('dropWrongDraw', marks.dropMax, '3');
   change('invalidAccepted', marks.invalidVerb, '0');
@@ -1215,8 +1254,8 @@ async function replay() {
   const negativeControls = controls(inputs, outputs, expected, marks);
   const hashes = {source_sha256, input_sha256: hash(requests), output_sha256: hash(expected)};
   // Freeze both streams before invoking any independent probe.
-  assert.equal(hashes.input_sha256, '44b2b12c497795c14876c1903f4326ef722c1282001c6fb9909255099ecf9b29');
-  assert.equal(hashes.output_sha256, '45b34cd7cb521fbf7d94f37b7d59dc5261d399cef87bafb5d9033a041ca8bab4');
+  assert.equal(hashes.input_sha256, '7eb85644c439acb020ae418426f03a3d9afc76cd3663e8262c5ba0542d079257');
+  assert.equal(hashes.output_sha256, '222393f25ae511ae422b85a23c7ce95afdda7e614755aa6024309732407f4759');
 
   if (positionals.length) {
     const result = spawnSync(positionals[0], [], {

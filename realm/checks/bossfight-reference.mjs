@@ -118,7 +118,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/', impo
     assert.ok(bosses.has(boss), 'unknown boss ' + boss);
     assert.ok(isInt(cap) && cap >= 1);
     const bossHp = hp ?? cap;
-    assert.ok(isInt(bossHp) && bossHp >= 1 && bossHp <= cap);
+    // Rescaling can leave a boss without health before the round begins.
+    assert.ok(isInt(bossHp) && bossHp >= 0 && bossHp <= cap);
     assert.ok(isInt(round) && round >= 1);
     assert.ok(seed === (seed >>> 0));
     assert.ok(Array.isArray(members) && members.length >= 1 && members.length <= 64);

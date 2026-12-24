@@ -282,7 +282,8 @@ fn fortified(action: u32) -> u32 {
 pub fn resolve(boss: &Boss, party: &[Member], seed: u32) -> Result<Round, &'static str> {
     if boss.mob != ALPHA_WOLF && boss.mob != ANCIENT_SPIRIT { return Err("unknown boss"); }
     let foe = roster::mob(boss.mob).ok_or("unknown boss")?;
-    if boss.hp == 0 || boss.hp > boss.cap || boss.round == 0 { return Err("invalid boss"); }
+    // Rescaling can leave no health. The party still acts, and the boss falls without a move.
+    if boss.cap == 0 || boss.hp > boss.cap || boss.round == 0 { return Err("invalid boss"); }
     if party.len() == 0 || party.len() > ROSTER { return Err("invalid party size"); }
     let mut turns: Vec<Turn> = Vec::new();
     let mut hps: Vec<u32> = Vec::new();
