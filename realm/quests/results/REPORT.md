@@ -66,3 +66,9 @@ Builds used an existing compiler and a shared action cache. Other builds could r
 Each Linux run used eight processes on CPUs 14 and 15. Each process opened twenty separate boards, took forty trips and collected twenty rewards worth 68 tokens in total. Four warmup characters left sixteen timed cycles per process. An untimed restart reopened all twenty saves. Process elapsed time includes checks between requests. The server peak is the process high-water mark.
 
 The median local claim took 3.3620 ms and 3.4461 ms in the two runs. Opening a board wrote a file and took a similar time. Looking at the unstarted board took 0.3538 ms and 0.3624 ms. The comparison concerns loopback HTTP and local storage. It does not predict online database latency or separate the effect of verification from native compilation.
+
+## Checking the release after review
+
+The preceding Forge release corrected a duplicate listing for transformed starter-region drops. The measured game included both the grouped count and the individual entry. This release includes the [inventory correction](../../forge/results/REPORT.md#checking-the-release-after-review).
+
+The [release record](release.json) identifies the three changed source files and the rebuilt program. The [four-page inventory check](../../forge/results/inventory.py) now reads 4, 3, 2 and 0. All 181 application tests passed. The 7 affected campaign comparisons matched their earlier recordings byte for byte. The rebuild took 632.66 seconds and reached 5,809,848 KiB. The saved timings and full verification above belong to the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/3f8203f7200f26589bec9fa050de2130e1ac9115). The repeated checks used the rebuilt program. No new timing claim is made for the display change.
