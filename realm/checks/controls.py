@@ -239,6 +239,20 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "arrival": (("budget", "level > 100", "100 < level"), {
+        "store-only-cap": ("first_day", "stored_turns:86_400", "stored_turns:64_800", "bank"),
+        "preheal-buckler": ("first_day", "hp:100", "hp:104", "vitality"),
+        "fill-first-mana": ("first_day", "mana:50", "mana:53", "pools"),
+        "auto-spend-points": ("first_day", "attributes:5", "attributes:0", "points"),
+        "start-in-town": ("first_day", "current:1", "current:0", "zone"),
+        "grant-weapon-wear": ("first_day", "durability:40", "durability:70", "buckler"),
+        "empty-deposit": ("first_day", "allocation:6", "allocation:0", "capacity"),
+        "extra-attribute": ("budget", "level + 4", "level + 5", "valid bound"),
+        "repeat-tutorial-step": ("tutorial", "current + 1", "current", "exact"),
+        "unskip-tutorial": ("tutorial", "current >= FINISHED", "current > FINISHED", "exact terminal"),
+        "allow-third-deposit": ("starter_node", "index >= 2", "index > 2", "absent"),
+        "ignore-items-gathered": ("starter_node", "lost <= 6 - remaining", "lost <= 6", "ore"),
+    }),
     "styles": (("starter", "kind >= 41", "41 <= kind"), {
         "claim-over-owned": ("claim", "style > 2 || owned", "style > 2", "exact absent"),
         "omit-staff": ("claim", "style > 2", "style >= 2", "exact grant"),
