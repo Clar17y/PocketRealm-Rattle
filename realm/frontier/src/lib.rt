@@ -4,7 +4,7 @@
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
-use wilds::{Fight, Round, draw, next, roll};
+use wilds::{Fight, Round, draw, next, promoted, roll};
 
 ghost { use Rattle.wilds.specs as W };
 
@@ -18,14 +18,6 @@ fn fp(n: u32) -> F
     ensures exact { result ≡ W.fp n }
 {
     FloatCast::cast(n)
-}
-
-#[total]
-fn promoted(raw: u32, percent: u32, minimum: u32) -> u32
-    ensures exact { result ≡ W.promoted raw percent minimum }
-    ensures floor_bound { minimum ≤ result }
-{
-    minimum.max(progression::compute_gain(raw, fp(percent) / fp(100)))
 }
 
 // The ordinary exploration roll chooses trash or elite independently of the
@@ -56,13 +48,17 @@ struct Effect {
     weaken: u32,
     blind: u32,
     curse: u32,
+    evasion_loss: u32,
 }
 
 #[total]
 fn clear() -> Effect
     ensures expired { result.remaining ≡ 0 }
 {
-    Effect { remaining: 0, attack: 0, defence: 0, evasion: 0, weaken: 0, blind: 0, curse: 0 }
+    Effect {
+        remaining: 0, attack: 0, defence: 0, evasion: 0,
+        weaken: 0, blind: 0, curse: 0, evasion_loss: 0,
+    }
 }
 
 // Each seeded effect consumes its first round on application. No two live
@@ -114,7 +110,7 @@ fn convert(id: u32, index: u32) -> (u32, Action) {
         if s.stat == "attack" { effect.weaken = loss; }
         if s.stat == "accuracy" { effect.blind = loss; }
         if s.stat == "defence" { effect.curse = loss; }
-        // Player evasion starts at zero and clamps there. Gear adds dodge.
+        if s.stat == "evasion" { effect.evasion_loss = loss; }
     }
     (s.round, Action {
         spell: 1, support: s.damage == 0, channel: s.heal > 0 || s.damage == 0,
@@ -171,12 +167,34 @@ struct Encounter {
     mob: Attack,
     accuracy: u32,
     avoid: u32,
+    mob_accuracy: u32,
+    dodge: u32,
+    evasion: u32,
     maximum: u32,
     first: u32,
     pattern: Rotation,
     max_stamina: u32,
     stamina_regen: F,
     mana_regen: F,
+}
+
+// Mob speed is zero. Initiative is rolled just once, before any effects.
+#[total]
+fn initiative(player: u32, mob: u32, speed: u32) -> u32
+    ensures flag { result ≤ 1 }
+    ensures first { result ≡ 1 ↔ mob ≤ player + speed }
+{
+    if (player as u64) + (speed as u64) >= (mob as u64) { 1 } else { 0 }
+}
+
+// Effective stats clamp the evasion attribute before the hit check adds
+// equipment dodge. No valid profile can overflow (at most 99 + 3).
+#[total]
+fn avoidance(dodge: u32, evasion: u32, loss: u32) -> u32
+    ensures exact { result ≡ min 4294967295 (dodge + (evasion - loss)) }
+    ensures floor_bound { dodge ≤ result }
+{
+    dodge.saturating_add(evasion.saturating_sub(loss))
 }
 
 // Target stats are snapshotted before either actor moves. Per-action player
@@ -271,7 +289,10 @@ fn exchange(
         let target = if f.first == 1 && left > 0 { heal(left, cast.heal, f.maximum) } else { left };
         return (hit, 0, target, end, used);
     }
-    let mob = incoming(f.mob, active, cast.spell);
+    let mut mob = incoming(f.mob, active, cast.spell);
+    if active.evasion_loss > 0 && f.evasion > 0 {
+        mob.chance = wilds::chance(f.mob_accuracy, avoidance(f.dodge, f.evasion, active.evasion_loss));
+    }
     let (a, b, target) = if f.first == 1 {
         (player, mob, enemy)
     } else {
@@ -370,10 +391,18 @@ pub fn equipped(
     mob: u32, prefix: u32, hp: u32, stamina: u32, mana: u32, level: u32, enemy: u32, seed: u32,
     mask: u32,
 ) -> Result<Fight, &'static str> {
-    if mob <= 10 {
+    profiled(&attributes::starter(), mob, prefix, hp, stamina, mana, level, enemy, seed, mask)
+}
+
+/// Hunt with the current attribute snapshot and an optional returning enemy.
+pub fn profiled(
+    s: &attributes::Stats, mob: u32, prefix: u32, hp: u32, stamina: u32, mana: u32, level: u32,
+    enemy: u32, seed: u32, mask: u32,
+) -> Result<Fight, &'static str> {
+    if mob <= 10 && *s == attributes::starter() {
         return wilds::equipped(mob, prefix, hp, stamina, mana, level, enemy, seed, mask);
     }
-    let (fight, _, _) = combat(mob, prefix, 0, hp, fp(stamina), fp(mana), level, enemy, seed, mask)?;
+    let (fight, _, _) = combat(s, mob, prefix, 0, hp, fp(stamina), fp(mana), level, enemy, seed, mask)?;
     Ok(fight)
 }
 
@@ -381,39 +410,52 @@ pub fn equipped_ambush(
     mob: u32, prefix: u32, elite: u32, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     level: u32, seed: u32, mask: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    if mob <= 10 {
+    profiled_ambush(&attributes::starter(), mob, prefix, elite, hp, stamina, mana, level, seed, mask)
+}
+
+/// Fresh encounter. Pass the returned pools unchanged to the next ambush.
+pub fn profiled_ambush(
+    s: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32, stamina: MaybeNan<f64>,
+    mana: MaybeNan<f64>, level: u32, seed: u32, mask: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    if mob <= 10 && *s == attributes::starter() {
         return wilds::equipped_ambush(mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
-    combat(mob, prefix, elite, hp, stamina, mana, level, 0, seed, mask)
+    combat(s, mob, prefix, elite, hp, stamina, mana, level, 0, seed, mask)
 }
 
 fn combat(
-    mob: u32, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F, level: u32, enemy: u32,
-    seed: u32, mask: u32,
+    s: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F,
+    level: u32, enemy: u32, seed: u32, mask: u32,
 ) -> Result<(Fight, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let species = roster::mob(mob).ok_or("invalid encounter")?;
-    let (hero, energy) = wilds::adventurer(hp, level, mask)?;
+    let hero = attributes::combat(s, hp, level, mask)?;
     // Persisted HP may come from another prefix or an elite. The largest
     // world template has 140 HP before the 2x prefix and 1.6x promotion.
-    if valid_pool(mana, 53) == 0 || enemy > 448 { return Err("invalid combat stats"); }
+    let limit = if mob <= 10 { 160 } else { 448 };
+    if valid_pool(mana, 53) == 0 || enemy > limit { return Err("invalid combat stats"); }
+    if level > 100 { return Err("invalid combat stats"); }
+    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
     if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let foe = stats(species, prefix, elite);
     let target = if enemy == 0 { foe.hp } else { enemy };
     let a = next(seed);
     let b = next(a);
-    let first = if roll(1, 20, a) >= roll(1, 20, b) { 1 } else { 0 };
+    let first = initiative(roll(1, 20, a), roll(1, 20, b), hero.speed);
     let fight = Encounter {
         player: Attack {
             low: hero.low, high: hero.high, chance: wilds::chance(hero.accuracy, foe.evasion),
             armour: foe.defence, light: true,
         },
         mob: Attack {
-            low: foe.low, high: foe.high, chance: wilds::chance(foe.accuracy, hero.dodge),
+            low: foe.low, high: foe.high,
+            chance: wilds::chance(foe.accuracy, avoidance(hero.dodge, hero.evasion, 0)),
             armour: hero.defence, light: false,
         },
         accuracy: hero.accuracy, avoid: foe.evasion, maximum: foe.hp, first,
+        mob_accuracy: foe.accuracy, dodge: hero.dodge, evasion: hero.evasion,
         pattern: rotation(mob, prefix), max_stamina: energy.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };

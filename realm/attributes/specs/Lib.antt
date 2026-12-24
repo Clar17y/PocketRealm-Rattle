@@ -1,0 +1,9 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌
+from native.Bool use eqb
+from std.Bool use cond
+
+abbrev pub raised : ℕ → ℕ → ℕ → ℕ → ℕ
+raised value index attr quantity = cond (eqb index attr) (value + quantity) value
+
+abbrev pub maximum : ℕ → ℕ → ℕ
+maximum vitality health = 100 + vitality * 5 + health

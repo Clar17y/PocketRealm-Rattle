@@ -17,6 +17,7 @@ pub struct Rooms {
 /// of the site must not change the last replay or reroll the final chest.
 #[derive(Clone)]
 pub struct Attempt {
+    pub stats: attributes::Stats,
     pub mask: u32,
     pub at: u64,
     pub id: u32,
@@ -39,11 +40,11 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        chamber::equipped(self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask)
+        arena::profiled(&self.stats, self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask)
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
-        flight(self.mask, self.gold, f.seed)
+        flight(&self.stats, self.mask, self.gold, f.seed)
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
@@ -77,7 +78,7 @@ impl Rooms {
                        b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32) -> Outcome<Rooms> {
+    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats) -> Outcome<Rooms> {
         let recipes = as_u32(x[0])?;
         if recipes > 15 { return Err(BAD_SAVE); }
         if x[1] == 0 {
@@ -94,12 +95,15 @@ impl Rooms {
         let mut party = Vec::new();
         for i in 0..n as usize {
             let j = 12 + 3*i;
+            // The shared arena also accepts later mobs and mini-bosses.
+            // Neither belongs in a Forest Edge encounter record.
+            if x[j] > 10 || x[j+2] > 1 { return Err(BAD_SAVE); }
             party.push(dens::Slot {
                 mob:as_u32(x[j])?, prefix:as_u32(x[j+1])?, role:as_u32(x[j+2])?, room,
             });
         }
         let b = Attempt {
-            mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
+            stats, mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
             mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
             party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
             known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?,
@@ -152,22 +156,17 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
-pub fn flight(mask: u32, gold: u32, seed: u32) -> escape::Defeat {
+pub fn flight(stats: &attributes::Stats, mask: u32, gold: u32, seed: u32) -> escape::Defeat {
     // The original site service uses level one for a group defeat.
-    escape::defeat(0, 1, camp::MAX_HP + kit::stats(mask).health, gold, wilds::draw(wilds::next(seed)))
+    escape::defeat(stats.evasion, 1, attributes::maximum(stats, mask), gold, wilds::draw(wilds::next(seed)))
 }
 
 pub fn after_battle(
     hero: &mut camp::Player, gear: &mut Option<crate::gear::Equipment>, f: &chamber::Battle, now: u64,
 ) -> Outcome<()> {
     if let Some(q) = gear { crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?; }
-    hero.hp = f.hp;
+    crate::world::pools(hero, now, f.hp, f.stamina, f.mana);
     hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
-    hero.stamina = f.stamina;
-    hero.mana = f.mana;
-    hero.hp_at = now;
-    hero.stamina_at = now;
-    hero.mana_at = now;
     Ok(())
 }
 
@@ -191,7 +190,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         party.push(den.site.slots[p.positions[i] as usize]);
     }
     let mut b = Attempt {
-        mask, at:now, id, room:p.room, total:den.site.size + 1,
+        stats:g.stats, mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
         seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
         elites:0, known, skill_xp:0, character_xp:0,

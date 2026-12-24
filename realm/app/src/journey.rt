@@ -30,6 +30,7 @@ pub struct Event {
 
 #[derive(Clone)]
 pub struct Report {
+    pub stats: attributes::Stats,
     pub mask: u32,
     pub at: u64,
     pub offered: u32,
@@ -120,10 +121,13 @@ impl Journey {
             let any = awards.gems(shop, &c.gems, &order)?;
             // The original tests actual grants here. If every gem went to
             // overflow, even a full pack can trigger two more gear draws.
-            let (mut kind, rarity, seed) = if !any && c.gear == 0 {
+            let (mut kind, _, seed) = if !any && c.gear == 0 {
                 finds::fallback(c.seed)
             } else { (c.gear, c.rarity, c.seed) };
             zone.seed = seed;
+            // Cache gear uses the already consumed rarity word. Gathering
+            // and crafting instead read equipment luck in the original.
+            let rarity = if kind == 0 { 0 } else { fortune::rarity(self.last.stats.luck, seed) };
             if kind != 0 && !awards.gear(&mut self.gear, kind, rarity)? {
                 // Mark a deferred roll separately from lifetime grants.
                 kind += 4;
@@ -149,8 +153,8 @@ impl Party {
         shop: &mut workshop::Shop, turn: u32, awards: &mut crate::cargo::Awards,
     ) -> Outcome<bool> {
         let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
-        let (f, energy, magic) = wilds::equipped_ambush(
-            mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed, trip.last.mask,
+        let (f, energy, magic) = frontier::profiled_ambush(
+            &trip.last.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed, trip.last.mask,
         )?;
         if let Some(q) = &mut g.gear {
             crate::gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
@@ -167,7 +171,7 @@ impl Party {
             for i in 0..12 { trip.last.drops[i] += items[i]; }
             1
         } else {
-            let loss = hunt::defeat(&mut g.field, &mut g.hero, &mut h.entries[mob as usize], mob, &f, trip.last.at);
+            let loss = hunt::defeat(&mut g.field, &mut g.hero, &mut h.entries[mob as usize], mob, &f, trip.last.at, &trip.last.stats, trip.last.mask);
             self.hp = loss.hp;
             trip.last.lost = loss.lost;
             trip.last.spent = turn;
@@ -192,7 +196,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     g.field.seed = tape.seed;
 
     let last = Report {
-        mask:crate::gear::mask(g), at:now, offered:offer, spent:offer, tier, before, prior_exits,
+        stats:g.stats, mask:crate::gear::mask(g), at:now, offered:offer, spent:offer, tier, before, prior_exits,
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
         drops:[0; 12], events:Vec::new(),
     };

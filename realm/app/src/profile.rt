@@ -1,0 +1,110 @@
+//! A PR11 record stores only real spending and non-starter encounter inputs.
+//! Never recalculate a saved result with the player's later allocation.
+use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use attributes::Stats;
+use std::fmt::Write;
+
+pub const HUNT: usize = 0;
+pub const ROOM: usize = 1;
+pub const JOURNEY: usize = 2;
+pub const WORLD_HUNT: usize = 3;
+pub const TRAVEL: usize = 4;
+pub const WORLD_JOURNEY: usize = 5;
+pub const WORLD_ROOM: usize = 6;
+
+pub struct Profiles {
+    pub current: Stats,
+    pub past: [Stats;7],
+}
+
+fn values(s: Stats) -> [u32;6] {
+    [s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion]
+}
+
+fn write_stats(text: &mut String, stats: Stats) {
+    for n in values(stats) { let _ = write!(text, " {}", n); }
+}
+
+fn inputs(g: &Game) -> [Option<(u64,Stats)>;7] {
+    let w = g.world.as_ref();
+    [
+        g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (h.last.at,h.last.stats)),
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (b.at,b.stats)),
+        g.journey.as_ref().map(|j| (j.last.at,j.last.stats)),
+        w.and_then(|m| m.hunt.as_ref()).map(|h| (h.input.at,h.input.stats)),
+        w.and_then(|m| m.trip.as_ref()).map(|t| (t.at,t.stats)),
+        w.and_then(|m| m.journey.as_ref()).map(|t| (t.at,t.stats)),
+        g.ruins.as_ref().map(|r| (r.last.at,r.last.stats)),
+    ]
+}
+
+pub fn encode(g: &Game, text: &mut String) {
+    let first = attributes::starter();
+    if g.stats == first { return; }
+    text.push_str("PR11");
+    write_stats(text, g.stats);
+    let previous = inputs(g);
+    let mut mask = 0u32;
+    for (i, row) in previous.iter().enumerate() {
+        if row.is_some_and(|(_,s)| s != first) { mask |= 1 << i; }
+    }
+    let _ = write!(text, " {}", mask);
+    for (_,s) in previous.iter().flatten() {
+        if *s != first { write_stats(text, *s); }
+    }
+    text.push(' ');
+}
+
+fn field(fields: &mut std::str::Split<'_, char>) -> Outcome<u32> {
+    as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)
+}
+
+fn read_stats(fields: &mut std::str::Split<'_, char>) -> Outcome<Stats> {
+    let s = Stats {
+        vitality:field(fields)?, strength:field(fields)?, dexterity:field(fields)?,
+        intelligence:field(fields)?, luck:field(fields)?, evasion:field(fields)?,
+    };
+    if !attributes::valid(&s) || s == attributes::starter() { return Err(BAD_SAVE); }
+    Ok(s)
+}
+
+impl Profiles {
+    pub fn starter() -> Self {
+        Profiles { current:attributes::starter(), past:[attributes::starter();7] }
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut p = Self::starter();
+        p.current = read_stats(fields)?;
+        let mask = field(fields)?;
+        if mask >= 128 { return Err(BAD_SAVE); }
+        for (i,s) in p.past.iter_mut().enumerate() {
+            if mask & (1 << i) != 0 { *s = read_stats(fields)?; }
+        }
+        Ok(p)
+    }
+}
+
+fn precedes(a: Stats, b: Stats) -> bool {
+    let left = values(a);
+    let right = values(b);
+    (0..6).all(|i| left[i] <= right[i])
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    if g.stats == attributes::starter() { return Ok(()); }
+    let mut total = g.field.attributes as u64;
+    for n in values(g.stats) { total += n as u64; }
+    if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
+    let history = inputs(g);
+    for &(at, s) in history.iter().flatten() {
+        if !precedes(s,g.stats) { return Err(BAD_SAVE); }
+        // Two submissions can share a clock tick. Their exact order may
+        // be unknown, but without a respec the builds are still comparable.
+        for &(then, earlier) in history.iter().flatten() {
+            if then < at && !precedes(earlier,s) { return Err(BAD_SAVE); }
+            if then == at && !precedes(s,earlier) && !precedes(earlier,s) { return Err(BAD_SAVE); }
+        }
+    }
+    Ok(())
+}

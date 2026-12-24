@@ -1,4 +1,7 @@
-use super::{F, Fight, action, channel, clear, equipped, equipped_ambush, rotation, tick};
+use super::{
+    F, Fight, action, avoidance, channel, clear, equipped, equipped_ambush,
+    profiled, profiled_ambush, rotation, tick,
+};
 
 fn elite(id: u32, seed: u32) -> Fight {
     let (f, _, _) = equipped_ambush(
@@ -132,4 +135,67 @@ fn spectral_cave_rat_times_out() {
     assert_eq!((f.hp, f.enemy, f.player_hits, f.mob_hits), (10, 128, 25, 79));
     assert_eq!(f.log.len(), 100);
     assert_eq!((f.log[99].spell, f.stamina, f.mana), (1, 19, 53));
+}
+
+#[test]
+fn profiled_forest_initiative_and_returning_enemy() {
+    let mut s = attributes::starter();
+    let old = equipped(7, 8, 125, 103, 0, 24, 160, 0, 15).unwrap();
+    assert_eq!(profiled(&s, 7, 8, 125, 103, 0, 24, 160, 0, 15).unwrap(), old);
+    // The initial d20s are 5 and 6. The first point of speed wins the tie.
+    s.evasion = 9;
+    let early = profiled(&s, 7, 8, 125, 103, 0, 24, 160, 0, 15).unwrap();
+    assert_eq!((early.first, early.used, early.seed, early.hp), (0, 153, 2_248_518_007, 98));
+    s.evasion = 10;
+    let tie = profiled(&s, 7, 8, 125, 103, 0, 24, 160, 0, 15).unwrap();
+    assert_eq!((tie.first, tie.used, tie.seed, tie.hp), (1, 162, 1_829_725_522, 92));
+    assert_eq!(tie.log.len(), 27);
+    assert_eq!((tie.maximum, tie.log[0].enemy, tie.log[1].spell), (49, 153, 1));
+    assert!(profiled(&s, 7, 8, 125, 103, 0, 24, 161, 0, 15).is_err());
+    s.evasion = 99;
+    let long = profiled(&s, 35, 10, 125, 0, 0, 1, 160, u32::MAX, 0).unwrap();
+    assert_eq!((long.outcome, long.rounds, long.used, long.seed), (3, 100, 500, 3_128_633_491));
+    assert_eq!((long.hp, long.enemy, long.player_hits, long.mob_hits), (83, 120, 32, 27));
+}
+
+#[test]
+fn web_trap_expires_and_exact_pools_cross_a_gear_change() {
+    let mut s = attributes::starter();
+    s.evasion = 1;
+    assert_eq!(avoidance(3, 1, 2), 3);
+    let (web, energy, mana) = profiled_ambush(
+        &s, 37, 0, 1, 130, F::new(10.25), F::new(0.875), 40, 0, 15,
+    ).unwrap();
+    // Round three is support. The next hit roll clears avoidance 3 but not 4.
+    assert_eq!(web.log.len(), 8);
+    assert_eq!((web.log[2].spell, web.log[2].mob, web.log[3].mob), (1, 0, 3));
+    assert_eq!((web.hp, web.rounds, web.used, web.seed), (108, 8, 48, 1_855_199_472));
+    assert_eq!(energy.to_bits(), 0x4033_d999_9999_999b);
+    assert_eq!(mana.to_bits(), 0x4042_7666_6666_6666);
+    let (next, left, _) = profiled_ambush(
+        &s, 7, 8, 1, web.hp, energy, mana, 40, web.seed, 0,
+    ).unwrap();
+    // Prefix floors HP to 49, then elite rounds to 78. Venom Spit crits.
+    assert_eq!(next.log.len(), 17);
+    assert_eq!((next.maximum, next.xp, next.log[1].mob), (78, 63, 9));
+    assert_eq!((next.hp, next.used, next.seed), (21, 114, 1_829_725_522));
+    assert_eq!(left.to_bits(), 0x404b_5333_3333_3330);
+}
+
+#[test]
+fn full_strength_and_vitality_are_independent() {
+    let mut s = attributes::starter();
+    s.strength = 99;
+    let high = profiled(&s, 10, 0, 125, 103, 0, 100, 160, 44, 15).unwrap();
+    assert_eq!(high.log.len(), 4);
+    assert_eq!((high.log[0].player, high.log[1].player, high.rounds, high.hp), (48, 50, 4, 117));
+    s.vitality = 104;
+    assert!(profiled(&s, 10, 0, 125, 103, 0, 100, 160, 44, 15).is_err());
+    s.strength = 0;
+    assert!(profiled(&s, 10, 0, 626, 103, 0, 100, 160, 44, 15).is_err());
+    let (f, _, _) = profiled_ambush(
+        &s, 106, 4, 1, 625, F::new(10.25), F::new(0.875), 40, 0, 15,
+    ).unwrap();
+    assert_eq!((f.outcome, f.rounds, f.used, f.seed), (2, 37, 253, 2_413_926_139));
+    assert_eq!((f.hp, f.enemy, f.player_hits, f.mob_hits), (0, 186, 31, 29));
 }

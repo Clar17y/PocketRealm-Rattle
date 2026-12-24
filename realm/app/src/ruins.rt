@@ -14,6 +14,7 @@ pub struct History {
 
 #[derive(Clone)]
 pub struct Attempt {
+    pub stats: attributes::Stats,
     pub at: u64,
     pub id: u32,
     pub zone: u32,
@@ -49,7 +50,7 @@ fn unlock(known: u64, code: u32) -> u64 {
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        arena::equipped(self.hp, self.stamina, self.mana, self.level,
+        arena::profiled(&self.stats, self.hp, self.stamina, self.mana, self.level,
             self.seed, &self.party, self.mask).map_err(|_| "INVALID_STATE")
     }
 
@@ -60,7 +61,7 @@ impl Attempt {
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
-        site::flight(self.mask, self.gold, f.seed)
+        site::flight(&self.stats, self.mask, self.gold, f.seed)
     }
 }
 
@@ -79,7 +80,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     if plan.count == 0 { return Err("SITE_DECAYED"); }
     let mut awards = cargo::Awards::new(g, now);
     let mut b = Attempt {
-        at:now, id, zone:den.zone, family:den.family, room:plan.room,
+        stats:g.stats, at:now, id, zone:den.zone, family:den.family, room:plan.room,
         total:den.slots.last().ok_or("INVALID_STATE")?.room,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
         seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
@@ -144,7 +145,7 @@ impl History {
             b.minis, b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64)
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats)
         -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let latest = word()?;
@@ -165,7 +166,7 @@ impl History {
         if at < 946_684_800_000 { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
         let mut b = Attempt {
-            at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
+            stats, at, id:as_u32(word()?)?, zone:as_u32(word()?)?, family:as_u32(word()?)?,
             room:as_u32(word()?)?, total:as_u32(word()?)?, hp:as_u32(word()?)?,
             stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
             mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,

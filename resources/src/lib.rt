@@ -61,16 +61,28 @@ fn compute_level(kind: u32, a: u32, b: u32, c: u32) -> u32
     if kind == 1 { (a + b + c) / 3 } else { a }
 }
 
+/// Equipment can break without rewriting stored HP. Expose the same base
+/// to callers checking how much HP could have been stored before the break.
+#[total]
+pub fn base_hp(vitality: u32) -> u32
+    requires { vitality ≤ 104 }
+    ensures exact { result ≡ 100 + 5 * vitality }
+    ensures bound { result ≤ 620 }
+{
+    100 + 5 * vitality
+}
+
 #[total]
 fn compute_limit(kind: u32, level: u32, bonus: u32) -> u32
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     requires { bonus ≤ 65535 }
     ensures exact { result ≡ specs.limit kind level bonus }
-    ensures bound { result ≤ 66135 }
+    ensures bound { level ≤ 100 → result ≤ 66135 }
+    ensures extended_bound { result ≤ 66155 }
 {
     let base: u32 = if kind < 1 {
-        100 + 5 * level
+        base_hp(level)
     } else if kind < 2 {
         100 + 3 * level
     } else {
@@ -82,7 +94,7 @@ fn compute_limit(kind: u32, level: u32, bonus: u32) -> u32
 #[total]
 fn compute_passive(kind: u32, level: u32) -> MaybeNan<f64>
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     ensures exact { result ≡ specs.passive kind level }
 {
     if kind < 1 {
@@ -97,7 +109,7 @@ fn compute_passive(kind: u32, level: u32) -> MaybeNan<f64>
 #[total]
 fn compute_combat(kind: u32, level: u32) -> MaybeNan<f64>
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     ensures exact { result ≡ specs.combat kind level }
 {
     if kind < 1 {
@@ -112,7 +124,7 @@ fn compute_combat(kind: u32, level: u32) -> MaybeNan<f64>
 #[total]
 fn compute_heal(kind: u32, level: u32) -> MaybeNan<f64>
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     ensures exact { result ≡ specs.heal kind level }
 {
     if kind < 1 {
@@ -206,6 +218,35 @@ pub fn read_pool(
     ensures exit_hp { result.exit_hp ≡ specs.exit_hp kind result.maximum }
 {
     let level = compute_level(kind, a, b, c);
+    read_at_level(kind, level, bonus, stored, elapsed, recovering)
+}
+
+/// Read an already resolved level. Only vitality can exceed the skill cap.
+#[total]
+pub fn read_at_level(
+    kind: u32,
+    level: u32,
+    bonus: u32,
+    stored: u32,
+    elapsed: u64,
+    recovering: u32,
+) -> Pool
+    requires kind_bounds { kind ≤ 2 }
+    requires level_bounds { level ≤ 104 }
+    requires skill_bounds { 0 < kind → level ≤ 100 }
+    requires bonus_bounds { bonus ≤ 65535 }
+    requires stored_bounds { stored ≤ 1000000 }
+    requires elapsed_bounds { elapsed ≤ 31536000999 }
+    requires recovering_bounds { recovering ≤ 1 }
+    ensures resolved { result.level ≡ level }
+    ensures maximum { result.maximum ≡ specs.limit kind result.level bonus }
+    ensures passive { result.passive ≡ specs.passive kind result.level }
+    ensures combat { result.combat ≡ specs.combat kind result.level }
+    ensures per_turn { result.per_turn ≡ specs.heal kind result.level }
+    ensures current { result.current ≡ specs.current kind stored elapsed recovering result.passive result.maximum }
+    ensures recovery_cost { result.recovery_cost ≡ specs.cost kind result.maximum }
+    ensures exit_hp { result.exit_hp ≡ specs.exit_hp kind result.maximum }
+{
     let maximum = compute_limit(kind, level, bonus);
     let passive = compute_passive(kind, level);
     let combat = compute_combat(kind, level);
@@ -236,7 +277,7 @@ fn compute_credit(
     rate: MaybeNan<f64>,
 ) -> MaybeNan<f64>
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     requires { current ≤ maximum }
     requires { rate ≡ specs.heal kind level }
     ensures exact { result ≡ specs.credit kind level maximum current turns }
@@ -260,7 +301,7 @@ fn compute_used(
     rate: MaybeNan<f64>,
 ) -> u32
     requires { kind ≤ 2 }
-    requires { level ≤ 100 }
+    requires { level ≤ 104 }
     requires { rate ≡ specs.heal kind level }
     ensures exact { result ≡ specs.used kind level turns credit }
 {
@@ -283,6 +324,22 @@ fn compute_restored(maximum: u32, current: u32, credit: MaybeNan<f64>) -> MaybeN
 pub fn rest(kind: u32, level: u32, maximum: u32, current: u32, turns: u32) -> Rest
     requires kind_bounds { kind ≤ 2 }
     requires level_bounds { level ≤ 100 }
+    requires maximum_bounds { (1 ≤ maximum) × (maximum ≤ 1000000) }
+    requires current_bounds { current ≤ maximum }
+    requires turns_bounds { turns ≤ 95042 }
+    ensures credit { result.credit ≡ specs.credit kind level maximum current turns }
+    ensures used { result.used ≡ specs.used kind level turns result.credit }
+    ensures restored { result.restored ≡ specs.restored maximum current result.credit }
+{
+    rest_at_level(kind, level, maximum, current, turns)
+}
+
+/// Use the same level domain as read_at_level, including vitality 101..104.
+#[total]
+pub fn rest_at_level(kind: u32, level: u32, maximum: u32, current: u32, turns: u32) -> Rest
+    requires kind_bounds { kind ≤ 2 }
+    requires level_bounds { level ≤ 104 }
+    requires skill_bounds { 0 < kind → level ≤ 100 }
     requires maximum_bounds { (1 ≤ maximum) × (maximum ≤ 1000000) }
     requires current_bounds { current ≤ maximum }
     requires turns_bounds { turns ≤ 95042 }

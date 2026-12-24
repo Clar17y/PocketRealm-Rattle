@@ -1,0 +1,167 @@
+//! Pure allocation and melee snapshots for the five-vitality adventurer.
+//! The caller owns level awards, submission identity and resource clocks.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.damage.specs as D };
+ghost { use Rattle.kit.specs as K };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub vitality: u32,
+    pub strength: u32,
+    pub dexterity: u32,
+    pub intelligence: u32,
+    pub luck: u32,
+    pub evasion: u32,
+}
+
+#[total]
+pub fn starter() -> Stats
+    ensures vitality { result.vitality ≡ 5 }
+    ensures others {
+        result.strength + result.dexterity + result.intelligence + result.luck + result.evasion ≡ 0
+    }
+{
+    Stats { vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 }
+}
+
+// Widen before summing even for malformed saves with several u32::MAX fields.
+#[total]
+fn allocated(s: &Stats) -> u64
+    ensures exact {
+        result ≡ s.now.vitality + s.now.strength + s.now.dexterity
+            + s.now.intelligence + s.now.luck + s.now.evasion
+    }
+{
+    (s.vitality as u64) + (s.strength as u64) + (s.dexterity as u64)
+        + (s.intelligence as u64) + (s.luck as u64) + (s.evasion as u64)
+}
+
+#[total]
+pub fn valid(s: &Stats) -> bool
+    ensures profile {
+        result ≡ true ↔ ((5 ≤ s.now.vitality) × (s.now.vitality + s.now.strength
+            + s.now.dexterity + s.now.intelligence + s.now.luck + s.now.evasion ≤ 104))
+    }
+{
+    s.vitality >= 5 && allocated(s) <= 104
+}
+
+#[total]
+fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
+    requires profile { 5 ≤ s.vitality }
+    requires budget {
+        s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion + balance ≤ 104
+    }
+    requires known { attr ≤ 5 }
+    requires affordable { (0 < quantity) × (quantity ≤ balance) }
+    ensures debit { result.1 + quantity ≡ balance }
+    ensures vitality { result.0.vitality ≡ specs.raised s.vitality 0 attr quantity }
+    ensures strength { result.0.strength ≡ specs.raised s.strength 1 attr quantity }
+    ensures dexterity { result.0.dexterity ≡ specs.raised s.dexterity 2 attr quantity }
+    ensures intelligence { result.0.intelligence ≡ specs.raised s.intelligence 3 attr quantity }
+    ensures luck { result.0.luck ≡ specs.raised s.luck 4 attr quantity }
+    ensures evasion { result.0.evasion ≡ specs.raised s.evasion 5 attr quantity }
+    ensures floor_bound { 5 ≤ result.0.vitality }
+    ensures budget_bound {
+        result.0.vitality + result.0.strength + result.0.dexterity + result.0.intelligence
+            + result.0.luck + result.0.evasion + result.1 ≤ 104
+    }
+{
+    let mut next = s;
+    match attr {
+        0 => { next.vitality += quantity; }
+        1 => { next.strength += quantity; }
+        2 => { next.dexterity += quantity; }
+        3 => { next.intelligence += quantity; }
+        4 => { next.luck += quantity; }
+        _ => { next.evasion += quantity; }
+    }
+    (next, balance - quantity)
+}
+
+/// IDs follow Stats field order. The five starting points are already spent.
+#[total]
+pub fn grant(
+    s: &Stats, balance: u32, attr: u32, quantity: u32,
+) -> Result<(Stats, u32), &'static str> {
+    if quantity == 0 { return Err("INVALID_POINTS"); }
+    if attr > 5 { return Err("INVALID_ATTRIBUTE"); }
+    if s.vitality < 5 || allocated(s) + (balance as u64) > 104 {
+        return Err("INVALID_STATE");
+    }
+    if quantity > balance { return Err("INSUFFICIENT_ATTRIBUTE_POINTS"); }
+    Ok(spend(*s, balance, attr, quantity))
+}
+
+#[total]
+fn cap(vitality: u32, health: u32) -> u32
+    requires profile { (5 ≤ vitality) × (vitality ≤ 104) }
+    requires gear { health ≤ 5 }
+    ensures exact { result ≡ specs.maximum vitality health }
+    ensures bounds { (125 ≤ result) × (result ≤ 625) }
+{
+    100 + vitality * 5 + health
+}
+
+/// Zero indicates invalid stats or an unknown equipment bit.
+#[total]
+pub fn maximum(s: &Stats, mask: u32) -> u32
+    ensures bound { result ≤ 625 }
+    ensures invalid_mask { 15 < mask → result ≡ 0 }
+    ensures exact {
+        (mask < 16) × (5 ≤ s.now.vitality) × (s.now.vitality + s.now.strength
+            + s.now.dexterity + s.now.intelligence + s.now.luck + s.now.evasion ≤ 104)
+            → result ≡ specs.maximum s.now.vitality (3 * K.active mask 2 + 2 * K.active mask 4)
+    }
+{
+    if mask > 15 || !valid(s) { return 0; }
+    cap(s.vitality, kit::stats(mask).health)
+}
+
+#[total]
+fn melee(s: Stats, hp: u32, level: u32, gear: kit::Bonus, maximum: u32) -> damage::Player
+    requires profile {
+        s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion ≤ 104
+    }
+    requires skill { (1 ≤ level) × (level ≤ 100) }
+    requires equipment { (gear.attack ≤ 12) × (gear.armour ≤ 3) × (gear.dodge ≤ 3) }
+    requires life { (1 ≤ hp) × (hp ≤ maximum) × (maximum ≤ 625) }
+    requires capacity { maximum ≡ specs.maximum s.vitality gear.health }
+    ensures current { result.hp ≡ hp }
+    ensures limit { result.cap ≡ specs.maximum s.vitality gear.health }
+    ensures style { (result.skill ≡ 0) × (result.magical ≡ 0) }
+    ensures power { result.attack ≡ level + gear.attack + s.strength }
+    ensures accuracy { result.accuracy ≡ level / 2 + s.strength }
+    ensures low { result.low ≡ D.low result.attack }
+    ensures high { result.high ≡ D.high result.attack }
+    ensures defence { result.defence ≡ gear.armour }
+    ensures ward { result.magic_defence ≡ 0 }
+    ensures dodge { result.dodge ≡ gear.dodge }
+    ensures evasion { result.evasion ≡ s.evasion }
+    ensures speed { result.speed ≡ s.evasion / 10 }
+{
+    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
+    damage::player(
+        0, 3, level, 1, 1, gear.attack, 0, 0, s.strength, s.dexterity, s.intelligence, 0,
+        hp, maximum, gear.armour, 0, gear.dodge, s.evasion, zero, zero,
+    )
+}
+
+/// The caller supplies current effective HP, Melee level and functioning gear.
+#[total]
+pub fn combat(s: &Stats, hp: u32, level: u32, mask: u32) -> Result<damage::Player, &'static str> {
+    if !valid(s) { return Err("INVALID_STATE"); }
+    if mask > 15 { return Err("invalid equipment"); }
+    let gear = kit::stats(mask);
+    let limit = cap(s.vitality, gear.health);
+    if hp == 0 || hp > limit || level == 0 || level > 100 {
+        return Err("invalid combat stats");
+    }
+    Ok(melee(*s, hp, level, gear, limit))
+}

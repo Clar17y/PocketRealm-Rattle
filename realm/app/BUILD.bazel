@@ -7,6 +7,9 @@ rattle_binary(
     fallback = False,
     deps = [
         "//escape:escape",
+        "//progression:progression",
+        "//realm/attributes:attributes",
+        "//realm/fortune:fortune",
         "//inventory:inventory",
         "//realm/pack:pack",
         "//realm/atlas:atlas",

@@ -1,0 +1,23 @@
+//! Each line supplies allocated luck and one already consumed word.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Option<u32> {
+    let mut fields = line.split_whitespace();
+    let luck = fields.next()?.parse().ok()?;
+    let word = fields.next()?.parse().ok()?;
+    if fields.next().is_some() { return None; }
+    Some(fortune::rarity(luck, word))
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Some(rank) => writeln!(out, "{}", rank)?,
+            None => writeln!(out, "ERR")?,
+        }
+    }
+    out.flush()
+}

@@ -256,6 +256,29 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .piece summary {padding:12px 0; cursor:pointer; color:var(--accent); font-weight:600}
 .piece .abandon summary {color:#ffb598}
 .piece details p {margin-top:0}
+.character,.growth {font-variant-numeric:tabular-nums}
+.profile {padding:clamp(16px,3vw,26px); background:linear-gradient(115deg,#382d1b,#211e17 75%); border-color:#896a37}
+.character .row,.growth .row {flex-wrap:wrap; gap:4px 14px}
+.growth {--bar:#d9a957; font-size:.93rem}
+.growth b,.character h2 {color:#ffe3a1}
+.growth span {color:var(--muted)}
+.growth .track {margin-top:12px}
+.character .tools {margin:16px 0 0}
+.character>p {margin:0 0 14px; font-size:.94rem}
+.character .spend-note {color:#ffdc9c}
+.character .pieces {align-items:stretch}
+.character .piece {display:flex; flex-direction:column; min-width:0}
+.character .piece h3 {margin:0}
+.character .drop img {width:38px; height:38px}
+.character .drop strong {margin-left:auto; color:#cce3a7; font-size:1.45rem}
+.character .piece>p {margin-bottom:12px}
+.character details {margin-top:auto}
+.character details[open] {border-color:var(--accent)}
+.character summary {padding-bottom:4px}
+.character label {margin:10px 0}
+.character select {font-size:1rem; max-width:100%}
+.character .loadout {margin-top:16px; scroll-margin-top:16px}
+.character .loadout p+.row {border-top:1px solid var(--edge); padding-top:16px; margin-top:16px}
 .pack-alert {background:#30261a; border-color:#886039; color:#ffddb1; overflow-wrap:anywhere}
 .pack-alert div+div {margin-top:6px}
 .storage {font-variant-numeric:tabular-nums}

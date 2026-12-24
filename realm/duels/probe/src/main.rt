@@ -1,0 +1,63 @@
+//! Frontier wire format followed by vitality, strength, dexterity,
+//! intelligence, luck and evasion. Ambush pools are binary64 words.
+#![dialect(Rust)]
+use core::num::MaybeNan;
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn render(f: &wilds::Fight, stamina: u64, mana: u64) -> String {
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        f.outcome, f.rounds, f.used, f.seed, f.hp, stamina, mana, f.enemy, f.maximum, f.xp, f.first);
+    for r in &f.log {
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            r.player, r.mob, r.hp, r.enemy, r.stamina, r.mana, r.defend, r.spell);
+    }
+    let _ = write!(out, "\t{}\t{}", f.player_hits, f.mob_hits);
+    out
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 16];
+    let mut pools = [0u64; 2];
+    let mut n = 0;
+    for raw in line.split_whitespace() {
+        if n == x.len() { return Err("extra fields"); }
+        if x[0] == 7 && (n == 5 || n == 6) {
+            pools[n-5] = raw.parse().map_err(|_| "bad pool")?;
+        } else {
+            x[n] = raw.parse().map_err(|_| "bad word")?;
+        }
+        n += 1;
+    }
+    if n != x.len() { return Err("missing fields"); }
+    let stats = attributes::Stats {
+        vitality: x[10], strength: x[11], dexterity: x[12],
+        intelligence: x[13], luck: x[14], evasion: x[15],
+    };
+    match x[0] {
+        6 => {
+            let f = frontier::profiled(&stats, x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9])?;
+            Ok(render(&f, f.stamina as u64, f.mana as u64))
+        }
+        7 => {
+            let stamina = MaybeNan::new(f64::from_bits(pools[0]));
+            let mana = MaybeNan::new(f64::from_bits(pools[1]));
+            let (f, s, m) = frontier::profiled_ambush(
+                &stats, x[1], x[2], x[3], x[4], stamina, mana, x[7], x[8], x[9],
+            )?;
+            Ok(render(&f, s.to_bits(), m.to_bits()))
+        }
+        _ => Err("unknown request"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

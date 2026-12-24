@@ -1,0 +1,30 @@
+from Prim.Native.Nat use ℕ
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub, mul, div
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use greatest
+use Rattle.wilds.specs as W
+
+-- Round 0.005 before applying luck, then scale each share separately.
+abbrev pub bonus : ℕ → Float
+bonus luck = mul binary64 (W.fp luck) (div binary64 (W.fp 1) (W.fp 200))
+
+abbrev pub common : ℕ → Float
+common luck = greatest (W.fp 5) (sub binary64 (W.fp 50) (mul binary64 (bonus luck) (W.fp 100)))
+
+abbrev pub raised : ℕ → ℕ → ℕ → Float
+raised luck base share = add binary64 (W.fp base) (mul binary64 (bonus luck) (W.fp share))
+
+abbrev pub tier : Float → Float → Float → Float → Float → ℕ
+tier roll a b c d = cond (lt roll a) 1 (cond (lt roll b) 2
+    (cond (lt roll c) 3 (cond (lt roll d) 4 5)))
+
+abbrev pub rarity : ℕ → ℕ → ℕ
+rarity luck word =
+    let a = common luck in
+    let b = add binary64 a (raised luck 30 30) in
+    let c = add binary64 b (raised luck 15 40) in
+    let d = add binary64 c (raised luck 5 30) in
+    let total = add binary64 d (W.fp 1) in
+    tier (mul binary64 (W.draw word) total) a b c d

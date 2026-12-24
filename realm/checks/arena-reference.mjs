@@ -40,6 +40,8 @@ const files = {
     '50c3c1198454383201cc6393df3f3fecffbe175ede5819c985e65b0fb7081fd7'],
   damage: [combat+'damageCalculator.ts',
     'c2f15e960be28eb6a6e658f41bd931b77cbba2255290c2aba70309b64652447b'],
+  hp: ['packages/game-engine/src/hp/hpCalculator.ts',
+    '16bfb723ed681d697220c1e0db24ffd831df6f2a8379467a45a6a091c53289c8'],
   threat: [combat+'threatSystem.ts',
     '19e02e441bf768a4e9e1b3c00373c468a4f03f254d1f73b363a4eac8218d9d3a'],
   potions: [combat+'potionSelection.ts',
@@ -138,6 +140,7 @@ const {ALWAYS_AVAILABLE_ACTION_IDS, BASE_ACTION_DEFINITIONS} = await import(sour
 const {calculateMaxStamina, calculateStaminaRegenPerRound} = await import(source.urls.stamina);
 const {calculateMaxMana, calculateManaRegenPerRound} = await import(source.urls.mana);
 const {buildPlayerCombatStats} = await import(source.urls.damage);
+const {calculateMaxHp} = await import(source.urls.hp);
 const {loadRoomMobsAsRaidState, resolveEncounterRoomCombat, countEncounterSiteHits,
   computeDefeatedMobXp} = await import(source.urls.core);
 const {getAllItemTemplates} = await import(source.urls.items);
@@ -182,7 +185,7 @@ for (const [code, mob] of roster.entries()) {
 const template = [{sortOrder:0, actionId:SKILL_POINT_CONSTANTS.DEFAULT_ACTION_ID}];
 const actionDefinitions = Object.fromEntries(Object.entries(BASE_ACTION_DEFINITIONS)
   .filter(([id]) => ALWAYS_AVAILABLE_ACTION_IDS.has(id)));
-const attributes = {strength:0, dexterity:0, intelligence:0, vitality:5, evasion:0};
+const starter = [5,0,0,0,0,0];
 const unarmed = {attack:0, rangedPower:0, magicPower:0, accuracy:0, armor:0, magicDefence:0,
   health:0, dodge:0, critChance:0, critDamage:0};
 
@@ -203,8 +206,13 @@ function check(value, min, max) {
   assert.ok(Number.isInteger(value) && value >= min && value <= max, `Expected ${min}..${max}, got ${value}`);
 }
 
-function adventurer(hp, stamina, mana, level, equipment) {
-  const maxHp = 125 + equipment.health;
+function adventurer(hp, stamina, mana, level, equipment, profile) {
+  assert.ok(Array.isArray(profile) && profile.length === 6);
+  for (const stat of profile) check(stat, 0, 104);
+  const [vitality, strength, dexterity, intelligence, luck, evasion] = profile;
+  assert.ok(vitality >= 5 && profile.reduce((sum, stat) => sum + stat, 0) <= 104);
+  const attributes = {vitality, strength, dexterity, intelligence, luck, evasion};
+  const maxHp = calculateMaxHp({vitalityLevel:vitality, equipmentHealthBonus:equipment.health});
   check(hp, 1, maxHp);
   check(level, 1, 100);
   const maxStamina = calculateMaxStamina({
@@ -222,10 +230,10 @@ function adventurer(hp, stamina, mana, level, equipment) {
   };
 }
 
-export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0) {
+export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profile = starter) {
   check(mask, 0, 15);
   const equipment = kits[mask];
-  const participant = adventurer(hp, stamina, mana, level, equipment);
+  const participant = adventurer(hp, stamina, mana, level, equipment, profile);
   check(seed, 0, 0xffffffff);
   assert.ok(Array.isArray(party));
   check(party.length, 1, 5);
