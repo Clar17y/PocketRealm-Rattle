@@ -148,6 +148,13 @@ kin state [] _ = state
 kin state (m ∷ rest) family =
     kin (cond (eqb (aim m.0) 1) (mul binary64 state (factor 2 m 1 family)) state) rest family
 
+-- Health is channel 1 and damage 0. Without either factor nothing is rounded.
+abbrev pub changed : List Mark → ℕ → ℕ → ℕ → ℕ
+changed marks family channel value =
+    let health = product 1 (E.fp 1) marks 1 family in
+    let damage = product 0 (E.fp 1) marks 1 family in
+    E.apply (E.identity health damage) value (cond (eqb channel 1) health damage)
+
 -- Discovery weight and own factor of each family in a zone. The original adds
 -- up from left to right before it divides.
 abbrev pub Family : Type 0

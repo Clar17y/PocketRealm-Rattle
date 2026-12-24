@@ -266,3 +266,24 @@ fn marks_of_a_report_fit_together() {
     for marks in bad { assert!(!coherent(marks, 2), "{marks:?}"); }
     assert!(!coherent(&[(0, 0)], 7));
 }
+
+#[test]
+fn an_active_record_only_loses_what_is_over() {
+    let w = world(&[event(0, 2, 0, START - 6 * HOUR), event(8, 2, 0, START - 1), event(15, 0, 18, START)]);
+    let now = active(w, START);
+    assert_eq!(now, World { events: world(&[event(8, 2, 0, START - 1), event(15, 0, 18, START)]).events, ..w });
+    assert!(!hosts(&w, 2) && hosts(&now, 2));
+    assert_eq!(active(w, START - 1), w);
+}
+
+// 8 raises health by 30 percent, 13 the number of one family by 75, 12 the
+// damage of one family by 40.
+#[test]
+fn a_changed_enemy_keeps_its_other_numbers() {
+    let m = roster::mob(11).unwrap();
+    let e = changed(m, &[(12, m.family), (8, 0), (13, m.family)]);
+    assert_eq!((e.hp, e.low, e.high), ((m.hp * 13 + 5) / 10, (m.low * 14 + 5) / 10, (m.high * 14 + 5) / 10));
+    assert_eq!((e.id, e.accuracy, e.defence, e.evasion, e.xp), (m.id, m.accuracy, m.defence, m.evasion, m.xp));
+    let e = changed(m, &[(12, m.family + 1), (0, 0)]);
+    assert_eq!((e.hp, e.low, e.high), (m.hp, m.low, m.high));
+}

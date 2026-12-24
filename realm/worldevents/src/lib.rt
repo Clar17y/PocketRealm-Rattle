@@ -431,7 +431,7 @@ pub fn settle(w: World, facts: Facts, now: u64) -> World
         let at = state.checked + MINUTE;
         state = check(state, facts, at);
     }
-    World { checked: state.checked, seed: state.seed, events: current(&state.events, now) }
+    active(state, now)
 }
 
 // A find neither moves the minutes of the clock nor draws from its stream.
@@ -462,8 +462,17 @@ pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<W
     }
 }
 
-/// Whether the clock can bring a boss to this zone at the time to which the
-/// record is settled. A boss that a journey meets does not ask.
+/// The record without the events that are over. No check runs.
+#[total]
+pub fn active(w: World, now: u64) -> World
+    ensures minutes { result.checked ≡ w.checked }
+    ensures stream { result.seed ≡ w.seed }
+{
+    World { checked: w.checked, seed: w.seed, events: current(&w.events, now) }
+}
+
+/// Whether the clock can bring a boss to this zone when these are the events.
+/// A boss that a journey meets does not ask.
 #[total]
 pub fn hosts(w: &World, zone: u32) -> bool
     ensures exact { result ≡ specs.hosts zone (map (λ e. (e.zone, e.template)) w.now.events) }
@@ -635,6 +644,19 @@ pub fn strength(marks: &[Mark], family: u32) -> (F, F)
     ensures damage { result.1 ≡ specs.product 0 (E.fp 1) marks.now 1 family }
 {
     (product(1, marks, ENEMY, family), product(0, marks, ENEMY, family))
+}
+
+/// The enemy that these events make of an ordinary one. Its prefix and role
+/// come afterwards, except in a room.
+#[total]
+pub fn changed(m: roster::Mob, marks: &[Mark]) -> roster::Mob
+    ensures health { result.hp ≡ specs.changed marks.now m.family 1 m.hp }
+    ensures low { result.low ≡ specs.changed marks.now m.family 0 m.low }
+    ensures high { result.high ≡ specs.changed marks.now m.family 0 m.high }
+{
+    let (health, damage) = strength(marks, m.family);
+    let e = events::mob(m.hp, m.low, m.high, health, damage);
+    roster::Mob { hp: e.hp, low: e.low, high: e.high, ..m }
 }
 
 /// The factors for the number of enemies, first for this family alone and
