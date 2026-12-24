@@ -264,7 +264,9 @@ WORLD_CONTROLS = {
         "claim-locked": ("claim_status", "at == 0 { 1 }", "at == 0 { 0 }", "exact eligible locked"),
         "claim-again": ("claim_status", "claimed { 2 }", "claimed { 0 }", "exact eligible repeat"),
         "wrong-title": ("prestige_id", "16 { 153 }", "16 { 154 }", "master hoarder"),
-        "unearned-discovery": ("local", "metric < 14", "metric <= 14", "exact unavailable"),
+        "unearned-discovery": ("local", "metric < 15", "metric <= 15", "exact before_bosses"),
+        "lose-boss-wins": ("local", " || metric == 17", "", "exact"),
+        "accept-duel-wins": ("local", "metric == 17", "(metric == 17 || metric == 18)", "exact after_bosses"),
         "omit-last-family": ("local", "metric < 55", "metric < 54", "exact"),
     }),
     "mail": (("clock", "updated <= now", "now >= updated"), {

@@ -103,7 +103,7 @@ fn lesson(word: u32) -> u32
 
 /// The boss family's advanced recipes by required level, then in seed order.
 /// The original breaks a tie in level by random recipe ID.
-fn recipes(mob: u32) -> Result<&'static [u32], &'static str> {
+pub fn recipes(mob: u32) -> Result<&'static [u32], &'static str> {
     match mob {
         14 => Ok(&[5, 33, 34, 17]),
         26 => Ok(&[12, 35, 36]),
