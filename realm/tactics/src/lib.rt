@@ -170,7 +170,7 @@ fn starting_hp(enemy: u32, maximum: u32) -> u32
 }
 
 #[total]
-fn ready(turn: u32, pool: F, regen: F, cap: u32) -> F
+pub fn ready(turn: u32, pool: F, regen: F, cap: u32) -> F
     ensures exact { result ≡ W.ready turn pool regen cap }
 {
     if turn == 1 { pool } else { (pool + regen).min(fp(cap)) }
@@ -187,7 +187,7 @@ pub fn threshold(kind: u32, current: F, cap: u32, value: u32) -> u32
 }
 
 #[total]
-fn fallback(choice: u32, other: u32, unavailable: bool) -> u32
+pub fn fallback(choice: u32, other: u32, unavailable: bool) -> u32
     ensures exact { result ≡ specs.fallback choice other unavailable }
     ensures normal { unavailable ≡ false → result ≡ choice }
     ensures absent { unavailable ≡ true → 50 ≤ other → result ≡ 3 }
@@ -196,7 +196,7 @@ fn fallback(choice: u32, other: u32, unavailable: bool) -> u32
 }
 
 #[total]
-fn age(left: u32, pin: bool) -> u32
+pub fn age(left: u32, pin: bool) -> u32
     ensures exact { result ≡ specs.age left pin }
     ensures expiry { (left ≡ 1) × (pin ≡ false) → result ≡ 0 }
     ensures immune { (left ≡ 1) × (pin ≡ true) → result ≡ 2 }
@@ -212,7 +212,7 @@ pub fn scale(raw: u32, power: u32, interaction: F) -> u32
 }
 
 #[total]
-fn pierce(armour: u32, percent: u32) -> u32
+pub fn pierce(armour: u32, percent: u32) -> u32
     ensures exact { result ≡ specs.pierce armour percent }
 {
     FloatCast::cast(fp(armour) * (fp(1) - fp(percent) / fp(100)))

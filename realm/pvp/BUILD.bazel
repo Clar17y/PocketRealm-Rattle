@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "pvp",
     deps = [
+        "//actions:actions",
         "//curves:curves",
         "//damage:damage",
         "//escape:escape",
@@ -12,7 +13,9 @@ rattle_library(
         "//realm/rotations:rotations",
         "//realm/styles:styles",
         "//realm/tactics:tactics",
+        "//realm/talents:talents",
         "//realm/wilds:wilds",
+        "//resources:resources",
         "@rattle//library/std",
     ],
 )
