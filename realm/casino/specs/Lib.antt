@@ -119,6 +119,10 @@ ahead _ _ _ [] = 0
 ahead cold b m (count ∷ rest) =
     cond (eqb m 0) 0 (cond (before cold (m, count) b) 1 0) + ahead cold b (m + 1) rest
 
+-- The counts of all numbers start with that of zero. The first place is 0.
+abbrev pub rank : Bool → ℕ → List ℕ → ℕ
+rank cold n counts = ahead cold (n, get_or (get_elem? counts n) 0) 0 counts
+
 abbrev pub onWheel : List ℕ → Bool
 onWheel [] = true
 onWheel (n ∷ rest) = cond (ltb 36 n) false (onWheel rest)
@@ -127,14 +131,19 @@ onWheel (n ∷ rest) = cond (ltb 36 n) false (onWheel rest)
 abbrev pub history : ℕ → List ℕ → Bool
 history number results = cond (eqb (length results) (min 200 (number - 1))) (onWheel results) false
 
+-- Whether n stands k places down the list, if the list reaches that far.
+abbrev pub stands : ℕ → ℕ → List ℕ → Bool
+stands _ _ [] = true
+stands k n (r ∷ rest) = cond (eqb k 0) (eqb r n) (stands (k - 1) n rest)
+
 -- A player's copy is the table's round, or an earlier one that began in time
--- and gave the number in the table's history, if that still reaches back so far.
+-- and gave the number in the table's history.
 abbrev pub agrees : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Bool
 agrees held begun word number started current results =
     cond (ltb number held) false
     (cond (eqb held number) (cond (eqb begun started) (eqb word current) false)
         (cond (ltb (started - begun) (65000 * (number - held))) false
-            (eqb (get_or (get_elem? results (number - held - 1)) (spin word)) (spin word))))
+            (stands (number - held - 1) (spin word) results)))
 
 -- Hundredths of a percent. Twice the expected share fills the bar.
 abbrev pub bar : ℕ → ℕ
