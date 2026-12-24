@@ -1,6 +1,6 @@
 # A legendary reward arrived in a full backpack
 
-The private test character had 24 occupied slots and an unclaimed **Vermin's Bane**. Selecting **Claim gear** delivered Ratcatcher's Gloves #1000001720. The backpack now showed **25 / 24** and a warning. Equipping the gloves brought it back to **24 / 24**. The character gained five attack and three dodge. This 360-pixel browser walkthrough ended with the exact 1,117-byte file expected by the independent fixture. It has no checked-in record. The [saved campaigns](gift_restart.json) below repeat a claim into a full backpack.
+The private test character had 24 occupied slots and an unclaimed **Vermin's Bane**. Selecting **Claim gear** delivered Ratcatcher's Gloves #1000001720. The backpack now showed **25 / 24** and a warning. Equipping the gloves brought it back to **24 / 24**. The character gained five attack and three dodge. This 360-pixel browser walkthrough ended with the exact 1,117-byte file expected by the independent fixture. It has no checked-in record. One of the [saved campaigns](gift_restart.json) also claims the gloves into a full backpack.
 
 The full bag, earlier kills and one point payment were supplied. Another character began one kill short and reached 5,000 through an actual encounter. A later fight in the gloves lasted twelve rounds. Nine incoming hits left 199.73 of the original 200 durability. We did not play 5,000 fights from a new account.
 
@@ -41,13 +41,13 @@ The [campaign forecast](../../checks/gift-plans.mjs) and [HTTP checks](../../che
 
 ## Proof and cost
 
-The named postconditions check the two-way award mapping, exact item number, serial range, issue preconditions and time eligibility. The full decision to grant equipment, its storage, page behavior and whole fights rely on the application and comparison tests. All ten new deliberate faults failed verification with examples. The initial diagnostic check expected two unspecialized goal names. After matching the actual branch names, forty corrupted diagnostics were refused. A cleanup pass shared family detection and replaced the second scan of retired items with a single search by serial.
+The named postconditions check the two-way award mapping, exact item number, serial range, issue preconditions and time eligibility. The full decision to grant equipment, its storage, page behavior and whole fights rely on the application and comparison tests. All ten new deliberate faults failed verification with examples. The checker also refused forty corrupted copies of those failure messages.
 
 The final game build took 595.35 seconds and reached 6,643,024 KiB. All 654 tests across 48 targets passed, including 223 application tests. The 2,552,472-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 791 inputs and the records of the [rules](gift_replay.json), [campaigns](gift_restart.json) and [earlier path](arrival_compare.json).
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 41 parts and ran up to 4 at once. The 40 groups of deliberate faults passed in that run, which took 1,682.80 seconds. The remaining part stopped because our private copy lacked an earlier release's [build record](../../tokens/results/build.json). We added that file from the same commit and repeated the part alone in 305.98 seconds. Added together, the accepted parts ran for 4,992.71 seconds. The largest process reached 1,654,884 KiB. They rejected all 330 deliberate faults across the native game and completed the historical replays with the same executable.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 41 parts and ran up to 3 at once. The 40 groups of deliberate faults passed in that run, which took 1,682.80 seconds. The remaining part stopped because our private copy lacked an earlier release's [build record](../../tokens/results/build.json). We added that file from the same commit and repeated the part alone in 305.98 seconds. That whole second run took 306.04 seconds. Added together, the accepted parts ran for 4,992.71 seconds. The largest process reached 1,654,884 KiB. The accepted parts rejected all 330 deliberate faults across the native game and completed the historical replays with the same executable.
 
-Builds used the current compiler and action cache. Separate workers implemented the library, original fixture, equipment support, history checks, campaign and timing workload. Compilation and verification timings do not include that development effort.
+Builds used the existing compiler and action cache. These times exclude design, review and repair work.
 
 [First run](timing.json) · [Repeat](repeat.json) · [Driver](../../checks/gifts_bench.py) · [Check the tables](check.py)
 
@@ -64,4 +64,4 @@ Builds used the current compiler and action cache. Separate workers implemented 
 | Process elapsed (ms) | 8 | 679.4253 | 695.6644 | 658.5627 | 669.9815 |
 | Server peak (KiB) | 8 | 2952.0 | 2956 | 2952.0 | 2956 |
 
-Each process starts with twenty supplied characters. Each collects and equips one pair of gloves. The driver checks the exact files, duplicate and locked claims, stale forms and restart behavior. Four warmups leave sixteen timed characters in each of eight processes. These timings cover local HTTP with private files only.
+Each process starts with twenty supplied characters. Each character collects and equips one pair of gloves. The driver checks the exact files, duplicate and locked claims, stale forms and restart behavior. Four warmups leave sixteen timed characters in each of eight processes. These timings cover local HTTP with private files only.
