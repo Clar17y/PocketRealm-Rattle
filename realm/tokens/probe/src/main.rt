@@ -1,0 +1,83 @@
+//! Stateless decimal TSV. The prior timestamp belongs to the supplied record.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+use tokens::{EMPTY, TALENT, LUCK, PROTECTION, product};
+
+fn number(text: &str) -> Result<u32, &'static str> {
+    text.parse().map_err(|_| "INVALID_STATE")
+}
+
+fn time(text: &str) -> Result<u64, &'static str> {
+    text.parse().map_err(|_| "CLOCK_RANGE")
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let (op, text) = line.split_once('\t').ok_or("INVALID_STATE")?;
+    let fields: Vec<_> = text.split('\t').collect();
+    if fields.iter().any(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("INVALID_STATE");
+    }
+    match (op, fields.as_slice()) {
+        ("LIST", [id]) => {
+            let id = number(id)?;
+            let p = product(id).ok_or("SHOP_ITEM_NOT_FOUND")?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                p.key, p.name, p.description, p.category, p.cost, p.weekly, p.lifetime,
+                p.buff, p.amount, p.uses, p.order, tokens::available(id) as u32))
+        }
+        ("CHECK", [id, balance, weekly, lifetime, active]) => {
+            let active = number(active)?;
+            if active > 1 { return Err("INVALID_STATE"); }
+            let left = tokens::check(number(id)?, number(balance)?, number(weekly)?, number(lifetime)?, active == 1)?;
+            Ok(format!("OK\t{}", left))
+        }
+        ("BUY" | "USE", [arg, earned, start, prior, now, ta, tw, la, lw, pa, pw, luck, protection]) => {
+            let arg = number(arg)?;
+            let earned = number(earned)?;
+            let start = time(start)?;
+            let prior = time(prior)?;
+            let now = time(now)?;
+            let mut s = EMPTY;
+            let mut spent = 0u64;
+            for (id, all, current) in [(TALENT, ta, tw), (LUCK, la, lw), (PROTECTION, pa, pw)] {
+                let i = id as usize;
+                s.bought[i] = number(all)?;
+                s.current[i] = number(current)?;
+                spent += s.bought[i] as u64 * product(id).ok_or("INVALID_STATE")?.cost as u64;
+            }
+            s.spent = u32::try_from(spent).map_err(|_| "INVALID_STATE")?;
+            if s.spent > 0 { s.week = quests::week(prior); }
+            s.uses[3] = number(luck)?;
+            s.uses[4] = number(protection)?;
+            if !tokens::valid(&s, earned, start, prior) { return Err("INVALID_STATE"); }
+            if now < prior { return Err("CLOCK_RANGE"); }
+            tokens::refresh(&mut s, now)?;
+            let left = if op == "BUY" {
+                tokens::buy(&mut s, earned, start, now, arg)?
+            } else {
+                tokens::consume(&mut s, arg)?;
+                earned - s.spent
+            };
+            if !tokens::valid(&s, earned, start, now) || left.checked_add(s.spent) != Some(earned) {
+                return Err("INVALID_STATE");
+            }
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                left, s.spent, s.week, s.bought[1], s.current[1], s.bought[3], s.current[3],
+                s.bought[4], s.current[4], s.uses[3], s.uses[4]))
+        }
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

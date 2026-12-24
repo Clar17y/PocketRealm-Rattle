@@ -1,0 +1,248 @@
+//! The board records all awards. Stock records only successful purchases.
+//! Commit a refreshed copy with the action and its effect in the host.
+use quests::week;
+
+mod data;
+pub use data::{COUNT, product};
+
+#[cfg(test)]
+mod tests;
+
+pub const TALENT: u32 = 1;
+pub const LUCK: u32 = 3;
+pub const PROTECTION: u32 = 4;
+
+const FIRST: u64 = 946_684_800_000;
+const END: u64 = 4_102_444_800_000;
+
+/// Zero limits mean unlimited. Amount is in whole percentage points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Product {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub category: &'static str,
+    pub cost: u32,
+    pub weekly: u32,
+    pub lifetime: u32,
+    pub buff: &'static str,
+    pub amount: u32,
+    pub uses: u32,
+    pub order: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stock {
+    pub week: u64,
+    pub spent: u32,
+    pub bought: [u32; 18],
+    pub current: [u32; 18],
+    pub uses: [u32; 18],
+}
+
+pub const EMPTY: Stock = Stock {
+    week: 0, spent: 0, bought: [0; 18], current: [0; 18], uses: [0; 18],
+};
+
+#[total]
+pub fn available(id: u32) -> bool
+    ensures subset { result ≡ specs.localItem id }
+    ensures index { result ≡ true → id < 18 }
+{
+    id == TALENT || id == LUCK || id == PROTECTION
+}
+
+#[total]
+fn gate(balance: u32, cost: u32, weekly: u32, cap: u32, lifetime: u32, limit: u32, stacked: bool) -> u32
+    ensures priority { result ≡ specs.admission balance cost weekly cap lifetime limit stacked }
+    ensures payable { result ≡ 0 → (0 < cost) × (cost ≤ balance) × (stacked ≡ false) }
+    ensures period { (result ≡ 0) × (0 < cap) → weekly < cap }
+    ensures total_limit { (result ≡ 0) × (0 < limit) → lifetime < limit }
+{
+    if cost == 0 { 1 }
+    else if balance < cost { 2 }
+    else if cap != 0 && weekly >= cap { 3 }
+    else if limit != 0 && lifetime >= limit { 4 }
+    else if stacked { 5 }
+    else { 0 }
+}
+
+#[total]
+fn payment(earned: u32, spent: u32, price: u32) -> (u32, u32)
+    requires funded { spent + price ≤ earned }
+    ensures debit { result.1 ≡ spent + price }
+    ensures balance { result.0 + price ≡ earned - spent }
+    ensures conserved { result.0 + result.1 ≡ earned }
+{
+    let total = spent + price;
+    (earned - total, total)
+}
+
+// Every buff at the pin has a positive grant. An active flag for a
+// non-buff product cannot block that purchase.
+#[total]
+fn admit(item: Option<Product>, earned: u32, spent: u32, weekly: u32, lifetime: u32, active: bool)
+    -> Result<(u32, u32, u32), &'static str> {
+    if spent > earned { return Err("INVALID_STATE"); }
+    let (cost, cap, limit, uses) = match item {
+        Some(p) => (p.cost, p.weekly, p.lifetime, p.uses),
+        None => (0, 0, 0, 0),
+    };
+    match gate(earned - spent, cost, weekly, cap, lifetime, limit, active && uses > 0) {
+        0 => {}
+        1 => return Err("SHOP_ITEM_NOT_FOUND"),
+        2 => return Err("INSUFFICIENT_TOKENS"),
+        3 => return Err("WEEKLY_LIMIT_REACHED"),
+        4 => return Err("LIFETIME_LIMIT_REACHED"),
+        _ => return Err("BUFF_ALREADY_ACTIVE"),
+    }
+    let (balance, total) = payment(earned, spent, cost);
+    Ok((balance, total, uses))
+}
+
+/// Original purchase service through admission, before applying any effect.
+#[total]
+pub fn check(id: u32, balance: u32, weekly: u32, lifetime: u32, active: bool) -> Result<u32, &'static str> {
+    let (left, _, _) = admit(product(id), balance, 0, weekly, lifetime, active)?;
+    Ok(left)
+}
+
+// Even u64::MAX milliseconds span at most 30,500,568,904 whole weeks.
+#[total]
+fn previous(start: u64, now: u64) -> u64
+    ensures exact { result ≡ specs.previous start now }
+    ensures bound { result ≤ 30500568904 }
+{
+    week(now).saturating_sub(week(start)) / 604_800_000
+}
+
+#[total]
+fn history(all: u32, current: u32, cap: u32, prior: u64) -> bool
+    ensures possible {
+        result ≡ true ↔ ((current ≤ cap) × (current ≤ all) × (all - current ≤ prior))
+    }
+    ensures ceiling { result ≡ true → all ≤ prior + cap }
+    ensures first_week { (result ≡ true) × (prior ≡ 0) → all ≡ current }
+{
+    current <= cap && current <= all && (all - current) as u64 <= prior
+}
+
+#[total]
+fn entitled(all: u32, left: u32, grant: u32) -> bool
+    ensures bounded { result ≡ true → left ≤ grant }
+    ensures owned { (result ≡ true) × (0 < left) → 0 < all }
+    ensures empty { left ≡ 0 → result ≡ true }
+{
+    left == 0 || (all > 0 && left <= grant)
+}
+
+// Widen before multiplication so even damaged counters cannot wrap.
+#[total]
+fn debits(talent: u32, luck: u32, protection: u32) -> u64
+    ensures prices { result ≡ specs.debits talent luck protection }
+    ensures empty { result ≡ 0 ↔ ((talent ≡ 0) × (luck ≡ 0) × (protection ≡ 0)) }
+{
+    40 * talent as u64 + 35 * luck as u64 + 75 * protection as u64
+}
+
+#[total]
+pub fn valid(s: &Stock, earned: u32, start: u64, now: u64) -> bool {
+    if start < FIRST || now < start || now >= END || s.spent > earned { return false; }
+    let total = debits(s.bought[1], s.bought[3], s.bought[4]);
+    if total != s.spent as u64 { return false; }
+    if total == 0 {
+        if s.week != 0 { return false; }
+    } else if s.week != week(now) { return false; }
+
+    let weeks = previous(start, now);
+    for id in 0..COUNT {
+        let i = id as usize;
+        let all = s.bought[i];
+        let current = s.current[i];
+        let left = s.uses[i];
+        if !available(id) {
+            if all != 0 || current != 0 || left != 0 { return false; }
+            continue;
+        }
+        let p = match product(id) { Some(p) => p, None => return false };
+        let prior = match p.weekly {
+            1 => weeks,
+            2 => 2 * weeks,
+            _ => return false,
+        };
+        if !history(all, current, p.weekly, prior) || !entitled(all, left, p.uses) { return false; }
+    }
+    true
+}
+
+// Without board inputs we can still check the record against the widest
+// possible campaign. The first Saturday's Monday precedes FIRST.
+#[total]
+fn coherent(s: &Stock) -> bool {
+    valid(s, u32::MAX, FIRST, s.week.max(FIRST))
+}
+
+#[total]
+pub fn refresh(s: &mut Stock, now: u64) -> Result<(), &'static str> {
+    if now < FIRST || now >= END || now < s.week { return Err("CLOCK_RANGE"); }
+    if !coherent(s) { return Err("INVALID_STATE"); }
+    let monday = week(now);
+    if s.week != 0 && s.week != monday {
+        s.week = monday;
+        s.current = [0; 18];
+    }
+    Ok(())
+}
+
+#[total]
+fn increment(all: u32, current: u32) -> (u32, u32)
+    requires room { (all < 4294967295) × (current < 4294967295) }
+    ensures counts { (result.0 ≡ all + 1) × (result.1 ≡ current + 1) }
+    ensures earlier { result.0 - result.1 ≡ all - current }
+{
+    (all + 1, current + 1)
+}
+
+#[total]
+pub fn buy(s: &mut Stock, earned: u32, start: u64, now: u64, id: u32) -> Result<u32, &'static str> {
+    if !available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    if start < FIRST || now < start || now >= END { return Err("CLOCK_RANGE"); }
+    if !valid(s, earned, start, now) { return Err("INVALID_STATE"); }
+    let i = id as usize;
+    let all = s.bought[i];
+    let current = s.current[i];
+    let (left, total, grant) = admit(product(id), earned, s.spent, current, all, s.uses[i] > 0)?;
+    if all == u32::MAX || current == u32::MAX { return Err("INVALID_STATE"); }
+    let (bought, charged) = increment(all, current);
+    s.week = week(now);
+    s.spent = total;
+    s.bought[i] = bought;
+    s.current[i] = charged;
+    s.uses[i] = grant;
+    Ok(left)
+}
+
+#[total]
+fn charges(mask: u32, luck: u32, protection: u32) -> (bool, u32, u32)
+    ensures allowed { result.0 ≡ specs.usable mask luck protection }
+    ensures refused { result.0 ≡ false → (result.1 ≡ luck) × (result.2 ≡ protection) }
+    ensures luck_cost { result.0 ≡ true → result.1 + (mask % 2) ≡ luck }
+    ensures protection_cost { result.0 ≡ true → result.2 + (mask / 2) ≡ protection }
+    ensures bounded { (result.1 ≤ luck) × (result.2 ≤ protection) }
+{
+    let first = mask % 2;
+    let second = mask / 2;
+    if mask > 3 || first > luck || second > protection { return (false, luck, protection); }
+    (true, luck - first, protection - second)
+}
+
+/// Pass the Forge consumed mask. A reported buff can remain active.
+#[total]
+pub fn consume(s: &mut Stock, mask: u32) -> Result<(), &'static str> {
+    if !coherent(s) { return Err("INVALID_STATE"); }
+    let (ok, luck, protection) = charges(mask, s.uses[3], s.uses[4]);
+    if !ok { return Err("INVALID_STATE"); }
+    s.uses[3] = luck;
+    s.uses[4] = protection;
+    Ok(())
+}
