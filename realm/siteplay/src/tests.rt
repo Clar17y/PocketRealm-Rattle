@@ -1,15 +1,28 @@
 #![dialect(Rust)]
 
 use super::*;
+use dens::Slot as Place;
+use rotations::{Slot, plain};
 
 const BARE: [u32; 12] = [0; 12];
+const RAT: Place = Place { mob: 0, role: 0, prefix: 0, room: 1 };
 
-fn stats() -> attributes::Stats {
-    attributes::Stats { vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 }
+fn someone(vitality: u32, hp: u32) -> Hero {
+    let stats = attributes::Stats { vitality, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 };
+    let form = styles::award_snapshot(0, &BARE, 97, 97, 0).unwrap();
+    hero(&stats, hp, 97, 0, &BARE, form).unwrap()
 }
 
-fn someone(hp: u32) -> Hero {
-    hero(&stats(), hp, 1, 0, &BARE, styles::PLAIN).unwrap()
+fn fight(party: &[Place], stock: [u32; 14], by_hand: bool) -> Fight {
+    let h = someone(104, 600);
+    let (stamina, mana) = (h.stamina, h.mana);
+    open(h, party, stamina, mana, &stock, 7, by_hand).unwrap()
+}
+
+fn when(condition: u32, resource: u32, threshold: u32, then: u32, normal: u32) -> Slot {
+    let mut slot = plain(normal);
+    (slot.condition, slot.resource, slot.threshold, slot.then) = (condition, resource, threshold, then);
+    slot
 }
 
 #[test]
@@ -29,4 +42,115 @@ fn refusals_keep_the_order_of_the_original() {
     assert_eq!(admit(false, false, 0, false, 0), Err("NO_HP"));
     assert_eq!(admit(false, false, 1, false, 0), Err("WRONG_ZONE"));
     assert_eq!(admit(false, false, 1, true, 0), Err("SITE_DECAYED"));
+}
+
+#[test]
+fn a_room_ends_at_its_limits() {
+    assert_eq!([verdict(false, 1, 1, 99), verdict(false, 1, 1, 100), verdict(false, 0, 1, 100)], [0, 2, 1]);
+    assert_eq!([verdict(true, 1, 1, 999), verdict(true, 1, 1, 1000), verdict(true, 0, 1, 1000)], [0, 2, 1]);
+    assert_eq!([verdict(true, 0, 0, 1), verdict(false, 0, 0, 1), verdict(true, 1, 0, 1)], [3, 1, 2]);
+}
+
+#[test]
+fn settlement_rules_hold_at_the_extremes() {
+    assert_eq!([price(0), price(5)], [0, 250]);
+    assert_eq!([kept(2, true, 31), kept(2, false, 5), kept(1, true, 31), kept(3, true, 31)], [0, 5, 31, 31]);
+    assert_eq!([bonus(3, 1), bonus(1, 3), bonus(0, 0)], [2, 0, 0]);
+    assert_eq!(earned(&[u32::MAX; 5], &[1; 5]), 5 * u32::MAX as u64);
+    assert_eq!(earned(&[7, 9], &[0, 2]), 9);
+    assert_eq!(earned(&[7, 9], &[1]), 7);
+    assert_eq!([expired(5, 5 + 302_400_000), expired(5, 6 + 302_400_000), expired(6, 5)], [false, true, false]);
+    assert_eq!([locked(true, 3, 3), locked(true, 3, 4), locked(false, 3, 3)], [true, false, false]);
+}
+
+#[test]
+fn a_fight_refuses_impossible_starts() {
+    let start = |party: &[Place], stamina, mana| open(someone(5, 9), party, stamina, mana, &[0; 14], 0, true).err();
+    assert_eq!(start(&[RAT; 5], 0, 0), None);
+    assert_eq!(start(&[], 0, 0), Some("invalid room size"));
+    assert_eq!(start(&[RAT; 6], 0, 0), Some("invalid room size"));
+    assert_eq!(start(&[RAT], 9_999, 0), Some("invalid stamina"));
+    assert_eq!(start(&[RAT], 0, 9_999), Some("invalid combat stats"));
+    for wrong in [Place { prefix: 11, ..RAT }, Place { role: 3, ..RAT }, Place { mob: 14, ..RAT }, Place { mob: 999, ..RAT }] {
+        assert_eq!(start(&[RAT, wrong], 0, 0), Some("invalid room occupant"));
+    }
+}
+
+#[test]
+fn a_manual_fight_ends_after_a_thousand_rounds() {
+    let mut f = fight(&[RAT; 1], [0; 14], true);
+    let careful = when(1, 0, 50, 36, 3);
+    let start = f.seed;
+    while f.outcome == 0 { round(&mut f, &careful, 0).unwrap(); }
+    assert_eq!((f.rounds, f.outcome, f.log.len()), (1_000, 2, 1_000));
+    assert!(f.hp > 0 && f.foes[0].hp > 0);
+    assert_eq!(round(&mut f, &careful, 0), Err("FIGHT_OVER"));
+    assert_eq!(f.rounds, 1_000);
+    let mut word = start;
+    assert!((0..RESERVED).any(|_| { word = wilds::next(word); word == f.seed }));
+}
+
+#[test]
+fn an_invalid_slot_changes_nothing() {
+    let mut f = fight(&[RAT; 2], [0; 14], true);
+    let mut unnamed = when(3, 0, 0, 1, 0);
+    unnamed.effect = String::new();
+    for slot in [plain(50), when(1, 3, 50, 1, 0), when(0, 0, 0, 1, 0), unnamed] {
+        assert_eq!(round(&mut f, &slot, 1), Err("INVALID_SLOT"));
+        assert_eq!((f.rounds, f.seed, f.log.len()), (0, 7, 0));
+    }
+}
+
+#[test]
+fn a_dead_or_unknown_target_falls_back_to_the_weakest() {
+    let mut f = fight(&[RAT; 3], [0; 14], true);
+    f.foes[0].hp = 0;
+    f.foes[2].hp = 1;
+    for chosen in [0, 1, 4, u32::MAX] { assert_eq!(target(chosen as usize, &[0, 12, 1]), 3); }
+    assert_eq!(target(2, &[0, 12, 1]), 2);
+    assert_eq!(target(1, &[]), 0);
+    round(&mut f, &plain(0), 1).unwrap();
+    assert_eq!(f.log[0].strikes[0].foe, 3);
+}
+
+#[test]
+fn sickness_and_empty_stacks_stop_the_next_potion() {
+    let mut stock = [0; 14];
+    stock[0] = 2;
+    let mut f = fight(&[RAT], stock, true);
+    f.hp = 300;
+    let mut reasons = Vec::new();
+    for _ in 0..12 {
+        round(&mut f, &plain(6), 0).unwrap();
+        reasons.push(f.log.last().unwrap().reason);
+    }
+    // Sickness lasts four rounds and counts the one of the potion itself.
+    assert_eq!(reasons, [0, REFUSED, REFUSED, REFUSED, 0, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED, REFUSED]);
+    assert_eq!((f.consumed[0], f.stock[0]), (2, 2));
+}
+
+#[test]
+fn a_replaced_potion_pays_and_recovers_twice() {
+    let h = someone(104, 600);
+    let mana = h.mana;
+    let mut f = open(h, &[RAT], 50, mana, &[0; 14], 7, true).unwrap();
+    round(&mut f, &when(2, 0, 1, 6, 0), 0).unwrap();
+    assert_eq!((f.log[0].intended, f.log[0].action, f.log[0].reason), (6, 0, REPLACED));
+    let energy = resources::read_pool(1, 97, 97, 1, 0, 0, 0, 0).combat;
+    assert_eq!(f.stamina, fp(50) - fp(10) + energy - fp(10) + energy);
+}
+
+#[test]
+fn a_template_repeats_and_an_empty_one_plays_light_attack() {
+    let slots = [plain(1), plain(2), plain(3)];
+    let order: Vec<u32> = (1..8).map(|n| played(&slots, n).normal).collect();
+    assert_eq!(order, [1, 2, 3, 1, 2, 3, 1]);
+    assert_eq!(played(&[], 5), plain(0));
+    assert!(!carries(&slots) && carries(&[plain(0), plain(9)]) && carries(&[when(1, 0, 50, 11, 0)]));
+    let mut f = fight(&[RAT; 5], [0; 14], false);
+    resolve(&mut f, &[]).unwrap();
+    assert!(f.outcome != 0 && f.log.iter().all(|r| r.intended == 0));
+    let before = f.rounds;
+    resolve(&mut f, &[]).unwrap();
+    assert_eq!(f.rounds, before);
 }
