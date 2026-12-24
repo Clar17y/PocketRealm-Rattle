@@ -67,6 +67,9 @@ class State:
     def issued(self, actor):
         return [row.key for row in self.history if row.sender == actor]
 
+    def last(self, actor):
+        return max(self.issued(actor), default=0)
+
     def balance(self, actor):
         return FUNDS[actor-1] - PRICE * len(self.issued(actor))
 
@@ -83,8 +86,8 @@ class State:
         records = []
         for actor, name in enumerate(NAMES[:2], 1):
             outer, base = party.player(party.campaign(name, party.STRENGTH[name]))
-            issued = self.issued(actor)
-            prefix = f"PR27 {issued[-1]} ".encode() if issued else b""
+            last = self.last(actor)
+            prefix = f"PR27 {last} ".encode() if last else b""
             require(self.balance(actor) >= 0, "campaign budget")
             records.append(prefix + outer + party.patch(base, {0: self.version(actor), 21: self.balance(actor)}))
         records.append(party.campaign(NAMES[2]))
@@ -97,8 +100,7 @@ class State:
             return None
         raw = pack("<4sBQB", b"PRM1", 0, NOW, len(NAMES))
         for actor, name in enumerate(NAMES, 1):
-            issued = self.issued(actor)
-            raw += pack("<B", len(name)) + name.encode("ascii") + pack("<I", issued[-1] if issued else 0)
+            raw += pack("<B", len(name)) + name.encode("ascii") + pack("<I", self.last(actor))
         rows = [row.encode() for row in self.history if row.flags & (SENT | INBOX)]
         return raw + pack("<IQH", self.rev, NOW, len(rows)) + b"".join(rows)
 
@@ -126,7 +128,7 @@ class Step:
         row = self.after.history[-1]
         if self.mode == "send":
             # Browsers submit a line break as CR LF.
-            return MAIL+"send", client.fields(game=before.version(self.actor), to=row.recipient,
+            return MAIL+"send", client.fields(before.last(self.actor), to=row.recipient,
                                                subject=row.subject, body=row.body.replace("\n", "\r\n"))
         op = {"read": "open", "sent": "open", "delete": "delete", "retire": "delete"}[self.mode]
         return MAIL+op, client.fields(before.history[-1].seen(self.actor), id=row.key)
@@ -199,7 +201,7 @@ def verify(step, client, reply, responses):
         require(f"You have {state.balance(actor)} gold." in html and "<button>Send (25 gold)</button>" in html,
                 "available balance")
         require(f'<option value="{3-actor}" selected>{peer}</option>' in html, "selected friend")
-        offers.append((MAIL+"send", client.fields(game=state.version(actor))))
+        offers.append((MAIL+"send", client.fields(state.last(actor))))
     elif opened:
         row = state.history[-1]
         visible = [row]

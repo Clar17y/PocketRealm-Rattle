@@ -209,7 +209,7 @@ class Live(Forecast):
             client = self.clients[p]
             self.reject(party.frame(server.port, stale.base + "/mail", cookie=client.cookie), 403)
             self.reject(party.frame(server.port, client.base + "/mail", cookie=stale.cookie), 403)
-            self.reject(client.request(SEND, stale.fields(game=self.game[p], to=B, subject="QZ!", body="ZX!")), 403)
+            self.reject(client.request(SEND, stale.fields(self.last[p], to=B, subject="QZ!", body="ZX!")), 403)
 
     def reject(self, reply, status, code=None):
         private_free(expect(reply, status, code))
@@ -236,7 +236,7 @@ class Live(Forecast):
         for path, controls in page.forms:
             hidden, inputs = client.fields(), []
             if path == client.base + SEND:
-                hidden, inputs = client.fields(game=self.game[p]), ["to", "subject", "body"]
+                hidden, inputs = client.fields(self.last[p]), ["to", "subject", "body"]
             elif path != client.base + "/logout":
                 require(path in [client.base + MAIL + op for op in ("open", "delete")], "mail form")
                 hidden = self.copy(p, int(controls[-1]["value"]))
@@ -297,7 +297,8 @@ class Live(Forecast):
         require(all(quoted(row.body) not in page.html for row in self.letters.values()), "reply leaked body")
 
     def form(self, p, to, subject="QZ!", body="ZX!"):
-        return self.clients[p].fields(game=self.game[p], to=to, subject=subject, body=body)
+        """Name the last letter this player sent. Only another send changes it."""
+        return self.clients[p].fields(self.last[p], to=to, subject=subject, body=body)
 
     def copy(self, p, i):
         """Name a letter as this player's page does. Only its recipient sees that it was read."""
@@ -378,10 +379,10 @@ class Live(Forecast):
             for malformed in ("%", "%2", "%GG", "%80", "%C0%AF", "%ED%A0%80", "%F4%90%80%80", "%E2%82"):
                 wire = urlencode({**valid, key: "badescape"}).replace("badescape", malformed)
                 self.reject(raw_post(client, wire), 400, "INVALID_FORM")
-        for key in ("game", "to", "subject", "body", "rev", "social"):
+        for key in ("rev", "to", "subject", "body", "game", "social"):
             fields = [*valid.items(), (key, "3" if key == "to" else valid.get(key, 0))]
             self.reject(client.request(SEND, fields), 400, "INVALID_FORM")
-        self.reject(client.request(SEND, dict(valid, game=valid["game"]+1)), 409, "STALE_FORM")
+        self.reject(client.request(SEND, dict(valid, rev=valid["rev"]+1)), 409, "STALE_FORM")
         self.reject(client.request(SEND, dict(valid, to=A)), 400, "SELF_MAIL")
         self.reject(client.request(SEND, dict(valid, to=C)), 400, "NOT_FRIENDS")
         for path in ("/mail/sent/4", "/mail/inbox/6", "/mail/inbox/0", "/mail/read/4294967296"):
@@ -393,7 +394,7 @@ class Live(Forecast):
         self.hidden(C, 100)
         for key, text in zip(("subject", "body"), SPLIT):
             self.reject(sender.request(SEND, {**self.form(A, B), key: text + "x"}), 400, "INVALID_LETTER")
-        self.reject(sender.request(SEND, dict(self.form(A, B), game=self.game[A]-1)), 409, "STALE_FORM")
+        self.reject(sender.request(SEND, dict(self.form(A, B), rev=self.last[A]-1)), 409, "STALE_FORM")
         for view in ("read", "reply"):
             self.reject(owner.request(f"/mail/{view}/100"), 404, "NOT_FOUND")
         self.reject(sender.request("/mail/reply/100"), 404, "NOT_FOUND")
@@ -409,8 +410,7 @@ class Live(Forecast):
             self.reject(owner.request(path, dict(fields, csrf=other.csrf)), 403)
             self.reject(owner.request(path, list(fields.items())[1:]), 403)
             self.reject(owner.request(path, dict(fields, player=other.name)), 400, "WRONG_CHARACTER")
-            version = "game" if op == "send" else "rev"
-            self.reject(owner.request(path, {**fields, version: fields[version]+1}), 409, "STALE_FORM")
+            self.reject(owner.request(path, dict(fields, rev=fields["rev"]+1)), 409, "STALE_FORM")
             if op != "send":
                 self.reject(owner.request(path, [*fields.items(), ("id", 99)]), 400, "INVALID_FORM")
         self.read(A, 100)

@@ -147,8 +147,8 @@ impl Mail<'_> {
         for id in friends { recipients.push((id, self.group.name(id)?)); }
         recipients.sort_by_key(|(_, name)| name.to_ascii_lowercase());
         let _ = write!(out, r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="game" value="{}">
-<label>To<select name="to" required><option value="">Select a friend</option>"#, g.version);
+<input type="hidden" name="rev" value="{}">
+<label>To<select name="to" required><option value="">Select a friend</option>"#, g.posted);
         for (id, name) in recipients {
             let selected = if id == to { " selected" } else { "" };
             let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, id, selected, escape_html(name));
@@ -358,7 +358,11 @@ mod tests {
         let group = group();
         let mut post = BoxState::new(NOW);
         send(&mut post, "First", "Message");
-        let show = |gold: u32, path: &str| render(&group, &post, 1, &game("Ash", gold), path, NOW, "");
+        let show = |gold: u32, path: &str| {
+            let mut ash = game("Ash", gold);
+            ash.posted = 1;
+            render(&group, &post, 1, &ash, path, NOW, "")
+        };
         let low = show(24, "/mail/compose").unwrap();
         assert!(low.contains("You have 24 gold") && low.contains("Insufficient gold"));
         assert!(low.contains("<button disabled>Send (25 gold)") && !low.contains(" selected"));
@@ -367,7 +371,7 @@ mod tests {
         }
         let html = show(25, "/mail/write/2").unwrap();
         assert!(html.contains(r#"<form method="post" action="/play/mail-send">
-<input type="hidden" name="game" value="11">
+<input type="hidden" name="rev" value="1">
 <label>To<select name="to" required>"#));
         assert!(html.contains(r#"<option value="2" selected>Fir</option>"#) && !html.contains("Oak"));
         let subject = html.find(r#"name="subject" required maxlength="100""#).unwrap();
@@ -377,7 +381,7 @@ mod tests {
         assert!(!html.contains("name=\"player\"") && !html.contains("name=\"csrf\""));
         let scoped = characters::scoped(html, Some("Ash"));
         assert!(scoped.contains(r#"action="/c/Ash/play/mail-send""#));
-        assert!(scoped.contains(r#"name="player" value="Ash"><input type="hidden" name="game""#));
+        assert!(scoped.contains(r#"name="player" value="Ash"><input type="hidden" name="rev""#));
         assert!(scoped.contains(r#"href="/c/Ash/mail/inbox/1""#));
         let sent = render(&group, &post, 1, &game("Ash", 0), "/mail/sent/1", NOW, "Done <&>").unwrap();
         assert!(sent.contains(r#"role="status">Done &lt;&amp;&gt;</p>"#) && sent.contains("To <strong>Fir"));

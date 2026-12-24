@@ -65,7 +65,8 @@ def page(client, step):
     html = navigation(client) + f"<b>Inbox ({len(inbox)})</b><b>Sent ({len(sent)})</b><b>{unread} unread</b>"
     if mode == "compose":
         html += f'<p>You have {state.balance(actor)} gold.</p><option value="{3-actor}" selected>{peer}</option>'
-        return html + form(client, "/play/mail-send", game=state.version(actor))
+        last = max((r.key for r in state.history if r.sender == actor), default=0)
+        return html + form(client, "/play/mail-send", rev=last)
     if mode in ("read", "sent"):
         row = state.history[-1]
         folder = "Inbox" if mode == "read" else "Sent"
@@ -169,7 +170,7 @@ class Offline:
         elif mode == "send":
             suffix = "/play/mail-send"
             row = state.history[-1]
-            expected = client.fields(game=2+i//2, to=3-step.actor, subject=row.subject,
+            expected = client.fields(max(0, 3*i-5), to=3-step.actor, subject=row.subject,
                                      body=row.body.replace("\n", "\r\n"))
         else:
             suffix = "/play/mail-open" if mode in ("read", "sent") else "/play/mail-delete"

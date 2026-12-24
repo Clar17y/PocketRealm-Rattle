@@ -171,7 +171,7 @@ def reference(game, bad):
             "original service checkpoints")
     stable = [files(i) for i in range(len(ROWS))]
     decisions = [interrupted(r, paid) for r in (FIRST, REPLY, LAST) for paid in (False, True)]
-    good = stable + decisions + [files(9, allocated=True)]
+    good = stable + decisions + [files(rev, allocated=True) for rev in (8, 9)]
     digest = sha256()
     seen = set()
     for state in good + bad:
@@ -222,8 +222,9 @@ def commit(save, expected):
             require(after[path] == old, "unrelated write")
 
 
-def send_form(client, game, row):
-    return client.fields(game=game, to=row.target, subject=row.subject, body=row.body)
+def send_form(client, row, last=0):
+    """Name the last letter this player sent. A letter can then be paid for only once."""
+    return client.fields(last, to=row.target, subject=row.subject, body=row.body)
 
 
 def copy_form(client, rev, number):
@@ -266,7 +267,7 @@ def page(client, rev, response):
     for path, fields in view.forms:
         hidden, tail = client.fields(), []
         if path == client.base+SEND:
-            hidden, tail = client.fields(game=client.rev), ["to", "subject", "body"]
+            hidden, tail = client.fields(issued(rev)[actor-1]), ["to", "subject", "body"]
         elif path in (client.base+OPEN, client.base+DELETE):
             hidden = copy_form(client, rev, int(fields[-1]["value"]))
         else:
@@ -346,9 +347,9 @@ def relationships(save, a, b, draft):
     party.change(save, a, "accept", 4, 4, (4, 2, 1, 2))
     party.change(save, b, "block", 5, 1, (6, 2, 1, 3))
     with guard(save):
-        for client, row in ((a, FIRST), (b, REPLY)):
+        for client, row, last in ((a, FIRST, 1), (b, REPLY, 0)):
             # A block removes the accepted edge. Friendship is checked first.
-            deny(client.request(SEND, send_form(client, client.rev, row)), 400, "NOT_FRIENDS")
+            deny(client.request(SEND, send_form(client, row, last)), 400, "NOT_FRIENDS")
             deny(client.request(f"/mail/write/{row.target}"), 400, "NOT_FRIENDS")
             read(client, 2, FIRST, friends=False)
     party.change(save, b, "unblock", 6, 6)
@@ -366,16 +367,16 @@ def lifecycle(app):
                 folder(a, 0)
                 compose(a, 0, 2)
                 quiet = others(c)
-                form = send_form(a, FUNDED, FIRST)
+                form = send_form(a, FIRST)
                 access(a, c, SEND, form)
                 deny(a.request(SEND, dict(form, player=B)), 400, "WRONG_CHARACTER")
-                stale(a.request(SEND, dict(form, game=7)))
+                stale(a.request(SEND, dict(form, rev=7)))
                 for target, code in ((1, "SELF_MAIL"), (3, "NOT_FRIENDS")):
                     deny(a.request(SEND, dict(form, to=target)), 400, code)
                 deny(a.request(SEND, dict(form, to=4)))
                 for blank in ("subject", "body"):
                     deny(a.request(SEND, dict(form, **{blank: " \r\n"})), 400, "INVALID_LETTER")
-                for extra in (("to", 3), ("rev", 0), ("social", 2)):
+                for extra in (("to", 3), ("rev", 0), ("game", FUNDED), ("social", 2)):
                     deny(a.request(SEND, [*form.items(), extra]), 400, "INVALID_FORM")
             # Recipient has never logged in. Browser whitespace is trimmed before storage.
             with commit(save, files(1)):
@@ -414,7 +415,7 @@ def lifecycle(app):
                     deny(party.frame(live.port, b.base+"/mail/read/1", cookie=cookie), 403, None)
                 hidden(c, FIRST)
                 compose(b, 2, 1, FIRST)
-                draft = send_form(b, FUNDED, REPLY)
+                draft = send_form(b, REPLY)
             relationships(save, a, b, draft)
             with guard(save):
                 compose(b, 2, 1, FIRST)
@@ -424,7 +425,7 @@ def lifecycle(app):
             with guard(save):
                 folder(a, 3)
                 hidden(c, REPLY)
-                deny(b.request(SEND, send_form(b, FUNDED+1, REPLY)), 400, "INSUFFICIENT_GOLD")
+                deny(b.request(SEND, send_form(b, REPLY, 3)), 400, "INSUFFICIENT_GOLD")
             with commit(save, files(4)):
                 read(a, 4, REPLY, a.request(OPEN, copy_form(a, 3, 3)))
             with guard(save):
@@ -445,13 +446,17 @@ def lifecycle(app):
         with party.server(app, save) as live:
             verify(save, files(8))
             a = live.login(A, FUNDED+1)
-            with commit(save, files(9)):
-                receipt(a, 9, a.request(SEND, send_form(a, FUNDED+1, LAST)))
+            draft = send_form(a, LAST, 1)
+            with commit(save, files(8, allocated=True)):
+                resp = a.request("/play/allocate", a.fields(FUNDED+1, attribute=1, points=1))
                 a.rev = FUNDED+2
-            with commit(save, files(9, allocated=True)):
-                resp = a.request("/play/allocate", a.fields(FUNDED+2, attribute=1, points=1))
-                a.rev = FUNDED+3
                 a.page(resp)
+            # The sender's own game has changed since the letter was opened. It still goes out, and once.
+            with commit(save, files(9, allocated=True)):
+                receipt(a, 9, a.request(SEND, draft))
+                a.rev = FUNDED+3
+            with guard(save):
+                stale(a.request(SEND, draft))
         with guard(save), party.server(app, save) as live:
             live.login(A, FUNDED+3).stats(1)
             folder(live.login(B, FUNDED+1), 9)
@@ -461,7 +466,7 @@ def retries(app, lost):
     with root(files(0)) as save:
         with party.server(app, save) as live:
             a = live.login(A, FUNDED)
-            form = send_form(a, FUNDED, FIRST)
+            form = send_form(a, FIRST)
             with commit(save, files(1)):
                 if lost:
                     a.request(SEND, form, abandon=True)
@@ -486,7 +491,7 @@ def retries(app, lost):
                 stale(a.request(SEND, form))
         with guard(save), party.server(app, save) as live:
             again = live.login(A, FUNDED+1)
-            stale(again.request(SEND, send_form(again, FUNDED, FIRST)))
+            stale(again.request(SEND, send_form(again, FIRST)))
             folder(live.login(B, FUNDED), 1)
             verify(save, files(1))
 
@@ -500,10 +505,9 @@ def recover(app, row, paid):
               party.server(app, save, ("party",)) as live):
             verify(save, expected)
             with guard(save):
-                old = FUNDED + int(row == LAST)
-                sender = live.login(NAMES[row.actor-1], old+1)
+                sender = live.login(NAMES[row.actor-1], FUNDED + 1 + int(row == LAST))
                 folder(sender, row.id, True)
-                stale(sender.request(SEND, send_form(sender, old, row)))
+                stale(sender.request(SEND, send_form(sender, row, issued(row.id-1)[row.actor-1])))
         with guard(save), party.server(app, save) as live:
             folder(live.login(NAMES[row.target-1], FUNDED + int(row != FIRST)), row.id)
             verify(save, expected)
@@ -520,7 +524,7 @@ def conflicts(app):
             new.write_bytes(raw)
             new.replace(save.with_name(key))
             with guard(save):
-                deny(b.request(SEND, send_form(b, FUNDED, REPLY)), 503, "SAVE_CONFLICT")
+                deny(b.request(SEND, send_form(b, REPLY)), 503, "SAVE_CONFLICT")
                 require(live.proc.wait(timeout=5) == 1, "conflict fail-stop")
 
 
@@ -536,7 +540,7 @@ def compatibility(app):
     with root(poor) as save, guard(save), party.server(app, save) as live:
         a = live.login(A, FUNDED)
         compose(a, 0, 2)
-        deny(a.request(SEND, send_form(a, FUNDED, FIRST)), 400, "INSUFFICIENT_GOLD")
+        deny(a.request(SEND, send_form(a, FIRST)), 400, "INSUFFICIENT_GOLD")
 
 
 def run(game, binary=None, assets=None):
