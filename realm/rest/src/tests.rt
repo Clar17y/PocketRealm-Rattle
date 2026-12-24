@@ -1187,16 +1187,16 @@ fn expanded_hp_preserves_legacy_limits_and_clamps_after_gear_loss() {
 #[test]
 fn craft_history_preserves_the_start_profile_and_requires_expanded_gear() {
     let now = 1_700_000_000_000;
-    for (original_start, vitality, cap) in [(true, 0, 228), (false, 5, 253), (false, 104, 748)] {
+    for (original_start, vitality, cap) in [(true, 0, 237), (false, 5, 262), (false, 104, 757)] {
         let p = Player {
             original_start, vitality, expanded_gear: true, crafted_gear: true,
-            health_bonus: 128, hp: cap, ..base_player(now)
+            health_bonus: 137, hp: cap, ..base_player(now)
         };
         let full = view(&p, now).unwrap();
         assert_eq!((full.hp, full.max_hp), (cap, cap));
         for bad in [
             Player { hp: cap + 1, health_bonus: 0, ..p },
-            Player { hp: 1, health_bonus: 129, ..p },
+            Player { hp: 1, health_bonus: 138, ..p },
             Player { hp: 1, original_start: false, vitality: 4, ..p },
             Player { vitality: 105, ..p },
             Player { expanded_gear: false, health_bonus: 0, ..p },
@@ -1282,7 +1282,7 @@ fn earned_vitality_keeps_each_gear_and_storage_limit_after_breakage() {
     let now = 1_700_000_000_000;
     for (original_start, expanded_gear, crafted_gear, health_bonus) in [
         (false, false, true, 5), (true, false, false, 32),
-        (false, true, false, 32), (true, true, true, 128),
+        (false, true, false, 32), (true, true, true, 137),
     ] {
         let hp = 900 + health_bonus;
         let p = Player {

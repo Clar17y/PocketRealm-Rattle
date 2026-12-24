@@ -381,11 +381,11 @@ fn crafted_rooms_only_extend_the_prepared_cap() {
         styled(staff(), 10, 0, levels, 0, &party).unwrap());
     // Synthetic working stats above the old equipment envelope.
     let p = damage::player(3, 2, 100, 100, 100, 0, 0, 60, 0, 0, 0, 10,
-        748, 748, 90, 50, 30, 0, fp(0), fp(0));
+        757, 757, 90, 50, 30, 0, fp(0), fp(0));
     let b = crafted(p, 301, 350, levels, 0, &party).unwrap();
-    assert_eq!((b.rounds, b.hp, b.stamina, b.mana, b.seed), (1, 748, 301, 350, 3519870697));
-    for (hp, cap, stamina, mana) in [(748,749,301,350), (748,747,301,350),
-                                    (748,748,302,350), (748,748,301,351)] {
+    assert_eq!((b.rounds, b.hp, b.stamina, b.mana, b.seed), (1, 757, 301, 350, 3519870697));
+    for (hp, cap, stamina, mana) in [(757,758,301,350), (757,756,301,350),
+                                    (757,757,302,350), (757,757,301,351)] {
         let mut p = staff();
         p.hp = hp;
         p.cap = cap;
@@ -421,12 +421,12 @@ fn rewarded_room_checks_hp_and_skill_limits_before_combat() {
     let party = [slot(1,0,0)];
     let player = |hp, cap| damage::player(3, 2, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0,
         hp, cap, 0, 0, 0, 0, fp(0), fp(0));
-    let b = rewarded(player(1028, 1028), 10, 0, levels, 0, &party).unwrap();
-    assert_eq!((b.hp, b.rounds, b.seed, b.stamina, b.mana), (1028, 1, 3519870697, 23, 20));
-    assert!(rewarded(player(1, 1029), 10, 0, levels, 0, &party).is_err());
-    assert!(rewarded(player(0, 1028), 10, 0, levels, 0, &party).is_err());
-    let mut over = player(1028, 1028);
-    over.cap = 1027;
+    let b = rewarded(player(1037, 1037), 10, 0, levels, 0, &party).unwrap();
+    assert_eq!((b.hp, b.rounds, b.seed, b.stamina, b.mana), (1037, 1, 3519870697, 23, 20));
+    assert!(rewarded(player(1, 1038), 10, 0, levels, 0, &party).is_err());
+    assert!(rewarded(player(0, 1037), 10, 0, levels, 0, &party).is_err());
+    let mut over = player(1037, 1037);
+    over.cap = 1036;
     assert!(rewarded(over, 10, 0, levels, 0, &party).is_err());
     assert!(rewarded(staff(), 10, 0, Levels { magic:101, ..levels }, 0, &party).is_err());
     assert!(rewarded(staff(), 302, 0, levels, 0, &party).is_err());

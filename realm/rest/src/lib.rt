@@ -40,7 +40,7 @@ pub const MAX_HP: u32 = 125;
 // Earlier save formats admit at most the starter belt and boots.
 const STARTER_HEALTH: u32 = 5;
 const ADVANCED_HEALTH: u32 = 32;
-const CRAFTED_HEALTH: u32 = 128;
+const CRAFTED_HEALTH: u32 = 137;
 #[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
 /// Level-one maximum retained for legacy fixtures.
@@ -121,9 +121,9 @@ struct Validated {
     ghost bounds: {
         (turns ≤ 95041)
         × (carry < 100)
-        × (health_bonus ≤ 128)
+        × (health_bonus ≤ 137)
         × (vitality ≤ 160)
-        × (hp ≤ 100 + 5 * vitality + 128)
+        × (hp ≤ 100 + 5 * vitality + 137)
         × (melee ≤ 100)
         × (ranged ≤ 100)
         × (magic ≤ 100)
@@ -161,8 +161,8 @@ fn gear_limit(previous: u32, expanded: bool, crafted: bool) -> u32
     requires profile { previous ≤ 32 }
     ensures older { expanded ≡ false → result ≡ previous }
     ensures ordinary { crafted ≡ false → result ≡ previous }
-    ensures raised { (expanded ≡ true) × (crafted ≡ true) → result ≡ 128 }
-    ensures bound { result ≤ 128 }
+    ensures raised { (expanded ≡ true) × (crafted ≡ true) → result ≡ 137 }
+    ensures bound { result ≤ 137 }
 {
     if expanded && crafted { CRAFTED_HEALTH } else { previous }
 }
@@ -272,10 +272,10 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 fn read_hp(v: &Validated) -> resources::Pool
     ensures level { result.level ≡ v.now.vitality }
     ensures maximum { result.maximum ≡ 100 + 5 * v.now.vitality + v.now.health_bonus }
-    ensures ceiling { v.now.vitality ≤ 104 → result.maximum ≤ 748 }
+    ensures ceiling { v.now.vitality ≤ 104 → result.maximum ≤ 757 }
     ensures starter { v.now.health_bonus ≤ 5 → result.maximum ≤ 905 }
     ensures ordinary { v.now.health_bonus ≤ 32 → result.maximum ≤ 932 }
-    ensures crafted { result.maximum ≤ 1028 }
+    ensures crafted { result.maximum ≤ 1037 }
     ensures passive { result.passive ≡ R.passive 0 v.now.vitality }
     ensures per_turn { result.per_turn ≡ R.heal 0 v.now.vitality }
     ensures cost { result.recovery_cost ≡ result.maximum }

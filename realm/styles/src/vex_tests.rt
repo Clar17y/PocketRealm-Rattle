@@ -1,0 +1,50 @@
+#![dialect(Rust)]
+
+use super::{Form, award_hand, award_snapshot, chosen, hand, prepare, rewarded, snapshot};
+
+#[test]
+fn a_stone_works_until_its_weapon_breaks() {
+    let hero = attributes::starter();
+    for (kind, style, needed) in [(33, 0, [100, 1, 1]), (35, 2, [1, 1, 100])] {
+        let [melee, ranged, magic] = needed;
+        let mut worn = [0;12];
+        worn[0] = kind;
+        let plain = rewarded(&hero, 125, melee, 0, &worn,
+            award_snapshot(0, &worn, ranged, magic, kind).unwrap(), false).unwrap();
+        worn[0] = vex::set(kind);
+        let form = award_snapshot(0, &worn, ranged, magic, kind).unwrap();
+        assert_eq!(form, Form { ranged, magic, broken:0 });
+        assert_eq!((award_hand(0, &worn, form), chosen(melee, form, 0, &worn, false)), (Ok(kind), Ok(style)));
+        let p = rewarded(&hero, 125, melee, 0, &worn, form, false).unwrap();
+        let stone = vex::stone(kind);
+        assert!(p.attack > plain.attack);
+        assert_eq!((p.accuracy, p.defence, p.magic_defence, p.cap), (plain.accuracy + stone.accuracy,
+            plain.defence + stone.armour, plain.magic_defence + stone.magic_defence, plain.cap + stone.health));
+        // Earlier histories refuse the working stone, and a broken weapon has none.
+        assert!(hand(0, &worn, form).is_err() && prepare(&hero, 125, melee, 0, &worn, form, false).is_err());
+        assert!(snapshot(0, &worn, ranged, magic, kind).is_err());
+        worn[0] = 0;
+        let broken = award_snapshot(0, &worn, ranged, magic, kind).unwrap();
+        assert_eq!(broken.broken, kind);
+        assert_eq!(rewarded(&hero, 125, melee, 0, &worn, broken, false).unwrap().cap, 125);
+        assert!(award_snapshot(0, &worn, ranged, magic, vex::set(kind)).is_err());
+    }
+}
+
+#[test]
+fn a_shield_reaches_both_combat_paths_but_no_earlier_history() {
+    let hero = attributes::Stats { vitality:160, ..attributes::starter() };
+    let mut worn = [0;12];
+    for (kind, accuracy, armour, health) in [(137, 10, 4, 8), (138, 14, 5, 12)] {
+        worn[1] = 0;
+        let form = award_snapshot(0, &worn, 1, 1, 0).unwrap();
+        let without = rewarded(&hero, 900, 1, 0, &worn, form, true).unwrap();
+        worn[1] = kind;
+        for room in [false, true] {
+            let p = rewarded(&hero, 900 + health, 1, 0, &worn, form, room).unwrap();
+            assert_eq!((p.accuracy, p.defence, p.cap), (without.accuracy + accuracy, without.defence + armour, 900 + health));
+            assert!(rewarded(&hero, 901 + health, 1, 0, &worn, form, room).is_err());
+            assert!(prepare(&attributes::starter(), 125, 1, 0, &worn, form, room).is_err());
+        }
+    }
+}
