@@ -505,7 +505,8 @@ def controls(data, games, bad):
         for step in g.steps:
             check("continuous " + key, step.before, old)
             state = step.after
-            check("single revision", state.rev, old.rev+1)
+            previous = fields(old.raw)
+            check("single revision", state.rev, previous[0]+1)
             check("clock", state.at >= old.at, True)
             x = fields(state.raw)
             v = state.view
@@ -514,8 +515,8 @@ def controls(data, games, bad):
                 points = data["rewards"][i][0]
                 if points:
                     payments.extend([i, state.rev, state.at])
-                    check("only balance and revision", x, [state.rev, *fields(old.raw)[1:23],
-                          fields(old.raw)[23]+points, *fields(old.raw)[24:]])
+                    check("only balance and revision", x, [state.rev, *previous[1:23],
+                          previous[23]+points, *previous[24:]])
             prefix, tag, book = state.raw.partition(b"PR24 ")
             check("book", tag, b"PR24 ")
             check("payment history", prefix, header("PR25", [len(payments)//3, *payments]) if payments else b"")
