@@ -82,7 +82,7 @@ impl Record {
 
     // Earlier efficiency windows may have expired. Bound each actual payment
     // by its own replayed share, and check the three separate character floors.
-    pub fn checked(&self, b: &Log) -> Outcome<wilds::Fight> {
+    fn checked(&self, b: &Log) -> Outcome<wilds::Fight> {
         let battle = self.replay(b).map_err(|_| BAD_SAVE)?;
         let shares = raw(b, &battle).map_err(|_| BAD_SAVE)?;
         let mut total = 0u64;
@@ -95,6 +95,20 @@ impl Record {
         if total != b.skill_xp as u64 || character != b.character_xp as u64 { return Err(BAD_SAVE); }
         Ok(battle.fight)
     }
+}
+
+/// Both direct logs share a roster and payout ceiling. Their callers
+/// separately reconcile local kills and the wider map's sightings.
+pub fn validated_win(b: &Log, record: Option<&Record>) -> Outcome<bool> {
+    let f = match record {
+        Some(r) => r.checked(b)?,
+        None => b.fight().map_err(|_| BAD_SAVE)?,
+    };
+    let win = f.outcome == 1;
+    if b.skill_xp > f.xp || (!win && (b.skill_xp != 0 || b.character_xp != 0)) {
+        return Err(BAD_SAVE);
+    }
+    Ok(win)
 }
 
 fn key(index: usize) -> u32 {

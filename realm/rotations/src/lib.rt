@@ -175,7 +175,7 @@ fn kind(id: u32, allowed: bool) -> u32
 }
 
 #[total]
-fn costs(index: u32, book: &talents::Book) -> (u32, u32, u32) {
+pub fn costs(index: u32, book: &talents::Book) -> (u32, u32, u32) {
     match action(index) {
         Some(a) => (kind(index, unlocked(a, book)), a.stamina, a.mana),
         None => (0, 0, 0),

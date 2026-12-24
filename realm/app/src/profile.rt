@@ -186,7 +186,7 @@ fn ordered(a: &Input, b: &Input) -> bool {
 
 // A template cannot be deactivated without selecting another. Once a
 // custom hunt exists, the newest direct report must have a snapshot too.
-fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7]) -> Outcome<()> {
+fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3]) -> Outcome<()> {
     if !g.direct.any() { return Ok(()); }
     let remote = g.world.as_ref().is_some_and(|w| w.recent & 2 != 0);
     if g.practice.is_none() || g.templates.current().is_empty()
@@ -212,8 +212,7 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7]) -
         if !talents::validate(&r.book, &levels) { return Err(BAD_SAVE); }
         // An opening level cannot rely on its own payout or a known later
         // report. Only the two direct reports have a tie-breaking selector.
-        let mut before = [0;3];
-        for i in 0..3 { before[i] = crate::discipline::total(g, i as u32); }
+        let mut before = totals;
         for (j, other) in history.iter().enumerate() {
             let Some(a) = other else { continue };
             if j == index || a.at > b.at || j == newest {
@@ -276,10 +275,12 @@ pub fn validate(g: &Game) -> Outcome<()> {
             if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
         }
     }
+    let mut totals = [0;3];
     for skill in 0..3 {
+        totals[skill] = crate::discipline::total(g, skill as u32);
         let paid: u64 = awards.iter().map(|row| row[skill] as u64).sum();
-        if paid > crate::discipline::total(g, skill as u32) as u64 { return Err(BAD_SAVE); }
+        if paid > totals[skill] as u64 { return Err(BAD_SAVE); }
     }
     if character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
-    direct_reports(g, &history, &awards)
+    direct_reports(g, &history, &awards, totals)
 }
