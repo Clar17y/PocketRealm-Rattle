@@ -52,20 +52,24 @@ The cleaned-up build ran in a separate Linux checkout while the original suite f
 
 These are selected builds on an existing toolchain with a shared cache. The times depend on cache reuse and concurrent compilation. They exclude idea generation, unsuccessful edits and writing the report. Several agents worked independently on the rules, player interface, storage, fixtures and timing driver. We have no controlled comparison of development effort against a TypeScript implementation.
 
+Review raised an ambiguous error message for writes. A file replacement may be visible even if syncing its directory fails. The game now distinguishes a [failed write confirmation](../../app/src/characters.rt) from a failed read and tells the player to check the character before retrying. We made a private directory read-only and verified the warning on both creation and allocation. Neither pre-replacement failure changed a file. The lost-response test covers the other outcome, where a new revision is already present. We did not induce a physical disk fault after the rename.
+
+The final incremental build took 144.76 seconds with a peak of 4,006,560 KiB. We repeated all 346 native tests across 34 targets, including cached results for unaffected targets, and reran the three comparisons, all 26 previous campaign cases and both timing runs. The final executable was 1,535,680 bytes.
+
 ## Local creation and allocation times
 
 [First run](timing.json) · [Repeat](repeat.json) · [Driver](../../checks/arrival_bench.py) · [Offline reader](check.py)
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Create (ms) | 128 | 3.1705 | 3.4278 | 3.2189 | 3.5574 |
-| Character (ms) | 128 | 0.3585 | 0.4389 | 0.3610 | 0.4586 |
-| Allocate (ms) | 128 | 3.2632 | 3.5336 | 3.3108 | 3.5839 |
-| Character refresh (ms) | 128 | 0.3423 | 0.4170 | 0.3394 | 0.4081 |
-| Ready (ms) | 8 | 0.6679 | 0.8467 | 0.6624 | 0.8661 |
-| First characters response (ms) | 8 | 1.0495 | 2.1921 | 1.0259 | 2.4174 |
-| Process elapsed (ms) | 8 | 178.2592 | 185.9298 | 181.0584 | 187.3928 |
-| Server peak (KiB) | 8 | 1700.0 | 1704 | 1702.0 | 1708 |
+| Create (ms) | 128 | 2.8653 | 3.0351 | 2.8342 | 2.9990 |
+| Character (ms) | 128 | 0.3594 | 0.4342 | 0.3557 | 0.4412 |
+| Allocate (ms) | 128 | 2.9491 | 3.2333 | 2.9640 | 3.1864 |
+| Character refresh (ms) | 128 | 0.3366 | 0.4172 | 0.3397 | 0.4050 |
+| Ready (ms) | 8 | 0.5862 | 0.7947 | 0.6127 | 0.7483 |
+| First characters response (ms) | 8 | 0.9605 | 2.1867 | 0.9917 | 2.3142 |
+| Process elapsed (ms) | 8 | 166.8337 | 172.1958 | 165.1369 | 172.8694 |
+| Server peak (KiB) | 8 | 1702.0 | 1704 | 1700.0 | 1704 |
 
 Each run used eight fresh processes on Linux CPUs 14 and 15. Each started with one older campaign and created twenty named characters. Each cycle created one character, read the character screen, spent all five points outside Vitality and read the screen again. The first four cycles per process were warmups. The driver compared the exact saved bytes after creation and spending, checked the other files and checked the response history. Neither creation nor allocation debited the bank.
 
