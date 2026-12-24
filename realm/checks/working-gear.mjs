@@ -7,7 +7,7 @@ import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {fixture} from './outfit-reference.mjs';
 
-export async function replay(probeName) {
+export async function replay(probeName, styles = false) {
   // The legacy duel engine and prefix loaders always resolve ../../game/.
   const {values, positionals} = parseArgs({allowPositionals:true, options:{
     ...(probeName === 'formation' && {game:{type:'string'}}),
@@ -16,13 +16,16 @@ export async function replay(probeName) {
   const compared = !values['reference-only'], smoke = !!values.smoke;
   assert.ok(positionals.length <= Number(compared));
   const probe = positionals[0] ?? 'bazel-bin/realm/' + probeName + '/probe/probe';
-  const {templates, slots, statNames, equip, stats} = await fixture(values.game);
+  const {templates, slots, statNames, equip, stats, skills} = await fixture(values.game);
   const slot = id => slots.indexOf(templates[id-1].slot);
   const wearable = [], excluded = [];
-  // Only the 36 cache/chest drops are granted. Character and melee may
-  // reach 100, while ranged and magic stay at their starting level.
-  for (let id = 1; id <= 36; id++) {
-    const status = await equip(id, slot(id)+1, 100,100,1,1,1,1);
+  // Legacy cases keep ranged and magic at one. Only Kessa's three
+  // alternatives extend the set of cache/chest templates.
+  const cap = styles ? 100 : 1;
+  const ids = Array.from({length:36}, (_,i) => i+1);
+  if (styles) ids.push(41,42,43);
+  for (const id of ids) {
+    const status = await equip(id, slot(id)+1, 100,100,cap,cap,1,1);
     if (status === 'OK') wearable.push(id);
     else {
       assert.equal(status, 'INSUFFICIENT_LEVEL');
@@ -30,7 +33,7 @@ export async function replay(probeName) {
     }
   }
   // Spirit Staff (35) also requires Magic 16.
-  assert.deepEqual(excluded, [10,11,21,22,30,31,32,35]);
+  assert.deepEqual(excluded, styles ? [] : [10,11,21,22,30,31,32,35]);
 
   async function kit(ids, broken = []) {
     const worn = Array(slots.length).fill(0);
@@ -39,20 +42,25 @@ export async function replay(probeName) {
       worn[slot(id)] = id; // A swap removes the old piece even if the new one breaks.
     }
     const pieces = [], extra = Array(slots.length).fill(0);
-    let mask = 0, weapon;
+    let mask = 0;
+    const main = worn[0];
+    const weapon = !styles && broken.includes(main) ? undefined : templates[main-1];
     for (const [index,id] of worn.entries()) {
       if (!id) continue;
       const working = !broken.includes(id);
       pieces.push([id,1,Number(working),...statNames.map(() => 0)]);
       if (!working) continue;
-      if (index === 0) weapon = templates[id-1];
       if (id <= 4) mask |= 1 << (id-1);
       else extra[index] = id;
     }
     const {totals} = await stats(0,0,pieces);
     const equipment = {...totals, weaponRequiredSkill:weapon?.requiredSkill ?? null};
-    return {mask, extra, equipment, minimum:weapon?.requiredLevel ?? 1};
+    return {mask, extra, equipment, minimum:weapon?.requiredLevel ?? 1, ...(styles && {main})};
   }
+
+  const requests = [], answers = [], kinds = new Set(), masks = new Set();
+  const original = Math.random;
+  if (styles) return {smoke, kit, templates, skills, equip, wearable, record, finish, game:values.game};
 
   const base = [1,2,3,4,14,28,34,18,5,26];
   const mixed = await kit(base);
@@ -74,9 +82,7 @@ export async function replay(probeName) {
   const singles = [];
   for (const id of wearable.slice(4)) singles.push(await kit([id]));
 
-  const requests = [], answers = [], kinds = new Set(), masks = new Set();
-  const original = Math.random;
-  function record(row, answer, gear, seed) {
+  function record(row, answer, gear, seed, levels) {
     const {mask, extra} = gear;
     assert.equal(row.length, probeName === 'duels' ? 16 : 13+3*row[12]);
     for (let i=0; i<answer[2]; i++) seed = (Math.imul(seed,1664525) + 1013904223) >>> 0;
@@ -84,7 +90,8 @@ export async function replay(probeName) {
     for (let i = 0; i < 4; i++) if (mask & (1 << i)) kinds.add(i+1);
     for (const id of extra) if (id) kinds.add(id);
     masks.add(mask);
-    requests.push([...row, ...extra].join(' '));
+    const suffix = styles ? [levels.ranged, levels.magic, gear.main] : [];
+    requests.push([...row, ...extra, ...suffix].join(' '));
     answers.push(['OK', ...answer].join('\t'));
   }
   function finish(counts) {

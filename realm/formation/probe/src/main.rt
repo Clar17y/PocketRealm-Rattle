@@ -1,4 +1,5 @@
-//! Six attributes, the arena room fields and an optional twelve-slot suffix.
+//! Six attributes, the arena room fields and optional working gear,
+//! Ranged and Magic levels and the main-hand template (even when broken).
 #![dialect(Rust)]
 use std::io::{self, BufWriter, Write};
 use std::fmt::Write as FmtWrite;
@@ -12,7 +13,7 @@ fn battle(x: &[u32]) -> Result<String, &'static str> {
     let x = &x[6..];
     if x[6] == 0 || x[6] > 5 { return Err("invalid room"); }
     let end = 7 + (x[6] as usize) * 3;
-    if x.len() != end && x.len() != end + 12 { return Err("invalid room"); }
+    if x.len() != end && x.len() != end + 12 && x.len() != end + 15 { return Err("invalid room"); }
     let mut occupants = Vec::new();
     for slot in x[7..end].chunks_exact(3) {
         occupants.push(dens::Slot { mob:slot[0], prefix:slot[1], role:slot[2], room:1 });
@@ -21,9 +22,15 @@ fn battle(x: &[u32]) -> Result<String, &'static str> {
         arena::profiled(&stats, x[0], x[1], x[2], x[3], x[4], &occupants, x[5])?
     } else {
         let mut worn = [0;12];
-        worn.copy_from_slice(&x[end..]);
-        let p = outfit::combat(&stats, x[0], x[3], x[5], &worn)?;
-        arena::armed(p, x[1], x[2], x[3], x[4], &occupants)?
+        worn.copy_from_slice(&x[end..end + 12]);
+        if x.len() == end + 15 {
+            let f = styles::snapshot(x[5], &worn, x[end+12], x[end+13], x[end+14])?;
+            let p = styles::prepare(&stats, x[0], x[3], x[5], &worn, f, true)?;
+            arena::styled(p, x[1], x[2], styles::levels(x[3], f), x[4], &occupants)?
+        } else {
+            let p = outfit::combat(&stats, x[0], x[3], x[5], &worn)?;
+            arena::armed(p, x[1], x[2], x[3], x[4], &occupants)?
+        }
     };
     let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         b.cleared, b.rounds, b.used, b.seed, b.hp, b.stamina, b.mana,
@@ -36,7 +43,7 @@ fn battle(x: &[u32]) -> Result<String, &'static str> {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
-    let mut x = [0u32; 40];
+    let mut x = [0u32; 43];
     let mut n = 0;
     for raw in line.split_whitespace() {
         if n == x.len() { return Err("invalid room"); }

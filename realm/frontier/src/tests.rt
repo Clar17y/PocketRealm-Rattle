@@ -1,7 +1,8 @@
 use super::{
     F, Fight, action, armed, armed_ambush, avoidance, channel, clear, equipped, equipped_ambush,
-    profiled, profiled_ambush, rotation, tick,
+    profiled, profiled_ambush, rotation, styled, styled_ambush, tick,
 };
+use outfit::Levels;
 
 fn elite(id: u32, seed: u32) -> Fight {
     let (f, _, _) = equipped_ambush(
@@ -262,4 +263,87 @@ fn prepared_rejects_dead_players_and_out_of_domain_encounters() {
     assert!(armed_ambush(p, 7, 0, 2, F::new(0.0), F::new(0.0), 1, 0).is_err());
     let p = attributes::combat(&s, 1, 1, 0).unwrap();
     assert!(armed_ambush(p, 37, 0, 1, F::new(f64::NAN), F::new(0.0), 1, 0).is_err());
+}
+
+#[test]
+fn styled_light_attack_uses_the_resolved_weapon_and_always_pays_stamina() {
+    let levels = Levels { character: 1, melee: 10, ranged: 10, magic: 10 };
+    for weapon in 0..3u32 {
+        let p = damage::player(3, weapon, 10, 10, 10, 20, 20, 20, 0, 0, 0, 5,
+            652, 652, 24, 60, 20, 10, F::new(0.03), F::new(0.19));
+        let f = styled(p, 10, 0, 10, 80, levels, 14, 3078).unwrap();
+        // Same crit as the prepared boar test. The boar has 12 armour but only 4 magic defence.
+        assert_eq!((f.rounds, f.used, f.seed, f.hp), (1, 6, 325_800_668, 652));
+        assert_eq!((f.player_hits, f.mob_hits, f.stamina, f.mana), (1, 0, 0, 80));
+        assert!(!f.log.is_empty());
+        assert_eq!(f.log[0].player, if weapon == 2 { 15 } else { 14 });
+    }
+}
+
+#[test]
+fn unarmed_magic_bypasses_royal_guard_but_charm_still_weakens_it() {
+    let levels = Levels { character: 1, melee: 1, ranged: 1, magic: 70 };
+    let p = damage::player(3, 3, 1, 1, 70, 0, 0, 0, 0, 0, 0, 0,
+        130, 130, 3, 0, 3, 0, F::new(0.0), F::new(0.0));
+    let (f, _, _) = styled_ambush(p, 34, 0, 1, F::new(10.25), F::new(0.875), levels, 4).unwrap();
+    assert_eq!(f.first, 0);
+    // Elite magic defence 28. Roll 22 -> 13 -> 10. Charm reduces 27 to 23
+    // before the channel multiplier and crit, leaving 30 -> 23.
+    assert!(f.log.len() > 3);
+    assert_eq!((f.log[2].player, f.log[3].player), (10, 23));
+}
+
+fn staff() -> damage::Player {
+    // A broken weapon still selects magic, with no power or accuracy bonus.
+    damage::player(3, 2, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0,
+        125, 125, 0, 0, 0, 10, F::new(0.0), F::new(0.0))
+}
+
+#[test]
+fn fractional_staff_ambushes_regenerate_only_after_defending() {
+    let levels = Levels { character: 1, melee: 100, ranged: 100, magic: 100 };
+    let (first, st, mp) = styled_ambush(staff(), 1, 0, 0, F::new(10.25), F::new(0.875), levels, 0).unwrap();
+    assert!(!first.log.is_empty());
+    assert_eq!((first.rounds, first.hp, first.seed, first.log[0].player), (1, 125, 2_670_642_822, 20));
+    assert!(st == F::new(0.25) && mp == F::new(0.875));
+    let (second, st, mp) = styled_ambush(staff(), 1, 0, 0, st, mp, levels, first.seed).unwrap();
+    assert!(second.log.len() >= 2);
+    assert_eq!((second.rounds, second.used, second.seed), (2, 10, 2_210_837_584));
+    assert_eq!((second.log[0].defend, second.log[1].defend, second.player_hits), (1, 0, 1));
+    assert_eq!(st.to_bits(), 0x402b_4ccc_cccc_cccc);
+    assert!(mp == F::new(20.875));
+    let f = styled(staff(), 1, 0, 301, 350, levels, 0, 0).unwrap();
+    assert_eq!((f.stamina, f.mana), (291, 350));
+    for (a, b) in [(301.125, 350.0), (301.0, 350.125), (f64::NAN, 0.0), (0.0, -0.25)] {
+        assert!(styled_ambush(staff(), 1, 0, 0, F::new(a), F::new(b), levels, 0).is_err());
+    }
+}
+
+#[test]
+fn styled_melee_preserves_timeout_draws_and_caps_both_pools() {
+    let s = attributes::starter();
+    let levels = Levels { character: 1, melee: 1, ranged: 1, magic: 1 };
+    let old = equipped(35, 10, 125, 0, 0, 1, 160, u32::MAX, 0).unwrap();
+    let p = attributes::combat(&s, 125, 1, 0).unwrap();
+    assert_eq!(styled(p, 35, 10, 0, 0, levels, 160, u32::MAX).unwrap(), old);
+    let levels = Levels { character: 1, melee: 1, ranged: 100, magic: 100 };
+    let p = attributes::combat(&s, 125, 1, 0).unwrap();
+    let f = styled(p, 35, 10, 0, 0, levels, 160, u32::MAX).unwrap();
+    assert_eq!((f.rounds, f.used, f.seed, f.hp, f.enemy), (100, 587, 210_339_260, 10, 128));
+    assert_eq!((f.stamina, f.mana), (192, 350));
+}
+
+#[test]
+fn styled_checks_all_skills_even_when_the_weapon_is_broken() {
+    for bad in [0, 101] {
+        for (melee, ranged, magic) in [(bad, 100, 100), (100, bad, 100), (100, 100, bad)] {
+            let levels = Levels { character: 1, melee, ranged, magic };
+            assert!(styled(staff(), 1, 0, 0, 0, levels, 0, 0).is_err());
+        }
+    }
+    let levels = Levels { character: 1, melee: 100, ranged: 100, magic: 100 };
+    let mut p = staff();
+    p.magical = 0;
+    assert!(styled(p, 1, 0, 0, 0, levels, 0, 0).is_err());
+    assert!(armed(staff(), 1, 0, 0, 0, 100, 0, 0).is_err());
 }

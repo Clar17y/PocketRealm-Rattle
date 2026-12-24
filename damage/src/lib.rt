@@ -74,7 +74,7 @@ fn frac(n: u32, d: u32) -> MaybeNan<f64>
 }
 
 #[total]
-fn select_skill(mode: u32, weapon: u32, melee: u32, ranged: u32, magic: u32) -> u32
+pub fn select_skill(mode: u32, weapon: u32, melee: u32, ranged: u32, magic: u32) -> u32
     ensures exact { result ≡ specs.skill mode weapon melee ranged magic }
     ensures bound { result ≤ 2 }
 {

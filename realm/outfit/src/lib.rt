@@ -246,6 +246,15 @@ pub fn loadout(
 /// Rarity affects upkeep but not damage, so the replay needs no item ID.
 #[total]
 pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
+    // Earlier callers have only Melee, with no training weapon grants.
+    for &kind in extra {
+        if kind > 36 || wardrobe::skill(kind) > 1 { return Err("INVALID_SLOT"); }
+    }
+    equipped(mask, extra)
+}
+
+#[total]
+pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     if mask > 15 { return Err("INVALID_SLOT"); }
     let mut slots = empty();
     for bit in 0..4u32 {
@@ -258,9 +267,8 @@ pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     for i in 0..12 {
         let kind = extra[i];
         if kind == 0 { continue; }
-        // Advanced drops are the only new source so far. No catalog-only
-        // object or ranged or magic weapon can enter a saved melee fight.
-        if kind < 5 || kind > 36 || wardrobe::skill(kind) > 1 || slots[i].is_some() {
+        // The original drop pool and Kessa's training weapons are distinct.
+        if !matches!(kind, 5..=36 | 41..=43) || slots[i].is_some() {
             return Err("INVALID_SLOT");
         }
         slots[i] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
@@ -285,7 +293,7 @@ pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
 {
     if !attributes::valid(s) { return 0; }
     if *extra == [0;12] { return attributes::maximum(s, mask); }
-    let Ok(b) = bonuses(mask, extra) else { return 0 };
+    let Ok(b) = equipped(mask, extra) else { return 0 };
     if b.health > 32 { return 0; }
     health(s.vitality, b.health)
 }

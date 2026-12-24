@@ -4,6 +4,7 @@
 use chamber::{Battle, Snapshot};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
+use outfit::Levels;
 use wilds::{draw, next, promoted, roll};
 
 ghost { use Rattle.wilds.specs as W };
@@ -24,12 +25,14 @@ struct Defence {
 #[derive(Clone, Copy)]
 struct Hero {
     accuracy: u32,
+    magical: u32,
     defence: Defence,
     crit_chance: F,
     crit_damage: F,
     low: u32,
     high: u32,
-    cap: u32,
+    max_stamina: u32,
+    max_mana: u32,
     stamina_regen: F,
     mana_regen: F,
 }
@@ -54,7 +57,7 @@ struct Foe {
     setup: u32,
     special: u32,
     maximum: u32,
-    defence: u32,
+    defence: Defence,
     evasion: u32,
     magic: u32,
     low: u32,
@@ -94,6 +97,8 @@ fn promote(base: prefixes::Stats, role: u32) -> prefixes::Stats
     ensures mini_accuracy { role ≡ 2 → result.accuracy ≡ W.promoted base.accuracy 112 0 }
     ensures elite_defence { role ≡ 1 → result.defence ≡ W.promoted base.defence 108 0 }
     ensures mini_defence { role ≡ 2 → result.defence ≡ W.promoted base.defence 112 0 }
+    ensures elite_magic_defence { role ≡ 1 → result.magic_defence ≡ W.promoted base.magic_defence 108 0 }
+    ensures mini_magic_defence { role ≡ 2 → result.magic_defence ≡ W.promoted base.magic_defence 112 0 }
     ensures elite_evasion { role ≡ 1 → result.evasion ≡ base.evasion }
     ensures mini_evasion { role ≡ 2 → result.evasion ≡ W.promoted base.evasion 105 0 }
     ensures elite_low { role ≡ 1 → result.low ≡ W.promoted base.low 115 1 }
@@ -175,7 +180,8 @@ fn prepare(
             *xp = stats.xp;
             *foe = Foe {
                 role: slot.role, setup, special, maximum: stats.hp,
-                defence: stats.defence, evasion: stats.evasion, magic: stats.magic,
+                defence: Defence { physical: stats.defence, magic: stats.magic_defence },
+                evasion: stats.evasion, magic: stats.magic,
                 low: stats.low, high: stats.high, mob_chance: wilds::chance(stats.accuracy, avoid),
             };
             prepare(slots, zone, family, avoid, tail, rest, remaining)
@@ -199,6 +205,15 @@ fn recover(guard: u32, pool: F, regen: F, cap: u32) -> F
 {
     let paid = if guard == 0 { pool - fp(10) } else { pool };
     (paid + regen).min(fp(cap))
+}
+
+#[total]
+fn recover_pools(hero: Hero, guard: u32, stamina: F, mana: F) -> (F, F)
+    ensures energy { result.0 ≡ C.recover guard stamina hero.stamina_regen hero.max_stamina }
+    ensures magic { result.1 ≡ C.recover 1 mana hero.mana_regen hero.max_mana }
+{
+    (recover(guard, stamina, hero.stamina_regen, hero.max_stamina),
+        recover(1, mana, hero.mana_regen, hero.max_mana))
 }
 
 // Return one-based target (zero on miss), last word and number of hit checks.
@@ -253,8 +268,10 @@ fn offensive(
     let damage_word = next(word);
     let crit = next(damage_word);
     let raw = roll(hero.low, hero.high, damage_word);
+    // A cascade uses the same prepared style against the actual recipient.
+    let armour = resistance(foes[i].defence, BASIC, hero.magical);
     let damage = damage::mitigate_scaled_with_bonuses(
-        wilds::light(raw), foes[i].defence, draw(crit), hero.crit_chance, hero.crit_damage,
+        wilds::light(raw), armour, draw(crit), hero.crit_chance, hero.crit_damage,
     );
     enemies[i] = enemies[i].saturating_sub(damage);
     (crit, 3 + extra, if extra == 0 { 1 } else { 2 })
@@ -530,8 +547,7 @@ fn run(hero: Hero, foes: &[Foe], state: State, out: &mut [Snapshot]) -> Trace
             let mut enemies = state.enemies;
             let (word, used, hits) = offensive(attacker, guard, foes, &mut enemies, state.seed);
             let response = replies(turn, guard, armour, state.hp, word, foes, &mut enemies);
-            let stamina = recover(guard, state.stamina, hero.stamina_regen, hero.cap);
-            let mana = recover(1, state.mana, hero.mana_regen, 53);
+            let (stamina, mana) = recover_pools(hero, guard, state.stamina, state.mana);
             let hp = tick(response.hp, response.applied.venom, state.previous.venom, state.older.venom);
             *row = Snapshot {
                 hp, stamina: FloatCast::cast(stamina), mana: FloatCast::cast(mana), enemies,
@@ -622,25 +638,48 @@ pub fn profiled(
 pub fn armed(
     p: damage::Player, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
+    let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
+    resolve(p, stamina, mana, levels, seed, party, true)
+}
+
+/// Raid Light Attack uses the prepared style, including when a miss cascades.
+pub fn styled(
+    p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+) -> Result<chamber::Battle, &'static str> {
+    resolve(p, stamina, mana, levels, seed, party, false)
+}
+
+fn resolve(
+    p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+    legacy: bool,
+) -> Result<chamber::Battle, &'static str> {
     let count = party.len();
     if count == 0 || count > 5 { return Err("invalid room size"); }
     let hp = p.hp;
-    if hp == 0 || hp > p.cap || p.skill != 0 || p.magical != 0 || p.low > p.high {
+    // Older prepared melee probes also accept synthetic HP caps above 652.
+    if (legacy && p.skill != 0) || (!legacy && p.cap > 652) { return Err("invalid combat stats"); }
+    let magical = if p.skill == 2 { 1 } else { 0 };
+    if hp == 0 || hp > p.cap || p.skill > 2 || p.magical != magical || p.low > p.high {
         return Err("invalid combat stats");
     }
-    if mana > 53 { return Err("invalid combat stats"); }
-    if level == 0 || level > 100 { return Err("invalid combat stats"); }
-    let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
+    if levels.melee == 0 || levels.melee > 100 || levels.ranged == 0
+        || levels.ranged > 100 || levels.magic == 0 || levels.magic > 100
+    {
+        return Err("invalid combat stats");
+    }
+    let magic = resources::read_pool(2, levels.magic, 0, 0, 0, 0, 0, 0);
+    if mana > magic.maximum { return Err("invalid combat stats"); }
+    let energy = resources::read_pool(1, levels.melee, levels.ranged, 1, 0, 0, 0, 0);
     if stamina > energy.maximum { return Err("invalid stamina"); }
-    let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
     let hero = Hero {
-        accuracy: p.accuracy, defence: Defence { physical: p.defence, magic: p.magic_defence },
+        accuracy: p.accuracy, magical, defence: Defence { physical: p.defence, magic: p.magic_defence },
         crit_chance: p.crit_chance, crit_damage: p.crit_damage,
-        low: p.low, high: p.high, cap: energy.maximum,
+        low: p.low, high: p.high, max_stamina: energy.maximum, max_mana: magic.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };
     let empty = Foe {
-        role: 0, setup: BASIC, special: BASIC, maximum: 0, defence: 0, evasion: 0,
+        role: 0, setup: BASIC, special: BASIC, maximum: 0,
+        defence: Defence { physical: 0, magic: 0 }, evasion: 0,
         magic: 0, low: 0, high: 0, mob_chance: fp(0),
     };
     let mut foes = [empty; 5];

@@ -1,6 +1,7 @@
 //! Frontier wire format followed by vitality, strength, dexterity,
 //! intelligence, luck and evasion. An optional twelve-slot suffix supplies
-//! working equipment. Ambush pools are binary64 words.
+//! working equipment. Three optional words give Ranged, Magic and the
+//! equipped main hand. Ambush pools are binary64 words.
 #![dialect(Rust)]
 use core::num::MaybeNan;
 use std::fmt::Write as FmtWrite;
@@ -18,12 +19,12 @@ fn render(f: &wilds::Fight, stamina: u64, mana: u64) -> String {
 }
 
 fn request(line: &str) -> Result<String, &'static str> {
-    let mut x = [0u32; 28];
+    let mut x = [0u32; 31];
     let mut pools = [0u64; 2];
     let mut n = 0;
     // A partial suffix used to be an overlong request, including when
     // the first trailing word is malformed. Preserve that diagnostic.
-    let extended = line.split_whitespace().count() == x.len();
+    let extended = matches!(line.split_whitespace().count(), 28 | 31);
     for raw in line.split_whitespace() {
         if n == 16 && !extended { return Err("extra fields"); }
         if x[0] == 7 && (n == 5 || n == 6) {
@@ -35,14 +36,19 @@ fn request(line: &str) -> Result<String, &'static str> {
     }
     if n < 16 { return Err("missing fields"); }
     let mut worn = [0;12];
-    worn.copy_from_slice(&x[16..]);
+    worn.copy_from_slice(&x[16..28]);
+    let form = if n == 31 { styles::snapshot(x[9], &worn, x[28], x[29], x[30])? }
+        else { styles::PLAIN };
     let stats = attributes::Stats {
         vitality: x[10], strength: x[11], dexterity: x[12],
         intelligence: x[13], luck: x[14], evasion: x[15],
     };
     match x[0] {
         6 => {
-            let f = if n == 16 {
+            let f = if n == 31 {
+                let p = styles::prepare(&stats, x[3], x[6], x[9], &worn, form, false)?;
+                frontier::styled(p, x[1], x[2], x[4], x[5], styles::levels(x[6], form), x[7], x[8])?
+            } else if n == 16 {
                 frontier::profiled(&stats, x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9])?
             } else {
                 let p = outfit::combat(&stats, x[3], x[6], x[9], &worn)?;
@@ -53,7 +59,10 @@ fn request(line: &str) -> Result<String, &'static str> {
         7 => {
             let stamina = MaybeNan::new(f64::from_bits(pools[0]));
             let mana = MaybeNan::new(f64::from_bits(pools[1]));
-            let (f, s, m) = if n == 16 {
+            let (f, s, m) = if n == 31 {
+                let p = styles::prepare(&stats, x[4], x[7], x[9], &worn, form, false)?;
+                frontier::styled_ambush(p, x[1], x[2], x[3], stamina, mana, styles::levels(x[7], form), x[8])?
+            } else if n == 16 {
                 frontier::profiled_ambush(&stats, x[1], x[2], x[3], x[4], stamina, mana, x[7], x[8], x[9])?
             } else {
                 let p = outfit::combat(&stats, x[4], x[7], x[9], &worn)?;

@@ -1,0 +1,48 @@
+#![dialect(Rust)]
+use super::{Form, PLAIN, chosen, claim, hand, prepare, starter};
+
+#[test]
+fn one_of_three_owned_training_weapons() {
+    for i in 0..3 {
+        assert!(starter(claim(i, false)));
+        assert_eq!(claim(i, true), 0);
+    }
+    assert_eq!(claim(3, false), 0);
+    assert_eq!(claim(u32::MAX, false), 0);
+    assert!(!starter(40) && !starter(44));
+}
+
+#[test]
+fn unarmed_preparation_and_action_have_different_fallbacks() {
+    let empty = [0;12];
+    let f = Form { ranged:10, magic:10, broken:0 };
+    assert_eq!(chosen(1, f, 0, &empty, false), Ok(1));
+    assert_eq!(chosen(1, f, 0, &empty, true), Ok(0));
+    assert_eq!(chosen(10, f, 0, &empty, false), Ok(0));
+    assert_eq!(chosen(8, f, 8, &empty, false), Ok(0));
+    assert_eq!(chosen(1, Form { magic:11, ..f }, 0, &empty, false), Ok(2));
+    assert!(chosen(1, Form { ranged:101, ..f }, 0, &empty, false).is_err());
+}
+
+#[test]
+fn working_and_broken_staff_select_magic_but_only_one_grants_power() {
+    let mut s = attributes::starter();
+    s.intelligence = 7;
+    s.dexterity = 3;
+    let mut w = [0;12];
+    w[0] = 43;
+    let p = prepare(&s, 90, 8, 0, &w, PLAIN, false).unwrap();
+    assert_eq!((p.skill,p.magical,p.attack,p.accuracy), (2,1,13,7));
+    let broken = Form { broken:43, ..PLAIN };
+    assert!(hand(0, &w, broken).is_err());
+    assert!(hand(8, &[0;12], broken).is_err());
+    w[0] = 0;
+    let q = prepare(&s, 90, 8, 0, &w, broken, true).unwrap();
+    assert_eq!((q.skill,q.magical,q.attack,q.accuracy), (2,1,8,7));
+    w[0] = 42;
+    let r = prepare(&s, 90, 8, 0, &w, PLAIN, true).unwrap();
+    assert_eq!((r.skill,r.magical,r.attack,r.accuracy), (1,0,7,3));
+    w[0] = 35;
+    assert!(chosen(8, PLAIN, 0, &w, false).is_err());
+    assert_eq!(chosen(8, Form { magic:16, ..PLAIN }, 0, &w, true), Ok(2));
+}

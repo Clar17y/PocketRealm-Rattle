@@ -10,7 +10,8 @@ const LIMIT: u32 = 1_000_000_000;
 
 fn hero() -> Player {
     Player {
-        melee: 1, vitality: 5, health_bonus: 0, expanded_gear: false, cleared_at_zero: false,
+        melee: 1, ranged: 1, magic: 1, vitality: 5,
+        health_bonus: 0, expanded_gear: false, cleared_at_zero: false,
         turns: 100, carry: 23, turn_at: NOW, champion_until: 0,
         hp: 50, hp_at: NOW, stamina: 1, stamina_at: NOW - 981,
         mana: 12, mana_at: NOW - 1_942, recovery: 0,

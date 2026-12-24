@@ -104,14 +104,15 @@ export function checkRotations() {
 }
 
 // Opcodes 6 and 7 follow armed_replay. Retain rounds even for ambushes.
-export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = starter, equipment = sets[mask]) {
+export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = starter, equipment = sets[mask],
+  prepared) {
   assert.ok(op === 6 || op === 7);
   const [elite,hp,stamina,mana,level,enemy] = op === 7 ? [a,b,c,d,e,0] : [0,a,b,c,d,e];
   assert.ok([mob,prefix,elite,hp,level,enemy,seed,mask].every(x => x === (x >>> 0)));
   assert.ok(mob < mobs.length && prefix < keys.length && elite <= 1 && mask < 16 && equipment);
   assert.ok(enemy <= (mob < 11 ? 160 : 448));
   if (op === 6) assert.ok(Number.isInteger(stamina) && Number.isInteger(mana));
-  const hero = player(hp, stamina, mana, level, equipment, attributes);
+  const hero = prepared ?? player(hp, stamina, mana, level, equipment, attributes);
   const base = applyMobPrefix(mobs[mob], keys[prefix]);
   const scaled = op === 6 ? base : applyEncounterRoleModifiers(base, elite ? 'elite' : 'trash');
   const foe = converter.mobToTemplateCombatant({...scaled, currentHp:enemy || scaled.hp});
@@ -153,5 +154,5 @@ export function trace(op, mob, prefix, a, b, c, d, e, seed, mask, attributes = s
   rows.at(-1).splice(2, 4, out[4], out[7], Math.floor(out[5]), Math.floor(out[6]));
   for (const row of rows) out.push(...row);
   out.push(playerHitsLanded, mobHitsLanded);
-  return {out, log};
+  return {out, log, ...(prepared && {result})};
 }

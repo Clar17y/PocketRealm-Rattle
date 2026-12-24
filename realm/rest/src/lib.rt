@@ -1,8 +1,8 @@
 //! Playable adventurer turn bank, rest, and recovery logic for PocketRealm.
 //!
 //! Calls the verified `regen`, `bank`, and `resources` kernels directly under
-//! the original adventurer profile, with melee level from earned XP.
-//! Ranged, evasion and magic stay at one. Vitality starts at five and can
+//! the original adventurer profile, with melee, ranged and magic from earned XP.
+//! The evasion skill stays at one. Vitality starts at five and can
 //! receive all 99 character points without resetting any resource clock.
 //!
 //! Verification boundary:
@@ -40,15 +40,18 @@ const STARTER_HEALTH: u32 = 5;
 const ADVANCED_HEALTH: u32 = 32;
 #[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
+/// Level-one maximum retained for legacy fixtures.
 pub const MAX_MANA: u32 = 53;
 pub const RECOVERY_EXIT_HP: u32 = 31;
 
 const MAX_VITALITY: u32 = 104;
-const SKILL_LEVEL: u32 = 1;
+const EVASION_LEVEL: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Player {
     pub melee: u32,
+    pub ranged: u32,
+    pub magic: u32,
     pub vitality: u32,
     // The application reconstructs this exception from a confirmed room win.
     pub cleared_at_zero: bool,
@@ -72,6 +75,7 @@ pub struct Player {
 pub struct View {
     pub max_hp: u32,
     pub max_stamina: u32,
+    pub max_mana: u32,
     pub turns: u64,
     pub cap: u64,
     pub wait: Option<u64>,
@@ -89,6 +93,8 @@ pub struct Change {
 #[derive(Clone, Copy)]
 struct Validated {
     melee: u32,
+    ranged: u32,
+    magic: u32,
     vitality: u32,
     turns: u64,
     carry: u64,
@@ -109,9 +115,11 @@ struct Validated {
         × (5 ≤ vitality)
         × (vitality ≤ 104)
         × (hp ≤ 100 + 5 * vitality + 32)
-        × (stamina ≤ 202)
         × (melee ≤ 100)
-        × (mana ≤ 53)
+        × (ranged ≤ 100)
+        × (magic ≤ 100)
+        × (stamina ≤ 301)
+        × (mana ≤ 350)
         × (recovery ≤ 95042)
         × (turn_elapsed ≤ 31536000999)
         × (hp_elapsed ≤ 31536000999)
@@ -121,15 +129,23 @@ struct Validated {
     },
 }
 
-/// Ranged and evasion are still level one. A melee gain from three to
-/// four is the first to change the average used for rest and regeneration.
+/// Validate stored values before the pool reads clamp them to their maxima.
 #[total]
-fn stamina_cap(melee: u32) -> u32
-    requires valid { melee ≤ 100 }
-    ensures exact { result ≡ 100 + 3 * ((melee + 2) / 3) }
-    ensures bound { result ≤ 202 }
+fn stamina_cap(melee: u32, ranged: u32) -> u32
+    requires valid { (melee ≤ 100) × (ranged ≤ 100) }
+    ensures exact { result ≡ 100 + 3 * ((melee + ranged + 1) / 3) }
+    ensures bound { result ≤ 301 }
 {
-    100 + 3 * ((melee + 2) / 3)
+    100 + 3 * ((melee + ranged + EVASION_LEVEL) / 3)
+}
+
+#[total]
+fn mana_cap(magic: u32) -> u32
+    requires valid { magic ≤ 100 }
+    ensures exact { result ≡ 50 + 3 * magic }
+    ensures bound { result ≤ 350 }
+{
+    50 + 3 * magic
 }
 
 #[total]
@@ -138,7 +154,9 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         return Err("INVALID_STATE");
     }
     if player.melee == 0 || player.melee > 100 { return Err("INVALID_STATE"); }
-    if player.stamina > stamina_cap(player.melee) || player.mana > MAX_MANA {
+    if player.ranged == 0 || player.ranged > 100 { return Err("INVALID_STATE"); }
+    if player.magic == 0 || player.magic > 100 { return Err("INVALID_STATE"); }
+    if player.stamina > stamina_cap(player.melee, player.ranged) || player.mana > mana_cap(player.magic) {
         return Err("INVALID_STATE");
     }
     // Gear loss may leave more HP stored than the current pool can display.
@@ -180,6 +198,8 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
 
     Ok(Validated {
         melee: player.melee,
+        ranged: player.ranged,
+        magic: player.magic,
         vitality: player.vitality,
         turns: player.turns,
         carry: player.carry,
@@ -225,8 +245,8 @@ fn read_stamina(v: &Validated) -> resources::Pool {
     resources::read_pool(
         1,
         v.melee,
-        SKILL_LEVEL,
-        SKILL_LEVEL,
+        v.ranged,
+        EVASION_LEVEL,
         0,
         v.stamina,
         v.stamina_elapsed,
@@ -242,7 +262,12 @@ pub fn stamina_info(player: &Player, now: u64) -> Result<resources::Pool, &'stat
 
 #[total]
 fn read_mana(v: &Validated) -> resources::Pool {
-    resources::read_pool(2, SKILL_LEVEL, 0, 0, 0, v.mana, v.mana_elapsed, 0)
+    resources::read_pool(2, v.magic, 0, 0, 0, v.mana, v.mana_elapsed, 0)
+}
+
+#[total]
+pub fn mana_info(player: &Player, now: u64) -> Result<resources::Pool, &'static str> {
+    Ok(read_mana(&validate(player, now)?))
 }
 
 #[total]
@@ -297,6 +322,7 @@ pub fn view(player: &Player, now: u64) -> Result<View, &'static str> {
     Ok(View {
         max_hp: hp.maximum,
         max_stamina: stamina.maximum,
+        max_mana: mana.maximum,
         turns,
         cap,
         wait,

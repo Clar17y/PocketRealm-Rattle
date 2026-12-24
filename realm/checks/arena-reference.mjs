@@ -131,6 +131,13 @@ for (const name of ['@pocketrealm/database', './combatOrchestrationService', '..
   './worldEventService', './chestService', './pendingLootService']) {
   aliases[name] = offline;
 }
+// Only the style replay loads the original participant preparation services.
+if (new URL(import.meta.url).searchParams.has('styles')) {
+  const {services} = await import('./styles-gear.mjs');
+  for (const name of ['./combatOrchestrationService','./equipmentService','./attributesService','./potionService']) {
+    aliases[name] = services;
+  }
+}
 const source = pinned(fileURLToPath(game), files, aliases);
 const {roster} = await import(offline);
 const {getAllMobFamilies, getAllMobFamilyMembers} = await import(source.urls.families);
@@ -141,8 +148,9 @@ const {calculateMaxStamina, calculateStaminaRegenPerRound} = await import(source
 const {calculateMaxMana, calculateManaRegenPerRound} = await import(source.urls.mana);
 const {buildPlayerCombatStats} = await import(source.urls.damage);
 const {calculateMaxHp} = await import(source.urls.hp);
-const {loadRoomMobsAsRaidState, resolveEncounterRoomCombat, countEncounterSiteHits,
+const {buildParticipantForEncounterSite, loadRoomMobsAsRaidState, resolveEncounterRoomCombat, countEncounterSiteHits,
   computeDefeatedMobXp} = await import(source.urls.core);
+export {buildParticipantForEncounterSite};
 const {getAllItemTemplates} = await import(source.urls.items);
 const {getAllAliveMobsInRoom} = await import(source.urls.order);
 source.close();
@@ -231,9 +239,9 @@ function adventurer(hp, stamina, mana, level, equipment, profile) {
 }
 
 export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profile = starter,
-  equipment = kits[mask]) {
+  equipment = kits[mask], prepared) {
   check(mask, 0, 15);
-  const participant = adventurer(hp, stamina, mana, level, equipment, profile);
+  const participant = prepared?.participant ?? adventurer(hp, stamina, mana, level, equipment, profile);
   check(seed, 0, 0xffffffff);
   assert.ok(Array.isArray(party));
   check(party.length, 1, 5);
@@ -259,7 +267,7 @@ export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profi
       used++;
       return seed / 2**32;
     };
-    result = resolveEncounterRoomCombat(participant, mobs);
+    result = resolveEncounterRoomCombat(participant, mobs, undefined, prepared?.attackSkill);
   } finally {
     Math.random = original;
   }
@@ -280,7 +288,7 @@ export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profi
       words.push(state.hp);
     }
   }
-  return {words, rounds};
+  return {words, rounds, ...(prepared && {result})};
 }
 
 export function room(...args) {

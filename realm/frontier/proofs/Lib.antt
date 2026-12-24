@@ -1,1 +1,13 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
 pub from Rattle.core.specs.Lemmas.Auto use with_elements as default_tactic
+from std.Path use ap, ◌∙◌
+use Rattle.frontier.crate.needs as needs
+use Rattle.wilds.specs as W
+
+-- Specialize the existing ready equation by congruence. No property of
+-- floating point equality or of the representation of the pool is needed.
+pub mana_ready-returns-clause-starter {𝓁} : needs.mana_ready-returns-clause-starter-goal {𝓁}
+mana_ready-returns-clause-starter it at53 =
+    it.ready.ensures.exact ∙ ap (W.ready it.args.turn it.args.pool it.args.regen) at53
