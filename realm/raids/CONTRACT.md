@@ -54,7 +54,7 @@ The order inside a round is fixed: taunts, stances, attacks member by member, th
 - An enemy attacks the living taunter or else the member with the most threat, the first of equals. Threat is one per damage and a half per health restored. A taunt adds 500.
 - Counter avoids physical attacks, Ward magical ones, Defend takes away 35 percent, and a channelled action takes half as much again.
 - A heal without a living chosen ally goes to the one with the least health. Health above the snapshot's maximum falls to it, and the threat falls with it.
-- One potion per member at most, then four rounds without another. A refused potion uses the other action of its condition if there is one, pays its cost and regenerates twice.
+- One potion per member at most, then three rounds without another. A refused potion uses the other action of its condition if there is one, pays its cost and regenerates twice.
 - Effects do not replace each other. Each copy counts and ends for itself. A wound hurts after the actions of the round, at least one point after armour.
 - Execution Strike on a member marked for death and magic on a cursed one count three times, before armour.
 - A summon calls one enemy of each of the theme's two kinds, while fewer than eight summoned ones are there. They act from the next round on.
