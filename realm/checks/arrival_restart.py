@@ -92,7 +92,10 @@ def directory(port, names):
           [f"/c/{n}/" for n in sorted(names)])
     check("old home", "/" in page.links, True)
     check("create form", [(p, [a["name"] for a in fields]) for p, fields in page.forms],
-          [(CREATE, ["name"])])
+          [(CREATE, ["name", "tracking"])])
+    tracking = page.forms[0][1][1]
+    check("achievement tracking", (tracking.get("type"), tracking.get("value"), "checked" in tracking),
+          ("checkbox", "1", True))
     field = page.forms[0][1][0]
     check("name constraints", ("required" in field, field["pattern"], field["autocomplete"]),
           (True, "[A-Za-z0-9_]{3,32}", "off"))

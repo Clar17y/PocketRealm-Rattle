@@ -37,10 +37,15 @@ pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
 }
 
 pub fn create(save: &Store, form: &str, time: u64) -> Outcome<String> {
-    let name = form.strip_prefix("name=").ok_or("INVALID_FORM")?;
+    let requested = form.strip_prefix("name=").ok_or("INVALID_FORM")?;
+    let (name, tracking) = match requested.strip_suffix("&tracking=1") {
+        Some(name) => (name, true),
+        None => (requested, false),
+    };
     if name.contains('&') { return Err("INVALID_FORM"); }
     if !localsave::valid_name(name) { return Err("INVALID_NAME"); }
-    let g = Game::create(time, name)?;
+    let mut g = Game::create(time, name)?;
+    if tracking { g.badges = Some(crate::honors::Record::new(&g, time)); }
     let bytes = g.encode();
     Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
     let page = scoped(page::render(&g, "/", time, None)?, Some(name));

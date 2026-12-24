@@ -1,0 +1,194 @@
+//! The board owns gross quest earnings. Prestige ownership is permanent,
+//! so it also records an unambiguous lifetime debit for those two products.
+use crate::badge_events::{self, Counters};
+use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
+use badges::{Book, COUNT, NONE};
+use std::fmt::Write;
+
+use crate::badge_events::STORED;
+const FIRST: u64 = 946_684_800_000;
+const END: u64 = 4_102_444_800_000;
+
+#[derive(Clone)]
+pub struct Record {
+    pub started: u64,
+    updated: u64,
+    first: u32,
+    commands: u32,
+    pub book: Book,
+    pub counters: Counters,
+}
+
+impl Record {
+    pub fn new(g: &Game, now: u64) -> Self {
+        Self { started:now, updated:now, first:g.version, commands:0,
+            book:badges::EMPTY, counters:badge_events::initial(g) }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        let b = &self.book;
+        let _ = write!(text, "PR24 {} {} {} {} {}", self.started, self.updated, self.first, self.commands, b.active);
+        for i in STORED { let _ = write!(text, " {}", self.counters.values[i]); }
+        let _ = write!(text, " {}", self.counters.seen.iter().filter(|&&mask| mask != 0).count());
+        for (i, &mask) in self.counters.seen.iter().enumerate() {
+            if mask != 0 { let _ = write!(text, " {} {}", i, mask); }
+        }
+        let _ = write!(text, " {}", b.at.iter().filter(|&&at| at != 0).count());
+        for (i, &at) in b.at.iter().enumerate() {
+            if at != 0 { let _ = write!(text, " {} {} {}", i, at, b.claimed[i] as u32); }
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let started = word()?;
+        let updated = word()?;
+        let first = as_u32(word()?)?;
+        let commands = as_u32(word()?)?;
+        let mut book = badges::EMPTY;
+        book.active = as_u32(word()?)?;
+        let mut counters = Counters { values:[0;badges::METRICS], seen:[0;107] };
+        for i in STORED { counters.values[i] = word()?; }
+        let masks = word()?;
+        if masks > counters.seen.len() as u64 { return Err(BAD_SAVE); }
+        for _ in 0..masks {
+            let i = as_u32(word()?)? as usize;
+            let entry = counters.seen.get_mut(i).ok_or(BAD_SAVE)?;
+            if *entry != 0 { return Err(BAD_SAVE); }
+            *entry = as_u32(word()?)?;
+            if *entry == 0 { return Err(BAD_SAVE); }
+        }
+        let n = word()?;
+        if n > COUNT as u64 { return Err(BAD_SAVE); }
+        for _ in 0..n {
+            let i = as_u32(word()?)? as usize;
+            if i >= book.at.len() || book.at[i] != 0 { return Err(BAD_SAVE); }
+            book.at[i] = word()?;
+            let flag = word()?;
+            if book.at[i] == 0 || flag > 1 { return Err(BAD_SAVE); }
+            book.claimed[i] = flag == 1;
+        }
+        Ok(Self { started, updated, first, commands, book, counters })
+    }
+
+    pub fn changes(&self, named: bool) -> u64 {
+        self.commands as u64 + (!(named && self.first == 1)) as u64
+    }
+
+    fn used(&mut self) -> Outcome<()> {
+        self.commands = self.commands.checked_add(1).ok_or("REVISION_LIMIT")?;
+        Ok(())
+    }
+}
+
+// Catalogue positions are pinned, including the two prestige products.
+// Shop ownership does not follow from a zero progress threshold.
+pub fn owned(record: &Record, product: u32) -> u64 {
+    record.book.at.get(badges::prestige_id(product) as usize).copied().unwrap_or(0)
+}
+
+pub fn spent_before(g: &Game, until: u64) -> u32 {
+    let Some(r) = &g.badges else { return 0 };
+    let mut total = 0;
+    for id in [16,17] {
+        let at = owned(r,id);
+        if at != 0 && at < until {
+            if let Some(p) = tokens::product(id) { total += p.cost; }
+        }
+    }
+    total
+}
+
+pub fn buy(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
+    let balance = crate::scrolls::offer(g, id)?;
+    let r = g.badges.as_mut().ok_or("TRACKING_REQUIRED")?;
+    badges::prestige(&mut r.book, id, now)?;
+    r.used()?;
+    let spent = tokens::product(id).ok_or("SHOP_ITEM_NOT_FOUND")?.cost;
+    Ok(Receipt::Purchase(crate::scrolls::Purchase { id, spent, balance, refunded:0 }))
+}
+
+pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
+    if matches!(action, Action::Track) {
+        if g.badges.is_some() { return Err("ALREADY_TRACKING"); }
+        g.badges = Some(Record::new(g, now));
+        return Ok(Receipt::Achievement(action, 0));
+    }
+    let r = g.badges.as_mut().ok_or("TRACKING_REQUIRED")?;
+    let mut granted = 0;
+    match action {
+        Action::Title(id) => badges::select(&mut r.book, id)?,
+        Action::Reward(id) => {
+            let def = badges::claim(&mut r.book, id)?;
+            if def.turns == 0 {
+                return Err(if def.item != 0 || def.points != 0 { "REWARD_PENDING" } else { "NO_REWARD" });
+            }
+            let (player, added) = camp::refund(&g.hero, now, def.turns)?;
+            g.hero = player;
+            granted = added;
+        }
+        _ => return Err("INVALID_FORM"),
+    }
+    r.used()?;
+    Ok(Receipt::Achievement(action, granted))
+}
+
+pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
+    if before.version == after.version || before.badges.is_none() { return Ok(()); }
+    let mut r = after.badges.take().ok_or("INVALID_STATE")?;
+    let mask = badge_events::record(&mut r.counters, before, after, receipt)?;
+    if mask != 0 {
+        let values = badge_events::project(after, &r.counters);
+        badges::check(&mut r.book, &values, mask, now);
+    }
+    r.updated = now;
+    after.badges = Some(r);
+    Ok(())
+}
+
+pub fn validate(g: &Game, now: u64) -> Outcome<()> {
+    let Some(r) = &g.badges else { return Ok(()) };
+    if r.updated > now { return Err("CLOCK_RANGE"); }
+    if r.first == 0 || r.first > g.version || r.commands > g.version - r.first
+        || r.started < FIRST || r.started > r.updated || r.updated >= END
+        || g.origin.as_ref().is_some_and(|o| r.started < o.created || (r.first == 1 && r.started != o.created))
+        || g.hero.turn_at > r.updated || g.hero.hp_at > r.updated
+        || g.hero.stamina_at > r.updated || g.hero.mana_at > r.updated
+        || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
+    let values = badge_events::project(g, &r.counters);
+    if !badges::valid(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
+    for id in [16,17] {
+        let at = owned(r,id);
+        if at != 0 {
+            let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
+            if at < b.started || at > b.updated { return Err(BAD_SAVE); }
+            needed += 1;
+        }
+    }
+    if r.commands < needed { return Err(BAD_SAVE); }
+    if g.version == r.first && (r.updated != r.started || r.book != badges::EMPTY
+        || r.counters != badge_events::initial(g)) { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+// Compare ownership, not timestamps. Several actions can share a tick.
+pub fn notify(before: &Game, after: &Game, html: String) -> String {
+    let Some(r) = &after.badges else { return html };
+    let mut names = Vec::new();
+    for (i, &at) in r.book.at.iter().enumerate() {
+        if at != 0 && !before.badges.as_ref().is_some_and(|a| a.book.at[i] != 0) {
+            if let Some(d) = badges::definition(i as u32) { names.push(crate::page::escape_html(d.title)); }
+        }
+    }
+    if names.is_empty() { return html; }
+    let main = r#"<main class="wrap">"#;
+    html.replacen(main, &format!(r#"{}<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#,
+        main, names.join(" · ")), 1)
+}
+
+pub fn check_clock(g: &Game, now: u64) -> Outcome<()> {
+    if g.badges.as_ref().is_some_and(|r| now < r.updated) { return Err("CLOCK_RANGE"); }
+    Ok(())
+}

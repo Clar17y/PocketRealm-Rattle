@@ -65,6 +65,40 @@ fn card(out: &mut String, g: &Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
+fn prestige(out: &mut String, g: &Game) -> Outcome<()> {
+    out.push_str(r#"<h2>Prestige titles</h2><p>Buy each title once. Choose which one to display in <a href="/achievements">Achievements</a>.</p>"#);
+    let Some(r) = &g.badges else {
+        out.push_str("<p>Start tracking achievements to unlock title purchases.</p>");
+        return Ok(());
+    };
+    out.push_str(r#"<div class="scrolls">"#);
+    for id in [16,17] {
+        let p = tokens::product(id).ok_or("INVALID_STATE")?;
+        let title = badges::definition(badges::prestige_id(id)).ok_or("INVALID_STATE")?;
+        let _ = write!(out, r#"<article class="panel"><small>One per character</small><h3>{}</h3><p>{} tokens</p>"#,
+            escape_html(title.honor), amount(p.cost as u64));
+        if crate::honors::owned(r, id) != 0 {
+            out.push_str(r#"<a href="/achievements">Owned · Manage titles</a>"#);
+        } else if g.version < u32::MAX {
+            match scrolls::offer(g, id) {
+                Ok(left) => {
+                    let _ = write!(out, r#"<details><summary>Review title purchase</summary><p>This permanent purchase leaves {}.</p>"#, tokens_left(left));
+                    gear_form(out, g.version, "/play/buy-scroll", "item", id,
+                        &format!("Buy {} · {} tokens", escape_html(title.honor), amount(p.cost as u64)));
+                    out.push_str("</details>");
+                }
+                Err("INSUFFICIENT_TOKENS") => {
+                    let _ = write!(out, "<strong>Need {} more tokens.</strong>", amount((p.cost - scrolls::balance(g)) as u64));
+                }
+                Err(code) => return Err(code),
+            }
+        }
+        out.push_str("</article>");
+    }
+    out.push_str("</div>");
+    Ok(())
+}
+
 pub fn render(out: &mut String, g: &Game) -> Outcome<()> {
     out.push_str(r#"<section class="quests"><div class="panel profile">"#);
     crate::quest_page::heading(out, g, "Token shop");
@@ -81,7 +115,9 @@ pub fn render(out: &mut String, g: &Game) -> Outcome<()> {
 <p>Luck and Protection work together. Use up each scroll before buying another of its kind. Rerolls use neither. Every completed upgrade consumes the sacrifice.</p></div>
 <div class="scrolls">"#);
     for id in [TALENT, LUCK, PROTECTION] { card(out, g, id)?; }
-    out.push_str("</div></section>");
+    out.push_str("</div>");
+    prestige(out, g)?;
+    out.push_str("</section>");
     Ok(())
 }
 
@@ -91,6 +127,7 @@ pub fn receipt(purchase: Purchase) -> String {
         TALENT => format!(r#"{} points refunded · No turns spent · <a href="/talents">Choose talents</a>"#, purchase.refunded),
         LUCK | PROTECTION => format!(r#"{} charge{} active · <a href="/forge">Choose an upgrade</a>"#,
             product.uses, if product.uses == 1 { "" } else { "s" }),
+        16 | 17 => r#"Title unlocked · <a href="/achievements">Choose a title</a>"#.to_string(),
         _ => return "Purchase details unavailable".to_string(),
     };
     format!("Purchased {} · Spent {} tokens · {} · {}", escape_html(product.name),

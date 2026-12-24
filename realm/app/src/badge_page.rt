@@ -1,0 +1,434 @@
+//! Read-only achievement views. Unlocks and title changes belong to saved actions.
+use crate::page::{amount, escape_html, gear_form};
+use crate::state::{number, Action, Game, Outcome};
+use badges::{Book, Definition, Values};
+use std::fmt::Write;
+
+const CATEGORIES: [(&str, &str); 12] = [
+    ("combat", "Combat"), ("exploration", "Exploration"), ("crafting", "Crafting"),
+    ("skills", "Skills"), ("gathering", "Gathering"), ("bestiary", "Bestiary"),
+    ("general", "General"), ("family", "Families"), ("guild", "Guild"),
+    ("casino", "Casino"), ("crowns", "Crowns"), ("shop", "Shop"),
+];
+
+fn selection(path: &str) -> Option<(&'static str, Option<u32>)> {
+    if path == "/achievements" { return Some(("", None)); }
+    let key = path.strip_prefix("/achievements/")?;
+    if let Some(text) = key.strip_prefix("detail/") {
+        let id = number(text)?;
+        if id >= badges::COUNT as u64 { return None; }
+        return Some((badges::definition(id as u32)?.category, Some(id as u32)));
+    }
+    for (category, _) in CATEGORIES {
+        if key == category { return Some((category, None)); }
+    }
+    None
+}
+
+pub fn path(path: &str) -> bool { selection(path).is_some() }
+
+pub fn receipt(action: Action, credited: u32) -> String {
+    match action {
+        Action::Track => "Achievement tracking started".to_string(),
+        Action::Title(badges::NONE) => "Title cleared".to_string(),
+        Action::Title(_) => "Title equipped".to_string(),
+        Action::Reward(_) if credited == 0 => "Reward claimed · 0 turns added at the turn cap".to_string(),
+        Action::Reward(_) => format!("Reward claimed · +{} turn{}", amount(credited as u64), if credited == 1 { "" } else { "s" }),
+        _ => String::new(),
+    }
+}
+
+fn title(out: &mut String, d: &Definition) {
+    let style = if d.style == "rainbow" { "rainbow" } else {
+        match d.tier {
+            2 => "uncommon", 3 => "rare", 4 => "epic", 5 => "legendary", _ => "common",
+        }
+    };
+    let _ = write!(out, r#"<span class="honor {}">{}</span>"#, style, escape_html(d.honor));
+}
+
+pub fn active_title(out: &mut String, book: &Book) {
+    if let Some(d) = badges::definition(book.active) {
+        if book.at[book.active as usize] != 0 && !d.honor.is_empty() { title(out, &d); }
+    }
+}
+
+struct Entry {
+    id: u32,
+    d: Definition,
+    owned: bool,
+    claimed: bool,
+}
+
+impl Entry {
+    fn priority(&self) -> u32 {
+        if !self.owned { return 2; }
+        if !self.claimed && (self.d.points != 0 || self.d.turns != 0 || self.d.item != 0) { 0 } else { 1 }
+    }
+}
+
+fn titles(out: &mut String, book: &Book, rev: u32, entries: &[Entry]) {
+    out.push_str(r#"<div class="row"><div>Active title · "#);
+    if book.active == badges::NONE { out.push_str("None"); } else { active_title(out, book); }
+    out.push_str("</div>");
+    if rev < u32::MAX && book.active != badges::NONE {
+        gear_form(out, rev, "/play/achievement-title", "achievement", badges::NONE, "Clear title");
+    }
+    out.push_str("</div>");
+    let count = entries.iter().filter(|e| !e.d.honor.is_empty()).count();
+    if count == 0 { return; }
+    let _ = write!(out, "<details><summary>Unlocked titles ({})</summary>", count);
+    for e in entries {
+        if e.d.honor.is_empty() { continue; }
+        out.push_str(r#"<div class="row">"#);
+        title(out, &e.d);
+        if e.id == book.active {
+            out.push_str("<strong>Equipped</strong>");
+        } else if rev < u32::MAX {
+            gear_form(out, rev, "/play/achievement-title", "achievement", e.id, "Equip title");
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</details>");
+}
+
+fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
+    out.push_str(r#"<section class="badges"><div class="panel profile"><h1>Achievements</h1>"#);
+    if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p>");
+    }
+    if let Some(record) = &g.badges {
+        let book = &record.book;
+        let earned = book.at.iter().filter(|&&at| at != 0).count();
+        let _ = write!(out, r#"<div class="row"><b>{} / {} unlocked</b><span>{} unclaimed</span></div>
+<progress aria-label="Achievements unlocked" value="{}" max="{}"></progress>"#,
+            earned, badges::COUNT, badges::unclaimed(book), earned, badges::COUNT);
+        titles(out, book, g.version, entries);
+    } else {
+        out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>
+<p>Saved kills, levels and exploration can count toward future unlocks. Missing history cannot be restored. Crafts, gathers and turns spent count from activation.</p>"#);
+        if g.version < u32::MAX {
+            let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, g.version);
+        }
+    }
+    out.push_str(r#"<details><summary>How tracking and rewards work</summary>
+<p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
+<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Attribute points and legendary gear stay pending until the local game can grant them.</p>
+<p>Some milestones need features unavailable here, including bosses, duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
+<div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
+    let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
+    let _ = write!(out, r#"<a href="/achievements"{}>All</a>"#, current);
+    for (key, label) in CATEGORIES {
+        let current = if category == key { r#" aria-current="page""# } else { "" };
+        let _ = write!(out, r#"<a href="/achievements/{}"{}>{}"#, key, current, label);
+        if g.badges.is_some() {
+            let mut total = 0;
+            let mut earned = 0;
+            for e in entries {
+                if e.d.category == key {
+                    total += 1;
+                    if e.owned { earned += 1; }
+                }
+            }
+            let _ = write!(out, " <span>{}/{}</span>", earned, total);
+        }
+        out.push_str("</a>");
+    }
+    out.push_str("</div>");
+}
+
+fn metric(d: &Definition, owned: bool) -> &'static str {
+    if d.secret && !owned { return "Secret"; }
+    match d.metric {
+        0 => "Monsters slain", 1 => "Zones discovered", 2 => "Zones fully explored",
+        3 => "Crafts", 4 => "Rare crafts", 5 => "Epic crafts", 6 => "Forge upgrades",
+        7 => "Character level", 8 => "Highest skill level", 9 => "Gathering actions",
+        10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
+        13 => "Deaths", 14 => "Recipes learned", 36..=54 => "Family kills", _ => "Progress",
+    }
+}
+
+fn reward(out: &mut String, rev: u32, v: &camp::View, e: &Entry) -> Outcome<()> {
+    let d = &e.d;
+    if d.points != 0 || d.item != 0 {
+        let prize = if d.item != 0 {
+            let piece = wardrobe::piece(d.item).ok_or("INVALID_STATE")?;
+            format!("Legendary gear · {}", escape_html(piece.name))
+        } else {
+            format!("{} attribute point{}", d.points, if d.points == 1 { "" } else { "s" })
+        };
+        let _ = write!(out, "<p><b>{}</b> · {}</p>", prize,
+            if e.owned { "Pending · Cannot claim yet" } else { "Claims unavailable" });
+    }
+    if d.turns != 0 {
+        let turns = d.turns as u64;
+        let _ = write!(out, "<p><b>{} turns</b>", amount(turns));
+        if e.owned {
+            if e.claimed {
+                out.push_str(" · Claimed");
+            } else {
+                out.push_str(" · Unclaimed");
+                let room = v.cap.saturating_sub(v.turns);
+                if room < turns {
+                    let _ = write!(out, " · Space for {} now. Claiming loses the excess.", amount(room));
+                }
+            }
+        }
+        out.push_str("</p>");
+        if rev < u32::MAX && e.owned && !e.claimed {
+            gear_form(out, rev, "/play/achievement-claim", "achievement", e.id, "Claim turns");
+        }
+    }
+    Ok(())
+}
+
+fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
+        tier: u32, total: u32) -> Outcome<()> {
+    let d = &e.d;
+    let (class, status) = if e.owned { ("panel earned", "Unlocked") } else { ("panel", "Locked") };
+    let _ = write!(out, r#"<article class="{}"><div class="row"><small>{}</small><strong>{}</strong></div>"#,
+        class, d.category, status);
+    if total > 1 { let _ = write!(out, "<p>Tier {} of {}</p>", tier, total); }
+    let _ = write!(out, "<h3>{}</h3><p>{}</p>", escape_html(d.title), escape_html(d.description));
+    if d.threshold != 0 {
+        let label = metric(d, e.owned);
+        let goal = amount(d.threshold as u64);
+        if g.badges.is_some() {
+            let progress = badges::progress(d, values);
+            let _ = write!(out, r#"<div class="row"><span>{}</span><b>{} / {}</b></div>
+<progress aria-label="{}" value="{}" max="{}"></progress>"#,
+                label, amount(progress as u64), goal, label, progress, d.threshold);
+        } else {
+            let _ = write!(out, "<p>{} · Goal {}</p>", label, goal);
+        }
+    }
+    if !e.owned {
+        match d.metric {
+            0..=13 | 36..=54 => {}
+            14 => out.push_str("<p>Recipes count here, but local play cannot unlock this tier yet.</p>"),
+            _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
+            _ => out.push_str("<p>Unavailable in the local game</p>"),
+        }
+    }
+    if !d.honor.is_empty() {
+        out.push_str("<p>Title · ");
+        title(out, d);
+        out.push_str("</p>");
+    }
+    reward(out, g.version, v, e)?;
+    if !d.flavor.is_empty() {
+        let _ = write!(out, "<details><summary>Read lore</summary><p>{}</p></details>", escape_html(d.flavor));
+    }
+    Ok(())
+}
+
+pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str) -> Outcome<()> {
+    let (category, detail) = selection(path).ok_or("NOT_FOUND")?;
+    let (book, values) = match &g.badges {
+        Some(r) => (&r.book, crate::badge_events::project(g, &r.counters)),
+        None => (&badges::EMPTY, [0; badges::METRICS]),
+    };
+    let mut entries = Vec::new();
+    for id in 0..badges::COUNT {
+        let d = badges::definition(id).ok_or("INVALID_STATE")?;
+        let owned = book.at[id as usize] != 0;
+        entries.push(Entry { id, d: badges::visible(d, owned), owned, claimed: book.claimed[id as usize] });
+    }
+    heading(out, g, &entries, category);
+    let label = CATEGORIES.iter().find(|(key, _)| *key == category).map(|(_, name)| *name).unwrap_or("All achievements");
+    if let Some(id) = detail {
+        // A keyless achievement is its own chain. Stable sorting preserves catalogue order on ties.
+        let key = entries[id as usize].d.metric;
+        entries.retain(|e| e.id == id || (key < badges::METRICS as u32 && e.d.metric == key));
+        entries.sort_by_key(|e| if e.d.tier == 0 { e.d.threshold } else { e.d.tier });
+        let _ = write!(out, r#"<h2><a href="/achievements/{}">{}</a> · All tiers</h2><div class="badge-list">"#, category, label);
+        for (pos, e) in entries.iter().enumerate() {
+            card(out, g, v, &values, e, pos as u32 + 1, entries.len() as u32)?;
+            out.push_str("</article>");
+        }
+    } else {
+        let mut chains = badges::chains(book);
+        chains.retain(|c| category.is_empty() || entries[c.id as usize].d.category == category);
+        // Match the screen's stable ordering without dividing by zero for shop titles.
+        chains.sort_by(|a, b| {
+            let left = &entries[a.id as usize];
+            let right = &entries[b.id as usize];
+            let l = badges::progress(&left.d, &values) as u64 * right.d.threshold.max(1) as u64;
+            let r = badges::progress(&right.d, &values) as u64 * left.d.threshold.max(1) as u64;
+            left.priority().cmp(&right.priority()).then(r.cmp(&l))
+        });
+        let _ = write!(out, r#"<h2>{} · {} chain{}</h2><div class="badge-list">"#,
+            label, chains.len(), if chains.len() == 1 { "" } else { "s" });
+        for c in chains {
+            card(out, g, v, &values, &entries[c.id as usize], c.current, c.total)?;
+            if c.total > 1 {
+                let _ = write!(out, r#"<a href="/achievements/detail/{}">View all tiers · {} / {} unlocked</a>"#, c.id, c.completed, c.total);
+            }
+            out.push_str("</article>");
+        }
+    }
+    out.push_str("</div></section>");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{path, Action, Game, CATEGORIES};
+    use crate::{api, characters, honors, page};
+    use crate::state::Receipt;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn tracked() -> Game {
+        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        g.badges = Some(honors::Record::new(&g, NOW));
+        g
+    }
+
+    fn view(g: &Game, route: &str, receipt: Option<Receipt>) -> String {
+        let html = page::render(g, route, NOW, receipt).unwrap();
+        characters::scoped(html, g.origin.as_ref().map(|o| o.name.as_str()))
+    }
+
+    #[test]
+    fn errors_return_to_the_same_character() {
+        for code in ["TRACKING_REQUIRED", "ALREADY_TRACKING", "NO_TITLE_REWARD", "NOT_UNLOCKED",
+                     "ALREADY_CLAIMED", "NO_REWARD", "REWARD_PENDING"] {
+            let html = characters::scoped(page::error(code), Some("Rowan_01"));
+            assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/achievements""#));
+        }
+    }
+
+    #[test]
+    fn earlier_players_can_preview_and_opt_in_once() {
+        let mut old = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let before = old.encode();
+        for route in ["/", "/character"] {
+            let html = view(&old, route, None);
+            assert!(html.contains(r#"href="/achievements">Achievements</a>"#));
+            assert!(html.contains(r#"href="/quests">Quest board</a>"#));
+        }
+        let html = view(&old, "/achievements", None);
+        assert!(html.contains("Missing history cannot be restored"));
+        assert!(html.contains(r#"action="/play/achievement-start"><input type="hidden" name="rev" value="7">"#));
+        assert_eq!(html.matches("<form ").count(), 1);
+        assert_eq!(old.encode(), before);
+        let (rev, action) = api::form("/play/achievement-start", "rev=7").unwrap();
+        let (on, receipt) = old.change(rev, action, NOW).unwrap();
+        let html = view(&on, "/achievements", Some(receipt));
+        assert!(html.contains("Achievement tracking started") && !html.contains("<form "));
+        old.version = u32::MAX;
+        assert!(!view(&old, "/achievements", None).contains("<form "));
+        let named = Game::create(NOW, "Rowan_01").unwrap();
+        let html = view(&named, "/achievements", None);
+        assert!(html.contains(r#"action="/c/Rowan_01/play/achievement-start"><input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="1">"#));
+    }
+
+    #[test]
+    fn only_catalogue_routes_and_visible_progress_are_projected() {
+        let mut g = tracked();
+        let before = g.encode();
+        let html = view(&g, "/achievements", None);
+        assert_eq!(html.matches("<article ").count(), 59);
+        assert!(html.contains("0 / 155 unlocked") && html.contains("0 unclaimed"));
+        assert!(!html.contains("<script") && !html.contains("<form "));
+        assert!(html.contains(r#"href="/c/Rowan_01/achievements/detail/14""#));
+        assert!(html.contains(r#"aria-label="Zones discovered" value="2" max="5""#));
+        assert!(html.contains("Unavailable in the local game") && html.contains("cannot unlock this tier yet"));
+        assert!(html.contains("<h3>???</h3><p>???</p>"));
+        for hidden in ["Humbling Experience", "You fell.", "Golden Hands", "The Unstoppable", "The Warrior", "Read lore"] {
+            assert!(!html.contains(hidden));
+        }
+        let mut cards = 0;
+        for (key, _) in CATEGORIES {
+            let route = format!("/achievements/{}", key);
+            assert!(path(&route));
+            let html = view(&g, &route, None);
+            assert!(html.contains(&format!(r#"href="/c/Rowan_01{}" aria-current="page""#, route)));
+            assert!(html.contains(&format!("<small>{}</small>", key)));
+            cards += html.matches("<article ").count();
+        }
+        assert_eq!(cards, 59);
+        for bad in ["/achievements/", "/achievements/all", "/achievements/Combat", "/achievements/families",
+                    "/achievements/detail/", "/achievements/detail/01", "/achievements/detail/155",
+                    "/achievements/detail/4294967296", "/achievements/detail/1/2", "/achievements/<script>"] {
+            assert!(!path(bad));
+            assert_eq!(page::render(&g, bad, NOW, None), Err("NOT_FOUND"));
+        }
+        let shop = view(&g, "/achievements/shop", None);
+        assert_eq!(shop.matches(r#"href="/c/Rowan_01/quest-shop""#).count(), 2);
+        let support = view(&g, "/achievements/detail/152", None);
+        assert_eq!(support.matches("<article ").count(), 1);
+        assert!(!support.contains("Visit the token shop") && !support.contains("<form "));
+        let locked = view(&g, "/achievements/detail/51", None);
+        assert!(locked.contains("<h3>???</h3>") && !locked.contains("Golden Hands"));
+        assert_eq!(g.encode(), before);
+        let r = g.badges.as_mut().unwrap();
+        r.counters.values[13] = 1;
+        r.book.at[49] = NOW;
+        let revealed = view(&g, "/achievements/general", None);
+        assert!(revealed.contains("Humbling Experience") && revealed.contains("Read lore"));
+        assert!(revealed.contains(r#"aria-label="Deaths" value="1" max="1""#));
+    }
+
+    #[test]
+    fn pending_rewards_do_not_hide_other_titles_or_enable_unsupported_claims() {
+        let mut g = tracked();
+        // Synthetic projections exercise the picker independently of event production.
+        let book = &mut g.badges.as_mut().unwrap().book;
+        for id in [0, 1, 2, 3, 4, 38, 39, 52, 53, 54] { book.at[id] = NOW; }
+        let html = view(&g, "/achievements", None);
+        assert!(html.contains("10 / 155 unlocked") && html.contains("4 unclaimed"));
+        assert!(html.contains("Combat <span>5/13</span>"));
+        assert!(html.contains("<h3>Slayer</h3>") && html.contains("View all tiers · 5 / 5 unlocked"));
+        assert!(html.contains("<h3>Naturalist</h3>") && !html.contains("<h3>Monster Scholar</h3>"));
+        assert!(html.contains("Ratcatcher&#39;s Gloves") && html.contains("Pending · Cannot claim yet"));
+        assert!(!html.contains("/play/achievement-claim"));
+        assert!(html.contains(r#"action="/c/Rowan_01/play/achievement-title""#));
+        assert!(html.contains(r#"name="player" value="Rowan_01"><input type="hidden" name="rev" value="1"><input type="hidden" name="achievement" value="3""#));
+        let tiers = view(&g, "/achievements/detail/2", None);
+        assert_eq!(tiers.matches("Pending · Cannot claim yet").count(), 3);
+        assert!(tiers.find("<h3>Warrior</h3>").unwrap() < tiers.find("<h3>Monster Hunter</h3>").unwrap());
+        let (rev, action) = api::form("/play/achievement-title", "rev=1&achievement=3").unwrap();
+        let (mut on, receipt) = g.change(rev, action, NOW).unwrap();
+        let html = view(&on, "/achievements", Some(receipt));
+        assert!(html.contains("Title equipped") && html.contains(r#"name="achievement" value="155""#));
+        for route in ["/", "/character", "/inventory"] {
+            let html = view(&on, route, None);
+            assert!(html.contains(r#"class="honor epic">The Annihilator</span>"#));
+            assert!(html.contains(r#"href="/c/Rowan_01/achievements""#));
+        }
+        let (off, receipt) = on.change(on.version, Action::Title(badges::NONE), NOW).unwrap();
+        assert!(view(&off, "/achievements", Some(receipt)).contains("Title cleared"));
+        assert!(!view(&off, "/", None).contains("The Annihilator"));
+        on.version = u32::MAX;
+        on.badges.as_mut().unwrap().book.at[13] = NOW;
+        let frozen = view(&on, "/achievements", None);
+        assert!(frozen.contains("limit for changes") && !frozen.contains("<form "));
+    }
+
+    #[test]
+    fn discovery_claim_reports_the_projected_credit_once() {
+        for room in [1000, 37, 0] {
+            let mut g = tracked();
+            g.hero.turns = camp::FREE_CAP - room;
+            g.journey.as_mut().unwrap().exits = 1;
+            g.badges.as_mut().unwrap().book.at[13] = NOW;
+            let html = view(&g, "/achievements/exploration", None);
+            assert!(html.contains("<h3>Wanderer</h3>") && html.contains("1,000 turns"));
+            assert!(html.contains(r#"aria-label="Zones discovered" value="3" max="3""#));
+            assert_eq!(html.matches(r#"action="/c/Rowan_01/play/achievement-claim""#).count(), 1);
+            assert!(html.contains(r#"name="rev" value="1"><input type="hidden" name="achievement" value="13""#));
+            assert_eq!(html.contains("Claiming loses the excess"), room < 1000);
+            let (rev, action) = api::form("/play/achievement-claim", "rev=1&achievement=13").unwrap();
+            let (paid, receipt) = g.change(rev, action, NOW).unwrap();
+            let html = view(&paid, "/achievements/detail/13", Some(receipt));
+            let added = if room == 0 { "0 turns added at the turn cap".to_string() }
+                else { format!("+{} turns", page::amount(room)) };
+            assert!(html.contains(&format!("Reward claimed · {}", added)));
+            assert!(html.contains("· Claimed") && !html.contains("/play/achievement-claim"));
+            assert_eq!(paid.hero.turns, camp::FREE_CAP);
+            assert!(matches!(paid.change(paid.version, Action::Reward(13), NOW), Err("ALREADY_CLAIMED")));
+        }
+    }
+}

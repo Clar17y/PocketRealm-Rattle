@@ -1,5 +1,6 @@
 //! Server-rendered pages. Escape character names and internal error labels.
 //! No raw request body, player-supplied markup or file path is echoed.
+use crate::badge_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
 use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, smithy, templates_page, world};
@@ -66,6 +67,7 @@ pub fn characters(names: &[String]) -> String {
 <label for="name">Character name</label>
 <input type="text" id="name" name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help">
 <p id="name-help">Use 3–32 letters (A–Z, a–z), numbers or underscores.</p>
+<label class="tracking"><input type="checkbox" name="tracking" value="1" checked>Track achievements from the start</label>
 <button>Create character</button></form></section>
 <section class="panel"><h2>Continue playing</h2>
 <p>For one player on this computer. Anyone with access to the local game can open and change any save.</p>
@@ -87,10 +89,14 @@ fn player_bar(out: &mut String, g: &Game, path: &str) {
     if let Some(origin) = &g.origin {
         let _ = write!(out, r#"<div class="row player"><span>Playing as <a href="/character">{}</a></span>"#,
             escape_html(&origin.name));
-    } else if show_board {
+    } else if show_board || g.badges.is_some() || badge_page::path(path) {
         out.push_str(r#"<div class="row player"><span>Existing adventurer</span>"#);
     } else {
         return;
+    }
+    if let Some(record) = &g.badges { badge_page::active_title(out, &record.book); }
+    if matches!(path, "/" | "/character") || (g.badges.is_some() && !badge_page::path(path)) {
+        out.push_str(r#"<a href="/achievements">Achievements</a>"#);
     }
     if show_board { out.push_str(r#"<a href="/quests">Quest board</a>"#); }
     out.push_str(r#"<a href="/characters">Characters</a></div>"#);
@@ -2992,6 +2998,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
+        Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
         Receipt::Forged(row) => forge_page::receipt(row, v),
@@ -3120,6 +3127,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
+        _ if badge_page::path(path) => "Achievements",
         _ if smithy::path(path) => "Forge",
         _ if recipe_path(path) => "Workshop recipes",
         _ if template_path(path) => "Combat templates",
@@ -3188,6 +3196,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
+        _ if badge_page::path(path) => badge_page::render(&mut out, g, &v, path)?,
         "/quests" => crate::quest_page::render(&mut out, g, time),
         "/quest-shop" => crate::scroll_page::render(&mut out, g)?,
         "/character" => character(&mut out, g, &v, time)?,
@@ -3219,7 +3228,13 @@ pub fn error(code: &str) -> String {
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,
         "TUTORIAL_COMPLETE" => "The guide is no longer active. You can keep playing on your own.",
         "INVALID_STYLE" => r#"Choose a sword, bow or staff from <a href="/weapons">Kessa Ironweld</a>."#,
-        "ALREADY_CLAIMED" => r#"You already claimed this reward. Check the <a href="/quests">quest board</a> for your bonus or <a href="/equipment">Equipment</a> for your starter weapon."#,
+        "ALREADY_CLAIMED" => r#"You already claimed this reward. Check <a href="/achievements">Achievements</a>, the <a href="/quests">quest board</a> for your bonus or <a href="/equipment">Equipment</a> for your starter weapon."#,
+        "TRACKING_REQUIRED" => r#"<a href="/achievements">Start tracking achievements</a> for this character first."#,
+        "ALREADY_TRACKING" => r#"This character is already <a href="/achievements">tracking achievements</a>."#,
+        "NO_TITLE_REWARD" => r#"Choose an unlocked title in <a href="/achievements">Achievements</a>."#,
+        "NOT_UNLOCKED" => r#"You haven’t unlocked this <a href="/achievements">achievement</a> yet."#,
+        "NO_REWARD" => r#"This <a href="/achievements">achievement</a> has no reward to claim."#,
+        "REWARD_PENDING" => r#"Attribute points and gear are still pending in <a href="/achievements">Achievements</a>. You can equip unlocked titles now."#,
         "QUEST_ALREADY_OPEN" => r#"You already have assignments. <a href="/quests">View your quests</a>."#,
         "QUEST_NOT_STARTED" => r#"Open the <a href="/quests">quest board</a> to start earning tokens."#,
         "QUEST_NOT_ACTIVE" => r#"That assignment is no longer active. <a href="/quests">Check your current quests</a>."#,
@@ -3325,6 +3340,8 @@ mod tests {
         let empty = super::characters(&[]);
         assert!(empty.contains(r#"<form method="post" action="/play/create">"#));
         assert!(empty.contains(r#"name="name" required"#));
+        let (_, fields) = empty.split_once(r#"name="name" required"#).unwrap();
+        assert!(fields.split_once("</form>").unwrap().0.contains(r#"<input type="checkbox" name="tracking" value="1" checked>"#));
         assert!(empty.contains(r#"pattern="[A-Za-z0-9_]{3,32}" autocomplete="off""#));
         assert!(empty.contains("<button>Create character</button>") && empty.contains("Existing adventurer"));
         assert!(!empty.contains("name=\"rev\"") && !empty.contains("<script"));

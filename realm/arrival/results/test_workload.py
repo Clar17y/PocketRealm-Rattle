@@ -22,7 +22,7 @@ METRICS = ("ready_ns", "first_characters_ns", "elapsed_ns", "peak_kib")
 
 
 def directory(names):
-    page = ('<h1>Characters</h1><form method="post" action="/play/create"><input name="name" required>'
+    page = ('<h1>Characters</h1><form method="post" action="/play/create"><input name="name" required><input type="checkbox" name="tracking" value="1" checked>'
             '</form><a href="/">Existing adventurer</a>')
     return (page + "".join(f'<a href="/c/{n}/"><img alt="" src="/wayfinder_buckler.webp">{n}</a>'
                            for n in names)).encode()

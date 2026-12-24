@@ -230,7 +230,7 @@ pub fn claim(b: &mut Book, id: u32) -> Result<Definition, &'static str> {
 }
 
 #[total]
-fn prestige_id(product: u32) -> u32
+pub fn prestige_id(product: u32) -> u32
     ensures master { result ≡ 153 ↔ product ≡ 16 }
     ensures hoarder { result ≡ 154 ↔ product ≡ 17 }
     ensures earlier { product < 16 → result ≡ 155 }

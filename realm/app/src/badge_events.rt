@@ -1,0 +1,659 @@
+//! Achievement subscriptions from 49b2bb4. A counter payment and a check
+//! of that counter are separate operations in routeHelpers.trackAchievements.
+use crate::state::{Action, Game, Outcome, Receipt};
+use crate::{direct, hunt, patrol, ruins, study, world};
+
+const KILLS: usize = 0;
+const ZONES: usize = 1;
+const FULL: usize = 2;
+const CRAFTS: usize = 3;
+const RARES: usize = 4;
+const EPICS: usize = 5;
+const UPGRADES: usize = 6;
+const CHARACTER: usize = 7;
+const SKILL: usize = 8;
+const GATHERS: usize = 9;
+const UNIQUE: usize = 10;
+const BESTIARY: usize = 11;
+const TURNS: usize = 12;
+const DEATHS: usize = 13;
+const RECIPES: usize = 14;
+const FAMILY: usize = 36;
+pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
+
+const FOREST_MOBS: usize = 11;
+const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
+const ENCOUNTER_COST: u32 = 50;
+const GATHER_COST: u64 = 30;
+const MAX_GATHER: u32 = 200;
+const MIN_CRAFT_COST: u64 = 5;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Counters {
+    pub values: badges::Values,
+    pub seen: [u32; 107],
+}
+
+fn bit(key: usize) -> u64 { 1u64 << key }
+
+// Travel out of Forest Edge writes to the original eleven rows too.
+fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
+    if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
+    else { g.world.as_ref()?.entries.get(id) }
+}
+
+fn latest(g: &Game, id: usize) -> Option<&hunt::Log> {
+    if id < FOREST_MOBS {
+        let log = &g.hunt.as_ref()?.last;
+        if log.at == 0 { return None; }
+        Some(log)
+    } else {
+        Some(&g.world.as_ref()?.hunt.as_ref()?.input)
+    }
+}
+
+// The native sighting mask also contains lost ambushes. Kills and direct
+// encounters are certain. Before either kind of expedition, every Forest
+// sighting is direct. After that, the retained logs prove only one per map.
+fn confirmed(g: &Game, id: usize, row: &hunt::Entry) -> u32 {
+    let mut mask = 0;
+    for (prefix, &n) in row.kills.iter().enumerate().skip(1) {
+        if n != 0 { mask |= 1 << prefix; }
+    }
+    if let Some(log) = latest(g, id) {
+        if g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0) {
+            mask |= row.seen & PREFIXES;
+        }
+        if log.mob as usize == id && (1..=10).contains(&log.prefix) {
+            mask |= 1 << log.prefix;
+        }
+    }
+    mask
+}
+
+pub fn initial(g: &Game) -> Counters {
+    let mut c = Counters { values:[0; badges::METRICS], seen:[0;107] };
+    for (id, mask) in c.seen.iter_mut().enumerate() {
+        if let Some(row) = entry(g, id) { *mask = confirmed(g, id, row); }
+    }
+    c
+}
+
+pub fn valid(g: &Game, c: &Counters) -> bool {
+    let v = &c.values;
+    for (key, &n) in v.iter().enumerate() {
+        if n != 0 && !STORED.contains(&key) { return false; }
+    }
+    // At most one order per revision. Even a free Forge miss consumes
+    // one. A knockout can share its revision with a turn payment.
+    let Some(revisions) = g.version.checked_sub(g.origin.is_some() as u32) else { return false };
+    let revisions = revisions as u64;
+    if v[UPGRADES] > revisions || v[DEATHS] > revisions - v[UPGRADES]
+        || v[TURNS] > (revisions - v[UPGRADES]) * camp::CHAMPION_CAP
+        || v[GATHERS] > v[TURNS] / GATHER_COST || v[CRAFTS] > v[TURNS] / MIN_CRAFT_COST
+        || (v[CRAFTS] != 0 && g.shop.is_none()) || (v[DEATHS] != 0 && g.hunt.is_none())
+        || v[RARES] > v[CRAFTS] || v[EPICS] > v[CRAFTS] - v[RARES] { return false; }
+    // Cheapest consumable costs five turns, cheapest individual item ten.
+    // Serials survive even after selling or sacrificing the whole batch.
+    let rolls = v[RARES] + v[EPICS];
+    let orders = v[GATHERS].div_ceil(MAX_GATHER as u64)
+        + v[CRAFTS].div_ceil(camp::CHAMPION_CAP / MIN_CRAFT_COST);
+    if orders + v[UPGRADES] + v[DEATHS] > revisions
+        || v[GATHERS] * GATHER_COST + (v[CRAFTS] + rolls) * MIN_CRAFT_COST > v[TURNS]
+        || (rolls != 0 && (g.rack.first_craft == 0
+            || g.rack.first_craft as u64 + rolls > g.rack.next as u64)) { return false; }
+    for (id, &mask) in c.seen.iter().enumerate() {
+        if let Some(row) = entry(g, id) {
+            let required = confirmed(g, id, row);
+            if mask & !(row.seen & PREFIXES) != 0 || mask & required != required
+                || (mask != required && latest(g, id).is_none()) { return false; }
+        } else if mask != 0 { return false; }
+    }
+    true
+}
+
+pub fn project(g: &Game, c: &Counters) -> badges::Values {
+    let mut v = [0; badges::METRICS];
+    for key in STORED { v[key] = c.values[key]; }
+    v[CHARACTER] = field::level(g.field.character_xp) as u64;
+    v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
+    v[RECIPES] = ruins::learned(g).count_ones() as u64;
+    v[ZONES] = world::position(g).known.count_ones() as u64;
+    for zone in 0..atlas::ZONE_COUNT {
+        let full = atlas::turns_to_explore(zone);
+        if full != 0 && world::progress(g, zone) >= full { v[FULL] += 1; }
+    }
+    // 107 rows of eleven u32 kill counts fit in u64 even at their maxima.
+    for (id, &mask) in c.seen.iter().enumerate() {
+        let Some(row) = entry(g, id) else { continue };
+        if mask == PREFIXES { v[BESTIARY] += 1; }
+        let kills = row.kills.iter().map(|&n| n as u64).sum::<u64>();
+        if kills == 0 { continue; }
+        v[KILLS] += kills;
+        v[UNIQUE] += 1;
+        if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
+    }
+    v
+}
+
+fn add(c: &mut Counters, key: usize, amount: u32) -> Outcome<()> {
+    c.values[key] = c.values[key].checked_add(amount as u64).ok_or("PROGRESS_LIMIT")?;
+    Ok(())
+}
+
+fn character(before: &Game, after: &Game) -> u64 {
+    if field::level(after.field.character_xp) > field::level(before.field.character_xp) {
+        bit(CHARACTER)
+    } else { 0 }
+}
+
+// Direct combat checks each grant's new skill level against the character
+// level immediately BEFORE that grant, in melee/ranged/magic order. A raw
+// share can yield zero paid XP at the efficiency cap and still be checked.
+fn combat_levels(before: &Game, after: &Game, log: &hunt::Log, custom: Option<&direct::Record>) -> Outcome<u64> {
+    let mut mask = character(before, after);
+    let mut xp = before.field.character_xp;
+    let levels = [after.hero.melee, after.hero.ranged, after.hero.magic];
+    if let Some(r) = custom {
+        let battle = r.replay(log)?;
+        let raw = patrol::shares(log.level, log.form, log.mask, &log.worn, &battle)?;
+        for i in 0..3 {
+            if raw[i] == 0 { continue; }
+            if levels[i] > field::level(xp) { mask |= bit(SKILL); }
+            xp = xp.checked_add(progression::compute_character(r.paid[i])).ok_or("PROGRESS_LIMIT")?;
+        }
+    } else {
+        let skill = styles::chosen(log.level, log.form, log.mask, &log.worn, false)?;
+        if levels[skill as usize] > field::level(xp) { mask |= bit(SKILL); }
+    }
+    Ok(mask)
+}
+
+// Both direct and ambush victories add to the same bestiary. Check the
+// current receipt against that row before crediting its family.
+fn sighting(c: &mut Counters, before: &Game, after: &Game, mob: u32, prefix: u32, direct: bool) -> Outcome<u64> {
+    let species = roster::mob(mob).ok_or("INVALID_STATE")?;
+    let id = mob as usize;
+    let row = entry(after, id).ok_or("INVALID_STATE")?;
+    if prefix > 10 || row.seen & (1 << prefix) == 0 { return Err("INVALID_STATE"); }
+    let old = entry(before, id).map_or(0, |r| r.kills[prefix as usize]);
+    let gain = row.kills[prefix as usize].checked_sub(old).ok_or("INVALID_STATE")?;
+    if (direct && gain > 1) || (!direct && gain == 0) { return Err("INVALID_STATE"); }
+    if prefix != 0 { c.seen[id] |= 1 << prefix; }
+    if gain == 0 { return Ok(0); }
+    Ok(bit(KILLS) | bit(UNIQUE) | bit(BESTIARY) | bit(FAMILY + species.family as usize))
+}
+
+fn encounter(c: &mut Counters, before: &Game, after: &Game, remote: bool) -> Outcome<u64> {
+    let (log, custom) = if remote {
+        let h = after.world.as_ref().and_then(|w| w.hunt.as_ref()).ok_or("INVALID_STATE")?;
+        (&h.input, after.direct.world.as_ref())
+    } else {
+        (&after.hunt.as_ref().ok_or("INVALID_STATE")?.last, after.direct.forest.as_ref())
+    };
+    if log.at == 0 || log.at != after.hero.turn_at || remote != (log.mob as usize >= FOREST_MOBS) {
+        return Err("INVALID_STATE");
+    }
+    let mut mask = sighting(c, before, after, log.mob, log.prefix, true)?;
+    if mask != 0 { mask |= combat_levels(before, after, log, custom)?; }
+    add(c, TURNS, ENCOUNTER_COST)?;
+    Ok(mask | bit(TURNS))
+}
+
+fn ambush(c: &mut Counters, before: &Game, after: &Game, mob: u32, prefix: u32, result: u32) -> Outcome<u64> {
+    match result {
+        1 => sighting(c, before, after, mob, prefix, false),
+        2..=4 if prefix <= 10 && mob < roster::MOB_COUNT => Ok(0),
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+fn exploration(before: &Game, after: &Game, zone: u32) -> u64 {
+    let mut mask = bit(TURNS);
+    if world::position(after).known & !world::position(before).known != 0 { mask |= bit(ZONES); }
+    let full = atlas::turns_to_explore(zone);
+    if world::progress(before, zone) < full && world::progress(after, zone) >= full {
+        mask |= bit(FULL);
+    }
+    mask
+}
+
+fn trip(c: &mut Counters, before: &Game, after: &Game, travel: bool) -> Outcome<u64> {
+    let w = after.world.as_ref().ok_or("INVALID_STATE")?;
+    let r = if travel { &w.trip } else { &w.journey };
+    let r = r.as_ref().ok_or("INVALID_STATE")?;
+    if r.at == 0 || r.from != world::zone(before) || r.spent > r.offered || travel != (r.tier == 0) {
+        return Err("INVALID_STATE");
+    }
+    // The breadcrumb return exits zoneRoutesService before tracking.
+    if travel && r.offered == 0 { return Ok(0); }
+    if r.spent == 0 || r.at != after.hero.turn_at { return Err("INVALID_STATE"); }
+    add(c, TURNS, r.spent)?;
+    let mut mask = if travel { bit(TURNS) } else { exploration(before, after, r.from) };
+    for event in &r.events {
+        if let world::Event::Combat(_, mob, prefix, _, result, _, _) = *event {
+            mask |= ambush(c, before, after, mob, prefix, result)?;
+        }
+    }
+    // discoverZonesFromTown returns the town and neighbors even for
+    // duplicate discoveries. A travel knockout also calls it on respawn.
+    if travel && atlas::town(r.end) { mask |= bit(ZONES); }
+    Ok(mask)
+}
+
+fn gather(c: &mut Counters, actions: u32, spent: u32) -> Outcome<u64> {
+    if !(1..=MAX_GATHER).contains(&actions) || actions as u64 * GATHER_COST != spent as u64 {
+        return Err("INVALID_STATE");
+    }
+    add(c, GATHERS, actions)?;
+    add(c, TURNS, spent)?;
+    Ok(bit(GATHERS))
+}
+
+fn craft(c: &mut Counters, before: &Game, after: &Game, id: u32, qty: u32, spent: u32) -> Outcome<u64> {
+    let recipe = artisan::recipe(id).ok_or("INVALID_STATE")?;
+    if qty == 0 || spent as u64 > camp::CHAMPION_CAP || recipe.turns.checked_mul(qty) != Some(spent) {
+        return Err("INVALID_STATE");
+    }
+    add(c, TURNS, spent)?;
+    let made = after.rack.items.get(before.rack.items.len()..).ok_or("INVALID_STATE")?;
+    if recipe.equipment == 0 {
+        if !made.is_empty() { return Err("INVALID_STATE"); }
+        // Every consumable in the pinned seed has an effect. All other
+        // stack recipes produce resources, which only pay turns and XP.
+        if artisan::part(recipe.output).ok_or("INVALID_STATE")?.effect.is_empty() { return Ok(0); }
+    } else if made.len() != qty as usize { return Err("INVALID_STATE"); }
+    add(c, CRAFTS, qty)?;
+    let mut mask = bit(CRAFTS);
+    for item in made {
+        if item.kind != recipe.equipment { return Err("INVALID_STATE"); }
+        let key = match item.rarity {
+            1 | 2 => continue,
+            3 => RARES,
+            4 => EPICS,
+            _ => return Err("INVALID_STATE"),
+        };
+        add(c, key, 1)?;
+        mask |= bit(key);
+    }
+    Ok(mask)
+}
+
+pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) -> Outcome<u64> {
+    if before.version.checked_add(1) != Some(after.version) { return Ok(0); }
+    // Stage all changes together so even a late overflow leaves c intact.
+    let mut next = c.clone();
+    let mut mask = match receipt {
+        Receipt::Encounter | Receipt::WorldHunt =>
+            encounter(&mut next, before, after, matches!(receipt, Receipt::WorldHunt))?,
+        Receipt::Explored => {
+            let r = &after.journey.as_ref().ok_or("INVALID_STATE")?.last;
+            if r.at == 0 || r.at != after.hero.turn_at || r.spent == 0 || r.spent > r.offered {
+                return Err("INVALID_STATE");
+            }
+            add(&mut next, TURNS, r.spent)?;
+            let mut mask = exploration(before, after, atlas::FOREST_EDGE);
+            for event in &r.events {
+                if event.kind == 1 {
+                    let [mob, prefix, _, result, _, _] = event.data;
+                    mask |= ambush(&mut next, before, after, mob, prefix, result)?;
+                }
+            }
+            mask
+        }
+        Receipt::WorldJourney | Receipt::WorldTravel =>
+            trip(&mut next, before, after, matches!(receipt, Receipt::WorldTravel))?,
+        Receipt::Travel(spent) => {
+            if *spent == 0 { return Ok(0); }
+            add(&mut next, TURNS, *spent)?;
+            if atlas::town(world::zone(after)) { bit(TURNS) | bit(ZONES) } else { bit(TURNS) }
+        }
+        // Site progress goes to quests only. Defeat shares the direct
+        // knockout handler, including when some enemies died first.
+        Receipt::Room => {
+            after.room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
+            0
+        }
+        Receipt::WorldRoom => {
+            after.ruins.as_ref().ok_or("INVALID_STATE")?;
+            0
+        }
+        Receipt::Gather(_, change) => gather(&mut next, change.actions, change.spent)?,
+        Receipt::WorldHarvest(_, change, _, _) => gather(&mut next, change.actions, change.spent)?,
+        Receipt::Workshop(Action::Craft(id, qty), change) =>
+            craft(&mut next, before, after, *id, *qty, change.spent)?,
+        Receipt::Produced(id, qty, spent, ..) => craft(&mut next, before, after, *id, *qty, *spent)?,
+        Receipt::Forged(row) if !row.reroll => {
+            if !(1..=3).contains(&row.status) { return Err("INVALID_STATE"); }
+            add(&mut next, UPGRADES, 1)?;
+            bit(UPGRADES)
+        }
+        _ => return Ok(0),
+    };
+    // Gathering and crafting test xpGrant.newLevel (always positive),
+    // and omit totalTurnsSpent from the explicit list of checks.
+    if matches!(receipt, Receipt::Gather(..) | Receipt::WorldHarvest(..)
+        | Receipt::Workshop(Action::Craft(..), _) | Receipt::Produced(..)) {
+        mask |= bit(SKILL) | character(before, after);
+    }
+    if matches!(receipt, Receipt::Encounter | Receipt::WorldHunt | Receipt::Room | Receipt::WorldRoom
+        | Receipt::Explored | Receipt::WorldJourney | Receipt::WorldTravel)
+        && before.hero.recovery == 0 && after.hero.recovery != 0 {
+        add(&mut next, DEATHS, 1)?;
+        mask |= bit(DEATHS);
+    }
+    *c = next;
+    Ok(mask)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn step(g: &Game, c: &mut Counters, action: Action) -> (Game, u64) {
+        let (next, receipt) = g.change(g.version, action, NOW).unwrap();
+        let mask = record(c, g, &next, &receipt).unwrap();
+        assert!(valid(&next, c));
+        let saved = c.clone();
+        assert_eq!(record(c, &next, &next, &receipt), Ok(0));
+        assert_eq!(*c, saved);
+        (next, mask)
+    }
+
+    fn forest() -> Game {
+        let old = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut c = initial(&old);
+        let (g, mask) = step(&old, &mut c, Action::Travel(1));
+        assert_eq!((mask, c.values[TURNS]), (bit(TURNS), 50));
+        g
+    }
+
+    fn away() -> Game {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        g.journey.as_mut().unwrap().exits = 1;
+        g.field.seed = 5;
+        let mut c = initial(&g);
+        let (away, mask) = step(&g, &mut c, Action::Travel(2));
+        assert_eq!((mask, c.values[TURNS]), (bit(TURNS), 50));
+        away
+    }
+
+    #[test]
+    fn prior_sightings_need_evidence_and_counters_start_empty() {
+        let mut g = Game::create(NOW, "Ash").unwrap();
+        let v = project(&g, &initial(&g));
+        assert_eq!((v[CHARACTER], v[SKILL], v[ZONES], v[FULL]), (1,1,2,0));
+        g.version = 14;
+        let h = g.hunt.as_mut().unwrap();
+        h.last.at = NOW;
+        h.last.prefix = 10;
+        h.entries[0].seen = PREFIXES | 1;
+        h.entries[0].kills[1] = 2;
+        let proved = initial(&g);
+        assert_eq!(project(&g, &proved)[BESTIARY], 1);
+        g.journey.as_mut().unwrap().last.at = NOW;
+        let mut c = initial(&g);
+        assert_eq!(c.values, [0; badges::METRICS]);
+        assert_eq!(c.seen[0], (1 << 1) | (1 << 10));
+        let v = project(&g, &c);
+        assert_eq!((v[KILLS], v[UNIQUE], v[BESTIARY], v[FAMILY]), (2,1,0,2));
+        // Tracking that began before the trip can retain earlier evidence.
+        assert!(valid(&g, &proved) && valid(&g, &c));
+        for bad in [0, 2, 1 << 10, c.seen[0] | 1, c.seen[0] | (1 << 11)] {
+            let mut invalid = c.clone();
+            invalid.seen[0] = bad;
+            assert!(!valid(&g, &invalid));
+        }
+        c.seen[106] = 2;
+        assert!(!valid(&g, &c));
+    }
+
+    #[test]
+    fn derived_totals_cover_all_families_without_duplicate_forest_rows() {
+        let mut g = away();
+        g.field.character_xp = progression::threshold(100);
+        g.production.skills[6] = Some(field::Skill {
+            xp:progression::threshold(100), window:0, points:99, reset_at:NOW,
+        });
+        g.journey.as_mut().unwrap().progress = 30_000;
+        g.room = Some(crate::site::Rooms { recipes:13, last:None });
+        let w = g.world.as_mut().unwrap();
+        w.pos.known = atlas::ALL_KNOWN;
+        for zone in 0..atlas::ZONE_COUNT { w.progress[zone as usize] = atlas::turns_to_explore(zone); }
+        for row in g.hunt.as_mut().unwrap().entries.iter_mut().chain(w.entries.iter_mut()) {
+            row.seen = 3;
+            row.kills[0] = u32::MAX;
+            row.kills[1] = 1;
+        }
+        let c = initial(&g);
+        let v = project(&g, &c);
+        let unit = 1u64 << 32;
+        assert_eq!((v[CHARACTER], v[SKILL], v[ZONES], v[FULL], v[RECIPES]), (100,100,11,9,3));
+        assert_eq!((v[KILLS], v[UNIQUE], v[BESTIARY]), (107 * unit,107,0));
+        let sizes = [8,4,3,8,8,8,4,4,4,12,8,4,4,8,4,4,4,4,4];
+        for (i, count) in sizes.iter().enumerate() { assert_eq!(v[FAMILY+i], unit * *count); }
+    }
+
+    #[test]
+    fn gathering_and_both_workshop_outputs_defer_the_turn_check() {
+        let mut g = forest();
+        g.field.skills[0].xp = progression::threshold(2);
+        g.field.character_xp = progression::threshold(2) - 1;
+        g.field.stock[2] = 4;
+        let mut c = initial(&g);
+        c.values[TURNS] = 9_700;
+        let (mined, mask) = step(&g, &mut c, Action::Gather(0,300));
+        assert_eq!(mask, bit(GATHERS) | bit(SKILL) | bit(CHARACTER));
+        assert_eq!((mined.field.stock[0], c.values[GATHERS], c.values[TURNS]), (11,10,10_000));
+        let (town, mask) = step(&mined, &mut c, Action::Travel(0));
+        assert_eq!(mask, 0);
+        let (bars, mask) = step(&town, &mut c, Action::Craft(0,3));
+        assert_eq!((mask, c.values[CRAFTS], c.values[TURNS]), (bit(SKILL),0,10_015));
+        let (pots, mask) = step(&bars, &mut c, Action::Craft(2,2));
+        assert_eq!((mask, c.values[CRAFTS], c.values[TURNS]), (bit(SKILL) | bit(CRAFTS),2,10_025));
+        let saved = c.clone();
+        assert_eq!(step(&pots, &mut c, Action::SellGoods(0,1)).1, 0);
+        assert_eq!(c, saved);
+    }
+
+    #[test]
+    fn individual_rolls_are_exclusive_and_forge_counts_win_and_loss() {
+        let g = Game::create(NOW, "Sage").unwrap();
+        let mut c = initial(&g);
+        let (mut town, _) = step(&g, &mut c, Action::Travel(0));
+        town.shop.as_mut().unwrap().stock[1] = 12;
+        town.field.seed = 1975;
+        let (mut first, mask) = step(&town, &mut c, Action::Craft(59,2));
+        assert_eq!(mask, bit(CRAFTS) | bit(RARES) | bit(SKILL));
+        assert_eq!((c.values[RARES], c.values[EPICS]), (1,0));
+        let mut epic = first.clone();
+        epic.rack.items[1].rarity = 4;
+        let mut other = initial(&town);
+        assert_eq!(craft(&mut other, &town, &epic, 59, 2, 20), Ok(bit(CRAFTS) | bit(EPICS)));
+        assert_eq!((other.values[RARES], other.values[EPICS]), (0,1));
+        first.field.seed = 0;
+        let (mut more, mask) = step(&first, &mut c, Action::Craft(59,2));
+        assert_eq!(mask, bit(CRAFTS) | bit(SKILL));
+        let left = more.rack.items[3].id;
+        let right = more.rack.items[4].id;
+        for (seed, status) in [(0,1), (1234,3)] {
+            more.field.seed = seed;
+            let mut attempt = c.clone();
+            let (after, receipt) = more.change(more.version, Action::Forge(false,left,right), NOW).unwrap();
+            let Receipt::Forged(mut row) = receipt else { panic!() };
+            assert_eq!(row.status, status);
+            assert_eq!(record(&mut attempt, &more, &after, &Receipt::Forged(row)), Ok(bit(UPGRADES)));
+            let mut expected = c.clone();
+            expected.values[UPGRADES] = 1;
+            assert_eq!(attempt, expected);
+            row.reroll = true;
+            row.status = 4;
+            assert_eq!(record(&mut attempt, &more, &after, &Receipt::Forged(row)), Ok(0));
+            assert_eq!(attempt, expected);
+        }
+    }
+
+    #[test]
+    fn direct_losses_and_wins_check_different_keys_even_at_zero_xp() {
+        let mut g = forest();
+        let mut c = initial(&g);
+        let (mut idle, _) = step(&g, &mut c, Action::Template(Edit::New("Idle".to_string(), rotations::plain(7))));
+        idle.field.seed = 1200;
+        idle.hero.hp = 1;
+        let (lost, mask) = step(&idle, &mut c, Action::Fight(0));
+        let ko = lost.hero.recovery != 0;
+        assert_eq!(mask, bit(TURNS) | if ko { bit(DEATHS) } else { 0 });
+        assert_eq!((c.seen[0], c.values[DEATHS], c.values[TURNS]), (2,ko as u64,50));
+        let restored = Game::decode(&lost.encode(), NOW).unwrap();
+        assert!(valid(&restored, &c));
+        assert_eq!(initial(&restored).seen, c.seen);
+
+        g.hunt = Some(hunt::Hunt::new(NOW));
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        g.hunt.as_mut().unwrap().melee.window = 7_000;
+        g.hero.melee = 100;
+        g.field.seed = 1200;
+        let mut c = initial(&g);
+        let (won, mask) = step(&g, &mut c, Action::Fight(0));
+        let checks = bit(KILLS) | bit(UNIQUE) | bit(BESTIARY) | bit(FAMILY) | bit(TURNS);
+        assert_eq!(mask, checks | bit(SKILL));
+        assert_eq!(won.hunt.unwrap().last.skill_xp, 0);
+        let saved = c.clone();
+        assert_eq!(step(&won, &mut c, Action::Travel(0)).1, 0);
+        assert_eq!(c, saved);
+        g.field.character_xp = progression::threshold(100);
+        assert_eq!(step(&g, &mut initial(&g), Action::Fight(0)).1, checks);
+    }
+
+    #[test]
+    fn partial_expedition_keeps_wins_and_excludes_failed_prefix_and_level_checks() {
+        let mut g = Game::create(NOW, "Ivy").unwrap();
+        g.journey.as_mut().unwrap().progress = 29_999;
+        let mut next = g.clone();
+        next.version += 1;
+        next.field.character_xp = progression::threshold(2);
+        let j = next.journey.as_mut().unwrap();
+        j.last.at = NOW;
+        j.last.offered = 100;
+        j.last.spent = 42;
+        j.progress = 30_000;
+        j.exits = 3;
+        j.last.events.push(crate::journey::Event { turn:1, kind:1, data:[0,2,0,1,1,10] });
+        j.last.events.push(crate::journey::Event { turn:42, kind:1, data:[4,3,0,3,1,1] });
+        let h = next.hunt.as_mut().unwrap();
+        h.entries[0].seen = 4;
+        h.entries[0].kills[2] = 1;
+        h.entries[4].seen = 8;
+        let checks = bit(KILLS) | bit(UNIQUE) | bit(BESTIARY) | bit(FAMILY)
+            | bit(TURNS) | bit(FULL) | bit(ZONES);
+        for result in [2,3,4] {
+            next.journey.as_mut().unwrap().last.events[1].data[3] = result;
+            next.hero.recovery = if result == 2 { 35 } else { 0 };
+            let mut c = initial(&g);
+            let mask = record(&mut c, &g, &next, &Receipt::Explored).unwrap();
+            assert_eq!(mask, checks | if result == 2 { bit(DEATHS) } else { 0 });
+            assert_eq!((c.values[TURNS], c.seen[0], c.seen[4]), (42,4,0));
+            assert!(valid(&next, &c));
+            c.seen[4] = 8;
+            assert!(!valid(&next, &c));
+        }
+        assert_eq!(exploration(&next, &next, atlas::FOREST_EDGE), bit(TURNS));
+    }
+
+    #[test]
+    fn paid_town_arrival_and_room_clear_use_only_their_own_subscriptions() {
+        let g = away();
+        let mut c = initial(&g);
+        let (mut back, mask) = step(&g, &mut c, Action::Travel(1));
+        assert_eq!((mask, c.values[TURNS]), (0,0));
+        back.field.seed = 5;
+        let (town, mask) = step(&back, &mut c, Action::Travel(0));
+        assert_eq!(world::position(&town).known, world::position(&g).known);
+        assert_eq!(mask, bit(TURNS) | bit(ZONES));
+        let mut g = Game::create(NOW, "Birch").unwrap();
+        g.hero.melee = 100;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        let mut c = initial(&g);
+        let (won, mask) = step(&g, &mut c, Action::Room(3));
+        assert_eq!((mask, c.values[TURNS], project(&won, &c)[KILLS]), (0,0,0));
+        assert!(won.change(won.version, Action::Room(3), NOW).is_err());
+    }
+
+    #[test]
+    fn world_hunt_then_harvest_never_replays_the_hunt() {
+        let mut g = away();
+        g.hero.melee = 100;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        g.field.seed = 1200;
+        let mut c = initial(&g);
+        let (mut won, mask) = step(&g, &mut c, Action::Fight(11));
+        assert_eq!(mask, bit(KILLS) | bit(UNIQUE) | bit(BESTIARY) | bit(FAMILY+3) | bit(TURNS) | bit(SKILL));
+        assert_eq!((c.seen[11], project(&won, &c)[FAMILY+3]), (2,1));
+        won.field.skills[0].xp = progression::threshold(6);
+        let w = won.world.as_mut().unwrap();
+        w.next_id = 4;
+        w.spots.push(world::Spot { id:3, resource:3, at:NOW, node:field::Node { remaining:100, decayed:0 } });
+        let (mined, mask) = step(&won, &mut c, Action::WorldGather(3,300));
+        assert_eq!(mask, bit(GATHERS) | bit(SKILL));
+        assert_eq!((c.values[GATHERS], c.values[TURNS], project(&mined, &c)[KILLS]), (10,350,1));
+    }
+
+    #[test]
+    fn interrupted_travel_checks_the_respawn_town_only_on_knockout() {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        g.journey.as_mut().unwrap().exits = 1;
+        let mut next = away();
+        // Model a Forest victory followed by a loss on the same paid leg.
+        let h = next.hunt.as_mut().unwrap();
+        h.entries[0].seen = 8;
+        h.entries[0].kills[3] = 1;
+        h.entries[1].seen = 4;
+        for result in [2,3,4] {
+            let w = next.world.as_mut().unwrap();
+            let r = w.trip.as_mut().unwrap();
+            r.spent = 31;
+            r.events = vec![world::Event::Combat(6,0,3,0,1,2,50), world::Event::Combat(31,1,2,0,result,3,0)];
+            r.end = if result == 2 { 0 } else { 1 };
+            w.pos.zone = r.end;
+            next.hero.recovery = if result == 2 { 100 } else { 0 };
+            let mut c = initial(&g);
+            let mask = record(&mut c, &g, &next, &Receipt::WorldTravel).unwrap();
+            let checks = bit(TURNS) | bit(KILLS) | bit(UNIQUE) | bit(BESTIARY) | bit(FAMILY);
+            assert_eq!(mask, checks | if result == 2 { bit(DEATHS) | bit(ZONES) } else { 0 });
+            assert_eq!((c.values[TURNS], c.seen[0], c.seen[1]), (31,8,0));
+            assert!(valid(&next, &c));
+        }
+    }
+
+    #[test]
+    fn malformed_or_unrelated_receipts_and_overflow_leave_no_partial_payment() {
+        let g = forest();
+        let (next, receipt) = g.change(g.version, Action::Gather(0,300), NOW).unwrap();
+        let mut c = initial(&g);
+        c.values[TURNS] = u64::MAX;
+        let saved = c.clone();
+        assert!(!valid(&g, &c));
+        assert_eq!(record(&mut c, &g, &next, &receipt), Err("PROGRESS_LIMIT"));
+        assert_eq!(record(&mut c, &next, &g, &receipt), Ok(0));
+        assert_eq!(record(&mut c, &g, &next, &Receipt::Rest(100)), Ok(0));
+        assert_eq!(record(&mut c, &g, &next, &Receipt::WorldJourney), Err("INVALID_STATE"));
+        assert_eq!(c, saved);
+        let mut c = initial(&g);
+        c.values[KILLS] = 1;
+        assert!(!valid(&g, &c));
+        c.values[KILLS] = 0;
+        c.values[EPICS] = 1;
+        assert!(!valid(&g, &c));
+        let mut bad = next.clone();
+        bad.hunt = Some(hunt::Hunt::new(NOW));
+        let log = &mut bad.hunt.as_mut().unwrap().last;
+        log.at = NOW;
+        log.prefix = u32::MAX;
+        let saved = c.clone();
+        assert_eq!(record(&mut c, &g, &bad, &Receipt::Encounter), Err("INVALID_STATE"));
+        assert_eq!(c, saved);
+    }
+}

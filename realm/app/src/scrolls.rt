@@ -18,11 +18,19 @@ pub fn earned(g: &Game) -> u32 {
     g.quests.as_ref().map_or(0, |b| b.tokens)
 }
 
+pub fn spent(g: &Game) -> u32 {
+    g.purchases.spent + crate::honors::spent_before(g, u64::MAX)
+}
+
 pub fn balance(g: &Game) -> u32 {
-    earned(g) - g.purchases.spent
+    earned(g) - spent(g)
 }
 
 pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
+    if matches!(id, 16 | 17) {
+        let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
+        return tokens::check(id, balance(g), 0, (crate::honors::owned(r, id) != 0) as u32, false);
+    }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let s = &g.purchases;
     let i = id as usize;
@@ -30,10 +38,12 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
 }
 
 pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
+    if matches!(id, 16 | 17) { return crate::honors::buy(g, id, now); }
     if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
     let before = g.purchases.spent;
-    let left = tokens::buy(&mut g.purchases, b.tokens, b.started, now, id)?;
+    let remaining = b.tokens.checked_sub(crate::honors::spent_before(g, u64::MAX)).ok_or("INVALID_STATE")?;
+    let left = tokens::buy(&mut g.purchases, remaining, b.started, now, id)?;
     // The service accepts an empty allocation too. This does not trigger
     // the ordinary reset's turn payment or discard locked template steps.
     let refunded = if id == TALENT {
@@ -88,11 +98,14 @@ pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
 
 pub fn validate(g: &Game) -> Outcome<()> {
     let s = &g.purchases;
-    if s.spent == 0 { return Ok(()); }
+    let titles = crate::honors::spent_before(g, u64::MAX);
+    if s.spent == 0 && titles == 0 { return Ok(()); }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
-    if !tokens::valid(s, b.tokens, b.started, b.updated) { return Err(BAD_SAVE); }
+    if !tokens::valid(s, b.tokens.checked_sub(titles).ok_or(BAD_SAVE)?, b.started, b.updated) {
+        return Err(BAD_SAVE);
+    }
     // Current earnings cannot pay for an earlier week's purchase.
-    let mut previous = s.spent as u64;
+    let mut previous = s.spent as u64 + crate::honors::spent_before(g, b.week) as u64;
     for id in ITEMS {
         let p = tokens::product(id).ok_or(BAD_SAVE)?;
         previous -= p.cost as u64 * s.current[id as usize] as u64;
