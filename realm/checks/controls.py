@@ -348,7 +348,8 @@ WORLD_CONTROLS = {
         "refuse-exact-gold": ("blocked", "purse < gold(offer)", "purse <= gold(offer)", "order"),
         "use-stashed-piece": ("target", "choice == STOWED { 5 }", "choice == STOWED { 0 }", "order usable"),
         "accept-any-piece": ("target", "!suitable { 6 }", "!suitable { 0 }", "order usable"),
-        "ignore-full-backpack": ("refusal", "offer == 0 && free == 0", "offer == 1 && free == 0", "order room"),
+        "ignore-full-backpack": ("refusal", "offer == 0 && free == 0", "offer == 1 && free == 0",
+                                 "returns-then-free-eq0-clause-order order room"),
         "trophies-on-credit": ("refusal", "held < trophies(offer)", "held < trophies(offer) - 1", "order payable"),
         "free-trade": ("debit", "purse - price", "purse", "exact"),
         "weaker-temper": ("reinforced", "fp(1) / fp(5)", "fp(1) / fp(6)", "exact"),
@@ -403,9 +404,9 @@ WORLD_CONTROLS = {
         "award-incomplete": ("bonus_status", "!complete", "complete", "priority payable"),
         "reuse-replacement": ("reroll_status", "else if used", "else if !used", "priority permitted"),
     }),
-    "forge": (("eligible", "kind <= 136", "136 >= kind"), {
-        "omit-buckler": ("eligible", "kind <= 136", "kind < 136", "catalogue"),
-        "accept-unreleased": ("eligible", "kind >= 139", "kind >= 137", "catalogue"),
+    "forge": (("eligible", "kind <= 143", "143 >= kind"), {
+        "omit-largest-pack": ("eligible", "kind <= 143", "kind < 143", "catalogue"),
+        "forge-awards": ("eligible", "kind <= 143", "kind <= 144", "catalogue byte"),
         "different-grade": ("matches", "|| rarity != other_rarity", "", "equal_rank"),
         "upgrade-armor-only": ("same", "(position == 1)", "(position != 1)", "rule"),
         "reroll-any-copy": ("same", "{ kind == other }", "{ true }", "rule identical"),
@@ -542,6 +543,11 @@ WORLD_CONTROLS = {
         "exclude-instance": ("sum", ".saturating_add(bonus)", "", "applied"),
         "percent-as-tenths": ("critical", "fp(bonus) / fp(100)", "fp(bonus) / fp(10)", "exact"),
         "drop-crafted-hp": ("expanded_health", " + bonus", "", "exact"),
+        "shield-in-old-fight": ("later", "vex::soulbound(code % 256) || ", "", "shields"),
+        "stone-in-old-fight": ("later", " || vex::split(code).1", "", "stones"),
+        "stone-without-health": ("with_stone", "b.health.saturating_add(s.health)", "b.health", "protection"),
+        "stone-doubles-accuracy": ("with_stone", "b.accuracy.saturating_add(s.accuracy)",
+                                   "b.accuracy.saturating_add(s.accuracy).saturating_add(s.accuracy)", "weapon"),
         "forget-gear-hp": ("health", " + bonus", "", "exact"),
     }),
     "upkeep": (("turns", "tier == 0", "0 == tier"), {
@@ -662,7 +668,7 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "weaker-temper", "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
