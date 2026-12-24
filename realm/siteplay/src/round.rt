@@ -66,13 +66,15 @@ pub struct Foe {
     special: u32,
 }
 
-/// Enemies are numbered from one in combat order.
+/// Enemies are numbered from one in combat order. Raw is the damage roll
+/// before the action's power and the armour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Strike {
     pub foe: u32,
     pub jumped: bool,
     pub landed: bool,
     pub critical: bool,
+    pub raw: u32,
     pub damage: u32,
 }
 
@@ -82,6 +84,7 @@ pub struct Reply {
     pub foe: u32,
     pub kind: u32,
     pub result: u32,
+    pub raw: u32,
     pub damage: u32,
     pub healed: u32,
 }
@@ -267,23 +270,25 @@ struct Swing {
 }
 
 // Damage counts in full even beyond the enemy's last health.
-fn blow(foe: &mut Foe, hero: &damage::Player, swing: &Swing, seed: u32) -> (u32, bool, u32) {
+fn blow(foe: &mut Foe, hero: &damage::Player, swing: &Swing, strike: &mut Strike, seed: u32) -> u32 {
     let first = next(seed);
     let last = next(first);
     let sample = draw(last);
     let (stat, base) = if swing.spell { ("magicDefence", foe.ward) } else { ("defence", foe.defence) };
     let (up, down) = shift(&foe.effects, stat);
-    let raw = scale(roll(hero.low, hero.high, first), swing.rule.power, fp(1));
-    let hit = damage::mitigate_scaled_with_bonuses(
-        raw, super::effective(base, up, down), sample, hero.crit_chance, hero.crit_damage,
+    strike.raw = roll(hero.low, hero.high, first);
+    strike.critical = damage::compute_critical(hero.crit_chance, sample) == 1;
+    strike.damage = damage::mitigate_scaled_with_bonuses(
+        scale(strike.raw, swing.rule.power, fp(1)), super::effective(base, up, down),
+        sample, hero.crit_chance, hero.crit_damage,
     );
-    foe.hp = foe.hp.saturating_sub(hit);
+    foe.hp = foe.hp.saturating_sub(strike.damage);
     if let Some(e) = &swing.effect {
         if super::settles(true, e.always, foe.hp) {
-            foe.effects.push(settled(e, super::lasting(e.flat, e.percent, hit), swing.skill));
+            foe.effects.push(settled(e, super::lasting(e.flat, e.percent, strike.damage), swing.skill));
         }
     }
-    (hit, damage::compute_critical(hero.crit_chance, sample) == 1, last)
+    last
 }
 
 fn attack(f: &mut Fight, row: &mut Row, action: u32, skill: u32, chosen: u32) -> u32 {
@@ -309,13 +314,10 @@ fn attack(f: &mut Fight, row: &mut Row, action: u32, skill: u32, chosen: u32) ->
             if foe.hp == 0 || (!sweep && (place == first) == jumped) { continue; }
             let (landed, word) = super::lands(accuracy, foe.evasion, f.seed);
             f.seed = word;
-            let mut strike = Strike { foe: place, jumped, landed, critical: false, damage: 0 };
+            let mut strike = Strike { foe: place, jumped, landed, critical: false, raw: 0, damage: 0 };
             if landed {
-                let (hit, critical, last) = blow(foe, hero, &swing, word);
-                f.seed = last;
-                total = total.saturating_add(hit);
-                strike.damage = hit;
-                strike.critical = critical;
+                f.seed = blow(foe, hero, &swing, &mut strike, word);
+                total = total.saturating_add(strike.damage);
             } else if let Some(e) = &swing.effect {
                 if !jumped && super::settles(false, e.always, foe.hp) { foe.effects.push(settled(e, 0, NOBODY)); }
             }
@@ -419,7 +421,7 @@ fn answer(f: &mut Fight, row: &mut Row, shield: &Shield, round: u32) -> Vec<Acti
         let way = super::stance(foe.hp, has(&foe.effects, "pinned"), f.hp);
         if way == 0 { continue; }
         let kind = if way == 1 { data::PINNED } else { planned(foe, round) };
-        let mut reply = Reply { foe: place, kind, result: 0, damage: 0, healed: 0 };
+        let mut reply = Reply { foe: place, kind, result: 0, raw: 0, damage: 0, healed: 0 };
         let mini = foe.role == 2;
         if way == 3 && (kind == data::ENRAGE || kind == data::FRENZY) {
             if let Some(e) = data::aftermath(kind, mini) { foe.effects.push(e); }
@@ -441,7 +443,8 @@ fn answer(f: &mut Fight, row: &mut Row, shield: &Shield, round: u32) -> Vec<Acti
                     let (low, high) = super::range(super::effective(foe.low, up, down),
                         super::effective(foe.high, up, down), percent(&foe.effects));
                     let (power, share) = super::force(kind, foe.role);
-                    let raw = super::spike(roll(low, high, f.seed), power, share);
+                    reply.raw = roll(low, high, f.seed);
+                    let raw = super::spike(reply.raw, power, share);
                     let (stat, base) = if spell { ("magicDefence", hero.magic_defence) } else { ("defence", hero.defence) };
                     let (a, b) = shift(&f.effects, stat);
                     let (c, d) = shift(&fresh, stat);
@@ -529,6 +532,8 @@ pub fn round(f: &mut Fight, slot: &Slot, chosen: u32) -> Result<(), &'static str
                 }
                 8 => { f.mana = super::drunk(f.mana, 0, amount, f.hero.mana); }
                 9 => {
+                    // One name covers all poison that a room can inflict, so the
+                    // strongest group of the original is every one of them.
                     let mut names = Vec::new();
                     for a in f.effects.iter() { if weakens(a) || poisons(a) { names.push(a.name); } }
                     cleansed = Some(names);
