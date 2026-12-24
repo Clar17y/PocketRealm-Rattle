@@ -1,0 +1,32 @@
+# Compare players in your private game
+
+[Join a party](../friends/README.md) · [Ranks and visibility](CONTRACT.md) · [Results](results/REPORT.md)
+
+Open **Rankings** after signing in. Select **Category** to choose a score. Switch between **Party** and **Friends**. **Top 25** shows the highest scores. **View my rank** centers the list near your position where possible. If you are outside the first 25, your own score and rank are still shown above the list.
+
+- **Character Level** compares levels. **Total XP** compares character experience. Characters at the same level can be in a different order on these two boards.
+- **Total Skill Level** adds all fifteen skill levels. Fourteen skills also have their own boards. Jewelcrafting contributes to the total.
+- **Total Kills** uses recorded bestiary results across areas. A character without an entry is unranked. Even a lost direct encounter can create an entry with zero kills. Training opponents do not count.
+
+Every rank belongs to one player. Ties go by the original roster slots, with the later slot first. Changing a displayed name would not decide the tie. The Friends view includes you and accepted friends only. A pending request is insufficient. A block in either direction hides both players from one another's rankings.
+
+Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
+
+## Reproduce the study
+
+At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+
+```sh
+python3 -B realm/standings/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/standings/results
+```
+
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+
+```sh
+node realm/checks/rank_replay.mjs --reference-only
+python3 -B realm/checks/rank_restart.py --reference-only
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/standings/results/check.py --timings ordered/realm/standings
+```

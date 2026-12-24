@@ -71,16 +71,16 @@ def coverage_table():
         "| Recorded check | Coverage |",
         "|---|---|",
         f"| [Service comparison](rank_replay.json) | {replay['metrics']} metrics, "
-        f"{replay['serviceScores']} personal scores and {replay['serviceBoards']} boards "
+        f"{replay['serviceScores']:,} personal scores and {replay['serviceBoards']:,} boards "
         f"including {replay['privateBoards']} with supplied visibility |",
         f"| [Exact integer model](rank_replay.json) | {replay['exactScores']} scores and "
         f"{replay['exactBoards']} boards |",
         f"| [Combined windows](rank_replay.json) | {replay['top']} Top 25 and {replay['around']} My Rank, "
         f"{replay['offscreen']} off-screen viewers and {replay['absent']} absent viewers |",
-        f"| [Probe comparison](rank_replay.json) | {replay['rows']} rows including "
+        f"| [Probe comparison](rank_replay.json) | {replay['rows']:,} rows including "
         f"{replay['invalidMetrics']} invalid metrics and {replay['invalidRosters']} invalid rosters, "
         f"{len(replay['negativeControls'])} negative controls |",
-        f"| [Private forecasts](rank_restart.json) | {restart['forecasts']} views with {restart['rows']} rows "
+        f"| [Private forecasts](rank_restart.json) | {restart['forecasts']} views with {restart['rows']:,} rows "
         f"across {restart['checkpoints']} checkpoints and {restart['corruptions']} page corruption checks |",
         f"| [Private HTTP](rank_restart.json) | {restart['pages']} pages, {restart['writes']} committed writes "
         f"and {restart['refused']} refusals |",
