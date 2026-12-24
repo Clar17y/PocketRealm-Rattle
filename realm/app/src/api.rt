@@ -181,6 +181,14 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::SellGoods(a[1], a[2])))
         }
+        "/play/talent" => {
+            let a = fields(text, &["rev", "node"])?;
+            Ok((a[0], Action::Talent(a[1])))
+        }
+        "/play/respec" => {
+            let a = fields(text, &["rev"])?;
+            Ok((a[0], Action::Respec))
+        }
         "/play/tutorial" => {
             let a = fields(text, &["rev", "step"])?;
             Ok((a[0], Action::Tutorial(a[1])))

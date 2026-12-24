@@ -3,6 +3,7 @@
 
 mod api;
 mod origin;
+mod study;
 mod characters;
 mod profile;
 mod discipline;
@@ -46,6 +47,8 @@ impl Server {
     fn submit(game: &mut Game, save: &Store, name: Option<&str>, path: &str, form: &str, time: u64) -> Outcome<String> {
         let (version, action) = api::form(path, characters::submitted(name, form)?)?;
         let target = match &action {
+            Action::Talent(index) => page::talent_path(*index),
+            Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
             Action::Starter(_) => "/equipment",
             Action::Move(..) | Action::Batch(..) | Action::Claim(..) | Action::Discard(..) | Action::DrinkStored => "/storage",
@@ -70,7 +73,8 @@ impl Server {
         if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
         // The new world record links discoveries and historic encounters
         // across zones. Never publish a file the restart reader will refuse.
-        if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter() {
+        if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
+            || next.talents != talents::EMPTY || game.talents != talents::EMPTY {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -124,7 +128,7 @@ impl Server {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)
-        } else if req.post || api_read || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
+        } else if req.post || api_read || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
             let mut local;
             let game = if let Some(player) = name {
                 local = characters::open(&self.save, player, time);
@@ -144,7 +148,9 @@ impl Server {
             Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
             Err(code) => {
                 let status = match code {
-                    "NOT_FOUND" => 404,
+                    "NOT_FOUND" | "NODE_NOT_FOUND" => 404,
+                    "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
+                    "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" => 403,
                     "INVALID_NAME" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
