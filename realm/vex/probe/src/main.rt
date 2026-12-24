@@ -2,7 +2,29 @@
 #![dialect(Rust)]
 
 use artisan::Stack;
+use standings::Score;
 use std::io::{self, BufWriter, Write};
+
+fn moves(boss: u32, rounds: &[u32]) -> Result<String, &'static str> {
+    let mut text = String::new();
+    for &round in rounds {
+        let a = vex::action(boss, round).ok_or("NOT_FOUND")?;
+        text += &format!("\t{}\t{}\t{}\t{}", round, a.name, a.area as u32, a.telegraphed as u32);
+    }
+    Ok(text)
+}
+
+// A hidden value is a dash.
+fn page(boss: u32, wins: u32) -> Result<String, &'static str> {
+    let id = match boss { 0 => 14, 1 => 26, _ => return Err("NOT_FOUND") };
+    let mob = roster::mob(id).ok_or("NOT_FOUND")?;
+    let p = vex::page(wins);
+    let show = |open: bool, value: u32| if open { value.to_string() } else { "-".to_string() };
+    let rounds: Vec<u32> = if p.rotation { (1..=vex::ROUNDS).collect() } else { Vec::new() };
+    Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}", mob.name, wins, show(p.health, mob.boss_hp),
+        show(p.stats, mob.accuracy), show(p.stats, mob.defence), p.progress, p.before_stats,
+        p.before_rotation, moves(boss, &rounds)?))
+}
 
 fn request(line: &str) -> Result<String, &'static str> {
     let (op, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
@@ -33,16 +55,22 @@ fn request(line: &str) -> Result<String, &'static str> {
                 s.attack, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health))
         }
         ("FORGE", &[reroll, stone]) => Ok(format!("OK\t{}", vex::reworked(reroll == 1, stone))),
-        ("PAGE", &[wins]) => {
-            let p = vex::page(wins);
-            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}", p.health as u32, p.stats as u32, p.rotation as u32,
-                p.progress, p.before_stats, p.before_rotation))
+        ("PAGE", &[boss, wins]) => page(boss, wins),
+        ("MOVES", &[boss, survived]) => {
+            let seen: Vec<u32> = (1..=vex::ROUNDS).filter(|&r| vex::shown(r, survived)).collect();
+            Ok(format!("OK\t{}\t{}{}", vex::ROUNDS, survived, moves(boss, &seen)?))
         }
-        ("ROUND", &[boss, round]) => {
-            let a = vex::action(boss, round).ok_or("NOT_FOUND")?;
-            Ok(format!("OK\t{}\t{}\t{}", a.name, a.area as u32, a.telegraphed as u32))
+        ("RANK", &[actor, around, players, ref rest @ ..]) => {
+            if rest.len() != 3 * players as usize { return Err("INVALID_FORM"); }
+            let scores: Vec<_> = rest.chunks_exact(3).map(|r| Score {
+                id: r[0], score: r[1] as u64, friend: false, blocked: false, recorded: r[2] == 1,
+            }).collect();
+            let board = standings::rank(players, actor, false, around == 1, &scores)?;
+            let (place, value) = board.mine.map_or((0, 0), |m| (m.rank, m.score));
+            let mut text = format!("OK\t{}\t{}\t{}", board.count, place, value);
+            for r in &board.rows { text += &format!("\t{}\t{}\t{}", r.rank, r.id, r.score); }
+            Ok(text)
         }
-        ("SHOWN", &[round, survived]) => Ok(format!("OK\t{}", vex::shown(round, survived) as u32)),
         _ => Err("INVALID_FORM"),
     }
 }

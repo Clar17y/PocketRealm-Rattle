@@ -30,20 +30,34 @@ const files = {
   mobs: ['packages/database/prisma/seed-data/mobs.ts',
     '5c800fef63476e705435d5012854772c19678e46d9ff5b326c9444c6b3cf8cea'],
 };
-const routes = {
+const texts = {
   bestiary: ['apps/api/src/routes/bestiary.ts',
     '3b44cb8db0589a22a3f39591b56a3d5c66c9f46b3d551d303e0fe39caf0430b2'],
+  screen: ['apps/web/src/components/screens/Bestiary.tsx',
+    'ae7afc4d4da9cd41fdcff64a3cc2406632cbec92283be98e04d70eede315b76c'],
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-export const source_sha256 = hash(JSON.stringify({...files, ...routes}));
+export const source_sha256 = hash(JSON.stringify({...files, ...texts}));
 export const TRADER = 'trader';
+
+function read(game, [path, digest]) {
+  const bytes = execFileSync('git', ['-C', game, 'show', revision + ':' + path]);
+  assert.equal(hash(bytes), digest, path);
+  return bytes.toString();
+}
+
+// The bar and the two hints are computed by the page, not by the service.
+function counters(game) {
+  const source = read(game, texts.screen);
+  const code = [/\{(Math\.min\(boss\.defeatCount, \d\))\}\/5</, /Defeat \{(\d - selectedBoss\.defeatCount)\} more to reveal stats/,
+    /Defeat \{(\d - selectedBoss\.defeatCount)\} more to reveal rotation/].map(re => source.match(re)[1]);
+  const run = compileFunction('return [' + code.join(',') + '];', ['boss', 'selectedBoss']);
+  return defeatCount => run({defeatCount}, {defeatCount});
+}
 
 // The part of the monster list that hides the rounds nobody has survived.
 function reveal(game, BOSS_TEMPLATES) {
-  const [path, digest] = routes.bestiary;
-  const bytes = execFileSync('git', ['-C', game, 'show', revision + ':' + path]);
-  assert.equal(hash(bytes), digest, path);
-  const source = bytes.toString();
+  const source = read(game, texts.bestiary);
   const start = source.indexOf('bossRotation: (() => {'), end = source.indexOf('})(),', start);
   assert.ok(start >= 0 && end > start);
   const body = source.slice(start + 'bossRotation: '.length, end) + '})()';
@@ -185,7 +199,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   }
 
   return {
-    keys: VEX_EXCHANGES.map(e => e.key), catalogue, constants, gear, named, monsters, shown,
+    keys: VEX_EXCHANGES.map(e => e.key), catalogue, constants, gear, named, monsters, shown, counters: counters(game),
     async list(store) {
       use(store);
       const before = structuredClone(store);
