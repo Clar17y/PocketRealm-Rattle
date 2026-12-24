@@ -33,7 +33,7 @@ The [direct hunt](../tactics/README.md) can use all fourteen potion types when t
 
 The first order or storage change that needs the additional records writes `PR18`. Earlier games remain readable. For older split world stacks whose creation dates were never recorded, the stash is treated as older than the carried stack. Keep a complete backup with the game stopped. Older versions cannot read the new record.
 
-At the measured revision, check the source hashes and run the offline tests with Python 3.11 or later. Omit `--verify-sources` on later checkouts.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/b7f857e023985a6517c29281a53c35a34089f506), check the source hashes and run the offline tests with Python 3.11 or later. Omit `--verify-sources` on later checkouts.
 
 ```sh
 python3 -B realm/artisan/results/check.py --verify-sources
