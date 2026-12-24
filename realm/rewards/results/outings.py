@@ -37,7 +37,7 @@ from compare import check, request
 from hunt_compare import compare_bytes
 from journey_compare import LIMIT
 from lifecycle import NOW, error, fixture, ok, preserved
-from rotations_restart import POST, library, record
+from rotations_restart import POST
 from talents_restart import BUY, book, revised
 from upgrade import resume
 
@@ -87,14 +87,14 @@ def payments(raw, at, entries):
         # A direct hunt confirms every sighting. Otherwise only a kill does.
         known = mask & ~1 if i < 11 and x[237] else sum(1 << p for p in range(1, 11) if kills[p])
         seen.extend((i, known) if known else ())
-    first = x[0]-6
+    first = x[0]-6  # tracking began six revisions ago
     unlocked = [n for i in (0, 1, 2, 3, 52, 53, 54) for n in (i, at, int(i in (2, 3)))]
     return (awards.header("PR25", [2, 2, first+2, at, 3, first+3, at])
             + awards.header("PR24", [at, at, first, 2, 155, *[0]*7, len(seen)//2, *seen, 7, *unlocked]))
 
 
 def split(raw):
-    """Return payments, claimed IDs with their command count, and the player."""
+    """Return the payments, the claim header with every claimed ID, and the player."""
     paid, _, tail = raw.partition(b"PR24 ")
     words, _, player = tail.partition(b" PR")
     words = list(map(int, words.split()))
@@ -126,8 +126,9 @@ def replay(app, at, start, steps, *, entries={}, owner=""):
                 shown = re.findall(r"<summary>Round \d+ .*?<span>(\d+) HP", reply)
                 check("rounds", tuple(map(int, shown)), step.rounds)
             if step.bit:
-                counts[OUTINGS[step.bit][0]] += 1
-                counts["battles"] += step.battles
+                name = OUTINGS[step.bit][0]
+                counts[name] += 1
+                counts["battles", name] += step.battles
                 counts["rounds"] += len(step.rounds)
     return counts
 
@@ -218,7 +219,7 @@ def planned_hunt(app):
     for n, slot in enumerate(p.slots, 1):
         form = dict(name="Hunt") if n == 1 else dict(id=1)
         steps.append(Step(POST + ("new" if n == 1 else "add"), dict(rev=37+n, **form, **slot),
-                          library(2, 1, record(1, "Hunt", *p.slots[:n])) + book(36) + revised(before, 38+n)))
+                          tactics.template(replace(p, slots=p.slots[:n])) + book(36) + revised(before, 38+n)))
     rounds = tuple(row[3] for row in p.rows.values())
     return replay(app, NOW, before, [*steps, Step(awards.FIGHT, dict(rev=42, mob=1), after, 1, 1, rounds)])
 
@@ -307,11 +308,13 @@ def run(*app):
     with ThreadPoolExecutor(len(jobs)) as pool:
         counts = sum(pool.map(lambda job: job(), jobs), Counter())
     names = [name for name, _ in OUTINGS.values()]
-    check("every kind of battle", all(counts[name] for name in names), True)
-    return dict(binary_sha256=sha256(app[0].read_bytes()).hexdigest(), points=sum(STATS),
-                outings={name: counts[name] for name in names}, left_out=counts["left out"], battles=counts["battles"],
-                rounds_compared=counts["rounds"], largest_claimed_save=size_limit(app, data),
-                refused_old_budget=old_budget(app, data))
+    check("every kind of battle", all(counts["battles", name] for name in names), True)
+    return dict(binary_sha256=sha256(app[0].read_bytes()).hexdigest(),
+                script_sha256=sha256(Path(__file__).read_bytes()).hexdigest(), points=sum(STATS),
+                outings={name: counts[name] for name in names},
+                battles={name: counts["battles", name] for name in names},
+                left_out=counts["left out"], rounds_compared=counts["rounds"],
+                largest_claimed_save=size_limit(app, data), refused_old_budget=old_budget(app, data))
 
 
 if __name__ == "__main__":
