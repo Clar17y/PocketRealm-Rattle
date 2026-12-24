@@ -14,17 +14,23 @@ pub struct Party {
     group: Circle,
     sessions: Sessions,
     levels: Vec<u32>,
+    mailbox: crate::post_store::Mailbox,
+    // A command must build on the exact campaign last admitted. Reading
+    // a different file with the same revision is not a fresh submission.
+    admitted: Vec<Vec<u8>>,
 }
 
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a>
+    let badge = if unread == 0 { String::new() }
+        else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, name, name);
+        prefix, prefix, badge, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -62,8 +68,9 @@ fn denied(stream: &mut TcpStream) {
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let (group, levels) = Circle::open(store, directory, names, now)?;
+        let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
         let sessions = Sessions::new(group.members.len())?;
-        Ok(Party { group, sessions, levels })
+        Ok(Party { group, sessions, levels, mailbox, admitted })
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -116,9 +123,18 @@ impl Party {
         let name = self.group.name(actor)?;
         let key = crate::circle::member_key(actor);
         let (mut g, raw) = characters::open_as(save, &key, name, time)?;
-        self.group.check_birth(&g)?;
-        let response = Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?;
-        self.levels[actor as usize - 1] = field::level(g.field.character_xp);
+        let slot = actor as usize - 1;
+        if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
+        self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
+        let before = g.version;
+        let response = if path == "/mail" || path.starts_with("/mail/") || path.starts_with("/play/mail-") {
+            if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
+            self.mailbox.visit(save, &self.group, actor, &mut g, &raw, path, fields, time)?
+        } else {
+            Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
+        };
+        if g.version != before { self.admitted[slot] = g.encode(); }
+        self.levels[slot] = field::level(g.field.character_xp);
         Ok(response)
     }
 
@@ -208,7 +224,8 @@ impl Party {
                 (status, characters::scoped(page::error(code), Some(name)))
             }
         };
-        let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?);
+        let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,
+            self.mailbox.post.unread(actor));
         let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
         if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
             self.sessions.logout(actor)?;

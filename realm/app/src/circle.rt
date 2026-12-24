@@ -15,8 +15,8 @@ pub struct Circle {
     pub members: Vec<String>,
     pub rows: Vec<Edge>,
     pub revision: u32,
-    created: u64,
-    updated: u64,
+    pub created: u64,
+    pub updated: u64,
 }
 
 // The slot is the account identity shared by relationships. A campaign
@@ -135,6 +135,7 @@ impl Circle {
         // Never repair an active world by regenerating missing progress.
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
+        if preparing && store.read_mail()?.is_some() { return Err(BAD_SAVE); }
         let present = store.characters()?;
         let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
         if present.iter().any(|key| !keys.contains(key)) { return Err("ROSTER_MISMATCH"); }
