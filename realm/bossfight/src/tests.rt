@@ -1,0 +1,12 @@
+use super::{ALPHA_WOLF, ANCIENT_SPIRIT, pattern};
+
+#[test]
+fn both_templates_repeat_after_four_rounds() {
+    assert_eq!(pattern(ALPHA_WOLF, 1), (0, 100, 0, 0));
+    assert_eq!(pattern(ALPHA_WOLF, 7), (2, 0, 0, 0));
+    assert_eq!(pattern(ALPHA_WOLF, 8), (0, 100, 0, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 5), (1, 100, 1, 0));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 6), (3, 0, 1, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 7), (4, 200, 1, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 8), (5, 0, 0, 0));
+}
