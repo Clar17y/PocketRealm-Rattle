@@ -1,0 +1,78 @@
+#![dialect(Rust)]
+
+use super::{ALPHA_WOLF, ANCIENT_SPIRIT, Boss, Carried, Member, fighter, fp, pattern, resolve};
+
+fn member(hp: u32) -> Member {
+    let stats = attributes::Stats {
+        vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0,
+    };
+    let hero = fighter(&stats, 1, 0, &[0; 12], styles::PLAIN, Vec::new()).unwrap();
+    let now = Carried { hp, stamina: fp(hero.stamina), mana: fp(hero.mana), threat: 0, turn: 1 };
+    Member { fighter: hero, now }
+}
+
+#[test]
+fn both_templates_repeat_after_four_rounds() {
+    assert_eq!(pattern(ALPHA_WOLF, 1), (0, 100, 0, 0));
+    assert_eq!(pattern(ALPHA_WOLF, 7), (2, 0, 0, 0));
+    assert_eq!(pattern(ALPHA_WOLF, 8), (0, 100, 0, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 5), (1, 100, 1, 0));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 6), (3, 0, 1, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 7), (4, 200, 1, 1));
+    assert_eq!(pattern(ANCIENT_SPIRIT, 8), (5, 0, 0, 0));
+}
+
+#[test]
+fn a_boss_without_health_falls_before_it_can_move() {
+    let party = [member(125), member(60), member(0)];
+    for mob in [ALPHA_WOLF, ANCIENT_SPIRIT] {
+        for round in 1..5 {
+            let end = resolve(&Boss { mob, hp: 0, cap: 600, round }, &party, 7).unwrap();
+            assert_eq!(end.hp, 0);
+            // The living still swing, and their rolls still use up draws.
+            assert!(end.seed != 7);
+            for (m, t) in party.iter().zip(end.turns.iter()) {
+                assert!(!t.targeted && t.taken == 0);
+                assert_eq!((t.after.hp, t.after.turn), (m.now.hp, 2));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_party_that_is_down_neither_acts_nor_gets_hit() {
+    let party = [member(0), member(0)];
+    for (hp, round) in [(0, 4), (600, 3), (600, 4)] {
+        let end = resolve(&Boss { mob: ALPHA_WOLF, hp, cap: 600, round }, &party, 7).unwrap();
+        assert_eq!((end.hp, end.seed), (hp, 7));
+        for t in &end.turns {
+            assert!(!t.targeted && t.damage == 0 && t.after.hp == 0);
+        }
+    }
+}
+
+#[test]
+fn impossible_positions_are_refused() {
+    let boss = Boss { mob: ALPHA_WOLF, hp: 300, cap: 300, round: 1 };
+    let mut crowd: Vec<Member> = Vec::new();
+    for _ in 0..65 { crowd.push(member(125)); }
+    assert!(resolve(&boss, &crowd[..1], 1).is_ok());
+    assert!(resolve(&boss, &crowd[..64], 1).is_ok());
+    assert!(resolve(&boss, &crowd[..0], 1).is_err());
+    assert!(resolve(&boss, &crowd, 1).is_err());
+    for wrong in [
+        Boss { mob: 13, ..boss }, Boss { hp: 0, cap: 0, ..boss }, Boss { hp: 301, ..boss }, Boss { round: 0, ..boss },
+    ] {
+        assert!(resolve(&wrong, &crowd[..1], 1).is_err());
+    }
+    let fine = crowd[0].now;
+    for wrong in [
+        Carried { hp: 1029, ..fine }, Carried { turn: 0, ..fine }, Carried { turn: u32::MAX, ..fine },
+        Carried { stamina: fp(1001), ..fine }, Carried { mana: fp(0) - fp(1), ..fine },
+        Carried { stamina: fp(0) / fp(0), ..fine }, Carried { mana: fp(1) / fp(0), ..fine },
+        Carried { threat: 4_294_967_297, ..fine }, Carried { threat: -4_294_967_297, ..fine },
+    ] {
+        crowd[0].now = wrong;
+        assert!(resolve(&boss, &crowd[..1], 1).is_err());
+    }
+}
