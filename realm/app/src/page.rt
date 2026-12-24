@@ -2148,9 +2148,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
         let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p></section>"#, here(g));
         return Ok(());
     }
-    if site_fight::custom(g) || !g.templates.items.is_empty() {
-        out.push_str("<p>Rooms use your active template. By hand you can change it, and your target, before every round. Rooms fought automatically improve the chest.</p>");
-    }
+    out.push_str("<p>By hand you choose your target and your combat template before every round, and pay when the fight ends. Only rooms fought automatically improve the chest.</p>");
     out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
 <p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
 <p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");

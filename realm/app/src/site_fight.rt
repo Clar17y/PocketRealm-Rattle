@@ -103,8 +103,15 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         known:ruins::learned(g), paid:[0; 3], gold:g.field.gold, evasion:room.stats.evasion,
         limit:outfit::rewarded_maximum(&room.stats, room.mask, &room.worn) }, room };
     // A fight by hand first meets the price here, and is lost without it.
-    if by_hand && camp::view(&g.hero, now)?.turns < price as u64 {
+    let v = camp::view(&g.hero, now)?;
+    if by_hand && v.turns < price as u64 {
         r.end.short = true;
+        // An earlier victory without health was the reason for a stored zero.
+        // This report replaces it, so store the health that has grown back.
+        if g.hero.cleared_at_zero {
+            g.hero.hp = v.hp;
+            g.hero.hp_at = now;
+        }
         g.sites.as_mut().ok_or("INVALID_STATE")?.last = Some(r);
         return Ok(());
     }
@@ -236,6 +243,25 @@ mod tests {
     }
 
     #[test]
+    fn without_a_template_both_kinds_of_record_agree() {
+        for seed in 0..60 {
+            let g = edge(seed);
+            let mut new = g.clone();
+            new.sites = Some(Log::new());
+            new.practice.get_or_insert_with(|| discipline::Practice::new(NOW));
+            let (old, new) = (act(&g, Action::Room(3), NOW), act(&new, Action::Room(3), NOW));
+            assert!(old.sites.is_none() && new.room.as_ref().is_none_or(|r| r.last.is_none()));
+            let all = |g: &Game| {
+                let (h, p) = (g.hunt.as_ref().unwrap(), g.practice.as_ref());
+                (g.hero.hp, g.hero.stamina, g.hero.mana, g.hero.recovery, g.hero.turns, (g.field.gold, g.field.seed, g.field.character_xp, g.field.stock),
+                    (h.melee.xp, h.stock, g.shop.as_ref().map(|s| s.stock), g.journey.as_ref().unwrap().gear), p.map_or(0, |p| p.ranged.xp + p.magic.xp))
+            };
+            assert_eq!(all(&old), all(&new));
+            assert_eq!((status(&old, true, 3), ruins::learned(&old)), (status(&new, true, 3), ruins::learned(&new)));
+        }
+    }
+
+    #[test]
     fn missing_turns_end_a_fight_without_a_trace() {
         for seed in 0..40 {
             let mut g = act(&edge(seed), Action::SiteStart(true, 3), NOW);
@@ -246,6 +272,10 @@ mod tests {
             assert_eq!((g.hero.turns, g.hero.hp, g.field.gold), (before.hero.turns, before.hero.hp, before.field.gold));
             assert_eq!(status(&g, true, 3), Some(sitegate::fresh()));
             assert!(render(&g, "/room-log", at, None).unwrap().contains("Out of turns"));
+            let mut hurt = before.clone();
+            (hurt.hero.hp, hurt.hero.hp_at, hurt.hero.cleared_at_zero) = (0, at - 3_600_000, true);
+            let healed = hurt.change(hurt.version, Action::SiteRound(0), at).unwrap().0;
+            assert!(healed.hero.hp > 0 && healed.hero.hp_at == at && Game::decode(&healed.encode(), at).is_ok());
             assert!(matches!(g.change(g.version, Action::Room(3), at), Err("INSUFFICIENT_TURNS")));
         }
     }

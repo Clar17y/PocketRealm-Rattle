@@ -48,7 +48,7 @@ fn warning(out: &mut String, room: &Entry, f: &Fight) {
     for (i, foe) in f.foes.iter().enumerate() {
         if foe.hp == 0 || !siteplay::announced(foe.role, f.rounds) { continue; }
         let _ = write!(out, r#"<p class="rotation-alert">{} is preparing {}!</p>"#, name(room, i as u32 + 1),
-            siteplay::data::name(siteplay::data::FINISH, true, foe.magic).to_uppercase());
+            if foe.magic { "ARCANE SPIKE" } else { "EXECUTION STRIKE" });
     }
 }
 

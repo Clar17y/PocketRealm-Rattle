@@ -250,13 +250,13 @@ impl Report {
     /// Enemies that count for quests: only in a cleared room, and only once.
     pub fn beaten(&self, f: &Fight) -> Vec<dens::Slot> {
         if f.outcome == 2 { return Vec::new(); }
-        self.room.foes.iter().enumerate().filter(|(i, _)| self.end.fresh >> i & 1 != 0).map(|(_, v)| v.1).collect()
+        self.room.foes.iter().enumerate().filter(|&(i, _)| self.end.fresh >> i & 1 != 0).map(|(_, v)| v.1).collect()
     }
 }
 
 /// Bit `i` stands for the enemy `i` in combat order.
 pub fn fallen(f: &Fight) -> u32 {
-    f.foes.iter().enumerate().filter(|(_, m)| m.hp == 0).map(|(i, _)| 1 << i).sum()
+    f.foes.iter().enumerate().filter(|(_, m)| m.hp == 0).map(|(i, _)| 1u32 << i).sum()
 }
 
 pub fn recipe_bit(code: u32) -> u64 { if code == 0 { 0 } else { 1 << (code - 1) } }
