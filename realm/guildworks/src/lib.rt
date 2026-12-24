@@ -1,0 +1,161 @@
+//! What a guild earns, buys, builds and gives its members. The guilds crate
+//! decides who may act, and refusals here continue its numbers.
+//! Percentages keep the original's binary64 steps, which can differ from exact
+//! arithmetic by one turn.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+ghost { use Rattle.rolls.specs as R };
+
+#[cfg(test)]
+mod tests;
+
+pub type F = MaybeNan<f64>;
+
+/// Levels stop here. The original has no upper level.
+pub const TOP: u32 = 1000;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// The nearest double to n / 100, which is also the original's literal.
+#[total]
+fn percent(n: u32) -> F
+    ensures exact { result ≡ specs.percent n }
+{
+    fp(n) / fp(100)
+}
+
+// ---- Treasury and tax
+
+/// Most turns that tax can bring into the treasury.
+#[total]
+pub fn vault(level: u32) -> u64
+    ensures exact { result ≡ specs.vault level }
+{
+    200_000 + 15_000 * level as u64
+}
+
+/// The member always pays this, even into a full treasury.
+#[total]
+pub fn tax(turns: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.tax turns rate }
+    ensures bound { result ≤ turns }
+{
+    let share: u32 = FloatCast::cast(fp(turns) * percent(rate));
+    turns.min(share)
+}
+
+#[total]
+fn kept(rate: u32) -> F
+    ensures exact { result ≡ specs.kept rate }
+{
+    fp(1) - percent(rate)
+}
+
+/// A fixed cost before its tax, so that about the cost remains after it.
+#[total]
+pub fn raised(cost: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.raised cost rate }
+    ensures untaxed { rate ≡ 0 → result ≡ cost }
+{
+    if rate == 0 { return cost; }
+    FloatCast::cast((fp(cost) / kept(rate)).ceil())
+}
+
+/// Turns that still work for the member after tax.
+#[total]
+pub fn lowered(turns: u32, rate: u32) -> u32
+    ensures exact { result ≡ specs.lowered turns rate }
+    ensures untaxed { rate ≡ 0 → result ≡ turns }
+{
+    if rate == 0 { return turns; }
+    FloatCast::cast(fp(turns) * kept(rate))
+}
+
+/// What the treasury and the member's account receive of a paid tax.
+#[total]
+pub fn received(amount: u32, level: u32, treasury: u64) -> u32
+    ensures exact { result ≡ specs.received amount level treasury }
+    ensures bound { result ≤ amount }
+    ensures full { specs.vault level ≤ treasury → result ≡ 0 }
+    ensures fits { treasury ≤ specs.vault level → treasury + result ≤ specs.vault level }
+{
+    let free = vault(level).saturating_sub(treasury);
+    (amount as u64).min(free) as u32
+}
+
+// ---- Experience
+
+// 25,118,865 lies above every threshold up to TOP.
+#[total]
+fn fifth(n: u32) -> u128
+    requires small { n ≤ 25118865 }
+    ensures exact { result ≡ specs.fifth n }
+{
+    let wide = n as u128;
+    let second = wide * wide;
+    let third = second * wide;
+    let fourth = third * wide;
+    fourth * wide
+}
+
+#[total]
+fn reach(level: u32) -> u128
+    requires small { level ≤ 1000 }
+    ensures exact { result ≡ specs.reach level }
+    ensures bound { result ≤ 10000000000000000000000000000000000000 }
+{
+    let wide = level as u128;
+    let fourth = wide * wide * wide * wide;
+    prove! { fourth ≤ 1000000000000 };
+    let fifth = fourth * wide;
+    prove! { fifth ≤ 1000000000000000 };
+    10_000_000_000 * (fifth * fourth)
+}
+
+/// Experience for the step to the next level, floor(100 * level^1.8), found
+/// without roots or floating point.
+#[total]
+pub fn threshold(level: u32) -> u32
+    requires small { level ≤ 1000 }
+    ensures root {
+        (specs.fifth result ≤ specs.reach level) × (specs.reach level < specs.fifth (result + 1))
+    }
+    ensures bound { result < 25118865 }
+{
+    let goal = reach(level);
+    let mut low: u32 = 0;
+    let mut high: u32 = 25_118_865;
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if fifth(middle) <= goal { low = middle; } else { high = middle; }
+    }
+    low
+}
+
+/// Level and experience after an award. One award can pass several levels.
+#[total]
+pub fn gain(level: u32, xp: u64, amount: u32) -> (u32, u64)
+    ensures raised { level ≤ result.0 }
+    ensures top { level ≤ 1000 → result.0 ≤ 1000 }
+    ensures kept { result.1 ≤ xp + amount }
+    ensures unspent {
+        (result.0 ≡ level) × (xp + amount < 18446744073709551616) → result.1 ≡ xp + amount
+    }
+{
+    let mut rank = level;
+    let mut left = xp.saturating_add(amount as u64);
+    while rank < TOP {
+        let need = threshold(rank) as u64;
+        if left < need { break; }
+        left -= need;
+        rank += 1;
+    }
+    (rank, left)
+}

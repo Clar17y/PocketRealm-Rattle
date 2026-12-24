@@ -98,7 +98,7 @@ pub fn requesting(
 }
 
 #[total]
-fn leader(role: u32) -> u32
+pub fn leader(role: u32) -> u32
     ensures exact { result ≡ specs.leader role }
     ensures allowed { result ≡ 0 ↔ role ≡ 3 }
 {

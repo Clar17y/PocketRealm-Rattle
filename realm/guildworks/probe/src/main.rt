@@ -1,0 +1,47 @@
+//! One independent calculation per line, as a verb and decimal fields.
+#![dialect(Rust)]
+
+use guildworks::{TOP, gain, lowered, raised, received, tax, threshold, vault};
+use std::io::{self, BufWriter, Write};
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn wide(raw: &str) -> Result<u64, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn command(line: &str) -> Result<String, &'static str> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    Ok(match fields.as_slice() {
+        ["VAULT", level] => vault(word(level)?).to_string(),
+        ["TAX", turns, rate] => tax(word(turns)?, word(rate)?).to_string(),
+        ["RAISE", cost, rate] => raised(word(cost)?, word(rate)?).to_string(),
+        ["LOWER", turns, rate] => lowered(word(turns)?, word(rate)?).to_string(),
+        ["RECEIVE", amount, level, treasury] => {
+            received(word(amount)?, word(level)?, wide(treasury)?).to_string()
+        }
+        ["NEED", level] => {
+            let level = word(level)?;
+            if level > TOP { return Err("INVALID_FORM"); }
+            threshold(level).to_string()
+        }
+        ["GAIN", level, xp, amount] => {
+            let (level, xp) = gain(word(level)?, wide(xp)?, word(amount)?);
+            format!("{level}\t{xp}")
+        }
+        _ => return Err("INVALID_FORM"),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(answer) => writeln!(out, "OK\t{answer}")?,
+            Err(code) => writeln!(out, "ERR\t{code}")?,
+        }
+    }
+    out.flush()
+}

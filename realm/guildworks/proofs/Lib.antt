@@ -1,0 +1,44 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.Nat use mul-le-mul
+
+-- The experience threshold stays below 2^128. First the fifth power of a
+-- candidate, then the ninth power of a level.
+
+pub candidate_square : (n : ℕ) → n ≤ 25118865 → n * n ≤ 630957378888225
+candidate_square n h = let p : n * n ≤ 25118865 * 25118865 = mul-le-mul h h in omega only p
+
+pub candidate_cube : (s n : ℕ) → s ≤ 630957378888225 → n ≤ 25118865
+    → s * n ≤ 15848933221047173864625
+candidate_cube s n a h =
+    let p : s * n ≤ 630957378888225 * 25118865 = mul-le-mul a h in omega only p
+
+pub candidate_fourth : (s n : ℕ) → s ≤ 15848933221047173864625 → n ≤ 25118865
+    → s * n ≤ 398107213973499118937043650625
+candidate_fourth s n a h =
+    let p : s * n ≤ 15848933221047173864625 * 25118865 = mul-le-mul a h in omega only p
+
+pub candidate_fifth : (s n : ℕ) → s ≤ 398107213973499118937043650625 → n ≤ 25118865
+    → s * n ≤ 10000001363326437946198542959156540625
+candidate_fifth s n a h =
+    let p : s * n ≤ 398107213973499118937043650625 * 25118865 = mul-le-mul a h in omega only p
+
+pub level_square : (n : ℕ) → n ≤ 1000 → n * n ≤ 1000000
+level_square n h = let p : n * n ≤ 1000 * 1000 = mul-le-mul h h in omega only p
+
+pub level_cube : (s n : ℕ) → s ≤ 1000000 → n ≤ 1000 → s * n ≤ 1000000000
+level_cube s n a h = let p : s * n ≤ 1000000 * 1000 = mul-le-mul a h in omega only p
+
+pub level_fourth : (s n : ℕ) → s ≤ 1000000000 → n ≤ 1000 → s * n ≤ 1000000000000
+level_fourth s n a h = let p : s * n ≤ 1000000000 * 1000 = mul-le-mul a h in omega only p
+
+pub level_fifth : (s n : ℕ) → s ≤ 1000000000000 → n ≤ 1000 → s * n ≤ 1000000000000000
+level_fifth s n a h = let p : s * n ≤ 1000000000000 * 1000 = mul-le-mul a h in omega only p
+
+pub level_ninth : (a b : ℕ) → a ≤ 1000000000000000 → b ≤ 1000000000000
+    → a * b ≤ 1000000000000000000000000000
+level_ninth a b x y =
+    let p : a * b ≤ 1000000000000000 * 1000000000000 = mul-le-mul x y in omega only p
+
+pub ruleset default_tactic = (auto, candidate_square, candidate_cube, candidate_fourth, candidate_fifth,
+    level_square, level_cube, level_fourth, level_fifth, level_ninth)
