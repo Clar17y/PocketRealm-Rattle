@@ -1,0 +1,76 @@
+# Why the first gathering achievement appears last
+
+A new adventurer mined six copper and gathered three oak. The overview showed **Harvester, 9 / 100**. The detailed list also contained **Prospector, 9 / 10**, at the bottom. Gathering one more log unlocked Prospector. The overview still showed Harvester.
+
+This is how the [original chain helper](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/utils/achievementChains.ts) orders the entries. When a tier number exists, the helper sorts by it. Otherwise it uses the threshold. Prospector has a threshold of ten and no explicit tier. Its neighbors have tiers two, three and four. The result puts the ten-gather goal after the thousand-gather goal.
+
+We kept that order. On a 360-pixel browser viewport the ten-gather notice led back to Achievements. The player could follow **View all tiers** to see 10 / 10 and read the lore. Two more actions moved Harvester to 12 / 100, while Prospector stayed at 10 / 10. The character had 64,440 turns and exactly one unlocked achievement. The 931-byte save matched the independent projection.
+
+[Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · [Catalogue](../src/data.rt) · [Decisions](../src/lib.rt) · [Progress](../../app/src/badge_events.rt) · [Persistence](../../app/src/honors.rt) · [Build record](build.json)
+
+## Checking a milestone is a separate operation
+
+The [original services](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/routeHelpers.ts) distinguish an updated statistic from the event that asks to check it. The native application also separates those operations. It reads the actual accepted action and relevant report once, groups subscriptions and checks the corresponding definitions in catalogue order. Reopening a past battle cannot repeat its rewards. An upgrade that produces a legendary piece does not by itself make the player a legendary crafter.
+
+Activation retains information the campaign still has, including saved kills, known places and current levels. Missing aggregate history starts at zero. Earlier files can combine sightings from failed trips and direct battles. The migration uses confirmed prefix information and the retained reports. It cannot recover every older encounter date or reason for a sighting. A later qualifying action can check an existing total. Activation cannot invent a past unlock.
+
+The catalogue has 59 chains. It uses 55 numeric metrics. The current local projections include metrics 0–13 and the nineteen family counts. This does not establish that every threshold is reachable. In particular, guild, boss, competitive, linked-account, casino and crown objectives lack the necessary local producers. The support title remains reserved.
+
+## What we checked
+
+| Recorded check | Coverage |
+|---|---|
+| [Original decisions](badge_replay.json) | 3,526 comparisons, 155 definitions, 55 metrics and 150 distinct metric thresholds |
+| [Titles and prizes](badge_replay.json) | 107 titles, 52 reward definitions and 3 secrets |
+| [Saved campaigns](badge_restart.json) | 2 new characters and 7 supplied starts, 32 writes and 32 damaged records |
+| [Earlier character path](arrival_compare.json) | 16 saved snapshots |
+
+The [original fixture](../../checks/badge-reference.mjs) and [probe comparison](../../checks/badge_replay.mjs) checked 158 definition commands, 922 progress calculations, 468 claims, 468 title operations, 954 event checks and 556 chain results. The comparator rejected 28 deliberately changed answers. A description of a reward in this comparison does not imply the game can pay it.
+
+The [independent plans](../../checks/badge-plans.mjs) and [HTTP campaigns](../../checks/badge_restart.py) cover one tracked creation, one later opt-in, older saves, capped and clipped claims, duplicate operations and prestige purchases. The supplied profiles contribute 248 objectives. They accelerate access to edge cases. The browser gathering example above used a new character and ordinary game actions.
+
+Of the 155 definitions, 103 have no point, turn or item payout. A title can accompany an achievement independently. The 52 payout definitions comprise 32 attribute rewards, one turn award and nineteen family items. Only the turn award is payable in this release. The other rewards stay visibly unclaimed. The original service can mark a rewardless claim consumed. The local game refuses to mark an undelivered benefit collected.
+
+## Saved titles and turns
+
+The [record](../../app/src/honors.rt) binds the unlock time, claim marker, active title and sparse sighting data to the character. A valid title must already belong to that character. The two prestige products cost 500 and 1,000 tokens. Each purchase records permanent ownership and the associated lifetime debit without changing the active title.
+
+Discovering three zones can unlock Wanderer. Its 1,000-turn reward applies the original bank limit. A full bank gains zero, and claiming still uses the award. The tests include a partial refund and a bank already at capacity. The screen shows available room before the player confirms.
+
+## Proof coverage and corrections
+
+The native checks include named obligations for bounded progress, threshold decisions, pending-reward priority, eligibility, title selection and prestige mapping. Complete catalogue generation, event routing, visibility, recovery and the disk transaction still need empirical checks. All fourteen new deliberate faults failed verification with concrete examples. Fifty-six altered diagnostics were refused. A fixture initially expected a styled response for a missing route. The server actually returns a plain 404. The test now checks the exact status and body, separately from an unavailable product.
+
+Simplify removed repeated definition lookups for existing unlocks, shared the reward predicate and counted the overview from entries already on the page. It also shared the empty counters and prestige identifiers. These are source changes. The measurements do not isolate their performance effect.
+
+## Build cost
+
+The final game build took 574.74 seconds and reached 6,530,836 KiB. All 602 tests across 45 targets passed, including 211 application tests. The 2,514,376-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 758 inputs and the three observations above.
+
+The [full verification script](../../../scripts/verify-realm.sh) took 6,522.56 seconds and reached 1,579,540 KiB. It rejected all 306 deliberate faults across the native game and completed the historical replays with the same executable.
+
+Builds used the existing compiler and a shared cache. Other verification could run at the same time. Separate workers handled the native rules, game events, renderer, comparisons, saved campaigns and benchmark. Build cost excludes that development and inspection time.
+
+## The tenth gather
+
+[First run](timing.json) · [Repeat](repeat.json) · [Driver](../../checks/badges_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| First achievements (ms) | 128 | 0.4625 | 0.5844 | 0.4676 | 0.5611 |
+| Forest Edge (ms) | 128 | 0.3897 | 0.4794 | 0.3887 | 0.4563 |
+| Mine six copper (ms) | 128 | 3.5382 | 4.0345 | 3.5114 | 3.8293 |
+| Gather three oak (ms) | 128 | 3.3756 | 3.6487 | 3.3432 | 3.6375 |
+| Nine gathers (ms) | 128 | 0.3903 | 0.5658 | 0.3824 | 0.4697 |
+| Earn Prospector (ms) | 128 | 3.3712 | 3.6554 | 3.3514 | 3.7312 |
+| Updated achievements (ms) | 128 | 0.4660 | 0.5779 | 0.4614 | 0.5949 |
+| Gather two more oak (ms) | 128 | 3.3967 | 3.7069 | 3.3940 | 3.6878 |
+| All gathering tiers (ms) | 128 | 0.3857 | 0.4984 | 0.3893 | 0.5409 |
+| Ready (ms) | 8 | 0.5909 | 1.0213 | 0.6282 | 0.8632 |
+| First achievements response (ms) | 8 | 1.2714 | 2.7961 | 1.3296 | 2.5518 |
+| Process elapsed (ms) | 8 | 841.1532 | 868.8860 | 838.3436 | 858.4300 |
+| Server peak (KiB) | 8 | 2808.0 | 2812 | 2808.0 | 2816 |
+
+Each run used eight Linux processes on CPUs 14 and 15. Each process played twenty independently prepared characters through 240 gathering actions. Four warmup characters left sixteen timed cycles. All twenty characters unlocked Prospector. A restart and a stale submission checked the saved outcome. Process elapsed time includes checks between requests. Server memory uses the process high-water mark.
+
+The median request that earned Prospector took 3.3712 and 3.3514 ms. That includes gathering, progress, rendering and a file replacement. It does not measure the isolated cost of an achievement or compare the local process with a production database.

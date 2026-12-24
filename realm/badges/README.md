@@ -1,0 +1,46 @@
+# Earn achievements and wear a title
+
+[Launch the game](../README.md#build-and-launch) · [Explore the world](../atlas/README.md) · [Quest tokens](../tokens/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
+
+Keep **Track achievements from the start** checked when you create a character. With an earlier character, open **Achievements** and select **Start tracking achievements**. Viewing the catalogue alone changes nothing. You do not need an open quest board.
+
+## Earn your first achievement
+
+1. At Forest Edge, spend 180 turns gathering Copper Ore. That completes six actions.
+2. Gather Oak Logs for 90 turns. Open **Achievements → Gathering → View all tiers**. Prospector shows 9 / 10.
+3. Return to **Location** and gather another Oak Log for 30 turns. A **Prospector** notice appears above the saved result.
+4. Follow the notice to see the new total. The first card in Gathering may still be Harvester. Choose **View all tiers** to find the ten-gather achievement and its lore.
+
+A category groups several achievements into a chain. The overview first shows an unclaimed reward, then an unfinished tier. The listed order follows the original game's tier and threshold rules. The lowest target does not always come first.
+
+## Titles and rewards
+
+Expand **Unlocked titles** and choose **Equip title**. You can change it or use **Clear title** without spending turns. With tracking active, the Token shop also sells Questmaster for 500 tokens and Token Hoarder for 1,000. Each is a one-time purchase. You decide whether to wear it.
+
+Discovering three zones can unlock a 1,000-turn award. Select **Claim turns** once you have room. **Any amount above your bank cap is lost when you claim.** The page warns you if there is insufficient space.
+
+At this release, attribute points and legendary family equipment appear as pending rewards. The unclaimed total includes those entries. Some goals need features that have no local source yet. A locked secret hides its name and description.
+
+## Older saves
+
+Known kills, levels and exploration progress can contribute at the next relevant action. The game cannot reconstruct earlier gathering, crafting and spending totals from missing records. Tracking starts these counters when you activate it. An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.
+
+## Reproduce the study
+
+At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+
+```sh
+python3 -B realm/badges/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/badges/results
+```
+
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+
+```sh
+node realm/checks/badge_data.mjs
+node realm/checks/badge_replay.mjs --reference-only
+python3 -B realm/checks/badge_restart.py --reference-only --game game
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/badges/results/check.py --timings ordered/realm/badges
+```
