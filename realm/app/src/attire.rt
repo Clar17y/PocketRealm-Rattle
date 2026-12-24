@@ -56,7 +56,7 @@ pub fn validate(
     if g.practice.is_none() && (styles::starter(smith::kind(worn[0]))
         || form.ranged != 1 || form.magic != 1 || (form.broken != 0 && !blade)) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
-    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any()
+    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any() && g.sites.is_none()
         && !worn.iter().any(|&code| forge::forged(code)) { return Err(BAD_SAVE); }
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.

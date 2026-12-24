@@ -1,0 +1,411 @@
+//! PR35 holds the rooms fought with a template or by hand. What follows it is
+//! the character as older versions wrote it, with the older state of every
+//! site. This record replaces that state and keeps one fight in progress and
+//! the last finished room, both as inputs that are played again on load.
+use crate::playbook::{self, field as word};
+use crate::state::{BAD_SAVE, Game, Outcome, number};
+use crate::{attire, rack, world_store};
+use rotations::Slot;
+use sitegate::Status;
+use siteplay::Fight;
+use std::fmt::Write;
+use std::str::Split;
+
+const FIRST: u64 = 946_684_800_000;
+/// Different template steps that one fight can use.
+pub const STEPS: usize = 255;
+
+#[derive(Clone)]
+pub struct Log {
+    pub recipes: u64,
+    pub sites: Vec<Site>,
+    pub open: Option<Open>,
+    pub last: Option<Report>,
+}
+
+/// A site that these rooms have changed. Both maps number their own sites.
+#[derive(Clone)]
+pub struct Site {
+    pub forest: bool,
+    pub id: u32,
+    /// As the older part of the save has it.
+    pub before: Status,
+    pub now: Status,
+    pub by_hand: u32,
+}
+
+#[derive(Clone)]
+pub struct Open {
+    /// The last round, or the start.
+    pub touched: u64,
+    pub room: Entry,
+}
+
+/// What the player brought into a room, and each decision since.
+#[derive(Clone)]
+pub struct Entry {
+    pub at: u64,
+    pub id: u32,
+    pub zone: u32,
+    pub family: u32,
+    pub room: u32,
+    pub total: u32,
+    pub stats: attributes::Stats,
+    pub worn: attire::Worn,
+    pub form: styles::Form,
+    pub mask: u32,
+    pub level: u32,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub seed: u32,
+    pub stock: [u32; 14],
+    /// Position in the site and occupant, in combat order.
+    pub foes: Vec<(u32, dens::Slot)>,
+    pub by_hand: bool,
+    /// The template of an automatic room, or every step used by hand.
+    pub slots: Vec<Slot>,
+    /// By hand only: the step and the chosen target of each round.
+    pub rounds: Vec<(u32, u32)>,
+}
+
+#[derive(Clone)]
+pub struct Report {
+    pub room: Entry,
+    pub end: End,
+}
+
+/// What the end of a room depended on besides the fight.
+#[derive(Clone)]
+pub struct End {
+    pub at: u64,
+    /// Too few turns were left for a fight by hand. Nothing else happened.
+    pub short: bool,
+    /// One bit for each enemy that was still in the site when it fell.
+    pub fresh: u32,
+    pub complete: bool,
+    pub bonus: u32,
+    pub elites: u32,
+    pub minis: u32,
+    pub known: u64,
+    pub paid: [u32; 3],
+    pub gold: u32,
+    pub evasion: u32,
+    pub limit: u32,
+}
+
+pub struct Place<'a> {
+    pub zone: u32,
+    pub family: u32,
+    pub at: u64,
+    pub slots: &'a [dens::Slot],
+    pub status: &'a mut Status,
+}
+
+pub fn place(g: &mut Game, forest: bool, id: u32) -> Option<Place<'_>> {
+    if forest {
+        let den = g.journey.as_mut()?.sites.iter_mut().find(|d| d.id == id)?;
+        return Some(Place { zone:1, family:den.site.family, at:den.at,
+            slots:den.site.slots.get(..den.site.count as usize)?, status:&mut den.status });
+    }
+    let den = g.world.as_mut()?.sites.iter_mut().find(|d| d.id == id)?;
+    Some(Place { zone:den.zone, family:den.family, at:den.at, slots:&den.slots, status:&mut den.status })
+}
+
+pub fn remove(g: &mut Game, forest: bool, id: u32) {
+    if forest {
+        if let Some(j) = &mut g.journey { j.sites.retain(|d| d.id != id); }
+    } else if let Some(w) = &mut g.world {
+        w.sites.retain(|d| d.id != id);
+    }
+}
+
+fn values(s: &attributes::Stats) -> [u32; 6] {
+    [s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion]
+}
+
+fn wide(fields: &mut Split<'_, char>) -> Outcome<u64> {
+    number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
+}
+
+fn time(fields: &mut Split<'_, char>, now: u64) -> Outcome<u64> {
+    let at = wide(fields)?;
+    if at < FIRST { return Err(BAD_SAVE); }
+    if at > now { return Err("CLOCK_RANGE"); }
+    Ok(at)
+}
+
+fn flag(fields: &mut Split<'_, char>) -> Outcome<bool> {
+    match word(fields)? { 0 => Ok(false), 1 => Ok(true), _ => Err(BAD_SAVE) }
+}
+
+impl Entry {
+    pub fn forest(&self) -> bool { self.zone == 1 }
+
+    pub fn fight(&self) -> Outcome<Fight> {
+        let hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
+        let party: Vec<dens::Slot> = self.foes.iter().map(|f| f.1).collect();
+        let mut f = siteplay::open(hero, &party, self.stamina, self.mana, &self.stock, self.seed, self.by_hand)?;
+        if !self.by_hand { siteplay::resolve(&mut f, &self.slots)?; }
+        for &(step, target) in &self.rounds {
+            siteplay::round(&mut f, self.slots.get(step as usize).ok_or("INVALID_SLOT")?, target)?;
+        }
+        Ok(f)
+    }
+
+    /// Experience for the enemies in `fresh`, before the efficiency window.
+    pub fn shares(&self, f: &Fight, fresh: u32) -> Outcome<[u32; 3]> {
+        if f.outcome == 2 { return Ok([0; 3]); }
+        let rewards: Vec<u32> = f.foes.iter().map(|m| m.xp).collect();
+        let new: Vec<u32> = (0..rewards.len()).map(|i| fresh >> i & 1).collect();
+        let xp = u32::try_from(siteplay::earned(&rewards, &new)).map_err(|_| "PROGRESS_LIMIT")?;
+        let skill = styles::chosen(self.level, self.form, self.mask, &self.worn, true)?;
+        shares::split(xp, skill, &f.damage, &f.cost)
+    }
+
+    fn encode(&self, text: &mut String) {
+        let _ = write!(text, " {} {} {} {} {} {}", self.at, self.id, self.zone, self.family, self.room, self.total);
+        for n in values(&self.stats).iter().chain(self.worn.iter()) { let _ = write!(text, " {}", n); }
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {}", self.form.ranged, self.form.magic, self.form.broken,
+            self.mask, self.level, self.hp, self.stamina, self.mana, self.seed);
+        for n in &self.stock { let _ = write!(text, " {}", n); }
+        let _ = write!(text, " {}", self.foes.len());
+        for (at, v) in &self.foes { let _ = write!(text, " {} {} {} {}", at, v.mob, v.role, v.prefix); }
+        if self.by_hand {
+            let _ = write!(text, " 1 {}", self.rounds.len());
+            if self.rounds.is_empty() { return; }
+        } else { text.push_str(" 0"); }
+        playbook::encode_slots(text, &self.slots);
+        for (step, target) in &self.rounds { let _ = write!(text, " {} {}", step, target); }
+    }
+
+    fn decode(x: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
+        let at = time(x, now)?;
+        let (id, zone, family, room, total) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
+        if id < 3 || zone == 0 || room == 0 || room > total || total > 4 { return Err(BAD_SAVE); }
+        let stats = attributes::Stats { vitality:field(x)?, strength:field(x)?, dexterity:field(x)?,
+            intelligence:field(x)?, luck:field(x)?, evasion:field(x)? };
+        let mut worn = attire::EMPTY;
+        for n in &mut worn { *n = word(x)?; }
+        let form = styles::Form { ranged:field(x)?, magic:field(x)?, broken:field(x)? };
+        let (mask, level, hp, stamina, mana, seed) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
+        let mut stock = [0; 14];
+        for n in &mut stock {
+            *n = word(x)?;
+            if *n > field::MAX_STOCK { return Err(BAD_SAVE); }
+        }
+        let count = word(x)?;
+        if mask > 15 || count == 0 || count > 5 { return Err(BAD_SAVE); }
+        let mut foes: Vec<(u32, dens::Slot)> = Vec::new();
+        for _ in 0..count {
+            let position = word(x)?;
+            let foe = dens::Slot { mob:field(x)?, role:field(x)?, prefix:field(x)?, room };
+            let species = roster::mob(foe.mob).ok_or(BAD_SAVE)?;
+            if position >= 20 || species.zone != zone || species.family != family
+                || foes.last().is_some_and(|last| (last.1.role, last.0) >= (foe.role, position)) { return Err(BAD_SAVE); }
+            foes.push((position, foe));
+        }
+        let by_hand = flag(x)?;
+        let count = if by_hand { word(x)? } else { 0 };
+        if count > siteplay::MANUAL_ROUNDS { return Err(BAD_SAVE); }
+        let slots = if by_hand && count == 0 { Vec::new() } else { playbook::decode_slots(x)? };
+        if by_hand && slots.len() > STEPS { return Err(BAD_SAVE); }
+        let mut rounds = Vec::new();
+        for _ in 0..count {
+            let row = (word(x)?, word(x)?);
+            if row.0 as usize >= slots.len() || row.1 > 5 { return Err(BAD_SAVE); }
+            rounds.push(row);
+        }
+        Ok(Entry { at, id, zone, family, room, total, stats, worn, form, mask, level, hp, stamina, mana, seed,
+            stock, foes, by_hand, slots, rounds })
+    }
+
+    // The character only grows, so nothing it brought can exceed what it has.
+    fn checked(&self, g: &Game) -> Outcome<Fight> {
+        let named = g.origin.is_some();
+        let now = rack::levels(g);
+        if self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
+            || values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now)
+            || !attributes::extended(&self.stats, named, g.paid.through(self.at)) { return Err(BAD_SAVE); }
+        if self.mask != 0 { world_store::snapshot(g, self.at, self.level, self.mask)?; }
+        attire::validate(g, self.level, self.mask, &self.worn, self.form, true, now.character, self.at)?;
+        self.fight().map_err(|_| BAD_SAVE)
+    }
+}
+
+impl Report {
+    pub fn chest(&self, f: &Fight) -> Outcome<Option<vault::Chest>> {
+        if !self.end.complete { return Ok(None); }
+        let (r, e) = (&self.room, &self.end);
+        vault::open(r.zone, r.family, r.total, e.bonus, e.elites, e.minis, e.known, f.seed).map(Some)
+    }
+
+    /// The escape roll follows the chest, on the same words.
+    pub fn flight(&self, f: &Fight, chest: Option<&vault::Chest>) -> Option<(escape::Defeat, u32)> {
+        if self.end.short || f.outcome == 1 { return None; }
+        let word = wilds::next(chest.map_or(f.seed, |c| c.seed));
+        Some((escape::defeat(self.end.evasion, 1, self.end.limit, self.end.gold, wilds::draw(word)), word))
+    }
+
+    /// Enemies that count for quests: only in a cleared room, and only once.
+    pub fn beaten(&self, f: &Fight) -> Vec<dens::Slot> {
+        if f.outcome == 2 { return Vec::new(); }
+        self.room.foes.iter().enumerate().filter(|(i, _)| self.end.fresh >> i & 1 != 0).map(|(_, v)| v.1).collect()
+    }
+}
+
+/// Bit `i` stands for the enemy `i` in combat order.
+pub fn fallen(f: &Fight) -> u32 {
+    f.foes.iter().enumerate().filter(|(_, m)| m.hp == 0).map(|(i, _)| 1 << i).sum()
+}
+
+pub fn recipe_bit(code: u32) -> u64 { if code == 0 { 0 } else { 1 << (code - 1) } }
+
+impl Log {
+    pub fn new() -> Self { Self { recipes:0, sites:Vec::new(), open:None, last:None } }
+
+    /// Every start, round and automatic room had its own revision.
+    pub fn changes(&self) -> u64 {
+        let open = self.open.as_ref().map_or(0, |o| 1 + o.room.rounds.len());
+        (open + self.last.as_ref().map_or(0, |r| 1 + r.room.rounds.len())) as u64
+    }
+
+    pub fn latest(&self) -> u64 {
+        self.open.as_ref().map_or(0, |o| o.touched).max(self.last.as_ref().map_or(0, |r| r.end.at))
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, "PR35 {} {}", self.recipes, self.sites.len());
+        for s in &self.sites {
+            let _ = write!(text, " {} {} {} {} {} {}", !s.forest as u32, s.id,
+                s.now.killed, s.now.decayed, s.now.automatic, s.by_hand);
+        }
+        let _ = write!(text, " {}", self.open.is_some() as u32 + 2 * self.last.is_some() as u32);
+        if let Some(o) = &self.open {
+            let _ = write!(text, " {}", o.touched);
+            o.room.encode(text);
+        }
+        if let Some(r) = &self.last {
+            r.room.encode(text);
+            let e = &r.end;
+            let _ = write!(text, " {} {} {} {} {} {} {} {} {} {} {} {} {} {}", e.at, e.short as u32, e.fresh,
+                e.complete as u32, e.bonus, e.elites, e.minis, e.known, e.paid[0], e.paid[1], e.paid[2],
+                e.gold, e.evasion, e.limit);
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(x: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
+        let mut log = Self::new();
+        log.recipes = wide(x)?;
+        for _ in 0..field(x)? {
+            let forest = !flag(x)?;
+            let id = word(x)?;
+            let status = Status { killed:field(x)?, decayed:field(x)?, automatic:field(x)? };
+            if log.sites.last().is_some_and(|s| (!s.forest, s.id) >= (!forest, id)) { return Err(BAD_SAVE); }
+            log.sites.push(Site { forest, id, before:sitegate::fresh(), now:status, by_hand:field(x)? });
+        }
+        let parts = word(x)?;
+        if parts > 3 { return Err(BAD_SAVE); }
+        if parts & 1 != 0 {
+            let touched = time(x, now)?;
+            log.open = Some(Open { touched, room:Entry::decode(x, now)? });
+        }
+        if parts & 2 != 0 {
+            let room = Entry::decode(x, now)?;
+            let end = End { at:time(x, now)?, short:flag(x)?, fresh:field(x)?, complete:flag(x)?, bonus:field(x)?,
+                elites:field(x)?, minis:field(x)?, known:wide(x)?, paid:[word(x)?, word(x)?, word(x)?],
+                gold:field(x)?, evasion:field(x)?, limit:field(x)? };
+            log.last = Some(Report { room, end });
+        }
+        Ok(log)
+    }
+
+    fn row(&mut self, forest: bool, id: u32) -> Option<&mut Site> {
+        self.sites.iter_mut().find(|s| s.forest == forest && s.id == id)
+    }
+
+    pub fn by_hand(&self, forest: bool, id: u32) -> u32 {
+        self.sites.iter().find(|s| s.forest == forest && s.id == id).map_or(0, |s| s.by_hand)
+    }
+
+    /// `before` only matters for a site that has no row yet.
+    pub fn update(&mut self, forest: bool, id: u32, before: Status, now: Status, by_hand: bool) {
+        if let Some(s) = self.row(forest, id) {
+            s.now = now;
+            s.by_hand += by_hand as u32;
+            return;
+        }
+        let i = self.sites.partition_point(|s| (!s.forest, s.id) < (!forest, id));
+        self.sites.insert(i, Site { forest, id, before, now, by_hand:by_hand as u32 });
+    }
+}
+
+/// The older part of the save keeps the older state of every site.
+pub fn rewind(g: &mut Game) {
+    let Some(log) = g.sites.take() else { return };
+    for s in &log.sites {
+        if let Some(p) = place(g, s.forest, s.id) { *p.status = s.before; }
+    }
+}
+
+/// Abandoned and opened sites take their state and their fight with them.
+pub fn prune(g: &mut Game) {
+    let Some(mut log) = g.sites.take() else { return };
+    log.sites.retain(|s| place(g, s.forest, s.id).is_some());
+    log.open = log.open.take().filter(|o| place(g, o.room.forest(), o.room.id).is_some());
+    g.sites = Some(log);
+}
+
+/// Runs after the older records were checked against the older state.
+pub fn restore(g: &mut Game, now: u64) -> Outcome<()> {
+    let Some(mut log) = g.sites.clone() else { return Ok(()) };
+    if g.practice.is_none() || g.hunt.is_none() { return Err(BAD_SAVE); }
+    for s in &mut log.sites {
+        let p = place(g, s.forest, s.id).ok_or(BAD_SAVE)?;
+        s.before = *p.status;
+        if s.now == s.before || s.before.killed & !s.now.killed != 0 || s.before.automatic > s.now.automatic
+            || s.by_hand > s.now.automatic - s.before.automatic { return Err(BAD_SAVE); }
+        let plan = sitegate::world_plan(p.slots, s.now, p.at, now)
+            .map_err(|code| if code == "CLOCK_RANGE" { code } else { BAD_SAVE })?;
+        if s.before.decayed & !plan.decayed != 0 { return Err(BAD_SAVE); }
+        *p.status = s.now;
+    }
+    if let Some(r) = &log.last { finished(g, &log, r)?; } else if log.recipes != 0 { return Err(BAD_SAVE); }
+    if let Some(o) = &log.open {
+        let f = o.room.checked(g)?;
+        if !o.room.by_hand || f.outcome != 0 || o.touched < o.room.at
+            || log.last.as_ref().is_some_and(|r| r.end.at > o.room.at) { return Err(BAD_SAVE); }
+        // No other room of this site can be fought in the meantime.
+        let p = place(g, o.room.forest(), o.room.id).ok_or(BAD_SAVE)?;
+        let plan = sitegate::world_plan(p.slots, *p.status, p.at, o.room.at).map_err(|_| BAD_SAVE)?;
+        let foes: Vec<(u32, dens::Slot)> = plan.positions.iter().take(plan.count as usize)
+            .map(|&i| (i, p.slots[i as usize])).collect();
+        if p.zone != o.room.zone || plan.room != o.room.room || foes != o.room.foes
+            || p.slots.last().map(|s| s.room) != Some(o.room.total) { return Err(BAD_SAVE); }
+    }
+    g.sites = Some(log);
+    Ok(())
+}
+
+fn finished(g: &mut Game, log: &Log, r: &Report) -> Outcome<()> {
+    let (room, e) = (&r.room, &r.end);
+    let f = room.checked(g)?;
+    let kept = siteplay::kept(f.outcome, room.by_hand, fallen(&f));
+    let shares = room.shares(&f, e.fresh).map_err(|_| BAD_SAVE)?;
+    if f.outcome == 0 || e.at < room.at || (!room.by_hand && (e.short || e.at != room.at)) || e.fresh & !kept != 0
+        || (e.short && e.fresh != 0) || (e.complete && (e.fresh == 0 || f.outcome == 2))
+        || e.paid.iter().zip(shares).any(|(&paid, most)| paid > most)
+        || e.gold > 2_147_483_647 || e.bonus > room.total { return Err(BAD_SAVE); }
+    let taught = recipe_bit(r.chest(&f).map_err(|_| BAD_SAVE)?.map_or(0, |c| c.recipe));
+    if e.known & taught != 0 || log.recipes & taught != taught || log.recipes & !(e.known | taught) != 0
+        || e.known & !crate::ruins::learned(g) != 0 { return Err(BAD_SAVE); }
+    let Some(p) = place(g, room.forest(), room.id) else { return Ok(()) };
+    // The enemies it defeated stay down for as long as the site is listed.
+    for (i, &(position, foe)) in room.foes.iter().enumerate() {
+        if e.fresh >> i & 1 != 0
+            && (p.slots.get(position as usize) != Some(&foe) || p.status.killed >> position & 1 == 0) { return Err(BAD_SAVE); }
+    }
+    if e.complete || p.zone != room.zone { return Err(BAD_SAVE); }
+    Ok(())
+}

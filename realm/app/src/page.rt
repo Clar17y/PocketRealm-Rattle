@@ -3,7 +3,7 @@
 use crate::badge_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, site_fight, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -1903,7 +1903,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
 }
 
 // Same order as direct::stock and tactics::Battle.consumed.
-fn potion_label(index: usize) -> String {
+pub fn potion_label(index: usize) -> String {
     match index {
         0 | 1 => goods(2 + index as u32).1.to_string(),
         2..=13 => item_label(crate::direct::potion_key(index)),
@@ -1911,7 +1911,7 @@ fn potion_label(index: usize) -> String {
     }
 }
 
-fn potion_list(out: &mut String, counts: &[u32; 14]) {
+pub fn potion_list(out: &mut String, counts: &[u32; 14]) {
     out.push_str(r#"<ul class="hunt-items">"#);
     for (i, &count) in counts.iter().enumerate() {
         if count != 0 {
@@ -2042,7 +2042,7 @@ fn live_foe(out: &mut String, slot: &dens::Slot, target: bool, leaving: bool) ->
 
 // Plan positions are in combat order. They index the original slots used by
 // decay and the persistent kill mask, even when an elite moved to the back.
-fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, plan: &sitegate::Plan) -> Outcome<()> {
+fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, plan: &sitegate::Plan, by_hand: u32) -> Outcome<()> {
     let total = slots.last().ok_or("INVALID_SITE")?.room;
     let order = &plan.positions[..plan.count as usize];
     let mut target = None;
@@ -2056,7 +2056,7 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
     }
     let _ = write!(out, r#"<p>{} active of {} · {} defeated · {} expired · Rooms cleared automatically · {} of {}</p>
 <div class="rooms">"#, plan.live.count_ones(), slots.len(), status.killed.count_ones(),
-        plan.decayed.count_ones(), status.automatic, total);
+        plan.decayed.count_ones(), status.automatic - by_hand, total);
     for room in 1..=total {
         let active = room == plan.room;
         let mut mask = 0u32;
@@ -2094,6 +2094,10 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
     Ok(())
 }
 
+fn by_hand(g: &Game, forest: bool, id: u32) -> u32 {
+    g.sites.as_ref().map_or(0, |s| s.by_hand(forest, id))
+}
+
 fn site_actions(out: &mut String, g: &Game, id: u32, plan: &sitegate::Plan, turns: u64, ready: bool) {
     let forest = world::current(g, 1);
     if plan.count == 0 {
@@ -2112,12 +2116,13 @@ fn site_actions(out: &mut String, g: &Game, id: u32, plan: &sitegate::Plan, turn
             let _ = write!(out, r#"<p>Need {} more turn{}. <a href="/sites">Check again</a></p>"#,
                 missing, if missing == 1 { "" } else { "s" });
         }
+        if ready { site_page::offer(out, g, forest, id, plan.room); }
     }
     abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
     out.push_str("</article>");
 }
 
-fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
+pub fn abandon(out: &mut String, rev: u32, id: u32, path: &str) {
     if rev == u32::MAX { return; }
     let _ = write!(out, r#"<details class="abandon"><summary>Abandon site #{}</summary>
 <p>This permanently removes the site. You spend no turns and receive no rewards.</p>
@@ -2143,6 +2148,9 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
         let _ = write!(out, r#"<p>No sites to visit. <a href="/explore">Explore {}</a> to discover one.</p></section>"#, here(g));
         return Ok(());
     }
+    if site_fight::custom(g) || !g.templates.items.is_empty() {
+        out.push_str("<p>Rooms use your active template. By hand you can change it, and your target, before every round. Rooms fought automatically improve the chest.</p>");
+    }
     out.push_str("<p>Fight one room automatically. Each living opponent costs 50 turns at entry, even on defeat. You risk gold and a knockout. Clear the site to open its chest.</p>
 <p>Every 4 hours, one living opponent leaves in discovery order. Empty rooms are skipped. The room and price can change before you enter.</p>
 <p>Survivors start each fight at full health. You target the lowest HP first, breaking ties in fight order.</p>");
@@ -2155,6 +2163,8 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
         r#"<a href="/rest">Rest at camp</a> to restore health before fighting."#
     } else if blocked {
         PACK_LOCK
+    } else if site_fight::locked(g, time) {
+        r#"You are in the middle of a fight. <a href="/site-fight">Return to it</a>."#
     } else {
         ""
     };
@@ -2172,7 +2182,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
             let name = if den.id == 3 && g.origin.is_some() { "Small Vermin Nest" } else { family(s.family) };
             let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>{}</small>
 <h3>{} · Site #{}</h3>"#, den.id, site_size(s.size), name, den.id);
-            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan)?;
+            site_rooms(out, &s.slots[..s.count as usize], den.status, &plan, by_hand(g, true, den.id))?;
             site_actions(out, g, den.id, &plan, v.turns, locked.is_empty());
         }
     } else if let Some(w) = &g.world {
@@ -2184,7 +2194,7 @@ fn sites(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Outc
             let _ = write!(out, r#"<article class="panel site" id="site-{}"><small>Site #{} · {} occupants</small>
 <div class="drop"><img alt="" src="/{}.webp"><h3>{} · {}</h3></div>"#,
                 den.id, den.id, den.slots.len(), f.icon, escape_html(f.name), escape_html(kind));
-            site_rooms(out, &den.slots, den.status, &plan)?;
+            site_rooms(out, &den.slots, den.status, &plan, by_hand(g, false, den.id))?;
             site_actions(out, g, den.id, &plan, v.turns, locked.is_empty());
         }
     }
@@ -2594,7 +2604,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
     Ok(())
 }
 
-fn overflow_hint(out: &mut String) {
+pub fn overflow_hint(out: &mut String) {
     out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
 }
 
@@ -2696,7 +2706,7 @@ fn defeat(out: &mut String, escape: escape::Defeat) {
 
 // The chest stores individual rolls. Merge for display only, keeping the first
 // occurrence of each stack and leaving the original capacity decisions intact.
-fn world_chest(out: &mut String, chest: &vault::Chest) {
+pub fn world_chest(out: &mut String, chest: &vault::Chest) {
     let mut items: Vec<(u32, u32)> = Vec::new();
     for &(id, count) in &chest.stacks {
         let key = cargo_goods::item(id);
@@ -2715,6 +2725,7 @@ fn world_chest(out: &mut String, chest: &vault::Chest) {
 }
 
 fn room_log(out: &mut String, g: &Game) -> Outcome<()> {
+    if let Some(r) = g.sites.as_ref().and_then(|s| s.last.as_ref()) { return site_page::report(out, g, r); }
     // Resolve the saved party, never the site's current occupants or location.
     let remote = g.ruins.as_ref().filter(|h| h.latest).map(|h| &h.last);
     let forest = g.room.as_ref().and_then(|rooms| rooms.last.as_ref());
@@ -2818,7 +2829,7 @@ Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
     Ok(())
 }
 
-fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
+pub fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
     out.push_str(r#"<div class="notice">"#);
     for (i, skill) in ["Melee", "Ranged", "Magic"].iter().enumerate() {
         if paid[i] > 0 {
@@ -3012,7 +3023,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Posted => "Mail sent".to_string(),
-        Receipt::Boss(_) => return,
+        Receipt::Boss(_) | Receipt::Site(_) => return,
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
@@ -3153,7 +3164,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
-        "/sites" => "Sites", "/room-log" => "Room log",
+        "/sites" => "Sites", "/site-fight" => "Site fight", "/room-log" => "Room log",
         "/explore" => "Explore", "/journey" => "Last journey",
         "/hunt" => "Hunt", "/encounter" => "Last encounter",
         "/rest" => "Rest", "/training" => "Training", "/log" => "Battle log",
@@ -3164,7 +3175,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
-        "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
+        "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" | "/site-fight" => "/sites", "/encounter" => "/hunt",
         "/explore" | "/journey" => "/", _ => path,
     };
     let mut out = start(title, tab);
@@ -3180,6 +3191,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
             guide(&mut out, g, path, o.tutorial);
         }
     }
+    if path != "/site-fight" { site_page::banner(&mut out, g, time); }
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {
@@ -3221,6 +3233,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/hunt" => hunt(&mut out, g, &v, blocked)?,
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
         "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
+        "/site-fight" => site_page::fight(&mut out, g, time)?,
         "/room-log" => room_log(&mut out, g)?,
         "/encounter" => encounter(&mut out, g)?,
         _ if template_path(path) => crate::templates_page::render(&mut out, g, &v, path, time)?,
@@ -3295,6 +3308,8 @@ pub fn error(code: &str) -> String {
         "LOOT_EXPIRED" => r#"This loot has expired or was already claimed. <a href="/storage">Check storage</a>."#,
         "WRONG_ZONE" => "Choose an activity at your current location.",
         "ENCOUNTER_ENDED" => "This fight is already over.",
+        "NO_COMBAT_SESSION" => r#"No site fight is in progress. <a href="/sites">Choose a room</a> to start one."#,
+        "ENCOUNTER_SITE_LOCKED" => r#"You can’t do this in the middle of a site fight. <a href="/site-fight">Return to the fight</a> and finish it, or abandon the site."#,
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
         "CAMPAIGN_LIMIT" => "This action would exceed the campaign’s save limit.",

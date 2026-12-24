@@ -126,6 +126,11 @@ pub fn collect(before: &Game, after: &Game, receipt: &Receipt) -> Outcome<Vec<Ev
             let log = after.room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
             room(&mut out, &log.party, log.battle()?.cleared)?;
         }
+        Receipt::Site(true) => {
+            let log = after.sites.as_ref().and_then(|s| s.last.as_ref()).ok_or("INVALID_STATE")?;
+            let beaten = log.beaten(&log.room.fight()?);
+            if !beaten.is_empty() { room(&mut out, &beaten, 1)?; }
+        }
         Receipt::WorldRoom => {
             let log = &after.ruins.as_ref().ok_or("INVALID_STATE")?.last;
             room(&mut out, &log.party, log.battle()?.cleared)?;

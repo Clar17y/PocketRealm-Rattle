@@ -1,0 +1,172 @@
+//! Rooms fought with the active template, at once or round by round. Work only
+//! on a revision-checked private Game. See realm/siteplay/CONTRACT.md.
+use crate::site_log::{self, End, Entry, Log, Open, Report, STEPS, fallen, place, recipe_bit};
+use crate::state::{Action, Game, Outcome};
+use crate::{attire, cargo, direct, discipline, gear, goods, hunt, rack, ruins, world};
+use core::num::casts::FloatCast;
+use core::num::MaybeNan;
+use siteplay::Fight;
+
+/// Without a template and this record, rooms stay in the older records.
+pub fn custom(g: &Game) -> bool { g.sites.is_some() || !g.templates.items.is_empty() }
+
+/// The fight in progress, unless its last round is too long ago.
+pub fn current(g: &Game, now: u64) -> Option<&Open> {
+    g.sites.as_ref()?.open.as_ref().filter(|o| !siteplay::expired(o.touched, now))
+}
+
+/// Where such a fight waits, the player can do little else.
+pub fn locked(g: &Game, now: u64) -> bool {
+    current(g, now).is_some_and(|o| siteplay::locked(true, o.room.zone, world::zone(g)))
+}
+
+pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
+    let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
+    locked(g, now) && match action {
+        Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
+        | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,
+        Action::Room(id) => other(true, *id),
+        Action::WorldRoom(id) => other(false, *id),
+        Action::SiteStart(forest, id) => other(*forest, *id),
+        _ => false,
+    }
+}
+
+fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcome<Entry> {
+    let here = world::zone(g);
+    let heavy = cargo::admit(g, now, 0, false).is_err();
+    let recovering = g.hero.recovery != 0;
+    let v = camp::view(&g.hero, now)?;
+    let p = place(g, forest, id).ok_or("NOT_FOUND")?;
+    let plan = sitegate::world_plan(p.slots, *p.status, p.at, now)?;
+    siteplay::admit(recovering, heavy, v.hp, p.zone == here, plan.count)?;
+    let foes = plan.positions.iter().take(plan.count as usize).map(|&i| (i, p.slots[i as usize])).collect();
+    let (zone, family, total) = (p.zone, p.family, p.slots.last().ok_or("INVALID_STATE")?.room);
+    // Capture broken hands even for players who never claimed a weapon.
+    g.practice.get_or_insert_with(|| discipline::Practice::new(now));
+    if g.templates.get(g.templates.active).is_some_and(|t| t.updated > now) { return Err("CLOCK_RANGE"); }
+    let mut slots = g.templates.current().to_vec();
+    if slots.is_empty() { slots.push(rotations::plain(0)); }
+    // The potions are counted once, and only for a template that drinks.
+    let stock = if siteplay::carries(&slots) { direct::stock(g) } else { [0; 14] };
+    if by_hand { slots.clear(); }
+    Ok(Entry { at:now, id, zone, family, room:plan.room, total, stats:g.stats, worn:rack::worn(g),
+        form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee, hp:v.hp, stamina:v.stamina, mana:v.mana,
+        seed:g.field.seed, stock, foes, by_hand, slots, rounds:Vec::new() })
+}
+
+pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
+    // A fight that is still open goes on as it is.
+    if current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) == (forest, id)) { return Ok(()); }
+    let room = enter(g, forest, id, now, true)?;
+    room.fight()?;
+    // Other actions draw behind the words this room may still need.
+    g.field.seed = siteplay::reserve(g.field.seed);
+    g.sites.get_or_insert_with(Log::new).open = Some(Open { touched:now, room });
+    Ok(())
+}
+
+/// Plays the next step of the active template. True when the room is over.
+pub fn step(g: &mut Game, target: u32, now: u64) -> Outcome<bool> {
+    let mut room = current(g, now).ok_or("NO_COMBAT_SESSION")?.room.clone();
+    if target as usize > room.foes.len() { return Err("INVALID_FORM"); }
+    let slot = siteplay::played(g.templates.current(), room.rounds.len() as u32 + 1);
+    let index = match room.slots.iter().position(|s| *s == slot) {
+        Some(i) => i,
+        None if room.slots.len() < STEPS => { room.slots.push(slot); room.slots.len() - 1 }
+        None => return Err("CAMPAIGN_LIMIT"),
+    };
+    room.rounds.push((index as u32, target));
+    let f = room.fight()?;
+    let log = g.sites.as_mut().ok_or("INVALID_STATE")?;
+    if f.outcome == 0 {
+        log.open = Some(Open { touched:now, room });
+        return Ok(false);
+    }
+    log.open = None;
+    settle(g, room, &f, now)?;
+    Ok(true)
+}
+
+/// One action, as before this record. It also ends a fight by hand.
+pub fn automatic(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
+    let room = enter(g, forest, id, now, false)?;
+    let f = room.fight()?;
+    g.sites.get_or_insert_with(Log::new).open = None;
+    settle(g, room, &f, now)
+}
+
+fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
+    let (forest, id, by_hand) = (room.forest(), room.id, room.by_hand);
+    let price = siteplay::price(room.foes.len() as u32);
+    let mut r = Report { end:End { at:now, short:false, fresh:0, complete:false, bonus:0, elites:0, minis:0,
+        known:ruins::learned(g), paid:[0; 3], gold:g.field.gold, evasion:room.stats.evasion,
+        limit:outfit::rewarded_maximum(&room.stats, room.mask, &room.worn) }, room };
+    // A fight by hand first meets the price here, and is lost without it.
+    if by_hand && camp::view(&g.hero, now)?.turns < price as u64 {
+        r.end.short = true;
+        g.sites.as_mut().ok_or("INVALID_STATE")?.last = Some(r);
+        return Ok(());
+    }
+    g.hero = camp::charge(&g.hero, now, price)?.player;
+    // The chest sees the bag as it was before the potions were taken out.
+    let mut awards = cargo::Awards::new(g, now);
+    let cleared = f.outcome != 2;
+    let kept = siteplay::kept(f.outcome, by_hand, fallen(f));
+    let p = place(g, forest, id).ok_or("INVALID_STATE")?;
+    let before = *p.status;
+    let plan = sitegate::world_plan(p.slots, before, p.at, now)?;
+    let mut killed = 0;
+    // Enemies can leave the site during a long fight. Only the others count.
+    if plan.room == r.room.room {
+        for (i, position) in plan.positions.iter().take(plan.count as usize).enumerate() {
+            let n = r.room.foes.iter().position(|foe| foe.0 == *position).ok_or("INVALID_STATE")?;
+            if kept >> n & 1 != 0 {
+                killed |= 1 << i;
+                r.end.fresh |= 1 << n;
+            }
+        }
+    }
+    if killed != 0 {
+        let status = sitegate::world_apply(&plan, before, killed, cleared as u32)?;
+        *p.status = status;
+        (r.end.elites, r.end.minis) = sitegate::defeated_roles(p.slots, status.killed);
+        r.end.complete = cleared && status.killed & plan.live == plan.live;
+        let log = g.sites.as_mut().ok_or("INVALID_STATE")?;
+        log.update(forest, id, before, status, cleared && by_hand);
+        r.end.bonus = siteplay::bonus(status.automatic, log.by_hand(forest, id));
+    }
+    let raw = r.room.shares(f, r.end.fresh)?;
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    (r.end.paid, _, _) = discipline::grants(&mut g.field, h, &mut g.practice, now, raw)?;
+    g.hero.melee = field::level(h.melee.xp);
+    let chest = r.chest(f)?;
+    if let Some(c) = &chest {
+        for &(item, quantity) in &c.stacks { awards.receive(g, goods::item(item), quantity)?; }
+        if c.gear != 0 { awards.receive(g, goods::piece(c.gear, 1), 1)?; }
+        awards.flush(&mut g.bag, now)?;
+        g.sites.as_mut().ok_or("INVALID_STATE")?.recipes |= recipe_bit(c.recipe);
+        site_log::remove(g, forest, id);
+    }
+    for (i, &used) in f.consumed.iter().enumerate() {
+        let key = direct::potion_key(i);
+        let used = used.min(cargo::carried(g, key));
+        if used != 0 { cargo::consume(g, key, used)?; }
+    }
+    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
+    let zero: MaybeNan<f64> = FloatCast::cast(0u32);
+    world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
+    g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;
+    if by_hand {
+        r.end.evasion = g.stats.evasion;
+        r.end.limit = outfit::rewarded_maximum(&g.stats, gear::mask(g), &rack::worn(g));
+    }
+    let mut word = chest.as_ref().map_or(f.seed, |c| c.seed);
+    if let Some((loss, drawn)) = r.flight(f, chest.as_ref()) {
+        hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
+        word = drawn;
+    }
+    if !by_hand { g.field.seed = word; }
+    g.sites.as_mut().ok_or("INVALID_STATE")?.last = Some(r);
+    Ok(())
+}
