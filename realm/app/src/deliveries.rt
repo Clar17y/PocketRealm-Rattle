@@ -146,3 +146,93 @@ pub fn settle(g: &mut Game, receipt: &Receipt, at: u64) {
         g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial);
     if let Some(serial) = removed { g.deliveries.retire(serial, g.version, at); }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{badge_events, honors};
+    use crate::state::Action;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn change(g: &Game, action: Action, at: u64) -> (Game, Receipt) {
+        let (next, receipt) = g.change(g.version, action, at).unwrap();
+        let saved = next.encode();
+        let back = Game::decode(&saved, at).unwrap();
+        assert_eq!(back.encode(), saved);
+        (back, receipt)
+    }
+
+    // The earlier kills are supplied. Every later step is an ordinary action.
+    fn gloves() -> (Game, u32) {
+        let mut g = Game::create(NOW, "Rook").unwrap();
+        g.version = 10_000;
+        let row = &mut g.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1;
+        row.kills[0] = 5_000;
+        let mut r = honors::Record::new(&g, NOW);
+        let values = badge_events::project(&g, &r.counters);
+        assert_eq!(badges::check(&mut r.book, &values, 1 << 36, NOW), vec![52, 53, 54]);
+        g.badges = Some(r);
+        g.version += 1;
+        let (g, receipt) = change(&g, Action::Reward(54), NOW);
+        let Receipt::Achievement(_, id) = receipt else { panic!("expected a reward") };
+        assert!(g.deliveries.owns(144, 2));
+        (g, id)
+    }
+
+    fn lost(g: &Game, id: u32, at: u64) {
+        let removal = |g: &Game| {
+            let d = &g.deliveries.rows[0];
+            (d.item(), d.removed, d.until)
+        };
+        assert_eq!(removal(g), (id, g.version, at));
+        assert!(g.rack.items.iter().all(|v| v.id != id) && !g.bag.stowed(id));
+        assert!(matches!(g.change(g.version, Action::Reward(54), at), Err("ALREADY_CLAIMED")));
+        let (later, _) = change(g, Action::Title(53), at + 1);
+        assert_eq!(removal(&later), (id, g.version, at));
+    }
+
+    #[test]
+    fn a_destructive_repair_retires_the_reward_for_good() {
+        let (g, id) = gloves();
+        let (g, _) = change(&g, Action::Equip(id), NOW + 1);
+        let (mut g, _) = change(&g, Action::Fight(1), NOW + 2);
+        // Supply only the last point of a long wear history.
+        let wear = |g: &mut Game, current: u32| {
+            let row = g.rack.items.iter_mut().find(|v| v.id == id).unwrap();
+            assert!(row.worn);
+            row.current = current;
+            row.maximum = 1;
+            assert!(Game::decode(&g.encode(), NOW + 3).is_ok());
+        };
+        wear(&mut g, 100);
+        let (full, receipt) = g.change(g.version, Action::Repair(id), NOW + 3).unwrap();
+        assert!(matches!(receipt, Receipt::Repaired(n, 0, 1) if n == id));
+        assert!(full.version == g.version && full.deliveries.owns(144, 2));
+        for (current, cost) in [(50, 150), (0, 225)] {
+            wear(&mut g, current);
+            let (gone, receipt) = change(&g, Action::Repair(id), NOW + 3);
+            assert!(matches!(receipt, Receipt::Repaired(n, spent, 0) if n == id && spent == cost));
+            lost(&gone, id, NOW + 3);
+        }
+    }
+
+    #[test]
+    fn only_discarding_the_reward_itself_retires_it() {
+        let (g, id) = gloves();
+        let key = id + 18;
+        let (bare, _) = change(&g, Action::Remove(102), NOW + 1);
+        let buckler = bare.rack.items[0].id;
+        let (light, _) = change(&bare, Action::Discard(buckler + 18, 1, false), NOW + 1);
+        assert!(light.rack.items.len() == 1 && light.deliveries.owns(144, 2));
+        let (gone, _) = change(&g, Action::Discard(key, 1, false), NOW + 1);
+        lost(&gone, id, NOW + 1);
+        let (g, _) = change(&g, Action::Travel(0), NOW + 1);
+        let (g, _) = change(&g, Action::Move(true, key, 1), NOW + 2);
+        assert!(g.bag.stowed(id));
+        assert!(matches!(g.change(g.version, Action::Discard(key, 1, false), NOW + 3), Err("NOT_FOUND")));
+        let (gone, _) = change(&g, Action::Discard(key, 1, true), NOW + 3);
+        lost(&gone, id, NOW + 3);
+    }
+}

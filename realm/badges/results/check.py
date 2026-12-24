@@ -1,4 +1,5 @@
 """Check achievement definitions, unlocks, private campaigns and gathering timings."""
+from hashlib import sha256
 from pathlib import Path
 import sys
 
@@ -7,15 +8,17 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import badges_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.field.results.check import require
+from realm.field.results.check import read, require
 from realm.friends.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
-from realm.results import recorded
+from realm.results import recorded, release
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
 
 PROBES = ("badge_replay",)
 GAMES = ("arrival_compare", "badge_restart")
 SOURCE_COUNT = 758
+RELEASE = "dc3b8afbe21c54baf94da98009e1153d78199500f75c0a59945461f9c36a5b16"
+GROUP = "30b5d8ef2fe3ecf8346030cd6829e3b048a7d892e6648f07d4f39b8daece04ac"
 ADDED = (
     *(f"realm/badges/{p}" for p in (*LIBRARY, "src/data.rt", "probe/BUILD.bazel", "probe/src/main.rt")),
     "realm/app/src/badge_events.rt", "realm/app/src/badge_page.rt", "realm/app/src/honors.rt",
@@ -85,8 +88,11 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    release.verify((HERE / "release.json").read_bytes(), RELEASE, build, report)
+    require(sha256((HERE / "group.json").read_bytes()).hexdigest() == GROUP
+            and read("group", HERE)["binary_sha256"] == read("release", HERE)["binary_sha256"], "group record")
 
 
 if __name__ == "__main__":

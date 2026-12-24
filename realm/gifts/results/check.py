@@ -1,4 +1,5 @@
 """Check legendary claims, equipment bounds, saved campaigns and full-bag timings."""
+from hashlib import sha256
 from pathlib import Path
 import sys
 
@@ -7,8 +8,8 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import gifts_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.field.results.check import require
-from realm.results import recorded
+from realm.field.results.check import read, require
+from realm.results import recorded, release
 from realm.rewards.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
@@ -16,6 +17,8 @@ from realm.wilds.results.check import exact
 PROBES = ("gift_replay",)
 GAMES = ("arrival_compare", "gift_restart")
 SOURCE_COUNT = 791
+RELEASE = "d5b66856b81fe397203a566678b6bc3ee1fca2136b8f50b13b5880e9b94a5aba"
+COLLECTION = "b7c3cd7e4864ea837386fcc6494242534abf82e0517316662e2fb250eef611c1"
 ADDED = (
     *(f"realm/gifts/{path}" for path in LIBRARY),
     *(f"realm/gifts/probe/{path}" for path in ("BUILD.bazel", "src/main.rt", "proofs/Lib.antt")),
@@ -91,6 +94,8 @@ def coverage_table():
     replay = EXPECTED["gift_replay"]
     claims, bounds = replay["claims"], replay["bounds"]
     restart, arrival = EXPECTED["gift_restart"], EXPECTED["arrival_compare"]
+    collection = read("collection", HERE)
+    lost = collection["lost"]
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -105,6 +110,9 @@ def coverage_table():
         f"{bounds['hpWithoutGear']} without, excluding unconfirmed Vex kinds |",
         f"| [Saved campaigns](gift_restart.json) | {len(restart['supplied'])} supplied starts, "
         f"{restart['forecast_posts']} projected writes and {restart['negative_saves']} damaged saves |",
+        f"| [Every reward in play](collection.json) | {collection['rewards']} rewards claimed, worn and lost "
+        f"on the rebuilt game, {lost['backpack']} from the backpack, {lost['stash']} from the stash and "
+        f"{lost['repair']} in a repair |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, "
         f"{arrival['restarts']} restarts and {arrival['snapshots']} saved snapshots |",
     ]
@@ -117,8 +125,13 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    release.verify((HERE / "release.json").read_bytes(), RELEASE, build, report)
+    collection = read("collection", HERE)
+    require(sha256((HERE / "collection.json").read_bytes()).hexdigest() == COLLECTION
+            and collection["script_sha256"] == sha256((HERE / "collection.py").read_bytes()).hexdigest()
+            and collection["binary_sha256"] == read("release", HERE)["binary_sha256"], "collection record")
 
 
 if __name__ == "__main__":
