@@ -1,0 +1,166 @@
+//! The mailbox is private to one roster. An optional pending send records
+//! the original mailbox and member bytes, never an invitation or session.
+use crate::circle::Circle;
+use crate::state::{BAD_SAVE, Outcome};
+use mail::{BoxState, Letter};
+
+#[derive(Clone)]
+pub struct Mailbox {
+    pub post: BoxState,
+    pub last: [u32;64],
+}
+
+pub struct Draft {
+    pub social: u32,
+    pub actor: u32,
+    pub target: u32,
+    pub at: u64,
+    pub subject: String,
+    pub body: String,
+    pub before: Vec<u8>,
+}
+
+struct Reader<'a> { rest: &'a [u8] }
+
+impl Reader<'_> {
+    fn take(&mut self, count: usize) -> Outcome<&[u8]> {
+        if count > self.rest.len() { return Err(BAD_SAVE); }
+        let (bytes, rest) = self.rest.split_at(count);
+        self.rest = rest;
+        Ok(bytes)
+    }
+    fn byte(&mut self) -> Outcome<u8> { Ok(self.take(1)?[0]) }
+    fn short(&mut self) -> Outcome<u16> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    fn word(&mut self) -> Outcome<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    fn time(&mut self) -> Outcome<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    fn text(&mut self, limit: usize) -> Outcome<String> {
+        let len = self.short()? as usize;
+        if len == 0 || len > limit { return Err(BAD_SAVE); }
+        String::from_utf8(self.take(len)?.to_vec()).map_err(|_| BAD_SAVE)
+    }
+}
+
+fn put(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+impl Mailbox {
+    pub fn new(group: &Circle) -> Self {
+        Self { post:BoxState::new(group.created), last:[0;64] }
+    }
+
+    pub fn encode(&self, group: &Circle, draft: Option<&Draft>) -> Vec<u8> {
+        let mut out = b"PRM1".to_vec();
+        out.push(draft.is_some() as u8);
+        out.extend_from_slice(&group.created.to_le_bytes());
+        out.push(group.members.len() as u8);
+        for (i, name) in group.members.iter().enumerate() {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(&self.last[i].to_le_bytes());
+        }
+        out.extend_from_slice(&self.post.revision.to_le_bytes());
+        out.extend_from_slice(&self.post.updated.to_le_bytes());
+        out.extend_from_slice(&(self.post.letters.len() as u16).to_le_bytes());
+        for row in &self.post.letters {
+            out.extend_from_slice(&row.id.to_le_bytes());
+            out.push(row.sender as u8);
+            out.push(row.recipient as u8);
+            out.extend_from_slice(&row.at.to_le_bytes());
+            out.push(row.read as u8 + 2 * row.sent as u8 + 4 * row.inbox as u8);
+            put(&mut out, &row.subject);
+            put(&mut out, &row.body);
+        }
+        if let Some(d) = draft {
+            out.extend_from_slice(&d.social.to_le_bytes());
+            out.push(d.actor as u8);
+            out.push(d.target as u8);
+            out.extend_from_slice(&d.at.to_le_bytes());
+            put(&mut out, &d.subject);
+            put(&mut out, &d.body);
+            out.extend_from_slice(&(d.before.len() as u32).to_le_bytes());
+            out.extend_from_slice(&d.before);
+        }
+        out
+    }
+
+    // Absence is canonical for a party that has never sent a letter.
+    pub fn stable(&self, group: &Circle) -> Option<Vec<u8>> {
+        if self.post.revision == 0 { None } else { Some(self.encode(group, None)) }
+    }
+
+    pub fn valid(&self, group: &Circle, now: u64) -> bool {
+        let n = group.members.len();
+        if !self.post.valid(n as u32, group.created, now) { return false; }
+        let mut maximum = 0;
+        for (i, &last) in self.last.iter().enumerate() {
+            if last == 0 { continue; }
+            if i >= n || last > self.post.revision || self.last[..i].contains(&last) { return false; }
+            maximum = maximum.max(last);
+        }
+        if (maximum == 0) != (self.post.revision == 0) { return false; }
+        for m in &self.post.letters {
+            if m.id > self.last[m.sender as usize - 1] { return false; }
+            if self.last.iter().enumerate().any(|(i, &last)| last == m.id && i + 1 != m.sender as usize) {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(Self, Option<Draft>)> {
+        if bytes.len() > localsave::MAX_MAIL_LEN { return Err(BAD_SAVE); }
+        let mut input = Reader { rest:bytes };
+        if input.take(4)? != b"PRM1" { return Err(BAD_SAVE); }
+        let pending = input.byte()?;
+        if pending > 1 || input.time()? != group.created || input.byte()? as usize != group.members.len() {
+            return Err(BAD_SAVE);
+        }
+        let mut value = Self::new(group);
+        for (i, name) in group.members.iter().enumerate() {
+            let size = input.byte()? as usize;
+            if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
+            value.last[i] = input.word()?;
+        }
+        value.post.revision = input.word()?;
+        value.post.updated = input.time()?;
+        let n = input.short()? as usize;
+        if n > group.members.len() * 150 || n > input.rest.len() / 21 { return Err(BAD_SAVE); }
+        for _ in 0..n {
+            let id = input.word()?;
+            let sender = input.byte()? as u32;
+            let recipient = input.byte()? as u32;
+            let at = input.time()?;
+            let flags = input.byte()?;
+            if flags > 7 { return Err(BAD_SAVE); }
+            value.post.letters.push(Letter { id, sender, recipient, at, read:flags & 1 != 0,
+                sent:flags & 2 != 0, inbox:flags & 4 != 0, subject:input.text(300)?, body:input.text(3000)? });
+        }
+        if !value.valid(group, now) { return Err(BAD_SAVE); }
+        let draft = if pending == 1 {
+            let social = input.word()?;
+            let actor = input.byte()? as u32;
+            let target = input.byte()? as u32;
+            let at = input.time()?;
+            let subject = input.text(300)?;
+            let body = input.text(3000)?;
+            let size = input.word()? as usize;
+            if social != group.revision || actor == target || group.name(actor).is_err()
+                || group.name(target).is_err() || at < group.updated || at < value.post.updated || at > now
+                || size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+            Some(Draft { social, actor, target, at, subject, body, before:input.take(size)?.to_vec() })
+        } else {
+            if value.post.revision == 0 { return Err(BAD_SAVE); }
+            None
+        };
+        if !input.rest.is_empty() { return Err(BAD_SAVE); }
+        Ok((value, draft))
+    }
+}

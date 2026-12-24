@@ -6,7 +6,7 @@ fn year_days(year: u64) -> u64 {
 }
 
 // All saved player timestamps are validated before display.
-fn iso(ms: u64) -> String {
+pub(crate) fn iso(ms: u64) -> String {
     let mut day = ms / 86_400_000;
     let mut year = 1970;
     while day >= year_days(year) {

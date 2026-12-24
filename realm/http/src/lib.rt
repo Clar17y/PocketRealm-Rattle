@@ -10,6 +10,8 @@ mod tests;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 4 * 1024;
+// One BMP code unit can take nine form bytes, plus routing and CSRF.
+const MAX_MAIL_BODY: usize = 12 * 1024;
 const MAX_HEADERS: usize = 64;
 const READ_CHUNK_BYTES: usize = 1024;
 
@@ -152,6 +154,10 @@ fn read_request<R: Read>(
         None => return Err(400),
     };
 
+    if content_length > MAX_BODY_BYTES &&
+        !world.is_some_and(|id| session.is_some() && mail_target(&target, id)) {
+        return Err(413);
+    }
     if headers.has_content_encoding {
         return Err(415);
     }
@@ -424,6 +430,16 @@ fn validate_origin(origin: Option<&[u8]>, port: u16, post: bool) -> Result<(), u
     Ok(())
 }
 
+// Only the exact private mail form can use the larger transport bound.
+// The application also verifies the actual session owner and CSRF token.
+fn mail_target(target: &str, world: &str) -> bool {
+    let Some(name) = target.strip_prefix("/w/").and_then(|p| p.strip_prefix(world))
+        .and_then(|p| p.strip_prefix("/c/")).and_then(|p| p.strip_suffix("/play/mail-send")) else {
+        return false;
+    };
+    (3..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn parse_content_length(value: &[u8]) -> Result<ParsedLength, u16> {
     if value.is_empty() {
         return Err(400);
@@ -437,7 +453,7 @@ fn parse_content_length(value: &[u8]) -> Result<ParsedLength, u16> {
     for &b in value {
         let digit = (b - b'0') as usize;
         match len.checked_mul(10).and_then(|v| v.checked_add(digit)) {
-            Some(next) if next <= MAX_BODY_BYTES => len = next,
+            Some(next) if next <= MAX_MAIL_BODY => len = next,
             _ => return Ok(ParsedLength::Oversized),
         }
     }

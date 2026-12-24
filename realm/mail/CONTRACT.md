@@ -1,0 +1,25 @@
+# Send paid letters between local players
+
+Use the [original mail screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/MailScreen.tsx), [service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/friendMailService.ts) and [text rules](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/sanitize.ts). Extend the [private local game](../friends/CONTRACT.md) so an enrolled character can write to an accepted friend, read a delivered letter, reply and delete their own copy. Do not send external messages, use real accounts or introduce an online dependency. Use only disposable local players in the experiment.
+
+## Writing a letter
+
+Check the actual session owner, target, current relationship, gold, shared history and campaign. A sender and recipient must be different valid accounts. Check for an accepted friendship in either direction before checking for a block in either direction. Pending requests and a previous friendship do not authorize a send. Recheck on submission even if the composer was opened earlier. Charge exactly 25 gold once, including a reply, without spending turns. Do not charge the recipient. Only the sender's game and the shared mail change. A recipient can be offline.
+
+Accept a nonblank subject of up to 100 UTF-16 code units and a nonblank body of up to 1,000. Follow the web client's trim and length behavior. Strip C0 and C1 controls and DEL except tab, carriage return and line feed. Reject empty results. Keep valid multilingual text, supplementary characters, punctuation and line breaks intact. Escape all output as text. Permit the largest valid URL-encoded request on the private send route without raising unrelated limits. Reject malformed encodings, conflicting fields, forged parties and stale versions.
+
+## What the two sides see
+
+Maintain Inbox, Sent, Compose and Read views with participant names, subjects, timestamps, unread count and deletion confirmation. Show the newest visible letter first, with a stable tie order. Pages hold twenty letters. Sending hides older copies beyond 100 in the recipient's inbox and 50 in the sender's Sent folder independently. Hide a deleted copy only for the acting player. Remove the stored letter once neither side can see it. Never reuse a letter ID or expose it to another player. Retain reading access to earlier letters after removal or blocking, without granting permission to send again.
+
+Reading a visible letter as its recipient sets the read flag once. The sender cannot mark the recipient's copy read. Only visible unread received messages count. Cap the displayed header count at 99+. Reply from a received letter to its sender, preserve an existing Re: prefix and truncate the reply subject safely. The local game keeps GET requests read-only. Opening an unread letter uses an authenticated, revision-bearing form. The original online service updates that flag during a read. Compare this difference explicitly. There are no transferable goods or attachments. Automatic system letters require their own producers and are outside this increment.
+
+## Payment and delivery across restart
+
+Keep each ordinary campaign at or below 65,536 bytes. Store mail separately with a bound derived from the 64-member roster and both retention limits. Keep the previous solo format and private party files usable. A world that has never sent mail must need no migration to play. Reject missing or mismatched histories, foreign owners and malformed data before use.
+
+A successful send durably publishes one paid letter. Failure before its durable decision leaves both previous records untouched. Interrupted publication after that point must finish the recorded decision once before further play. Preserve the previous member save and the exact new payment information necessary for recovery. A mismatched state must stop recovery without overwriting a third version. Do not report success before durability. Restart, interrupted delivery, a second client and a repeated submission must never give a free letter or a double charge. Separate storage failure, indeterminate replies and orderly refusal in the evidence.
+
+## Acceptance
+
+Check 24 and 25 gold, all directions of friendship and blocks, removal and reconnection, offline delivery, owner isolation, both orders of deletion, unread counts, page edges, simultaneous pruning, malformed and maximum text, changed files, replay after a lost response, recovery at each durable step and subsequent gameplay. Compare original service actions in isolation. Use formal checks on the arithmetic and access rules, faults and positive controls, real native HTTP submissions, private restarts and repeated timing runs. State the limits of single-process local serialization and trusted directory access. Do not expose invitation codes, cookies, form tokens or private text in logs or published evidence.

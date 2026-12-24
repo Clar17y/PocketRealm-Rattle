@@ -1,0 +1,438 @@
+//! Private letters. Only the authenticated POST handler can mark a letter read.
+//! Character, world and form-token scoping follow rendering, as on Friends.
+use crate::circle::Circle;
+use crate::page::{self, escape_html, gear_form};
+use crate::state::{number, Game, Outcome};
+use mail::{BoxState, Letter, PRICE};
+use std::fmt::Write;
+
+fn route(path: &str) -> Outcome<(&str, u32)> {
+    if path == "/mail" { return Ok(("inbox", 1)); }
+    if path == "/mail/compose" { return Ok(("compose", 0)); }
+    let (view, suffix) = path.strip_prefix("/mail/").and_then(|s| s.split_once('/')).ok_or("NOT_FOUND")?;
+    let n = number(suffix).ok_or("NOT_FOUND")?;
+    if n == 0 || n > u32::MAX as u64 { return Err("NOT_FOUND"); }
+    match view {
+        "inbox" if n <= 5 => (),
+        "sent" if n <= 3 => (),
+        "write" | "read" | "reply" => (),
+        _ => return Err("NOT_FOUND"),
+    }
+    Ok((view, n as u32))
+}
+
+fn age(now: u64, at: u64) -> String {
+    let minutes = now.saturating_sub(at) / 60_000;
+    if minutes == 0 { "Just now".to_string() }
+    else if minutes < 60 { format!("{}m ago", minutes) }
+    else if minutes < 1440 { format!("{}h ago", minutes / 60) }
+    else { format!("{}d ago", minutes / 1440) }
+}
+
+fn timestamp(at: u64) -> String {
+    let text = crate::api::iso(at);
+    format!("{} {} UTC", &text[..10], &text[11..19])
+}
+
+fn reply_subject(subject: &str) -> String {
+    if subject.starts_with("Re: ") { return subject.to_string(); }
+    let mut result = "Re: ".to_string();
+    let mut units = 4;
+    for ch in subject.chars() {
+        units += ch.len_utf16();
+        if units > 100 { break; }
+        result.push(ch);
+    }
+    result
+}
+
+/// A copy changes once, when its recipient first reads it. Only that player's forms show it. The mailbox's own
+/// revision would tell every player that someone else's mail had changed.
+pub fn copy_rev(letter: &Letter, actor: u32) -> u32 {
+    if letter.recipient == actor && letter.read { 1 } else { 0 }
+}
+
+fn delete(out: &mut String, rev: u32, id: u32) {
+    let _ = write!(out, r#"<details class="abandon"><summary aria-label="Delete letter {}">Delete</summary>
+<p>Permanently delete your copy? The other player’s copy won’t change.</p>"#, id);
+    gear_form(out, rev, "/play/mail-delete", "id", id, "Confirm delete");
+    out.push_str("</details>");
+}
+
+struct Mail<'a> {
+    group: &'a Circle,
+    post: &'a BoxState,
+    actor: u32,
+    now: u64,
+}
+
+impl Mail<'_> {
+    fn friends(&self) -> Vec<u32> {
+        // Valid social histories exclude simultaneous accepted and blocked edges.
+        let mut ids = Vec::new();
+        for row in &self.group.rows {
+            if row.kind != friends::ACCEPTED { continue; }
+            if row.from == self.actor { ids.push(row.to); }
+            else if row.to == self.actor { ids.push(row.from); }
+        }
+        ids
+    }
+
+    fn folder(&self, out: &mut String, sent: bool, page: u32, total: u32, ids: &[u32]) -> Outcome<()> {
+        let (folder, title) = if sent { ("sent", "Sent") } else { ("inbox", "Inbox") };
+        let _ = write!(out, "<h2>{}</h2>", title);
+        if ids.is_empty() {
+            if page > 1 {
+                let _ = write!(out, r#"<p>No letters on this page. <a href="/mail/{}/1">Back to {}</a></p>"#, folder, title);
+            } else if sent {
+                out.push_str(r#"<p>No sent mail yet. <a href="/mail/compose">Write a letter</a> to a friend.</p>"#);
+            } else {
+                out.push_str(r#"<p>Your inbox is empty. Letters from <a href="/friends">friends</a> will appear here.</p>"#);
+            }
+            return Ok(());
+        }
+        for &id in ids {
+            let letter = self.post.get(self.actor, id).ok_or("NOT_FOUND")?;
+            let (label, other) = if sent { ("To", letter.recipient) } else { ("From", letter.sender) };
+            let _ = write!(out, r#"<article class="mail-row"><div><p>{} <strong>{}</strong> · {}"#,
+                label, escape_html(self.group.name(other)?), age(self.now, letter.at));
+            if !sent {
+                out.push_str(if letter.read { " · Read" } else { " · <strong class=\"unread\">Unread</strong>" });
+            }
+            let _ = write!(out, r#"</p><h3 dir="auto">{}</h3></div>"#, escape_html(&letter.subject));
+            let rev = copy_rev(letter, self.actor);
+            gear_form(out, rev, "/play/mail-open", "id", id, "Open");
+            delete(out, rev, id);
+            out.push_str("</article>");
+        }
+        let pages = total.div_ceil(20);
+        if pages > 1 {
+            out.push_str(r#"<div class="row tools">"#);
+            if page > 1 { let _ = write!(out, r#"<a href="/mail/{}/{}">Prev</a>"#, folder, page - 1); }
+            let _ = write!(out, "<span>Page {} of {}</span>", page, pages);
+            if page < pages { let _ = write!(out, r#"<a href="/mail/{}/{}">Next</a>"#, folder, page + 1); }
+            out.push_str("</div>");
+        }
+        Ok(())
+    }
+
+    fn read(&self, out: &mut String, letter: &Letter) -> Outcome<()> {
+        let received = letter.recipient == self.actor;
+        let (folder, title) = if received { ("inbox", "Inbox") } else { ("sent", "Sent") };
+        let _ = write!(out, r#"<a href="/mail/{}/1">Back to {}</a>
+<article class="letter"><h2 dir="auto">{}</h2>
+<p>From <strong>{}</strong> · To <strong>{}</strong><br>{} · {}</p>
+<p class="message" dir="auto">{}</p></article><div class="mail-actions">"#,
+            folder, title, escape_html(&letter.subject), escape_html(self.group.name(letter.sender)?),
+            escape_html(self.group.name(letter.recipient)?), age(self.now, letter.at),
+            timestamp(letter.at), escape_html(&letter.body));
+        if received && self.friends().contains(&letter.sender) {
+            let _ = write!(out, r#"<a class="primary" href="/mail/reply/{}">Reply</a>"#, letter.id);
+        }
+        delete(out, copy_rev(letter, self.actor), letter.id);
+        out.push_str("</div>");
+        Ok(())
+    }
+
+    fn compose(&self, out: &mut String, g: &Game, to: u32, subject: &str) -> Outcome<()> {
+        let friends = self.friends();
+        if to != 0 && !friends.contains(&to) { return Err("NOT_FRIENDS"); }
+        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. You have {} gold.</p>"#,
+            PRICE, g.field.gold);
+        if friends.is_empty() {
+            out.push_str(r#"<p>You can only send mail to accepted friends. <a href="/friends">Find a friend</a> to get started.</p>"#);
+            return Ok(());
+        }
+        let mut recipients = Vec::new();
+        for id in friends { recipients.push((id, self.group.name(id)?)); }
+        recipients.sort_by_key(|(_, name)| name.to_ascii_lowercase());
+        let _ = write!(out, r#"<form method="post" action="/play/mail-send">
+<input type="hidden" name="rev" value="{}">
+<label>To<select name="to" required><option value="">Select a friend</option>"#, g.posted);
+        for (id, name) in recipients {
+            let selected = if id == to { " selected" } else { "" };
+            let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, id, selected, escape_html(name));
+        }
+        let _ = write!(out, r#"</select></label>
+<label>Subject (up to 100)<input type="text" name="subject" required maxlength="100" value="{}" dir="auto" autocomplete="off"></label>
+<label>Message (up to 1,000)<textarea name="body" required maxlength="1000" rows="8" dir="auto" autocomplete="off"></textarea></label>"#,
+            escape_html(subject));
+        let disabled = if g.field.gold < PRICE {
+            out.push_str(r#"<p class="wear-alert">Insufficient gold. Earn more gold before sending this letter.</p>"#);
+            " disabled"
+        } else { "" };
+        let _ = write!(out, "<button{}>Send ({} gold)</button></form>", disabled, PRICE);
+        Ok(())
+    }
+}
+
+pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str) -> Outcome<String> {
+    let owner = group.name(actor)?;
+    if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    let (view, n) = route(path)?;
+    let mail = Mail { group, post, actor, now };
+    let (inbox, incoming) = post.page(actor, false, if view == "inbox" { n } else { 1 });
+    let (sent, outgoing) = post.page(actor, true, if view == "sent" { n } else { 1 });
+    let mut out = page::start("Mail", "/mail");
+    let _ = write!(out, r#"<div class="mail-page">
+<div class="row tools"><h1>Mail</h1><span>{} unread</span><a href="/">Back to game</a></div>"#, post.unread(actor));
+    if !notice.is_empty() {
+        let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice));
+    }
+    out.push_str(r#"<nav aria-label="Mail">"#);
+    let active = match view { "write" | "reply" => "compose", _ => view };
+    for (tab, path, label) in [("inbox", "inbox/1", format!("Inbox ({})", inbox)),
+        ("sent", "sent/1", format!("Sent ({})", sent)), ("compose", "compose", "Compose".to_string())] {
+        let current = if active == tab { " aria-current=\"page\"" } else { "" };
+        let _ = write!(out, r#"<a href="/mail/{}"{}>{}</a>"#, path, current, label);
+    }
+    out.push_str(r#"</nav><section class="panel">"#);
+    match view {
+        "inbox" => mail.folder(&mut out, false, n, inbox, &incoming)?,
+        "sent" => mail.folder(&mut out, true, n, sent, &outgoing)?,
+        "compose" | "write" => mail.compose(&mut out, g, n, "")?,
+        "read" | "reply" => {
+            let letter = post.get(actor, n).ok_or("NOT_FOUND")?;
+            if letter.recipient == actor && !letter.read { return Err("NOT_FOUND"); }
+            if view == "reply" {
+                if letter.recipient != actor { return Err("NOT_FOUND"); }
+                mail.compose(&mut out, g, letter.sender, &reply_subject(&letter.subject))?;
+            } else {
+                mail.read(&mut out, letter)?;
+            }
+        }
+        _ => return Err("NOT_FOUND"),
+    }
+    out.push_str("</section></div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::characters;
+    use friends::{Edge, ACCEPTED, BLOCKED, PENDING};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn group() -> Circle {
+        Circle::fixture(&["Ash", "Fir", "Oak"], 7, vec![
+            Edge { id: 1, from: 2, to: 1, kind: ACCEPTED, created: NOW, accepted: NOW },
+            Edge { id: 7, from: 1, to: 3, kind: PENDING, created: NOW, accepted: 0 },
+        ])
+    }
+
+    fn game(name: &str, gold: u32) -> Game {
+        let mut g = Game::create(NOW, name).unwrap();
+        g.field.gold = gold;
+        g.version = 11;
+        g
+    }
+
+    fn send(post: &mut BoxState, subject: &str, body: &str) {
+        post.send(3, 1, 2, true, false, PRICE, NOW, subject.to_string(), body.to_string()).unwrap();
+    }
+
+    #[test]
+    fn empty_folders_and_canonical_routes_require_the_owner() {
+        let group = group();
+        let post = BoxState::new(NOW);
+        let g = game("Oak", 25);
+        let show = |path: &str| render(&group, &post, 3, &g, path, NOW, "");
+        let inbox = show("/mail").unwrap();
+        assert_eq!(inbox, show("/mail/inbox/1").unwrap());
+        for label in ["Inbox (0)", "Sent (0)", "0 unread", "Your inbox is empty"] {
+            assert!(inbox.contains(label));
+        }
+        assert!(show("/mail/sent/1").unwrap().contains("No sent mail yet"));
+        let compose = show("/mail/compose").unwrap();
+        assert!(compose.contains("Find a friend") && !compose.contains("<form"));
+        assert!(!compose.contains("Ash") && !compose.contains("Fir"));
+        assert_eq!(show("/mail/write/1"), Err("NOT_FRIENDS"));
+        for path in ["/mail/", "/mail/sent/4", "/mail/inbox/6", "/mail/inbox/0", "/mail/inbox/01",
+            "/mail/read/1", "/mail/read/4294967296", "/mail/write/+1", "/mail/compose/2", "/mail/reply/1/2"] {
+            assert_eq!(show(path), Err("NOT_FOUND"));
+        }
+        for actor in [0, 1, 4] {
+            assert_eq!(render(&group, &post, actor, &g, "/mail", NOW, ""), Err("NOT_FOUND"));
+        }
+    }
+
+    #[test]
+    fn only_open_reveals_incoming_text_and_each_copy_is_independent() {
+        let group = group();
+        let mut post = BoxState::new(NOW);
+        let ash = game("Ash", 25);
+        let fir = game("Fir", 25);
+        let oak = game("Oak", 25);
+        let subject = r#"<form action="/play/x">&'{{title}}"#;
+        let body = "<script>unsafe</script>\nhttps://example.invalid";
+        send(&mut post, subject, body);
+        let show = |post: &BoxState, actor: u32, g: &Game, path: &str| render(&group, post, actor, g, path, NOW, "");
+        let inbox = show(&post, 2, &fir, "/mail").unwrap();
+        assert!(inbox.contains("1 unread") && inbox.contains(">Unread<") && inbox.contains("From <strong>Ash"));
+        assert!(inbox.contains(&escape_html(subject)) && !inbox.contains("unsafe"));
+        assert!(inbox.contains(r#"<details class="abandon"><summary aria-label="Delete letter 1">Delete"#));
+        for action in ["open", "delete"] {
+            assert!(inbox.contains(&format!(r#"<form method="post" action="/play/mail-{}">
+<input type="hidden" name="rev" value="0"><input type="hidden" name="id" value="1">"#, action)));
+        }
+        assert_eq!(inbox.matches("<input").count(), 4);
+        let scoped = characters::scoped(inbox, Some("Fir"));
+        assert_eq!(scoped.matches(r#"action="/c/Fir/play/mail-"#).count(), 2);
+        assert_eq!(scoped.matches(r#"name="player" value="Fir""#).count(), 2);
+        assert!(scoped.contains(&escape_html(subject)));
+        for path in ["/mail/read/1", "/mail/reply/1"] {
+            assert_eq!(show(&post, 2, &fir, path), Err("NOT_FOUND"));
+            assert_eq!(show(&post, 3, &oak, path), Err("NOT_FOUND"));
+        }
+        assert!(!show(&post, 3, &oak, "/mail").unwrap().contains("{{title}}"));
+        let sent = show(&post, 1, &ash, "/mail/read/1").unwrap();
+        assert!(sent.contains("Back to Sent") && sent.contains(&escape_html(body)));
+        assert!(!sent.contains("/mail/reply") && !sent.contains("<script") && !sent.contains("href=\"https"));
+        assert_eq!(show(&post, 1, &ash, "/mail/reply/1"), Err("NOT_FOUND"));
+        assert_eq!(post.unread(2), 1);
+
+        post.open(2, 1, NOW).unwrap();
+        let read = show(&post, 2, &fir, "/mail/read/1").unwrap();
+        assert!(read.contains("Back to Inbox") && read.contains("/mail/reply/1") && read.contains(&escape_html(body)));
+        let seen = show(&post, 2, &fir, "/mail").unwrap();
+        assert!(seen.contains(" · Read") && seen.matches(r#"name="rev" value="1""#).count() == 2);
+        // The sender is not told that the letter was read.
+        assert_eq!(show(&post, 1, &ash, "/mail/read/1").unwrap(), sent);
+        let reply = show(&post, 2, &fir, "/mail/reply/1").unwrap();
+        assert!(reply.contains(r#"<option value="1" selected>Ash"#));
+        assert!(reply.contains(&format!(r#"value="Re: {}""#, escape_html(subject))));
+        assert!(!reply.contains("unsafe") && reply.matches("<form").count() == 1);
+
+        post.delete(1, 1, NOW).unwrap();
+        assert_eq!(show(&post, 1, &ash, "/mail/read/1"), Err("NOT_FOUND"));
+        assert!(show(&post, 2, &fir, "/mail/read/1").unwrap().contains(&escape_html(body)));
+        send(&mut post, "Second", "Private");
+        post.open(2, 4, NOW).unwrap();
+        post.delete(2, 4, NOW).unwrap();
+        assert_eq!(show(&post, 2, &fir, "/mail/read/4"), Err("NOT_FOUND"));
+        assert_eq!(show(&post, 2, &fir, "/mail/reply/4"), Err("NOT_FOUND"));
+        assert!(show(&post, 1, &ash, "/mail/read/4").unwrap().contains("Private"));
+    }
+
+    #[test]
+    fn former_friends_keep_letters_without_reply_authority() {
+        let mut group = group();
+        let mut post = BoxState::new(NOW);
+        send(&mut post, "Old", "Delivered");
+        post.open(2, 1, NOW).unwrap();
+        let fir = game("Fir", 25);
+        for (from, to) in [(0, 0), (1, 2), (2, 1)] {
+            group.rows.clear();
+            if from > 0 {
+                group.rows.push(Edge { id: 7, from, to, kind: BLOCKED, created: NOW, accepted: 0 });
+            }
+            let show = |path: &str| render(&group, &post, 2, &fir, path, NOW, "");
+            let read = show("/mail/read/1").unwrap();
+            assert!(read.contains("Delivered") && !read.contains("/mail/reply"));
+            assert_eq!(show("/mail/reply/1"), Err("NOT_FRIENDS"));
+            assert_eq!(show("/mail/write/1"), Err("NOT_FRIENDS"));
+            assert!(!show("/mail/compose").unwrap().contains("Ash"));
+        }
+    }
+
+    #[test]
+    fn other_players_mail_never_changes_a_page() {
+        // Oak has a friend and a letter each way, so every page below holds a form.
+        let mut group = group();
+        group.rows.push(Edge { id: 8, from: 3, to: 2, kind: ACCEPTED, created: NOW, accepted: NOW });
+        let mut oak = game("Oak", 25);
+        oak.posted = 1;
+        let mut post = BoxState::new(NOW);
+        for (from, to) in [(3, 2), (2, 3)] {
+            post.send(3, from, to, true, false, PRICE, NOW, "Ours".to_string(), "Shared".to_string()).unwrap();
+        }
+        post.open(3, 2, NOW).unwrap();
+        let pages = |post: &BoxState| ["/mail", "/mail/sent/1", "/mail/read/1", "/mail/reply/2", "/mail/compose"]
+            .map(|path| render(&group, post, 3, &oak, path, NOW, "").unwrap());
+        let quiet = pages(&post);
+        for html in &quiet { assert!(html.contains(r#"<input type="hidden" name="rev""#)); }
+        send(&mut post, "Hidden", "Private");
+        assert_eq!(pages(&post), quiet);
+        post.open(2, 4, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+        post.delete(2, 4, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+    }
+
+    #[test]
+    fn compose_scopes_revisions_cost_and_only_accepted_recipients() {
+        let group = group();
+        let mut post = BoxState::new(NOW);
+        send(&mut post, "First", "Message");
+        let show = |gold: u32, path: &str| {
+            let mut ash = game("Ash", gold);
+            ash.posted = 1;
+            render(&group, &post, 1, &ash, path, NOW, "")
+        };
+        let low = show(24, "/mail/compose").unwrap();
+        assert!(low.contains("You have 24 gold") && low.contains("Insufficient gold"));
+        assert!(low.contains("<button disabled>Send (25 gold)") && !low.contains(" selected"));
+        for path in ["/mail/write/1", "/mail/write/3", "/mail/write/4"] {
+            assert_eq!(show(25, path), Err("NOT_FRIENDS"));
+        }
+        let html = show(25, "/mail/write/2").unwrap();
+        assert!(html.contains(r#"<form method="post" action="/play/mail-send">
+<input type="hidden" name="rev" value="1">
+<label>To<select name="to" required>"#));
+        assert!(html.contains(r#"<option value="2" selected>Fir</option>"#) && !html.contains("Oak"));
+        let subject = html.find(r#"name="subject" required maxlength="100""#).unwrap();
+        let body = html.find(r#"name="body" required maxlength="1000""#).unwrap();
+        assert!(html.find("</select>").unwrap() < subject && subject < body);
+        assert!(html.contains("<button>Send (25 gold)") && !html.contains("disabled"));
+        assert!(!html.contains("name=\"player\"") && !html.contains("name=\"csrf\""));
+        let scoped = characters::scoped(html, Some("Ash"));
+        assert!(scoped.contains(r#"action="/c/Ash/play/mail-send""#));
+        assert!(scoped.contains(r#"name="player" value="Ash"><input type="hidden" name="rev""#));
+        assert!(scoped.contains(r#"href="/c/Ash/mail/inbox/1""#));
+        let sent = render(&group, &post, 1, &game("Ash", 0), "/mail/sent/1", NOW, "Done <&>").unwrap();
+        assert!(sent.contains(r#"role="status">Done &lt;&amp;&gt;</p>"#) && sent.contains("To <strong>Fir"));
+    }
+
+    #[test]
+    fn retention_pages_are_newest_first_even_at_one_instant() {
+        let group = group();
+        let mut post = BoxState::new(NOW);
+        for n in 1..=101 { send(&mut post, &format!("Letter #{}!", n), "Secret"); }
+        let inbox = render(&group, &post, 2, &game("Fir", 0), "/mail", NOW, "").unwrap();
+        assert!(inbox.contains("Inbox (100)") && inbox.contains("100 unread") && inbox.contains("Page 1 of 5"));
+        assert_eq!(inbox.matches("/play/mail-open").count(), 20);
+        assert!(inbox.find("Letter #101!").unwrap() < inbox.find("Letter #82!").unwrap());
+        assert!(!inbox.contains("Letter #81!") && !inbox.contains("Secret"));
+        assert!(inbox.contains(r#"/mail/inbox/2">Next"#));
+        let oldest = render(&group, &post, 2, &game("Fir", 0), "/mail/inbox/5", NOW, "").unwrap();
+        assert!(oldest.contains(r#"/mail/inbox/4">Prev"#) && !oldest.contains(">Next<"));
+        assert!(oldest.contains("Letter #2!") && !oldest.contains("Letter #1!"));
+        let sent = render(&group, &post, 1, &game("Ash", 0), "/mail/sent/3", NOW, "").unwrap();
+        assert!(sent.contains("Sent (50)") && sent.contains("Page 3 of 3") && sent.contains("Letter #52!"));
+        assert_eq!(sent.matches("/play/mail-open").count(), 10);
+        assert!(!sent.contains("Letter #51!") && !sent.contains(">Unread<"));
+    }
+
+    #[test]
+    fn maximum_unicode_fields_and_reply_boundary() {
+        let subject = "🌲".repeat(50);
+        let body = "🌲".repeat(500);
+        let mut post = BoxState::new(NOW);
+        send(&mut post, &subject, &body);
+        post.open(2, 1, NOW).unwrap();
+        let html = render(&group(), &post, 2, &game("Fir", 25), "/mail/read/1", NOW, "").unwrap();
+        assert!(html.contains(&subject) && html.contains(&body));
+        let reply = reply_subject(&subject);
+        assert_eq!(reply, format!("Re: {}", "🌲".repeat(48)));
+        assert_eq!(reply_subject(&reply), reply);
+        let odd = "a".repeat(95);
+        assert_eq!(reply_subject(&format!("{}🌲xyz", odd)), format!("Re: {}", odd));
+        assert_eq!(timestamp(946_684_800_000), "2000-01-01 00:00:00 UTC");
+        assert_eq!(timestamp(951_782_400_000), "2000-02-29 00:00:00 UTC");
+        assert_eq!(timestamp(NOW), "2023-11-14 22:13:20 UTC");
+        assert_eq!(timestamp(4_102_444_799_999), "2099-12-31 23:59:59 UTC");
+    }
+}

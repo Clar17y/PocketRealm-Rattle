@@ -763,3 +763,37 @@ footer span {color:var(--accent); margin:0 7px}
   .friends-page .friend-row form {flex:auto}
   .friends-page .friend-row button {width:100%}
 }
+
+/* Private mail */
+.friends-page .write-mail {padding:10px 0; font-weight:600}
+.mail-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.mail-page .tools span,.mail-page .mail-row p {font-size:.94rem; color:var(--muted)}
+.mail-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem; margin-bottom:12px}
+.mail-page nav a {height:auto; padding:10px 0; font-size:.96rem}
+.mail-page .panel {padding:clamp(16px,3vw,24px)}
+.mail-page h2 {color:#ffe3a1; line-height:1.3}
+.mail-page .panel>p:last-child {margin-bottom:0}
+.mail-page .mail-row,.mail-page .mail-actions {display:flex; flex-wrap:wrap; align-items:center; gap:10px 18px}
+.mail-page .mail-row {margin-top:14px; padding-top:14px; border-top:1px solid var(--edge)}
+.mail-page .mail-row>div {flex:1 1 16rem; min-width:0}
+.mail-page .mail-row p {margin:0 0 4px}
+.mail-page .unread {color:var(--accent)}
+.mail-page h3,.mail-page .letter h2 {white-space:pre-wrap; line-height:1.4}
+.mail-page .letter {margin-top:16px}
+.mail-page .message {white-space:pre-wrap; tab-size:4; color:var(--ink); border-block:1px solid var(--edge); padding-block:18px}
+.mail-page .abandon {border:0; margin:0; min-width:0}
+.mail-page .abandon summary {padding:12px 4px; font-weight:600}
+.mail-page .abandon[open] {flex-basis:100%; background:var(--panel); border-radius:8px; padding:0 14px 12px}
+.mail-page .abandon p {margin:0 0 12px}
+.mail-page label {font-size:1rem}
+.mail-page textarea {display:block; width:100%; margin-top:7px; padding:.8rem; resize:vertical; border-radius:6px; font:inherit; background:#14120f; color:var(--ink)}
+.mail-page textarea,.mail-page select,.mail-page input {min-width:0; border:1px solid #93764a; font-weight:400}
+.mail-page textarea:focus-visible {outline:3px solid #ffda84; outline-offset:4px}
+.mail-page button {padding:11px 16px; margin:0 0 3px; min-height:44px; max-width:100%}
+.mail-page button:disabled {cursor:default; background:#433b30; color:var(--muted); border-color:#665642; box-shadow:none}
+@media(max-width:560px) {
+  .mail-page .mail-row>div {flex-basis:100%}
+  .mail-page .mail-row>form {flex:auto}
+  .mail-page button {width:100%}
+  .mail-page nav {gap:0 12px; justify-content:space-between}
+}

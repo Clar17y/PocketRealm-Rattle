@@ -1,0 +1,258 @@
+//! Oldest first, with committed send revisions as stable IDs. The host
+//! validates the snapshot and authenticates the actor before entry. It
+//! publishes the returned balance and the new mail snapshot together.
+
+mod validate;
+use validate::clean;
+
+#[cfg(test)]
+mod tests;
+
+pub const PRICE: u32 = 25;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Letter {
+    pub id: u32,
+    pub sender: u32,
+    pub recipient: u32,
+    pub at: u64,
+    pub read: bool,
+    pub sent: bool,
+    pub inbox: bool,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct BoxState {
+    pub revision: u32,
+    pub updated: u64,
+    pub letters: Vec<Letter>,
+}
+
+#[total]
+fn member(players: u32, id: u32) -> bool
+    ensures exact { result ≡ specs.member players id }
+{
+    id > 0 && id <= players
+}
+
+#[total]
+fn admission(players: u32, actor: u32, target: u32, friends: bool, blocked: bool, gold: u32) -> u32
+    ensures exact { result ≡ specs.admission players actor target friends blocked gold }
+    ensures eligible { result ≡ 0 → (friends ≡ true) × (blocked ≡ false) × (25 ≤ gold) }
+    ensures present { result ≡ 0 → (0 < actor) × (actor ≤ players) × (0 < target) × (target ≤ players) }
+    ensures self_mail { actor ≡ target → result ≡ 1 }
+{
+    if actor == target { return 1; }
+    if !member(players, actor) || !member(players, target) { return 2; }
+    if !friends { return 3; }
+    if blocked { return 4; }
+    if gold < PRICE { 5 } else { 0 }
+}
+
+#[total]
+fn debit(gold: u32) -> u32
+    requires enough { 25 ≤ gold }
+    ensures exact { result ≡ specs.debit gold }
+    ensures charged { result + 25 ≡ gold }
+{
+    gold - PRICE
+}
+
+#[total]
+fn advance(revision: u32) -> u32
+    ensures exact { result ≡ specs.advance revision }
+    ensures exhausted { result ≡ 0 ↔ revision ≡ 4294967295 }
+    ensures fresh { 0 < result → result ≡ revision + 1 }
+{
+    if revision == u32::MAX { 0 } else { revision + 1 }
+}
+
+#[total]
+fn clock(updated: u64, now: u64) -> bool
+    ensures range { result ≡ true ↔ ((946684800000 ≤ updated) × (updated ≤ now) × (now < 4102444800000)) }
+{
+    updated >= 946_684_800_000 && updated <= now && now < 4_102_444_800_000
+}
+
+#[total]
+fn visible(actor: u32, sender: u32, recipient: u32, sent: bool, inbox: bool) -> bool
+    ensures exact { result ≡ specs.visible actor sender recipient sent inbox }
+    ensures participant { result ≡ true → ((actor ≡ sender) ⊎ (actor ≡ recipient)) }
+    ensures outbound { actor ≡ sender → result ≡ sent }
+    ensures inbound { ((sender < actor) ⊎ (actor < sender)) × (actor ≡ recipient) → result ≡ inbox }
+{
+    if actor == sender { sent } else { actor == recipient && inbox }
+}
+
+#[total]
+fn mark(actor: u32, recipient: u32, inbox: bool, read: bool) -> bool
+    ensures exact { result ≡ specs.mark actor recipient inbox read }
+    ensures first_read { result ≡ true ↔ ((actor ≡ recipient) × (inbox ≡ true) × (read ≡ false)) }
+{
+    actor == recipient && inbox && !read
+}
+
+#[total]
+fn after_delete(actor: u32, owner: u32, present: bool) -> bool
+    ensures exact { result ≡ specs.afterDelete actor owner present }
+    ensures removed { actor ≡ owner → result ≡ false }
+    ensures preserved { ((actor < owner) ⊎ (owner < actor)) → result ≡ present }
+{
+    present && actor != owner
+}
+
+#[total]
+fn keep(sent: bool, newer: u32) -> bool
+    ensures exact { result ≡ specs.keep sent newer }
+    ensures outgoing { sent ≡ true → (result ≡ true ↔ newer < 50) }
+    ensures incoming { sent ≡ false → (result ≡ true ↔ newer < 100) }
+{
+    if sent { newer < 50 } else { newer < 100 }
+}
+
+#[total]
+fn page_number(rank: u32) -> u32
+    ensures exact { result ≡ specs.page rank }
+    ensures window { (20 * (result - 1) ≤ rank) × (rank < 20 * result) }
+    ensures bounded { rank < 100 → (1 ≤ result) × (result ≤ 5) }
+{
+    1 + rank / 20
+}
+
+impl BoxState {
+    pub fn new(created: u64) -> Self {
+        Self { revision: 0, updated: created, letters: Vec::new() }
+    }
+
+    pub fn valid(&self, players: u32, created: u64, now: u64) -> bool {
+        validate::valid(self, players, created, now)
+    }
+
+    pub fn send(
+        &mut self, players: u32, actor: u32, target: u32, friends: bool, blocked: bool,
+        gold: u32, at: u64, subject: String, body: String,
+    ) -> Result<u32, &'static str> {
+        if players < 2 || players > 64 { return Err("INVALID_STATE"); }
+        match admission(players, actor, target, friends, blocked, gold) {
+            0 => (),
+            1 => return Err("SELF_MAIL"),
+            2 => return Err("NOT_FOUND"),
+            3 => return Err("NOT_FRIENDS"),
+            4 => return Err("BLOCKED"),
+            _ => return Err("INSUFFICIENT_GOLD"),
+        }
+        if !clean(subject.as_str(), 100) || !clean(body.as_str(), 1000) { return Err("INVALID_FORM"); }
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let id = advance(self.revision);
+        if id == 0 { return Err("REVISION_LIMIT"); }
+        let remaining = debit(gold);
+        self.letters.push(Letter {
+            id, sender: actor, recipient: target, at, read: false, sent: true, inbox: true,
+            subject, body,
+        });
+        if prune(self.letters.as_mut_slice(), actor, target) {
+            self.letters.retain(|r| r.sent || r.inbox);
+        }
+        self.revision = id;
+        self.updated = at;
+        Ok(remaining)
+    }
+
+    /// Unlike the service's readMail, inspection never marks a letter read.
+    pub fn get(&self, actor: u32, id: u32) -> Option<&Letter> {
+        for row in self.letters.iter() {
+            if row.id == id && visible(actor, row.sender, row.recipient, row.sent, row.inbox) {
+                return Some(row);
+            }
+        }
+        None
+    }
+
+    pub fn open(&mut self, actor: u32, id: u32, now: u64) -> Result<(), &'static str> {
+        self.change(actor, id, now, false)
+    }
+
+    /// The service accepts a repeat soft delete while the opposite copy
+    /// survives. Here a hidden ID always behaves like a missing one.
+    pub fn delete(&mut self, actor: u32, id: u32, now: u64) -> Result<(), &'static str> {
+        self.change(actor, id, now, true)
+    }
+
+    fn change(&mut self, actor: u32, id: u32, now: u64, deleting: bool) -> Result<(), &'static str> {
+        for i in 0..self.letters.len() {
+            if i >= self.letters.len() { return Err("NOT_FOUND"); }
+            let row = &self.letters[i];
+            if row.id != id { continue; }
+            if !visible(actor, row.sender, row.recipient, row.sent, row.inbox) {
+                return Err("NOT_FOUND");
+            }
+            if !clock(self.updated, now) { return Err("CLOCK_RANGE"); }
+            if !deleting && !mark(actor, row.recipient, row.inbox, row.read) { return Ok(()); }
+            let next = advance(self.revision);
+            if next == 0 { return Err("REVISION_LIMIT"); }
+            if deleting {
+                let sent = after_delete(actor, row.sender, row.sent);
+                let inbox = after_delete(actor, row.recipient, row.inbox);
+                if !sent && !inbox {
+                    self.letters.retain(|r| r.id != id);
+                } else {
+                    let copy = &mut self.letters[i];
+                    copy.sent = sent;
+                    copy.inbox = inbox;
+                }
+            } else {
+                self.letters[i].read = true;
+            }
+            self.revision = next;
+            self.updated = now;
+            return Ok(());
+        }
+        Err("NOT_FOUND")
+    }
+
+    pub fn unread(&self, actor: u32) -> u32 {
+        let mut count = 0u32;
+        for row in self.letters.iter() {
+            if mark(actor, row.recipient, row.inbox, row.read) { count = count.saturating_add(1); }
+        }
+        count
+    }
+
+    pub fn page(&self, actor: u32, sent: bool, page: u32) -> (u32, Vec<u32>) {
+        let mut total = 0u32;
+        let mut ids = Vec::new();
+        let n = self.letters.len();
+        for i in 0..n {
+            let row = &self.letters[n - 1 - i];
+            if sent != (actor == row.sender)
+                || !visible(actor, row.sender, row.recipient, row.sent, row.inbox) { continue; }
+            if page_number(total) == page { ids.push(row.id); }
+            total = total.saturating_add(1);
+        }
+        (total, ids)
+    }
+}
+
+// Walk newest first, counting only surviving copies in the two affected
+// folders. Equal timestamps are ordered by ID. Report any retired rows.
+fn prune(rows: &mut [Letter], actor: u32, target: u32) -> bool {
+    let mut sent = 0u32;
+    let mut inbox = 0u32;
+    let mut retired = false;
+    let n = rows.len();
+    for i in 0..n {
+        let row = &mut rows[n - 1 - i];
+        if row.sender == actor && row.sent {
+            row.sent = keep(true, sent);
+            sent = sent.saturating_add(1);
+        }
+        if row.recipient == target && row.inbox {
+            row.inbox = keep(false, inbox);
+            inbox = inbox.saturating_add(1);
+        }
+        if !row.sent && !row.inbox { retired = true; }
+    }
+    retired
+}

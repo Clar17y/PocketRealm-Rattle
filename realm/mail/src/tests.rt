@@ -1,0 +1,342 @@
+use super::{BoxState, PRICE};
+
+const T: u64 = 946_684_800_000;
+const LAST: u64 = 4_102_444_799_999;
+
+fn deliver(state: &mut BoxState, actor: u32, target: u32, at: u64) {
+    assert_eq!(state.send(64, actor, target, true, false, 25, at,
+        String::from("Hi"), String::from("Hello")), Ok(0));
+    assert!(state.valid(64, T, at));
+}
+
+fn refuse(state: &mut BoxState, actor: u32, target: u32, friends: bool, blocked: bool,
+          gold: u32, at: u64, error: &'static str) {
+    let before = state.clone();
+    assert_eq!(state.send(64, actor, target, friends, blocked, gold, at,
+        String::from("Hi"), String::from("Hello")), Err(error));
+    assert_eq!(*state, before);
+}
+
+#[test]
+fn precedence_and_exact_price() {
+    let mut state = BoxState::new(T);
+    assert_eq!(PRICE, 25);
+    assert!(state.valid(2, T, T));
+    assert_eq!((state.revision, state.updated), (0, T));
+    refuse(&mut state, 0, 0, false, true, 0, T, "SELF_MAIL");
+    refuse(&mut state, 1, 1, false, true, 0, T, "SELF_MAIL");
+    for bad in [0, 65, u32::MAX] {
+        refuse(&mut state, 1, bad, false, true, 0, T, "NOT_FOUND");
+        refuse(&mut state, bad, 1, false, true, 0, T, "NOT_FOUND");
+    }
+    refuse(&mut state, 1, 64, false, true, 0, T, "NOT_FRIENDS");
+    refuse(&mut state, 1, 64, true, true, 0, T, "BLOCKED");
+    refuse(&mut state, 1, 64, true, false, 24, T, "INSUFFICIENT_GOLD");
+    // Only enrolled IDs are needed. The recipient has no session.
+    deliver(&mut state, 1, 64, T);
+    assert_eq!(state.unread(64), 1);
+    assert_eq!(state.send(64, 64, 1, true, false, u32::MAX, T,
+        String::from("Re: Hi"), String::from("Yes")), Ok(4_294_967_270));
+    assert_eq!((state.revision, state.unread(1)), (2, 1));
+    assert!(state.valid(64, T, T));
+}
+
+#[test]
+fn read_after_removal_reply_only_after_reconnection() {
+    let mut state = BoxState::new(T);
+    deliver(&mut state, 1, 2, T);
+    let before = state.clone();
+    assert!(!state.get(2, 1).unwrap().read);
+    assert_eq!(state.open(1, 1, T + 1), Ok(()));
+    assert_eq!(state.unread(1), 0);
+    assert_eq!(state.unread(2), 1);
+    for other in [0, 3, 65, u32::MAX] {
+        assert!(state.get(other, 1).is_none());
+        assert_eq!(state.open(other, 1, T + 1), Err("NOT_FOUND"));
+        assert_eq!(state.delete(other, 1, T + 1), Err("NOT_FOUND"));
+        assert_eq!(state.page(other, false, 1).0, 0);
+        assert_eq!(state.page(other, true, 1).0, 0);
+        assert_eq!(state.unread(other), 0);
+    }
+    assert_eq!(state.delete(1, 0, T), Err("NOT_FOUND"));
+    assert_eq!(state.open(2, u32::MAX, T), Err("NOT_FOUND"));
+    assert_eq!(state, before);
+    refuse(&mut state, 2, 1, false, false, 25, T + 1, "NOT_FRIENDS");
+    assert_eq!(state.open(2, 1, T + 2), Ok(()));
+    assert!(state.get(1, 1).unwrap().read);
+    assert_eq!(state.unread(2), 0);
+    assert_eq!(state.open(2, 1, T + 3), Ok(()));
+    assert_eq!((state.revision, state.updated), (2, T + 2));
+    refuse(&mut state, 2, 1, true, true, 25, T + 3, "BLOCKED");
+    deliver(&mut state, 2, 1, T + 3);
+    assert!(state.get(1, 2).is_none());
+    assert_eq!(state.get(1, 3).unwrap().sender, 2);
+    assert_eq!(state.unread(1), 1);
+}
+
+#[test]
+fn either_copy_can_outlive_the_other() {
+    for first in [1u32, 2] {
+        let other = if first == 1 { 2 } else { 1 };
+        let mut state = BoxState::new(T);
+        deliver(&mut state, 1, 2, T);
+        assert_eq!(state.delete(first, 1, T + 1), Ok(()));
+        assert!(state.valid(2, T, T + 1));
+        assert_eq!(state.unread(2), if first == 1 { 1 } else { 0 });
+        assert_eq!(state.page(first, first == 1, 1).0, 0);
+        assert_eq!(state.page(other, other == 1, 1).0, 1);
+        let before = state.clone();
+        assert!(state.get(first, 1).is_none());
+        assert_eq!(state.open(first, 1, T + 2), Err("NOT_FOUND"));
+        assert_eq!(state.delete(first, 1, T + 2), Err("NOT_FOUND"));
+        assert_eq!(state, before);
+        assert_eq!(state.open(other, 1, T + 2), Ok(()));
+        assert_eq!(state.get(other, 1).unwrap().read, other == 2);
+        assert_eq!(state.unread(2), 0);
+        assert_eq!(state.delete(other, 1, T + 3), Ok(()));
+        assert!(state.letters.is_empty());
+        assert!(state.valid(2, T, T + 3));
+        assert_eq!(state.revision, if first == 1 { 4 } else { 3 });
+        deliver(&mut state, 1, 2, T + 4);
+        assert!(state.get(1, 1).is_none());
+        assert!(state.get(2, state.revision).is_some());
+    }
+}
+
+#[test]
+fn simultaneous_pruning_different_oldest_and_stable_ties() {
+    let mut state = BoxState::new(T);
+    for _ in 0..50 { deliver(&mut state, 1, 3, T); }
+    for _ in 0..50 { deliver(&mut state, 4, 2, T); }
+    for _ in 0..50 { deliver(&mut state, 5, 2, T); }
+    assert_eq!(state.unread(2), 100);
+    deliver(&mut state, 1, 2, T);
+    assert_eq!(state.revision, 151);
+    assert_eq!(state.letters.len(), 151);
+    assert!(state.get(1, 1).is_none());
+    assert!(state.get(3, 1).is_some());
+    assert!(state.get(2, 51).is_none());
+    assert!(state.get(4, 51).is_some());
+    assert_eq!(state.unread(2), 100);
+    assert_eq!(state.unread(3), 50);
+    assert_eq!(state.page(1, true, 3), (50, vec![11, 10, 9, 8, 7, 6, 5, 4, 3, 2]));
+    for page in 1u32..6 {
+        let (total, ids) = state.page(2, false, page);
+        assert_eq!(total, 100);
+        assert!(ids.len() == 20);
+        for i in 0..20 {
+            assert_eq!(ids[i], 151 - (page - 1) * 20 - i as u32);
+        }
+    }
+    for past in [0, 6, u32::MAX] {
+        let (total, ids) = state.page(2, false, past);
+        assert_eq!(total, 100);
+        assert!(ids.is_empty());
+    }
+    assert_eq!(state.delete(2, 52, T), Ok(()));
+    assert_eq!(state.delete(1, 2, T), Ok(()));
+    deliver(&mut state, 1, 2, T);
+    assert!(state.get(1, 3).is_some());
+    assert!(state.get(2, 53).is_some());
+    assert_eq!(state.unread(2), 100);
+}
+
+#[test]
+fn compact_retired_letters_and_skip_hidden_copies() {
+    let mut state = BoxState::new(T);
+    for _ in 0..100 { deliver(&mut state, 1, 2, T); }
+    assert!(state.get(1, 50).is_none());
+    assert!(state.get(2, 50).is_some());
+    assert_eq!(state.open(2, 1, T), Ok(()));
+    assert_eq!(state.unread(2), 99);
+    deliver(&mut state, 1, 2, T);
+    assert_eq!(state.letters.len(), 100);
+    assert!(state.get(2, 1).is_none());
+    assert_eq!(state.unread(2), 100);
+    assert_eq!(state.page(1, true, 1).0, 50);
+    assert_eq!(state.delete(2, 2, T), Ok(()));
+    assert_eq!(state.letters.len(), 99);
+    assert_eq!(state.unread(2), 99);
+    assert!(state.valid(2, T, T));
+}
+
+#[test]
+fn a_single_delivery_can_retire_both_copies_of_one_letter() {
+    let mut state = BoxState::new(T);
+    deliver(&mut state, 1, 2, T);
+    for _ in 0..49 { deliver(&mut state, 1, 3, T); }
+    for _ in 0..50 { deliver(&mut state, 4, 2, T); }
+    for _ in 0..49 { deliver(&mut state, 5, 2, T); }
+    assert_eq!(state.letters.len(), 149);
+    deliver(&mut state, 1, 2, T);
+    assert_eq!(state.letters.len(), 149);
+    assert!(state.get(1, 1).is_none());
+    assert!(state.get(2, 1).is_none());
+    assert_eq!(state.page(1, true, 1).0, 50);
+    assert_eq!(state.unread(2), 100);
+}
+
+#[test]
+fn clock_and_last_revision_are_checked_before_mutation() {
+    let mut state = BoxState::new(T);
+    deliver(&mut state, 1, 2, T + 1);
+    for bad in [T - 1, T, LAST + 1, u64::MAX] {
+        let before = state.clone();
+        refuse(&mut state, 1, 2, true, false, 25, bad, "CLOCK_RANGE");
+        assert_eq!(state.open(1, 1, bad), Err("CLOCK_RANGE"));
+        assert_eq!(state.open(2, 1, bad), Err("CLOCK_RANGE"));
+        assert_eq!(state.delete(1, 1, bad), Err("CLOCK_RANGE"));
+        assert_eq!(state, before);
+    }
+    state.revision = u32::MAX - 1;
+    assert!(state.valid(64, T, LAST));
+    deliver(&mut state, 1, 2, LAST);
+    assert_eq!(state.revision, u32::MAX);
+    assert!(state.get(2, u32::MAX).is_some());
+    let before = state.clone();
+    refuse(&mut state, 1, 2, true, false, 25, LAST, "REVISION_LIMIT");
+    assert_eq!(state.open(1, 1, LAST), Ok(()));
+    assert_eq!(state.open(2, 1, LAST), Err("REVISION_LIMIT"));
+    assert_eq!(state.delete(1, u32::MAX, LAST), Err("REVISION_LIMIT"));
+    assert_eq!(state, before);
+}
+
+fn copies(token: &str, count: u32) -> String {
+    let mut text = String::new();
+    for _ in 0..count { text.push_str(token); }
+    text
+}
+
+#[test]
+fn canonical_utf16_limits_and_controls_on_write_and_reload() {
+    let mut state = BoxState::new(T);
+    assert_eq!(state.send(2, 1, 2, true, false, 25, T,
+        copies("📬", 50), copies("界", 1000)), Ok(0));
+    assert_eq!(state.send(2, 1, 2, true, false, 25, T,
+        String::from("π\t<&>\r\n日"), copies("📬", 500)), Ok(0));
+    assert_eq!(state.get(2, 2).unwrap().subject.as_str(), "π\t<&>\r\n日");
+    assert!(state.valid(2, T, T));
+    let before = state.clone();
+    for bad in ["", " ", "x ", " x", "\t", "\nx", "x\r", "x\0y", "x\x0by",
+                "x\x1fy", "x\x7fy", "x\u{80}y", "x\u{9f}y", "\u{a0}x",
+                "x\u{2003}", "\u{2028}", "x\u{feff}", "\u{3000}"] {
+        assert_eq!(state.send(2, 1, 2, true, false, 25, T,
+            String::from(bad), String::from("body")), Err("INVALID_FORM"));
+        assert_eq!(state.send(2, 1, 2, true, false, 25, T,
+            String::from("subject"), String::from(bad)), Err("INVALID_FORM"));
+        assert_eq!(state, before);
+        let mut corrupt = state.clone();
+        assert!(corrupt.letters.len() == 2);
+        corrupt.letters[0].subject = String::from(bad);
+        assert!(!corrupt.valid(2, T, T));
+        corrupt.letters[0].subject = String::from("ok");
+        corrupt.letters[1].body = String::from(bad);
+        assert!(!corrupt.valid(2, T, T));
+    }
+    let mut subject = copies("📬", 50);
+    subject.push_str("!");
+    let mut body = copies("📬", 500);
+    body.push_str("!");
+    assert_eq!(state.send(2, 1, 2, true, false, 25, T, subject.clone(),
+        String::from("ok")), Err("INVALID_FORM"));
+    assert_eq!(state.send(2, 1, 2, true, false, 25, T, String::from("ok"),
+        body.clone()), Err("INVALID_FORM"));
+    assert_eq!(state, before);
+    assert!(state.letters.len() == 2);
+    state.letters[0].body = body;
+    assert!(!state.valid(2, T, T));
+    state.letters[0].body = String::from("ok");
+    state.letters[0].subject = subject;
+    assert!(!state.valid(2, T, T));
+}
+
+#[test]
+fn snapshot_rejects_bad_clocks_parties_order_and_revision_budgets() {
+    let mut state = BoxState::new(T);
+    assert!(!state.valid(1, T, T));
+    assert!(!state.valid(65, T, T));
+    assert!(!state.valid(2, T - 1, T));
+    assert!(!state.valid(2, T, LAST + 1));
+    state.updated = T + 1;
+    assert!(!state.valid(2, T, T + 1));
+    state.revision = 2;
+    assert!(!state.valid(2, T, T + 1));
+    state = BoxState::new(T);
+    deliver(&mut state, 1, 2, T + 1);
+    deliver(&mut state, 2, 3, T + 2);
+    assert!(!state.valid(2, T, LAST));
+    assert!(!state.valid(3, T, T + 1));
+    assert!(!state.valid(3, T + 2, LAST));
+    assert!(state.letters.len() == 2);
+    state.updated = T + 3;
+    assert!(!state.valid(3, T, LAST));
+    state.updated = T + 2;
+    state.letters[0].at = T + 3;
+    assert!(!state.valid(3, T, LAST));
+    state.letters[0].at = T;
+    for bad in [0, 2, 3, u32::MAX] {
+        assert!(state.letters.len() == 2);
+        state.letters[0].id = bad;
+        assert!(!state.valid(3, T, LAST));
+    }
+    assert!(state.letters.len() == 2);
+    state.letters[0].id = 1;
+    for bad in [0, 2, 4, u32::MAX] {
+        assert!(state.letters.len() == 2);
+        state.letters[0].sender = bad;
+        assert!(!state.valid(3, T, LAST));
+    }
+    assert!(state.letters.len() == 2);
+    state.letters[0].sender = 1;
+    state.letters[0].read = true;
+    assert!(!state.valid(3, T, LAST));
+    state.revision = 3;
+    assert!(state.valid(3, T, LAST));
+    state.letters[1].sent = false;
+    assert!(!state.valid(3, T, LAST));
+    state.revision = 4;
+    assert!(state.valid(3, T, LAST));
+    state.letters[1].inbox = false;
+    assert!(!state.valid(3, T, LAST));
+    state.letters[1].inbox = true;
+    state.letters[1].id = 4;
+    assert!(!state.valid(3, T, LAST));
+}
+
+#[test]
+fn reload_enforces_both_folder_limits() {
+    let mut state = BoxState::new(T);
+    for _ in 0..101 { deliver(&mut state, 64, 1, T); }
+    assert!(state.letters.len() == 100);
+    state.letters[0].sent = true;
+    assert!(!state.valid(64, T, T));
+    state.letters[0].sent = false;
+    // Append a copy from another sender so only the inbox exceeds its cap.
+    let mut extra = state.letters[0].clone();
+    extra.id = 102;
+    extra.sent = true;
+    extra.sender = 2;
+    state.letters.push(extra);
+    state.revision = 102;
+    assert!(!state.valid(64, T, T));
+    assert!(state.letters.len() == 101);
+    state.letters[100].recipient = 3;
+    assert!(state.valid(64, T, T));
+}
+
+#[test]
+fn retaining_an_older_copy_rules_out_automatic_pruning_of_newer_ones() {
+    let mut state = BoxState::new(T);
+    for _ in 0..52 { deliver(&mut state, 1, 2, T); }
+    assert!(state.letters.len() == 52);
+    state.letters[0].sent = true;
+    state.letters[2].sent = false;
+    state.revision = 53;
+    assert!(!state.valid(2, T, T));
+    state.revision = 54;
+    assert!(!state.valid(2, T, T));
+    // Manually deleting 2 and 3 before the final two sends makes this possible.
+    state.letters[50].id = 53;
+    state.letters[51].id = 54;
+    assert!(state.valid(2, T, T));
+}

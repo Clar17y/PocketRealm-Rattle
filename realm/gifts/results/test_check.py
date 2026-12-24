@@ -153,8 +153,12 @@ class Gifts(unittest.TestCase):
         self.assertEqual(list(pages), ["arrival_compare"])
         recorded = replays | {"arrival_compare": digest(check.HERE / "arrival_compare.json")}
         page = check.EXPECTED["arrival_compare"]["replay_sha256"]
+        # A made-up page digest. A later area may have recorded the released one.
+        fresh = (check.HERE / "arrival_compare.json").read_bytes().replace(page.encode(), b"a"*64)
+        repainted = replays | {"arrival_compare": sha256(fresh).hexdigest()}
+        verify(report, replay_sha256=repainted, page_sha256={"arrival_compare": "a"*64})
         for change, label in [
-            (dict(page_sha256={}), "release arrival_compare"),
+            (dict(replay_sha256=repainted, page_sha256={}), "release arrival_compare"),
             (dict(page_sha256={"arrival_compare": "a"*64}), "release arrival_compare"),
             (dict(replay_sha256=replays | {"gift_restart": "a"*64}), "release gift_restart"),
             # A listed campaign must belong to this area and have a page digest that changed.

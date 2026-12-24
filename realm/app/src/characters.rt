@@ -30,7 +30,9 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 }
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
-    open_as(save, name, name, time)
+    let pair = open_as(save, name, name, time)?;
+    if pair.0.posted != 0 { return Err(DOWN); }
+    Ok(pair)
 }
 
 pub fn open_as(save: &Store, key: &str, owner: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
