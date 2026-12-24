@@ -42,6 +42,16 @@ The first integrated build needed an explicit level bound for the saved XP windo
 
 The archive stores the departure inputs and per-fight random cursor and payments alongside the earlier events. Replay checks each fight against its stored outcome. Validation releases each reconstructed battle as soon as it has checked it. Rendering a requested journal still keeps the details needed for the page. Neither the HTTP transaction, event scheduler, floating-point equivalence to every possible original fight nor whole-save correctness follows from these proofs. A compact history has no independent record of every earlier action.
 
+## Can an empty stamina potion stop the next ambush?
+
+A review raised a specific case. Both branches choose Use Stamina Potion, no potion is available, and a Bleed tick wins the fight. The engine can select the same action a second time without another fallback. It charges five stamina even when the action cannot produce a drink.
+
+A negative pool is possible in the opening round. That round begins with no active effects. Choosing the potion cannot damage the enemy or start a damage effect, so it cannot win that round. Later rounds first add at least 10.2 stamina under the [original rule](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/resources/staminaCalculator.ts) and [native calculation](../../../resources/src/lib.rt). Even a balance of −5 recovers to about 5.2 before the next five-point debit. Other actions clamp at zero.
+
+In a [separate check](continuation.mjs) all 107 opponents reached the second round from zero stamina with that empty-potion choice. A second example spent all 25 stamina on Rending Slash. Round two started at 10.4. The empty potion cost five and Bleed dealt the last three damage. The next ambush began with **5.4 stamina** and also ended in victory. All [109 additional comparisons](continuation.json) matched the same verified probe byte for byte. They are separate from the original 2,520 cases. No combat change was needed.
+
+This check was added after the timing capture. At this release, after building the probe, run `node realm/ambushes/results/continuation.mjs` at the repository root and compare its output to the linked JSON.
+
 ## Build cost
 
 The first rules and probe run took 157.80 seconds. The final integrated build took 282.31 seconds and reached 5,477,396 KiB. The 1,949,816-byte executable matched its verification output without an outstanding axiom file. All 492 native tests across 40 targets passed, including 147 application tests. The updated character replay and 32 other previous checks passed. The [build manifest](build.json) binds 665 files to the recordings.
