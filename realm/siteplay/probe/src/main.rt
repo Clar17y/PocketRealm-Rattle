@@ -88,6 +88,8 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
     for _ in 0..word(fields)? { choices.push((number::<usize>(fields)?, word(fields)?)); }
     if fields.next().is_some() { return Err("extra fields"); }
 
+    // The first template is the one active at the start.
+    if !templates.first().is_some_and(|slots| siteplay::carries(slots)) { stock = [0; 14]; }
     let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
     let mut f = siteplay::open(hero, &party, stamina, mana, &stock, seed, by_hand)?;
     let caps: Vec<String> = f.foes.iter().map(|m| format!("\t{}\t{}\t{}", m.cap, m.xp, m.magic as u32)).collect();
