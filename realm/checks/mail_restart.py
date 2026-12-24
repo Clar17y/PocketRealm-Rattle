@@ -330,7 +330,7 @@ def hidden(client, row):
 
 
 def others(client):
-    """Everything a player without letters can open. Mail between other people must not show."""
+    """The pages of a player without letters. They have no mail forms, which mail_stress.py compares."""
     return [expect(client.request(path), 200) for path in ("/", "/mail", "/mail/sent/1", "/mail/compose")]
 
 
@@ -451,7 +451,7 @@ def lifecycle(app):
                 resp = a.request("/play/allocate", a.fields(FUNDED+1, attribute=1, points=1))
                 a.rev = FUNDED+2
                 a.page(resp)
-            # The sender's own game has changed since the letter was opened. It still goes out, and once.
+            # The sender's own game has changed since this draft was made. It still goes out, and once.
             with commit(save, files(9, allocated=True)):
                 receipt(a, 9, a.request(SEND, draft))
                 a.rev = FUNDED+3

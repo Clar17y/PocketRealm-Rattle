@@ -48,7 +48,7 @@ fn reply_subject(subject: &str) -> String {
 
 /// A copy changes once, when its recipient first reads it. Only that player's forms show it. The mailbox's own
 /// revision would tell every player that someone else's mail had changed.
-pub fn revision(letter: &Letter, actor: u32) -> u32 {
+pub fn copy_rev(letter: &Letter, actor: u32) -> u32 {
     if letter.recipient == actor && letter.read { 1 } else { 0 }
 }
 
@@ -100,7 +100,7 @@ impl Mail<'_> {
                 out.push_str(if letter.read { " · Read" } else { " · <strong class=\"unread\">Unread</strong>" });
             }
             let _ = write!(out, r#"</p><h3 dir="auto">{}</h3></div>"#, escape_html(&letter.subject));
-            let rev = revision(letter, self.actor);
+            let rev = copy_rev(letter, self.actor);
             gear_form(out, rev, "/play/mail-open", "id", id, "Open");
             delete(out, rev, id);
             out.push_str("</article>");
@@ -129,7 +129,7 @@ impl Mail<'_> {
         if received && self.friends().contains(&letter.sender) {
             let _ = write!(out, r#"<a class="primary" href="/mail/reply/{}">Reply</a>"#, letter.id);
         }
-        delete(out, revision(letter, self.actor), letter.id);
+        delete(out, copy_rev(letter, self.actor), letter.id);
         out.push_str("</div>");
         Ok(())
     }
@@ -340,16 +340,25 @@ mod tests {
 
     #[test]
     fn other_players_mail_never_changes_a_page() {
-        let group = group();
-        let oak = game("Oak", 25);
+        // Oak has a friend and a letter each way, so every page below holds a form.
+        let mut group = group();
+        group.rows.push(Edge { id: 8, from: 3, to: 2, kind: ACCEPTED, created: NOW, accepted: NOW });
+        let mut oak = game("Oak", 25);
+        oak.posted = 1;
         let mut post = BoxState::new(NOW);
-        let pages = |post: &BoxState| ["/mail", "/mail/sent/1", "/mail/compose"]
+        for (from, to) in [(3, 2), (2, 3)] {
+            post.send(3, from, to, true, false, PRICE, NOW, "Ours".to_string(), "Shared".to_string()).unwrap();
+        }
+        post.open(3, 2, NOW).unwrap();
+        let pages = |post: &BoxState| ["/mail", "/mail/sent/1", "/mail/read/1", "/mail/reply/2", "/mail/compose"]
             .map(|path| render(&group, post, 3, &oak, path, NOW, "").unwrap());
         let quiet = pages(&post);
+        for html in &quiet { assert!(html.contains(r#"<input type="hidden" name="rev""#)); }
         send(&mut post, "Hidden", "Private");
         assert_eq!(pages(&post), quiet);
-        post.open(2, 1, NOW).unwrap();
-        post.delete(2, 1, NOW).unwrap();
+        post.open(2, 4, NOW).unwrap();
+        assert_eq!(pages(&post), quiet);
+        post.delete(2, 4, NOW).unwrap();
         assert_eq!(pages(&post), quiet);
     }
 

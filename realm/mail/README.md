@@ -12,7 +12,7 @@ Join the same private game in separate browser profiles. The recipient must alre
 
 The count beside Mail is the number of unread incoming messages. The tabs show total visible messages. Each page holds twenty letters. Former friends can still read earlier mail. A new send or reply requires a current friendship.
 
-The game doesn't keep the text of a letter it refuses, so copy a long one before you send it. It refuses a letter if the friendship has ended or if you sent another one after opening the page. A refused letter costs nothing.
+A refused letter costs nothing, but the game doesn't keep its text. Copy a long one before you send it. The game refuses a letter that is blank or too long. It also refuses one if you have too little gold, if the friendship has ended or if you sent another letter after opening the page.
 
 ## Backups and privacy
 

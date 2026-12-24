@@ -177,7 +177,7 @@ impl Mailbox {
         let id = form.word("id=")?;
         form.end()?;
         let letter = self.post.get(actor, id).ok_or("NOT_FOUND")?;
-        if rev != post_page::revision(letter, actor) { return Err("STALE_FORM"); }
+        if rev != post_page::copy_rev(letter, actor) { return Err("STALE_FORM"); }
         let mut next = self.clone();
         let html = match path {
             "/play/mail-open" => {
