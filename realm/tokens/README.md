@@ -30,7 +30,7 @@ A discounted upgrade that costs zero turns still uses the sacrifice and applicab
 
 A first purchase adds a `PR23` record alongside the board's `PR22` record. Stop the game and copy the entire save directory before switching versions. An older executable cannot read the new record.
 
-At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/505d3c2cbe72c064ef517154c2070b0fcd51cea7), check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
 
 ```sh
 python3 -B realm/tokens/results/check.py --verify-sources
