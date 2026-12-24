@@ -2275,15 +2275,9 @@ fn journey_rewards(out: &mut String, g: &Game, lane: usize, skill: &str, xp: u32
         combat_rewards(out, skill, xp, character);
         return Ok(Vec::new());
     }
-    let scenes = patrol_log::inspect(g, lane)?;
-    let mut paid = [0u32;3];
-    for fight in &scenes {
-        for (total, n) in paid.iter_mut().zip(fight.paid) {
-            *total = total.checked_add(n).ok_or(crate::state::BAD_SAVE)?;
-        }
-    }
-    hunt_rewards(out, &paid, character);
-    Ok(scenes)
+    let history = patrol_log::report(g, lane)?;
+    hunt_rewards(out, &history.paid, character);
+    Ok(history.scenes)
 }
 
 fn ambush_details(out: &mut String, fight: &patrol_log::Scene, weapon_skill: &str) {

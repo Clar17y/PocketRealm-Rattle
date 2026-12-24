@@ -303,6 +303,10 @@ WORLD_CONTROLS = {
         "skip-ratio": ("portion", "amount * numerator / denominator", "amount", "exact"),
     }),
     "tactics": (("fallback", "other < COUNT", "COUNT > other"), {
+        "reject-full-pool": ("valid_pool", "pool <= fp(cap)", "pool < fp(cap)", "exact"),
+        "reject-empty-pool": ("valid_pool", "fp(0) <= pool", "fp(0) < pool", "exact"),
+        "empty-fresh-enemy": ("starting_hp", "{ maximum }", "{ 0 }", "fresh"),
+        "restore-injured-enemy": ("starting_hp", "else { enemy }", "else { maximum }", "returning"),
         "allow-equal-threshold": ("threshold", "pct < fp(value)", "pct <= fp(value)", "exact"),
         "reverse-mana-check": ("threshold", "fp(value) < pct", "pct < fp(value)", "exact"),
         "unavailable-to-light": ("fallback", "{ DEFEND }", "{ 0 }", "exact absent"),
@@ -435,6 +439,8 @@ WORLD_CONTROLS = {
         "wrong-last-room": ("room", "else { 4 }", "else { 3 }", "fourth"),
     }),
     "frontier": (("heal", "amount == 0", "0 == amount"), {
+        "short-elite-hp": ("stats", "base.hp, 160", "base.hp, 159", "elite_hp"),
+        "extra-elite-grant": ("stats", "base.xp, 140", "base.xp, 141", "elite_xp"),
         "spell-uses-armour": ("outgoing", "{ f.foe_magic_defence }", "{ player.armour }", "magic"),
         "uncapped-heal": ("heal", "hp.saturating_add(amount).min(cap)", "hp.saturating_add(amount)", "capped"),
         "wrong-channel": ("channel", "fp(6) / fp(10)", "fp(5) / fp(10)", "exact"),
@@ -461,7 +467,9 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"free-reroll", "skip-fourth-amount", "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
+            no_example = {"free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
+                          "short-elite-hp", "extra-elite-grant",
+                          "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
                           "skip-last-draw", "old-craft-ceiling", "deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",
                           "resume-while-hurt", "unlocked-by-mistake", "magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",
                           "early-regen", "keep-unavailable", "miss-channel", "no-armour-piercing",
