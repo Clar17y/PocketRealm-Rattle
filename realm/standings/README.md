@@ -12,11 +12,11 @@ Every rank belongs to one player. Between equal scores, the player listed later 
 
 Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
 
-Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last and start it again.
+Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last, or remove one that it never wrote, and start it again.
 
 ## Reproduce the study
 
-At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+Check the recordings with Python 3.11 or later. The option `--verify-sources` works while the program's inputs match the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/9ad27579c0eb39093feb0daea004fbc675754614). Omit it if any have changed.
 
 ```sh
 python3 -B realm/standings/results/check.py --verify-sources
