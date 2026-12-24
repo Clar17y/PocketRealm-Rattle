@@ -1,0 +1,363 @@
+//! Template inputs belong to the retained hunt, independently of later
+//! edits, resets, sales and potion use. PR17 precedes the PR16 library.
+use crate::{attire, cargo, discipline, gear, goods, hunt, playbook, rack, world};
+use crate::hunt::Log;
+use crate::state::{Game, Outcome, BAD_SAVE};
+use std::fmt::Write;
+use std::str::Split;
+
+#[derive(Clone)]
+pub struct History {
+    pub forest: Option<Record>,
+    pub world: Option<Record>,
+}
+
+#[derive(Clone)]
+pub struct Record {
+    pub slots: Vec<rotations::Slot>,
+    pub book: talents::Book,
+    pub stock: [u32;9],
+    pub paid: [u32;3],
+}
+
+impl History {
+    pub fn new() -> Self { History { forest:None, world:None } }
+
+    pub fn any(&self) -> bool { self.forest.is_some() || self.world.is_some() }
+
+    pub fn count(&self) -> u64 {
+        self.forest.is_some() as u64 + self.world.is_some() as u64
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        let flags = self.forest.is_some() as u32 + 2 * self.world.is_some() as u32;
+        let _ = write!(text, "PR17 {}", flags);
+        for r in self.forest.iter().chain(self.world.iter()) {
+            for n in r.book.iter().chain(r.stock.iter()).chain(r.paid.iter()) {
+                let _ = write!(text, " {}", n);
+            }
+            playbook::encode_slots(text, &r.slots);
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
+        let flags = playbook::field(fields)?;
+        if flags == 0 || flags > 3 { return Err(BAD_SAVE); }
+        let mut history = Self::new();
+        if flags & 1 != 0 { history.forest = Some(Record::decode(fields)?); }
+        if flags & 2 != 0 { history.world = Some(Record::decode(fields)?); }
+        Ok(history)
+    }
+}
+
+impl Record {
+    fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
+        let mut book = talents::EMPTY;
+        let mut stock = [0;9];
+        let mut paid = [0;3];
+        for n in book.iter_mut().chain(stock.iter_mut()).chain(paid.iter_mut()) {
+            *n = playbook::field(fields)?;
+        }
+        if stock.iter().any(|&n| n > field::MAX_STOCK) { return Err(BAD_SAVE); }
+        Ok(Record { slots:playbook::decode_slots(fields)?, book, stock, paid })
+    }
+
+    pub fn replay(&self, b: &Log) -> Outcome<tactics::Battle> {
+        tactics::hunt(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.mob, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock)
+    }
+
+    // Earlier efficiency windows may have expired. Bound each actual payment
+    // by its own replayed share, and check the three separate character floors.
+    pub fn checked(&self, b: &Log) -> Outcome<wilds::Fight> {
+        let battle = self.replay(b).map_err(|_| BAD_SAVE)?;
+        let shares = raw(b, &battle).map_err(|_| BAD_SAVE)?;
+        let mut total = 0u64;
+        let mut character = 0u64;
+        for i in 0..3 {
+            if self.paid[i] > shares[i] { return Err(BAD_SAVE); }
+            total += self.paid[i] as u64;
+            character += progression::compute_character(self.paid[i]) as u64;
+        }
+        if total != b.skill_xp as u64 || character != b.character_xp as u64 { return Err(BAD_SAVE); }
+        Ok(battle.fight)
+    }
+}
+
+fn key(index: usize) -> u32 {
+    match index {
+        0 => 9,
+        1 => 10,
+        _ => goods::item(69 + (index - 2) as u32),
+    }
+}
+
+pub fn stock(g: &Game) -> [u32;9] {
+    let mut held = [0;9];
+    for (i, n) in held.iter_mut().enumerate() { *n = cargo::carried(g, key(i)); }
+    held
+}
+
+fn raw(b: &Log, battle: &tactics::Battle) -> Outcome<[u32;3]> {
+    if battle.fight.outcome != 1 { return Ok([0;3]); }
+    // The zero-contribution fallback is the physical weapon or Melee.
+    // Unarmed per-action scaling can use a higher skill.
+    let fallback = styles::chosen(b.level, b.form, b.mask, &b.worn, true)?;
+    shares::split(battle.fight.xp, fallback, &battle.damage, &battle.cost)
+}
+
+// Both callers have admitted and charged a private proposal and resolved
+// the prefix and injury rolls. They retain their own flee and journal rules.
+pub fn resolve(
+    g: &mut Game, v: &camp::View, now: u64, mob: u32, prefix: u32, enemy: u32, seed: u32,
+) -> Outcome<(Log, wilds::Fight)> {
+    let custom = !g.templates.items.is_empty();
+    if custom && g.practice.is_none() {
+        // Capture broken hands even for players who never claimed a weapon.
+        g.practice = Some(discipline::Practice::new(now));
+    }
+    let mut b = Log {
+        stats:g.stats, worn:rack::worn(g), form:discipline::form(g), mask:gear::mask(g),
+        at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+        level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0,
+    };
+    let mut record = None;
+    let mut grants = [0;3];
+    let f = if custom {
+        let active = g.templates.get(g.templates.active).ok_or("INVALID_STATE")?;
+        if active.updated > now { return Err("CLOCK_RANGE"); }
+        if active.slots.is_empty() { return Err("INVALID_STATE"); }
+        let r = Record { slots:active.slots.clone(), book:g.talents, stock:stock(g), paid:[0;3] };
+        let battle = r.replay(&b)?;
+        grants = raw(&b, &battle)?;
+        for (i, &used) in battle.consumed.iter().enumerate() {
+            if used != 0 { cargo::consume(g, key(i), used)?; }
+        }
+        record = Some(r);
+        battle.fight
+    } else {
+        let fight = b.fight()?;
+        if fight.outcome == 1 {
+            let skill = styles::chosen(b.level, b.form, b.mask, &b.worn, false)?;
+            grants[skill as usize] = fight.xp;
+        }
+        fight
+    };
+    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
+    g.field.seed = f.seed;
+    if f.outcome != 3 { world::pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
+    if f.outcome == 1 {
+        let mut awards = cargo::Awards::new(g, now);
+        if mob < 11 {
+            let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+            let shop = g.shop.as_mut().ok_or("INVALID_STATE")?;
+            hunt::loot(&mut g.field, h, shop, mob, prefix, &f, &mut awards)?;
+        } else {
+            world::loot(g, mob, prefix, &f, &mut awards, &mut Vec::new())?;
+        }
+        let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+        for (i, &xp) in grants.iter().enumerate() {
+            if xp == 0 { continue; }
+            let (paid, character) = discipline::award(&mut g.field, h, &mut g.practice, now, xp, i as u32)?;
+            if let Some(r) = &mut record { r.paid[i] = paid; }
+            b.skill_xp += paid;
+            b.character_xp += character;
+        }
+        g.hero.melee = field::level(h.melee.xp);
+        awards.flush(&mut g.bag, now)?;
+    }
+    if mob < 11 { g.direct.forest = record; } else { g.direct.world = record; }
+    Ok((b, f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+    use crate::state::Action;
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+    // Prefix roll zero and pre-initiative seed 44. Combat, ending cursor
+    // and raw shares from 49b2bb4 runTemplateCombat and splitAndGrantXp.
+    const START: u32 = 4_100_280_769;
+
+    fn change(g: &Game, action: Action) -> Game {
+        g.change(g.version, action, NOW).unwrap().0
+    }
+
+    fn forest() -> Game {
+        let old = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut g = change(&old, Action::Travel(1));
+        g.field.seed = START;
+        g
+    }
+
+    fn template(g: &Game, id: u32) -> Game {
+        change(g, Action::Template(Edit::New("Hunt".to_string(), plain(id))))
+    }
+
+    fn restart(g: &Game) -> Game {
+        let bytes = g.encode();
+        let loaded = Game::decode(&bytes, NOW).unwrap();
+        assert_eq!(loaded.encode(), bytes);
+        loaded
+    }
+
+    #[test]
+    fn pristine_rack_and_three_grants_survive_respec_and_retirement() {
+        let mut g = forest();
+        g.field.skills[0].xp = progression::threshold(6);
+        let g = change(&change(&g, Action::Talent(18)), Action::Talent(36));
+        let g = template(&g, 34);
+        let g = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
+        assert!(g.practice.is_none() && g.encode().starts_with(b"PR16 "));
+        let game = restart(&change(&g, Action::Fight(0)));
+        assert!(game.encode().starts_with(b"PR17 1 "));
+        assert_eq!(game.rack.next, 1);
+        let mut stripped = game.clone();
+        stripped.direct = History::new();
+        assert!(Game::decode(&stripped.encode(), NOW).is_err());
+        let b = game.hunt.unwrap().last;
+        let r = game.direct.forest.as_ref().unwrap();
+        let battle = r.replay(&b).unwrap();
+        assert_eq!((b.seed, battle.fight.seed, battle.fight.rounds), (44, 2_349_403_270, 17));
+        assert_eq!(battle.cost, [100,90,90]);
+        assert_eq!(r.paid, [1,4,1]);
+        assert_eq!((b.skill_xp, b.character_xp, game.field.character_xp), (6,1,1));
+        let p = game.practice.unwrap();
+        assert_eq!((game.hunt.unwrap().melee.xp,p.ranged.xp,p.magic.xp), (1,4,1));
+        assert_eq!((game.hero.hp,game.hero.stamina,game.hero.mana), (93,66,42));
+        let reset = restart(&change(&game, Action::Respec));
+        let locked = restart(&change(&reset, Action::Fight(0)));
+        let fallback = locked.direct.forest.as_ref().unwrap().replay(&locked.hunt.unwrap().last).unwrap();
+        assert_eq!((fallback.steps[0].intended, fallback.steps[0].reason), (34,4));
+        let other = template(&reset, 3);
+        let other = change(&other, Action::Template(Edit::Activate(2)));
+        let other = change(&other, Action::Template(Edit::Delete(1)));
+        let after = restart(&change(&other, Action::Starter(2)));
+        assert_eq!(after.talents, talents::EMPTY);
+        assert_eq!(after.direct.forest.as_ref().unwrap().replay(&after.hunt.unwrap().last).unwrap(), battle);
+
+        let mut bad = game.clone();
+        bad.direct.forest.as_mut().unwrap().paid = [2,4,0];
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = game.clone();
+        bad.hunt.as_mut().unwrap().last.character_xp = 0;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = game.clone();
+        // Extra current levels cannot unlock a gated node retroactively.
+        bad.hunt.as_mut().unwrap().melee.xp = progression::threshold(30);
+        bad.field.skills[0].xp = progression::threshold(40);
+        bad.direct.forest.as_mut().unwrap().book[0] = 1 | (1 << 4);
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = game.clone();
+        bad.direct.forest.as_mut().unwrap().book[0] = 1 << 4;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = game.clone();
+        bad.practice.as_mut().unwrap().magic.xp = 0;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+    }
+
+    #[test]
+    fn template_creation_preserves_old_log_until_used_and_level_updates_immediately() {
+        let g = change(&forest(), Action::Fight(0));
+        let old = g.hunt.unwrap().last.fight().unwrap();
+        let mut ready = restart(&template(&change(&g, Action::Talent(18)), 23));
+        assert!(!ready.direct.any() && ready.practice.is_none());
+        assert_eq!(ready.hunt.unwrap().last.fight().unwrap(), old);
+        ready.field.seed = START;
+        ready.hero.hp = 125;
+        ready.hero.stamina = 100;
+        let mut next = restart(&change(&ready, Action::Fight(0)));
+        assert_eq!(next.direct.forest.as_ref().unwrap().paid, [0,6,0]);
+        let ranged = &mut next.practice.as_mut().unwrap().ranged;
+        ranged.xp = progression::threshold(2)-1;
+        ranged.window = 7000;
+        ranged.reset_at = NOW-43_200_000;
+        next.hero.hp = 125;
+        next.hero.stamina = 100;
+        next.field.seed = START;
+        let advanced = change(&next, Action::Fight(0));
+        let p = advanced.practice.unwrap();
+        assert_eq!((advanced.hero.ranged,p.ranged.xp,p.ranged.points), (2,85,1));
+        assert_eq!((p.ranged.reset_at,p.ranged.window), (NOW,6));
+        assert_eq!(restart(&advanced).hero.ranged, 2);
+        let mut impossible = advanced.clone();
+        impossible.hunt.as_mut().unwrap().last.form.ranged = 2;
+        assert!(Game::decode(&impossible.encode(), NOW).is_err());
+    }
+
+    #[test]
+    fn potion_draw_defeat_and_refusals() {
+        let mut g = template(&forest(), 7);
+        g.hero.stamina = 0;
+        g.hero.mana = 0;
+        g.shop = Some(workshop::new_shop(NOW));
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        g.bag.stored[9] = 3;
+        let before = g.encode();
+        assert!(matches!(g.change(g.version-1, Action::Fight(0), NOW), Err("STALE_FORM")));
+        assert!(matches!(g.change(g.version, Action::Fight(11), NOW), Err("INVALID_MOB")));
+        let mut short = g.clone();
+        short.hero.turns = 49;
+        assert!(matches!(short.change(short.version, Action::Fight(0), NOW), Err("INSUFFICIENT_TURNS")));
+        let draw = restart(&change(&g, Action::Fight(0)));
+        assert_eq!(g.encode(), before);
+        let r = draw.direct.forest.as_ref().unwrap();
+        let battle = r.replay(&draw.hunt.unwrap().last).unwrap();
+        assert_eq!((battle.fight.outcome,battle.fight.rounds,battle.fight.hp), (3,100,28));
+        assert_eq!(draw.field.seed, 2_082_395_877);
+        assert_eq!((r.stock[1],battle.consumed[1],stock(&draw)[1],draw.bag.stored[9]), (1,1,0,3));
+        assert_eq!(r.paid, [0;3]);
+        assert_eq!(draw.hero.turns, g.hero.turns-50);
+        assert_eq!((draw.hero.hp,draw.hero.stamina,draw.hero.mana), (125,0,0));
+        let empty = restart(&change(&draw, Action::Fight(0)));
+        assert_eq!(empty.direct.forest.as_ref().unwrap().stock, [0;9]);
+        assert_eq!(empty.bag.stored[9], 3);
+
+        g.hero.hp = 10;
+        let lost = restart(&change(&g, Action::Fight(0)));
+        assert_eq!(lost.field.seed, wilds::next(3_028_480_886));
+        assert_eq!((lost.hero.stamina,lost.hero.mana,stock(&lost)[1]), (103,30,0));
+        assert_eq!(lost.direct.forest.as_ref().unwrap().paid, [0;3]);
+        g.hero.hp = 1;
+        g.field.seed = 615_934_122;
+        let interrupted = restart(&change(&g, Action::Fight(0)));
+        assert_eq!(stock(&interrupted)[1], 1);
+        assert_eq!(interrupted.field.seed, wilds::next(1_587_069_247));
+    }
+
+    #[test]
+    fn named_zero_vitality_and_corrupt_archives() {
+        let g = Game::create(NOW, "Fern").unwrap();
+        let mut a = template(&change(&g, Action::Talent(18)), 23);
+        a.field.seed = START;
+        let won = restart(&change(&a, Action::Fight(0)));
+        assert_eq!(won.hunt.unwrap().last.stats.vitality, 0);
+        let bytes = String::from_utf8(won.encode()).unwrap();
+        assert!(bytes.contains(" PR14 Fern ") && bytes.contains(" PR12 "));
+        for head in ["PR17 0 ", "PR17 4 ", "PR17 1 PR17 1 ", "PR17 2 "] {
+            assert!(Game::decode(bytes.replacen("PR17 1 ", head, 1).as_bytes(), NOW).is_err());
+        }
+        for malformed in ["0", "4294967295", "1 50 0 0 0 - 50", "1 23 3 0 0 ff 1",
+                          "1 23 3 0 0 0a 1", "1 23 0 0 0 - 1"] {
+            let broken = bytes.replacen("1 23 0 0 0 - 50 PR16", &format!("{} PR16", malformed), 1);
+            assert_ne!(broken, bytes);
+            assert!(Game::decode(broken.as_bytes(), NOW).is_err());
+        }
+        let mut bad = won.clone();
+        bad.direct.forest.as_mut().unwrap().stock[0] = field::MAX_STOCK + 1;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        bad.direct.forest.as_mut().unwrap().stock = [1;9];
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut missing = won.clone();
+        missing.hunt = Some(hunt::Hunt::new(NOW));
+        assert!(Game::decode(&missing.encode(), NOW).is_err());
+        let mut missing = won.clone();
+        missing.templates = playbook::Library::new();
+        assert!(Game::decode(&missing.encode(), NOW).is_err());
+    }
+}

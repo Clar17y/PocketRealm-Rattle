@@ -239,6 +239,27 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "shares": (("winner", "m >= r", "r <= m"), {
+        "half-the-damage": ("weight", "2 * (damage as u64)", "damage as u64", "exact"),
+        "ignore-cost": ("weight", "+ (cost as u64)", "", "exact"),
+        "fallback-to-melee": ("winner", "{ return fallback; }", "{ return 0; }", "returns-then-g-eq0-clause-empty"),
+        "ranged-wins-tie": ("winner", "m >= r", "m > r", "melee"),
+        "magic-wins-tie": ("winner", "if r >= g", "if r > g", "ranged"),
+        "drop-leftover": ("award", "(m + left, r, g)", "(m, r, g)", "conservation melee"),
+        "skip-ratio": ("portion", "amount * numerator / denominator", "amount", "exact"),
+    }),
+    "tactics": (("fallback", "other < COUNT", "COUNT > other"), {
+        "allow-equal-threshold": ("threshold", "pct < fp(value)", "pct <= fp(value)", "exact"),
+        "reverse-mana-check": ("threshold", "fp(value) < pct", "pct < fp(value)", "exact"),
+        "unavailable-to-light": ("fallback", "{ DEFEND }", "{ 0 }", "exact absent"),
+        "keep-unavailable": ("fallback", "other < COUNT", "other <= COUNT", "exact absent"),
+        "drop-immunity": ("age", "data::IMMUNITY", "0", "exact immune"),
+        "extra-effect-round": ("age", "left.saturating_sub(1)", "left", "exact expiry"),
+        "early-regen": ("ready", "turn == 1", "turn == 0", "exact"),
+        "miss-channel": ("scale", " * interaction", "", "exact"),
+        "no-armour-piercing": ("pierce", "fp(1) - fp(percent) / fp(100)", "fp(1)", "exact"),
+        "award-mutual-knockout": ("outcome", "hp > 0 && enemy == 0", "enemy == 0", "victory simultaneous"),
+    }),
     "talents": (("refusal", "level < gate", "gate > level"), {
         "credit-start": ("credit", "level - 1", "level", "exact baseline bound"),
         "unknown-allowed": ("refusal", "index >= COUNT", "index > COUNT", "priority allowed"),
@@ -364,7 +385,9 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"deny-exact-purchase", "duplicate-cost", "gate-one-late",
+            no_example = {"magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",
+                          "early-regen", "keep-unavailable", "miss-channel", "no-armour-piercing",
+                          "deny-exact-purchase", "duplicate-cost", "gate-one-late",
                           "level-before-parent", "reset-one-late", "charge-mana-on-light", "spell-uses-armour", "deny-equal-level", "permit-unowned",
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
