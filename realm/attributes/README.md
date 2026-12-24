@@ -27,7 +27,7 @@ You can inspect the current character via `GET /api/v1/player/attributes`. Alloc
 
 ## Reproduce
 
-Use Python 3.11 or later. At the measured revision use `--verify-sources` to compare the recorded source bytes. Omit the option on later versions to check the saved data and timing table.
+Use Python 3.11 or later. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/28a7dd9d6869f21d3995bb79020e852ee90aad25) use `--verify-sources` to compare the recorded source bytes. Omit the option on later versions to check the saved data and timing table.
 
 ```sh
 python3 -B realm/attributes/results/check.py --verify-sources
