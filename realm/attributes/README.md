@@ -17,7 +17,7 @@ Choose **Raise** under an attribute and select how many points to spend. Check t
 | Dexterity | Affects ranged attacks. Your current melee attacks receive no benefit. |
 | Intelligence | Affects magic attacks. Your current melee attacks receive no benefit. |
 
-Check **Combat & health** to see your current stats with working [gear](../kit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. Training uses a separate fighter.
+Check **Combat & health** to see your current stats with working [gear](../outfit/README.md). If you are knocked out, the cost to recover stays at the amount recorded at defeat. Your HP on return uses the new maximum. Training uses a separate fighter.
 
 ## Saves and replays
 

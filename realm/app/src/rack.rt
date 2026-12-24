@@ -6,7 +6,7 @@ use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
 use std::fmt::Write;
 
 const BASE: u32 = 1_000_000_000;
-const LIMIT: u32 = 3_000_001;
+pub const LIMIT: u32 = 3_000_001;
 const STRIDE: u32 = 1000;
 
 #[derive(Clone)]

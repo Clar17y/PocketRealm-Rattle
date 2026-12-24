@@ -247,27 +247,23 @@ pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
     }
-    let cost = if id > LEGACY_MAX { upkeep::cost(item.kind, item.current == 0) }
-        else { kit::repair_cost(item.kind, item.current == 0) };
+    let cost = upkeep::cost(item.kind, item.current == 0);
     let paid = camp::charge(&g.hero, now, cost)?;
     let seed = wilds::next(g.field.seed);
-    let maximum = if id > LEGACY_MAX {
+    let maximum = upkeep::repair(item.maximum, item.rarity, seed);
+    if id > LEGACY_MAX {
         let i = g.rack.position(id)?;
-        let maximum = upkeep::repair(item.maximum, item.rarity, seed);
         if maximum == 0 {
             g.rack.items.remove(i);
         } else {
             g.rack.items[i].maximum = maximum;
             g.rack.items[i].current = maximum * 100;
         }
-        maximum
     } else {
-        let maximum = kit::repaired(item.maximum, item.rarity, seed);
         let q = g.gear.get_or_insert_with(empty);
         q.record(Condition { id, current: maximum * 100, maximum });
         if maximum == 0 && item.worn { q.slots[slot(id)] = 0; }
-        maximum
-    };
+    }
     if maximum == 0 { g.bag.unstore(id); }
     g.hero = paid.player;
     g.field.seed = seed;
@@ -295,8 +291,7 @@ pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
         let item = lookup(g, id)?;
         if item.worn { return Err("ITEM_EQUIPPED"); }
         if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }
-        if id > LEGACY_MAX { upkeep::price(item.kind, item.rarity, item.current, item.maximum) }
-        else { kit::price(item.kind, item.rarity, item.current, item.maximum) }
+        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
     };
     if earned == 0 { return Err("NOT_SELLABLE"); }
     if g.field.gold > 2_147_483_647 - earned { return Err("GOLD_LIMIT"); }
