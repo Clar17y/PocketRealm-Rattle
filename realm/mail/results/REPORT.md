@@ -47,7 +47,7 @@ The native contracts check admission order, the 25-gold debit, revision incremen
 
 The final game build took 664.74 seconds and reached 6,932,756 KiB. All 673 tests across 49 targets passed, including 229 application tests. The 2,682,344-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 809 inputs and the records of the [service](mail_replay.json), [recovery](mail_restart.json), [stress](mail_stress.json) and [earlier path](arrival_compare.json) checks.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 42 parts and ran up to 4 at once. They finished in 1,865.79 seconds. Added together, the parts ran for 5,537.19 seconds. The largest process reached 1,603,892 KiB. Together they rejected all 346 deliberate faults across the native game and completed the historical replays with the same executable.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 42 parts and ran up to 3 at once. They finished in 1,865.79 seconds. Added together, the parts ran for 5,537.19 seconds. The largest process reached 1,603,892 KiB. Together they rejected all 346 deliberate faults across the native game and completed the historical replays with the same executable.
 
 Both timing runs completed. The last step of their script then failed because our private copy lacked an earlier release's [build record](../../tokens/results/build.json), which the table reader needs. We added that file from the same commit and computed the table from the saved samples. The executable and the samples did not change.
 
