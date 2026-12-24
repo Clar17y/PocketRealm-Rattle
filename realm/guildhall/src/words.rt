@@ -1,0 +1,80 @@
+//! The original's names and log sentences.
+
+use super::*;
+
+pub fn upgrade(kind: u32) -> &'static str {
+    match kind {
+        0 => "XP Boost", 1 => "Gathering Yield", 2 => "Crafting Fortune", 3 => "Warrior's Might", _ => "Iron Skin",
+    }
+}
+
+pub fn contract(kind: u32) -> &'static str {
+    match kind {
+        0 => "Mob Slayer", 1 => "Family Hunter", 2 => "Boss Challenger", 3 => "Master Crafter",
+        4 => "Rare Artisan", 5 => "Resource Gatherer", 6 => "Pathfinder", _ => "Arena Champion",
+    }
+}
+
+/// The original sorts contracts by these keys and names them after a reroll.
+pub fn contract_key(kind: u32) -> &'static str {
+    match kind {
+        0 => "kill_count", 1 => "kill_family", 2 => "boss_rounds", 3 => "craft_items",
+        4 => "craft_rare", 5 => "gather_actions", 6 => "exploration_turns", _ => "pvp_wins",
+    }
+}
+
+pub fn project(key: u32) -> &'static str {
+    match key {
+        0 => "Guild Forge", 1 => "War Room", 2 => "Scout Network", 3 => "Advanced Forge", 4 => "Barracks",
+        5 => "Cartographer's Lodge", 6 => "Apothecary", 7 => "Master Workshop", 8 => "Raid Hall",
+        _ => "Explorer's Guild",
+    }
+}
+
+pub fn material(kind: u32) -> &'static str {
+    match kind {
+        0 => "ore", 1 => "ingot", 2 => "log", 3 => "plank", 4 => "herb", 5 => "leather", _ => "cloth",
+    }
+}
+
+pub fn path(path: u32) -> &'static str {
+    match path { 1 => "Warfare", 2 => "Industry", 3 => "Discovery", _ => "None" }
+}
+
+fn path_key(path: u32) -> &'static str {
+    match path { 1 => "warfare", 2 => "industry", _ => "discovery" }
+}
+
+pub fn mode(mode: u32) -> &'static str {
+    match mode { guilds::OPEN => "open", guilds::REQUEST => "request_to_join", _ => "closed" }
+}
+
+/// One log line as the original words it. `who` is the name of its player.
+/// None for lines of guild expeditions.
+pub fn sentence(line: &Line, who: &str) -> Option<String> {
+    let [a, b, c, d] = line.facts;
+    Some(match line.kind {
+        CREATED => format!("{who} created the guild"),
+        JOINED => format!("{who} joined the guild"),
+        ASKED => format!("{who} requested to join"),
+        ACCEPTED => format!("{who} was accepted into the guild"),
+        DECLINED => format!("{who}'s join request was declined"),
+        LEFT => format!("{who} left the guild"),
+        REMOVED => format!("{who} was kicked"),
+        PROMOTED => format!("{who} promoted to officer"),
+        DEMOTED => format!("{who} demoted to member"),
+        HANDED => format!("Leadership transferred to {who}"),
+        SETTLED => format!("Settings updated: recruitment → {}, min level → {b}, tax rate → {c}%, description updated",
+            mode(a)),
+        LEVEL => format!("Guild reached level {a}"),
+        BOUGHT => format!("{} (Tier {b}) activated for 2h", upgrade(a)),
+        DRAWN => format!("{a} weekly contracts generated"),
+        FINISHED => format!("Contract \"{}\" completed! +{b} Guild XP, +{c} treasury turns, +{d} renown", contract(a)),
+        REROLLED => format!("Contract rerolled from {} to {}", contract_key(a), contract_key(b)),
+        STARTED => format!("{} project started", project(a)),
+        BUILT => format!("{} project completed!", project(a)),
+        CHOSEN => format!("{} specialization selected", path(a)),
+        CHANGED => format!("Specialization changed from {} to {} (cost: 500,000 turns)", path_key(a), path(b)),
+        _ => return None,
+    })
+}

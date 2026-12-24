@@ -302,7 +302,7 @@ pub fn harvest(guild: F, scroll: u32) -> F
 // 6 exploration_turns, 7 pvp_wins
 
 /// A drawn contract. The caller adds the week and the count.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Offer {
     pub kind: u32,
     pub target: u32,

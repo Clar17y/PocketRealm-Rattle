@@ -1,0 +1,103 @@
+//! How the shared state survives in several files. The guild file stores the
+//! state up to one serial. Later acts wait in the save of the character that
+//! paid or earned them, until the next guild decision stores them too.
+
+use super::{Act, Hall};
+
+/// Entries a save may carry. The guild file is written before one more.
+pub const ENTRIES: usize = 32;
+
+/// An act with its place in the order of the whole group.
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Entry {
+    pub serial: u32,
+    pub at: u64,
+    pub act: Act,
+}
+
+/// The guild part of one member's save.
+#[derive(Clone, Default, PartialEq, Debug, Drop)]
+pub struct Journal {
+    /// The newest revision of the guild file that this save knows.
+    pub seen: u32,
+    /// The last entry that was dropped, because the guild file has it.
+    pub dropped: u32,
+    /// By rising serial.
+    pub entries: Vec<Entry>,
+}
+
+/// The guild file.
+#[derive(Clone, PartialEq, Debug, Drop)]
+pub struct Stored {
+    /// Counts the writes.
+    pub revision: u32,
+    /// Every entry up to this serial is part of the state.
+    pub through: u32,
+    /// The last such entry of each member, P01 first, or zero.
+    pub marks: Vec<u32>,
+    pub hall: Hall,
+}
+
+impl Journal {
+    /// The last entry of this save that the guild file must contain.
+    fn mark(&self, through: u32) -> u32 {
+        self.entries.iter().filter(|e| e.serial <= through).map(|e| e.serial).last().unwrap_or(self.dropped)
+    }
+
+    fn ordered(&self) -> bool {
+        let mut last = self.dropped;
+        self.entries.iter().all(|e| { let after = last < e.serial; last = e.serial; after })
+    }
+
+    /// This save after one more act. Entries that the guild file has go away.
+    pub fn with(&self, stored: &Stored, entry: Option<Entry>) -> Journal {
+        let mut next = Journal {
+            seen: stored.revision,
+            dropped: self.mark(stored.through),
+            entries: self.entries.iter().filter(|e| stored.through < e.serial).cloned().collect(),
+        };
+        if let Some(entry) = entry { next.entries.push(entry); }
+        next
+    }
+
+    /// Whether one more entry fits without writing the guild file first.
+    pub fn open(&self, stored: &Stored) -> bool {
+        self.entries.iter().filter(|e| stored.through < e.serial).count() < ENTRIES
+    }
+}
+
+impl Stored {
+    /// A group that has never had a guild. Nothing is written yet.
+    pub fn new(players: u32, seed: u32) -> Stored {
+        Stored { revision: 0, through: 0, marks: (0..players).map(|_| 0).collect(), hall: Hall::new(players, seed) }
+    }
+
+    /// The present state and its last serial: the stored state and every later
+    /// entry, each exactly once and in order. None if the files disagree.
+    pub fn present(&self, journals: &[&Journal]) -> Option<(Hall, u32)> {
+        if journals.len() != self.marks.len() { return None; }
+        let mut waiting: Vec<(u32, &Entry)> = Vec::new();
+        for (player, (journal, mark)) in (1u32..).zip(journals.iter().zip(&self.marks)) {
+            // Neither file may be older than the other one knows.
+            if journal.seen > self.revision || journal.dropped > self.through || !journal.ordered()
+                || journal.mark(self.through) != *mark { return None; }
+            waiting.extend(journal.entries.iter().filter(|e| self.through < e.serial).map(|e| (player, e)));
+        }
+        waiting.sort_by_key(|(_, e)| e.serial);
+        let mut hall = self.hall.clone();
+        let mut last = self.through;
+        for (player, entry) in waiting {
+            if entry.serial != last.checked_add(1)? { return None; }
+            if hall.verdict(player, super::PASSED, entry.at, &entry.act) != 0 { return None; }
+            hall.apply(player, entry.at, &entry.act);
+            last = entry.serial;
+        }
+        Some((hall, last))
+    }
+
+    /// The next guild file, after a decision or to make room in a save.
+    pub fn next(&self, journals: &[&Journal], hall: Hall, last: u32) -> Option<Stored> {
+        let marks = journals.iter().map(|j| j.mark(last)).collect();
+        Some(Stored { revision: self.revision.checked_add(1)?, through: last, marks, hall })
+    }
+}
