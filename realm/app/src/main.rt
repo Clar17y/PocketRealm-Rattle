@@ -8,6 +8,14 @@ mod badge_page;
 mod honors;
 mod attribute_awards;
 mod boss_log;
+mod boss_page { // STUB until the screens are written.
+    use crate::{boss_store::State, circle::Circle, state::{Game, Outcome}};
+    pub fn render(_: &Circle, _: &State, _: u32, _: &Game, path: &str, _: u64, notice: Option<&str>, _: bool) -> Outcome<String> {
+        Ok(format!("{} {}", path, notice.unwrap_or("")))
+    }
+}
+mod boss_store;
+mod bosses;
 mod deliveries;
 mod friend_page;
 mod party;
@@ -16,6 +24,7 @@ mod post_store;
 mod post_page;
 mod rankings;
 mod rank_page;
+mod reader;
 mod session;
 mod origin;
 mod study;
@@ -59,8 +68,9 @@ use localsave::Store;
 use state::{Action, Game, Outcome};
 use std::env;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::OwnedFd;
 use std::time::Duration;
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -79,12 +89,42 @@ struct Server {
     clock: Option<u64>,
 }
 
+/// A submitted form with its result and page. Nothing is written yet.
+struct Plan {
+    next: Game,
+    bytes: Vec<u8>,
+    page: String,
+    // A repair of nothing is shown and not saved.
+    unchanged: bool,
+    // The offer and tier of a journey on which a shared boss could appear.
+    scouted: Option<(u32, u32)>,
+}
+
+impl Plan {
+    fn keep(self, game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>) -> Outcome<String> {
+        if self.unchanged { return Ok(self.page); }
+        if let Some((key, previous)) = snapshot {
+            if !characters::commit(save, key, Some(previous), &self.bytes)? {
+                return Err("STALE_FORM");
+            }
+        } else if !save.commit(Some(&game.encode()), &self.bytes)? { return Err("SAVE_CONFLICT"); }
+        *game = self.next;
+        Ok(self.page)
+    }
+}
+
 impl Server {
-    fn submit(game: &mut Game, save: &Store, snapshot: Option<(&str, &[u8])>,
-        path: &str, form: &str, time: u64) -> Outcome<String> {
+    /// The mark is only for a party. See [`Action::Scout`].
+    fn plan(game: &Game, path: &str, form: &str, time: u64, mark: Option<u32>) -> Outcome<Plan> {
         let name = game.origin.as_ref().map(|o| o.name.as_str());
-        if name.is_some() != snapshot.is_some() { return Err("INVALID_STATE"); }
-        let (version, action) = api::form(path, characters::submitted(name, form)?)?;
+        let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
+        let mut scouted = None;
+        if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
+            if world::zone(game) >= 2 {
+                scouted = Some((*offer, *tier));
+                action = Action::Scout(*offer, *tier, mark);
+            }
+        }
         let target = match &action {
             Action::Talent(index) => page::talent_path(*index),
             Action::Respec => "/talents",
@@ -97,7 +137,7 @@ impl Server {
             Action::WorldSell(..) => "/inventory",
             Action::Room(_) | Action::WorldRoom(_) => "/room-log",
             Action::Abandon(_) => "/sites",
-            Action::Explore(_, _) => "/journey",
+            Action::Explore(..) | Action::Scout(..) => "/journey",
             Action::Fight(_) => "/encounter",
             Action::Train(_, _, _) => "/log",
             Action::Rest(_, _) => "/rest",
@@ -137,15 +177,8 @@ impl Server {
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
         let view = page::render(&next, target, time, Some(receipt))?;
-        let body = characters::scoped(honors::notify(game, &next, view), name);
-        if unchanged { return Ok(body); }
-        if let Some((key, previous)) = snapshot {
-            if !characters::commit(save, key, Some(previous), &bytes)? {
-                return Err("STALE_FORM");
-            }
-        } else if !save.commit(Some(&game.encode()), &bytes)? { return Err("SAVE_CONFLICT"); }
-        *game = next;
-        Ok(body)
+        let page = characters::scoped(honors::notify(game, &next, view), name);
+        Ok(Plan { next, bytes, page, unchanged, scouted })
     }
 
     fn game_path(path: &str) -> bool {
@@ -154,7 +187,12 @@ impl Server {
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
         path: &str, form: Option<&str>, time: u64) -> Outcome<String> {
-        if let Some(fields) = form { return Self::submit(game, save, prior, path, fields, time); }
+        let Some(fields) = form else { return Self::read(game, path, time) };
+        if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
+        Self::plan(game, path, fields, time, None)?.keep(game, save, prior)
+    }
+
+    fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
         page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
@@ -172,7 +210,7 @@ impl Server {
             "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
             "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
-            "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
+            "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
             "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
             "ALREADY_TRACKING" | "NO_REWARD" => 400,
@@ -214,10 +252,6 @@ impl Server {
     }
 
     fn serve(&mut self, stream: &mut TcpStream, port: u16) -> Outcome<()> {
-        let limit = Some(Duration::from_secs(3));
-        if stream.set_read_timeout(limit).is_err() || stream.set_write_timeout(limit).is_err() {
-            return Ok(());
-        }
         let game = match &mut self.mode {
             Mode::Solo(game) => game,
             Mode::Shared(party) => return party.serve(&self.save, &self.assets, self.clock, stream, port),
@@ -294,10 +328,22 @@ fn run() -> Outcome<()> {
     let mut server = Server { mode, save, assets, clock:fixed };
     println!("http://127.0.0.1:{}/", bound);
     io::stdout().flush().map_err(|_| "CANNOT_PRINT_ADDRESS")?;
-    if let Mode::Shared(party) = &server.mode { party.announce()?; }
+    if let Mode::Shared(party) = &server.mode {
+        party.announce()?;
+        // Without requests the party still looks at the clock every second.
+        // The timeout belongs to the socket, so it stays when this copy closes.
+        listener.try_clone().and_then(|copy| TcpStream::from(OwnedFd::from(copy)).set_read_timeout(Some(Duration::from_secs(1))))
+            .map_err(|_| "ACCEPT_FAILED")?;
+    }
     loop {
-        let (mut stream, _) = listener.accept().map_err(|_| "ACCEPT_FAILED")?;
-        server.serve(&mut stream, bound)?;
+        let accepted = listener.accept();
+        // Shared work waits for nobody's request, and no request can hold it up.
+        if let Mode::Shared(party) = &mut server.mode { party.jobs(&server.save, state::now(fixed)?)?; }
+        match accepted {
+            Ok((mut stream, _)) => server.serve(&mut stream, bound)?,
+            Err(e) if shared && e.kind() == ErrorKind::WouldBlock => {}
+            Err(_) => return Err("ACCEPT_FAILED"),
+        }
     }
 }
 

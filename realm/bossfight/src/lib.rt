@@ -224,8 +224,9 @@ pub fn fighter(
     })
 }
 
-// A pool can start above a lowered maximum. Recovery brings it back down.
-fn admitted(now: &Carried) -> bool {
+/// The positions that a round accepts. A pool can start above a lowered
+/// maximum. Recovery brings it back down.
+pub fn admitted(now: &Carried) -> bool {
     let limit = fp(1000);
     now.hp <= 1028 && now.turn > 0 && now.turn < u32::MAX
         && fp(0) <= now.stamina && now.stamina <= limit

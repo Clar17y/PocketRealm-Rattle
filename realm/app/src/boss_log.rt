@@ -174,14 +174,14 @@ fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outc
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::state::{Action, Receipt};
     use crate::world;
 
     const NOW: u64 = 1_700_000_000_000;
 
-    fn act(g: &Game, action: Action, at: u64) -> Game {
+    pub fn act(g: &Game, action: Action, at: u64) -> Game {
         let next = g.change(g.version, action, at).unwrap().0;
         let bytes = next.encode();
         assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
@@ -189,11 +189,11 @@ mod tests {
     }
 
     // The combat training is supplied. The walk to Deep Forest is played.
-    fn hunter() -> (Game, u64) {
-        let mut g = act(&Game::create(NOW, "Hazel").unwrap(), Action::Gather(0, 30), NOW);
-        g.hunt.as_mut().unwrap().melee = field::Skill { xp:progression::threshold(20), window:0, reset_at:NOW, points:19 };
+    pub fn hunter(name: &str, born: u64) -> (Game, u64) {
+        let mut g = act(&Game::create(born, name).unwrap(), Action::Gather(0, 30), born);
+        g.hunt.as_mut().unwrap().melee = field::Skill { xp:progression::threshold(20), window:0, reset_at:born, points:19 };
         g.hero.melee = 20;
-        let mut at = NOW;
+        let mut at = born;
         for _ in 0..400 {
             at += 3_600_000;
             let here = world::position(&g);
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_place_costs_two_hundred_turns_and_is_paid_once() {
-        let (g, at) = hunter();
+        let (g, at) = hunter("Hazel", NOW);
         assert!(!g.encode().starts_with(b"PR28 "));
         let (next, note) = boss(&g, 2, Effect::Join, at);
         assert_eq!((note, next.version), (Note::Joined, g.version + 1));
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn a_wipe_leaves_everyone_where_they_fell() {
-        let (mut g, at) = hunter();
+        let (mut g, at) = hunter("Hazel", NOW);
         g.field.gold = 1000;
         g = act(&g, Action::Track, at);
         let paid = boss(&g, 2, Effect::Join, at).0;
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_win_pays_every_part_and_unlocks_its_goals() {
-        let (g, at) = hunter();
+        let (g, at) = hunter("Hazel", NOW);
         let g = act(&g, Action::Track, at);
         let mut paid = boss(&g, 2, Effect::Join, at).0;
         let skill = &mut paid.hunt.as_mut().unwrap().melee;
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn a_damaged_record_is_refused() {
-        let (g, at) = hunter();
+        let (g, at) = hunter("Hazel", NOW);
         let g = boss(&g, 2, Effect::Join, at).0;
         let prize = Prize { items:Vec::new(), trophies:4, xp:250, recipe:17 };
         let g = boss(&g, 3, Effect::Win(BOSSES[0], prize), at).0;
