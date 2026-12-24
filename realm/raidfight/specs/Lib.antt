@@ -60,8 +60,8 @@ blow b word =
     let raw = W.roll b.0 b.1 word in
     let base = T.scale raw b.2 (W.fp 1) in
     let hit = soften (cond b.3 (min 4294967295 (base * 3)) base) b.4 in
-    let open = cond b.5 (T.scale hit 150 (W.fp 1)) hit in
-    (raw, cond b.6 (W.guarded open) open)
+    let bare = cond b.5 (T.scale hit 150 (W.fp 1)) hit in
+    (raw, cond b.6 (W.guarded bare) bare)
 
 -- Enfeeble takes 35 percent for each copy, one after the other.
 abbrev pub vigour : ℕ → Float

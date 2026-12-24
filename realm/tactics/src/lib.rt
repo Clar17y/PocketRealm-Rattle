@@ -13,7 +13,7 @@ mod data;
 #[cfg(test)]
 mod tests;
 
-pub use data::{effect, rule};
+pub use data::{effect, potion as draught, rule};
 
 type F = MaybeNan<f64>;
 const DEFEND: u32 = 3;
