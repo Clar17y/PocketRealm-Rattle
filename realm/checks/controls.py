@@ -316,6 +316,39 @@ WORLD_CONTROLS = {
         "late-delivery": ("active", "issued_at <= at", "issued_at < at", "exact"),
         "undated-delivery": ("active", "issued_at != 0 && ", "", "exact"),
     }),
+    "raids": (("launch", "treasury < cost(tier) as u64", "cost(tier) as u64 > treasury"), {
+        "launch-as-member": ("launch", "    if !officer { return 3; }\n", "",
+                             "returns-then-active-clause-order returns-then-now-until-clause-order returns-then-saturating_sub-last-clause-order "
+                             "returns-then-treasury-cost-clause-order order"),
+        "launch-during-pause": ("launch", "now.saturating_sub(PAUSE) < last", "now.saturating_sub(PAUSE) <= last",
+                                "returns-then-saturating_sub-last-clause-order"),
+        "launch-on-credit": ("launch", "treasury < cost(tier) as u64", "treasury == 0", "order paid"),
+        "ignore-level": ("signup", "level < least_level(tier)", "level < 10",
+                         "returns-then-signed-clause-order returns-then-recovering-clause-order order"),
+        "sign-up-twice": ("signup", "    if signed { return 13; }\n", "", "returns-then-recovering-clause-order order"),
+        "refuse-exact-turns": ("signup", "turns < TURNS as u64", "turns <= TURNS as u64", "order"),
+        "start-only-in-fives": ("start", "count == 0", "count < 5", "order"),
+        "instant-mid-room": ("command", "what == 1 && round != 0", "what == 1 && round > 1", "returns-then-status-eq2-clause-order"),
+        "keep-recruiting": ("command", "what == 2 && status == RECRUITING", "what == 3 && status == RECRUITING", "order"),
+        "target-the-fallen": ("target", "none || living", "none || !living", "order"),
+        "heal-the-fallen": ("patient", "{ 0 } else { 26 }", "{ 0 } else { 0 }", "order"),
+        "lock-recruits": ("engaged", "status == RUNNING", "status <= RUNNING", "exact"),
+        "wait-past-deadline": ("due", "at <= now", "at < now", "exact"),
+        "hurry-mini-boss": ("interval", "kind == 2 || kind == 4", "kind == 4", "exact"),
+        "start-with-four": ("window", "count < 5", "count < 4", "exact"),
+        "skip-final-room": ("cleared", "next: now + 300_000", "next: now", "exact"),
+        "fourth-attempt": ("wiped", "wipes + 1 < 3", "wipes + 1 < 4", "exact"),
+        "rest-without-gain": ("rest", "portion(cap, percent) as u64", "0u64", "exact"),
+        "double-second-tier": ("tokens", "tier == 2 { 2 }", "tier == 2 { 3 }", "exact"),
+        "forget-first-room": ("completion", "tokens(*kind, tier) + completion(rest, tier)", "completion(rest, tier)", "exact"),
+        "instant-half": ("bonus", "tokens / 4", "tokens / 2", "exact"),
+        "cheap-chest": ("price", "{ 120 }", "{ 100 }", "exact"),
+        "shop-anywhere": ("purchase", "    if !town { return 29; }\n", "", "returns-then-used-capacity-clause-order order"),
+        "overfill-pack": ("purchase", "used >= capacity", "used > capacity", "order"),
+        "lose-last-theme": ("theme", "index(3,", "index(2,", "exact"),
+        "repeat-draws": ("fill", "fill(word, rest)", "fill(seed, rest)", "exact last"),
+        "always-first-tier": ("generate", "rooms::generate(tier - 1,", "rooms::generate(0,", "exact"),
+    }),
     "standings": (("ahead", "a.1 > b.1", "b.1 < a.1"), {
         "ignore-skill-level": ("total", "(*level as u64) + total(rest)", "total(rest)", "exact"),
         "rank-xp-as-level": ("score", "return xp as u64", "return level as u64", "returns-then-metric-eq1-clause-experience"),
@@ -629,7 +662,9 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
+                          "forget-first-room", "repeat-draws", "double-second-tier", "rest-without-gain", "cheap-chest",
+                          "always-first-tier", "lose-last-theme"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)

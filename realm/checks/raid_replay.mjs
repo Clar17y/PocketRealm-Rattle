@@ -8,7 +8,7 @@ import {revision} from '../../inventory/pinned.mjs';
 import {fixture, next, source_sha256} from './raid-reference.mjs';
 
 const NOW = 1_800_000_000_000, PAUSE = 64_800_000, WEEK = 604_800_000;
-const ID = '00000000-0000-4000-8000-000000000001', MISSING = '00000000-0000-4000-8000-000000000002';
+const ID = '00000000-0000-4000-8000-000000000001';
 const ME = 'p-1', HOME = 'guild-a', AWAY = 'guild-b';
 const STATES = ['','recruiting','in_progress','completed','failed'];
 const KINDS = ['trash','elite','mini_boss','event','final_boss'];
