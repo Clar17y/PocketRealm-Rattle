@@ -84,12 +84,15 @@ From guild level 10 the leader chooses Warfare, Industry or Discovery for free. 
 
 ## One decision, one file
 
-Each campaign keeps its own file. One more file holds all guilds of the group: seats, requests, treasuries, logs. A hunt changes both the hunter and the guild, yet every action replaces exactly one file. No second write can be missing after an interruption, and nothing can be paid or charged twice.
+Each campaign keeps its own file. One more file holds all guilds of the group: seats, requests, treasuries, logs. A hunt changes both the hunter and the guild, yet an action of one member replaces exactly one file. No second write can be missing after an interruption, and nothing can be paid or charged twice.
 
 - What spends only guild property replaces the guild file: join, request, answer, leave, remove, roles, settings, disband, upgrades, the weekly draw, starting a project, funding from the treasury and specialization.
 - What spends or earns something of the character replaces only that campaign: founding, taxed actions, victories, crafts, gathering, contributions and the reroll. The same commit adds a short entry with what the guild receives, its time and the next serial number of the group.
 - The present guild is the guild file plus all entries with a higher serial, applied in serial order by the same verified function. The game keeps it in memory and rebuilds it at start. Every page, check and bonus reads this present state.
 - The next guild decision stores this state and the last serial it contains. A campaign drops stored entries with its next own commit. Only when a campaign holds 32 entries that are not stored yet, the guild file is written once before the action. This changes nothing visible.
+- A world boss round changes several campaigns and the boss file in one recoverable decision of its own. Each guild that took part receives its entry in the campaign of one of its participants. The decision keeps the serial numbers, so that finishing it after an interruption adds every entry once. The guild file is not written then. Guild expeditions follow the same rule.
+
+The guild file never waits for a second write. The whole group folder holds at most one unfinished decision, and a start that finds two refuses.
 
 Bonuses use the guild before the action. Inside one action the tax comes first, then victories, crafts and gathering, then explored turns. The guild file remembers the last serial of each member, and each campaign remembers the newest guild file it saw. At start all serials above the stored one must be distinct and without a gap, each entry must apply, and no file may be older than another one knows. Otherwise the game refuses to start and changes nothing. An older file that no other file contradicts cannot be recognized.
 
