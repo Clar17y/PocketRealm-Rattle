@@ -2,7 +2,7 @@
 
 [Build and launch the game](../README.md#build-and-launch) · [Results and measurements](results/REPORT.md) · [Seven recipes](CONTRACT.md) · [Native logic](src/lib.rt)
 
-This guide covers the first seven workshop recipes. The [expanded catalogue](../artisan/README.md) includes Tanning, Weaving and all fourteen potions. The workshop is part of the existing Rattle application. It shares one turn bank, inventory and save with the [Forest Edge journey](../field/README.md).
+This guide covers the first seven workshop recipes. The [expanded catalogue](../artisan/README.md) includes Tanning, Weaving and all fourteen potions. You can use three Copper Ingots to [make a Copper Helm](../smith/README.md). The workshop is part of the existing Rattle application. It shares one turn bank, inventory and save with the [Forest Edge journey](../field/README.md).
 
 ## Try it
 
