@@ -1,0 +1,126 @@
+#![dialect(Rust)]
+
+use super::{deadline, due, health, outcome, registration, remaining, renew, rescaled, scheduled, trophies};
+
+#[test]
+fn round_clock() {
+    let at = deadline(1_700_000_000_000, true);
+    assert_eq!(at, 1_700_000_900_000);
+    assert!(!due(true, at, at - 1));
+    assert!(due(true, at, at));
+    assert!(due(true, at, at + 1));
+    assert!(!due(false, at, at));
+    assert!(!due(false, at, u64::MAX));
+    assert_eq!(deadline(at + 1, false), 1_700_001_200_001);
+    assert_eq!(deadline(u64::MAX - 900_000, true), u64::MAX);
+    assert_eq!(deadline(u64::MAX - 300_000, false), u64::MAX);
+}
+
+#[test]
+fn attempt_expires_at_twelve_hours_but_start_still_blocks() {
+    assert!(!scheduled(false, 43_199_999, false, 0));
+    assert!(scheduled(false, 43_200_000, false, 0));
+    assert!(!scheduled(false, 43_199_999, true, u64::MAX));
+    assert!(!scheduled(false, u64::MAX, true, 43_199_999));
+    assert!(!scheduled(false, 43_200_001, true, 43_200_000));
+    assert!(scheduled(false, 43_200_000, true, 43_200_001));
+    for present in [false, true] {
+        assert!(!scheduled(true, u64::MAX, present, u64::MAX));
+    }
+}
+
+#[test]
+fn manual_disposition_and_balance() {
+    for (turns, expected) in [
+        (0, (5, 0)), (199, (5, 199)), (200, (0, 0)), (201, (0, 1)),
+        (u32::MAX, (0, 4_294_967_095)),
+    ] {
+        let code = registration(true, false, false, false, turns);
+        assert_eq!((code, remaining(code, turns)), expected);
+        for (zone, recovering, ended, existing, status) in [
+            (false, true, true, true, 2),
+            (false, false, false, false, 2),
+            (true, true, true, true, 3),
+            (true, true, false, false, 3),
+            (true, false, true, true, 4),
+            (true, false, true, false, 4),
+            (true, false, false, true, 1),
+        ] {
+            let code = registration(zone, recovering, ended, existing, turns);
+            assert_eq!((code, remaining(code, turns)), (status, turns));
+        }
+    }
+    assert_eq!(remaining(0, 199), 0);
+    assert_eq!(remaining(u32::MAX, 201), 201);
+}
+
+#[test]
+fn only_living_opted_in_members_pay_for_continuation() {
+    for (turns, expected) in [
+        (0, (false, 0)), (199, (false, 199)), (200, (true, 0)), (201, (true, 1)),
+        (u32::MAX, (true, 4_294_967_095)),
+    ] {
+        let accepted = renew(true, true, true, turns);
+        let left = if accepted { remaining(0, turns) } else { turns };
+        assert_eq!((accepted, left), expected);
+        assert!(!renew(true, false, true, turns));
+        assert!(!renew(true, true, false, turns));
+        assert!(!renew(false, true, true, turns));
+    }
+}
+
+#[test]
+fn round_disposition_controls_renewal_and_trophies() {
+    for (defeated, wiped, status) in [
+        (false, false, 1), (false, true, 2), (true, false, 3), (true, true, 2),
+    ] {
+        assert_eq!(outcome(0, defeated, wiped), 0);
+        assert_eq!(outcome(1, defeated, wiped), status);
+        assert_eq!(outcome(8, defeated, wiped), status);
+        let end = outcome(64, defeated, wiped);
+        assert_eq!(end, status);
+        assert_eq!(renew(end == 1, true, true, 200), status == 1);
+        let won = end == 3;
+        assert_eq!(trophies(won, true, 0), if status == 3 { 2 } else { 0 });
+        assert_eq!(trophies(won, true, 1), if status == 3 { 3 } else { 0 });
+        assert_eq!(trophies(won, true, 2), if status == 3 { 4 } else { 0 });
+        assert_eq!(trophies(won, false, 0), 0);
+        assert_eq!(trophies(won, false, 2), 0);
+    }
+}
+
+#[test]
+fn scaled_maximum_clamps_both_tier_extremes() {
+    for (tier, single, eight, full) in [
+        (0, 150, 1200, 9600), (1, 150, 1200, 9600), (2, 300, 2400, 19200),
+        (3, 600, 4800, 38400), (4, 1000, 8000, 64000), (5, 1500, 12000, 96000),
+        (u32::MAX, 1500, 12000, 96000),
+    ] {
+        assert_eq!(health(tier, 1), single);
+        assert_eq!(health(tier, 8), eight);
+        assert_eq!(health(tier, 64), full);
+    }
+}
+
+#[test]
+fn rescaling_keeps_the_share_and_can_round_a_boss_down_to_zero() {
+    for (hp, cap, scaled, expected) in [
+        (650, 650, 300, 300), (325, 650, 1200, 600), (1400, 1400, 38_400, 38_400),
+        (1, 1400, 38_400, 27), (0, 600, 38_400, 0), (0, 0, 600, 600),
+        // Four players left one health. A single player finds the boss beaten.
+        (1, 2400, 600, 0), (2, 2400, 600, 1),
+        // Exactly 27.5 and 61.5, but the quotient has already rounded down.
+        (55, 300, 150, 27), (574, 1400, 150, 61), (165, 300, 150, 83),
+    ] {
+        assert_eq!(rescaled(hp, cap, scaled), expected);
+    }
+    for cap in [650, 1400, 2400, 96_000] {
+        let mut before = 0;
+        for hp in 0..cap + 1 {
+            let now = rescaled(hp, cap, 600);
+            assert!(before <= now && now <= 600);
+            before = now;
+        }
+        assert_eq!(before, 600);
+    }
+}
