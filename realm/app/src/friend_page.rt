@@ -55,10 +55,6 @@ fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<C
     Ok(entries)
 }
 
-fn friend_count(group: &Circle, player: u32) -> u32 {
-    group.rows.iter().filter(|r| r.kind == ACCEPTED && (r.from == player || r.to == player)).count() as u32
-}
-
 fn confirm_block(out: &mut String, rev: u32, player: u32, name: &str) {
     let _ = write!(out, r#"<details class="abandon"><summary aria-label="Block {}">Block</summary>
 <p>Block {}? This ends any friendship or request and prevents new requests in either direction.
@@ -79,7 +75,7 @@ fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
             out.push_str("</details>");
         }
         List::Incoming => {
-            if friends::capacity(mine, friend_count(group, c.player)) == 0 {
+            if friends::capacity(mine, friends::counts(&group.rows, c.player).1) == 0 {
                 gear_form(out, rev, "/play/friend-accept", "target", c.relation, "Accept");
             } else {
                 out.push_str("<p>Can’t accept while a friends list is full.</p>");
@@ -96,7 +92,7 @@ fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
 }
 
 fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
-    entries: &[Contact<'_>], player: u32) -> Outcome<()> {
+    entries: &[Contact<'_>], player: u32, counts: (u32, u32)) -> Outcome<()> {
     if player == 0 || !friends::visible(&group.rows, actor, player) {
         out.push_str("<p>No matching player.</p>");
         return Ok(());
@@ -113,8 +109,7 @@ fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
         };
         let _ = write!(out, r##"<a href="#relation-{}">{} ↓</a>"##, c.relation, state);
     } else if group.revision < u32::MAX {
-        let pending = entries.iter().filter(|c| c.list == List::Outgoing).count() as u32;
-        match friends::admission(0, pending, friend_count(group, actor), friend_count(group, player)) {
+        match friends::admission(0, counts.0, counts.1, friends::counts(&group.rows, player).1) {
             0 => gear_form(out, group.revision, "/play/friend-send", "target", player, "Send request"),
             6 => out.push_str("<p>You have 20 outgoing requests. Cancel one to send another.</p>"),
             _ => out.push_str("<p>Can’t send a request while a friends list is full.</p>"),
@@ -132,7 +127,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
         return Err("INVALID_STATE");
     }
     let entries = contacts(group, actor, online)?;
-    let mine = friend_count(group, actor);
+    let (pending, mine) = friends::counts(&group.rows, actor);
     let mut out = page::start("Friends", "/friends");
     let _ = write!(out, r#"<div class="friends-page">
 <div class="row tools"><h1>Friends</h1><span>Social revision {}</span><a href="/">Back to game</a></div>"#, group.revision);
@@ -148,7 +143,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
 maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
-    if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player)?; }
+    if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");
 
     let lists = [

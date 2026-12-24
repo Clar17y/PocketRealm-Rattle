@@ -15,6 +15,7 @@ use std::sync::Mutex;
 
 const STATE_FILE_NAME: &str = "realm.save";
 const CHARACTER_PREFIX: &str = "character-";
+const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
 pub const MAX_PAYLOAD_LEN: usize = 65_536;
 const READ_CHUNK_LEN: usize = 4_096;
@@ -42,6 +43,7 @@ pub fn valid_name(name: &str) -> bool {
 pub struct Store {
     dir_lock: File,
     dir_path: PathBuf,
+    prefix: &'static str,
     op_lock: Mutex<u64>,
 }
 
@@ -49,6 +51,16 @@ impl Store {
     /// Opens an existing private save directory and acquires an exclusive
     /// non-blocking `flock` held until the returned `Store` is dropped.
     pub fn open(directory: &str) -> Result<Store, &'static str> {
+        Self::open_for(directory, CHARACTER_PREFIX)
+    }
+
+    // Keep private campaign files out of the solo name space even if a
+    // damaged world loses its root record or an older binary opens it.
+    pub fn open_party(directory: &str) -> Result<Store, &'static str> {
+        Self::open_for(directory, MEMBER_PREFIX)
+    }
+
+    fn open_for(directory: &str, prefix: &'static str) -> Result<Store, &'static str> {
         if directory.is_empty() {
             return Err("save directory path is empty");
         }
@@ -73,7 +85,17 @@ impl Store {
             }
         }
 
+        let foreign = if prefix == MEMBER_PREFIX { CHARACTER_PREFIX } else { MEMBER_PREFIX };
+        for entry in fs::read_dir(directory).map_err(|_| "failed to list save directory")? {
+            let name = entry.map_err(|_| "failed to read directory entry")?.file_name();
+            if let Some(file) = name.to_str() {
+                if file.starts_with(foreign) && file.ends_with(CHARACTER_SUFFIX) {
+                    return Err("private and solo games require separate directories");
+                }
+            }
+        }
         Ok(Store {
+            prefix,
             dir_lock,
             dir_path: PathBuf::from(directory),
             op_lock: Mutex::new(0),
@@ -88,7 +110,7 @@ impl Store {
         for entry in entries {
             let entry = entry.map_err(|_| "failed to read save directory entry")?;
             let Ok(file) = entry.file_name().into_string() else { continue };
-            let Some(rest) = file.strip_prefix(CHARACTER_PREFIX) else { continue };
+            let Some(rest) = file.strip_prefix(self.prefix) else { continue };
             let Some(name) = rest.strip_suffix(CHARACTER_SUFFIX) else { continue };
             if !valid_name(name) {
                 continue;
@@ -108,7 +130,7 @@ impl Store {
         if !valid_name(name) {
             return Err("invalid character name");
         }
-        let file = format!("{}{}{}", CHARACTER_PREFIX, name, CHARACTER_SUFFIX);
+        let file = format!("{}{}{}", self.prefix, name, CHARACTER_SUFFIX);
         Ok(self.dir_path.join(&file))
     }
 
@@ -126,7 +148,7 @@ impl Store {
     fn read_snapshot(&self, name: Option<&str>) -> Result<Option<Vec<u8>>, &'static str> {
         let path = self.snapshot_path(name)?;
         let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        Self::read_locked(&path, name.is_some())
+        Self::read_locked(&path, self.requires_unique_file(name))
     }
 
     /// Atomically replaces `realm.save` with `next` if the current snapshot
@@ -160,7 +182,7 @@ impl Store {
         validate_payload(next)?;
 
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        let current = Self::read_locked(&path, name.is_some())?;
+        let current = Self::read_locked(&path, self.requires_unique_file(name))?;
 
         if !snapshots_match(&current, expected) {
             return Ok(false);
@@ -185,7 +207,11 @@ impl Store {
         Ok(true)
     }
 
-    fn read_locked(path: &Path, named: bool) -> Result<Option<Vec<u8>>, &'static str> {
+    fn requires_unique_file(&self, name: Option<&str>) -> bool {
+        name.is_some() || self.prefix == MEMBER_PREFIX
+    }
+
+    fn read_locked(path: &Path, unique: bool) -> Result<Option<Vec<u8>>, &'static str> {
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
@@ -198,8 +224,8 @@ impl Store {
         if !meta.is_file() {
             return Err("save file must be a regular file");
         }
-        // A character must never alias realm.save or another character.
-        if named && meta.nlink() != 1 {
+        // Never alias a character or shared record to another file.
+        if unique && meta.nlink() != 1 {
             return Err("character save must not have hard links");
         }
         let _ = validate_file_len(meta.len())?;
@@ -214,7 +240,7 @@ impl Store {
         if !fd_meta.is_file() {
             return Err("save file must be a regular file");
         }
-        if named && (fd_meta.nlink() != 1 || fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino()) {
+        if unique && (fd_meta.nlink() != 1 || fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino()) {
             return Err("character save identity changed");
         }
         let capacity = validate_file_len(fd_meta.len())?;
