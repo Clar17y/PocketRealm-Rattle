@@ -15,13 +15,15 @@ const CONDITIONS: [&str; 9] = [
 
 fn action_label(index: u32) -> String {
     let Some(a) = action(index) else { return String::new() };
-    let cost = match (a.stamina, a.mana) {
-        (0, 0) => "Free".to_string(),
-        (s, 0) => format!("{} stamina", s),
-        (0, m) => format!("{} mana", m),
-        (s, m) => format!("{} stamina + {} mana", s, m),
-    };
-    format!("{} · {}", escape_html(a.name), cost)
+    let mut label = escape_html(a.name);
+    label.push_str(" · ");
+    match (a.stamina, a.mana) {
+        (0, 0) => label.push_str("Free"),
+        (s, 0) => { let _ = write!(label, "{} stamina", s); }
+        (0, m) => { let _ = write!(label, "{} mana", m); }
+        (s, m) => { let _ = write!(label, "{} stamina + {} mana", s, m); }
+    }
+    label
 }
 
 fn locked(g: &Game, slot: &Slot) -> bool {
@@ -29,8 +31,19 @@ fn locked(g: &Game, slot: &Slot) -> bool {
 }
 
 // Replacement and removal revalidate every untouched step.
-fn can_change(g: &Game, slot: &Slot, locks: usize) -> bool {
-    locks == 0 || (locks == 1 && locked(g, slot))
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Locks { None, One(usize), Many }
+
+impl Locks {
+    fn inspect(g: &Game, slots: &[Slot]) -> Self {
+        let mut hits = slots.iter().enumerate().filter(|(_, slot)| locked(g, slot));
+        let Some((i, _)) = hits.next() else { return Self::None };
+        if hits.next().is_some() { Self::Many } else { Self::One(i) }
+    }
+
+    fn can_change(self, i: usize) -> bool {
+        self == Self::None || self == Self::One(i)
+    }
 }
 
 fn saved_action(out: &mut String, g: &Game, index: u32) {
@@ -109,7 +122,7 @@ fn step_tools(out: &mut String, rev: u32, id: u32, i: usize, count: usize, can_m
     out.push_str("</div>");
 }
 
-fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option<u32>, locks: usize) -> Outcome<()> {
+fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option<u32>, locks: Locks) -> Outcome<()> {
     out.push_str(r#"<ol class="rotation-steps">"#);
     // The chooser validates its whole input. Select the round here so one
     // pass over a long template stays linear. Empty means implicit starter.
@@ -117,9 +130,9 @@ fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option
         let _ = write!(out, r#"<li><span class="rotation-number">{}</span><div>"#, i+1);
         let step = if slots.is_empty() { slots } else { &slots[i..i+1] };
         choice(out, g, v, step)?;
-        if let (Some(id), Some(slot)) = (edit_id, step.first()) {
-            if can_change(g, slot, locks) {
-                step_tools(out, g.version, id, i, slots.len(), locks == 0);
+        if let Some(id) = edit_id {
+            if locks.can_change(i) {
+                step_tools(out, g.version, id, i, slots.len(), locks == Locks::None);
             }
         }
         out.push_str("</div></li>");
@@ -130,13 +143,15 @@ fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option
 
 fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     out.push_str(r#"<div class="panel rotation-active">"#);
-    if let Some(item) = g.templates.get(g.templates.active) {
+    let slots: &[Slot] = if let Some(item) = g.templates.get(g.templates.active) {
         let _ = write!(out, r#"<small>Active template</small><h2><a href="/templates/{}">{}</a></h2>"#,
             item.id, escape_html(&item.name));
+        &item.slots
     } else {
         out.push_str("<small>Starter rotation</small><h2>Light Attack</h2>");
-    }
-    preview(out, g, v, g.templates.current(), None, 0)?;
+        &[]
+    };
+    preview(out, g, v, slots, None, Locks::None)?;
     out.push_str("</div>");
     Ok(())
 }
@@ -151,22 +166,22 @@ fn option(out: &mut String, value: u32, current: u32, label: &str) {
     let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, value, selected, label);
 }
 
-fn actions(out: &mut String, g: &Game, field: &str, label: &str, current: u32) {
+fn actions(out: &mut String, entries: &[(u32, String)], field: &str, label: &str, current: u32) {
     let _ = write!(out, r#"<label>{}<select name="{}" required>"#, label, field);
-    if current != COUNT && !available(current, &g.talents) {
+    if current != COUNT && !entries.iter().any(|e| e.0 == current) {
         out.push_str(r#"<option value="" selected disabled>Choose an unlocked action</option>"#);
     }
     if field == "then" { option(out, COUNT, current, "None"); }
-    for index in 0..COUNT {
-        if available(index, &g.talents) {
-            option(out, index, current, &action_label(index));
-        }
+    for (index, text) in entries {
+        option(out, *index, current, text);
     }
     out.push_str("</select></label>");
 }
 
 fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
-    actions(out, g, "normal", "Normal action", slot.normal);
+    let entries: Vec<_> = (0..COUNT).filter(|&i| available(i, &g.talents))
+        .map(|i| (i, action_label(i))).collect();
+    actions(out, &entries, "normal", "Normal action", slot.normal);
     let open = if slot.condition == 0 { "" } else { " open" };
     let _ = write!(out, r#"<details class="rotation-condition"{}><summary>Conditional action · Optional</summary>
 <p>Choose a condition and the action to use when it matches. To remove the rule, set both to None and clear the effect name.</p>
@@ -182,7 +197,7 @@ fn slot_inputs(out: &mut String, g: &Game, slot: &Slot) {
     let _ = write!(out, r#"</select></label><label>Threshold (%)<input type="number" name="threshold" min="0" max="100" required value="{}"></label></div>
 <label>Effect name<input name="effect" value="{}" placeholder="Required for named effects"></label>"#,
         slot.threshold, escape_html(&slot.effect));
-    actions(out, g, "then", "Then use", slot.then);
+    actions(out, &entries, "then", "Then use", slot.then);
     out.push_str("</details>");
 }
 
@@ -263,12 +278,12 @@ enum Mode { Add, Replace(usize), Set }
 fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -> Outcome<()> {
     let editable = g.version < u32::MAX;
     let current = item.id == g.templates.active;
-    let locks = item.slots.iter().filter(|s| locked(g, s)).count();
-    if locks > 0 {
+    let locks = Locks::inspect(g, &item.slots);
+    if locks != Locks::None {
         out.push_str(r#"<div class="panel"><b class="rotation-alert">Locked actions</b>
 <p>Every step must be unlocked to save a rotation edit. <a href="/talents">Relearn talents</a>"#);
-        if editable && locks == 1 {
-            if let Some(i) = item.slots.iter().position(|s| locked(g, s)) {
+        if editable {
+            if let Locks::One(i) = locks {
                 let _ = write!(out, r#", <a href="/templates/{}/{}">edit step {}</a>"#, item.id, i, i+1);
             }
         }
@@ -281,7 +296,7 @@ fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -
             Mode::Set => editor(out, g, "set", item.id, None, &plain(0)),
             Mode::Replace(i) => {
                 let slot = &item.slots[i];
-                if can_change(g, slot, locks) {
+                if locks.can_change(i) {
                     editor(out, g, "replace", item.id, Some(i), slot);
                 }
             }
@@ -294,12 +309,12 @@ fn selected(out: &mut String, g: &Game, v: &View, item: &Template, mode: Mode) -
         out.push_str("<h2>Saved rotation</h2>");
         if tools.is_some() { gear_form(out, g.version, "/play/template-activate", "id", item.id, "Make active"); }
     }
-    if tools.is_some() && locks == 0 { out.push_str(r##"<a href="#editor">Add a step ↓</a>"##); }
+    if tools.is_some() && locks == Locks::None { out.push_str(r##"<a href="#editor">Add a step ↓</a>"##); }
     out.push_str("</div>");
     preview(out, g, v, &item.slots, tools, locks)?;
     out.push_str("</div>");
     if tools.is_some() {
-        if locks == 0 { editor(out, g, "add", item.id, None, &plain(0)); }
+        if locks == Locks::None { editor(out, g, "add", item.id, None, &plain(0)); }
         manage(out, g, item);
     }
     if !current { active(out, g, v)?; }
