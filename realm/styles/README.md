@@ -29,7 +29,7 @@ This release keeps the automatic Light Attack rotation and the same local single
 
 ## Reproduce
 
-Use Python 3.11 or later for the offline commands. At the measured revision, compare the exact recorded input files with `--verify-sources`. Omit the flag on later revisions.
+Use Python 3.11 or later for the offline commands. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/111260987dff916e940f37deb885e9d4aafdef2d), compare the exact recorded input files with `--verify-sources`. Omit the flag on later revisions.
 
 ```sh
 python3 -B realm/styles/results/check.py --verify-sources
