@@ -5,7 +5,7 @@
 Join the same private game in separate browser profiles. The recipient must already be an accepted friend. **Sending a letter costs the sender 25 gold.** The recipient can be offline.
 
 1. Open **Mail → Compose** and choose a friend. You can also select **Write mail** in the Friends list.
-2. Enter a subject and message. The limits are 100 and 1,000 UTF-16 code units. Most characters and each line break count as one unit. Some symbols, including many emoji, count as two.
+2. Enter a subject of up to 100 characters and a message of up to 1,000. A line break counts as one. Some symbols, including many emoji, count as two or more.
 3. Check the recipient and choose **Send (25 gold)**. The message appears in **Sent** after the game saves the payment and delivery.
 4. In the other profile, open **Mail** and choose **Open**. Reading a new letter changes the unread badge. **Reply** starts a separate paid letter.
 5. **Delete** asks for confirmation. The other player keeps their copy. The oldest visible copies fall out of each folder independently once Inbox exceeds 100 letters or Sent exceeds 50.
@@ -18,9 +18,9 @@ A refused letter costs nothing, but the game doesn't keep its text. Copy a long 
 
 Use the same trusted local operator and Linux directory as the [private group](../friends/README.md). The operator can inspect the files. Do not put passwords, real contact details or other sensitive information in the game. There is no external delivery, attachment handling or public account service.
 
-The whole group shares one count of letter numbers. It rises whenever anyone sends a letter, opens one for the first time or deletes one. A gap between the numbers of two of your letters shows how often that happened in between. In a small group it can tell you that a friend opened your letter.
+Every letter has a number, which you can see in the address when you reply to it. The whole group shares one count for these numbers. The count rises whenever anyone sends a letter, opens one for the first time or deletes one, so the difference between two numbers shows how much happened in between. In a small group it can tell you that a friend opened your letter.
 
-After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. A sender gets a `PR27` marker in their character save. A restart can finish an interrupted decision. Never remove a pending mailbox to work around a startup refusal. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
+After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. Older versions of the game can't open a character who has sent a letter. A restart can finish an interrupted send. Never remove `mail.save` to get past a refusal at startup. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
 
 ## Reproduce the study
 
