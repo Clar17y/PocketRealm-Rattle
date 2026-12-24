@@ -81,7 +81,7 @@ fn bonus(out: &mut String, g: &Game, board: &Board) {
 }
 
 pub fn heading(out: &mut String, g: &Game, title: &str) {
-    let earned = g.quests.as_ref().map_or(0, |b| b.tokens);
+    let earned = crate::scrolls::earned(g);
     let _ = write!(out, r#"<div class="row"><h1><img alt="" src="/scroll.webp">{}</h1>
 <b>Quest tokens · {} available</b></div>
 <p>{} earned · {} spent in total</p>"#, escape_html(title), amount(crate::scrolls::balance(g) as u64),
