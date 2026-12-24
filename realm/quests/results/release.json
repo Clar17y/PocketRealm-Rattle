@@ -1,0 +1,69 @@
+{
+  "binary_sha256": "590591c773670b9d5fa1472db8945dba14c24bd28a2ea91693345574257a7743",
+  "inventories": [
+    {
+      "grouped": [
+        [
+          "4",
+          "Common"
+        ]
+      ],
+      "items": [],
+      "displayed": 4
+    },
+    {
+      "grouped": [
+        [
+          "2",
+          "Common"
+        ]
+      ],
+      "items": [
+        [
+          "Uncommon",
+          "41"
+        ]
+      ],
+      "displayed": 3
+    },
+    {
+      "grouped": [],
+      "items": [
+        [
+          "Uncommon",
+          "1"
+        ],
+        [
+          "Uncommon",
+          "41"
+        ]
+      ],
+      "displayed": 2
+    },
+    {
+      "grouped": [],
+      "items": [],
+      "displayed": 0
+    }
+  ],
+  "measured_revision": "3f8203f7200f26589bec9fa050de2130e1ac9115",
+  "measured_binary_sha256": "81de5614c52a618c7c066f16b532901f09aa830b5398688077985f33b1706f29",
+  "inventory_fix": "731afc176115a0963acd0c641ea0059a9fff8fba",
+  "changed_source_sha256": {
+    "realm/app/src/gear.rt": "dd25f847c23b79f92c3cf84ba9a5ad75c474ea647c152d71d51c6944ca13b466",
+    "realm/app/src/page.rt": "9a00eb65d392c820fb86aa63f8c63fdd8e5f66935bc96aeafe4cce908058f5ce",
+    "realm/app/src/rack.rt": "f8ba8e9f22a0d967877a8d85c26e7323d5bc3c4cd23b80417fcd05c0e00dda0b"
+  },
+  "app_tests": 181,
+  "wall_s": 632.66,
+  "peak_kib": 5809848,
+  "replay_sha256": {
+    "forge_restart": "9c9d1d9b916cefe342f97b1ec81800969805bffbcc2d1bed4ca9f6a3cd58f7c4",
+    "gear_restart": "2ae1d807d08c033be075fd5719e71eab3b50b49ec5c0b6d15c010fdd684464e5",
+    "outfit_restart": "b8ebba55500b07370d6ed302bb4dab65a2f6c50685cd0783b825f6843974ad2b",
+    "pack_restart": "ef5a4f835bd6bfcbc79703d92a7be88414ececebe1da290cdf71a2510f4ee7ba",
+    "smith_restart": "fa4a50fee488ef78059b71c64543f9835b02626390dbf922699e75d05d43d16c",
+    "arrival_compare": "f5dc8eda41b9cb60c0ab8a63e541edae72cbe14b00c5b7a080ccedf37251caf0",
+    "quest_restart": "6bb59a3dccec4781e383502e68b95c86ea7d8f9013ceee0c655946a20f121333"
+  }
+}

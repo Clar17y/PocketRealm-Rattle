@@ -2,7 +2,7 @@
 
 [Launch the game](../README.md#build-and-launch) · [Travel](../atlas/README.md) · [Craft](../artisan/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
 
-1. Choose your character and visit **Quests**. Select **Open quest board** to receive three dailies and a weekly. Earlier adventures earn no progress on the new assignments.
+1. Choose your character and visit **Quest board**. Select **Open quest board** to receive three dailies and a weekly. Earlier adventures earn no progress on the new assignments.
 2. Read the objective and the number of tokens it offers. For **Wanderer**, complete two trips between locations. Both the free return to the previous location and the next outward trip count. Check the board after each trip.
 3. Select **Claim reward** before the timer expires. When you collect all three daily rewards, select **Claim bonus** to receive five more tokens plus half your current character level, rounded down. A level 11 character gets ten extra tokens.
 4. Check **Quest tokens** after reopening the character. Collected tokens carry over. The [Token shop](../tokens/README.md) offers talent and Forge scrolls. The board and the shop both show the amount still available.
@@ -15,7 +15,7 @@ Daily assignments expire at **00:00 UTC**. The weekly expires at **00:00 UTC on 
 
 ## What counts
 
-A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. The board omits four arena and casino objectives because those activities are unavailable in this game.
+A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. A room gives kill credit only for enemies defeated on the attempt that clears it. Earlier kills from an unfinished attempt do not carry over. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. The board omits four arena and casino objectives because those activities are unavailable in this game.
 
 ## Saves and reproduction
 
