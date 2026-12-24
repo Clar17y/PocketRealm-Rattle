@@ -1,11 +1,14 @@
-//! One TSV request per hunt. Stats[6], pools[3], combat levels[3], mask,
+//! One TSV request per fight. Stats[6], pools[3], combat levels[3], mask,
 //! physical hand, working extras[12], mob, prefix, enemy HP, seed, book[4],
 //! stock[9], slot count, then (normal, condition, pool, threshold, then, effect).
 //! A dash denotes an absent effect. The empty rotation is passed through.
 //! Prefix the request with P14 and a tab for 14 stocks and an OK14 reply.
+//! A14, stamina bits, mana bits and elite replace P14 for a fresh ambush.
+//! OKA14 adds the two final binary64 words before the usual payload.
 //! Each mode uses its stock count as the no-potion sentinel.
 #![dialect(Rust)]
 
+use core::num::MaybeNan;
 use std::fmt::Write as FmtWrite;
 use std::io::{self, BufWriter, Write};
 
@@ -13,12 +16,33 @@ fn word(fields: &mut std::str::Split<'_, char>) -> Result<u32, &'static str> {
     fields.next().ok_or("missing field")?.parse().map_err(|_| "bad word")
 }
 
+fn pool(fields: &mut std::str::Split<'_, char>) -> Result<f64, &'static str> {
+    let raw = fields.next().ok_or("missing pool bits")?;
+    if !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("bad pool bits"); }
+    let value = f64::from_bits(raw.parse().map_err(|_| "bad pool bits")?);
+    if !value.is_finite() || value < 0.0 { return Err("invalid pool"); }
+    Ok(value)
+}
+
 fn request(line: &str) -> Result<String, &'static str> {
-    let (line, width, status) = match line.strip_prefix("P14\t") {
-        Some(body) => (body, 14, "OK14"),
-        None => (line, 9, "OK"),
+    let (body, width, exact) = match line.split_once('\t') {
+        Some(("A14", body)) => (body, 14, true),
+        Some(("P14", body)) => (body, 14, false),
+        _ => (line, 9, false),
     };
-    let mut fields = line.split('\t');
+    let mut fields = body.split('\t');
+    let ambush = if exact {
+        let stamina = pool(&mut fields)?;
+        let mana = pool(&mut fields)?;
+        let elite = match fields.next() {
+            Some("0") => 0,
+            Some("1") => 1,
+            _ => return Err("invalid elite"),
+        };
+        Some((stamina, mana, elite))
+    } else {
+        None
+    };
     let stats = attributes::Stats {
         vitality: word(&mut fields)?, strength: word(&mut fields)?,
         dexterity: word(&mut fields)?, intelligence: word(&mut fields)?,
@@ -65,8 +89,19 @@ fn request(line: &str) -> Result<String, &'static str> {
     }
     if fields.next().is_some() { return Err("extra fields"); }
 
-    let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
-        mob, prefix, enemy, seed, &slots, &book, &stock)?;
+    let (battle, mut out) = if let Some((s, m, elite)) = ambush {
+        if enemy != 0 { return Err("ambush requires fresh enemy"); }
+        if s.floor() != stamina as f64 || m.floor() != mana as f64 {
+            return Err("pool floor mismatch");
+        }
+        let (battle, end_s, end_m) = tactics::ambush(&stats, hp, MaybeNan::new(s), MaybeNan::new(m),
+            melee, mask, &worn, form, mob, prefix, elite, seed, &slots, &book, &stock)?;
+        (battle, format!("OKA14\t{}\t{}", end_s.to_bits(), end_m.to_bits()))
+    } else {
+        let battle = tactics::hunt(&stats, hp, stamina, mana, melee, mask, &worn, form,
+            mob, prefix, enemy, seed, &slots, &book, &stock)?;
+        (battle, String::from(if width == 14 { "OK14" } else { "OK" }))
+    };
     let f = &battle.fight;
     if f.log.len() != f.rounds as usize || battle.steps.len() != f.log.len() {
         return Err("round count");
@@ -78,7 +113,7 @@ fn request(line: &str) -> Result<String, &'static str> {
         shares::split(f.xp, fallback, &battle.damage, &battle.cost)?
     } else { [0u32; 3] };
 
-    let mut out = format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", status,
+    let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         f.outcome, f.rounds, f.used, f.seed, f.hp, f.stamina, f.mana, f.enemy, f.maximum,
         f.xp, f.first, f.player_hits, f.mob_hits);
     for n in &battle.damage { let _ = write!(out, "\t{}", n); }

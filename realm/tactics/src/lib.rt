@@ -1,4 +1,4 @@
-//! One direct, non-promoted hunt. The seed precedes initiative. The caller
+//! One direct hunt or fresh ambush. The seed precedes initiative. The caller
 //! owns inventory writes, gear wear, injury persistence and reward grants.
 //! The numeric kernels have separate specifications. The state machine,
 //! registry, effect list and replay equivalence require differential tests.
@@ -136,6 +136,23 @@ fn flag(value: bool) -> u32
     ensures exact { result ≡ 1 ↔ value ≡ true }
 {
     if value { 1 } else { 0 }
+}
+
+#[total]
+fn valid_pool(pool: F, cap: u32) -> u32
+    ensures exact { result ≡ W.valid_pool pool cap }
+    ensures bound { result ≤ 1 }
+{
+    if fp(0) <= pool && pool <= fp(cap) { 1 } else { 0 }
+}
+
+// An old injury can be from a different prefix or an elite.
+#[total]
+fn starting_hp(enemy: u32, maximum: u32) -> u32
+    ensures fresh { enemy ≡ 0 → result ≡ maximum }
+    ensures returning { 0 < enemy → result ≡ enemy }
+{
+    if enemy == 0 { maximum } else { enemy }
 }
 
 #[total]
@@ -721,7 +738,28 @@ pub fn hunt(
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
     enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
 ) -> Result<Battle, &'static str> {
-    if prefix > 10 { return Err("invalid encounter"); }
+    let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
+        mob, prefix, 0, enemy, seed, slots, book, stock)?;
+    Ok(battle)
+}
+
+/// Fresh opponent and effects. Carry the returned pools unchanged and deduct
+/// battle.consumed from stock before the next fight. The log is integer-only.
+pub fn ambush(
+    s: &attributes::Stats, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
+    elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+) -> Result<(Battle, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    simulate(s, hp, stamina, mana, melee, mask, worn, form,
+        mob, prefix, elite, 0, seed, slots, book, stock)
+}
+
+fn simulate(
+    s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
+    elite: u32, enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+) -> Result<(Battle, F, F), &'static str> {
+    if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let m = roster::mob(mob).ok_or("invalid encounter")?;
     let hero = styles::prepare(s, hp, melee, mask, worn, form, false)?;
     let gear = outfit::equipped(mask, worn)?;
@@ -729,8 +767,8 @@ pub fn hunt(
     let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);
     let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);
     let limit = if mob <= 10 { 160 } else { 448 };
-    if enemy > limit || mana > magic.maximum { return Err("invalid combat stats"); }
-    if stamina > energy.maximum { return Err("invalid stamina"); }
+    if enemy > limit || valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
+    if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
     for slot in slots {
         if !rotations::valid(slot) { return Err("INVALID_SLOT"); }
     }
@@ -740,8 +778,7 @@ pub fn hunt(
         player_stats(1, s, gear, melee, form, &hero)?,
         player_stats(2, s, gear, melee, form, &hero)?,
     ];
-    let f = prefixes::apply(prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
-        m.evasion, m.low, m.high, m.xp, flag(m.magic));
+    let f = frontier::stats(m, prefix, elite);
     let foe = Stats {
         low: f.low, high: f.high, accuracy: f.accuracy, defence: f.defence,
         magic_defence: f.magic_defence, dodge: f.evasion, evasion: 0,
@@ -755,9 +792,12 @@ pub fn hunt(
     let a = next(seed);
     let b = next(a);
     let first = flag(roll(1, 20, a).saturating_add(hero.speed) >= roll(1, 20, b));
+    // Math.max(0, pool - 0) yields positive zero even on a free first action.
+    let stamina = if stamina == fp(0) { fp(0) } else { stamina };
+    let mana = if mana == fp(0) { fp(0) } else { mana };
     let mut state = State {
-        hp, enemy: if enemy == 0 { f.hp } else { enemy },
-        stamina: fp(stamina), mana: fp(mana), seed: b, used: 2, player_hits: 0, mob_hits: 0,
+        hp, enemy: starting_hp(enemy, f.hp),
+        stamina, mana, seed: b, used: 2, player_hits: 0, mob_hits: 0,
         damage: [0; 3], cost: [0; 3], consumed: [0; 14], active: Vec::new(),
     };
     let mut log: Vec<Round> = Vec::new();
@@ -778,5 +818,6 @@ pub fn hunt(
         stamina: last.stamina, mana: last.mana, maximum: f.hp, xp: f.xp, first,
         player_hits: state.player_hits, mob_hits: state.mob_hits, log,
     };
-    Ok(Battle { fight, steps, damage: state.damage, cost: state.cost, consumed: state.consumed })
+    let battle = Battle { fight, steps, damage: state.damage, cost: state.cost, consumed: state.consumed };
+    Ok((battle, state.stamina, state.mana))
 }

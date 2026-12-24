@@ -7,6 +7,7 @@ rattle_library(
         "//damage:damage",
         "//prefixes:prefixes",
         "//realm/attributes:attributes",
+        "//realm/frontier:frontier",
         "//realm/outfit:outfit",
         "//realm/roster:roster",
         "//realm/rotations:rotations",
@@ -18,7 +19,6 @@ rattle_library(
         "//templates:templates",
         "@rattle//library/std",
     ],
-    test_deps = ["//realm/frontier:frontier"],
 )
 
 rattle_test(

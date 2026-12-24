@@ -39,6 +39,8 @@ const files = {
     'c9b0c8551cbfb6e2b3c098cee46efd9eb29bce8691dfd837308cf22ccc37567b'],
   mobPrefixes:['packages/game-engine/src/combat/mobPrefixes.ts',
     'e938b5682e4b9a084479aff91c9163c913254c979a53106c1d60aa6d66f4c4cd'],
+  roles:['apps/api/src/services/encounterSiteMobRoleService.ts',
+    '981c10413627ddeb264f04c7c69c419733dab7d8c9f44c2d2dcc27978b20e498'],
   math:['packages/game-engine/src/utils/math.ts',
     '24bc33ff41562c19ceee590d2ba2920f8a1c22dd87931304a5be5da206a0be8e'],
   hpCalculator:['packages/game-engine/src/hp/hpCalculator.ts',
@@ -69,8 +71,10 @@ const files = {
     'dee9eed9cd19f2388b0427b2cce7746f9639c38e591942e46c6b1701d0eeade1'],
 };
 
-const names = ['Minor Health Potion','Minor Stamina Potion','Health Potion','Greater Health Potion',
-  'Resist Potion','Elixir of Power','Mana Potion','Focused Mana Potion','Greater Mana Potion'];
+// Two workshop stacks, seven world stacks, then the five artisan stacks.
+export const names = ['Minor Health Potion','Minor Stamina Potion','Health Potion','Greater Health Potion',
+  'Resist Potion','Elixir of Power','Mana Potion','Focused Mana Potion','Greater Mana Potion',
+  'Cleansing Potion','Stamina Potion','Greater Stamina Potion','Minor Mana Potion','Supreme Mana Potion'];
 const skills = ['melee','ranged','magic'];
 const pools = ['hp','stamina','mana'];
 const conditions = [null,'resource_below','resource_above','has_buff','has_debuff','no_buff',
@@ -78,6 +82,12 @@ const conditions = [null,'resource_below','resource_above','has_buff','has_debuf
 const reason = {stamina:1, mana:2, stamina_and_mana:3, invalid_action:4, pinned:5};
 const floor = x => Math.max(0,Math.floor(x));
 const sum = xs => xs.reduce((a,b) => a+b,0);
+
+export function poolBits(value) {
+  const view = new DataView(new ArrayBuffer(8));
+  view.setFloat64(0,value);
+  return view.getBigUint64(0).toString();
+}
 
 async function load(game) {
   const url = name => JSON.stringify(pathToFileURL(resolve(game,files[name][0])).href);
@@ -139,7 +149,8 @@ async function load(game) {
     const modules = {};
     for (const key of ['shared','combatActionDefinitions','talentTreeDefinitions','hpCalculator',
       'staminaCalculator','manaCalculator','mobPrefixes','prefixDefs','mobs','items','mobTemplateConverter',
-      'damageCalculator','templateCombatEngine','combatOrchestrationService','durabilityService']) {
+      'damageCalculator','templateCombatEngine','combatOrchestrationService','durabilityService',
+      'roles','potionService']) {
       Object.assign(modules,await import(urls[key]));
     }
     const {choices} = await import(observed);
@@ -171,10 +182,25 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     assert.ok(found[0].consumableEffect?.type);
     return found[0];
   });
+  assert.deepEqual(drinks.slice(9).map(t => t.id),['pots.antivenomPotion','pots.staminaPotion',
+    'pots.greaterStaminaPotion','pots.minorManaPotion','pots.greaterManaPotion']);
   prisma.item = {findMany({where}) {
     assert.deepEqual(where,{ownerId:'player',inStash:false,template:{itemType:'consumable'}});
-    return drinks.map((template,i) => ({template,quantity:state.stock[i]})).filter(x => x.quantity);
+    return state.rows.filter(row => row.quantity);
   }};
+
+  async function deduct(rows,consumed) {
+    await src.deductConsumedPotions('player',consumed,{item:{
+      findMany({where}) {
+        assert.equal(where.inStash,false);
+        assert.equal(where.ownerId,'player');
+        return rows.filter(r => r.template.id === where.templateId && r.quantity);
+      },
+      update({where,data}) { rows[where.id].quantity = data.quantity; },
+      delete({where}) { rows[where.id].quantity = 0; },
+    }});
+    return rows.map(row => row.quantity);
+  }
 
   // Preserve the physical hand even when it contributes no equipment stats.
   async function kit(kinds,broken = []) {
@@ -228,8 +254,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     return {book,unlocked};
   }
 
-  async function hunt({gear,profile,levels,mob,prefix,enemy=0,seed,rotation=[],reset=false,
-    hp,stamina,mana,stock=Array(9).fill(0)}) {
+  async function fight(mode,{gear,profile,levels,mob,prefix,enemy=0,elite=0,seed,rotation=[],reset=false,
+    hp,stamina,mana,stock=Array(mode ? 14 : 9).fill(0)}) {
     const {mask,worn,main,weapon,equipment} = gear;
     const [vitality,strength,dexterity,intelligence,luck,evasion] = profile;
     const attributes = {vitality,strength,dexterity,intelligence,luck,evasion};
@@ -245,14 +271,22 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     mana ??= maxMana;
     assert.ok(sum(profile) <= 104 && levels.every(x => x >= 1 && x <= 100));
     assert.ok(!weapon || skillLevels[weapon.requiredSkill] >= weapon.requiredLevel);
-    assert.ok(hp > 0 && hp <= maxHp && stamina <= maxStamina && mana <= maxMana);
-    assert.equal(stock.length,9);
-    const input = [...profile,hp,stamina,mana,...levels,mask,main,...worn,mob,prefix,enemy,seed,...book,
+    assert.ok(hp > 0 && hp <= maxHp);
+    assert.ok(Number.isFinite(stamina) && stamina >= 0 && stamina <= maxStamina);
+    assert.ok(Number.isFinite(mana) && mana >= 0 && mana <= maxMana);
+    const patrol = mode === 'A14';
+    assert.ok(elite === 0 || patrol && elite === 1);
+    if (patrol) assert.equal(enemy,0);
+    else assert.ok(Number.isInteger(stamina) && Number.isInteger(mana));
+    assert.equal(stock.length,mode ? 14 : 9);
+    const input = [...profile,hp,floor(stamina),floor(mana),...levels,mask,main,...worn,mob,prefix,enemy,seed,...book,
       ...stock,rotation.length];
-    assert.ok(input.length === 44 && input.every(n => n === (n >>> 0)));
+    assert.ok(input.length === 35+stock.length && input.every(n => n === (n >>> 0)));
     assert.ok(mob < mobs.length && prefix < prefixes.length);
-    const request = [...input,...rotation.flat()].join('\t');
-    Object.assign(state,{weapon,equipment,attributes,levels:skillLevels,template,unlocked,stock,pools:{
+    const header = patrol ? [mode,poolBits(stamina),poolBits(mana),elite] : mode ? [mode] : [];
+    const request = [...header,...input,...rotation.flat()].join('\t');
+    const rows = stock.map((quantity,id) => ({id,template:drinks[id],quantity}));
+    Object.assign(state,{weapon,equipment,attributes,levels:skillLevels,template,unlocked,rows,pools:{
       stamina:{current:stamina,max:maxStamina,regenPerRound:src.calculateStaminaRegenPerRound(melee,ranged,1)},
       mana:{current:mana,max:maxMana,regenPerRound:src.calculateManaRegenPerRound(magic)},
     }});
@@ -264,7 +298,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       {attackStyle:attackSkill,skillLevel:attackLevel,attributes},equipment);
     const hero = src.buildPlayerTemplateCombatant({playerId:'player',username:'Player',playerStats,
       template:playerTemplate,unlockedActions,perActionScaling,...resources});
-    const scaled = src.applyMobPrefix(mobs[mob],prefixes[prefix]);
+    const prefixed = src.applyMobPrefix(mobs[mob],prefixes[prefix]);
+    const scaled = patrol ? src.applyEncounterRoleModifiers(prefixed,elite ? 'elite' : 'trash') : prefixed;
     const foe = src.mobToTemplateCombatant({...scaled,currentHp:enemy || scaled.hp});
     const original = Math.random;
     const {choices} = src;
@@ -300,7 +335,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       previous = index;
     }
     assert.equal(sum(shares),outcome === 1 ? scaled.xpReward : 0);
-    const consumed = Array(9).fill(0);
+    const consumed = Array(stock.length).fill(0);
     const rounds = choices.map(({round,choice,actual,foe},i) => {
       assert.equal(round,i+1);
       const intended = ids.indexOf(choice.intendedActionId ?? choice.action.id);
@@ -309,12 +344,12 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       const code = actual !== choice ? 6 : why ? reason[why] : 0;
       if (code === 6) assert.ok(choice.action.potionType);
       return {player:0,mob:0,defend:Number(action === 3),spell:Number(foe.action.id.startsWith('mob_spell_')),
-        intended,action,reason:code,executed:0,potion:9,healed:0,enemy_healed:0,player_tick:0,enemy_tick:0};
+        intended,action,reason:code,executed:0,potion:stock.length,healed:0,enemy_healed:0,player_tick:0,enemy_tick:0};
     });
     for (const {templateId,name,round} of potionsConsumed) {
       const index = names.indexOf(name);
       assert.equal(drinks[index].id,templateId);
-      assert.equal(rounds[round-1].potion,9);
+      assert.equal(rounds[round-1].potion,stock.length);
       rounds[round-1].potion = index;
       assert.ok(++consumed[index] <= stock[index]);
     }
@@ -354,7 +389,17 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     }
     assert.equal(sum(Object.values(damage)),sum(rounds.map(r => r.player+r.enemy_tick)));
     assert.ok(words.every(n => n === (n >>> 0)),request);
-    return {request,words,rounds,log,shares,consumed,choices:[...choices],logged,final,outcome,used,first};
+    const remaining = await deduct(rows,potionsConsumed);
+    assert.deepEqual(remaining,stock.map((n,i) => n-consumed[i]));
+    const next = {hp:final[0],stamina:result.combatantAStaminaRemaining,mana:result.combatantAManaRemaining,
+      stock:remaining,seed:cursor};
+    const reply = patrol ? ['OKA14',poolBits(next.stamina),poolBits(next.mana),...words].join('\t') : undefined;
+    return {request,reply,words,rounds,log,shares,consumed,choices:[...choices],logged,final,outcome,used,first,next};
   }
-  return {kit,hunt,mobs,actions,templates};
+  // Call serially. For the next ambush spread the same departure arguments,
+  // then the winner's next object, overriding seed after any intervening draws.
+  const hunt = args => fight('',args);
+  const hunt14 = args => fight('P14',args);
+  const ambush = args => fight('A14',args);
+  return {kit,hunt,hunt14,ambush,mobs,prefixes,actions,templates};
 }
