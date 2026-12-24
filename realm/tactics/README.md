@@ -1,0 +1,43 @@
+# Fight with your own rotation
+
+[Launch the game](../README.md#build-and-launch) · [Edit a template](../rotations/README.md) · [Talent trees](../talents/README.md) · [Results and measurements](results/REPORT.md) · [Frozen rules](CONTRACT.md)
+
+Open **Hunt** in any wilderness. The active template tells your character what to do each round. Fighting costs 50 turns. A character with no saved template uses Light Attack and defends when exhausted.
+
+## Try a spell and a weapon attack
+
+1. Start a [new character](../arrival/README.md) or travel to Forest Edge. Open **Skills → Talents → Magic** and learn Fire Bolt if you have the points.
+2. Open **Hunt → Preview templates**. Create a template called **Ember & Steel** with Fire Bolt as its first action. Add Heavy Attack as the second step. Make the template active if you already had one.
+3. Return to **Hunt**. Check your health and available potions. Choose **Fight Field Mouse**. The first round uses Fire Bolt if it is available and affordable. If both sides survive, the next round tries Heavy Attack. The rotation wraps to the start.
+4. Expand the rounds in **Last encounter**. Check which actions actually fired, the changes in resources and which skills earned XP. The outcome depends on the character, prefix and rolls. [One example earned two skills and no character XP](results/REPORT.md).
+
+## Reading a result
+
+The preview uses your current resources for every slot. A fight checks conditions again against the live effects and fractional pools each round. A locked or unaffordable action can become Defend. When a selected potion is unavailable the character can instead use the affordable alternative on the step. Only carried supplies count. If a consumable is missing from the local game, choosing its action does not give you the item.
+
+A weapon still influences weapon attacks. A spell can earn Magic XP in the same fight as a sword swing earns Melee XP. A victory divides its combat XP among the contributors. Each skill applies its own efficiency window and character XP rounding. A defeat or draw pays no XP.
+
+The saved encounter keeps the rotation, talent choices, equipment, supplies and rewards from the fight. Editing or retiring the template, resetting talents or changing equipment affects later choices. It leaves the earlier result readable. Travel, exploration ambushes and rooms still resolve automatically in this release. Training uses separate practice choices.
+
+## Storage and reproduction
+
+Stop the game and back up the entire save directory before upgrading. A direct fight with a saved template uses a `PR17` history record. Earlier files remain readable. Older programs cannot open files with this prefix. A file is limited to 64 KiB. Keep this single-player server on loopback.
+
+At the measured revision, run these commands from the repository root with Python 3.11 or later. Omit `--verify-sources` when reading historical results from a later checkout.
+
+```sh
+python3 -B realm/tactics/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/tactics/results
+```
+
+For fresh comparisons with the [pinned source and compiler](../../README.md#reproduce-from-source), run on Linux.
+
+```sh
+node realm/checks/tactics_data.mjs
+node realm/checks/tactics_replay.mjs --reference-only
+node realm/checks/shares_replay.mjs --reference-only
+python3 -B realm/checks/tactics_restart.py --reference-only --game game
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/tactics/results/check.py --timings ordered/realm/tactics
+```
