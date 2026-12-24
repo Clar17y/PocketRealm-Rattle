@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.digest.crate.given as given
+from native.List use length
+
+abbrev pub steps-size {𝓁} : given.steps-size-type {𝓁}
+steps-size table _ _ = length table.now

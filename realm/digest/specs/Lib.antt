@@ -31,10 +31,13 @@ abbrev pub initial : List ℕ
 initial = [ 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
     0x5be0cd19 ]
 
+abbrev pub slid : List ℕ → List ℕ
+slid words = drop 4 words ++ schedule words
+
 -- Section 6.2.2, four rounds at a time with a window of sixteen words.
 abbrev pub steps : (table state words : List ℕ) → List ℕ
 steps (a ∷ b ∷ c ∷ d ∷ table) state words =
-    steps table (rounds state (sums [ a, b, c, d ] words)) (drop 4 words ++ schedule words)
+    steps table (rounds state (sums [ a, b, c, d ] words)) (slid words)
 steps _ state _ = state
 
 abbrev pub compress : (state words : List ℕ) → List ℕ

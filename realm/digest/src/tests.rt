@@ -1,0 +1,12 @@
+#![dialect(Rust)]
+use super::*;
+
+#[test]
+fn one_block_of_abc() {
+    let mut words = [0u32; 16];
+    words[0] = 0x61626380;
+    words[15] = 24;
+    assert_eq!(compress(INITIAL, words), [
+        0xba7816bf, 0x8f01cfea, 0x414140de, 0x5dae2223, 0xb00361a3, 0x96177a9c, 0xb410ff61, 0xf20015ad,
+    ]);
+}
