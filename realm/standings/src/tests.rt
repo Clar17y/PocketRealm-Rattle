@@ -1,0 +1,145 @@
+#![dialect(Rust)]
+
+use super::{Board, Ranked, Score, rank, score};
+
+fn member(id: u32, score: u64) -> Score {
+    Score { id, score, friend: false, blocked: false, recorded: true }
+}
+
+fn placed(rank: u32, id: u32, score: u64) -> Ranked {
+    Ranked { id, score, rank }
+}
+
+#[test]
+fn all_metrics_and_widths() {
+    let skills = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 100];
+    let read = |metric| score(metric, 88, u32::MAX, &skills, u64::MAX);
+    assert_eq!(read(0), 88);
+    assert_eq!(read(1), 4_294_967_295);
+    assert_eq!(read(2), 205);
+    for metric in 3..=16 {
+        assert_eq!(read(metric), (metric - 2) as u64);
+    }
+    assert_eq!(read(17), u64::MAX);
+    assert_eq!(read(18), 0);
+    assert_eq!(read(u32::MAX), 0);
+    assert_eq!(score(2, 1, 0, &[1; 15], 0), 15);
+    assert_eq!(score(2, 100, 0, &[100; 15], 0), 1500);
+}
+
+fn invalid(players: u32, actor: u32, scores: &[Score]) {
+    for friends in [false, true] {
+        for around in [false, true] {
+            assert_eq!(rank(players, actor, friends, around, scores), Err("INVALID_RANKING"));
+        }
+    }
+}
+
+#[test]
+fn validate_even_excluded_members() {
+    let me = member(1, 1);
+    let hidden = Score { recorded: false, blocked: true, ..member(2, 9) };
+    invalid(0, 1, &[]);
+    invalid(1, 1, &[me]);
+    let too_many: Vec<_> = (1..=65).map(|id| member(id, 1)).collect();
+    invalid(65, 1, &too_many);
+    for actor in [0, 3, u32::MAX] {
+        invalid(2, actor, &[me, member(2, 1)]);
+    }
+    invalid(2, 1, &[me]);
+    invalid(2, 1, &[hidden]);
+    invalid(2, 1, &[me, hidden, hidden]);
+    invalid(3, 1, &[me, hidden, hidden]);
+    for id in [0, 3, u32::MAX] {
+        invalid(2, 1, &[me, Score { id, ..hidden }]);
+    }
+    invalid(2, 1, &[Score { blocked: true, ..me }, hidden]);
+    invalid(2, 1, &[Score { friend: true, recorded: false, ..me }, hidden]);
+    invalid(2, 1, &[me, Score { friend: true, ..hidden }]);
+}
+
+#[test]
+fn privacy_zero_and_exact_ties() {
+    let mut scores = [
+        Score { blocked: true, ..member(1, u64::MAX) },
+        Score { friend: true, ..member(2, u64::MAX - 1) },
+        member(3, u64::MAX - 2),
+        member(4, 0),
+        Score { friend: true, recorded: false, ..member(5, u64::MAX) },
+        member(6, u64::MAX - 3),
+        member(7, u64::MAX - 1),
+    ];
+    let all = rank(7, 4, false, true, &scores).unwrap();
+    assert_eq!(all, Board {
+        count: 5, mine: Some(placed(5, 4, 0)),
+        rows: vec![
+            placed(1, 7, u64::MAX - 1), placed(2, 2, u64::MAX - 1),
+            placed(3, 3, u64::MAX - 2), placed(4, 6, u64::MAX - 3), placed(5, 4, 0),
+        ],
+    });
+    assert_eq!(rank(7, 4, true, true, &scores).unwrap(), Board {
+        count: 2, mine: Some(placed(2, 4, 0)),
+        rows: vec![placed(1, 2, u64::MAX - 1), placed(2, 4, 0)],
+    });
+    scores[1].friend = false;
+    assert_eq!(rank(7, 4, true, false, &scores).unwrap(), Board {
+        count: 1, mine: Some(placed(1, 4, 0)), rows: vec![placed(1, 4, 0)],
+    });
+    scores[3].recorded = false;
+    assert_eq!(rank(7, 4, true, true, &scores).unwrap(), Board {
+        count: 0, mine: None, rows: vec![],
+    });
+    scores[4].recorded = true;
+    assert_eq!(rank(7, 4, true, true, &scores).unwrap(), Board {
+        count: 1, mine: None, rows: vec![placed(1, 5, u64::MAX)],
+    });
+}
+
+#[test]
+fn every_viewer_and_both_input_orders() {
+    for size in [2u32, 24, 25, 26, 64] {
+        for equal in [false, true] {
+            let mut scores: Vec<_> = (1..=size).map(|id| {
+                member(id, if equal { 0 } else { u64::MAX - (id % 5) as u64 })
+            }).collect();
+            let mut ordered = scores.clone();
+            ordered.sort_by_key(|row| (row.score, row.id));
+            let full: Vec<_> = ordered.iter().rev().enumerate()
+                .map(|(i, row)| placed(i as u32 + 1, row.id, row.score)).collect();
+            let width = full.len().min(25);
+            for _ in 0..2 {
+                for (i, mine) in full.iter().enumerate() {
+                    for around in [false, true] {
+                        let end = if around { (i + 13).max(width).min(full.len()) } else { width };
+                        let board = rank(size, mine.id, false, around, &scores).unwrap();
+                        assert_eq!(board.count, size);
+                        assert_eq!(board.mine, Some(*mine));
+                        assert_eq!(board.rows, full[end - width..end]);
+                    }
+                }
+                scores.reverse();
+            }
+        }
+    }
+}
+
+#[test]
+fn exclusions_move_the_window_and_absence_restores_top() {
+    let mut scores: Vec<_> = (1..=64).map(|id| member(id, id as u64)).collect();
+    scores[63].blocked = true;
+    scores[62].recorded = false;
+    let board = rank(64, 2, false, true, &scores).unwrap();
+    assert_eq!(board.count, 62);
+    assert_eq!(board.mine, Some(placed(61, 2, 2)));
+    assert_eq!(board.rows.len(), 25);
+    assert_eq!(board.rows[0], placed(38, 25, 25));
+    assert_eq!(board.rows[24], placed(62, 1, 1));
+    scores[1].recorded = false;
+    let top = rank(64, 2, false, false, &scores).unwrap();
+    assert_eq!(top.count, 61);
+    assert_eq!(top.mine, None);
+    assert_eq!(top.rows.len(), 25);
+    assert_eq!(top.rows[0], placed(1, 62, 62));
+    assert_eq!(top.rows[24], placed(25, 38, 38));
+    assert_eq!(rank(64, 2, false, true, &scores).unwrap(), top);
+}

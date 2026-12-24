@@ -1,0 +1,188 @@
+//! The caller resolves the roster, social flags and bestiary presence.
+//! Only admitted, recorded scores participate in comparisons.
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Score {
+    pub id: u32,
+    pub score: u64,
+    pub friend: bool,
+    pub blocked: bool,
+    pub recorded: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ranked {
+    pub id: u32,
+    pub score: u64,
+    pub rank: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Board {
+    pub count: u32,
+    pub mine: Option<Ranked>,
+    pub rows: Vec<Ranked>,
+}
+
+#[total]
+fn total(skills: &[u32]) -> u64
+    requires size { length skills.now ≤ 15 }
+    ensures exact { result ≡ specs.total skills.now }
+    ensures bound { result ≤ 4294967295 * length skills.now }
+{
+    match skills {
+        [] => 0,
+        [level, rest @ ..] => (*level as u64) + total(rest),
+    }
+}
+
+#[total]
+fn skill_score(metric: u32, skills: &[u32]) -> u64
+    requires size { length skills.now ≡ 15 }
+    requires category { (2 ≤ metric) × (metric ≤ 16) }
+    ensures all { metric ≡ 2 → result ≡ specs.total skills.now }
+    ensures individual { 3 ≤ metric → result ≡ specs.individual skills.now metric }
+    ensures bound { result ≤ 15 * 4294967295 }
+{
+    if metric == 2 { total(skills) } else { skills[(metric - 3) as usize] as u64 }
+}
+
+/// The final skill (Jewelcrafting) contributes only to the total.
+#[total]
+pub fn score(metric: u32, level: u32, xp: u32, skills: &[u32; 15], kills: u64) -> u64
+    ensures character { metric ≡ 0 → result ≡ level }
+    ensures experience { metric ≡ 1 → result ≡ xp }
+    ensures levels { metric ≤ 16 → result ≤ 15 * 4294967295 }
+    ensures bestiary { metric ≡ 17 → result ≡ kills }
+    ensures unknown { 18 ≤ metric → result ≡ 0 }
+{
+    if metric == 0 { return level as u64; }
+    if metric == 1 { return xp as u64; }
+    if metric <= 16 { return skill_score(metric, skills); }
+    if metric == 17 { kills } else { 0 }
+}
+
+#[total]
+fn roster(players: u32, actor: u32, size: usize) -> bool
+    ensures exact {
+        result ≡ true ↔ ((2 ≤ players) × (players ≤ 64) × (1 ≤ actor)
+            × (actor ≤ players) × (size ≡ players))
+    }
+{
+    players >= 2 && players <= 64 && actor > 0 && actor <= players && size == players as usize
+}
+
+#[total]
+fn admissible(players: u32, actor: u32, row: Score) -> bool
+    ensures member { result ≡ true → (1 ≤ row.id) × (row.id ≤ players) }
+    ensures own { actor ≡ row.id → result ≡ true → (row.friend ≡ false) × (row.blocked ≡ false) }
+    ensures conflict { (row.friend ≡ true) × (row.blocked ≡ true) → result ≡ false }
+    ensures accepted {
+        (1 ≤ row.id) × (row.id ≤ players) × ((row.friend ≡ false) ⊎ (row.blocked ≡ false))
+            × ((actor < row.id) ⊎ (row.id < actor) ⊎ ((row.friend ≡ false) × (row.blocked ≡ false)))
+            → result ≡ true
+    }
+{
+    row.id > 0 && row.id <= players && !(row.friend && row.blocked)
+        && (row.id != actor || (!row.friend && !row.blocked))
+}
+
+#[total]
+fn visible(actor: u32, friends_only: bool, row: Score) -> bool
+    ensures exact {
+        result ≡ specs.visible actor row.id row.recorded row.blocked friends_only row.friend
+    }
+    ensures private_row { result ≡ true → (row.recorded ≡ true) × (row.blocked ≡ false) }
+    ensures narrow { (result ≡ true) × (friends_only ≡ true) → ((actor ≡ row.id) ⊎ (row.friend ≡ true)) }
+{
+    row.recorded && !row.blocked && (!friends_only || row.id == actor || row.friend)
+}
+
+type Entry = (u32, u64);
+
+#[total]
+fn ahead(a: Entry, b: Entry) -> bool
+    ensures exact { result ≡ specs.ahead a b }
+    ensures ties { a.1 ≡ b.1 → (result ≡ true ↔ b.0 < a.0) }
+{
+    a.1 > b.1 || (a.1 == b.1 && a.0 > b.0)
+}
+
+#[total]
+fn position(entries: &[Entry], item: Entry) -> u32
+    requires size { length entries.now ≤ 64 }
+    ensures exact { result ≡ 1 + specs.better entries.now item }
+    ensures bound { (1 ≤ result) × (result ≤ 1 + length entries.now) }
+{
+    match entries {
+        [] => 1,
+        [first, rest @ ..] => {
+            let place = position(rest, item);
+            if ahead(*first, item) { place + 1 } else { place }
+        }
+    }
+}
+
+// Half-open offsets. The thirteenth row has twelve predecessors.
+#[total]
+fn window(count: u32, mine: u32, around: bool) -> (u32, u32)
+    ensures start { result.0 ≡ specs.skip count mine around }
+    ensures width { result.1 ≡ result.0 + min 25 count }
+    ensures bounds { (result.0 ≤ result.1) × (result.1 ≤ count) }
+    ensures absent { mine ≡ 0 → result.0 ≡ 0 }
+    ensures includes {
+        (around ≡ true) × (0 < mine) × (mine ≤ count) → (result.0 < mine) × (mine ≤ result.1)
+    }
+{
+    if count <= 25 { return (0, count); }
+    if !around || mine <= 13 { return (0, 25); }
+    let skip = (mine - 13).min(count - 25);
+    (skip, skip + 25)
+}
+
+/// Count predecessors in the filtered slice, at most 64 × 64 comparisons.
+/// Unique member IDs give each entry its own one-based slot.
+fn board(entries: &[Entry], actor: u32, around: bool) -> Result<Board, &'static str> {
+    if entries.len() > 64 { return Err("INVALID_RANKING"); }
+    let count = entries.len() as u32;
+    let mut slots = [None; 65];
+    let mut mine = None;
+    for &item in entries {
+        let rank = position(entries, item);
+        if rank > count { return Err("INVALID_RANKING"); }
+        let row = Ranked { id: item.0, score: item.1, rank };
+        slots[rank as usize] = Some(row);
+        if row.id == actor { mine = Some(row); }
+    }
+    let place = match mine { Some(row) => row.rank, None => 0 };
+    let (start, end) = window(count, place, around);
+    let mut rows = Vec::new();
+    for i in start..end {
+        match slots[(i + 1) as usize] {
+            Some(row) => rows.push(row),
+            None => return Err("INVALID_RANKING"),
+        }
+    }
+    Ok(Board { count, mine, rows })
+}
+
+pub fn rank(
+    players: u32, actor: u32, friends_only: bool, around: bool, scores: &[Score],
+) -> Result<Board, &'static str> {
+    if !roster(players, actor, scores.len()) { return Err("INVALID_RANKING"); }
+    // Exact size plus distinct in-range IDs proves completeness, even for
+    // members who have no recorded score or are hidden from this viewer.
+    let mut seen = [false; 65];
+    let mut entries = Vec::new();
+    for &row in scores {
+        if !admissible(players, actor, row) { return Err("INVALID_RANKING"); }
+        let index = row.id as usize;
+        if seen[index] { return Err("INVALID_RANKING"); }
+        seen[index] = true;
+        if visible(actor, friends_only, row) { entries.push((row.id, row.score)); }
+    }
+    board(&entries, actor, around)
+}
