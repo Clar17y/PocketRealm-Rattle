@@ -195,6 +195,22 @@ fn boss_roll(available: bool, word: u32) -> bool
     available && word < 214_748_365
 }
 
+/// The boss whose family lives in this zone, if there is one. A family can
+/// span zones, so Whispering Plains also meets Deep Forest's Alpha Wolf.
+/// No seeded zone has two.
+pub fn boss(zone: u32) -> Option<u32> {
+    let (start, end) = roster::site_range(zone);
+    for id in 0..roster::MOB_COUNT {
+        let m = roster::mob(id)?;
+        if m.boss {
+            for link in start..end {
+                if roster::site(link)?.family == m.family { return Some(id); }
+            }
+        }
+    }
+    None
+}
+
 /// Codes 0..9 are finds::event minus one. Boss codes are 10 + roster ID.
 pub fn event(zone: u32, boss_available: bool, seed: u32) -> Result<(u32, u32), &'static str> {
     let (start, end) = roster::site_range(zone);
@@ -202,20 +218,7 @@ pub fn event(zone: u32, boss_available: bool, seed: u32) -> Result<(u32, u32), &
     let chance = next(seed);
     let choice = next(chance);
     if boss_roll(boss_available, chance) {
-        // The cache joins *all* members of local families. In particular,
-        // Whispering Plains can discover Deep Forest's Alpha Wolf.
-        for id in 0..roster::MOB_COUNT {
-            let m = roster::mob(id).ok_or("NO_MEMBER")?;
-            if m.boss {
-                for link in start..end {
-                    let row = roster::site(link).ok_or("INVALID_SITE")?;
-                    if row.family == m.family {
-                        // At most one matching boss in every seeded zone.
-                        return Ok((finds::EVENT_COUNT + id, choice));
-                    }
-                }
-            }
-        }
+        if let Some(id) = boss(zone) { return Ok((finds::EVENT_COUNT.saturating_add(id), choice)); }
     }
     Ok((roll(0, finds::EVENT_COUNT - 1, choice), choice))
 }

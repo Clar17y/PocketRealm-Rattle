@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "probe",
+    deps = [
+        "//realm/attributes:attributes",
+        "//realm/bossfight:bossfight",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "@rattle//library/std",
+    ],
+)

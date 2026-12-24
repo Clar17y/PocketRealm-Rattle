@@ -13,6 +13,8 @@ mod data;
 #[cfg(test)]
 mod tests;
 
+pub use data::{effect, rule};
+
 type F = MaybeNan<f64>;
 const DEFEND: u32 = 3;
 const NO_POTION: u32 = 14;
@@ -50,29 +52,41 @@ pub struct Battle {
     pub consumed: [u32; 14],
 }
 
+/// Power, pierce, leech and heal are percentages. Magic is the action's own
+/// damage type. Weapon attacks take theirs from the main hand.
 #[derive(Clone, Copy)]
-struct Rule {
-    power: u32,
-    accuracy: u32,
-    magic: bool,
-    pierce: u32,
-    leech: u32,
-    heal: u32,
+pub struct Rule {
+    pub power: u32,
+    pub accuracy: u32,
+    pub magic: bool,
+    pub pierce: u32,
+    pub leech: u32,
+    pub heal: u32,
 }
 
 #[derive(Clone, Copy)]
-struct Effect {
-    name: &'static str,
-    stat: &'static str,
+pub struct Effect {
+    pub name: &'static str,
+    pub stat: &'static str,
     // Only attackPercent is expressed in percentage points.
-    modifier: i32,
-    duration: u32,
-    debuff: bool,
-    always: bool,
-    flat: u32,
-    percent: u32,
-    physical: bool,
-    heal: u32,
+    pub modifier: i32,
+    pub duration: u32,
+    pub debuff: bool,
+    pub always: bool,
+    pub flat: u32,
+    pub percent: u32,
+    pub physical: bool,
+    pub heal: u32,
+}
+
+/// The branch of one slot. A caller with a potion choice resolves it against
+/// stock and can fall back to the alternate, or COUNT when there is none.
+#[derive(Clone, Copy)]
+pub struct Pick {
+    pub intended: u32,
+    pub action: u32,
+    pub alternate: u32,
+    pub reason: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -163,7 +177,7 @@ fn ready(turn: u32, pool: F, regen: F, cap: u32) -> F
 }
 
 #[total]
-fn threshold(kind: u32, current: F, cap: u32, value: u32) -> u32
+pub fn threshold(kind: u32, current: F, cap: u32, value: u32) -> u32
     ensures exact { result ≡ specs.threshold kind current cap value }
     ensures flag_bound { result ≤ 1 }
 {
@@ -191,7 +205,7 @@ fn age(left: u32, pin: bool) -> u32
 }
 
 #[total]
-fn scale(raw: u32, power: u32, interaction: F) -> u32
+pub fn scale(raw: u32, power: u32, interaction: F) -> u32
     ensures exact { result ≡ specs.scale raw power interaction }
 {
     FloatCast::cast(fp(raw) * (fp(power) / fp(100)) * interaction)
@@ -304,10 +318,29 @@ fn condition(slot: &Slot, state: &State, limits: Limits) -> u32 {
 
 // Encode exact shortfalls as 0 or 1 against a zero balance. This lets the
 // checked integer resolver decide branch priority without rounding pools.
-fn costs(index: u32, book: &talents::Book, state: &State) -> (u32, u32, u32) {
-    let (kind, stamina, mana) = rotations::costs(index, book);
+fn costs(index: u32, book: &talents::Book, stamina: F, mana: F) -> (u32, u32, u32) {
+    let (kind, energy, magic) = rotations::costs(index, book);
     if kind == 0 { return (0, 0, 0); }
-    (kind, flag(state.stamina < fp(stamina)), flag(state.mana < fp(mana)))
+    (kind, flag(stamina < fp(energy)), flag(mana < fp(magic)))
+}
+
+/// Choose between a slot's two actions with exact pools. The caller has
+/// already decided whether the condition holds.
+pub fn pick(
+    slot: &Slot, book: &talents::Book, met: u32, pinned: bool,
+    stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+) -> Pick {
+    let (a, sa, ma) = costs(slot.normal, book, stamina, mana);
+    let (b, sb, mb) = costs(slot.then, book, stamina, mana);
+    let c = actions::choose(1, 1, slot.condition, met, flag(pinned), flag(slot.then != COUNT),
+        0, 0, a, sa, ma, b, sb, mb);
+    let intended = if c.intended == 0 { slot.normal } else { slot.then };
+    Pick {
+        intended,
+        action: if c.actual == 2 { DEFEND } else { intended },
+        alternate: if c.alternate == 1 { slot.normal } else if c.alternate == 2 { slot.then } else { COUNT },
+        reason: c.reason,
+    }
 }
 
 fn potion(id: u32, state: &State, stock: &[u32; 14]) -> u32 {
@@ -335,19 +368,13 @@ fn select(
     slot: &Slot, book: &talents::Book, state: &State, limits: Limits, stock: &[u32; 14],
 ) -> Step {
     let met = condition(slot, state, limits);
-    let (a, sa, ma) = costs(slot.normal, book, state);
-    let (b, sb, mb) = costs(slot.then, book, state);
-    let pin = flag(has(&state.active, false, "pinned"));
-    let c = actions::choose(1, 1, slot.condition, met, pin, flag(slot.then != COUNT),
-        0, 0, a, sa, ma, b, sb, mb);
-    let intended = if c.intended == 0 { slot.normal } else { slot.then };
-    let actual = if c.actual == 2 { DEFEND } else { intended };
-    let other = if c.alternate == 1 { slot.normal } else if c.alternate == 2 { slot.then } else { COUNT };
+    let pinned = has(&state.active, false, "pinned");
+    let c = pick(slot, book, met, pinned, state.stamina, state.mana);
     // Only one fallback pass, even when the alternate is another potion.
-    let unavailable = actual >= 6 && actual <= 11 && potion(actual, state, stock) == NO_POTION;
+    let unavailable = c.action >= 6 && c.action <= 11 && potion(c.action, state, stock) == NO_POTION;
     Step {
-        intended, action: fallback(actual, other, unavailable),
-        reason: if unavailable { 6 } else if pin == 1 { 5 } else { c.reason },
+        intended: c.intended, action: fallback(c.action, c.alternate, unavailable),
+        reason: if unavailable { 6 } else if pinned { 5 } else { c.reason },
         executed: false, potion: NO_POTION, healed: 0, enemy_healed: 0,
         player_tick: 0, enemy_tick: 0, mob_action: "", mob_executed: false,
         effects: [Applied { name: "", enemy: false }; 4],
