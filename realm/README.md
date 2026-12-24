@@ -54,6 +54,8 @@ Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/
 
 In either town open **Workshop → Forge** to [upgrade an item or replace its bonuses](forge/README.md). A completed attempt consumes another piece even at zero turns. See [the difference between a refusal and a failed roll](forge/results/REPORT.md).
 
+[Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md).
+
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 
 ## Reproduce the evidence
