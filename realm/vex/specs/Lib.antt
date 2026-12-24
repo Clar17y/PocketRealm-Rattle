@@ -79,8 +79,8 @@ soulbound kind = within 137 kind 138
 
 -- The level that explains a piece on the body. A Spiritbound Aegis can have
 -- been put on as a Wayfarer Aegis, which needs level 8.
-abbrev pub entry : ℕ → ℕ → ℕ
-entry kind required = cond (eqb kind 138) 8 required
+abbrev pub worn_as : ℕ → ℕ
+worn_as kind = cond (eqb kind 138) 137 kind
 
 -- Attack, magic power, accuracy, armour, magic defence and health.
 abbrev pub Stone : Type 0

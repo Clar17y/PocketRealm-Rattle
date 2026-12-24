@@ -158,7 +158,7 @@ fn a_reroll_spends_a_stone_for_good() {
 #[test]
 fn both_shields_are_soulbound_and_an_upgraded_one_can_be_worn_early() {
     assert_eq!([136, 137, 138, 139].map(soulbound), [false, true, true, false]);
-    assert_eq!([entry(137, 8), entry(138, 16), entry(139, 1)], [8, 8, 1]);
+    assert_eq!([136, 137, 138, 139].map(worn_as), [136, 137, 137, 139]);
 }
 
 #[test]

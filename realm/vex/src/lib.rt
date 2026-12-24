@@ -217,12 +217,13 @@ pub fn soulbound(kind: u32) -> bool
     kind == WAYFARER || kind == SPIRITBOUND
 }
 
-/// The lowest level at which this piece can already be on the body.
+/// The template whose level a worn piece once needed. An upgraded shield stays
+/// on the arm, even below its own level.
 #[total]
-pub fn entry(kind: u32, required: u32) -> u32
-    ensures upgraded { result ≡ specs.entry kind required }
+pub fn worn_as(kind: u32) -> u32
+    ensures upgraded { result ≡ specs.worn_as kind }
 {
-    if kind == SPIRITBOUND { 8 } else { required }
+    if kind == SPIRITBOUND { WAYFARER } else { kind }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,7 +259,7 @@ pub fn stone(kind: u32) -> Stone
 /// keeps its code.
 #[total]
 pub fn set(code: u32) -> u32
-    ensures other { specs.within 33 (code % 256) 36 ≡ false → result ≡ code }
+    ensures untouched { specs.within 33 (code % 256) 36 ≡ false → result ≡ code }
     ensures stoned { specs.within 33 (code % 256) 36 ≡ true → specs.stoned result ≡ true }
     ensures inverse { specs.within 33 (code % 256) 36 ≡ true → specs.bare result ≡ code }
 {
