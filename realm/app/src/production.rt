@@ -4,6 +4,7 @@
 use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, decode_skill, encode_skill, number};
 use crate::{cargo, goods, ruins, world};
 use artisan::{Plan, Recipe, Stack};
+pub use artisan::recipe_for;
 use field::Skill;
 use std::fmt::Write;
 
@@ -164,7 +165,7 @@ fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal
     let mut rows = [EMPTY;3];
     for (i, &(key, _)) in r.inputs.iter().enumerate() { rows[i] = stack(g, key); }
     let plan = artisan::plan(id, quantity, rows, cargo::carried(g, r.output), limit.free, limit.turns)?;
-    if r.equipment != 0 { return Err("EQUIPMENT_RECIPE"); }
+    if r.equipment != 0 { crate::rack::admit_batch(&g.rack, quantity)?; }
     if record.reset_at == 0 {
         // Named skills exist from birth. Older local campaigns have no
         // birth clock, so their first award opens the first window.
@@ -174,7 +175,7 @@ fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal
     // Bound the award at the service boundary even if a future recipe
     // exceeds today's maximum of 140 XP per unit.
     if plan.reward > 1_000_000_000 { return Err("PROGRESS_LIMIT"); }
-    let category = if r.skill == 1 { 3 } else { 2 };
+    let category = if r.skill == 1 || r.equipment != 0 { 3 } else { 2 };
     let (field, trained, xp, character) = field::award(g.field, time, record, level, category, plan.reward)?;
     Ok(Proposal { recipe:r, plan, field, trained, xp, character })
 }
@@ -193,9 +194,24 @@ pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt
         Err("BACKPACK_FULL") if id < 7 => return Err("INVENTORY_FULL"),
         result => result?,
     };
+    // Only this private proposal advances the stream. Every item in a
+    // batch uses the same skill and worn luck from before its XP award.
+    let mut field = q.field;
+    if q.recipe.equipment != 0 {
+        let level = field::level(skill(g, q.recipe.skill).xp);
+        let luck = crate::attire::luck(g)?;
+        let champion = g.hero.champion_until > time;
+        for _ in 0..quantity {
+            let item = smith::roll(q.recipe.equipment, level, q.recipe.required, luck, champion, field.seed)?;
+            field.seed = item.next;
+            crate::rack::crafted(&mut g.rack, item)?;
+        }
+        // Older campaigns can make a bow or staff before visiting Kessa.
+        g.practice.get_or_insert_with(|| crate::discipline::Practice::new(time));
+    }
     let paid = camp::charge(&g.hero, time, q.plan.cost)?;
     g.hero = paid.player;
-    g.field = q.field;
+    g.field = field;
     let shop = g.shop.get_or_insert_with(|| workshop::new_shop(time));
     match q.recipe.skill {
         0..=1 => shop.skills[q.recipe.skill as usize] = q.trained,
@@ -210,7 +226,9 @@ pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt
         *held = q.plan.left[i].carried;
         *stored = q.plan.left[i].stored;
     }
-    crate::hunt::deposit(cargo::balances(g, q.recipe.output)?.0, q.plan.produced)?;
+    if q.recipe.equipment == 0 {
+        crate::hunt::deposit(cargo::balances(g, q.recipe.output)?.0, q.plan.produced)?;
+    }
     if id < 7 {
         return Ok(Receipt::Workshop(Action::Craft(id, quantity), workshop::Change {
             shop:g.shop.ok_or("INVALID_STATE")?, field:g.field, hero:g.hero,
@@ -386,21 +404,75 @@ mod tests {
     }
 
     #[test]
-    fn equipment_never_pays_and_needs_real_unlocks() {
-        let mut g = town();
-        assert_eq!(quote(&g,NOW,155,1), Err("RECIPE_NOT_UNLOCKED"));
-        g.room = Some(crate::site::Rooms { recipes:1, last:None });
-        assert!(learned(&g,1));
-        for kind in [0,2,4,5,36,37,u32::MAX] { assert!(!learned(&g,kind)); }
+    fn advanced_orders_need_real_unlocks_and_charge_only_on_success() {
+        assert_eq!(quote(&town(),NOW,155,1), Err("RECIPE_NOT_UNLOCKED"));
+        let fresh = Game::create(NOW, "Hazel").unwrap();
+        let mut forest = apply(&fresh, Action::Room(3), NOW);
+        // Supply recipe knowledge together with its required room record.
+        let history = forest.room.as_mut().unwrap();
+        history.last.as_mut().unwrap().known = 15;
+        history.recipes = 15;
+        let mut g = apply(&forest, Action::Travel(0), NOW);
+        for kind in 1..=4 { assert!(learned(&g,kind)); }
+        for kind in [0,5,36,37,u32::MAX] { assert!(!learned(&g,kind)); }
         assert_eq!(quote(&g,NOW,155,1), Err("INSUFFICIENT_ITEMS"));
         for (key,n) in artisan::recipe(155).unwrap().inputs {
             *cargo::balances(&mut g,key).unwrap().0 = n;
         }
-        assert_eq!(quote(&g,NOW,155,1), Err("EQUIPMENT_RECIPE"));
-        assert!(matches!(g.change(g.version,Action::Craft(155,1),NOW),Err("EQUIPMENT_RECIPE")));
-        g.shop.as_mut().unwrap().stock[1] = 3;
-        assert_eq!(quote(&g,NOW,59,1), Err("EQUIPMENT_RECIPE"));
-        assert!(matches!(g.change(g.version,Action::Craft(59,1),NOW),Err("EQUIPMENT_RECIPE")));
+        assert_eq!(quote(&g,NOW,155,1).unwrap().cost, 15);
+        let made = apply(&g, Action::Craft(155,1), NOW);
+        assert_eq!(made.rack.items.last().unwrap().kind, 1);
+        assert_eq!(skill(&made,6).xp, 20);
+        for (key,_) in artisan::recipe(155).unwrap().inputs {
+            assert_eq!(stack(&made,key), EMPTY);
+        }
+        assert_eq!(quote(&made,NOW,155,1), Err("INSUFFICIENT_ITEMS"));
+    }
+
+    #[test]
+    fn equipment_identities_are_reversible_and_unavailable_gear_is_absent() {
+        let mut mapped = 0;
+        for kind in 0..=wardrobe::COUNT {
+            if let Some(r) = recipe_for(kind) {
+                assert_eq!(r.equipment, kind);
+                assert!(r.id >= artisan::STACKS && r.skill >= 4);
+                mapped += 1;
+            }
+        }
+        assert_eq!(mapped, 137);
+        assert!(recipe_for(u32::MAX).is_none());
+        for id in artisan::STACKS..artisan::COUNT {
+            let r = artisan::recipe(id).unwrap();
+            assert_eq!(recipe_for(r.equipment), Some(r));
+        }
+    }
+
+    #[test]
+    fn a_batch_uses_one_pre_award_level_and_one_continuous_stream() {
+        let mut g = town();
+        g.field.seed = 1972;
+        g.production.skills[2] = Some(Skill {
+            xp:progression::threshold(11)-1, window:0, reset_at:NOW, points:9,
+        });
+        g.shop.as_mut().unwrap().stock[1] = 9;
+        let before = g.encode();
+        let version = g.version;
+        assert_eq!(quote(&g,NOW,59,4), Err("INSUFFICIENT_ITEMS"));
+        assert!(matches!(g.change(version,Action::Craft(59,4),NOW), Err("INSUFFICIENT_ITEMS")));
+        assert_eq!(g.encode(), before);
+        let first = smith::roll(37,10,1,0,false,g.field.seed).unwrap();
+        let second = smith::roll(37,10,1,0,false,first.next).unwrap();
+        let made = apply(&g, Action::Craft(59,2), NOW);
+        assert_eq!((made.rack.first_craft,made.rack.next,made.field.seed), (2,4,second.next));
+        assert_eq!(made.rack.items[1].code, first.code);
+        assert_eq!(made.rack.items[2].code, second.code);
+        assert_eq!(made.rack.items[1].maximum, 70);
+        assert_eq!(made.rack.items[2].maximum, 70);
+        assert_eq!(field::level(skill(&made,4).xp), 11);
+        assert!(matches!(made.change(version,Action::Craft(59,1),NOW), Err("STALE_FORM")));
+        let again = apply(&made, Action::Craft(59,1), NOW);
+        assert_eq!(again.rack.items[3].maximum, 73);
+        assert_eq!(again.shop.unwrap().stock[1], 0);
     }
 
     #[test]

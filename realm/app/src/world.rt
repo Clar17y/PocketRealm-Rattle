@@ -90,7 +90,7 @@ impl HuntLog {
 
     pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
         let level = roster::mob(self.input.mob).map(|m| m.level).unwrap_or(1);
-        escape::defeat(self.input.stats.evasion, level, outfit::maximum(&self.input.stats, self.input.mask, &self.input.worn),
+        escape::defeat(self.input.stats.evasion, level, outfit::expanded_maximum(&self.input.stats, self.input.mask, &self.input.worn),
             self.input.gold, wilds::draw(wilds::next(f.seed)))
     }
 }
@@ -242,7 +242,7 @@ pub fn loot(
 
 fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, worn: &crate::attire::Worn, now: u64, injure: bool) -> Outcome<escape::Defeat> {
     let m = roster::mob(mob).ok_or("INVALID_MOB")?;
-    let limit = outfit::maximum(&g.stats, mask, worn);
+    let limit = outfit::expanded_maximum(&g.stats, mask, worn);
     g.field.seed = wilds::next(f.seed);
     let loss = escape::defeat(g.stats.evasion, m.level, limit, g.field.gold, wilds::draw(g.field.seed));
     hunt::apply_loss(&mut g.field, &mut g.hero, &loss);

@@ -192,7 +192,26 @@ pub fn wear_extended(current: u32, maximum: u32, hits: u32, enhanced: bool) -> W
             × (result.warning ≡ specs.warning current result.remaining maximum)
     }
 {
-    if maximum == 0 || maximum > 200 || current > maximum * 100 || hits == 0 || hits > 500 {
+    if maximum > 200 {
+        return Wear { remaining: current, warning: false, broken: false };
+    }
+    wear_crafted(current, maximum, hits, enhanced)
+}
+
+/// Crafting can raise the catalog maximum by up to 45 percent.
+#[total]
+pub fn wear_crafted(current: u32, maximum: u32, hits: u32, enhanced: bool) -> Wear
+    ensures bound { result.remaining ≤ current }
+    ensures crossing { result.broken ≡ true ↔ ((0 < current) × (result.remaining ≡ 0)) }
+    ensures functional { result.warning ≡ true → 0 < result.remaining }
+    ensures idle { hits ≡ 0 → (result.remaining ≡ current) × (result.warning ≡ false) }
+    ensures applied {
+        (0 < maximum) × (maximum ≤ 290) × (current ≤ maximum * 100) × (0 < hits) × (hits ≤ 500)
+            → (result.remaining ≡ specs.remaining current (specs.loss hits enhanced))
+            × (result.warning ≡ specs.warning current result.remaining maximum)
+    }
+{
+    if maximum == 0 || maximum > 290 || current > maximum * 100 || hits == 0 || hits > 500 {
         return Wear { remaining: current, warning: false, broken: false };
     }
     let left = remaining(current, loss(hits, enhanced));

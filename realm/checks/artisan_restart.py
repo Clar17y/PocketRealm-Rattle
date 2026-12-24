@@ -171,21 +171,18 @@ def catalogue(binary, assets, rows, raw):
             station = "Millbrook or Thornwall" if r["level"] <= 20 else "Thornwall"
             for label in (f'<h3>{r["name"]}</h3>', f'{trade} level {r["level"]} · Yours 45',
                           f'Forge · {station}</p>', f'{r["turns"]} turns · {r["xp"]} base XP each',
-                          "Stackable</small>" if i < 59 else "Equipment preview</small>"):
+                          "Stackable</small>" if i < 59 else "Equipment</small>"):
                 check(f"recipe {i} {label}", label in body, True)
             ingredients = re.findall(r'<div>(\d+) × ([^<]+)<p>0 in pack · 20 in stash</p>', body)
             check(f"materials {i}", [[int(n), name] for n, name in ingredients], r["inputs"])
-            if i < 59:
+            if not r["family"]:
                 expected[i] = min(20 // n for n, _ in r["inputs"])
                 check(f"form {i}", offers(body, 37), {i: expected[i]})
                 check(f"button {i}", f'<button aria-label="Craft {r["name"]}">Craft</button>' in body, True)
             else:
-                check(f"no gear button {i}", "<button" in body, False)
-                reason = "Equipment crafting is unavailable"
-                if r["family"]:
-                    check("family", f'Advanced · Not learned · {r["family"]}' in body, True)
-                    reason = "Recipe not learned"
-                check(f"preview {i}", reason in body, True)
+                check(f"locked gear {i}", "<button" in body, False)
+                check("family", f'Advanced · Not learned · {r["family"]}' in body, True)
+                check(f"missing unlock {i}", "Recipe not learned" in body, True)
         check("all buttons", offers(all_recipes, 37), expected)
         workshop = ok(request(port, "/workshop"))
         check("index", 'href="/recipes"' in workshop, True)
@@ -199,7 +196,7 @@ def catalogue(binary, assets, rows, raw):
             check(path, offers(html, 37), {i: n for i, n in expected.items() if rows[i]["trade"] == trade})
         for path in ("/recipes/9", "/recipes/00", "/recipes/1/more"):
             check(path, request(port, path)[0], 404)
-        denied(port, save, 37, 59, "EQUIPMENT_RECIPE")
+        denied(port, save, 37, 59, "INSUFFICIENT_ITEMS", expected[59]+1)
         denied(port, save, 37, 155, "RECIPE_NOT_UNLOCKED")
         denied(port, save, 37, 44, "INSUFFICIENT_ITEMS", expected[44]+1)
 
@@ -374,7 +371,7 @@ def barriers():
     unlocked = patch(learned, {17: 0, 18: 1, 48: 3})
     yield unlocked, 155, "Missing ingredients", 1, "INSUFFICIENT_ITEMS"
     ready = ledger(stock=[(LEATHER, 4, 0, 0)]) + unlocked
-    yield ready, 155, "Equipment crafting is unavailable", 1, "EQUIPMENT_RECIPE"
+    yield ready, 155, 1, 2, "INSUFFICIENT_ITEMS"
     raw = patch(crowded()[0], {17: 0, 18: 1, 68: 2})
     check("PR18 exceeds file limit", 0 <= LIMIT-len(raw) < 40, True)
     yield raw, 20, 1, 1, "CAMPAIGN_LIMIT"

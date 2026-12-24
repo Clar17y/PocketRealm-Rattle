@@ -40,6 +40,7 @@ pub const MAX_HP: u32 = 125;
 // Earlier save formats admit at most the starter belt and boots.
 const STARTER_HEALTH: u32 = 5;
 const ADVANCED_HEALTH: u32 = 32;
+const CRAFTED_HEALTH: u32 = 128;
 #[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
 /// Level-one maximum retained for legacy fixtures.
@@ -64,6 +65,8 @@ pub struct Player {
     /// Derived from currently functioning gear. Changing gear leaves stored HP alone.
     pub health_bonus: u32,
     pub expanded_gear: bool,
+    /// Persistent craft history, retained even after the last crafted item is lost.
+    pub crafted_gear: bool,
     /// Named campaign with five freely allocatable starting points.
     pub original_start: bool,
     pub hp: u32,
@@ -115,9 +118,9 @@ struct Validated {
     ghost bounds: {
         (turns ≤ 95041)
         × (carry < 100)
-        × (health_bonus ≤ 32)
+        × (health_bonus ≤ 128)
         × (vitality ≤ 104)
-        × (hp ≤ 100 + 5 * vitality + 32)
+        × (hp ≤ 100 + 5 * vitality + 128)
         × (melee ≤ 100)
         × (ranged ≤ 100)
         × (magic ≤ 100)
@@ -147,6 +150,18 @@ fn health_bounds(original_start: bool, expanded_gear: bool) -> (u32, u32)
     if original_start { (0, ADVANCED_HEALTH) }
     else if expanded_gear { (5, ADVANCED_HEALTH) }
     else { (5, STARTER_HEALTH) }
+}
+
+/// Craft history can widen the gear allowance only on an expanded save.
+#[total]
+fn gear_limit(previous: u32, expanded: bool, crafted: bool) -> u32
+    requires profile { previous ≤ 32 }
+    ensures older { expanded ≡ false → result ≡ previous }
+    ensures ordinary { crafted ≡ false → result ≡ previous }
+    ensures raised { (expanded ≡ true) × (crafted ≡ true) → result ≡ 128 }
+    ensures bound { result ≤ 128 }
+{
+    if expanded && crafted { CRAFTED_HEALTH } else { previous }
 }
 
 #[total]
@@ -179,10 +194,11 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         return Err("INVALID_STATE");
     }
     // Gear loss may leave more HP stored than the current pool can display.
-    let (minimum, gear_limit) = health_bounds(player.original_start, player.expanded_gear);
+    let (minimum, previous) = health_bounds(player.original_start, player.expanded_gear);
+    let limit = gear_limit(previous, player.expanded_gear, player.crafted_gear);
     if player.vitality < minimum || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
-    if player.health_bonus > gear_limit
-        || player.hp > resources::base_hp(player.vitality) + gear_limit
+    if player.health_bonus > limit
+        || player.hp > resources::base_hp(player.vitality) + limit
     {
         return Err("INVALID_STATE");
     }
@@ -250,6 +266,7 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 fn read_hp(v: &Validated) -> resources::Pool
     ensures level { result.level ≡ v.now.vitality }
     ensures maximum { result.maximum ≡ 100 + 5 * v.now.vitality + v.now.health_bonus }
+    ensures ceiling { result.maximum ≤ 748 }
     ensures passive { result.passive ≡ R.passive 0 v.now.vitality }
     ensures per_turn { result.per_turn ≡ R.heal 0 v.now.vitality }
     ensures cost { result.recovery_cost ≡ result.maximum }

@@ -639,25 +639,36 @@ pub fn armed(
     p: damage::Player, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
     let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
-    resolve(p, stamina, mana, levels, seed, party, true)
+    resolve(p, stamina, mana, levels, seed, party, None)
 }
 
 /// Raid Light Attack uses the prepared style, including when a miss cascades.
 pub fn styled(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, false)
+    resolve(p, stamina, mana, levels, seed, party, Some(652))
+}
+
+/// Prepared style from a validated working set that permits crafted bonuses.
+pub fn crafted(
+    p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+) -> Result<chamber::Battle, &'static str> {
+    resolve(p, stamina, mana, levels, seed, party, Some(748))
 }
 
 fn resolve(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
-    legacy: bool,
+    cap_limit: Option<u32>,
 ) -> Result<chamber::Battle, &'static str> {
     let count = party.len();
     if count == 0 || count > 5 { return Err("invalid room size"); }
     let hp = p.hp;
     // Older prepared melee probes also accept synthetic HP caps above 652.
-    if (legacy && p.skill != 0) || (!legacy && p.cap > 652) { return Err("invalid combat stats"); }
+    let invalid = match cap_limit {
+        None => p.skill != 0,
+        Some(limit) => p.cap > limit,
+    };
+    if invalid { return Err("invalid combat stats"); }
     let magical = if p.skill == 2 { 1 } else { 0 };
     if hp == 0 || hp > p.cap || p.skill > 2 || p.magical != magical || p.low > p.high {
         return Err("invalid combat stats");

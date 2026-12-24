@@ -184,9 +184,72 @@ fn ordered(a: &Input, b: &Input) -> bool {
     precedes(a.stats,b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
 }
 
+// An equal timestamp alone gives no ordering. Each pair of regional
+// reports also has a selector recording which action was later.
+fn later(g: &Game, first: usize, second: usize) -> bool {
+    let recent = g.world.as_ref().map(|w| w.recent).unwrap_or(0);
+    match (first, second) {
+        (HUNT, WORLD_HUNT) => recent & 2 != 0,
+        (WORLD_HUNT, HUNT) => recent & 2 == 0,
+        (JOURNEY, WORLD_JOURNEY) => recent & 1 != 0,
+        (WORLD_JOURNEY, JOURNEY) => recent & 1 == 0,
+        (ROOM, WORLD_ROOM) => g.ruins.as_ref().is_some_and(|r| r.latest),
+        (WORLD_ROOM, ROOM) => g.ruins.as_ref().is_some_and(|r| !r.latest),
+        _ => false,
+    }
+}
+
+// Validate the departure and return the selected weapon skill.
+// Character level is not stored. Exclude the action's own XP and all
+// known later rewards. Room inputs also bound the recipes known on entry.
+fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rolls: &mut Vec<u32>) -> Outcome<u32> {
+    let mut xp = g.field.character_xp;
+    let mut known = crate::ruins::learned(g);
+    for (i, row) in history.iter().enumerate() {
+        let Some(a) = row else { continue };
+        if i == index || a.at > b.at || later(g, index, i) {
+            xp = xp.checked_sub(a.character_xp).ok_or(BAD_SAVE)?;
+            if i == ROOM {
+                let local = g.room.as_ref().and_then(|r| r.last.as_ref()).ok_or(BAD_SAVE)?;
+                known &= !15u64 | local.known as u64;
+            } else if i == WORLD_ROOM {
+                known &= g.ruins.as_ref().ok_or(BAD_SAVE)?.last.known;
+            }
+        }
+    }
+    if b.mask != 0 { crate::world_store::snapshot(g, b.at, b.level, b.mask)?; }
+    let room = index == ROOM || index == WORLD_ROOM;
+    let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room, field::level(xp), b.at)?;
+    // A broken weapon stores only its template. Accept a prior legacy
+    // grant or world drop where possible, otherwise require a craft.
+    let broken = b.form.broken;
+    let made = match broken {
+        0 => false,
+        4 => crate::world_store::snapshot(g, b.at, b.level, 8).is_err(),
+        5..=36 => g.world.is_none(),
+        _ => !styles::starter(broken),
+    };
+    if made {
+        crate::rack::trained(g, broken, b.at)?;
+        if broken <= relics::PIECE_COUNT && known & (1u64 << (broken - 1)) == 0 { return Err(BAD_SAVE); }
+        if !rolls.iter().any(|&code| smith::kind(code) == broken) { rolls.push(broken); }
+    }
+    for &code in &b.worn {
+        if code <= wardrobe::COUNT { continue; }
+        // attire::validate already checked every packed roll.
+        let kind = smith::kind(code);
+        if kind <= relics::PIECE_COUNT && known & (1u64 << (kind - 1)) == 0 { return Err(BAD_SAVE); }
+        if !rolls.contains(&code) {
+            rolls.retain(|&entry| entry != kind);
+            rolls.push(code);
+        }
+    }
+    Ok(skill)
+}
+
 // A template cannot be deactivated without selecting another. Once a
 // custom hunt exists, the newest direct report must have a snapshot too.
-fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3]) -> Outcome<()> {
+fn direct_reports(g: &Game, history: &[Option<Input>;7]) -> Outcome<()> {
     if !g.direct.any() { return Ok(()); }
     let remote = g.world.as_ref().is_some_and(|w| w.recent & 2 != 0);
     if g.practice.is_none() || g.templates.current().is_empty()
@@ -210,16 +273,30 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         levels[2] = b.form.magic;
         // Noncombat skills are monotone but have no departure snapshot.
         if !talents::validate(&r.book, &levels) { return Err(BAD_SAVE); }
-        // An opening level cannot rely on its own payout or a known later
-        // report. Only the two direct reports have a tie-breaking selector.
+    }
+    Ok(())
+}
+
+// Combat levels at departure cannot include the payout for that action
+// or any later report. Apply the direct hunt check to crafted gear too.
+fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3]) -> Outcome<()> {
+    for (index, row) in history.iter().enumerate() {
+        let Some(b) = row else { continue };
+        let direct = (index == HUNT && g.direct.forest.is_some())
+            || (index == WORLD_HUNT && g.direct.world.is_some());
+        if !direct && (g.rack.first_craft == 0 ||
+            (b.form.broken == 0 && b.worn.iter().all(|&code| code <= wardrobe::COUNT))) { continue; }
         let mut before = totals;
         for (j, other) in history.iter().enumerate() {
             let Some(a) = other else { continue };
-            if j == index || a.at > b.at || j == newest {
+            if j == index || a.at > b.at || later(g, index, j) {
                 for i in 0..3 { before[i] = before[i].checked_sub(awards[j][i]).ok_or(BAD_SAVE)?; }
             }
         }
+        let levels = [b.level, b.form.ranged, b.form.magic];
         for i in 0..3 {
+            // A pre-PR13 local journey only provides an inferred upper bound.
+            if i == 0 && index == JOURNEY && g.journey.as_ref().is_some_and(|j| j.last.level == 0) { continue; }
             if levels[i] > field::level(before[i]) { return Err(BAD_SAVE); }
         }
     }
@@ -244,19 +321,14 @@ pub fn validate(g: &Game) -> Outcome<()> {
     // No reports can collectively award more XP than the character has.
     let mut awards = [[0u32;3];7];
     let mut character = 0u64;
+    let mut rolls = Vec::new();
     let history = inputs(g);
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
         if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
             return Err(BAD_SAVE);
         }
-        let room = index == ROOM || index == WORLD_ROOM;
-        let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room)?;
-        if b.form.broken == 4 {
-            // A broken mace has no working bonus bit. Its lifetime grant
-            // and level requirement still apply, even after a later sale.
-            crate::world_store::snapshot(g, b.at, b.level, 8)?;
-        }
+        let skill = departure(g, &history, index, b, &mut rolls)?;
         let record = match index {
             HUNT => g.direct.forest.as_ref(),
             WORLD_HUNT => g.direct.world.as_ref(),
@@ -281,6 +353,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         let paid: u64 = awards.iter().map(|row| row[skill] as u64).sum();
         if paid > totals[skill] as u64 { return Err(BAD_SAVE); }
     }
-    if character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
-    direct_reports(g, &history, &awards, totals)
+    if character > g.field.character_xp as u64 || !g.rack.covers(rolls) { return Err(BAD_SAVE); }
+    opening_levels(g, &history, &awards, totals)?;
+    direct_reports(g, &history)
 }

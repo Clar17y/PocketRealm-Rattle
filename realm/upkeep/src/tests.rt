@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{cost, price, repair, wear};
+use super::{cost, crafted_price, crafted_repair, crafted_wear, price, repair, wear};
 use kit::Wear;
 
 #[test]
@@ -85,6 +85,78 @@ fn legacy_limits_and_invalid_inputs() {
     for (current, maximum, hits) in [(20001, 200, 1), (1, 201, 1), (1, 0, 1),
                                      (1, 200, 501), (u32::MAX, u32::MAX, u32::MAX)] {
         assert_eq!(wear(current, maximum, hits, true),
+            Wear { remaining: current, warning: false, broken: false });
+    }
+}
+
+#[test]
+fn crafted_quotes_cover_catalog_limits_and_repaired_maxima() {
+    for kind in 1..=wardrobe::COUNT {
+        let p = wardrobe::piece(kind).unwrap();
+        let base = p.durability;
+        let top = base + base * 45 / 100;
+        for (rarity, multiplier) in [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16)] {
+            let full = multiplier * p.price;
+            assert_eq!(crafted_price(kind, rarity, base * 100, base), price(kind, rarity, base * 100, base));
+            assert_eq!(crafted_price(kind, rarity, top * 100, top), full);
+            assert_eq!(crafted_price(kind, rarity, 0, top + 1), 0);
+            assert_eq!(crafted_price(kind, rarity, top * 100 + 1, top), 0);
+            if base > 0 {
+                assert_eq!(crafted_price(kind, rarity, 0, 0), 0);
+                assert_eq!(crafted_price(kind, rarity, 50, 1), full);
+                assert_eq!(crafted_price(kind, rarity, 0, 1), if full == 0 { 0 } else { 1 });
+            }
+        }
+    }
+    assert_eq!(crafted_price(143, 5, 0, 0), 1200);
+    assert_eq!(crafted_price(143, 5, 1, 0), 0);
+    assert_eq!(crafted_price(143, 5, 0, 1), 0);
+    assert_eq!(crafted_price(144, 5, 29000, 290), 0);
+    assert_eq!(crafted_price(53, 1, 21700, 217), 50);
+    assert_eq!(crafted_price(53, 1, 21800, 218), 0);
+}
+
+#[test]
+fn crafted_warplate_breaks_repairs_wears_and_sells_at_its_reduced_maximum() {
+    // 160 base durability, 40 base price. The final hit breaks the item.
+    let broken = crafted_wear(3, 232, 1, false);
+    assert_eq!(broken, Wear { remaining: 0, warning: false, broken: true });
+    assert_eq!(crafted_price(104, 5, broken.remaining, 232), 1);
+    let maximum = crafted_repair(232, 5, u32::MAX);
+    assert_eq!(maximum, 231);
+    let worn = crafted_wear(maximum * 100, maximum, 11, true);
+    assert_eq!(worn, Wear { remaining: 23051, warning: false, broken: false });
+    assert_eq!(crafted_price(104, 5, worn.remaining, maximum), 640);
+    assert_eq!(crafted_price(104, 5, 11550, maximum), 640);
+    assert_eq!(crafted_price(104, 5, 11549, maximum), 319);
+    assert_eq!(price(104, 5, worn.remaining, maximum), 0);
+    assert_eq!(crafted_repair(1, 5, 0), 0);
+}
+
+#[test]
+fn crafted_maintenance_handles_the_ceiling_without_extending_ordinary_gear() {
+    for rarity in 1..=5 {
+        assert_eq!(crafted_repair(200, rarity, u32::MAX), repair(200, rarity, u32::MAX));
+        assert_eq!(crafted_repair(290, rarity, 0), 289);
+        assert_eq!(crafted_repair(290, rarity, u32::MAX), 290 - (6 - rarity));
+    }
+    assert_eq!(crafted_wear(29000, 290, 500, true).remaining, 26750);
+    assert_eq!(crafted_wear(2949, 290, 11, true), Wear { remaining: 2900, warning: true, broken: false });
+    assert!(!crafted_wear(2900, 290, 11, true).warning);
+    assert_eq!(crafted_wear(20000, 200, 11, true), wear(20000, 200, 11, true));
+    assert_eq!(wear(29000, 290, 500, true).remaining, 29000);
+    assert_eq!(repair(290, 1, 0), 0);
+    for maximum in [0, 291, u32::MAX] {
+        assert_eq!(crafted_repair(maximum, 1, 0), 0);
+        assert_eq!(crafted_price(104, 1, 0, maximum), 0);
+    }
+    for rarity in [0, 6, u32::MAX] {
+        assert_eq!(crafted_repair(290, rarity, 0), 0);
+        assert_eq!(crafted_price(104, rarity, 23200, 232), 0);
+    }
+    for (current, maximum, hits) in [(0,0,1), (0,290,1), (29001,290,1), (29100,291,1),
+                                     (29000,290,0), (29000,290,501), (u32::MAX,u32::MAX,u32::MAX)] {
+        assert_eq!(crafted_wear(current, maximum, hits, true),
             Wear { remaining: current, warning: false, broken: false });
     }
 }

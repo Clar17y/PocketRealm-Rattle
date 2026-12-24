@@ -44,17 +44,18 @@ pub fn levels(melee: u32, form: Form) -> Levels {
 
 #[total]
 pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str> {
-    if mask > 15 { return Err("INVALID_SLOT"); }
-    let tool = worn[0];
-    let mace = mask & 8 != 0;
-    if (mace && tool != 0) || (form.broken != 0 && (mace || tool != 0)) {
+    resolve(outfit::working(mask, worn)?.1, form.broken)
+}
+
+#[total]
+fn resolve(working: u32, broken: u32) -> Result<u32, &'static str> {
+    if broken == 0 { return Ok(working); }
+    // Main hands through the Ancient Bow are drops, starters or craftable.
+    // The achievement weapon (148) is outside this campaign.
+    if working != 0 || broken > 54 || wardrobe::slot(broken) != 1 {
         return Err("INVALID_SLOT");
     }
-    let kind = if mace { 4 } else if tool != 0 { tool } else { form.broken };
-    if kind != 0 && (!(kind >= 4 && kind <= 36 || starter(kind)) || wardrobe::slot(kind) != 1) {
-        return Err("INVALID_SLOT");
-    }
-    Ok(kind)
+    Ok(broken)
 }
 
 /// At preparation the actual main-hand template can be present without
@@ -63,12 +64,11 @@ pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str>
 pub fn snapshot(
     mask: u32, worn: &[u32;12], ranged: u32, magic: u32, equipped: u32,
 ) -> Result<Form, &'static str> {
-    let working = if mask & 8 != 0 { 4 } else { worn[0] };
+    let working = outfit::working(mask, worn)?.1;
     if working != 0 && working != equipped { return Err("INVALID_SLOT"); }
     let broken = if working == 0 { equipped } else { 0 };
-    let f = Form { ranged, magic, broken };
-    hand(mask, worn, f)?;
-    Ok(f)
+    resolve(working, broken)?;
+    Ok(Form { ranged, magic, broken })
 }
 
 /// Weapon is 0, 1, 2 for melee, ranged, magic or 3 for an empty hand.
@@ -87,9 +87,17 @@ pub fn scaling(weapon: u32, melee: u32, ranged: u32, magic: u32, room: bool) -> 
 
 #[total]
 pub fn chosen(melee: u32, form: Form, mask: u32, worn: &[u32;12], room: bool) -> Result<u32, &'static str> {
+    Ok(selection(melee, form, mask, worn, room)?.0)
+}
+
+#[total]
+fn selection(
+    melee: u32, form: Form, mask: u32, worn: &[u32;12], room: bool,
+) -> Result<(u32, outfit::Stats), &'static str> {
     if melee == 0 || melee > 100 || form.ranged == 0 || form.ranged > 100
         || form.magic == 0 || form.magic > 100 { return Err("invalid combat stats"); }
-    let kind = hand(mask, worn, form)?;
+    let (stats, working) = outfit::working(mask, worn)?;
+    let kind = resolve(working, form.broken)?;
     let weapon = if kind == 0 {
         3
     } else {
@@ -98,7 +106,7 @@ pub fn chosen(melee: u32, form: Form, mask: u32, worn: &[u32;12], room: bool) ->
         if skill == 0 || skill > 3 { return Err("INVALID_SLOT"); }
         skill - 1
     };
-    Ok(scaling(weapon, melee, form.ranged, form.magic, room))
+    Ok((scaling(weapon, melee, form.ranged, form.magic, room), stats))
 }
 
 #[total]
@@ -106,16 +114,16 @@ pub fn prepare(
     s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
     worn: &[u32;12], form: Form, room: bool,
 ) -> Result<damage::Player, &'static str> {
-    let style = chosen(melee, form, mask, worn, room)?;
+    let (style, g) = selection(melee, form, mask, worn, room)?;
     if !attributes::valid_build(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
         return Err("invalid combat stats");
     }
-    let g = outfit::equipped(mask, worn)?;
-    if g.health > 32 || g.attack > 43 || g.accuracy > 11 || g.armour > 30
-        || g.magic_defence > 26 || g.dodge > 23 || g.magic_power > 200 || g.ranged_power > 200 {
+    if g.health > 128 || g.armour > 240 || g.attack > 200 || g.accuracy > 200
+        || g.magic_defence > 200 || g.dodge > 200 || g.magic_power > 200
+        || g.ranged_power > 200 || g.luck > 200 || g.inventory_slots > 200 {
         return Err("invalid equipment");
     }
-    let cap = outfit::health(s.vitality, g.health);
+    let cap = outfit::expanded_health(s.vitality, g.health);
     if hp == 0 || hp > cap { return Err("invalid combat stats"); }
     Ok(damage::player(style, 3, melee, form.ranged, form.magic, g.attack, g.ranged_power, g.magic_power,
         s.strength, s.dexterity, s.intelligence, g.accuracy, hp, cap, g.armour, g.magic_defence,

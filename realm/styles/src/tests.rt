@@ -1,5 +1,5 @@
 #![dialect(Rust)]
-use super::{Form, PLAIN, chosen, claim, hand, prepare, starter};
+use super::{Form, PLAIN, chosen, claim, hand, prepare, snapshot, starter};
 
 #[test]
 fn one_of_three_owned_training_weapons() {
@@ -76,4 +76,76 @@ fn working_and_broken_staff_select_magic_but_only_one_grants_power() {
     w[0] = 35;
     assert!(chosen(8, PLAIN, 0, &w, false).is_err());
     assert_eq!(chosen(8, Form { magic:16, ..PLAIN }, 0, &w, true), Ok(2));
+}
+
+#[test]
+fn crafted_bow_keeps_its_skill_but_loses_power_when_broken() {
+    let hero = attributes::Stats { vitality:104, ..attributes::starter() };
+    let mut worn = [0;12];
+    worn[0] = 0x0038_3800 | 54; // Rare Ancient Bow, two +8 ranged picks.
+    worn[3] = 0x5454_5400 | 36;
+    worn[6] = 0xbbbb_bb00 | 1;
+    worn[9] = 0x5555_5500 | 134;
+    let f = snapshot(0, &worn, 30, 50, 54).unwrap();
+    assert_eq!(f.broken, 0);
+    assert_eq!(hand(0, &worn, f), Ok(54));
+    assert!(snapshot(0, &worn, 30, 50, worn[0]).is_err());
+    assert!(snapshot(0, &worn, 30, 50, 42).is_err());
+    assert!(chosen(1, Form { ranged:29, ..f }, 0, &worn, false).is_err());
+    assert!(hand(8, &worn, f).is_err());
+    assert!(hand(0, &worn, Form { broken:54, ..f }).is_err());
+    assert_eq!(outfit::expanded_maximum(&hero, 0, &worn), 675);
+    let mut broken = worn;
+    broken[0] = 0;
+    let b = snapshot(0, &broken, 30, 50, 54).unwrap();
+    assert_eq!(b.broken, 54);
+    assert_eq!(hand(0, &broken, b), Ok(54));
+    assert!(chosen(1, Form { ranged:29, ..b }, 0, &broken, true).is_err());
+    for room in [false, true] {
+        let p = prepare(&hero, 675, 1, 0, &worn, f, room).unwrap();
+        assert_eq!((p.skill, p.attack, p.accuracy, p.hp, p.cap), (1, 73, 18, 675, 675));
+        assert_eq!(p.crit_damage.to_bits(), (0.20f64 + 0.20 + 0.20).to_bits());
+        assert!(prepare(&hero, 0, 1, 0, &worn, f, room).is_err());
+        assert!(prepare(&hero, 676, 1, 0, &worn, f, room).is_err());
+        let q = prepare(&hero, 675, 1, 0, &broken, b, room).unwrap();
+        assert_eq!((q.skill, q.attack, q.cap), (1, 30, 675));
+        assert_eq!(q.crit_damage.to_bits(), p.crit_damage.to_bits());
+    }
+}
+
+#[test]
+fn top_tier_armour_and_weapon_picks_reach_damage_preparation_intact() {
+    let mut worn = [
+        0x1919_1900 | 53, 0x4242_4200 | 24, 0x4646_4600 | 103, 0x4848_4800 | 104,
+        0x4747_4700 | 105, 0x4545_4500 | 106, 0xff00 | 107, 0x4444_4400 | 108,
+        0, 0, 0, 0,
+    ];
+    let hero = attributes::starter();
+    let p = prepare(&hero, 125, 30, 0, &worn, PLAIN, false).unwrap();
+    assert_eq!((p.skill, p.attack, p.defence), (0, 87, 216));
+    worn[0] = 0x2828_2800 | 52;
+    let f = snapshot(0, &worn, 1, 20, 52).unwrap();
+    let q = prepare(&hero, 125, 30, 0, &worn, f, true).unwrap();
+    assert_eq!((q.skill, q.magical, q.attack, q.defence), (2, 1, 70, 216));
+}
+
+#[test]
+fn reject_bad_weapon_history_and_collisions_even_outside_the_hand() {
+    let mut worn = [0;12];
+    for code in [4, 37, 54, 0xff00 | 42, 0xa200 | 52, 0xff00 | 55] {
+        worn[0] = code;
+        assert!(hand(0, &worn, PLAIN).is_err());
+        assert!(snapshot(0, &worn, 1, 1, code).is_err());
+    }
+    worn[0] = 0;
+    for kind in [1, 55, 148, 0xff00 | 52] {
+        assert!(snapshot(0, &worn, 1, 1, kind).is_err());
+        assert!(hand(0, &worn, Form { broken:kind, ..PLAIN }).is_err());
+    }
+    worn[0] = 0xff00 | 4;
+    worn[6] = 0xff00 | 1;
+    assert_eq!(hand(0, &worn, PLAIN), Ok(4));
+    assert!(snapshot(1, &worn, 1, 1, 4).is_err());
+    assert!(chosen(8, PLAIN, 1, &worn, false).is_err());
+    assert!(prepare(&attributes::starter(), 125, 8, 1, &worn, PLAIN, false).is_err());
 }

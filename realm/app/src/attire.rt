@@ -1,5 +1,5 @@
 //! The item identifiers in storage can disappear on sale or destruction.
-//! Battles instead keep the working templates from their departure time.
+//! Battles keep working templates and exact rolls from their departure.
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::{gear, rack};
 use core::num::MaybeNan;
@@ -9,6 +9,7 @@ pub const EMPTY: Worn = [0;12];
 
 pub fn update(g: &mut Game) -> Outcome<()> {
     g.hero.expanded_gear = g.rack.next > 1;
+    g.hero.crafted_gear = g.rack.first_craft != 0;
     g.hero.health_bonus = if g.hero.expanded_gear {
         outfit::equipped(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.health
     } else { kit::stats(gear::mask(g)).health };
@@ -19,31 +20,41 @@ fn legacy(worn: &Worn, form: styles::Form) -> bool {
     *worn == EMPTY && form == styles::PLAIN
 }
 
+fn crafted(worn: &Worn) -> bool {
+    worn.iter().any(|&code| code > wardrobe::COUNT)
+}
+
 /// Return the skill that received the award with this archived equipment.
 pub fn validate(
     g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form, room: bool,
+    character: u32, at: u64,
 ) -> Outcome<u32> {
     if legacy(worn, form) { return Ok(0); }
     if g.practice.is_none() && (form != styles::PLAIN || styles::starter(worn[0])) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
-    if g.origin.is_none() && worn[1] == arrival::BUCKLER { return Err(BAD_SAVE); }
-    if g.world.is_none() && (worn.iter().any(|&kind| kind != 0 && !styles::starter(kind) && kind != arrival::BUCKLER)
-        || (form.broken > 4 && !styles::starter(form.broken))) { return Err(BAD_SAVE); }
     if g.rack.next == 1 && !g.direct.any() { return Err(BAD_SAVE); }
-    // A retained report need not still have a live item. Check the old
-    // skill level and all slot collisions, including the old four bits.
-    let mut levels = rack::levels(g);
-    levels.melee = level;
-    levels.ranged = form.ranged;
-    levels.magic = form.magic;
-    let mut used = if form.broken > 4 { 1 } else { 0 };
-    for (i, &kind) in worn.iter().enumerate() {
-        if kind == 0 { continue; }
+    // chosen checks slot conflicts with the legacy mask and the weapon
+    // skill, including a broken hand. It cannot tell where the item came from.
+    let levels = outfit::Levels { character, melee:level, ranged:form.ranged, magic:form.magic };
+    let mut used = (form.broken > 4) as u32;
+    for (i, &code) in worn.iter().enumerate() {
+        if code == 0 { continue; }
+        let kind = if code > wardrobe::COUNT {
+            // styles::chosen has validated the roll through outfit::working.
+            // A zero-durability backpack cannot appear in a working set.
+            let id = smith::kind(code);
+            if rack::trained(g, id, at)? == 0 { return Err(BAD_SAVE); }
+            id
+        } else {
+            if code == arrival::BUCKLER {
+                if g.origin.is_none() { return Err(BAD_SAVE); }
+            } else if !styles::starter(code) && g.world.is_none() { return Err(BAD_SAVE); }
+            code
+        };
         outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
         used += 1;
     }
     if used >= g.rack.next { return Err(BAD_SAVE); }
-    outfit::equipped(mask, worn).map_err(|_| BAD_SAVE)?;
     Ok(skill)
 }
 
@@ -60,6 +71,9 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
             b.level, b.enemy, b.seed, b.mask);
     }
     let p = styles::prepare(&b.stats, b.hp, b.level, b.mask, &b.worn, b.form, false)?;
+    if crafted(&b.worn) {
+        return frontier::crafted(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed);
+    }
     frontier::styled(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed)
 }
 
@@ -73,6 +87,9 @@ pub fn ambush(
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
     let p = styles::prepare(stats, hp, level, mask, worn, form, false)?;
+    if crafted(worn) {
+        return frontier::crafted_ambush(p, mob, prefix, elite, stamina, mana, styles::levels(level,form), seed);
+    }
     frontier::styled_ambush(p, mob, prefix, elite, stamina, mana, styles::levels(level,form), seed)
 }
 
@@ -84,6 +101,9 @@ pub fn battle(
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
     }
     let p = styles::prepare(stats, hp, level, mask, worn, form, true)?;
+    if crafted(worn) {
+        return arena::crafted(p, stamina, mana, styles::levels(level,form), seed, party);
+    }
     arena::styled(p, stamina, mana, styles::levels(level,form), seed, party)
 }
 

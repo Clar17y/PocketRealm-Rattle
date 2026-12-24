@@ -2,7 +2,7 @@
 
 [Build and play](../README.md#build-and-launch) · [First seven recipes](../workshop/README.md) · [Recipe rules](CONTRACT.md) · [Measured outcomes](results/REPORT.md)
 
-Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your level, the station requirement and your available materials. Tick **Show only recipes I can craft now** to filter the stackable choices. The 137 equipment cards show their requirements, including any advanced recipe you have learned. In this release they are previews.
+Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your level, the station requirement and your available materials. Tick **Show only recipes I can craft now** to find orders you can fill. The 137 [equipment recipes](../smith/README.md) need a free backpack slot per piece. They include advanced designs you can learn by clearing sites.
 
 ## Your first leather
 
@@ -13,7 +13,7 @@ Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your l
 
 ## Provisions and limits
 
-| Trade | Stackable recipes | Equipment previews |
+| Trade | Stackable recipes | Equipment recipes |
 |---|---:|---:|
 | Refining | 30 | 0 |
 | Alchemy | 14 | 0 |

@@ -15,11 +15,11 @@ There are playable features in **14 of the 27 areas** in the [original screen sw
 | `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
-| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) |
+| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) |
 | `skills` | Train combat, gathering and production skills, see XP and spend character points. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) |
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
 | `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
-| `crafting` | Browse all 196 recipes. Produce 59 stackable outputs in four trades. The other 137 recipes show equipment requirements. | [All recipes](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
+| `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
 | `combat` | Hunt with a saved rotation, share XP between skills and replay a fight. Ambushes and rooms still use automatic combat. | [Hunt outcomes](tactics/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
 | `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |

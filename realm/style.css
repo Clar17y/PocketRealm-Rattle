@@ -151,9 +151,9 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .production #ready,.production label[for=ready] {display:none}
 .production:has(article form) #ready {display:inline-block; width:1.2rem; height:1.2rem; margin:0; vertical-align:middle; accent-color:var(--accent)}
 .production:has(article form) label[for=ready] {display:inline; cursor:pointer; padding:10px 6px; font-size:.9rem; color:var(--accent)}
-.production #ready:checked ~ .formulae article:not(:has(form)),.production #ready:checked ~ .previews {display:none}
-.production #ready ~ .formulae {margin-top:12px}
-.production .formulae {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:12px}
+.production #ready:checked ~ section article:not(:has(form)),.production #ready:checked ~ section:not(:has(form)) {display:none}
+.production article:target {outline:2px solid var(--accent); outline-offset:3px}
+.production .formulae {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:12px; margin-top:12px}
 .production article {display:flex; flex-direction:column; min-width:0; padding:16px; scroll-margin-top:12px}
 .production article:has(form) {border-color:#809256; background:linear-gradient(145deg,#292f1d,var(--surface) 64%)}
 .production .result,.production li {display:flex; align-items:center; gap:12px}
@@ -326,6 +326,9 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .loadout p,.piece p {font-size:.91rem; margin:8px 0 0}
 .loadout .bonuses {display:flex; flex-wrap:wrap; gap:6px 18px; margin-top:10px}
 .bonuses span {display:inline-block; color:#cce3a7}
+.rolls {display:block; margin-top:4px; color:#ffe3a1; font-size:.88rem; line-height:1.5; overflow-wrap:anywhere}
+.notice .drop {align-items:flex-start; margin-top:12px; overflow-wrap:anywhere}
+.notice .drop a {display:inline-block; max-width:100%}
 .equipment .notice {margin-top:14px}
 .pieces {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px}
 .piece {padding:16px; border-radius:10px; border:1px solid var(--edge); background:linear-gradient(120deg,#27231d,var(--panel))}

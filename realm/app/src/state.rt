@@ -97,7 +97,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            vitality:5, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, original_start:false,
+            vitality:5, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -153,6 +153,11 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        // Keep the serial even after sale. A retired piece can still be
+        // present in a report or explain an earlier, larger health pool.
+        if self.rack.first_craft != 0 {
+            let _ = write!(text, "PR19 {} ", self.rack.first_craft);
+        }
         self.production.encode(&mut text);
         self.direct.encode(&mut text);
         self.templates.encode(&mut text);
@@ -205,6 +210,12 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let first_craft = if tag == Some("PR19") {
+            let serial = as_u32(word(fields.next())?)?;
+            tag = fields.next();
+            if serial == 0 || tag != Some("PR18") { return Err(BAD_SAVE); }
+            serial
+        } else { 0 };
         let production = if tag == Some("PR18") {
             let ledger = crate::production::Ledger::decode(&mut fields)?;
             tag = fields.next();
@@ -242,9 +253,9 @@ impl Game {
             if tag != Some("PR12") && (!direct.any() || named) { return Err(BAD_SAVE); }
             (Some(p), level, history)
         } else { (None, 0, [styles::PLAIN;7]) };
-        if direct.any() && practice.is_none() { return Err(BAD_SAVE); }
+        if (direct.any() || first_craft != 0) && practice.is_none() { return Err(BAD_SAVE); }
         let (rack, worn) = if tag == Some("PR12") {
-            let inventory = rack::Rack::decode(&mut fields)?;
+            let inventory = rack::Rack::read(&mut fields, first_craft)?;
             let past = profile::read_equipment(&mut fields)?;
             tag = fields.next();
             if inventory.next <= 1 { return Err(BAD_SAVE); }
@@ -298,7 +309,7 @@ impl Game {
             *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false, health_bonus:0, expanded_gear:false, original_start:named,
+            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:named,
             vitality:stats.vitality,
             ranged:practice.map(|p| field::level(p.ranged.xp)).unwrap_or(1),
             magic:practice.map(|p| field::level(p.magic.xp)).unwrap_or(1),
@@ -415,7 +426,8 @@ impl Game {
         // One creation per revision at most. Deleted identifiers are never
         // reused and a named game's first revision is its birth record.
         let created_count = templates.next - 1;
-        if (created_count as u64) + (named as u64) + direct.count() > x[0]
+        let crafted = (first_craft != 0) as u64;
+        if (created_count as u64) + (named as u64) + direct.count() + crafted > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);

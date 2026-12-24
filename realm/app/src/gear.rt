@@ -1,5 +1,5 @@
 //! The journal counts lifetime grants for the first four kinds. Each bucket
-//! owns every twentieth ID. Activated world pieces live separately in rack.
+//! owns every twentieth ID. Individually numbered pieces live in rack.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE};
 use crate::{goods, rack};
 
@@ -22,6 +22,7 @@ pub struct Condition {
 pub struct Item {
     pub id: u32,
     pub kind: u32,
+    pub code: u32,
     pub rarity: u32,
     pub current: u32,
     pub maximum: u32,
@@ -54,7 +55,7 @@ fn pristine(id: u32) -> Condition {
 impl Condition {
     fn row(self, worn: bool, copies: u32) -> Item {
         Item {
-            id: self.id, kind: slot(self.id) as u32 + 1, rarity: bucket(self.id) as u32 % 5 + 1,
+            id: self.id, kind: slot(self.id) as u32 + 1, code: 0, rarity: bucket(self.id) as u32 % 5 + 1,
             current: self.current, maximum: self.maximum, worn, copies,
         }
     }
@@ -241,16 +242,19 @@ pub fn remove(g: &mut Game, kind: u32) -> Outcome<Receipt> {
 
 pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let item = lookup(g, id)?;
-    if item.maximum == 0 || item.maximum > 200 || item.current > 100 * item.maximum {
+    let limit = if item.code == 0 { 200 } else { 290 };
+    if item.maximum > limit || item.current > 100 * item.maximum {
         return Err("INVALID_STATE");
     }
+    // A backpack is always full at zero. It never consumes a turn or draw.
     if item.current == 100 * item.maximum {
         return Ok(Receipt::Repaired(id, 0, item.maximum));
     }
     let cost = upkeep::cost(item.kind, item.current == 0);
     let paid = camp::charge(&g.hero, now, cost)?;
     let seed = wilds::next(g.field.seed);
-    let maximum = upkeep::repair(item.maximum, item.rarity, seed);
+    let maximum = if item.code == 0 { upkeep::repair(item.maximum, item.rarity, seed) }
+        else { upkeep::crafted_repair(item.maximum, item.rarity, seed) };
     if id > LEGACY_MAX {
         let i = g.rack.position(id)?;
         if maximum == 0 {
@@ -282,6 +286,14 @@ pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
+pub fn price(item: &Item) -> u32 {
+    if item.code == 0 {
+        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
+    } else {
+        upkeep::crafted_price(item.kind, item.rarity, item.current, item.maximum)
+    }
+}
+
 pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
     if !crate::cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
     let earned = if goods::extra(id) {
@@ -291,7 +303,7 @@ pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
         let item = lookup(g, id)?;
         if item.worn { return Err("ITEM_EQUIPPED"); }
         if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }
-        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
+        price(&item)
     };
     if earned == 0 { return Err("NOT_SELLABLE"); }
     if g.field.gold > 2_147_483_647 - earned { return Err("GOLD_LIMIT"); }

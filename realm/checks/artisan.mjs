@@ -245,6 +245,17 @@ const output = [
   '    Some(Recipe { id, skill, required, turns, xp, advanced, equipment, output, inputs })',
   '}\n',
   '#[total]',
+  'pub fn recipe_for(kind: u32) -> Option<Recipe> {',
+  '    let id = match kind {',
+  ...gear.flatMap((key,index) => {
+    const id = order.indexOf(key);
+    return id < 0 ? [] : ['        ' + (index + 1) + ' => ' + id + ','];
+  }),
+  '        _ => return None,',
+  '    };',
+  '    recipe(id)',
+  '}\n',
+  '#[total]',
   'pub fn part(key: u32) -> Option<Part>',
   '    ensures absent { key ≡ 0 → result ≡ None }',
   '    ensures outside { 100000282 < key → result ≡ None }',

@@ -2,7 +2,7 @@
 //! snapshot to plan, then commits materials, payment and rewards together.
 
 mod data;
-pub use data::{COUNT, STACKS, PARTS, EXTRA, Recipe, Part, recipe, part, part_key};
+pub use data::{COUNT, STACKS, PARTS, EXTRA, Recipe, Part, recipe, recipe_for, part, part_key};
 
 #[cfg(test)]
 mod tests;
