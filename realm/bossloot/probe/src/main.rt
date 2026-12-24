@@ -1,0 +1,62 @@
+//! One TSV reply per won fight. Boss, zone tier, seed and party size, then each
+//! contributor's damage, healing, lost health, absorbed damage, surviving rounds,
+//! Champion flag and learned recipe bits. The reply has the last word, then each
+//! contributor's trophies, experience, recipe and list of item names and quantities.
+#![dialect(Rust)]
+
+use bossloot::{Effort, share};
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+type Fields<'a> = std::str::Split<'a, char>;
+
+fn wide(fields: &mut Fields<'_>) -> Result<u64, &'static str> {
+    let raw = fields.next().ok_or("missing field")?;
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("bad word"); }
+    raw.parse().map_err(|_| "bad word")
+}
+
+fn word(fields: &mut Fields<'_>) -> Result<u32, &'static str> {
+    wide(fields)?.try_into().map_err(|_| "bad word")
+}
+
+fn effort(fields: &mut Fields<'_>) -> Result<Effort, &'static str> {
+    Ok(Effort {
+        damage: word(fields)?, healed: word(fields)?, lost: word(fields)?,
+        absorbed: word(fields)?, rounds: word(fields)?,
+        champion: match word(fields)? { 0 => false, 1 => true, _ => return Err("bad flag") },
+        known: wide(fields)?,
+    })
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let mob = word(&mut fields)?;
+    let tier = word(&mut fields)?;
+    let seed = word(&mut fields)?;
+    let mut efforts = Vec::new();
+    for _ in 0..word(&mut fields)? { efforts.push(effort(&mut fields)?); }
+    if fields.next().is_some() { return Err("extra fields"); }
+    let (rewards, last) = share(mob, tier, &efforts, seed)?;
+    if rewards.len() != efforts.len() { return Err("party size changed"); }
+    let mut out = format!("OK\t{}", last);
+    for r in &rewards {
+        let _ = write!(out, "\t{}\t{}\t{}\t{}", r.trophies, r.xp, r.recipe, r.items.len());
+        for (item, quantity) in &r.items {
+            let item = roster::item(*item).ok_or("bad item")?;
+            let _ = write!(out, "\t{}\t{}", item.name, quantity);
+        }
+    }
+    Ok(out)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}

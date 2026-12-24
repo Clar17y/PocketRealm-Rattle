@@ -109,6 +109,17 @@ pub fn zone(g: &Game) -> u32 {
 
 pub fn current(g: &Game, id: u32) -> bool { zone(g) == id }
 
+/// The world boss that the latest journey found.
+pub fn sighted(g: &Game) -> Option<u32> {
+    let r = g.world.as_ref()?.journey.as_ref()?;
+    for event in &r.events {
+        if let Event::Local(_, code) = *event {
+            if code >= finds::EVENT_COUNT { return Some(code - finds::EVENT_COUNT); }
+        }
+    }
+    None
+}
+
 pub fn progress(g: &Game, id: u32) -> u32 {
     if id == 1 { return g.journey.as_ref().map(|j| j.progress).unwrap_or(0); }
     g.world.as_ref().and_then(|w| w.progress.get(id as usize)).copied().unwrap_or(0)
@@ -139,7 +150,9 @@ fn map(g: &mut Game) -> Outcome<&mut World> {
 pub fn sync(g: &mut Game) {
     if let Some(w) = &mut g.world {
         if let Some(j) = &g.journey { w.pos.known |= j.exits << 2; }
-        if g.hero.recovery != 0 { w.pos = atlas::respawn(w.pos); }
+        // A boss that beats the whole party leaves everyone where they fell.
+        if g.hero.recovery == 0 { g.bosses.down = false; }
+        else if !g.bosses.down { w.pos = atlas::respawn(w.pos); }
         g.field.zone = if atlas::town(w.pos.zone) { 0 } else { 1 };
         g.field.previous = if w.pos.previous == atlas::NO_RETURN { field::NO_RETURN }
             else { 1 - g.field.zone };
@@ -334,7 +347,7 @@ impl Trip {
         }
     }
 
-    fn outcomes(&mut self, w: &mut World, turn: u32, flags: u32, seed: &mut u32) -> Outcome<()> {
+    fn outcomes(&mut self, w: &mut World, turn: u32, flags: u32, lurking: bool, seed: &mut u32) -> Outcome<()> {
         if flags & 2 != 0 {
             let s = places::discover(self.from, self.tier, *seed)?;
             *seed = s.seed;
@@ -360,9 +373,9 @@ impl Trip {
             self.discover(w, turn, known);
         }
         if flags & 32 != 0 {
-            // Record what the character discovered. Shared encounter and
-            // event lifetimes belong to the future multiplayer service.
-            let (code, end) = places::event(self.from, true, *seed)?;
+            // Record what the character discovered. Only a party turns a boss
+            // into a shared fight. Other event lifetimes need a world service.
+            let (code, end) = places::event(self.from, lurking, *seed)?;
             *seed = end;
             self.events.push(Event::Local(turn, code));
         }
@@ -426,7 +439,8 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
     Ok(())
 }
 
-pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
+/// `lurking` says whether a world boss may show itself.
+pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32, lurking: bool) -> Outcome<()> {
     let v = ready(g, now)?;
     let origin = position(g);
     if atlas::town(origin.zone) { return Err("WRONG_ZONE"); }
@@ -441,7 +455,7 @@ pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
         if flags == 0 { continue; }
         let turn = i as u32+1;
         if flags & 1 != 0 && !party.resolve(g, &mut r, turn)? { break; }
-        r.outcomes(g.world.as_mut().ok_or("INVALID_STATE")?, turn, flags, &mut g.field.seed)?;
+        r.outcomes(g.world.as_mut().ok_or("INVALID_STATE")?, turn, flags, lurking, &mut g.field.seed)?;
     }
     r.after = land::advance(r.from, r.before, r.tier, r.spent);
     let w = map(g)?;
