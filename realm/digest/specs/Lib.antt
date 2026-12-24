@@ -6,7 +6,7 @@ from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌
 from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
 from RattleDenotation.Sha256 use add32, rounds, schedule
 from native.Bool use ltb
-from native.List use drop, length, take
+from native.List use drop, length, replicate, take
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
 
@@ -51,42 +51,46 @@ abbrev pub to_bytes : List ℕ → List ℕ
 to_bytes [] = []
 to_bytes (word ∷ rest) = big_endian 4 word ++ to_bytes rest
 
-abbrev pub fill : ℕ → ℕ → List ℕ
-fill zero _ = []
-fill (suc count) value = value ∷ fill count value
-
 -- Section 5.1.1. A one bit, zeros up to 56 bytes in the last block, then the length in bits.
 abbrev pub padding : ℕ → List ℕ
-padding size = 128 ∷ fill ((119 - size % 64) % 64) 0 ++ big_endian 8 (8 * size)
+padding size = 128 ∷ replicate ((119 - size % 64) % 64) 0 ++ big_endian 8 (8 * size)
 
 abbrev pub absorb : ℕ → (state message : List ℕ) → List ℕ
 absorb zero state _ = state
 absorb (suc blocks) state message =
     absorb blocks (compress state (to_words (take 64 message))) (drop 64 message)
 
+-- The rest of a message whose first `before` bytes, whole blocks, led to `state`.
+abbrev pub resumed : (state : List ℕ) → (before : ℕ) → (message : List ℕ) → List ℕ
+resumed state before message =
+    let whole = message ++ padding (before + length message) in
+    absorb (length whole / 64) state whole
+
 abbrev pub sha256 : List ℕ → List ℕ
-sha256 message =
-    let whole = message ++ padding (length message) in
-    to_bytes (absorb (length whole / 64) initial whole)
+sha256 message = to_bytes (resumed initial 0 message)
 
 abbrev pub masked : ℕ → List ℕ → List ℕ
 masked _ [] = []
 masked mask (byte ∷ rest) = bit_xor byte mask ∷ masked mask rest
 
+-- RFC 2104. A longer key is hashed first.
 abbrev pub block_key : List ℕ → List ℕ
 block_key key =
     let short = cond (ltb 64 (length key)) (sha256 key) key in
-    short ++ fill (64 - length short) 0
+    short ++ replicate (64 - length short) 0
 
 abbrev pub hmac : (key message : List ℕ) → List ℕ
 hmac key message =
     sha256 (masked 92 (block_key key) ++ sha256 (masked 54 (block_key key) ++ message))
 
+abbrev pub opened : (mask : ℕ) → (key : List ℕ) → List ℕ
+opened mask key = compress initial (to_words (masked mask (block_key key)))
+
 abbrev pub mixed : List ℕ → List ℕ → List ℕ
 mixed (a ∷ left) (b ∷ right) = bit_xor a b ∷ mixed left right
 mixed _ _ = []
 
--- Section 5.2, where `last` is U_i and `sum` the exclusive or of U_1 to U_i.
+-- RFC 8018, section 5.2, where `last` is U_i and `sum` the exclusive or of U_1 to U_i.
 abbrev pub chain : ℕ → (key last sum : List ℕ) → List ℕ
 chain zero _ _ sum = sum
 chain (suc more) key last sum = let next = hmac key last in chain more key next (mixed sum next)
