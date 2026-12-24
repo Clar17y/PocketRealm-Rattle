@@ -16,11 +16,11 @@ There are playable features in **18 of the 27 areas** in the [original screen sw
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Ambushes](ambushes/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
 | `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) |
-| `skills` | Train combat, gathering and production skills, see XP and spend character points. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) |
+| `skills` | Train combat, gathering and production skills, see XP and spend character points from levels and achievements. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
 | `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
 | `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
-| `achievements` | Track progress, uncover lore, claim the discovery turn award and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) |
+| `achievements` | Track progress, uncover lore, claim attribute points and the discovery turn award and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) |
 | `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. | [Private accounts](friends/results/REPORT.md) |
 | `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent scrolls, Forge scrolls or two titles. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
 | `forge` | Review a sacrifice, upgrade rarity or replace bonuses and use the surviving piece. | [Upgrades and rerolls](forge/results/REPORT.md) |

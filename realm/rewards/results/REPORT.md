@@ -46,6 +46,8 @@ The final game build took 562.52 seconds and reached 6,708,912 KiB. All 634 test
 
 We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 40 parts and ran up to 5 at once. They finished in 1,815.57 seconds. Added together, the parts ran for 8,028.86 seconds. The largest process reached 1,659,764 KiB. Together they rejected all 320 deliberate faults across the native game and completed the historical replays with the same executable.
 
+This release follows Achievements. Merging that release changed only guides, reports and their checkers. All 773 inputs still match the manifest, so we publish the measured executable without another build. The [private-group check](../../badges/results/group.py) from that release also ended with the [same four saves](../../badges/results/group.json) here.
+
 Builds used the existing compiler and action cache and could overlap other compilation. The work included separate rule, service comparison, private game and workload tasks. Build cost excludes design, review and repair time.
 
 [First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/rewards_bench.py) · [Recompute the tables](check.py)

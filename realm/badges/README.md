@@ -21,7 +21,7 @@ Expand **Unlocked titles** and choose **Equip title**. You can change it or use 
 
 Discovering three zones can unlock a 1,000-turn award. Select **Claim turns** once you have room. **Any amount above your bank cap is lost when you claim.** The page warns you if there is insufficient space.
 
-At this release, attribute points and legendary family equipment appear as pending rewards. The unclaimed total includes those entries. Some goals need features that have no local source yet. A locked secret hides its name and description.
+Claim [attribute points](../rewards/README.md) from the same page. Legendary family equipment still appears as a pending reward, and the unclaimed total includes it. Some goals need features that have no local source yet. A locked secret hides its name and description.
 
 ## Older saves
 

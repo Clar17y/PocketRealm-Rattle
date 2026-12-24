@@ -64,7 +64,8 @@ def run(binary, assets):
         with party.server(app, save) as server:
             a, b = server.login(A), server.login(B)
             party.records(save, party.world())
-            require(offers(a) == offers(b) == 1, "tracking starts off")
+            with party.guard(save):
+                require(offers(a) == offers(b) == 1, "tracking starts off")
             for step in g.steps:
                 fields = a.fields(step.before.rev, **step.fields)
                 with party.guard(save):
