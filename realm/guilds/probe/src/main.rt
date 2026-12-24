@@ -1,7 +1,10 @@
 //! One independent decision per line, as a verb and decimal fields.
 #![dialect(Rust)]
 
-use guilds::{founding, room};
+use guilds::{
+    answering, closing, demoting, founding, handing, joining, leaving, promoting, removing, requesting,
+    room, settling,
+};
 use std::io::{self, BufWriter, Write};
 
 fn word(raw: &str) -> Result<u32, &'static str> {
@@ -27,6 +30,26 @@ fn command(line: &str) -> Result<u32, &'static str> {
         ["FOUND", name, tag, text, level, seated, taken, turns] => founding(
             word(name)?, word(tag)?, word(text)?, word(level)?, flag(seated)?, flag(taken)?, wide(turns)?,
         ),
+        ["JOIN", seated, found, level, mode, minimum, members, capacity] => joining(
+            flag(seated)?, flag(found)?, word(level)?, word(mode)?, word(minimum)?, word(members)?,
+            word(capacity)?,
+        ),
+        ["ASK", seated, level, found, mode, members, capacity, minimum, pending] => requesting(
+            flag(seated)?, word(level)?, flag(found)?, word(mode)?, word(members)?, word(capacity)?,
+            word(minimum)?, flag(pending)?,
+        ),
+        ["ANSWER", role, pending, accept, members, capacity, seated] => answering(
+            word(role)?, flag(pending)?, flag(accept)?, word(members)?, word(capacity)?, flag(seated)?,
+        ),
+        ["LEAVE", role, recorded] => leaving(word(role)?, flag(recorded)?),
+        ["REMOVE", oneself, role, together, target] => {
+            removing(flag(oneself)?, word(role)?, flag(together)?, word(target)?)
+        }
+        ["PROMOTE", role, together, target] => promoting(word(role)?, flag(together)?, word(target)?),
+        ["DEMOTE", role, together, target] => demoting(word(role)?, flag(together)?, word(target)?),
+        ["HAND", role, together] => handing(word(role)?, flag(together)?),
+        ["SETTLE", role, own, tax, text] => settling(word(role)?, flag(own)?, word(tax)?, word(text)?),
+        ["CLOSE", role, own] => closing(word(role)?, flag(own)?),
         _ => return Err("INVALID_FORM"),
     })
 }
