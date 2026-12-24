@@ -12,7 +12,7 @@ Open **Inventory → Equipment**. You can see all twelve positions, your effecti
 4. Check condition after combat. Weapons wear when you land hits. Armor wears when enemies hit you. Broken pieces stay in place and supply no bonuses. You can remove them or pay to repair them. Each paid repair lowers the maximum. At zero the item is destroyed.
 5. Return to town to sell an unequipped item with a sale price. A stashed item must be withdrawn before sale. Discarding pays nothing. Both operations affect only the chosen copy.
 
-The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. The remaining 123 catalog-only entries show original item data and grant nothing. Learning an advanced recipe does not yet add it to the workshop.
+The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. [Named characters](../arrival/README.md) also start with a Wayfinder Buckler. The remaining 122 entries show original item data. The original adventurer has no buckler grant. Learning an advanced recipe does not yet add it to the workshop.
 
 ## Existing saves
 
