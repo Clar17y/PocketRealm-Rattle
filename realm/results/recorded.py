@@ -100,6 +100,12 @@ def observations(build, directory, evidence):
         evidence(name, json.loads(raw, object_pairs_hook=unique_keys))
 
 
+def check_table(report, lines, label):
+    require(report.count(lines[0]) == 1, f"missing or duplicate {label} table")
+    start = report.index(lines[0])
+    require(report[start:start + len(lines)] == lines, f"stale {label}")
+
+
 def report(directory, description, table, verify_build, observations):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--timings", type=Path, default=directory, help="Directory with timing.json and repeat.json")
@@ -115,7 +121,5 @@ def report(directory, description, table, verify_build, observations):
         require(first["binary_sha256"] == build["binary_sha256"], "recorded binary")
         observations(build)
         report = (directory / "REPORT.md").read_text(encoding="utf-8").splitlines()
-        require(report.count(lines[0]) == 1, "missing or duplicate timing table")
-        start = report.index(lines[0])
-        require(report[start:start + len(lines)] == lines, "stale timings")
+        check_table(report, lines, "timings")
     print(*lines, sep="\n")

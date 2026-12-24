@@ -38,3 +38,4 @@ measure_campaign talents talents_bench
 measure_campaign rotations rotations_bench
 measure_campaign tactics tactics_bench
 measure_campaign artisan artisan_bench
+measure_campaign smith smith_bench
