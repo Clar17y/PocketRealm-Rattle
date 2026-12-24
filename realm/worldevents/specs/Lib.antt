@@ -1,27 +1,52 @@
 from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?
+from native.List use get_elem?, length
 from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, map
 from std.Option use get_or
 from RattleIeee.Arithmetic use add, mul, div
 from RattleIeee.Float use Float, binary64
 use Rattle.events.specs as E
 
 -- Templates keep their place in the original list. The first fifteen belong to
--- one zone and last six hours. The others are everywhere and last four.
+-- one zone, the next 43 name one family or resource and the last ten draw it.
+-- Effects are numbered in pairs, up before down: damage 1 and 2, health 3 and
+-- 4, enemies 5 and 6, drops 7 and 8, yield 9 and 10.
+abbrev pub effects : List ℕ
+effects = [
+    9, 10, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 1, 5, 4,
+    3, 5, 5, 1, 5, 1, 1, 5, 4, 1, 4, 5, 3, 5, 4, 3, 5, 1, 1,
+    9, 7, 9, 9, 9, 7, 9, 9, 10, 9, 9, 7, 9, 9, 9, 9, 10, 7, 9, 9, 7, 7, 9, 9,
+    1, 2, 3, 4, 5, 6, 9, 10, 7, 8 ]
+
+abbrev pub percents : List ℕ
+percents = [
+    25, 25, 30, 25, 50, 30, 25, 25, 30, 20, 50, 30, 40, 75, 30,
+    35, 50, 50, 30, 60, 35, 30, 60, 30, 35, 25, 75, 25, 50, 35, 30, 75, 40, 35,
+    35, 35, 30, 30, 35, 35, 45, 35, 30, 30, 35, 30, 40, 30, 50, 40, 25, 35, 30, 35, 40, 30, 30, 35,
+    30, 25, 30, 25, 50, 30, 35, 30, 30, 25 ]
+
+abbrev pub effect : ℕ → ℕ
+effect template = get_or (get_elem? effects template) 0
+
+abbrev pub percent : ℕ → ℕ
+percent template = get_or (get_elem? percents template) 0
+
+-- 0 concerns everything in its area, 1 an enemy family, 2 a resource.
+abbrev pub aim : ℕ → ℕ
+aim template =
+    cond (ltb template 15) (cond (ltb template 4) 0 (cond (ltb template 6) 2 (cond (ltb template 12) 0 1)))
+        (cond (ltb template 68) (cond (ltb (effect template) 7) 1 2) 0)
+
+-- A zone event lasts six hours, one that is everywhere four.
 abbrev pub lifetime : ℕ → ℕ
 lifetime template = cond (ltb template 15) 21600000 14400000
 
--- Template, zone, target and start in milliseconds. Zone zero is everywhere.
-abbrev pub Event : Type 0
-Event = ℕ × ℕ × ℕ × ℕ
+abbrev pub left : ℕ → ℕ → ℕ → ℕ
+left template start now = lifetime template - (now - start)
 
-abbrev pub over : Event → ℕ → Bool
-over e now = cond (ltb now (e.3 + lifetime e.0)) false true
-
-abbrev pub left : Event → ℕ → ℕ
-left e now = e.3 + lifetime e.0 - now
+abbrev pub over : ℕ → ℕ → ℕ → Bool
+over template start now = eqb (left template start now) 0
 
 abbrev pub hours : ℕ → ℕ
 hours milliseconds = milliseconds / 3600000
@@ -31,35 +56,35 @@ minutes milliseconds = milliseconds % 3600000 / 60000
 
 -- The latest start of an event or boss, even of one that is over, holds the
 -- clock back. The thirtieth minute still counts.
-abbrev pub latest : ℕ → List Event → ℕ
+abbrev pub latest : ℕ → List ℕ → ℕ
 latest seen [] = seen
-latest seen (e ∷ rest) = max e.3 (latest seen rest)
+latest seen (start ∷ rest) = max start (latest seen rest)
 
 abbrev pub resting : ℕ → ℕ → Bool
 resting last now = cond (ltb (last + 1800000) now) false true
 
-abbrev pub crowd : ℕ → List Event → ℕ
+-- How many events have this zone. Zone zero is everywhere.
+abbrev pub crowd : ℕ → List ℕ → ℕ
 crowd _ [] = 0
-crowd zone (e ∷ rest) = cond (eqb zone e.1) 1 0 + crowd zone rest
+crowd zone (other ∷ rest) = cond (eqb zone other) 1 0 + crowd zone rest
 
--- Effects are numbered in pairs, up before down: damage 1 and 2, health 3 and
--- 4, enemies 5 and 6, drops 7 and 8, yield 9 and 10.
-abbrev pub effect : ℕ → ℕ
-effect template = get_or (get_elem? [ 9, 10, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 1, 5, 4 ] template) 0
+-- Zone and template of an active event.
+abbrev pub Place : Type 0
+Place = ℕ × ℕ
 
-abbrev pub repeated : ℕ → ℕ → List Event → Bool
+abbrev pub repeated : ℕ → ℕ → List Place → Bool
 repeated _ _ [] = false
 repeated zone kind (e ∷ rest) =
-    cond (eqb zone e.1) (cond (eqb kind (effect e.0)) true (repeated zone kind rest))
+    cond (eqb zone e.0) (cond (eqb kind (effect e.1)) true (repeated zone kind rest))
         (repeated zone kind rest)
 
 -- 1 the zone is full, 2 four events are active, 3 the zone has this effect.
 -- An open boss fight has a place in its zone and counts there as raised damage.
-abbrev pub admission : ℕ → ℕ → ℕ → ℕ → List Event → ℕ
-admission zone kind boss active events =
+abbrev pub admission : ℕ → ℕ → ℕ → List Place → ℕ
+admission zone kind boss events =
     let guest = eqb zone boss in
-    cond (ltb (cond guest 1 0 + crowd zone events) 2)
-        (cond (ltb active 4)
+    cond (ltb (cond guest 1 0 + crowd zone (map (λ e. e.0) events)) 2)
+        (cond (ltb (length events) 4)
             (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0)) 2) 1
 
 -- The ten zone templates without a target, in the order a journey counts them.
@@ -70,7 +95,30 @@ found code = cond (ltb code 4) code (code + 2)
 abbrev pub everywhere : ℕ → Bool
 everywhere word = ltb word 2147483648
 
--- Discovery weight and enemy factor of each family in a zone. The original
+-- Template and target of an event that acts on a place. A family is an enemy's
+-- number plus one, so that zero can stand for no enemy at all.
+abbrev pub Mark : Type 0
+Mark = ℕ × ℕ
+
+abbrev pub applies : ℕ → ℕ → Mark → ℕ
+applies family resource m = E.applies
+    (cond (eqb (aim m.0) 1) (m.1 + 1) 0) (cond (eqb (aim m.0) 2) m.1 0) family resource
+
+-- Events of the zone come before the one that is everywhere.
+abbrev pub product : ℕ → ℕ → ℕ → Float → List Mark → Float
+product _ _ _ state [] = state
+product channel family resource state (m ∷ rest) =
+    let code = cond (eqb (applies family resource m) 1) (effect m.0 * 1001 + percent m.0) 0 in
+    product channel family resource (E.update channel state code) rest
+
+-- Enemy numbers have a factor of their own for each targeted family.
+abbrev pub kin : ℕ → Float → List Mark → Float
+kin _ state [] = state
+kin family state (m ∷ rest) =
+    let code = cond (eqb (aim m.0) 1) (cond (eqb (applies family 0 m) 1) (effect m.0 * 1001 + percent m.0) 0) 0 in
+    kin family (E.update 2 state code) rest
+
+-- Discovery weight and family factor of each family in a zone. The original
 -- adds the products from left to right before it divides.
 abbrev pub scaled : Float → Float → List (ℕ × Float) → Float
 scaled _ total [] = total
