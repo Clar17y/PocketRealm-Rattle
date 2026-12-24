@@ -182,6 +182,9 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
     let _ = write!(out, r#"<div class="meta"><span>{}</span><span>Save {}</span></div></aside>"#, status, g.version);
 }
 
+/// What a journey says about a boss that nobody else can see.
+pub const SIGHTING: &str = "Local sighting only.";
+
 const PACK_LOCK: &str = r#"<a href="/storage#backpack">Free up backpack space</a> to continue."#;
 
 // Zone artwork and captions come exclusively from the fixed atlas.
@@ -2428,7 +2431,7 @@ fn trip_event(out: &mut String, g: &Game, origin: u32, event: &world::Event,
             (turn, "scroll", "Local event", format!("{} · Recorded only. No active modifiers.", finds::event_name(code + 1))),
         E::Local(turn, code) => {
             let (icon, name, _) = creature(code - finds::EVENT_COUNT);
-            (turn, icon, "Boss signs", format!("{} · Local sighting only.", escape_html(name)))
+            (turn, icon, "Boss signs", format!("{} · {}", escape_html(name), SIGHTING))
         }
     };
     let _ = write!(out, r#"<li><img alt="" src="/{}.webp"><div><small>Turn {}</small><h3>{}</h3><p>{}</p>"#,
@@ -3009,6 +3012,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Posted => "Mail sent".to_string(),
+        Receipt::Boss(_) => return,
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
@@ -3290,6 +3294,7 @@ pub fn error(code: &str) -> String {
         "ITEM_IN_STASH" => r#"<a href="/storage#stash">Withdraw this item</a> before selling it."#,
         "LOOT_EXPIRED" => r#"This loot has expired or was already claimed. <a href="/storage">Check storage</a>."#,
         "WRONG_ZONE" => "Choose an activity at your current location.",
+        "ENCOUNTER_ENDED" => "This fight is already over.",
         "SITE_DECAYED" => "This site has expired. No opponents remain. Visit Sites to choose another.",
         "INVALID_TIER" => "Choose a tier unlocked in this area.",
         "CAMPAIGN_LIMIT" => "This action would exceed the campaign’s save limit.",

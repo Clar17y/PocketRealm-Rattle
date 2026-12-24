@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bossfight",
+    deps = [
+        "//actions:actions",
+        "//curves:curves",
+        "//damage:damage",
+        "//power:power",
+        "//realm/attributes:attributes",
+        "//realm/outfit:outfit",
+        "//realm/roster:roster",
+        "//realm/rotations:rotations",
+        "//realm/styles:styles",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//resources:resources",
+        "//support:support",
+        "//threat:threat",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bossfight_test",
+    size = "small",
+    crate = ":bossfight",
+)
