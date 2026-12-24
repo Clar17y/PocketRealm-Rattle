@@ -15,7 +15,7 @@ Each character starts with five talent points. These are separate from the five 
 | Magic | Fire Bolt, Enfeeble, Minor Heal | Arcane Focus |
 | Survival | None | Improved Defend, First Aid, Toughness |
 
-A learned action becomes available in the [combat template editor](../rotations/README.md). Fights in this release still choose Light Attack automatically. Passive choices count toward prerequisites. Their advertised stat bonuses are inactive. See the [comparison with the original game](results/REPORT.md).
+A learned action becomes available in the [combat template editor](../rotations/README.md). Use it in a [direct hunt](../tactics/README.md) by adding it to the active template. Passive choices count toward prerequisites. Their advertised stat bonuses are inactive. See the [comparison with the original game](results/REPORT.md).
 
 ## Opening the next tier
 

@@ -199,6 +199,7 @@ fn later(g: &Game, first: usize, second: usize) -> bool {
     }
 }
 
+// Validate the departure and return the selected weapon skill.
 // Character level is not stored. Exclude the action's own XP and all
 // known later rewards. Room inputs also bound the recipes known on entry.
 fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rolls: &mut Vec<u32>) -> Outcome<u32> {
@@ -217,6 +218,8 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
         }
     }
     if b.mask != 0 { crate::world_store::snapshot(g, b.at, b.level, b.mask)?; }
+    let room = index == ROOM || index == WORLD_ROOM;
+    let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room, field::level(xp), b.at)?;
     // A broken weapon stores only its template. Accept a prior legacy
     // grant or world drop where possible, otherwise require a craft.
     let broken = b.form.broken;
@@ -233,14 +236,15 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     }
     for &code in &b.worn {
         if code <= wardrobe::COUNT { continue; }
-        let kind = smith::decode(code).ok_or(BAD_SAVE)?.kind;
+        // attire::validate already checked every packed roll.
+        let kind = smith::kind(code);
         if kind <= relics::PIECE_COUNT && known & (1u64 << (kind - 1)) == 0 { return Err(BAD_SAVE); }
         if !rolls.contains(&code) {
             rolls.retain(|&entry| entry != kind);
             rolls.push(code);
         }
     }
-    Ok(field::level(xp))
+    Ok(skill)
 }
 
 // A template cannot be deactivated without selecting another. Once a
@@ -358,9 +362,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
             return Err(BAD_SAVE);
         }
-        let room = index == ROOM || index == WORLD_ROOM;
-        let opening = departure(g, &history, index, b, &mut rolls)?;
-        let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room, opening, b.at)?;
+        let skill = departure(g, &history, index, b, &mut rolls)?;
         let record = match index {
             HUNT => g.direct.forest.as_ref(),
             WORLD_HUNT => g.direct.world.as_ref(),

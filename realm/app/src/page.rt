@@ -523,8 +523,7 @@ fn gear_label(id: u32) -> String {
     format!("{} {} #{}", grade(rarity), escape_html(name), id)
 }
 
-fn pack_usage(out: &mut String, g: &Game, capacity: u32) {
-    let used = crate::gear::used(g);
+fn pack_usage(out: &mut String, used: u32, capacity: u32) {
     let _ = write!(out, "<p>Backpack · <b>{} / {} slots used</b>", amount(used as u64), capacity);
     if used > capacity {
         let _ = write!(out, r#" · <b class="wear-alert">{} over capacity</b>"#, amount((used - capacity) as u64));
@@ -946,7 +945,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     Ok(())
 }
 
-fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
+fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Outcome<()> {
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {} · Ranged {} · Magic {}</small><h1>Equipment</h1>
 <div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
@@ -978,7 +977,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
         }
     }
     out.push_str(r#"</div><h2 id="backpack">Backpack</h2>"#);
-    pack_usage(out, g, slots);
+    pack_usage(out, used, slots);
     out.push_str(r#"<div class="pieces">"#);
     for &piece in &items {
         if !piece.worn { gear_card(out, g, v, piece, worn[(wardrobe::slot(piece.kind) - 1) as usize]); }
@@ -1132,11 +1131,11 @@ fn individual_item(out: &mut String, g: &Game, piece: Item) {
     out.push_str("</span></div>");
 }
 
-fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots: u32) {
+fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: u32, slots: u32) {
     let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
 <div class="row tools"><div class="balance"><img alt="" src="/gold.webp">{} gold</div>
 <a href="/equipment">Equipment</a><a href="/catalog">Gear catalog</a><a href="/storage">Storage</a><a href="/workshop">Workshop ›</a></div>"#, here(g), amount(g.field.gold as u64));
-    pack_usage(out, g, slots);
+    pack_usage(out, used, slots);
     if g.version == u32::MAX {
         out.push_str("<p>This save has reached its limit for changes.</p>");
     } else if in_town(g) {
@@ -1494,11 +1493,11 @@ fn storage_section(out: &mut String, g: &Game, v: &View, stored: bool, full: boo
     out.push_str("</section>");
 }
 
-fn storage(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity, pending: usize) {
+fn storage(out: &mut String, g: &Game, v: &View, time: u64, used: u32, space: &Capacity, pending: usize) {
     let _ = write!(out, r##"<section class="storage"><small>{}</small><h1>Storage</h1>
 <div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a>
 <a href="#stash">Stash ↓</a><a href="/equipment">Equipment ›</a></div>"##, here(g));
-    pack_usage(out, g, space.slots);
+    pack_usage(out, used, space.slots);
     if g.version == u32::MAX {
         out.push_str("<p>This save has reached its limit for changes.</p>");
     } else if !in_town(g) {
@@ -2944,11 +2943,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
         last.stamina, fight.stamina, last.mana, fight.mana);
     if let (Some(r), Some(b)) = (record, &battle) {
         hunt_loadout(out, last, r, b)?;
-        if r.slots.is_empty() {
-            out.push_str("<small>Starter rotation · Light Attack</small>");
-        } else {
-            let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
-        }
+        let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
     }
     out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
@@ -3122,7 +3117,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     player_bar(&mut out, g, path);
     let v = camp::view(&g.hero, time)?;
     let shop = g.shop.unwrap_or_else(|| workshop::new_shop(time));
-    let space = cargo::capacity(g, time);
+    let (used, space) = cargo::occupancy(g, time);
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
@@ -3134,7 +3129,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {
-            let excess = crate::gear::used(g) - space.slots;
+            let excess = used - space.slots;
             let _ = write!(out, r#"<div><b>Backpack over capacity</b> · Free up {} slot{} before travel, combat, exploration or crafting. <a href="/storage#backpack">Manage or discard items</a></div>"#,
                 amount(excess as u64), if excess == 1 { "" } else { "s" });
         }
@@ -3153,11 +3148,11 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         // The projected ages used by previews can be shorter after long gaps.
         "/travel-log" => travel_log(&mut out, saved)?,
         "/journey" => journey(&mut out, saved)?,
-        "/inventory" => inventory(&mut out, g, &v, &shop, space.slots),
-        "/equipment" => equipment(&mut out, g, &v, space.slots)?,
+        "/inventory" => inventory(&mut out, g, &v, &shop, used, space.slots),
+        "/equipment" => equipment(&mut out, g, &v, used, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
-        "/storage" => storage(&mut out, g, &v, time, &space, pending),
+        "/storage" => storage(&mut out, g, &v, time, used, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),

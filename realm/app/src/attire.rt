@@ -40,10 +40,11 @@ pub fn validate(
     for (i, &code) in worn.iter().enumerate() {
         if code == 0 { continue; }
         let kind = if code > wardrobe::COUNT {
-            let d = smith::decode(code).ok_or(BAD_SAVE)?;
+            // styles::chosen has validated the roll through outfit::working.
             // A zero-durability backpack cannot appear in a working set.
-            if rack::trained(g, d.kind, at)? == 0 { return Err(BAD_SAVE); }
-            d.kind
+            let id = smith::kind(code);
+            if rack::trained(g, id, at)? == 0 { return Err(BAD_SAVE); }
+            id
         } else {
             if code == arrival::BUCKLER {
                 if g.origin.is_none() { return Err(BAD_SAVE); }
