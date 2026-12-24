@@ -21,7 +21,7 @@ Opening another character leaves your existing tab on its current character. Eac
 
 ## Reproduce
 
-Use Python 3.11 or later. At the measured revision, compare the recorded source files as well as the observations. Omit `--verify-sources` on later revisions to inspect the saved results.
+Use Python 3.11 or later. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/db6a645cc9670501a37abbff99f6a79a1ac9f1dc), compare the recorded source files as well as the observations. Omit `--verify-sources` on later revisions to inspect the saved results.
 
 ```sh
 python3 -B realm/arrival/results/check.py --verify-sources
