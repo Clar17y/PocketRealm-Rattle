@@ -469,7 +469,7 @@ WORLD_CONTROLS = {
     "fortune": (("rarity", "luck > 104", "104 < luck"), {
         "missing-common-floor": ("weights", "fp(5).max(", "fp(4).max(", "common_floor"),
         "include-cutoff": ("tier", "roll < a", "roll <= a", "exact"),
-        "wrong-total": ("rarity", "d + fp(1)", "d + fp(2)", "exact"),
+        "wrong-total": ("rewarded", "d + fp(1)", "d + fp(2)", "exact"),
     }),
     "arena": (("outcome", "alive == 0", "0 == alive"), {
         "charge-mana-on-light": ("recover_pools", "recover(1, mana", "recover(guard, mana", "magic"),

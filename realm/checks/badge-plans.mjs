@@ -98,7 +98,8 @@ function profile(initial = {}) {
       const {title,progress} = await api.progress(id,values[metric] ?? 0,status[id]);
       cards.push({id,title,progress,goal:api.catalogue[id].threshold});
     }
-    const claimable = status.flatMap((s,i) => s === 1 && catalogue[i].reward[1] ? [i] : []);
+    const claimable = cards.filter(({id}) => status[id] === 1 &&
+      (catalogue[id].reward[0] || catalogue[id].reward[1])).map(({id}) => id);
     views[key] = {fresh,unclaimed,claimable,cards,values:{...values},owned:status.flatMap((s,i) => s ? [i] : [])};
     if (product) views[key].balance = balance;
   };

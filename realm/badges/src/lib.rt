@@ -211,7 +211,7 @@ fn claim_status(at: u64, claimed: bool) -> u32
 }
 
 /// The original service consumes even a rewardless claim. The local caller
-/// commits only a fulfilled turn refund together with this mutation.
+/// commits only a fulfilled reward together with this mutation.
 #[total]
 pub fn claim(b: &mut Book, id: u32) -> Result<Definition, &'static str> {
     if id >= COUNT { return Err("NOT_FOUND"); }
@@ -263,6 +263,17 @@ fn local(metric: u32) -> bool
 /// Validate recorded awards without inferring any from the counters alone.
 #[total]
 pub fn valid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
+    recorded(b, values, started, updated, false)
+}
+
+/// The application additionally requires the separate payment history.
+#[total]
+pub fn valid_paid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
+    recorded(b, values, started, updated, true)
+}
+
+#[total]
+fn recorded(b: &Book, values: &Values, started: u64, updated: u64, points: bool) -> bool {
     if started < 946_684_800_000 || started > updated || updated >= 4_102_444_800_000
         || title(b, b.active) != 0 { return false; }
     for id in 0..COUNT {
@@ -277,7 +288,7 @@ pub fn valid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
             Some(d) => d,
             None => return false,
         };
-        if b.claimed[i] && d.turns == 0 { return false; }
+        if b.claimed[i] && d.turns == 0 && (!points || d.points == 0) { return false; }
         if id != prestige_id(16) && id != prestige_id(17) {
             if !local(d.metric) || progress(&d, values) != d.threshold { return false; }
         }

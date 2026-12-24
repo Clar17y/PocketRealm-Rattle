@@ -185,7 +185,7 @@ def brewer(data):
     g.activate("stocked")
     made, path, fields = next(rows)
     g.play(path, "potion", page="/recipes/1", body=made, recipe=fields["recipe"], quantity=1)
-    g.denials.extend([refusal(CLAIM, "NO_REWARD", 19), refusal(CLAIM, "REWARD_PENDING", 30)])
+    g.denials.extend([refusal(CLAIM, "NO_REWARD", 19), refusal(CLAIM, "NOT_UNLOCKED", 2)])
     g.play(TITLE, achievement=30, at=NOW+1)
     # The service accepts a repeated title with a fresh revision. No button
     # is offered for the already selected title.
@@ -203,7 +203,7 @@ def hunter(data):
     g = Campaign(data, patch(fights[0].rest_save, history), masks={0: 6})
     g.activate("hunter")
     g.play("/play/fight", "victory", page="/hunt", body=patch(fights[1].fight_save, history), mob=1)
-    g.denials.extend([refusal(CLAIM, "REWARD_PENDING", 54), refusal(CLAIM, "REWARD_PENDING", 2)])
+    g.denials.extend([refusal(CLAIM, "REWARD_PENDING", 54), refusal(CLAIM, "NOT_UNLOCKED", 4)])
     return g
 
 
@@ -371,7 +371,7 @@ def browse(port, name, state, data, *, categories=False):
     if state.view and 54 in state.view["owned"]:
         check("pending gear", "Pending" in get(PAGE+"/detail/54").html, True)
     if state.view and 30 in state.view["owned"]:
-        check("pending points", "Pending" in get(PAGE+"/detail/30").html, True)
+        check("claimable points", "Claim points" in get(PAGE+"/detail/30").html, True)
     if b"PR22 " in state.raw:
         ledger = data["ledger"]
         gross = ledger["board"]["tokens"]

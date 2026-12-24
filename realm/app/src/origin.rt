@@ -78,7 +78,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         || g.hero.turn_at < at || g.hero.hp_at < at || g.hero.stamina_at < at || g.hero.mana_at < at
     { return Err(BAD_SAVE); }
     let total = attributes::allocated(&g.stats) + g.field.attributes as u64;
-    if total != arrival::budget(field::level(g.field.character_xp)) as u64 { return Err(BAD_SAVE); }
+    if total != rewards::entitled(field::level(g.field.character_xp), g.hero.earned) as u64 { return Err(BAD_SAVE); }
     for (i,n) in g.field.nodes.iter().enumerate() {
         if !arrival::starter_node(i as u32, n.remaining, n.decayed) { return Err(BAD_SAVE); }
     }

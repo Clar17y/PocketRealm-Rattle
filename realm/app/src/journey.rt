@@ -129,7 +129,7 @@ impl Journey {
             zone.seed = seed;
             // Cache gear uses the already consumed rarity word. Gathering
             // and crafting instead read equipment luck in the original.
-            let rarity = if kind == 0 { 0 } else { fortune::rarity(self.last.stats.luck, seed) };
+            let rarity = if kind == 0 { 0 } else { fortune::rewarded(self.last.stats.luck, seed) };
             if kind != 0 && !awards.gear(&mut self.gear, kind, rarity)? {
                 // Mark a deferred roll separately from lifetime grants.
                 kind += 4;

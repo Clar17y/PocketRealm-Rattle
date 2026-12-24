@@ -121,12 +121,19 @@ pub fn apply(g: &mut Game, action: Action, now: u64) -> Outcome<Receipt> {
         Action::Title(id) => badges::select(&mut r.book, id)?,
         Action::Reward(id) => {
             let def = badges::claim(&mut r.book, id)?;
-            if def.turns == 0 {
-                return Err(if def.item != 0 || def.points != 0 { "REWARD_PENDING" } else { "NO_REWARD" });
+            if def.points != 0 {
+                let (balance, credit) = rewards::credit(g.field.attributes, g.hero.earned, def.points)?;
+                g.field.attributes = balance;
+                g.hero.earned = credit;
+                g.paid.credit(id, g.version, now, def.points);
+                granted = def.points;
+            } else if def.turns != 0 {
+                let (player, added) = camp::refund(&g.hero, now, def.turns)?;
+                g.hero = player;
+                granted = added;
+            } else {
+                return Err(if def.item != 0 { "REWARD_PENDING" } else { "NO_REWARD" });
             }
-            let (player, added) = camp::refund(&g.hero, now, def.turns)?;
-            g.hero = player;
-            granted = added;
         }
         _ => return Err("INVALID_FORM"),
     }
@@ -157,7 +164,8 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
         || g.hero.stamina_at > r.updated || g.hero.mana_at > r.updated
         || !badge_events::valid(g, &r.counters) { return Err(BAD_SAVE); }
     let values = badge_events::project(g, &r.counters);
-    if !badges::valid(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    if !badges::valid_paid(&r.book, &values, r.started, r.updated) { return Err(BAD_SAVE); }
+    g.paid.validate(g, r.first, r.updated, &r.book)?;
     let mut needed = r.book.claimed.iter().filter(|&&c| c).count() as u32 + (r.book.active != NONE) as u32;
     for id in [16,17] {
         let at = owned(r,id);

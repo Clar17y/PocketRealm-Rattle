@@ -206,7 +206,7 @@ impl<'a> Replay<'a> {
         } else {
             if r.stamina != 0 || r.mana != 0 || r.gold != 0 || r.book != talents::EMPTY
                 || r.stock != [0;14] || !r.slots.is_empty() { return Err(BAD_SAVE); }
-            styles::prepare(&d.stats, d.hp, d.level, d.mask, &d.worn, d.form, false)?;
+            styles::rewarded(&d.stats, d.hp, d.level, d.mask, &d.worn, d.form, false)?;
         }
         let windows = [Window::new(h.melee,d.level,d.at)?, Window::new(p.ranged,d.form.ranged,d.at)?,
             Window::new(p.magic,d.form.magic,d.at)?];
@@ -265,7 +265,7 @@ impl<'a> Replay<'a> {
         } else {
             // Draw and defeat both consume the next draw after combat.
             let level = roster::mob(mob).ok_or(BAD_SAVE)?.level;
-            let cap = outfit::expanded_maximum(&d.stats, d.mask, &d.worn);
+            let cap = outfit::rewarded_maximum(&d.stats, d.mask, &d.worn);
             let loss = escape::defeat(d.stats.evasion, level, cap, r.gold, wilds::draw(wilds::next(f.seed)));
             if turn != d.spent || result != 2 + loss.outcome || after != loss.hp { return Err(BAD_SAVE); }
             self.hp = loss.hp;
