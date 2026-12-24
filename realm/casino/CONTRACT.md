@@ -28,7 +28,7 @@ Before the wheel stops, no page, form, refusal or log may contain the word, the 
 
 ## Payment
 
-A bet and its stake are one write to the player's own file, which also keeps a copy of the round. That file alone is enough to settle the round. Pay all bets of a finished round in one step, once, together with the player's next accepted action. Pages show the paid balance even before that, because they calculate it from the saved bets. A round that nobody watches is settled late, and nothing is lost. The original forgets a round if nobody asks for it between 60 and 70 seconds after its start. Nothing else settles it, so its stakes are gone.
+A bet and its stake are one write to the player's own file, which also keeps a copy of the round. That file alone is enough to settle the round. Pay all bets of a finished round in one step and once. A private group pays as soon as its clock passes the end, also if nobody asks for anything. A solo campaign pays together with the player's next accepted action. Its pages show the paid balance even before that, because they calculate it from the saved bets. A round that nobody watches is settled late, and nothing is lost. The original forgets a round if nobody asks for it between 60 and 70 seconds after its start. Nothing else settles it, so its stakes are gone.
 
 If the winnings do not fit below the gold limit, the whole payment waits, and the player cannot bet again until there is room. In the original one such payment fails the settlement for the whole table.
 
@@ -40,11 +40,11 @@ Show the state of the round, the seconds until the wheel stops, the result with 
 
 The original keeps a player's own bets in the memory of the browser tab, fifty at most. Keep the last fifty in the save. A blocked member's bets stay visible at the table, as in the original.
 
-Count bets placed, gold wagered, gold paid out, turns exchanged and the highest balance after an exchange or a win. Achievements, two quest types and two leaderboards need them. Gold from other sources does not raise the highest balance, as in the original.
+Count bets placed, gold wagered, gold paid out, turns exchanged and the highest balance after an exchange or a win. Ten achievements, two quest types and two leaderboards of the original need them. Gold from other sources does not raise the highest balance, as in the original.
 
 ## Outside this increment
 
-Leave out live updates, the casino chat room with the dealer's messages, the limit of 30 requests a minute, the check for an active season, weekly crowns and public leaderboards. They belong to chat, accounts and seasons or need an online service. There are no bot players at the table.
+Keep the counts, but leave the achievements, quests and leaderboards that use them to the parts of the game that own them. Their contracts and checks list what is available there today. Leave out live updates, the portrait of the casino's owner, the casino chat room with the dealer's messages, the limit of 30 requests a minute, the check for an active season, weekly crowns and public leaderboards. They belong to chat, accounts and seasons or need an online service. There are no bot players at the table.
 
 ## Evidence
 
