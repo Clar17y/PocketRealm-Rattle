@@ -2,7 +2,7 @@
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -52,7 +52,7 @@ pub fn escape_html(text: &str) -> String {
     out
 }
 
-fn here(g: &Game) -> &'static str {
+pub fn here(g: &Game) -> &'static str {
     atlas::name(world::zone(g))
 }
 
@@ -152,15 +152,16 @@ fn stats(out: &mut String, g: &Game, v: &View, path: &str) {
             for e in &q.edits {
                 if q.slots.contains(&e.id) {
                     if let Some(warning) = wear_warning(e.current, e.maximum) {
-                        let _ = write!(out, r#"<p class="wear-alert">{} · {}</p>"#, gear_label(e.id), warning);
+                        let _ = write!(out, r#"<p class="wear-alert">{} · {}</p>"#, gear_label(g, e.id), warning);
                     }
                 }
             }
         }
         for piece in &g.rack.items {
             if piece.worn {
-                if let Some(warning) = item_warning(*piece) {
-                    let _ = write!(out, r#"<p class="wear-alert">{} · {}</p>"#, gear_label(piece.id), warning);
+                let piece = g.forge.effective(*piece);
+                if let Some(warning) = item_warning(piece) {
+                    let _ = write!(out, r#"<p class="wear-alert">{} · {}</p>"#, piece_label(piece), warning);
                 }
             }
         }
@@ -396,7 +397,7 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
 
 fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64, space: &Capacity) {
     let _ = write!(out, r#"<section><div class="scene workshop"><div><small>{}</small><h1>Workshop</h1></div></div>
-<div class="row tools"><a href="/">‹ {}</a><a href="/recipes">All {} recipes</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g), artisan::COUNT);
+<div class="row tools"><a href="/">‹ {}</a><a href="/forge">Forge</a><a href="/recipes">All {} recipes</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g), artisan::COUNT);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -477,7 +478,7 @@ fn learned_recipe(out: &mut String, code: u32) {
     }
 }
 
-fn grade(rarity: u32) -> &'static str {
+pub fn grade(rarity: u32) -> &'static str {
     match rarity {
         1 => "Common", 2 => "Uncommon", 3 => "Rare", 4 => "Epic", 5 => "Legendary", _ => "",
     }
@@ -491,7 +492,7 @@ fn gear(out: &mut String, code: u32, rarity: u32, count: u32) {
         icon, amount(count as u64), name, grade, level);
 }
 
-fn slot_name(slot: u32) -> &'static str {
+pub fn slot_name(slot: u32) -> &'static str {
     match slot {
         1 => "Main hand", 2 => "Off hand", 3 => "Head", 4 => "Chest",
         5 => "Legs", 6 => "Boots", 7 => "Gloves", 8 => "Belt",
@@ -509,8 +510,15 @@ fn meets_level(g: &Game, kind: u32) -> bool {
     outfit::eligible(kind, wardrobe::slot(kind), rack::levels(g), true, 1).is_ok()
 }
 
-// A sale or failed repair has already removed the item from the list.
-fn gear_label(id: u32) -> String {
+pub fn piece_label(piece: Item) -> String {
+    let name = wardrobe::piece(piece.kind).map(|p| p.name).unwrap_or("Gear");
+    format!("{} {} #{}", grade(piece.rarity), escape_html(name), piece.id)
+}
+
+fn gear_label(g: &Game, id: u32) -> String {
+    if let Ok(piece) = crate::gear::lookup(g, id) { return piece_label(piece); }
+    // A sale, discard or failed repair removes the roll. The ID still
+    // identifies the template, but only pre-Forge saves guarantee the grade.
     if cargo_goods::extra(id) {
         return escape_html(&cargo_goods::label(id));
     }
@@ -520,6 +528,7 @@ fn gear_label(id: u32) -> String {
             (bucket / 5 + 1, bucket % 5 + 1)
         } else { return format!("Gear #{}", id) };
     let name = wardrobe::piece(kind).map(|p| p.name).unwrap_or("Gear");
+    if g.forge.changed != 0 { return format!("{} #{}", escape_html(name), id); }
     format!("{} {} #{}", grade(rarity), escape_html(name), id)
 }
 
@@ -575,12 +584,12 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
                 let worn = g.rack.items.iter().any(|p| p.id == id && p.worn);
                 if step == 1 || worn {
                     let title = if step == 1 { "Weapon chosen" } else { "Weapon equipped" };
-                    let _ = write!(out, r#"<h2>{}</h2><p><a href="/equipment#gear-{}">{}</a></p>"#, title, id, gear_label(id));
+                    let _ = write!(out, r#"<h2>{}</h2><p><a href="/equipment#gear-{}">{}</a></p>"#, title, id, gear_label(g, id));
                     advance = true;
                 } else if g.hero.recovery != 0 {
                     out.push_str(r#"<h2>Equip your weapon</h2><p><a href="/rest">Recover at camp</a> before equipping your weapon.</p>"#);
                 } else {
-                    let _ = write!(out, r#"<h2>Equip your weapon</h2><p>Find <a href="/equipment#gear-{}">{}</a> in Equipment and choose Equip #{}.</p>"#, id, gear_label(id), id);
+                    let _ = write!(out, r#"<h2>Equip your weapon</h2><p>Find <a href="/equipment#gear-{}">{}</a> in Equipment and choose Equip #{}.</p>"#, id, gear_label(g, id), id);
                 }
             } else {
                 out.push_str("<h2>Choose a starter weapon</h2>");
@@ -634,7 +643,7 @@ fn weapons(out: &mut String, g: &Game, space: &Capacity) {
     let owned = discipline::owned(g);
     let limited = !can_add_gear(g);
     if let Some(id) = owned {
-        let _ = write!(out, r#"<p class="notice">You already own <a href="/equipment#gear-{}">{}</a>. You can choose again once you no longer own it. Broken and stashed weapons still count.</p>"#, id, gear_label(id));
+        let _ = write!(out, r#"<p class="notice">You already own <a href="/equipment#gear-{}">{}</a>. You can choose again once you no longer own it. Broken and stashed weapons still count.</p>"#, id, gear_label(g, id));
     } else if limited {
         out.push_str(r#"<p class="notice">This save has reached its limit for new equipment.</p>"#);
     } else {
@@ -702,7 +711,7 @@ fn sale_option(out: &mut String, g: &Game, key: u32, price: u32, worn: bool) {
         out.push_str("<p>Sale would exceed the gold limit.</p>");
     } else {
         let _ = write!(out, r#"<details class="abandon"><summary>Sell · {} gold</summary>
-<p>Sell {} for {} gold? This permanently removes this one item.</p>"#, price, gear_label(key), price);
+<p>Sell {} for {} gold? This permanently removes this one item.</p>"#, price, gear_label(g, key), price);
         gear_form(out, g.version, "/play/sell-gear", "item", key, &format!("Confirm sale · {} gold", price));
         out.push_str("</details>");
     }
@@ -724,11 +733,15 @@ fn item_warning(piece: Item) -> Option<&'static str> {
 
 // Keep repeated rolls visible in creation order. A backpack's slot roll is
 // descriptive only. Its actual capacity depends on tier and rarity instead.
-fn crafted_stats(out: &mut String, piece: Item) {
+pub fn roll_stats(out: &mut String, piece: Item) {
     if piece.code == 0 { return; }
-    let Some(details) = smith::decode(piece.code) else { return };
+    let Some(details) = forge::decode(piece.code) else {
+        out.push_str(r#"<span class="wear-alert">Invalid equipment roll</span>"#);
+        return;
+    };
     let pack = wardrobe::inventory_slots(piece.kind);
-    out.push_str(r#"<span class="rolls">Crafted"#);
+    out.push_str(r#"<span class="rolls">"#);
+    out.push_str(if forge::forged(piece.code) { "Forged" } else { "Crafted" });
     if pack > 0 {
         let _ = write!(out, " · +{} pack slots when worn", pack + 2 * (piece.rarity - 1));
         if details.rarity > 1 { out.push_str("<br>Inactive rolls"); }
@@ -792,6 +805,19 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
     gear_form(out, g.version, "/play/equip", "item", key, &label);
 }
 
+pub fn gear_details(out: &mut String, piece: Item, p: relics::Piece) {
+    let _ = write!(out, "<p>Requires {} {}<br>", requirement(piece.kind), p.required);
+    if piece.maximum == 0 { out.push_str("No durability</p>"); }
+    else {
+        let _ = write!(out, "Durability <b>{}.{:02} / {}</b></p>", piece.current / 100, piece.current % 100, piece.maximum);
+    }
+    if let Some(warning) = item_warning(piece) {
+        let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, warning);
+    }
+    if piece.maximum > 0 { template_stats(out, p, piece.current == 0); }
+    roll_stats(out, piece);
+}
+
 fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
     let stored = g.bag.stowed(piece.id);
     let Some(p) = wardrobe::piece(piece.kind) else { return };
@@ -808,21 +834,12 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
     if piece.copies > 1 {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
-    let _ = write!(out, "<p>Requires {} {}<br>", requirement(piece.kind), p.required);
-    if piece.maximum == 0 { out.push_str("No durability</p>"); }
-    else {
-        let _ = write!(out, "Durability <b>{}.{:02} / {}</b></p>", piece.current / 100, piece.current % 100, piece.maximum);
-    }
-    if let Some(warning) = item_warning(piece) {
-        let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, warning);
-    }
-    if piece.maximum > 0 { template_stats(out, p, piece.current == 0); }
-    crafted_stats(out, piece);
+    gear_details(out, piece, p);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
             out.push_str(r#"<p><a href="/rest">Recover at camp</a> to change equipment.</p>"#);
         } else if piece.worn {
-            let slot = if piece.code == 0 && piece.kind <= 4 { piece.kind } else { 100 + wardrobe::slot(piece.kind) };
+            let slot = if piece.id <= crate::gear::LEGACY_MAX { piece.kind } else { 100 + wardrobe::slot(piece.kind) };
             gear_form(out, g.version, "/play/unequip", "slot", slot, &format!("Remove #{}", piece.id));
         } else {
             equip_option(out, g, p, piece.id, previous);
@@ -894,7 +911,7 @@ fn current_attack(g: &Game, room: bool) -> Attack {
 
 fn display_attack(g: &Game, mut form: styles::Form, mask: u32, worn: &[u32;12], room: bool) -> Attack {
     // Pre-claim saves use PLAIN for combat, but still show the slotted mace.
-    if g.practice.is_none() && mask & 8 == 0 && g.gear.as_ref().is_some_and(|q| q.slots[3] != 0) {
+    if g.practice.is_none() && mask & 8 == 0 && worn[0] == 0 && g.gear.as_ref().is_some_and(|q| q.slots[3] != 0) {
         form.broken = 4;
     }
     attack(g.hero.melee, form, mask, worn, room)
@@ -947,7 +964,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
 
 fn equipment(out: &mut String, g: &Game, v: &View, used: u32, slots: u32) -> Outcome<()> {
     let _ = write!(out, r##"<section class="equipment"><small>{} · Melee {} · Ranged {} · Magic {}</small><h1>Equipment</h1>
-<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
+<div class="row tools"><a href="/inventory">‹ Inventory</a><a href="#backpack">Backpack ↓</a><a href="/storage">Storage</a><a href="/catalog">Gear catalog</a><a href="/forge">Forge</a><a href="/character">Character</a><a href="/skills">Skills ›</a></div>
 <div class="panel loadout"><h2>Combat stats</h2>
 <p><b>{} / {} HP</b> · {} / {} stamina · {} / {} mana · {} turns · {} gold</p>"##,
         here(g), g.hero.melee, g.hero.ranged, g.hero.magic, v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana, amount(v.turns),
@@ -1119,19 +1136,19 @@ fn individual_item(out: &mut String, g: &Game, piece: Item) {
         (false, true) => "Stash", (false, false) => "Backpack",
     };
     let _ = write!(out, r#"<div class="drop"><img alt="" src="/{}.webp"><span><a href="/equipment#gear-{}">{}</a> · {}"#,
-        escape_html(p.icon), piece.id, gear_label(piece.id), place);
+        escape_html(p.icon), piece.id, piece_label(piece), place);
     if piece.maximum > 0 && piece.current == 0 { out.push_str(" · Broken"); }
     if piece.code != 0 {
         let _ = write!(out, " · {} slot", slot_name(wardrobe::slot(piece.kind)));
         if piece.maximum > 0 {
             let _ = write!(out, " · Durability {}.{:02} / {}", piece.current / 100, piece.current % 100, piece.maximum);
         }
-        crafted_stats(out, piece);
+        roll_stats(out, piece);
     }
     out.push_str("</span></div>");
 }
 
-fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: u32, slots: u32) {
+fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: u32, slots: u32) -> Outcome<()> {
     let _ = write!(out, r#"<section class="panel content ledger"><small>{}</small><h1>Inventory</h1>
 <div class="row tools"><div class="balance"><img alt="" src="/gold.webp">{} gold</div>
 <a href="/equipment">Equipment</a><a href="/catalog">Gear catalog</a><a href="/storage">Storage</a><a href="/workshop">Workshop ›</a></div>"#, here(g), amount(g.field.gold as u64));
@@ -1206,9 +1223,13 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
         }
         gear(out, i as u32 / 5 + 1, i as u32 % 5 + 1, count);
     }
-    if !g.rack.items.is_empty() {
+    let mut legacy = g.forge.rows().iter().take_while(|&&(id, _)| id <= crate::gear::LEGACY_MAX).peekable();
+    if !g.rack.items.is_empty() || legacy.peek().is_some() {
         out.push_str("<h2>Individual equipment</h2>");
-        for &piece in &g.rack.items { individual_item(out, g, piece); }
+        for &(id, _) in legacy {
+            individual_item(out, g, crate::gear::lookup(g, id)?);
+        }
+        for &piece in &g.rack.items { individual_item(out, g, g.forge.effective(piece)); }
     }
     let known = ruins::learned(g);
     if known != 0 {
@@ -1218,6 +1239,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
         }
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1287,7 +1309,11 @@ fn stack_info(key: u32) -> (&'static str, &'static str) {
 
 fn item_label(key: u32) -> String {
     if cargo_goods::extra(key) { return escape_html(&cargo_goods::label(key)); }
-    if key > 18 { gear_label(key - 18) } else { stack_info(key).1.to_string() }
+    stack_info(key).1.to_string()
+}
+
+fn storage_label(g: &Game, key: u32) -> String {
+    if key > 18 && !cargo_goods::extra(key) { gear_label(g, key - 18) } else { item_label(key) }
 }
 
 fn rolled_item(key: u32) -> (&'static str, String) {
@@ -1404,7 +1430,7 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
     let town = in_town(g) && g.version != u32::MAX;
     let single = town && max > 0 && (!stored || !full);
     let selectable = town && max == moving && (!stored || !full || (stack && destination > 0));
-    let label = item_label(key);
+    let label = row.piece.map(piece_label).unwrap_or_else(|| item_label(key));
     let icon = match row.piece {
         Some(piece) => wardrobe::piece(piece.kind).map(|p| p.icon).unwrap_or("sword"),
         None if cargo_goods::extra(key) => cargo_goods::icon(key),
@@ -1426,7 +1452,7 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
             let _ = write!(out, "<p>Durability {}.{:02} / {}</p>", piece.current / 100, piece.current % 100, piece.maximum);
             if piece.current == 0 { out.push_str(r#"<p class="wear-alert">Broken</p>"#); }
         }
-        crafted_stats(out, piece);
+        roll_stats(out, piece);
         if !worn { let _ = write!(out, r#"<p><a href="/equipment#gear-{}">Manage equipment</a></p>"#, piece.id); }
         if worn { out.push_str(r#"<p>Equipped · <a href="/equipment">Remove before discarding</a></p>"#); }
         if piece.copies > 1 {
@@ -1562,7 +1588,7 @@ fn attribute_rows(s: &attributes::Stats) -> [(&'static str, u32, &'static str, &
         ("Strength", s.strength, "attack", "Each point adds 1 melee attack and 1 accuracy when using Melee. Higher attack raises your damage range."),
         ("Dexterity", s.dexterity, "explore", "Each point adds 1 ranged attack and 1 accuracy when using Ranged."),
         ("Intelligence", s.intelligence, "scroll", "Each point adds 1 magic attack and 1 accuracy when using Magic."),
-        ("Luck", s.luck, "cut_amber", "Improves equipment rarity in hidden caches. Mining and crafting use luck from gear only."),
+        ("Luck", s.luck, "cut_amber", "Improves equipment rarity in hidden caches and combines with gear luck for Forge upgrades. Mining and crafting use luck from gear only."),
         ("Evasion", s.evasion, "boar_hide_boots", "Helps you avoid attacks and flee. Every 10 points adds 1 speed for initiative rolls."),
     ]
 }
@@ -2967,6 +2993,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
+        Receipt::Forged(row) => forge_page::receipt(row, v),
         Receipt::Template(_, true) => "Template deleted".to_string(),
         Receipt::Template(id, false) => {
             let Some(item) = g.templates.get(id) else { return };
@@ -2981,7 +3008,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         }
         Receipt::Respec(points) => format!("Talents reset · {} points refunded · Spent {} turns",
             points, amount(talents::RESET_COST)),
-        Receipt::Starter(id) => format!(r#"Received {} · No turns spent · <a href="/equipment#gear-{}">View in Equipment</a>. Equip it to use it."#, gear_label(id), id),
+        Receipt::Starter(id) => format!(r#"Received {} · No turns spent · <a href="/equipment#gear-{}">View in Equipment</a>. Equip it to use it."#, gear_label(g, id), id),
         Receipt::Allocated(id, points) => {
             let rows = attribute_rows(&g.stats);
             let Some((name, value, _, _)) = rows.get(id as usize) else { return };
@@ -3002,26 +3029,26 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         }
         Receipt::Rest(0) | Receipt::Training | Receipt::Encounter | Receipt::Explored | Receipt::Room => return,
         Receipt::Moved(deposit, key, qty) => format!("{} {} × {}",
-            if deposit { "Deposited" } else { "Withdrew" }, amount(qty as u64), item_label(key)),
+            if deposit { "Deposited" } else { "Withdrew" }, amount(qty as u64), storage_label(g, key)),
         Receipt::Batch(deposit, count) => format!("{} · {} moved",
             if deposit { "Deposit" } else { "Withdrawal" }, count),
-        Receipt::Discarded(key, qty) => format!("Discarded {} × {}", amount(qty as u64), item_label(key)),
+        Receipt::Discarded(key, qty) => format!("Discarded {} × {}", amount(qty as u64), storage_label(g, key)),
         Receipt::Claimed(taken, discarded) => format!("Pending loot · {} claimed · {} discarded", taken, discarded),
         Receipt::DrankStored(healed) => format!("Used {} from stash · +{} HP · {} / {} HP",
             goods(2).1, healed, v.hp, v.max_hp),
-        Receipt::Equipped(id) => format!("Equipped {}", gear_label(id)),
+        Receipt::Equipped(id) => format!("Equipped {}", gear_label(g, id)),
         Receipt::Removed(code) => {
             let slot = if code > 100 { code - 100 } else { wardrobe::slot(code) };
             format!("Removed equipment · {} slot empty", slot_name(slot))
         }
         Receipt::Repaired(id, 0, _) => {
-            let _ = write!(out, r#"<div class="notice" role="status">{} already at full durability · No turns spent</div>"#, gear_label(id));
+            let _ = write!(out, r#"<div class="notice" role="status">{} already at full durability · No turns spent</div>"#, gear_label(g, id));
             return;
         }
-        Receipt::Repaired(id, spent, 0) => format!("{} destroyed during repair · Spent {} turns", gear_label(id), spent),
+        Receipt::Repaired(id, spent, 0) => format!("{} destroyed during repair · Spent {} turns", gear_label(g, id), spent),
         Receipt::Repaired(id, spent, max) => format!("Repaired {} · New maximum durability {} · Spent {} turns",
-            gear_label(id), max, spent),
-        Receipt::GearSold(id, earned) => format!("Sold {} · +{} gold", gear_label(id), earned),
+            gear_label(g, id), max, spent),
+        Receipt::GearSold(id, earned) => format!("Sold {} · +{} gold", gear_label(g, id), earned),
         Receipt::Abandoned(id) => format!("Abandoned site #{} · No turns spent", id),
         Receipt::LootSale(index, qty, earned) => format!("Sold {} × {} · +{} gold",
             amount(qty as u64), drop_item(index).1, amount(earned as u64)),
@@ -3057,7 +3084,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
                 amount(spent as u64), amount(v.turns));
             if r.equipment != 0 {
                 let Some(first) = g.rack.items.len().checked_sub(qty as usize) else { return };
-                for &piece in &g.rack.items[first..] { individual_item(&mut message, g, piece); }
+                for &piece in &g.rack.items[first..] { individual_item(&mut message, g, g.forge.effective(piece)); }
             }
             message
         }
@@ -3092,6 +3119,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
+        _ if smithy::path(path) => "Forge",
         _ if recipe_path(path) => "Workshop recipes",
         _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
@@ -3106,7 +3134,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => here(g),
     };
     let tab = match path {
-        _ if recipe_path(path) => "/workshop",
+        _ if smithy::path(path) || recipe_path(path) => "/workshop",
         _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
@@ -3130,7 +3158,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {
             let excess = used - space.slots;
-            let _ = write!(out, r#"<div><b>Backpack over capacity</b> · Free up {} slot{} before travel, combat, exploration or crafting. <a href="/storage#backpack">Manage or discard items</a></div>"#,
+            let _ = write!(out, r#"<div><b>Backpack over capacity</b> · Free up {} slot{} before travel, combat, exploration or crafting recipes. <a href="/storage#backpack">Manage or discard items</a></div>"#,
                 amount(excess as u64), if excess == 1 { "" } else { "s" });
         }
         if pending != 0 {
@@ -3148,12 +3176,13 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         // The projected ages used by previews can be shorter after long gaps.
         "/travel-log" => travel_log(&mut out, saved)?,
         "/journey" => journey(&mut out, saved)?,
-        "/inventory" => inventory(&mut out, g, &v, &shop, used, space.slots),
+        "/inventory" => inventory(&mut out, g, &v, &shop, used, space.slots)?,
         "/equipment" => equipment(&mut out, g, &v, used, space.slots)?,
         "/weapons" => weapons(&mut out, g, &space),
         "/catalog" => catalog(&mut out, g),
         "/storage" => storage(&mut out, g, &v, time, used, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
+        _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
         "/character" => character(&mut out, g, &v, time)?,
@@ -3226,15 +3255,18 @@ pub fn error(code: &str) -> String {
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
         "INVALID_SLOT" => r#"Check your <a href="/equipment">equipment slot</a> or the condition and actions in your <a href="/templates">template</a>."#,
-        "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before selling, depositing or discarding it."#,
+        "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before forging, selling, depositing or discarding it."#,
         "NOT_SELLABLE" => "This item cannot be sold.",
         "INSUFFICIENT_LEVEL" => "Check the character or skill level required for this item or resource.",
         "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
-        "NO_CRAFTING_FACILITY" => "Return to town to craft.",
+        "NO_CRAFTING_FACILITY" => r#"Return to <a href="/map">town</a> to craft or use the Forge."#,
+        "MAX_RARITY" => r#"Legendary gear cannot be upgraded. Choose another item or reroll its bonuses at the <a href="/forge">Forge</a>."#,
+        "MIN_RARITY_REQUIRED" => r#"Common gear cannot be rerolled. Upgrade it first at the <a href="/forge">Forge</a>."#,
+        "FORGE_INVALID_SACRIFICE" => r#"Choose a different unequipped item of the same rarity at the <a href="/forge">Forge</a>. Match weapon or armor for upgrades and the exact template for rerolls."#,
         "FORGE_LEVEL_TOO_LOW" => r#"Use the forge in <a href="/map">Thornwall</a> for recipes above level 20."#,
         "RECIPE_NOT_UNLOCKED" => r#"This advanced recipe has not been learned. <a href="/recipes">Browse recipes</a>."#,
         "INSUFFICIENT_ITEMS" => "Gather more materials or choose a smaller batch.",
-        "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack.",
+        "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack. The Forge accepts weapons and armor.",
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
         "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in town first.",
@@ -3548,6 +3580,137 @@ mod tests {
             goods:goods::Goods::empty(), trip:None, hunt:None, journey:None, recent:0,
         });
         g
+    }
+
+    #[test]
+    fn forge_offers_only_distinct_unworn_matches_and_scopes_the_confirmation() {
+        let mut g = mapped(0, 1, 0);
+        assert!(render(&g, "/forge", NOW, None).unwrap().contains("No equipment yet"));
+        for path in ["/workshop", "/equipment"] {
+            assert!(render(&g, path, NOW, None).unwrap().contains(r#"href="/forge""#));
+        }
+        let stock = &mut g.journey.as_mut().unwrap().gear;
+        stock[0] = 3;
+        stock[5] = 1;
+        stock[15] = 1;
+        g.gear = Some(crate::gear::Equipment { slots:[41,0,0,0],
+            edits:vec![crate::gear::Condition { id:1, current:0, maximum:60 }] });
+        g.bag.gear.push(1);
+        g.hero.turns = 100;
+        let show = |g: &Game, path: &str| crate::characters::scoped(render(g, path, NOW, None).unwrap(), Some("Rowan_01"));
+        let list = show(&g, "/forge");
+        assert!(list.contains(r#"href="/c/Rowan_01/forge/1""#) && !list.contains("/play/forge-"));
+        assert!(!list.contains(r#"href="/c/Rowan_01/forge/41""#));
+        assert!(!show(&g, "/forge/41").contains("/play/forge-"));
+        let page = show(&g, "/forge/1");
+        assert!(page.contains("Stash") && page.contains("Broken") && page.contains("Equipped"));
+        assert!(page.contains(r#"href="/c/Rowan_01/recipes/6#recipe-155""#));
+        assert!(page.contains("60.0% success") && page.contains("40.0% chance the target is destroyed"));
+        assert!(page.contains("Common gear cannot be rerolled") && page.contains("Confirm upgrade · 100 turns"));
+        assert_eq!(page.matches("/play/forge-").count(), 2);
+        for key in [21, 6] {
+            let form = format!(r#"<form method="post" action="/c/Rowan_01/play/forge-upgrade">
+<input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="1"><input type="hidden" name="sacrifice" value="{}">"#, g.version, key);
+            assert!(page.contains(form.as_str()));
+        }
+        assert!(!page.contains("<script") && !page.contains(r#"type="text""#));
+        g.hero.turns = 99;
+        let short = show(&g, "/forge/1");
+        assert!(short.contains("Need 1 more") && !short.contains("/play/forge-"));
+        g.hero.turns = 0;
+        g.room = Some(crate::site::Rooms { recipes:1, last:None });
+        g.production.skills[4] = Some(field::Skill { xp:progression::threshold(6), window:0, reset_at:NOW, points:5 });
+        let free = show(&g, "/forge/1");
+        assert!(free.contains("Discounted from 100 turns") && free.contains("Confirm upgrade · 0 turns"));
+        assert_eq!(free.matches("Permanent sacrifice").count(), 2);
+        g.world.as_mut().unwrap().pos.zone = 1;
+        let away = show(&g, "/forge/1");
+        assert!(away.contains("to use the Forge") && !away.contains("/play/forge-"));
+        g.hero.hp = 0;
+        g.hero.recovery = 125;
+        let locked = show(&g, "/forge/1");
+        assert!(locked.contains("Recover at camp") && !locked.contains("/play/forge-"));
+    }
+
+    #[test]
+    fn forge_keeps_all_four_rolls_and_never_sells_under_the_original_grade() {
+        let mut g = mapped(0, 1, 0);
+        let id = 1_000_000_199;
+        g.rack.next = 2;
+        g.rack.first_craft = 1;
+        g.rack.items.push(Item { id, kind:40, code:0xbba3_a328, rarity:4,
+            maximum:73, current:7300, worn:false, copies:1 });
+        let code = forge::encode(forge::Details { kind:40, rarity:5,
+            picks:[(10,3), (10,3), (11,20), (10,3)] }).unwrap();
+        g.forge.set(id, code).unwrap();
+        for path in ["/inventory", "/equipment", "/storage", "/forge"] {
+            let page = render(&g, path, NOW, None).unwrap();
+            assert!(page.contains("Legendary Copper Dagger #1000000199"));
+            assert!(page.contains("Forged · +3% critical chance · +3% critical chance · +20% critical damage · +3% critical chance"));
+            assert!(!page.contains("Epic Copper Dagger"));
+        }
+        let repair = crate::gear::repair(&mut g, id, NOW).unwrap();
+        let full = render(&g, "/equipment", NOW, Some(repair)).unwrap();
+        assert!(full.contains("Legendary Copper Dagger #1000000199 already at full durability"));
+        assert!(full.contains("Sell Legendary Copper Dagger #1000000199"));
+        let sale = crate::gear::sell(&mut g, id).unwrap();
+        let sold = render(&g, "/equipment", NOW, Some(sale)).unwrap();
+        assert!(sold.contains("Copper Dagger #1000000199") && !sold.contains("Epic Copper Dagger"));
+    }
+
+    #[test]
+    fn forge_keeps_the_upgraded_legacy_identity_across_screens_and_removal() {
+        let mut g = mapped(7, 6, 7);
+        g.journey.as_mut().unwrap().gear[0] = 2;
+        g.field.seed = 1;
+        let hit = crate::smithy::apply(&mut g, NOW, false, 1, 21).unwrap();
+        let page = render(&g, "/forge", NOW, Some(Receipt::Forged(hit))).unwrap();
+        assert!(page.contains("Upgrade succeeded") && page.contains("Spent 100 turns"));
+        assert!(page.contains("Sacrifice consumed · Common Rat Hide Gloves #21"));
+        assert!(page.contains(r#"href="/equipment#gear-1">Uncommon Rat Hide Gloves #1"#));
+        for path in ["/forge/1", "/inventory", "/storage"] {
+            let html = render(&g, path, NOW, None).unwrap();
+            assert!(html.contains("Uncommon Rat Hide Gloves #1") && html.contains("Forged"));
+            assert!(!html.contains("Common Rat Hide Gloves #1"));
+        }
+        let equipped = crate::gear::put_on(&mut g, 1).unwrap();
+        let worn = render(&g, "/equipment", NOW, Some(equipped)).unwrap();
+        assert!(worn.contains("Equipped Uncommon Rat Hide Gloves #1"));
+        assert!(worn.contains(r#"name="slot" value="1""#) && worn.contains("Remove #1"));
+        crate::gear::remove(&mut g, 1).unwrap();
+        crate::gear::discard(&mut g, 1).unwrap();
+        let gone = render(&g, "/storage", NOW, Some(Receipt::Discarded(19, 1))).unwrap();
+        assert!(gone.contains("Rat Hide Gloves #1") && !gone.contains("Common Rat Hide Gloves #1"));
+    }
+
+    #[test]
+    fn forge_counted_reroll_uses_a_new_id_and_failure_has_no_survivor() {
+        let mut g = mapped(0, 1, 0);
+        let stock = goods::piece(7, 5);
+        g.world.as_mut().unwrap().goods.carried[(stock - goods::BASE) as usize] = 100;
+        let choices = crate::smithy::choices(&g).unwrap();
+        assert_eq!(choices.len(), 2);
+        let html = render(&g, &format!("/forge/{}", stock), NOW, None).unwrap();
+        assert!(html.contains("Legendary gear cannot be upgraded") && html.contains("4 new rolls"));
+        assert!(html.contains("may get worse") && html.contains("Confirm reroll · 600 turns"));
+        assert_eq!(html.matches("/play/forge-reroll").count(), 1);
+        assert!(!html.contains("/play/forge-upgrade"));
+        let row = crate::smithy::apply(&mut g, NOW, true, stock, choices[1].key).unwrap();
+        let result = render(&g, "/forge", NOW, Some(Receipt::Forged(row))).unwrap();
+        assert!(result.contains("Bonuses rerolled") && result.contains("Spent 600 turns"));
+        assert!(result.contains(r#"href="/forge/1000000035">Choose again"#));
+        assert!(result.contains("Legendary Ironbark Gloves #1000000035") && result.contains("Forged"));
+        let mut g = mapped(0, 1, 0);
+        g.journey.as_mut().unwrap().gear[0] = 2;
+        g.field.seed = 1200;
+        let miss = crate::smithy::apply(&mut g, NOW, false, 1, 21).unwrap();
+        let result = render(&g, "/forge", NOW, Some(Receipt::Forged(miss))).unwrap();
+        assert!(result.contains("Upgrade failed · Target destroyed") && result.contains("Spent 100 turns"));
+        assert!(result.contains("Sacrifice consumed · Common Rat Hide Gloves #21"));
+        assert!(result.contains("No equipment yet") && !result.contains("Choose again"));
+        for code in ["MAX_RARITY", "MIN_RARITY_REQUIRED", "FORGE_INVALID_SACRIFICE"] {
+            assert!(super::error(code).contains(r#"href="/forge""#));
+        }
     }
 
     #[test]

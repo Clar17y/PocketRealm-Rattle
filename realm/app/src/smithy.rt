@@ -1,0 +1,275 @@
+//! A Forge proposal runs on the same private Game copy as an ordinary
+//! craft. Gear identifiers always refer to the submitted revision.
+use crate::state::{Game, Outcome, as_u32, number};
+use crate::{attire, cargo, gear, goods, production, rack, world};
+
+#[derive(Clone, Copy)]
+pub struct Choice {
+    pub key: u32,
+    pub piece: gear::Item,
+    pub stored: bool,
+    pub counted: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct ResultRow {
+    pub before: Choice,
+    pub sacrifice: Choice,
+    pub after: Option<gear::Item>,
+    pub reroll: bool,
+    pub spent: u32,
+    pub status: u32,
+}
+
+pub fn path(path: &str) -> bool {
+    path == "/forge" || path.starts_with("/forge/")
+}
+
+pub fn selection(path: &str) -> Outcome<Option<u32>> {
+    if path == "/forge" { return Ok(None); }
+    let suffix = path.strip_prefix("/forge/").ok_or("NOT_FOUND")?;
+    let n = number(suffix).ok_or("NOT_FOUND")?;
+    if n == 0 { return Err("NOT_FOUND"); }
+    Ok(Some(as_u32(n).map_err(|_| "NOT_FOUND")?))
+}
+
+pub fn environment(g: &Game) -> Outcome<()> {
+    if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
+    if artisan::station(world::zone(g)) == 0 { return Err("NO_CRAFTING_FACILITY"); }
+    Ok(())
+}
+
+// Pristine world gear has no serial until it is worn or transformed.
+// Distinguish two copies in each location without expanding an entire
+// counter. The selector range lies between legacy grants and rack IDs.
+const STEP: u32 = 1000;
+
+fn counted(key: u32) -> Option<(u32, bool, u32)> {
+    let offset = key.checked_sub(goods::BASE)?;
+    let band = offset / STEP;
+    let stock = goods::BASE + offset % STEP;
+    if band > 3 || stock < goods::piece(5,1) || stock > goods::piece(36,5) { return None; }
+    Some((stock, band >= 2, band % 2 + 1))
+}
+
+pub fn lookup(g: &Game, key: u32) -> Outcome<Choice> {
+    if let Some((stock, stored, copy)) = counted(key) {
+        if goods::count(g, stock, stored) < copy { return Err("NOT_FOUND"); }
+        let ordinal = stock - goods::piece(5, 1);
+        let kind = 5 + ordinal / 5;
+        let maximum = wardrobe::piece(kind).ok_or("INVALID_STATE")?.durability;
+        let piece = gear::Item {
+            id:key, kind, rarity:1 + ordinal % 5, code:0, maximum, current:100 * maximum,
+            worn:false, copies:1,
+        };
+        return Ok(Choice { key, piece, stored, counted:true });
+    }
+    let piece = gear::lookup(g, key)?;
+    Ok(Choice { key, piece, stored:g.bag.stowed(key), counted:false })
+}
+
+pub fn choices(g: &Game) -> Outcome<Vec<Choice>> {
+    let mut result = Vec::new();
+    for mut piece in gear::list(g).into_iter().chain(gear::stored(g).into_iter().filter(|p| !p.worn)) {
+        let id = piece.id;
+        let copies = piece.copies;
+        piece.copies = 1;
+        result.push(Choice { key:id, piece, stored:g.bag.stowed(id), counted:false });
+        if copies > 1 { result.push(lookup(g, gear::second_copy(g, id)?)?); }
+    }
+    if g.world.is_some() {
+        for stock in goods::piece(5,1)..=goods::piece(36,5) {
+            for stored in [false, true] {
+                let key = stock + if stored { 2 * STEP } else { 0 };
+                for i in 0..goods::count(g, stock, stored).min(2) {
+                    result.push(lookup(g, key + i * STEP)?);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+pub fn compatible(reroll: bool, left: &Choice, right: &Choice) -> bool {
+    left.key != right.key && !left.piece.worn && !right.piece.worn
+        && forge::matches(reroll, left.piece.kind, left.piece.rarity, right.piece.kind, right.piece.rarity)
+}
+
+struct Inputs {
+    luck: u32,
+    skill: u32,
+    need: u32,
+    known: bool,
+}
+
+fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
+    let luck = g.stats.luck.checked_add(attire::luck(g)?).ok_or("INVALID_STATE")?;
+    let Some(r) = production::recipe_for(kind) else {
+        return Ok(Inputs { luck, skill:0, need:0, known:false });
+    };
+    let known = !r.advanced || production::learned(g, kind);
+    let skill = field::level(production::skill(g, r.skill).xp);
+    Ok(Inputs { luck, skill, need:r.required, known })
+}
+
+pub fn terms(g: &Game, choice: &Choice, reroll: bool) -> Outcome<forge::Terms> {
+    let p = inputs(g, choice.piece.kind)?;
+    forge::quote(reroll, choice.piece.rarity, p.luck, p.skill, p.need, p.known, 0)
+}
+
+fn remove(g: &mut Game, selected: Choice) -> Outcome<()> {
+    if let Some((stock, stored, _)) = counted(selected.key) {
+        cargo::discard(g, stock, 1, stored)?;
+    } else {
+        gear::discard(g, selected.key)?;
+    }
+    Ok(())
+}
+
+pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> Outcome<ResultRow> {
+    environment(g)?;
+    let before = lookup(g, target)?;
+    let piece = before.piece;
+    if piece.worn { return Err("ITEM_EQUIPPED"); }
+    let p = inputs(g, piece.kind)?;
+    let quote = forge::quote(reroll, piece.rarity, p.luck, p.skill, p.need, p.known, 0)?;
+    if target == other { return Err("FORGE_INVALID_SACRIFICE"); }
+    let sacrifice = lookup(g, other)?;
+    if sacrifice.piece.worn { return Err("ITEM_EQUIPPED"); }
+    if !compatible(reroll, &before, &sacrifice) { return Err("FORGE_INVALID_SACRIFICE"); }
+
+    // Reserve a serial before rolling so an exhausted counter can never
+    // turn a failed roll into a charged operation but reject a success.
+    if before.counted { rack::admit_batch(&g.rack, 1)?; }
+
+    // The original service does not write the bank on a zero-cost upgrade.
+    // The two selected copies and the actual roll still settle together.
+    if quote.cost != 0 { g.hero = camp::charge(&g.hero, now, quote.cost)?.player; }
+    let result = forge::apply(reroll, piece.kind, piece.rarity, piece.code, p.luck,
+        p.skill, p.need, p.known, 0, false, g.field.seed)?;
+    remove(g, sacrifice)?;
+    let after = match result.status {
+        1 | 4 => {
+            let id = if let Some((stock, stored, _)) = counted(target) {
+                rack::materialize(g, stock, stored)?
+            } else { target };
+            g.forge.set(id, result.code)?;
+            Some(gear::lookup(g, id)?)
+        }
+        3 => {
+            remove(g, before)?;
+            None
+        }
+        _ => return Err("INVALID_STATE"),
+    };
+    g.field.seed = result.next;
+    Ok(ResultRow { before, sacrifice, after, reroll, spent:quote.cost, status:result.status })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Action, Receipt};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn after(g: &Game, action: Action) -> Game {
+        let next = g.change(g.version, action, NOW).unwrap().0;
+        let bytes = next.encode();
+        let restored = Game::decode(&bytes, NOW).unwrap();
+        assert_eq!(restored.encode(), bytes);
+        restored
+    }
+
+    fn swords() -> Game {
+        let mut g = after(&Game::create(NOW, "Sage").unwrap(), Action::Travel(0));
+        g.field.seed = 0;
+        g.shop.as_mut().unwrap().stock[1] = 6;
+        g.production.skills[2] = Some(field::Skill {
+            xp:progression::threshold(6), points:5, window:0, reset_at:NOW,
+        });
+        let made = after(&g, Action::Craft(59,2));
+        assert_eq!((made.rack.items[1].rarity, made.rack.items[2].rarity), (1,1));
+        made
+    }
+
+    #[test]
+    fn free_upgrades_leave_the_bank_untouched_but_pay_the_sacrifice() {
+        let mut g = swords();
+        g.hero.turns = 0;
+        g.hero.carry = 47;
+        g.field.seed = 0;
+        let left = g.rack.items[1];
+        let right = g.rack.items[2];
+        let before = g.encode();
+        let at = NOW + 1000;
+        let (made, result) = g.change(g.version, Action::Forge(false, left.id, right.id), at).unwrap();
+        let Receipt::Forged(result) = result else { panic!() };
+        let piece = result.after.unwrap();
+        assert_eq!((result.status,result.spent,piece.id,piece.rarity), (1,0,left.id,2));
+        assert_eq!((piece.maximum,piece.current), (left.maximum,left.current));
+        assert_eq!((made.hero.turns,made.hero.carry,made.hero.turn_at), (0,47,NOW));
+        assert_eq!(made.field.seed, wilds::next(wilds::next(wilds::next(0))));
+        assert_eq!(made.forge.changed, 1);
+        assert!(gear::lookup(&made, right.id).is_err());
+        assert_eq!(before, g.encode());
+        let loaded = Game::decode(&made.encode(), at).unwrap();
+        assert_eq!(gear::lookup(&loaded, left.id).unwrap().code, piece.code);
+        assert!(matches!(loaded.change(g.version, Action::Forge(false,left.id,right.id),at),Err("STALE_FORM")));
+    }
+
+    #[test]
+    fn a_lost_roll_destroys_both_even_on_a_free_order() {
+        let mut g = swords();
+        g.field.seed = 1234;
+        let left = g.rack.items[1].id;
+        let right = g.rack.items[2].id;
+        let made = after(&g, Action::Forge(false, left, right));
+        assert!(gear::lookup(&made, left).is_err() && gear::lookup(&made, right).is_err());
+        assert_eq!(made.field.seed, wilds::next(1234));
+        assert_eq!(made.hero.turns, g.hero.turns);
+        assert_eq!((made.rack.next, made.rack.items.len(), made.forge.changed), (4,1,0));
+    }
+
+    #[test]
+    fn target_validation_precedes_sacrifice_and_payment() {
+        let g = swords();
+        let left = g.rack.items[1].id;
+        let right = g.rack.items[2].id;
+        let buckler = g.rack.items[0].id;
+        let original = g.encode();
+        for (reroll, target, other, expected) in [
+            (false,0,0,"NOT_FOUND"), (false,buckler,0,"ITEM_EQUIPPED"),
+            (true,left,0,"MIN_RARITY_REQUIRED"), (false,left,left,"FORGE_INVALID_SACRIFICE"),
+            (false,left,buckler,"ITEM_EQUIPPED"), (false,right,0,"NOT_FOUND"),
+        ] {
+            assert!(matches!(g.change(g.version, Action::Forge(reroll,target,other), NOW), Err(e) if e == expected));
+        }
+        let removed = after(&g, Action::Remove(102));
+        assert!(matches!(removed.change(removed.version, Action::Forge(false,left,buckler), NOW),
+            Err("FORGE_INVALID_SACRIFICE")));
+        assert_eq!(g.encode(), original);
+        let candidates = choices(&g).unwrap();
+        assert_eq!(candidates.len(), 3);
+        for item in candidates {
+            assert_eq!(lookup(&g,item.key).unwrap().piece.kind, item.piece.kind);
+        }
+    }
+
+    #[test]
+    fn canonical_target_paths_and_revision_bearing_forms() {
+        assert_eq!(selection("/forge"), Ok(None));
+        assert_eq!(selection("/forge/7"), Ok(Some(7)));
+        for p in ["/forge/","/forge/01","/forge/0","/forge/4294967296","/forge/4/7","/other"] {
+            assert_eq!(selection(p), Err("NOT_FOUND"));
+        }
+        for (op, reroll) in [("/play/forge-upgrade",false), ("/play/forge-reroll",true)] {
+            assert!(matches!(crate::api::form(op,"rev=3&item=1&sacrifice=21"),
+                Ok((3,Action::Forge(value,1,21))) if value==reroll));
+            for bad in ["rev=3&item=1", "rev=3&item=1&sacrifice=021", "item=1&sacrifice=21",
+                        "rev=3&item=1&sacrifice=21&item=2", "rev=3&item=1&sacrifice=21&cost=0"] {
+                assert!(matches!(crate::api::form(op,bad), Err("INVALID_FORM")));
+            }
+        }
+    }
+}

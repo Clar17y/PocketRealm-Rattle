@@ -1,0 +1,248 @@
+//! PR21 changes only a piece's working roll. Its grant bucket or serial,
+//! original craft, durability and location remain in the earlier records.
+use crate::gear;
+use crate::state::{Game, Outcome, BAD_SAVE, as_u32, number};
+use std::fmt::Write;
+
+#[derive(Clone)]
+pub struct Ledger {
+    pub changed: u32,
+    rows: Vec<(u32, u32)>,
+}
+
+fn details(code: u32) -> Outcome<forge::Details> {
+    if !forge::forged(code) { return Err(BAD_SAVE); }
+    forge::decode(code).ok_or(BAD_SAVE)
+}
+
+fn valid_pair(id: u32, code: u32) -> bool {
+    let Some((kind, rarity)) = gear::identity(id) else { return false };
+    matches!(details(code), Ok(d) if d.kind == kind && d.rarity >= rarity)
+}
+
+impl Ledger {
+    pub fn new() -> Self { Ledger { changed:0, rows:Vec::new() } }
+
+    pub fn rows(&self) -> &[(u32, u32)] { &self.rows }
+
+    fn position(&self, id: u32) -> Result<usize, usize> {
+        self.rows.binary_search_by_key(&id, |row| row.0)
+    }
+
+    pub fn get(&self, id: u32) -> Option<u32> {
+        self.position(id).ok().map(|i| self.rows[i].1)
+    }
+
+    pub fn effective(&self, mut base: gear::Item) -> gear::Item {
+        if let Some(code) = self.get(base.id) {
+            if let Ok(d) = details(code) {
+                base.code = code;
+                base.rarity = d.rarity;
+            }
+        }
+        base
+    }
+
+    pub fn set(&mut self, id: u32, code: u32) -> Outcome<()> {
+        let changed = self.changed.checked_add(1).ok_or("CAMPAIGN_LIMIT")?;
+        if !valid_pair(id, code) { return Err("INVALID_STATE"); }
+        match self.position(id) {
+            Ok(i) => self.rows[i].1 = code,
+            Err(i) => self.rows.insert(i, (id, code)),
+        }
+        self.changed = changed;
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: u32) {
+        if let Ok(i) = self.position(id) { self.rows.remove(i); }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if self.changed == 0 { return; }
+        let _ = write!(text, "PR21 {} {} ", self.changed, self.rows.len());
+        for &(id, code) in &self.rows { let _ = write!(text, "{} {} ", id, code); }
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?);
+        let changed = word()?;
+        let count = word()?;
+        if changed == 0 || count > changed { return Err(BAD_SAVE); }
+        let mut rows = Vec::new();
+        let mut last = 0;
+        for _ in 0..count {
+            let id = word()?;
+            let code = word()?;
+            if id <= last || !valid_pair(id, code) { return Err(BAD_SAVE); }
+            rows.push((id, code));
+            last = id;
+        }
+        Ok(Ledger { changed, rows })
+    }
+}
+
+// An upgrade preserves the entire prefix. Once a reroll has occurred,
+// every subsequent rarity has all its slots filled.
+fn steps(rarity: u32, code: u32, d: forge::Details) -> Option<u32> {
+    let upgrades = d.rarity.checked_sub(rarity)?;
+    let picks = d.picks.iter().filter(|p| p.0 != 0).count() as u32;
+    let previous = if code == 0 { [(0, 0);4] } else { forge::decode(code)?.picks };
+    let prefix = previous.iter().take_while(|p| p.0 != 0).count();
+    if upgrades > 0 && picks == prefix as u32 + upgrades && previous[..prefix] == d.picks[..prefix] {
+        return Some(upgrades);
+    }
+    if picks == d.rarity - 1 { Some(upgrades + 1) } else { None }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let ledger = &g.forge;
+    if ledger.changed == 0 && ledger.rows.is_empty() { return Ok(()); }
+    if ledger.changed > g.version { return Err(BAD_SAVE); }
+    // World counters leave no tombstones. Everywhere else each success
+    // must have consumed a numbered sacrifice. An empty ledger additionally
+    // requires the last surviving target to have been retired.
+    let legacy = g.gear.as_ref().map(|q| q.edits.iter().filter(|e| e.maximum == 0).count()).unwrap_or(0);
+    let retired = (g.rack.next as usize).checked_sub(1 + g.rack.items.len()).ok_or(BAD_SAVE)? + legacy;
+    let sacrifices = if g.world.is_none() { ledger.changed as u64 } else { 0 };
+    if (retired as u64) < sacrifices + ledger.rows.is_empty() as u64 { return Err(BAD_SAVE); }
+    covers(g, &[])
+}
+
+pub enum Source { Legacy, Drop, Craft }
+
+// Reports have no serial. A compatible surviving copy may have advanced
+// again. An unmodified live piece cannot have lost a previous forge roll.
+pub fn source(g: &Game, code: u32, level: u32, at: u64) -> Outcome<Source> {
+    let d = details(code)?;
+    let kind = d.kind;
+    let changed = g.forge.changed;
+    if changed == 0 || wardrobe::slot(kind) == 12 { return Err(BAD_SAVE); }
+    let mut legacy = false;
+    let mut drop = false;
+    let mut craft = false;
+    for &(id, current) in g.forge.rows() {
+        if smith::kind(current) != kind { continue; }
+        let base = gear::base(g, id).map_err(|_| BAD_SAVE)?;
+        let Some(before) = steps(base.rarity, base.code, d) else { continue };
+        let after = if current == code { 0 } else {
+            let Some(n) = steps(d.rarity, code, details(current)?) else { continue };
+            n
+        };
+        if before + after > changed { continue; }
+        if id <= gear::LEGACY_MAX { legacy = true; }
+        else if base.code == 0 { drop = true; }
+        else { craft = true; }
+    }
+    if kind <= 4 && crate::world_store::snapshot(g, at, level, 1 << (kind-1)).is_ok() {
+        if legacy { return Ok(Source::Legacy); }
+        if let Some(q) = &g.gear {
+            for e in &q.edits {
+                if e.maximum != 0 { continue; }
+                let (original, rarity) = gear::identity(e.id).ok_or(BAD_SAVE)?;
+                if original == kind && steps(rarity, 0, d).is_some_and(|n| n <= changed) {
+                    return Ok(Source::Legacy);
+                }
+            }
+        }
+    }
+    let named = g.origin.is_some();
+    if styles::starter(kind) || kind == arrival::BUCKLER {
+        let granted = if styles::starter(kind) { g.practice.is_some() } else { named };
+        if !granted || !steps(1, 0, d).is_some_and(|n| n <= changed) { return Err(BAD_SAVE); }
+        if drop || g.rack.retired(named, kind, false) { return Ok(Source::Drop); }
+        return Err(BAD_SAVE);
+    }
+    if (5..=relics::PIECE_COUNT).contains(&kind) && g.world.is_some()
+        && (drop || g.rack.retired(named, kind, false)) { return Ok(Source::Drop); }
+    // A retired craft had a full set of picks even before its first change.
+    if d.picks[(d.rarity - 2) as usize].0 == 0
+        || (!craft && !g.rack.retired(named, kind, true)) { return Err(BAD_SAVE); }
+    Ok(Source::Craft)
+}
+
+// An archived effect can be an intermediate step toward a surviving roll
+// of that kind. It cannot pay for a step on a different template.
+pub fn covers(g: &Game, history: &[u32]) -> Outcome<()> {
+    let mut minimum = [0u32;256];
+    let mut effects = [0u32;256];
+    let mut last = 0;
+    for &(id, code) in g.forge.rows() {
+        let base = gear::base(g, id).map_err(|_| BAD_SAVE)?;
+        let d = details(code)?;
+        if id <= last || base.kind != d.kind { return Err(BAD_SAVE); }
+        minimum[d.kind as usize] += steps(base.rarity, base.code, d).ok_or(BAD_SAVE)?;
+        effects[d.kind as usize] += 1;
+        last = id;
+    }
+    for &code in history {
+        if !g.forge.rows.iter().any(|row| row.1 == code) {
+            let d = details(code)?;
+            let i = d.kind as usize;
+            effects[i] += 1;
+            // An incomplete set can only be a sequence of single upgrades.
+            let n = d.picks.iter().filter(|p| p.0 != 0).count() as u32;
+            if n < d.rarity - 1 || styles::starter(d.kind) || d.kind == arrival::BUCKLER {
+                minimum[i] = minimum[i].max(n);
+            }
+        }
+    }
+    let mut remaining = g.forge.changed;
+    for i in 0..minimum.len() {
+        remaining = remaining.checked_sub(minimum[i].max(effects[i])).ok_or(BAD_SAVE)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ledger, steps};
+
+    #[test]
+    fn canonical_overlay_never_reuses_the_counter() {
+        let mut ledger = Ledger::new();
+        let mut text = String::new();
+        ledger.encode(&mut text);
+        assert!(text.is_empty());
+        let code = forge::encode(forge::Details { kind:1, rarity:2, picks:[(8,1),(0,0),(0,0),(0,0)] }).unwrap();
+        for id in [21, 1, 21] { ledger.set(id, code).unwrap(); }
+        ledger.encode(&mut text);
+        assert_eq!(text, format!("PR21 3 2 1 {} 21 {} ", code, code));
+        let mut copy = Ledger::decode(&mut text[5..].split(' ')).unwrap();
+        assert_eq!(copy.rows(), ledger.rows());
+        copy.remove(1);
+        copy.remove(21);
+        text.clear();
+        copy.encode(&mut text);
+        assert_eq!(text, "PR21 3 0 ");
+        assert_eq!(Ledger::decode(&mut text[5..].split(' ')).unwrap().changed, 3);
+        copy.changed = u32::MAX;
+        assert_eq!(copy.set(1, code), Err("CAMPAIGN_LIMIT"));
+        assert_eq!((copy.changed, copy.get(1)), (u32::MAX, None));
+        for bad in ["0 0", "2 1", "1 1 1 0", "1 1 1 65281", "1 1 1 4294967296",
+            "1  1 1 1", "4294967295 4294967295", "1 1 1 53249"] {
+            assert!(Ledger::decode(&mut bad.split(' ')).is_err());
+        }
+        for bad in ["1 2 1 @ 21 @", "2 2 1 @ 1 @", "2 2 21 @ 1 @", "1 1 0 @",
+            "1 1 6 @", "1 1 3 @", "1 1 01 @", "1 1 100000088 @"] {
+            let row = bad.replace('@', &code.to_string());
+            assert!(Ledger::decode(&mut row.split(' ')).is_err());
+        }
+    }
+
+    #[test]
+    fn sparse_upgrades_and_replaced_prefixes_have_different_costs() {
+        let mut d = forge::Details { kind:1, rarity:4, picks:[(8,1),(0,0),(0,0),(0,0)] };
+        assert_eq!(steps(3, 0, d), Some(1));
+        assert_eq!(steps(4, 0, d), None);
+        assert_eq!(steps(2, 0, d), None);
+        assert_eq!(steps(3, 0x8181_01, d), None);
+        d.picks = [(8,1),(8,1),(8,1),(0,0)];
+        assert_eq!(steps(3, 0, d), Some(2));
+        assert_eq!(steps(3, 0x8181_01, d), Some(1));
+        d.picks[0] = (10,3);
+        assert_eq!(steps(3, 0x8181_01, d), Some(2));
+        assert_eq!(steps(1, 0, d), Some(3));
+        assert_eq!(steps(5, 0, d), None);
+    }
+}

@@ -83,19 +83,58 @@ pub fn levels(g: &Game) -> outfit::Levels {
     }
 }
 
-pub fn worn(g: &Game) -> [u32; 12] {
-    let mut active = [0; 12];
+// The four plain kit pieces remain in the mask. Include broken pieces
+// here because an equipped belt or pack still grants inventory space.
+pub fn equipped(g: &Game) -> [Option<Item>; 12] {
+    let mut slots = [None; 12];
+    if let Some(q) = &g.gear {
+        for &id in &q.slots {
+            if id == 0 || g.forge.get(id).is_none() { continue; }
+            if let Ok(item) = crate::gear::lookup(g, id) {
+                slots[(wardrobe::slot(item.kind) - 1) as usize] = Some(item);
+            }
+        }
+    }
     for item in &g.rack.items {
-        if !item.worn || item.current == 0 { continue; }
+        if !item.worn { continue; }
         let slot = wardrobe::slot(item.kind);
         if slot > 0 && slot <= 12 {
-            active[(slot - 1) as usize] = if item.code == 0 { item.kind } else { item.code };
+            slots[(slot - 1) as usize] = Some(g.forge.effective(*item));
+        }
+    }
+    slots
+}
+
+pub fn worn(g: &Game) -> [u32; 12] {
+    let mut active = [0; 12];
+    for (i, slot) in equipped(g).iter().enumerate() {
+        if let Some(item) = slot {
+            if item.current != 0 { active[i] = if item.code == 0 { item.kind } else { item.code }; }
         }
     }
     active
 }
 
 impl Rack {
+    // Retired serials have lost their suffix. The first craft and the
+    // original buckler still constrain which holes a report can use.
+    pub fn retired(&self, named: bool, kind: u32, craft: bool) -> bool {
+        if kind == arrival::BUCKLER {
+            return named && self.next > 1 && !self.items.iter().any(|item| item.kind == kind);
+        }
+        let first = if craft { self.first_craft } else { 1 + named as u32 };
+        if first == 0 || first >= self.next { return false; }
+        let mut free = self.next - first;
+        if !craft && self.first_craft >= first { free -= 1; }
+        for item in &self.items {
+            let serial = (item.id - BASE) / STRIDE + 1;
+            if serial >= first && (craft || serial != self.first_craft) {
+                free = free.saturating_sub(1);
+            }
+        }
+        free != 0
+    }
+
     // A roll can appear in many reports. Each distinct roll no longer
     // present needs its own retired serial at or after the first craft.
     // A broken hand only records the kind, so any such roll can cover it.
@@ -208,7 +247,13 @@ pub fn validate(g: &Game) -> Outcome<()> {
         } else if styles::starter(item.kind) {
             if training || g.practice.is_none() { return Err(BAD_SAVE); }
             training = true;
-        } else if g.world.is_none() { return Err(BAD_SAVE); }
+        } else {
+            if g.world.is_none() { return Err(BAD_SAVE); }
+            // Forging can be the first activation, before the equip gate.
+            if !item.worn && g.forge.get(item.id).is_some()
+                && item.maximum == wardrobe::piece(item.kind).ok_or(BAD_SAVE)?.durability
+                && item.current == item.maximum * 100 { continue; }
+        }
         // Activated drops have already passed the equip gate at least once.
         // A new craft can be carried or stowed long before it can be worn.
         let slot = wardrobe::slot(item.kind);
@@ -224,14 +269,30 @@ pub fn validate(g: &Game) -> Outcome<()> {
 
 // A goods key selects one carried copy. It never resolves via ID lookup.
 pub fn counted(g: &Game, key: u32) -> Outcome<(u32, u32, u32)> {
+    stock_piece(g, key, false)
+}
+
+fn stock_piece(g: &Game, key: u32, stash: bool) -> Outcome<(u32, u32, u32)> {
     let first = goods::piece(5, 1);
-    if key < first || key > goods::piece(relics::PIECE_COUNT, 5) || goods::count(g, key, false) == 0 {
+    if key < first || key > goods::piece(relics::PIECE_COUNT, 5) || goods::count(g, key, stash) == 0 {
         return Err("NOT_FOUND");
     }
     let kind = 5 + (key - first) / 5;
     let rarity = 1 + (key - first) % 5;
     let maximum = wardrobe::piece(kind).ok_or("NOT_FOUND")?.durability;
     Ok((kind, rarity, maximum))
+}
+
+// Validate the source and serial before debiting one copy. New serials
+// sort after every previously stowed ID and take the same space as stock.
+pub fn materialize(g: &mut Game, key: u32, stash: bool) -> Outcome<u32> {
+    let (kind, rarity, maximum) = stock_piece(g, key, stash)?;
+    let (held, stored) = g.world.as_mut().ok_or("NOT_FOUND")?.goods.balances(key)?;
+    let source = if stash { stored } else { held };
+    let id = create(&mut g.rack, kind, rarity, maximum, 0)?;
+    *source -= 1;
+    if stash { g.bag.gear.push(id); }
+    Ok(id)
 }
 
 pub fn consume(g: &mut Game, key: u32) -> Outcome<()> {
@@ -284,11 +345,10 @@ pub fn grant(g: &mut Game, kind: u32, rarity: u32) -> Outcome<u32> {
 
 pub fn put_on(g: &mut Game, key: u32) -> Outcome<Receipt> {
     let index = if goods::extra(key) {
-        let (kind, rarity, maximum) = counted(g, key)?;
+        let (kind, _, _) = counted(g, key)?;
         outfit::eligible(kind, wardrobe::slot(kind), levels(g), true, 1)?;
         let index = g.rack.items.len();
-        create(&mut g.rack, kind, rarity, maximum, 0)?;
-        consume(g, key)?;
+        materialize(g, key, false)?;
         index
     } else {
         let index = g.rack.position(key)?;
@@ -360,6 +420,295 @@ mod tests {
             Receipt::Equipped(id) => id,
             _ => panic!("expected equipped receipt"),
         }
+    }
+
+    fn forged(kind: u32, rarity: u32, pick: (u32,u32), count: usize) -> u32 {
+        let mut picks = [(0,0);4];
+        for p in picks.iter_mut().take(count) { *p = pick; }
+        forge::encode(forge::Details { kind, rarity, picks }).unwrap()
+    }
+
+    #[test]
+    fn forged_grants_split_only_the_selected_copies_and_keep_their_ids() {
+        let mut g = campaign(6);
+        g.world = None;
+        let code = forged(1, 2, (8,1), 1);
+        g.forge.set(61, code).unwrap();
+        assert!(crate::forge_store::validate(&g).is_err());
+        gear::discard(&mut g, 1).unwrap();
+        cargo::single(&mut g, NOW, true, 21+18, 1).unwrap();
+        equip(&mut g, 41);
+        let list = gear::list(&g);
+        assert_eq!(list.len(), 3);
+        assert_eq!((list[1].id, list[1].code, list[1].copies), (61, code, 1));
+        assert_eq!((list[2].id, list[2].copies), (81, 2));
+        assert_eq!(gear::second_copy(&g, 81), Ok(101));
+        for id in [0, 1, 21, 41, 61, 121, u32::MAX] {
+            assert_eq!(gear::second_copy(&g, id), Err("NOT_FOUND"));
+        }
+        assert_eq!((gear::held(&g, 0), gear::held(&g, 1), gear::used(&g)), (3, 1, 3));
+        assert!(crate::forge_store::validate(&g).is_ok());
+        assert_eq!(gear::base(&g, 61).unwrap().rarity, 1);
+        cargo::single(&mut g, NOW, true, 61+18, 1).unwrap();
+        equip(&mut g, 61);
+        assert_eq!((gear::mask(&g), worn(&g)[6], attire::luck(&g)), (0, code, Ok(1)));
+        gear::degrade(g.gear.as_mut().unwrap(), 0, 1, false).unwrap();
+        assert_eq!(gear::stored(&g)[1].current, 5997);
+        assert_eq!(gear::list(&g)[0].code, code);
+        g.journey.as_mut().unwrap().last.worn = worn(&g);
+        assert!(profile::validate(&g).is_ok());
+        let mut text = String::new();
+        profile::encode(&g, &mut text);
+        assert!(text.starts_with("PR12 1 0 4 "));
+        gear::remove(&mut g, 1).unwrap();
+        assert!(gear::list(&g).iter().all(|p| p.id != 61));
+        cargo::discard(&mut g, 61+18, 1, true).unwrap();
+        assert_eq!((g.forge.get(61), g.forge.changed, g.rack.next), (None, 1, 1));
+        assert!(gear::lookup(&g, 61).is_err());
+        assert!(profile::validate(&g).is_ok());
+        assert!(crate::forge_store::validate(&g).is_ok());
+        g.forge.set(61, code).unwrap();
+        assert!(crate::forge_store::validate(&g).is_err());
+        g.forge = crate::forge_store::Ledger::new();
+        assert!(profile::validate(&g).is_err());
+    }
+
+    #[test]
+    fn reload_keeps_overlay_separate_from_the_original_rack() {
+        let mut start = campaign(1);
+        let key = goods::piece(7, 1);
+        cargo::credit(&mut start, key, 1).unwrap();
+        let (mut g, _) = start.change(start.version, Action::Equip(key), NOW).unwrap();
+        let before = g.encode();
+        assert!(!before.starts_with(b"PR21 "));
+        assert_eq!(Game::decode(&before, NOW).unwrap().encode(), before);
+        let id = g.rack.items[0].id;
+        gear::remove(&mut g, 107).unwrap();
+        gear::discard(&mut g, 1).unwrap();
+        g.forge.set(id, forged(7, 2, (8,1), 1)).unwrap();
+        cargo::single(&mut g, NOW, true, id+18, 1).unwrap();
+        let (mut g, _) = g.change(g.version, Action::Equip(id), NOW).unwrap();
+        degrade(&mut g.rack, 0, 2, false).unwrap();
+        let bytes = g.encode();
+        assert!(bytes.starts_with(b"PR21 1 1 "));
+        let mut loaded = Game::decode(&bytes, NOW).unwrap();
+        assert_eq!(loaded.encode(), bytes);
+        let base = gear::base(&loaded, id).unwrap();
+        assert_eq!((base.code, base.rarity, base.current), (0, 1, 7994));
+        assert_eq!((gear::stored(&loaded)[0].rarity, attire::luck(&loaded)), (2, Ok(1)));
+        gear::remove(&mut loaded, 107).unwrap();
+        gear::discard(&mut loaded, id).unwrap();
+        let retired = loaded.encode();
+        assert!(retired.starts_with(b"PR21 1 0 "));
+        assert_eq!(Game::decode(&retired, NOW).unwrap().encode(), retired);
+    }
+
+    #[test]
+    fn materialize_one_stowed_drop_below_level_at_full_capacity() {
+        let mut g = campaign(23);
+        let key = goods::piece(36, 3);
+        for _ in 0..2 { cargo::credit(&mut g, key, 1).unwrap(); }
+        cargo::single(&mut g, NOW, true, key, 1).unwrap();
+        assert_eq!(gear::used(&g), 24);
+        g.rack.next = LIMIT;
+        assert_eq!(super::materialize(&mut g, key, true), Err("CAMPAIGN_LIMIT"));
+        assert_eq!(goods::count(&g, key, true), 1);
+        g.rack.next = 1;
+        let id = super::materialize(&mut g, key, true).unwrap();
+        assert_eq!(id, 1_000_000_178);
+        assert_eq!(super::materialize(&mut g, key, true), Err("NOT_FOUND"));
+        assert_eq!((gear::used(&g), cargo::carried(&g, key), g.rack.next), (24, 1, 2));
+        assert!(validate(&g).is_err());
+        let code = forged(36, 4, (5,4), 1);
+        g.forge.set(id, code).unwrap();
+        assert!(validate(&g).is_ok() && crate::forge_store::validate(&g).is_ok());
+        assert_eq!((gear::stored(&g)[0].rarity, g.rack.items[0].rarity), (4, 3));
+        assert!(matches!(gear::put_on(&mut g, id), Err("INSUFFICIENT_LEVEL")));
+        g.rack.items[0].current -= 1;
+        assert!(validate(&g).is_err());
+        g.rack.items[0].current += 1;
+        let second = super::materialize(&mut g, key, false).unwrap();
+        assert_eq!((second, gear::used(&g), cargo::carried(&g,key)), (id+1000, 24, 0));
+        gear::discard(&mut g, second).unwrap();
+        cargo::single(&mut g, NOW, false, id+18, 1).unwrap();
+        assert_eq!(gear::lookup(&g, id).unwrap().code, code);
+        assert!(gear::lookup(&g, second).is_err());
+        g.forge.set(id, forged(36, 4, (5,4), 2)).unwrap();
+        assert!(crate::forge_store::validate(&g).is_err());
+    }
+
+    #[test]
+    fn old_drop_and_distinct_rerolls_survive_break_and_retirement() {
+        let mut g = campaign(0);
+        let key = goods::piece(7, 2);
+        cargo::credit(&mut g, key, 1).unwrap();
+        let id = equip(&mut g, key);
+        g.journey.as_mut().unwrap().last.worn = worn(&g);
+        gear::remove(&mut g, 107).unwrap();
+        let first = forged(7, 2, (8,1), 1);
+        let second = forged(7, 2, (10,3), 1);
+        g.forge.set(id, first).unwrap();
+        equip(&mut g, id);
+        let mut b = g.hunt.unwrap().last;
+        b.at = NOW;
+        b.hp = 125;
+        b.level = 1;
+        b.stamina = 100;
+        b.mana = 50;
+        b.worn = worn(&g);
+        let fight = b.fight().unwrap();
+        g.hunt.as_mut().unwrap().last = b;
+        gear::remove(&mut g, 107).unwrap();
+        g.forge.set(id, second).unwrap();
+        cargo::single(&mut g, NOW, true, id+18, 1).unwrap();
+        equip(&mut g, id);
+        b.worn = worn(&g);
+        b.mob = 11;
+        g.world.as_mut().unwrap().hunt = Some(world::HuntLog { input:b });
+        g.world.as_mut().unwrap().recent = 2;
+        assert!(profile::validate(&g).is_ok());
+        g.forge.changed = 1;
+        assert!(profile::validate(&g).is_err());
+        g.forge.changed = 2;
+        g.rack.items[0].current = 3;
+        g.rack.items[0].maximum = 1;
+        degrade(&mut g.rack, 0, 1, false).unwrap();
+        assert_eq!(worn(&g), [0;12]);
+        assert!(matches!(gear::repair(&mut g, id, NOW), Ok(Receipt::Repaired(_, 113, 0))));
+        assert!(!g.bag.stowed(id) && g.forge.rows().is_empty());
+        assert!(profile::validate(&g).is_ok());
+        assert_eq!(g.hunt.unwrap().last.fight().unwrap(), fight);
+        g.forge.changed = 1;
+        assert!(profile::validate(&g).is_err());
+    }
+
+    #[test]
+    fn forged_health_is_bounded_at_departure_and_after_removal() {
+        let mut g = campaign(0);
+        g.field.character_xp = progression::threshold(16);
+        g.journey.as_mut().unwrap().gear[9] = 1;
+        let key = goods::piece(36, 5);
+        cargo::credit(&mut g, key, 1).unwrap();
+        let chest = super::materialize(&mut g, key, false).unwrap();
+        g.forge.set(chest, forged(36, 5, (5,4), 4)).unwrap();
+        g.forge.set(10, forged(2, 5, (5,1), 4)).unwrap();
+        equip(&mut g, chest);
+        equip(&mut g, 10);
+        attire::update(&mut g).unwrap();
+        assert_eq!(g.hero.health_bonus, 35);
+        g.hero.hp = 160;
+        let mut b = g.hunt.unwrap().last;
+        b.at = NOW;
+        b.level = 1;
+        b.hp = g.hero.hp;
+        b.stamina = 100;
+        b.mana = 50;
+        b.worn = worn(&g);
+        assert!(b.fight().is_ok());
+        g.hunt.as_mut().unwrap().last = b;
+        b.hp += 1;
+        assert!(b.fight().is_err());
+        gear::remove(&mut g, 104).unwrap();
+        gear::remove(&mut g, 2).unwrap();
+        gear::discard(&mut g, chest).unwrap();
+        gear::discard(&mut g, 10).unwrap();
+        attire::update(&mut g).unwrap();
+        assert_eq!(camp::view(&g.hero, NOW).unwrap().hp, 125);
+        assert!(profile::validate(&g).is_ok());
+        g.hero.hp = 254;
+        assert!(camp::view(&g.hero, NOW).is_err());
+    }
+
+    #[test]
+    fn transformed_capacity_survives_stash_break_and_replacement() {
+        let mut g = campaign(0);
+        g.journey.as_mut().unwrap().gear[9] = 1;
+        let pack = crafted(&mut g.rack, smith::roll(139, 5, 5, 0, false, 2101).unwrap()).unwrap();
+        let original = gear::base(&g, pack).unwrap();
+        let belt = forged(2, 5, (12,1), 4);
+        g.forge.set(10, belt).unwrap();
+        g.forge.set(pack, forged(139, 2, (8,1), 1)).unwrap();
+        cargo::single(&mut g, NOW, true, 10+18, 1).unwrap();
+        cargo::single(&mut g, NOW, true, pack+18, 1).unwrap();
+        equip(&mut g, 10);
+        equip(&mut g, pack);
+        assert_eq!((gear::mask(&g), worn(&g)[7], worn(&g)[11]), (0, belt, 0));
+        assert_eq!((gear::used(&g), cargo::capacity(&g, NOW).slots), (0, 38));
+        assert_eq!(gear::base(&g, pack).unwrap().code, original.code);
+        assert!(matches!(gear::repair(&mut g, pack, NOW), Ok(Receipt::Repaired(_, 0, 0))));
+        g.gear.as_mut().unwrap().edits.push(gear::Condition { id:10, current:0, maximum:1 });
+        assert_eq!((worn(&g)[7], cargo::capacity(&g, NOW).slots), (0, 38));
+        assert!(matches!(gear::repair(&mut g, 10, NOW), Ok(Receipt::Repaired(_, 75, 0))));
+        assert!(!g.bag.stowed(10) && g.forge.get(10).is_none());
+        assert_eq!(cargo::capacity(&g, NOW).slots, 34);
+        let next = crafted(&mut g.rack, smith::roll(139, 5, 5, 0, false, 2101).unwrap()).unwrap();
+        equip(&mut g, next);
+        assert_eq!(cargo::capacity(&g, NOW).slots, 32);
+        assert!(g.bag.stowed(pack));
+        cargo::single(&mut g, NOW, false, pack+18, 1).unwrap();
+        assert!(matches!(gear::sell(&mut g, pack), Ok(Receipt::GearSold(_, 30))));
+        assert!(g.forge.rows().is_empty() && gear::base(&g, pack).is_err());
+    }
+
+    #[test]
+    fn original_smith_roll_and_later_upgrade_share_one_serial() {
+        let mut g = campaign(0);
+        g.production.skills[2] = Some(field::Skill { xp:15, window:15, points:0, reset_at:NOW });
+        let roll = smith::roll(37, 1, 1, 0, false, 840_568).unwrap();
+        let id = crafted(&mut g.rack, roll).unwrap();
+        let mut b = g.hunt.unwrap().last;
+        b.at = NOW;
+        b.level = 1;
+        b.worn[0] = roll.code;
+        g.hunt.as_mut().unwrap().last = b;
+        let mut d = forge::decode(roll.code).unwrap();
+        d.rarity = 5;
+        d.picks[3] = (10,5);
+        let code = forge::encode(d).unwrap();
+        g.forge.set(id, code).unwrap();
+        b.worn[0] = code;
+        g.world.as_mut().unwrap().hunt = Some(world::HuntLog { input:b });
+        g.world.as_mut().unwrap().recent = 2;
+        assert!(crate::forge_store::validate(&g).is_ok() && profile::validate(&g).is_ok());
+        let mut bad = g.clone();
+        bad.production.skills[2] = None;
+        assert!(profile::validate(&bad).is_err());
+        bad = g.clone();
+        bad.forge = crate::forge_store::Ledger::new();
+        bad.forge.set(id, forged(37, 5, (10,3), 4)).unwrap();
+        assert!(crate::forge_store::validate(&bad).is_err());
+        assert_eq!(gear::base(&g, id).unwrap().code, roll.code);
+        assert!(matches!(gear::sell(&mut g, id), Ok(Receipt::GearSold(_, 160))));
+        assert!(profile::validate(&g).is_ok());
+        g.rack.first_craft = 0;
+        assert!(profile::validate(&g).is_err());
+    }
+
+    #[test]
+    fn forged_buckler_and_training_weapon_require_their_origins() {
+        let mut g = Game::create(NOW, "Rook").unwrap();
+        let id = super::BASE + 676;
+        gear::remove(&mut g, 102).unwrap();
+        g.forge.set(id, forged(arrival::BUCKLER, 2, (5,1), 1)).unwrap();
+        let sword = super::grant(&mut g, 41, 1).unwrap();
+        g.forge.set(sword, forged(41, 2, (1,1), 1)).unwrap();
+        equip(&mut g, id);
+        equip(&mut g, sword);
+        attire::update(&mut g).unwrap();
+        assert_eq!(g.hero.health_bonus, 5);
+        let snapshot = worn(&g);
+        let check = |g: &Game| attire::validate(g, 1, 0, &snapshot, styles::PLAIN, false, 1, NOW);
+        assert!(check(&g).is_ok());
+        gear::remove(&mut g, 102).unwrap();
+        gear::remove(&mut g, 101).unwrap();
+        gear::discard(&mut g, id).unwrap();
+        gear::discard(&mut g, sword).unwrap();
+        assert!(check(&g).is_ok());
+        let mut bad = g.clone();
+        bad.origin = None;
+        assert!(check(&bad).is_err());
+        g.practice = None;
+        assert!(check(&g).is_err());
     }
 
     #[test]

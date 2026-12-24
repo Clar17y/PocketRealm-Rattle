@@ -1,15 +1,17 @@
 //! The item identifiers in storage can disappear on sale or destruction.
 //! Battles keep working templates and exact rolls from their departure.
 use crate::state::{Game, Outcome, BAD_SAVE};
-use crate::{gear, rack};
+use crate::{forge_store, gear, rack};
 use core::num::MaybeNan;
 
 pub type Worn = [u32;12];
 pub const EMPTY: Worn = [0;12];
 
 pub fn update(g: &mut Game) -> Outcome<()> {
-    g.hero.expanded_gear = g.rack.next > 1;
-    g.hero.crafted_gear = g.rack.first_craft != 0;
+    // Gear loss can leave stored HP above the new cap. Keep the rolled
+    // health allowance even after the last altered item is gone.
+    g.hero.expanded_gear = g.rack.next > 1 || g.forge.changed != 0;
+    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0;
     g.hero.health_bonus = if g.hero.expanded_gear {
         outfit::equipped(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.health
     } else { kit::stats(gear::mask(g)).health };
@@ -24,44 +26,53 @@ fn crafted(worn: &Worn) -> bool {
     worn.iter().any(|&code| code > wardrobe::COUNT)
 }
 
-/// Return the skill that received the award with this archived equipment.
+/// Return the awarded skill and the slots requiring a learned craft.
 pub fn validate(
     g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form, room: bool,
     character: u32, at: u64,
-) -> Outcome<u32> {
-    if legacy(worn, form) { return Ok(0); }
-    if g.practice.is_none() && (form != styles::PLAIN || styles::starter(worn[0])) { return Err(BAD_SAVE); }
+) -> Outcome<(u32, u32)> {
+    if legacy(worn, form) { return Ok((0, 0)); }
+    if g.practice.is_none() && (form != styles::PLAIN || styles::starter(smith::kind(worn[0]))) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
-    if g.rack.next == 1 && !g.direct.any() { return Err(BAD_SAVE); }
+    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any()
+        && !worn.iter().any(|&code| forge::forged(code)) { return Err(BAD_SAVE); }
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.
     let levels = outfit::Levels { character, melee:level, ranged:form.ranged, magic:form.magic };
     let mut used = (form.broken > 4) as u32;
+    let mut made = 0;
     for (i, &code) in worn.iter().enumerate() {
         if code == 0 { continue; }
-        let kind = if code > wardrobe::COUNT {
-            // styles::chosen has validated the roll through outfit::working.
-            // A zero-durability backpack cannot appear in a working set.
-            let id = smith::kind(code);
-            if rack::trained(g, id, at)? == 0 { return Err(BAD_SAVE); }
-            id
+        let kind = smith::kind(code);
+        let source = if forge::forged(code) {
+            forge_store::source(g, code, level, at)?
+        } else if code > wardrobe::COUNT {
+            forge_store::Source::Craft
         } else {
             if code == arrival::BUCKLER {
                 if g.origin.is_none() { return Err(BAD_SAVE); }
             } else if !styles::starter(code) && g.world.is_none() { return Err(BAD_SAVE); }
-            code
+            forge_store::Source::Drop
         };
         outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
+        match source {
+            forge_store::Source::Legacy => continue,
+            forge_store::Source::Craft => {
+                if rack::trained(g, kind, at)? == 0 { return Err(BAD_SAVE); }
+                made |= 1 << i;
+            }
+            forge_store::Source::Drop => {}
+        }
         used += 1;
     }
     if used >= g.rack.next { return Err(BAD_SAVE); }
-    Ok(skill)
+    Ok((skill, made))
 }
 
 // The gathering service reads equipment luck. Cache gear uses the
 // character's allocated luck instead. Broken accessories contribute zero.
 pub fn luck(g: &Game) -> Outcome<u32> {
-    if g.rack.next == 1 { return Ok(0); }
+    if g.rack.next == 1 && g.forge.changed == 0 { return Ok(0); }
     Ok(outfit::equipped(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.luck)
 }
 

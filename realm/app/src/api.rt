@@ -172,6 +172,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Sell(a[1], a[2])))
         }
+        "/play/forge-upgrade" | "/play/forge-reroll" => {
+            let a = fields(text, &["rev", "item", "sacrifice"])?;
+            Ok((a[0], Action::Forge(path == "/play/forge-reroll", a[1], a[2])))
+        }
         "/play/craft" => {
             let a = fields(text, &["rev", "recipe", "quantity"])?;
             Ok((a[0], Action::Craft(a[1], a[2])))

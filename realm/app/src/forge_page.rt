@@ -1,0 +1,202 @@
+//! One target per page. Only the server's current choices can become a pair.
+use crate::page::{self, amount, escape_html, grade};
+use crate::smithy::{self, Choice, ResultRow};
+use crate::state::{Game, Outcome};
+use crate::{attire, production, production_page, rack};
+use camp::View;
+use std::fmt::Write;
+
+fn label(choice: &Choice) -> String {
+    let piece = choice.piece;
+    if !choice.counted { return page::piece_label(piece); }
+    let name = wardrobe::piece(piece.kind).map(|p| p.name).unwrap_or("Gear");
+    format!("{} {} · Copy #{}", grade(piece.rarity), escape_html(name), choice.key)
+}
+
+fn item(out: &mut String, choice: &Choice) -> Outcome<()> {
+    let piece = choice.piece;
+    let p = wardrobe::piece(piece.kind).ok_or("INVALID_STATE")?;
+    let slot = wardrobe::slot(piece.kind);
+    let place = match (piece.worn, choice.stored) {
+        (true, true) => "Equipped from stash", (true, false) => "Equipped",
+        (false, true) => "Stash", (false, false) => "Backpack",
+    };
+    let _ = write!(out, r#"<div class="drop"><img loading="lazy" alt="" src="/{}.webp">
+<div><small>{} · {}</small><h3>{}</h3></div></div>
+<p>{}</p>"#, escape_html(p.icon), if slot == 1 { "Weapon" } else { "Armor" },
+        page::slot_name(slot), label(choice), place);
+    page::gear_details(out, piece, p);
+    Ok(())
+}
+
+fn selected(out: &mut String, g: &Game, target: &Choice) -> Outcome<()> {
+    let kind = target.piece.kind;
+    out.push_str(r##"<div class="row tools"><h2>Selected item</h2><a href="#targets">Change item ↓</a></div>
+<article class="piece selected">"##);
+    item(out, target)?;
+    let stock = page::catalog_stock(g);
+    let held = stock.get(kind as usize).ok_or("INVALID_STATE")?;
+    let _ = write!(out, r#"<p><a href="/catalog#template-{}">Gear details</a> · "#, kind);
+    held.links(out, g);
+    out.push_str("</p>");
+    if target.counted {
+        out.push_str("<p>This copy gets its own equipment ID if it survives.</p>");
+    }
+    if let Some(r) = production::recipe_for(kind) {
+        let (path, trade) = *production_page::TRADES.get(r.skill as usize).ok_or("INVALID_STATE")?;
+        let known = !r.advanced || production::learned(g, kind);
+        let _ = write!(out, r#"<p><a href="{}#recipe-{}">{} recipe</a> · {} · Recipe level {} · Yours {}<br>{}</p>"#,
+            path, r.id, trade, if known { "Known" } else { "Not learned" }, r.required,
+            field::level(production::skill(g, r.skill).xp),
+            if known { "Each level above the recipe saves 20% on upgrades, up to 100%." }
+            else { "Learn this recipe to qualify for upgrade discounts." });
+    } else {
+        out.push_str("<p>No recipe · No skill discount</p>");
+    }
+    out.push_str("</article>");
+    Ok(())
+}
+
+fn risk(reroll: bool, terms: forge::Terms) -> String {
+    if reroll {
+        return "100% success · Rarity stays the same. All rolled bonuses are replaced and may get worse.".to_string();
+    }
+    let percent = f64::from_bits(terms.chance.to_bits()) * 100.0;
+    format!("{:.1}% success · {:.1}% chance the target is destroyed.", percent, 100.0 - percent)
+}
+
+fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, reroll: bool, terms: forge::Terms) {
+    let action = if reroll { "reroll" } else { "upgrade" };
+    let cost = amount(terms.cost as u64);
+    let _ = write!(out, r#"<details class="abandon"><summary>Review {} · Sacrifice #{} · {} turns</summary>
+<p>Target · <b>{}</b><br>Permanent sacrifice · <b>{}</b></p>
+<p class="wear-alert">{} The sacrifice is always consumed. This cannot be undone.</p>
+<form method="post" action="/play/forge-{}">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}"><input type="hidden" name="sacrifice" value="{}">
+<button>Confirm {} · {} turns<br>Target #{} · Sacrifice #{}</button></form></details>"#,
+        action, other.key, cost, label(target), label(other), risk(reroll, terms),
+        action, version, target.key, other.key, action, cost, target.key, other.key);
+}
+
+fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[Choice],
+    reroll: bool, enabled: bool) -> Outcome<()> {
+    let piece = target.piece;
+    let (anchor, title) = if reroll { ("reroll", "Reroll") } else { ("upgrade", "Upgrade") };
+    let _ = write!(out, r#"<h2 id="{}">{}</h2>"#, anchor, title);
+    let terms = match smithy::terms(g, target, reroll) {
+        Ok(terms) => terms,
+        Err("MAX_RARITY") => { out.push_str("<p>Legendary gear cannot be upgraded.</p>"); return Ok(()); }
+        Err("MIN_RARITY_REQUIRED") => { out.push_str("<p>Common gear cannot be rerolled.</p>"); return Ok(()); }
+        Err(code) => return Err(code),
+    };
+    let cost = terms.cost as u64;
+    let _ = write!(out, r#"<div class="panel loadout"><b>{} turns</b>"#, amount(cost));
+    if reroll {
+        let _ = write!(out, " · {} new roll{}", piece.rarity - 1, if piece.rarity == 2 { "" } else { "s" });
+    } else {
+        let base = forge::quote(false, piece.rarity, 0, 0, 0, false, 0)?;
+        if terms.cost < base.cost {
+            let _ = write!(out, " · Discounted from {} turns", amount(base.cost as u64));
+        }
+        let _ = write!(out, "<p>Advance to <b>{}</b>, keep existing bonuses and add one roll.</p>
+<p>Luck · {} allocated + {} from working gear · +0.1 percentage points per point, up to +10.</p>",
+            grade(piece.rarity + 1), g.stats.luck, attire::luck(g)?);
+    }
+    let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, risk(reroll, terms));
+    if reroll {
+        let _ = write!(out, "<p>Sacrifice another copy of {} at the same rarity.</p>",
+            escape_html(wardrobe::piece(piece.kind).ok_or("INVALID_STATE")?.name));
+    } else {
+        let _ = write!(out, "<p>Sacrifice another {} {}.</p>",
+            grade(piece.rarity), if wardrobe::slot(piece.kind) == 1 { "weapon" } else { "armor piece from any slot" });
+    }
+    if cost > v.turns {
+        let _ = write!(out, r#"<p class="wear-alert">Not enough turns · Need {} more.</p>"#, amount(cost - v.turns));
+    }
+    out.push_str("</div>");
+    let mut found = false;
+    for other in choices {
+        if !smithy::compatible(reroll, target, other) { continue; }
+        if !found { out.push_str(r#"<div class="pieces">"#); }
+        found = true;
+        out.push_str(r#"<article class="piece">"#);
+        item(out, other)?;
+        if enabled && cost <= v.turns { confirm(out, g.version, target, other, reroll, terms); }
+        out.push_str("</article>");
+    }
+    if found { out.push_str("</div>"); }
+    else { out.push_str("<p>No matching unequipped sacrifice.</p>"); }
+    Ok(())
+}
+
+pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> Outcome<()> {
+    let key = smithy::selection(path)?;
+    let choices = smithy::choices(g)?;
+    let _ = write!(out, r#"<section class="forge equipment"><div class="scene workshop"><div>
+<small>{} · {} turns available</small><h1>Forge</h1></div></div>
+<div class="row tools"><a href="/workshop">‹ Workshop</a><a href="/recipes">Recipes</a>
+<a href="/catalog">Gear catalog</a><a href="/equipment">Equipment ›</a></div>"#, page::here(g), amount(v.turns));
+    let lock = match smithy::environment(g) {
+        Err("IS_RECOVERING") => r#"<a href="/rest">Recover at camp</a> before using the Forge."#,
+        Err("NO_CRAFTING_FACILITY") => r#"Return to <a href="/map">town</a> to use the Forge."#,
+        Err(code) => return Err(code),
+        Ok(()) if g.version == u32::MAX => "This save has reached its limit for changes.",
+        Ok(()) => "",
+    };
+    if !lock.is_empty() { let _ = write!(out, r#"<p class="notice">{}</p>"#, lock); }
+    if let Some(key) = key {
+        out.push_str("<p>Level requirements only apply when equipping gear.</p>");
+        let target = smithy::lookup(g, key)?;
+        selected(out, g, &target)?;
+        if target.piece.worn {
+            out.push_str(r#"<p class="wear-alert">Remove this item in <a href="/equipment">Equipment</a> first.</p>"#);
+        } else {
+            let limited = target.counted && g.rack.next >= rack::LIMIT;
+            if limited { out.push_str("<p>This save has reached its limit for new equipment.</p>"); }
+            out.push_str(r##"<div class="row tools"><a href="#upgrade">Upgrade ↓</a><a href="#reroll">Reroll ↓</a></div>
+<p>Choose one sacrifice to review. You lose it even on failure or a free attempt. The surviving item keeps its location and durability.</p>"##);
+            for reroll in [false, true] {
+                operation(out, g, v, &target, &choices, reroll, lock.is_empty() && !limited)?;
+            }
+        }
+    }
+    out.push_str(r#"<h2 id="targets">Choose equipment</h2>
+<p>Upgrade rarity or reroll bonuses in town. Both items must be unequipped. Broken and stashed gear can be used even with a full backpack.</p>"#);
+    if choices.is_empty() {
+        out.push_str(r#"<p>No equipment yet. Check <a href="/recipes">recipes</a> or find gear in <a href="/sites">site chests</a>.</p>"#);
+    } else {
+        out.push_str(r#"<p>Up to two identical pristine copies are shown per group. Each choice represents one item.</p><div class="pieces">"#);
+        for choice in &choices {
+            out.push_str(r#"<article class="piece">"#);
+            item(out, choice)?;
+            if choice.piece.worn {
+                let _ = write!(out, r#"<p><a href="/equipment#gear-{}">Remove in Equipment</a> to use this item.</p>"#, choice.piece.id);
+            } else if Some(choice.key) == key {
+                out.push_str(r##"<p><a href="#upgrade">Selected · Review options ↑</a></p>"##);
+            } else {
+                let _ = write!(out, r#"<a class="pick" href="/forge/{}">Choose #{} ›</a>"#, choice.key, choice.key);
+            }
+            out.push_str("</article>");
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</section>");
+    Ok(())
+}
+
+pub fn receipt(row: ResultRow, v: &View) -> String {
+    let outcome = match (row.reroll, row.status) {
+        (false, 1) => "Upgrade succeeded", (false, 2) => "Upgrade failed · Target protected",
+        (false, 3) => "Upgrade failed · Target destroyed", (true, 4) => "Bonuses rerolled",
+        _ => "Forge result unavailable",
+    };
+    let mut out = format!(r#"<strong>{}</strong> · Spent {} turns · {} remaining
+<br>Target · {}<br>Sacrifice consumed · {}"#, outcome, amount(row.spent as u64),
+        amount(v.turns), label(&row.before), label(&row.sacrifice));
+    if let Some(after) = row.after {
+        let _ = write!(out, r#"<br>Result · <a href="/equipment#gear-{}">{}</a> · <a href="/forge/{}">Choose again</a>"#,
+            after.id, page::piece_label(after), after.id);
+        page::roll_stats(&mut out, after);
+    }
+    out
+}

@@ -89,7 +89,8 @@ pub fn encode(g: &Game, text: &mut String) {
             }
         }
     }
-    if g.rack.next > 1 {
+    // An upgraded kit piece can leave a working snapshot before the first serial.
+    if g.rack.next > 1 || (g.forge.changed != 0 && previous.iter().flatten().any(|b| b.worn != EMPTY)) {
         text.push_str("PR12 ");
         g.rack.encode(text);
         let mut used = 0u32;
@@ -219,7 +220,7 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     }
     if b.mask != 0 { crate::world_store::snapshot(g, b.at, b.level, b.mask)?; }
     let room = index == ROOM || index == WORLD_ROOM;
-    let skill = attire::validate(g, b.level, b.mask, &b.worn, b.form, room, field::level(xp), b.at)?;
+    let (skill, crafts) = attire::validate(g, b.level, b.mask, &b.worn, b.form, room, field::level(xp), b.at)?;
     // A broken weapon stores only its template. Accept a prior legacy
     // grant or world drop where possible, otherwise require a craft.
     let broken = b.form.broken;
@@ -234,12 +235,16 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
         if broken <= relics::PIECE_COUNT && known & (1u64 << (broken - 1)) == 0 { return Err(BAD_SAVE); }
         if !rolls.iter().any(|&code| smith::kind(code) == broken) { rolls.push(broken); }
     }
-    for &code in &b.worn {
-        if code <= wardrobe::COUNT { continue; }
+    for (i, &code) in b.worn.iter().enumerate() {
+        if crafts & (1 << i) == 0 { continue; }
         // attire::validate already checked every packed roll.
         let kind = smith::kind(code);
         if kind <= relics::PIECE_COUNT && known & (1u64 << (kind - 1)) == 0 { return Err(BAD_SAVE); }
-        if !rolls.contains(&code) {
+        if forge::forged(code) {
+            // A transformation leaves the earlier smith roll on its
+            // original serial. Like a broken hand, it only needs the kind.
+            if !rolls.iter().any(|&entry| smith::kind(entry) == kind) { rolls.push(kind); }
+        } else if !rolls.contains(&code) {
             rolls.retain(|&entry| entry != kind);
             rolls.push(code);
         }
@@ -317,8 +322,9 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let Some(b) = row else { continue };
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
-        if !direct && trips[index].is_none() && (g.rack.first_craft == 0 ||
-            (b.form.broken == 0 && b.worn.iter().all(|&code| code <= wardrobe::COUNT))) { continue; }
+        let rolled = b.worn.iter().any(|&code| forge::forged(code))
+            || (g.rack.first_craft != 0 && (b.form.broken != 0 || b.worn.iter().any(|&code| code > wardrobe::COUNT)));
+        if !direct && trips[index].is_none() && !rolled { continue; }
         let mut before = totals;
         for (j, other) in history.iter().enumerate() {
             let Some(a) = other else { continue };
@@ -347,7 +353,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&
-                (r.form != styles::PLAIN || styles::starter(r.worn[0]))) { return Err(BAD_SAVE); }
+                (r.form != styles::PLAIN || styles::starter(smith::kind(r.worn[0])))) { return Err(BAD_SAVE); }
         }
     }
     // All seven records describe distinct actions, including on tied clocks.
@@ -355,6 +361,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let mut awards = [[0u32;3];7];
     let mut character = 0u64;
     let mut rolls = Vec::new();
+    let mut forged = Vec::new();
     let history = inputs(g);
     let trips = patrol_awards(g, &history)?;
     for (index, row) in history.iter().enumerate() {
@@ -363,6 +370,9 @@ pub fn validate(g: &Game) -> Outcome<()> {
             return Err(BAD_SAVE);
         }
         let skill = departure(g, &history, index, b, &mut rolls)?;
+        for &code in &b.worn {
+            if forge::forged(code) && !forged.contains(&code) { forged.push(code); }
+        }
         let record = match index {
             HUNT => g.direct.forest.as_ref(),
             WORLD_HUNT => g.direct.world.as_ref(),
@@ -390,6 +400,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if paid > totals[skill] as u64 { return Err(BAD_SAVE); }
     }
     if character > g.field.character_xp as u64 || !g.rack.covers(rolls) { return Err(BAD_SAVE); }
+    if !forged.is_empty() { crate::forge_store::covers(g, &forged)?; }
     opening_levels(g, &history, &awards, totals, &trips)?;
     direct_reports(g, &history)
 }
