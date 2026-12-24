@@ -557,10 +557,6 @@ footer span {color:var(--accent); margin:0 7px}
   nav {justify-content:space-between; gap:8px}
   nav a {font-size:.91rem; padding:11px 2px}
 }
-@media(min-width:701px) {
-  nav:has(a[href$="/templates"]) {flex-wrap:wrap; justify-content:center; gap:0 clamp(8px,1.3vw,18px)}
-  nav:has(a[href$="/templates"]) a {height:auto; min-height:44px}
-}
 @media(max-width:760px) {
   .layout {grid-template-columns:minmax(0,1fr)}
   .directory {grid-template-columns:minmax(0,1fr); gap:14px; margin-top:14px}

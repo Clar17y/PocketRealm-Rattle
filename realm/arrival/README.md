@@ -11,17 +11,17 @@ Open **Characters** and type a unique name with 3 to 32 ASCII letters, numbers o
 3. Open **Sites**. The first Small Vermin Nest holds one ordinary Field Mouse. It costs 50 turns to enter. A win earns skill and character XP and opens a chest. The mouse can leave if you wait four hours.
 4. Gather Copper Ore or Oak Logs from the two starting deposits. Each starts with six units. Explore to find more. Take the free return to Millbrook to sell or process your supplies.
 
-You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Seven processing and crafting skills have no playable recipes yet. The guide covers the welcome, weapon choice and equipment. It pauses at a preview of talents. You can skip to continue playing freely.
+You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spendable turns. Refresh to see regeneration. Your character starts with all fifteen skills at level one and no XP. Seven processing and crafting skills have no playable recipes yet. The guide covers the welcome, weapon choice, equipment and [your first talent](../talents/README.md). You can then [save a combat template](../rotations/README.md) and continue to attribute points. You can skip to continue playing freely.
 
 ## Local saves
 
-Opening another character leaves your existing tab on its current character. Each named game has a URL under `/c/Name/` and a separate `character-Name.save` file. The original campaign still uses `realm.save` and its original URLs. The server checks the player name and save revision on submissions. Refresh a stale page before taking another action.
+Opening another character leaves your existing tab on its current character. Each named game has a URL under `/c/Name/` and a separate `character-Name.save` file. The original campaign still uses `realm.save` and its original URLs. The server checks the player name and save revision on submissions. Refresh a stale page before taking another action. If the game cannot confirm a save, reopen the character to see whether your change was recorded before trying again.
 
 **Anyone who can reach the local server can play any of these characters.** Names identify files. There is no login or privacy boundary between users on the same computer. Keep the game on loopback and use fictional names. Stop the process and back up the entire save directory before upgrading or moving it. The 64 KiB limit applies to each file. Older executables do not understand the new `PR14` records.
 
 ## Reproduce
 
-Use Python 3.11 or later. At the measured revision, compare the recorded source files as well as the observations. Omit `--verify-sources` on later revisions to inspect the saved results.
+Use Python 3.11 or later. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/db6a645cc9670501a37abbff99f6a79a1ac9f1dc), compare the recorded source files as well as the observations. Omit `--verify-sources` on later revisions to inspect the saved results.
 
 ```sh
 python3 -B realm/arrival/results/check.py --verify-sources

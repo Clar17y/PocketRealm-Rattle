@@ -111,7 +111,7 @@ pub fn validated_win(b: &Log, record: Option<&Record>) -> Outcome<bool> {
     Ok(win)
 }
 
-fn key(index: usize) -> u32 {
+pub fn potion_key(index: usize) -> u32 {
     match index {
         0 => 9,
         1 => 10,
@@ -123,7 +123,7 @@ fn key(index: usize) -> u32 {
 
 pub fn stock(g: &Game) -> [u32;14] {
     let mut held = [0;14];
-    for (i, n) in held.iter_mut().enumerate() { *n = cargo::carried(g, key(i)); }
+    for (i, n) in held.iter_mut().enumerate() { *n = cargo::carried(g, potion_key(i)); }
     held
 }
 
@@ -160,7 +160,7 @@ pub fn resolve(
         let battle = r.replay(&b)?;
         grants = raw(&b, &battle)?;
         for (i, &used) in battle.consumed.iter().enumerate() {
-            if used != 0 { cargo::consume(g, key(i), used)?; }
+            if used != 0 { cargo::consume(g, potion_key(i), used)?; }
         }
         record = Some(r);
         battle.fight
@@ -405,7 +405,7 @@ mod tests {
         // widen the old report or change its replay.
         for i in 9..14 {
             let code = 100_000_276 + (i-9) as u32;
-            assert_eq!(key(i), code);
+            assert_eq!(potion_key(i), code);
             let (held, stored) = cargo::balances(&mut ready, code).unwrap();
             *held = 1;
             *stored = i as u32;
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!((b.fight.outcome,b.steps[0].potion,b.steps[4].potion), (3,11,10));
         assert_eq!(&b.consumed[9..], &[0,1,1,0,0]);
         assert_eq!(&stock(&draw)[9..], &[1,0,0,1,1]);
-        for i in 9..14 { assert_eq!(goods::count(&draw,key(i),true), i as u32); }
+        for i in 9..14 { assert_eq!(goods::count(&draw,potion_key(i),true), i as u32); }
         let bytes = String::from_utf8(draw.encode()).unwrap();
         assert!(bytes.contains(" PR17 5 "));
         for head in [" PR17 1 ", " PR17 13 ", " PR17 21 "] {

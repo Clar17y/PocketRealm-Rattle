@@ -383,8 +383,11 @@ def barriers():
 def boundaries(binary, assets, cases):
     for raw, recipe, offer, qty, code in cases:
         with fixture(raw) as save, resume(binary, assets, save, NOW) as port:
-            quote(port, save, 37, recipe, offer)
-            denied(port, save, 37, recipe, code, qty)
+            # The learned recipe follows twelve successful rooms. The other
+            # fixtures start at the earlier revision, before those fights.
+            revision, = re.findall(rb"\bPR[56] (\d+) ", raw)
+            quote(port, save, int(revision), recipe, offer)
+            denied(port, save, int(revision), recipe, code, qty)
             if recipe == 155:
                 card = dict(cards(ok(request(port, "/recipes/6"))))[155]
                 check("prior recipe", "Advanced · Learned · Vermin" in card, True)

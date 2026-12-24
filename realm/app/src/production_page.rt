@@ -45,13 +45,13 @@ fn reason(code: &str) -> Option<&'static str> {
 
 // Check one first so a blocked card gives the actual refusal. Once admitted,
 // increasing the batch can only tighten material, turn, slot and save limits.
-pub fn offer(g: &Game, time: u64, id: u32, mut high: u32) -> Outcome<u32> {
+pub fn offer(g: &Game, limit: production::Budget, id: u32, mut high: u32) -> Outcome<u32> {
     if g.version == u32::MAX { return Err("REVISION_LIMIT"); }
-    production::quote(g, time, id, 1)?;
+    production::preview(g, limit, id, 1)?;
     let mut low = 1;
     let mut qty = high;
     while low < high {
-        match production::quote(g, time, id, qty) {
+        match production::preview(g, limit, id, qty) {
             Ok(_) => low = qty,
             Err(code) if reason(code).is_some() => high = qty - 1,
             Err(code) => return Err(code),
@@ -61,7 +61,7 @@ pub fn offer(g: &Game, time: u64, id: u32, mut high: u32) -> Outcome<u32> {
     Ok(low)
 }
 
-fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe, stock: &[Holdings]) -> Outcome<()> {
+fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recipe, stock: &[Holdings]) -> Outcome<()> {
     let (_, trade) = *TRADES.get(r.skill as usize).ok_or("INVALID_STATE")?;
     let level = field::level(production::skill(g, r.skill).xp);
     let equipment = r.equipment != 0;
@@ -102,7 +102,7 @@ fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe, s
         if r.output == 9 { out.push_str("<p>Restores up to 50 HP</p>"); }
         else if r.skill == 1 { out.push_str("<p>Combat only</p>"); }
     }
-    let mut high = (turns / r.turns as u64).min(99_999) as u32;
+    let mut high = (limit.turns / r.turns as u64).min(99_999) as u32;
     out.push_str(r#"<ul aria-label="Ingredients per item">"#);
     for (key, units) in r.inputs {
         if key == 0 { continue; }
@@ -116,7 +116,7 @@ fn card(out: &mut String, g: &Game, time: u64, turns: u64, r: artisan::Recipe, s
         let _ = write!(out, "<p>{} in pack · {} in stash</p></div></li>", amount(s.carried as u64), amount(s.stored as u64));
     }
     out.push_str("</ul>");
-    match offer(g, time, r.id, high) {
+    match offer(g, limit, r.id, high) {
         Ok(max) => craft_form(out, g.version, r.id, &name, max),
         Err(code) => {
             let message = reason(code).ok_or(code)?;
@@ -147,6 +147,7 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64,
     }
     out.push_str("</div><p>Amounts are per item. Crafting takes the oldest ingredients first from your backpack and stash. Results go into your backpack.</p>");
     out.push_str(r#"<input id="ready" type="checkbox"><label for="ready">Show only recipes I can craft now</label>"#);
+    let limit = production::budget(time, v, space);
     for ids in [0..artisan::STACKS, artisan::STACKS..artisan::COUNT] {
         let gear = ids.start == artisan::STACKS;
         let mut shown = false;
@@ -166,7 +167,7 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str, time: u64,
                 out.push_str(r#"<div class="formulae">"#);
                 shown = true;
             }
-            card(out, g, time, v.turns, r, &stock)?;
+            card(out, g, limit, r, &stock)?;
         }
         if shown {
             out.push_str(r##"</div><a class="back" href="#trades">Recipe filters ↑</a></section>"##);
