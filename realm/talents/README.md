@@ -31,7 +31,7 @@ The guide now lets you learn a talent and continue to the combat template previe
 
 ## Reproduce
 
-Use Python 3.11 or later. At the measured revision, include the source check below. On later revisions omit `--verify-sources` to read the saved results.
+Use Python 3.11 or later. At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/35ee7ad1824c2a2064a66d023c920962d63f886b), include the source check below. On later revisions omit `--verify-sources` to read the saved results.
 
 ```sh
 python3 -B realm/talents/results/check.py --verify-sources
