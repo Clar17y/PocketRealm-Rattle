@@ -1,5 +1,5 @@
-//! Hidden cache gear at 49b2bb4. The five-vitality profile can allocate
-//! 0..=99 luck. Accept the full starting-plus-earned budget of 0..=104.
+//! Hidden cache gear at 49b2bb4. The original Luck limit is 104.
+//! With confirmed achievement points, a named build can reach 160.
 //! At zero the cuts are 50, 80, 95 and 100 with total 101. For each
 //! integer cut, roll < cut iff floor(roll) < cut, exactly the old rule.
 
@@ -23,7 +23,7 @@ fn fp(n: u32) -> F
 // Common reaches its floor at 90. The other shares continue to grow.
 #[total]
 fn weights(luck: u32) -> (F, F, F, F)
-    requires budget { luck ≤ 104 }
+    requires budget { luck ≤ 160 }
     ensures common_floor { result.0 ≡ specs.common luck }
     ensures uncommon { result.1 ≡ specs.raised luck 30 30 }
     ensures rare { result.2 ≡ specs.raised luck 15 40 }
@@ -57,6 +57,17 @@ pub fn rarity(luck: u32, word: u32) -> u32
     ensures bounds { luck ≤ 104 → (1 ≤ result) × (result ≤ 5) }
 {
     if luck > 104 { return 0; }
+    rewarded(luck, word)
+}
+
+/// The caller checks entitlement before supplying Luck from a rewarded build.
+#[total]
+pub fn rewarded(luck: u32, word: u32) -> u32
+    ensures outside { 160 < luck → result ≡ 0 }
+    ensures exact { luck ≤ 160 → result ≡ specs.rarity luck word }
+    ensures bounds { luck ≤ 160 → (1 ≤ result) × (result ≤ 5) }
+{
+    if luck > 160 { return 0; }
     let (common, uncommon, rare, epic) = weights(luck);
     let b = common + uncommon;
     let c = b + rare;

@@ -5,6 +5,7 @@ use super::{action, armed, crafted, equipped, fp, leech, profiled, rotation, sty
 use attributes::{starter, Stats};
 use dens::Slot;
 use outfit::Levels;
+use super::rewarded;
 
 fn slot(mob: u32, prefix: u32, role: u32) -> Slot {
     Slot { mob, prefix, role, room: 1 }
@@ -390,4 +391,43 @@ fn crafted_rooms_only_extend_the_prepared_cap() {
         p.cap = cap;
         assert!(crafted(p, stamina, mana, levels, 0, &party).is_err());
     }
+}
+
+#[test]
+fn rewarded_room_uses_combined_avoidance_without_initiative_draws() {
+    let levels = Levels { character:100, melee:100, ranged:100, magic:100 };
+    let party = [slot(0,0,0), slot(1,7,0), slot(2,0,1)];
+    let player = |evasion, dodge| damage::player(3, 2, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0,
+        100, 100, 0, 0, dodge, evasion, fp(0), fp(0));
+    for evasion in [99, 100, 104, 105, 159, 160] {
+        assert!(evasion >= 99 && evasion <= 160);
+        // Same avoidance, different speed. Start exhausted to force a mob phase.
+        let old = crafted(player(99, evasion - 99 + 3), 0, 0, levels, 70, &party).unwrap();
+        let battle = rewarded(player(evasion, 3), 0, 0, levels, 70, &party).unwrap();
+        assert_eq!(battle, old);
+        assert_eq!(styled(player(evasion, 3), 0, 0, levels, 70, &party).is_ok(), evasion == 99);
+        assert_eq!(crafted(player(evasion, 3), 0, 0, levels, 70, &party).is_ok(), evasion == 99);
+    }
+    assert_eq!(super::avoidance(200, 160), 360);
+    assert!(rewarded(player(161, 0), 0, 0, levels, 70, &party).is_err());
+    let mut overflow = player(160, 0);
+    overflow.dodge = u32::MAX - 159;
+    assert!(rewarded(overflow, 0, 0, levels, 70, &party).is_err());
+}
+
+#[test]
+fn rewarded_room_checks_hp_and_skill_limits_before_combat() {
+    let levels = Levels { character:100, melee:100, ranged:100, magic:100 };
+    let party = [slot(1,0,0)];
+    let player = |hp, cap| damage::player(3, 2, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0,
+        hp, cap, 0, 0, 0, 0, fp(0), fp(0));
+    let b = rewarded(player(1028, 1028), 10, 0, levels, 0, &party).unwrap();
+    assert_eq!((b.hp, b.rounds, b.seed, b.stamina, b.mana), (1028, 1, 3519870697, 23, 20));
+    assert!(rewarded(player(1, 1029), 10, 0, levels, 0, &party).is_err());
+    assert!(rewarded(player(0, 1028), 10, 0, levels, 0, &party).is_err());
+    let mut over = player(1028, 1028);
+    over.cap = 1027;
+    assert!(rewarded(over, 10, 0, levels, 0, &party).is_err());
+    assert!(rewarded(staff(), 10, 0, Levels { magic:101, ..levels }, 0, &party).is_err());
+    assert!(rewarded(staff(), 302, 0, levels, 0, &party).is_err());
 }

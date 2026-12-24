@@ -1,5 +1,5 @@
 //! Pure allocation for both starts and legacy five-vitality melee snapshots.
-//! The caller owns level awards, submission identity and resource clocks.
+//! The caller owns level awards, confirmed claims, submission identity and resource clocks.
 
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
@@ -63,10 +63,35 @@ pub fn valid_build(s: &Stats) -> bool
     allocated(s) <= 104
 }
 
+// Include unspent points in the same ceiling as all six allocated fields.
+#[total]
+pub fn funded(s: &Stats, balance: u32, named: bool, earned: u32) -> bool
+    ensures budget {
+        result ≡ true ↔ ((earned ≤ 56) × ((named ≡ true) ⊎ (5 ≤ s.now.vitality))
+            × (s.now.vitality + s.now.strength + s.now.dexterity + s.now.intelligence
+                + s.now.luck + s.now.evasion + balance ≤ 104 + earned))
+    }
+{
+    earned <= 56 && (named || s.vitality >= 5)
+        && allocated(s) + (balance as u64) <= 104 + (earned as u64)
+}
+
+/// Check a snapshot against the achievement points already claimed by this character.
+#[total]
+pub fn extended(s: &Stats, named: bool, earned: u32) -> bool
+    ensures profile {
+        result ≡ true ↔ ((earned ≤ 56) × ((named ≡ true) ⊎ (5 ≤ s.now.vitality))
+            × (s.now.vitality + s.now.strength + s.now.dexterity + s.now.intelligence
+                + s.now.luck + s.now.evasion ≤ 104 + earned))
+    }
+{
+    funded(s, 0, named, earned)
+}
+
 #[total]
 fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
     requires budget {
-        s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion + balance ≤ 104
+        s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion + balance ≤ 160
     }
     requires known { attr ≤ 5 }
     requires affordable { (0 < quantity) × (quantity ≤ balance) }
@@ -80,7 +105,8 @@ fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
     ensures floor_bound { s.vitality ≤ result.0.vitality }
     ensures budget_bound {
         result.0.vitality + result.0.strength + result.0.dexterity + result.0.intelligence
-            + result.0.luck + result.0.evasion + result.1 ≤ 104
+            + result.0.luck + result.0.evasion + result.1
+            ≡ s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion + balance
     }
 {
     let mut next = s;
@@ -95,15 +121,14 @@ fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
     (next, balance - quantity)
 }
 
+/// Claimed points raise the ceiling only. The caller has already credited the balance.
 #[total]
-fn checked_spend(
-    s: &Stats, balance: u32, attr: u32, quantity: u32, original_start: bool,
+pub fn rewarded(
+    s: &Stats, balance: u32, attr: u32, quantity: u32, named: bool, earned: u32,
 ) -> Result<(Stats, u32), &'static str> {
     if quantity == 0 { return Err("INVALID_POINTS"); }
     if attr > 5 { return Err("INVALID_ATTRIBUTE"); }
-    if (!original_start && s.vitality < 5) || allocated(s) + (balance as u64) > 104 {
-        return Err("INVALID_STATE");
-    }
+    if !funded(s, balance, named, earned) { return Err("INVALID_STATE"); }
     if quantity > balance { return Err("INSUFFICIENT_ATTRIBUTE_POINTS"); }
     Ok(spend(*s, balance, attr, quantity))
 }
@@ -113,7 +138,7 @@ fn checked_spend(
 pub fn grant(
     s: &Stats, balance: u32, attr: u32, quantity: u32,
 ) -> Result<(Stats, u32), &'static str> {
-    checked_spend(s, balance, attr, quantity, false)
+    rewarded(s, balance, attr, quantity, false, 0)
 }
 
 /// Named start. IDs follow Stats field order and balance includes unspent starting points.
@@ -121,7 +146,7 @@ pub fn grant(
 pub fn allocate(
     s: &Stats, balance: u32, attr: u32, quantity: u32,
 ) -> Result<(Stats, u32), &'static str> {
-    checked_spend(s, balance, attr, quantity, true)
+    rewarded(s, balance, attr, quantity, true, 0)
 }
 
 #[total]

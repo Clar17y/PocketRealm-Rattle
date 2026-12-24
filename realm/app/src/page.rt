@@ -941,7 +941,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let a = display_attack(g, form, mask, &extra, false);
     // Attack and defence are independent of HP. Preview them even at zero
     // without replacing the actual health displayed by the resource view.
-    let p = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
+    let p = styles::rewarded(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
     let bonus = outfit::equipped(mask, &extra)?;
     let (attribute, points, power) = match p.skill {
         1 => ("Dexterity", g.stats.dexterity, bonus.ranged_power),
@@ -960,7 +960,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     if a.unarmed {
         out.push_str("<p>Unarmed weapon attacks in hunts and ambushes use your highest skill. Ties favor Melee, then Ranged, then Magic. Unarmed rooms always use Melee.</p>");
         if p.skill != 0 {
-            let room = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, true)?;
+            let room = styles::rewarded(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, true)?;
             let _ = write!(out, "<p>Rooms · Melee level {} · Strength {} · Attack {} · Accuracy {} · Base damage {}–{}</p>",
                 g.hero.melee, g.stats.strength, room.attack, room.accuracy, room.low, room.high);
         }
@@ -1615,16 +1615,16 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(if g.origin.is_some() { "<p>You start with 5 attribute points to spend as you choose." }
         else { "<p>Your 5 starting points went into Vitality." });
     out.push_str(" Each character level gained earns one more point. Skill points are separate.</p>");
+    if g.hero.earned != 0 {
+        let _ = write!(out, "<p>From achievements · {} point{} earned in total.</p>",
+            g.hero.earned, if g.hero.earned == 1 { "" } else { "s" });
+    }
     let can_spend = balance > 0 && g.version < u32::MAX;
     if g.version == u32::MAX {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
     } else if can_spend {
-        // Check the entire budget before generating up to 104 choices per stat.
-        if g.origin.is_some() {
-            attributes::allocate(&g.stats, balance, 0, balance)?;
-        } else {
-            attributes::grant(&g.stats, balance, 0, balance)?;
-        }
+        // Use the submission rule before offering the entire unspent balance.
+        attributes::rewarded(&g.stats, balance, 0, balance, g.origin.is_some(), g.hero.earned)?;
         out.push_str(r#"<p class="spend-note">Allocations are permanent. You can save points for later.</p>"#);
     }
     out.push_str(r#"<div class="pieces">"#);
@@ -3234,7 +3234,7 @@ pub fn error(code: &str) -> String {
         "NO_TITLE_REWARD" => r#"Choose an unlocked title in <a href="/achievements">Achievements</a>."#,
         "NOT_UNLOCKED" => r#"You haven’t unlocked this <a href="/achievements">achievement</a> yet."#,
         "NO_REWARD" => r#"This <a href="/achievements">achievement</a> has no reward to claim."#,
-        "REWARD_PENDING" => r#"Attribute points and gear are still pending in <a href="/achievements">Achievements</a>. You can equip unlocked titles now."#,
+        "REWARD_PENDING" => r#"Legendary gear is still pending in <a href="/achievements">Achievements</a>. You can equip unlocked titles now."#,
         "QUEST_ALREADY_OPEN" => r#"You already have assignments. <a href="/quests">View your quests</a>."#,
         "QUEST_NOT_STARTED" => r#"Open the <a href="/quests">quest board</a> to start earning tokens."#,
         "QUEST_NOT_ACTIVE" => r#"That assignment is no longer active. <a href="/quests">Check your current quests</a>."#,

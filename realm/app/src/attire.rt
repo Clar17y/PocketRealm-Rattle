@@ -22,6 +22,11 @@ fn legacy(worn: &Worn, form: styles::Form) -> bool {
     *worn == EMPTY && form == styles::PLAIN
 }
 
+// Older direct, ambush and room entry points all enforce these limits.
+fn beyond_ordinary(p: &damage::Player) -> bool {
+    p.cap > 652 || p.evasion > 99
+}
+
 fn crafted(worn: &Worn) -> bool {
     worn.iter().any(|&code| code > wardrobe::COUNT)
 }
@@ -81,7 +86,10 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
         return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
             b.level, b.enemy, b.seed, b.mask);
     }
-    let p = styles::prepare(&b.stats, b.hp, b.level, b.mask, &b.worn, b.form, false)?;
+    let p = styles::rewarded(&b.stats, b.hp, b.level, b.mask, &b.worn, b.form, false)?;
+    if beyond_ordinary(&p) {
+        return frontier::rewarded(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed);
+    }
     if crafted(&b.worn) {
         return frontier::crafted(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed);
     }
@@ -97,7 +105,10 @@ pub fn ambush(
     if legacy(worn, form) && attributes::valid(stats) {
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
-    let p = styles::prepare(stats, hp, level, mask, worn, form, false)?;
+    let p = styles::rewarded(stats, hp, level, mask, worn, form, false)?;
+    if beyond_ordinary(&p) {
+        return frontier::rewarded_ambush(p, mob, prefix, elite, stamina, mana, styles::levels(level,form), seed);
+    }
     if crafted(worn) {
         return frontier::crafted_ambush(p, mob, prefix, elite, stamina, mana, styles::levels(level,form), seed);
     }
@@ -111,7 +122,10 @@ pub fn battle(
     if legacy(worn, form) && attributes::valid(stats) {
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
     }
-    let p = styles::prepare(stats, hp, level, mask, worn, form, true)?;
+    let p = styles::rewarded(stats, hp, level, mask, worn, form, true)?;
+    if beyond_ordinary(&p) {
+        return arena::rewarded(p, stamina, mana, styles::levels(level,form), seed, party);
+    }
     if crafted(worn) {
         return arena::crafted(p, stamina, mana, styles::levels(level,form), seed, party);
     }

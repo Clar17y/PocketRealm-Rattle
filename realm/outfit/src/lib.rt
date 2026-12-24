@@ -358,10 +358,11 @@ pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
 
 #[total]
 pub fn expanded_health(vitality: u32, bonus: u32) -> u32
-    requires vitality_range { vitality ≤ 104 }
+    requires vitality_range { vitality ≤ 160 }
     requires gear { bonus ≤ 128 }
     ensures exact { result ≡ 100 + 5 * vitality + bonus }
-    ensures bound { (100 ≤ result) × (result ≤ 748) }
+    ensures bound { vitality ≤ 104 → (100 ≤ result) × (result ≤ 748) }
+    ensures ceiling { (100 ≤ result) × (result ≤ 1028) }
 {
     100 + vitality * 5 + bonus
 }
@@ -372,9 +373,32 @@ pub fn expanded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u
     ensures bound { result ≤ 748 }
 {
     if !attributes::valid_build(s) { return 0; }
+    equipped_health(s.vitality, mask, extra)
+}
+
+/// The caller checks the actual earned budget before using this wider range.
+#[total]
+pub fn rewarded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
+    ensures bound { result ≤ 1028 }
+    ensures legacy { s.now.vitality ≤ 104 → result ≤ 748 }
+    ensures overspent {
+        160 < s.now.vitality + s.now.strength + s.now.dexterity
+            + s.now.intelligence + s.now.luck + s.now.evasion → result ≡ 0
+    }
+{
+    if !attributes::extended(s, true, 56) { return 0; }
+    equipped_health(s.vitality, mask, extra)
+}
+
+#[total]
+fn equipped_health(vitality: u32, mask: u32, extra: &[u32;12]) -> u32
+    requires vitality_range { vitality ≤ 160 }
+    ensures bound { result ≤ 1028 }
+    ensures legacy { vitality ≤ 104 → result ≤ 748 }
+{
     let Ok(b) = equipped(mask, extra) else { return 0 };
     if b.health > 128 { return 0; }
-    expanded_health(s.vitality, b.health)
+    expanded_health(vitality, b.health)
 }
 
 /// Prepare the same Light Attack used in the current local game. Use the

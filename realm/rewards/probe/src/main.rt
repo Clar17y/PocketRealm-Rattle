@@ -1,0 +1,62 @@
+#![dialect(Rust)]
+
+use attributes::Stats;
+use std::io::{self, Write, BufWriter};
+
+fn profile(v: &[u32]) -> Stats {
+    Stats { vitality:v[0], strength:v[1], dexterity:v[2], intelligence:v[3], luck:v[4], evasion:v[5] }
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut parts = line.split('\t');
+    let op = parts.next().ok_or("MISSING")?;
+    if op == "LIFE" {
+        let mut a = [0u64;5];
+        for p in &mut a {
+            *p = parts.next().ok_or("MISSING")?.parse().map_err(|_| "INVALID")?;
+        }
+        if parts.next().is_some() || a[0] > 160 || a[1] > 128 || a[2] > 1_000_000
+            || a[3] > 31_536_000_999 || a[4] > 1 { return Err("INVALID"); }
+        let p = resources::read_at_level(0, a[0] as u32, a[1] as u32, a[2] as u32, a[3], a[4] as u32);
+        return Ok(format!("OK\t{}\t{}\t{}\t{}\t{}", p.maximum, p.current, p.passive.to_bits(), p.recovery_cost, p.exit_hp));
+    }
+    let vals: Vec<u32> = parts.map(|s| s.parse::<u32>()).collect::<Result<Vec<_>,_>>().map_err(|_| "INVALID")?;
+    let a = vals.as_slice();
+    match (op, a.len()) {
+        ("BASIS", 3) if a[1] <= 2 => {
+            let mut book = badges::EMPTY;
+            if a[0] < badges::COUNT {
+                let i = a[0] as usize;
+                book.at[i] = if a[1] > 0 { 1_700_000_000_000 } else { 0 };
+                book.claimed[i] = a[1] == 2;
+            }
+            let d = badges::claim(&mut book, a[0])?;
+            let (balance, grant) = rewards::credit(a[2], 0, d.points)?;
+            Ok(format!("OK\t{}\t{}", grant, balance))
+        }
+        ("ALLOC", 11) if a[0] <= 1 => {
+            let (s, left) = attributes::rewarded(&profile(&a[2..8]), a[8], a[9], a[10], a[0] == 1, a[1])?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion, left))
+        }
+        ("HERO", 9) => {
+            let p = styles::rewarded(&profile(&a[..6]), a[6], a[7], a[8], &[0;12], styles::PLAIN, false)?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                p.skill,p.hp,p.cap,p.attack,p.accuracy,p.defence,p.magic_defence,p.dodge,p.evasion,p.low,p.high,
+                p.speed,p.magical,p.crit_chance.to_bits(),p.crit_damage.to_bits(),p.dodge+p.evasion))
+        }
+        ("LUCK", 2) => Ok(format!("OK\t{}", fortune::rewarded(a[0],a[1]))),
+        _ => Err("INVALID"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(reply) => writeln!(out,"{}",reply)?,
+            Err(code) => writeln!(out,"ERR\t{}",code)?,
+        }
+    }
+    out.flush()
+}

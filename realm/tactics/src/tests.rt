@@ -377,3 +377,66 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
     assert_eq!((old.fight.maximum, old.fight.enemy), (12, 160));
     assert!(direct(161).is_err());
 }
+
+#[test]
+fn rewarded_actions_use_their_own_attribute_even_with_a_broken_bow() {
+    let zero = attributes::Stats { vitality:0, ..attributes::starter() };
+    let form = styles::Form { ranged:40, magic:40, broken:42 };
+    for (skill, action, s) in [
+        (0, 12, attributes::Stats { strength:160, ..zero }),
+        (1, 23, attributes::Stats { dexterity:160, ..zero }),
+        (2, 34, attributes::Stats { intelligence:160, ..zero }),
+    ] {
+        let b = hunt(&s, 1, 15, 15, 40, 0, &[0;12], form, 0, 0, 1, 44,
+            &[plain(action)], &ALL, &NONE).unwrap();
+        assert_eq!((b.fight.first, b.fight.rounds, b.fight.hp, b.fight.enemy), (1, 1, 1, 0));
+        assert_eq!((b.steps[0].action, b.cost[skill]), (action, 15));
+        assert!(b.damage[skill] > 40);
+        assert!(!b.steps[0].mob_executed);
+    }
+}
+
+#[test]
+fn rewarded_hp_threshold_is_strict_and_healing_uses_departure_vitality() {
+    let s = attributes::Stats { vitality:160, ..attributes::starter() };
+    let form = styles::Form { ranged:40, magic:40, broken:0 };
+    let slots = [Slot { condition:1, threshold:50, then:36, ..plain(2) }, plain(2)];
+    for (hp, action, healed) in [(449, 36, 180), (450, 2, 0), (900, 2, 0)] {
+        let b = hunt(&s, hp, 100, 100, 40, 0, &[0;12], form, 0, 0, 1, 44,
+            &slots, &ALL, &NONE).unwrap();
+        assert_eq!((b.steps[0].action, b.steps[0].healed), (action, healed));
+    }
+    let (b, _, _) = ambush(&s, 449, F::new(0.0), F::new(19.875), 40, 0, &[0;12], form,
+        0, 0, 1, 44, &slots, &ALL, &NONE).unwrap();
+    assert_eq!((b.steps[0].intended, b.steps[0].action, b.steps[0].healed), (36, 3, 0));
+    for bad in [attributes::Stats { luck:1, ..s }, attributes::Stats { strength:u32::MAX, ..s }] {
+        assert!(hunt(&bad, 1, 100, 100, 40, 0, &[0;12], form, 0, 0, 1, 44,
+            &slots, &ALL, &NONE).is_err());
+        assert!(ambush(&bad, 1, F::new(0.0), F::new(0.0), 40, 0, &[0;12], form,
+            0, 0, 1, 44, &slots, &ALL, &NONE).is_err());
+    }
+}
+
+#[test]
+fn rewarded_light_template_matches_direct_and_automatic_fights() {
+    let form = styles::Form { ranged:40, magic:40, broken:0 };
+    let levels = styles::levels(20, form);
+    for s in [
+        attributes::Stats { vitality:0, evasion:160, ..attributes::starter() },
+        attributes::Stats { vitality:10, strength:5, dexterity:25, intelligence:10, luck:5, evasion:105 },
+    ] {
+        let hp = outfit::rewarded_maximum(&s, 0, &[0;12]);
+        let player = || styles::rewarded(&s, hp, 20, 0, &[0;12], form, false).unwrap();
+        let direct = frontier::rewarded(player(), 1, 0, 100, 50, levels, 1, 2090).unwrap();
+        let b = hunt(&s, hp, 100, 50, 20, 0, &[0;12], form, 1, 0, 1, 2090,
+            &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+        assert_eq!(b.fight, direct);
+        let (st, mp) = (F::new(9.875), F::new(0.25));
+        let (elite, x, y) = frontier::rewarded_ambush(player(), 1, 0, 1, st, mp, levels, 2090).unwrap();
+        let (battle, a, b) = ambush(&s, hp, st, mp, 20, 0, &[0;12], form, 1, 0, 1, 2090,
+            &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+        assert_eq!(battle.steps[0].action, 3);
+        assert_eq!(battle.fight, elite);
+        assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()));
+    }
+}

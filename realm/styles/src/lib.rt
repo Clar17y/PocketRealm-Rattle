@@ -114,8 +114,26 @@ pub fn prepare(
     s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
     worn: &[u32;12], form: Form, room: bool,
 ) -> Result<damage::Player, &'static str> {
+    prepare_with(s, hp, melee, mask, worn, form, room, 0)
+}
+
+/// The caller has checked the character's earned points at departure.
+#[total]
+pub fn rewarded(
+    s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
+    worn: &[u32;12], form: Form, room: bool,
+) -> Result<damage::Player, &'static str> {
+    prepare_with(s, hp, melee, mask, worn, form, room, 56)
+}
+
+#[total]
+fn prepare_with(
+    s: &attributes::Stats, hp: u32, melee: u32, mask: u32,
+    worn: &[u32;12], form: Form, room: bool, allowance: u32,
+) -> Result<damage::Player, &'static str> {
     let (style, g) = selection(melee, form, mask, worn, room)?;
-    if !attributes::valid_build(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
+    if !attributes::extended(s, true, allowance) || melee > 100
+        || form.ranged > 100 || form.magic > 100 || style > 2 {
         return Err("invalid combat stats");
     }
     // Six legendary armor pieces can add a fourth defense roll.

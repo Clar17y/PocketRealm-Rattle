@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Stats, allocate, combat, grant, maximum, starter, valid, valid_build};
+use super::{Stats, allocate, allocated, combat, extended, grant, maximum, rewarded, starter, valid, valid_build};
 
 #[test]
 fn five_free_points_and_all_later_awards_can_go_to_any_one_stat() {
@@ -142,4 +142,77 @@ fn mixed_melee_separates_dodge_and_evasion() {
             }
         }
     }
+}
+
+#[test]
+fn confirmed_credit_limits_each_attribute_and_the_unspent_balance() {
+    let empty = Stats { vitality: 0, ..starter() };
+    for earned in [0, 1, 55, 56] {
+        let limit = 104 + earned;
+        for attr in 0..6 {
+            let (full, left) = rewarded(&empty, limit, attr, limit, true, earned).unwrap();
+            let mut expected = [0; 6];
+            expected[attr as usize] = limit;
+            assert_eq!([full.vitality, full.strength, full.dexterity, full.intelligence,
+                        full.luck, full.evasion], expected);
+            assert_eq!(left, 0);
+            assert!(extended(&full, true, earned));
+            assert_eq!(extended(&full, false, earned), attr == 0);
+            assert_eq!(valid_build(&full), earned == 0);
+            assert_eq!(rewarded(&full, 1, attr, 1, true, earned), Err("INVALID_STATE"));
+            assert_eq!(rewarded(&empty, limit + 1, attr, 1, true, earned), Err("INVALID_STATE"));
+            if earned > 0 {
+                assert!(!extended(&full, true, earned - 1));
+                assert_eq!(allocate(&empty, limit, attr, 1), Err("INVALID_STATE"));
+            }
+        }
+    }
+}
+
+#[test]
+fn mixed_legacy_spending_conserves_the_claimed_budget() {
+    let mut s = Stats { vitality: 5, strength: 20, dexterity: 20, intelligence: 20, luck: 20, evasion: 19 };
+    assert!(valid(&s));
+    assert_eq!(grant(&s, 1, 0, 1), Err("INVALID_STATE"));
+    assert_eq!(rewarded(&s, 56, 0, 1, false, 55), Err("INVALID_STATE"));
+    let mut balance = 56;
+    for (attr, quantity) in [1, 3, 6, 10, 15, 21].into_iter().enumerate() {
+        let (next, left) = rewarded(&s, balance, attr as u32, quantity, false, 56).unwrap();
+        assert_eq!(left + quantity, balance);
+        assert_eq!(allocated(&next) + left as u64, 160);
+        assert!(extended(&next, false, 56));
+        assert!(!valid(&next));
+        assert_eq!(maximum(&next, 15), 0);
+        assert!(combat(&next, 1, 1, 0).is_err());
+        s = next;
+        balance = left;
+    }
+    assert_eq!(s, Stats { vitality: 6, strength: 23, dexterity: 26, intelligence: 30, luck: 35, evasion: 40 });
+    assert_eq!(balance, 0);
+    assert!(!extended(&Stats { luck: 36, ..s }, false, 56));
+    assert_eq!(rewarded(&s, 0, 5, 1, false, 56), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+}
+
+#[test]
+fn credit_never_creates_balance_or_bypasses_state_checks() {
+    let s = starter();
+    for earned in [57, u32::MAX] {
+        assert!(!extended(&s, true, earned));
+        assert_eq!(rewarded(&s, 0, 6, 0, true, earned), Err("INVALID_POINTS"));
+        assert_eq!(rewarded(&s, 0, 6, 1, true, earned), Err("INVALID_ATTRIBUTE"));
+        assert_eq!(rewarded(&s, 0, 0, 1, true, earned), Err("INVALID_STATE"));
+        assert_eq!(rewarded(&s, 1, 0, 1, false, earned), Err("INVALID_STATE"));
+    }
+    for named in [false, true] {
+        assert_eq!(rewarded(&s, 0, 1, 1, named, 56), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+        assert_eq!(rewarded(&s, 1, 1, u32::MAX, named, 56), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+        assert_eq!(rewarded(&s, u32::MAX, 1, 1, named, 56), Err("INVALID_STATE"));
+        let bad = Stats { strength: u32::MAX, evasion: u32::MAX, ..s };
+        assert!(!extended(&bad, named, 56));
+        assert_eq!(rewarded(&bad, 1, 1, 1, named, 56), Err("INVALID_STATE"));
+    }
+    let low = Stats { vitality: 4, ..s };
+    assert!(!extended(&low, false, 56));
+    assert_eq!(rewarded(&low, 1, 0, 1, false, 56), Err("INVALID_STATE"));
+    assert_eq!(rewarded(&low, 1, 0, 1, true, 56), Ok((s, 0)));
 }

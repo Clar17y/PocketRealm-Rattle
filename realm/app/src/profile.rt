@@ -128,7 +128,8 @@ fn read_stats(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<St
         vitality:field(fields)?, strength:field(fields)?, dexterity:field(fields)?,
         intelligence:field(fields)?, luck:field(fields)?, evasion:field(fields)?,
     };
-    let valid = if named { attributes::valid_build(&s) } else { attributes::valid(&s) };
+    // Check the actual funding and claim dates after assembling the game.
+    let valid = attributes::extended(&s, named, 56);
     if !valid || s == crate::origin::initial_stats(named) { return Err(BAD_SAVE); }
     Ok(s)
 }
@@ -217,6 +218,12 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
                 known &= g.ruins.as_ref().ok_or(BAD_SAVE)?.last.known;
             }
         }
+    }
+    let named = g.origin.is_some();
+    let earned = g.paid.through(b.at);
+    if !attributes::extended(&b.stats, named, earned) { return Err(BAD_SAVE); }
+    if named && attributes::allocated(&b.stats) > rewards::entitled(field::level(xp), earned) as u64 {
+        return Err(BAD_SAVE);
     }
     if b.mask != 0 { crate::world_store::snapshot(g, b.at, b.level, b.mask)?; }
     let room = index == ROOM || index == WORLD_ROOM;
@@ -336,10 +343,12 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
-    if g.origin.is_none() && g.stats != attributes::starter() {
-        let mut total = g.field.attributes as u64;
-        for n in values(g.stats) { total += n as u64; }
-        if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
+    // A starter without a PR11 record can still have an invalid unspent balance.
+    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some(), g.hero.earned) {
+        return Err(BAD_SAVE);
+    }
+    if g.version == 0 && (g.stats != attributes::starter() || g.hero.earned != 0) {
+        return Err(BAD_SAVE);
     }
     if g.practice.is_some() {
         if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any()) { return Err(BAD_SAVE); }

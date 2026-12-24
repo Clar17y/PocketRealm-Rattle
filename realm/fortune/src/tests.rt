@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{fp, rarity, tier, weights};
+use super::{fp, rarity, rewarded, tier, weights};
 
 #[test]
 fn weights_stay_in_range_and_preserve_separate_rounding() {
@@ -47,5 +47,32 @@ fn adjacent_words_and_invalid_budget() {
     for luck in [105, u32::MAX] {
         assert_eq!(rarity(luck, 0), 0);
         assert_eq!(rarity(luck, u32::MAX), 0);
+    }
+}
+
+#[test]
+fn rewarded_cutoffs_follow_the_pinned_cache_service() {
+    // First word of each higher tier from rollRarityWithLuck at 49b2bb4.
+    for (luck, cuts) in [
+        (0, [2_126_221_434, 3_401_954_294, 4_039_820_724, 4_252_442_868]),
+        (89, [233_884_358, 2_077_318_341, 3_472_119_602, 4_252_442_868]),
+        (90, [212_622_144, 2_062_434_791, 3_465_740_937, 4_252_442_868]),
+        (104, [198_841_079, 2_012_271_715, 3_435_973_837, 4_255_199_081]),
+        (105, [197_924_761, 2_008_936_316, 3_433_994_590, 4_255_382_344]),
+        (159, [158_485_879, 1_865_378_786, 3_348_806_604, 4_263_270_121]),
+        (160, [157_903_210, 1_863_257_872, 3_347_548_040, 4_263_386_655]),
+    ] {
+        assert_eq!(rewarded(luck, 0), 1);
+        for (i, word) in cuts.into_iter().enumerate() {
+            for (w, rank) in [(word - 1, i as u32 + 1), (word, i as u32 + 2)] {
+                assert_eq!(rewarded(luck, w), rank);
+                assert_eq!(rarity(luck, w), if luck <= 104 { rank } else { 0 });
+            }
+        }
+        assert_eq!(rewarded(luck, u32::MAX), 5);
+    }
+    for luck in [161, u32::MAX] {
+        assert_eq!(rewarded(luck, 0), 0);
+        assert_eq!(rewarded(luck, u32::MAX), 0);
     }
 }

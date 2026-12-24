@@ -380,7 +380,7 @@ fn route(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
         || t.revealed & !known != 0 || t.before > atlas::turns_to_explore(t.from)
         || t.spent > t.offered || (t.offered != 0 && t.spent == 0)
         || t.mask > 15 || t.level == 0 || t.level > 100 || t.start_hp == 0
-        || t.start_hp > outfit::expanded_maximum(&t.stats, t.mask, &t.worn) { return Err(BAD_SAVE); }
+        || t.start_hp > outfit::rewarded_maximum(&t.stats, t.mask, &t.worn) { return Err(BAD_SAVE); }
     if travel {
         let safe = atlas::town(t.from);
         let fare = atlas::cost(if safe { t.to } else { t.from });
@@ -488,7 +488,7 @@ fn report(w: &World, t: &Trip, travel: bool, custom: bool) -> Outcome<()> {
                     if left == 0 || (!custom && left > hp) { return Err(BAD_SAVE); }
                     rewards.win(m, prefix, elite)?;
                 } else {
-                    let max = outfit::expanded_maximum(&t.stats, t.mask, &t.worn);
+                    let max = outfit::rewarded_maximum(&t.stats, t.mask, &t.worn);
                     let (remaining, rate) = match result {
                         2 if atlas::town(t.end) => (0, 30),
                         3 if t.end == t.from => (1, 15),

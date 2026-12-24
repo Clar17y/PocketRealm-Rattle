@@ -1,0 +1,174 @@
+//! Point awards have their own chronological record. PR24 owns the claim
+//! bit and unlock time. Neither the stored player nor an HTTP form supplies
+//! an independent entitlement total.
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use std::fmt::Write;
+
+#[derive(Clone)]
+struct Payment {
+    id: u32,
+    rev: u32,
+    at: u64,
+    points: u32,
+}
+
+#[derive(Clone)]
+pub struct Paid {
+    rows: Vec<Payment>,
+}
+
+impl Paid {
+    pub fn new() -> Self { Self { rows:Vec::new() } }
+
+    pub fn credit(&mut self, id: u32, rev: u32, at: u64, points: u32) {
+        self.rows.push(Payment { id, rev, at, points });
+    }
+
+    pub fn through(&self, at: u64) -> u32 {
+        self.rows.iter().take_while(|p| p.at <= at).map(|p| p.points).sum()
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if self.rows.is_empty() { return; }
+        let _ = write!(text, "PR25 {} ", self.rows.len());
+        for p in &self.rows { let _ = write!(text, "{} {} {} ", p.id, p.rev, p.at); }
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut entry = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let count = entry()?;
+        if !(1..=32).contains(&count) { return Err(BAD_SAVE); }
+        let mut out = Self::new();
+        let mut seen = [false; badges::COUNT as usize];
+        let mut prior = (0, 0);
+        for _ in 0..count {
+            let id = as_u32(entry()?)?;
+            let rev = as_u32(entry()?)?;
+            let at = entry()?;
+            let d = badges::definition(id).ok_or(BAD_SAVE)?;
+            if d.points == 0 || seen[id as usize] || rev <= prior.0 || at < prior.1 { return Err(BAD_SAVE); }
+            seen[id as usize] = true;
+            out.credit(id, rev, at, d.points);
+            prior = (rev, at);
+        }
+        Ok(out)
+    }
+
+    pub fn validate(&self, g: &Game, first: u32, updated: u64, book: &badges::Book) -> Outcome<()> {
+        let mut required = 0;
+        for (i, &claimed) in book.claimed.iter().enumerate() {
+            if claimed && badges::definition(i as u32).ok_or(BAD_SAVE)?.points != 0 { required += 1; }
+        }
+        if required != self.rows.len() || g.hero.earned != self.through(updated) { return Err(BAD_SAVE); }
+        for p in &self.rows {
+            let i = p.id as usize;
+            if !book.claimed[i] || book.at[i] == 0 || book.at[i] > p.at || p.at > updated
+                || p.rev > g.version || p.rev as u64 <= first as u64 + 1 {
+                return Err(BAD_SAVE);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::{Action, Game, Receipt};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn trained() -> Game {
+        let mut g = Game::create(NOW, "Journey_01").unwrap();
+        g.badges = Some(crate::honors::Record::new(&g, NOW));
+        // A supplied level-100 player. Later operations are ordinary game actions.
+        g.version = 140;
+        g.field.character_xp = 1_000_000;
+        g.field.attributes = 104;
+        let values = crate::badge_events::project(&g, &g.badges.as_ref().unwrap().counters);
+        let b = &mut g.badges.as_mut().unwrap().book;
+        assert_eq!(badges::check(b, &values, 1 << 7, NOW), vec![31,32,33]);
+        Game::decode(&g.encode(), NOW).unwrap()
+    }
+
+    fn change(g: &Game, action: Action, at: u64) -> Game {
+        let next = g.change(g.version, action, at).unwrap().0;
+        let raw = next.encode();
+        let restored = Game::decode(&raw, at).unwrap();
+        assert_eq!(restored.encode(), raw);
+        restored
+    }
+
+    #[test]
+    fn a_claim_changes_only_the_unspent_allowance_before_allocation() {
+        let g = trained();
+        assert!(g.change(g.version, Action::Allocate(0,105), NOW).is_err());
+        let (paid, receipt) = g.change(g.version, Action::Reward(32), NOW + 1).unwrap();
+        assert!(matches!(receipt, Receipt::Achievement(Action::Reward(32), 1)));
+        assert_eq!(paid.field.attributes, 105);
+        assert_eq!(paid.hero, camp::Player { earned:1, ..g.hero });
+        assert_eq!(paid.stats, g.stats);
+        let sheet = crate::page::render(&paid, "/character", NOW+1, None).unwrap();
+        assert_eq!(sheet.matches(r#"<option value="105">"#).count(), 6);
+        assert!(sheet.contains("1 point earned in total"));
+        assert!(matches!(paid.change(g.version, Action::Reward(32), NOW+1), Err("STALE_FORM")));
+        assert!(matches!(paid.change(paid.version, Action::Reward(32), NOW+1), Err("ALREADY_CLAIMED")));
+        for attr in 0..6 {
+            let grown = change(&paid, Action::Allocate(attr, 105), NOW + 2);
+            assert_eq!(grown.field.attributes, 0);
+            assert_eq!(attributes::allocated(&grown.stats), 105);
+            assert_eq!(grown.hero.hp_at, g.hero.hp_at);
+            if attr == 0 { assert_eq!(grown.view(NOW+2).unwrap().max_hp, 629); }
+            let hunted = change(&grown, Action::Fight(1), NOW+3);
+            let another = change(&hunted, Action::Reward(33), NOW+4);
+            assert_eq!((another.field.attributes, another.hero.earned), (3,4));
+            let latest = change(&another, Action::Allocate(attr, 3), NOW+5);
+            assert_eq!(attributes::allocated(&latest.stats), 108);
+            assert_eq!(latest.hunt.as_ref().unwrap().last.stats, grown.stats);
+        }
+    }
+
+    #[test]
+    fn the_unspent_budget_applies_before_the_first_allocation_or_payment() {
+        let mut g = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        // Upgrade through the public action path, then exercise the same
+        // level and balance with and without a tracking record.
+        g = change(&g, Action::Track, NOW);
+        g.badges = None;
+        g.version = 140;
+        g.field.character_xp = 1_000_000;
+        g.field.attributes = 99;
+        for tracked in [false, true] {
+            if tracked { g.badges = Some(crate::honors::Record::new(&g, NOW)); }
+            assert!(Game::decode(&g.encode(), NOW).is_ok());
+            let sheet = crate::page::render(&g, "/character", NOW, None).unwrap();
+            assert_eq!(sheet.matches(r#"<option value="99">"#).count(), 6);
+            for extra in [100, 104, 160, u32::MAX] {
+                let mut bad = g.clone();
+                bad.field.attributes = extra;
+                assert!(Game::decode(&bad.encode(), NOW).is_err());
+                assert!(crate::page::render(&bad, "/character", NOW, None).is_err());
+            }
+        }
+        let mut paid = change(&trained(), Action::Reward(32), NOW+1);
+        for invalid in [104, 106] {
+            paid.field.attributes = invalid;
+            assert!(Game::decode(&paid.encode(), NOW+1).is_err());
+        }
+    }
+
+    #[test]
+    fn the_payment_and_departure_have_separate_clocks() {
+        let g = trained();
+        let paid = change(&g, Action::Reward(32), NOW+1);
+        let grown = change(&paid, Action::Allocate(0,105), NOW+2);
+        let shot = change(&grown, Action::Fight(1), NOW+3);
+        let mut updated = change(&shot, Action::Title(32), NOW+4);
+        let saved = updated.encode();
+        assert!(Game::decode(&saved, NOW+4).is_ok());
+        updated.paid.rows[0].at = NOW+4;
+        assert!(Game::decode(&updated.encode(), NOW+4).is_err());
+        updated.paid.rows[0].at = NOW+1;
+        updated.paid.rows.clear();
+        assert!(Game::decode(&updated.encode(), NOW+4).is_err());
+    }
+}

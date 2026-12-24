@@ -501,7 +501,7 @@ fn melee(
 ) -> Result<(Fight, F, F), &'static str> {
     if hero.skill != 0 { return Err("invalid combat stats"); }
     let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
-    resolve(hero, species, prefix, elite, stamina, mana, levels, enemy, seed)
+    resolve(hero, species, prefix, elite, stamina, mana, levels, enemy, seed, 99)
 }
 
 /// Hunt with the caller's weapon-scaled Light Attack and optional returning enemy.
@@ -509,7 +509,7 @@ pub fn styled(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
     enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 652)?;
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 652, 99)?;
     Ok(fight)
 }
 
@@ -518,7 +518,16 @@ pub fn crafted(
     p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
     enemy: u32, seed: u32,
 ) -> Result<Fight, &'static str> {
-    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 748)?;
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 748, 99)?;
+    Ok(fight)
+}
+
+/// Hunt with a validated achievement-funded snapshot, preserving enemy injuries.
+pub fn rewarded(
+    p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, levels: Levels,
+    enemy: u32, seed: u32,
+) -> Result<Fight, &'static str> {
+    let (fight, _, _) = prepared(p, mob, prefix, 0, fp(stamina), fp(mana), levels, enemy, seed, 1028, 160)?;
     Ok(fight)
 }
 
@@ -527,7 +536,7 @@ pub fn styled_ambush(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 652)
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 652, 99)
 }
 
 /// Fresh encounter with crafted gear and the exact pools from the previous fight.
@@ -535,21 +544,29 @@ pub fn crafted_ambush(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
     levels: Levels, seed: u32,
 ) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
-    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 748)
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 748, 99)
+}
+
+/// Carry exact pools to a fresh encounter with the wider prepared profile.
+pub fn rewarded_ambush(
+    p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    levels: Levels, seed: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    prepared(p, mob, prefix, elite, stamina, mana, levels, 0, seed, 1028, 160)
 }
 
 fn prepared(
     p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: F, mana: F,
-    levels: Levels, enemy: u32, seed: u32, cap_limit: u32,
+    levels: Levels, enemy: u32, seed: u32, cap_limit: u32, evasion_limit: u32,
 ) -> Result<(Fight, F, F), &'static str> {
     let species = encounter(mob, prefix, elite)?;
     if p.cap > cap_limit { return Err("invalid combat stats"); }
-    resolve(p, species, prefix, elite, stamina, mana, levels, enemy, seed)
+    resolve(p, species, prefix, elite, stamina, mana, levels, enemy, seed, evasion_limit)
 }
 
 fn resolve(
     hero: damage::Player, species: roster::Mob, prefix: u32, elite: u32, stamina: F, mana: F,
-    levels: Levels, enemy: u32, seed: u32,
+    levels: Levels, enemy: u32, seed: u32, evasion_limit: u32,
 ) -> Result<(Fight, F, F), &'static str> {
     let mob = species.id;
     let hp = hero.hp;
@@ -557,7 +574,9 @@ fn resolve(
     if hp == 0 || hp > hero.cap || hero.skill > 2 || hero.magical != magical || hero.low > hero.high {
         return Err("invalid combat stats");
     }
-    if hero.evasion > 99 || hero.dodge > u32::MAX - hero.evasion { return Err("invalid combat stats"); }
+    if hero.evasion > evasion_limit || hero.dodge > u32::MAX - hero.evasion {
+        return Err("invalid combat stats");
+    }
     // Persisted HP may come from another prefix or an elite. The largest
     // world template has 140 HP before the 2x prefix and 1.6x promotion.
     let limit = if mob <= 10 { 160 } else { 448 };
