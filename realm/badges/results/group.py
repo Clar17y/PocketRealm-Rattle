@@ -7,6 +7,7 @@ are reported. Invitations, cookies and form tokens stay in memory.
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -36,27 +37,34 @@ def journey(data):
 
 
 def tracked(client, state, data):
-    client.rev = state.rev
     page = client.page(client.request(solo.PAGE))
     solo.cards(page.html, state.view, data["catalogue"])
     for category in {d["category"] for d in data["catalogue"]}:
         path = f"{solo.PAGE}/{category}"
         require(client.base+path in page.links, "scoped category")
         solo.cards(client.page(client.request(path)).html, state.view, data["catalogue"], category)
-    return page
+
+
+def offers(client):
+    page = client.page(client.request(solo.PAGE))
+    return [path for path, _ in page.forms].count(client.base+solo.START)
+
+
+def notices(client, html):
+    found = re.findall(r'<div [^>]*role="status"[^>]*>(.*?)</div>', html, re.S)
+    return re.findall(rf'<a href="{re.escape(client.base+solo.PAGE)}">([^<]+)</a>', "".join(found))
 
 
 def run(binary, assets):
     app = binary, assets
     data = solo.reference(ROOT / "game")
     g = journey(data)
-    offer = lambda page, client: [path for path, _ in page.forms].count(client.base+solo.START)
     with fixture() as save:
         own = party.member(save, A)
         with party.server(app, save) as server:
             a, b = server.login(A), server.login(B)
             party.records(save, party.world())
-            require(offer(a.page(a.request(solo.PAGE)), a) == 1, "tracking starts off")
+            require(offers(a) == offers(b) == 1, "tracking starts off")
             for step in g.steps:
                 if step.before.view:
                     tracked(a, step.before, data)
@@ -66,14 +74,14 @@ def run(binary, assets):
                 with party.guard(save, own, step.after.raw):
                     reply = a.request(step.path, fields)
                 a.rev = step.after.rev
-                html = a.page(reply).html
-                fresh = [i for i in step.after.view["owned"] if not step.before.view or i not in step.before.view["owned"]]
-                require(all(data["catalogue"][i]["title"] in html for i in fresh), "unlock notice")
+                old = step.before.view["owned"] if step.before.view else ()
+                fresh = [data["catalogue"][i]["title"] for i in step.after.view["owned"] if i not in old]
+                require(notices(a, a.page(reply).html) == fresh, "unlock notice")
                 with party.guard(save):
                     party.expect(a.request(step.path, fields), 409, "STALE_FORM")
             with party.guard(save):
                 tracked(a, g.state, data)
-                require(offer(b.page(b.request(solo.PAGE)), b) == 1, "the other member is untracked")
+                require(offers(b) == 1, "the other member is untracked")
         with party.guard(save), party.server(app, save, ("party",)) as server:
             tracked(server.login(A, g.state.rev), g.state, data)
     return dict(binary_sha256=sha256(binary.read_bytes()).hexdigest(), members=len(party.NAMES),
