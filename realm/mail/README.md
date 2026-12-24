@@ -10,7 +10,7 @@ Join the same private game in separate browser profiles. The recipient must alre
 4. In the other profile, open **Mail** and choose **Open**. Reading a new letter changes the unread badge. **Reply** starts a separate paid letter.
 5. **Delete** asks for confirmation. The other player keeps their copy. The oldest visible copies fall out of each folder independently once Inbox exceeds 100 letters or Sent exceeds 50.
 
-The count beside Mail is the number of unread incoming messages. The tabs show total visible messages. Each page holds twenty letters. Former friends can still read earlier mail. A new send or reply requires a current friendship.
+The count beside Mail is the number of unread incoming messages. The tabs show total visible messages. Each page holds twenty letters. Former friends can still read earlier mail. A new send or reply requires a current friendship. If you go back to an old copy of a folder and open the same letter again, the game says that the page is out of date. Choose **Mail** to load the folder again.
 
 A refused letter costs nothing, but the game doesn't keep its text. Copy a long one before you send it. The game refuses a letter that is blank or too long. It also refuses one if you have too little gold, if the friendship has ended or if you sent another letter after opening the page.
 
@@ -18,7 +18,9 @@ A refused letter costs nothing, but the game doesn't keep its text. Copy a long 
 
 Use the same trusted local operator and Linux directory as the [private group](../friends/README.md). The operator can inspect the files. Do not put passwords, real contact details or other sensitive information in the game. There is no external delivery, attachment handling or public account service.
 
-After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. A sender gets a `PR27` marker in their character save. A restart can finish an interrupted decision. Never remove a pending mailbox to work around a startup refusal. If the browser loses a reply, reopen the folder and check Sent before composing another letter.
+The whole group shares one count of letter numbers. It rises whenever anyone sends a letter, opens one for the first time or deletes one. A gap between the numbers of two of your letters shows how often that happened in between. In a small group it can tell you that a friend opened your letter.
+
+After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. A sender gets a `PR27` marker in their character save. A restart can finish an interrupted decision. Never remove a pending mailbox to work around a startup refusal. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
 
 ## Reproduce the study
 
