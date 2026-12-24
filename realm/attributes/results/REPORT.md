@@ -60,7 +60,7 @@ A more serious regression appeared in the earlier Forest Edge restart suite. Aft
 
 All 268 native tests in 29 targets passed, including 40 application tests. The full verification script took 1,329.65 seconds and rejected all 114 deliberate faults. That run used the build before the Vitality explanation changed. After changing the text we rebuilt, ran the native tests, repeated all six comparisons and all 20 earlier campaign suites, and timed the resulting executable. The final build and test command took 85.72 seconds with a peak of 3,382,108 KiB. The executable was 1,289,736 bytes. The build used cached actions. The [build record](build.json) identifies both binaries.
 
-Separate workers prepared the screen, service projection, historical cases, timing workload and reader. The native game uses one set of enemy promotion calculations and one shared update for post-battle pools. Integrating those changes required no human correction. Command wall time is different from total authoring effort or the cost of verification alone.
+Separate workers prepared the screen, service projection, historical cases, timing workload and reader. The three combat modules now share the rounding step for promoted enemy stats. Room fights and wider-zone battles also share the function that writes HP, stamina, mana and their timestamps. Forest Edge hunts and journeys still update those fields directly. Integrating those changes required no human correction. Command wall time is different from total authoring effort or the cost of verification alone.
 
 ## Local HTTP timing
 
