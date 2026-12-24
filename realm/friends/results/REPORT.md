@@ -39,10 +39,10 @@ We made two further checks by hand. They have no script or record in this reposi
 
 An independent review of this release raised four limits. None of them is repaired here.
 
-* **Other local servers can take a session.** A browser sends a cookie to every port on the same address. If a player opens another program's page on `127.0.0.1` in the same browser profile, that program can receive the cookie and play as them. The isolation above assumes that no hostile program serves pages on this computer.
+* **Another member's local server can take a session.** Browsers do not separate cookies by port. They send the game's cookie to any port on `127.0.0.1` when the address starts with the game's own path, and every member knows that path. If a player opens a page that another member serves on this computer, in the same browser profile, that member can receive the cookie and play as them. The isolation above assumes that nobody does this.
 * **One slow connection holds up everyone.** The server answers one request at a time. Each read has a three-second limit, but the whole request has none.
-* **The very first write cannot be resumed.** If the process dies before its first file is in place, the next start refuses the directory. Nobody has played in it by then. The later steps of creating a world can be resumed.
-* **Two errors link to the solo character list.** It refuses a party member. Their session stays valid and the menu on the same page still works.
+* **The very first write cannot be resumed.** If the process dies before its first file is in place, the next start may refuse the directory. Nobody has played in it by then. The later steps of creating a world can be resumed.
+* **Two errors link to the solo character list.** It refuses a party member, but their session stays valid. After a form for another character, the menu on the same page still works. If the character's own file cannot be opened, only **Friends** and **Sign out** work until the host repairs it.
 
 Session expiry has a unit test but no HTTP test. We did not provoke a failed directory write in the private game. Our search treats an underscore as an ordinary character. We did not run the original database query, which might treat it differently.
 
@@ -79,8 +79,8 @@ The median acceptance took 3.2548 ms and 3.2302 ms. Reading the list took 0.2964
 
 ## Checking the merged release
 
-The measured game predates one repair in the Token shop release. After a protected Forge failure, that [corrected receipt](../../tokens/results/REPORT.md#checking-the-release-after-review) opens the exact copy the player selected. Merging it changed one program input here, `realm/app/src/forge_page.rt`. We built the merged game in a separate directory and kept the measured program and its timings as they were.
+The measured game predates one repair in the Token shop release. After a protected Forge failure, that [corrected receipt](../../tokens/results/REPORT.md#checking-the-release-after-review) opens the exact copy the player selected. Merging it changed one program input here, `realm/app/src/forge_page.rt`. We built the [merged game](https://github.com/Clar17y/PocketRealm-Rattle/tree/f6aa208384ab7ae61bbda25ad50fd81373fdf564) in a separate directory and kept the measured program and its timings as they were.
 
 The rebuild took 409.91 seconds and reached 6,212,532 KiB. It reused cached results for 489 of its 512 steps. All 196 application tests passed, and the program matched its verification output with no outstanding axiom file. The packaged game then repeated all 39 campaign comparisons, including the three private clients. Each output matched its recorded file byte for byte. The [receipt cases](../../tokens/results/protected.py) opened the exact copy, and the [inventory check](../../forge/results/inventory.py) still showed 4, 3, 2 and 0 pairs.
 
-The [release record](release.json) lists the changed file, the rebuilt program and every digest. We did not repeat the full verification or the timings. Those sections describe the program at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/642e3ed4ab93b85f2614d73d151ff648b07e7a2b).
+The [release record](release.json) lists the changed file, the rebuilt program and every digest. The [checker](check.py) compares it with this report and the recorded campaigns. The program is not in this repository, so its own digest is recorded rather than checked. We did not repeat the full verification or the timings. Those sections describe the program at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/642e3ed4ab93b85f2614d73d151ff648b07e7a2b).

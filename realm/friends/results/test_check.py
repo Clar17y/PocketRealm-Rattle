@@ -1,12 +1,14 @@
 """Keep social operations and private campaign results tied to their programs."""
 from copy import deepcopy
 from hashlib import sha256
+import json
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from realm.field.results.check import read
 from realm.friends.results import check
 
 
@@ -51,23 +53,41 @@ class Friends(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 check.evidence(key, data)
 
-    def test_release_is_not_the_measured_program(self):
-        build, record = check.read("build", check.HERE), check.read("release", check.HERE)
+    def test_release_record(self):
+        build, record = read("build", check.HERE), read("release", check.HERE)
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
-        check.release.verify(record, build, report)
+        replays = record["replay_sha256"]
         name, = record["changed_source_sha256"]
+        older = sha256((check.REALM / "arrival/results/arrival_compare.json").read_bytes()).hexdigest()
+
+        def verify(change, pin=None):
+            raw = json.dumps(dict(record, **change)).encode()
+            check.release.verify(raw, pin or sha256(raw).hexdigest(), build, report)
+
+        verify({})
+        # Nothing else in the repository contradicts these edits. Only the pin does.
+        for change in (dict(binary_sha256="b"*64), dict(changed_source_sha256={name: "a"*64}),
+                       dict(replay_sha256=dict(replays, arrival_compare=older))):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "release record"):
+                verify(change, check.RELEASE)
         for change, label in [
-            (dict(binary_sha256=build["binary_sha256"]), "release program"),
+            (dict(binary_sha256=build["binary_sha256"]), "measured program"),
             (dict(measured_binary_sha256=record["binary_sha256"]), "measured program"),
             (dict(changed_source_sha256={}), "changed inputs"),
             (dict(changed_source_sha256={"other.rt": "a"*64}), "changed inputs"),
             (dict(changed_source_sha256={name: build["source_sha256"][name]}), "changed inputs"),
             (dict(replay_sha256={"friend_restart": "a"*64}), "friend_restart"),
+            (dict(replay_sha256=dict(list(replays.items())[:9])), "lacks 9 campaign"),
             (dict(protected_after=[]), "protected_after"),
-            (dict(app_tests=195), "report lacks 195"),
+            (dict(wall_s=9.91), "lacks 9.91"),
+            (dict(peak_kib=212532), "lacks 212,532"),
+            (dict(cached_steps=89), "lacks 89"),
+            (dict(app_tests=96), "lacks 96"),
+            (dict(measured_revision=""), "lacks /tree/"),
+            (dict(release_revision="b"*40), "lacks /tree/b"),
         ]:
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
-                check.release.verify(dict(record, **change), build, report)
+                verify(change)
 
     def test_table(self):
         lines = check.coverage_table()
