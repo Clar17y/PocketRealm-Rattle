@@ -106,7 +106,7 @@ def coverage_table():
         f"{restart['damaged']} damaged states, "
         f"{restart['recoveries']} recoveries and {restart['conflicts']} conflicts |",
         f"| [HTTP stress](mail_stress.json) | {stress['pages']} pages, {stress['refused']} refusals, "
-        f"{stress['sends']} sends and {stress['corruptions']} corruption checks |",
+        f"{stress['sends']} sends and {stress['corruptions']} checks of the driver's own comparison |",
         f"| [Visibility at revision {stress['revision']}](mail_stress.json) | {stress['retained']} letters, "
         f"{stress['inbox']} Inbox copies, {stress['sent']} Sent copies and {stress['unread']} unread |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, "

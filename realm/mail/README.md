@@ -18,13 +18,13 @@ A refused letter costs nothing, but the game doesn't keep its text. Copy a long 
 
 Use the same trusted local operator and Linux directory as the [private group](../friends/README.md). The operator can inspect the files. Do not put passwords, real contact details or other sensitive information in the game. There is no external delivery, attachment handling or public account service.
 
-Every letter has a number, which you can see in the address when you reply to it. The whole group shares one count for these numbers. The count rises whenever anyone sends a letter, opens one for the first time or deletes one, so the difference between two numbers shows how much happened in between. In a small group it can tell you that a friend opened your letter.
+Every letter has a number, which you can see in the address when you reply to it. The whole group shares one count for these numbers. The count rises whenever anyone sends a letter, opens one for the first time or deletes one, so the difference between two numbers shows how much happened in between. In a small group it can tell you that a friend opened or deleted your letter.
 
-After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. Older versions of the game can't open a character who has sent a letter. A restart can finish an interrupted send. Never remove `mail.save` to get past a refusal at startup. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
+After the first send, back up the entire stopped party directory, including `mail.save`, `realm.save` and every member file. Older versions of the game can't open a character who has sent a letter. A restart can finish an interrupted send. If the game stopped during a send, start that same version once more before you update. Never remove `mail.save` to get past a refusal at startup. If the browser loses a reply, reopen the folder and check Sent before composing another letter. A crash during a save can leave a temporary file with letter text in the same directory. Its name starts with `.realm.save.tmp.` and the game never reads it.
 
 ## Reproduce the study
 
-At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+At the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/d1d16ea0c55b78f375887390cfbb3c26ebf13c6d), or a later one that changes none of its inputs, check the recordings with Python 3.11 or later. Otherwise omit `--verify-sources`.
 
 ```sh
 python3 -B realm/mail/results/check.py --verify-sources
