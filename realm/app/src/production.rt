@@ -136,19 +136,34 @@ struct Proposal {
     character: u32,
 }
 
-// Both the page and the committed action use this proposal, including
-// progress limits. The caller has projected the clocks in its snapshot.
-fn proposal(g: &Game, time: u64, id: u32, quantity: u32) -> Outcome<Proposal> {
-    let view = camp::view(&g.hero, time)?;
-    let space = cargo::capacity(g, time);
+// The renderer already has both projections. Reuse them for every card
+// and batch probe. A submitted order always takes a new snapshot.
+#[derive(Clone, Copy)]
+pub struct Budget {
+    pub turns: u64,
+    time: u64,
+    free: u32,
+    overfull: bool,
+}
+
+pub fn budget(time: u64, view: &camp::View, space: &inventory::Capacity) -> Budget {
+    Budget { time, turns:view.turns, free:space.available, overfull:space.blocked != 0 }
+}
+
+fn current(g: &Game, time: u64) -> Outcome<Budget> {
+    Ok(budget(time, &camp::view(&g.hero, time)?, &cargo::capacity(g, time)))
+}
+
+fn proposal(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Proposal> {
+    let time = limit.time;
     let recipe = artisan::recipe(id);
     let mut record = recipe.map(|r| skill(g, r.skill)).unwrap_or(FRESH);
     let level = field::level(record.xp);
     let known = recipe.is_some_and(|r| learned(g, r.equipment));
-    let r = artisan::gate(world::zone(g), g.hero.recovery != 0, space.blocked != 0, id, level, known, quantity)?;
+    let r = artisan::gate(world::zone(g), g.hero.recovery != 0, limit.overfull, id, level, known, quantity)?;
     let mut rows = [EMPTY;3];
     for (i, &(key, _)) in r.inputs.iter().enumerate() { rows[i] = stack(g, key); }
-    let plan = artisan::plan(id, quantity, rows, cargo::carried(g, r.output), space.available, view.turns)?;
+    let plan = artisan::plan(id, quantity, rows, cargo::carried(g, r.output), limit.free, limit.turns)?;
     if r.equipment != 0 { return Err("EQUIPMENT_RECIPE"); }
     if record.reset_at == 0 {
         // Named skills exist from birth. Older local campaigns have no
@@ -164,12 +179,17 @@ fn proposal(g: &Game, time: u64, id: u32, quantity: u32) -> Outcome<Proposal> {
     Ok(Proposal { recipe:r, plan, field, trained, xp, character })
 }
 
+pub fn preview(g: &Game, limit: Budget, id: u32, quantity: u32) -> Outcome<Plan> {
+    Ok(proposal(g, limit, id, quantity)?.plan)
+}
+
+#[cfg(test)]
 pub fn quote(g: &Game, time: u64, id: u32, quantity: u32) -> Outcome<Plan> {
-    Ok(proposal(g, time, id, quantity)?.plan)
+    preview(g, current(g, time)?, id, quantity)
 }
 
 pub fn craft(g: &mut Game, time: u64, id: u32, quantity: u32) -> Outcome<Receipt> {
-    let q = match proposal(g, time, id, quantity) {
+    let q = match proposal(g, current(g, time)?, id, quantity) {
         Err("BACKPACK_FULL") if id < 7 => return Err("INVENTORY_FULL"),
         result => result?,
     };

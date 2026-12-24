@@ -426,7 +426,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             let room = field::MAX_STOCK - shop.stock[recipe as usize];
             let limit = (stock / 2).min(room).min((v.turns / 5) as u32);
             let max = if locked.is_empty() && limit > 0 {
-                production_page::offer(g, time, recipe, limit).unwrap_or(0)
+                production_page::offer(g, production::budget(time, v, space), recipe, limit).unwrap_or(0)
             } else { 0 };
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
 <h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack"#, art, name, material, label, amount(carried as u64));
@@ -1793,8 +1793,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
 fn potion_label(index: usize) -> String {
     match index {
         0 | 1 => goods(2 + index as u32).1.to_string(),
-        2..=8 => item_label(cargo_goods::item(69 + (index - 2) as u32)),
-        9..=13 => item_label(100_000_276 + (index - 9) as u32),
+        2..=13 => item_label(crate::direct::potion_key(index)),
         _ => String::new(),
     }
 }
@@ -3014,7 +3013,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/catalog" => catalog(&mut out, g),
         "/storage" => storage(&mut out, g, &v, time, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
-        _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time)?,
+        _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
@@ -3439,11 +3438,14 @@ mod tests {
             assert!(skills.contains(format!(r#"href="{}""#, path).as_str()));
             let page = render(&g, path, NOW, None).unwrap();
             assert!(page.contains(format!("<h1>{}</h1>", name).as_str()));
-            for id in 0..artisan::COUNT {
-                let here = artisan::recipe(id).unwrap().skill == i as u32;
-                assert_eq!(page.contains(format!(r#"id="recipe-{}""#, id).as_str()), here);
-                assert_eq!(page.contains(format!(r#"name="recipe" value="{}""#, id).as_str()), here && id < 59);
-            }
+            let ids = |prefix: &str| -> Vec<u32> {
+                page.split(prefix).skip(1).map(|s| s.split('"').next().unwrap().parse().unwrap()).collect()
+            };
+            let expected: Vec<_> = (0..artisan::COUNT)
+                .filter(|&id| artisan::recipe(id).unwrap().skill == i as u32).collect();
+            assert_eq!(ids(r#"id="recipe-"#), expected);
+            let available: Vec<_> = expected.into_iter().filter(|&id| id < artisan::STACKS).collect();
+            assert_eq!(ids(r#"name="recipe" value=""#), available);
         }
         assert!(super::recipe_path("/recipes") && !super::recipe_path("/recipes-other"));
         for path in ["/recipes/", "/recipes/00", "/recipes/9", "/recipes/1/more", "/recipes/<x>"] {
