@@ -24,6 +24,8 @@ You can keep Luck and Protection active together. Finish the charges on a scroll
 | Reroll | Lost | Bonuses replaced | Kept | Kept |
 | Refusal | Kept | Unchanged | Kept | Kept |
 
+If Protection saves a numbered target, the receipt takes you back to that exact copy in the Forge. A counted world drop stays in its original stack.
+
 A discounted upgrade that costs zero turns still uses the sacrifice and applicable charges. Check the quote before you confirm. The first shop release offers three of the original eighteen products. The other effects require separate work.
 
 ## Saves and reproduction
@@ -45,4 +47,10 @@ python3 -B realm/checks/token_restart.py --reference-only --game game
 bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
 python3 -B realm/tokens/results/check.py --timings ordered/realm/tokens
+```
+
+To repeat the protected-item navigation check on this release, use the directory printed by the [build script](../../scripts/build-realm.sh) for `GAME`.
+
+```sh
+python3 -B realm/tokens/results/protected.py "$GAME/pocketrealm" "$GAME/assets"
 ```
