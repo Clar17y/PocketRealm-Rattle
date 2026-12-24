@@ -16,8 +16,6 @@ use std::process;
 use std::sync::Mutex;
 
 const STATE_FILE_NAME: &str = "realm.save";
-const MAIL_FILE_NAME: &str = "mail.save";
-const ENCOUNTER_FILE_NAME: &str = "encounters.save";
 const CHARACTER_PREFIX: &str = "character-";
 const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
@@ -27,6 +25,22 @@ pub const MAX_PAYLOAD_LEN: usize = 65_536;
 pub const MAX_MAIL_LEN: usize = 34_000_000;
 // Bounded history plus before and after snapshots for up to 64 members.
 pub const MAX_ENCOUNTER_LEN: usize = 16_777_216;
+
+/// The optional files that all members of a private group share. A new kind
+/// needs a variant, its name and limit, and a place in `ALL`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shared { Mail, Encounters }
+
+impl Shared {
+    pub const ALL: [Shared; 2] = [Shared::Mail, Shared::Encounters];
+
+    fn file(self) -> (&'static str, usize) {
+        match self {
+            Shared::Mail => ("mail.save", MAX_MAIL_LEN),
+            Shared::Encounters => ("encounters.save", MAX_ENCOUNTER_LEN),
+        }
+    }
+}
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
 
@@ -100,7 +114,7 @@ impl Store {
             if let Some(file) = name.to_str() {
                 if (file.starts_with(foreign) && file.ends_with(CHARACTER_SUFFIX))
                     || (prefix == CHARACTER_PREFIX
-                        && (file == MAIL_FILE_NAME || file == ENCOUNTER_FILE_NAME))
+                        && Shared::ALL.iter().any(|kind| kind.file().0 == file))
                 {
                     return Err("private and solo games require separate directories");
                 }
@@ -165,22 +179,69 @@ impl Store {
         Self::read_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN)
     }
 
-    fn mail_path(&self) -> Result<PathBuf, &'static str> {
+    fn shared_path(&self, kind: Shared) -> Result<PathBuf, &'static str> {
         if self.prefix != MEMBER_PREFIX {
-            return Err("mail requires a party store");
+            return Err("shared files require a party store");
         }
-        Ok(self.dir_path.join(MAIL_FILE_NAME))
+        Ok(self.dir_path.join(kind.file().0))
+    }
+
+    /// Reads one optional shared file without creating it.
+    pub fn read_shared(&self, kind: Shared) -> Result<Option<Vec<u8>>, &'static str> {
+        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        Self::read_locked(&self.shared_path(kind)?, true, kind.file().1)
+    }
+
+    /// Replaces only one shared file, with the durability of [`Store::commit`].
+    /// The group and every listed file must match byte for byte. For the file
+    /// itself and for `others`, `None` requires the file to be absent. These
+    /// opaque comparisons cannot validate roster membership or ensure recovery
+    /// across files, so list every file that the new content depends on.
+    pub fn commit_shared(
+        &self,
+        kind: Shared,
+        expected: Option<&[u8]>,
+        next: &[u8],
+        group: &[u8],
+        others: &[(Shared, Option<&[u8]>)],
+        members: &[(&str, &[u8])],
+    ) -> Result<bool, &'static str> {
+        let path = self.shared_path(kind)?;
+        validate_payload(next, kind.file().1)?;
+        validate_payload(group, MAX_PAYLOAD_LEN)?;
+        for &(kind, bytes) in others.iter().chain(&[(kind, expected)]) {
+            if let Some(bytes) = bytes {
+                validate_payload(bytes, kind.file().1)?;
+            }
+        }
+        for &(key, bytes) in members {
+            self.snapshot_path(Some(key))?;
+            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
+        }
+
+        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))? {
+            return Ok(false);
+        }
+        for &(kind, bytes) in others.iter().chain(&[(kind, expected)]) {
+            if !Self::matches_locked(&self.shared_path(kind)?, true, kind.file().1, bytes)? {
+                return Ok(false);
+            }
+        }
+        for &(key, bytes) in members {
+            if !Self::matches_locked(&self.snapshot_path(Some(key))?, true, MAX_PAYLOAD_LEN, Some(bytes))? {
+                return Ok(false);
+            }
+        }
+        self.replace_locked(&path, next, &mut *seq_guard)
     }
 
     /// Reads the optional party mail record without creating it.
     pub fn read_mail(&self) -> Result<Option<Vec<u8>>, &'static str> {
-        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        Self::read_locked(&self.mail_path()?, true, MAX_MAIL_LEN)
+        self.read_shared(Shared::Mail)
     }
 
-    /// Replaces only party mail, with the durability semantics of [`Store::commit`].
-    /// The group and any supplied member must exist and match byte for byte.
-    /// Only the mail comparison accepts absence as an expected state.
+    /// Replaces only party mail. Any supplied member must exist and match.
     pub fn commit_mail(
         &self,
         expected: Option<&[u8]>,
@@ -188,47 +249,16 @@ impl Store {
         group: &[u8],
         member: Option<(&str, &[u8])>,
     ) -> Result<bool, &'static str> {
-        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        let path = self.mail_path()?;
-        validate_payload(next, MAX_MAIL_LEN)?;
-        if let Some(previous) = expected {
-            validate_payload(previous, MAX_MAIL_LEN)?;
-        }
-        validate_payload(group, MAX_PAYLOAD_LEN)?;
-        if let Some((key, bytes)) = member {
-            let member_path = self.snapshot_path(Some(key))?;
-            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
-            if !Self::matches_locked(&member_path, true, MAX_PAYLOAD_LEN, Some(bytes))? {
-                return Ok(false);
-            }
-        }
-
-        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))?
-            || !Self::matches_locked(&path, true, MAX_MAIL_LEN, expected)?
-        {
-            return Ok(false);
-        }
-        self.replace_locked(&path, next, &mut *seq_guard)
-    }
-
-    fn encounter_path(&self) -> Result<PathBuf, &'static str> {
-        if self.prefix != MEMBER_PREFIX {
-            return Err("encounters require a party store");
-        }
-        Ok(self.dir_path.join(ENCOUNTER_FILE_NAME))
+        self.commit_shared(Shared::Mail, expected, next, group, &[], member.as_slice())
     }
 
     /// Reads the optional party encounter decision without creating it.
     pub fn read_encounter(&self) -> Result<Option<Vec<u8>>, &'static str> {
-        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        Self::read_locked(&self.encounter_path()?, true, MAX_ENCOUNTER_LEN)
+        self.read_shared(Shared::Encounters)
     }
 
-    /// Replaces only the encounter decision with the durability of [`Store::commit`].
-    /// The caller must supply every campaign in the admitted roster's order and
-    /// length for `group` (P01 first). These opaque comparisons cannot validate
-    /// roster membership or ensure recovery across files. For both `expected`
-    /// and `mail`, `None` requires the file to be absent.
+    /// Replaces only the encounter decision. The caller must supply every
+    /// campaign in the admitted roster's order and length for `group` (P01 first).
     pub fn commit_encounter(
         &self,
         expected: Option<&[u8]>,
@@ -237,37 +267,13 @@ impl Store {
         mail: Option<&[u8]>,
         members: &[Vec<u8>],
     ) -> Result<bool, &'static str> {
-        let path = self.encounter_path()?;
         if !(2..=64).contains(&members.len()) {
             return Err("encounters require 2 to 64 members");
         }
-        validate_payload(next, MAX_ENCOUNTER_LEN)?;
-        if let Some(previous) = expected {
-            validate_payload(previous, MAX_ENCOUNTER_LEN)?;
-        }
-        validate_payload(group, MAX_PAYLOAD_LEN)?;
-        if let Some(bytes) = mail {
-            validate_payload(bytes, MAX_MAIL_LEN)?;
-        }
-        for bytes in members {
-            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
-        }
-
-        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))?
-            || !Self::matches_locked(&self.mail_path()?, true, MAX_MAIL_LEN, mail)?
-            || !Self::matches_locked(&path, true, MAX_ENCOUNTER_LEN, expected)?
-        {
-            return Ok(false);
-        }
-        for (i, bytes) in members.iter().enumerate() {
-            let key = format!("P{:02}", i + 1);
-            let member_path = self.snapshot_path(Some(&key))?;
-            if !Self::matches_locked(&member_path, true, MAX_PAYLOAD_LEN, Some(bytes))? {
-                return Ok(false);
-            }
-        }
-        self.replace_locked(&path, next, &mut *seq_guard)
+        let keys: Vec<String> = (1..=members.len()).map(|i| format!("P{:02}", i)).collect();
+        let members: Vec<(&str, &[u8])> =
+            keys.iter().zip(members).map(|(key, bytes)| (key.as_str(), bytes.as_slice())).collect();
+        self.commit_shared(Shared::Encounters, expected, next, group, &[(Shared::Mail, mail)], &members)
     }
 
     /// Atomically replaces `realm.save` with `next` if the current snapshot
