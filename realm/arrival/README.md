@@ -15,7 +15,7 @@ You begin with 100 of 104 HP, 100 of 103 stamina, 50 of 53 mana and 64,800 spend
 
 ## Local saves
 
-Opening another character leaves your existing tab on its current character. Each named game has a URL under `/c/Name/` and a separate `character-Name.save` file. The original campaign still uses `realm.save` and its original URLs. The server checks the player name and save revision on submissions. Refresh a stale page before taking another action.
+Opening another character leaves your existing tab on its current character. Each named game has a URL under `/c/Name/` and a separate `character-Name.save` file. The original campaign still uses `realm.save` and its original URLs. The server checks the player name and save revision on submissions. Refresh a stale page before taking another action. If the game cannot confirm a save, reopen the character to see whether your change was recorded before trying again.
 
 **Anyone who can reach the local server can play any of these characters.** Names identify files. There is no login or privacy boundary between users on the same computer. Keep the game on loopback and use fictional names. Stop the process and back up the entire save directory before upgrading or moving it. The 64 KiB limit applies to each file. Older executables do not understand the new `PR14` records.
 
