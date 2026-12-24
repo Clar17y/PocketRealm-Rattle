@@ -607,7 +607,7 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             }
         }
         3 => {
-            advance = talents::spent(&g.talents) > 0;
+            advance = g.talents != talents::EMPTY;
             if advance {
                 out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to preview combat templates.</p>"#);
             } else {
@@ -1628,9 +1628,10 @@ fn talent_reset(out: &mut String, g: &Game, turns: u64, used: u32) {
     out.push_str("</details>");
 }
 
-fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, index: u32, n: talents::Node) {
+fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32,
+    index: u32, n: talents::Node, offered: bool) {
     let learned = talents::has(&g.talents, index);
-    let ready = g.version < u32::MAX && talents::buy(&g.talents, levels, index).is_ok();
+    let ready = g.version < u32::MAX && offered;
     let state = if learned { "Learned" } else if ready { "Available" } else { "Locked" };
     let name = escape_html(n.name);
     let _ = write!(out, r#"<article class="piece" id="talent-{}" data-state="{}">
@@ -1666,8 +1667,8 @@ fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, i
 fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()> {
     let levels = crate::study::levels(g);
     let earned = talents::earned(&levels);
-    let used = talents::spent(&g.talents);
-    let available = earned.saturating_sub(used);
+    let (available, offers) = talents::offers(&g.talents, &levels).ok_or("INVALID_STATE")?;
+    let used = earned - available;
     let _ = write!(out, r#"<section class="talents"><div class="panel profile">
 <div class="row"><h1>Talents</h1><a href="/skills">Skills ›</a></div>
 <small>Skill points · All trees</small><div class="talent-balance">
@@ -1706,7 +1707,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
             let _ = write!(out, r##"<div class="row tools" id="tier-{}"><h2>{} · Tier {}</h2>
 <a href="#trees">All trees ↑</a></div><div class="pieces">"##, tier, TREES[tree].1, tier);
         }
-        talent_card(out, g, &levels, available, index, n);
+        talent_card(out, g, &levels, available, index, n, offers[index as usize]);
     }
     out.push_str("</div></section>");
     Ok(())

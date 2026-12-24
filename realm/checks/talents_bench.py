@@ -16,7 +16,7 @@ from hunt_compare import compare_bytes
 from journey_bench import CYCLES, GROUPS, WARMUPS, checked_binary
 from lifecycle import HERO, NOW, error, fixture, ok, preserved
 from talents_restart import (BUY, RESET, STARTERS, TREES, balance, book, controls, learned,
-                             refunded, revised)
+                             refunded, revised, starters_for_tree)
 from work_bench import skill, town
 
 
@@ -45,7 +45,7 @@ def creation(name):
 
 
 def schedule():
-    choices = [[n for n in STARTERS if n//18 == tree] for tree in range(len(TREES))]
+    choices = [starters_for_tree(tree) for tree in range(len(TREES))]
     cycles = []
     saves = sha256(ROOT)
     for i in range(CYCLES):
@@ -87,7 +87,7 @@ def offer(page, plan):
     check("current tree", f'href="{prefix}{TREES[tree]}" aria-current="page"' in page.html, True)
     check("empty reset", controls(page, prefix + RESET), [])
     check("unexpected receipt", 'role="status"' in page.html, False)
-    nodes = [n for n in STARTERS if n//18 == tree]
+    nodes = starters_for_tree(tree)
     forms = controls(page, prefix + BUY)
     check("purchase forms", forms, [[("player", plan.name), ("rev", "1"), ("node", str(n))] for n in nodes])
     check("available", re.findall(r'id="talent-(\d+)" data-state="Available"', page.html), list(map(str, nodes)))
