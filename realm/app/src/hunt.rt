@@ -159,18 +159,6 @@ pub fn sell(g: &mut Game, item: u32, quantity: u32) -> Outcome<Receipt> {
     Ok(Receipt::LootSale(item, quantity, earned))
 }
 
-/// Credit one kill. Rewards use the current skill window, even when several
-/// fights use the same pre-journey combat stats.
-pub fn victory(
-    zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, mob: u32,
-    prefix: u32, f: &wilds::Fight, now: u64, awards: &mut crate::cargo::Awards,
-    practice: &mut Option<crate::discipline::Practice>, style: u32,
-) -> Outcome<([u32; 12], u32, u32)> {
-    let won = loot(zone, h, shop, mob, prefix, f, awards)?;
-    let (skill, character) = crate::discipline::award(zone, h, practice, now, f.xp, style)?;
-    Ok((won, skill, character))
-}
-
 pub fn loot(
     zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, mob: u32,
     prefix: u32, f: &wilds::Fight, awards: &mut crate::cargo::Awards,
@@ -203,7 +191,8 @@ pub fn defeat(
     zone.seed = wilds::next(f.seed);
     let loss = flee(mob, zone.gold, zone.seed, stats, mask, worn);
     apply_loss(zone, hero, &loss);
-    row.injury = spoils::saved(f.enemy, f.maximum, now);
+    // A double knockout has no surviving opponent to persist.
+    if f.enemy > 0 { row.injury = spoils::saved(f.enemy, f.maximum, now); }
     loss
 }
 

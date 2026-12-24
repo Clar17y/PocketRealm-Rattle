@@ -1,9 +1,8 @@
 //! A journey uses one revision and one private proposal. Pay for the full
 //! request before rolling. Settle caches only after resolving the events.
 use crate::hunt::{self, Hunt};
+use crate::patrol::{self, Party};
 use crate::state::{Game, Outcome, Receipt};
-use core::num::MaybeNan;
-use core::num::casts::FloatCast;
 
 #[derive(Clone)]
 pub struct Spot {
@@ -141,34 +140,20 @@ impl Journey {
     }
 }
 
-// The role, combat attributes and pool rates use the departure snapshot.
-// Only XP awards use the changing skill level within this trip.
-struct Party {
-    hp: u32,
-    stamina: MaybeNan<f64>,
-    mana: MaybeNan<f64>,
-    level: u32,
-}
-
 impl Party {
     fn ambush(
         &mut self, g: &mut Game, trip: &mut Journey, h: &mut Hunt,
-        shop: &mut workshop::Shop, turn: u32, awards: &mut crate::cargo::Awards,
+        shop: &mut workshop::Shop, turn: u32,
     ) -> Outcome<bool> {
         let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
-        let (f, energy, magic) = crate::attire::ambush(
-            &trip.last.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, self.level, seed, trip.last.mask, &trip.last.worn, trip.last.form,
-        )?;
+        let (f, grants) = self.fight(&trip.last.stats, trip.last.mask, &trip.last.worn, trip.last.form,
+            mob, prefix, elite, seed)?;
         crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
-        self.stamina = energy;
-        self.mana = magic;
         h.entries[mob as usize].seen |= 1 << prefix;
         let result = if f.outcome == 1 {
-            self.hp = f.hp;
-            let style = styles::chosen(self.level, trip.last.form, trip.last.mask, &trip.last.worn, false)?;
-            let (items, skill, character) = hunt::victory(&mut g.field, h, shop, mob, prefix, &f,
-                trip.last.at, awards, &mut g.practice, style)?;
-            awards.flush(&mut g.bag, trip.last.at)?;
+            let items = hunt::loot(&mut g.field, h, shop, mob, prefix, &f, &mut self.awards)?;
+            let (skill, character) = self.award(&mut g.field, h, &mut g.practice, trip.last.at, grants)?;
+            self.awards.flush(&mut g.bag, trip.last.at)?;
             trip.last.skill_xp += skill;
             trip.last.character_xp += character;
             for i in 0..12 { trip.last.drops[i] += items[i]; }
@@ -198,13 +183,13 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     let tape = trail::roll(before, prior_exits, champion, offer, g.field.seed)?;
     g.field.seed = tape.seed;
 
+    let mut party = Party::depart(g, &v, now)?;
     let last = Report {
         stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g),
         level:if g.practice.is_some() { g.hero.melee } else { 0 }, mask:crate::gear::mask(g), at:now, offered:offer, spent:offer, tier, before, prior_exits,
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
         drops:[0; 12], events:Vec::new(),
     };
-    let mut awards = crate::cargo::Awards::new(g, now);
     let mut trip = match g.journey.take() {
         Some(mut j) => { j.last = last; j }
         None => Journey {
@@ -214,21 +199,26 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     };
     let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
     let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
-    let mut party = Party {
-        hp:v.hp, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana), level:g.hero.melee,
-    };
     for (i, &mask) in tape.masks.iter().enumerate() {
         if mask == 0 { continue; }
         let turn = i as u32 + 1;
-        if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn, &mut awards)? {
+        if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn)? {
             break;
         }
         trip.finds(turn, mask, &mut g.field)?;
     }
     trip.last.end_hp = party.hp;
+    // Restore all carried stacks and legacy gear before debiting the bag
+    // and calculating the room left for caches.
+    g.hero.melee = field::level(h.melee.xp);
+    g.shop = Some(shop);
+    g.hunt = Some(h);
+    g.journey = Some(trip);
+    let mut awards = party.finish(g, now, patrol::FOREST, true)?;
+    let trip = g.journey.as_mut().ok_or("INVALID_STATE")?;
     trip.progress = trail::advance(before, tier, trip.last.spent);
     trip.discover(offer, trail::finish_exits(before, trip.progress, trip.exits), 1);
-    trip.caches(&mut shop, champion, &mut g.field, &mut awards)?;
+    trip.caches(g.shop.as_mut().ok_or("INVALID_STATE")?, champion, &mut g.field, &mut awards)?;
     awards.flush(&mut g.bag, now)?;
 
     // At this one fixed instant the refund is smaller than the posted
@@ -237,12 +227,6 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
         return Err("INVALID_STATE");
     }
     g.hero.turns = trail::refund(g.hero.turns, offer, trip.last.spent);
-    g.hero.melee = field::level(h.melee.xp);
-    crate::world::pools(&mut g.hero, now, party.hp,
-        FloatCast::cast(party.stamina), FloatCast::cast(party.mana));
-    g.shop = Some(shop);
-    g.hunt = Some(h);
-    g.journey = Some(trip);
     Ok(())
 }
 

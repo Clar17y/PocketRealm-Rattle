@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Battle, cast, hunt, pattern, threshold, F};
+use super::{Battle, ambush, cast, hunt, pattern, threshold, F};
 use rotations::{Slot, plain};
 
 // Unit tests supply all definitions independently of the simulated levels.
@@ -125,6 +125,10 @@ fn stamina_exception_draw_strongest_stock_and_single_fallback() {
     assert_eq!(b.fight.log[0].stamina, 70);
     assert_eq!(b.consumed, stock);
     assert_eq!(b.cost, [5, 0, 0]);
+    let (draw, s, m) = ambush(&attributes::starter(), 125, F::new(0.0), F::new(0.0),
+        1, 0, &[0; 12], styles::PLAIN, 0, 0, 0, 44, &[plain(7)], &ALL, &stock).unwrap();
+    assert_eq!(draw, b);
+    assert_eq!((s.to_bits(), m.to_bits()), (103.0f64.to_bits(), 53.0f64.to_bits()));
     for (id, order) in [(6, vec![3, 2, 0]), (7, vec![11, 10, 1]), (8, vec![13, 8, 7, 6, 12])] {
         let b = run(0, 44, &[plain(id)], 125, 100, 0, 20, &[1; 14]);
         assert_eq!(b.fight.outcome, 3);
@@ -267,10 +271,109 @@ fn merged_cast_order_and_untemplated_regression() {
         let prefix = id % 11;
         let s = attributes::starter();
         let form = styles::Form { ranged: 8, magic: 5, broken: 0 };
-        let p = styles::prepare(&s, 130, 20, 15, &[0; 12], form, false).unwrap();
-        let old = frontier::styled(p, id, prefix, 100, 50, styles::levels(20, form), 0, id).unwrap();
+        let player = || styles::prepare(&s, 130, 20, 15, &[0; 12], form, false).unwrap();
+        let old = frontier::styled(player(), id, prefix, 100, 50, styles::levels(20, form), 0, id).unwrap();
         let b = hunt(&s, 130, 100, 50, 20, 15, &[0; 12], form, id, prefix,
             0, id, &[], &talents::EMPTY, &NONE).unwrap();
         assert_eq!(b.fight, old, "mob {}", id);
+
+        let (st, mp) = (F::new(10.25), F::new(0.875));
+        let (elite, x, y) = frontier::styled_ambush(player(), id, prefix, 1, st, mp,
+            styles::levels(20, form), id).unwrap();
+        let (battle, a, b) = ambush(&s, 130, st, mp, 20, 15, &[0; 12], form, id, prefix,
+            1, id, &[plain(0)], &talents::EMPTY, &NONE).unwrap();
+        assert_eq!(battle.fight, elite, "elite mob {}", id);
+        assert_eq!((a.to_bits(), b.to_bits()), (x.to_bits(), y.to_bits()), "elite mob {}", id);
     }
+}
+
+#[test]
+fn consecutive_ambushes_restart_slots_and_sickness_but_carry_pools_and_stock() {
+    // Three pinned engine runs. Victory on step three leaves sickness active
+    // and a fourth slot unused. Only two minor stamina potions are carried.
+    let slots = actions(&[7, 2, 2, 3]);
+    let form = styles::Form { ranged: 20, magic: 20, broken: 0 };
+    let mut stock = NONE;
+    stock[1] = 2;
+    let (mut hp, mut stamina, mut mana, mut seed) = (125, F::new(0.25), F::new(9.375), 44);
+    for (potion, rounds, used, end, health, damage, cost, energy, magic) in [
+        (1, 3, 16, 98_529_148, 115, 14, 75, 0x4039_7333_3333_3332u64, 25.375f64),
+        (1, 3, 20, 971_762_880, 108, 28, 75, 0x4049_5333_3333_3330, 41.375),
+        (14, 2, 14, 419_128_750, 103, 17, 35, 0x403c_3fff_ffff_fffa, 49.375),
+    ] {
+        let (b, s, m) = ambush(&attributes::starter(), hp, stamina, mana, 20, 0, &[0; 12],
+            form, 0, 0, 0, seed, &slots, &talents::EMPTY, &stock).unwrap();
+        let f = &b.fight;
+        assert_eq!((f.outcome, f.rounds, f.used, f.seed, f.hp), (1, rounds, used, end, health));
+        assert_eq!((b.steps[0].intended, b.steps[0].potion), (7, potion));
+        if potion == 14 { assert_eq!((b.steps[0].action, b.steps[0].reason), (3, 6)); }
+        assert_eq!(b.consumed[1], if potion == 14 { 0 } else { 1 });
+        assert_eq!((b.damage, b.cost), ([damage, 0, 0], [cost, 0, 0]));
+        assert_eq!((s.to_bits(), m.to_bits()), (energy, magic.to_bits()));
+        stock[1] -= b.consumed[1];
+        (hp, stamina, mana, seed) = (f.hp, s, m, f.seed);
+    }
+    assert_eq!(stock, NONE);
+}
+
+#[test]
+fn elite_after_prefix_uses_promoted_hp_xp_and_original_rotation() {
+    let form = styles::Form { ranged: 100, magic: 100, broken: 0 };
+    let (b, s, m) = ambush(&attributes::starter(), 125, F::new(100.25), F::new(100.375),
+        100, 0, &[0; 12], form, 7, 8, 1, 44, &actions(&[30, 21, 43, 44]), &ALL, &NONE).unwrap();
+    let f = &b.fight;
+    assert_eq!((f.maximum, f.xp, f.outcome, f.rounds), (78, 63, 1, 2));
+    assert_eq!((f.used, f.seed), (12, 3_733_619_656));
+    assert_eq!(b.steps[1].mob_action, "Venom Spit");
+    assert!(!b.steps[1].mob_executed);
+    assert_eq!((b.damage, b.cost), ([54, 59, 0], [40, 35, 0]));
+    assert_eq!((s.to_bits(), m.to_bits()), (0x4053_a999_9999_999a, 90.375f64.to_bits()));
+}
+
+#[test]
+fn fractional_first_slot_and_interrupted_costs() {
+    let lost = |stamina, mana, slot, stock: &[u32; 14]| ambush(&attributes::starter(), 1,
+        F::new(stamina), F::new(mana), 1, 0, &[0; 12], styles::PLAIN, 0, 0, 0, 1,
+        &[slot], &talents::EMPTY, stock).unwrap();
+    for resource in [1, 2] {
+        // Both exact percentages exceed 34%. Neither floored pool does.
+        let slot = Slot { condition: 2, resource, threshold: 34, then: 2, ..plain(3) };
+        let (b, s, m) = lost(35.25, 18.125, slot, &NONE);
+        assert_eq!((b.steps[0].action, b.steps[0].executed), (2, false));
+        assert_eq!(b.cost, [0; 3]);
+        assert_eq!((s.to_bits(), m.to_bits()), (0.25f64.to_bits(), 18.125f64.to_bits()));
+    }
+    let short = 35.0f64.to_bits() - 1;
+    let (b, s, _) = lost(f64::from_bits(short), 18.125, plain(2), &NONE);
+    assert_eq!((b.steps[0].action, b.steps[0].reason, s.to_bits()), (3, 1, short));
+    let (locked, s, m) = lost(-0.0, -0.0, plain(12), &NONE);
+    assert_eq!((locked.steps[0].reason, s.to_bits(), m.to_bits()), (4, 0, 0));
+    let mut stock = NONE;
+    stock[1] = 1;
+    let (b, s, _) = lost(0.25, 9.375, plain(7), &stock);
+    // The potion exception permits a negative debit. Death prevents restoration.
+    assert_eq!((b.fight.outcome, b.fight.stamina, s.to_bits()), (2, 0, (-4.75f64).to_bits()));
+    assert_eq!(b.consumed, NONE);
+}
+
+#[test]
+fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
+    let s = attributes::starter();
+    let invalid = |st, mp, mob, prefix, elite, action| ambush(&s, 125, F::new(st), F::new(mp),
+        1, 0, &[0; 12], styles::PLAIN, mob, prefix, elite, 44, &[plain(action)],
+        &talents::EMPTY, &NONE).is_err();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.125] {
+        assert!(invalid(bad, 0.0, 0, 0, 0, 0));
+        assert!(invalid(0.0, bad, 0, 0, 1, 0));
+    }
+    assert!(invalid(103.125, 53.0, 0, 0, 0, 0));
+    assert!(invalid(103.0, 53.125, 0, 0, 0, 0));
+    for (mob, prefix, elite, action) in [(107,0,0,0), (0,11,0,0), (0,0,2,0), (0,0,1,50)] {
+        assert!(invalid(103.0, 53.0, mob, prefix, elite, action));
+    }
+    let direct = |enemy| hunt(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
+        0, 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
+    let old = direct(160).unwrap();
+    assert_eq!((old.fight.maximum, old.fight.enemy), (12, 160));
+    assert!(direct(161).is_err());
 }

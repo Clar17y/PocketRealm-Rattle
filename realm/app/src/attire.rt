@@ -32,7 +32,7 @@ pub fn validate(
     if legacy(worn, form) { return Ok(0); }
     if g.practice.is_none() && (form != styles::PLAIN || styles::starter(worn[0])) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
-    if g.rack.next == 1 && !g.direct.any() { return Err(BAD_SAVE); }
+    if g.rack.next == 1 && !g.direct.any() && !g.patrol.any() { return Err(BAD_SAVE); }
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.
     let levels = outfit::Levels { character, melee:level, ranged:form.ranged, magic:form.magic };

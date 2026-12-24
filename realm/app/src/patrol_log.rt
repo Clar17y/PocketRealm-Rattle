@@ -1,0 +1,627 @@
+//! PR20 augments the three existing journals. Replay uses the departure
+//! profile and the archived rotation even after a reset, edit or sale.
+use crate::patrol::{self, FOREST, WORLD, TRAVEL, History, Leg, Record};
+use crate::state::{Game, Outcome, BAD_SAVE};
+use crate::world::Event;
+use crate::{goods, playbook, study};
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use std::fmt::Write;
+use std::str::Split;
+
+pub struct Scene {
+    pub turn: u32,
+    pub mob: u32,
+    pub prefix: u32,
+    pub elite: u32,
+    pub battle: tactics::Battle,
+    pub paid: [u32;3],
+}
+
+fn limit(lane: usize) -> u32 {
+    if lane == TRAVEL { 600 } else { 2500 }
+}
+
+fn bounded(r: &Record) -> bool {
+    r.gold <= 2_147_483_647 && r.stock.iter().all(|&n| n <= field::MAX_STOCK)
+}
+
+impl History {
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        let mut flags = 0u32;
+        for (lane, row) in self.rows.iter().enumerate() {
+            if row.is_some() { flags |= 1 << lane; }
+        }
+        let _ = write!(text, "PR20 {}", flags);
+        for r in self.rows.iter().flatten() {
+            let _ = write!(text, " {}", r.fights.len());
+            if r.fights.is_empty() { continue; }
+            let _ = write!(text, " {} {} {}", r.stamina, r.mana, r.gold);
+            for n in r.book.iter().chain(r.stock.iter()) { let _ = write!(text, " {}", n); }
+            playbook::encode_slots(text, &r.slots);
+            for f in &r.fights {
+                let _ = write!(text, " {} {} {} {}", f.seed, f.paid[0], f.paid[1], f.paid[2]);
+            }
+        }
+        text.push(' ');
+    }
+
+    // Game bounds the entire input and owns the following tag. Grow both
+    // vectors only as complete rows arrive, never from an advertised size.
+    pub fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
+        let flags = playbook::field(fields)?;
+        if !(1..=7).contains(&flags) { return Err(BAD_SAVE); }
+        let mut history = Self::new();
+        for (lane, row) in history.rows.iter_mut().enumerate() {
+            if flags & (1 << lane) == 0 { continue; }
+            let count = playbook::field(fields)?;
+            if count > limit(lane) { return Err(BAD_SAVE); }
+            let mut r = Record::idle();
+            if count != 0 {
+                r.stamina = playbook::field(fields)?;
+                r.mana = playbook::field(fields)?;
+                r.gold = playbook::field(fields)?;
+                for n in r.book.iter_mut().chain(r.stock.iter_mut()) { *n = playbook::field(fields)?; }
+                if !bounded(&r) { return Err(BAD_SAVE); }
+                r.slots = playbook::decode_slots(fields)?;
+                for _ in 0..count {
+                    let seed = playbook::field(fields)?;
+                    let mut paid = [0;3];
+                    for n in &mut paid { *n = playbook::field(fields)?; }
+                    r.fights.push(Leg { seed, paid });
+                }
+            }
+            *row = Some(r);
+        }
+        Ok(history)
+    }
+}
+
+// Each skill has a single window throughout the action. A later reset can
+// erase its starting value. Keep the interval of possible counters instead.
+// The rounded grant decreases monotonically, reaching zero at the combat cap.
+struct Window {
+    low: u32,
+    high: u32,
+    ceiling: u32,
+}
+
+impl Window {
+    fn new(skill: field::Skill, level: u32, at: u64) -> Outcome<Self> {
+        if level == 0 || level > 100 { return Err(BAD_SAVE); }
+        if skill.reset_at > at { return Ok(Window { low:0, high:7001, ceiling:u32::MAX }); }
+        // A positive raw grant would have reset an expired window.
+        if progression::compute_reset(skill.reset_at, at) != 0 {
+            return Ok(Window { low:0, high:0, ceiling:0 });
+        }
+        // Gains since departure can account for at most the XP above the
+        // opening level's threshold. Counters at or above 7000 pay zero.
+        let gains = skill.xp.saturating_sub(progression::threshold(level));
+        let low = skill.window.saturating_sub(gains).min(7000);
+        Ok(Window { low, high:skill.window.min(7000) + 1, ceiling:skill.window })
+    }
+
+    // First counter in [low, high) yielding less than target, or high.
+    fn below(&self, raw: u32, target: u32) -> u32 {
+        let mut a = self.low;
+        let mut b = self.high;
+        while a < b {
+            let mid = a + (b - a) / 2;
+            let gain = progression::compute_gain(raw, progression::compute_efficiency(mid, 7000));
+            if gain < target { b = mid; } else { a = mid + 1; }
+        }
+        a
+    }
+
+    fn accept(&mut self, raw: u32, paid: u32) -> Outcome<()> {
+        if paid > raw { return Err(BAD_SAVE); }
+        if raw == 0 { return Ok(()); }
+        let low = self.below(raw, paid + 1);
+        let high = self.below(raw, paid);
+        if low >= high || low + paid > self.ceiling { return Err(BAD_SAVE); }
+        self.low = low + paid;
+        self.high = high + paid;
+        Ok(())
+    }
+}
+
+// The stored word is the elite roll. Step back over selection to check the
+// first encounter with the original picker. Later words follow from loot
+// and intervening discoveries. This is the inverse of wilds::next mod 2^32.
+fn rewind(mut word: u32, count: u32) -> u32 {
+    for _ in 0..count {
+        word = word.wrapping_sub(1_013_904_223).wrapping_mul(4_276_115_653);
+    }
+    word
+}
+
+struct Departure {
+    at: u64,
+    offered: u32,
+    spent: u32,
+    from: u32,
+    before: u32,
+    tier: u32,
+    stats: attributes::Stats,
+    level: u32,
+    form: styles::Form,
+    mask: u32,
+    worn: crate::attire::Worn,
+    hp: u32,
+}
+
+struct Replay<'a> {
+    record: &'a Record,
+    lane: usize,
+    start: Departure,
+    turns: Vec<u32>,
+    cursor: u32,
+    hp: u32,
+    stamina: MaybeNan<f64>,
+    mana: MaybeNan<f64>,
+    stock: [u32;14],
+    windows: [Window;3],
+    paid: [u32;3],
+    character: u32,
+    lost: u32,
+    stopped: bool,
+    seen: usize,
+    last_turn: u32,
+    scenes: Option<Vec<Scene>>,
+    forest: [u32;12],
+    drops: Vec<(u32,u32)>,
+}
+
+impl<'a> Replay<'a> {
+    fn new(g: &Game, lane: usize, r: &'a Record, details: bool, d: Departure) -> Outcome<Self> {
+        let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
+        let p = g.practice.as_ref().ok_or(BAD_SAVE)?;
+        // A free breadcrumb trip leaves the turn clock untouched.
+        if d.at == 0 || d.at < g.field.discovered_at || (d.offered != 0 && d.at > g.hero.turn_at)
+            || g.templates.current().is_empty() || g.templates.get(1).is_some_and(|t| t.created > d.at)
+            || d.offered > limit(lane) || d.spent > d.offered || r.fights.len() > d.spent as usize
+            || (lane == TRAVEL) != (d.tier == 0) || d.level > g.hero.melee.min(100)
+            || d.form.ranged > g.hero.ranged.min(100) || d.form.magic > g.hero.magic.min(100)
+        { return Err(BAD_SAVE); }
+        let mut turns = Vec::new();
+        let mut cursor = 0;
+        if let Some(first) = r.fights.first() {
+            if r.slots.is_empty() || !bounded(r)
+                || (g.world.is_none() && r.stock[2..9].iter().any(|&n| n != 0))
+            { return Err(BAD_SAVE); }
+            let mut levels = study::levels_at(g, d.at);
+            levels[0] = d.level;
+            levels[1] = d.form.ranged;
+            levels[2] = d.form.magic;
+            if !talents::validate(&r.book, &levels) { return Err(BAD_SAVE); }
+            if lane == TRAVEL {
+                // One draw per paid turn, including the unused part of an
+                // interrupted route. No tier displacement on travel.
+                cursor = rewind(first.seed, 3);
+                turns = land::travel(d.offered, rewind(cursor, d.offered))?.0;
+            } else {
+                cursor = rewind(first.seed, 4);
+            }
+        } else {
+            if r.stamina != 0 || r.mana != 0 || r.gold != 0 || r.book != talents::EMPTY
+                || r.stock != [0;14] || !r.slots.is_empty() { return Err(BAD_SAVE); }
+            styles::prepare(&d.stats, d.hp, d.level, d.mask, &d.worn, d.form, false)?;
+        }
+        let windows = [Window::new(h.melee,d.level,d.at)?, Window::new(p.ranged,d.form.ranged,d.at)?,
+            Window::new(p.magic,d.form.magic,d.at)?];
+        Ok(Self { record:r, lane, hp:d.hp, start:d, turns, cursor,
+            stamina:FloatCast::cast(r.stamina), mana:FloatCast::cast(r.mana), stock:r.stock,
+            windows, paid:[0;3], character:0, lost:0, stopped:false, seen:0, last_turn:0,
+            scenes:if details { Some(Vec::new()) } else { None },
+            forest:[0;12], drops:Vec::new() })
+    }
+
+    fn combat(&mut self, turn: u32, data: [u32;6]) -> Outcome<()> {
+        let [mob, prefix, elite, result, rounds, after] = data;
+        let d = &self.start;
+        let r = self.record;
+        let index = self.seen;
+        let leg = r.fights.get(index).ok_or(BAD_SAVE)?;
+        if self.stopped || turn <= self.last_turn || turn > d.spent
+            || (self.lane == TRAVEL && self.turns.get(index) != Some(&turn)) { return Err(BAD_SAVE); }
+        let picked = match self.lane {
+            FOREST => trail::ambush(d.before, d.tier, self.cursor)?,
+            WORLD => land::ambush(d.from, d.before, d.tier, self.cursor)?,
+            _ => land::travel_mob(d.from, d.before, self.cursor)?,
+        };
+        if picked != (mob,prefix,elite,leg.seed) { return Err(BAD_SAVE); }
+        let (battle, stamina, mana) = tactics::ambush(&d.stats, self.hp, self.stamina, self.mana,
+            d.level, d.mask, &d.worn, d.form, mob, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
+        self.stamina = stamina;
+        self.mana = mana;
+        patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;
+        let raw = patrol::shares(d.level, d.form, d.mask, &d.worn, &battle)?;
+        for i in 0..3 {
+            let paid = leg.paid[i];
+            self.windows[i].accept(raw[i], paid)?;
+            self.paid[i] = self.paid[i].checked_add(paid).ok_or(BAD_SAVE)?;
+            self.character += progression::compute_character(paid);
+        }
+        let f = &battle.fight;
+        if rounds != f.rounds { return Err(BAD_SAVE); }
+        if f.outcome == 1 {
+            if result != 1 || after != f.hp { return Err(BAD_SAVE); }
+            self.hp = f.hp;
+            if self.lane == FOREST {
+                let (items, end) = spoils::drops(mob, f.seed)?;
+                self.cursor = end;
+                for i in 0..12 { self.forest[i] += items[i]; }
+            } else {
+                let (items, end) = harvest::drops(mob, f.seed)?;
+                self.cursor = end;
+                for (id, n) in items {
+                    let key = goods::item(id);
+                    if let Some(row) = self.drops.iter_mut().find(|row| row.0 == key) {
+                        row.1 += n;
+                    } else { self.drops.push((key,n)); }
+                }
+            }
+        } else {
+            // Draw and defeat both consume the next draw after combat.
+            let level = roster::mob(mob).ok_or(BAD_SAVE)?.level;
+            let cap = outfit::expanded_maximum(&d.stats, d.mask, &d.worn);
+            let loss = escape::defeat(d.stats.evasion, level, cap, r.gold, wilds::draw(wilds::next(f.seed)));
+            if turn != d.spent || result != 2 + loss.outcome || after != loss.hp { return Err(BAD_SAVE); }
+            self.hp = loss.hp;
+            self.lost = loss.lost;
+            self.stopped = true;
+        }
+        self.seen += 1;
+        self.last_turn = turn;
+        if let Some(scenes) = &mut self.scenes {
+            scenes.push(Scene { turn, mob, prefix, elite, battle, paid:leg.paid });
+        }
+        Ok(())
+    }
+
+    fn between(&self) -> bool {
+        self.seen > 0 && self.seen < self.record.fights.len()
+    }
+
+    fn finish(self, hp: u32, skill: u32, character: u32, lost: u32) -> Outcome<Playback> {
+        let total = self.paid.iter().map(|&n| n as u64).sum::<u64>();
+        if self.seen != self.record.fights.len()
+            || (!self.stopped && (self.start.spent != self.start.offered
+                || (self.lane == TRAVEL && self.seen != self.turns.len())))
+            || (hp,skill as u64,character,lost) != (self.hp,total,self.character,self.lost)
+        { return Err(BAD_SAVE); }
+        Ok(Playback { paid:self.paid, scenes:self.scenes.unwrap_or_default() })
+    }
+}
+
+pub struct Playback {
+    pub paid: [u32;3],
+    pub scenes: Vec<Scene>,
+}
+
+// Validation performs the exact same replay but can drop each round log
+// as soon as that encounter is checked.
+fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
+    let r = g.patrol.rows.get(lane).and_then(Option::as_ref).ok_or(BAD_SAVE)?;
+    if lane != TRAVEL {
+        // Once a template has been used the newer exploration must have
+        // its own marker, even when the two departures share a timestamp.
+        let newest = if g.world.as_ref().is_some_and(|w| w.recent & 1 != 0) { WORLD } else { FOREST };
+        if g.patrol.rows[newest].is_none() { return Err(BAD_SAVE); }
+    }
+    if lane == FOREST {
+        let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
+        let mut a = Replay::new(g, lane, r, details, Departure {
+            at:t.at, offered:t.offered, spent:t.spent, from:1, before:t.before, tier:t.tier,
+            stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
+        })?;
+        for e in &t.events {
+            if e.kind == 1 { a.combat(e.turn, e.data)?; }
+            else if a.between() {
+                a.cursor = match e.kind {
+                    2 => dens::discover(t.tier, a.cursor)?.seed,
+                    3 => trail::node(a.cursor).2,
+                    4 => dens::cache_family(a.cursor).1,
+                    5 => wilds::next(a.cursor),
+                    6 => finds::event(a.cursor).1,
+                    _ => return Err(BAD_SAVE),
+                };
+            }
+        }
+        if a.forest != t.drops { return Err(BAD_SAVE); }
+        return a.finish(t.end_hp, t.skill_xp, t.character_xp, t.lost);
+    }
+    let w = g.world.as_ref().ok_or(BAD_SAVE)?;
+    let t = if lane == WORLD { w.journey.as_ref() } else { w.trip.as_ref() }.ok_or(BAD_SAVE)?;
+    let mut a = Replay::new(g, lane, r, details, Departure {
+        at:t.at, offered:t.offered, spent:t.spent, from:t.from, before:t.before, tier:t.tier,
+        stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
+    })?;
+    for &event in &t.events {
+        if let Event::Combat(turn,mob,prefix,elite,result,rounds,hp) = event {
+            a.combat(turn, [mob,prefix,elite,result,rounds,hp])?;
+        } else if lane == TRAVEL { return Err(BAD_SAVE); }
+        else if a.between() {
+            a.cursor = match event {
+                Event::Site(..) => places::discover(t.from, t.tier, a.cursor)?.seed,
+                Event::Resource(..) => land::node(t.from, a.cursor)?.2,
+                Event::Cache(..) => relics::family(t.from, a.cursor)?.1,
+                Event::Exit(..) => wilds::next(a.cursor),
+                Event::Local(..) => places::event(t.from, true, a.cursor)?.1,
+                _ => return Err(BAD_SAVE),
+            };
+        }
+    }
+    // Only gems and equipment can follow combat drops at cache settlement.
+    // The journal decoder checks their separate bounds and the route.
+    if !t.drops.starts_with(&a.drops) || t.drops[a.drops.len()..].iter().any(|&(key,_)|
+        (0..roster::ITEM_COUNT).any(|id| goods::item(id) == key))
+    { return Err(BAD_SAVE); }
+    a.finish(t.end_hp, t.skill_xp, t.character_xp, t.lost)
+}
+
+pub fn report(g: &Game, lane: usize) -> Outcome<Playback> {
+    checked(g, lane, true).map_err(|_| BAD_SAVE)
+}
+
+pub fn payments(g: &Game, lane: usize) -> Outcome<[u32;3]> {
+    Ok(checked(g, lane, false).map_err(|_| BAD_SAVE)?.paid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+    use crate::state::Action;
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn inspect(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
+        let report = super::report(g, lane)?;
+        let summary = checked(g, lane, false)?;
+        assert!(summary.scenes.is_empty());
+        assert_eq!(report.paid, summary.paid);
+        Ok(report.scenes)
+    }
+
+    fn change(g: &Game, action: Action) -> Game {
+        g.change(g.version, action, NOW).unwrap().0
+    }
+
+    fn forest(seed: u32) -> Game {
+        let old = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut g = change(&old, Action::Travel(1));
+        // Synthetic training keeps the consecutive-win cases independent
+        // of low-level misses. Defend still cannot damage the opponent.
+        let mut hunt = crate::hunt::Hunt::new(NOW);
+        hunt.melee.xp = progression::threshold(20);
+        g.hunt = Some(hunt);
+        g.hero.melee = 20;
+        g.field.seed = seed;
+        g
+    }
+
+    fn template(g: &Game, action: u32) -> Game {
+        change(g, Action::Template(Edit::New("Road".to_string(), plain(action))))
+    }
+
+    fn restart(g: &Game) -> Game {
+        let bytes = g.encode();
+        let loaded = Game::decode(&bytes, NOW).unwrap();
+        assert_eq!(loaded.encode(), bytes);
+        loaded
+    }
+
+    #[test]
+    fn lane_order_boundaries_and_following_tag() {
+        let mut h = History::new();
+        let mut empty = String::new();
+        h.encode(&mut empty);
+        assert!(empty.is_empty());
+        let mut r = Record::idle();
+        r.stamina = 21;
+        r.mana = 7;
+        r.gold = 42;
+        r.book = [1,2,3,4];
+        r.stock = [1,2,3,4,5,6,7,8,9,10,11,12,13,14];
+        r.slots.push(plain(1));
+        r.fights.push(Leg { seed:u32::MAX, paid:[3,2,1] });
+        let body = " 1 21 7 42 1 2 3 4 1 2 3 4 5 6 7 8 9 10 11 12 13 14 1 1 0 0 0 - 50 4294967295 3 2 1";
+        for flags in 1..=7 {
+            let mut expected = format!("PR20 {}",flags);
+            for lane in 0..3 {
+                h.rows[lane] = if flags & (1 << lane) == 0 { None }
+                    else if lane == WORLD { expected.push_str(body); Some(r.clone()) }
+                    else { expected.push_str(" 0"); Some(Record::idle()) };
+            }
+            expected.push(' ');
+            let mut text = String::new();
+            h.encode(&mut text);
+            assert_eq!(text, expected);
+            text.push_str("PR19");
+            let mut fields = text[5..].split(' ');
+            let loaded = History::decode(&mut fields).unwrap();
+            assert_eq!(fields.next(), Some("PR19"));
+            let mut again = String::new();
+            loaded.encode(&mut again);
+            assert_eq!(again, expected);
+        }
+        for lane in 0..3 {
+            let mut full = History::new();
+            let mut row = r.clone();
+            row.fights = vec![Leg { seed:0, paid:[0;3] }; limit(lane) as usize];
+            full.rows[lane] = Some(row);
+            let mut text = String::new();
+            full.encode(&mut text);
+            let back = History::decode(&mut text[5..].split(' ')).unwrap();
+            assert_eq!(back.rows[lane].as_ref().unwrap().fights.len(), limit(lane) as usize);
+        }
+        for bad in ["", "0", "8 0", "01 0", "7 0 0", "1 4294967295", "2 2501", "4 601", "3 0 1"] {
+            assert!(matches!(History::decode(&mut bad.split(' ')), Err(BAD_SAVE)));
+        }
+        let valid = format!("1{}",body);
+        for bad in [valid.replace(" 42 ", " 2147483648 "), valid.replace(" 14 ", " 1000001 "),
+            valid.replace("1 1 0 0 0 - 50","0"), valid.replace("1 1 0 0 0 - 50","1 50 0 0 0 - 50"),
+            valid.replace("0 0 0 - 50","3 0 0 ff 1"), valid.replace("4294967295","4294967296"),
+            valid.replace("3 2 1", "3 2")] {
+            assert!(matches!(History::decode(&mut bad.split(' ')), Err(BAD_SAVE)));
+        }
+    }
+
+    #[test]
+    fn overlapping_efficiency_constraints_survive_window_reset() {
+        let fresh = field::Skill { xp:0, points:0, window:0, reset_at:NOW+1 };
+        assert!(Window::new(fresh, 0, NOW).is_err());
+        assert!(Window::new(fresh, 101, NOW).is_err());
+        let mut window = Window::new(fresh, 1, NOW).unwrap();
+        window.accept(10,9).unwrap();
+        window.accept(10,9).unwrap();
+        assert!(window.accept(10,10).is_err());
+        assert!(window.accept(0,1).is_err());
+        let mut current = Window::new(field::Skill { xp:10, points:0, window:10, reset_at:NOW }, 1, NOW).unwrap();
+        assert!(current.accept(10,9).is_err());
+        current.accept(10,10).unwrap();
+        assert!(current.accept(1,1).is_err());
+        for word in [0,1,2_147_483_648,u32::MAX] { assert_eq!(rewind(wilds::next(word),1),word); }
+    }
+
+    #[test]
+    fn idle_and_legacy_have_distinct_limits_and_markers() {
+        let old = restart(&change(&forest(1), Action::Explore(100,1)));
+        assert!(!old.patrol.any());
+        let mut bad = old.clone();
+        let report = &mut bad.journey.as_mut().unwrap().last;
+        assert_eq!(report.skill_xp,6);
+        report.character_xp = 0; // More than nine tenths discarded on one automatic grant.
+        assert!(Game::decode(&bad.encode(),NOW).is_err());
+        let mut ready = restart(&template(&old,1));
+        assert!(!ready.patrol.any());
+        ready.field.seed = 0;
+        let idle = restart(&change(&ready, Action::Explore(100,1)));
+        assert!(inspect(&idle, FOREST).unwrap().is_empty());
+        assert!(matches!(inspect(&idle, WORLD),Err(BAD_SAVE)));
+        assert!(matches!(inspect(&idle, 3),Err(BAD_SAVE)));
+        let bytes = String::from_utf8(idle.encode()).unwrap();
+        assert!(bytes.starts_with("PR20 1 0 "));
+        for tag in ["PR20 1 0 0 ", "PR20 2 0 ", "PR20 4 0 ", "PR20 1 0 PR20 1 0 ", "PR20 1  0 "] {
+            assert!(Game::decode(bytes.replacen("PR20 1 0 ", tag, 1).as_bytes(), NOW).is_err());
+        }
+    }
+
+    #[test]
+    fn a_second_unarmed_trip_keeps_the_magic_level_from_the_first() {
+        let armed = change(&forest(0), Action::Talent(36));
+        let spell = template(&armed, 34);
+        let mut g = restart(&change(&spell, Action::Explore(100,1)));
+        // Without a Kessa weapon or a direct hunt, template exploration
+        // itself opens the secondary skill windows on an older campaign.
+        assert_eq!(g.rack.next, 1);
+        assert!(!g.direct.any());
+        let magic = &mut g.practice.as_mut().unwrap().magic;
+        magic.xp = progression::threshold(2) - 1;
+        magic.window = magic.xp;
+        g.field.seed = 1;
+        let plans = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(1)])));
+        let mut won = restart(&change(&plans, Action::Explore(100,1)));
+        assert_eq!(won.hero.magic, 2);
+        won.field.seed = 0;
+        let again = restart(&change(&won, Action::Explore(100,1)));
+        assert_eq!(again.journey.as_ref().unwrap().last.form.magic, 2);
+        assert!(!again.direct.any());
+        assert_eq!(again.rack.next, 1);
+    }
+
+    #[test]
+    fn two_encounters_keep_their_rotation_and_detect_summary_edits() {
+        let g = restart(&change(&template(&forest(2),1), Action::Explore(100,1)));
+        let scenes = inspect(&g,FOREST).unwrap();
+        assert_eq!((scenes.len(),scenes[0].turn,scenes[1].turn), (2,86,91));
+        assert_eq!(scenes[0].paid,[6,0,0]);
+        let edited = restart(&change(&g, Action::Template(Edit::Set(1,vec![plain(3)]))));
+        assert_eq!(inspect(&edited,FOREST).unwrap()[1].battle, scenes[1].battle);
+        for index in 0..6 {
+            let mut bad = g.clone();
+            bad.journey.as_mut().unwrap().last.events[0].data[index] ^= 1;
+            assert!(matches!(inspect(&bad,FOREST),Err(BAD_SAVE)));
+        }
+        for index in 0..9 {
+            let mut bad = g.clone();
+            let r = bad.patrol.rows[FOREST].as_mut().unwrap();
+            match index {
+                0 => r.fights[1].seed ^= 1,
+                1 => r.fights[0].paid = [5,1,0],
+                2 => r.fights.truncate(1),
+                3 => r.book[0] = 1 << 4,
+                4 => r.stock[2] = 1,
+                5 => r.stamina = u32::MAX,
+                6 => r.mana = u32::MAX,
+                7 => bad.journey.as_mut().unwrap().last.drops[0] += 1,
+                _ => bad.journey.as_mut().unwrap().last.character_xp += 1,
+            }
+            assert!(matches!(inspect(&bad,FOREST),Err(BAD_SAVE)));
+        }
+    }
+
+    #[test]
+    fn stale_action_and_one_carried_potion_across_two_battles() {
+        let mut ready = template(&change(&forest(2), Action::Talent(18)),7);
+        ready.shop = Some(workshop::new_shop(NOW));
+        ready.shop.as_mut().unwrap().stock[3] = 1;
+        ready.bag.stored[9] = 2;
+        let slots = vec![plain(7),plain(23),plain(1),plain(1),plain(1)];
+        let ready = change(&ready, Action::Template(Edit::Set(1,slots)));
+        let g = restart(&change(&change(&ready,Action::Respec), Action::Explore(100,1)));
+        let scenes = inspect(&g,FOREST).unwrap();
+        assert_eq!(scenes.len(),2);
+        assert_eq!(scenes[0].battle.consumed[1],1);
+        assert_eq!(scenes[0].battle.steps[1].reason,4);
+        assert_eq!(scenes[1].battle.consumed[1],0);
+        assert_eq!(scenes[1].battle.steps[0].reason,6);
+        assert_eq!((crate::direct::stock(&g)[1],g.bag.stored[9]),(0,2));
+    }
+
+    #[test]
+    fn interrupted_trips_use_the_departure_gold_and_escape_roll() {
+        for hp in [1,125] {
+            let mut ready = template(&forest(26),3);
+            ready.hero.hp = hp;
+            ready.field.gold = 1000;
+            let mut g = restart(&change(&ready, Action::Explore(100,1)));
+            let scenes = inspect(&g,FOREST).unwrap();
+            assert_eq!(scenes[0].paid,[0;3]);
+            assert_eq!(scenes[0].battle.fight.outcome, if hp == 1 { 2 } else { 3 });
+            let t = &g.journey.as_ref().unwrap().last;
+            assert_eq!((t.spent,t.lost), (66,1000-g.field.gold));
+            g.patrol.rows[FOREST].as_mut().unwrap().gold = 0;
+            assert!(matches!(inspect(&g,FOREST),Err(BAD_SAVE)));
+        }
+    }
+
+    #[test]
+    fn paid_travel_world_and_later_free_return_keep_separate_lanes() {
+        // Synthetic unlocked route. Seed 5 skips all fifty travel checks.
+        let mut g = change(&template(&forest(0),1), Action::Explore(100,1));
+        let j = g.journey.as_mut().unwrap();
+        j.last.before = 12_000;
+        j.last.prior_exits = 1;
+        j.exits = 1;
+        j.progress = 12_000;
+        g.field.seed = 5;
+        let mut away = restart(&change(&g, Action::Travel(2)));
+        assert!(inspect(&away,TRAVEL).unwrap().is_empty());
+        away.field.seed = 1;
+        let explored = restart(&change(&away, Action::Explore(100,1)));
+        assert_eq!(inspect(&explored,WORLD).unwrap().len(),1);
+        assert!(inspect(&explored,FOREST).unwrap().is_empty());
+        let back = away.change(away.version,Action::Travel(1),NOW+1).unwrap().0;
+        assert!(inspect(&back,TRAVEL).unwrap().is_empty());
+        assert!(Game::decode(&back.encode(),NOW+1).is_ok());
+        g.field.seed = 1;
+        let mut fought = restart(&change(&g, Action::Travel(2)));
+        assert_eq!(inspect(&fought,TRAVEL).unwrap()[0].turn,9);
+        fought.patrol.rows[TRAVEL] = Some(Record::idle());
+        assert!(matches!(inspect(&fought,TRAVEL),Err(BAD_SAVE)));
+    }
+}

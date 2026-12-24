@@ -63,6 +63,7 @@ pub struct Game {
     pub origin: Option<crate::origin::Origin>,
     pub talents: talents::Book,
     pub direct: crate::direct::History,
+    pub patrol: crate::patrol::History,
     pub templates: crate::playbook::Library,
     pub bag: cargo::Bag,
     pub world: Option<world::World>,
@@ -113,7 +114,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -153,6 +154,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.patrol.encode(&mut text);
         // Keep the serial even after sale. A retired piece can still be
         // present in a report or explain an earlier, larger health pool.
         if self.rack.first_craft != 0 {
@@ -210,6 +212,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let patrol = if tag == Some("PR20") {
+            let data = crate::patrol::History::decode(&mut fields)?;
+            tag = fields.next();
+            data
+        } else { crate::patrol::History::new() };
         let first_craft = if tag == Some("PR19") {
             let serial = as_u32(word(fields.next())?)?;
             tag = fields.next();
@@ -250,10 +257,10 @@ impl Game {
             let level = as_u32(word(fields.next())?)?;
             let history = profile::read_forms(&mut fields)?;
             tag = fields.next();
-            if tag != Some("PR12") && (!direct.any() || named) { return Err(BAD_SAVE); }
+            if tag != Some("PR12") && (named || !(direct.any() || patrol.any())) { return Err(BAD_SAVE); }
             (Some(p), level, history)
         } else { (None, 0, [styles::PLAIN;7]) };
-        if (direct.any() || first_craft != 0) && practice.is_none() { return Err(BAD_SAVE); }
+        if (direct.any() || patrol.any() || first_craft != 0) && practice.is_none() { return Err(BAD_SAVE); }
         let (rack, worn) = if tag == Some("PR12") {
             let inventory = rack::Rack::read(&mut fields, first_craft)?;
             let past = profile::read_equipment(&mut fields)?;
@@ -278,7 +285,7 @@ impl Game {
             (Some(log), changes)
         } else { (None, Vec::new()) };
         let world = if tag == Some("PR9") {
-            let mut w = world_store::decode(&mut fields, time, &profiles)?;
+            let mut w = world_store::decode(&mut fields, time, &profiles, &patrol)?;
             ruins::restore(&mut w, changes, time)?;
             tag = fields.next();
             Some(w)
@@ -396,7 +403,8 @@ impl Game {
         let journey = if explored {
             let mut tail = Vec::new();
             for word in fields { tail.push(number(word).ok_or(BAD_SAVE)?); }
-            let j = journal_store::decode(&tail, time, played, masks[2], bag.has_history(), profiles.past[profile::JOURNEY], profiles.worn[profile::JOURNEY], profiles.forms[profile::JOURNEY], opening, created)?;
+            let j = journal_store::decode(&tail, time, played, masks[2], bag.has_history(), profiles.past[profile::JOURNEY], profiles.worn[profile::JOURNEY], profiles.forms[profile::JOURNEY], opening, created,
+                patrol.rows[crate::patrol::FOREST].is_some())?;
             if let Some(q) = &gear {
                 gear::validate(q, &j.gear, hero.melee)?;
                 let used = masks[0] | masks[1] | masks[2];
@@ -427,11 +435,12 @@ impl Game {
         // reused and a named game's first revision is its birth record.
         let created_count = templates.next - 1;
         let crafted = (first_craft != 0) as u64;
-        if (created_count as u64) + (named as u64) + direct.count() + crafted > x[0]
+        let trips = patrol.rows.iter().flatten().count() as u64;
+        if (created_count as u64) + (named as u64) + direct.count() + crafted + trips > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);

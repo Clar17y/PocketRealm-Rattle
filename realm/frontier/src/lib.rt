@@ -8,6 +8,7 @@ use outfit::Levels;
 use wilds::{Fight, Round, draw, next, promoted, roll};
 
 ghost { use Rattle.wilds.specs as W };
+ghost { use Rattle.prefixes.specs as P };
 
 #[cfg(test)]
 mod tests;
@@ -21,10 +22,16 @@ fn fp(n: u32) -> F
     FloatCast::cast(n)
 }
 
-// The ordinary exploration roll chooses trash or elite independently of the
-// family role. Math.round applies to the already floored prefix numbers.
+/// The ordinary exploration roll chooses trash or elite independently of the
+/// family role. Math.round applies to the already floored prefix numbers.
 #[total]
-fn stats(m: roster::Mob, prefix: u32, elite: u32) -> prefixes::Stats {
+pub fn stats(m: roster::Mob, prefix: u32, elite: u32) -> prefixes::Stats
+    ensures ordinary_hp { elite ≡ 0 → result.hp ≡ P.stat prefix m.hp (P.hp_rate prefix) 1 }
+    ensures ordinary_xp { elite ≡ 0 → result.xp ≡ P.stat prefix m.xp (P.xp_rate prefix) 1 }
+    ensures elite_hp { elite ≡ 1 → result.hp ≡ W.promoted (P.stat prefix m.hp (P.hp_rate prefix) 1) 160 1 }
+    ensures elite_xp { elite ≡ 1 → result.xp ≡ W.promoted (P.stat prefix m.xp (P.xp_rate prefix) 1) 140 1 }
+    ensures ordered { elite ≡ 1 → (1 ≤ result.low) × (result.low ≤ result.high) }
+{
     let magic = if m.magic { 1 } else { 0 };
     let base = prefixes::apply(prefix, m.hp, m.accuracy, m.defence, m.magic_defence,
         m.evasion, m.low, m.high, m.xp, magic);

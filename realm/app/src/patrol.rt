@@ -1,0 +1,441 @@
+//! A template belongs to a whole trip. Only the pools and remaining supply
+//! carry over between battles. The journal owns the rest of the departure.
+use crate::{attire, cargo, direct, discipline, hunt, world};
+use crate::state::{Game, Outcome};
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+pub const FOREST: usize = 0;
+pub const WORLD: usize = 1;
+pub const TRAVEL: usize = 2;
+
+#[derive(Clone)]
+pub struct History {
+    pub rows: [Option<Record>;3],
+}
+
+impl History {
+    pub fn new() -> Self { Self { rows:[None, None, None] } }
+
+    pub fn any(&self) -> bool { self.rows.iter().any(Option::is_some) }
+}
+
+#[derive(Clone)]
+pub struct Record {
+    pub stamina: u32,
+    pub mana: u32,
+    pub gold: u32,
+    pub book: talents::Book,
+    pub stock: [u32;14],
+    pub slots: Vec<rotations::Slot>,
+    pub fights: Vec<Leg>,
+}
+
+impl Record {
+    pub fn idle() -> Self {
+        Self { stamina:0, mana:0, gold:0, book:talents::EMPTY, stock:[0;14],
+            slots:Vec::new(), fights:Vec::new() }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Leg {
+    pub seed: u32,
+    pub paid: [u32;3],
+}
+
+pub fn shares(
+    level: u32, form: styles::Form, mask: u32, worn: &[u32;12], b: &tactics::Battle,
+) -> Outcome<[u32;3]> {
+    if b.fight.outcome != 1 { return Ok([0;3]); }
+    // Zero contribution falls back to the physical hand or Melee, even
+    // when unarmed per-action scaling picked a higher skill.
+    let fallback = styles::chosen(level, form, mask, worn, true)?;
+    shares::split(b.fight.xp, fallback, &b.damage, &b.cost)
+}
+
+pub fn deplete(stock: &mut [u32;14], consumed: [u32;14]) -> Option<()> {
+    for (left, used) in stock.iter_mut().zip(consumed) {
+        *left = left.checked_sub(used)?;
+    }
+    Some(())
+}
+
+pub struct Party {
+    pub hp: u32,
+    stamina: MaybeNan<f64>,
+    mana: MaybeNan<f64>,
+    level: u32,
+    record: Option<Record>,
+    remaining: [u32;14],
+    pub awards: cargo::Awards,
+}
+
+impl Party {
+    pub fn depart(g: &mut Game, v: &camp::View, now: u64) -> Outcome<Self> {
+        let mut remaining = [0;14];
+        let mut record = None;
+        if !g.templates.items.is_empty() {
+            let active = g.templates.get(g.templates.active).ok_or("INVALID_STATE")?;
+            if active.updated > now { return Err("CLOCK_RANGE"); }
+            if active.slots.is_empty() { return Err("INVALID_STATE"); }
+            // Capture even a broken hand before the journal takes its form.
+            g.practice.get_or_insert_with(|| discipline::Practice::new(now));
+            remaining = direct::stock(g);
+            record = Some(Record {
+                stamina:v.stamina, mana:v.mana, gold:g.field.gold, book:g.talents,
+                stock:remaining, slots:active.slots.clone(), fights:Vec::new(),
+            });
+        }
+        Ok(Self { hp:v.hp, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
+            level:g.hero.melee, record, remaining, awards:cargo::Awards::new(g, now) })
+    }
+
+    pub fn fight(
+        &mut self, stats: &attributes::Stats, mask: u32, worn: &attire::Worn, form: styles::Form,
+        mob: u32, prefix: u32, elite: u32, seed: u32,
+    ) -> Outcome<(wilds::Fight, [u32;3])> {
+        let (fight, stamina, mana, grants) = if let Some(r) = &mut self.record {
+            let (b, energy, magic) = tactics::ambush(stats, self.hp, self.stamina, self.mana,
+                self.level, mask, worn, form, mob, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
+            let raw = shares(self.level, form, mask, worn, &b)?;
+            deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
+            r.fights.push(Leg { seed, paid:[0;3] });
+            (b.fight, energy, magic, raw)
+        } else {
+            let (f, energy, magic) = attire::ambush(stats, mob, prefix, elite, self.hp,
+                self.stamina, self.mana, self.level, seed, mask, worn, form)?;
+            let mut raw = [0;3];
+            if f.outcome == 1 {
+                let skill = styles::chosen(self.level, form, mask, worn, false)?;
+                raw[skill as usize] = f.xp;
+            }
+            (f, energy, magic, raw)
+        };
+        self.stamina = stamina;
+        self.mana = mana;
+        self.hp = fight.hp;
+        Ok((fight, grants))
+    }
+
+    pub fn award(
+        &mut self, field: &mut field::Field, h: &mut hunt::Hunt,
+        practice: &mut Option<discipline::Practice>, now: u64, grants: [u32;3],
+    ) -> Outcome<(u32,u32)> {
+        let (paid, total, character) = discipline::grants(field, h, practice, now, grants)?;
+        if let Some(r) = &mut self.record {
+            r.fights.last_mut().ok_or("INVALID_STATE")?.paid = paid;
+        }
+        Ok((total, character))
+    }
+
+    // Victory drops already occupy their slots. Deduct once, even on an
+    // interrupted trip, before testing capacity for deferred cache rolls.
+    pub fn finish(mut self, g: &mut Game, now: u64, lane: usize, write_pools: bool) -> Outcome<cargo::Awards> {
+        if let Some(r) = &mut self.record {
+            if r.fights.is_empty() {
+                *r = Record::idle();
+            } else if r.stock != self.remaining {
+                for (i, &held) in r.stock.iter().enumerate() {
+                    let used = held - self.remaining[i];
+                    if used != 0 { cargo::consume(g, direct::potion_key(i), used)?; }
+                }
+                // Exploration overflow was flushed per victory. Travel
+                // still needs to flush its single combined group.
+                if lane != TRAVEL { self.awards = cargo::Awards::new(g, now); }
+            }
+        }
+        if write_pools {
+            // A lethal interruption can leave the stamina potion's cost
+            // below zero, without ever executing the drink.
+            let zero: MaybeNan<f64> = FloatCast::cast(0u32);
+            world::pools(&mut g.hero, now, self.hp,
+                FloatCast::cast(self.stamina.max(zero)), FloatCast::cast(self.mana));
+        }
+        g.patrol.rows[lane] = self.record;
+        Ok(self.awards)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+    use crate::state::Action;
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn change(g: &Game, action: Action) -> Game {
+        g.change(g.version, action, NOW).unwrap().0
+    }
+
+    fn forest(seed: u32) -> Game {
+        let old = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut g = change(&old, Action::Travel(1));
+        g.field.seed = seed;
+        g
+    }
+
+    fn template(g: &Game, id: u32) -> Game {
+        change(g, Action::Template(Edit::New("Trail".to_string(), plain(id))))
+    }
+
+    fn row(g: &Game, lane: usize) -> &Record {
+        g.patrol.rows[lane].as_ref().unwrap()
+    }
+
+    #[test]
+    fn first_idle_trip_and_refusals_preserve_the_previous_proposal() {
+        let legacy = change(&forest(0), Action::Explore(100,1));
+        assert!(legacy.encode().starts_with(b"PR5 ") && legacy.practice.is_none() && !legacy.patrol.any());
+        assert_eq!(legacy.journey.as_ref().unwrap().last.level, 0);
+        let mut g = template(&legacy, 7);
+        g.field.seed = 0;
+        let before = g.encode();
+        let next = change(&g, Action::Explore(100,1));
+        assert_eq!(before, g.encode());
+        assert_eq!((next.version, next.hero.turns), (g.version+1, g.hero.turns-100));
+        assert_eq!(next.field.seed, 3_512_527_160);
+        assert!(next.practice.is_some() && next.encode().starts_with(b"PR20 1 0 "));
+        assert_eq!(next.journey.as_ref().unwrap().last.level, 1);
+        let idle = row(&next, FOREST);
+        assert!(idle.fights.is_empty() && idle.slots.is_empty());
+        assert_eq!((idle.stamina,idle.mana,idle.gold,idle.book,idle.stock), (0,0,0,talents::EMPTY,[0;14]));
+        assert_eq!(Game::decode(&next.encode(), NOW).unwrap().encode(), next.encode());
+        assert!(matches!(next.change(g.version, Action::Explore(100,1), NOW), Err("STALE_FORM")));
+        g.templates.items[0].updated = NOW+1;
+        let future = g.encode();
+        assert!(matches!(g.change(g.version, Action::Explore(100,1), NOW), Err("CLOCK_RANGE")));
+        assert_eq!(g.encode(), future);
+        g.hero.turns = 99;
+        assert!(matches!(g.change(g.version, Action::Explore(100,1), NOW), Err("INSUFFICIENT_TURNS")));
+    }
+
+    #[test]
+    fn three_shares_and_locked_replacement_leave_direct_replay_alone() {
+        let mut g = forest(4_100_280_769);
+        g.field.skills[0].xp = progression::threshold(6);
+        let g = change(&change(&g, Action::Talent(18)), Action::Talent(36));
+        let g = template(&g, 34);
+        let g = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(23), plain(1)])));
+        // Synthetic Field Mouse with the same pre-initiative cursor as
+        // the pinned three-skill direct hunt. No returning injury.
+        let mut trial = g.clone();
+        let mut party = Party::depart(&mut trial, &g.view(NOW).unwrap(), NOW).unwrap();
+        let (f, raw) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        assert_eq!((f.outcome, f.seed, raw), (1, 2_349_403_270, [1,4,1]));
+        // Expired, half-used and exhausted windows on the same victory.
+        let mut h = hunt::Hunt::new(NOW-43_200_000);
+        h.melee.window = 7000;
+        let p = trial.practice.as_mut().unwrap();
+        p.ranged.window = 3500;
+        p.magic.window = 7000;
+        let paid = party.award(&mut trial.field, &mut h, &mut trial.practice, NOW, raw).unwrap();
+        assert_eq!(paid, (4,0));
+        assert_eq!(party.record.unwrap().fights[0].paid, [1,3,0]);
+        assert_eq!((h.melee.window,h.melee.reset_at), (1,NOW));
+        let p = trial.practice.unwrap();
+        assert_eq!((p.ranged.window,p.magic.window), (3503,7000));
+
+        let mut direct = change(&g, Action::Fight(0));
+        direct.field.seed = 63;
+        direct.hero.hp = 125;
+        direct.hero.stamina = 100;
+        direct.hero.mana = 50;
+        let trip = change(&direct, Action::Explore(100,1));
+        let first = row(&trip, FOREST);
+        assert_eq!(first.fights[0].seed, 1_543_126_331);
+        let paid = first.fights[0].paid;
+        let summary = &trip.journey.as_ref().unwrap().last;
+        assert!(paid[1] > 0 && paid[2] > 0);
+        assert_eq!(summary.skill_xp, paid.iter().sum::<u32>());
+        assert_eq!(summary.character_xp, paid.iter().map(|&n| progression::compute_character(n)).sum::<u32>());
+        let mut reset = change(&trip, Action::Respec);
+        assert_eq!(row(&reset, FOREST).book, g.talents);
+        reset.field.seed = 93;
+        let replaced = change(&reset, Action::Explore(100,1));
+        let locked = row(&replaced, FOREST);
+        assert_eq!(locked.book, talents::EMPTY);
+        assert_eq!(locked.slots, first.slots);
+        assert_eq!(locked.fights.len(), 1);
+        assert_eq!(locked.fights[0].paid[1..], [0,0]);
+        assert_eq!(replaced.direct.forest.as_ref().unwrap().paid, [1,4,1]);
+    }
+
+    #[test]
+    fn three_battles_keep_departure_gear_and_level_and_use_one_supply() {
+        // Synthetic veteran with a starter sword one hit from breaking.
+        let mut g = change(&forest(0), Action::Explore(100,1));
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(41)-1;
+        g.hero.melee = 40;
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        g.bag.stored[9] = 4;
+        g.hero.stamina = 0;
+        let g = change(&g, Action::Starter(0));
+        let mut g = change(&g, Action::Equip(g.rack.items[0].id));
+        g.rack.items[0].current = 1;
+        g.field.seed = 1232;
+        let g = template(&g, 7);
+        let g = change(&g, Action::Template(Edit::Set(1, vec![plain(7), plain(0), plain(0)])));
+        let end = change(&g, Action::Explore(100,1));
+        let r = row(&end, FOREST);
+        let log = &end.journey.as_ref().unwrap().last;
+        assert_eq!((r.stock[1],direct::stock(&end)[1],end.bag.stored[9]), (1,0,4));
+        assert_eq!((log.level,log.worn[0],end.hero.melee,end.rack.items[0].current), (40,41,41,0));
+        assert_eq!((r.fights.len(), log.events.len()), (3,3));
+        let mut cursor = 4_205_628_424;
+        let mut stock = r.stock;
+        let mut hp = log.start_hp;
+        let mut energy = FloatCast::cast(r.stamina);
+        let mut magic = FloatCast::cast(r.mana);
+        let mut character = 0;
+        for (i, &turn) in [8,48,90].iter().enumerate() {
+            let (mob,prefix,elite,seed) = trail::ambush(log.before, 1, cursor).unwrap();
+            assert_eq!(r.fights[i].seed, seed);
+            let (b,s,m) = tactics::ambush(&log.stats, hp, energy, magic, log.level, log.mask,
+                &log.worn, log.form, mob, prefix, elite, seed, &r.slots, &r.book, &stock).unwrap();
+            assert_eq!(b.steps[0].intended, 7);
+            assert_eq!(b.consumed[1], if i == 0 { 1 } else { 0 });
+            stock[1] -= b.consumed[1];
+            hp = b.fight.hp;
+            energy = s;
+            magic = m;
+            assert_eq!(log.events[i].turn, turn);
+            assert_eq!(log.events[i].data, [mob,prefix,elite,1,b.fight.rounds,hp]);
+            assert_eq!(r.fights[i].paid, [b.fight.xp,0,0]);
+            character += progression::compute_character(b.fight.xp);
+            cursor = spoils::drops(mob, b.fight.seed).unwrap().1;
+        }
+        assert_eq!((end.field.seed,end.hero.hp,log.character_xp), (cursor,hp,character));
+        let pools: (u32,u32) = (FloatCast::cast(energy),FloatCast::cast(magic));
+        assert_eq!((end.hero.stamina,end.hero.mana), pools);
+    }
+
+    #[test]
+    fn interruption_keeps_the_first_kill_and_the_potion_debit() {
+        let g = template(&forest(70), 7);
+        let slots = vec![plain(7), plain(1), plain(0)];
+        let mut g = change(&g, Action::Template(Edit::Set(1, slots.clone())));
+        g.shop = Some(workshop::new_shop(NOW));
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        // No healing or HP conditions. Supply exactly enough health to
+        // survive the first Field Mouse with one hit point remaining.
+        let first = tactics::hunt(&g.stats, 125, 100, 50, 1, 0, &[0;12], styles::PLAIN,
+            0, 0, 0, 3_007_341_010, &slots, &g.talents, &direct::stock(&g)).unwrap();
+        assert_eq!((first.fight.outcome,first.consumed[1]), (1,1));
+        g.hero.hp = 126-first.fight.hp;
+        let end = change(&g, Action::Explore(100,1));
+        let log = &end.journey.as_ref().unwrap().last;
+        let legs = &row(&end, FOREST).fights;
+        assert_eq!((legs.len(),log.events[0].data[5]), (2,1));
+        assert_eq!((legs[0].paid,legs[1].paid), ([6,0,0],[0;3]));
+        assert_eq!((log.skill_xp,log.character_xp,log.spent), (6,1,87));
+        assert_eq!((end.hero.turns,direct::stock(&end)[1]), (g.hero.turns-87,0));
+        assert_eq!(end.hunt.unwrap().entries[0].kills[0], 1);
+        assert_eq!(log.drops, spoils::drops(0, first.fight.seed).unwrap().0);
+    }
+
+    #[test]
+    fn terminal_drink_charges_only_executed_actions_and_refunds_unused_turns() {
+        let mut g = template(&forest(70), 7);
+        g.shop = Some(workshop::new_shop(NOW));
+        g.shop.as_mut().unwrap().stock[3] = 1;
+        g.hero.stamina = 0;
+        g.hero.mana = 0;
+        g.field.gold = 123;
+        for hp in [125,1] {
+            g.hero.hp = hp;
+            let next = change(&g, Action::Explore(100,1));
+            let r = row(&next, FOREST);
+            let log = &next.journey.as_ref().unwrap().last;
+            assert_eq!((r.gold,r.fights.len(),r.fights[0].seed), (123,1,3_007_341_010));
+            let b = tactics::hunt(&g.stats, hp, 0, 0, 1, 0, &[0;12], styles::PLAIN, 0, 0, 0,
+                r.fights[0].seed, &[plain(7)], &talents::EMPTY, &r.stock).unwrap();
+            let f = b.fight;
+            assert_ne!(f.outcome, 1);
+            let cursor = wilds::next(f.seed);
+            let loss = escape::defeat(g.stats.evasion, wilds::mob_level(0), 125, 123, wilds::draw(cursor));
+            assert_eq!((next.field.seed, next.field.gold, log.lost), (cursor, loss.remaining, loss.lost));
+            assert_eq!((log.spent, next.hero.turns, next.hero.hp), (56,g.hero.turns-56,loss.hp));
+            assert_eq!((log.skill_xp, log.character_xp, r.fights[0].paid), (0,0,[0;3]));
+            assert_eq!((next.hero.stamina, next.hero.mana), (f.stamina,f.mana));
+            assert_eq!(direct::stock(&next)[1], 1-b.consumed[1]);
+        }
+        // Pinned lethal-first strike. The stamina debit is negative until
+        // the service writes the final integer pool.
+        let v = g.view(NOW).unwrap();
+        let mut party = Party::depart(&mut g, &v, NOW).unwrap();
+        let (f, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 1).unwrap();
+        assert_eq!((f.outcome,f.seed), (2,1_587_069_247));
+        party.finish(&mut g, NOW, FOREST, true).unwrap();
+        assert_eq!((g.hero.stamina,direct::stock(&g)[1]), (0,1));
+    }
+
+    #[test]
+    fn world_and_travel_keep_separate_rows_and_distinct_loss_rules() {
+        // Synthetic named explorer with a previously discovered crossing.
+        let mut g = template(&Game::create(NOW, "Fern").unwrap(), 7);
+        g.field.seed = 0;
+        let mut g = change(&g, Action::Explore(100,1));
+        let j = g.journey.as_mut().unwrap();
+        j.progress = 12_100;
+        j.exits = 1;
+        j.last.before = 12_000;
+        j.last.prior_exits = 1;
+        j.last.tier = 2;
+        g.hero.hp = 1;
+        g.field.seed = 42;
+        let (mob,_,_,seed) = land::travel_mob(1,12_100,1_672_509_148).unwrap();
+        g.hunt.as_mut().unwrap().entries[mob as usize].injury = spoils::saved(2,12,NOW);
+        let stopped = change(&g, Action::Travel(2));
+        let travel = &row(&stopped, TRAVEL).fights;
+        assert_eq!((travel.len(),travel[0].seed,travel[0].paid), (1,seed,[0;3]));
+        assert_eq!(stopped.hero.turns, g.hero.turns-6);
+        assert_eq!(stopped.hunt.unwrap().entries[mob as usize].injury.hp, 2);
+        assert!(stopped.patrol.rows[WORLD].is_none());
+
+        // Seed five crosses without combat. Travel leaves resource clocks
+        // alone in that case, even with an active template.
+        g.field.seed = 5;
+        let mut arrived = g.change(g.version, Action::Travel(2), NOW+1).unwrap().0;
+        assert_eq!(world::zone(&arrived), 2);
+        assert_eq!(arrived.hero.stamina_at, NOW);
+        assert!(row(&arrived, TRAVEL).slots.is_empty());
+        arrived.field.seed = 63;
+        arrived.shop.as_mut().unwrap().stock[3] = 1;
+        let end = arrived.change(arrived.version, Action::Explore(100,1), NOW+1).unwrap().0;
+        let r = row(&end, WORLD);
+        assert_eq!((r.fights.len(),r.fights[0].seed,r.stock[1]), (1,1_543_126_331,1));
+        assert_eq!((end.hero.turns,end.hero.stamina_at), (arrived.hero.turns-89,NOW+1));
+        assert!(row(&end, FOREST).slots.is_empty() && row(&end, TRAVEL).slots.is_empty());
+        assert!(end.encode().starts_with(b"PR20 7 0 1 "));
+    }
+
+    #[test]
+    fn full_pack_loot_cannot_refill_the_pool_or_replace_the_stash() {
+        let mut g = change(&forest(0), Action::Explore(100,1));
+        g.shop.as_mut().unwrap().stock[2] = 1;
+        g.bag.stored[8] = 2;
+        g.hero.melee = 20;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(20);
+        let g = template(&g, 6);
+        let mut g = change(&g, Action::Template(Edit::Set(1, vec![plain(6),plain(2),plain(2)])));
+        let free = cargo::capacity(&g, NOW).available;
+        g.journey.as_mut().unwrap().gear[0] = free;
+        let v = g.view(NOW).unwrap();
+        let mut party = Party::depart(&mut g, &v, NOW).unwrap();
+        let (first, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        assert_eq!((first.outcome,party.remaining[0]), (1,0));
+        // Synthetic victory drops. The old stack still merges until the
+        // single trip debit, while a different item must be deferred.
+        assert!(party.awards.receive(&mut g, 9, 1).unwrap());
+        assert!(!party.awards.receive(&mut g, 1, 1).unwrap());
+        party.awards.flush(&mut g.bag, NOW).unwrap();
+        let (second, _) = party.fight(&g.stats, 0, &[0;12], styles::PLAIN, 0, 0, 0, 44).unwrap();
+        assert_eq!(second.log[0].defend, 1);
+        party.finish(&mut g, NOW, FOREST, true).unwrap();
+        assert_eq!((row(&g, FOREST).stock[0], direct::stock(&g)[0], g.bag.stored[8]), (1,1,2));
+        assert_eq!(g.bag.pending.len(), 1);
+    }
+}

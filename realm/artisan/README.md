@@ -27,7 +27,7 @@ Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your l
 
 Millbrook accepts recipes through required level 20. More advanced orders need Thornwall. You can inspect the catalogue in the wilderness. There is no crafting station there. A missing material, low skill, insufficient turns or a full bag can prevent the entire order. Ingredients can come from both the backpack and the stash. An existing carried stack can grow in a full pack. An output only in the stash still needs a free backpack slot.
 
-The [direct hunt](../tactics/README.md) can use all fourteen potion types when they are in your backpack. Combat does not draw from the stash. Potions that you can brew depend on available ingredients and your Alchemy level. Some ingredients and high-level characters in the [reference tests](results/REPORT.md) were supplied by the test harness.
+Both [direct hunts](../tactics/README.md) and [ambushes](../ambushes/README.md) can use all fourteen potion types with an active rotation and stock in your backpack. Combat does not draw from the stash. Potions that you can brew depend on available ingredients and your Alchemy level. Some ingredients and high-level characters in the [reference tests](results/REPORT.md) were supplied by the test harness.
 
 ## Save compatibility and reproduction
 
