@@ -1,0 +1,70 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from RattleIeee.Arithmetic use add, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least
+use Rattle.curves.specs as C
+use Rattle.damage.specs as D
+use Rattle.tactics.specs as T
+use Rattle.wilds.specs as W
+
+-- Kind, power in hundredths, magic, everyone alive. Kinds 0 to 5 are physical attack,
+-- magic attack, Enrage, Weaken, Arcane Storm and Heal. Weaken has no power, and its hit
+-- still lands for one. Alpha Wolf is 14. Both templates repeat after four rounds.
+abbrev pub Move : Type 0
+Move = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub move : ℕ → ℕ → Move
+move boss round =
+    let step = (round - 1) % 4 in
+    cond (eqb boss 14)
+        (cond (eqb step 2) (2, 0, 0, 0) (0, 100, 0, cond (eqb step 3) 1 0))
+        (cond (eqb step 0) (1, 100, 1, 0)
+            (cond (eqb step 1) (3, 0, 1, 1)
+                (cond (eqb step 2) (4, 200, 1, 1) (5, 0, 0, 0))))
+
+-- The stream advances once before every draw.
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+-- Accuracy, dodge with evasion, lowest and highest damage, power in hundredths,
+-- the boss's armour, critical chance bonus and critical damage bonus.
+abbrev pub Attack : Type 0
+Attack = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × Float × Float
+
+abbrev pub chance : ℕ → ℕ → Float
+chance accuracy avoid = C.chance 3 (C.as_bits (W.fp accuracy)) (C.as_bits (W.fp avoid))
+
+-- Raw damage, then the critical draw. Return full damage, critical and the last word.
+abbrev pub land : Attack → ℕ → ℕ × ℕ × ℕ
+land a word =
+    let blow = next word in
+    let last = next blow in
+    let crit = D.critical a.6 (W.draw last) in
+    let raw = T.scale (W.roll a.2 a.3 blow) a.4 (W.fp 1) in
+    (D.mitigate (D.scaled raw crit (D.multiplier crit a.7)) (D.reduction (D.fp a.5)), crit, last)
+
+-- A one misses and a twenty hits without the check draw. A miss stops there.
+abbrev pub strike : Attack → ℕ → ℕ × ℕ × ℕ
+strike a seed =
+    let die = next seed in
+    let face = W.roll 1 20 die in
+    let check = next die in
+    cond (eqb face 1) (0, 0, die)
+        (cond (eqb face 20) (land a die)
+            (cond (lt (W.draw check) (chance a.0 a.1)) (land a check) (0, 0, check)))
+
+-- The boss neither misses nor lands a critical hit. Defend applies after armour.
+abbrev pub blow : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ × ℕ
+blow low high power armour defending seed =
+    let word = next seed in
+    let raw = T.scale (W.roll low high word) power (W.fp 1) in
+    let crit = D.critical (D.fp 0) (D.fp 1) in
+    let hit = D.mitigate (D.scaled raw crit (D.multiplier crit (D.fp 0))) (D.reduction (D.fp armour)) in
+    (cond (ltb 0 defending) (W.guarded hit) hit, word)
+
+-- Pay for the action, then recover. The dead and the exhausted take a free Defend.
+abbrev pub refill : Float → ℕ → Float → ℕ → Float
+refill pool cost regen cap = least (add binary64 (sub binary64 pool (W.fp cost)) regen) (W.fp cap)
