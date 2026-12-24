@@ -2,7 +2,7 @@
 
 **One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
 
-[Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](kit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -38,7 +38,7 @@ Open **Sites** in any wilderness to fight one room at a time. Each living oppone
 
 Choose **Skills → Character** to [spend earned points](attributes/README.md). See how the [same fight changes with Strength and Evasion](attributes/results/REPORT.md) and why your older logs stay the same.
 
-Choose **Inventory → Equipment** to [wear, repair or sell individual items](kit/README.md). The [equipment study](kit/results/REPORT.md) follows a full set through combat and checks old saves, repairs, breakage and retained replays.
+Choose **Inventory → Equipment** to [manage your gear and browse the catalog](outfit/README.md). The [equipment comparison](outfit/results/REPORT.md) follows a chest drop into combat and checks what survives breakage, a sale and a restart.
 
 Open **Inventory → Storage** to [put items away or claim rewards](pack/README.md). Full and over-capacity backpacks have different rules. [See why a chest can list gear that you do not own](pack/results/REPORT.md).
 
