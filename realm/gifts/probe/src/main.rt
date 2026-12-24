@@ -1,0 +1,38 @@
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn flag(text: &str) -> Option<bool> {
+    match text {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
+}
+
+fn request(line: &str) -> Option<u32> {
+    let fields: Vec<_> = line.split_ascii_whitespace().collect();
+    match fields.as_slice() {
+        ["GET", id] => Some(gifts::kind(id.parse().ok()?)),
+        ["ID", kind] => Some(gifts::award(kind.parse().ok()?)),
+        ["NEW", id, kind, serial, unlocked, claimed] => Some(gifts::issue(
+            id.parse().ok()?, kind.parse().ok()?, serial.parse().ok()?,
+            flag(unlocked)?, flag(claimed)?,
+        )),
+        ["AT", id, issued_at, at] => Some(gifts::active(
+            id.parse().ok()?, issued_at.parse().ok()?, at.parse().ok()?,
+        ) as u32),
+        _ => None,
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        if let Some(value) = request(&line?) {
+            writeln!(out, "{}", value)?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

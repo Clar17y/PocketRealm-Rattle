@@ -72,6 +72,20 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
     ]
 }
 
+// PR12 stores only working gear. Start PR13 on the first departure
+// with a broken Blade, even if the player never claimed a starter.
+// On that first local journey the only melee XP since departure is
+// the trip's own award, so inputs() recovers the exact opening level.
+pub fn remember_blade(g: &mut Game) {
+    let history = inputs(g);
+    if let Some(b) = history.iter().flatten().find(|b| b.form.broken == 148) {
+        g.practice = Some(crate::discipline::Practice::new(b.at));
+        if let (Some(j), Some(trip)) = (&mut g.journey, history[JOURNEY]) {
+            if trip.form.broken == 148 { j.last.level = trip.level; }
+        }
+    }
+}
+
 pub fn encode(g: &Game, text: &mut String) {
     let previous = inputs(g);
     if let Some(p) = &g.practice {
@@ -232,9 +246,9 @@ fn departure(g: &Game, history: &[Option<Input>;7], index: usize, b: &Input, rol
     // grant or world drop where possible, otherwise require a craft.
     let broken = b.form.broken;
     let made = match broken {
-        0 => false,
+        0 | 148 => false,
         4 => crate::world_store::snapshot(g, b.at, b.level, 8).is_err(),
-        5..=36 => g.world.is_none(),
+        5..=36 => g.world.is_none() || !attire::plain_source(g, broken),
         _ => !styles::starter(broken),
     };
     if made {
@@ -315,16 +329,16 @@ fn patrol_awards(g: &Game, history: &[Option<Input>;7]) -> Outcome<[Option<[u32;
 }
 
 // Combat levels at departure cannot include the payout for that action
-// or any later report. Include custom trips and crafted equipment.
+// or any later report. Include custom trips, rolls and family rewards.
 fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3],
     trips: &[Option<[u32;3]>;7]) -> Outcome<()> {
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
-        let rolled = b.worn.iter().any(|&code| forge::forged(code))
+        let geared = b.form.broken == 148 || b.worn.iter().any(|&code| forge::forged(code) || crate::rack::gift(code))
             || (g.rack.first_craft != 0 && (b.form.broken != 0 || b.worn.iter().any(|&code| code > wardrobe::COUNT)));
-        if !direct && trips[index].is_none() && !rolled { continue; }
+        if !direct && trips[index].is_none() && !geared { continue; }
         let mut before = totals;
         for (j, other) in history.iter().enumerate() {
             let Some(a) = other else { continue };
@@ -335,7 +349,12 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
         let levels = [b.level, b.form.ranged, b.form.magic];
         for i in 0..3 {
             // A pre-PR13 local journey only provides an inferred upper bound.
-            if i == 0 && index == JOURNEY && g.journey.as_ref().is_some_and(|j| j.last.level == 0) { continue; }
+            if i == 0 && index == JOURNEY && g.journey.as_ref().is_some_and(|j| j.last.level == 0) {
+                // Later awards may inflate the inferred level. They cannot
+                // have unlocked the Blade for this departure.
+                if b.worn[0] == 148 && field::level(before[0]) < 30 { return Err(BAD_SAVE); }
+                continue;
+            }
             if levels[i] > field::level(before[i]) { return Err(BAD_SAVE); }
         }
     }
@@ -401,7 +420,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         let paid: u64 = awards.iter().map(|row| row[skill] as u64).sum();
         if paid > totals[skill] as u64 { return Err(BAD_SAVE); }
     }
-    if character > g.field.character_xp as u64 || !g.rack.covers(rolls) { return Err(BAD_SAVE); }
+    if character > g.field.character_xp as u64 || !g.rack.covers(rolls, &g.deliveries) { return Err(BAD_SAVE); }
     if !forged.is_empty() { crate::forge_store::covers(g, &forged)?; }
     opening_levels(g, &history, &awards, totals, &trips)?;
     direct_reports(g, &history)

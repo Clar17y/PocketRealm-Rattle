@@ -7,14 +7,22 @@ use core::num::MaybeNan;
 pub type Worn = [u32;12];
 pub const EMPTY: Worn = [0;12];
 
+fn bonuses(g: &Game) -> Outcome<outfit::Stats> {
+    let mask = gear::mask(g);
+    let worn = rack::worn(g);
+    let stats = if g.deliveries.any() { outfit::awarded(mask, &worn) }
+        else { outfit::equipped(mask, &worn) };
+    stats.map_err(|_| BAD_SAVE)
+}
+
 pub fn update(g: &mut Game) -> Outcome<()> {
-    // Gear loss can leave stored HP above the new cap. Keep the rolled
-    // health allowance even after the last altered item is gone.
+    // The wider HP allowance survives loss of the last roll or gift.
     g.hero.expanded_gear = g.rack.next > 1 || g.forge.changed != 0;
-    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0;
+    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any();
     g.hero.health_bonus = if g.hero.expanded_gear {
-        outfit::equipped(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.health
+        bonuses(g)?.health
     } else { kit::stats(gear::mask(g)).health };
+    if g.practice.is_none() && g.deliveries.any() { crate::profile::remember_blade(g); }
     Ok(())
 }
 
@@ -31,24 +39,41 @@ fn crafted(worn: &Worn) -> bool {
     worn.iter().any(|&code| code > wardrobe::COUNT)
 }
 
+// A retired gift cannot explain a missing drop or training weapon.
+// Preserve the earlier admission rules on campaigns without deliveries.
+pub fn plain_source(g: &Game, kind: u32) -> bool {
+    !g.deliveries.any() || g.rack.items.iter().any(|item| item.kind == kind && item.code == 0)
+        || g.rack.retired(g.origin.is_some(), kind, false, &g.deliveries)
+}
+
 /// Return the awarded skill and the slots requiring a learned craft.
 pub fn validate(
     g: &Game, level: u32, mask: u32, worn: &Worn, form: styles::Form, room: bool,
     character: u32, at: u64,
 ) -> Outcome<(u32, u32)> {
     if legacy(worn, form) { return Ok((0, 0)); }
-    if g.practice.is_none() && (form != styles::PLAIN || styles::starter(smith::kind(worn[0]))) { return Err(BAD_SAVE); }
+    let blade = form.broken == 148;
+    if g.practice.is_none() && (styles::starter(smith::kind(worn[0]))
+        || form.ranged != 1 || form.magic != 1 || (form.broken != 0 && !blade)) { return Err(BAD_SAVE); }
     let skill = styles::chosen(level, form, mask, worn, room).map_err(|_| BAD_SAVE)?;
     if g.rack.next == 1 && !g.direct.any() && !g.patrol.any()
         && !worn.iter().any(|&code| forge::forged(code)) { return Err(BAD_SAVE); }
     // chosen checks slot conflicts with the legacy mask and the weapon
     // skill, including a broken hand. It cannot tell where the item came from.
     let levels = outfit::Levels { character, melee:level, ranged:form.ranged, magic:form.magic };
-    let mut used = (form.broken > 4) as u32;
+    if blade && !g.deliveries.active(148, at) { return Err(BAD_SAVE); }
+    if styles::starter(form.broken) && !plain_source(g, form.broken) { return Err(BAD_SAVE); }
+    // Reserve every delivery once, including pieces absent at departure.
+    let mut used = g.deliveries.len() + (form.broken > 4 && !blade) as u32;
     let mut made = 0;
     for (i, &code) in worn.iter().enumerate() {
         if code == 0 { continue; }
         let kind = smith::kind(code);
+        outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
+        if rack::gift(code) {
+            if !g.deliveries.active(code, at) { return Err(BAD_SAVE); }
+            continue;
+        }
         let source = if forge::forged(code) {
             forge_store::source(g, code, level, at)?
         } else if code > wardrobe::COUNT {
@@ -57,9 +82,9 @@ pub fn validate(
             if code == arrival::BUCKLER {
                 if g.origin.is_none() { return Err(BAD_SAVE); }
             } else if !styles::starter(code) && g.world.is_none() { return Err(BAD_SAVE); }
+            if !plain_source(g, code) { return Err(BAD_SAVE); }
             forge_store::Source::Drop
         };
-        outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
         match source {
             forge_store::Source::Legacy => continue,
             forge_store::Source::Craft => {
@@ -78,7 +103,7 @@ pub fn validate(
 // character's allocated luck instead. Broken accessories contribute zero.
 pub fn luck(g: &Game) -> Outcome<u32> {
     if g.rack.next == 1 && g.forge.changed == 0 { return Ok(0); }
-    Ok(outfit::equipped(gear::mask(g), &rack::worn(g)).map_err(|_| BAD_SAVE)?.luck)
+    Ok(bonuses(g)?.luck)
 }
 
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
@@ -138,4 +163,204 @@ pub fn wear(
 ) -> Outcome<()> {
     if let Some(q) = gear { gear::degrade(q, player, enemy, enhanced)?; }
     rack::degrade(rack, player, enemy, enhanced)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{deliveries, discipline, hunt, profile};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    // Isolate the rack and departure checks from the achievement producer.
+    fn campaign() -> Game {
+        let mut g = Game::decode(b"PR1 7 1000 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let mut h = hunt::Hunt::new(NOW);
+        h.melee.xp = progression::threshold(30);
+        h.last.level = 30;
+        h.last.hp = 125;
+        h.last.at = NOW;
+        g.hunt = Some(h);
+        g.hero.melee = 30;
+        g
+    }
+
+    fn equip(g: &mut Game, kind: u32) {
+        g.version += 1;
+        let id = deliveries::deliver(&mut g.rack, &mut g.deliveries, gifts::award(kind), kind, g.version, NOW).unwrap();
+        rack::put_on(g, id).unwrap();
+    }
+
+    #[test]
+    fn each_delivery_has_its_own_departure_interval() {
+        for kind in 144..=162 {
+            let mut g = campaign();
+            let mut worn = EMPTY;
+            worn[(wardrobe::slot(kind) - 1) as usize] = kind;
+            let check = |g: &Game, at| validate(g, 30, 0, &worn, styles::PLAIN, false, 1, at);
+            assert_eq!(check(&g, NOW), Err(BAD_SAVE));
+            equip(&mut g, kind);
+            assert_eq!(check(&g, NOW - 1), Err(BAD_SAVE));
+            assert_eq!(check(&g, NOW), Ok((0, 0)));
+            g.rack.items.clear();
+            g.version += 1;
+            g.deliveries.retire(g.rack.next - 1, g.version, NOW + 2);
+            assert_eq!(check(&g, NOW + 1), Ok((0, 0)));
+            assert_eq!(check(&g, NOW + 2), Ok((0, 0)));
+            assert_eq!(check(&g, NOW + 3), Err(BAD_SAVE));
+            assert!(g.world.is_none() && g.practice.is_none() && g.rack.first_craft == 0);
+        }
+    }
+
+    #[test]
+    fn broken_blade_starts_form_history_only_when_needed() {
+        let mut g = campaign();
+        let mut text = String::new();
+        profile::encode(&g, &mut text);
+        assert!(text.is_empty());
+        equip(&mut g, 148);
+        let worn = rack::worn(&g);
+        g.hunt.as_mut().unwrap().last.worn = worn;
+        update(&mut g).unwrap();
+        profile::validate(&g).unwrap();
+        profile::encode(&g, &mut text);
+        assert!(text.starts_with("PR12 ") && g.practice.is_none());
+        g.hunt.as_mut().unwrap().last.skill_xp = 1;
+        assert_eq!(profile::validate(&g), Err(BAD_SAVE));
+        g.hunt.as_mut().unwrap().last.skill_xp = 0;
+
+        g.rack.items[0].current = 0;
+        let broken = discipline::form(&g);
+        assert_eq!(broken.broken, 148);
+        assert_eq!(rack::worn(&g), EMPTY);
+        let check = |level, mask, worn: &Worn, at| validate(&g, level, mask, worn, broken, false, 1, at);
+        assert_eq!(check(30, 0, &EMPTY, NOW), Ok((0, 0)));
+        assert!(check(30, 0, &EMPTY, NOW-1).is_err());
+        assert!(check(29, 0, &EMPTY, NOW).is_err());
+        assert!(check(30, 8, &EMPTY, NOW).is_err());
+        assert!(check(30, 0, &worn, NOW).is_err());
+        let mut j = crate::origin::discoveries(NOW);
+        j.last.stats = g.stats;
+        j.last.at = NOW;
+        j.last.form = broken;
+        g.journey = Some(j);
+        update(&mut g).unwrap();
+        text.clear();
+        profile::encode(&g, &mut text);
+        let mut fields = text.split(' ');
+        assert_eq!(fields.next(), Some("PR13"));
+        discipline::Practice::decode(&mut fields).unwrap();
+        assert_eq!(fields.next(), Some("30"));
+        assert_eq!(profile::read_forms(&mut fields).unwrap()[profile::JOURNEY], broken);
+        assert_eq!(fields.next(), Some("PR12"));
+        g.rack.items.clear();
+        g.deliveries.retire(1, 9, NOW);
+        profile::validate(&g).unwrap();
+        g.journey.as_mut().unwrap().last.at += 1;
+        assert_eq!(profile::validate(&g), Err(BAD_SAVE));
+    }
+
+    #[test]
+    fn retired_gift_cannot_cover_starter_drop_or_another_roll() {
+        let mut g = campaign();
+        g.practice = Some(discipline::Practice::new(NOW));
+        g.production.skills[2] = Some(field::Skill { xp:15, window:15, points:0, reset_at:NOW });
+        let roll = smith::roll(37, 1, 1, 0, false, 840_568).unwrap();
+        rack::crafted(&mut g.rack, roll).unwrap();
+        equip(&mut g, 149);
+        g.hunt.as_mut().unwrap().last.worn[1] = 149;
+        g.rack.items.pop();
+        g.deliveries.retire(2, 9, NOW);
+        g.hunt.as_mut().unwrap().last.worn[0] = roll.code;
+        profile::validate(&g).unwrap();
+        for code in [41, 0xff00 | 37] {
+            g.hunt.as_mut().unwrap().last.worn[0] = code;
+            assert_eq!(profile::validate(&g), Err(BAD_SAVE));
+        }
+        g.hunt.as_mut().unwrap().last.worn[0] = 0;
+        g.hunt.as_mut().unwrap().last.form.broken = 41;
+        assert_eq!(profile::validate(&g), Err(BAD_SAVE));
+
+        // A world record permits drops, but neither the surviving craft
+        // nor the retired shield can be a missing Wolf Fang Necklace.
+        g.world = Some(crate::world::World {
+            pos:atlas::start(), progress:[0;11], next_id:3, spots:Vec::new(), sites:Vec::new(),
+            entries:vec![hunt::empty();roster::MOB_COUNT as usize], goods:crate::goods::Goods::empty(),
+            trip:None, hunt:None, journey:None, recent:0,
+        });
+        g.field.character_xp = progression::threshold(5);
+        let b = &mut g.hunt.as_mut().unwrap().last;
+        b.form = styles::PLAIN;
+        b.worn[9] = 5;
+        assert_eq!(profile::validate(&g), Err(BAD_SAVE));
+        g.rack.next += 1;
+        profile::validate(&g).unwrap();
+    }
+
+    #[test]
+    fn health_allowance_survives_retirement_but_luck_and_health_do_not() {
+        let mut g = campaign();
+        for kind in [149, 162, 155, 158, 151, 153] { equip(&mut g, kind); }
+        let mut worn = rack::worn(&g);
+        assert_eq!(validate(&g, 30, 0, &worn, styles::PLAIN, false, 1, NOW), Ok((0, 0)));
+        worn[10] = 154;
+        assert_eq!(validate(&g, 30, 0, &worn, styles::PLAIN, false, 1, NOW), Err(BAD_SAVE));
+        g.hero.hp = 170;
+        update(&mut g).unwrap();
+        assert_eq!((g.hero.health_bonus, luck(&g)), (45, Ok(22)));
+        assert_eq!(camp::view(&g.hero, NOW).unwrap().hp, 170);
+        g.rack.items.clear();
+        for serial in 1..g.rack.next { g.deliveries.retire(serial, g.version + serial, NOW); }
+        update(&mut g).unwrap();
+        assert_eq!((g.hero.health_bonus, luck(&g)), (0, Ok(0)));
+        assert_eq!(camp::view(&g.hero, NOW).unwrap().hp, 125);
+        g.deliveries = deliveries::Ledger::new();
+        update(&mut g).unwrap();
+        assert!(camp::view(&g.hero, NOW).is_err());
+    }
+
+    #[test]
+    fn direct_ambush_room_and_template_keep_the_departure_gear() {
+        let mut health = [0, 149, 0, 162, 155, 0, 0, 158, 0, 0, 0, 0];
+        health[9] = forge::encode(forge::Details { kind:134, rarity:5, picks:[(5,5);4] }).unwrap();
+        let mut armour = EMPTY;
+        for (kind, points) in [(24,2), (103,6), (104,8), (105,7), (106,5), (108,4)] {
+            armour[(wardrobe::slot(kind)-1) as usize] =
+                forge::encode(forge::Details { kind, rarity:5, picks:[(4,points);4] }).unwrap();
+        }
+        armour[6] = 0xff00 | 107;
+        armour[10] = 154;
+        let party = [dens::Slot { mob:1, prefix:0, role:0, room:1 }];
+        let record = crate::direct::Record { slots:vec![rotations::plain(0)], book:talents::EMPTY,
+            stock:[0;14], paid:[0;3] };
+        // At the armor ceiling the Boar Tusk Mace adds one point. A
+        // working or broken Blade occupies that slot instead.
+        for (gear, vitality, hp, defence) in [(health,160,981,32), (armour,5,125,253)] {
+            for (mask, hand, broken, attack) in [(0,148,0,42), (0,0,148,30), (8,0,0,40)] {
+                let mut b = hunt::Hunt::new(NOW).last;
+                b.stats.vitality = vitality;
+                b.mask = mask;
+                b.worn = gear;
+                b.worn[0] = hand;
+                b.form = styles::Form { ranged:50, magic:60, broken };
+                b.level = 30;
+                b.hp = hp;
+                b.mob = 1;
+                b.stamina = 100;
+                b.mana = 50;
+                let p = styles::rewarded(&b.stats, hp, 30, mask, &b.worn, b.form, false).unwrap();
+                assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence + (mask == 8) as u32));
+                let direct = b.fight().unwrap();
+                let (surprise, _, _) = ambush(&b.stats, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
+                    30, 0, mask, &b.worn, b.form).unwrap();
+                assert_eq!(direct, surprise);
+                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form).unwrap();
+                assert_eq!(room, arena::rewarded(p, 100, 50, styles::levels(30, b.form), 0, &party).unwrap());
+                let active = record.replay(&b).unwrap();
+                let (trip, _, _) = tactics::ambush(&b.stats, hp, F::new(100.0), F::new(50.0), 30,
+                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock).unwrap();
+                assert_eq!(active, trip);
+            }
+        }
+    }
 }

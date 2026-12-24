@@ -1,0 +1,62 @@
+//! The caller authenticates the award and player, supplies the next free
+//! serial and persists the claim and issue record together.
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+pub fn kind(id: u32) -> u32
+    ensures exact { result ≡ specs.kind id }
+    ensures family { 0 < result → (144 ≤ result) × (result ≤ 162) }
+    ensures inverse { 0 < result → specs.award result ≡ id }
+{
+    if id < 54 || id > 108 { return 0; }
+    let offset = id - 54;
+    if offset % 3 == 0 { 144 + offset / 3 } else { 0 }
+}
+
+/// 155 means no award. As an equipment kind, 155 is valid.
+#[total]
+pub fn award(kind: u32) -> u32
+    ensures exact { result ≡ specs.award kind }
+    ensures missing { result ≡ 155 ↔ ((kind < 144) ⊎ (162 < kind)) }
+    ensures inverse { (144 ≤ kind) × (kind ≤ 162) → specs.kind result ≡ kind }
+{
+    if kind < 144 || kind > 162 { 155 } else { 54 + 3 * (kind - 144) }
+}
+
+#[total]
+fn item(kind: u32, serial: u32) -> u32
+    requires family { (144 ≤ kind) × (kind ≤ 162) }
+    requires allocated { (1 ≤ serial) × (serial ≤ 3000000) }
+    ensures exact { result ≡ specs.item kind serial }
+    ensures bounds { (1000000720 ≤ result) × (result ≤ 3999999810) }
+    ensures suffix { result % 1000 ≡ 5 * kind }
+    ensures sequence { (result - 1000000000) / 1000 + 1 ≡ serial }
+{
+    1_000_000_000 + 1_000 * (serial - 1) + 5 * kind
+}
+
+#[total]
+pub fn issue(id: u32, kind: u32, serial: u32, unlocked: bool, claimed: bool) -> u32
+    ensures delivery {
+        0 < result ↔ ((unlocked ≡ true) × (claimed ≡ false)
+            × (144 ≤ kind) × (kind ≤ 162) × (id ≡ specs.award kind)
+            × (1 ≤ serial) × (serial ≤ 3000000))
+    }
+    ensures exact { 0 < result → result ≡ specs.item kind serial }
+    ensures maximum { result ≤ 3999999810 }
+{
+    if !unlocked || claimed { return 0; }
+    if kind < 144 || kind > 162 || award(kind) != id { return 0; }
+    if serial == 0 || serial > 3_000_000 { return 0; }
+    item(kind, serial)
+}
+
+/// An issue and departure recorded at the same instant cannot be ordered.
+#[total]
+pub fn active(id: u32, issued_at: u64, at: u64) -> bool
+    ensures exact { result ≡ true ↔ ((0 < specs.kind id) × (0 < issued_at) × (issued_at ≤ at)) }
+{
+    kind(id) != 0 && issued_at != 0 && issued_at <= at
+}

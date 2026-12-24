@@ -32,6 +32,11 @@ pub fn receipt(action: Action, credited: u32) -> String {
         Action::Track => "Achievement tracking started".to_string(),
         Action::Title(badges::NONE) => "Title cleared".to_string(),
         Action::Title(_) => "Title equipped".to_string(),
+        Action::Reward(id) if gifts::kind(id) != 0 => {
+            let name = wardrobe::piece(gifts::kind(id)).map(|p| p.name).unwrap_or("equipment");
+            format!(r#"Reward claimed · Legendary {} #{} · <a href="/equipment">View equipment</a>"#,
+                escape_html(name), credited)
+        }
         Action::Reward(id) if badges::definition(id).is_some_and(|d| d.points != 0) =>
             format!(r#"Reward claimed · +{} attribute point{} · <a href="/character">Spend points</a>"#,
                 credited, if credited == 1 { "" } else { "s" }),
@@ -117,7 +122,8 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
-<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Legendary equipment rewards remain pending.</p>
+<p>Two kinds of goal are checked only when something changes. Thorough, Surveyor and World Walker wait for an expedition to complete a zone. Rising Star, Veteran and Legend wait for a hunt win, gathering or crafting to raise your level. Once every zone is complete or you are level 100, any still locked stay locked.</p>
+<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
 <p>Some milestones need features unavailable here, including bosses, duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
@@ -156,8 +162,14 @@ fn reward(out: &mut String, rev: u32, v: &camp::View, e: &Entry) -> Outcome<()> 
     let d = &e.d;
     if d.item != 0 {
         let piece = wardrobe::piece(d.item).ok_or("INVALID_STATE")?;
-        let _ = write!(out, "<p><b>Legendary gear · {}</b> · {}</p>", escape_html(piece.name),
-            if e.owned { "Pending · Cannot claim yet" } else { "Claims unavailable" });
+        let _ = write!(out, "<p><b>Legendary gear · {}</b>{}</p>", escape_html(piece.name),
+            if e.claimed { " · Claimed" } else if e.owned { " · Unclaimed" } else { "" });
+        if e.owned && !e.claimed {
+            out.push_str("<p>One permanent award. You can collect it with a full bag. A discarded or destroyed piece cannot be replaced.</p>");
+            if rev < u32::MAX {
+                gear_form(out, rev, "/play/achievement-claim", "achievement", e.id, "Claim gear");
+            }
+        }
     }
     if d.points != 0 {
         let _ = write!(out, "<p><b>{} attribute point{}</b>{}</p>", d.points,
@@ -299,7 +311,7 @@ mod tests {
     #[test]
     fn errors_return_to_the_same_character() {
         for code in ["TRACKING_REQUIRED", "ALREADY_TRACKING", "NO_TITLE_REWARD", "NOT_UNLOCKED",
-                     "ALREADY_CLAIMED", "NO_REWARD", "REWARD_PENDING"] {
+                     "ALREADY_CLAIMED", "NO_REWARD"] {
             let html = characters::scoped(page::error(code), Some("Rowan_01"));
             assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/achievements""#));
         }
@@ -378,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_rewards_do_not_hide_other_titles_or_enable_unsupported_claims() {
+    fn eligible_gear_and_points_share_the_board_with_titles() {
         let mut g = tracked();
         // Synthetic projections exercise the picker independently of event production.
         let book = &mut g.badges.as_mut().unwrap().book;
@@ -388,8 +400,9 @@ mod tests {
         assert!(html.contains("Combat <span>5/13</span>"));
         assert!(html.contains("<h3>Slayer</h3>") && html.contains("View all tiers · 5 / 5 unlocked"));
         assert!(html.contains("<h3>Naturalist</h3>") && !html.contains("<h3>Monster Scholar</h3>"));
-        assert!(html.contains("Ratcatcher&#39;s Gloves") && html.contains("Pending · Cannot claim yet"));
-        assert_eq!(html.matches("/play/achievement-claim").count(), 1);
+        assert!(html.contains("Ratcatcher&#39;s Gloves") && html.contains("Claim gear"));
+        assert!(html.contains("Claim it once, even with a full bag.") && !html.contains("rewards remain pending"));
+        assert_eq!(html.matches("/play/achievement-claim").count(), 2);
         assert_eq!(html.matches("Claim points").count(), 1);
         assert!(html.contains(r#"action="/c/Rowan_01/play/achievement-title""#));
         assert!(html.contains(r#"name="player" value="Rowan_01"><input type="hidden" name="rev" value="1"><input type="hidden" name="achievement" value="3""#));

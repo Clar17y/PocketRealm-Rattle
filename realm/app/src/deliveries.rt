@@ -1,0 +1,238 @@
+//! PR26 binds each claimed family achievement to its original rack serial.
+//! Discard and destructive repair leave a tombstone. The retained reports
+//! name templates and millisecond times, not the issuing revision.
+use crate::gear::Item;
+use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
+use std::fmt::Write;
+
+#[derive(Clone)]
+struct Delivery {
+    id: u32,
+    serial: u32,
+    rev: u32,
+    at: u64,
+    removed: u32,
+    until: u64,
+}
+
+impl Delivery {
+    fn item(&self) -> u32 { gifts::issue(self.id, gifts::kind(self.id), self.serial, true, false) }
+}
+
+#[derive(Clone)]
+pub struct Ledger {
+    rows: Vec<Delivery>,
+}
+
+impl Ledger {
+    pub fn new() -> Self { Self { rows: Vec::new() } }
+    pub fn any(&self) -> bool { !self.rows.is_empty() }
+    pub fn len(&self) -> u32 { self.rows.len() as u32 }
+
+    pub fn since(&self, first: u32) -> u32 {
+        self.rows.iter().filter(|d| d.serial >= first).count() as u32
+    }
+
+    pub fn retired(&self, first: u32) -> u32 {
+        self.rows.iter().filter(|d| d.serial >= first && d.removed != 0).count() as u32
+    }
+
+    pub fn reserved(&self, serial: u32) -> bool {
+        self.rows.iter().any(|d| d.serial == serial)
+    }
+
+    pub fn owns(&self, kind: u32, serial: u32) -> bool {
+        self.rows.iter().any(|d| d.serial == serial && d.removed == 0 && gifts::kind(d.id) == kind)
+    }
+
+    pub fn active(&self, kind: u32, at: u64) -> bool {
+        self.rows.iter().any(|d| gifts::kind(d.id) == kind && gifts::active(d.id, d.at, at)
+            && (d.until == 0 || at <= d.until))
+    }
+
+    pub fn record(&mut self, id: u32, serial: u32, rev: u32, at: u64) {
+        self.rows.push(Delivery { id, serial, rev, at, removed:0, until:0 });
+    }
+
+    pub fn retire(&mut self, serial: u32, rev: u32, at: u64) {
+        if let Some(d) = self.rows.iter_mut().find(|d| d.serial == serial && d.removed == 0) {
+            d.removed = rev;
+            d.until = at;
+        }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if !self.any() { return; }
+        let _ = write!(text, "PR26 {} ", self.rows.len());
+        for d in &self.rows {
+            let _ = write!(text, "{} {} {} {} {} {} ", d.id, d.serial, d.rev, d.at, d.removed, d.until);
+        }
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let count = word()?;
+        if !(1..=19).contains(&count) { return Err(BAD_SAVE); }
+        let mut out = Self::new();
+        let mut prior = (0, 0, 0);
+        for _ in 0..count {
+            let d = Delivery { id:as_u32(word()?)?, serial:as_u32(word()?)?, rev:as_u32(word()?)?,
+                at:word()?, removed:as_u32(word()?)?, until:word()? };
+            if d.item() == 0 || d.serial <= prior.0 || d.rev <= prior.1 || d.at < prior.2
+                || out.rows.iter().any(|r| r.id == d.id)
+                || (d.removed == 0) != (d.until == 0)
+                || (d.removed != 0 && (d.removed <= d.rev || d.until < d.at)) { return Err(BAD_SAVE); }
+            prior = (d.serial, d.rev, d.at);
+            out.rows.push(d);
+        }
+        Ok(out)
+    }
+
+    pub fn validate(&self, g: &Game, first: u32, updated: u64, book: &badges::Book) -> Outcome<()> {
+        let mut needed = 0;
+        for (i, &claimed) in book.claimed.iter().enumerate() {
+            if claimed && gifts::kind(i as u32) != 0 { needed += 1; }
+        }
+        if self.rows.len() != needed { return Err(BAD_SAVE); }
+        if !self.any() { return Ok(()); }
+        let mut events = g.paid.chronology();
+        for d in &self.rows {
+            let i = d.id as usize;
+            if d.serial >= g.rack.next || d.serial == g.rack.first_craft
+                || (d.serial == 1 && g.origin.is_some()) || !book.claimed[i]
+                || book.at[i] == 0 || book.at[i] > d.at || d.rev as u64 <= first as u64 + 1 {
+                return Err(BAD_SAVE);
+            }
+            events.push((d.rev, d.at));
+            if d.removed != 0 { events.push((d.removed, d.until)); }
+            let item = d.item();
+            // The validated rack is strictly ordered by serial. Ignore the
+            // suffix for lookup so even a different item cannot reuse it.
+            let actual = g.rack.items.binary_search_by_key(&(item / 1000), |v| v.id / 1000)
+                .ok().map(|i| g.rack.items[i].id);
+            let expected = if d.removed == 0 { Some(item) } else { None };
+            if actual != expected || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
+        }
+        events.sort_by_key(|e| e.0);
+        let mut last = (0, 0);
+        for (rev, at) in events {
+            if rev <= last.0 || rev > g.version || at < last.1 || at > updated { return Err(BAD_SAVE); }
+            last = (rev, at);
+        }
+        Ok(())
+    }
+}
+
+// badges::claim has already checked ownership and marked the issue on a
+// private candidate. The original creates one item even with no free slot.
+pub fn deliver(q: &mut crate::rack::Rack, list: &mut Ledger, id: u32, kind: u32,
+    revision: u32, at: u64) -> Outcome<u32> {
+    crate::rack::admit_batch(q, 1)?;
+    let serial = q.next;
+    let number = gifts::issue(id, kind, serial, true, false);
+    if number == 0 || list.rows.iter().any(|r| r.id == id) { return Err("INVALID_STATE"); }
+    let p = wardrobe::piece(kind).ok_or("INVALID_STATE")?;
+    if p.durability != 200 { return Err("INVALID_STATE"); }
+    q.items.push(Item { id:number, kind, code:0, rarity:5, current:p.durability * 100,
+        maximum:p.durability, worn:false, copies:1 });
+    q.next += 1;
+    list.record(id, serial, revision, at);
+    Ok(number)
+}
+
+pub fn settle(g: &mut Game, receipt: &Receipt, at: u64) {
+    if !matches!(receipt, Receipt::Discarded(_, _) | Receipt::Repaired(_, _, 0)) { return; }
+    let removed = g.deliveries.rows.iter().find(|d| d.removed == 0 &&
+        g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial);
+    if let Some(serial) = removed { g.deliveries.retire(serial, g.version, at); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{badge_events, honors};
+    use crate::state::Action;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn change(g: &Game, action: Action, at: u64) -> (Game, Receipt) {
+        let (next, receipt) = g.change(g.version, action, at).unwrap();
+        let saved = next.encode();
+        let back = Game::decode(&saved, at).unwrap();
+        assert_eq!(back.encode(), saved);
+        (back, receipt)
+    }
+
+    // The earlier kills are supplied. Every later step is an ordinary action.
+    fn gloves() -> (Game, u32) {
+        let mut g = Game::create(NOW, "Rook").unwrap();
+        g.version = 10_000;
+        let row = &mut g.hunt.as_mut().unwrap().entries[0];
+        row.seen = 1;
+        row.kills[0] = 5_000;
+        let mut r = honors::Record::new(&g, NOW);
+        let values = badge_events::project(&g, &r.counters);
+        assert_eq!(badges::check(&mut r.book, &values, 1 << 36, NOW), vec![52, 53, 54]);
+        g.badges = Some(r);
+        g.version += 1;
+        let (g, receipt) = change(&g, Action::Reward(54), NOW);
+        let Receipt::Achievement(_, id) = receipt else { panic!("expected a reward") };
+        assert!(g.deliveries.owns(144, 2));
+        (g, id)
+    }
+
+    fn lost(g: &Game, id: u32, at: u64) {
+        let removal = |g: &Game| {
+            let d = &g.deliveries.rows[0];
+            (d.item(), d.removed, d.until)
+        };
+        assert_eq!(removal(g), (id, g.version, at));
+        assert!(g.rack.items.iter().all(|v| v.id != id) && !g.bag.stowed(id));
+        assert!(matches!(g.change(g.version, Action::Reward(54), at), Err("ALREADY_CLAIMED")));
+        let (later, _) = change(g, Action::Title(53), at + 1);
+        assert_eq!(removal(&later), (id, g.version, at));
+    }
+
+    #[test]
+    fn a_destructive_repair_retires_the_reward_for_good() {
+        let (g, id) = gloves();
+        let (g, _) = change(&g, Action::Equip(id), NOW + 1);
+        let (mut g, _) = change(&g, Action::Fight(1), NOW + 2);
+        // Supply only the last point of a long wear history.
+        let wear = |g: &mut Game, current: u32| {
+            let row = g.rack.items.iter_mut().find(|v| v.id == id).unwrap();
+            assert!(row.worn);
+            row.current = current;
+            row.maximum = 1;
+            assert!(Game::decode(&g.encode(), NOW + 3).is_ok());
+        };
+        wear(&mut g, 100);
+        let (full, receipt) = g.change(g.version, Action::Repair(id), NOW + 3).unwrap();
+        assert!(matches!(receipt, Receipt::Repaired(n, 0, 1) if n == id));
+        assert!(full.version == g.version && full.deliveries.owns(144, 2));
+        for (current, cost) in [(50, 150), (0, 225)] {
+            wear(&mut g, current);
+            let (gone, receipt) = change(&g, Action::Repair(id), NOW + 3);
+            assert!(matches!(receipt, Receipt::Repaired(n, spent, 0) if n == id && spent == cost));
+            lost(&gone, id, NOW + 3);
+        }
+    }
+
+    #[test]
+    fn only_discarding_the_reward_itself_retires_it() {
+        let (g, id) = gloves();
+        let key = id + 18;
+        let (bare, _) = change(&g, Action::Remove(102), NOW + 1);
+        let buckler = bare.rack.items[0].id;
+        let (light, _) = change(&bare, Action::Discard(buckler + 18, 1, false), NOW + 1);
+        assert!(light.rack.items.len() == 1 && light.deliveries.owns(144, 2));
+        let (gone, _) = change(&g, Action::Discard(key, 1, false), NOW + 1);
+        lost(&gone, id, NOW + 1);
+        let (g, _) = change(&g, Action::Travel(0), NOW + 1);
+        let (g, _) = change(&g, Action::Move(true, key, 1), NOW + 2);
+        assert!(g.bag.stowed(id));
+        assert!(matches!(g.change(g.version, Action::Discard(key, 1, false), NOW + 3), Err("NOT_FOUND")));
+        let (gone, _) = change(&g, Action::Discard(key, 1, true), NOW + 3);
+        lost(&gone, id, NOW + 3);
+    }
+}

@@ -24,6 +24,10 @@ impl Paid {
         self.rows.push(Payment { id, rev, at, points });
     }
 
+    pub fn chronology(&self) -> Vec<(u32, u64)> {
+        self.rows.iter().map(|p| (p.rev, p.at)).collect()
+    }
+
     pub fn through(&self, at: u64) -> u32 {
         self.rows.iter().take_while(|p| p.at <= at).map(|p| p.points).sum()
     }

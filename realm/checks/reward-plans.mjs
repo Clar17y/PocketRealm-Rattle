@@ -50,7 +50,7 @@ function profile(stats, balance, bonus = 0) {
     const [ok,unclaimed,count,...chains] = await api.chains(status.join(''));
     assert.deepEqual([ok,count,chains.length],['OK',59,236]);
     const owned = status.flatMap((s,i) => s ? [i] : []);
-    const payable = owned.filter(i => status[i] === 1 && (rewards[i][0] || rewards[i][1]));
+    const payable = owned.filter(i => status[i] === 1 && rewards[i].some(Boolean));
     const buttons = payable.filter(i => chains.some((id,j) => j%4 === 0 && i === id));
     views[key] = {stats,balance,earned,owned,fresh,claim,spend,unclaimed,payable,buttons,
       maxHp:f.maximum(stats[0],bonus)};

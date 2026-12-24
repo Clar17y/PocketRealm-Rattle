@@ -7,6 +7,7 @@ mod badge_events;
 mod badge_page;
 mod honors;
 mod attribute_awards;
+mod deliveries;
 mod friend_page;
 mod party;
 mod session;
@@ -167,7 +168,7 @@ impl Server {
             "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
             "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
-            "ALREADY_TRACKING" | "NO_REWARD" | "REWARD_PENDING" => 400,
+            "ALREADY_TRACKING" | "NO_REWARD" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,
             "MAX_RARITY" | "MIN_RARITY_REQUIRED" | "FORGE_INVALID_SACRIFICE" |

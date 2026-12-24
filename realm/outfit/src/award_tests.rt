@@ -1,0 +1,74 @@
+#![dialect(Rust)]
+
+use super::{Levels, bonuses, combat, eligible, awarded, expanded_maximum, maximum, rewarded_maximum, working};
+
+#[test]
+fn every_family_award_uses_only_its_own_slot_and_base_stats() {
+    let slots = [7, 6, 4, 4, 1, 2, 11, 9, 3, 3, 11, 5, 6, 7, 8, 3, 10, 9, 4];
+    let levels = Levels { character:1, melee:30, ranged:1, magic:1 };
+    for kind in 144..=162 {
+        let slot = slots[(kind - 144) as usize];
+        let p = wardrobe::piece(kind).unwrap();
+        assert_eq!(eligible(kind, slot, levels, true, 1), Ok(()));
+        let mut worn = [0;12];
+        for i in 0..12 {
+            worn[i] = kind;
+            assert_eq!(awarded(0, &worn).is_ok(), i as u32 + 1 == slot);
+            worn[i] = 0;
+        }
+        let at = (slot - 1) as usize;
+        worn[at] = kind;
+        let (s, hand) = working(0, &worn).unwrap();
+        assert_eq!(hand, if kind == 148 { 148 } else { 0 });
+        assert_eq!([s.attack, s.ranged_power, s.magic_power, s.accuracy, s.armour, s.magic_defence,
+            s.health, s.dodge, s.luck, s.inventory_slots],
+            [p.attack, p.ranged_power, p.magic_power, p.accuracy, p.armour, p.magic_defence,
+            p.health, p.dodge, p.luck, 0]);
+        assert_eq!(s.crit_chance.to_bits(), ((p.crit_chance_percent as f64) / 100.0).to_bits());
+        assert_eq!(s.crit_damage.to_bits(), ((p.crit_damage_percent as f64) / 100.0).to_bits());
+        assert!(bonuses(0, &worn).is_err());
+        assert!(combat(&attributes::starter(), 125, 30, 0, &worn).is_err());
+        assert_eq!(maximum(&attributes::starter(), 0, &worn), 0);
+        for overlay in [0xff00, 0x5100, 0x0001_d000] {
+            worn[at] = overlay | kind;
+            assert!(working(0, &worn).is_err());
+        }
+    }
+    assert_eq!(eligible(148, 1, Levels { melee:29, ..levels }, true, 1), Err("INSUFFICIENT_LEVEL"));
+}
+
+#[test]
+fn awards_cannot_overwrite_kit_or_repeat_in_a_second_slot() {
+    let mut worn = [0;12];
+    assert_eq!(working(0, &worn).unwrap().1, 0);
+    for (kind, mask) in [(144, 1), (158, 2), (145, 4), (148, 8)] {
+        let at = (wardrobe::slot(kind) - 1) as usize;
+        worn[at] = kind;
+        assert!(working(mask, &worn).is_err());
+        worn[11] = kind;
+        assert!(working(0, &worn).is_err());
+        worn = [0;12];
+    }
+    for bad in [143, 163, u32::MAX] {
+        worn[0] = bad;
+        assert!(working(0, &worn).is_err());
+    }
+}
+
+#[test]
+fn mixed_awards_keep_slot_order_and_recompute_health_after_removal() {
+    // The ring has three critical damage picks, in order +10%, +18%, +15%.
+    let mut worn = [148, 149, 152, 162, 155, 0, 157, 158, 0xb6b9_b100 | 133, 5, 26, 0];
+    let s = awarded(4, &worn).unwrap();
+    assert_eq!((s.attack, s.accuracy, s.armour, s.health, s.luck), (27, 13, 34, 47, 7));
+    assert_eq!(s.crit_chance.to_bits(), (0.05f64 + 0.04 + 0.01).to_bits());
+    // Gloves, ring base, accumulated ring picks, charm. Regrouping changes the low bit.
+    assert_eq!(s.crit_damage.to_bits(), 0x3fe8_f5c2_8f5c_28f7);
+    let hero = attributes::Stats { vitality:160, ..attributes::starter() };
+    assert_eq!(rewarded_maximum(&hero, 4, &worn), 947);
+    assert_eq!(rewarded_maximum(&hero, 0, &worn), 945);
+    assert_eq!(expanded_maximum(&hero, 0, &worn), 0);
+    assert_eq!(expanded_maximum(&attributes::starter(), 0, &worn), 170);
+    worn[3] = 0;
+    assert_eq!(rewarded_maximum(&hero, 0, &worn), 925);
+}

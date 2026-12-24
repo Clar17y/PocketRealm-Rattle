@@ -762,7 +762,7 @@ fn simulate(
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let m = roster::mob(mob).ok_or("invalid encounter")?;
     let hero = styles::rewarded(s, hp, melee, mask, worn, form, false)?;
-    let gear = outfit::equipped(mask, worn)?;
+    let gear = outfit::awarded(mask, worn)?;
     if melee > 100 || form.ranged > 100 || form.magic > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);
     let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);

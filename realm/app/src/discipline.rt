@@ -50,7 +50,14 @@ pub fn claim(g: &mut Game, style: u32, now: u64) -> Outcome<Receipt> {
 }
 
 pub fn form(g: &Game) -> styles::Form {
-    if g.practice.is_none() { return styles::PLAIN; }
+    if g.practice.is_none() {
+        // The Blade can be issued without a training weapon. Earlier
+        // campaigns still omit broken hands until practice begins.
+        if g.deliveries.any() && g.rack.items.iter().any(|item| item.worn && item.kind == 148 && item.current == 0) {
+            return styles::Form { broken:148, ..styles::PLAIN };
+        }
+        return styles::PLAIN;
+    }
     let mace = g.gear.as_ref().map(|q| q.slots[3]).unwrap_or(0);
     // A working forged mace contributes through its roll, outside the
     // legacy mask. Its condition still belongs to the original ID.
