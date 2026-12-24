@@ -86,7 +86,10 @@ impl Hunt {
                        b.enemy, b.seed, b.gold, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64], now: u64, explored: bool, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Hunt> {
+    pub fn decode(
+        x: &[u64], now: u64, explored: bool, mask: u32, stats: attributes::Stats,
+        worn: crate::attire::Worn, form: styles::Form, record: Option<&crate::direct::Record>,
+    ) -> Outcome<Hunt> {
         if x.len() != WORDS || x[0] == 0 || x[0] > u32::MAX as u64 || x[19] == 0 { return Err(BAD_SAVE); }
         let melee = decode_skill(x, 63)?;
         let mut stock = [0; 5];
@@ -132,12 +135,9 @@ impl Hunt {
         { return Err(BAD_SAVE); }
         let entry = entries[last.mob as usize];
         if entry.seen & (1 << last.prefix) == 0 { return Err(BAD_SAVE); }
-        let f = last.fight().map_err(|_| BAD_SAVE)?;
-        if f.outcome == 1 {
-            if entry.kills[last.prefix as usize] == 0 || last.skill_xp > f.xp {
-                return Err(BAD_SAVE);
-            }
-        } else if last.skill_xp != 0 || last.character_xp != 0 { return Err(BAD_SAVE); }
+        if crate::direct::validated_win(&last, record)? && entry.kills[last.prefix as usize] == 0 {
+            return Err(BAD_SAVE);
+        }
         Ok(Hunt { melee, stock, entries, last })
     }
 }
@@ -166,13 +166,21 @@ pub fn victory(
     prefix: u32, f: &wilds::Fight, now: u64, awards: &mut crate::cargo::Awards,
     practice: &mut Option<crate::discipline::Practice>, style: u32,
 ) -> Outcome<([u32; 12], u32, u32)> {
+    let won = loot(zone, h, shop, mob, prefix, f, awards)?;
+    let (skill, character) = crate::discipline::award(zone, h, practice, now, f.xp, style)?;
+    Ok((won, skill, character))
+}
+
+pub fn loot(
+    zone: &mut field::Field, h: &mut Hunt, shop: &mut workshop::Shop, mob: u32,
+    prefix: u32, f: &wilds::Fight, awards: &mut crate::cargo::Awards,
+) -> Outcome<[u32;12]> {
     let count = &mut h.entries[mob as usize].kills[prefix as usize];
     *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
     let (won, after, order) = spoils::ordered(mob, f.seed)?;
     zone.seed = after;
     credit(zone, h, shop, &awards.stacks(&won, &order)?)?;
-    let (skill, character) = crate::discipline::award(zone, h, practice, now, f.xp, style)?;
-    Ok((won, skill, character))
+    Ok(won)
 }
 
 pub fn credit(
@@ -215,44 +223,22 @@ pub fn encounter(g: &mut Game, mob: u32, now: u64) -> Outcome<Receipt> {
     if v.hp == 0 { return Err("NO_HP"); }
     if g.field.zone != 1 { return Err("WRONG_ZONE"); }
     if mob >= 11 { return Err("INVALID_MOB"); }
-    let mut hero = camp::charge(&g.hero, now, 50)?.player;
-    let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
-    let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
-    let mut zone = g.field;
-    let row = &mut h.entries[mob as usize];
-    let word = wilds::next(zone.seed);
+    g.hero = camp::charge(&g.hero, now, 50)?.player;
+    if g.hunt.is_none() { g.hunt = Some(Hunt::new(now)); }
+    if g.shop.is_none() { g.shop = Some(workshop::new_shop(now)); }
+    let word = wilds::next(g.field.seed);
     let prefix = prefixes::roll(wilds::draw(word));
+    let row = &mut g.hunt.as_mut().ok_or("INVALID_STATE")?.entries[mob as usize];
     let (stored, enemy, seed) = spoils::encounter(row.injury, now, word)?;
-    let mut last = Log {
-        stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), mask:crate::gear::mask(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        level:hero.melee, enemy, seed, gold:zone.gold, skill_xp:0, character_xp:0,
-    };
-    let f = last.fight()?;
-    crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
     row.seen |= 1 << prefix;
     row.injury = stored;
-    zone.seed = f.seed;
-    // The direct service charges for a draw but skips both pool-write branches.
-    if f.outcome != 3 {
-        crate::world::pools(&mut hero, now, f.hp, f.stamina, f.mana);
+    let (last, f) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    let row = &mut h.entries[mob as usize];
+    if f.outcome == 1 && enemy != 0 { row.injury = empty().injury; }
+    if f.outcome == 2 {
+        defeat(&mut g.field, &mut g.hero, row, mob, &f, now, &last.stats, last.mask, &last.worn);
     }
-    if f.outcome == 1 {
-        if enemy != 0 { row.injury = empty().injury; }
-        let mut awards = crate::cargo::Awards::new(g, now);
-        let style = styles::chosen(last.level, last.form, last.mask, &last.worn, false)?;
-        let (_, skill_xp, character_xp) = victory(&mut zone, &mut h, &mut shop, mob, prefix, &f, now,
-            &mut awards, &mut g.practice, style)?;
-        awards.flush(&mut g.bag, now)?;
-        last.skill_xp = skill_xp;
-        last.character_xp = character_xp;
-        hero.melee = field::level(h.melee.xp);
-    } else if f.outcome == 2 {
-        defeat(&mut zone, &mut hero, row, mob, &f, now, &last.stats, last.mask, &last.worn);
-    }
-    g.hero = hero;
-    g.field = zone;
-    g.shop = Some(shop);
     h.last = last;
-    g.hunt = Some(h);
     Ok(Receipt::Encounter)
 }

@@ -1,0 +1,25 @@
+//! One request per line with XP, fallback, three damage and three cost words.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<[u32; 3], &'static str> {
+    let mut words = line.split_whitespace();
+    let mut x = [0u32; 8];
+    for value in &mut x {
+        *value = words.next().ok_or("missing word")?.parse().map_err(|_| "bad word")?;
+    }
+    if words.next().is_some() { return Err("extra fields"); }
+    shares::split(x[0], x[1], &[x[2], x[3], x[4]], &[x[5], x[6], x[7]])
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok([m, r, g]) => writeln!(out, "OK\t{}\t{}\t{}", m, r, g)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

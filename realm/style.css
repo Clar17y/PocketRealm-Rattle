@@ -180,6 +180,18 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .log summary {padding:14px 0; cursor:pointer; color:var(--accent)}
 .log summary span {float:right; font-size:.87rem; font-variant-numeric:tabular-nums; color:var(--ink)}
 .log p {margin:0 0 15px 18px; font-size:.9rem}
+.hunt-plan {margin-bottom:16px}
+.hunt-plan details,.hunt-loadout {border-top:1px solid var(--edge); margin-top:12px}
+.hunt-items {display:flex; flex-wrap:wrap; gap:6px; list-style:none; margin:10px 0 16px; padding:0}
+.hunt-items li {padding:5px 10px; border-radius:6px; background:var(--panel); font-size:.9rem}
+.hunt-loadout {margin-bottom:16px; border-bottom:1px solid var(--edge)}
+.hunt-loadout summary {cursor:pointer; padding:12px 0; color:var(--accent)}
+.hunt-round summary {display:flow-root list-item}
+.hunt-round summary span {margin-left:12px}
+.hunt-round[open] summary {color:#ffe3a1}
+.hunt-round p {margin-bottom:6px}
+.hunt-round p:last-child {margin:12px 0 16px 18px; color:var(--ink); font-variant-numeric:tabular-nums}
+.hunt-round .rotation-alert {color:#ffb598}
 .bestiary {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); gap:14px; align-items:start}
 .bestiary article {display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px; padding:14px; background:linear-gradient(115deg,#27291e,#1c1a16)}
 .bestiary img,.opponent img,.drop img {image-rendering:pixelated; object-fit:contain}
@@ -528,6 +540,7 @@ footer span {color:var(--accent); margin:0 7px}
   .log summary span {font-size:.8rem}
 }
 @media(max-width:560px), (min-width:761px) and (max-width:960px) {
+  .hunt-round summary span {display:block; float:none; margin:4px 0 0 18px}
   .cargo .drop,.cargo form {flex-basis:100%}
   .cargo {gap:4px 10px}
   .cargo input[type=number],.batch button,.cache button {width:100%}

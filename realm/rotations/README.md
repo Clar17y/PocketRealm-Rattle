@@ -11,7 +11,7 @@ Open **Hunt → Preview templates** or **Talents → Combat templates**. Your fi
 3. Save the step. Its normal choice costs 35 stamina. The condition switches to Defend below half stamina. Outside that condition, a character who cannot afford the selected action also defends.
 4. Use **Up** or **Down** to swap neighbors. **Edit step** changes one step. The last step cannot be removed. You can create another rotation and choose **Make active** to switch.
 
-The preview evaluates each step with your current HP, stamina and mana. It spends nothing and does not simulate a fight. Active effects and potion inventory can change a real decision. In this release actual hunts, ambushes and rooms still use the automatic rotation.
+The preview evaluates each step with your current HP, stamina and mana. It spends nothing and does not simulate a fight. Active effects and potion inventory can change a real decision. [Direct hunts](../tactics/README.md) use your active rotation. Ambushes and rooms still use the automatic one.
 
 ## Conditions and talents
 

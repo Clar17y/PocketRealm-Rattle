@@ -1,0 +1,34 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+from RattleIeee.Arithmetic use div, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.wilds.specs as W
+
+-- The service divides before multiplying, then compares strictly.
+abbrev pub threshold : ℕ → Float → ℕ → ℕ → ℕ
+threshold kind current cap value =
+    let pct = cond (eqb cap 0) (W.fp 0) (mul binary64 (div binary64 current (W.fp cap)) (W.fp 100)) in
+    let test = cond (eqb kind 1) (lt pct (W.fp value)) (lt (W.fp value) pct) in
+    cond test 1 0
+
+abbrev pub scale : ℕ → ℕ → Float → ℕ
+scale raw power interaction =
+    let base = mul binary64 (W.fp raw) (div binary64 (W.fp power) (W.fp 100)) in
+    float_as_unsigned 32 (mul binary64 base interaction)
+
+abbrev pub pierce : ℕ → ℕ → ℕ
+pierce armour percent =
+    let kept = sub binary64 (W.fp 1) (div binary64 (W.fp percent) (W.fp 100)) in
+    float_as_unsigned 32 (mul binary64 (W.fp armour) kept)
+
+-- A pinned turn consumes one extra count on the application round.
+abbrev pub age : ℕ → Bool → ℕ
+age left pin = cond pin (cond (eqb left 1) 2 (left - 1)) (left - 1)
+
+-- Indices 0 to 49 are real actions. An absent alternate becomes Defend.
+abbrev pub fallback : ℕ → ℕ → Bool → ℕ
+fallback choice other unavailable =
+    cond unavailable (cond (ltb other 50) other 3) choice

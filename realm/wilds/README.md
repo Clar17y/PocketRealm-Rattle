@@ -8,7 +8,7 @@ Hunt spends 50 turns to fight one of eleven creatures using your adventurer's ow
 
 1. Recover and rest in Millbrook. For your first trip, aim for 125 health. Take a Minor Health Potion if you have one.
 2. Travel to Forest Edge and open **Hunt**. A Field Mouse has eight base HP. The prefix is rolled when you fight, so the mouse you meet can be tougher.
-3. The character uses Light Attack until too tired, then defends. Open individual rounds to see both attacks. The bestiary keeps a kill count for each creature and variant.
+3. The default rotation uses Light Attack until too tired, then defends. A [saved template](../tactics/README.md) takes its place on the next direct hunt. Open individual rounds to see both attacks. The bestiary keeps a kill count for each creature and variant.
 4. A win gives [combat skill](../styles/README.md) and character XP subject to the usual efficiency window. Use the same Inventory to find loot and drink a health potion between fights. Return to town to sell the five additional materials or craft with ore, logs, sage and gems.
 
 You can escape a defeat wounded or cleanly. A knockout costs 30% of your gold, rounds the loss down and sends you home. Recovery costs 125 turns. An injured enemy can return with some of its health restored. A 100-round draw still costs 50 turns but leaves the stored resource pools alone.

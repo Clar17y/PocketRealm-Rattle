@@ -217,6 +217,17 @@ fn remember(drops: &mut Vec<(u32, u32)>, key: u32, number: u32) -> Outcome<()> {
 fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight, style: u32,
     awards: &mut cargo::Awards, drops: &mut Vec<(u32,u32)>,
 ) -> Outcome<(u32,u32)> {
+    loot(g, mob, prefix, f, awards, drops)?;
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    let grants = crate::discipline::award(&mut g.field, h, &mut g.practice, time, f.xp, style)?;
+    g.hero.melee = field::level(h.melee.xp);
+    Ok(grants)
+}
+
+pub fn loot(
+    g: &mut Game, mob: u32, prefix: u32, f: &wilds::Fight,
+    awards: &mut cargo::Awards, drops: &mut Vec<(u32,u32)>,
+) -> Outcome<()> {
     let count = &mut entry(g, mob)?.kills[prefix as usize];
     *count = count.checked_add(1).ok_or("PROGRESS_LIMIT")?;
     let (items, end) = harvest::drops(mob, f.seed)?;
@@ -226,10 +237,7 @@ fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight, sty
         awards.receive(g, key, n)?;
         remember(drops, key, n)?;
     }
-    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-    let grants = crate::discipline::award(&mut g.field, h, &mut g.practice, time, f.xp, style)?;
-    g.hero.melee = field::level(h.melee.xp);
-    Ok(grants)
+    Ok(())
 }
 
 fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, worn: &crate::attire::Worn, now: u64, injure: bool) -> Outcome<escape::Defeat> {
@@ -272,27 +280,11 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         if check.used == 1 { seed = word; }
         enemy = check.returned;
     }
-    let mask = gear::mask(g);
-    let mut record = HuntLog { input:hunt::Log { stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0, mask } };
-    let f = record.fight()?;
-    crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
-    g.field.seed = f.seed;
-    if f.outcome != 3 { pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
-    if f.outcome == 1 {
-        if enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
-        let mut awards = cargo::Awards::new(g, now);
-        let b = &record.input;
-        let style = styles::chosen(b.level, b.form, b.mask, &b.worn, false)?;
-        let (xp, character) = victory(g, now, mob, prefix, &f, style, &mut awards, &mut Vec::new())?;
-        awards.flush(&mut g.bag, now)?;
-        record.input.skill_xp = xp;
-        record.input.character_xp = character;
-    } else if f.outcome == 2 {
-        lose(g, mob, &f, mask, &record.input.worn, now, true)?;
-    }
+    let (input, f) = crate::direct::resolve(g, &v, now, mob, prefix, enemy, seed)?;
+    if f.outcome == 1 && enemy != 0 { entry(g, mob)?.injury = spoils::saved(0, 0, now); }
+    if f.outcome == 2 { lose(g, mob, &f, input.mask, &input.worn, now, true)?; }
     let w = map(g)?;
-    w.hunt = Some(record);
+    w.hunt = Some(HuntLog { input });
     w.recent |= 2;
     Ok(())
 }

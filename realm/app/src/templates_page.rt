@@ -13,8 +13,8 @@ const CONDITIONS: [&str; 9] = [
     "Missing named buff", "Missing named debuff", "Any debuff", "Any magic damage over time",
 ];
 
-fn action_label(index: u32) -> String {
-    let Some(a) = action(index) else { return String::new() };
+pub fn action_label(index: u32) -> String {
+    let Some(a) = action(index) else { return "No action selected".to_string() };
     let mut label = escape_html(a.name);
     label.push_str(" · ");
     match (a.stamina, a.mana) {
@@ -24,6 +24,15 @@ fn action_label(index: u32) -> String {
         (s, m) => { let _ = write!(label, "{} stamina + {} mana", s, m); }
     }
     label
+}
+
+pub fn reason(code: u32) -> &'static str {
+    match code {
+        1 => "Not enough stamina", 2 => "Not enough mana",
+        3 => "Not enough stamina and mana", 4 => "Talent locked",
+        5 => "Pinned", 6 => "Potion unavailable",
+        _ => "",
+    }
 }
 
 fn locked(g: &Game, slot: &Slot) -> bool {
@@ -78,11 +87,7 @@ fn choice(out: &mut String, g: &Game, v: &View, step: &[Slot]) -> Outcome<()> {
         [v.max_hp, v.max_stamina, v.max_mana], Flags::default())?;
     let _ = write!(out, r#"<strong class="rotation-pick">{}</strong>"#, action_label(pick.actual));
     if pick.reason != 0 {
-        let why = match pick.reason {
-            1 => "Not enough stamina", 2 => "Not enough mana",
-            3 => "Not enough stamina and mana", _ => "Talent locked",
-        };
-        let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, why, action_label(pick.intended));
+        let _ = write!(out, r#"<p class="rotation-alert">{} for {}.</p>"#, reason(pick.reason), action_label(pick.intended));
     }
     if let Some(slot) = step.first() {
         if slot.condition != 0 { rule(out, g, slot); }
@@ -141,16 +146,35 @@ fn preview(out: &mut String, g: &Game, v: &View, slots: &[Slot], edit_id: Option
     Ok(())
 }
 
-fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
-    out.push_str(r#"<div class="panel rotation-active">"#);
-    let slots: &[Slot] = if let Some(item) = g.templates.get(g.templates.active) {
+fn active_title<'a>(out: &mut String, g: &'a Game) -> &'a [Slot] {
+    if let Some(item) = g.templates.get(g.templates.active) {
         let _ = write!(out, r#"<small>Active template</small><h2><a href="/templates/{}">{}</a></h2>"#,
             item.id, escape_html(&item.name));
         &item.slots
     } else {
         out.push_str("<small>Starter rotation</small><h2>Light Attack</h2>");
         &[]
-    };
+    }
+}
+
+pub fn hunt_preview(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+    let slots = active_title(out, g);
+    if slots.is_empty() {
+        out.push_str("<p>You’ll use Light Attack and defend when tired.</p>");
+    } else {
+        out.push_str("<p>Each step previews your current pools without effects or potion checks. In combat, steps repeat and conditions are checked each round.</p>");
+    }
+    if slots.len() > 3 {
+        let _ = write!(out, "<details><summary>Preview all {} steps</summary>", slots.len());
+    }
+    preview(out, g, v, slots, None, Locks::None)?;
+    if slots.len() > 3 { out.push_str("</details>"); }
+    Ok(())
+}
+
+fn active(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
+    out.push_str(r#"<div class="panel rotation-active">"#);
+    let slots = active_title(out, g);
     preview(out, g, v, slots, None, Locks::None)?;
     out.push_str("</div>");
     Ok(())
@@ -352,7 +376,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     } else {
         out.push_str("<small>Battle planning</small><h1>Combat templates</h1>");
     }
-    out.push_str(r#"<p>Save and preview for free. Fights still use the automatic rotation.</p>
+    out.push_str(r#"<p>Save and preview for free. <a href="/hunt">Hunt</a> uses your active template. Travel, exploration and rooms keep the automatic rotation. Training has its own choices.</p>
 <div class="rotation-pools">"#);
     for (icon, label, value, max) in [("hp", "HP", v.hp, v.max_hp), ("stamina", "Stamina", v.stamina, v.max_stamina),
                                      ("mana", "Mana", v.mana, v.max_mana)] {
@@ -361,7 +385,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, time: u64) -> Ou
     out.push_str(r#"</div><p>Each step uses these same pools, with no active effects or inventory checks.</p>
 <details><summary>How choices work</summary>
 <p>Steps repeat in order. A matching condition switches the action. A pin forces Defend, as does a locked action or a cost you cannot pay. You can use a stamina potion even at zero stamina.</p>
-<p>The preview spends nothing. It shows the other action when both are affordable.</p></details>"#);
+<p>The preview spends nothing. It shows the other action when both are affordable. If a potion is unavailable, your hunter tries that alternative or defends. Only carried potions count.</p></details>"#);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="rotation-alert">This save has reached its limit for changes.</p>"#);
     }

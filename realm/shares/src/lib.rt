@@ -1,0 +1,86 @@
+//! Raw victory XP in melee, ranged, magic order, before individual skill grants.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+
+#[cfg(test)]
+mod tests;
+
+// Count half points. Even the sum of three maximum weights is below 2^36.
+#[total]
+fn weight(damage: u32, cost: u32) -> u64
+    ensures exact { result ≡ 2 * damage + cost }
+    ensures bound { result ≤ 12884901885 }
+{
+    2 * (damage as u64) + (cost as u64)
+}
+
+// The service keeps the earlier skill on equality.
+#[total]
+fn winner(fallback: u32, m: u64, r: u64, g: u64) -> u32
+    requires known { fallback ≤ 2 }
+    ensures bound { result ≤ 2 }
+    ensures empty { m + r + g ≡ 0 → result ≡ fallback }
+    ensures melee { (0 < m) × (r ≤ m) × (g ≤ m) → result ≡ 0 }
+    ensures ranged { (m < r) × (g ≤ r) → result ≡ 1 }
+    ensures magic { (m < g) × (r < g) → result ≡ 2 }
+{
+    if m == 0 && r == 0 && g == 0 { return fallback; }
+    if m >= r && m >= g { 0 } else if r >= g { 1 } else { 2 }
+}
+
+// Scaling both operands by two is exact here, including across the rounded
+// product. The quotient is nonnegative, so conversion truncates like floor.
+#[total]
+fn portion(xp: u32, part: u64, total: u64) -> u32
+    requires positive { 0 < total }
+    requires included { part ≤ total }
+    ensures exact { result ≡ specs.portion xp part total }
+{
+    let amount: MaybeNan<f64> = FloatCast::cast(xp);
+    let numerator: MaybeNan<f64> = FloatCast::cast(part);
+    let denominator: MaybeNan<f64> = FloatCast::cast(total);
+    FloatCast::cast(amount * numerator / denominator)
+}
+
+#[total]
+fn award(xp: u32, top: u32, m: u32, r: u32, g: u32) -> (u32, u32, u32)
+    requires known { top ≤ 2 }
+    requires budget { m + r + g ≤ xp }
+    ensures conservation { result.0 + result.1 + result.2 ≡ xp }
+    ensures melee { top ≡ 0 → result ≡ (m + (xp - (m + r + g)), r, g) }
+    ensures ranged { top ≡ 1 → result ≡ (m, r + (xp - (m + r + g)), g) }
+    ensures magic { top ≡ 2 → result ≡ (m, r, g + (xp - (m + r + g))) }
+{
+    let left = xp - (m + r + g);
+    if top == 0 { (m + left, r, g) }
+    else if top == 1 { (m, r + left, g) }
+    else { (m, r, g + left) }
+}
+
+/// Partition up to one billion XP. Fallback is a skill index even when unused.
+#[total]
+pub fn split(
+    xp: u32, fallback: u32, damage: &[u32; 3], cost: &[u32; 3],
+) -> Result<[u32; 3], &'static str> {
+    if xp > 1_000_000_000 { return Err("INVALID_XP"); }
+    if fallback > 2 { return Err("INVALID_SKILL"); }
+    let m = weight(damage[0], cost[0]);
+    let r = weight(damage[1], cost[1]);
+    let g = weight(damage[2], cost[2]);
+    let top = winner(fallback, m, r, g);
+    let total = m + r + g;
+    // With fewer than two contributors, send all XP to the fallback or sole skill.
+    let (a, b, c) = if total == 0 || total == m || total == r || total == g {
+        (0, 0, 0)
+    } else {
+        (portion(xp, m, total), portion(xp, r, total), portion(xp, g, total))
+    };
+    // Two binary64 roundings change the sum by less than 1 XP at this cap.
+    // Check the integer budget explicitly so award needs no float assumptions.
+    if (a as u64) + (b as u64) + (c as u64) > (xp as u64) {
+        return Err("XP_OVERALLOCATED");
+    }
+    let (melee, ranged, magic) = award(xp, top, a, b, c);
+    Ok([melee, ranged, magic])
+}
