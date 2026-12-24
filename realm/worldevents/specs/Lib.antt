@@ -92,7 +92,7 @@ admission zone kind boss events =
 
 -- The ten zone templates without a target, in the order a journey counts them.
 abbrev pub found : ℕ → ℕ
-found code = cond (ltb code 4) code (code + 2)
+found code = cond (ltb code 4) code (cond (ltb code 10) (code + 2) 68)
 
 -- A random word below 2^31 is a draw below one half.
 abbrev pub everywhere : ℕ → Bool

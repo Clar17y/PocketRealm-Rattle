@@ -159,3 +159,21 @@ pub fn text(template: u32) -> (&'static str, &'static str) {
         _ => ("", ""),
     }
 }
+
+/// What a page and a badge call an effect and whether it helps the player.
+#[total]
+pub fn label(effect: u32) -> (&'static str, &'static str, bool) {
+    match effect {
+        1 => ("Mob Damage", "DMG", false),
+        2 => ("Mob Damage", "DMG", true),
+        3 => ("Mob HP", "HP", false),
+        4 => ("Mob HP", "HP", true),
+        5 => ("Mob Spawns", "Spawns", false),
+        6 => ("Mob Spawns", "Spawns", true),
+        7 => ("Drop Rate", "Drops", true),
+        8 => ("Drop Rate", "Drops", false),
+        9 => ("Yield", "Yield", true),
+        10 => ("Yield", "Yield", false),
+        _ => ("", "", false),
+    }
+}

@@ -1,8 +1,11 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 use Rattle.worldevents.crate.given as given
-from Prim.Native.Nat use ◌+◌, ◌≤◌
+use Rattle.worldevents.specs as S
+use Rattle.events.specs as E
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌%◌, ◌≤◌, ◌<◌
 from native.List use length
+from std.Path use ◌≡◌
 from RattleGenerated.Prelude use ⊤
 
 abbrev pub latest-size {𝓁} : given.latest-size-type {𝓁}
@@ -19,3 +22,38 @@ vacancies = record { loop-zone = λ now. now.count + length now.zone-iterator �
 
 abbrev pub choose {𝓁} : given.choose-given {𝓁, _}
 choose = record { loop-template = λ now. now.count ≤ 64; loop-template-2 = λ _. ⊤; }
+
+abbrev pub drawn {𝓁} : given.drawn-given {𝓁, _}
+drawn = record { loop-id = λ now. now.count ≤ 25; }
+
+abbrev pub settle {𝓁} : given.settle-given {𝓁, _}
+settle = record {
+  loop-now = λ now.
+    (now.state.checked % 60000 ≡ now.w.checked % 60000)
+      × (now.w.checked ≤ now.now → now.state.checked ≤ now.now)
+      × (now.now < now.w.checked + 60000
+        → (now.state.checked ≡ now.w.checked) × (now.state.seed ≡ now.w.seed));
+  loop-now-measure = λ now. now.now - now.state.checked;
+}
+
+abbrev pub product {𝓁} : given.product-given {𝓁, _}
+product = record {
+  loop-m = λ now.
+    S.product now.channel now.state now.m-iterator now.kind now.id
+      ≡ S.product now.channel (E.fp 1) now.marks.now now.kind now.id;
+}
+
+abbrev pub kin {𝓁} : given.kin-given {𝓁, _}
+kin = record {
+  loop-m = λ now. S.kin now.state now.m-iterator now.family ≡ S.kin (E.fp 1) now.marks.now now.family;
+}
+
+abbrev pub mean {𝓁} : given.mean-given {𝓁, _}
+mean = record {
+  loop-weight = λ now.
+    (S.scaled now.general now.scaled now.weight-iterator ≡ S.scaled now.general (E.fp 0) now.rows.now)
+      × (S.plain now.plain now.weight-iterator ≡ S.plain (E.fp 0) now.rows.now);
+}
+
+abbrev pub rate {𝓁} : given.rate-given {𝓁, _}
+rate = record { loop-id = λ now. now.count ≤ 27; }
