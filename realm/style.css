@@ -445,9 +445,9 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .quests .profile form {margin-top:12px}
 .quests>.row:not(.panel) {margin:24px 0 12px}
 .quests>.row p {margin:0}
-.quests .dailies {display:grid; gap:12px}
+.quests .dailies,.quests .scrolls {display:grid; gap:12px}
 @media(min-width:1110px) {
-  .quests .dailies {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .quests .dailies,.quests .scrolls {grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 .quests article,.quest-bonus {padding:16px; font-size:.93rem}
 .quests article {display:flex; flex-direction:column; min-width:0}
@@ -465,6 +465,10 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .quest-bonus {margin-top:12px; border-color:#896a37; background:linear-gradient(110deg,#362b1a,var(--panel))}
 .quest-bonus h3 {margin:0 0 4px}
 .quest-bonus strong {color:#cceda4}
+.scrolls .charges {color:#cceda4; margin-top:8px}
+.scrolls article>strong:last-child {margin-top:auto}
+.scrolls summary {color:var(--accent); font-weight:600}
+.scrolls button {width:100%; padding-inline:12px; white-space:normal}
 .talents {font-variant-numeric:tabular-nums}
 .talents .profile p {margin:8px 0; font-size:.92rem}
 .talents .abandon summary {padding-bottom:4px}

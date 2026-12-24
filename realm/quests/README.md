@@ -5,7 +5,7 @@
 1. Choose your character and visit **Quest board**. Select **Open quest board** to receive three dailies and a weekly. Earlier adventures earn no progress on the new assignments.
 2. Read the objective and the number of tokens it offers. For **Wanderer**, complete two trips between locations. Both the free return to the previous location and the next outward trip count. Check the board after each trip.
 3. Select **Claim reward** before the timer expires. When you collect all three daily rewards, select **Claim bonus** to receive five more tokens plus half your current character level, rounded down. A level 11 character gets ten extra tokens.
-4. Check **Quest tokens** after reopening the character. Collected tokens carry over. This release records earnings. Spending is a separate feature.
+4. Check **Quest tokens** after reopening the character. Collected tokens carry over. The [Token shop](../tokens/README.md) offers talent and Forge scrolls. The board and the shop both show the amount still available.
 
 ## Choosing a replacement
 

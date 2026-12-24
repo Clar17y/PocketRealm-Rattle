@@ -239,6 +239,21 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "tokens": (("gate", "balance < cost", "cost > balance"), {
+        "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
+        "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
+        "miss-weekly-cap": ("gate", "weekly >= cap", "weekly > cap", "priority period"),
+        "miss-lifetime-cap": ("gate", "lifetime >= limit", "lifetime > limit", "priority total_limit"),
+        "sell-duplicate-buff": ("gate", "else if stacked", "else if !stacked", "priority payable"),
+        "erase-prior-purchases": ("payment", "let total = spent + price", "let total = price", "debit balance"),
+        "incorrect-week": ("previous", "604_800_000", "604_800_001", "exact"),
+        "deny-first-week": ("history", "(all - current) as u64 <= prior", "((all - current) as u64) < prior", "possible"),
+        "invent-charge": ("entitled", "all > 0", "all != 1", "owned"),
+        "wrong-luck-cost": ("debits", "35 * luck", "34 * luck", "prices"),
+        "drop-weekly-order": ("increment", "current + 1", "current", "counts earlier"),
+        "debit-wrong-charge": ("charges", "let first = mask % 2", "let first = mask / 2", "returns-then-second-protection-clause-allowed allowed luck_cost"),
+        "discard-protection": ("charges", "protection - second", "0", "protection_cost"),
+    }),
     "quests": (("band", "level <= 10", "level < 11"), {
         "shift-midnight": ("day", "now % DAY", "now % (DAY - 1)", "exact"),
         "sunday-reset": ("week", "now / DAY + 3", "now / DAY + 4", "exact"),
@@ -481,6 +496,8 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name in ("miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
+                return goals, goals[1:]
             if name == "award-incomplete":
                 return goals, ["returns-clause-payable"]
             if name == "reuse-replacement":
@@ -491,7 +508,7 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
+            no_example = {"reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
                           "short-elite-hp", "extra-elite-grant",
                           "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",

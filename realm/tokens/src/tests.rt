@@ -1,0 +1,215 @@
+#![dialect(Rust)]
+
+use super::{
+    COUNT, EMPTY, END, FIRST, LUCK, PROTECTION, Stock, TALENT, available, buy, check,
+    consume, gate, product, refresh, valid,
+};
+
+const MONDAY: u64 = 946_857_600_000;
+const WEEK: u64 = 604_800_000;
+
+#[test]
+fn catalogue_and_service_gates() {
+    let prices = [40, 40, 35, 35, 75, 25, 25, 30, 30, 30, 20, 15, 10, 35, 30, 20, 500, 1000];
+    let caps = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 5, 1, 1, 1, 0, 0];
+    let amounts = [0, 0, 0, 200, 100, 10, 15, 10, 10, 10, 100, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(COUNT, 18);
+    for id in 0..COUNT {
+        let p = product(id).unwrap();
+        let i = id as usize;
+        assert_eq!((p.cost, p.weekly, p.amount), (prices[i], caps[i], amounts[i]));
+        assert_eq!(p.lifetime, if id >= 16 { 1 } else { 0 });
+        let buff = (3..=10).contains(&id);
+        assert_eq!(!p.buff.is_empty(), buff);
+        assert_eq!(p.uses > 0, buff);
+        assert_eq!(check(id, p.cost, 0, 0, false), Ok(0));
+        assert_eq!(check(id, p.cost - 1, u32::MAX, u32::MAX, true), Err("INSUFFICIENT_TOKENS"));
+        let limit = if id >= 16 { "LIFETIME_LIMIT_REACHED" } else { "WEEKLY_LIMIT_REACHED" };
+        assert_eq!(check(id, p.cost, u32::MAX, u32::MAX, true), Err(limit));
+        let active = if buff { Err("BUFF_ALREADY_ACTIVE") } else { Ok(1) };
+        assert_eq!(check(id, p.cost + 1, 0, 0, true), active);
+        if id < 16 {
+            assert_eq!(check(id, p.cost, caps[i] - 1, u32::MAX, false), Ok(0));
+            assert_eq!(check(id, p.cost, caps[i], 0, true), Err("WEEKLY_LIMIT_REACHED"));
+        } else {
+            assert_eq!(check(id, p.cost, u32::MAX, 0, true), Ok(0));
+            assert_eq!(check(id, p.cost, 0, 1, false), Err("LIFETIME_LIMIT_REACHED"));
+        }
+        assert_eq!(available(id), matches!(id, 1 | 3 | 4));
+        if !available(id) {
+            refused(EMPTY, id, u32::MAX, "SHOP_ITEM_NOT_FOUND");
+        }
+    }
+    for id in [18, u32::MAX] {
+        assert_eq!(product(id), None);
+        assert_eq!(check(id, 0, 9, 9, true), Err("SHOP_ITEM_NOT_FOUND"));
+        refused(EMPTY, id, 0, "SHOP_ITEM_NOT_FOUND");
+    }
+    // No pinned row has both caps. Exercise the precedence independently.
+    assert_eq!(gate(50, 50, 1, 1, 1, 1, true), 3);
+    assert_eq!(gate(50, 50, 0, 1, 1, 1, true), 4);
+    assert_eq!(gate(50, 0, 0, 0, 0, 0, false), 1);
+}
+
+fn refused(before: Stock, id: u32, earned: u32, code: &'static str) {
+    let mut s = before;
+    assert_eq!(buy(&mut s, earned, FIRST, FIRST, id), Err(code));
+    assert_eq!(s, before);
+}
+
+#[test]
+fn awards_rollover_and_retained_effects() {
+    let mut s = EMPTY;
+    refresh(&mut s, FIRST).unwrap();
+    assert_eq!(s, EMPTY);
+    refused(s, TALENT, 39, "INSUFFICIENT_TOKENS");
+    assert_eq!(buy(&mut s, 40, FIRST, FIRST, TALENT), Ok(0));
+    assert_eq!(s.week, MONDAY - WEEK);
+    assert_eq!(s.uses, [0; 18]);
+    refused(s, TALENT, 40, "INSUFFICIENT_TOKENS");
+    refused(s, TALENT, 80, "WEEKLY_LIMIT_REACHED");
+    assert_eq!(buy(&mut s, 150, FIRST, FIRST, LUCK), Ok(75));
+    assert_eq!(buy(&mut s, 150, FIRST, FIRST, PROTECTION), Ok(0));
+    consume(&mut s, 1).unwrap();
+    let sunday = s;
+    refresh(&mut s, MONDAY - 1).unwrap();
+    assert_eq!(s, sunday);
+    assert!(!valid(&s, 150, FIRST, MONDAY));
+    assert_eq!(buy(&mut s, 190, FIRST, MONDAY, TALENT), Err("INVALID_STATE"));
+    assert_eq!(s, sunday);
+    refresh(&mut s, MONDAY).unwrap();
+    assert_eq!(s, Stock { week: MONDAY, current: [0; 18], ..sunday });
+    assert!(valid(&s, 150, FIRST, MONDAY));
+    assert!(!valid(&s, 149, FIRST, MONDAY));
+    let monday = s;
+    assert_eq!(refresh(&mut s, MONDAY - 1), Err("CLOCK_RANGE"));
+    assert_eq!(buy(&mut s, 225, FIRST, MONDAY, PROTECTION), Err("BUFF_ALREADY_ACTIVE"));
+    assert_eq!(buy(&mut s, 225, FIRST, MONDAY, LUCK), Err("BUFF_ALREADY_ACTIVE"));
+    assert_eq!(s, monday);
+    assert_eq!(buy(&mut s, 225, FIRST, MONDAY, TALENT), Ok(35));
+    assert_eq!((s.bought[1], s.current[1], s.spent, s.uses[3], s.uses[4]), (2, 1, 190, 2, 1));
+    refresh(&mut s, END - 1).unwrap();
+    assert!(valid(&s, 225, FIRST, END - 1));
+    assert_eq!(s.spent, 190);
+    assert_eq!(s.uses, sunday.uses);
+}
+
+#[test]
+fn every_local_charge_pair_and_mask() {
+    for luck in 0..=3 {
+        for protection in 0..=1 {
+            let mut before = EMPTY;
+            if luck > 0 {
+                buy(&mut before, 110, FIRST, FIRST, LUCK).unwrap();
+                for _ in luck..3 { consume(&mut before, 1).unwrap(); }
+            }
+            if protection > 0 { buy(&mut before, 110, FIRST, FIRST, PROTECTION).unwrap(); }
+            for mask in [0, 1, 2, 3, 4, u32::MAX] {
+                let mut s = before;
+                let mut expected = before;
+                let first = mask & 1;
+                let second = (mask >> 1) & 1;
+                if mask <= 3 && first <= luck && second <= protection {
+                    expected.uses[3] = luck - first;
+                    expected.uses[4] = protection - second;
+                    assert_eq!(consume(&mut s, mask), Ok(()));
+                } else {
+                    assert_eq!(consume(&mut s, mask), Err("INVALID_STATE"));
+                }
+                assert_eq!(s, expected);
+                assert!(valid(&s, 110, FIRST, FIRST));
+            }
+        }
+    }
+}
+
+#[test]
+fn exhaustion_repurchase_and_weekly_precedence() {
+    let mut s = EMPTY;
+    for round in 1..=2 {
+        assert_eq!(buy(&mut s, 330, FIRST, FIRST, LUCK), Ok(330 - 110 * (round - 1) - 35));
+        assert_eq!(buy(&mut s, 330, FIRST, FIRST, PROTECTION), Ok(330 - 110 * round));
+        assert_eq!((s.uses[3], s.uses[4]), (3, 1));
+        for id in [LUCK, PROTECTION] {
+            refused(s, id, s.spent, "INSUFFICIENT_TOKENS");
+            refused(s, id, 330, if round == 1 { "BUFF_ALREADY_ACTIVE" } else { "WEEKLY_LIMIT_REACHED" });
+        }
+        for mask in [0, 1, 1, 3] { consume(&mut s, mask).unwrap(); }
+        assert_eq!(s.uses, [0; 18]);
+    }
+    refused(s, LUCK, 330, "WEEKLY_LIMIT_REACHED");
+    refused(s, PROTECTION, 330, "WEEKLY_LIMIT_REACHED");
+    assert!(valid(&s, 220, FIRST, FIRST));
+}
+
+#[test]
+fn calendar_and_history_boundaries() {
+    for (start, now) in [(FIRST - 1, FIRST), (MONDAY, FIRST), (FIRST, END), (FIRST, u64::MAX)] {
+        assert!(!valid(&EMPTY, 0, start, now));
+        let mut s = EMPTY;
+        assert_eq!(buy(&mut s, 40, start, now, TALENT), Err("CLOCK_RANGE"));
+        assert_eq!(s, EMPTY);
+    }
+    for now in [FIRST - 1, END, u64::MAX] {
+        let mut s = EMPTY;
+        assert_eq!(refresh(&mut s, now), Err("CLOCK_RANGE"));
+        assert_eq!(s, EMPTY);
+    }
+    let mut s = EMPTY;
+    refresh(&mut s, MONDAY).unwrap();
+    assert_eq!(s, EMPTY);
+    assert_eq!(buy(&mut s, u32::MAX, MONDAY - 1, MONDAY, LUCK), Ok(u32::MAX - 35));
+    // One prior week holds two purchases, even if it lasted one millisecond.
+    s.bought[3] = 3;
+    s.spent = 105;
+    assert!(valid(&s, 105, MONDAY - 1, MONDAY));
+    assert!(!valid(&s, 105, MONDAY, MONDAY));
+    s.current[3] = 0;
+    assert!(!valid(&s, 105, MONDAY - 1, MONDAY));
+    s.current[3] = 3;
+    assert!(!valid(&s, 105, MONDAY - 1, MONDAY));
+    s.current[3] = 2;
+    assert!(valid(&s, 105, MONDAY - 1, MONDAY));
+}
+
+fn damaged(before: Stock) {
+    assert!(!valid(&before, u32::MAX, FIRST, FIRST));
+    refused(before, TALENT, u32::MAX, "INVALID_STATE");
+    let mut s = before;
+    assert_eq!(consume(&mut s, 0), Err("INVALID_STATE"));
+    assert_eq!(s, before);
+    assert_eq!(refresh(&mut s, MONDAY), Err("INVALID_STATE"));
+    assert_eq!(s, before);
+}
+
+#[test]
+fn invalid_ledgers_cannot_be_spent_or_repaired_by_refresh() {
+    let mut s = EMPTY;
+    buy(&mut s, 150, FIRST, FIRST, LUCK).unwrap();
+    damaged(Stock { week: s.week + 1, ..s });
+    damaged(Stock { week: 0, ..s });
+    damaged(Stock { week: s.week, ..EMPTY });
+    damaged(Stock { spent: 34, ..s });
+    damaged(Stock { spent: 36, ..s });
+    for (i, left) in [(1, 1), (3, 4), (4, 1)] {
+        let mut bad = s;
+        bad.uses[i] = left;
+        damaged(bad);
+    }
+    for i in 0..18 {
+        let mut bad = s;
+        bad.current[i] = 2;
+        damaged(bad);
+        let mut bad = s;
+        bad.bought[i] = u32::MAX;
+        damaged(bad);
+        if !available(i as u32) {
+            let mut bad = s;
+            bad.uses[i] = 1;
+            damaged(bad);
+        }
+    }
+    buy(&mut s, 150, FIRST, FIRST, PROTECTION).unwrap();
+    s.uses[4] = 2;
+    damaged(s);
+}

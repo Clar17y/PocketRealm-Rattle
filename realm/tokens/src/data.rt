@@ -1,0 +1,33 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/token_data.mjs --write
+use super::Product;
+
+pub const COUNT: u32 = 18;
+
+#[total]
+pub fn product(id: u32) -> Option<Product>
+    ensures outside { 18 ≤ id → result ≡ None }
+{
+    if id >= COUNT { return None; }
+    let (key, name, description, category, cost, weekly, lifetime, buff, amount, uses, order) = match id {
+        0 => ("attribute_reset_scroll", "Attribute Reset Scroll", "Reset all attribute points for reallocation", "reset", 40, 1, 0, "", 0, 0, 10),
+        1 => ("talent_reset_scroll", "Talent Reset Scroll", "Reset all skill point allocations without turn cost", "reset", 40, 1, 0, "", 0, 0, 11),
+        2 => ("efficiency_reset_scroll", "Efficiency Reset Scroll", "Reset all skill XP efficiencies to 100%", "reset", 35, 2, 0, "", 0, 0, 12),
+        3 => ("forge_luck_scroll", "Forge Luck Scroll", "Double forge upgrade chance for next 3 upgrades", "upgrade", 35, 2, 0, "forge_luck", 200, 3, 20),
+        4 => ("forge_protection_scroll", "Forge Protection Scroll", "Protects your item from destruction on next failed forge upgrade", "upgrade", 75, 2, 0, "forge_protection", 100, 1, 21),
+        5 => ("xp_boost_scroll", "XP Boost Scroll", "+10% XP for next 100 XP-granting actions", "buff", 25, 2, 0, "xp_boost", 10, 100, 30),
+        6 => ("gathering_yield_scroll", "Gathering Yield Scroll", "+15% gathering yield for next 50 gathers", "buff", 25, 2, 0, "gathering_yield", 15, 50, 31),
+        7 => ("crafting_fortune_scroll", "Crafting Fortune Scroll", "+10% crafting crit for next 30 crafts", "buff", 30, 2, 0, "crafting_crit", 10, 30, 32),
+        8 => ("combat_power_scroll", "Combat Power Scroll", "+10% damage for next 50 combats", "buff", 30, 2, 0, "combat_damage", 10, 50, 33),
+        9 => ("iron_skin_scroll", "Iron Skin Scroll", "+10% defence for next 50 combats", "buff", 30, 2, 0, "combat_defence", 10, 50, 34),
+        10 => ("durability_shield_scroll", "Durability Shield Scroll", "No durability loss for next 50 combats", "buff", 20, 2, 0, "durability_shield", 100, 50, 35),
+        11 => ("teleport_scroll", "Teleport Scroll", "Instantly travel to any discovered zone", "utility", 15, 3, 0, "", 0, 0, 40),
+        12 => ("hearthstone", "Hearthstone", "Instantly teleport to your home town", "utility", 10, 5, 0, "", 0, 0, 41),
+        13 => ("bestiary_tome", "Bestiary Tome", "Fully unlock bestiary entry for one chosen mob", "utility", 35, 1, 0, "", 0, 0, 42),
+        14 => ("recipe_scroll", "Recipe Scroll", "Unlock a random unlearned recipe you can craft", "utility", 30, 1, 0, "", 0, 0, 43),
+        15 => ("guild_contract_reroll", "Guild Contract Reroll", "Reroll one guild contract (leader/officer only)", "utility", 20, 1, 0, "", 0, 0, 44),
+        16 => ("title_questmaster", "Title: Questmaster", "Exclusive cosmetic title for dedicated questers", "prestige", 500, 0, 1, "", 0, 0, 50),
+        17 => ("title_token_hoarder", "Title: Token Hoarder", "Exclusive cosmetic title for the most dedicated", "prestige", 1000, 0, 1, "", 0, 0, 51),
+        _ => return None,
+    };
+    Some(Product { key, name, description, category, cost, weekly, lifetime, buff, amount, uses, order })
+}

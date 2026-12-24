@@ -1,0 +1,23 @@
+# Spend earned tokens and use the scrolls in the game
+
+Open the shop from the [quest board](../quests/CONTRACT.md). Follow the [original screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Quests.tsx), [catalogue](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed.ts), [purchase service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questShopService.ts), [buff service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/buffService.ts) and [Forge handler](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/crafting/forge.ts). Use synthetic players and transactions. No account, real payment or online service is involved.
+
+## Spending
+
+Check the full catalogue and its ordering against all eighteen original products. The first spendable items are Talent Reset Scroll, Forge Luck Scroll and Forge Protection Scroll. Only expose a purchase if the local game can deliver the effect. Distinguish unsupported products in the comparison and player guide. Additional reset, utility, combat, production, guild and title effects need their own integration. A preview is never an entitlement.
+
+Each purchase belongs to the selected character. Use the server's product identity, price, limits and charges. The sum of spendable tokens and all successful debits must equal all collected quest and bonus awards, including compacted periods. No debt or overflow. Show the same available balance on the board and in the shop. Do not mint another award at daily or weekly reset. Keep the existing quest and adventure random streams intact when purchasing or resetting. A new purchase and its effect commit together. A repeat, stale form, malformed input, unavailable target, lack of funds or failed save cannot buy another use, charge another token or hide an earlier debit.
+
+Respect the purchase service's ordering. Check enabled product, funds, weekly limit, lifetime limit and existing buff, then apply the effect. Weeks start Monday at 00:00 UTC. Reset weekly counts on the next successful action while keeping unconsumed charges and lifetime counts. Reading the page must never rewrite a save. Opening an earlier campaign must not require a shop record. Reject impossible counts, charge or balance mismatches and unsupported effects. Preserve the 64 KiB guard.
+
+## Effects
+
+A Talent Reset Scroll costs 40 tokens, at most once a week. Clear the allocation book without charging the ordinary turn price. Retain training, XP, character attributes, templates and previous fights. Respect the original purchase service when the book is already empty. Explain that case before confirmation. Show the number of points actually released.
+
+Forge Luck costs 35 tokens for three upgrade attempts. Double the adjusted chance, capped at 100%. Each completed upgrade uses one charge, whether successful, protected or destructive. Forge Protection costs 75 tokens. Keep it until the first failed upgrade, then keep the target unchanged and consume one charge. The sacrifice is always lost on a completed attempt. Each of these two products has a limit of two purchases per week. They may coexist. An active product of the same type cannot stack.
+
+Use the [verified Forge decisions](../forge/CONTRACT.md) with live charges. Apply them to both the quote and the actual roll. Keep the reported buff distinct from the charge consumed. In particular, a successful upgrade can name protection without consuming it. A zero-turn upgrade is still an attempt. Rerolls use neither scroll. Refusal and storage failure leave both items, charges, turn bank and next draw intact. A protected failure preserves the selected piece's identity, storage location, durability and rolls, including a previously unnumbered stock copy.
+
+## Evidence
+
+Compare actual original service calls with the native rules under the same fixed times, player histories and draws. Include all purchase gates, exact balances, simultaneous uses of both scrolls, final use, weekly rollover, multiple purchases and an intervening award. Exercise successful and failed gameplay, lost replies, competing forms, old and corrupted files, restart and separate named characters. Distinguish earned inputs from supplied ones, the service's transaction boundaries from local replacement, and proved arithmetic from tested behavior. Record build cost, local timings and negative controls.

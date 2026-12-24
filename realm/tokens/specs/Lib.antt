@@ -1,0 +1,31 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+use Rattle.quests.specs as Q
+
+abbrev pub localItem : ℕ → Bool
+localItem id = cond (eqb id 1) true (cond (eqb id 3) true (eqb id 4))
+
+-- A null limit is encoded as zero. No enabled item at the pin is free.
+abbrev pub room : ℕ → ℕ → Bool
+room count cap = cond (eqb cap 0) true (ltb count cap)
+
+abbrev pub admission : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+admission balance cost weekly cap lifetime limit stacked =
+    let effect = cond stacked 5 0 in
+    let total = cond (room lifetime limit) effect 4 in
+    let period = cond (room weekly cap) total 3 in
+    cond (eqb cost 0) 1 (cond (ltb balance cost) 2 period)
+
+abbrev pub debits : ℕ → ℕ → ℕ → ℕ
+debits talent luck protection = 40 * talent + 35 * luck + 75 * protection
+
+-- Count Monday boundaries, even for a board opened late on Sunday.
+abbrev pub previous : ℕ → ℕ → ℕ
+previous start now = (Q.monday now - Q.monday start) / 604800000
+
+abbrev pub usable : ℕ → ℕ → ℕ → Bool
+usable mask luck protection =
+    cond (ltb mask 4)
+        (cond (ltb luck (mask % 2)) false (ltb (mask / 2) (protection + 1)))
+        false

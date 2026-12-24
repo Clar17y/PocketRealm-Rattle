@@ -26,6 +26,8 @@ For a fresh game, [craft a Copper Helm](../smith/README.md) and inspect its quot
 
 An upgrade needs another weapon for a weapon, or another armor piece for armor. Both must have the same rarity. An upgrade adds one bonus and keeps previous picks. Each full skill level above a known recipe's requirement saves 20% of the price, reaching zero at five levels. Each point of allocated and working gear Luck adds 0.1 percentage points, up to ten additional points. The price can be zero while the risk remains.
 
+With [Forge scrolls](../tokens/README.md), Luck doubles the adjusted chance up to 100%. Protection saves the target on a failed attempt. Every completed upgrade uses one active Luck charge. Only failure uses Protection. Neither saves the sacrifice. Rerolls leave both effects alone.
+
 A reroll needs the same template and rarity. It replaces all bonuses. The result can be better, worse or identical. Neither operation restores durability. A surviving item stays in its original location. A previously counted drop gets its own permanent number when it first changes.
 
 ## Saves and reproduction

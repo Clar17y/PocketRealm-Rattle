@@ -1,0 +1,102 @@
+//! A quest board retains gross awards. PR23 records actual purchases and
+//! the remaining uses of the two scrolls with active Forge effects.
+use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, number};
+use std::fmt::Write;
+use tokens::{LUCK, PROTECTION, Stock, TALENT};
+
+const ITEMS: [u32; 3] = [TALENT, LUCK, PROTECTION];
+
+#[derive(Clone, Copy)]
+pub struct Purchase {
+    pub id: u32,
+    pub spent: u32,
+    pub balance: u32,
+    pub refunded: u32,
+}
+
+pub fn earned(g: &Game) -> u32 {
+    g.quests.as_ref().map_or(0, |b| b.tokens)
+}
+
+pub fn balance(g: &Game) -> u32 {
+    earned(g) - g.purchases.spent
+}
+
+pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
+    if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    let s = &g.purchases;
+    let i = id as usize;
+    tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0)
+}
+
+pub fn apply(g: &mut Game, now: u64, id: u32) -> Outcome<Receipt> {
+    if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    let b = g.quests.as_ref().ok_or("INSUFFICIENT_TOKENS")?;
+    let before = g.purchases.spent;
+    let left = tokens::buy(&mut g.purchases, b.tokens, b.started, now, id)?;
+    // The service accepts an empty allocation too. This does not trigger
+    // the ordinary reset's turn payment or discard locked template steps.
+    let refunded = if id == TALENT {
+        let points = talents::spent(&g.talents);
+        g.talents = talents::EMPTY;
+        points
+    } else { 0 };
+    Ok(Receipt::Purchase(Purchase {
+        id, spent:g.purchases.spent - before, balance:left, refunded,
+    }))
+}
+
+pub fn encode(s: &Stock, text: &mut String) {
+    if s.spent == 0 { return; }
+    let _ = write!(text, "PR23 {} {}", s.week, s.spent);
+    for id in ITEMS {
+        let i = id as usize;
+        let _ = write!(text, " {} {} {}", s.bought[i], s.current[i], s.uses[i]);
+    }
+    text.push(' ');
+}
+
+pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Stock> {
+    let mut s = tokens::EMPTY;
+    s.week = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?;
+    let mut read = || as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?);
+    s.spent = read()?;
+    if s.spent == 0 { return Err(BAD_SAVE); }
+    for id in ITEMS {
+        let i = id as usize;
+        s.bought[i] = read()?;
+        s.current[i] = read()?;
+        s.uses[i] = read()?;
+    }
+    Ok(s)
+}
+
+// A protected failure is a separate attempt from any successful change.
+// A luck charge can overlap either, and an unprotected miss leaves no
+// surviving roll in PR21. Charge histories therefore give a lower bound.
+pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
+    let bought = |id: u32| s.bought[id as usize] as u64;
+    let used = |id: u32| -> Outcome<u64> {
+        let uses = tokens::product(id).ok_or(BAD_SAVE)?.uses as u64;
+        (bought(id) * uses).checked_sub(s.uses[id as usize] as u64).ok_or(BAD_SAVE)
+    };
+    let protected = used(PROTECTION)?;
+    let luck = used(LUCK)?;
+    let attempts = (protected + forge_changes as u64).max(luck);
+    Ok(bought(TALENT) + bought(LUCK) + bought(PROTECTION) + attempts)
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let s = &g.purchases;
+    if s.spent == 0 { return Ok(()); }
+    let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
+    if !tokens::valid(s, b.tokens, b.started, b.updated) { return Err(BAD_SAVE); }
+    // Current earnings cannot pay for an earlier week's purchase.
+    let mut previous = s.spent as u64;
+    for id in ITEMS {
+        let p = tokens::product(id).ok_or(BAD_SAVE)?;
+        previous -= p.cost as u64 * s.current[id as usize] as u64;
+    }
+    if previous > b.past as u64 { return Err(BAD_SAVE); }
+    Ok(())
+}

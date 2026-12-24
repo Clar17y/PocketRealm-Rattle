@@ -20,7 +20,7 @@ There are playable features in **16 of the 27 areas** in the [original screen sw
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
 | `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
 | `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
-| `quests` | Open three daily quests and one weekly, replace an objective and collect tokens. | [Assignments and resets](quests/results/REPORT.md) |
+| `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent or Forge scrolls. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
 | `forge` | Review a sacrifice, upgrade rarity or replace bonuses and use the surviving piece. | [Upgrades and rerolls](forge/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
 | `combat` | Use a saved rotation in hunts and ambushes, share XP and replay rounds. Site rooms still resolve automatically. | [Hunt outcomes](tactics/results/REPORT.md) · [Journeys](ambushes/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
