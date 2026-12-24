@@ -1,0 +1,321 @@
+//! One room of an encounter site, fought by one character against up to five
+//! enemies. A fight advances one round at a time, whether the player chooses
+//! every round or the template decides them all. The caller supplies the
+//! character, the living enemies in combat order, the carried potions and the
+//! random word before the first draw, and settles the result.
+//! Formulas and decisions have exact specifications. The order of the phases
+//! and the lists of effects need the comparison with the original resolver.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.arena.specs as A };
+ghost { use Rattle.damage.specs as D };
+ghost { use Rattle.wilds.specs as W };
+
+pub mod data;
+mod round;
+#[cfg(test)]
+mod tests;
+
+pub use round::{
+    Active, Fight, Foe, Hero, Mark, REFUSED, REPLACED, ROOTED, Reply, Row, Strike, Tick,
+    carries, hero, open, played, resolve, round,
+};
+
+type F = MaybeNan<f64>;
+
+/// Milliseconds after which an untouched fight is gone.
+const KEEP: u64 = 302_400_000;
+/// A manual fight and its settlement never use more words than this.
+pub const RESERVED: u32 = 65_536;
+pub const AUTOMATIC_ROUNDS: u32 = 100;
+pub const MANUAL_ROUNDS: u32 = 1_000;
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ W.fp n }
+{
+    FloatCast::cast(n)
+}
+
+/// Zero admits a new fight. The caller reads the bag and the site.
+#[total]
+fn gate(recovering: bool, heavy: bool, health: u32, here: bool, living: u32) -> u32
+    ensures exact { result ≡ specs.gate recovering heavy health here living }
+{
+    if recovering { 1 } else if heavy { 2 } else if health == 0 { 3 }
+        else if !here { 4 } else if living == 0 { 5 } else { 0 }
+}
+
+pub fn admit(recovering: bool, heavy: bool, health: u32, here: bool, living: u32) -> Result<(), &'static str> {
+    match gate(recovering, heavy, health, here, living) {
+        0 => Ok(()),
+        1 => Err("IS_RECOVERING"),
+        2 => Err("OVER_ENCUMBERED"),
+        3 => Err("NO_HP"),
+        4 => Err("WRONG_ZONE"),
+        _ => Err("SITE_DECAYED"),
+    }
+}
+
+/// 0 goes on, 1 cleared, 2 defeated, 3 cleared and knocked out together.
+#[total]
+pub fn verdict(by_hand: bool, living: u32, health: u32, rounds: u32) -> u32
+    ensures manual { by_hand ≡ true → result ≡ specs.manual living health rounds }
+    ensures automatic { by_hand ≡ false → result ≡ specs.automatic living health rounds }
+{
+    if living == 0 {
+        return if by_hand && health == 0 { 3 } else { 1 };
+    }
+    let limit = if by_hand { MANUAL_ROUNDS } else { AUTOMATIC_ROUNDS };
+    if health == 0 || rounds >= limit { 2 } else { 0 }
+}
+
+#[total]
+pub fn price(living: u32) -> u32
+    requires room { living ≤ 5 }
+    ensures exact { result ≡ specs.price living }
+{
+    50 * living
+}
+
+#[total]
+pub fn expired(last: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.expired last now }
+{
+    now.saturating_sub(last) > KEEP
+}
+
+#[total]
+pub fn locked(open: bool, site: u32, here: u32) -> bool
+    ensures exact { result ≡ specs.locked open site here }
+{
+    open && site == here
+}
+
+/// The defeated enemies that the site records, as a mask over the fight.
+#[total]
+pub fn kept(outcome: u32, by_hand: bool, fallen: u32) -> u32
+    ensures exact { result ≡ specs.kept outcome by_hand fallen }
+{
+    if outcome == 2 && by_hand { 0 } else { fallen }
+}
+
+/// Rooms that improve the chest.
+#[total]
+pub fn bonus(cleared: u32, by_hand: u32) -> u32
+    ensures exact { result ≡ specs.bonus cleared by_hand }
+{
+    cleared.saturating_sub(by_hand)
+}
+
+/// A nonzero flag marks an enemy that the site still counted as living.
+#[total]
+pub fn earned(rewards: &[u32], new: &[u32]) -> u64
+    requires room { length rewards.now ≤ 5 }
+    ensures exact { result ≡ specs.earned rewards.now new.now }
+    ensures bound { result ≤ 4294967295 * length rewards.now }
+{
+    match (rewards, new) {
+        ([xp, rest @ ..], [flag, more @ ..]) => {
+            let later = earned(rest, more);
+            if *flag == 0 { later } else { (*xp as u64) + later }
+        }
+        _ => 0,
+    }
+}
+
+/// The character's stream continues behind the words of a manual fight.
+#[total]
+pub fn reserve(seed: u32) -> u32
+    ensures exact { result ≡ specs.reserve seed }
+{
+    ((seed as u64 * 1_338_245_121 + 3_903_127_552) % 4_294_967_296) as u32
+}
+
+#[total]
+fn turn(round: u32, size: usize) -> usize
+    ensures exact { result ≡ specs.turn round size }
+    ensures bound { 0 < size → result < size }
+{
+    if size == 0 { 0 } else { (round.saturating_sub(1) as usize) % size }
+}
+
+#[total]
+fn effective(base: u32, gained: u32, lost: u32) -> u32
+    ensures exact { result ≡ specs.effective base gained lost }
+{
+    base.saturating_add(gained).saturating_sub(lost)
+}
+
+#[total]
+fn aim(accuracy: u32, gained: u32, lost: u32, bonus: u32) -> u32
+    ensures exact { result ≡ specs.aim accuracy gained lost bonus }
+{
+    effective(accuracy, gained, lost).saturating_add(bonus)
+}
+
+#[total]
+fn target(chosen: usize, health: &[u32]) -> usize
+    ensures exact { result ≡ specs.target chosen health.now }
+{
+    if chosen > 0 {
+        if let Some(&hp) = health.get(chosen - 1) {
+            if hp > 0 { return chosen; }
+        }
+    }
+    support::lowest(0, health)
+}
+
+#[total]
+fn lands(accuracy: u32, avoid: u32, seed: u32) -> (bool, u32)
+    ensures exact { result ≡ specs.lands accuracy avoid seed }
+{
+    let word = next(seed);
+    let chance = curves::chance(1, power::key_bits(fp(accuracy)), power::key_bits(fp(avoid))).value;
+    (draw(word) < chance, word)
+}
+
+#[total]
+fn lasting(flat: u32, percent: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.lasting flat percent damage }
+{
+    let share: u32 = FloatCast::cast((fp(percent) / fp(100)) * fp(damage));
+    flat.saturating_add(share)
+}
+
+#[total]
+fn settles(landed: bool, always: bool, health: u32) -> bool
+    ensures exact { result ≡ specs.settles landed always health }
+{
+    health != 0 && (landed || always)
+}
+
+#[total]
+fn phase(role: u32, round: u32) -> u32
+    ensures exact { result ≡ specs.phase role round }
+    ensures ordinary { role ≡ 0 → result ≡ 0 }
+{
+    if role == 1 {
+        match round % 4 { 1 => 1, 3 => 2, _ => 0 }
+    } else if role == 2 {
+        match round % 5 { 0 => 3, 2 => 2, 3 => 1, _ => 0 }
+    } else {
+        0
+    }
+}
+
+/// Asked after a round about the next one.
+#[total]
+pub fn announced(role: u32, round: u32) -> bool
+    requires range { round ≤ 1000 }
+    ensures exact { result ≡ specs.announced role round }
+{
+    phase(role, round + 1) == 3
+}
+
+#[total]
+fn stance(health: u32, pinned: bool, player: u32) -> u32
+    ensures exact { result ≡ specs.stance health pinned player }
+{
+    if health == 0 { 0 } else if pinned { 1 } else if player == 0 { 2 } else { 3 }
+}
+
+#[total]
+fn blocked(spell: bool, action: u32) -> bool
+    ensures exact { result ≡ specs.blocked spell action }
+{
+    if spell { action == 5 } else { action == 4 }
+}
+
+#[total]
+fn range(low: u32, high: u32, change: F) -> (u32, u32)
+    ensures exact { result ≡ specs.range low high change }
+    ensures ordered { (1 ≤ result.0) × (result.0 ≤ result.1) }
+{
+    let factor = fp(1) + change;
+    let bottom = low.max(1);
+    let first: u32 = FloatCast::cast(fp(bottom) * factor);
+    let last: u32 = FloatCast::cast(fp(bottom.max(high)) * factor);
+    let first = first.max(1);
+    (first, first.max(last))
+}
+
+/// Percentages of the move and of the role. Moves that only prepare keep a
+/// blow without force, which still hurts for one.
+#[total]
+fn force(kind: u32, role: u32) -> (u32, u32)
+    ensures attack { kind ≡ 0 → result ≡ (100, 100) }
+    ensures finisher { kind ≡ 12 → result ≡ (210, 190) }
+    ensures elite { role ≡ 1 → 7 ≤ kind → kind ≤ 11 → result.1 ≡ 150 }
+    ensures mini { role ≡ 2 → 7 ≤ kind → kind ≤ 11 → result.1 ≡ 145 }
+    ensures setup { (1 ≤ kind) × (kind ≤ 6) → result.0 ≡ 0 }
+{
+    let share = if role == 2 { 145 } else { 150 };
+    match kind {
+        data::ATTACK => (100, 100),
+        data::VENOM | data::DRAIN => (150, share),
+        data::MAUL => (160, share),
+        data::CRUSH | data::BACKSTAB => (170, share),
+        data::LANCE => (165, share),
+        data::FINISH => (210, 190),
+        _ => (0, share),
+    }
+}
+
+#[total]
+fn spike(raw: u32, percent: u32, share: u32) -> u32
+    ensures exact { result ≡ A.spike raw percent share }
+{
+    let factor = (fp(percent) / fp(100)) * (fp(share) / fp(100));
+    FloatCast::cast(fp(raw) * factor)
+}
+
+#[total]
+fn hurt(raw: u32, armour: u32, open: bool, guard: bool) -> u32
+    ensures exact { result ≡ specs.hurt raw armour open guard }
+    ensures least { 1 ≤ result }
+{
+    // A draw of one never lands a critical hit.
+    let hit = damage::mitigate_scaled(raw, armour, fp(1));
+    let full = if open { hit.saturating_add(hit / 2) } else { hit };
+    if guard { wilds::guarded(full) } else { full }
+}
+
+#[total]
+fn leech(health: u32, cap: u32, damage: u32) -> u32
+    ensures exact { result ≡ specs.leech health cap damage }
+    ensures bound { health ≤ cap → result ≤ cap }
+{
+    health + cap.saturating_sub(health).min(damage / 4)
+}
+
+#[total]
+fn due(cost: u32, exhausted: bool, paid: bool) -> u32
+    ensures exact { result ≡ specs.due cost exhausted paid }
+{
+    if exhausted || paid { 0 } else { cost }
+}
+
+#[total]
+fn refill(pool: F, cost: u32, regen: F, cap: u32) -> F
+    ensures exact { result ≡ specs.refill pool cost regen cap }
+{
+    ((pool - fp(cost)) + regen).min(fp(cap))
+}
+
+#[total]
+fn drunk(pool: F, cost: u32, amount: u32, cap: u32) -> F
+    ensures exact { result ≡ specs.drunk pool cost amount cap }
+{
+    let left = pool - fp(cost);
+    left + fp(amount).min(fp(cap) - left)
+}
+
+#[total]
+fn wear(landed: bool, jumped: bool) -> u32
+    ensures exact { result ≡ specs.wear landed jumped }
+{
+    if !landed { 0 } else if jumped { 2 } else { 1 }
+}

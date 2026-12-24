@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const BARE: [u32; 12] = [0; 12];
+
+fn stats() -> attributes::Stats {
+    attributes::Stats { vitality: 5, strength: 0, dexterity: 0, intelligence: 0, luck: 0, evasion: 0 }
+}
+
+fn someone(hp: u32) -> Hero {
+    hero(&stats(), hp, 1, 0, &BARE, styles::PLAIN).unwrap()
+}
+
+#[test]
+fn the_reserved_words_are_the_next_ones() {
+    for seed in [0u32, 1, 42, 2_147_483_648, u32::MAX] {
+        let mut word = seed;
+        for _ in 0..RESERVED { word = wilds::next(word); }
+        assert_eq!(reserve(seed), word);
+    }
+}
+
+#[test]
+fn refusals_keep_the_order_of_the_original() {
+    assert_eq!(admit(false, false, 1, true, 1), Ok(()));
+    assert_eq!(admit(true, true, 0, false, 0), Err("IS_RECOVERING"));
+    assert_eq!(admit(false, true, 0, false, 0), Err("OVER_ENCUMBERED"));
+    assert_eq!(admit(false, false, 0, false, 0), Err("NO_HP"));
+    assert_eq!(admit(false, false, 1, false, 0), Err("WRONG_ZONE"));
+    assert_eq!(admit(false, false, 1, true, 0), Err("SITE_DECAYED"));
+}
