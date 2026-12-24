@@ -1,0 +1,153 @@
+//! What everyone who took part earns when a world boss falls. The caller adds
+//! up each member's rounds, applies their own experience limits and stores
+//! every reward together.
+//! Shares, reward sizes, experience and the recipe chance have exact
+//! specifications. The order of the draws and the choice of recipe need the
+//! comparison with the original service.
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use wilds::{draw, next, roll};
+
+ghost { use Rattle.rolls.specs as R };
+ghost { use Rattle.wilds.specs as W };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+/// Everyone in a full local group can join the same fight.
+pub const ROSTER: usize = 64;
+/// Far above any real total, and small enough to add two of them.
+const LIMIT: u32 = 1_000_000_000;
+
+/// One member's totals over every round of the won fight, in sign-up order.
+#[derive(Clone, Copy)]
+pub struct Effort {
+    pub damage: u32,
+    pub healed: u32,
+    /// Healing above a lowered cap removes health and counts against the healer.
+    pub lost: u32,
+    pub absorbed: u32,
+    /// Rounds this member ended alive.
+    pub rounds: u32,
+    pub champion: bool,
+    /// One bit for each learned recipe, from recipe 1 in the lowest bit.
+    pub known: u64,
+}
+
+#[derive(Drop)]
+pub struct Reward {
+    /// Roster items with their quantities, in drop table order.
+    pub items: Vec<(u32, u32)>,
+    pub trophies: u32,
+    pub xp: u32,
+    /// The newly learned recipe, or zero.
+    pub recipe: u32,
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ R.fp n }
+{
+    FloatCast::cast(n)
+}
+
+#[total]
+fn score(points: u32, lost: u32, absorbed: u32, rounds: u32) -> F
+    ensures exact { result ≡ specs.score points lost absorbed rounds }
+{
+    ((fp(points) - fp(lost)) + fp(absorbed) * (fp(9) / fp(10))) + fp(rounds) * fp(10)
+}
+
+#[total]
+fn portion(score: F, total: F, count: u32) -> F
+    ensures exact { result ≡ specs.portion score total count }
+{
+    if fp(0) < total { score / total } else { fp(1) / fp(count) }
+}
+
+#[total]
+fn multiplier(portion: F, count: u32, champion: bool) -> F
+    ensures exact { result ≡ specs.multiplier portion count champion }
+{
+    (fp(1) / fp(4)).max(fp(2).min(portion * fp(count)))
+        * (if champion { fp(11) / fp(10) } else { fp(1) })
+}
+
+#[total]
+fn base(tier: u32) -> u32
+    ensures exact { result ≡ specs.base tier }
+    ensures bound { (100 ≤ result) × (result ≤ 2000) }
+{
+    if tier < 2 { return 100; }
+    if tier == 2 { return 250; }
+    if tier == 3 { return 500; }
+    if tier == 4 { 1000 } else { 2000 }
+}
+
+#[total]
+fn experience(tier: u32, multiplier: F) -> u32
+    ensures exact { result ≡ specs.experience tier multiplier }
+{
+    FloatCast::cast((fp(base(tier)) * multiplier).round())
+}
+
+#[total]
+fn lesson(word: u32) -> u32
+    ensures exact { result ≡ specs.lesson (W.draw word) }
+    ensures bound { result ≤ 1 }
+{
+    rolls::hit(fp(15) / fp(100), draw(word))
+}
+
+/// The boss family's advanced recipes by required level, then in seed order.
+/// The original breaks a tie in level by random recipe ID.
+fn recipes(mob: u32) -> Result<&'static [u32], &'static str> {
+    match mob {
+        14 => Ok(&[5, 33, 34, 17]),
+        26 => Ok(&[12, 35, 36]),
+        _ => Err("unknown boss"),
+    }
+}
+
+fn weigh(e: &Effort) -> Result<F, &'static str> {
+    if e.damage > LIMIT || e.healed > LIMIT { return Err("invalid effort"); }
+    Ok(score(e.damage + e.healed, e.lost, e.absorbed, e.rounds))
+}
+
+/// Settle a won fight from the word before the first draw. The reply keeps the
+/// order of `efforts` and ends with the last word drawn.
+pub fn share(mob: u32, tier: u32, efforts: &[Effort], seed: u32) -> Result<(Vec<Reward>, u32), &'static str> {
+    let recipes = recipes(mob)?;
+    if efforts.len() > ROSTER { return Err("invalid party size"); }
+    let count = efforts.len() as u32;
+    let mut total = fp(0);
+    for e in efforts { total = total + weigh(e)?; }
+
+    let mut seed = seed;
+    let mut rewards: Vec<Reward> = Vec::with_capacity(efforts.len());
+    for e in efforts {
+        let size = multiplier(portion(weigh(e)?, total, count), count, e.champion);
+        let (items, word) = harvest::drops(mob, seed)?;
+        let word = next(word);
+        let trophies = encounters::trophies(true, true, roll(0, 2, word));
+        seed = next(word);
+        let mut recipe = 0;
+        if lesson(seed) == 1 {
+            let mut fresh: Vec<u32> = Vec::new();
+            for &code in recipes {
+                if (e.known >> code.saturating_sub(1).min(63)) & 1 == 0 { fresh.push(code); }
+            }
+            // Someone who knows them all makes no second draw.
+            if fresh.len() != 0 {
+                seed = next(seed);
+                // No family has more than four.
+                let last = fresh.len().saturating_sub(1).min(3) as u32;
+                recipe = *fresh.get(roll(0, last, seed) as usize).ok_or("INVALID_STATE")?;
+            }
+        }
+        rewards.push(Reward { items, trophies, xp: experience(tier, size), recipe });
+    }
+    Ok((rewards, seed))
+}
