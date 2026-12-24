@@ -143,7 +143,7 @@ impl Party {
         let before = g.version;
         let response = if path == "/mail" || path.starts_with("/mail/") || path.starts_with("/play/mail-") {
             if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
-            self.mailbox.visit(save, &self.group, actor, &mut g, &raw, path, fields, time)?
+            self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else {
             Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
         };
