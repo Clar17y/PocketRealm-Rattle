@@ -444,6 +444,56 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .discoveries li>img {width:100%; image-rendering:pixelated}
 .discoveries h3 {margin:4px 0}
 .discoveries p {font-size:.92rem; margin:4px 0 0}
+/* Combat templates share the game's form controls and pool icons. */
+.rotations {display:grid; grid-template-columns:minmax(0,1fr); gap:16px}
+.rotations .panel {padding:clamp(16px,3vw,24px)}
+.rotations .tools {margin:0}
+.rotations p {margin:6px 0; font-size:.92rem}
+.rotations summary {cursor:pointer; padding:10px 0; color:var(--accent)}
+.rotation-banner {
+  background:linear-gradient(105deg,#17140ff7 20%,#17140fd9 65%,#17140f92),
+    url(/training.webp) center 45% / cover;
+  border-color:#86673b;
+}
+.rotation-banner p {color:#e5dbc8}
+.rotation-banner h1 {margin-bottom:8px}
+.rotation-pools,.rotation-pools span,.rotation-tools,.rotation-link,.rotation-manage>form {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px;
+}
+.rotation-pools {margin:14px 0 8px; font-size:.91rem; font-variant-numeric:tabular-nums}
+.rotation-pools span {gap:6px}
+.rotation-pools img {width:24px; height:24px; image-rendering:pixelated}
+.rotation-link {justify-content:space-between; border-top:1px solid var(--edge); padding:12px 0}
+.rotation-link span {font-size:.88rem; color:var(--muted)}
+.rotation-link strong,.rotation-active small {color:#cceda4}
+.rotation-active {background:linear-gradient(125deg,#262c1d,var(--surface)); border-color:#677450}
+.rotation-active h2 {margin-top:5px}
+.rotation-steps {margin:12px 0 0; padding:0; list-style:none}
+.rotation-steps li {display:grid; grid-template-columns:2rem minmax(0,1fr); gap:12px; border-top:1px solid var(--edge); padding:15px 0}
+.rotation-steps li:last-child {padding-bottom:0}
+.rotation-number {
+  display:grid; place-items:center; align-self:start; min-height:2rem;
+  color:var(--accent); border:1px solid #846635; border-radius:50%; background:var(--panel);
+}
+.rotation-pick {display:block; padding-top:3px; color:#ffe3a1; font-size:1.05rem}
+.rotations .rotation-alert,.rotations .abandon summary {color:#ffb598}
+.rotation-tools {margin-top:6px; gap:4px 10px; font-size:.9rem}
+.rotation-tools a {padding:10px 0}
+.rotation-tools .abandon {margin:0; border:0}
+.rotation-tools button {margin:0; padding:9px 12px; background:var(--panel); box-shadow:none; color:var(--accent); border-color:#826438; font-size:inherit}
+.rotation-tools button:hover {background:#392d1f; border-color:var(--accent)}
+.rotation-editor {scroll-margin-top:14px}
+.rotation-editor form,.rotation-manage>form {margin-top:16px}
+.rotations label {margin-bottom:14px; min-width:0}
+.rotations input,.rotations select {min-width:0; max-width:100%; font-size:1rem}
+.rotation-condition {padding:0 12px; margin:0 0 14px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
+.rotation-condition[open] {padding-bottom:2px}
+.rotation-condition p {margin:0 0 12px}
+.rotation-pair {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:0 14px}
+.rotation-manage>form {align-items:end; margin-bottom:14px}
+.rotation-manage label {flex:1 1 15rem; margin:0}
+.rotation-manage button {margin:0 0 3px}
+.rotation-manage>a {display:inline-block; padding:10px 0}
 footer.wrap {text-align:center; color:#a29887; padding:38px 0; font-size:.78rem}
 footer span {color:var(--accent); margin:0 7px}
 @media(max-width:960px) {
@@ -457,6 +507,10 @@ footer span {color:var(--accent); margin:0 7px}
   .wordmark img {width:38px; height:38px}
   nav {justify-content:space-between; gap:8px}
   nav a {font-size:.91rem; padding:11px 2px}
+}
+@media(min-width:701px) {
+  nav:has(a[href$="/templates"]) {flex-wrap:wrap; justify-content:center; gap:0 clamp(8px,1.3vw,18px)}
+  nav:has(a[href$="/templates"]) a {height:auto; min-height:44px}
 }
 @media(max-width:760px) {
   .layout {grid-template-columns:minmax(0,1fr)}

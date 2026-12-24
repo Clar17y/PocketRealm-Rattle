@@ -38,6 +38,10 @@ STARTERS = {
 }
 
 
+def starters_for_tree(tree):
+    return [i for i in STARTERS if i//18 == tree]
+
+
 def book(*nodes):
     masks = [0] * 4
     for node in nodes:
@@ -101,7 +105,7 @@ def starters(binary, assets):
                     balance(page, 5, 0)
                     choices = controls(page, BUY)
                     check(path, choices, [[("rev", "7"), ("node", str(i))]
-                                          for i in STARTERS if i//18 == tree])
+                                          for i in starters_for_tree(tree)])
                     check("no reset", controls(page, RESET), [])
                     for label in ("Automatic combat still uses Light Attack", "bonuses are inactive"):
                         check(label, label in page.html, True)
@@ -339,7 +343,7 @@ def named(binary, assets):
                 step = controls(page, first + GUIDE)[0]
                 check("continue after restart", step[-1], ("step", "4"))
                 home = scoped(request(port, first + GUIDE, step), FIRST, 9)
-                check("preview", "Save a combat template · Preview" in home.html, True)
+                check("preview", "Save a combat template</h2>" in home.html, True)
                 preview = patch(left, {2: 4})
                 compare_bytes(a.read_bytes(), book(36) + revised(preview, 9))
             with untouched(save, SECOND):
@@ -360,7 +364,7 @@ def named(binary, assets):
             with untouched(save):
                 page = view(port, FIRST, 10, TREES[2])
                 balance(page, 5, 0)
-                check("empty preview", "Save a combat template · Preview" in page.html, True)
+                check("empty preview", "Save a combat template</h2>" in page.html, True)
                 check("lost unlock", "Action unlocked" in page.html, False)
                 check("free cap debit", api(port, FIRST, "turns")["currentTurns"], 14800)
                 attributes(port, FIRST, 5)

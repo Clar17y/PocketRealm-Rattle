@@ -33,11 +33,11 @@ fn finish(out: &mut String) {
     out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
 }
 
-fn amount(n: u64) -> String {
+pub fn amount(n: u64) -> String {
     if n < 1000 { n.to_string() } else { format!("{},{:03}", amount(n / 1000), n % 1000) }
 }
 
-fn escape_html(text: &str) -> String {
+pub fn escape_html(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars() {
         match ch {
@@ -544,7 +544,7 @@ fn pack_usage(out: &mut String, g: &Game, capacity: u32) {
     out.push_str("<br>Each carried stack and each unworn piece in your backpack takes one slot.</p>");
 }
 
-fn gear_form(out: &mut String, rev: u32, path: &str, field: &str, value: u32, label: &str) {
+pub fn gear_form(out: &mut String, rev: u32, path: &str, field: &str, value: u32, label: &str) {
     let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="{}" value="{}">
 <button>{}</button></form>"#, path, rev, field, value, escape_html(label));
@@ -566,7 +566,7 @@ fn welcome(out: &mut String, g: &Game, path: &str) {
     if let Some(origin) = &g.origin {
         match origin.tutorial {
             1 | 2 => return guide(out, g, path, origin.tutorial),
-            0 | 3 | 4 if path == "/" => guide(out, g, path, origin.tutorial),
+            0 | 3 | 4 | 5 if path == "/" => guide(out, g, path, origin.tutorial),
             _ => {}
         }
     }
@@ -607,9 +607,9 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             }
         }
         3 => {
-            advance = talents::spent(&g.talents) > 0;
+            advance = g.talents != talents::EMPTY;
             if advance {
-                out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to preview combat templates.</p>"#);
+                out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to build a combat template.</p>"#);
             } else {
                 out.push_str("<h2>Spend skill points</h2>");
                 if path == "/" {
@@ -619,9 +619,17 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
                 }
             }
         }
-        _ => out.push_str(r#"<h2>Save a combat template · Preview</h2>
-<p>A template sets the order of your combat actions. You can review <a href="/talents">Talents</a> now. Saving templates is coming later.</p>
-<p>Automatic combat still uses Light Attack. Skip the guide to play on your own.</p>"#),
+        4 => {
+            advance = !g.templates.items.is_empty();
+            if advance {
+                out.push_str(r#"<h2>Template saved</h2><p>Try its choices in <a href="/templates">Combat templates</a> or continue to your attributes.</p>"#);
+            } else {
+                out.push_str(r#"<h2>Save a combat template</h2>
+<p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. You can change the order and add conditions later. Automatic fights still use Light Attack.</p>"#);
+            }
+        }
+        _ => out.push_str(r#"<h2>Attribute points</h2>
+<p>Open <a href="/character">Character</a> to spend your attribute points. For now you can skip the guide to keep exploring on your own.</p>"#),
     }
     out.push_str(r#"<div class="guide-actions">"#);
     if advance {
@@ -859,13 +867,15 @@ fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: boo
 }
 
 fn current_attack(g: &Game, room: bool) -> Attack {
-    let mut form = discipline::form(g);
-    let mask = crate::gear::mask(g);
+    display_attack(g, discipline::form(g), crate::gear::mask(g), &rack::worn(g), room)
+}
+
+fn display_attack(g: &Game, mut form: styles::Form, mask: u32, worn: &[u32;12], room: bool) -> Attack {
     // Pre-claim saves use PLAIN for combat, but still show the slotted mace.
     if g.practice.is_none() && mask & 8 == 0 && g.gear.as_ref().is_some_and(|q| q.slots[3] != 0) {
         form.broken = 4;
     }
-    attack(g.hero.melee, form, mask, &rack::worn(g), room)
+    attack(g.hero.melee, form, mask, worn, room)
 }
 
 fn preview(out: &mut String, g: &Game, activity: &str, room: bool) {
@@ -878,7 +888,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let mask = crate::gear::mask(g);
     let extra = rack::worn(g);
     let form = discipline::form(g);
-    let a = current_attack(g, false);
+    let a = display_attack(g, form, mask, &extra, false);
     // Attack and defence are independent of HP. Preview them even at zero
     // without replacing the actual health displayed by the resource view.
     let p = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
@@ -1626,9 +1636,10 @@ fn talent_reset(out: &mut String, g: &Game, turns: u64, used: u32) {
     out.push_str("</details>");
 }
 
-fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, index: u32, n: talents::Node) {
+fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32,
+    index: u32, n: talents::Node, offered: bool) {
     let learned = talents::has(&g.talents, index);
-    let ready = g.version < u32::MAX && talents::buy(&g.talents, levels, index).is_ok();
+    let ready = g.version < u32::MAX && offered;
     let state = if learned { "Learned" } else if ready { "Available" } else { "Locked" };
     let name = escape_html(n.name);
     let _ = write!(out, r#"<article class="piece" id="talent-{}" data-state="{}">
@@ -1664,10 +1675,10 @@ fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32, i
 fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()> {
     let levels = crate::study::levels(g);
     let earned = talents::earned(&levels);
-    let used = talents::spent(&g.talents);
-    let available = earned.saturating_sub(used);
+    let (available, offers) = talents::offers(&g.talents, &levels).ok_or("INVALID_STATE")?;
+    let used = earned - available;
     let _ = write!(out, r#"<section class="talents"><div class="panel profile">
-<div class="row"><h1>Talents</h1><a href="/skills">Skills ›</a></div>
+<div class="row"><h1>Talents</h1><a href="/templates">Combat templates</a><a href="/skills">Skills ›</a></div>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
@@ -1704,7 +1715,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
             let _ = write!(out, r##"<div class="row tools" id="tier-{}"><h2>{} · Tier {}</h2>
 <a href="#trees">All trees ↑</a></div><div class="pieces">"##, tier, TREES[tree].1, tier);
         }
-        talent_card(out, g, &levels, available, index, n);
+        talent_card(out, g, &levels, available, index, n, offers[index as usize]);
     }
     out.push_str("</div></section>");
     Ok(())
@@ -1784,7 +1795,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) {
     let zone = world::zone(g);
     out.push_str("<section>");
     scene(out, zone, &format!("{} · 50 turns per fight", here(g)), "Hunt", true);
-    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/encounter">Last encounter ›</a></div>"#,
+    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="/encounter">Last encounter ›</a></div>"#,
         here(g));
     preview(out, g, "Light Attack", false);
     let locked = if g.version == u32::MAX {
@@ -2680,6 +2691,12 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
+        Receipt::Template(_, true) => "Template deleted".to_string(),
+        Receipt::Template(id, false) => {
+            let Some(item) = g.templates.get(id) else { return };
+            format!("{} · {} step{} · No turns spent", escape_html(&item.name),
+                item.slots.len(), if item.slots.len() == 1 { "" } else { "s" })
+        }
         Receipt::Tutorial(14) => "Guide skipped".to_string(),
         Receipt::Tutorial(_) => return,
         Receipt::Talent(index) => {
@@ -2769,6 +2786,10 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let _ = write!(out, r#"<div class="notice" role="status">Saved · {}</div>"#, message);
 }
 
+pub fn template_path(path: &str) -> bool {
+    path == "/templates" || path.starts_with("/templates/")
+}
+
 pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
     // All previews, including the largest affordable batch, must see the
     // same bounded ages as submission. This copy is never written to disk.
@@ -2776,6 +2797,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
+        _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
         "/weapons" => "Starter weapons",
         "/character" => "Character",
@@ -2788,7 +2810,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => here(g),
     };
     let tab = match path {
-        _ if tree.is_some() => "/skills",
+        _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
         "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
@@ -2802,6 +2824,11 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
+    if template_path(path) && g.version < u32::MAX {
+        if let Some(o) = g.origin.as_ref().filter(|o| o.tutorial == 4 || o.tutorial == 5) {
+            guide(&mut out, g, path, o.tutorial);
+        }
+    }
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
         if blocked {
@@ -2838,6 +2865,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/room-log" => room_log(&mut out, g)?,
         "/journey" => journey(&mut out, g),
         "/encounter" => encounter(&mut out, g)?,
+        _ if template_path(path) => crate::templates_page::render(&mut out, g, &v, path, time)?,
         _ => talent_page(&mut out, g, &v, tree.ok_or("NOT_FOUND")?)?,
     }
     stats(&mut out, g, &v, path);
@@ -2860,6 +2888,12 @@ pub fn error(code: &str) -> String {
         "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
         "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
         "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,
+        "INVALID_TEMPLATE_NAME" => r#"Choose a name for the <a href="/templates">template</a>."#,
+        "TEMPLATE_LIMIT" => r#"Your library is full. Edit an existing <a href="/templates">template</a>."#,
+        "EMPTY_TEMPLATE" => "Keep at least one action in the template.",
+        "ACTIVE_TEMPLATE" => "Activate another template before deleting this one.",
+        "UNKNOWN_ACTION" => r#"Choose an existing action on the <a href="/templates">template page</a>."#,
+        "ACTION_UNAVAILABLE" => r#"One of these actions is locked. Check your <a href="/talents">talents</a> or replace the rotation."#,
         "NODE_NOT_FOUND" => r#"Choose a talent from one of the four <a href="/talents">talent trees</a>."#,
         "ALREADY_ALLOCATED" => r#"You already learned this talent. <a href="/talents">Review talents</a>."#,
         "INSUFFICIENT_POINTS" => r#"You need more <a href="/talents">talent points</a>. Gain a skill level to earn another point."#,
@@ -2890,7 +2924,7 @@ pub fn error(code: &str) -> String {
         "INVALID_NODE" => "Choose a resource at your current location.",
         "NODE_DEPLETED" => "That resource has run out. Try another gathering spot.",
         "INVALID_ITEM" => "Choose an item in your inventory.",
-        "INVALID_SLOT" => r#"Choose the matching slot on the <a href="/equipment">Equipment page</a>."#,
+        "INVALID_SLOT" => r#"Check your <a href="/equipment">equipment slot</a> or the condition and actions in your <a href="/templates">template</a>."#,
         "ITEM_EQUIPPED" => r#"<a href="/equipment">Remove this item</a> before selling, depositing or discarding it."#,
         "NOT_SELLABLE" => "This item cannot be sold.",
         "INSUFFICIENT_LEVEL" => "Check the character or skill level required for this item or resource.",
@@ -3059,10 +3093,10 @@ mod tests {
             assert!(tutorial_forms(&learned, tree, &[4, 14]).contains("<button>Continue</button>"));
             assert!(tutorial_forms(&learned, "/", &[4, 14]).contains("Talent learned"));
             let (preview, _) = learned.change(learned.version, Action::Tutorial(4), NOW).unwrap();
-            assert!(tutorial_forms(&preview, "/", &[14]).contains("Save a combat template · Preview"));
+            assert!(tutorial_forms(&preview, "/", &[14]).contains("Save a combat template"));
             let (reset, _) = preview.change(preview.version, Action::Respec, NOW).unwrap();
             let empty = tutorial_forms(&reset, "/talents", &[14]);
-            assert!(empty.contains("Save a combat template · Preview") && empty.contains("0 used"));
+            assert!(empty.contains("Save a combat template") && empty.contains("0 used"));
             let (free, _) = reset.change(reset.version, Action::Tutorial(14), NOW).unwrap();
             assert!(!tutorial_forms(&free, "/talents", &[]).contains("First steps"));
         }

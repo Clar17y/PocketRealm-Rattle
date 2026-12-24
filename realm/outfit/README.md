@@ -12,7 +12,7 @@ Open **Inventory → Equipment**. You can see all twelve positions, your effecti
 4. Check condition after combat. Weapons wear when you land hits. Armor wears when enemies hit you. Broken pieces stay in place and supply no bonuses. You can remove them or pay to repair them. Each paid repair lowers the maximum. At zero the item is destroyed.
 5. Return to town to sell an unequipped item with a sale price. A stashed item must be withdrawn before sale. Discarding pays nothing. Both operations affect only the chosen copy.
 
-The current cache and site pools contain 36 gear templates. In this version you can reach the requirements for 28, including the original four. The other eight require higher Ranged or Magic levels. The 126 catalog-only entries show original item data and grant nothing. Learning an advanced recipe does not yet add it to the workshop.
+The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. The remaining 123 catalog-only entries show original item data and grant nothing. Learning an advanced recipe does not yet add it to the workshop.
 
 ## Existing saves
 

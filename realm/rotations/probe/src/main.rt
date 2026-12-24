@@ -1,0 +1,95 @@
+//! One TSV request per line. remove found active, or op masks[4] args slots...
+//! validate has no args, create adds count champion, choose adds round,
+//! current[3], maximum[3], named buff debuff dot pinned. Slot fields are
+//! normal ID, condition, resource, threshold, effect, then ID. '-' means absent.
+#![dialect(Rust)]
+
+use rotations::{COUNT, Flags, Slot, lookup};
+use std::io::{self, BufWriter, Write};
+use std::str::Split;
+
+type Fields<'a> = Split<'a, char>;
+
+fn number(fields: &mut Fields<'_>) -> Result<u32, &'static str> {
+    fields.next().ok_or("missing number")?.parse().map_err(|_| "bad number")
+}
+
+fn flag(fields: &mut Fields<'_>) -> Result<bool, &'static str> {
+    match number(fields)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err("bad flag"),
+    }
+}
+
+fn slots(fields: &mut Fields<'_>) -> Result<Vec<Slot>, &'static str> {
+    let mut result = Vec::new();
+    while let Some(id) = fields.next() {
+        let condition = number(fields)?;
+        let resource = number(fields)?;
+        let threshold = number(fields)?;
+        let name = fields.next().ok_or("missing effect")?;
+        let effect = if name == "-" { String::new() } else { String::from(name) };
+        let other = fields.next().ok_or("missing branch")?;
+        // COUNT means absent. Keep a supplied but unknown ID distinct.
+        let then = if other == "-" { COUNT } else {
+            let index = lookup(other);
+            if index == COUNT { COUNT + 1 } else { index }
+        };
+        result.push(Slot { normal: lookup(id), condition, resource, threshold, effect, then });
+    }
+    Ok(result)
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let op = fields.next().ok_or("missing command")?;
+    if op == "remove" {
+        let found = flag(&mut fields)?;
+        let active = flag(&mut fields)?;
+        if fields.next().is_some() { return Err("extra fields"); }
+        rotations::removal(found, active)?;
+        return Ok(String::from("OK"));
+    }
+    let mut book = talents::EMPTY;
+    for mask in &mut book { *mask = number(&mut fields)?; }
+    if !talents::validate(&book, &[100; 15]) { return Err("INVALID_STATE"); }
+    match op {
+        "validate" => rotations::validate(&slots(&mut fields)?, &book)?,
+        "create" => {
+            let count = number(&mut fields)?;
+            let champion = flag(&mut fields)?;
+            rotations::create(count, champion, &slots(&mut fields)?, &book)?;
+        }
+        "choose" => {
+            let round = number(&mut fields)?;
+            let mut current = [0; 3];
+            let mut maximum = [0; 3];
+            for value in &mut current { *value = number(&mut fields)?; }
+            for value in &mut maximum { *value = number(&mut fields)?; }
+            let flags = Flags {
+                named: flag(&mut fields)?,
+                buff: flag(&mut fields)?,
+                debuff: flag(&mut fields)?,
+                dot: flag(&mut fields)?,
+                pinned: flag(&mut fields)?,
+            };
+            let c = rotations::choose(&slots(&mut fields)?, &book, round, current, maximum, flags)?;
+            return Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}",
+                c.index, c.intended, c.actual, c.reason, c.pinned as u32, c.alternate));
+        }
+        _ => return Err("unknown command"),
+    }
+    Ok(String::from("OK"))
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

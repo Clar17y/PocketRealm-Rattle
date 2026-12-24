@@ -145,6 +145,24 @@ fn complete_catalog_in_order_and_exact_last_debit() {
 }
 
 #[test]
+fn displayed_offers_agree_with_purchases_before_and_after_each_unlock() {
+    let mut book = EMPTY;
+    for i in 0..=COUNT {
+        let (left, options) = super::offers(&book, &MAX).unwrap();
+        assert_eq!(left, earned(&MAX) - spent(&book));
+        for candidate in 0..COUNT {
+            assert_eq!(options[candidate as usize], buy(&book, &MAX, candidate).is_ok());
+        }
+        if i < COUNT { book = buy(&book, &MAX, i).unwrap(); }
+    }
+    assert!(super::offers(&FULL, &START).is_none());
+    let (_, roots) = super::offers(&EMPTY, &START).unwrap();
+    for i in 0..COUNT {
+        assert_eq!(roots[i as usize], buy(&EMPTY, &START, i).is_ok());
+    }
+}
+
+#[test]
 fn bad_masks_and_orphans_are_never_repaired_by_a_transition() {
     for i in 0..4 {
         let mut book = FULL;
