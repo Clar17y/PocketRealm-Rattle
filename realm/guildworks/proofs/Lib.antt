@@ -1,5 +1,5 @@
 from Prim.Native.Nat use ℕ, ◌*◌, ◌≤◌
-from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Auto use with_elements
 from native.Nat use mul-le-mul
 
 -- The experience threshold stays below 2^128. First the fifth power of a
@@ -40,5 +40,5 @@ pub level_ninth : (a b : ℕ) → a ≤ 1000000000000000 → b ≤ 1000000000000
 level_ninth a b x y =
     let p : a * b ≤ 1000000000000000 * 1000000000000 = mul-le-mul x y in omega only p
 
-pub ruleset default_tactic = (auto, candidate_square, candidate_cube, candidate_fourth, candidate_fifth,
+pub ruleset default_tactic = (with_elements, candidate_square, candidate_cube, candidate_fourth, candidate_fifth,
     level_square, level_cube, level_fourth, level_fifth, level_ninth)

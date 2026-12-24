@@ -3,7 +3,9 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from Rattle.guildworks.crate.given use threshold-given, gain-given
+use Rattle.guildworks.crate.given as given
 from Rattle.guildworks.specs use fifth, reach
+from native.List use length
 
 abbrev pub threshold {𝓁} : threshold-given {𝓁, _}
 threshold = record {
@@ -25,3 +27,24 @@ gain = record {
     × ((now.rank ≡ now.level) × (now.xp + now.amount < 18446744073709551616) → now.left ≡ now.xp + now.amount);
   loop-rank-measure = λ now. 1000 - now.rank;
 }
+
+abbrev pub shuffle-size {𝓁} : given.shuffle-size-type {𝓁}
+shuffle-size _ last _ = last
+
+abbrev pub second-size {𝓁} : given.second-size-type {𝓁}
+second-size order _ = length order.now
+
+abbrev pub third-size {𝓁} : given.third-size-type {𝓁}
+third-size order _ _ = length order.now
+
+abbrev pub has-size {𝓁} : given.has-size-type {𝓁}
+has-size list _ = length list.now
+
+abbrev pub spare-size {𝓁} : given.spare-size-type {𝓁}
+spare-size fuel _ = fuel
+
+abbrev pub free-size {𝓁} : given.free-size-type {𝓁}
+free-size fuel _ _ = fuel
+
+abbrev pub best-size {𝓁} : given.best-size-type {𝓁}
+best-size built _ = length built.now

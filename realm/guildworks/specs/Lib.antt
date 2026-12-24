@@ -1,8 +1,8 @@
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, min, max
+from Prim.Native.Nat use ℕ, zero, suc, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, min, max
 from native.Bool use eqb, ltb
-from native.List use get_elem?
+from native.List use get_elem?, set
 from std.Bool use Bool, cond, true, false
-from std.List use List
+from std.List use List, [], ◌∷◌
 from std.Option use get_or
 from RattleIeee.Arithmetic use add, sub, mul, div, to_whole, ties_away, toward_positive
 from RattleIeee.Compare use lt
@@ -10,7 +10,9 @@ from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.F64.Plain use least
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 use Rattle.guilds.specs as G
+use Rattle.quests.specs as Q
 use Rattle.rolls.specs as R
+use Rattle.wilds.specs as W
 
 -- Refusals continue the list of the guilds crate:
 -- 31 unknown upgrade     32 unknown tier           33 another guild
@@ -142,6 +144,52 @@ goal kind band =
     (cond (eqb kind 6) (pick band 500000 2000000 5000000)
     (cond (eqb kind 7) (pick band 1000 3000 10000) 0)))))))
 
+-- Whether an officer or leader may spend a reroll on an open contract.
+abbrev pub rerolling : ℕ → Bool → ℕ
+rerolling role found = cond (ltb role 2) 71 (cond found 0 72)
+
+abbrev pub exchanged : List ℕ → ℕ → ℕ → List ℕ
+exchanged order i j =
+    set (set order i (get_or (get_elem? order j) 0)) j (get_or (get_elem? order i) 0)
+
+-- Fisher-Yates from the last place down, one draw for each place but the first.
+abbrev pub shuffled : ℕ → ℕ → List ℕ → List ℕ
+shuffled zero _ order = order
+shuffled (suc i) seed order =
+    let word = Q.step seed in shuffled i word (exchanged order (suc i) (W.roll 0 (suc i) word))
+
+abbrev pub steps : ℕ → ℕ → ℕ
+steps zero seed = seed
+steps (suc n) seed = steps n (Q.step seed)
+
+-- 8 means that no kind is left, which cannot happen for all eight kinds.
+abbrev pub second : List ℕ → ℕ → ℕ
+second [] _ = 8
+second (kind ∷ rest) first = cond (eqb (category kind) (category first)) (second rest first) kind
+
+abbrev pub third : List ℕ → ℕ → ℕ → ℕ
+third [] _ _ = 8
+third (kind ∷ rest) a b = cond (eqb kind a) (third rest a b) (cond (eqb kind b) (third rest a b) kind)
+
+-- Whether a list names this number.
+abbrev pub has : List ℕ → ℕ → Bool
+has [] _ = false
+has (first ∷ rest) x = cond (eqb first x) true (has rest x)
+
+-- How many kinds from this one on no open contract has, and one of them by its
+-- place, counted down from the first. Fuel is the number of kinds still ahead.
+abbrev pub spare : ℕ → List ℕ → ℕ
+spare zero _ = 0
+spare (suc fuel) used = cond (has used (7 - fuel)) (spare fuel used) (1 + spare fuel used)
+
+abbrev pub free : ℕ → List ℕ → ℕ → ℕ
+free zero _ _ = 8
+free (suc fuel) used place = cond (has used (7 - fuel)) (free fuel used place)
+    (cond (eqb place 0) (7 - fuel) (free fuel used (place - 1)))
+
+abbrev pub order : ℕ → List ℕ
+order seed = shuffled 7 seed (0 ∷ 1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ [])
+
 -- ---- Projects, in the original's order: 0 Guild Forge, 1 War Room,
 -- 2 Scout Network, 3 Advanced Forge, 4 Barracks, 5 Cartographer's Lodge,
 -- 6 Apothecary, 7 Master Workshop, 8 Raid Hall, 9 Explorer's Guild.
@@ -153,8 +201,34 @@ effort project = cond (ltb project 3) 150000 (cond (ltb project 7) 500000 100000
 abbrev pub prize : ℕ → ℕ
 prize project = cond (ltb project 3) 500 (cond (ltb project 6) 1000 (cond (eqb project 6) 800 2000))
 
-abbrev pub done : List Bool → ℕ → Bool
-done built project = get_or (get_elem? built project) false
+-- Materials: 0 ore, 1 ingot, 2 log, 3 plank, 4 herb, 5 leather, 6 cloth.
+abbrev pub need : ℕ → ℕ → ℕ
+need project material =
+    cond (eqb project 0) (cond (eqb material 0) 1000 (cond (eqb material 1) 500 0))
+    (cond (eqb project 1) (cond (eqb material 5) 750 (cond (eqb material 3) 500 0))
+    (cond (eqb project 2) (cond (eqb material 4) 500 (cond (eqb material 3) 750 0))
+    (cond (eqb project 3) (cond (eqb material 0) 2500 (cond (eqb material 1) 1000 0))
+    (cond (eqb project 4) (cond (eqb material 5) 1500 (cond (eqb material 1) 1000 0))
+    (cond (eqb project 5) (cond (eqb material 3) 1250 (cond (eqb material 4) 1000 0))
+    (cond (eqb project 6) (cond (eqb material 4) 1000 (cond (eqb material 6) 750 0))
+    (cond (eqb project 7) (cond (eqb material 0) 5000 (cond (eqb material 1) 2500 (cond (eqb material 4) 1500 0)))
+    (cond (eqb project 8) (cond (eqb material 5) 2500 (cond (eqb material 1) 2000 (cond (eqb material 3) 1500 0)))
+    (cond (eqb project 9) (cond (eqb material 3) 2500 (cond (eqb material 4) 2000 (cond (eqb material 6) 1500 0)))
+    0)))))))))
+
+-- The lasting bonus of a completed project in whole percents.
+abbrev pub perk : ℕ → ℕ → ℕ
+perk project effect =
+    cond (eqb effect 0) (cond (eqb project 1) 5 (cond (eqb project 4) 10 (cond (eqb project 8) 15 0)))
+    (cond (eqb effect 1) (cond (eqb project 9) 15 0)
+    (cond (eqb effect 2) (cond (eqb project 0) 5 (cond (eqb project 3) 10 (cond (eqb project 7) 15 0)))
+    (cond (eqb effect 5) (cond (eqb project 2) 10 (cond (eqb project 5) 20 (cond (eqb project 9) 30 0)))
+    (cond (eqb effect 6) (cond (eqb project 6) 10 0) 0))))
+
+-- Of several completed projects only the largest perk counts.
+abbrev pub best : List ℕ → ℕ → ℕ
+best [] _ = 0
+best (project ∷ rest) effect = max (perk project effect) (best rest effect)
 
 abbrev pub both : Bool → Bool → Bool
 both a b = cond a b false
@@ -162,12 +236,12 @@ both a b = cond a b false
 abbrev pub either : Bool → Bool → Bool
 either a b = cond a true b
 
-abbrev pub unlocked : List Bool → ℕ → Bool
+abbrev pub unlocked : List ℕ → ℕ → Bool
 unlocked built project =
     cond (ltb project 3) true
-    (cond (ltb project 6) (done built (project - 3))
-    (cond (eqb project 6) (either (done built 0) (either (done built 1) (done built 2)))
-    (both (done built (project - 4)) (done built 6))))
+    (cond (ltb project 6) (has built (project - 3))
+    (cond (eqb project 6) (either (has built 0) (either (has built 1) (has built 2)))
+    (both (has built (project - 4)) (has built 6))))
 
 abbrev pub starting : ℕ → ℕ → Bool → Bool → Bool → Bool → ℕ
 starting project role own running completed ready =
