@@ -1,0 +1,146 @@
+use super::{BoxState, clock, keep};
+
+// ECMAScript trim includes the byte order mark. Other C0 whitespace
+// besides tab, LF and CR is rejected even in the middle of a field.
+fn space(c: u32) -> bool {
+    c == 9 || c == 10 || c == 13 || c == 32 || c == 0xa0 || c == 0x1680
+        || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029
+        || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+// Input is already UTF-8 by construction. Work on bytes so the same
+// checked pass can recognize boundary whitespace and count UTF-16 units.
+pub fn clean(text: &str, limit: u32) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.len() == 0 || bytes.len() > 3000 { return false; }
+    let mut units = 0u32;
+    let mut trailing = false;
+    let mut scalar = 0u32;
+    let mut left = 0u32;
+    for &byte in bytes {
+        let b = byte as u32;
+        if left > 0 {
+            scalar = (scalar << 6) | (b & 63);
+            left -= 1;
+        } else if b < 128 {
+            scalar = b;
+        } else if b < 224 {
+            scalar = b & 31;
+            left = 1;
+        } else if b < 240 {
+            scalar = b & 15;
+            left = 2;
+        } else {
+            scalar = b & 7;
+            left = 3;
+        }
+        if left != 0 { continue; }
+        if scalar < 32 && scalar != 9 && scalar != 10 && scalar != 13 { return false; }
+        if scalar >= 127 && scalar <= 159 { return false; }
+        trailing = space(scalar);
+        if units == 0 && trailing { return false; }
+        units = units.saturating_add(if scalar > 0xffff { 2 } else { 1 });
+        if units > limit { return false; }
+    }
+    !trailing
+}
+
+#[derive(Clone, Copy)]
+struct Folder {
+    since_first_visible: u32,
+    total: u32,
+    remaining: u32,
+}
+
+// Once the oldest surviving copy arrived, no later send could prune
+// another copy from this folder. Each send beyond capacity therefore
+// needed a distinct manual deletion before that send.
+fn prior_delete(folder: &mut Folder, sent: bool, present: bool) -> u32 {
+    if present { folder.remaining = folder.remaining.saturating_add(1); }
+    if folder.remaining == 0 { return 0; }
+    let room = keep(sent, folder.since_first_visible);
+    folder.since_first_visible = folder.since_first_visible.saturating_add(1);
+    if room { 0 } else { 1 }
+}
+
+// In any suffix with s sends to one folder and v surviving copies,
+// at least min(s, limit) - v explicit deletions are necessary. Pruning
+// cannot hide a suffix copy until that folder has filled with newer ones.
+// Omitting fully retired sends from s can only lower the bound. If an
+// older visible copy remains, every newer missing copy was deleted by hand.
+fn observe(folder: &mut Folder, sent: bool, present: bool) -> u32 {
+    let recent = keep(sent, folder.total);
+    folder.total = folder.total.saturating_add(1);
+    if present {
+        folder.remaining = folder.remaining.saturating_sub(1);
+    }
+    if !present && (recent || folder.remaining > 0) { 1 } else { 0 }
+}
+
+pub fn valid(state: &BoxState, players: u32, created: u64, now: u64) -> bool {
+    if players < 2 || players > 64 || state.letters.len() > (players * 150) as usize {
+        return false;
+    }
+    if !clock(created, state.updated) || !clock(state.updated, now) { return false; }
+    let n = state.letters.len();
+    if state.revision == 0 { return n == 0 && state.updated == created; }
+
+    let empty = Folder { since_first_visible: 0, total: 0, remaining: 0 };
+    let mut sent = [empty; 65];
+    let mut inbox = [empty; 65];
+    let mut last = 0u32;
+    let mut latest = created;
+    let mut prefix = 0u32;
+    for row in state.letters.iter() {
+        if row.id <= last || row.id > state.revision || row.at < latest || row.at > state.updated {
+            return false;
+        }
+        last = row.id;
+        latest = row.at;
+        if row.sender == 0 || row.sender > players || row.sender > 64
+            || row.recipient == 0 || row.recipient > players || row.recipient > 64
+            || row.sender == row.recipient || (!row.sent && !row.inbox) {
+            return false;
+        }
+        let a = row.sender as usize;
+        let b = row.recipient as usize;
+        prefix = prefix.saturating_add(1);
+        prefix = prefix.saturating_add(prior_delete(&mut sent[a], true, row.sent));
+        prefix = prefix.saturating_add(prior_delete(&mut inbox[b], false, row.inbox));
+        if prefix > row.id || sent[a].remaining > 50 || inbox[b].remaining > 100 { return false; }
+        if !clean(row.subject.as_str(), 100) || !clean(row.body.as_str(), 1000) { return false; }
+    }
+    if last == state.revision && latest != state.updated { return false; }
+
+    let mut required = 0u32;
+    let mut full_sent = false;
+    let mut full_inbox = false;
+    let mut optional_delete = false;
+    for i in 0..n {
+        let row = &state.letters[n - 1 - i];
+        if row.id > state.revision || row.sender > 64 || row.recipient > 64 { return false; }
+        let a = row.sender as usize;
+        let b = row.recipient as usize;
+        let outgoing = observe(&mut sent[a], true, row.sent);
+        let incoming = observe(&mut inbox[b], false, row.inbox);
+        if sent[a].total >= 50 { full_sent = true; }
+        if inbox[b].total >= 100 { full_inbox = true; }
+        if (!row.sent && outgoing == 0) || (!row.inbox && incoming == 0) {
+            optional_delete = true;
+        }
+        if row.read { required = required.saturating_add(1); }
+        required = required.saturating_add(outgoing).saturating_add(incoming);
+        // Reads and explicit deletes need distinct revisions after their send.
+        if required > state.revision - row.id { return false; }
+        required = required.saturating_add(1);
+    }
+    // Extra actions can be earlier manual deletes in place of pruning,
+    // or a vanished send. The latter also needs a delete on each side
+    // where no retained folder has enough sends to permit pruning.
+    if required > state.revision { return false; }
+    let spare = state.revision - required;
+    let mut vanished = 1u32;
+    if !full_sent { vanished += 1; }
+    if !full_inbox { vanished += 1; }
+    spare == 0 || optional_delete || spare >= vanished
+}

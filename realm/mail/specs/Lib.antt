@@ -1,0 +1,37 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+
+abbrev pub member : ℕ → ℕ → Bool
+member players id = cond (ltb id 1) false (cond (ltb players id) false true)
+
+-- Identical IDs precede lookup. Accepted friendship precedes either block.
+abbrev pub admission : ℕ → ℕ → ℕ → Bool → Bool → ℕ → ℕ
+admission players actor target friends blocked gold =
+    cond (eqb actor target) 1
+    (cond (member players actor)
+        (cond (member players target)
+            (cond friends (cond blocked 4 (cond (ltb gold 25) 5 0)) 3) 2) 2)
+
+abbrev pub debit : ℕ → ℕ
+debit gold = gold - 25
+
+abbrev pub advance : ℕ → ℕ
+advance revision = cond (ltb revision 4294967295) (revision + 1) 0
+
+abbrev pub visible : ℕ → ℕ → ℕ → Bool → Bool → Bool
+visible actor sender recipient sent inbox =
+    cond (eqb actor sender) sent (cond (eqb actor recipient) inbox false)
+
+abbrev pub mark : ℕ → ℕ → Bool → Bool → Bool
+mark actor recipient inbox read =
+    cond read false (cond inbox (eqb actor recipient) false)
+
+abbrev pub afterDelete : ℕ → ℕ → Bool → Bool
+afterDelete actor owner present = cond (eqb actor owner) false present
+
+abbrev pub keep : Bool → ℕ → Bool
+keep sent newer = ltb newer (cond sent 50 100)
+
+abbrev pub page : ℕ → ℕ
+page rank = 1 + rank / 20

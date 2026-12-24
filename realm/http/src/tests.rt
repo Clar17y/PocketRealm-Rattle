@@ -778,6 +778,27 @@ fn party_cookie_does_not_relax_transport_checks() {
 }
 
 #[test]
+fn only_private_mail_has_room_for_a_full_unicode_form() {
+    let request = |path: &str, size: usize, cookie: bool| {
+        let header = if cookie { format!("Cookie: pr_session_{}={}\r\n", WORLD, SESSION) } else { String::new() };
+        format!("POST {} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n{}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{}",
+            path, header, size, "a".repeat(size))
+    };
+    let path = format!("/w/{}/c/Briar/play/mail-send", WORLD);
+    let maximum = request(&path, 12288, true);
+    assert_eq!(party(maximum.as_bytes()).unwrap().request.body.len(), 12288);
+    assert_eq!(party(request(&path, 12289, true).as_bytes()).err(), Some(413));
+    assert_eq!(party(request(&path, 4097, false).as_bytes()).err(), Some(413));
+    assert_eq!(parse(request(&path, 4097, false).as_bytes(), 8080).err(), Some(413));
+    for invalid in [
+        path.replace(WORLD, "other"), path.replace("Briar", "Briar/North"),
+        path.replace("Briar", "x"), path.replace("mail-send", "mail-open"), path + "?other",
+    ] {
+        assert_eq!(party(request(&invalid, 4097, true).as_bytes()).err(), Some(413));
+    }
+}
+
+#[test]
 fn party_replies_preserve_protections_and_scope_cookie_changes() {
     for status in [200, 403, 405] {
         let mut out = Vec::new();
