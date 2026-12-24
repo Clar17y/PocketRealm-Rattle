@@ -623,7 +623,7 @@ mod tests {
 
     fn read(body: &str) -> Outcome<World> {
         let mut fields = body.split(' ');
-        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter())?;
+        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false))?;
         if fields.next().is_some() { return Err(BAD_SAVE); }
         Ok(w)
     }
@@ -634,7 +634,7 @@ mod tests {
         let stored = format!("{}PR8 1", text);
         let mut fields = stored.split(' ');
         assert_eq!(fields.next(), Some("PR9"));
-        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter()).unwrap();
+        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false)).unwrap();
         assert_eq!(fields.next(), Some("PR8"));
         let mut again = String::new();
         encode(&copy, &mut again);

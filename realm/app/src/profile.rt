@@ -50,7 +50,7 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
         g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| hunt(&h.last)),
         g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }),
-        g.journey.as_ref().map(|j| {
+        g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| {
             let b = &j.last;
             // Only new PR13 departures record the Melee level. For older
             // trips the prior bound comes from XP before the trip award.
@@ -103,7 +103,7 @@ pub fn encode(g: &Game, text: &mut String) {
             }
         }
     }
-    let first = attributes::starter();
+    let first = crate::origin::initial_stats(g.origin.is_some());
     if g.stats == first { return; }
     text.push_str("PR11");
     write_stats(text, g.stats);
@@ -122,12 +122,13 @@ fn field(fields: &mut std::str::Split<'_, char>) -> Outcome<u32> {
     as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)
 }
 
-fn read_stats(fields: &mut std::str::Split<'_, char>) -> Outcome<Stats> {
+fn read_stats(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Stats> {
     let s = Stats {
         vitality:field(fields)?, strength:field(fields)?, dexterity:field(fields)?,
         intelligence:field(fields)?, luck:field(fields)?, evasion:field(fields)?,
     };
-    if !attributes::valid(&s) || s == attributes::starter() { return Err(BAD_SAVE); }
+    let valid = if named { attributes::valid_build(&s) } else { attributes::valid(&s) };
+    if !valid || s == crate::origin::initial_stats(named) { return Err(BAD_SAVE); }
     Ok(s)
 }
 
@@ -156,17 +157,18 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 }
 
 impl Profiles {
-    pub fn starter() -> Self {
-        Profiles { current:attributes::starter(), past:[attributes::starter();7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
+    pub fn starter(named: bool) -> Self {
+        let first = crate::origin::initial_stats(named);
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
-        let mut p = Self::starter();
-        p.current = read_stats(fields)?;
+    pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {
+        let mut p = Self::starter(named);
+        p.current = read_stats(fields, named)?;
         let mask = field(fields)?;
         if mask >= 128 { return Err(BAD_SAVE); }
         for (i,s) in p.past.iter_mut().enumerate() {
-            if mask & (1 << i) != 0 { *s = read_stats(fields)?; }
+            if mask & (1 << i) != 0 { *s = read_stats(fields, named)?; }
         }
         Ok(p)
     }
@@ -183,7 +185,7 @@ fn ordered(a: &Input, b: &Input) -> bool {
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
-    if g.stats != attributes::starter() {
+    if g.origin.is_none() && g.stats != attributes::starter() {
         let mut total = g.field.attributes as u64;
         for n in values(g.stats) { total += n as u64; }
         if total > 104 || g.version == 0 { return Err(BAD_SAVE); }

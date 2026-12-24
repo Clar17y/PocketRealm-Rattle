@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 MAX_PAYLOAD_LEN = 65_536
@@ -16,7 +17,7 @@ MAX_PAYLOAD_LEN = 65_536
 class Probe:
     """Interactive handle to a running Rattle probe subprocess."""
 
-    def __init__(self, binary: str, directory: str, timeout: float = 5.0):
+    def __init__(self, binary: str, directory: str, timeout: float = 5.0, *, preexec_fn=None):
         self.timeout = timeout
         self.proc = subprocess.Popen(
             [binary, directory],
@@ -24,7 +25,9 @@ class Probe:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
             bufsize=1,
+            preexec_fn=preexec_fn,
         )
 
     def send(self, command: str) -> str:
@@ -428,6 +431,137 @@ def test_orphaned_temp_files_preserved(binary: str) -> None:
         assert open(os.path.join(d, "realm.save"), "rb").read() == b"second"
 
 
+def test_character_isolation(binary: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="localsave-names-") as d:
+        base = Path(d)
+        start = hex_tok(b"revision 0")
+        first = hex_tok(b"revision 1:A")
+        second = hex_tok(b"revision 1:B")
+        longest = "z" * 32
+        with Probe(binary, d) as p, Probe(binary, d) as other:
+            assert p.send("OPEN") == "OK"
+            assert p.send("CHARACTERS") == "NAMES"
+            assert p.send("READ_CHARACTER Ada") == "NONE"
+            assert p.send(f"COMMIT_CHARACTER Ada {start} {first}") == "FALSE"
+            assert p.send(f"COMMIT_CHARACTER ada NONE {start}") == "TRUE"
+            assert p.send("READ") == "NONE"
+            assert p.send(f"COMMIT NONE {start}") == "TRUE"
+            assert p.send(f"COMMIT_CHARACTER Ada NONE {start}") == "TRUE"
+            assert_err(other.send("OPEN"), d, "already locked")
+            ada = base / "character-Ada.save"
+            before = ada.stat()
+            assert p.send(f"COMMIT_CHARACTER Ada NONE {first}") == "FALSE"
+            assert p.send(f"COMMIT_CHARACTER Ada {second} {first}") == "FALSE"
+            assert ada.stat().st_ino == before.st_ino and ada.stat().st_mtime_ns == before.st_mtime_ns
+            assert p.send(f"COMMIT_CHARACTER Ada {start} {first}") == "TRUE"
+            assert parse_some(p.send("READ_CHARACTER ada")) == b"revision 0"
+            assert p.send(f"COMMIT_CHARACTER ada {start} {second}") == "TRUE"
+            assert p.send(f"COMMIT_CHARACTER Ada {second} {start}") == "FALSE"
+            assert p.send(f"COMMIT_CHARACTER {longest} NONE HEX:00") == "TRUE"
+            assert p.send("COMMIT_CHARACTER 9_A NONE HEX:ff") == "TRUE"
+            assert p.send("CHARACTERS") == f"NAMES 9_A Ada ada {longest}"
+            assert parse_some(p.send("READ")) == b"revision 0"
+            assert p.send(f"COMMIT {start} HEX:42") == "TRUE"
+            p.proc.kill()
+            p.proc.wait(timeout=2.0)
+            assert other.send("OPEN") == "OK"
+            assert other.send("CHARACTERS") == f"NAMES 9_A Ada ada {longest}"
+            assert parse_some(other.send("READ_CHARACTER Ada")) == b"revision 1:A"
+            assert parse_some(other.send("READ_CHARACTER ada")) == b"revision 1:B"
+            assert parse_some(other.send("READ")) == b"B"
+        files = {
+            "realm.save": b"B", "character-Ada.save": b"revision 1:A",
+            "character-ada.save": b"revision 1:B", "character-9_A.save": b"\xff",
+            f"character-{longest}.save": b"\0",
+        }
+        assert {f.name: f.read_bytes() for f in base.iterdir()} == files
+        assert all(f.stat().st_mode & 0o077 == 0 for f in base.iterdir())
+
+
+def test_character_races_and_limits(binary: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="localsave-race-") as d, Probe(binary, d) as p:
+        assert p.send("OPEN") == "OK"
+        over = fill_tok(MAX_PAYLOAD_LEN + 1, 0xFF)
+        full = fill_tok(MAX_PAYLOAD_LEN, 0xAA)
+        assert_err(p.send("COMMIT_CHARACTER Alice NONE EMPTY"), d, "must not be empty")
+        assert_err(p.send(f"COMMIT_CHARACTER Alice NONE {over}"), d, "exceeds maximum size")
+        assert p.send("READ_CHARACTER Alice") == "NONE"
+        assert sorted(p.send("RACE_CHARACTER Alice NONE HEX:00").split()) == ["FALSE", "TRUE"]
+        assert sorted(p.send(f"RACE_CHARACTER Alice HEX:00 {full}").split()) == ["FALSE", "TRUE"]
+        assert_err(p.send(f"COMMIT_CHARACTER Alice {full} {over}"), d, "exceeds maximum size")
+        assert parse_some(p.send("READ_CHARACTER Alice")) == b"\xaa" * MAX_PAYLOAD_LEN
+        assert os.listdir(d) == ["character-Alice.save"]
+
+
+def test_character_boundaries(binary: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="localsave-boundaries-") as d, Probe(binary, d) as p:
+        assert p.send("OPEN") == "OK"
+        for name in ("", "xy", "a" * 33, "a/b", "a\\b", "a\tb", "a\0b", "René", "x%2Fy", "realm.save"):
+            assert_err(p.send(f"READ_CHARACTER {name}"), d, "invalid character name")
+            assert_err(p.send(f"COMMIT_CHARACTER {name} NONE HEX:01"), d, "invalid character name")
+        assert os.listdir(d) == []
+
+        base = Path(d)
+        root = base / "realm.save"
+        root.write_bytes(b"root")
+        (base / "character-Good.save").write_bytes(b"good")
+        for name in ("character-ab.save", "character-a.b.save", "character-Bad.save.tmp",
+                     "character-René.save", "character-\udcff.save", ".realm.save.tmp.1.0", "notes"):
+            (base / name).write_bytes(b"ignored")
+        (base / "character-Link.save").symlink_to(root)
+        (base / "character-Dangling.save").symlink_to(base / "missing")
+        os.link(root, base / "character-Alias.save")
+        (base / "character-Dir.save").mkdir()
+        os.mkfifo(base / "character-Pipe.save")
+        (base / "character-Empty.save").touch()
+        (base / "character-Huge.save").write_bytes(b"x" * (MAX_PAYLOAD_LEN + 1))
+        assert p.send("CHARACTERS") == "NAMES Good"
+        for name, reason in (("Link", "symlink"), ("Dangling", "symlink"), ("Alias", "hard links"),
+                             ("Dir", "regular file"), ("Pipe", "regular file"), ("Empty", "empty"),
+                             ("Huge", "exceeds maximum size")):
+            target = base / f"character-{name}.save"
+            before = target.lstat()
+            assert_err(p.send(f"READ_CHARACTER {name}"), d, reason)
+            for expected in ("NONE", hex_tok(b"root")):
+                assert_err(p.send(f"COMMIT_CHARACTER {name} {expected} HEX:42"), d, reason)
+            assert target.lstat().st_ino == before.st_ino
+        assert root.read_bytes() == b"root"
+        assert parse_some(p.send("READ_CHARACTER Good")) == b"good"
+        assert p.send("CHARACTERS") == "NAMES Good"
+        if os.geteuid() != 0:
+            good = base / "character-Good.save"
+            good.chmod(0)
+            try:
+                assert_err(p.send("READ_CHARACTER Good"), d, "failed to open")
+                assert_err(p.send("COMMIT_CHARACTER Good NONE HEX:42"), d, "failed to open")
+                base.chmod(0o100)
+                assert_err(p.send("CHARACTERS"), d, "failed to list")
+            finally:
+                base.chmod(0o700)
+                good.chmod(0o600)
+            assert good.read_bytes() == b"good"
+
+
+def test_character_partial_write(binary: str) -> None:
+    # Only the child is limited. After four bytes Linux returns EFBIG on the next write.
+    def limit_child():
+        import resource
+        import signal
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (4, 4))
+
+    with tempfile.TemporaryDirectory(prefix="localsave-partial-") as d:
+        with Probe(binary, d, preexec_fn=limit_child) as p:
+            assert p.send("OPEN") == "OK"
+            assert p.send("COMMIT_CHARACTER Ada NONE HEX:01") == "TRUE"
+            for name, expected in (("Bob", "NONE"), ("Ada", "HEX:01")):
+                assert_err(p.send(f"COMMIT_CHARACTER {name} {expected} FILL:8:ab"), d, "failed to write")
+                assert os.listdir(d) == ["character-Ada.save"]
+                assert p.send("READ_CHARACTER Bob") == "NONE"
+                assert parse_some(p.send("READ_CHARACTER Ada")) == b"\x01"
+            assert p.send("COMMIT_CHARACTER Ada HEX:01 HEX:02") == "TRUE"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Black-box filesystem tests for localsave")
     parser.add_argument("--probe", required=True, help="Path to compiled //realm/save/probe:probe binary")
@@ -443,6 +577,10 @@ def main() -> int:
         test_invalid_state_files,
         test_commit_errors_before_rename,
         test_orphaned_temp_files_preserved,
+        test_character_isolation,
+        test_character_races_and_limits,
+        test_character_boundaries,
+        test_character_partial_write,
     ]
 
     t0 = time.monotonic()

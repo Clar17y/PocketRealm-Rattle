@@ -1,0 +1,97 @@
+//! A named campaign is independent of the preexisting local adventurer.
+//! The identifier is part of the canonical snapshot, not a login credential.
+use crate::journey::{Den, Journey, Report};
+use crate::state::{as_u32, number, Game, Outcome, Receipt, BAD_SAVE};
+use std::fmt::Write;
+
+#[derive(Clone)]
+pub struct Origin {
+    pub name: String,
+    pub created: u64,
+    pub tutorial: u32,
+}
+
+pub fn initial_stats(named: bool) -> attributes::Stats {
+    if named { attributes::Stats { vitality:0, ..attributes::starter() } }
+    else { attributes::starter() }
+}
+
+impl Origin {
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, "PR14 {} {} {} ", self.name, self.created, self.tutorial);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64) -> Outcome<Self> {
+        let name = fields.next().ok_or(BAD_SAVE)?;
+        if !localsave::valid_name(name) { return Err(BAD_SAVE); }
+        let created = number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?;
+        let tutorial = as_u32(number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)?)?;
+        if created < 946_684_800_000 || created > now || (tutorial > 3 && tutorial != arrival::SKIPPED) {
+            return Err(BAD_SAVE);
+        }
+        Ok(Origin { name:name.to_string(), created, tutorial })
+    }
+}
+
+/// The zero timestamp is an absent report. It is encoded as one zero and
+/// never participates in chronology, combat or previously earned rewards.
+pub fn no_journey() -> Report {
+    Report {
+        stats:initial_stats(true), worn:[0;12], form:styles::PLAIN, mask:0, level:0,
+        at:0, offered:0, spent:0, tier:0, before:0, prior_exits:0,
+        skill_xp:0, character_xp:0, lost:0, start_hp:0, end_hp:0,
+        drops:[0;12], events:Vec::new(),
+    }
+}
+
+pub fn discoveries(at: u64) -> Journey {
+    let mut slots = [dens::Slot { mob:0, role:0, prefix:0, room:0 };10];
+    slots[0] = dens::Slot { mob:1, role:0, prefix:0, room:1 };
+    Journey {
+        progress:0, exits:0, next_id:4, gear:[0;20], nodes:Vec::new(),
+        sites:vec![Den {
+            id:3, at, site:dens::Site { family:0, size:0, count:1, slots, seed:0 },
+            status:sitegate::fresh(),
+        }],
+        last:no_journey(),
+    }
+}
+
+pub fn guide(g: &mut Game, requested: u32) -> Outcome<Receipt> {
+    let o = g.origin.as_mut().ok_or("NOT_FOUND")?;
+    if requested > 3 && requested != arrival::SKIPPED { return Err("INVALID_STEP"); }
+    if o.tutorial > arrival::SKIPPED { return Err("INVALID_STATE"); }
+    match arrival::tutorial(o.tutorial, requested) {
+        0 => { o.tutorial = requested; Ok(Receipt::Tutorial(requested)) }
+        1 => Err("INVALID_STEP"),
+        _ => Err("TUTORIAL_COMPLETE"),
+    }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let Some(o) = &g.origin else { return Ok(()) };
+    let at = o.created;
+    if g.version == 0 || g.field.discovered_at != at || g.rack.next < 2 || g.hero.champion_until != 0
+        || g.hero.turn_at < at || g.hero.hp_at < at || g.hero.stamina_at < at || g.hero.mana_at < at
+    { return Err(BAD_SAVE); }
+    let total = attributes::allocated(&g.stats) + g.field.attributes as u64;
+    if total != arrival::budget(field::level(g.field.character_xp)) as u64 { return Err(BAD_SAVE); }
+    for (i,n) in g.field.nodes.iter().enumerate() {
+        if !arrival::starter_node(i as u32, n.remaining, n.decayed) { return Err(BAD_SAVE); }
+    }
+    let p = g.practice.ok_or(BAD_SAVE)?;
+    let shop = g.shop.as_ref().ok_or(BAD_SAVE)?;
+    let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
+    if g.field.skills.iter().chain(shop.skills.iter()).any(|s| s.reset_at < at)
+        || p.ranged.reset_at < at || p.magic.reset_at < at || h.melee.reset_at < at
+        || g.last.is_some_and(|b| b.at < at) { return Err(BAD_SAVE); }
+    let j = g.journey.as_ref().ok_or(BAD_SAVE)?;
+    if j.next_id < 4 || j.nodes.iter().any(|n| n.id == 3 || n.at < at)
+        || j.sites.iter().any(|d| d.at < at) { return Err(BAD_SAVE); }
+    if let Some(b) = g.room.as_ref().and_then(|r| r.last.as_ref()).filter(|b| b.id == 3) {
+        if b.party.len() != 1 || b.party[0].mob != 1 || b.party[0].prefix != 0
+            || b.party[0].role != 0 || b.room != 1 || b.total != 1 || b.elites != 0
+        { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}

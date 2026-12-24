@@ -1,9 +1,9 @@
 //! Playable adventurer turn bank, rest, and recovery logic for PocketRealm.
 //!
 //! Calls the verified `regen`, `bank`, and `resources` kernels directly under
-//! the original adventurer profile, with melee, ranged and magic from earned XP.
-//! The evasion skill stays at one. Vitality starts at five and can
-//! receive all 99 character points without resetting any resource clock.
+//! both adventurer profiles, with melee, ranged and magic from earned XP.
+//! The evasion skill stays at one. Vitality starts at zero or five and can
+//! reach 104 without resetting any resource clock.
 //!
 //! Verification boundary:
 //! - Kernel arithmetic is formally proved against AnTT specs in `regen`,
@@ -15,6 +15,8 @@
 //!   external differential replay against the pinned TypeScript services.
 
 use core::num::casts::FloatCast;
+
+ghost { use Rattle.resources.specs as R };
 
 #[cfg(test)]
 mod tests;
@@ -62,6 +64,8 @@ pub struct Player {
     /// Derived from currently functioning gear. Changing gear leaves stored HP alone.
     pub health_bonus: u32,
     pub expanded_gear: bool,
+    /// Named campaign with five freely allocatable starting points.
+    pub original_start: bool,
     pub hp: u32,
     pub hp_at: u64,
     pub stamina: u32,
@@ -112,7 +116,6 @@ struct Validated {
         (turns ≤ 95041)
         × (carry < 100)
         × (health_bonus ≤ 32)
-        × (5 ≤ vitality)
         × (vitality ≤ 104)
         × (hp ≤ 100 + 5 * vitality + 32)
         × (melee ≤ 100)
@@ -129,7 +132,23 @@ struct Validated {
     },
 }
 
-/// Validate stored values before the pool reads clamp them to their maxima.
+/// Minimum Vitality and maximum historical gear health by save profile.
+#[total]
+fn health_bounds(original_start: bool, expanded_gear: bool) -> (u32, u32)
+    ensures named { original_start ≡ true → (result.0 ≡ 0) × (result.1 ≡ 32) }
+    ensures starter {
+        (original_start ≡ false) × (expanded_gear ≡ false) → (result.0 ≡ 5) × (result.1 ≡ 5)
+    }
+    ensures advanced {
+        (original_start ≡ false) × (expanded_gear ≡ true) → (result.0 ≡ 5) × (result.1 ≡ 32)
+    }
+    ensures bound { result.1 ≤ 32 }
+{
+    if original_start { (0, ADVANCED_HEALTH) }
+    else if expanded_gear { (5, ADVANCED_HEALTH) }
+    else { (5, STARTER_HEALTH) }
+}
+
 #[total]
 fn stamina_cap(melee: u32, ranged: u32) -> u32
     requires valid { (melee ≤ 100) × (ranged ≤ 100) }
@@ -160,8 +179,8 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
         return Err("INVALID_STATE");
     }
     // Gear loss may leave more HP stored than the current pool can display.
-    if player.vitality < 5 || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
-    let gear_limit = if player.expanded_gear { ADVANCED_HEALTH } else { STARTER_HEALTH };
+    let (minimum, gear_limit) = health_bounds(player.original_start, player.expanded_gear);
+    if player.vitality < minimum || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
     if player.health_bonus > gear_limit
         || player.hp > resources::base_hp(player.vitality) + gear_limit
     {
@@ -228,7 +247,14 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 }
 
 #[total]
-fn read_hp(v: &Validated) -> resources::Pool {
+fn read_hp(v: &Validated) -> resources::Pool
+    ensures level { result.level ≡ v.now.vitality }
+    ensures maximum { result.maximum ≡ 100 + 5 * v.now.vitality + v.now.health_bonus }
+    ensures passive { result.passive ≡ R.passive 0 v.now.vitality }
+    ensures per_turn { result.per_turn ≡ R.heal 0 v.now.vitality }
+    ensures cost { result.recovery_cost ≡ result.maximum }
+    ensures exit { result.exit_hp ≡ result.maximum / 4 }
+{
     let recovering: u32 = if v.recovery > 0 { 1 } else { 0 };
     resources::read_at_level(0, v.vitality, v.health_bonus, v.hp, v.hp_elapsed, recovering)
 }

@@ -12,7 +12,7 @@ fn base_player(now: u64) -> Player {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 1_000,
         carry: 0,
@@ -76,7 +76,7 @@ fn independent_pool_clocks_and_timestamp_granularity() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 25,
@@ -129,7 +129,7 @@ fn combined_rest_passive_plus_active_and_coupled_max_cost() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 50,
         carry: 17,
@@ -170,7 +170,7 @@ fn combined_rest_partial_healing_and_one_pool_driving_cost() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -208,7 +208,7 @@ fn single_pool_stamina_and_mana_writes_preserve_other_clocks() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 20,
         carry: 55,
@@ -260,7 +260,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -285,7 +285,7 @@ fn full_pool_refusals_direct_and_via_passive_regen() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 0,
@@ -328,7 +328,7 @@ fn clock_bounds_and_reversals_on_every_timestamp() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 0,
         carry: 0,
@@ -398,7 +398,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 100,
         carry: 90,
@@ -443,7 +443,7 @@ fn champion_tier_boundary_lapse_and_carry_progression() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 95_039,
         carry: 0,
@@ -480,7 +480,7 @@ fn excess_grant_clamping_without_write_and_carry_on_spend() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 86_400,
         carry: 37,
@@ -590,7 +590,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 3,
         carry: 45,
@@ -626,7 +626,7 @@ fn insufficient_and_exact_turns_for_rest_and_recovery() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: CHAMPION_CAP,
         carry: 12,
@@ -668,7 +668,7 @@ fn knockout_recovery_preserves_other_pool_timestamps_and_blocks_combined_rest() 
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 124,
         carry: 50,
@@ -735,7 +735,7 @@ fn repeated_back_to_back_writes_and_reads_sequence() {
         ranged: 1,
         magic: 1,
         vitality: 5,
-        health_bonus: 0, expanded_gear: false,
+        health_bonus: 0, expanded_gear: false, original_start: false,
         cleared_at_zero: false,
         turns: 200,
         carry: 0,
@@ -1061,6 +1061,79 @@ fn knockout_keeps_its_price_across_gear_loss_and_vitality_gains() {
     assert_eq!(act(&win, now, ACT_RECOVER, 0), Err("NOT_RECOVERING"));
     assert_eq!(view(&win, now + 220).unwrap().hp, 1);
     assert_eq!(act(&win, now, ACT_REST, 1).unwrap().player.hp, 22);
+}
+
+#[test]
+fn named_start_uses_zero_vitality_rates_and_live_buckler_health() {
+    let now = 1_700_000_000_000;
+    let p = Player {
+        original_start: true, vitality: 0, hp: 100, health_bonus: 4,
+        stamina: MAX_STAMINA, mana: MAX_MANA, ..base_player(now)
+    };
+    let pool = hp_info(&p, now).unwrap();
+    assert_eq!((pool.level, pool.current, pool.maximum), (0, 100, 104));
+    assert_eq!((pool.recovery_cost, pool.exit_hp), (104, 26));
+    assert_eq!(pool.passive.to_bits(), 0.4f64.to_bits());
+    assert_eq!(pool.per_turn.to_bits(), 2.0f64.to_bits());
+    assert_eq!(pool.combat.to_bits(), 0);
+    assert_eq!(view(&p, now + 2_499).unwrap().hp, 100);
+    assert_eq!(view(&p, now + 2_500).unwrap().hp, 101);
+    let raised = Player { vitality: 1, ..p };
+    assert_eq!(view(&raised, now + 2_273).unwrap().hp, 101);
+    let first = act(&p, now, ACT_REST, 1).unwrap();
+    assert_eq!((first.spent, first.player.hp), (1, 102));
+    let full = act(&first.player, now, ACT_REST, 10).unwrap();
+    assert_eq!((full.spent, full.player.hp), (1, 104));
+    let broken = Player { health_bonus: 0, ..full.player };
+    assert_eq!(act(&broken, now, ACT_REST, 1), Err("FULLY_RESTED"));
+    let paid = charge(&broken, now, 1).unwrap().player;
+    assert_eq!((paid.hp, view(&paid, now).unwrap().hp), (104, 100));
+    assert_eq!(view(&Player { health_bonus: 4, ..paid }, now).unwrap().hp, 104);
+}
+
+#[test]
+fn named_recovery_charges_the_knockout_cap_and_uses_the_current_exit_hp() {
+    let now = 1_700_000_000_000;
+    let ko = Player {
+        original_start: true, vitality: 0, hp: 0, hp_at: now - 60_000, recovery: 104,
+        turns: 104, ..base_player(now)
+    };
+    for (vitality, health_bonus, exit) in [(0, 4, 26), (0, 0, 25), (5, 4, 32), (104, 0, 155)] {
+        let p = Player { vitality, health_bonus, ..ko };
+        assert_eq!(view(&p, now).unwrap().hp, 0);
+        assert_eq!(act(&p, now, ACT_REST, 1), Err("IS_RECOVERING"));
+        assert_eq!(act(&Player { turns: 103, ..p }, now, ACT_RECOVER, 0), Err("INSUFFICIENT_TURNS"));
+        let paid = act(&p, now, ACT_RECOVER, 0).unwrap();
+        assert_eq!(paid.spent, 104);
+        assert_eq!(paid.player, Player { hp: exit, turns: 0, recovery: 0, hp_at: now, ..p });
+    }
+}
+
+#[test]
+fn named_storage_bounds_are_separate_from_both_legacy_profiles() {
+    let now = 1_700_000_000_000;
+    for expanded_gear in [false, true] {
+        let base = Player { expanded_gear, original_start: true, vitality: 0, hp: 100, ..base_player(now) };
+        assert_eq!(view(&Player { original_start: false, ..base }, now), Err("INVALID_STATE"));
+        assert_eq!(view(&Player { vitality: 105, ..base }, now), Err("INVALID_STATE"));
+        for vitality in [0, 4, 5, 104] {
+            let maximum = 100 + 5 * vitality + 32;
+            let p = Player { vitality, health_bonus: 32, hp: maximum, ..base };
+            let pool = hp_info(&p, now).unwrap();
+            assert_eq!((pool.current, pool.maximum, pool.recovery_cost), (maximum, maximum, maximum));
+            let stripped = Player { health_bonus: 0, ..p };
+            assert_eq!(view(&stripped, now).unwrap().hp, maximum - 32);
+            for old in [Player { original_start:false, ..stripped }, Player { original_start:false, hp:100, ..p }] {
+                assert_eq!(view(&old, now).is_ok(), expanded_gear && vitality >= 5);
+            }
+            for bad in [
+                Player { hp: maximum + 1, ..stripped },
+                Player { hp: 100, health_bonus: 33, ..p },
+            ] {
+                assert_eq!(view(&bad, now), Err("INVALID_STATE"));
+            }
+        }
+    }
 }
 
 #[test]

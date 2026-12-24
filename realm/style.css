@@ -236,6 +236,43 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .kit-link {display:block; width:fit-content; margin-top:12px; padding:10px 0}
 .wear-alert {color:#ffb598; font-weight:600}
 .stats .wear-alert {font-size:.87rem; margin:6px 0}
+.top:has(.wordmark:only-child) {justify-content:center; padding:0}
+.directory {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start;
+  margin-top:20px; gap:20px; overflow-wrap:anywhere;
+}
+.directory h2,.guide h2 {color:#ffe3a1; font-size:1.65rem}
+.directory label {margin:0}
+.directory input {font-size:1rem; border-color:#93764a}
+.directory #name-help {margin:8px 0 16px; font-size:.88rem}
+.directory button {width:100%; margin-right:0}
+.directory ul {list-style:none; padding:0; margin:0}
+.directory li+li {margin-top:8px}
+.directory a {
+  display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:center;
+  gap:12px; border:1px solid var(--edge); border-radius:8px; padding:10px 14px;
+  text-decoration:none; font-weight:600; color:var(--ink); background:var(--panel);
+}
+.directory a::after {content:"›"; color:var(--accent); font:1.8rem Georgia,serif}
+.directory a:hover {border-color:var(--accent); background:#31291d}
+.directory img,.buckler img {width:36px; height:36px; image-rendering:pixelated}
+.player {
+  flex-wrap:wrap; gap:0 18px; margin-bottom:12px; color:var(--muted);
+  overflow-wrap:anywhere; font-size:.95rem;
+}
+.player a {display:inline-block; padding:10px 0; font-weight:600; max-width:100%}
+.buckler {display:flex; align-items:center; gap:10px; margin:8px 0; color:var(--muted); font-size:.88rem}
+.guide {
+  margin:16px 0; padding:clamp(16px,2vw,24px); border-color:#917140;
+  background:linear-gradient(115deg,#392c19,var(--surface) 75%);
+}
+.guide h2 {margin-top:4px}
+.guide p {margin:8px 0; font-size:.95rem}
+.guide-actions {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px}
+.guide-actions form:last-child button {
+  background:var(--panel); color:var(--accent); box-shadow:none; border-color:#886b41;
+}
+.guide-actions form:last-child button:hover {color:#ffeab5; border-color:var(--accent)}
 .equipment {font-variant-numeric:tabular-nums}
 .equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
 .loadout {padding:18px; background:linear-gradient(115deg,#30291c,var(--surface))}
@@ -384,6 +421,10 @@ footer span {color:var(--accent); margin:0 7px}
 }
 @media(max-width:760px) {
   .layout {grid-template-columns:minmax(0,1fr)}
+  .directory {grid-template-columns:minmax(0,1fr); gap:14px; margin-top:14px}
+  .directory .panel {padding:18px}
+  .directory a {padding:10px; gap:8px}
+  .guide-actions button {margin-right:0; padding-inline:16px}
   .scene {height:clamp(240px,55vw,365px)}
   .choices {margin-top:13px; gap:12px}
   .choices a {padding:15px; gap:12px}

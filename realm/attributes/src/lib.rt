@@ -1,4 +1,4 @@
-//! Pure allocation and melee snapshots for the five-vitality adventurer.
+//! Pure allocation for both starts and legacy five-vitality melee snapshots.
 //! The caller owns level awards, submission identity and resource clocks.
 
 use core::num::MaybeNan;
@@ -32,7 +32,7 @@ pub fn starter() -> Stats
 
 // Widen before summing even for malformed saves with several u32::MAX fields.
 #[total]
-fn allocated(s: &Stats) -> u64
+pub fn allocated(s: &Stats) -> u64
     ensures exact {
         result ≡ s.now.vitality + s.now.strength + s.now.dexterity
             + s.now.intelligence + s.now.luck + s.now.evasion
@@ -52,9 +52,19 @@ pub fn valid(s: &Stats) -> bool
     s.vitality >= 5 && allocated(s) <= 104
 }
 
+/// Named characters can spend their entire budget outside Vitality.
+#[total]
+pub fn valid_build(s: &Stats) -> bool
+    ensures profile {
+        result ≡ true ↔ (s.now.vitality + s.now.strength + s.now.dexterity
+            + s.now.intelligence + s.now.luck + s.now.evasion ≤ 104)
+    }
+{
+    allocated(s) <= 104
+}
+
 #[total]
 fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
-    requires profile { 5 ≤ s.vitality }
     requires budget {
         s.vitality + s.strength + s.dexterity + s.intelligence + s.luck + s.evasion + balance ≤ 104
     }
@@ -67,7 +77,7 @@ fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
     ensures intelligence { result.0.intelligence ≡ specs.raised s.intelligence 3 attr quantity }
     ensures luck { result.0.luck ≡ specs.raised s.luck 4 attr quantity }
     ensures evasion { result.0.evasion ≡ specs.raised s.evasion 5 attr quantity }
-    ensures floor_bound { 5 ≤ result.0.vitality }
+    ensures floor_bound { s.vitality ≤ result.0.vitality }
     ensures budget_bound {
         result.0.vitality + result.0.strength + result.0.dexterity + result.0.intelligence
             + result.0.luck + result.0.evasion + result.1 ≤ 104
@@ -85,18 +95,33 @@ fn spend(s: Stats, balance: u32, attr: u32, quantity: u32) -> (Stats, u32)
     (next, balance - quantity)
 }
 
-/// IDs follow Stats field order. The five starting points are already spent.
 #[total]
-pub fn grant(
-    s: &Stats, balance: u32, attr: u32, quantity: u32,
+fn checked_spend(
+    s: &Stats, balance: u32, attr: u32, quantity: u32, original_start: bool,
 ) -> Result<(Stats, u32), &'static str> {
     if quantity == 0 { return Err("INVALID_POINTS"); }
     if attr > 5 { return Err("INVALID_ATTRIBUTE"); }
-    if s.vitality < 5 || allocated(s) + (balance as u64) > 104 {
+    if (!original_start && s.vitality < 5) || allocated(s) + (balance as u64) > 104 {
         return Err("INVALID_STATE");
     }
     if quantity > balance { return Err("INSUFFICIENT_ATTRIBUTE_POINTS"); }
     Ok(spend(*s, balance, attr, quantity))
+}
+
+/// Legacy preset. The five starting points are already spent on Vitality.
+#[total]
+pub fn grant(
+    s: &Stats, balance: u32, attr: u32, quantity: u32,
+) -> Result<(Stats, u32), &'static str> {
+    checked_spend(s, balance, attr, quantity, false)
+}
+
+/// Named start. IDs follow Stats field order and balance includes unspent starting points.
+#[total]
+pub fn allocate(
+    s: &Stats, balance: u32, attr: u32, quantity: u32,
+) -> Result<(Stats, u32), &'static str> {
+    checked_spend(s, balance, attr, quantity, true)
 }
 
 #[total]

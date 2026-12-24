@@ -11,7 +11,7 @@ pub struct Practice {
 }
 
 impl Practice {
-    fn new(now: u64) -> Self {
+    pub fn new(now: u64) -> Self {
         let fresh = field::Skill { xp:0, window:0, reset_at:now, points:0 };
         Practice { ranged:fresh, magic:fresh }
     }

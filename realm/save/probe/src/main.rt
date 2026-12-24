@@ -56,37 +56,46 @@ fn main() {
                 store = None;
                 String::from("OK")
             }
-            "READ" => match &store {
+            "CHARACTERS" => match &store {
                 None => String::from("ERR store is not open"),
-                Some(s) => match s.read() {
-                    Ok(None) => String::from("NONE"),
-                    Ok(Some(bytes)) => format!("SOME {}", encode_hex(&bytes)),
+                Some(s) => match s.characters() {
+                    Ok(names) => {
+                        let mut reply = String::from("NAMES");
+                        for name in names {
+                            reply.push(' ');
+                            reply.push_str(&name);
+                        }
+                        reply
+                    }
                     Err(msg) => format!("ERR {}", msg),
                 },
             },
-            "COMMIT" => match &store {
+            "READ" | "READ_CHARACTER" => match &store {
                 None => String::from("ERR store is not open"),
                 Some(s) => {
+                    let result = if cmd == "READ" {
+                        s.read()
+                    } else {
+                        s.read_character(parts.next().unwrap_or(""))
+                    };
+                    match result {
+                        Ok(None) => String::from("NONE"),
+                        Ok(Some(bytes)) => format!("SOME {}", encode_hex(&bytes)),
+                        Err(msg) => format!("ERR {}", msg),
+                    }
+                }
+            },
+            "COMMIT" | "COMMIT_CHARACTER" | "RACE_CHARACTER" => match &store {
+                None => String::from("ERR store is not open"),
+                Some(s) => {
+                    let name = if cmd == "COMMIT" { "" } else { parts.next().unwrap_or("") };
                     let exp_tok = parts.next();
                     let next_tok = parts.next();
                     if parts.next().is_some() {
                         String::from("ERR extra commit arguments")
                     } else {
                         match (exp_tok, next_tok) {
-                            (Some(et), Some(nt)) => match (parse_opt_bytes(et), parse_bytes(nt)) {
-                                (Ok(expected), Ok(next)) => {
-                                    let exp_ref = match &expected {
-                                        Some(v) => Some(v.as_slice()),
-                                        None => None,
-                                    };
-                                    match s.commit(exp_ref, &next) {
-                                        Ok(true) => String::from("TRUE"),
-                                        Ok(false) => String::from("FALSE"),
-                                        Err(msg) => format!("ERR {}", msg),
-                                    }
-                                }
-                                (Err(msg), _) | (_, Err(msg)) => format!("ERR {}", msg),
-                            },
+                            (Some(et), Some(nt)) => commit_command(s, cmd, name, et, nt),
                             _ => String::from("ERR missing commit arguments"),
                         }
                     }
@@ -103,6 +112,36 @@ fn main() {
         if writeln!(stdout, "{}", reply).is_err() || stdout.flush().is_err() {
             process::exit(4);
         }
+    }
+}
+
+fn commit_command(s: &Store, cmd: &str, name: &str, et: &str, nt: &str) -> String {
+    let (expected, next) = match (parse_opt_bytes(et), parse_bytes(nt)) {
+        (Ok(expected), Ok(next)) => (expected, next),
+        (Err(msg), _) | (_, Err(msg)) => return format!("ERR {}", msg),
+    };
+    let exp_ref = match &expected {
+        Some(v) => Some(v.as_slice()),
+        None => None,
+    };
+    match cmd {
+        "COMMIT" => commit_reply(s.commit(exp_ref, &next)),
+        "RACE_CHARACTER" => {
+            let (a, b) = std::thread::join(
+                || s.commit_character(name, exp_ref, &next),
+                || s.commit_character(name, exp_ref, &next),
+            );
+            format!("{} {}", commit_reply(a), commit_reply(b))
+        }
+        _ => commit_reply(s.commit_character(name, exp_ref, &next)),
+    }
+}
+
+fn commit_reply(result: Result<bool, &'static str>) -> String {
+    match result {
+        Ok(true) => String::from("TRUE"),
+        Ok(false) => String::from("FALSE"),
+        Err(msg) => format!("ERR {}", msg),
     }
 }
 

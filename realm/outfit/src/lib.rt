@@ -267,8 +267,8 @@ pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     for i in 0..12 {
         let kind = extra[i];
         if kind == 0 { continue; }
-        // The original drop pool and Kessa's training weapons are distinct.
-        if !matches!(kind, 5..=36 | 41..=43) || slots[i].is_some() {
+        // Drops, Kessa's weapons and the Wayfinder Buckler. loadout checks each slot.
+        if !matches!(kind, 5..=36 | 41..=43 | 136) || slots[i].is_some() {
             return Err("INVALID_SLOT");
         }
         slots[i] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
@@ -277,11 +277,12 @@ pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
 }
 
 #[total]
-fn health(vitality: u32, bonus: u32) -> u32
-    requires vitality_range { (5 ≤ vitality) × (vitality ≤ 104) }
+pub fn health(vitality: u32, bonus: u32) -> u32
+    requires vitality_range { vitality ≤ 104 }
     requires gear { bonus ≤ 32 }
     ensures exact { result ≡ 100 + 5 * vitality + bonus }
-    ensures bound { (125 ≤ result) × (result ≤ 652) }
+    ensures bound { (100 ≤ result) × (result ≤ 652) }
+    ensures legacy { (5 ≤ vitality) × (bonus ≤ 32) → (125 ≤ result) × (result ≤ 652) }
 {
     100 + vitality * 5 + bonus
 }
@@ -291,8 +292,8 @@ fn health(vitality: u32, bonus: u32) -> u32
 pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
     ensures bound { result ≤ 652 }
 {
-    if !attributes::valid(s) { return 0; }
-    if *extra == [0;12] { return attributes::maximum(s, mask); }
+    if *extra == [0;12] && s.vitality >= 5 { return attributes::maximum(s, mask); }
+    if !attributes::valid_build(s) { return 0; }
     let Ok(b) = equipped(mask, extra) else { return 0 };
     if b.health > 32 { return 0; }
     health(s.vitality, b.health)

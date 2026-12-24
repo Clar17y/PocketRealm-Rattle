@@ -107,15 +107,15 @@ pub fn prepare(
     worn: &[u32;12], form: Form, room: bool,
 ) -> Result<damage::Player, &'static str> {
     let style = chosen(melee, form, mask, worn, room)?;
-    if !attributes::valid(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
+    if !attributes::valid_build(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
         return Err("invalid combat stats");
     }
     let g = outfit::equipped(mask, worn)?;
-    if g.health > 32 || g.attack > 43 || g.accuracy > 4 || g.armour > 30
+    if g.health > 32 || g.attack > 43 || g.accuracy > 11 || g.armour > 30
         || g.magic_defence > 26 || g.dodge > 23 || g.magic_power > 200 || g.ranged_power > 200 {
         return Err("invalid equipment");
     }
-    let cap = 100 + 5 * s.vitality + g.health;
+    let cap = outfit::health(s.vitality, g.health);
     if hp == 0 || hp > cap { return Err("invalid combat stats"); }
     Ok(damage::player(style, 3, melee, form.ranged, form.magic, g.attack, g.ranged_power, g.magic_power,
         s.strength, s.dexterity, s.intelligence, g.accuracy, hp, cap, g.armour, g.magic_defence,
