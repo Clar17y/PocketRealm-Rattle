@@ -1,4 +1,5 @@
 """Check earned point decisions, saved campaigns and spending timings."""
+from hashlib import sha256
 from pathlib import Path
 import sys
 
@@ -8,7 +9,7 @@ sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import rewards_bench as bench
 from realm.arrival.results.check import LIBRARY
 from realm.badges.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
-from realm.field.results.check import require
+from realm.field.results.check import read, require
 from realm.results import recorded
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
@@ -16,6 +17,7 @@ from realm.wilds.results.check import exact
 PROBES = ("reward_replay",)
 GAMES = ("arrival_compare", "reward_restart")
 SOURCE_COUNT = 773
+OUTINGS = "5eadeeb5dd82e8b8f7bb8a134581d82729cf06bff767541d3c55bfa27bae3ef4"
 ADDED = (
     *(f"realm/rewards/{path}" for path in LIBRARY),
     *(f"realm/rewards/probe/{path}" for path in ("BUILD.bazel", "src/main.rt", "proofs/Lib.antt")),
@@ -71,6 +73,7 @@ def coverage_table():
     replay = EXPECTED["reward_replay"]
     restart = EXPECTED["reward_restart"]
     local = sum(replay["local"].values())
+    outings = read("outings", HERE)
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -82,6 +85,8 @@ def coverage_table():
         f"{replay['profiles']} combat profiles |",
         f"| [Saved campaigns](reward_restart.json) | {len(restart['supplied'])} supplied starts, "
         f"{restart['forecast_posts']} projected writes and {restart['negative_saves']} damaged saves |",
+        f"| [Adventures with {outings['points']} points](outings.json) | {sum(outings['outings'].values())} outings "
+        f"and {outings['battles']} battles from the original's records |",
         f"| [Earlier character path](arrival_compare.json) | "
         f"{EXPECTED['arrival_compare']['snapshots']} saved snapshots |",
     ]
@@ -96,6 +101,8 @@ def observations(build):
     recorded.observations(build, HERE, evidence)
     report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
     recorded.check_table(report, coverage_table(), "coverage")
+    require(sha256((HERE / "outings.json").read_bytes()).hexdigest() == OUTINGS
+            and read("outings", HERE)["binary_sha256"] == read("timing", HERE)["binary_sha256"], "outings record")
 
 
 if __name__ == "__main__":

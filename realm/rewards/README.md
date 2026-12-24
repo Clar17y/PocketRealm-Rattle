@@ -33,3 +33,5 @@ bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
 python3 -B realm/rewards/results/check.py --timings ordered/realm/rewards
 ```
+
+To repeat the [adventures with 107 points](results/outings.py) on Linux, pass it the path of the packaged game and its `assets` folder.

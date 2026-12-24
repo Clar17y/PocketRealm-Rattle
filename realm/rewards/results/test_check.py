@@ -94,6 +94,8 @@ class Rewards(unittest.TestCase):
             with (patch.object(Path, "read_text", return_value="\n".join(damaged)),
                   self.assertRaisesRegex(ValueError, "coverage")):
                 check.observations(build)
+        with patch.object(check, "OUTINGS", "f"*64), self.assertRaisesRegex(ValueError, "outings record"):
+            check.observations(build)
 
 
 if __name__ == "__main__":

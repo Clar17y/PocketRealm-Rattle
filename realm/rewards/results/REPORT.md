@@ -16,7 +16,7 @@ A named character must balance exactly. The sum of the six attributes and unspen
 
 ## A later achievement cannot rewrite a fight
 
-A payment records its definition, revision and time. It must correspond to a real collected reward. The [battle reader](../../app/src/profile.rt) uses the credit available by the recorded departure time. A supplied 105-point history that preceded both payments was refused, even though the current character could afford it. Regular accounts retain the earlier 104-point interfaces. In the wider path, level-based spending, HP, cache Luck and combat checks retain their own domains. Melee, Ranged and Magic levels still stop at 100.
+A payment records its definition, revision and time. It must correspond to a real collected reward. The [battle reader](../../app/src/profile.rt) uses the credit available by the recorded departure time. A supplied 105-point history that preceded both payments was refused, even though the current character could afford it. The earlier 104-point functions keep their limits. The application now calls the wider ones for spending and for every kind of battle, and the save reader holds each character to the points it has been paid. In the wider path, level-based spending, HP, cache Luck and combat checks retain their own domains. Melee, Ranged and Magic levels still stop at 100.
 
 Old combat records store time in milliseconds. If two actions share that time, the file does not identify their complete ordering. The command path itself is serialized. The file checks cannot authenticate an arbitrary edited history or infer missing dates.
 
@@ -28,11 +28,18 @@ Old combat records store time in milliseconds. If two actions share that time, t
 | [Point budgets](reward_replay.json) | 32 definitions worth 56 points, synthetic limit of 160 points |
 | [Luck and combat](reward_replay.json) | 644 Luck boundary pairs and 52 combat profiles |
 | [Saved campaigns](reward_restart.json) | 4 supplied starts, 18 projected writes and 25 damaged saves |
+| [Adventures with 107 points](outings.json) | 390 outings and 728 battles from the original's records |
 | [Earlier character path](arrival_compare.json) | 16 saved snapshots |
 
 The [reference](../../checks/reward-reference.mjs) and [strict comparison](../../checks/reward_replay.mjs) run 503 credit decisions, 333 allocations, 1,258 health inputs, 1,614 Luck cases and 4,992 combat inputs. The 219 local-only rows are explicit rejection and admission rules. The combat input comparison uses the earlier melee equipment masks. It does not replay every possible template, accessory and journey. The 160-point cases use supplied entitlements.
 
 The [independent plans](../../checks/reward-plans.mjs) and [actual HTTP changes](../../checks/reward_restart.py) include a named veteran, a hunter, an expedition and a knockout. They cover competing claims, lost replies, conflicts, recovery, restarts and 25 damaged files. One hunter reached 107 Vitality, while the browser example used 108 Strength. Prior characters retain their earlier payment-free format.
+
+Above 104 points, those campaigns only fight direct hunts. The [outings check](outings.py) covers the other kinds of saved battle in the packaged game. Existing comparisons already hold the original's results for rooms, expeditions, trips and hunts by characters with at most 5 Vitality. We gave each character 107 instead, paid for by two supplied awards. Extra Vitality changes only health, so whenever the original character won every fight, our save had to hold the same numbers with that much more HP. All 390 outings did. They include all seven kinds of saved battle, and hunts and ambushes that follow a player's own template. Each report was the same after a restart. This check raises Vitality alone.
+
+We left out 167 outings from those comparisons. More health could change a loss or a draw and everything after it, so each campaign stops there. It also stops at a wait. We did not use campaigns that start in an older save format, knocked out or with health still returning.
+
+The same script tries two limits. A claim may fill a save to exactly 65,536 bytes. With one byte more it is refused and the file stays as it was. The second is an old fight. A named character spent 108 points and fought at level 100. We then lowered the saved XP by one, so that the fight would have started at level 99 with one point too many. The game refused to open that character and still opened the unchanged one.
 
 ## What the verifier checked
 
