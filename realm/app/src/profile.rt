@@ -343,11 +343,12 @@ fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], t
 }
 
 pub fn validate(g: &Game) -> Outcome<()> {
-    if !attributes::extended(&g.stats, g.origin.is_some(), g.hero.earned) { return Err(BAD_SAVE); }
-    if g.origin.is_none() && (g.stats != attributes::starter() || g.hero.earned > 0) {
-        let mut total = g.field.attributes as u64;
-        for n in values(g.stats) { total += n as u64; }
-        if total > 104 + g.hero.earned as u64 || g.version == 0 { return Err(BAD_SAVE); }
+    // A starter without a PR11 record can still have an invalid unspent balance.
+    if !attributes::funded(&g.stats, g.field.attributes, g.origin.is_some(), g.hero.earned) {
+        return Err(BAD_SAVE);
+    }
+    if g.version == 0 && (g.stats != attributes::starter() || g.hero.earned != 0) {
+        return Err(BAD_SAVE);
     }
     if g.practice.is_some() {
         if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any()) { return Err(BAD_SAVE); }

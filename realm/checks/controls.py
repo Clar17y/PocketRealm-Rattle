@@ -239,6 +239,18 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "rewards": (("status", "points == 0", "0 == points"), {
+        "zero-payout": ("status", "points == 0 { 1 }", "points == 0 { 0 }", "exact positive credited"),
+        "refuse-last-point": ("status", "points as u64 > 56", "points as u64 >= 56", "exact"),
+        "pay-past-limit": ("status", "points as u64 > 56", "points as u64 > 57", "exact credited"),
+        "allow-inflation": ("status", "> 104 + earned as u64", "> 105 + earned as u64", "exact credited"),
+        "skip-credit": ("add", "balance + points", "balance", "unspent difference"),
+        "lose-entitlement": ("add", "earned + points", "earned", "paid bound difference"),
+        "double-level": ("entitled", "4 + level + earned", "5 + level + earned", "exact maximum base"),
+        "ignore-awards": ("entitled", "4 + level + earned", "4 + level", "exact"),
+        "reject-level-cap": ("entitled", "level > 100", "level >= 100", "exact"),
+        "permit-zero-level": ("entitled", "level == 0 || ", "", "invalid"),
+    }),
     "badges": (("fresh", "value >= threshold as u64", "threshold as u64 <= value"), {
         "hide-progress": ("clamp", "{ threshold }", "{ 0 }", "exact reached"),
         "late-achievement": ("fresh", "value >= threshold as u64", "value > threshold as u64", "exact eligible"),
@@ -459,6 +471,9 @@ WORLD_CONTROLS = {
         "underprice-epic": ("quote", "4 => base * 8", "4 => base * 7", "intact adjusted"),
     }),
     "attributes": (("valid", "allocated(s) <= 104", "104 >= allocated(s)"), {
+        "fund-without-credit": ("funded", "104 + (earned as u64)", "160", "budget"),
+        "forget-preset-floor": ("funded", "(named || s.vitality >= 5)", "(named || s.vitality >= 4)", "budget"),
+        "extra-claim": ("funded", "earned <= 56", "earned <= 57", "budget"),
         "reject-104": ("valid", "allocated(s) <= 104", "allocated(s) < 104", "profile"),
         "forget-luck": ("allocated", "(s.luck as u64)", "0u64", "exact"),
         "miss-debit": ("spend", "balance - quantity", "balance", "debit budget_bound"),
@@ -467,6 +482,7 @@ WORLD_CONTROLS = {
         "missing-evasion": ("melee", "gear.dodge, s.evasion", "gear.dodge, 0", "evasion speed"),
     }),
     "fortune": (("rarity", "luck > 104", "104 < luck"), {
+        "cap-rewarded-luck": ("rewarded", "luck > 160", "luck > 104", "returns-then-luck-gt104-clause-exact returns-then-luck-gt104-clause-bounds"),
         "missing-common-floor": ("weights", "fp(5).max(", "fp(4).max(", "common_floor"),
         "include-cutoff": ("tier", "roll < a", "roll <= a", "exact"),
         "wrong-total": ("rewarded", "d + fp(1)", "d + fp(2)", "exact"),
@@ -537,7 +553,7 @@ def check_world():
                 return goals, ["returns-clause-room"]
             if name == "reverse-block":
                 return goals, ["returns-clause-preserve"]
-            if name in ("miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
+            if name in ("cap-rewarded-luck", "miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
             if name == "award-incomplete":
                 return goals, ["returns-clause-payable"]
@@ -549,7 +565,7 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
+            no_example = {"refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
                           "short-elite-hp", "extra-elite-grant",
                           "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",

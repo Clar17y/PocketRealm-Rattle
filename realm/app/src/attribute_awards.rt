@@ -128,6 +128,35 @@ mod tests {
     }
 
     #[test]
+    fn the_unspent_budget_applies_before_the_first_allocation_or_payment() {
+        let mut g = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        // Upgrade through the public action path, then exercise the same
+        // level and balance with and without a tracking record.
+        g = change(&g, Action::Track, NOW);
+        g.badges = None;
+        g.version = 140;
+        g.field.character_xp = 1_000_000;
+        g.field.attributes = 99;
+        for tracked in [false, true] {
+            if tracked { g.badges = Some(crate::honors::Record::new(&g, NOW)); }
+            assert!(Game::decode(&g.encode(), NOW).is_ok());
+            let sheet = crate::page::render(&g, "/character", NOW, None).unwrap();
+            assert_eq!(sheet.matches(r#"<option value="99">"#).count(), 6);
+            for extra in [100, 104, 160, u32::MAX] {
+                let mut bad = g.clone();
+                bad.field.attributes = extra;
+                assert!(Game::decode(&bad.encode(), NOW).is_err());
+                assert!(crate::page::render(&bad, "/character", NOW, None).is_err());
+            }
+        }
+        let mut paid = change(&trained(), Action::Reward(32), NOW+1);
+        for invalid in [104, 106] {
+            paid.field.attributes = invalid;
+            assert!(Game::decode(&paid.encode(), NOW+1).is_err());
+        }
+    }
+
+    #[test]
     fn the_payment_and_departure_have_separate_clocks() {
         let g = trained();
         let paid = change(&g, Action::Reward(32), NOW+1);

@@ -32,6 +32,7 @@ f2894db5304ccea125c635e373d1e618abaac819115e2984b77e887250c0f07a  realm/quests/C
 b8e4c42b379c250adce975bce30363c493f2055c127046bc38244a89df9f7e50  realm/tokens/CONTRACT.md
 7812b4ecf432c9800643d2c0252a5d6b5699ee99608b8116b965de57d617aa57  realm/friends/CONTRACT.md
 c161b5817e1579638d141c899e667b4f1b0087248214c2d78660d33318d45f32  realm/badges/CONTRACT.md
+36a543c36b3c15c2aec7d730eda2340302897d757008259da78aaa1c1a74bf58  realm/rewards/CONTRACT.md
 42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
 HASHES
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm
