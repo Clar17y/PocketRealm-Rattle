@@ -368,6 +368,45 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .character select {font-size:1rem; max-width:100%}
 .character .loadout {margin-top:16px; scroll-margin-top:16px}
 .character .loadout p+.row {border-top:1px solid var(--edge); padding-top:16px; margin-top:16px}
+.talents {font-variant-numeric:tabular-nums}
+.talents .profile p {margin:8px 0; font-size:.92rem}
+.talents .abandon summary {padding-bottom:4px}
+.talents .abandon button {max-width:100%; margin-right:0}
+.talent-balance {display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; color:var(--muted)}
+.talent-balance span:first-child {font-size:1.35rem; font-weight:700; color:#ffe3a1}
+.trees,.tier-links {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-top:16px; text-align:center}
+.trees,.talents .tools {scroll-margin-top:14px}
+.trees a {
+  padding:12px 2px; color:var(--ink); text-decoration:none; font-weight:600;
+  border:1px solid var(--edge); border-radius:9px; background:var(--panel);
+}
+.trees img {display:block; width:44px; height:44px; object-fit:contain; image-rendering:pixelated; margin:0 auto 6px}
+.trees span {display:block; color:var(--muted); font-size:.8rem; font-weight:400}
+.trees a[aria-current],.trees a:hover {border-color:var(--accent); color:#ffda89; background:linear-gradient(#392b18,#211e18)}
+.trees a[aria-current] {box-shadow:inset 0 -3px var(--accent)}
+.tier-links {grid-template-columns:repeat(5,minmax(0,1fr)); margin:6px 0; border-bottom:1px solid var(--edge)}
+.tier-links a {padding:12px 0; font-size:.9rem}
+.talents .tools {margin:10px 0 4px}
+.talents h2 {color:#ffe3a1}
+.talents .pieces {align-items:stretch}
+.talents .piece {display:flex; flex-direction:column; background:var(--panel)}
+.talents .piece .row {font-size:.86rem; gap:6px; flex-wrap:wrap}
+.talents .piece small {color:var(--muted)}
+.talents .piece h3 {font-size:1.4rem; margin:10px 0 2px}
+.talents .piece p {margin:5px 0 0; line-height:1.45}
+.talents .piece p:first-of-type {color:var(--ink)}
+.talents .piece form {margin-top:auto}
+.talents [data-state="Available"] {border-color:#a38247; background:linear-gradient(125deg,#332919,var(--panel))}
+.talents [data-state="Available"] small {color:var(--accent)}
+.talents [data-state="Learned"] {border-color:#748357; background:linear-gradient(125deg,#242d1c,var(--panel))}
+.talents [data-state="Learned"] small {color:#cce3a7}
+@media(max-width:480px) {
+  .trees {gap:4px}
+  .trees a {font-size:.85rem}
+  .trees span {font-size:.74rem}
+  .talent-balance {gap:4px 10px; font-size:.9rem}
+  .talent-balance span:first-child {font-size:1.1rem}
+}
 .pack-alert {background:#30261a; border-color:#886039; color:#ffddb1; overflow-wrap:anywhere}
 .pack-alert div+div {margin-top:6px}
 .storage {font-variant-numeric:tabular-nums}

@@ -566,7 +566,7 @@ fn welcome(out: &mut String, g: &Game, path: &str) {
     if let Some(origin) = &g.origin {
         match origin.tutorial {
             1 | 2 => return guide(out, g, path, origin.tutorial),
-            0 | 3 if path == "/" => guide(out, g, path, origin.tutorial),
+            0 | 3 | 4 if path == "/" => guide(out, g, path, origin.tutorial),
             _ => {}
         }
     }
@@ -606,9 +606,22 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
                 }
             }
         }
-        _ => out.push_str(r#"<h2>Talents · Preview</h2>
-<p>Five starting talent points are separate from the points you earn in each <a href="/skills">skill</a>. Talents and combat templates are coming later.</p>
-<p>Skip the guide to continue on your own. You can already spend <a href="/character">attribute points</a> or <a href="/explore">explore</a>.</p>"#),
+        3 => {
+            advance = g.talents != talents::EMPTY;
+            if advance {
+                out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to preview combat templates.</p>"#);
+            } else {
+                out.push_str("<h2>Spend skill points</h2>");
+                if path == "/" {
+                    out.push_str(r#"<p>Open <a href="/talents">Talents</a> and learn a talent from any tree.</p>"#);
+                } else {
+                    out.push_str("<p>Learn a talent from any tree to continue.</p>");
+                }
+            }
+        }
+        _ => out.push_str(r#"<h2>Save a combat template · Preview</h2>
+<p>A template sets the order of your combat actions. You can review <a href="/talents">Talents</a> now. Saving templates is coming later.</p>
+<p>Automatic combat still uses Light Attack. Skip the guide to play on your own.</p>"#),
     }
     out.push_str(r#"<div class="guide-actions">"#);
     if advance {
@@ -1441,7 +1454,12 @@ fn character_progress(out: &mut String, g: &Game) {
     } else {
         out.push_str("<span>Maximum level reached</span></div>");
     }
-    out.push_str("</div>");
+    let earned = talents::earned(&crate::study::levels(g));
+    let used = talents::spent(&g.talents);
+    let available = earned.saturating_sub(used);
+    let _ = write!(out, r#"</div><a class="starter-link" href="/talents"><img alt="" src="/attack.webp">
+<span><small>Talents</small><strong>{} point{} available · {} used ›</strong></span></a>"#,
+        available, if available == 1 { "" } else { "s" }, used);
 }
 
 fn resource_preview(out: &mut String, g: &Game, time: u64) -> Outcome<()> {
@@ -1534,7 +1552,8 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     let f = &g.field;
     let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>"#, field::level(f.character_xp));
     character_progress(out, g);
-    out.push_str(r#"<p><a href="/character">Character attributes ›</a></p>"#);
+    out.push_str(r#"<p>All four trees share your 5 starting talent points. Each skill level gained adds one more. Learning talents leaves each skill’s own points untouched.</p>
+<p><a href="/character">Character attributes ›</a></p>"#);
     for index in 0..5 {
         let s = if index < 3 { f.skills[index as usize] } else { shop.skills[(index - 3) as usize] };
         let (icon, name) = skill(index);
@@ -1554,7 +1573,7 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     }
     if g.origin.is_some() {
         out.push_str("<h2>Processing &amp; crafting · Coming later</h2>
-<p>These skills start at level 1. Training and recipes for them are still to come. The 5 starting talent points are separate from skill points. Talents and combat templates are unavailable for now.</p>");
+<p>These skills start at level 1. Training and recipes for them are still to come.</p>");
         for (icon, name) in [
             ("boar_hide_boots", "Tanning"), ("spider_silk_belt", "Weaving"),
             ("sword", "Weaponsmithing"), ("copper_ingot", "Armorsmithing"),
@@ -1570,6 +1589,128 @@ fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, poin
     let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
 <p>{} XP · {} skill point{}{}</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64),
         if points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" });
+}
+
+const TREES: [(&str, &str, &str); 4] = [
+    ("/talents/melee", "Melee", "sword"),
+    ("/talents/ranged", "Ranged", "oak_shortbow"),
+    ("/talents/magic", "Magic", "oak_staff"),
+    ("/talents/survival", "Survival", "hp"),
+];
+
+pub fn talent_tree(path: &str) -> Option<usize> {
+    if path == "/talents" { Some(0) } else { TREES.iter().position(|t| t.0 == path) }
+}
+
+pub fn talent_path(index: u32) -> &'static str {
+    match talents::node(index) {
+        Some(n) if n.tree < 4 => TREES[n.tree as usize].0,
+        _ => "/talents",
+    }
+}
+
+fn talent_reset(out: &mut String, g: &Game, turns: u64, used: u32) {
+    let price = amount(talents::RESET_COST);
+    let _ = write!(out, r#"<details class="abandon"><summary>Reset all talents · {} turns</summary>"#, price);
+    if used == 0 {
+        out.push_str("<p>You have no talents to reset.</p>");
+    } else {
+        let _ = write!(out, "<p>This clears all four trees and removes the actions they unlocked. You get back all {} points.</p>", used);
+        if turns < talents::RESET_COST {
+            let missing = talents::RESET_COST - turns;
+            let _ = write!(out, "<p>You have {} turns. You need {} more turn{}.</p>",
+                amount(turns), amount(missing), if missing == 1 { "" } else { "s" });
+        } else if g.version < u32::MAX {
+            let _ = write!(out, r#"<form method="post" action="/play/respec">
+<input type="hidden" name="rev" value="{}"><button>Confirm reset · {} turns</button></form>"#, g.version, price);
+        }
+    }
+    out.push_str("</details>");
+}
+
+fn talent_card(out: &mut String, g: &Game, levels: &[u32; 15], available: u32,
+    index: u32, n: talents::Node, offered: bool) {
+    let learned = talents::has(&g.talents, index);
+    let ready = g.version < u32::MAX && offered;
+    let state = if learned { "Learned" } else if ready { "Available" } else { "Locked" };
+    let name = escape_html(n.name);
+    let _ = write!(out, r#"<article class="piece" id="talent-{}" data-state="{}">
+<div class="row"><small>{}</small><b>{} points</b></div><h3>{}</h3>"#,
+        index, state, state, n.cost, name);
+    if n.action.is_empty() {
+        let _ = write!(out, "<p>Passive preview · {}</p>", escape_html(n.passive));
+    } else {
+        let label = if learned { "Action unlocked" } else { "Unlocks action" };
+        let _ = write!(out, "<p>{} · {}</p>", label, name);
+    }
+    let _ = write!(out, "<p>{}</p>", escape_html(n.description));
+    if n.gate > 0 {
+        let level = levels[n.tree as usize];
+        let status = if level >= n.gate { "Met" } else { "Requires" };
+        let _ = write!(out, "<p>{} {} level {} · Current {}</p>", status, TREES[n.tree as usize].1, n.gate, level);
+    }
+    for parent in [n.first, n.second] {
+        if let Some(required) = talents::node(parent) {
+            let status = if talents::has(&g.talents, parent) { "Learned" } else { "Requires" };
+            let _ = write!(out, r##"<p>{} <a href="#talent-{}">{}</a></p>"##, status, parent, escape_html(required.name));
+        }
+    }
+    if ready {
+        gear_form(out, g.version, "/play/talent", "node", index, &format!("Learn {}", n.name));
+    } else if !learned && available < n.cost {
+        let missing = n.cost - available;
+        let _ = write!(out, r#"<p class="wear-alert">Need {} more point{}</p>"#, missing, if missing == 1 { "" } else { "s" });
+    }
+    out.push_str("</article>");
+}
+
+fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()> {
+    let levels = crate::study::levels(g);
+    let earned = talents::earned(&levels);
+    let (available, offers) = talents::offers(&g.talents, &levels).ok_or("INVALID_STATE")?;
+    let used = earned - available;
+    let _ = write!(out, r#"<section class="talents"><div class="panel profile">
+<div class="row"><h1>Talents</h1><a href="/skills">Skills ›</a></div>
+<small>Skill points · All trees</small><div class="talent-balance">
+<span>{} available</span><span>{} used</span><span>{} earned</span></div>
+<p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
+<p>Unlocked actions are saved. Automatic combat still uses Light Attack. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+        available, used, earned);
+    if g.version == u32::MAX {
+        out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
+    }
+    talent_reset(out, g, v.turns, used);
+    out.push_str("</div>");
+    if let Some(origin) = &g.origin {
+        if g.version < u32::MAX && matches!(origin.tutorial, 3 | 4) {
+            guide(out, g, TREES[tree].0, origin.tutorial);
+        }
+    }
+    out.push_str(r#"<div class="trees" id="trees" role="navigation" aria-label="Talent trees">"#);
+    for (i, &(path, name, icon)) in TREES.iter().enumerate() {
+        let current = if i == tree { " aria-current=\"page\"" } else { "" };
+        let _ = write!(out, r#"<a href="{}"{}><img alt="" src="/{}.webp">{}<span>{} learned</span></a>"#,
+            path, current, icon, name, g.talents[i].count_ones());
+    }
+    out.push_str(r#"</div><div class="tier-links">"#);
+    for tier in 1..=5 {
+        let _ = write!(out, r##"<a href="#tier-{}">Tier {}</a>"##, tier, tier);
+    }
+    out.push_str("</div>");
+    let mut tier = 0;
+    for index in 0..talents::COUNT {
+        let n = talents::node(index).ok_or("INVALID_STATE")?;
+        if n.tree as usize != tree { continue; }
+        if n.tier != tier {
+            if tier != 0 { out.push_str("</div>"); }
+            tier = n.tier;
+            let _ = write!(out, r##"<div class="row tools" id="tier-{}"><h2>{} · Tier {}</h2>
+<a href="#trees">All trees ↑</a></div><div class="pieces">"##, tier, TREES[tree].1, tier);
+        }
+        talent_card(out, g, &levels, available, index, n, offers[index as usize]);
+    }
+    out.push_str("</div></section>");
+    Ok(())
 }
 
 fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
@@ -2544,6 +2685,12 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Tutorial(14) => "Guide skipped".to_string(),
         Receipt::Tutorial(_) => return,
+        Receipt::Talent(index) => {
+            let Some(n) = talents::node(index) else { return };
+            format!("Learned {} · Spent {} points · No turns spent", escape_html(n.name), n.cost)
+        }
+        Receipt::Respec(points) => format!("Talents reset · {} points refunded · Spent {} turns",
+            points, amount(talents::RESET_COST)),
         Receipt::Starter(id) => format!(r#"Received {} · No turns spent · <a href="/equipment#gear-{}">View in Equipment</a>. Equip it to use it."#, gear_label(id), id),
         Receipt::Allocated(id, points) => {
             let rows = attribute_rows(&g.stats);
@@ -2630,7 +2777,9 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     // same bounded ages as submission. This copy is never written to disk.
     let local = saved.projected(time)?;
     let g = &local;
+    let tree = talent_tree(path);
     let title = match path {
+        _ if tree.is_some() => "Talents",
         "/weapons" => "Starter weapons",
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
@@ -2642,6 +2791,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => here(g),
     };
     let tab = match path {
+        _ if tree.is_some() => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
         "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
@@ -2691,7 +2841,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/room-log" => room_log(&mut out, g)?,
         "/journey" => journey(&mut out, g),
         "/encounter" => encounter(&mut out, g)?,
-        _ => return Err("NOT_FOUND"),
+        _ => talent_page(&mut out, g, &v, tree.ok_or("NOT_FOUND")?)?,
     }
     stats(&mut out, g, &v, path);
     out.push_str("</div>");
@@ -2714,6 +2864,12 @@ pub fn error(code: &str) -> String {
         "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
         "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
         "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,
+        "NODE_NOT_FOUND" => r#"Choose a talent from one of the four <a href="/talents">talent trees</a>."#,
+        "ALREADY_ALLOCATED" => r#"You already learned this talent. <a href="/talents">Review talents</a>."#,
+        "INSUFFICIENT_POINTS" => r#"You need more <a href="/talents">talent points</a>. Gain a skill level to earn another point."#,
+        "PREREQUISITE_NOT_MET" => r#"Learn the required <a href="/talents">talents</a> first."#,
+        "SKILL_GATE_NOT_MET" => r#"Raise your combat skill to the level shown in <a href="/talents">Talents</a>."#,
+        "NOTHING_TO_RESPEC" => r#"You have no <a href="/talents">talents</a> to reset."#,
         "STALE_FORM" => "This page is out of date. Check your latest save before trying again.",
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
@@ -2897,10 +3053,124 @@ mod tests {
             assert!(tutorial_forms(&gone, "/", &[14]).contains(r#"href="/weapons""#));
             let (armed, _) = equip.change(equip.version, Action::Equip(id), NOW).unwrap();
             assert!(tutorial_forms(&armed, "/equipment", &[3, 14]).contains("Weapon equipped"));
-            let (preview, _) = armed.change(armed.version, Action::Tutorial(3), NOW).unwrap();
-            assert!(tutorial_forms(&preview, "/", &[14]).contains("Talents · Preview"));
-            let (free, _) = preview.change(preview.version, Action::Tutorial(14), NOW).unwrap();
+            let (study, _) = armed.change(armed.version, Action::Tutorial(3), NOW).unwrap();
+            assert!(tutorial_forms(&study, "/", &[14]).contains(r#"href="/talents""#));
+            assert!(tutorial_forms(&study, "/talents", &[14]).contains("Learn a talent"));
+            let (free, _) = study.change(study.version, Action::Tutorial(14), NOW).unwrap();
             assert!(!tutorial_forms(&free, "/", &[]).contains("First steps"));
+            let (learned, _) = study.change(study.version, Action::Talent(style * 18), NOW).unwrap();
+            let tree = super::TREES[style as usize].0;
+            assert!(tutorial_forms(&learned, tree, &[4, 14]).contains("<button>Continue</button>"));
+            assert!(tutorial_forms(&learned, "/", &[4, 14]).contains("Talent learned"));
+            let (preview, _) = learned.change(learned.version, Action::Tutorial(4), NOW).unwrap();
+            assert!(tutorial_forms(&preview, "/", &[14]).contains("Save a combat template · Preview"));
+            let (reset, _) = preview.change(preview.version, Action::Respec, NOW).unwrap();
+            let empty = tutorial_forms(&reset, "/talents", &[14]);
+            assert!(empty.contains("Save a combat template · Preview") && empty.contains("0 used"));
+            let (free, _) = reset.change(reset.version, Action::Tutorial(14), NOW).unwrap();
+            assert!(!tutorial_forms(&free, "/talents", &[]).contains("First steps"));
+        }
+    }
+
+    #[test]
+    fn legacy_trees_show_only_their_own_nodes_and_first_choices() {
+        let g = legacy();
+        for path in ["/skills", "/character"] {
+            let page = tutorial_forms(&g, path, &[]);
+            assert!(page.contains(r#"href="/talents""#) && page.contains("5 points available · 0 used"));
+        }
+        let mut total = 0;
+        for (tree, &(path, name, _)) in super::TREES.iter().enumerate() {
+            let page = tutorial_forms(&g, path, &[]);
+            assert!(page.contains(format!(r#"href="{}" aria-current="page""#, path).as_str()));
+            assert!(page.contains(r#"href="/skills" aria-current="page""#));
+            assert!(!page.contains("First steps") && !page.contains("name=\"player\""));
+            assert!(page.contains("Reset all talents · 50,000 turns") && !page.contains("/play/respec"));
+            assert!(page.contains("Automatic combat still uses Light Attack") && page.contains("bonuses are inactive"));
+            assert_eq!(page.matches(format!("<h2>{} · Tier ", name).as_str()).count(), 5);
+            assert_eq!(page.matches(r#"action="/play/talent""#).count(), if tree == 3 { 3 } else { 4 });
+            for i in 0..talents::COUNT {
+                let n = talents::node(i).unwrap();
+                let card = format!(r#"id="talent-{}""#, i);
+                assert_eq!(page.contains(card.as_str()), n.tree as usize == tree);
+                if n.tree as usize != tree { continue; }
+                total += 1;
+                assert!(page.contains(super::escape_html(n.description).as_str()));
+                let state = if n.tier == 1 { "Available" } else { "Locked" };
+                assert!(page.contains(format!(r#"{} data-state="{}""#, card, state).as_str()));
+                let buy = format!(r#"name="rev" value="7"><input type="hidden" name="node" value="{}">"#, i);
+                assert_eq!(page.contains(buy.as_str()), n.tier == 1);
+            }
+        }
+        assert_eq!(total, 68);
+        assert!(matches!(render(&g, "/talents/other", NOW, None), Err("NOT_FOUND")));
+        let (next, receipt) = g.change(7, Action::Talent(2), NOW).unwrap();
+        let page = render(&next, "/talents", NOW, Some(receipt)).unwrap();
+        assert!(page.contains("Learned Iron Skin · Spent 5 points · No turns spent"));
+        assert!(page.contains("Passive preview · +5% defence") && page.contains("Need 5 more points"));
+        assert!(!page.contains("/play/talent") && !page.contains("/play/tutorial"));
+    }
+
+    #[test]
+    fn named_talent_forms_follow_the_save_and_current_turn_bank() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let page = crate::characters::scoped(render(&g, "/talents", NOW, None).unwrap(), Some("Rowan_01"));
+        assert!(page.contains(r#"href="/c/Rowan_01/talents/ranged""#));
+        assert!(page.contains(r#"action="/c/Rowan_01/play/talent">
+<input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="1"><input type="hidden" name="node" value="0">
+<button>Learn Power Strike</button>"#));
+        let (mut next, receipt) = g.change(g.version, Action::Talent(0), NOW).unwrap();
+        let page = render(&next, "/talents/melee", NOW, Some(receipt)).unwrap();
+        assert!(page.contains(r#"id="talent-0" data-state="Learned""#) && page.contains("Action unlocked · Power Strike"));
+        assert!(page.contains("0 available") && page.contains("5 used") && page.contains("5 earned"));
+        assert!(page.contains(r#"<details class="abandon"><summary>Reset all talents · 50,000 turns</summary>"#));
+        assert!(page.contains("Confirm reset · 50,000 turns") && !page.contains("/play/talent"));
+        assert!(matches!(next.change(g.version, Action::Respec, NOW), Err("STALE_FORM")));
+        assert!(matches!(next.change(g.version, Action::Talent(1), NOW), Err("STALE_FORM")));
+        next.hero.turns = 49_999;
+        let short = render(&next, "/talents", NOW, None).unwrap();
+        assert!(short.contains("49,999 turns. You need 1 more turn.") && !short.contains("/play/respec"));
+        let exact = render(&next, "/talents", NOW + 1000, None).unwrap();
+        let scoped = crate::characters::scoped(exact, Some("Rowan_01"));
+        assert!(scoped.contains(r#"action="/c/Rowan_01/play/respec">
+<input type="hidden" name="player" value="Rowan_01"><input type="hidden" name="rev" value="2"><button>Confirm reset · 50,000 turns</button>"#));
+        let (reset, receipt) = next.change(next.version, Action::Respec, NOW + 1000).unwrap();
+        let after = render(&reset, "/talents", NOW + 1000, Some(receipt)).unwrap();
+        assert!(after.contains("Talents reset · 5 points refunded · Spent 50,000 turns"));
+        assert!(after.contains("5 available") && after.contains("Learn Power Strike"));
+        assert!(!after.contains("Action unlocked") && !after.contains("/play/respec"));
+        next.version = u32::MAX;
+        next.hero.turns = 50_000;
+        next.field.skills[0].xp = progression::threshold(6);
+        let limited = render(&next, "/talents", NOW, None).unwrap();
+        assert!(limited.contains("limit for changes") && limited.contains("5 available"));
+        assert!(!limited.contains("/play/") && !limited.contains(r#"data-state="Available""#));
+    }
+
+    #[test]
+    fn talents_distinguish_level_gates_and_both_parents_from_cost() {
+        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        g.field.skills[0].xp = progression::threshold(51);
+        let (mut next, _) = g.change(g.version, Action::Talent(0), NOW).unwrap();
+        let melee = render(&next, "/talents", NOW, None).unwrap();
+        assert!(melee.contains("50 available") && melee.contains("Requires Melee level 15 · Current 1"));
+        assert!(melee.contains(r##"Learned <a href="#talent-0">Power Strike</a>"##) && !melee.contains("Learn Cleave"));
+        next.hero.melee = 15;
+        next.hunt.as_mut().unwrap().melee.xp = progression::threshold(15);
+        let raised = render(&next, "/talents", NOW, None).unwrap();
+        assert!(raised.contains("64 available") && raised.contains("Learn Cleave") && !raised.contains("Learn Battle Cry"));
+        for index in [56, 57, 54] {
+            next = next.change(next.version, Action::Talent(index), NOW).unwrap().0;
+        }
+        let one = render(&next, "/talents/survival", NOW, None).unwrap();
+        assert!(one.contains(r##"Learned <a href="#talent-57">Taunt</a>"##));
+        assert!(one.contains(r##"Requires <a href="#talent-59">Resourceful</a>"##));
+        assert!(!one.contains("Learn Fortify") && !one.contains("Requires Survival level"));
+        let (both, _) = next.change(next.version, Action::Talent(59), NOW).unwrap();
+        assert!(render(&both, "/talents/survival", NOW, None).unwrap().contains("Learn Fortify"));
+        for code in ["NODE_NOT_FOUND", "ALREADY_ALLOCATED", "INSUFFICIENT_POINTS",
+                     "PREREQUISITE_NOT_MET", "SKILL_GATE_NOT_MET", "NOTHING_TO_RESPEC"] {
+            assert!(super::error(code).contains(r#"href="/talents""#));
         }
     }
 

@@ -1,0 +1,18 @@
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use ltb
+from std.Bool use Bool, cond
+
+-- Every skill starts at level one. The five starting points are shared.
+abbrev pub credit : ℕ → ℕ
+credit level = level - 1
+
+-- First refusal in allocatePoints. Each absent prerequisite counts as met.
+abbrev pub purchase : ℕ → Bool → ℕ → ℕ → Bool → Bool → ℕ → ℕ → ℕ
+purchase index owned available cost first second level gate =
+    let skill = cond (ltb level gate) 5 0 in
+    let parents = cond first (cond second skill 4) 4 in
+    let budget = cond (ltb available cost) 3 parents in
+    cond (ltb index 68) (cond owned 2 budget) 1
+
+abbrev pub respec : Bool → ℕ → ℕ
+respec empty turns = cond empty 1 (cond (ltb turns 50000) 2 0)

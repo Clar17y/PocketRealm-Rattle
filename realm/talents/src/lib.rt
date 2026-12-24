@@ -1,0 +1,174 @@
+//! Shared skill points and permanent allocations. The caller supplies level
+//! one for missing skills and commits a successful reset with its turn debit.
+mod data;
+pub use data::{COUNT, Node, base, node};
+
+#[cfg(test)]
+mod tests;
+
+/// Melee, Ranged, Magic and Survival start at indices 0, 18, 36 and 54.
+pub type Book = [u32; 4];
+pub const EMPTY: Book = [0; 4];
+pub const RESET_COST: u64 = 50_000;
+
+#[total]
+fn credit(level: u32) -> u32
+    requires valid { (1 ≤ level) × (level ≤ 100) }
+    ensures exact { result ≡ specs.credit level }
+    ensures baseline { result + 1 ≡ level }
+    ensures bound { result ≤ 99 }
+{
+    level - 1
+}
+
+/// The three combat skills come first. Zero signals a malformed level.
+#[total]
+pub fn earned(levels: &[u32; 15]) -> u32
+    ensures bound { result ≤ 1490 }
+{
+    let mut total = 5u32;
+    for i in 0..15 {
+        let level = levels[i];
+        if level == 0 || level > 100 { return 0; }
+        total = total.saturating_add(credit(level));
+    }
+    if total > 1490 { 0 } else { total }
+}
+
+#[total]
+pub fn has(book: &Book, index: u32) -> bool
+    ensures outside { 68 ≤ index → result ≡ false }
+{
+    if index >= COUNT { return false; }
+    book[(index / 18) as usize] & (1u32 << (index % 18)) != 0
+}
+
+#[total]
+pub fn spent(book: &Book) -> u32 {
+    let mut total = 0u32;
+    for index in 0..COUNT {
+        if has(book, index) {
+            if let Some(n) = node(index) { total = total.saturating_add(n.cost); }
+        }
+    }
+    total
+}
+
+#[total]
+fn refusal(
+    index: u32, owned: bool, available: u32, cost: u32,
+    first: bool, second: bool, level: u32, gate: u32,
+) -> u32
+    ensures priority { result ≡ specs.purchase index owned available cost first second level gate }
+    ensures bound { result ≤ 5 }
+    ensures allowed {
+        result ≡ 0 ↔ ((index < 68) × (owned ≡ false) × (cost ≤ available)
+            × (first ≡ true) × (second ≡ true) × (gate ≤ level))
+    }
+    ensures short {
+        (index < 68) × (owned ≡ false) × (available < cost) → result ≡ 3
+    }
+{
+    if index >= COUNT { 1 }
+    else if owned { 2 }
+    else if available < cost { 3 }
+    else if !first || !second { 4 }
+    else if level < gate { 5 }
+    else { 0 }
+}
+
+// Return the refusal code and price. Replay stored nodes against the balance
+// before each debit. Only a new request can be a duplicate.
+#[total]
+fn check(
+    book: &Book, levels: &[u32; 15], index: u32, owned: bool, available: u32,
+) -> (u32, u32)
+    ensures approved { result.0 ≡ 0 → (index < 68) × (result.1 ≤ available) }
+{
+    let (cost, first, second, level, gate) = match node(index) {
+        Some(n) => {
+            let level = if n.tree < 3 { levels[n.tree as usize] } else { 1 };
+            (n.cost, n.first == COUNT || has(book, n.first),
+                n.second == COUNT || has(book, n.second), level, n.gate)
+        }
+        None => {
+            if index < COUNT { return (6, 0); }
+            (0, false, false, 0, 0)
+        }
+    };
+    (refusal(index, owned, available, cost, first, second, level, gate), cost)
+}
+
+#[total]
+fn balance(book: &Book, levels: &[u32; 15]) -> Option<u32> {
+    if (book[0] | book[1] | book[2]) >= (1u32 << 18) || book[3] >= (1u32 << 14) {
+        return None;
+    }
+    let mut left = earned(levels);
+    if left == 0 { return None; }
+    for index in 0..COUNT {
+        if has(book, index) {
+            let (code, cost) = check(book, levels, index, false, left);
+            if code != 0 { return None; }
+            left -= cost;
+        }
+    }
+    Some(left)
+}
+
+#[total]
+pub fn validate(book: &Book, levels: &[u32; 15]) -> bool {
+    balance(book, levels).is_some()
+}
+
+/// A screen can test every choice against the same validated balance.
+/// Submissions still validate again against the latest character.
+#[total]
+pub fn offers(book: &Book, levels: &[u32; 15]) -> Option<(u32, [bool;68])> {
+    let left = balance(book, levels)?;
+    let mut choices = [false;68];
+    for index in 0..COUNT {
+        choices[index as usize] = check(book, levels, index, has(book, index), left).0 == 0;
+    }
+    Some((left, choices))
+}
+
+#[total]
+pub fn buy(book: &Book, levels: &[u32; 15], index: u32) -> Result<Book, &'static str> {
+    let left = balance(book, levels).ok_or("INVALID_STATE")?;
+    let (code, _) = check(book, levels, index, has(book, index), left);
+    match code {
+        0 => {}
+        1 => return Err("NODE_NOT_FOUND"),
+        2 => return Err("ALREADY_ALLOCATED"),
+        3 => return Err("INSUFFICIENT_POINTS"),
+        4 => return Err("PREREQUISITE_NOT_MET"),
+        5 => return Err("SKILL_GATE_NOT_MET"),
+        _ => return Err("INVALID_STATE"),
+    }
+    let mut next = *book;
+    next[(index / 18) as usize] |= 1u32 << (index % 18);
+    Ok(next)
+}
+
+#[total]
+fn respec(empty: bool, turns: u64) -> u32
+    ensures priority { result ≡ specs.respec empty turns }
+    ensures allowed { result ≡ 0 ↔ ((empty ≡ false) × (50000 ≤ turns)) }
+    ensures exact { (empty ≡ false) × (turns ≡ 50000) → result ≡ 0 }
+    ensures short { (empty ≡ false) × (turns ≡ 49999) → result ≡ 2 }
+{
+    if empty { 1 } else if turns < RESET_COST { 2 } else { 0 }
+}
+
+/// Check structural integrity even on reset. The caller validates the actual
+/// levels on load, since this operation only receives the book and turn bank.
+#[total]
+pub fn reset(book: &Book, available_turns: u64) -> Result<Book, &'static str> {
+    if !validate(book, &[100; 15]) { return Err("INVALID_STATE"); }
+    match respec(*book == EMPTY, available_turns) {
+        0 => Ok(EMPTY),
+        1 => Err("NOTHING_TO_RESPEC"),
+        _ => Err("INSUFFICIENT_TURNS"),
+    }
+}

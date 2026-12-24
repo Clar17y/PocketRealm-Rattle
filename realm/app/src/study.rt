@@ -1,0 +1,77 @@
+//! The skill point service derives one balance from current levels.
+//! A reset clears the choices and charges the same projected turn bank
+//! as other activities. Individual skills and attributes are untouched.
+use crate::state::{Game, Outcome, Receipt};
+
+pub fn levels(g: &Game) -> [u32;15] {
+    let gathering = &g.field.skills;
+    let (refining, alchemy) = match &g.shop {
+        Some(shop) => (field::level(shop.skills[0].xp), field::level(shop.skills[1].xp)),
+        None => (1, 1),
+    };
+    // Combat, mining, foraging, woodcutting and the nine workshop skills.
+    // Seven of the workshop skills still start and stay at level one.
+    [g.hero.melee, g.hero.ranged, g.hero.magic, field::level(gathering[0].xp),
+        field::level(gathering[2].xp), field::level(gathering[1].xp),
+        refining, 1, 1, 1, 1, 1, 1, alchemy, 1]
+}
+
+pub fn record(g: &Game) -> bool {
+    // Keep the step-four marker even if the player has since reset.
+    g.talents != talents::EMPTY || g.origin.as_ref().is_some_and(|o| o.tutorial == 4)
+}
+
+pub fn reset(g: &mut Game, turns: u64, time: u64) -> Outcome<Receipt> {
+    let empty = talents::reset(&g.talents, turns)?;
+    let paid = camp::charge(&g.hero, time, talents::RESET_COST as u32)?;
+    let refund = talents::spent(&g.talents);
+    g.talents = empty;
+    g.hero = paid.player;
+    Ok(Receipt::Respec(refund))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Action;
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn starts_at_five_and_earns_across_skills() {
+        let g = Game::create(NOW, "Birch").unwrap();
+        assert_eq!(levels(&g), [1;15]);
+        let (mut learned, _) = g.change(1, Action::Talent(36), NOW).unwrap();
+        learned.field.skills[0].xp = progression::threshold(2);
+        learned.field.skills[1].xp = progression::threshold(4);
+        learned.field.skills[2].xp = progression::threshold(3);
+        let shop = learned.shop.as_mut().unwrap();
+        shop.skills[0].xp = progression::threshold(5);
+        shop.skills[1].xp = progression::threshold(6);
+        assert_eq!(levels(&learned), [1,1,1,2,3,4,5,1,1,1,1,1,1,6,1]);
+        assert_eq!(talents::earned(&levels(&learned)), 20);
+        assert_eq!(talents::spent(&learned.talents), 5);
+        assert_eq!(learned.field.attributes, 5);
+        assert_eq!(learned.hero.turns, 86_400);
+        assert!(matches!(learned.change(2, Action::Talent(36), NOW), Err("ALREADY_ALLOCATED")));
+        assert!(matches!(learned.change(2, Action::Talent(68), NOW), Err("NODE_NOT_FOUND")));
+    }
+
+    #[test]
+    fn tutorial_remembers_reset_across_restart() {
+        let mut g = Game::create(NOW, "Fennel").unwrap();
+        g.version = 4;
+        g.origin.as_mut().unwrap().tutorial = 3;
+        assert!(matches!(g.change(4, Action::Tutorial(4), NOW), Err("INVALID_STEP")));
+        let (p, _) = g.change(4, Action::Talent(18), NOW).unwrap();
+        let (q, _) = p.change(5, Action::Tutorial(4), NOW).unwrap();
+        let (reset, _) = q.change(6, Action::Respec, NOW).unwrap();
+        assert_eq!(reset.hero.turns, 14_800);
+        let bytes = reset.encode();
+        assert!(bytes.starts_with(b"PR15 0 0 0 0 PR14 Fennel "));
+        let after = Game::decode(&bytes, NOW).unwrap();
+        assert!(matches!(after.change(7, Action::Respec, NOW), Err("NOTHING_TO_RESPEC")));
+        let (free, _) = after.change(7, Action::Tutorial(14), NOW).unwrap();
+        assert!(free.encode().starts_with(b"PR14 Fennel "));
+        assert!(Game::decode(&free.encode(), NOW).is_ok());
+    }
+}
