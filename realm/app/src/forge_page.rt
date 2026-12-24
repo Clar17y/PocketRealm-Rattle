@@ -211,8 +211,15 @@ pub fn receipt(row: ResultRow, v: &View) -> String {
         // copy can leave only one in the stack, without an equipment ID.
         out.push_str(r#"<br>Your original item is still in <a href="/forge#targets">the same stack</a>."#);
     } else if let Some(after) = row.after {
-        let _ = write!(out, r#"<br>Result · <a href="/equipment#gear-{}">{}</a> · <a href="/forge/{}">Choose again</a>"#,
-            after.id, page::piece_label(after), after.id);
+        if row.status == 2 {
+            // Equipment can group this copy under a different number.
+            // The Forge still resolves the original selection directly.
+            let _ = write!(out, r#"<br>Result · <a href="/forge/{}">{}</a>"#,
+                after.id, page::piece_label(after));
+        } else {
+            let _ = write!(out, r#"<br>Result · <a href="/equipment#gear-{}">{}</a> · <a href="/forge/{}">Choose again</a>"#,
+                after.id, page::piece_label(after), after.id);
+        }
         page::roll_stats(&mut out, after);
     }
     out
