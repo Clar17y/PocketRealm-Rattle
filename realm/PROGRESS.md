@@ -8,7 +8,7 @@
 
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
-There are playable features in **19 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+There are playable features in **20 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
@@ -23,6 +23,7 @@ There are playable features in **19 of the 27 areas** in the [original screen sw
 | `achievements` | Track progress, uncover lore, claim attribute points, legendary family gear and the discovery turn award, and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) · [Family gear](gifts/results/REPORT.md) |
 | `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. | [Private accounts](friends/results/REPORT.md) |
 | `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
+| `leaderboard` | Compare levels, experience, skills and kills with the players of a local group or only with friends. | [Ranks and visibility](standings/results/REPORT.md) |
 | `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent scrolls, Forge scrolls or two titles. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
 | `forge` | Review a sacrifice, upgrade rarity or replace bonuses and use the surviving piece. | [Upgrades and rerolls](forge/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
@@ -38,7 +39,7 @@ There are playable features in **19 of the 27 areas** in the [original screen sw
 |---|---|
 | `vex` | The Vex exchange. |
 | `worldEvents`, `arena`, `casino` | Shared events and bosses, player battles and timed casino rounds. |
-| `guild`, `leaderboard` | Guilds and expeditions, and competitive rankings. |
+| `guild` | Guilds and expeditions. |
 | `settings`, `admin` | Account controls and administration. |
 
 ## Work beyond the screen list

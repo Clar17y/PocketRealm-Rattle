@@ -13,11 +13,11 @@ const DENIED: &str = "SIGN_IN_REQUIRED";
 pub struct Party {
     group: Circle,
     sessions: Sessions,
-    levels: Vec<u32>,
     mailbox: crate::post_store::Mailbox,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
+    standings: Vec<crate::rankings::Summary>,
 }
 
 // Only server-generated tags are rewritten. All player text has already
@@ -28,9 +28,9 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32) -> 
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, name, name);
+        prefix, prefix, badge, prefix, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -67,10 +67,14 @@ fn denied(stream: &mut TcpStream) {
 
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
-        let (group, levels) = Circle::open(store, directory, names, now)?;
+        let group = Circle::open(store, directory, names, now)?;
         let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
         let sessions = Sessions::new(group.members.len())?;
-        Ok(Party { group, sessions, levels, mailbox, admitted })
+        let mut standings = Vec::with_capacity(admitted.len());
+        for bytes in &admitted {
+            standings.push(crate::rankings::Summary::from_game(&state::Game::decode(bytes, now)?));
+        }
+        Ok(Party { group, sessions, mailbox, admitted, standings })
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -111,12 +115,22 @@ impl Party {
                 notice = receipt;
             }
         } else if path != "/friends" { return Err("NOT_FOUND"); }
-        let html = friend_page::render(&self.group, actor, &self.levels, &self.sessions.online(now), result, notice)?;
+        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
+        let html = friend_page::render(&self.group, actor, &levels, &self.sessions.online(now), result, notice)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
+        if path == "/leaderboard" || path.starts_with("/leaderboard/") {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            // A send can be between its mailbox decision and member
+            // debit. Never mix that state with cached scores and unread counts.
+            if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
+                return Err("SAVE_CONFLICT");
+            }
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, path);
+        }
         if path == "/friends" || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
         }
@@ -134,8 +148,10 @@ impl Party {
         } else {
             Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
         };
-        if g.version != before { self.admitted[slot] = g.encode(); }
-        self.levels[slot] = field::level(g.field.character_xp);
+        if g.version != before {
+            self.admitted[slot] = g.encode();
+            self.standings[slot] = crate::rankings::Summary::from_game(&g);
+        }
         Ok(response)
     }
 

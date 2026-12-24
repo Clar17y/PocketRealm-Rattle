@@ -118,6 +118,22 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
     true
 }
 
+fn total(row: &hunt::Entry) -> u64 {
+    row.kills.iter().map(|&n| n as u64).sum()
+}
+
+// Direct defeats create a bestiary record, lost ambushes alone do not.
+// Each map retains the latest direct fight even after other actions.
+pub fn bestiary(g: &Game) -> Option<u64> {
+    let mut kills = 0;
+    for i in 0..roster::MOB_COUNT as usize {
+        if let Some(row) = entry(g, i) { kills += total(row); }
+    }
+    if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
+        Some(kills)
+    } else { None }
+}
+
 pub fn project(g: &Game, c: &Counters) -> badges::Values {
     let mut v = [0; badges::METRICS];
     for key in STORED { v[key] = c.values[key]; }
@@ -133,7 +149,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     for (id, &mask) in c.seen.iter().enumerate() {
         let Some(row) = entry(g, id) else { continue };
         if mask == PREFIXES { v[BESTIARY] += 1; }
-        let kills = row.kills.iter().map(|&n| n as u64).sum::<u64>();
+        let kills = total(row);
         if kills == 0 { continue; }
         v[KILLS] += kills;
         v[UNIQUE] += 1;

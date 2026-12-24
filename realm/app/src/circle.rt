@@ -113,7 +113,7 @@ impl Circle {
         Ok((Self { members, rows, revision, created, updated }, pending == 1))
     }
 
-    pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<(Self, Vec<u32>)> {
+    pub fn open(store: &Store, path: &str, names: &[String], now: u64) -> Outcome<Self> {
         let dir = fs::symlink_metadata(path).map_err(|_| "PRIVATE_DIRECTORY")?;
         if !dir.is_dir() || dir.mode() & 0o077 != 0 { return Err("PRIVATE_DIRECTORY"); }
         let (circle, preparing) = match store.read()? {
@@ -140,12 +140,9 @@ impl Circle {
         let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
         if present.iter().any(|key| !keys.contains(key)) { return Err("ROSTER_MISMATCH"); }
         let mut missing = Vec::new();
-        let mut levels = Vec::new();
         for (name, key) in circle.members.iter().zip(keys.iter()) {
             if preparing {
-                let player = Game::create(circle.created, name)?;
-                levels.push(field::level(player.field.character_xp));
-                let start = player.encode();
+                let start = Game::create(circle.created, name)?.encode();
                 match store.read_character(key)? {
                     Some(bytes) if bytes == start => {}
                     Some(_) => return Err("ROSTER_MISMATCH"),
@@ -154,7 +151,6 @@ impl Circle {
             } else {
                 let (g, _) = characters::open_as(store, key, name, now)?;
                 circle.check_birth(&g)?;
-                levels.push(field::level(g.field.character_xp));
             }
         }
         if preparing {
@@ -163,7 +159,7 @@ impl Circle {
             }
             if !store.commit(Some(&circle.encode(true)), &circle.encode(false))? { return Err("SAVE_CONFLICT"); }
         }
-        Ok((circle, levels))
+        Ok(circle)
     }
 
     pub fn check_birth(&self, game: &Game) -> Outcome<()> {

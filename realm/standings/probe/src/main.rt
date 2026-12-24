@@ -1,0 +1,79 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use standings::{Board, Score, rank, score};
+use std::io::{self, BufWriter, Write};
+
+enum Reply {
+    Score(u64),
+    Rank(Board),
+}
+
+fn word(raw: &str) -> Result<u32, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn wide(raw: &str) -> Result<u64, &'static str> {
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn flag(raw: &str) -> Result<bool, &'static str> {
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn command(line: &str) -> Result<Reply, &'static str> {
+    let (verb, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
+    let fields: Vec<_> = text.split('\t').collect();
+    if fields.iter().any(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit())) {
+        return Err("INVALID_FORM");
+    }
+    match (verb, fields.as_slice()) {
+        ("SCORE", [metric, level, xp, kills, rest @ ..]) if rest.len() == 15 => {
+            let mut skills = [0u32; 15];
+            for (slot, field) in skills.iter_mut().zip(rest) {
+                *slot = word(field)?;
+            }
+            Ok(Reply::Score(score(word(metric)?, word(level)?, word(xp)?, &skills, wide(kills)?)))
+        }
+        ("RANK", [players, actor, friends, around, count, rest @ ..]) => {
+            let n = word(count)?;
+            if n > 64 || rest.len() != 5 * n as usize { return Err("INVALID_RANKING"); }
+            let mut scores = Vec::new();
+            for item in rest.chunks_exact(5) {
+                scores.push(Score {
+                    id: word(item[0])?, score: wide(item[1])?, friend: flag(item[2])?,
+                    blocked: flag(item[3])?, recorded: flag(item[4])?,
+                });
+            }
+            Ok(Reply::Rank(rank(word(players)?, word(actor)?, flag(friends)?, flag(around)?, &scores)?))
+        }
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(Reply::Score(value)) => writeln!(out, "{}", value)?,
+            Ok(Reply::Rank(board)) => {
+                let (place, value) = match board.mine {
+                    Some(row) => (row.rank, row.score),
+                    None => (0, 0),
+                };
+                write!(out, "OK\t{}\t{}\t{}\t{}", board.count, place, value, board.rows.len())?;
+                for row in &board.rows {
+                    write!(out, "\t{}\t{}\t{}", row.rank, row.id, row.score)?;
+                }
+                writeln!(out)?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

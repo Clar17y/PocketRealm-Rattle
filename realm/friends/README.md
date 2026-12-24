@@ -36,7 +36,7 @@ Stop the game before copying or backing up the whole directory. Keep the roster 
 ./play --party "$HOME/.local/share/pocketrealm-friends"
 ```
 
-Everyone needs a fresh invitation after a restart. The original [solo launch](../README.md#build-and-launch) continues to work separately. The shared actions are requests, friendships, blocks and [letters](../mail/README.md). Battles, items and resources remain personal.
+Everyone needs a fresh invitation after a restart. The original [solo launch](../README.md#build-and-launch) continues to work separately. The shared actions are requests, friendships, blocks and [letters](../mail/README.md). [Rankings](../standings/README.md) compare the players in the group. Battles, items and resources remain personal.
 
 ## Reproduce the study
 

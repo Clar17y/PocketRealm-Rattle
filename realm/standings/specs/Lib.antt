@@ -1,0 +1,33 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (level ∷ rest) = level + total rest
+
+abbrev pub individual : List ℕ → ℕ → ℕ
+individual skills metric = get_or (get_elem? skills (metric - 3)) 0
+
+abbrev pub visible : ℕ → ℕ → Bool → Bool → Bool → Bool → Bool
+visible actor id recorded blocked friendsOnly friend =
+    cond recorded (cond blocked false
+        (cond friendsOnly (cond (eqb actor id) true friend) true)) false
+
+-- Only the ID and exact score survive filtering.
+abbrev pub Entry : Type 0
+Entry = ℕ × ℕ
+
+abbrev pub ahead : Entry → Entry → Bool
+ahead a b = cond (eqb a.1 b.1) (ltb b.0 a.0) (ltb b.1 a.1)
+
+abbrev pub better : List Entry → Entry → ℕ
+better [] _ = 0
+better (a ∷ rest) b = cond (ahead a b) 1 0 + better rest b
+
+-- Natural subtraction clamps at zero. Rank zero denotes an absent viewer.
+abbrev pub skip : ℕ → ℕ → Bool → ℕ
+skip count mine around = cond around (min (mine - 13) (count - 25)) 0

@@ -316,6 +316,25 @@ WORLD_CONTROLS = {
         "late-delivery": ("active", "issued_at <= at", "issued_at < at", "exact"),
         "undated-delivery": ("active", "issued_at != 0 && ", "", "exact"),
     }),
+    "standings": (("ahead", "a.1 > b.1", "b.1 < a.1"), {
+        "ignore-skill-level": ("total", "(*level as u64) + total(rest)", "total(rest)", "exact"),
+        "rank-xp-as-level": ("score", "return xp as u64", "return level as u64", "returns-then-metric-eq1-clause-experience"),
+        "zero-skill-boards": ("score", "return skill_score(metric, skills)", "return 0",
+                              "returns-then-metric-le16-clause-all returns-then-metric-le16-clause-individual"),
+        "count-every-kill-twice": ("score", "{ kills }", "{ kills.saturating_add(kills) }", "bestiary"),
+        "exclude-roster-64": ("roster", "players <= 64", "players < 64", "exact"),
+        "unlisted-viewer": ("roster", "actor > 0 && ", "", "exact"),
+        "admit-missing-id": ("admissible", "row.id > 0 && ", "", "member"),
+        "show-hidden-score": ("visible", " && !row.blocked", "", "exact private_row"),
+        "rank-no-bestiary": ("visible", "row.recorded && ", "", "exact private_row"),
+        "include-strangers": ("visible", "|| row.friend)", "|| !row.friend)", "exact narrow"),
+        "reverse-member-tie": ("ahead", "a.0 > b.0", "a.0 < b.0", "exact ties"),
+        "rank-lowest-first": ("ahead", "a.1 > b.1", "a.1 < b.1", "exact"),
+        "shared-first": ("position", "place + 1", "place", "exact"),
+        "hide-twenty-fifth": ("window", "return (0, 25)", "return (0, 24)", "returns-then-mine-le13-clause-width"),
+        "shift-window-back": ("window", "mine - 13", "mine - 14", "start"),
+        "off-by-one-viewer": ("window", "mine <= 13", "mine <= 14", "returns-then-mine-le14-clause-start"),
+    }),
     "tokens": (("gate", "balance < cost", "cost > balance"), {
         "sell-unavailable-scroll": ("available", "id == TALENT", "id <= TALENT", "subset"),
         "reject-exact-debit": ("gate", "balance < cost", "balance <= cost", "priority"),
@@ -585,6 +604,8 @@ def check_world():
                 return goals, ["returns-clause-preserve"]
             if name in ("cap-rewarded-luck", "miss-lifetime-cap", "miss-weekly-cap", "sell-duplicate-buff"):
                 return goals, goals[1:]
+            if name == "zero-skill-boards":
+                return goals, goals[:1]
             if name == "award-incomplete":
                 return goals, ["returns-clause-payable"]
             if name == "reuse-replacement":
@@ -595,7 +616,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
+            no_example = {"count-every-kill-twice", "exclude-roster-64", "ignore-skill-level", "rank-xp-as-level",
+                          "shared-first", "unlisted-viewer", "refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
                           "short-elite-hp", "extra-elite-grant",
                           "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
