@@ -741,13 +741,15 @@ fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: boo
 }
 
 fn current_attack(g: &Game, room: bool) -> Attack {
-    let mut form = discipline::form(g);
-    let mask = crate::gear::mask(g);
+    display_attack(g, discipline::form(g), crate::gear::mask(g), &rack::worn(g), room)
+}
+
+fn display_attack(g: &Game, mut form: styles::Form, mask: u32, worn: &[u32;12], room: bool) -> Attack {
     // Pre-claim saves use PLAIN for combat, but still show the slotted mace.
     if g.practice.is_none() && mask & 8 == 0 && g.gear.as_ref().is_some_and(|q| q.slots[3] != 0) {
         form.broken = 4;
     }
-    attack(g.hero.melee, form, mask, &rack::worn(g), room)
+    attack(g.hero.melee, form, mask, worn, room)
 }
 
 fn preview(out: &mut String, g: &Game, activity: &str, room: bool) {
@@ -760,7 +762,7 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
     let mask = crate::gear::mask(g);
     let extra = rack::worn(g);
     let form = discipline::form(g);
-    let a = current_attack(g, false);
+    let a = display_attack(g, form, mask, &extra, false);
     // Attack and defence are independent of HP. Preview them even at zero
     // without replacing the actual health displayed by the resource view.
     let p = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, false)?;
