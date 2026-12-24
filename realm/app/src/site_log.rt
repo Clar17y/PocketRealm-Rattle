@@ -183,11 +183,11 @@ impl Entry {
         let at = time(x, now)?;
         let (id, zone, family, room, total) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
         if id < 3 || zone == 0 || room == 0 || room > total || total > 4 { return Err(BAD_SAVE); }
-        let stats = attributes::Stats { vitality:field(x)?, strength:field(x)?, dexterity:field(x)?,
-            intelligence:field(x)?, luck:field(x)?, evasion:field(x)? };
+        let stats = attributes::Stats { vitality:word(x)?, strength:word(x)?, dexterity:word(x)?,
+            intelligence:word(x)?, luck:word(x)?, evasion:word(x)? };
         let mut worn = attire::EMPTY;
         for n in &mut worn { *n = word(x)?; }
-        let form = styles::Form { ranged:field(x)?, magic:field(x)?, broken:field(x)? };
+        let form = styles::Form { ranged:word(x)?, magic:word(x)?, broken:word(x)? };
         let (mask, level, hp, stamina, mana, seed) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
         let mut stock = [0; 14];
         for n in &mut stock {
@@ -199,7 +199,7 @@ impl Entry {
         let mut foes: Vec<(u32, dens::Slot)> = Vec::new();
         for _ in 0..count {
             let position = word(x)?;
-            let foe = dens::Slot { mob:field(x)?, role:field(x)?, prefix:field(x)?, room };
+            let foe = dens::Slot { mob:word(x)?, role:word(x)?, prefix:word(x)?, room };
             let species = roster::mob(foe.mob).ok_or(BAD_SAVE)?;
             if position >= 20 || species.zone != zone || species.family != family
                 || foes.last().is_some_and(|last| (last.1.role, last.0) >= (foe.role, position)) { return Err(BAD_SAVE); }
@@ -298,12 +298,12 @@ impl Log {
     pub fn decode(x: &mut Split<'_, char>, now: u64) -> Outcome<Self> {
         let mut log = Self::new();
         log.recipes = wide(x)?;
-        for _ in 0..field(x)? {
+        for _ in 0..word(x)? {
             let forest = !flag(x)?;
             let id = word(x)?;
-            let status = Status { killed:field(x)?, decayed:field(x)?, automatic:field(x)? };
+            let status = Status { killed:word(x)?, decayed:word(x)?, automatic:word(x)? };
             if log.sites.last().is_some_and(|s| (!s.forest, s.id) >= (!forest, id)) { return Err(BAD_SAVE); }
-            log.sites.push(Site { forest, id, before:sitegate::fresh(), now:status, by_hand:field(x)? });
+            log.sites.push(Site { forest, id, before:sitegate::fresh(), now:status, by_hand:word(x)? });
         }
         let parts = word(x)?;
         if parts > 3 { return Err(BAD_SAVE); }
@@ -313,9 +313,9 @@ impl Log {
         }
         if parts & 2 != 0 {
             let room = Entry::decode(x, now)?;
-            let end = End { at:time(x, now)?, short:flag(x)?, fresh:field(x)?, complete:flag(x)?, bonus:field(x)?,
-                elites:field(x)?, minis:field(x)?, known:wide(x)?, paid:[word(x)?, word(x)?, word(x)?],
-                gold:field(x)?, evasion:field(x)?, limit:field(x)? };
+            let end = End { at:time(x, now)?, short:flag(x)?, fresh:word(x)?, complete:flag(x)?, bonus:word(x)?,
+                elites:word(x)?, minis:word(x)?, known:wide(x)?, paid:[word(x)?, word(x)?, word(x)?],
+                gold:word(x)?, evasion:word(x)?, limit:word(x)? };
             log.last = Some(Report { room, end });
         }
         Ok(log)

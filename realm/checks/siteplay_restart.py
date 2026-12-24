@@ -9,6 +9,7 @@ from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
 from compare import canonical, check, instance, request, server
+from journey_restart import EXPLORE, OFFER, field
 from lifecycle import NOW, error, fixture, frame, ok, preserved, refused_start
 from site_restart import rooms
 
@@ -19,7 +20,7 @@ START = "/play/site-start"
 LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
           ("/play/gather", dict(node=0, turns=30)), ("/play/train", dict(mob=0, odd=1, even=1)),
           ("/play/craft", dict(recipe=1, quantity=1)), ("/play/forge-reroll", dict(item=1, sacrifice=2)),
-          ("/play/room", dict(site=4))]
+          ("/play/room", dict(site=99)), (START, dict(map=0, site=99))]
 
 
 class Player:
@@ -133,22 +134,35 @@ def fight(player, target=0, epoch=NOW):
 def by_hand(binary, assets):
     """New characters differ only in how often they gathered before."""
     results = {}
-    for gathers in range(12):
+    for gathers in range(4):
         with fixture(ROOT) as save:
             player = Player(binary, assets, save, NAME)
             with player.serve():
                 create(player, gathers)
                 enter(player)
-            report = fight(player, target=gathers % 4)
+            report = fight(player, target=gathers % 2)
             result = re.search(r"<h1>([^<]*)</h1>", report)[1]
             results[result] = results.get(result, 0) + 1
             with player.serve():
                 sites = player.get("/sites").html
-                check("site after " + result, "site-3" in sites, result != "Site cleared")
-                if result != "Site cleared":
-                    check("everyone is back", "0 defeated" in sites, True)
+                check("site after " + result, "site-3" in sites, result.startswith("Defeated"))
                 rev = re.search(r"Save (\d+)", sites)[1]
                 player.refuse(ROUND, dict(player=NAME, rev=rev, target=0), 400, "NO_COMBAT_SESSION")
+    # A beginner against a whole room of a real journey.
+    with fixture(field(81)) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve():
+            ok(player.post(EXPLORE, OFFER))
+            enter(player, 4)
+        report = fight(player, target=2)
+        result = re.search(r"<h1>([^<]*)</h1>", report)[1]
+        results[result] = results.get(result, 0) + 1
+        check("no reward", "No XP this attempt. Every enemy of the room is back" in report, True)
+        with player.serve():
+            sites = player.get("/sites").html
+            check("escaped or sent home", 'id="site-4"' in sites, result.startswith("Defeated"))
+            if result.startswith("Defeated"):
+                check("everyone is back", re.search(r'id="site-4".*?(\d+) defeated', sites, re.S)[1], "0")
     check("both ends seen", len(results) >= 2 and "Site cleared" in results, True)
     return results
 
@@ -237,6 +251,9 @@ def killed(binary, assets):
                 sleep(delay)
                 process.kill()
                 process.wait()
+            # A dead process can leave its unfinished copy, which nobody reads.
+            for left in save.parent.glob(".*.tmp.*"):
+                left.unlink()
             now = player.file.read_bytes()
             check("old or new", now in (before, after), True)
             seen.add(now == after)

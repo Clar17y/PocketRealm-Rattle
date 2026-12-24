@@ -219,8 +219,11 @@ mod tests {
     #[test]
     fn a_fight_by_hand_is_paid_at_its_end() {
         let mut seen = [0; 4];
-        for seed in 0..40 {
-            let g = act(&edge(seed), Action::SiteStart(true, 3), NOW);
+        for seed in 0..60 {
+            // The first nest holds one mouse. Only the wounded lose to it.
+            let mut g = edge(seed);
+            if seed % 3 != 0 { g.hero.hp = 1 + seed % 5; }
+            let g = act(&g, Action::SiteStart(true, 3), NOW);
             assert_eq!(g.field.seed, siteplay::reserve(seed));
             assert!(g.encode().starts_with(b"PR35 0 0 1 "));
             let (before, g, at) = finish(g, NOW);
@@ -405,7 +408,7 @@ mod tests {
 
     #[test]
     fn a_damaged_record_is_refused() {
-        let g = act(&act(&edge(5), Action::SiteStart(true, 3), NOW), Action::SiteRound(2), NOW);
+        let g = act(&act(&edge(5), Action::SiteStart(true, 3), NOW), Action::SiteRound(1), NOW);
         let text = String::from_utf8(g.encode()).unwrap();
         let words: Vec<&str> = text.split(' ').collect();
         // 3 parts, 4 touched, 5 at, 6 id, 7 zone, 8 family, 9 room, 10 total.
