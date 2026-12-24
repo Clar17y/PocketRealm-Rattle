@@ -1,0 +1,27 @@
+# Fight encounter-site rooms with your own template
+
+Let a player fight the rooms of an encounter site as in the original, either at once with the active template or one round at a time. Follow the pinned [site routes](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/combat/sites.ts), the [manual](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteManualCombat.ts) and [automatic](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatService.ts) services and the [round resolver](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/combat/raidRoundResolver.ts). Until now every native room was decided at once with Light Attack. The original has no picker for a single action. "Fight Manually" plays the next slot of the active template on each click, and the player may change the template and the target before every round. Keep that meaning.
+
+## Starting and leaving
+
+Refuse in the original order: unknown site, recovery, load, no health, wrong zone, no living enemy. Fight the first room that still has a living enemy. One enemy falls away every four hours in slot order, so a fight has exactly the enemies living when it began. It keeps the stats, equipment, levels, pools, attack style and carried potions of its start, and it brings potions only if the template active at the start uses one. The price is 50 turns for each of these enemies. It is shown at the start and charged at the end. If the turns are short then, the fight is lost without cost or reward. Abandoning removes the site and is free, also during a fight. Resolving the same site automatically drops an open fight and begins again from the stored pools.
+
+While a fight is open and the player is in its zone, refuse exploring, hunting, gathering, travel, crafting, forging, salvage, training and player fights with `ENCOUNTER_SITE_LOCKED`. Rest, inventory, equipment, repairs, talents, attributes, templates, quests and mail stay open. A fight without a new round for 84 hours is gone.
+
+## One round
+
+Both ways of playing use one round rule. Take slot (round - 1) mod length and judge its condition on the exact pools and on the effects at the start of the round. An action that cannot be paid becomes Defend. Then resolve in this order: stance, attack, heals, buffs, potions, enemies in combat order, costs and regeneration, effect ticks and ageing, the announcement for the next round. Area attacks strike every living enemy. Other attacks strike the chosen target while it lives, otherwise the living enemy with the least health. A miss jumps to the other living enemies in order until one blow lands. Effects stack without a limit and lose a round already in the round that added them. A potion that cannot help falls back to the slot's other action, which pays its cost and regenerates twice. An elite repeats setup, attack, spike, attack. A mini-boss repeats attack, special, setup, attack, finisher, and its finisher is announced one round ahead. Enemies never land critical hits. Talent effects that the original ignores in rooms stay without effect here, and the guide names them.
+
+## Results
+
+A room ends when the last enemy or the player falls. A cleared room pays skill experience for newly defeated enemies, split by damage plus half of the resource costs, and advances the site. The last room opens the chest. Only automatic rooms improve the chest. An automatic defeat keeps the enemies already down, a manual defeat keeps none. Clearing a manual room and falling in the same round gives the reward and the knockout. The same end of an automatic room is a plain victory. An automatic fight still open after 100 rounds is a defeat. Used potions are taken at the end, at most what the bag still holds.
+
+## Native adaptations
+
+A character has at most one open fight, as on the original screen. The save holds the start and, for every round, the slot played and the target, never a result. All states and log lines are computed again from it, so leaving, reloading or restarting in the middle of a room changes nothing. A manual fight reserves its own part of the random stream when it starts, so abandoning it does not bring the same luck back. It ends as a defeat after 1,000 rounds and can use at most 255 different slots. A refused start and a fight lost for missing turns leave no lock behind.
+
+Before this version every room was decided in one action, so no save holds a half-fought room. A partly cleared site continues with its next room under these rules, its finished rooms count as automatic, and old reports keep the rules they were fought with.
+
+## Evidence
+
+Run the pinned resolver and both services with the same inputs and draws and compare every round: choice, target, hits, damage, effects, potions, pools, contributions and draws used. Cover all actions, conditions, enemy families and roles, area attacks, cascades, empty pools, refused potions, simultaneous ends, both round limits, decay during a fight, short turns and the order of refusals. Prove the decisions and formulas, say which behaviour only tests establish, and refuse one deliberate fault per rule. Play real rooms over HTTP with restarts between rounds, stale and repeated forms and interrupted writes.

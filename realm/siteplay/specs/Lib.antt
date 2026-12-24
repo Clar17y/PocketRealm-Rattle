@@ -1,0 +1,63 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false
+
+-- Zero admits a new fight. The refusals follow the order of the original:
+-- recovery, load, no health, wrong zone and a site without living enemies.
+abbrev pub gate : Bool → Bool → ℕ → Bool → ℕ → ℕ
+gate recovering heavy health here living =
+    cond recovering 1 (cond heavy 2 (cond (eqb health 0) 3
+        (cond here (cond (eqb living 0) 5 0) 4)))
+
+-- 0 goes on, 1 cleared, 2 defeated, 3 cleared and knocked out together.
+abbrev pub verdict : ℕ → ℕ → ℕ
+verdict living health =
+    cond (eqb living 0) (cond (eqb health 0) 3 1) (cond (eqb health 0) 2 0)
+
+-- An automatic fight counts the last blow as a victory even at zero health
+-- and gives up after its round limit.
+abbrev pub automatic : ℕ → ℕ → ℕ → ℕ
+automatic living health rounds =
+    cond (eqb living 0) 1 (cond (eqb health 0) 2 (cond (ltb rounds 100) 0 2))
+
+-- A manual fight has the native limit of 1,000 rounds.
+abbrev pub manual : ℕ → ℕ → ℕ → ℕ
+manual living health rounds =
+    let now = verdict living health in
+    cond (eqb now 0) (cond (ltb rounds 1000) 0 2) now
+
+abbrev pub price : ℕ → ℕ
+price living = 50 * living
+
+-- The slot of a round counted from one. An empty template is Light Attack.
+abbrev pub turn : ℕ → ℕ → ℕ
+turn round size = cond (eqb size 0) 0 ((round - 1) % size)
+
+-- 84 hours after the last saved round the fight is gone.
+abbrev pub expired : ℕ → ℕ → Bool
+expired last now = ltb 302400000 (now - last)
+
+-- An activity is locked only in the zone of the open fight.
+abbrev pub locked : Bool → ℕ → ℕ → Bool
+locked open site here = cond open (eqb site here) false
+
+-- Kills that reach the site: all of a cleared room, the fallen ones of an
+-- automatic defeat, none of a manual defeat.
+abbrev pub kept : ℕ → Bool → ℕ → ℕ → ℕ
+kept result byHand fallen everyone =
+    cond (eqb result 2) (cond byHand 0 fallen) everyone
+
+-- Rooms that improve the chest.
+abbrev pub bonus : ℕ → ℕ → ℕ
+bonus cleared byHand = cleared - byHand
+
+-- An accuracy never falls below zero before the action's own bonus.
+abbrev pub aim : ℕ → ℕ → ℕ → ℕ → ℕ
+aim accuracy gained lost bonus = (accuracy + gained - lost) + bonus
+
+-- Health after a wound and the part of a leech or heal that fits.
+abbrev pub wound : ℕ → ℕ → ℕ
+wound health damage = health - damage
+
+abbrev pub atLeastOne : ℕ → ℕ
+atLeastOne n = max 1 n
