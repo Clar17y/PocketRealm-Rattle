@@ -157,6 +157,8 @@ struct Attack {
     low: u32,
     high: u32,
     chance: F,
+    crit_chance: F,
+    crit_damage: F,
     armour: u32,
     light: bool,
 }
@@ -168,6 +170,7 @@ struct Encounter {
     accuracy: u32,
     avoid: u32,
     mob_accuracy: u32,
+    magic_defence: u32,
     dodge: u32,
     evasion: u32,
     maximum: u32,
@@ -188,7 +191,7 @@ fn initiative(player: u32, mob: u32, speed: u32) -> u32
 }
 
 // Effective stats clamp the evasion attribute before the hit check adds
-// equipment dodge. No valid profile can overflow (at most 99 + 3).
+// equipment dodge. Web Trap cannot reduce the gear contribution.
 #[total]
 fn avoidance(dodge: u32, evasion: u32, loss: u32) -> u32
     ensures exact { result ≡ min 4294967295 (dodge + (evasion - loss)) }
@@ -202,6 +205,8 @@ fn avoidance(dodge: u32, evasion: u32, loss: u32) -> u32
 #[total]
 fn outgoing(f: &Encounter, active: Effect, applied: Effect) -> Attack
     ensures range { (1 ≤ result.low) × (result.low ≤ result.high) }
+    ensures chance_bonus { result.crit_chance ≡ f.now.player.crit_chance }
+    ensures damage_bonus { result.crit_damage ≡ f.now.player.crit_damage }
 {
     let mut player = f.player;
     let fresh = if f.first == 0 { applied } else { clear() };
@@ -217,8 +222,9 @@ fn outgoing(f: &Encounter, active: Effect, applied: Effect) -> Attack
 }
 
 #[total]
-fn incoming(base: Attack, active: Effect, spell: u32) -> Attack
-    ensures magic { 0 < spell → result.armour ≡ 0 }
+fn incoming(base: Attack, active: Effect, spell: u32, magic_defence: u32) -> Attack
+    ensures magic { 0 < spell → result.armour ≡ magic_defence }
+    ensures unwarded { magic_defence ≡ 0 → 0 < spell → result.armour ≡ 0 }
     ensures physical { spell ≡ 0 → result.armour ≡ base.armour - active.curse }
 {
     let mut mob = base;
@@ -226,7 +232,7 @@ fn incoming(base: Attack, active: Effect, spell: u32) -> Attack
     mob.high = mob.high.saturating_add(active.attack);
     // A normal_attack without per-action scaling defaults to physical even
     // when the mob's own damageType is magic. Every spell selects magic.
-    mob.armour = wilds::resistance(mob.armour.saturating_sub(active.curse), spell);
+    mob.armour = if spell == 0 { mob.armour.saturating_sub(active.curse) } else { magic_defence };
     mob
 }
 
@@ -258,7 +264,9 @@ fn strike(a: Attack, defend: u32, bonus: bool, seed: u32) -> (u32, u32, u32)
     let crit_word = next(damage_word);
     let raw = roll(a.low, a.high, damage_word);
     let scaled = if !a.light { raw } else if bonus { channel(raw) } else { wilds::light(raw) };
-    let hit = damage::mitigate_scaled(scaled, a.armour, draw(crit_word));
+    let hit = damage::mitigate_scaled_with_bonuses(
+        scaled, a.armour, draw(crit_word), a.crit_chance, a.crit_damage,
+    );
     let dealt = if defend == 1 { wilds::guarded(hit) } else { hit };
     (dealt, crit_word, used + 2)
 }
@@ -289,7 +297,7 @@ fn exchange(
         let target = if f.first == 1 && left > 0 { heal(left, cast.heal, f.maximum) } else { left };
         return (hit, 0, target, end, used);
     }
-    let mut mob = incoming(f.mob, active, cast.spell);
+    let mut mob = incoming(f.mob, active, cast.spell, f.magic_defence);
     if active.evasion_loss > 0 && f.evasion > 0 {
         mob.chance = wilds::chance(f.mob_accuracy, avoidance(f.dodge, f.evasion, active.evasion_loss));
     }
@@ -428,14 +436,49 @@ fn combat(
     s: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F,
     level: u32, enemy: u32, seed: u32, mask: u32,
 ) -> Result<(Fight, F, F), &'static str> {
-    if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
-    let species = roster::mob(mob).ok_or("invalid encounter")?;
+    let species = encounter(mob, prefix, elite)?;
     let hero = attributes::combat(s, hp, level, mask)?;
+    resolve(hero, species, prefix, elite, stamina, mana, level, enemy, seed)
+}
+
+fn encounter(mob: u32, prefix: u32, elite: u32) -> Result<roster::Mob, &'static str> {
+    if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
+    roster::mob(mob).ok_or("invalid encounter")
+}
+
+/// Direct hunt with a prepared melee player. A returning enemy keeps its HP.
+pub fn armed(
+    p: damage::Player, mob: u32, prefix: u32, stamina: u32, mana: u32, level: u32, enemy: u32, seed: u32,
+) -> Result<Fight, &'static str> {
+    let species = encounter(mob, prefix, 0)?;
+    let (fight, _, _) = resolve(p, species, prefix, 0, fp(stamina), fp(mana), level, enemy, seed)?;
+    Ok(fight)
+}
+
+/// Fresh encounter with a prepared melee player and exact carried pools.
+pub fn armed_ambush(
+    p: damage::Player, mob: u32, prefix: u32, elite: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>,
+    level: u32, seed: u32,
+) -> Result<(Fight, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    let species = encounter(mob, prefix, elite)?;
+    resolve(p, species, prefix, elite, stamina, mana, level, 0, seed)
+}
+
+fn resolve(
+    hero: damage::Player, species: roster::Mob, prefix: u32, elite: u32, stamina: F, mana: F,
+    level: u32, enemy: u32, seed: u32,
+) -> Result<(Fight, F, F), &'static str> {
+    let mob = species.id;
+    let hp = hero.hp;
+    if hp == 0 || hp > hero.cap || hero.skill != 0 || hero.magical != 0 || hero.low > hero.high {
+        return Err("invalid combat stats");
+    }
+    if hero.evasion > 99 || hero.dodge > u32::MAX - hero.evasion { return Err("invalid combat stats"); }
     // Persisted HP may come from another prefix or an elite. The largest
     // world template has 140 HP before the 2x prefix and 1.6x promotion.
     let limit = if mob <= 10 { 160 } else { 448 };
     if valid_pool(mana, 53) == 0 || enemy > limit { return Err("invalid combat stats"); }
-    if level > 100 { return Err("invalid combat stats"); }
+    if level == 0 || level > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, level, 1, 1, 0, 0, 0, 0);
     if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
     let magic = resources::read_pool(2, 1, 0, 0, 0, 0, 0, 0);
@@ -447,15 +490,18 @@ fn combat(
     let fight = Encounter {
         player: Attack {
             low: hero.low, high: hero.high, chance: wilds::chance(hero.accuracy, foe.evasion),
+            crit_chance: hero.crit_chance, crit_damage: hero.crit_damage,
             armour: foe.defence, light: true,
         },
         mob: Attack {
             low: foe.low, high: foe.high,
             chance: wilds::chance(foe.accuracy, avoidance(hero.dodge, hero.evasion, 0)),
+            crit_chance: fp(0), crit_damage: fp(0),
             armour: hero.defence, light: false,
         },
         accuracy: hero.accuracy, avoid: foe.evasion, maximum: foe.hp, first,
         mob_accuracy: foe.accuracy, dodge: hero.dodge, evasion: hero.evasion,
+        magic_defence: hero.magic_defence,
         pattern: rotation(mob, prefix), max_stamina: energy.maximum,
         stamina_regen: energy.combat, mana_regen: magic.combat,
     };

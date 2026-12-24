@@ -4,6 +4,8 @@ rattle_library(
     name = "outfit",
     deps = [
         "//inventory:inventory",
+        "//damage:damage",
+        "//realm/attributes:attributes",
         "//realm/wardrobe:wardrobe",
         "@rattle//library/std",
     ],

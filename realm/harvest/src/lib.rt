@@ -101,6 +101,14 @@ pub fn gather(
     id: u32, zone: u32, node: Node, at: u64, now: u64, offer: u32, level: u32,
     champion: bool, seed: u32,
 ) -> Result<Yield, &'static str> {
+    gather_with_luck(id, zone, node, at, now, offer, level, champion, seed, 0)
+}
+
+#[total]
+pub fn gather_with_luck(
+    id: u32, zone: u32, node: Node, at: u64, now: u64, offer: u32, level: u32,
+    champion: bool, seed: u32, luck: u32,
+) -> Result<Yield, &'static str> {
     let (row, target) = inspect(id, node, at, now)?;
     if node.remaining == 0 { return Err("NOT_FOUND"); }
     let left = capacity(node, target);
@@ -118,7 +126,7 @@ pub fn gather(
     {
         return Err("INVALID_STATE");
     }
-    let chance = rolls::gem(level, row.level, 0, if champion { 1 } else { 0 });
+    let chance = rolls::gem(level, row.level, luck, if champion { 1 } else { 0 });
     let (word, gems) = bonus(seed, plan.actions, chance);
     Ok(Yield {
         node: Node { remaining: plan.remaining, decayed: target },

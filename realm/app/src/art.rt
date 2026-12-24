@@ -57,8 +57,8 @@ pub fn allowed(path: &str) -> bool {
     for id in 3..relics::GEM_COUNT {
         if relics::gem(id).is_some_and(|g| g.icon == key) { return true; }
     }
-    for id in 5..=relics::PIECE_COUNT {
-        if relics::piece(id).is_some_and(|p| p.icon == key) { return true; }
+    for id in 5..=wardrobe::COUNT {
+        if wardrobe::piece(id).is_some_and(|p| p.icon == key) { return true; }
     }
     false
 }
@@ -87,8 +87,8 @@ mod tests {
         for id in 0..relics::GEM_COUNT {
             assert!(allowed(&format!("/{}.webp", relics::gem(id).unwrap().icon)));
         }
-        for id in 1..=relics::PIECE_COUNT {
-            assert!(allowed(&format!("/{}.webp", relics::piece(id).unwrap().icon)));
+        for id in 1..=wardrobe::COUNT {
+            assert!(allowed(&format!("/{}.webp", wardrobe::piece(id).unwrap().icon)));
         }
         assert!(allowed("/sword.webp"));
     }

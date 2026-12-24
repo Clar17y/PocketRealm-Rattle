@@ -1,4 +1,4 @@
-//! Pure equipment checks and effects. The caller resolves carried instances,
+//! Pure equipment checks and effects. The caller resolves owned instances,
 //! owns swaps and wear, and supplies level one for a missing weapon skill.
 
 use core::num::MaybeNan;
@@ -59,7 +59,7 @@ fn gate(owned: bool, fits: bool, quantity: u32, current: u32, required: u32) -> 
 }
 
 /// Check equipItem in service order without spending turns or modifying gear.
-/// requested is the one-based wardrobe slot. Only carried items count as owned.
+/// requested is the one-based wardrobe slot. Ownership is independent of storage location.
 #[total]
 pub fn eligible(
     kind: u32, requested: u32, levels: Levels, owned: bool, quantity: u32,
@@ -239,4 +239,74 @@ pub fn loadout(
     }
     if tier > 5 || rank > 4 || belt > 8 { return Err("INVALID_CAPACITY"); }
     Ok((s, capacity(tier, rank, belt, champion, used)))
+}
+
+/// Saved fights keep the original four working bits plus the additional
+/// working template in each slot. None of these drops has instance bonuses.
+/// Rarity affects upkeep but not damage, so the replay needs no item ID.
+#[total]
+pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
+    if mask > 15 { return Err("INVALID_SLOT"); }
+    let mut slots = empty();
+    for bit in 0..4u32 {
+        if mask & (1 << bit) == 0 { continue; }
+        let kind = bit + 1;
+        let at = wardrobe::slot(kind);
+        if at == 0 || at > 12 { return Err("INVALID_SLOT"); }
+        slots[(at-1) as usize] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
+    }
+    for i in 0..12 {
+        let kind = extra[i];
+        if kind == 0 { continue; }
+        // Advanced drops are the only new source so far. No catalog-only
+        // object or ranged or magic weapon can enter a saved melee fight.
+        if kind < 5 || kind > 36 || wardrobe::skill(kind) > 1 || slots[i].is_some() {
+            return Err("INVALID_SLOT");
+        }
+        slots[i] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
+    }
+    Ok(loadout(&slots, false, 0)?.0)
+}
+
+#[total]
+fn health(vitality: u32, bonus: u32) -> u32
+    requires vitality_range { (5 ≤ vitality) × (vitality ≤ 104) }
+    requires gear { bonus ≤ 32 }
+    ensures exact { result ≡ 100 + 5 * vitality + bonus }
+    ensures bound { (125 ≤ result) × (result ≤ 652) }
+{
+    100 + vitality * 5 + bonus
+}
+
+/// Zero marks an invalid snapshot, including a collision with the original kit.
+#[total]
+pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
+    ensures bound { result ≤ 652 }
+{
+    if !attributes::valid(s) { return 0; }
+    if *extra == [0;12] { return attributes::maximum(s, mask); }
+    let Ok(b) = bonuses(mask, extra) else { return 0 };
+    if b.health > 32 { return 0; }
+    health(s.vitality, b.health)
+}
+
+/// Prepare the same Light Attack used in the current local game. Use the
+/// original damage kernel for skill selection, accuracy and attack range.
+#[total]
+pub fn combat(
+    s: &attributes::Stats, hp: u32, level: u32, mask: u32, extra: &[u32;12],
+) -> Result<damage::Player, &'static str> {
+    if *extra == [0;12] { return attributes::combat(s, hp, level, mask); }
+    if !attributes::valid(s) || level == 0 || level > 100 { return Err("invalid combat stats"); }
+    let b = bonuses(mask, extra)?;
+    // Upper bounds from summing the largest eligible base bonus in each
+    // slot among the 36 drop templates, before applying level restrictions.
+    if b.health > 32 || b.attack > 43 || b.accuracy > 4 || b.armour > 30
+        || b.magic_defence > 26 || b.dodge > 23 { return Err("invalid equipment"); }
+    let cap = health(s.vitality, b.health);
+    if hp == 0 || hp > cap { return Err("invalid combat stats"); }
+    Ok(damage::player(
+        0, 3, level, 1, 1, b.attack, 0, 0, s.strength, s.dexterity, s.intelligence, b.accuracy,
+        hp, cap, b.armour, b.magic_defence, b.dodge, s.evasion, b.crit_chance, b.crit_damage,
+    ))
 }

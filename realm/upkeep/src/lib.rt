@@ -1,0 +1,101 @@
+//! Catalog maintenance quotes. Current durability is in hundredths,
+//! maximum durability and repair results are in whole points.
+
+ghost { use Rattle.kit.specs as K };
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+fn turns(tier: u32, broken: bool) -> u32
+    ensures exact { result ≡ specs.turns tier broken }
+    ensures bound { result ≤ 225 }
+{
+    if tier == 0 || tier > 5 { return 0; }
+    let base = 25 * (tier + 1);
+    if broken { (3 * base + 1) / 2 } else { base }
+}
+
+/// Tier quote only. Skip full gear (including backpacks) before paying or drawing.
+#[total]
+pub fn cost(kind: u32, broken: bool) -> u32
+    ensures bound { result ≤ 225 }
+    ensures absent { kind ≡ 0 → result ≡ 0 }
+    ensures outside { 162 < kind → result ≡ 0 }
+{
+    match wardrobe::piece(kind) {
+        Some(p) => turns(p.tier, broken),
+        None => 0,
+    }
+}
+
+/// One already-advanced random word per paid repair. Zero destroys the item.
+#[total]
+pub fn repair(maximum: u32, rarity: u32, word: u32) -> u32
+    ensures smaller { 0 < maximum → result < maximum }
+    ensures valid {
+        (0 < maximum) × (maximum ≤ 200) × (1 ≤ rarity) × (rarity ≤ 5)
+            → result ≡ maximum - K.decay (6 - rarity) word
+    }
+    ensures bound { result ≤ 199 }
+    ensures destroyed { maximum ≡ 1 → result ≡ 0 }
+{
+    if maximum == 0 || maximum > 200 || rarity == 0 || rarity > 5 { return 0; }
+    maximum.saturating_sub(kit::decay(6 - rarity, word))
+}
+
+/// Use landed player hits for weapons and landed enemy hits for armor.
+#[total]
+pub fn wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> kit::Wear
+    ensures bound { result.remaining ≤ current }
+    ensures crossing { result.broken ≡ true ↔ ((0 < current) × (result.remaining ≡ 0)) }
+    ensures functional { result.warning ≡ true → 0 < result.remaining }
+    ensures idle { hits ≡ 0 → (result.remaining ≡ current) × (result.warning ≡ false) }
+    ensures applied {
+        (0 < maximum) × (maximum ≤ 200) × (current ≤ maximum * 100) × (0 < hits) × (hits ≤ 500)
+            → (result.remaining ≡ K.remaining current (K.loss hits enhanced))
+            × (result.warning ≡ K.warning current result.remaining maximum)
+    }
+{
+    kit::wear_extended(current, maximum, hits, enhanced)
+}
+
+#[total]
+fn quote(base: u32, rarity: u32, current: u32, maximum: u32) -> u32
+    requires priced { (1 ≤ base) × (base ≤ 75) × (1 ≤ rarity) × (rarity ≤ 5) }
+    ensures intact { maximum ≡ 0 → result ≡ specs.scaled base rarity }
+    ensures adjusted { 0 < maximum → result ≡ K.sale (specs.scaled base rarity) current maximum }
+    ensures bounds { (1 ≤ result) × (result ≤ 1200) }
+{
+    let scaled = match rarity {
+        1 => base,
+        2 => base * 2,
+        3 => base * 4,
+        4 => base * 8,
+        _ => base * 16,
+    };
+    if maximum == 0 { scaled } else { kit::sale(scaled, current, maximum) }
+}
+
+/// Quote one instance. Ownership, binding, stash and equipped checks are external.
+#[total]
+pub fn price(kind: u32, rarity: u32, current: u32, maximum: u32) -> u32
+    ensures bound { result ≤ 1200 }
+    ensures absent { kind ≡ 0 → result ≡ 0 }
+    ensures outside { 162 < kind → result ≡ 0 }
+    ensures excess { 200 < maximum → result ≡ 0 }
+    ensures invalid { maximum * 100 < current → result ≡ 0 }
+{
+    if rarity == 0 || rarity > 5 || maximum > 200 || current > maximum * 100 { return 0; }
+    match wardrobe::piece(kind) {
+        Some(p) => {
+            if p.price == 0 || p.price > 75 || maximum > p.durability
+                || (maximum == 0 && p.durability != 0)
+            {
+                return 0;
+            }
+            quote(p.price, rarity, current, maximum)
+        }
+        None => 0,
+    }
+}

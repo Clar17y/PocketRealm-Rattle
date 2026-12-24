@@ -256,6 +256,28 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .piece summary {padding:12px 0; cursor:pointer; color:var(--accent); font-weight:600}
 .piece .abandon summary {color:#ffb598}
 .piece details p {margin-top:0}
+.piece:target,.templates article:target {outline:2px solid var(--accent); outline-offset:3px; scroll-margin-top:16px}
+.vacancies,.slot-index {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:8px; margin-top:14px}
+.vacancies .empty {padding:6px 10px; gap:0 6px; font-size:.85rem}
+.vacancies a {display:inline-block; padding:8px 0}
+.catalog {font-variant-numeric:tabular-nums}
+.slot-index,.catalog>section {scroll-margin-top:12px}
+.slot-index a {text-align:center; padding:9px 2px; border:1px solid var(--edge); border-radius:7px; background:var(--panel)}
+.catalog input {display:inline-block; vertical-align:middle; width:1.2rem; height:1.2rem; margin:0; accent-color:var(--accent); cursor:pointer}
+.catalog label {display:inline-block; padding:12px 10px; cursor:pointer}
+.catalog>section>.row {padding:12px 0; margin-top:12px; gap:8px; flex-wrap:wrap}
+.catalog>section:target h2 {color:var(--accent)}
+.templates {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:8px}
+.templates article {display:grid; grid-template-columns:42px minmax(0,1fr); gap:10px; padding:12px; background:var(--panel); border:1px solid var(--edge); border-radius:9px}
+.templates img {width:42px; height:42px; object-fit:contain; image-rendering:pixelated}
+.templates small {font-size:.71rem}
+.templates p {margin:4px 0 0; font-size:.87rem; line-height:1.45}
+.templates .bonuses {display:flex; flex-wrap:wrap; gap:0 9px}
+.templates .owned {border-color:#748357; background:linear-gradient(120deg,#242d1c,var(--panel))}
+.templates .find p:first-of-type {color:#ffe3a1}
+.templates .unavailable small {color:var(--muted)}
+.no-drops,#findable:checked ~ section .unavailable {display:none}
+#findable:checked ~ section .no-drops {display:block}
 .character,.growth {font-variant-numeric:tabular-nums}
 .profile {padding:clamp(16px,3vw,26px); background:linear-gradient(115deg,#382d1b,#211e17 75%); border-color:#896a37}
 .character .row,.growth .row {flex-wrap:wrap; gap:4px 14px}

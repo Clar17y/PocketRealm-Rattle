@@ -1,0 +1,57 @@
+//! Stateless, single-instance transactions for the pinned service replay.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut x = [0u32; 7];
+    let mut n = 0;
+    for word in line.split(' ') {
+        if n == x.len() || word.is_empty() || word.bytes().any(|c| !c.is_ascii_digit()) {
+            return Err("INVALID_REQUEST");
+        }
+        x[n] = word.parse().map_err(|_| "INVALID_REQUEST")?;
+        n += 1;
+    }
+    let kind = x[1];
+    let p = wardrobe::piece(kind).ok_or("INVALID_REQUEST")?;
+    if x[0] == 1 && n == 2 {
+        return Ok(format!("OK\t{}\t{}\t{}", p.durability, upkeep::cost(kind, false),
+            upkeep::cost(kind, true)));
+    }
+    let current = x[2];
+    let maximum = x[3];
+    if maximum > p.durability || (maximum == 0 && p.durability != 0) || current > maximum * 100 {
+        return Err("INVALID_REQUEST");
+    }
+    match (x[0], n) {
+        (2, 6) if x[4] >= 1 && x[4] <= 5 => {
+            if current == maximum * 100 {
+                return Ok(format!("OK\t0\t0\t{}\t{}\t0", current, maximum));
+            }
+            let turns = upkeep::cost(kind, current == 0);
+            let next = upkeep::repair(maximum, x[4], x[5]);
+            Ok(format!("OK\t{}\t1\t{}\t{}\t{}", turns, next * 100, next, (next == 0) as u32))
+        }
+        (3, 7) if x[4] <= 500 && x[5] <= 500 && x[6] <= 1 => {
+            let hits = if wardrobe::slot(kind) == 1 { x[4] } else { x[5] };
+            let w = upkeep::wear(current, maximum, hits, x[6] == 1);
+            Ok(format!("OK\t{}\t{}\t{}", w.remaining, w.warning as u32, w.broken as u32))
+        }
+        (4, 5) if x[4] >= 1 && x[4] <= 5 => {
+            Ok(format!("OK\t{}", upkeep::price(kind, x[4], current, maximum)))
+        }
+        _ => Err("INVALID_REQUEST"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

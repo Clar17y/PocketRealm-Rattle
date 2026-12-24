@@ -91,7 +91,7 @@ fn fp(n: u32) -> F
 
 // The first two buckets both cost one point. The word is already advanced.
 #[total]
-fn decay(limit: u32, word: u32) -> u32
+pub fn decay(limit: u32, word: u32) -> u32
     requires limit_bounds { (1 ≤ limit) × (limit ≤ 5) }
     ensures exact { result ≡ specs.decay limit word }
     ensures bounds { (1 ≤ result) × (result ≤ limit) }
@@ -173,7 +173,26 @@ pub fn wear(current: u32, maximum: u32, hits: u32, enhanced: bool) -> Wear
             × (result.warning ≡ specs.warning current result.remaining maximum)
     }
 {
-    if maximum == 0 || maximum > 90 || current > maximum * 100 || hits == 0 || hits > 500 {
+    if maximum > 90 {
+        return Wear { remaining: current, warning: false, broken: false };
+    }
+    wear_extended(current, maximum, hits, enhanced)
+}
+
+/// Shared encounter arithmetic for the full equipment catalog.
+#[total]
+pub fn wear_extended(current: u32, maximum: u32, hits: u32, enhanced: bool) -> Wear
+    ensures bound { result.remaining ≤ current }
+    ensures crossing { result.broken ≡ true ↔ ((0 < current) × (result.remaining ≡ 0)) }
+    ensures functional { result.warning ≡ true → 0 < result.remaining }
+    ensures idle { hits ≡ 0 → (result.remaining ≡ current) × (result.warning ≡ false) }
+    ensures applied {
+        (0 < maximum) × (maximum ≤ 200) × (current ≤ maximum * 100) × (0 < hits) × (hits ≤ 500)
+            → (result.remaining ≡ specs.remaining current (specs.loss hits enhanced))
+            × (result.warning ≡ specs.warning current result.remaining maximum)
+    }
+{
+    if maximum == 0 || maximum > 200 || current > maximum * 100 || hits == 0 || hits > 500 {
         return Wear { remaining: current, warning: false, broken: false };
     }
     let left = remaining(current, loss(hits, enhanced));
@@ -199,7 +218,7 @@ fn mace(rarity: u32) -> u32
 // The sales kernel takes whole durability. Converting to units before
 // dividing by maximum matters for fractional durability at a floor boundary.
 #[total]
-fn sale(scaled: u32, current: u32, maximum: u32) -> u32
+pub fn sale(scaled: u32, current: u32, maximum: u32) -> u32
     requires positive { 0 < scaled }
     requires present { 0 < maximum }
     ensures exact { result ≡ specs.sale scaled current maximum }

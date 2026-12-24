@@ -230,9 +230,9 @@ function adventurer(hp, stamina, mana, level, equipment, profile) {
   };
 }
 
-export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profile = starter) {
+export function roomTrace(hp, stamina, mana, level, seed, party, mask = 0, profile = starter,
+  equipment = kits[mask]) {
   check(mask, 0, 15);
-  const equipment = kits[mask];
   const participant = adventurer(hp, stamina, mana, level, equipment, profile);
   check(seed, 0, 0xffffffff);
   assert.ok(Array.isArray(party));

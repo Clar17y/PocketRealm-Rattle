@@ -34,7 +34,10 @@ pub const MAX_RECOVERY_COST: u32 = 95_042;
 
 /// Unequipped starter maximum retained for legacy fixtures.
 pub const MAX_HP: u32 = 125;
-const MAX_HEALTH_BONUS: u32 = 5;
+// A PR12 adventurer can have owned the full set of advanced drops.
+// Earlier save formats admit at most the starter belt and boots.
+const STARTER_HEALTH: u32 = 5;
+const ADVANCED_HEALTH: u32 = 32;
 #[cfg(test)]
 pub const MAX_STAMINA: u32 = 103;
 pub const MAX_MANA: u32 = 53;
@@ -55,6 +58,7 @@ pub struct Player {
     pub champion_until: u64,
     /// Derived from currently functioning gear. Changing gear leaves stored HP alone.
     pub health_bonus: u32,
+    pub expanded_gear: bool,
     pub hp: u32,
     pub hp_at: u64,
     pub stamina: u32,
@@ -101,10 +105,10 @@ struct Validated {
     ghost bounds: {
         (turns ≤ 95041)
         × (carry < 100)
-        × (health_bonus ≤ 5)
+        × (health_bonus ≤ 32)
         × (5 ≤ vitality)
         × (vitality ≤ 104)
-        × (hp ≤ 100 + 5 * vitality + 5)
+        × (hp ≤ 100 + 5 * vitality + 32)
         × (stamina ≤ 202)
         × (melee ≤ 100)
         × (mana ≤ 53)
@@ -139,8 +143,9 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
     }
     // Gear loss may leave more HP stored than the current pool can display.
     if player.vitality < 5 || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
-    if player.health_bonus > MAX_HEALTH_BONUS
-        || player.hp > resources::base_hp(player.vitality) + MAX_HEALTH_BONUS
+    let gear_limit = if player.expanded_gear { ADVANCED_HEALTH } else { STARTER_HEALTH };
+    if player.health_bonus > gear_limit
+        || player.hp > resources::base_hp(player.vitality) + gear_limit
     {
         return Err("INVALID_STATE");
     }

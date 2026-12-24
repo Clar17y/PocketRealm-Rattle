@@ -167,3 +167,29 @@ fn reject_bad_identity_position_and_instance_fields() {
     slots[11] = Some(Item { working: true, ..item(139) });
     assert!(loadout(&slots, false, 0).is_err());
 }
+
+#[test]
+fn saved_kit_combines_old_masks_and_later_slots_once() {
+    let hero = attributes::starter();
+    let mut worn = [0;12];
+    for mask in 0..16 {
+        let old = attributes::combat(&hero, 125, 8, mask).unwrap();
+        let b = super::bonuses(mask, &worn).unwrap();
+        assert_eq!((8 + b.attack, b.armour, b.dodge, 125 + b.health),
+                   (old.attack, old.defence, old.dodge, old.cap));
+    }
+    worn[9] = 5; // Wolf Fang Necklace.
+    worn[6] = 7; // Ironbark Gloves.
+    let p = super::combat(&hero, 125, 8, 14, &worn).unwrap();
+    assert_eq!((p.attack, p.defence, p.magic_defence, p.cap), (21, 7, 3, 130));
+    assert_eq!(p.crit_chance.to_bits(), 0.01f64.to_bits());
+    assert!(super::combat(&hero, 125, 8, 15, &worn).is_err());
+    assert_eq!(super::maximum(&hero, 15, &worn), 0);
+    worn[6] = 5;
+    assert!(super::bonuses(0, &worn).is_err());
+    worn[6] = 0;
+    for invalid in [1, 4, 10, 11, 37, u32::MAX] {
+        worn[0] = invalid;
+        assert!(super::bonuses(0, &worn).is_err());
+    }
+}

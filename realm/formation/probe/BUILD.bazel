@@ -5,6 +5,7 @@ rattle_binary(
     deps = [
         "//realm/arena:arena",
         "//realm/attributes:attributes",
+        "//realm/outfit:outfit",
         "//realm/dens:dens",
         "@rattle//library/std",
     ],

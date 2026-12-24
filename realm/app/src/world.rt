@@ -43,6 +43,7 @@ pub struct Found {
 #[derive(Clone)]
 pub struct Trip {
     pub stats: attributes::Stats,
+    pub worn: crate::attire::Worn,
     pub at: u64,
     pub from: u32,
     pub to: u32,
@@ -83,14 +84,12 @@ pub struct HuntLog {
 
 impl HuntLog {
     pub fn fight(&self) -> Outcome<wilds::Fight> {
-        let b = self.input;
-        frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
-            b.level, b.enemy, b.seed, b.mask).map_err(|_| "INVALID_STATE")
+        crate::attire::fight(&self.input).map_err(|_| "INVALID_STATE")
     }
 
     pub fn flight(&self, f: &wilds::Fight) -> escape::Defeat {
         let level = roster::mob(self.input.mob).map(|m| m.level).unwrap_or(1);
-        escape::defeat(self.input.stats.evasion, level, attributes::maximum(&self.input.stats, self.input.mask),
+        escape::defeat(self.input.stats.evasion, level, outfit::maximum(&self.input.stats, self.input.mask, &self.input.worn),
             self.input.gold, wilds::draw(wilds::next(f.seed)))
     }
 }
@@ -168,8 +167,8 @@ pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> 
     let index = resource.skill as usize;
     let skill = g.field.skills[index];
     let level = field::level(skill.xp);
-    let result = harvest::gather(spot.resource, here, spot.node, spot.at, time, offer,
-        level, g.hero.champion_until > time, g.field.seed)?;
+    let result = harvest::gather_with_luck(spot.resource, here, spot.node, spot.at, time, offer,
+        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?)?;
     g.hero = camp::charge(&g.hero, time, result.spent)?.player;
     // harvest::batch_xp bounds this before constructing the result.
     if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
@@ -232,9 +231,9 @@ fn victory(g: &mut Game, time: u64, mob: u32, prefix: u32, f: &wilds::Fight,
     Ok(grants)
 }
 
-fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, now: u64, injure: bool) -> Outcome<escape::Defeat> {
+fn lose(g: &mut Game, mob: u32, f: &wilds::Fight, mask: u32, worn: &crate::attire::Worn, now: u64, injure: bool) -> Outcome<escape::Defeat> {
     let m = roster::mob(mob).ok_or("INVALID_MOB")?;
-    let limit = attributes::maximum(&g.stats, mask);
+    let limit = outfit::maximum(&g.stats, mask, worn);
     g.field.seed = wilds::next(f.seed);
     let loss = escape::defeat(g.stats.evasion, m.level, limit, g.field.gold, wilds::draw(g.field.seed));
     hunt::apply_loss(&mut g.field, &mut g.hero, &loss);
@@ -273,12 +272,10 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         enemy = check.returned;
     }
     let mask = gear::mask(g);
-    let mut record = HuntLog { input:hunt::Log { stats:g.stats, at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
+    let mut record = HuntLog { input:hunt::Log { stats:g.stats, worn:crate::rack::worn(g), at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0, mask } };
     let f = record.fight()?;
-    if let Some(q) = &mut g.gear {
-        gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0)?;
-    }
+    crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0)?;
     g.field.seed = f.seed;
     if f.outcome != 3 { pools(&mut g.hero, now, f.hp, f.stamina, f.mana); }
     if f.outcome == 1 {
@@ -289,7 +286,7 @@ pub fn fight(g: &mut Game, mob: u32, now: u64) -> Outcome<()> {
         record.input.skill_xp = xp;
         record.input.character_xp = character;
     } else if f.outcome == 2 {
-        lose(g, mob, &f, mask, now, true)?;
+        lose(g, mob, &f, mask, &record.input.worn, now, true)?;
     }
     let w = map(g)?;
     w.hunt = Some(record);
@@ -318,12 +315,10 @@ impl Party {
             land::ambush(r.from, r.before, r.tier, g.field.seed)?
         };
         entry(g, mob)?.seen |= 1 << prefix;
-        let (f, energy, magic) = frontier::profiled_ambush(
-            &r.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask,
+        let (f, energy, magic) = crate::attire::ambush(
+            &r.stats, mob, prefix, elite, self.hp, self.stamina, self.mana, r.level, word, r.mask, &r.worn,
         ).map_err(|_| "INVALID_STATE")?;
-        if let Some(q) = &mut g.gear {
-            gear::degrade(q, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
-        }
+        crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
         self.stamina = energy;
         self.mana = magic;
         let result = if f.outcome == 1 {
@@ -335,7 +330,7 @@ impl Party {
             if !travel { self.awards.flush(&mut g.bag, r.at)?; }
             1
         } else {
-            let loss = lose(g, mob, &f, r.mask, r.at, !travel)?;
+            let loss = lose(g, mob, &f, r.mask, &r.worn, r.at, !travel)?;
             self.hp = loss.hp;
             r.lost = loss.lost;
             r.spent = turn;
@@ -359,7 +354,7 @@ impl Trip {
         let from = zone(g);
         let before = progress(g, from);
         Trip {
-            stats:g.stats, at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
+            stats:g.stats, worn:crate::rack::worn(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
             end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g),
         }

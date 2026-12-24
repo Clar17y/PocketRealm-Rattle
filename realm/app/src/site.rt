@@ -18,6 +18,7 @@ pub struct Rooms {
 #[derive(Clone)]
 pub struct Attempt {
     pub stats: attributes::Stats,
+    pub worn: crate::attire::Worn,
     pub mask: u32,
     pub at: u64,
     pub id: u32,
@@ -40,11 +41,11 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        arena::profiled(&self.stats, self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask)
+        crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask, &self.worn)
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
-        flight(&self.stats, self.mask, self.gold, f.seed)
+        flight(&self.stats, self.mask, &self.worn, self.gold, f.seed)
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<coffer::Chest> {
@@ -78,7 +79,7 @@ impl Rooms {
                        b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats) -> Outcome<Rooms> {
+    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn) -> Outcome<Rooms> {
         let recipes = as_u32(x[0])?;
         if recipes > 15 { return Err(BAD_SAVE); }
         if x[1] == 0 {
@@ -103,7 +104,7 @@ impl Rooms {
             });
         }
         let b = Attempt {
-            stats, mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
+            stats, worn, mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
             mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
             party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
             known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?,
@@ -156,15 +157,16 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
-pub fn flight(stats: &attributes::Stats, mask: u32, gold: u32, seed: u32) -> escape::Defeat {
+pub fn flight(stats: &attributes::Stats, mask: u32, worn: &crate::attire::Worn, gold: u32, seed: u32) -> escape::Defeat {
     // The original site service uses level one for a group defeat.
-    escape::defeat(stats.evasion, 1, attributes::maximum(stats, mask), gold, wilds::draw(wilds::next(seed)))
+    escape::defeat(stats.evasion, 1, outfit::maximum(stats, mask, worn), gold, wilds::draw(wilds::next(seed)))
 }
 
 pub fn after_battle(
-    hero: &mut camp::Player, gear: &mut Option<crate::gear::Equipment>, f: &chamber::Battle, now: u64,
+    hero: &mut camp::Player, gear: &mut Option<crate::gear::Equipment>,
+    rack: &mut crate::rack::Rack, f: &chamber::Battle, now: u64,
 ) -> Outcome<()> {
-    if let Some(q) = gear { crate::gear::degrade(q, f.player_hits, f.mob_hits, false)?; }
+    crate::attire::wear(gear, rack, f.player_hits, f.mob_hits, false)?;
     crate::world::pools(hero, now, f.hp, f.stamina, f.mana);
     hero.cleared_at_zero = f.cleared == 1 && f.hp == 0;
     Ok(())
@@ -173,6 +175,7 @@ pub fn after_battle(
 pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let known = (crate::ruins::learned(g) & 15) as u32;
     let mask = crate::gear::mask(g);
+    let worn = crate::rack::worn(g);
     let mut awards = crate::cargo::Awards::new(g, now);
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
@@ -190,13 +193,13 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         party.push(den.site.slots[p.positions[i] as usize]);
     }
     let mut b = Attempt {
-        stats:g.stats, mask, at:now, id, room:p.room, total:den.site.size + 1,
+        stats:g.stats, worn, mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
         seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
         elites:0, known, skill_xp:0, character_xp:0,
     };
     let f = b.battle()?;
-    after_battle(&mut g.hero, &mut g.gear, &f, now)?;
+    after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;
     let status = sitegate::apply(&p, den.status, f.killed, f.cleared)?;
     b.automatic = status.automatic;
     b.elites = sitegate::defeated_elites(&den.site, status.killed);

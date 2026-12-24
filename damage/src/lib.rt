@@ -206,6 +206,25 @@ fn mitigate_damage(amount: MaybeNan<f64>, reduction: MaybeNan<f64>) -> u32
     truncated.max(1)
 }
 
+// The action and interaction multipliers have already been applied. Floor
+// the critical product separately, before applying defence reduction.
+#[total]
+pub fn mitigate_scaled_with_bonuses(
+    raw: u32, armour: u32, draw: MaybeNan<f64>, chance_bonus: MaybeNan<f64>, damage_bonus: MaybeNan<f64>,
+) -> u32
+    ensures exact {
+        result ≡ specs.mitigate
+            (specs.scaled raw (specs.critical chance_bonus draw)
+                (specs.multiplier (specs.critical chance_bonus draw) damage_bonus))
+            (specs.reduction (specs.fp armour))
+    }
+    ensures min_one { 1 ≤ result }
+{
+    let crit = compute_critical(chance_bonus, draw);
+    let amount = scale_raw(raw as u64, crit, compute_multiplier(crit, damage_bonus));
+    mitigate_damage(amount, compute_reduction(fp_u32(armour)))
+}
+
 // The caller has already rolled and scaled the attack. No bonus modifiers apply.
 #[total]
 pub fn mitigate_scaled(raw: u32, armour: u32, draw: MaybeNan<f64>) -> u32
@@ -218,9 +237,7 @@ pub fn mitigate_scaled(raw: u32, armour: u32, draw: MaybeNan<f64>) -> u32
     ensures min_one { 1 ≤ result }
 {
     let zero = fp_u32(0);
-    let crit = compute_critical(zero, draw);
-    let amount = scale_raw(raw as u64, crit, compute_multiplier(crit, zero));
-    mitigate_damage(amount, compute_reduction(fp_u32(armour)))
+    mitigate_scaled_with_bonuses(raw, armour, draw, zero, zero)
 }
 
 #[total]

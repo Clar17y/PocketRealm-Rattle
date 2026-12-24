@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{action, equipped, leech, profiled, rotation, BASIC, CRUSH, DRAIN, ENRAGE, FINISH,
+use super::{action, armed, equipped, fp, leech, profiled, rotation, BASIC, CRUSH, DRAIN, ENRAGE, FINISH,
     FRENZY, LANCE, MAUL, ROOT, SMOKE, VENOM, WEAKEN, WITHER};
 use attributes::{starter, Stats};
 use dens::Slot;
@@ -211,4 +211,81 @@ fn profiled_full_vitality_with_wither_drain_and_lance() {
     // Elite loses 25 from 27, then drains 3. Mini loses 17 from 103, then drains 3.
     assert_eq!((b.log[1].enemies[0],b.log[2].enemies[0],b.log[2].hp), (27,5,551));
     assert_eq!((b.log[10].enemies[2],b.log[11].enemies[2],b.log[11].hp), (103,89,382));
+}
+
+#[test]
+fn prepared_replays_forest_later_rooms_and_timeout() {
+    let forest = [slot(0,0,0), slot(1,7,0), slot(2,8,1)];
+    let crypt = [slot(71,0,1), slot(73,7,1), slot(72,0,2)];
+    for party in [&forest, &crypt] {
+        for mask in [0, 15] {
+            let p = attributes::combat(&starter(), 125, 25, mask).unwrap();
+            let b = armed(p, 10, 0, 25, 42, party).unwrap();
+            assert_eq!(b, equipped(125, 10, 0, 25, 42, party, mask).unwrap());
+        }
+    }
+    let p = attributes::combat(&starter(), 125, 1, 0).unwrap();
+    let b = armed(p, 103, 53, 1, 1770194807, &[slot(0,10,0)]).unwrap();
+    assert_eq!((b.cleared, b.rounds, b.hp, b.used, b.seed), (0,100,8,286,3983025757));
+}
+
+#[test]
+fn cascade_uses_critical_bonuses_and_zombie_armour() {
+    let p = damage::player(0, 0, 20, 1, 1, 20, 0, 0, 0, 0, 0, 0,
+        125, 125, 0, 0, 0, 0, fp(4) / fp(100), fp(25) / fp(100));
+    let b = armed(p, 10, 0, 20, 1740, &[slot(71,0,0), slot(72,0,0)]).unwrap();
+    // Miss at 0.9104, hit at 0.1031, roll 12, crit at 0.0763.
+    // Light 7 -> crit 12 -> 10 against the zombie's 12 defence.
+    assert_eq!(b.log[0].enemies, [40,45,0,0,0]);
+}
+
+#[test]
+fn wraith_uses_magic_for_basics_lance_and_finisher_despite_wither() {
+    let p = damage::player(0, 3, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+        900, 900, 0, 100, 0, 0, fp(0), fp(0));
+    let b = armed(p, 0, 0, 1, 0, &[slot(73,0,2)]).unwrap();
+    // First basic 10 -> 5 -> 3 while defending. Lance 33 -> 16.
+    // Wither deals one, then basic 12 -> 6 and Arcane Spike 59 -> 29.
+    assert_eq!((b.log[0].hp, b.log[1].hp, b.log[2].hp), (897,881,880));
+    assert_eq!((b.log[3].hp, b.log[4].hp), (874,845));
+}
+
+#[test]
+fn wither_stacks_before_later_basic_attacks_and_expires_after_three_rounds() {
+    let p = damage::player(0, 3, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+        900, 900, 24, 100, 0, 0, fp(0), fp(0));
+    let b = armed(p, 0, 0, 1, 0, &[slot(71,0,1), slot(71,0,1), slot(72,0,0)]).unwrap();
+    // Two Withers leave 8 armour before the zombie rolls 8 into Defend.
+    // Both Drains on round three use 100 magic defence. Round four has 24 armour.
+    assert_eq!((b.log[0].hp, b.log[1].hp, b.log[2].hp, b.log[3].hp), (894,872,852,842));
+}
+
+#[test]
+fn venom_rounds_per_stack_and_ticks_through_rooted_defend() {
+    let p = damage::player(0, 3, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0,
+        900, 900, 0, 100, 200, 99, fp(0), fp(0));
+    let b = armed(p, 0, 0, 1, 0, &[slot(0,8,2); 2]).unwrap();
+    // Two stacks of five each deal two per tick. Both basics miss on
+    // round four, then only the physical finishers deal damage on five.
+    assert_eq!((b.log[0].hp, b.log[1].hp, b.log[2].hp), (899,889,883));
+    assert_eq!((b.log[3].hp, b.log[4].hp), (879,866));
+}
+
+#[test]
+fn prepared_room_checks_profile_and_party_bounds() {
+    let party = [slot(0,0,0)];
+    for (dodge, evasion) in [(u32::MAX,1), (0,100)] {
+        let mut p = attributes::combat(&starter(), 1, 1, 0).unwrap();
+        p.dodge = dodge;
+        p.evasion = evasion;
+        assert!(armed(p, 0, 0, 1, 0, &party).is_err());
+    }
+    let mut p = attributes::combat(&starter(), 1, 1, 0).unwrap();
+    p.dodge = 600;
+    assert!(armed(p, 0, 0, 1, 0, &party).is_ok());
+    let mut p = attributes::combat(&starter(), 1, 1, 0).unwrap();
+    p.hp = 0;
+    assert!(armed(p, 0, 0, 1, 0, &party).is_err());
+    let p = attributes::combat(&starter(), 1, 1, 0).unwrap();
+    assert!(armed(p, 0, 0, 1, 0, &[]).is_err());
 }

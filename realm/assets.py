@@ -77,9 +77,23 @@ def _images(data):
 IMAGES = _images((ROOT / "realm/roster/src/data.rt").read_text(encoding="utf-8"))
 
 
+def _with_gear(images, data):
+    if not data.startswith(f"// Generated from {REVISION} "):
+        raise ValueError("Equipment and artwork revisions differ")
+    result = images.copy()
+    for _, key in _icons(data, "piece", 126, r'"', first=37):
+        path = f"items/item_{key}-pixelated-128"
+        if result.setdefault(key, path) != path:
+            raise ValueError(f"Conflicting equipment artwork for {key}")
+    return result
+
+
+ALL_IMAGES = _with_gear(IMAGES, (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8"))
+
+
 def stage(game, destination):
     paths = {name + ".webp": "apps/web/public/assets/" + path + ".webp"
-             for name, path in IMAGES.items()}
+             for name, path in ALL_IMAGES.items()}
     paths["LICENSE"] = "LICENSE"
     specs = [f"{REVISION}:{path}" for path in paths.values()]
     blobs = _blobs(game, specs, {REVISION: _regular_files(game, REVISION)})
@@ -92,7 +106,7 @@ def stage(game, destination):
             continue
         with path.open("xb") as handle:
             handle.write(content)
-    print(f"Prepared {len(IMAGES)} game images, style sheet and original license")
+    print(f"Prepared {len(ALL_IMAGES)} game images, style sheet and original license")
 
 
 if __name__ == "__main__":
