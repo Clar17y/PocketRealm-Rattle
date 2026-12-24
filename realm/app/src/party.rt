@@ -123,10 +123,11 @@ impl Party {
             let rev = numeric(revision.strip_prefix("rev=").ok_or("INVALID_FORM")?)?;
             let action = path.strip_prefix("/play/friend-").ok_or("INVALID_FORM")?;
             if action == "search" {
-                let query = arg.strip_prefix("query=").ok_or("INVALID_FORM")?;
+                // A form sends a space as a plus sign.
+                let query = arg.strip_prefix("query=").ok_or("INVALID_FORM")?.trim_matches('+');
                 if query.is_empty() || query.len() > 32
                     || !query.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
-                    return Err("INVALID_FORM");
+                    return Err("INVALID_SEARCH");
                 }
                 result = Some(self.group.search(actor, query).unwrap_or(0));
             } else {
@@ -231,7 +232,7 @@ impl Party {
             return Ok(());
         }
         if !req.post && req.target == "/" {
-            let _ = reply(stream, 200, crate::HTML, friend_page::login("").as_bytes());
+            let _ = reply(stream, 200, crate::HTML, friend_page::front(&self.sessions.world).as_bytes());
             return Ok(());
         }
         let time = state::now(clock)?;
@@ -249,10 +250,11 @@ impl Party {
                 denied(stream); return Ok(());
             };
             let owner = self.group.name(actor)?;
-            let base = format!("/w/{}/c/{}", self.sessions.world, owner);
-            let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
-                denied(stream); return Ok(());
-            };
+            let home = format!("/w/{}/", self.sessions.world);
+            let base = format!("{}c/{}", home, owner);
+            let path = if !req.post && req.target == home { Some("/") }
+                else { req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) };
+            let Some(path) = path else { denied(stream); return Ok(()); };
             let fields = if req.post {
                 let Ok(body) = self.sessions.submitted(actor, &req.body, now) else {
                     denied(stream); return Ok(());
@@ -299,7 +301,7 @@ impl Party {
                     let _ = reply(stream, status, TEXT, safe.as_bytes());
                     return Err(code);
                 }
-                (status, characters::scoped(page::error(code), Some(name)))
+                (status, characters::scoped(page::error(code, path), Some(name)))
             }
         };
         let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,

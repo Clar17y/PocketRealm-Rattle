@@ -313,7 +313,7 @@ mod tests {
     fn errors_return_to_the_same_character() {
         for code in ["TRACKING_REQUIRED", "ALREADY_TRACKING", "NO_TITLE_REWARD", "NOT_UNLOCKED",
                      "ALREADY_CLAIMED", "NO_REWARD"] {
-            let html = characters::scoped(page::error(code), Some("Rowan_01"));
+            let html = characters::scoped(page::error(code, "/"), Some("Rowan_01"));
             assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/achievements""#));
         }
     }
