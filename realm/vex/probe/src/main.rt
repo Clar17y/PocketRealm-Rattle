@@ -2,6 +2,7 @@
 #![dialect(Rust)]
 
 use artisan::Stack;
+use attributes::Stats;
 use standings::Score;
 use std::io::{self, BufWriter, Write};
 
@@ -55,6 +56,15 @@ fn request(line: &str) -> Result<String, &'static str> {
                 s.attack, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health))
         }
         ("FORGE", &[reroll, stone]) => Ok(format!("OK\t{}", vex::reworked(reroll == 1, stone))),
+        ("WEAR", &[vitality, kit, ref codes @ ..]) => {
+            let worn: [u32;12] = codes.try_into().map_err(|_| "INVALID_FORM")?;
+            let (s, hand) = outfit::working(kit, &worn)?;
+            let hero = Stats { vitality, strength:0, dexterity:0, intelligence:0, luck:0, evasion:0 };
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                s.attack, s.ranged_power, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health,
+                s.dodge, s.luck, s.inventory_slots, s.crit_chance.to_bits(), s.crit_damage.to_bits(), hand,
+                outfit::rewarded_maximum(&hero, kit, &worn)))
+        }
         ("PAGE", &[boss, wins]) => page(boss, wins),
         ("MOVES", &[boss, survived]) => {
             let seen: Vec<u32> = (1..=vex::ROUNDS).filter(|&r| vex::shown(r, survived)).collect();

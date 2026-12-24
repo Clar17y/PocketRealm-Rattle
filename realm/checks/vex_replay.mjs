@@ -1,48 +1,21 @@
 // Node 24. node realm/checks/vex_replay.mjs (PROBE | --reference-only) [--game PATH]
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {parseArgs} from 'node:util';
-import {revision} from '../../inventory/pinned.mjs';
-import {compare} from './produce_replay.mjs';
+import {replay} from './forge_replay.mjs';
 import {fixture as ranks, source_sha256 as rank_sha256} from './rank-reference.mjs';
-import {TRADER, fixture, source_sha256} from './vex-reference.mjs';
+import {TRADER, TROPHIES, fixture, source_sha256, world} from './vex-reference.mjs';
 
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const stream = (rows, key) => Buffer.from(rows.map(row => row[key]).join('\n') + '\n');
-const TROPHIES = ['Alpha Wolf Fang', 'Spirit Essence'];
 const STATS = ['attack', 'magicPower', 'accuracy', 'armor', 'magicDefence', 'health'];
 const KINDS = Array.from({length: 162}, (_, i) => i + 1);
 const STONED = [33, 34, 35, 36];
 
 export async function corpus(game) {
   const v = await fixture(game);
-  const rows = [], counts = {}, refused = {};
-  function row(op, input, expected) {
-    counts[op] = (counts[op] ?? 0) + 1;
-    rows.push({input: [op, ...input].join('\t'), expected: ['OK', ...expected].join('\t')});
-  }
-  function refusal(op, input, code) {
-    counts[op] = (counts[op] ?? 0) + 1;
-    refused[code] = (refused[code] ?? 0) + 1;
-    rows.push({input: [op, ...input].join('\t'), expected: 'ERR\t' + code});
-  }
+  const {piece, trophies} = v;
+  const rows = [];
+  const answer = (op, input, expected) => rows.push({input: [op, ...input].join('\t'), expected: expected.join('\t')});
+  const row = (op, input, expected) => answer(op, input, ['OK', ...expected]);
+  const refusal = (op, input, code) => answer(op, input, ['ERR', code]);
 
-  let made = 0;
-  function piece(kind, more = {}) {
-    const t = v.gear(kind);
-    return {id: 'piece-' + made++, ownerId: TRADER, templateId: t.id, rarity: 'rare', quantity: 1, inStash: false,
-      currentDurability: Math.min(7, t.maxDurability), maxDurability: t.maxDurability, bonusStats: null,
-      isSoulbound: false, createdAt: 50, ...more};
-  }
-  // One stash row between the carried units that are older and newer than it.
-  function trophies(name, [carried, stored, older]) {
-    const templateId = v.named(name).id;
-    return [[older, false], [stored, true], [carried - older, false]].map(([quantity, inStash], createdAt) =>
-      ({id: 'trophy-' + createdAt, ownerId: TRADER, templateId, rarity: 'common', quantity, inStash, createdAt,
-        currentDurability: null, maxDurability: null, bonusStats: null, isSoulbound: false}))
-      .filter(r => r.quantity > 0);
-  }
   function left(store, name) {
     const found = store.items.filter(i => i.templateId === v.named(name).id).sort((a, b) => a.createdAt - b.createdAt);
     const sum = list => list.reduce((n, r) => n + r.quantity, 0);
@@ -50,7 +23,6 @@ export async function corpus(game) {
     return [sum(found.filter(r => !r.inStash)), sum(found.filter(r => r.inStash)),
       stash < 0 ? 0 : sum(found.slice(0, stash))];
   }
-  const world = (gold, items, augments = [], equipment = []) => ({gold, items, augments, equipment});
   const mark = (item, augmentType) => ({itemId: item.id, augmentType, sourceKey: 'earlier', metadata: {}});
 
   // Texts and prices come from the list itself.
@@ -120,15 +92,17 @@ export async function corpus(game) {
             const id = Object.hasOwn({none: 0, unknown: 0}, choice) ? chosen : target.id;
             const free = await v.free(store);
             assert.equal(free === 0, full);
-            const input = [offer, free, {none: 0, unknown: 1, foreign: 1, stowed: 2, carried: 3, worn: 3}[choice], kind,
-              +marks.includes('durability_reinforcement'), +marks.includes('boss_stone'), purse, ...stock];
+            // The original cannot tell a working stone from one that a reroll has wiped.
+            const inputs = (marks.includes('boss_stone') ? [1, 2] : [0]).map(stone =>
+              [offer, free, {none: 0, unknown: 1, foreign: 1, stowed: 2, carried: 3, worn: 3}[choice], kind,
+                +marks.includes('durability_reinforcement'), stone, purse, ...stock]);
             const before = structuredClone(store);
             const {error, result} = await v.buy(store, v.keys[offer], id);
             if (error) {
-              refusal('BUY', input, error);
+              for (const input of inputs) refusal('BUY', input, error);
               continue;
             }
-            row('BUY', input, [store.gold, ...left(store, name)]);
+            for (const input of inputs) row('BUY', input, [store.gold, ...left(store, name)]);
             check(offer, before, store, target, result);
             if (choice === 'worn') effects.worn++;
           }
@@ -250,43 +224,27 @@ export async function corpus(game) {
     }
   }
 
-  // The same question must always have had the same answer.
-  const answers = new Map();
+  // The same question must always have had the same answer. Count it once.
+  const answers = new Map(), counts = {}, refused = {};
   for (const r of rows) {
-    assert.equal(answers.get(r.input)?.expected ?? r.expected, r.expected, r.input);
+    const earlier = answers.get(r.input);
+    assert.equal(earlier?.expected ?? r.expected, r.expected, r.input);
+    if (earlier) continue;
     answers.set(r.input, r);
+    const [op] = r.input.split('\t'), [status, code] = r.expected.split('\t');
+    counts[op] = (counts[op] ?? 0) + 1;
+    if (status === 'ERR') refused[code] = (refused[code] ?? 0) + 1;
   }
   for (const code of ['INVALID_EXCHANGE', 'BACKPACK_FULL', 'TARGET_REQUIRED', 'NOT_FOUND', 'ITEM_STASHED', 'INVALID_TARGET',
     'AUGMENT_ALREADY_APPLIED', 'INSUFFICIENT_GOLD', 'INSUFFICIENT_ITEMS']) assert.ok(refused[code], code);
   assert.ok(Object.values(effects).every(Boolean));
-  return {rows: [...answers.values()], summary: {counts, refused, effects}};
+  return {rows: [...answers.values()], summary: {counts, refused, effects, source_sha256, rank_sha256}};
 }
 
-async function replay() {
-  const {values, positionals} = parseArgs({allowPositionals: true,
-    options: {game: {type: 'string'}, 'reference-only': {type: 'boolean'}}});
-  const referenceOnly = values['reference-only'] ?? false;
-  if (positionals.length !== (referenceOnly ? 0 : 1) || positionals[0] === '') {
-    throw Error('Usage: node realm/checks/vex_replay.mjs BINARY|--reference-only [--game PATH]');
-  }
-  const {rows, summary} = await corpus(values.game);
-  const input = stream(rows, 'input'), expected = stream(rows, 'expected');
-  const result = {revision, referenceOnly, rows: rows.length, ...summary, source_sha256, rank_sha256,
-    input_sha256: hash(input), output_sha256: hash(expected)};
-  // Freeze both streams before a candidate runs.
-  assert.equal(result.input_sha256, '3058cce4d67492db1e9869579282d4613ae23f0b3638cc3ffe16b97bf53aded5');
-  assert.equal(result.output_sha256, 'dea470ccfa79311cca35300f708c85310f397d2e4116f6d7c356345a57f9aaef');
-  if (!referenceOnly) {
-    const run = spawnSync(positionals[0], [], {input, env: {}, timeout: 120000, maxBuffer: 16 * 1024 ** 2});
-    assert.deepEqual([run.error, run.status, run.stderr.toString()], [undefined, 0, '']);
-    compare(rows, run.stdout);
-    // A driver that cannot see a wrong row proves nothing.
-    const wrong = Buffer.from(run.stdout);
-    wrong[wrong.length - 2] ^= 1;
-    assert.throws(() => compare(rows, wrong), /Probe mismatch/);
-    assert.throws(() => compare(rows, run.stdout.subarray(0, -1)), /Probe mismatch/);
-  }
-  console.log(JSON.stringify(result));
-}
-
-if (import.meta.main) await replay();
+if (import.meta.main) await replay('vex_replay', corpus,
+  'Synthetic players, stock, fights and members. No HTTP, DB or locks.', {
+    source_sha256: 'c1f58948323cd79b06337c6c077e5f2695ce971a6bb306ec4fff505dfbe1cd80',
+    rank_sha256: 'e8803364705c5cf196b2aa94be97b476fff2c10bd45992aed7f9b5601b768d88',
+    input_sha256: 'd4df5dcf2e8521fcb833cbc8cd79d7fad3b5e4613e3c90b4dd21999b5c1d48ef',
+    output_sha256: '46f56e8823066d2aa69e1094daa867c2ef19c7fe8fe923d78ab2ec870f077a19',
+  });

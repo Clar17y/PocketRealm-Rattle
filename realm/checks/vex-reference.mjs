@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {stripTypeScriptTypes} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {compileFunction} from 'node:vm';
-import {errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
+import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
 import {fixture as smith} from './smith-reference.mjs';
 
 const files = {
@@ -39,6 +39,8 @@ const texts = {
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const source_sha256 = hash(JSON.stringify({...files, ...texts}));
 export const TRADER = 'trader';
+export const TROPHIES = ['Alpha Wolf Fang', 'Spirit Essence'];
+export const world = (gold, items, augments = [], equipment = []) => ({gold, items, augments, equipment});
 
 function read(game, [path, digest]) {
   const bytes = execFileSync('git', ['-C', game, 'show', revision + ':' + path]);
@@ -147,15 +149,14 @@ function client(store, templates) {
 export async function fixture(game = fileURLToPath(new URL('../../game/', import.meta.url))) {
   // Gives the native template numbers, which the seed itself does not have.
   const {recipes} = await smith(game);
-  const db = stub('export const prisma = {}; export const Prisma = {DbNull: null, sql: () => null};');
   const cache = stub('export const mobs = {rows: []}; export const getCachedBossMobTemplates = () => mobs.rows;');
   const worn = stub('export const calls = []; export const invalidateEquipmentCache = id => { calls.push(id); };');
   const {urls, close} = pinned(game, files, {
-    '@pocketrealm/database': db, '@pocketrealm/shared': 'shared', '@pocketrealm/game-engine': 'capacity',
+    '@pocketrealm/database': database, '@pocketrealm/shared': 'shared', '@pocketrealm/game-engine': 'capacity',
     '@pocketrealm/shared/constants/bossTemplateDefinitions': 'actions', './gameConstants': 'shared',
     '../middleware/errorHandler': errors, './equipmentService': worn, './inventoryService': 'inventory',
     './vexExchangeDefinitions': 'definitions', './staticDataCacheService': cache, './ids': 'ids',
-    './premiumEntitlement': stub('export const getHasActivePremiumEntitlement = () => false;'),
+    './premiumEntitlement': stub('export const getHasActivePremiumEntitlement = tx => tx.champion;'),
   });
   let exchange, inventory, bestiary, shown, catalogue, monsters, constants, VEX_EXCHANGES;
   try {
@@ -170,7 +171,8 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   } finally {
     close();
   }
-  const {prisma} = await import(db);
+  const {prisma, Prisma} = await import(database);
+  Prisma.DbNull = null;
   const {mobs} = await import(cache);
   const {calls} = await import(worn);
   const {AppError} = await import(errors);
@@ -186,38 +188,55 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     return found[0];
   };
 
-  function use(store) {
-    Object.assign(prisma, client(store, templates), {
-      async $transaction(run) {
-        const draft = structuredClone(store);
-        const result = await run(client(draft, templates));
-        Object.assign(store, draft);
-        return result;
-      },
-    });
+  // Other references share the substitute, so leave it empty after each call.
+  async function using(own, run) {
+    assert.deepEqual(Object.keys(prisma), [], 'Expected an idle fixture client');
+    Object.assign(prisma, own);
     calls.length = 0;
+    try {
+      return await run();
+    } finally {
+      for (const key of Object.keys(own)) delete prisma[key];
+    }
+  }
+  const on = (store, run) => using({...client(store, templates), champion: false, async $transaction(change) {
+    const draft = structuredClone(store);
+    const result = await change(client(draft, templates));
+    Object.assign(store, draft);
+    return result;
+  }}, run);
+
+  let made = 0;
+  function piece(kind, more = {}) {
+    const t = gear(kind);
+    return {id: 'piece-' + made++, ownerId: TRADER, templateId: t.id, rarity: 'rare', quantity: 1, inStash: false,
+      currentDurability: Math.min(7, t.maxDurability), maxDurability: t.maxDurability, bonusStats: null,
+      isSoulbound: false, createdAt: 50, ...more};
+  }
+  // One stash row between the carried units that are older and newer than it.
+  function trophies(name, [carried, stored, older]) {
+    const templateId = named(name).id;
+    return [[older, false], [stored, true], [carried - older, false]].map(([quantity, inStash], createdAt) =>
+      ({id: 'trophy-' + createdAt, ownerId: TRADER, templateId, rarity: 'common', quantity, inStash, createdAt,
+        currentDurability: null, maxDurability: null, bonusStats: null, isSoulbound: false}))
+      .filter(r => r.quantity > 0);
   }
 
   return {
-    keys: VEX_EXCHANGES.map(e => e.key), catalogue, constants, gear, named, monsters, shown, counters: counters(game),
+    piece, trophies, keys: VEX_EXCHANGES.map(e => e.key), catalogue, constants, gear, named, monsters, shown, counters: counters(game),
     async list(store) {
-      use(store);
       const before = structuredClone(store);
-      const {exchanges, gold} = await exchange.listVexExchanges(TRADER);
+      const {exchanges, gold} = await on(store, () => exchange.listVexExchanges(TRADER));
       assert.deepEqual(store, before);
       assert.equal(gold, store.gold);
       return exchanges;
     },
-    async free(store) {
-      use(store);
-      return (await inventory.getInventoryState(TRADER)).availableSlots;
-    },
+    free: async store => (await on(store, () => inventory.getInventoryState(TRADER))).availableSlots,
     // A refusal must leave every row alone and must not be a crash.
     async buy(store, key, targetItemId) {
-      use(store);
       const before = structuredClone(store);
       try {
-        const result = await exchange.purchaseVexExchange(TRADER, key, {targetItemId});
+        const result = await on(store, () => exchange.purchaseVexExchange(TRADER, key, {targetItemId}));
         assert.deepEqual(calls, result.invalidatesEquipment ? [TRADER] : []);
         return {result};
       } catch (e) {
@@ -228,11 +247,11 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     },
     async bosses(encounters) {
       mobs.rows = monsters;
-      Object.assign(prisma, {bossParticipant: {findMany({where}) {
+      const bossParticipant = {findMany({where}) {
         assert.deepEqual(where, {playerId: TRADER});
-        return encounters.map((encounter, i) => ({encounterId: 'fight-' + (encounter.id ?? i), encounter}));
-      }}});
-      return (await bestiary.getWorldBossBestiary(TRADER)).bosses;
+        return encounters.map((encounter, i) => ({encounterId: 'fight-' + i, encounter}));
+      }};
+      return (await using({bossParticipant}, () => bestiary.getWorldBossBestiary(TRADER))).bosses;
     },
   };
 }
