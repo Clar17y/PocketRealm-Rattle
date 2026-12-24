@@ -1,0 +1,51 @@
+# Play together on one computer
+
+[Build a game directory](../README.md#build-and-launch) · [Private world rules](CONTRACT.md) · [Findings and limits](results/REPORT.md)
+
+Two people can play separate characters on the same machine, send each other a request, and come back to the same friendship tomorrow. The host controls the roster and invitations. Each player needs a separate browser profile or cookie store.
+
+**Keep the game on the local computer.** The party server uses loopback HTTP. The person operating it can see the invitation codes and the save directory. Use a private terminal and a separate empty directory on a Linux filesystem. Do not publish the port, share the terminal, capture its output or reuse a solo save directory.
+
+## Start a group
+
+In the directory that contains the built `play` launcher, run the following with your own names.
+
+```sh
+./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar
+```
+
+1. The game chooses a local port. Open the address it prints in two separate browser profiles on this computer.
+2. Give each player only their own single-use invitation. Enter it on **Join game**. A successful sign-in replaces any previous session for that player and prints the next invitation to the operator.
+3. As Alder, open **Friends**. Enter **Briar** under **Find a player**, press **Search** and choose **Send request**. Part of the name works too.
+4. As Briar, refresh **Friends** and choose **Accept** under incoming requests. Reload Alder's page. Both players can see the same friendship. Each keeps their own equipment, bank, travel and save.
+5. A player can cancel an outgoing request or decline a received one. Removing a friend allows a later request. Blocking removes any relationship. Unblocking does not recreate it.
+
+The first launch accepts 2 to 64 names, each with 3 to 32 ASCII letters, digits or underscores. Names must be distinct even if capitalization differs. Each account has one character. Sessions last one hour. **Sign out** ends yours immediately. If a form is stale, refresh the page before trying again. The list may have changed in another player's browser.
+
+## Return to the same world
+
+Stop the game before copying or backing up the whole directory. Keep the roster and all numbered member files together. Do not rename or rearrange them. To reopen, use the same private directory without supplying a new roster.
+
+```sh
+./play --party "$HOME/.local/share/pocketrealm-friends"
+```
+
+Everyone needs a fresh invitation after a restart. The original [solo launch](../README.md#build-and-launch) continues to work separately. For this release the shared actions are requests, friendships and blocks. Battles, items and resources remain personal.
+
+## Reproduce the study
+
+At the measured revision, check the recordings with Python 3.11 or later. Omit `--verify-sources` on a later revision.
+
+```sh
+python3 -B realm/friends/results/check.py --verify-sources
+python3 -B -m unittest discover -s realm/friends/results
+```
+
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+
+```sh
+node realm/checks/friend_replay.mjs --reference-only
+bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/friends/results/check.py --timings ordered/realm/friends
+```

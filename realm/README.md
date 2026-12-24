@@ -20,7 +20,11 @@ The last line gives a new directory under `ordered/realm`. In that directory run
 
 The launcher makes a private local save directory under `$XDG_DATA_HOME/pocketrealm-rattle`, defaulting to `$HOME/.local/share/pocketrealm-rattle`. You can also use `./play /path/to/private-save 0`. Zero selects a free port. Choose **Characters** to make another adventurer in the same directory. The application binds only to 127.0.0.1. Stop it with Ctrl+C.
 
-Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save` for the original game and `character-Name.save` for each new character. Back up the whole directory with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This is a single-player local build. Anyone with access to the loopback endpoint can play any character. Do not expose it on a network or use real account data.
+Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save` for the original game and `character-Name.save` for each new character. Back up the whole directory with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This command starts solo mode. Anyone with access to the solo endpoint can play any of its characters. Keep the server local and use no real account data.
+
+### Play with friends
+
+For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person uses an individual invitation and a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts.
 
 ## First visit
 
