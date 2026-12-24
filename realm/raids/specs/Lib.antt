@@ -6,6 +6,8 @@ from RattleIeee.Arithmetic use mul, div
 from RattleIeee.Float use Float, binary64
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
 use Rattle.wilds.specs as W
+use Rattle.expedition.specs as E
+use Rattle.rooms.specs as R
 
 -- Tiers are 1 to 3. States are 1 recruiting, 2 in progress, 3 completed and
 -- 4 failed. Rooms are 0 trash, 1 elite, 2 mini boss, 3 event, 4 final boss.
@@ -125,3 +127,15 @@ after (suc n) seed = after n (next seed)
 abbrev pub tape : ℕ → ℕ → List Float
 tape zero _ = []
 tape (suc n) seed = W.draw (next seed) ∷ tape n (next seed)
+
+abbrev pub theme : ℕ → ℕ
+theme word = E.index 3 (W.draw word)
+
+-- Data about the enemies is looked up by their codes afterwards.
+abbrev pub blank : List R.Entry
+blank = (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ (0, 0) ∷ []
+
+abbrev pub layout : ℕ → ℕ → List R.Frame → ℕ × List R.Frame
+layout tier seed old =
+    let plan = R.generate (tier - 1) (tape (R.need (tier - 1)) seed) blank old in
+    (plan.0, plan.2)
