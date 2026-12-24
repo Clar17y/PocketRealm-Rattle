@@ -1,13 +1,208 @@
+#![dialect(Rust)]
 use super::*;
 
+const TOP: u32 = 2_147_483_647;
+const LAST: u32 = u32::MAX;
+
+/// The first word whose spin stops at n.
+fn word(n: u32) -> u32 {
+    ((n as u64 * (1 << 32) + 36) / 37) as u32
+}
+
 #[test]
-fn a_twelfth_bet_fits_and_a_thirteenth_does_not() {
+fn the_wheel_has_37_equal_parts() {
+    for n in 0..=36 {
+        assert_eq!(reveal(60_000, word(n)), Some(n));
+        if n > 0 { assert_eq!(reveal(60_000, word(n) - 1), Some(n - 1)); }
+    }
+    assert_eq!(reveal(60_000, LAST), Some(36));
+}
+
+#[test]
+fn an_exchange_is_all_or_nothing() {
+    assert_eq!(exchange(500, 20, 90, 500), Exchange { reason: 0, gold: 520, peak: 520 });
+    assert_eq!(exchange(500, 20, 900, 1), Exchange { reason: 0, gold: 21, peak: 900 });
+    assert_eq!(exchange(500, 20, 90, 0), Exchange { reason: 1, gold: 20, peak: 90 });
+    assert_eq!(exchange(500, 20, 90, 501), Exchange { reason: 2, gold: 20, peak: 90 });
+    assert_eq!(exchange(u64::MAX, TOP - 5, 7, 5), Exchange { reason: 0, gold: TOP, peak: TOP });
+    assert_eq!(exchange(u64::MAX, TOP - 5, 7, 6), Exchange { reason: 3, gold: TOP - 5, peak: 7 });
+    assert_eq!(exchange(u64::MAX, LAST, 7, LAST).reason, 3);
+}
+
+#[test]
+fn one_clock_drives_every_phase() {
+    assert_eq!(elapsed(1_000, 999), None);
+    assert_eq!(elapsed(1_000, 1_000), Some(0));
+    assert_eq!(elapsed(0, u64::MAX), Some(LAST));
+    let at = [0, 49_999, 50_000, 59_999, 60_000, 64_999, 65_000, LAST].map(phase);
+    assert_eq!(at, [1, 1, 2, 2, 3, 3, 0, 0]);
+}
+
+#[test]
+fn every_place_on_the_board_is_a_different_bet() {
+    for (id, place) in [
+        (0, (0, 0, 0, 0, 0)), (36, (0, 36, 0, 0, 0)), (37, (2, 0, 0, 0, 0)), (40, (5, 0, 0, 0, 0)),
+        (41, (6, 1, 0, 0, 0)), (43, (6, 3, 0, 0, 0)), (44, (7, 1, 0, 0, 0)), (46, (7, 3, 0, 0, 0)),
+        (47, (8, 1, 2, 4, 5)), (48, (8, 2, 3, 5, 6)), (68, (8, 32, 33, 35, 36)),
+        (69, (1, 0, 1, 0, 0)), (71, (1, 0, 3, 0, 0)), (72, (1, 1, 2, 0, 0)), (95, (1, 35, 36, 0, 0)),
+        (96, (1, 1, 4, 0, 0)), (128, (1, 33, 36, 0, 0)), (129, (9, 0, 0, 0, 0)), (LAST, (9, 0, 0, 0, 0)),
+    ] {
+        assert_eq!(spot(id), place);
+    }
+    let mut all: Vec<Spot> = (0..PLACES).map(spot).collect();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 129);
+}
+
+#[test]
+fn a_stake_outside_the_limits_is_refused() {
+    for id in 0..PLACES {
+        assert_eq!([0, 1, 1_000, 1_001, LAST].map(|gold| reason((id, gold))), [1, 0, 0, 2, 2]);
+    }
+    assert_eq!(reason((129, 10)), 10);
+    assert_eq!(reason((LAST, 10)), 10);
+}
+
+#[test]
+fn the_first_bet_opens_a_round_and_the_others_join_it() {
     let bet = (17, 10);
-    let first = admit(0, 0, 0, 0, 10, bet);
-    assert_eq!(first, Admission { reason: 0, gold: 0, round: 1, fresh: true });
-    assert_eq!(admit(1, 49_999, 1, 11, 10, bet), Admission { reason: 0, gold: 0, round: 1, fresh: false });
-    assert_eq!(admit(1, 49_999, 1, 12, 10, bet).reason, 13);
-    assert_eq!(admit(1, 49_999, 1, 12, 9, bet).reason, 12);
-    assert_eq!(admit(1, 50_000, 1, 12, 9, bet).reason, 11);
-    assert_eq!(admit(1, 60_000, 1, 0, 9, bet).reason, 14);
+    let joined = Admission { reason: 0, gold: 5, round: 4, fresh: false };
+    let opened = Admission { reason: 0, gold: 5, round: 5, fresh: true };
+    assert_eq!(admit(0, 0, 0, 0, 15, bet), Admission { round: 1, ..opened });
+    assert_eq!(admit(4, 0, 0, 0, 15, bet), joined);
+    assert_eq!(admit(4, 49_999, 4, 11, 15, bet), joined);
+    // An old count belongs to a round that is already paid.
+    assert_eq!(admit(4, 49_999, 0, 12, 15, bet), joined);
+    assert_eq!(admit(4, 65_000, 0, 0, 15, bet), opened);
+    assert_eq!(admit(LAST - 1, 65_000, 0, 0, 15, bet), Admission { round: LAST, ..opened });
+}
+
+#[test]
+fn refusals_come_in_the_original_order_and_cost_nothing() {
+    let refused = |reason| Admission { reason, gold: 9, round: 4, fresh: false };
+    let bet = (17, 10);
+    assert_eq!(admit(4, 50_000, 4, 12, 9, (17, 0)), refused(1));
+    assert_eq!(admit(4, 50_000, 4, 12, 9, (129, 10)), refused(10));
+    assert_eq!(admit(4, 50_000, 4, 12, 9, bet), refused(11));
+    assert_eq!(admit(4, 64_999, 0, 0, 9, bet), refused(11));
+    assert_eq!(admit(4, 49_999, 4, 12, 9, bet), refused(12));
+    assert_eq!(admit(4, 49_999, 4, 12, 9, (17, 9)), refused(13));
+    // Unpaid bets come first, of this round or of an earlier one.
+    assert_eq!(admit(4, 60_000, 4, 1, 9, (17, 9)), refused(14));
+    assert_eq!(admit(4, 0, 3, 1, 9, (17, 9)), refused(14));
+    // The last round number is never reused.
+    assert_eq!(admit(LAST, 65_000, 0, 0, 9, (17, 9)).reason, 11);
+}
+
+#[test]
+fn nobody_learns_the_number_before_the_wheel_stops() {
+    let bets = [(17, 1_000), (37, 5)];
+    for w in (0..=36).map(word) {
+        for t in [0, 49_999, 50_000, 59_999] {
+            assert_eq!(reveal(t, w), None);
+            let open = Settlement { state: 0, number: 37, payout: 0, gold: 8, peak: 9 };
+            assert_eq!(settle(t, w, 8, 9, &bets), open);
+        }
+        assert_eq!(reveal(LAST, w), reveal(60_000, w));
+    }
+}
+
+#[test]
+fn all_bets_of_a_round_are_paid_together() {
+    let w = word(17);
+    // Black, odd, the second dozen and the second column hold 17. So do the
+    // square 13, 14, 16, 17 and the pairs 16, 17 and 14, 17.
+    let bets = [(17, 10), (38, 10), (39, 10), (42, 10), (45, 10), (55, 10), (82, 10), (109, 10),
+        (0, 10), (37, 10), (40, 10), (18, 10)];
+    let paid = [360, 20, 20, 30, 30, 90, 180, 180, 0, 0, 0, 0];
+    assert_eq!(bets.map(|bet| pays(bet, 17)), paid);
+    assert_eq!(settle(60_000, w, 5, 0, &bets),
+        Settlement { state: 1, number: 17, payout: 910, gold: 915, peak: 915 });
+    // Zero loses every bet except its own and its pairs.
+    let zero: Vec<u32> = (0..PLACES).filter(|&id| pays((id, 1), 0) > 0).collect();
+    assert_eq!(zero, [0, 69, 70, 71]);
+    assert_eq!([37, 38, LAST].map(|n| pays((39, 10), n)), [0, 0, 0]);
+}
+
+#[test]
+fn a_payment_without_room_waits_whole() {
+    let w = word(17);
+    let bets = [(17, 10), (38, 1)];
+    let full = Settlement { state: 1, number: 17, payout: 362, gold: TOP, peak: TOP };
+    assert_eq!(settle(60_000, w, TOP - 362, 3, &bets), full);
+    assert_eq!(settle(60_000, w, TOP - 361, 3, &bets),
+        Settlement { state: 2, gold: TOP - 361, peak: 3, ..full });
+    // A loss always fits and is no new record.
+    assert_eq!(settle(60_000, w, TOP, 3, &[(18, 10)]),
+        Settlement { state: 1, number: 17, payout: 0, gold: TOP, peak: 3 });
+}
+
+#[test]
+fn both_histories_keep_the_newest_entries_first() {
+    let mut results = Vec::new();
+    for n in 0..230 { results = remember(n % 37, &results); }
+    assert_eq!(results.len(), 200);
+    assert_eq!(results[..2], [229 % 37, 228 % 37]);
+    assert_eq!(results[199], 30);
+
+    let bets = [(1, 10), (2, 20), (3, 30)];
+    let first = archive(7, 5, &bets, &[]);
+    assert_eq!(first, [(7, 5, 3, 30), (7, 5, 2, 20), (7, 5, 1, 10)]);
+    let next = archive(8, 0, &bets[..1], &first);
+    assert_eq!(next, [(8, 0, 1, 10), (7, 5, 3, 30), (7, 5, 2, 20), (7, 5, 1, 10)]);
+
+    let mut past = Vec::new();
+    for round in 0..5 { past = archive(round, 17, &[(17, 1_000); 12], &past); }
+    assert_eq!(past.len(), 50);
+    assert_eq!((past[0].0, past[47].0, past[48].0), (4, 1, 0));
+    assert_eq!(totals(&past), (1_800_000, 50_000));
+    assert_eq!(totals(&[(1, 5, 5, 10), (1, 5, 6, 10), (1, 99, 5, 10)]), (360, 30));
+}
+
+#[test]
+fn a_saved_table_has_one_number_for_every_earlier_round() {
+    assert!(history(0, &[]) && history(1, &[]) && history(2, &[36]));
+    assert!(!history(0, &[1]) && !history(1, &[1]) && !history(3, &[1]) && !history(2, &[37]));
+    assert!(history(201, &[4; 200]) && history(LAST, &[4; 200]));
+    assert!(!history(200, &[4; 200]) && !history(LAST, &[4; 199]) && !history(LAST, &[4; 201]));
+}
+
+#[test]
+fn a_saved_copy_must_fit_the_table() {
+    let w = word(17);
+    let results = [3, 17, 8];
+    // The table is at round 4. Rounds 3, 2 and 1 gave 3, 17 and 8.
+    let fits = |held, begun, word| agrees(held, begun, word, 4, 500_000, 99, &results);
+    assert!(fits(4, 500_000, 99));
+    assert!(!fits(4, 500_001, 99) && !fits(4, 500_000, 98) && !fits(5, 500_000, 99));
+    assert!(fits(2, 370_000, w));
+    assert!(!fits(2, 370_001, w) && !fits(2, 500_001, w) && !fits(3, 370_000, w) && !fits(1, 0, w));
+    // The table forgets a number after two hundred rounds.
+    assert!(agrees(1, 0, w, 500, u64::MAX, 99, &[0; 200]));
+    assert!(!agrees(300, 0, w, 500, u64::MAX, 99, &[0; 200]));
+}
+
+#[test]
+fn equal_counts_are_listed_from_the_smaller_number() {
+    let mut counts = [0u32; 37];
+    for n in 0..=36 { counts[n as usize] = tally(n, &[0, 0, 0, 20, 20, 5, 9]); }
+    assert_eq!((counts[0], counts[20], counts[5], counts[1]), (3, 2, 1, 0));
+    let list = |cold: bool| {
+        let mut out = [0u32; 36];
+        for n in 1..=36 { out[rank(cold, n, &counts) as usize] = n; }
+        out
+    };
+    let (hot, cold) = (list(false), list(true));
+    assert_eq!(hot[..5], [20, 5, 9, 1, 2]);
+    assert_eq!(hot[35], 36);
+    assert_eq!(cold[..6], [1, 2, 3, 4, 6, 7]);
+    assert_eq!(cold[33..], [5, 9, 20]);
+    assert_eq!([0, 37, LAST].map(|n| rank(false, n, &counts)), [37, 37, 37]);
+    assert_eq!(tally(4, &[4; 250]), 200);
+}
+
+#[test]
+fn twice_the_expected_share_fills_the_bar() {
+    assert_eq!([0, 1, 5, 10, 11, 200, LAST].map(bar), [0, 925, 4_625, 9_250, 10_000, 10_000, 10_000]);
 }

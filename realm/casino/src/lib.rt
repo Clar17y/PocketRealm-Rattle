@@ -240,3 +240,167 @@ pub fn settle(elapsed: u32, word: u32, gold: u32, peak: u32, bets: &[Bet]) -> Se
     let peak = if payout == 0 { peak } else { peak.max(gold) };
     Settlement { state: 1, number, payout, gold, peak }
 }
+
+/// The table's numbers after one more round.
+#[total]
+pub fn remember(n: u32, results: &[u32]) -> Vec<u32>
+    ensures exact { result ≡ specs.remember n results.now }
+{
+    let (kept, _) = results.split_at(results.len().min(RESULTS - 1));
+    let mut out = Vec::new();
+    out.push(n);
+    for &r in kept { out.push(r); }
+    out
+}
+
+#[total]
+fn newest(round: u32, n: u32, bets: &[Bet], out: &mut Vec<Past>)
+    ensures exact { out.new ≡ out.old ++ specs.newest round n bets.now }
+{
+    match bets {
+        [] => {}
+        [first, rest @ ..] => {
+            newest(round, n, rest, out);
+            out.push((round, n, first.0, first.1));
+        }
+    }
+}
+
+/// A player's finished bets after one more round.
+#[total]
+pub fn archive(round: u32, n: u32, bets: &[Bet], past: &[Past]) -> Vec<Past>
+    ensures exact { result ≡ specs.archive round n (take 12 bets.now) past.now }
+{
+    let (mine, _) = bets.split_at(bets.len().min(BETS));
+    let (kept, _) = past.split_at(past.len().min(PAST - mine.len()));
+    let mut out = Vec::new();
+    newest(round, n, mine, &mut out);
+    for &p in kept { out.push(p); }
+    out
+}
+
+/// Gold returned to and staked by a player in the finished bets shown.
+#[total]
+pub fn totals(past: &[Past]) -> (u64, u64)
+    ensures returned { result.0 ≡ specs.returned (take 50 past.now) }
+    ensures staked { result.1 ≡ specs.staked (take 50 past.now) }
+{
+    let (shown, _) = past.split_at(past.len().min(PAST));
+    let mut returned: u64 = 0;
+    let mut staked: u64 = 0;
+    for &p in shown {
+        returned += pays((p.2, p.3), p.1) as u64;
+        staked += p.3 as u64;
+    }
+    (returned, staked)
+}
+
+#[total]
+fn on_wheel(results: &[u32]) -> bool
+    ensures exact { result ≡ specs.onWheel results.now }
+{
+    match results {
+        [] => true,
+        [first, rest @ ..] => *first <= 36 && on_wheel(rest),
+    }
+}
+
+/// Whether a saved table has the right history for its round.
+#[total]
+pub fn history(number: u32, results: &[u32]) -> bool
+    ensures exact { result ≡ specs.history number results.now }
+{
+    let limit: u32 = 200;
+    results.len() == limit.min(number.saturating_sub(1)) as usize && on_wheel(results)
+}
+
+#[total]
+fn stands(k: u32, n: u32, results: &[u32]) -> bool
+    ensures exact { result ≡ specs.stands k n results.now }
+{
+    match results {
+        [] => true,
+        [first, rest @ ..] => if k == 0 { *first == n } else { stands(k - 1, n, rest) },
+    }
+}
+
+/// Whether a player's saved copy of a round fits the table.
+#[total]
+pub fn agrees(held: u32, begun: u64, word: u32, number: u32, started: u64, current: u32, results: &[u32]) -> bool
+    ensures exact { result ≡ specs.agrees held begun word number started current results.now }
+{
+    if held > number { return false; }
+    if held == number { return begun == started && word == current; }
+    let back = number - held;
+    if started.saturating_sub(begun) < 65_000 * back as u64 { return false; }
+    stands(back - 1, spin(word), results)
+}
+
+#[total]
+fn count(n: u32, results: &[u32]) -> u32
+    requires size { length results.now ≤ 200 }
+    ensures exact { result ≡ specs.tally n results.now }
+    ensures bound { result ≤ length results.now }
+{
+    match results {
+        [] => 0,
+        [first, rest @ ..] => {
+            let more = count(n, rest);
+            if *first == n { 1 + more } else { more }
+        }
+    }
+}
+
+/// How often a number came up in the last two hundred rounds.
+#[total]
+pub fn tally(n: u32, results: &[u32]) -> u32
+    ensures exact { result ≡ specs.tally n (take 200 results.now) }
+    ensures bound { result ≤ 200 }
+{
+    let (recent, _) = results.split_at(results.len().min(RESULTS));
+    count(n, recent)
+}
+
+type Entry = (u32, u32);
+
+#[total]
+fn before(cold: bool, a: Entry, b: Entry) -> bool
+    ensures exact { result ≡ specs.before cold a b }
+    ensures ties { a.1 ≡ b.1 → (result ≡ true ↔ a.0 < b.0) }
+{
+    if a.1 == b.1 { a.0 < b.0 } else if cold { a.1 < b.1 } else { a.1 > b.1 }
+}
+
+#[total]
+fn ahead(cold: bool, b: Entry, m: u32, counts: &[u32]) -> u32
+    requires size { m + length counts.now ≤ 37 }
+    ensures exact { result ≡ specs.ahead cold b m counts.now }
+    ensures bound { result ≤ length counts.now }
+{
+    match counts {
+        [] => 0,
+        [first, rest @ ..] => {
+            let more = ahead(cold, b, m + 1, rest);
+            if m != 0 && before(cold, (m, *first), b) { 1 + more } else { more }
+        }
+    }
+}
+
+/// The position of a number from 1 to 36 in the list of cold or hot numbers.
+#[total]
+pub fn rank(cold: bool, n: u32, counts: &[u32; 37]) -> u32
+    ensures exact { (1 ≤ n) × (n ≤ 36) → result ≡ specs.rank cold n counts.now }
+    ensures unlisted { (n ≡ 0) ⊎ (36 < n) → result ≡ 37 }
+{
+    if n == 0 || n > 36 { return 37; }
+    ahead(cold, (n, counts[n as usize]), 0, counts)
+}
+
+/// Hundredths of a percent.
+#[total]
+pub fn bar(count: u32) -> u32
+    ensures exact { result ≡ specs.bar count }
+{
+    let full: u64 = 10_000;
+    full.min(count as u64 * 925) as u32
+}

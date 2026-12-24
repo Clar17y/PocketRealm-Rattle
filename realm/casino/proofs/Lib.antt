@@ -1,7 +1,7 @@
 from Prim.Native.Nat use ℕ, zero, suc, min
-from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Auto use with_elements
 from native.List use length, take
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
 from std.Path use ap, refl, ◌≡◌
 
 -- Cutting a list no later than its own end makes no difference.
@@ -14,4 +14,12 @@ take_capped (suc _) zero _ is = absurd (omega only is)
 take_capped (suc _) (suc _) [] _ = refl
 take_capped (suc k) (suc count) (x ∷ xs) is = ap (x ∷◌) (take_capped k count xs (omega only is))
 
-pub ruleset default_tactic = (auto, take_capped)
+pub append_assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_assoc [] _ _ = refl
+append_assoc (x ∷ a) b c = ap (x ∷◌) (append_assoc a b c)
+
+pub append_nothing : {A : Type 0} (a : List A) → a ++ [] ≡ a
+append_nothing [] = refl
+append_nothing (x ∷ a) = ap (x ∷◌) (append_nothing a)
+
+pub ruleset default_tactic = (with_elements, take_capped, append_assoc, append_nothing)
