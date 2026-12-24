@@ -211,6 +211,7 @@ fn rows(q: &Equipment, stock: &[u32; 20], stored: &[u32], forge: &Ledger) -> Vec
     out
 }
 
+// The inventory shows forged copies individually, even at the same rarity.
 pub fn held(g: &Game, index: usize) -> u32 {
     if index >= 20 { return 0; }
     let j = match &g.journey { Some(j) => j, None => return 0 };
@@ -225,10 +226,10 @@ pub fn held(g: &Game, index: usize) -> u32 {
             }
         }
     }
-    for &(id, code) in g.forge.rows() {
-        if !granted(&j.gear, id) || g.bag.stowed(id) || slot(id) != index / 5 { continue; }
-        if bucket(id) == index { count = count.saturating_sub(1); }
-        if forge::decode(code).is_some_and(|d| d.rarity == index as u32 % 5 + 1) { count += 1; }
+    for &(id, _) in g.forge.rows() {
+        if granted(&j.gear, id) && !g.bag.stowed(id) && bucket(id) == index {
+            count = count.saturating_sub(1);
+        }
     }
     count
 }
