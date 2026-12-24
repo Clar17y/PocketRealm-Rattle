@@ -28,7 +28,7 @@ An exploration finds one event at most. Its first draw decides whether it would 
 
 ## One record for a character or for a group
 
-A character that never started the events keeps its bytes and plays exactly as before, including the notes on explored events. The World Events page offers to start them, like the quest board. That is one ordinary action with the form's revision. It costs no turns, sets the clock and the random stream and runs the first check at once, which always brings an event.
+A character that never started the events keeps its bytes and plays exactly as before, including the notes on explored events. The World Events page offers to start them, like the quest board. That is one ordinary action with the form's revision. It costs no turns, sets the clock and the random stream and runs the first check at once. That brings an event, except in a group where a boss appeared within the last thirty minutes.
 
 A solo character keeps the record in its own save, because nobody else shares its world. The record changes together with the action that changed it, in one replacement. There are no bosses in a solo campaign.
 
