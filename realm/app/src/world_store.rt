@@ -901,6 +901,44 @@ mod tests {
     }
 
     #[test]
+    fn a_forged_legacy_mace_leaves_the_mask_but_not_the_working_hand() {
+        use crate::{discipline, gear, rack};
+        use crate::state::Action;
+        let mut g = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        g.journey.as_mut().unwrap().gear[15] = 2;
+        g.field.zone = 0;
+        g.field.previous = 1;
+        g.hero.melee = 8;
+        g.hero.hp = 125;
+        g.hero.stamina = 100;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(8);
+        g.field.seed = 0;
+        let change = |g: &Game, action| {
+            let next = g.change(g.version, action, NOW).unwrap().0;
+            Game::decode(&next.encode(), NOW).unwrap()
+        };
+        let made = change(&g, Action::Forge(false,16,36));
+        let item = gear::lookup(&made,16).unwrap();
+        assert_eq!((item.rarity,made.rack.next), (2,1));
+        let equipped = change(&made, Action::Equip(16));
+        assert_eq!((gear::mask(&equipped),rack::worn(&equipped)[0]), (0,item.code));
+        let forest = change(&equipped, Action::Travel(1));
+        let fought = change(&forest, Action::Fight(1));
+        let log = fought.hunt.as_ref().unwrap().last;
+        assert_eq!(log.worn[0],item.code);
+        assert_eq!(log.form.broken,0);
+        assert!(fought.encode().windows(5).any(|part| part == b"PR12 "));
+        let claimed = change(&fought, Action::Starter(1));
+        let form = discipline::form(&claimed);
+        assert_eq!(form.broken,0);
+        assert_eq!(styles::hand(0,&rack::worn(&claimed),form), Ok(4));
+        let removed = change(&claimed, Action::Remove(4));
+        let retired = change(&removed, Action::Discard(34,1,false));
+        assert!(gear::lookup(&retired,16).is_err());
+        assert_eq!(retired.hunt.unwrap().last.worn[0],item.code);
+    }
+
+    #[test]
     fn broken_mace_and_old_injury_precede_first_practice() {
         use crate::gear;
         use crate::playbook::Edit;

@@ -9,6 +9,7 @@ rattle_library(
         "//realm/wardrobe:wardrobe",
         "@rattle//library/std",
     ],
+    test_deps = ["//realm/forge:forge"],
 )
 
 rattle_test(

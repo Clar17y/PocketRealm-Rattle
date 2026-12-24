@@ -239,6 +239,25 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "forge": (("eligible", "kind <= 136", "136 >= kind"), {
+        "omit-buckler": ("eligible", "kind <= 136", "kind < 136", "catalogue"),
+        "accept-unreleased": ("eligible", "kind >= 139", "kind >= 137", "catalogue"),
+        "different-grade": ("matches", "|| rarity != other_rarity", "", "equal_rank"),
+        "upgrade-armor-only": ("same", "(position == 1)", "(position != 1)", "rule"),
+        "reroll-any-copy": ("same", "{ kind == other }", "{ true }", "rule identical"),
+        "accept-marker-below": ("forged", "marker >= 208", "marker >= 207", "reserved"),
+        "miss-crit-point": ("limits", "(3, 5)", "(3, 4)", "returns-then-key-eq10-clause-last"),
+        "lose-final-pick": ("length", "if d != 0 { 4 }", "if d != 0 { 3 }", "layout full"),
+        "duplicate-third": ("payload", "15625 * d", "15625 * c", "exact fourth"),
+        "erase-rank": ("payload", "390625 * (rarity - 2)", "0", "exact tier"),
+        "replace-kind": ("pack", "kind + 256", "1 + 256", "encoded template"),
+        "free-reroll": ("terms", "cost: q.reroll", "cost: 0", "cost"),
+        "skip-fourth-amount": ("tape", "3 => f, _ => h", "3 => f, _ => g", "cursor"),
+        "destroy-protected": ("failed", "== 2 { code }", "== 2 { 0 }", "preserved"),
+        "keep-destroyed": ("failed", "{ code } else { 0 }", "{ code } else { code }", "destroyed"),
+        "extra-failure-draw": ("failed", "draws: 1", "draws: 2", "decision_only"),
+        "wrong-buff-use": ("failed", "consumed, reported,", "consumed: reported, reported,", "buffs"),
+    }),
     "smith": (("craftable", "id <= 40", "40 >= id"), {
         "miss-backpack": ("craftable", "id <= 143", "id < 143", "catalogue"),
         "allow-training": ("craftable", "id >= 44", "id >= 41", "catalogue"),
@@ -448,7 +467,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"reject-full-pool", "reject-empty-pool", "short-elite-hp", "extra-elite-grant",
+            no_example = {"free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
+                          "short-elite-hp", "extra-elite-grant",
                           "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
                           "skip-last-draw", "old-craft-ceiling", "deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",
                           "resume-while-hurt", "unlocked-by-mistake", "magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",

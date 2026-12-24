@@ -230,8 +230,8 @@ fn equipped_capacity(g: &Game, champion: bool, used: u32) -> inventory::Capacity
     let mut tier = 0;
     let mut rank = 0;
     let mut belt = 0;
-    for item in &g.rack.items {
-        if !item.worn || item.code == 0 { continue; }
+    for item in crate::rack::equipped(g).iter().flatten() {
+        if item.code == 0 { continue; }
         match wardrobe::slot(item.kind) {
             12 => {
                 if let Some(p) = wardrobe::piece(item.kind) {
@@ -240,7 +240,7 @@ fn equipped_capacity(g: &Game, champion: bool, used: u32) -> inventory::Capacity
                 }
             }
             8 => {
-                if let Some(d) = smith::decode(item.code) {
+                if let Some(d) = forge::decode(item.code) {
                     for (key, points) in d.picks {
                         if key == 12 { belt += points; }
                     }

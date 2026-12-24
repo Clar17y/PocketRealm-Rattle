@@ -49,7 +49,7 @@ fn craftable(id: u32) -> bool
 
 // Wardrobe orders belt, ring, neck. The bonus pools order neck, belt, ring.
 #[total]
-fn category(slot: u32) -> (u32, u32)
+pub fn category(slot: u32) -> (u32, u32)
     ensures weapon { slot ≡ 1 → result.0 ≡ 1 }
     ensures armour { 1 < slot → result.0 ≡ 2 }
     ensures pool_slot { result.1 ≡ specs.slot slot }
@@ -59,7 +59,7 @@ fn category(slot: u32) -> (u32, u32)
 }
 
 #[total]
-fn bases(p: relics::Piece, slots: u32) -> Bases
+pub fn bases(p: relics::Piece, slots: u32) -> Bases
     ensures offense { (result.0 ≡ p.attack) × (result.1 ≡ p.magic_power) × (result.2 ≡ p.ranged_power) }
     ensures defense { (result.3 ≡ p.armour) × (result.4 ≡ p.health) × (result.5 ≡ p.dodge) }
     ensures utility { (result.6 ≡ p.accuracy) × (result.7 ≡ p.luck) × (result.8 ≡ p.magic_defence) × (result.9 ≡ slots) }
@@ -69,7 +69,7 @@ fn bases(p: relics::Piece, slots: u32) -> Bases
 }
 
 #[total]
-fn bounded(b: Bases) -> bool
+pub fn bounded(b: Bases) -> bool
     ensures offense { result ≡ true → (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
     ensures defense { result ≡ true → (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
     ensures utility { result ≡ true → (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
@@ -190,7 +190,7 @@ fn maximum(base: u32, level: u32, required: u32) -> u32
 }
 
 #[total]
-fn points(key: u32, value: F) -> u32
+pub fn points(key: u32, value: F) -> u32
     ensures exact { result ≡ specs.points key value }
 {
     if key == 10 || key == 11 {

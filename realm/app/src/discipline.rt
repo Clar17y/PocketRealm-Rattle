@@ -52,7 +52,9 @@ pub fn claim(g: &mut Game, style: u32, now: u64) -> Outcome<Receipt> {
 pub fn form(g: &Game) -> styles::Form {
     if g.practice.is_none() { return styles::PLAIN; }
     let mace = g.gear.as_ref().map(|q| q.slots[3]).unwrap_or(0);
-    let broken = if mace != 0 && gear::mask(g) & 8 == 0 {
+    // A working forged mace contributes through its roll, outside the
+    // legacy mask. Its condition still belongs to the original ID.
+    let broken = if mace != 0 && gear::base(g, mace).is_ok_and(|item| item.current == 0) {
         4
     } else {
         g.rack.items.iter().find(|item| item.worn && item.current == 0 && wardrobe::slot(item.kind) == 1)

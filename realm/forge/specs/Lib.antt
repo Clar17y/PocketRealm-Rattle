@@ -1,0 +1,74 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from RattleIeee.Float use Float
+use Rattle.craft.specs as C
+use Rattle.rarity.specs as R
+use Rattle.smith.specs as S
+use Rattle.wilds.specs as W
+
+abbrev pub eligible : ℕ → Bool
+eligible id = cond (ltb id 1) false (cond (ltb id 137) true
+    (cond (ltb id 139) false (ltb id 144)))
+
+abbrev pub same : Bool → ℕ → ℕ → ℕ → ℕ → Bool
+same reroll id slot other position = cond reroll (eqb id other)
+    (cond (eqb slot 1) (eqb position 1) (cond (eqb position 1) false true))
+
+-- Endpoints of one stat's contiguous block of digits, in whole points.
+abbrev pub low : ℕ → ℕ → ℕ
+low key base = cond (eqb key 10) 3 (cond (eqb key 11) 10 (max 1 ((base + 5) / 10)))
+
+abbrev pub high : ℕ → ℕ → ℕ
+high key base = cond (eqb key 10) 5 (cond (eqb key 11) 20 (max 1 ((3 * base + 4) / 10)))
+
+-- How many contiguous picks are present, or zero for any gap.
+abbrev pub length : ℕ → ℕ → ℕ → ℕ → ℕ
+length a b c d = cond (eqb a 0) 0
+    (cond (eqb b 0) (cond (eqb c 0) (cond (eqb d 0) 1 0) 0)
+        (cond (eqb c 0) (cond (eqb d 0) 2 0) (cond (eqb d 0) 3 4)))
+
+abbrev pub payload : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+payload rarity a b c d = a + 25 * (b + 25 * (c + 25 * (d + 25 * (rarity - 2))))
+
+abbrev pub marker : ℕ → ℕ
+marker code = (code / 256) % 256
+
+abbrev pub wire : ℕ → ℕ → ℕ
+wire id p = id + 256 * (208 + p / 65536) + 65536 * (p % 65536)
+
+abbrev pub read_payload : ℕ → ℕ
+read_payload code = (marker code - 208) * 65536 + code / 65536
+
+abbrev pub flag : Bool → ℕ
+flag value = cond value 1 0
+
+abbrev pub price : Bool → ℕ → ℕ → ℕ → Bool → ℕ
+price reroll k skill need known = cond reroll (R.reroll k) (R.price k skill need (flag known))
+
+abbrev pub chance : Bool → ℕ → ℕ → ℕ → Float
+chance reroll k luck buff = cond reroll (R.fp 1) (R.adjusted (R.chance k luck) buff)
+
+abbrev pub status : ℕ → ℕ → ℕ → Bool → ℕ → ℕ
+status k luck buff protected word =
+    R.status k (chance false k luck buff) (W.draw word) (flag protected)
+
+-- The cursor starts just after the decision on a hit and at the supplied
+-- seed on a reroll. Unused lookahead does not advance the returned cursor.
+abbrev pub tape : ℕ → C.Tape
+tape seed =
+    let two = S.pair seed in
+    let four = S.pair two in
+    let six = S.pair four in
+    (W.draw (S.step seed), W.draw two, W.draw (S.step two), W.draw four,
+        W.draw (S.step four), W.draw six, W.draw (S.step six), W.draw (S.pair six))
+
+abbrev pub cursor : ℕ → ℕ → ℕ
+cursor seed n =
+    let two = S.pair seed in
+    let four = S.pair two in
+    let six = S.pair four in
+    cond (eqb n 1) two (cond (eqb n 2) four (cond (eqb n 3) six (S.pair six)))
+
+abbrev pub stored : C.Pick → ℕ × ℕ
+stored pick = (pick.0, S.points pick.0 pick.1)

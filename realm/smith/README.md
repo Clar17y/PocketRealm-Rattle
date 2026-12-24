@@ -12,6 +12,8 @@ Open **Workshop → All 196 recipes**. All 137 individual equipment recipes now 
 4. Choose **All 196 recipes → Armorsmithing → Copper Helm**. Craft one for ten turns. Choose the numbered helmet in the receipt and equip it on the Equipment screen.
 5. Check the head slot, armor and backpack count. The common helmet in [our walkthrough](results/REPORT.md) added four armor. You can leave the Wayfinder Buckler equipped.
 
+In town, open the [Forge](../forge/README.md) to see the upgrade price for a piece you made. The sacrifice is permanent.
+
 ## Before ordering a batch
 
 Every item needs a free slot **before** materials are consumed. Two identical swords take two slots. The skill to make an item can differ from the skill or character level to wear it. The receipt links to the actual copies. If you cannot equip one yet, store it and return when you meet the requirement.

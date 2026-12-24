@@ -14,6 +14,8 @@ Open **Inventory → Equipment**. You can see all twelve positions, your effecti
 
 The current cache and site pools contain 36 gear templates. You can [train all three combat skills](../styles/README.md) to meet their requirements. Kessa offers a choice of three additional training weapons. [Named characters](../arrival/README.md) also start with a Wayfinder Buckler. The original adventurer has no buckler grant. The [workshop](../smith/README.md) offers 137 equipment recipes, including the 36 designs shared with drops. The other 21 catalogue entries have no local source. Some recipes also need unavailable ingredients.
 
+Use the [Forge](../forge/README.md) in town to change an unequipped piece. The Forge lists the risk and the other item you must lose before you can confirm.
+
 ## Existing saves
 
 The first time you wear one of the later drops, the game adds a `PR12` record. It tracks individual pieces and the gear that affected each retained battle or journey. You can sell, break or replace gear later and still reopen the old log. Untouched copies keep their original grouped counts. Old campaigns remain readable. Back up your save before using the new version because earlier executables cannot read the new format.

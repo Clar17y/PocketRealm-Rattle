@@ -64,6 +64,7 @@ pub struct Game {
     pub talents: talents::Book,
     pub direct: crate::direct::History,
     pub patrol: crate::patrol::History,
+    pub forge: crate::forge_store::Ledger,
     pub templates: crate::playbook::Library,
     pub bag: cargo::Bag,
     pub world: Option<world::World>,
@@ -114,7 +115,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -154,6 +155,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.forge.encode(&mut text);
         self.patrol.encode(&mut text);
         // Keep the serial even after sale. A retired piece can still be
         // present in a report or explain an earlier, larger health pool.
@@ -212,6 +214,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let forge = if tag == Some("PR21") {
+            let ledger = crate::forge_store::Ledger::decode(&mut fields)?;
+            tag = fields.next();
+            ledger
+        } else { crate::forge_store::Ledger::new() };
         let patrol = if tag == Some("PR20") {
             let data = crate::patrol::History::decode(&mut fields)?;
             tag = fields.next();
@@ -265,7 +272,12 @@ impl Game {
             let inventory = rack::Rack::read(&mut fields, first_craft)?;
             let past = profile::read_equipment(&mut fields)?;
             tag = fields.next();
-            if inventory.next <= 1 { return Err(BAD_SAVE); }
+            // A forged Forest Edge piece keeps its original number. It can
+            // be archived before any later gear has received a rack serial.
+            if inventory.next <= 1 && (forge.changed == 0
+                || !past.iter().flatten().any(|&code| forge::forged(code))) {
+                return Err(BAD_SAVE);
+            }
             (inventory, past)
         } else { (rack::empty(), [attire::EMPTY;7]) };
         let mut profiles = if tag == Some("PR11") {
@@ -436,16 +448,17 @@ impl Game {
         let created_count = templates.next - 1;
         let crafted = (first_craft != 0) as u64;
         let trips = patrol.rows.iter().flatten().count() as u64;
-        if (created_count as u64) + (named as u64) + direct.count() + crafted + trips > x[0]
+        if (created_count as u64) + (named as u64) + direct.count() + crafted + trips + forge.changed as u64 > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
         rack::validate(&game)?;
+        crate::forge_store::validate(&game)?;
         crate::origin::validate(&game)?;
         profile::validate(&game)?;
         game.bag.validate(&game)?;
@@ -753,6 +766,10 @@ impl Game {
                 next.last = Some(Bout {at:time, mob, odd, even, seed});
                 return Ok((next, Receipt::Training));
             }
+            Action::Forge(reroll, target, sacrifice) => {
+                let result = crate::smithy::apply(&mut next, time, reroll, target, sacrifice)?;
+                return Ok((next, Receipt::Forged(result)));
+            }
             Action::Craft(recipe, qty) => {
                 let receipt = crate::production::craft(&mut next, time, recipe, qty)?;
                 return Ok((next, receipt));
@@ -795,6 +812,7 @@ impl Game {
 
 #[derive(Clone)]
 pub enum Action {
+    Forge(bool, u32, u32),
     Template(crate::playbook::Edit),
     Talent(u32),
     Respec,
@@ -831,6 +849,7 @@ pub enum Action {
 
 #[derive(Clone)]
 pub enum Receipt {
+    Forged(crate::smithy::ResultRow),
     Template(u32, bool),
     Talent(u32),
     Respec(u32),

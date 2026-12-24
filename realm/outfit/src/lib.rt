@@ -269,15 +269,14 @@ pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     Ok(working(mask, extra)?.0)
 }
 
-// smith::decode checks the item's pool and amount ranges. At most three
+// forge::decode checks both gear formats and their pool and amount ranges. Up to four
 // picks contribute to each field. Divide each critical pick before adding.
 #[total]
-fn rolled(details: smith::Details) -> (Bonus, F, F) {
+fn rolled(details: forge::Details) -> (Bonus, F, F) {
     let mut b = no_bonus();
     let mut chance = fp(0);
     let mut damage = fp(0);
-    for i in 0..3 {
-        let (key, n) = details.picks[i];
+    for (key, n) in details.picks {
         match key {
             1 => b.attack = b.attack.saturating_add(n),
             2 => b.magic_power = b.magic_power.saturating_add(n),
@@ -318,7 +317,7 @@ pub fn working(mask: u32, extra: &[u32;12]) -> Result<(Stats, u32), &'static str
         if matches!(code, 5..=36 | 41..=43 | 136) {
             slots[i] = Some(Item { kind:code, rarity:1, working:true, bonus:no_bonus() });
         } else {
-            let d = smith::decode(code).ok_or("INVALID_SLOT")?;
+            let d = forge::decode(code).ok_or("INVALID_SLOT")?;
             // Backpacks have zero durability. Capacity is resolved by the
             // live rack, and no backpack pick contributes to a fight.
             let working = wardrobe::slot(d.kind) != 12;

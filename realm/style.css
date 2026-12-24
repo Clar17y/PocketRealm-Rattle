@@ -328,7 +328,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .bonuses span {display:inline-block; color:#cce3a7}
 .rolls {display:block; margin-top:4px; color:#ffe3a1; font-size:.88rem; line-height:1.5; overflow-wrap:anywhere}
 .notice .drop {align-items:flex-start; margin-top:12px; overflow-wrap:anywhere}
-.notice .drop a {display:inline-block; max-width:100%}
+.notice .drop a,.notice a[href*="/equipment#gear-"] {display:inline-block; max-width:100%; overflow-wrap:anywhere}
 .equipment .notice {margin-top:14px}
 .pieces {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px}
 .piece {padding:16px; border-radius:10px; border:1px solid var(--edge); background:linear-gradient(120deg,#27231d,var(--panel))}
@@ -344,6 +344,23 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .piece .abandon summary {color:#ffb598}
 .piece details p {margin-top:0}
 .piece:target,.templates article:target {outline:2px solid var(--accent); outline-offset:3px; scroll-margin-top:16px}
+.forge .scene {height:auto; min-height:9rem; background-position:center 58%}
+.forge .scene h1 {font-size:clamp(2.4rem,5vw,3.8rem)}
+.forge .selected {border-color:var(--accent); background:linear-gradient(120deg,#3a2d19,var(--panel))}
+.forge .loadout {margin-bottom:14px}
+.forge .loadout>b {color:#ffe3a1; font-size:1.12rem}
+.forge .pieces {align-items:stretch}
+.forge .piece {display:flex; flex-direction:column; min-width:0}
+.forge .drop {align-items:flex-start}
+.forge .drop>div {min-width:0}
+.forge .drop img {flex:none}
+.forge .piece small {letter-spacing:.08em}
+.forge .piece details {margin-top:auto; border:0}
+.forge .piece summary,.forge .pick {display:block; padding:12px 0 4px; margin-top:10px; border-top:1px solid var(--edge)}
+.forge .piece summary {display:list-item; width:100%; padding-bottom:12px}
+.forge .piece details p+p {margin-top:8px}
+.forge .pick {min-height:44px; font-weight:700}
+.forge button {white-space:normal; overflow-wrap:anywhere}
 .starter-link {
   display:flex; align-items:center; gap:14px; margin:16px 0; padding:12px 16px;
   border:1px solid #916e39; border-radius:10px; text-decoration:none;

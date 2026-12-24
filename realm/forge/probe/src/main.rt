@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let words = |text: &str| -> Result<Vec<u32>, &'static str> {
+        text.split('\t').map(|v| v.parse().map_err(|_| "INVALID_REQUEST")).collect()
+    };
+    if let Some(pair) = line.strip_prefix("MATCH\t") {
+        let [op, kind, rank, other, other_rank]: [u32;5] = words(pair)?.try_into().map_err(|_| "INVALID_REQUEST")?;
+        if op > 1 { return Err("INVALID_REQUEST"); }
+        return Ok(format!("OK\t{}", forge::matches(op == 1, kind, rank, other, other_rank) as u32));
+    }
+    let [op, kind, rank, code, luck, skill, need, known, buff, protected, seed]: [u32;11] =
+        words(line)?.try_into().map_err(|_| "INVALID_REQUEST")?;
+    if op > 1 || known > 1 || protected > 1 { return Err("INVALID_REQUEST"); }
+    let q = forge::quote(op == 1, rank, luck, skill, need, known == 1, buff)?;
+    let r = forge::apply(op == 1, kind, rank, code, luck, skill, need, known == 1, buff, protected == 1, seed)?;
+    let mut text = format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", q.cost, q.chance.to_bits(),
+        r.status, r.rarity, r.code, r.next, r.draws, r.consumed, r.reported);
+    let picks = if r.code == 0 {
+        [(0,0);4]
+    } else {
+        let d = forge::decode(r.code).ok_or("INVALID_RESULT")?;
+        if d.kind != kind || d.rarity != r.rarity { return Err("WRONG_ITEM"); }
+        d.picks
+    };
+    for (stat, amount) in picks { let _ = write!(text, "\t{}\t{}", stat, amount); }
+    Ok(text)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

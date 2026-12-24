@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "forge",
+    deps = [
+        "//bonuses:bonuses",
+        "//craft:craft",
+        "//rarity:rarity",
+        "//realm/smith:smith",
+        "//realm/wardrobe:wardrobe",
+        "//realm/wilds:wilds",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "forge_test",
+    size = "small",
+    crate = ":forge",
+)
