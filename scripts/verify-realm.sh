@@ -118,6 +118,8 @@ check_probe artisan produce_replay
 compare_probe artisan tactics phials_replay
 check_campaign artisan artisan_restart
 check_probe smith smith_replay
-check_campaign smith arrival_compare smith_restart
+check_campaign smith smith_restart
+compare_probe ambushes tactics patrol_replay
+check_campaign ambushes arrival_compare patrol_restart patrol_varied
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

@@ -39,3 +39,4 @@ measure_campaign rotations rotations_bench
 measure_campaign tactics tactics_bench
 measure_campaign artisan artisan_bench
 measure_campaign smith smith_bench
+measure_campaign ambushes ambushes_bench

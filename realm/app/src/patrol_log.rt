@@ -162,17 +162,19 @@ struct Replay<'a> {
     mana: MaybeNan<f64>,
     stock: [u32;14],
     windows: [Window;3],
-    skill: u32,
+    paid: [u32;3],
     character: u32,
     lost: u32,
     stopped: bool,
-    scenes: Vec<Scene>,
+    seen: usize,
+    last_turn: u32,
+    scenes: Option<Vec<Scene>>,
     forest: [u32;12],
     drops: Vec<(u32,u32)>,
 }
 
 impl<'a> Replay<'a> {
-    fn new(g: &Game, lane: usize, r: &'a Record, d: Departure) -> Outcome<Self> {
+    fn new(g: &Game, lane: usize, r: &'a Record, details: bool, d: Departure) -> Outcome<Self> {
         let h = g.hunt.as_ref().ok_or(BAD_SAVE)?;
         let p = g.practice.as_ref().ok_or(BAD_SAVE)?;
         // A free breadcrumb trip leaves the turn clock untouched.
@@ -210,7 +212,8 @@ impl<'a> Replay<'a> {
             Window::new(p.magic,d.form.magic,d.at)?];
         Ok(Self { record:r, lane, hp:d.hp, start:d, turns, cursor,
             stamina:FloatCast::cast(r.stamina), mana:FloatCast::cast(r.mana), stock:r.stock,
-            windows, skill:0, character:0, lost:0, stopped:false, scenes:Vec::new(),
+            windows, paid:[0;3], character:0, lost:0, stopped:false, seen:0, last_turn:0,
+            scenes:if details { Some(Vec::new()) } else { None },
             forest:[0;12], drops:Vec::new() })
     }
 
@@ -218,9 +221,9 @@ impl<'a> Replay<'a> {
         let [mob, prefix, elite, result, rounds, after] = data;
         let d = &self.start;
         let r = self.record;
-        let index = self.scenes.len();
+        let index = self.seen;
         let leg = r.fights.get(index).ok_or(BAD_SAVE)?;
-        if self.stopped || turn == 0 || turn > d.spent || self.scenes.last().is_some_and(|s| s.turn >= turn)
+        if self.stopped || turn <= self.last_turn || turn > d.spent
             || (self.lane == TRAVEL && self.turns.get(index) != Some(&turn)) { return Err(BAD_SAVE); }
         let picked = match self.lane {
             FOREST => trail::ambush(d.before, d.tier, self.cursor)?,
@@ -232,14 +235,12 @@ impl<'a> Replay<'a> {
             d.level, d.mask, &d.worn, d.form, mob, prefix, elite, leg.seed, &r.slots, &r.book, &self.stock)?;
         self.stamina = stamina;
         self.mana = mana;
-        for (left, used) in self.stock.iter_mut().zip(battle.consumed) {
-            *left = left.checked_sub(used).ok_or(BAD_SAVE)?;
-        }
+        patrol::deplete(&mut self.stock, battle.consumed).ok_or(BAD_SAVE)?;
         let raw = patrol::shares(d.level, d.form, d.mask, &d.worn, &battle)?;
         for i in 0..3 {
             let paid = leg.paid[i];
             self.windows[i].accept(raw[i], paid)?;
-            self.skill = self.skill.checked_add(paid).ok_or(BAD_SAVE)?;
+            self.paid[i] = self.paid[i].checked_add(paid).ok_or(BAD_SAVE)?;
             self.character += progression::compute_character(paid);
         }
         let f = &battle.fight;
@@ -271,25 +272,37 @@ impl<'a> Replay<'a> {
             self.lost = loss.lost;
             self.stopped = true;
         }
-        self.scenes.push(Scene { turn, mob, prefix, elite, battle, paid:leg.paid });
+        self.seen += 1;
+        self.last_turn = turn;
+        if let Some(scenes) = &mut self.scenes {
+            scenes.push(Scene { turn, mob, prefix, elite, battle, paid:leg.paid });
+        }
         Ok(())
     }
 
     fn between(&self) -> bool {
-        !self.scenes.is_empty() && self.scenes.len() < self.record.fights.len()
+        self.seen > 0 && self.seen < self.record.fights.len()
     }
 
-    fn finish(self, hp: u32, skill: u32, character: u32, lost: u32) -> Outcome<Vec<Scene>> {
-        if self.scenes.len() != self.record.fights.len()
+    fn finish(self, hp: u32, skill: u32, character: u32, lost: u32) -> Outcome<Playback> {
+        let total = self.paid.iter().map(|&n| n as u64).sum::<u64>();
+        if self.seen != self.record.fights.len()
             || (!self.stopped && (self.start.spent != self.start.offered
-                || (self.lane == TRAVEL && self.scenes.len() != self.turns.len())))
-            || (hp,skill,character,lost) != (self.hp,self.skill,self.character,self.lost)
+                || (self.lane == TRAVEL && self.seen != self.turns.len())))
+            || (hp,skill as u64,character,lost) != (self.hp,total,self.character,self.lost)
         { return Err(BAD_SAVE); }
-        Ok(self.scenes)
+        Ok(Playback { paid:self.paid, scenes:self.scenes.unwrap_or_default() })
     }
 }
 
-fn checked(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
+pub struct Playback {
+    pub paid: [u32;3],
+    pub scenes: Vec<Scene>,
+}
+
+// Validation performs the exact same replay but can drop each round log
+// as soon as that encounter is checked.
+fn checked(g: &Game, lane: usize, details: bool) -> Outcome<Playback> {
     let r = g.patrol.rows.get(lane).and_then(Option::as_ref).ok_or(BAD_SAVE)?;
     if lane != TRAVEL {
         // Once a template has been used the newer exploration must have
@@ -299,7 +312,7 @@ fn checked(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
     }
     if lane == FOREST {
         let t = &g.journey.as_ref().ok_or(BAD_SAVE)?.last;
-        let mut a = Replay::new(g, lane, r, Departure {
+        let mut a = Replay::new(g, lane, r, details, Departure {
             at:t.at, offered:t.offered, spent:t.spent, from:1, before:t.before, tier:t.tier,
             stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
         })?;
@@ -321,7 +334,7 @@ fn checked(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
     }
     let w = g.world.as_ref().ok_or(BAD_SAVE)?;
     let t = if lane == WORLD { w.journey.as_ref() } else { w.trip.as_ref() }.ok_or(BAD_SAVE)?;
-    let mut a = Replay::new(g, lane, r, Departure {
+    let mut a = Replay::new(g, lane, r, details, Departure {
         at:t.at, offered:t.offered, spent:t.spent, from:t.from, before:t.before, tier:t.tier,
         stats:t.stats, level:t.level, form:t.form, mask:t.mask, worn:t.worn, hp:t.start_hp,
     })?;
@@ -348,8 +361,12 @@ fn checked(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
     a.finish(t.end_hp, t.skill_xp, t.character_xp, t.lost)
 }
 
-pub fn inspect(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
-    checked(g, lane).map_err(|_| BAD_SAVE)
+pub fn report(g: &Game, lane: usize) -> Outcome<Playback> {
+    checked(g, lane, true).map_err(|_| BAD_SAVE)
+}
+
+pub fn payments(g: &Game, lane: usize) -> Outcome<[u32;3]> {
+    Ok(checked(g, lane, false).map_err(|_| BAD_SAVE)?.paid)
 }
 
 #[cfg(test)]
@@ -360,6 +377,14 @@ mod tests {
     use rotations::plain;
 
     const NOW: u64 = 1_700_000_000_000;
+
+    fn inspect(g: &Game, lane: usize) -> Outcome<Vec<Scene>> {
+        let report = super::report(g, lane)?;
+        let summary = checked(g, lane, false)?;
+        assert!(summary.scenes.is_empty());
+        assert_eq!(report.paid, summary.paid);
+        Ok(report.scenes)
+    }
 
     fn change(g: &Game, action: Action) -> Game {
         g.change(g.version, action, NOW).unwrap().0
@@ -483,6 +508,29 @@ mod tests {
         for tag in ["PR20 1 0 0 ", "PR20 2 0 ", "PR20 4 0 ", "PR20 1 0 PR20 1 0 ", "PR20 1  0 "] {
             assert!(Game::decode(bytes.replacen("PR20 1 0 ", tag, 1).as_bytes(), NOW).is_err());
         }
+    }
+
+    #[test]
+    fn a_second_unarmed_trip_keeps_the_magic_level_from_the_first() {
+        let armed = change(&forest(0), Action::Talent(36));
+        let spell = template(&armed, 34);
+        let mut g = restart(&change(&spell, Action::Explore(100,1)));
+        // Without a Kessa weapon or a direct hunt, template exploration
+        // itself opens the secondary skill windows on an older campaign.
+        assert_eq!(g.rack.next, 1);
+        assert!(!g.direct.any());
+        let magic = &mut g.practice.as_mut().unwrap().magic;
+        magic.xp = progression::threshold(2) - 1;
+        magic.window = magic.xp;
+        g.field.seed = 1;
+        let plans = change(&g, Action::Template(Edit::Set(1, vec![plain(34), plain(1)])));
+        let mut won = restart(&change(&plans, Action::Explore(100,1)));
+        assert_eq!(won.hero.magic, 2);
+        won.field.seed = 0;
+        let again = restart(&change(&won, Action::Explore(100,1)));
+        assert_eq!(again.journey.as_ref().unwrap().last.form.magic, 2);
+        assert!(!again.direct.any());
+        assert_eq!(again.rack.next, 1);
     }
 
     #[test]

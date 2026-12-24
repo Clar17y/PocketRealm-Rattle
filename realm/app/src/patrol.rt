@@ -54,6 +54,13 @@ pub fn shares(
     shares::split(b.fight.xp, fallback, &b.damage, &b.cost)
 }
 
+pub fn deplete(stock: &mut [u32;14], consumed: [u32;14]) -> Option<()> {
+    for (left, used) in stock.iter_mut().zip(consumed) {
+        *left = left.checked_sub(used)?;
+    }
+    Some(())
+}
+
 pub struct Party {
     pub hp: u32,
     stamina: MaybeNan<f64>,
@@ -92,9 +99,7 @@ impl Party {
             let (b, energy, magic) = tactics::ambush(stats, self.hp, self.stamina, self.mana,
                 self.level, mask, worn, form, mob, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
             let raw = shares(self.level, form, mask, worn, &b)?;
-            for (left, used) in self.remaining.iter_mut().zip(b.consumed) {
-                *left = left.checked_sub(used).ok_or("INVALID_STATE")?;
-            }
+            deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
             r.fights.push(Leg { seed, paid:[0;3] });
             (b.fight, energy, magic, raw)
         } else {

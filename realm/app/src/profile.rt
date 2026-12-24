@@ -297,14 +297,7 @@ fn patrol_awards(g: &Game, history: &[Option<Input>;7]) -> Outcome<[Option<[u32;
                 return Err(BAD_SAVE);
             }
         }
-        let mut sum = [0u32;3];
-        for scene in crate::patrol_log::inspect(g, lane)? {
-            for (n, paid) in sum.iter_mut().zip(scene.paid) {
-                *n = n.checked_add(paid).ok_or(BAD_SAVE)?;
-            }
-        }
-        if sum.iter().map(|&x| x as u64).sum::<u64>() != b.skill_xp as u64 { return Err(BAD_SAVE); }
-        result[index] = Some(sum);
+        result[index] = Some(crate::patrol_log::payments(g, lane)?);
     }
     Ok(result)
 }
