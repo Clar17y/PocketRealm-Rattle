@@ -6,7 +6,7 @@ Two people can play separate characters on the same machine, send each other a r
 
 **Keep the game on the local computer.** The party server uses loopback HTTP. The person operating it can see the invitation codes and the save directory. Use a private terminal and a separate empty directory on a Linux filesystem. Do not publish the port, share the terminal, capture its output or reuse a solo save directory.
 
-Open only the game in the browser profile where you play. Browsers do not separate cookies by port, so another member who serves a page on this computer could collect your session if you opened it there. If every page answers **Request refused**, another program may have set a cookie the game does not accept. Clear the cookies for this address and join again with a new invitation.
+Open only the game in the browser profile where you play. Browsers do not separate cookies by port, so another member who serves a page on this computer could collect your session if you opened it there. If every page answers **Request refused**, check that you opened the printed address and not `localhost`. Otherwise another program may have set a cookie the game does not accept. Clear the cookies for this address and join again with a new invitation.
 
 The game also answers one request at a time. A stuck local connection can hold up everyone.
 

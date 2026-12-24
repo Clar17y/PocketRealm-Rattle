@@ -59,10 +59,10 @@ class Friends(unittest.TestCase):
         report = (check.HERE / "REPORT.md").read_text(encoding="utf8")
         check.release.verify(raw, check.RELEASE, build, report)
         replays = record["replay_sha256"]
-        (name, merged), = record["changed_source_sha256"].items()
+        (name, changed), = record["changed_source_sha256"].items()
         older = sha256((check.REALM / "arrival/results/arrival_compare.json").read_bytes()).hexdigest()
-        # Nothing else in the repository contradicts these edits. Only the pin does.
-        for old, new in ((record["binary_sha256"], "b"*64), (merged, "a"*64), (replays["arrival_compare"], older)):
+        # The other checks do not catch these edits.
+        for old, new in ((record["binary_sha256"], "b"*64), (changed, "a"*64), (replays["arrival_compare"], older)):
             with self.subTest(old=old), self.assertRaisesRegex(ValueError, "release record"):
                 check.release.verify(raw.replace(old.encode(), new.encode()), check.RELEASE, build, report)
         for change, label in [
@@ -78,12 +78,19 @@ class Friends(unittest.TestCase):
             (dict(peak_kib=212532), "lacks 212,532"),
             (dict(cached_steps=89), "lacks 89"),
             (dict(app_tests=96), "lacks 96"),
-            (dict(measured_revision=""), "lacks /tree/"),
-            (dict(release_revision="b"*40), "lacks /tree/b"),
+            (dict(measured_revision=""), "lacks .measured revision"),
+            (dict(release_revision="b"*40), "lacks .merged game"),
         ]:
             damaged = json.dumps(dict(record, **change)).encode()
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, label):
                 check.release.verify(damaged, sha256(damaged).hexdigest(), build, report)
+        # The measured build has the same test count, and both revisions are linked.
+        merged, measured = record["release_revision"], record["measured_revision"]
+        stale = report.replace("All 196 application tests passed, and", "All 96 application tests passed, and")
+        swapped = report.replace(merged, "swap").replace(measured, merged).replace("swap", measured)
+        for damaged, label in ((stale, "lacks 196"), (swapped, "lacks .merged game")):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, label):
+                check.release.verify(raw, check.RELEASE, build, damaged)
 
     def test_table(self):
         lines = check.coverage_table()

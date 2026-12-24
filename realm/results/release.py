@@ -9,6 +9,7 @@ from realm.field.results.check import read, require
 from realm.wilds.results.check import exact
 
 REALM = Path(__file__).resolve().parents[1]
+TREE = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
 
 
 def verify(raw, expected, build, report):
@@ -28,9 +29,12 @@ def verify(raw, expected, build, report):
     shop = read("release", REALM / "tokens/results")
     for name in ("inventories", "protected_after"):
         exact(release[name], shop[name], name)
+    # Other sections give the measured program's figures.
+    section = report.partition("\n## Checking the merged release\n")[2].partition("\n## ")[0]
     for figure in (f"{release['wall_s']:,.2f} seconds", f"{release['peak_kib']:,} KiB",
                    f"{release['cached_steps']} of its {release['steps']} steps",
                    f"{release['app_tests']} application tests", f"{len(replays)} campaign comparisons",
-                   f"/tree/{release['release_revision']})", f"/tree/{release['measured_revision']})",
+                   f"[merged game]({TREE}{release['release_revision']})",
+                   f"[measured revision]({TREE}{release['measured_revision']})",
                    *(f"`{name}`" for name in changed)):
-        require(re.search(rf"(?<![\d,.]){re.escape(figure)}", report), f"release report lacks {figure}")
+        require(re.search(rf"(?<![\d,.]){re.escape(figure)}", section), f"release report lacks {figure}")
