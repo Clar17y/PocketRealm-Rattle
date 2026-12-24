@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
 use super::{Bonus, Item, Levels, Stats, eligible, empty, equipped, expanded_maximum, fp, loadout, maximum, no_bonus};
+use super::rewarded_maximum;
 
 fn item(kind: u32) -> Item {
     Item { kind, rarity: 1, working: wardrobe::piece(kind).unwrap().durability > 0, bonus: no_bonus() }
@@ -305,4 +306,31 @@ fn malformed_or_misplaced_codes_are_not_plain_templates() {
         assert!(equipped(0, &worn).is_err());
         assert_eq!(expanded_maximum(&attributes::starter(), 0, &worn), 0);
     }
+}
+
+#[test]
+fn rewarded_health_preserves_legacy_limits_and_checks_the_whole_build() {
+    let mut worn = [0;12];
+    worn[3] = forge::encode(forge::Details { kind:36, rarity:5, picks:[(5,4);4] }).unwrap();
+    worn[9] = forge::encode(forge::Details { kind:134, rarity:5, picks:[(5,5);4] }).unwrap();
+    assert_eq!(equipped(0, &worn).unwrap().health, 64);
+    for vitality in [104, 105, 159, 160] {
+        let s = attributes::Stats { vitality, ..attributes::starter() };
+        let base = 100 + vitality * 5;
+        assert_eq!(rewarded_maximum(&s, 0, &[0;12]), base);
+        assert_eq!(rewarded_maximum(&s, 0, &worn), base + 64);
+        assert_eq!(maximum(&s, 0, &[0;12]), if vitality == 104 { 620 } else { 0 });
+        assert_eq!(expanded_maximum(&s, 0, &worn), if vitality == 104 { 684 } else { 0 });
+    }
+    assert_eq!(super::expanded_health(160, 128), 1028);
+    let s = attributes::Stats { vitality:160, ..attributes::starter() };
+    assert_eq!(rewarded_maximum(&attributes::Stats { luck:1, ..s }, 0, &worn), 0);
+    assert_eq!(rewarded_maximum(&attributes::Stats { vitality:161, ..s }, 0, &worn), 0);
+    assert_eq!(rewarded_maximum(&attributes::Stats { evasion:u32::MAX, ..s }, 0, &worn), 0);
+    assert_eq!(rewarded_maximum(&s, 16, &worn), 0);
+    worn[1] = worn[3];
+    assert_eq!(rewarded_maximum(&s, 0, &worn), 0);
+    worn[1] = 0;
+    worn[0] = 43;
+    assert_eq!(rewarded_maximum(&s, 8, &worn), 0);
 }

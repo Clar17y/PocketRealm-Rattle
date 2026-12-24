@@ -427,10 +427,10 @@ fn player_stats(
     // Make the cross-library bounds explicit at the scaling call.
     if skill > 2 || melee > 100 || form.ranged > 100 || form.magic > 100
         || g.attack > 1_000_000 || g.ranged_power > 1_000_000 || g.magic_power > 1_000_000
-        || s.strength > 104 || s.dexterity > 104 || s.intelligence > 104
+        || s.strength > 160 || s.dexterity > 160 || s.intelligence > 160
         || g.accuracy > 1_000_000 || hero.hp > 1_000_000 || hero.cap > 1_000_000
         || hero.defence > 1_000_000 || hero.magic_defence > 1_000_000
-        || hero.dodge > 1_000_000 || hero.evasion > 104 { return Err("invalid combat stats"); }
+        || hero.dodge > 1_000_000 || hero.evasion > 160 { return Err("invalid combat stats"); }
     let base = damage::player(skill, 3, melee, form.ranged, form.magic,
         g.attack, g.ranged_power, g.magic_power, s.strength, s.dexterity, s.intelligence,
         g.accuracy, hero.hp, hero.cap, hero.defence, hero.magic_defence,
@@ -761,7 +761,7 @@ fn simulate(
 ) -> Result<(Battle, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
     let m = roster::mob(mob).ok_or("invalid encounter")?;
-    let hero = styles::prepare(s, hp, melee, mask, worn, form, false)?;
+    let hero = styles::rewarded(s, hp, melee, mask, worn, form, false)?;
     let gear = outfit::equipped(mask, worn)?;
     if melee > 100 || form.ranged > 100 || form.magic > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);

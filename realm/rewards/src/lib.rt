@@ -1,0 +1,46 @@
+//! A balance never establishes its own entitlement. Callers verify the
+//! ownership and timing of paid definitions before adding their points.
+
+#[cfg(test)]
+mod tests;
+
+#[total]
+fn status(balance: u32, earned: u32, points: u32) -> u32
+    ensures exact { result ≡ specs.status balance earned points }
+    ensures positive { result ≡ 0 → 0 < points }
+    ensures credited { result ≡ 0 → (earned + points ≤ 56) × (balance ≤ 104 + earned) }
+{
+    if points == 0 { 1 }
+    else if earned as u64 + points as u64 > 56 || balance as u64 > 104 + earned as u64 { 2 }
+    else { 0 }
+}
+
+#[total]
+fn add(balance: u32, earned: u32, points: u32) -> (u32, u32)
+    requires funded { (balance ≤ 104 + earned) × (earned + points ≤ 56) }
+    ensures unspent { result.0 ≡ balance + points }
+    ensures paid { result.1 ≡ earned + points }
+    ensures bound { (result.0 ≤ 104 + result.1) × (result.0 ≤ 160) }
+    ensures difference { result.0 + earned ≡ result.1 + balance }
+{
+    (balance + points, earned + points)
+}
+
+#[total]
+pub fn credit(balance: u32, earned: u32, points: u32) -> Result<(u32, u32), &'static str> {
+    match status(balance, earned, points) {
+        0 => Ok(add(balance, earned, points)),
+        1 => Err("NO_POINTS"),
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+#[total]
+pub fn entitled(level: u32, earned: u32) -> u32
+    ensures exact { (0 < level) × (level ≤ 100) × (earned ≤ 56) → result ≡ specs.capacity level earned }
+    ensures invalid { ((level ≡ 0) ⊎ (100 < level) ⊎ (56 < earned)) → result ≡ 0 }
+    ensures maximum { result ≤ 160 }
+    ensures base { earned ≡ 0 → result ≤ 104 }
+{
+    if level == 0 || level > 100 || earned > 56 { 0 } else { 4 + level + earned }
+}

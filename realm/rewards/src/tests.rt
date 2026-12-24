@@ -1,0 +1,27 @@
+#![dialect(Rust)]
+
+use super::{credit, entitled};
+
+#[test]
+fn the_widest_budget_requires_both_sources() {
+    for level in 1..=100 {
+        for earned in 0..=56 {
+            assert_eq!(entitled(level, earned), 4 + level + earned);
+        }
+    }
+    assert_eq!(entitled(100, 56), 160);
+    for (level, earned) in [(0, 0), (101, 0), (100, 57), (u32::MAX, u32::MAX)] {
+        assert_eq!(entitled(level, earned), 0);
+    }
+}
+
+#[test]
+fn no_credit_for_empty_rewards_or_inflated_balances() {
+    assert_eq!(credit(104, 0, 1), Ok((105, 1)));
+    assert_eq!(credit(159, 55, 1), Ok((160, 56)));
+    assert_eq!(credit(0, 54, 2), Ok((2, 56)));
+    assert_eq!(credit(104, 0, 0), Err("NO_POINTS"));
+    for row in [(105,0,1), (160,55,1), (0,56,1), (0,u32::MAX,u32::MAX), (u32::MAX,0,1)] {
+        assert_eq!(credit(row.0, row.1, row.2), Err("INVALID_STATE"));
+    }
+}

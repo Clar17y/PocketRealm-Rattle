@@ -77,9 +77,10 @@ fn fp(n: u32) -> F
 #[total]
 fn avoidance(dodge: u32, evasion: u32) -> u32
     requires gear { dodge + evasion ≤ 4294967295 }
-    requires profile { evasion ≤ 99 }
+    requires profile { evasion ≤ 160 }
     ensures exact { result ≡ dodge + evasion }
-    ensures bound { dodge ≤ 3 → result ≤ 102 }
+    ensures bound { evasion ≤ 99 → dodge ≤ 3 → result ≤ 102 }
+    ensures equipped { dodge ≤ 200 → result ≤ 360 }
 {
     dodge + evasion
 }
@@ -639,27 +640,36 @@ pub fn armed(
     p: damage::Player, stamina: u32, mana: u32, level: u32, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
     let levels = Levels { character: 1, melee: level, ranged: 1, magic: 1 };
-    resolve(p, stamina, mana, levels, seed, party, None)
+    resolve(p, stamina, mana, levels, seed, party, None, 99)
 }
 
 /// Raid Light Attack uses the prepared style, including when a miss cascades.
 pub fn styled(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, Some(652))
+    resolve(p, stamina, mana, levels, seed, party, Some(652), 99)
 }
 
 /// Prepared style from a validated working set that permits crafted bonuses.
 pub fn crafted(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
 ) -> Result<chamber::Battle, &'static str> {
-    resolve(p, stamina, mana, levels, seed, party, Some(748))
+    resolve(p, stamina, mana, levels, seed, party, Some(748), 99)
+}
+
+/// Room participant prepared from a validated achievement-funded snapshot.
+pub fn rewarded(
+    p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
+) -> Result<chamber::Battle, &'static str> {
+    resolve(p, stamina, mana, levels, seed, party, Some(1028), 160)
 }
 
 fn resolve(
     p: damage::Player, stamina: u32, mana: u32, levels: Levels, seed: u32, party: &[dens::Slot],
-    cap_limit: Option<u32>,
-) -> Result<chamber::Battle, &'static str> {
+    cap_limit: Option<u32>, evasion_limit: u32,
+) -> Result<chamber::Battle, &'static str>
+    requires profile { evasion_limit ≤ 160 }
+{
     let count = party.len();
     if count == 0 || count > 5 { return Err("invalid room size"); }
     let hp = p.hp;
@@ -700,7 +710,7 @@ fn resolve(
         Some(m) => m,
         None => return Err("invalid room occupant"),
     };
-    if p.evasion > 99 || p.dodge > u32::MAX - p.evasion { return Err("invalid combat stats"); }
+    if p.evasion > evasion_limit || p.dodge > u32::MAX - p.evasion { return Err("invalid combat stats"); }
     let avoid = avoidance(p.dodge, p.evasion);
     if !prepare(party, first.zone, first.family, avoid, &mut foes, &mut enemies, &mut rewards) {
         return Err("invalid room occupant");

@@ -30,6 +30,26 @@ fn vitality_above_the_skill_cap_preserves_binary64_rates_and_costs() {
 }
 
 #[test]
+fn earned_vitality_keeps_binary64_credit_and_the_full_equipment_domain() {
+    let healed = rest_at_level(0, 106, 630, 1, 7);
+    assert_eq!(healed.used, 8);
+    assert_eq!(healed.credit.to_bits(), 0x4064_4ccc_cccc_ccce);
+    assert_eq!(healed.restored.to_bits(), 0x4064_6ccc_cccc_ccce);
+
+    let hp = read_at_level(0, 160, 65535, 0, 31_536_000_999, 0);
+    assert_eq!(hp.level, 160);
+    assert_eq!(hp.maximum, 66435);
+    assert_eq!(hp.current, 66435);
+    assert_eq!(hp.passive.to_bits(), 0x401b_3333_3333_3334);
+    assert_eq!(hp.combat.to_bits(), 0);
+    assert_eq!(hp.per_turn.to_bits(), 0x4041_0000_0000_0000);
+    assert_eq!(hp.recovery_cost, 66435);
+    assert_eq!(hp.exit_hp, 16608);
+    let recovering = read_at_level(0, 160, 0, 1_000_000, 31_536_000_999, 1);
+    assert_eq!(recovering.current, 1_000_000);
+}
+
+#[test]
 fn read_pool_rates_levels_and_recovery_fields() {
     // HP (kind 0): level = a (b, c ignored), combat = 0.0, recovery_cost = max, exit_hp = max / 4.
     let hp0 = read_pool(0, 0, 99, 88, 0, 50, 0, 0);

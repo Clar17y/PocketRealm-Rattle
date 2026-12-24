@@ -1,0 +1,13 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+
+-- Grant once, and never accept a balance inflated before the grant.
+abbrev pub status : ℕ → ℕ → ℕ → ℕ
+status held earned points =
+    cond (eqb points 0) 1
+        (cond (ltb 56 (earned + points)) 2
+            (cond (ltb (104 + earned) held) 2 0))
+
+abbrev pub capacity : ℕ → ℕ → ℕ
+capacity level earned = 4 + level + earned

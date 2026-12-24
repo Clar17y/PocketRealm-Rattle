@@ -3,7 +3,7 @@
 //! Calls the verified `regen`, `bank`, and `resources` kernels directly under
 //! both adventurer profiles, with melee, ranged and magic from earned XP.
 //! The evasion skill stays at one. Vitality starts at zero or five and can
-//! reach 104 without resetting any resource clock.
+//! reach 160 with claimed rewards. Raising it preserves all resource clocks.
 //!
 //! Verification boundary:
 //! - Kernel arithmetic is formally proved against AnTT specs in `regen`,
@@ -47,7 +47,8 @@ pub const MAX_STAMINA: u32 = 103;
 pub const MAX_MANA: u32 = 53;
 pub const RECOVERY_EXIT_HP: u32 = 31;
 
-const MAX_VITALITY: u32 = 104;
+const MAX_EARNED: u32 = 56;
+const MAX_VITALITY: u32 = 160;
 const EVASION_LEVEL: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct Player {
     pub ranged: u32,
     pub magic: u32,
     pub vitality: u32,
+    /// Extra attribute allowance from confirmed claims, supplied by the application.
+    pub earned: u32,
     // The application reconstructs this exception from a confirmed room win.
     pub cleared_at_zero: bool,
     pub turns: u64,
@@ -119,7 +122,7 @@ struct Validated {
         (turns ≤ 95041)
         × (carry < 100)
         × (health_bonus ≤ 128)
-        × (vitality ≤ 104)
+        × (vitality ≤ 160)
         × (hp ≤ 100 + 5 * vitality + 128)
         × (melee ≤ 100)
         × (ranged ≤ 100)
@@ -196,7 +199,10 @@ fn validate(player: &Player, now: u64) -> Result<Validated, &'static str> {
     // Gear loss may leave more HP stored than the current pool can display.
     let (minimum, previous) = health_bounds(player.original_start, player.expanded_gear);
     let limit = gear_limit(previous, player.expanded_gear, player.crafted_gear);
-    if player.vitality < minimum || player.vitality > MAX_VITALITY { return Err("INVALID_STATE"); }
+    if player.earned > MAX_EARNED { return Err("INVALID_STATE"); }
+    if player.vitality < minimum || player.vitality > 104 + player.earned {
+        return Err("INVALID_STATE");
+    }
     if player.health_bonus > limit
         || player.hp > resources::base_hp(player.vitality) + limit
     {
@@ -266,7 +272,10 @@ fn read_turns(v: &Validated) -> (u64, u64, Option<u64>) {
 fn read_hp(v: &Validated) -> resources::Pool
     ensures level { result.level ≡ v.now.vitality }
     ensures maximum { result.maximum ≡ 100 + 5 * v.now.vitality + v.now.health_bonus }
-    ensures ceiling { result.maximum ≤ 748 }
+    ensures ceiling { v.now.vitality ≤ 104 → result.maximum ≤ 748 }
+    ensures starter { v.now.health_bonus ≤ 5 → result.maximum ≤ 905 }
+    ensures ordinary { v.now.health_bonus ≤ 32 → result.maximum ≤ 932 }
+    ensures crafted { result.maximum ≤ 1028 }
     ensures passive { result.passive ≡ R.passive 0 v.now.vitality }
     ensures per_turn { result.per_turn ≡ R.heal 0 v.now.vitality }
     ensures cost { result.recovery_cost ≡ result.maximum }
