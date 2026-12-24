@@ -42,3 +42,4 @@ measure_campaign smith smith_bench
 measure_campaign ambushes ambushes_bench
 measure_campaign forge forge_bench
 measure_campaign quests quests_bench
+measure_campaign tokens tokens_bench

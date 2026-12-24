@@ -43,11 +43,11 @@ def render(name, v):
         html += form("travel", destination=int(v.mode == "out"))
         receipt = f"Arrived at {location} · Free travel"
     elif rev == 1:
-        html += "<b>Quest tokens · 0</b>" + form("quest-open")
+        html += "<b>Quest tokens · 0 available</b><p>0 earned · 0 spent in total</p>" + form("quest-open")
     else:
         fields = v.raw.split()
         tokens = int(fields[5])
-        html += f"<b>Quest tokens · {tokens}</b><p>{int(rev == 5)} / 3 daily rewards collected</p>"
+        html += f"<b>Quest tokens · {tokens} available</b><p>{tokens} earned · 0 spent in total</p><p>{int(rev == 5)} / 3 daily rewards collected</p>"
         receipt = "Quest board opened" if rev == 2 else f"Quest reward collected · +{tokens} tokens"
         for i in range(14, 54, 10):
             key, kind, _, target, progress, reward, _, _, done, claimed = map(int, fields[i:i+10])
@@ -213,6 +213,7 @@ class Workload(unittest.TestCase):
             ("ready", b'quest" value="1', b'quest" value="2'): "ordered controls",
             ("ready", b"/c/Rowan_01/play/quest-claim", b"/play/quest-claim"): "quest-claim",
             ("claim", b"+3 tokens", b"+4 tokens"): "receipt",
+            ("reload", b"0 spent in total", b"1 spent in total"): "earned",
             ("claim", b"Collected", b"Active"): "assignment",
             ("reload", b"tokens \xc2\xb7 3", b"tokens \xc2\xb7 0"): "balance",
             ("reload", b"Home", b"Changed"): "claim replay",

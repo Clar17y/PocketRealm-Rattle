@@ -184,7 +184,8 @@ def verify(response, name, v):
     else:
         html = quests.inspect_board(response, name, v.rev, board)
         tokens = board["tokens"] if board else 0
-        check("balance", re.findall(r"Quest tokens · ([\d,]+)</b>", html), [str(tokens)])
+        check("balance", re.findall(r"Quest tokens · ([\d,]+) available</b>", html), [str(tokens)])
+        check("earned", html.count(f"{tokens} earned · 0 spent in total"), 1)
         check("enabled forms", re.search(r"<(?:input|button)\b[^>]*\bdisabled\b", html), None)
         if board:
             rows = board["rows"]

@@ -14,8 +14,12 @@ pub struct Purchase {
     pub refunded: u32,
 }
 
+pub fn earned(g: &Game) -> u32 {
+    g.quests.as_ref().map_or(0, |b| b.tokens)
+}
+
 pub fn balance(g: &Game) -> u32 {
-    g.quests.map_or(0, |b| b.tokens) - g.purchases.spent
+    earned(g) - g.purchases.spent
 }
 
 pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
@@ -72,10 +76,12 @@ pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Stock> {
 // surviving roll in PR21. Charge histories therefore give a lower bound.
 pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
     let bought = |id: u32| s.bought[id as usize] as u64;
-    let used = |id: u32, count: u64| (bought(id) * count)
-        .checked_sub(s.uses[id as usize] as u64).ok_or(BAD_SAVE);
-    let protected = used(PROTECTION, 1)?;
-    let luck = used(LUCK, 3)?;
+    let used = |id: u32| -> Outcome<u64> {
+        let uses = tokens::product(id).ok_or(BAD_SAVE)?.uses as u64;
+        (bought(id) * uses).checked_sub(s.uses[id as usize] as u64).ok_or(BAD_SAVE)
+    };
+    let protected = used(PROTECTION)?;
+    let luck = used(LUCK)?;
     let attempts = (protected + forge_changes as u64).max(luck);
     Ok(bought(TALENT) + bought(LUCK) + bought(PROTECTION) + attempts)
 }
