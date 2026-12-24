@@ -20,7 +20,11 @@ The last line gives a new directory under `ordered/realm`. In that directory run
 
 The launcher makes a private local save directory under `$XDG_DATA_HOME/pocketrealm-rattle`, defaulting to `$HOME/.local/share/pocketrealm-rattle`. You can also use `./play /path/to/private-save 0`. Zero selects a free port. Choose **Characters** to make another adventurer in the same directory. The application binds only to 127.0.0.1. Stop it with Ctrl+C.
 
-Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save` for the original game and `character-Name.save` for each new character. Back up the whole directory with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This is a single-player local build. Anyone with access to the loopback endpoint can play any character. Do not expose it on a network or use real account data.
+Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save` for the original game and `character-Name.save` for each new character. Back up the whole directory with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This command starts solo mode. Anyone with access to the solo endpoint can play any of its characters. Keep the server local and use no real account data.
+
+### Play with friends
+
+For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person uses an individual invitation and a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts.
 
 ## First visit
 
@@ -53,6 +57,8 @@ Open **Inventory → Storage** to [put items away or claim rewards](pack/README.
 Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The other 137 recipes let you [craft gear](smith/README.md). Start with a Copper Helm and see [why the first bonus roll is discarded](smith/results/REPORT.md). Some high-level supplies are still unavailable.
 
 In either town open **Workshop → Forge** to [upgrade an item or replace its bonuses](forge/README.md). A completed attempt consumes another piece even at zero turns. See [the difference between a refusal and a failed roll](forge/results/REPORT.md).
+
+Enable [achievement tracking](badges/README.md) from character creation or start it later. Six copper and four oak gathers unlock Prospector. The [order of the gathering tiers](badges/results/REPORT.md) follows the original game. You can also choose an earned title and collect the discovery reward.
 
 [Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md). [Spend tokens](tokens/README.md) on a talent reset or Forge scrolls. Check [when each charge is used](tokens/results/REPORT.md).
 
