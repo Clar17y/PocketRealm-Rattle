@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.worldevents.crate.given as given
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from native.List use length
+from RattleGenerated.Prelude use ⊤
+
+abbrev pub latest-size {𝓁} : given.latest-size-type {𝓁}
+latest-size _ events = length events.now
+
+abbrev pub crowd-size {𝓁} : given.crowd-size-type {𝓁}
+crowd-size _ events = length events.now
+
+abbrev pub repeated-size {𝓁} : given.repeated-size-type {𝓁}
+repeated-size _ _ events = length events.now
+
+abbrev pub vacancies {𝓁} : given.vacancies-given {𝓁, _}
+vacancies = record { loop-zone = λ now. now.count + length now.zone-iterator ≤ 9; }
+
+abbrev pub choose {𝓁} : given.choose-given {𝓁, _}
+choose = record { loop-template = λ now. now.count ≤ 64; loop-template-2 = λ _. ⊤; }

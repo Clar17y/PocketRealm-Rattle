@@ -1,0 +1,11 @@
+#![dialect(Rust)]
+
+use super::*;
+
+#[test]
+fn an_event_is_over_at_the_millisecond_of_its_end() {
+    let e = Event { template:14, zone:1, target:0, start:1_700_000_000_000 };
+    assert_eq!(left(e, e.start + 21_599_999), 1);
+    assert!(!over(e, e.start + 21_599_999));
+    assert!(over(e, e.start + 21_600_000));
+}

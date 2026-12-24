@@ -1,8 +1,8 @@
 from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length
+from native.List use get_elem?
 from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌∷◌, map
+from std.List use List, [], ◌∷◌
 from std.Option use get_or
 from RattleIeee.Arithmetic use add, mul, div
 from RattleIeee.Float use Float, binary64
@@ -63,14 +63,17 @@ latest seen (start ∷ rest) = max start (latest seen rest)
 abbrev pub resting : ℕ → ℕ → Bool
 resting last now = cond (ltb (last + 1800000) now) false true
 
--- How many events have this zone. Zone zero is everywhere.
-abbrev pub crowd : ℕ → List ℕ → ℕ
-crowd _ [] = 0
-crowd zone (other ∷ rest) = cond (eqb zone other) 1 0 + crowd zone rest
-
--- Zone and template of an active event.
+-- Zone and template of each of the four places in the record. The zone of a
+-- free place is `nowhere`, zone zero is everywhere.
 abbrev pub Place : Type 0
 Place = ℕ × ℕ
+
+abbrev pub nowhere : ℕ
+nowhere = 4294967295
+
+abbrev pub crowd : ℕ → List Place → ℕ
+crowd _ [] = 0
+crowd zone (e ∷ rest) = cond (eqb zone e.0) 1 0 + crowd zone rest
 
 abbrev pub repeated : ℕ → ℕ → List Place → Bool
 repeated _ _ [] = false
@@ -78,14 +81,14 @@ repeated zone kind (e ∷ rest) =
     cond (eqb zone e.0) (cond (eqb kind (effect e.1)) true (repeated zone kind rest))
         (repeated zone kind rest)
 
--- 1 the zone is full, 2 four events are active, 3 the zone has this effect.
--- An open boss fight has a place in its zone and counts there as raised damage.
+-- 1 the zone is full, 2 no place is free, 3 the zone has this effect. An open
+-- boss fight takes room in its zone and counts there as raised damage.
 abbrev pub admission : ℕ → ℕ → ℕ → List Place → ℕ
 admission zone kind boss events =
     let guest = eqb zone boss in
-    cond (ltb (cond guest 1 0 + crowd zone (map (λ e. e.0) events)) 2)
-        (cond (ltb (length events) 4)
-            (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0)) 2) 1
+    cond (ltb (cond guest 1 0 + crowd zone events) 2)
+        (cond (eqb (crowd nowhere events) 0) 2
+            (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0))) 1
 
 -- The ten zone templates without a target, in the order a journey counts them.
 abbrev pub found : ℕ → ℕ
@@ -95,39 +98,48 @@ found code = cond (ltb code 4) code (code + 2)
 abbrev pub everywhere : ℕ → Bool
 everywhere word = ltb word 2147483648
 
--- Template and target of an event that acts on a place. A family is an enemy's
--- number plus one, so that zero can stand for no enemy at all.
+-- Template and target of an event that acts on a zone. The subject is an enemy
+-- family (kind 1), a resource (kind 2) or nothing in particular (kind 0).
 abbrev pub Mark : Type 0
 Mark = ℕ × ℕ
 
-abbrev pub applies : ℕ → ℕ → Mark → ℕ
-applies family resource m = E.applies
-    (cond (eqb (aim m.0) 1) (m.1 + 1) 0) (cond (eqb (aim m.0) 2) m.1 0) family resource
+abbrev pub concerns : Mark → ℕ → ℕ → Bool
+concerns m kind id =
+    cond (eqb (aim m.0) 0) true (cond (eqb (aim m.0) kind) (eqb m.1 id) false)
+
+-- A page names events about enemies with enemies, the others with resources.
+abbrev pub shown : Mark → ℕ → ℕ → Bool
+shown m kind id = cond (concerns m kind id) (cond (ltb (effect m.0) 7) (eqb kind 1) (eqb kind 2)) false
+
+abbrev pub factor : ℕ → Mark → ℕ → ℕ → Float
+factor channel m kind id = E.accumulate channel (E.fp 1)
+    [ cond (concerns m kind id) (effect m.0 * 1001 + percent m.0) 0 ]
 
 -- Events of the zone come before the one that is everywhere.
-abbrev pub product : ℕ → ℕ → ℕ → Float → List Mark → Float
-product _ _ _ state [] = state
-product channel family resource state (m ∷ rest) =
-    let code = cond (eqb (applies family resource m) 1) (effect m.0 * 1001 + percent m.0) 0 in
-    product channel family resource (E.update channel state code) rest
+abbrev pub product : ℕ → Float → List Mark → ℕ → ℕ → Float
+product _ state [] _ _ = state
+product channel state (m ∷ rest) kind id =
+    product channel (mul binary64 state (factor channel m kind id)) rest kind id
 
--- Enemy numbers have a factor of their own for each targeted family.
-abbrev pub kin : ℕ → Float → List Mark → Float
-kin _ state [] = state
-kin family state (m ∷ rest) =
-    let code = cond (eqb (aim m.0) 1) (cond (eqb (applies family 0 m) 1) (effect m.0 * 1001 + percent m.0) 0) 0 in
-    kin family (E.update 2 state code) rest
+-- Events about a single family change its number separately.
+abbrev pub kin : Float → List Mark → ℕ → Float
+kin state [] _ = state
+kin state (m ∷ rest) family =
+    kin (cond (eqb (aim m.0) 1) (mul binary64 state (factor 2 m 1 family)) state) rest family
 
--- Discovery weight and family factor of each family in a zone. The original
--- adds the products from left to right before it divides.
-abbrev pub scaled : Float → Float → List (ℕ × Float) → Float
+-- Discovery weight and own factor of each family in a zone. The original adds
+-- up from left to right before it divides.
+abbrev pub Family : Type 0
+Family = ℕ × Float
+
+abbrev pub scaled : Float → Float → List Family → Float
 scaled _ total [] = total
 scaled general total (row ∷ rest) =
     scaled general (add binary64 total (mul binary64 (mul binary64 (E.fp row.0) row.1) general)) rest
 
-abbrev pub plain : List (ℕ × Float) → ℕ
-plain [] = 0
-plain (row ∷ rest) = row.0 + plain rest
+abbrev pub plain : Float → List Family → Float
+plain total [] = total
+plain total (row ∷ rest) = plain (add binary64 total (E.fp row.0)) rest
 
-abbrev pub rate : Float → List (ℕ × Float) → Float
-rate general rows = div binary64 (scaled general (E.fp 0) rows) (E.fp (plain rows))
+abbrev pub rate : Float → List Family → Float
+rate general rows = div binary64 (scaled general (E.fp 0) rows) (plain (E.fp 0) rows)
