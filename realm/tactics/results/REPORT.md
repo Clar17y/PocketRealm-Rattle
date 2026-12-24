@@ -51,7 +51,7 @@ The cleanup shares action costs between previews and combat, validates the two k
 
 The first checked XP build took 70.96 seconds. The successful combat library build took 33.52 seconds. The [verification script](../../../scripts/verify-realm.sh) then ran across the application in 2,723.26 seconds with peak resident memory of 1,523,996 KiB. All 189 deliberate faults were refused. This was after the hunt cleanup and before the editor's [two presentation edits](../../rotations/results/REPORT.md#final-page-changes).
 
-After those edits the final application build took 169.07 seconds with peak resident memory of 4,610,020 KiB. The 1,753,344-byte game matched its verdict file with no outstanding axiom file. The 38 native targets passed 405 tests, including 95 application tests. We reran the two probes, both recorded campaigns, 30 additional campaign checks and both timing runs. These incremental builds shared a cache. Other work could run during compilation. Automated workers separately prepared the combat logic, comparisons, game controls and test campaigns. These measurements do not isolate authoring costs or compare with a human development team.
+After those edits the measured application build took 169.07 seconds with peak resident memory of 4,610,020 KiB. The 1,753,344-byte game matched its verdict file with no outstanding axiom file. The 38 native targets passed 405 tests, including 95 application tests. We reran the two probes, both recorded campaigns, 30 additional campaign checks and both timing runs. These incremental builds shared a cache. Other work could run during compilation. Automated workers separately prepared the combat logic, comparisons, game controls and test campaigns. These measurements do not isolate authoring costs or compare with a human development team.
 
 ## Local requests
 
@@ -72,6 +72,12 @@ After those edits the final application build took 169.07 seconds with peak resi
 Each run started eight fresh Linux processes on CPUs 14 and 15. Each process opened a directory of twenty prepared characters at a fixed clock. The first four cycles warmed the server. Every cycle read a hunt preview, played a ten-round battle with one health potion, opened the Magic tree, reset the talent choices and read the earlier encounter. Each character began with 64,000 turns, paid 50 for the fight and 50,000 for the reset, and finished with 13,950. The saved victory still paid three Melee XP and one Magic XP. The driver checked the character's file and rejected a stale form after measurement.
 
 Each request includes connecting over loopback and reading the complete response. Elapsed time includes validation work by the driver. Server memory is Linux VmHWM. With eight process observations the nearest-rank p95 is the largest value. The workload excludes browser painting, a production database and remote players. It cannot establish an improvement in online latency.
+
+## Release check
+
+An encounter made without a saved template uses the older hunt record. A `PR17` encounter always has at least one slot. We removed unreachable text that described an empty `PR17` record as the starter rotation. The [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/e0cf7b444765c3931f86a12e1e099b2643939693) retains the inputs used by the timing table. The release rebuild took 287.48 seconds, reached 4,687,788 KiB and passed all 38 targets. The two application captures matched again. Across another eight processes the complete sequence of server responses matched the measured workload. The release binary had SHA-256 `4bbdfd3b18feaf09a30ff01b6c16e30295131d6497aec61e35520b90ccd7c9c8`.
+
+The battle probe compares decisions and their effects on combat. It does not export every displayed effect name or the opponent's action label. Selected page tests cover the text. A long template can also fit the library but leave too little room to save a copy with the next encounter. That proposal is refused before the charge is saved.
 
 ## Remaining combat paths
 
