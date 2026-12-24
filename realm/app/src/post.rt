@@ -2,8 +2,10 @@
 //! A durable pending mailbox is the decision to send. It contains only
 //! the previous state and the command. Recovery recalculates the payment.
 use crate::circle::{Circle, member_key};
+use crate::characters::published;
 use crate::post_store::{Draft, Mailbox};
-use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::reader::Form;
+use crate::state::{Action, BAD_SAVE, Game, Outcome};
 use crate::{characters, post_page};
 use localsave::Store;
 
@@ -43,25 +45,6 @@ fn text(raw: &str, limit: usize) -> Outcome<String> {
     Ok(value.to_string())
 }
 
-struct Form<'a> { fields: std::str::Split<'a, char> }
-
-impl<'a> Form<'a> {
-    fn value(&mut self, key: &str) -> Outcome<&'a str> {
-        self.fields.next().and_then(|s| s.strip_prefix(key)).ok_or(INVALID)
-    }
-    fn word(&mut self, key: &str) -> Outcome<u32> {
-        as_u32(number(self.value(key)?).ok_or(INVALID)?).map_err(|_| INVALID)
-    }
-    fn end(&mut self) -> Outcome<()> {
-        if self.fields.next().is_some() { return Err(INVALID); }
-        Ok(())
-    }
-}
-
-fn published(result: Result<bool, &'static str>) -> Outcome<()> {
-    if result.map_err(|_| FAILED)? { Ok(()) } else { Err(CONFLICT) }
-}
-
 struct Delivery {
     next: Mailbox,
     validated: Game,
@@ -71,10 +54,9 @@ struct Delivery {
 
 impl Mailbox {
     pub fn check_member(&self, group: &Circle, actor: u32, game: &Game) -> Outcome<()> {
-        let name = group.name(actor)?;
-        if game.posted != self.last[actor as usize - 1]
-            || !game.origin.as_ref().is_some_and(|o| o.name == name) { return Err(BAD_SAVE); }
-        group.check_birth(game)
+        group.check_member(actor, game)?;
+        if game.posted != self.last[actor as usize - 1] { return Err(BAD_SAVE); }
+        Ok(())
     }
 
     fn prepare(&self, group: &Circle, d: &Draft) -> Outcome<Delivery> {
@@ -117,12 +99,15 @@ impl Mailbox {
         published(store.commit_mail(Some(raw), &delivery.final_mail, root, Some((&key, &delivery.debit))))
     }
 
-    pub fn load(store: &Store, group: &Circle, now: u64) -> Outcome<(Self, Vec<Vec<u8>>)> {
+    /// Only one kind of shared work can be unfinished. If the caller has some,
+    /// a pending letter is refused.
+    pub fn load(store: &Store, group: &Circle, now: u64, busy: bool) -> Outcome<(Self, Vec<Vec<u8>>)> {
         let raw = store.read_mail()?;
         let (value, pending) = match &raw {
             None => (Self::new(group), None),
             Some(bytes) => Self::decode(group, bytes, now)?,
         };
+        if busy && pending.is_some() { return Err(BAD_SAVE); }
         // Check every other member before completing an interrupted send.
         // The sender may already have the new marker and is compared in full.
         let mut admitted = vec![Vec::new(); group.members.len()];
@@ -150,7 +135,7 @@ impl Mailbox {
                 .map(|html| characters::scoped(html, Some(name)))
         };
         let Some(request) = fields else { return page(self, g, path, ""); };
-        let mut form = Form { fields:characters::submitted(Some(name), request)?.split('&') };
+        let mut form = Form::new(characters::submitted(Some(name), request)?);
         let rev = form.word("rev=")?;
         let root = group.encode(false);
         let key = member_key(actor);

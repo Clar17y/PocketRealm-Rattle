@@ -1,0 +1,346 @@
+//! PR28 counts what shared boss fights did to one character. The fights
+//! themselves are in the party's shared file, so a solo game never has one.
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{cargo, discipline, gear, goods, hunt, production, rack};
+use std::fmt::Write;
+
+pub const BOSSES: [u32; 2] = [bossfight::ALPHA_WOLF, bossfight::ANCIENT_SPIRIT];
+/// Price of a place in one round.
+pub const PLACE: u32 = 200;
+/// Alpha Wolf Fang, then Spirit Essence.
+pub const TROPHIES: [u32; 2] = [100_000_281, 100_000_282];
+
+#[derive(Clone)]
+pub struct Log {
+    /// The shared decision that last changed this character. Zero until then.
+    pub mark: u32,
+    pub joined: u32,
+    pub wiped: u32,
+    pub wins: [u32; 2],
+    /// One bit for each recipe a boss taught, from recipe 1 in the lowest bit.
+    pub recipes: u64,
+    /// Knocked out in a wipe and still recovering where it happened.
+    pub down: bool,
+}
+
+/// What everyone who fought a beaten boss receives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prize {
+    pub items: Vec<(u32, u32)>,
+    pub trophies: u32,
+    pub xp: u32,
+    pub recipe: u32,
+}
+
+/// Only the party's coordinator creates these. No form can.
+#[derive(Clone)]
+pub enum Effect {
+    Join,
+    /// The whole party fell to this boss. The word decides who gets away.
+    Rout(u32, u32),
+    Win(u32, Prize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    Joined,
+    /// Outcome (0 is a knockout), gold lost and the health that remains.
+    Fled(u32, u32, u32),
+    /// Boss, skill, experience after the window limit, the new level or zero
+    /// if it stayed the same, and the recipe or zero.
+    Won(u32, u32, u32, u32, u32),
+}
+
+pub fn index(mob: u32) -> Option<usize> { BOSSES.iter().position(|&b| b == mob) }
+
+impl Log {
+    pub fn new() -> Self {
+        Self { mark:0, joined:0, wiped:0, wins:[0; 2], recipes:0, down:false }
+    }
+
+    /// Each of these had its own revision. A sighting shares its journey's.
+    pub fn changes(&self) -> u64 {
+        self.joined as u64 + self.wiped as u64 + self.wins[0] as u64 + self.wins[1] as u64
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        if self.mark == 0 { return; }
+        let _ = write!(text, "PR28 {} {} {} {} {} {} {} ", self.mark, self.joined, self.wiped,
+            self.wins[0], self.wins[1], self.recipes, self.down as u32);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut log = Self { mark:as_u32(word()?)?, joined:as_u32(word()?)?, wiped:as_u32(word()?)?,
+            wins:[as_u32(word()?)?, as_u32(word()?)?], recipes:word()?, down:false };
+        let down = word()?;
+        log.down = down == 1;
+        // One paid round can end in a wipe and still count for a later win.
+        // The shared decision that brought the boss changed no character.
+        if down > 1 || log.wiped > log.joined || log.changes() >= log.mark as u64
+            || log.wins[0] as u64 + log.wins[1] as u64 > log.joined as u64
+            || (log.down && log.wiped == 0) || !log.taught() { return Err(BAD_SAVE); }
+        Ok(log)
+    }
+
+    // At most one recipe for each win, and only from that boss.
+    fn taught(&self) -> bool {
+        let mut rest = self.recipes;
+        for (i, &mob) in BOSSES.iter().enumerate() {
+            let mut count = 0;
+            for &code in bossloot::recipes(mob).unwrap_or(&[]) {
+                if rest & recipe_bit(code) != 0 {
+                    rest &= !recipe_bit(code);
+                    count += 1;
+                }
+            }
+            if count > self.wins[i] { return false; }
+        }
+        rest == 0
+    }
+}
+
+fn recipe_bit(code: u32) -> u64 { 1u64 << (code - 1) }
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let log = &g.bosses;
+    if log.mark == 0 { return Ok(()); }
+    if g.origin.is_none() || g.world.is_none() || (log.down && g.hero.recovery == 0) { return Err(BAD_SAVE); }
+    for (i, &key) in TROPHIES.iter().enumerate() {
+        let row = &g.production.stock[production::index(key).ok_or(BAD_SAVE)?];
+        if row.carried as u64 + row.stored as u64 > log.wins[i] as u64 * 4 { return Err(BAD_SAVE); }
+    }
+    Ok(())
+}
+
+pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Note> {
+    if g.origin.is_none() || g.world.is_none() || mark <= g.bosses.mark { return Err("INVALID_STATE"); }
+    let note = match effect {
+        Effect::Join => {
+            g.hero = camp::charge(&g.hero, now, PLACE)?.player;
+            g.bosses.joined += 1;
+            Note::Joined
+        }
+        Effect::Rout(mob, word) => {
+            let note = flee(g, mob, word, now)?;
+            g.bosses.wiped += 1;
+            note
+        }
+        Effect::Win(mob, prize) => {
+            let i = index(mob).ok_or("INVALID_MOB")?;
+            let note = collect(g, mob, &prize, TROPHIES[i], now)?;
+            g.bosses.wins[i] += 1;
+            note
+        }
+    };
+    g.bosses.mark = mark;
+    Ok(note)
+}
+
+// A wipe leaves everyone where they are, unlike other defeats. Only health,
+// gold and recovery change. Someone who was already recovering has no health
+// to lose: an escape changes nothing but gold, a knockout restarts recovery.
+fn flee(g: &mut Game, mob: u32, word: u32, now: u64) -> Outcome<Note> {
+    let level = roster::mob(mob).ok_or("INVALID_MOB")?.level;
+    let limit = outfit::rewarded_maximum(&g.stats, gear::mask(g), &rack::worn(g));
+    let loss = escape::defeat(g.stats.evasion, level, limit, g.field.gold, wilds::draw(word));
+    g.field.gold = loss.remaining;
+    let recovering = g.hero.recovery != 0;
+    if loss.outcome == 0 || !recovering {
+        g.hero.hp = loss.hp;
+        g.hero.hp_at = now;
+        g.hero.recovery = loss.cost;
+    }
+    if loss.outcome == 0 && !recovering { g.bosses.down = true; }
+    Ok(Note::Fled(loss.outcome, loss.lost, g.hero.hp))
+}
+
+// The original adds boss rewards even to a full backpack.
+fn collect(g: &mut Game, mob: u32, prize: &Prize, trophy: u32, now: u64) -> Outcome<Note> {
+    for &(item, quantity) in &prize.items { cargo::credit(g, goods::item(item), quantity)?; }
+    hunt::deposit(cargo::balances(g, trophy)?.0, prize.trophies)?;
+    // The weapon in hand when the boss falls decides the skill.
+    let skill = styles::chosen(g.hero.melee, discipline::form(g), gear::mask(g), &rack::worn(g), true)?;
+    let before = field::level(discipline::total(g, skill));
+    let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
+    let (xp, _) = discipline::award(&mut g.field, h, &mut g.practice, now, prize.xp, skill)?;
+    g.hero.melee = field::level(h.melee.xp);
+    let after = field::level(discipline::total(g, skill));
+    if prize.recipe != 0 {
+        if crate::ruins::learned(g) & recipe_bit(prize.recipe) != 0 { return Err("INVALID_STATE"); }
+        g.bosses.recipes |= recipe_bit(prize.recipe);
+    }
+    Ok(Note::Won(mob, skill, xp, if after > before { after } else { 0 }, prize.recipe))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::state::{Action, Receipt};
+    use crate::world;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    pub fn act(g: &Game, action: Action, at: u64) -> Game {
+        let next = g.change(g.version, action, at).unwrap().0;
+        let bytes = next.encode();
+        assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
+        next
+    }
+
+    // The combat training is supplied. The walk to Deep Forest is played.
+    pub fn hunter(name: &str, born: u64) -> (Game, u64) {
+        let mut g = act(&Game::create(born, name).unwrap(), Action::Gather(0, 30), born);
+        g.hunt.as_mut().unwrap().melee = field::Skill { xp:progression::threshold(20), window:0, reset_at:born, points:19 };
+        g.hero.melee = 20;
+        let mut at = born;
+        for _ in 0..400 {
+            at += 3_600_000;
+            let here = world::position(&g);
+            if here.zone == 2 && g.hero.recovery == 0 { return (g, at); }
+            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) }
+                else if here.zone == 0 { Action::Travel(1) }
+                else if here.known & 4 != 0 { Action::Travel(2) }
+                else { Action::Explore(500, trail::unlocked(world::progress(&g, 1))) };
+            g = act(&g, action, at);
+        }
+        let here = world::position(&g);
+        panic!("stuck in zone {} with exits {} after {} turns", here.zone, here.known, world::progress(&g, 1));
+    }
+
+    fn boss(g: &Game, mark: u32, effect: Effect, at: u64) -> (Game, Note) {
+        let next = act(g, Action::Boss(mark, effect.clone()), at);
+        match g.change(g.version, Action::Boss(mark, effect), at) {
+            Ok((_, Receipt::Boss(note))) => (next, note),
+            _ => panic!("no boss receipt"),
+        }
+    }
+
+    #[test]
+    fn a_place_costs_two_hundred_turns_and_is_paid_once() {
+        let (g, at) = hunter("Hazel", NOW);
+        assert!(!g.encode().starts_with(b"PR28 "));
+        let (next, note) = boss(&g, 2, Effect::Join, at);
+        assert_eq!((note, next.version), (Note::Joined, g.version + 1));
+        assert_eq!(g.view(at).unwrap().turns - next.view(at).unwrap().turns, PLACE as u64);
+        assert!(next.encode().starts_with(b"PR28 2 1 0 0 0 0 0 "));
+        for mark in [0, 1, 2] {
+            assert!(matches!(next.change(next.version, Action::Boss(mark, Effect::Join), at), Err("INVALID_STATE")));
+        }
+        let mut poor = g.clone();
+        poor.hero.turn_at = at;
+        for (turns, enough) in [(199, false), (200, true)] {
+            poor.hero.turns = turns;
+            assert_eq!(poor.change(poor.version, Action::Boss(2, Effect::Join), at).is_ok(), enough);
+        }
+        let solo = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", at).unwrap();
+        assert!(matches!(solo.change(7, Action::Boss(2, Effect::Join), at), Err("INVALID_STATE")));
+    }
+
+    #[test]
+    fn a_wipe_leaves_everyone_where_they_fell() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        g.field.gold = 1000;
+        g = act(&g, Action::Track, at);
+        let paid = boss(&g, 2, Effect::Join, at).0;
+        let mut seen = [false; 3];
+        let mut word = 1;
+        for _ in 0..200 {
+            word = wilds::next(word);
+            let (next, note) = boss(&paid, 3, Effect::Rout(BOSSES[0], word), at);
+            let Note::Fled(outcome, lost, hp) = note else { panic!("no escape") };
+            seen[outcome as usize] = true;
+            assert_eq!((lost, next.field.gold), ([300, 150, 50][outcome as usize], 1000 - lost));
+            assert_eq!((hp, next.hero.hp), (next.hero.hp, hp));
+            assert_eq!(world::position(&next), world::position(&paid));
+            assert_eq!((next.hero.recovery != 0, next.bosses.down), (outcome == 0, outcome == 0));
+            let deaths = |g: &Game| g.badges.as_ref().unwrap().counters.values[13];
+            assert_eq!(deaths(&next) - deaths(&paid), (outcome == 0) as u64);
+            if outcome != 0 { continue; }
+            assert!(matches!(next.change(next.version, Action::Travel(1), at), Err("IS_RECOVERING")));
+            // A renewed place can meet another wipe before recovery. That starts
+            // recovery again or costs only gold. Every wipe needs its own place.
+            assert!(next.change(next.version, Action::Boss(4, Effect::Rout(BOSSES[0], word)), at)
+                .is_ok_and(|(g, _)| Game::decode(&g.encode(), at).is_err()));
+            let renewed = boss(&next, 4, Effect::Join, at).0;
+            assert_eq!((renewed.hero.recovery, renewed.bosses.down), (next.hero.recovery, true));
+            for word in [wilds::next(word), word] {
+                let (again, note) = boss(&renewed, 5, Effect::Rout(BOSSES[0], word), at);
+                let Note::Fled(outcome, _, hp) = note else { panic!("no escape") };
+                assert_eq!((hp, again.hero.recovery, again.bosses.down), (0, next.hero.recovery, true));
+                assert_eq!(deaths(&again) - deaths(&next), (outcome == 0) as u64);
+            }
+            let well = act(&next, Action::Rest(3, 0), at);
+            assert_eq!((well.hero.recovery, well.bosses.down, world::zone(&well)), (0, false, 2));
+            // Without the mark, only home explains someone who is recovering.
+            let text = String::from_utf8(next.encode()).unwrap();
+            for (old, new) in [("PR28 3 1 1 0 0 0 1 ", "PR28 3 1 1 0 0 0 0 "), ("PR28 3 1 1 0 0 0 1 ", "")] {
+                assert!(text.starts_with(old));
+                assert!(Game::decode(text.replacen(old, new, 1).as_bytes(), at).is_err());
+            }
+        }
+        assert_eq!(seen, [true; 3]);
+    }
+
+    fn effort(g: &Game) -> bossloot::Effort {
+        bossloot::Effort { damage:650, healed:0, lost:0, absorbed:0, rounds:2, champion:false,
+            known:crate::ruins::learned(g) }
+    }
+
+    #[test]
+    fn a_win_pays_every_part_and_unlocks_its_goals() {
+        let (g, at) = hunter("Hazel", NOW);
+        let g = act(&g, Action::Track, at);
+        let mut paid = boss(&g, 2, Effect::Join, at).0;
+        let skill = &mut paid.hunt.as_mut().unwrap().melee;
+        *skill = field::Skill { xp:progression::threshold(21) - 1, window:0, reset_at:at, ..*skill };
+        paid.hero.melee = 20;
+        let mut lessons = 0;
+        for seed in 0..40u32 {
+            let reward = bossloot::share(BOSSES[0], 2, &[effort(&paid)], seed).unwrap().0.pop().unwrap();
+            let recipe = reward.recipe;
+            let prize = Prize { items:reward.items.clone(), trophies:reward.trophies, xp:reward.xp, recipe };
+            let (next, note) = boss(&paid, 3, Effect::Win(BOSSES[0], prize), at);
+            let Note::Won(mob, skill, xp, level, learned) = note else { panic!("no win") };
+            assert_eq!((mob, skill, xp, learned), (BOSSES[0], 0, 250, recipe));
+            assert_eq!((level, next.hero.melee), (21, 21));
+            let mut wanted: Vec<(u32, u32)> = reward.items.iter().map(|&(id, n)| (goods::item(id), n)).collect();
+            wanted.push((TROPHIES[0], reward.trophies));
+            for &(key, _) in &wanted {
+                let sum: u32 = wanted.iter().filter(|w| w.0 == key).map(|w| w.1).sum();
+                assert_eq!(cargo::carried(&next, key) - cargo::carried(&paid, key), sum);
+            }
+            let r = next.badges.as_ref().unwrap();
+            assert_eq!((r.book.at[5], r.book.at[6]), (at, 0));
+            assert_eq!(next.bosses.wins, [1, 0]);
+            if recipe != 0 {
+                lessons += 1;
+                assert!(production::learned(&next, recipe) && !production::learned(&paid, recipe));
+                let again = Prize { items:Vec::new(), trophies:2, xp:1, recipe };
+                assert!(next.change(next.version, Action::Boss(4, Effect::Win(BOSSES[0], again)), at).is_err());
+            }
+        }
+        assert!(lessons > 0);
+    }
+
+    #[test]
+    fn a_damaged_record_is_refused() {
+        let (g, at) = hunter("Hazel", NOW);
+        let g = boss(&g, 2, Effect::Join, at).0;
+        let prize = Prize { items:Vec::new(), trophies:4, xp:250, recipe:17 };
+        let g = boss(&g, 3, Effect::Win(BOSSES[0], prize), at).0;
+        let text = String::from_utf8(g.encode()).unwrap();
+        let head = "PR28 3 1 0 1 0 65536 0 ";
+        assert!(text.starts_with(head));
+        for bad in [
+            "PR28 0 1 0 1 0 65536 0 ", "PR28 2 1 0 1 0 65536 0 ", "PR28 3 0 0 1 0 65536 0 ",
+            "PR28 3 1 2 1 0 65536 0 ", "PR28 3 1 0 0 0 0 0 ", "PR28 3 1 0 0 1 65536 0 ", "PR28 3 1 0 1 1 65536 0 ",
+            "PR28 3 1 0 1 0 131072 0 ", "PR28 3 1 0 1 0 65552 0 ", "PR28 3 1 0 1 0 65536 1 ", "PR28 3 1 0 1 0 65536 2 ",
+            "PR28 3 1 0 1 0 65536 ", "PR28 03 1 0 1 0 65536 0 ", "PR28 3 1 0 1 0 65536 0 PR28 3 1 0 1 0 65536 0 ",
+        ] {
+            assert!(Game::decode(text.replacen(head, bad, 1).as_bytes(), at).is_err(), "{bad}");
+        }
+        // A bigger shared revision is a different claim, but not a broken one.
+        assert!(Game::decode(text.replacen(head, "PR28 9 1 0 1 0 65536 0 ", 1).as_bytes(), at).is_ok());
+    }
+}

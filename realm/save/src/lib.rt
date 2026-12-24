@@ -3,7 +3,8 @@
 //! Exclusive, restart-safe local snapshot storage for PocketRealm.
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
-//! character or party member files. Parties may also have a larger `mail.save`.
+//! character or party member files. Parties may also have larger snapshots in
+//! `mail.save` and `encounters.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
@@ -15,7 +16,6 @@ use std::process;
 use std::sync::Mutex;
 
 const STATE_FILE_NAME: &str = "realm.save";
-const MAIL_FILE_NAME: &str = "mail.save";
 const CHARACTER_PREFIX: &str = "character-";
 const MEMBER_PREFIX: &str = "member-";
 const CHARACTER_SUFFIX: &str = ".save";
@@ -23,6 +23,24 @@ pub const MAX_PAYLOAD_LEN: usize = 65_536;
 // 64 members × (100 inbox + 50 sent) × (3 × 1,100 text bytes + 32 metadata)
 // plus room for the roster, header, prior campaign and pending draft.
 pub const MAX_MAIL_LEN: usize = 34_000_000;
+// Bounded history plus before and after snapshots for up to 64 members.
+pub const MAX_ENCOUNTER_LEN: usize = 16_777_216;
+
+/// The optional files that all members of a private group share. A new kind
+/// needs a variant, its name and limit, and a place in `ALL`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shared { Mail, Encounters }
+
+impl Shared {
+    pub const ALL: [Shared; 2] = [Shared::Mail, Shared::Encounters];
+
+    fn file(self) -> (&'static str, usize) {
+        match self {
+            Shared::Mail => ("mail.save", MAX_MAIL_LEN),
+            Shared::Encounters => ("encounters.save", MAX_ENCOUNTER_LEN),
+        }
+    }
+}
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
 
@@ -95,7 +113,8 @@ impl Store {
             let name = entry.map_err(|_| "failed to read directory entry")?.file_name();
             if let Some(file) = name.to_str() {
                 if (file.starts_with(foreign) && file.ends_with(CHARACTER_SUFFIX))
-                    || (prefix == CHARACTER_PREFIX && file == MAIL_FILE_NAME)
+                    || (prefix == CHARACTER_PREFIX
+                        && Shared::ALL.iter().any(|kind| kind.file().0 == file))
                 {
                     return Err("private and solo games require separate directories");
                 }
@@ -160,22 +179,69 @@ impl Store {
         Self::read_locked(&path, self.requires_unique_file(name), MAX_PAYLOAD_LEN)
     }
 
-    fn mail_path(&self) -> Result<PathBuf, &'static str> {
+    fn shared_path(&self, kind: Shared) -> Result<PathBuf, &'static str> {
         if self.prefix != MEMBER_PREFIX {
-            return Err("mail requires a party store");
+            return Err("shared files require a party store");
         }
-        Ok(self.dir_path.join(MAIL_FILE_NAME))
+        Ok(self.dir_path.join(kind.file().0))
+    }
+
+    /// Reads one optional shared file without creating it.
+    pub fn read_shared(&self, kind: Shared) -> Result<Option<Vec<u8>>, &'static str> {
+        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        Self::read_locked(&self.shared_path(kind)?, true, kind.file().1)
+    }
+
+    /// Replaces only one shared file, with the durability of [`Store::commit`].
+    /// The group and every listed file must match byte for byte. For the file
+    /// itself and for `others`, `None` requires the file to be absent. These
+    /// opaque comparisons cannot validate roster membership or ensure recovery
+    /// across files, so list every file that the new content depends on.
+    pub fn commit_shared(
+        &self,
+        kind: Shared,
+        expected: Option<&[u8]>,
+        next: &[u8],
+        group: &[u8],
+        others: &[(Shared, Option<&[u8]>)],
+        members: &[(&str, &[u8])],
+    ) -> Result<bool, &'static str> {
+        let path = self.shared_path(kind)?;
+        validate_payload(next, kind.file().1)?;
+        validate_payload(group, MAX_PAYLOAD_LEN)?;
+        for &(kind, bytes) in others.iter().chain(&[(kind, expected)]) {
+            if let Some(bytes) = bytes {
+                validate_payload(bytes, kind.file().1)?;
+            }
+        }
+        for &(key, bytes) in members {
+            self.snapshot_path(Some(key))?;
+            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
+        }
+
+        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))? {
+            return Ok(false);
+        }
+        for &(kind, bytes) in others.iter().chain(&[(kind, expected)]) {
+            if !Self::matches_locked(&self.shared_path(kind)?, true, kind.file().1, bytes)? {
+                return Ok(false);
+            }
+        }
+        for &(key, bytes) in members {
+            if !Self::matches_locked(&self.snapshot_path(Some(key))?, true, MAX_PAYLOAD_LEN, Some(bytes))? {
+                return Ok(false);
+            }
+        }
+        self.replace_locked(&path, next, &mut *seq_guard)
     }
 
     /// Reads the optional party mail record without creating it.
     pub fn read_mail(&self) -> Result<Option<Vec<u8>>, &'static str> {
-        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        Self::read_locked(&self.mail_path()?, true, MAX_MAIL_LEN)
+        self.read_shared(Shared::Mail)
     }
 
-    /// Replaces only party mail, with the durability semantics of [`Store::commit`].
-    /// The group and any supplied member must exist and match byte for byte.
-    /// Only the mail comparison accepts absence as an expected state.
+    /// Replaces only party mail. Any supplied member must exist and match.
     pub fn commit_mail(
         &self,
         expected: Option<&[u8]>,
@@ -183,27 +249,31 @@ impl Store {
         group: &[u8],
         member: Option<(&str, &[u8])>,
     ) -> Result<bool, &'static str> {
-        let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        let path = self.mail_path()?;
-        validate_payload(next, MAX_MAIL_LEN)?;
-        if let Some(previous) = expected {
-            validate_payload(previous, MAX_MAIL_LEN)?;
-        }
-        validate_payload(group, MAX_PAYLOAD_LEN)?;
-        if let Some((key, bytes)) = member {
-            let member_path = self.snapshot_path(Some(key))?;
-            validate_payload(bytes, MAX_PAYLOAD_LEN)?;
-            if !Self::matches_locked(&member_path, true, MAX_PAYLOAD_LEN, Some(bytes))? {
-                return Ok(false);
-            }
-        }
+        self.commit_shared(Shared::Mail, expected, next, group, &[], member.as_slice())
+    }
 
-        if !Self::matches_locked(&self.snapshot_path(None)?, true, MAX_PAYLOAD_LEN, Some(group))?
-            || !Self::matches_locked(&path, true, MAX_MAIL_LEN, expected)?
-        {
-            return Ok(false);
+    /// Reads the optional party encounter decision without creating it.
+    pub fn read_encounter(&self) -> Result<Option<Vec<u8>>, &'static str> {
+        self.read_shared(Shared::Encounters)
+    }
+
+    /// Replaces only the encounter decision. The caller must supply every
+    /// campaign in the admitted roster's order and length for `group` (P01 first).
+    pub fn commit_encounter(
+        &self,
+        expected: Option<&[u8]>,
+        next: &[u8],
+        group: &[u8],
+        mail: Option<&[u8]>,
+        members: &[Vec<u8>],
+    ) -> Result<bool, &'static str> {
+        if !(2..=64).contains(&members.len()) {
+            return Err("encounters require 2 to 64 members");
         }
-        self.replace_locked(&path, next, &mut *seq_guard)
+        let keys: Vec<String> = (1..=members.len()).map(|i| format!("P{:02}", i)).collect();
+        let members: Vec<(&str, &[u8])> =
+            keys.iter().zip(members).map(|(key, bytes)| (key.as_str(), bytes.as_slice())).collect();
+        self.commit_shared(Shared::Encounters, expected, next, group, &[(Shared::Mail, mail)], &members)
     }
 
     /// Atomically replaces `realm.save` with `next` if the current snapshot
@@ -399,10 +469,11 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Store, snapshots_match, valid_name, validate_file_len,
-        validate_payload,
+        MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Store, snapshots_match, valid_name,
+        validate_file_len, validate_payload,
     };
     use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
     use std::process;
 
     #[test]
@@ -424,8 +495,9 @@ mod tests {
     fn payload_bounds() {
         assert_eq!(MAX_PAYLOAD_LEN, 65_536);
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
+        assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -435,7 +507,7 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
@@ -495,6 +567,203 @@ mod tests {
             let party = Store::open_party(&dir).unwrap();
             assert!(snapshots_match(&party.read_mail().unwrap(), Some(b"t")));
         }
+        fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    fn encounter_dir(label: &str) -> String {
+        let dir = format!("/tmp/pocketrealm-encounter-{}-{}", label, process::id());
+        // Never reuse or clean up a pre-existing directory.
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        dir
+    }
+
+    fn remove_test_members(dir: &str, count: usize) {
+        for id in 1..=count {
+            fs::remove_file(format!("{}/member-P{:02}.save", dir, id)).unwrap();
+        }
+    }
+
+    fn assert_party_files(party: &Store, members: &[Vec<u8>], mail: Option<&[u8]>, decision: &[u8]) {
+        assert!(snapshots_match(&party.read().unwrap(), Some(b"g")));
+        assert!(snapshots_match(&party.read_mail().unwrap(), mail));
+        assert!(snapshots_match(&party.read_encounter().unwrap(), Some(decision)));
+        for (i, bytes) in members.iter().enumerate() {
+            let key = format!("P{:02}", i + 1);
+            assert!(snapshots_match(&party.read_character(&key).unwrap(), Some(bytes)));
+        }
+    }
+
+    #[test]
+    fn encounter_checks_party_files_and_serializes_retries() {
+        let dir = encounter_dir("guards");
+        let members = vec![b"a".to_vec(), b"b".to_vec()];
+        {
+            let solo = Store::open(&dir).unwrap();
+            assert!(solo.read_encounter().is_err());
+            assert!(solo.commit_encounter(None, b"1", b"g", None, &members).is_err());
+        }
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert!(Store::open_party(&dir).is_err());
+            assert_eq!(party.read_encounter(), Ok(None));
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
+            let create = || party.commit_encounter(None, b"1", b"g", None, &members);
+            assert_eq!(create(), Ok(false));
+            assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+            assert_eq!(party.commit_encounter(Some(b"0"), b"1", b"g", None, &members), Ok(false));
+            assert_eq!(party.read_encounter(), Ok(None));
+            assert_eq!(create(), Ok(true));
+            assert_eq!(create(), Ok(false));
+            assert_party_files(&party, &members, None, b"1");
+            assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
+            let old: Option<&[u8]> = Some(b"1");
+            let mail: Option<&[u8]> = Some(b"m");
+            assert_eq!(party.commit_encounter(old, b"2", b"x", mail, &members), Ok(false));
+            assert_eq!(party.commit_encounter(old, b"2", b"g", None, &members), Ok(false));
+            assert_eq!(party.commit_encounter(old, b"2", b"g", Some(b"n"), &members), Ok(false));
+            assert_eq!(party.commit_encounter(Some(b"0"), b"2", b"g", mail, &members), Ok(false));
+            for i in 0..2 {
+                let mut stale = members.clone();
+                stale[i][0] = b'x';
+                assert_eq!(party.commit_encounter(old, b"2", b"g", mail, &stale), Ok(false));
+            }
+            assert_party_files(&party, &members, mail, b"1");
+
+            let update = || party.commit_encounter(old, b"2", b"g", mail, &members);
+            let (a, b) = std::thread::join(|| update(), || update());
+            assert_ne!(a.unwrap(), b.unwrap());
+            assert_eq!(update(), Ok(false));
+            assert_party_files(&party, &members, mail, b"2");
+            fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", mail, &members), Ok(false));
+            assert_party_files(&party, &members, None, b"2");
+            fs::remove_file(format!("{}/member-P02.save", dir)).unwrap();
+            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", None, &members), Ok(false));
+            assert_eq!(party.read_character("P02"), Ok(None));
+            assert!(snapshots_match(&party.read_encounter().unwrap(), Some(b"2")));
+            assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
+            fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", None, &members), Ok(false));
+            assert_eq!(party.read(), Ok(None));
+        }
+        remove_test_members(&dir, members.len());
+        assert!(Store::open(&dir).is_err());
+        let reopened = Store::open_party(&dir).unwrap();
+        assert!(snapshots_match(&reopened.read_encounter().unwrap(), Some(b"2")));
+        drop(reopened);
+        fs::remove_file(format!("{}/encounters.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn encounter_validates_the_entire_roster_and_each_payload_limit() {
+        let dir = encounter_dir("bounds");
+        let party = Store::open_party(&dir).unwrap();
+        let mut members = Vec::new();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        for id in 1..=64 {
+            let key = format!("P{:02}", id);
+            assert_eq!(party.commit_character(&key, None, &[id]), Ok(true));
+            members.push(vec![id]);
+        }
+        let large = vec![0u8; MAX_MAIL_LEN + 1];
+        let decision = &large[..MAX_ENCOUNTER_LEN];
+        let mail = &large[..MAX_ENCOUNTER_LEN + 1];
+        assert_eq!(party.commit_mail(None, mail, b"g", None), Ok(true));
+        assert_eq!(party.commit_encounter(None, b"1", b"g", Some(mail), &members), Ok(true));
+        let old: Option<&[u8]> = Some(b"1");
+        let update = |roster: &[Vec<u8>]| party.commit_encounter(old, b"2", b"g", Some(mail), roster);
+        assert!(update(&[]).is_err());
+        assert!(update(&members[..1]).is_err());
+        members.push(vec![65]);
+        assert!(update(&members).is_err());
+        assert_eq!(members.pop(), Some(vec![65]));
+        members[63][0] = 63;
+        assert_eq!(update(&members), Ok(false));
+        members[63][0] = 64;
+        for bad in [&large[..0], &large[..MAX_ENCOUNTER_LEN + 1]] {
+            assert!(party.commit_encounter(old, bad, b"g", Some(mail), &members).is_err());
+            assert!(party.commit_encounter(Some(bad), b"2", b"g", Some(mail), &members).is_err());
+        }
+        for bad in [&large[..0], &large[..]] {
+            assert!(party.commit_encounter(old, b"2", b"g", Some(bad), &members).is_err());
+        }
+        for bad in [&large[..0], &large[..MAX_PAYLOAD_LEN + 1]] {
+            assert!(party.commit_encounter(old, b"2", bad, Some(mail), &members).is_err());
+            let mut invalid = members.clone();
+            invalid[63] = bad.to_vec();
+            assert!(update(&invalid).is_err());
+            // A stale earlier slot must not mask invalid input in the last slot.
+            invalid[0][0] = 0;
+            assert!(update(&invalid).is_err());
+        }
+        assert_party_files(&party, &members, Some(mail), b"1");
+        assert_eq!(party.commit_encounter(old, decision, b"g", Some(mail), &members), Ok(true));
+        assert_party_files(&party, &members, Some(mail), decision);
+        assert_eq!(party.commit_encounter(Some(decision), b"2", b"g", Some(mail), &members), Ok(true));
+        assert_party_files(&party, &members, Some(mail), b"2");
+        drop(party);
+        remove_test_members(&dir, members.len());
+        for name in ["realm.save", "mail.save", "encounters.save"] {
+            fs::remove_file(format!("{}/{}", dir, name)).unwrap();
+        }
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn encounter_refuses_aliases_non_files_and_invalid_lengths() {
+        let dir = encounter_dir("files");
+        let party = Store::open_party(&dir).unwrap();
+        let members = vec![b"a".to_vec(), b"b".to_vec()];
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+        assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
+        assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
+        let mail: Option<&[u8]> = Some(b"m");
+        assert_eq!(party.commit_encounter(None, b"1", b"g", mail, &members), Ok(true));
+        let path = format!("{}/encounters.save", dir);
+        let sentinel = format!("{}/sentinel", dir);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
+        let update = || party.commit_encounter(Some(b"1"), b"2", b"g", mail, &members);
+        for name in ["realm.save", "mail.save", "member-P02.save", "encounters.save"] {
+            let file = format!("{}/{}", dir, name);
+            fs::hard_link(&file, &sentinel).unwrap();
+            if file == path {
+                assert!(party.read_encounter().is_err());
+            }
+            assert!(update().is_err());
+            assert_eq!(fs::metadata(&sentinel).unwrap().nlink(), 2);
+            fs::remove_file(&sentinel).unwrap();
+            assert_party_files(&party, &members, mail, b"1");
+        }
+        fs::rename(&path, &sentinel).unwrap();
+        symlink(&sentinel, &path).unwrap();
+        assert!(party.read_encounter().is_err());
+        assert!(update().is_err());
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"1".to_vec());
+        fs::remove_file(&sentinel).unwrap();
+        let create = || party.commit_encounter(None, b"2", b"g", mail, &members);
+        assert!(party.read_encounter().is_err());
+        assert!(create().is_err());
+        assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(party.read_encounter().is_err());
+        assert!(create().is_err());
+        fs::remove_dir(&path).unwrap();
+        for len in [0, MAX_ENCOUNTER_LEN as u64 + 1] {
+            fs::File::create_new(&path).unwrap().set_len(len).unwrap();
+            assert!(party.read_encounter().is_err());
+            assert!(create().is_err());
+            assert_eq!(fs::metadata(&path).unwrap().len(), len);
+            fs::remove_file(&path).unwrap();
+        }
+        drop(party);
+        remove_test_members(&dir, members.len());
+        fs::remove_file(format!("{}/realm.save", dir)).unwrap();
         fs::remove_file(format!("{}/mail.save", dir)).unwrap();
         fs::remove_dir(&dir).unwrap();
     }
