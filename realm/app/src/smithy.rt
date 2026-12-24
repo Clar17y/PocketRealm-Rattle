@@ -48,19 +48,16 @@ fn counted(key: u32) -> Option<(u32, bool, u32)> {
     let offset = key.checked_sub(goods::BASE)?;
     let band = offset / STEP;
     let stock = goods::BASE + offset % STEP;
-    if band > 3 || stock < goods::piece(5,1) || stock > goods::piece(36,5) { return None; }
+    if band > 3 || stock < goods::piece(5,1) || stock > goods::piece(relics::PIECE_COUNT,5) { return None; }
     Some((stock, band >= 2, band % 2 + 1))
 }
 
 pub fn lookup(g: &Game, key: u32) -> Outcome<Choice> {
     if let Some((stock, stored, copy)) = counted(key) {
         if goods::count(g, stock, stored) < copy { return Err("NOT_FOUND"); }
-        let ordinal = stock - goods::piece(5, 1);
-        let kind = 5 + ordinal / 5;
-        let maximum = wardrobe::piece(kind).ok_or("INVALID_STATE")?.durability;
+        let (kind, rarity, maximum) = rack::stock_details(stock).ok_or("INVALID_STATE")?;
         let piece = gear::Item {
-            id:key, kind, rarity:1 + ordinal % 5, code:0, maximum, current:100 * maximum,
-            worn:false, copies:1,
+            id:key, kind, rarity, code:0, maximum, current:100 * maximum, worn:false, copies:1,
         };
         return Ok(Choice { key, piece, stored, counted:true });
     }
@@ -78,7 +75,7 @@ pub fn choices(g: &Game) -> Outcome<Vec<Choice>> {
         if copies > 1 { result.push(lookup(g, gear::second_copy(g, id)?)?); }
     }
     if g.world.is_some() {
-        for stock in goods::piece(5,1)..=goods::piece(36,5) {
+        for stock in goods::piece(5,1)..=goods::piece(relics::PIECE_COUNT,5) {
             for stored in [false, true] {
                 let key = stock + if stored { 2 * STEP } else { 0 };
                 for i in 0..goods::count(g, stock, stored).min(2) {
@@ -95,26 +92,31 @@ pub fn compatible(reroll: bool, left: &Choice, right: &Choice) -> bool {
         && forge::matches(reroll, left.piece.kind, left.piece.rarity, right.piece.kind, right.piece.rarity)
 }
 
-struct Inputs {
+pub struct Inputs {
+    pub recipe: Option<artisan::Recipe>,
+    pub gear_luck: u32,
+    pub skill: u32,
+    pub known: bool,
     luck: u32,
-    skill: u32,
     need: u32,
-    known: bool,
 }
 
-fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
-    let luck = g.stats.luck.checked_add(attire::luck(g)?).ok_or("INVALID_STATE")?;
-    let Some(r) = production::recipe_for(kind) else {
-        return Ok(Inputs { luck, skill:0, need:0, known:false });
+pub fn inputs(g: &Game, kind: u32) -> Outcome<Inputs> {
+    let gear_luck = attire::luck(g)?;
+    let luck = g.stats.luck.checked_add(gear_luck).ok_or("INVALID_STATE")?;
+    let recipe = production::recipe_for(kind);
+    let (known, skill, need) = match recipe {
+        Some(r) => (!r.advanced || production::learned(g, kind),
+            field::level(production::skill(g, r.skill).xp), r.required),
+        None => (false, 0, 0),
     };
-    let known = !r.advanced || production::learned(g, kind);
-    let skill = field::level(production::skill(g, r.skill).xp);
-    Ok(Inputs { luck, skill, need:r.required, known })
+    Ok(Inputs { recipe, gear_luck, luck, skill, need, known })
 }
 
-pub fn terms(g: &Game, choice: &Choice, reroll: bool) -> Outcome<forge::Terms> {
-    let p = inputs(g, choice.piece.kind)?;
-    forge::quote(reroll, choice.piece.rarity, p.luck, p.skill, p.need, p.known, 0)
+impl Inputs {
+    pub fn terms(&self, rarity: u32, reroll: bool) -> Outcome<forge::Terms> {
+        forge::quote(reroll, rarity, self.luck, self.skill, self.need, self.known, 0)
+    }
 }
 
 fn remove(g: &mut Game, selected: Choice) -> Outcome<()> {
@@ -132,7 +134,7 @@ pub fn apply(g: &mut Game, now: u64, reroll: bool, target: u32, other: u32) -> O
     let piece = before.piece;
     if piece.worn { return Err("ITEM_EQUIPPED"); }
     let p = inputs(g, piece.kind)?;
-    let quote = forge::quote(reroll, piece.rarity, p.luck, p.skill, p.need, p.known, 0)?;
+    let quote = p.terms(piece.rarity, reroll)?;
     if target == other { return Err("FORGE_INVALID_SACRIFICE"); }
     let sacrifice = lookup(g, other)?;
     if sacrifice.piece.worn { return Err("ITEM_EQUIPPED"); }

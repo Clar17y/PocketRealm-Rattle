@@ -277,10 +277,15 @@ fn stock_piece(g: &Game, key: u32, stash: bool) -> Outcome<(u32, u32, u32)> {
     if key < first || key > goods::piece(relics::PIECE_COUNT, 5) || goods::count(g, key, stash) == 0 {
         return Err("NOT_FOUND");
     }
-    let kind = 5 + (key - first) / 5;
-    let rarity = 1 + (key - first) % 5;
-    let maximum = wardrobe::piece(kind).ok_or("NOT_FOUND")?.durability;
-    Ok((kind, rarity, maximum))
+    stock_details(key).ok_or("NOT_FOUND")
+}
+
+// Callers check which copy exists and where it is stored.
+pub fn stock_details(key: u32) -> Option<(u32, u32, u32)> {
+    let ordinal = key.checked_sub(goods::piece(5, 1))?;
+    if key > goods::piece(relics::PIECE_COUNT, 5) { return None; }
+    let kind = 5 + ordinal / 5;
+    Some((kind, 1 + ordinal % 5, wardrobe::piece(kind)?.durability))
 }
 
 // Validate the source and serial before debiting one copy. New serials
