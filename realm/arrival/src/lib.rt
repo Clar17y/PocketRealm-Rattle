@@ -1,0 +1,74 @@
+//! Creation seeds are opportunities to play, not direct inventory grants.
+//! Values follow the registration and join-season services at 49b2bb4.
+#[cfg(test)]
+mod tests;
+
+pub const BUCKLER: u32 = 136;
+pub const SKIPPED: u32 = 14;
+pub const FINISHED: u32 = 13;
+
+#[derive(Clone, Copy)]
+pub struct Seed {
+    pub stored_turns: u64,
+    pub hp: u32,
+    pub stamina: u32,
+    pub mana: u32,
+    pub attributes: u32,
+    pub current: u32,
+    pub previous: u32,
+    pub home: u32,
+    pub durability: u32,
+    pub allocation: u32,
+}
+
+#[total]
+pub fn first_day() -> Seed
+    ensures bank { result.stored_turns ≡ 86400 }
+    ensures free { min 64800 result.stored_turns ≡ 64800 }
+    ensures vitality { result.hp ≡ 100 }
+    ensures pools { (result.stamina ≡ 100) × (result.mana ≡ 50) }
+    ensures points { result.attributes ≡ 5 }
+    ensures zone { (result.current ≡ 1) × (result.previous ≡ 0) × (result.home ≡ 0) }
+    ensures buckler { result.durability ≡ 40 }
+    ensures capacity { result.allocation ≡ 6 }
+{
+    Seed {
+        stored_turns:86_400, hp:100, stamina:100, mana:50, attributes:5,
+        current:1, previous:0, home:0, durability:40, allocation:6,
+    }
+}
+
+/// A level-one character has five points. A level-one skill has none.
+#[total]
+pub fn budget(level: u32) -> u32
+    ensures valid { (1 ≤ level) × (level ≤ 100) → result ≡ level + 4 }
+    ensures outside { 100 < level → result ≡ 0 }
+    ensures bound { result ≤ 104 }
+{
+    if level == 0 || level > 100 { 0 } else { level + 4 }
+}
+
+/// The web API stores -1 for a skip. The unsigned wire reserves 14.
+/// A request for the wrong step precedes the terminal-state check.
+#[total]
+pub fn tutorial(current: u32, requested: u32) -> u32
+    requires position { current ≤ 14 }
+    requires step { requested ≤ 14 }
+    ensures range { result ≤ 2 }
+    ensures exact { result ≡ specs.advance current requested }
+    ensures terminal { result ≡ 0 → current < 13 }
+    ensures skip { (current < 13) × (requested ≡ 14) → result ≡ 0 }
+{
+    let next = if current == SKIPPED { 0 } else { current + 1 };
+    if requested != SKIPPED && requested != next { 1 }
+    else if current >= FINISHED { 2 } else { 0 }
+}
+
+#[total]
+pub fn starter_node(index: u32, remaining: u32, lost: u32) -> bool
+    ensures ore { result ≡ true → remaining + lost ≤ 6 }
+    ensures absent { (result ≡ true) × (2 ≤ index) → (remaining ≡ 0) × (lost ≡ 0) }
+{
+    if index >= 2 { remaining == 0 && lost == 0 }
+    else { remaining <= 6 && lost <= 6 - remaining }
+}

@@ -1,0 +1,9 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, ltb
+from std.Bool use cond
+
+abbrev pub advance : ℕ → ℕ → ℕ
+advance current requested =
+    let allowed = cond (ltb current 13) 0 2 in
+    let next = cond (eqb current 14) 0 (current + 1) in
+    cond (eqb requested 14) allowed (cond (eqb requested next) allowed 1)

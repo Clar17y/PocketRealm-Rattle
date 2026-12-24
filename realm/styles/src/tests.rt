@@ -25,6 +25,37 @@ fn unarmed_preparation_and_action_have_different_fallbacks() {
 }
 
 #[test]
+fn zero_vitality_and_buckler_use_the_selected_attribute_and_power() {
+    let empty = attributes::Stats { vitality: 0, ..attributes::starter() };
+    let mut worn = [0;12];
+    worn[1] = 136;
+    let first = prepare(&empty, 100, 1, 0, &worn, PLAIN, false).unwrap();
+    assert_eq!((first.hp, first.cap, first.attack, first.accuracy), (100, 104, 1, 7));
+    assert!(prepare(&empty, 105, 1, 0, &worn, PLAIN, false).is_err());
+    assert!(prepare(&empty, 101, 1, 0, &[0;12], PLAIN, false).is_err());
+    assert!(prepare(&empty, 100, 1, 16, &worn, PLAIN, false).is_err());
+    let bad = attributes::Stats { luck: 105, ..empty };
+    assert!(prepare(&bad, 100, 1, 0, &worn, PLAIN, false).is_err());
+    let form = Form { ranged: 12, magic: 16, broken: 0 };
+    for (kind, skill, magical, level, power, accuracy) in [
+        (41, 0, 0, 8, 4, 7), (42, 1, 0, 12, 3, 7), (43, 2, 1, 16, 5, 7),
+        (33, 0, 0, 8, 13, 11), (35, 2, 1, 16, 24, 11),
+    ] {
+        let (s, _) = attributes::allocate(&empty, 104, skill + 1, 104).unwrap();
+        worn[0] = kind;
+        for room in [false, true] {
+            let p = prepare(&s, 104, 8, 0, &worn, form, room).unwrap();
+            assert_eq!((p.skill, p.magical, p.cap), (skill, magical, 104));
+            assert_eq!((p.attack, p.accuracy), (level + power + 104, level / 2 + 104 + accuracy));
+            let mut broken = worn;
+            broken[1] = 0;
+            let q = prepare(&s, 100, 8, 0, &broken, form, room).unwrap();
+            assert_eq!((q.cap, q.attack, q.accuracy + 7), (100, p.attack, p.accuracy));
+        }
+    }
+}
+
+#[test]
 fn working_and_broken_staff_select_magic_but_only_one_grants_power() {
     let mut s = attributes::starter();
     s.intelligence = 7;

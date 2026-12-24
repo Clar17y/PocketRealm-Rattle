@@ -1,6 +1,51 @@
 #![dialect(Rust)]
 
-use super::{Stats, combat, grant, maximum, starter, valid};
+use super::{Stats, allocate, combat, grant, maximum, starter, valid, valid_build};
+
+#[test]
+fn five_free_points_and_all_later_awards_can_go_to_any_one_stat() {
+    let empty = Stats { vitality: 0, ..starter() };
+    assert!(valid_build(&empty));
+    assert!(!valid(&empty));
+    assert_eq!(grant(&empty, 5, 0, 5), Err("INVALID_STATE"));
+    assert_eq!(maximum(&empty, 0), 0);
+    assert!(combat(&empty, 100, 1, 0).is_err());
+    for attr in 0..6 {
+        let (first, left) = allocate(&empty, 5, attr, 2).unwrap();
+        assert_eq!(left, 3);
+        assert_eq!(allocate(&first, left, attr, 4), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+        let (start, left) = allocate(&first, left, attr, 3).unwrap();
+        assert_eq!(left, 0);
+        assert_eq!(start.vitality, if attr == 0 { 5 } else { 0 });
+        assert_eq!(valid(&start), attr == 0);
+        assert_eq!(allocate(&start, left, attr, 1), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+        let (full, left) = allocate(&start, 99, attr, 99).unwrap();
+        let mut expected = [0;6];
+        expected[attr as usize] = 104;
+        assert_eq!([full.vitality, full.strength, full.dexterity, full.intelligence,
+                    full.luck, full.evasion], expected);
+        assert!(valid_build(&full));
+        assert_eq!(left, 0);
+        assert_eq!(allocate(&full, 1, attr, 1), Err("INVALID_STATE"));
+    }
+}
+
+#[test]
+fn free_allocation_checks_combined_budget_and_error_order() {
+    let s = Stats { vitality: 0, dexterity: 4, ..starter() };
+    assert_eq!(allocate(&s, 1, 6, 0), Err("INVALID_POINTS"));
+    assert_eq!(allocate(&s, 1, 6, 2), Err("INVALID_ATTRIBUTE"));
+    assert_eq!(allocate(&s, 1, 0, u32::MAX), Err("INSUFFICIENT_ATTRIBUTE_POINTS"));
+    assert_eq!(allocate(&s, 100, 5, 1), Ok((Stats { evasion: 1, ..s }, 99)));
+    for balance in [101, u32::MAX] {
+        assert_eq!(allocate(&s, balance, 5, 1), Err("INVALID_STATE"));
+    }
+    for bad in [Stats { luck: 101, ..s }, Stats { strength: u32::MAX, vitality: u32::MAX, ..s }] {
+        assert!(!valid_build(&bad));
+        assert_eq!(allocate(&bad, 1, 2, 1), Err("INVALID_STATE"));
+    }
+    assert_eq!(allocate(&starter(), 99, 2, 99), grant(&starter(), 99, 2, 99));
+}
 
 #[test]
 fn one_stat_per_debit() {

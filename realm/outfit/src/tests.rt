@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{Bonus, Item, Levels, Stats, eligible, empty, fp, loadout, no_bonus};
+use super::{Bonus, Item, Levels, Stats, eligible, empty, equipped, fp, loadout, maximum, no_bonus};
 
 fn item(kind: u32) -> Item {
     Item { kind, rarity: 1, working: wardrobe::piece(kind).unwrap().durability > 0, bonus: no_bonus() }
@@ -166,6 +166,51 @@ fn reject_bad_identity_position_and_instance_fields() {
     slots[0] = None;
     slots[11] = Some(Item { working: true, ..item(139) });
     assert!(loadout(&slots, false, 0).is_err());
+}
+
+#[test]
+fn buckler_works_only_in_the_off_hand_and_only_while_intact() {
+    let s = attributes::Stats { vitality: 0, ..attributes::starter() };
+    let p = wardrobe::piece(136).unwrap();
+    assert_eq!((p.name, p.slot, p.required, p.durability, p.price), ("Wayfinder Buckler", "off_hand", 1, 40, 0));
+    let mut worn = [0;12];
+    worn[1] = 136;
+    assert_eq!(whole(equipped(0, &worn).unwrap()), [0, 0, 0, 7, 0, 0, 4, 0, 0, 0]);
+    assert!(super::bonuses(0, &worn).is_err());
+    assert!(super::combat(&attributes::starter(), 125, 1, 0, &worn).is_err());
+    assert!(super::combat(&s, 100, 1, 0, &[0;12]).is_err());
+    for mask in 0..16 {
+        let legacy = attributes::maximum(&attributes::starter(), mask);
+        assert_eq!(maximum(&s, mask, &worn), legacy - 25 + 4);
+        assert_eq!(maximum(&s, mask, &[0;12]), legacy - 25);
+    }
+    let mut broken = empty();
+    broken[1] = Some(Item { working: false, ..item(136) });
+    zero(loadout(&broken, false, 0).unwrap().0);
+    zero(equipped(0, &[0;12]).unwrap());
+    assert_eq!(maximum(&s, 16, &worn), 0);
+    assert_eq!(maximum(&attributes::Stats { luck: 105, ..s }, 0, &worn), 0);
+}
+
+#[test]
+fn working_snapshots_preserve_template_and_slot_restrictions() {
+    for kind in 1..=wardrobe::COUNT {
+        for i in 0..12 {
+            let mut worn = [0;12];
+            worn[i] = kind;
+            let allowed = matches!(kind, 5..=36 | 41..=43 | 136)
+                && wardrobe::slot(kind) == i as u32 + 1;
+            assert_eq!(equipped(0, &worn).is_ok(), allowed);
+        }
+    }
+    let high = attributes::Stats { vitality: 104, ..attributes::starter() };
+    // Crown, robes, boots, belt, charm and one off-hand. Shields replace each other.
+    let mut worn = [0, 136, 28, 36, 0, 0, 0, 15, 0, 0, 9, 0];
+    assert_eq!(maximum(&high, 4, &worn), 650);
+    worn[1] = 24;
+    assert_eq!(maximum(&high, 4, &worn), 652);
+    assert_eq!(super::combat(&high, 652, 100, 4, &worn).unwrap().cap, 652);
+    assert_eq!(maximum(&high, 6, &worn), 0);
 }
 
 #[test]

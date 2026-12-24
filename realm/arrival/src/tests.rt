@@ -1,0 +1,40 @@
+#![dialect(Rust)]
+use super::{budget, first_day, starter_node, tutorial};
+
+#[test]
+fn the_stored_grant_does_not_change_the_free_cap() {
+    let s = first_day();
+    assert_eq!((s.stored_turns, s.attributes), (86_400, 5));
+    assert_eq!((s.hp, s.stamina, s.mana), (100, 100, 50));
+    assert_eq!((s.current, s.previous, s.home), (1, 0, 0));
+    assert_eq!(budget(1), 5);
+    assert_eq!(budget(100), 104);
+    assert_eq!(budget(0), 0);
+    assert_eq!(budget(u32::MAX), 0);
+}
+
+#[test]
+fn deposits_only_shrink() {
+    for kind in 0..2 {
+        for available in 0..7u32 {
+            assert!(starter_node(kind, available, 6 - available));
+            assert!(!starter_node(kind, available, 7 - available));
+        }
+    }
+    assert!(!starter_node(0, u32::MAX, 0));
+    assert!(!starter_node(2, 1, 0));
+    assert!(!starter_node(2, 0, 1));
+    assert!(starter_node(2, 0, 0));
+}
+
+#[test]
+fn each_tutorial_position_preserves_error_order() {
+    for step in 0..15u32 {
+        for requested in 0..15u32 {
+            let adjacent = if step == 14 { 0 } else { step + 1 };
+            let expected = if requested != 14 && requested != adjacent { 1 }
+                else if step == 13 || step == 14 { 2 } else { 0 };
+            assert_eq!(tutorial(step, requested), expected);
+        }
+    }
+}

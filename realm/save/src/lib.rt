@@ -2,18 +2,20 @@
 
 //! Exclusive, restart-safe local snapshot storage for PocketRealm.
 //!
-//! Stores a single opaque snapshot (`1..=65536` bytes) under a fixed filename
-//! (`realm.save`) inside an existing private directory, protected by a Linux
-//! exclusive `flock` held for the lifetime of [`Store`].
+//! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
+//! `character-<Name>.save` files inside an existing private directory. A Linux
+//! exclusive `flock` protects the directory for the lifetime of [`Store`].
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
 
 const STATE_FILE_NAME: &str = "realm.save";
+const CHARACTER_PREFIX: &str = "character-";
+const CHARACTER_SUFFIX: &str = ".save";
 pub const MAX_PAYLOAD_LEN: usize = 65_536;
 const READ_CHUNK_LEN: usize = 4_096;
 const MAX_TEMP_ATTEMPTS: u32 = 1_024;
@@ -23,11 +25,23 @@ const O_NONBLOCK: i32 = 0o4_000;
 const O_DIRECTORY: i32 = 0o200_000;
 const O_NOFOLLOW: i32 = 0o400_000;
 
-/// Exclusive handle to a single-snapshot local save directory.
+/// A case-sensitive filename component, shared with the local request parser.
+pub fn valid_name(name: &str) -> bool {
+    if name.len() < 3 || name.len() > 32 {
+        return false;
+    }
+    for &b in name.as_bytes() {
+        if !b.is_ascii_alphanumeric() && b != b'_' {
+            return false;
+        }
+    }
+    true
+}
+
+/// Exclusive handle to a local save directory.
 pub struct Store {
     dir_lock: File,
     dir_path: PathBuf,
-    state_path: PathBuf,
     op_lock: Mutex<u64>,
 }
 
@@ -59,23 +73,60 @@ impl Store {
             }
         }
 
-        let dir_path = PathBuf::from(directory);
-        let state_path = dir_path.join(STATE_FILE_NAME);
-
         Ok(Store {
             dir_lock,
-            dir_path,
-            state_path,
+            dir_path: PathBuf::from(directory),
             op_lock: Mutex::new(0),
         })
+    }
+
+    /// List structurally valid character files without opening their contents.
+    pub fn characters(&self) -> Result<Vec<String>, &'static str> {
+        let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
+        let entries = fs::read_dir(&self.dir_path).map_err(|_| "failed to list save directory")?;
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|_| "failed to read save directory entry")?;
+            let Ok(file) = entry.file_name().into_string() else { continue };
+            let Some(rest) = file.strip_prefix(CHARACTER_PREFIX) else { continue };
+            let Some(name) = rest.strip_suffix(CHARACTER_SUFFIX) else { continue };
+            if !valid_name(name) {
+                continue;
+            }
+            // DirEntry::metadata inspects the directory entry without following links.
+            let meta = entry.metadata().map_err(|_| "failed to inspect save file")?;
+            if meta.is_file() && meta.nlink() == 1 && validate_file_len(meta.len()).is_ok() {
+                names.push(String::from(name));
+            }
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+
+    fn snapshot_path(&self, name: Option<&str>) -> Result<PathBuf, &'static str> {
+        let Some(name) = name else { return Ok(self.dir_path.join(STATE_FILE_NAME)) };
+        if !valid_name(name) {
+            return Err("invalid character name");
+        }
+        let file = format!("{}{}{}", CHARACTER_PREFIX, name, CHARACTER_SUFFIX);
+        Ok(self.dir_path.join(&file))
     }
 
     /// Reads the current snapshot bytes, or `Ok(None)` only if `realm.save` is
     /// genuinely absent. Refuses symlinks, non-regular files, empty files, and
     /// oversized files without risky opens or unbounded reads.
     pub fn read(&self) -> Result<Option<Vec<u8>>, &'static str> {
+        self.read_snapshot(None)
+    }
+
+    pub fn read_character(&self, name: &str) -> Result<Option<Vec<u8>>, &'static str> {
+        self.read_snapshot(Some(name))
+    }
+
+    fn read_snapshot(&self, name: Option<&str>) -> Result<Option<Vec<u8>>, &'static str> {
+        let path = self.snapshot_path(name)?;
         let _guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        self.read_locked()
+        Self::read_locked(&path, name.is_some())
     }
 
     /// Atomically replaces `realm.save` with `next` if the current snapshot
@@ -86,10 +137,30 @@ impl Store {
     /// modifying disk state. Returns an explicit indeterminate error if
     /// `rename` succeeded but directory sync failed.
     pub fn commit(&self, expected: Option<&[u8]>, next: &[u8]) -> Result<bool, &'static str> {
+        self.commit_snapshot(None, expected, next)
+    }
+
+    /// Uses the same byte comparison and durability rules as [`Store::commit`].
+    pub fn commit_character(
+        &self,
+        name: &str,
+        expected: Option<&[u8]>,
+        next: &[u8],
+    ) -> Result<bool, &'static str> {
+        self.commit_snapshot(Some(name), expected, next)
+    }
+
+    fn commit_snapshot(
+        &self,
+        name: Option<&str>,
+        expected: Option<&[u8]>,
+        next: &[u8],
+    ) -> Result<bool, &'static str> {
+        let path = self.snapshot_path(name)?;
         validate_payload(next)?;
 
         let mut seq_guard = self.op_lock.lock().map_err(|_| "store lock failed")?;
-        let current = self.read_locked()?;
+        let current = Self::read_locked(&path, name.is_some())?;
 
         if !snapshots_match(&current, expected) {
             return Ok(false);
@@ -102,7 +173,7 @@ impl Store {
             return Err(msg);
         }
 
-        if fs::rename(&tmp_path, &self.state_path).is_err() {
+        if fs::rename(&tmp_path, &path).is_err() {
             let _ = fs::remove_file(&tmp_path);
             return Err("failed to replace save file");
         }
@@ -114,8 +185,8 @@ impl Store {
         Ok(true)
     }
 
-    fn read_locked(&self) -> Result<Option<Vec<u8>>, &'static str> {
-        let meta = match fs::symlink_metadata(&self.state_path) {
+    fn read_locked(path: &Path, named: bool) -> Result<Option<Vec<u8>>, &'static str> {
+        let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("failed to inspect save file"),
@@ -127,17 +198,24 @@ impl Store {
         if !meta.is_file() {
             return Err("save file must be a regular file");
         }
+        // A character must never alias realm.save or another character.
+        if named && meta.nlink() != 1 {
+            return Err("character save must not have hard links");
+        }
         let _ = validate_file_len(meta.len())?;
 
         let mut file = OpenOptions::new()
             .read(true)
             .custom_flags(O_NOFOLLOW | O_NONBLOCK)
-            .open(&self.state_path)
+            .open(path)
             .map_err(|_| "failed to open save file")?;
 
         let fd_meta = file.metadata().map_err(|_| "failed to inspect open save file")?;
         if !fd_meta.is_file() {
             return Err("save file must be a regular file");
+        }
+        if named && (fd_meta.nlink() != 1 || fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino()) {
+            return Err("character save identity changed");
         }
         let capacity = validate_file_len(fd_meta.len())?;
 
@@ -232,7 +310,22 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PAYLOAD_LEN, Store, snapshots_match, validate_file_len, validate_payload};
+    use super::{MAX_PAYLOAD_LEN, Store, snapshots_match, valid_name, validate_file_len, validate_payload};
+
+    #[test]
+    fn character_names_are_literal_ascii_components() {
+        assert!(valid_name("A_0"));
+        assert!(valid_name("0123456789abcdef0123456789abcdef"));
+        assert!(!valid_name("0123456789abcdef0123456789abcdef0"));
+        assert!(!valid_name(""));
+        assert!(!valid_name("ab"));
+        assert!(!valid_name("../realm"));
+        assert!(!valid_name("a\\b"));
+        assert!(!valid_name("a b"));
+        assert!(!valid_name("a\nb"));
+        assert!(!valid_name("a\0b"));
+        assert!(!valid_name("René"));
+    }
 
     #[test]
     fn payload_bounds() {
