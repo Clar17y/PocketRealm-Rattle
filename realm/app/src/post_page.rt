@@ -29,25 +29,9 @@ fn age(now: u64, at: u64) -> String {
     else { format!("{}d ago", minutes / 1440) }
 }
 
-// The campaign clock spans 2000–2099. Every fourth year is leap in this interval.
 fn timestamp(at: u64) -> String {
-    let mut days = (at - 946_684_800_000) / 86_400_000;
-    let mut year = 2000;
-    loop {
-        let length = if year % 4 == 0 { 366 } else { 365 };
-        if days < length { break; }
-        days -= length;
-        year += 1;
-    }
-    let february = if year % 4 == 0 { 29 } else { 28 };
-    let mut month = 1;
-    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
-        if days < length { break; }
-        days -= length;
-        month += 1;
-    }
-    format!("{}-{:02}-{:02} {:02}:{:02}:{:02} UTC", year, month, days + 1,
-        at / 3_600_000 % 24, at / 60_000 % 60, at / 1000 % 60)
+    let text = crate::api::iso(at);
+    format!("{} {} UTC", &text[..10], &text[11..19])
 }
 
 fn reply_subject(subject: &str) -> String {

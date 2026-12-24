@@ -147,8 +147,8 @@ impl Mailbox {
             post_page::render(group, &mail.post, actor, game, route, now, notice)
                 .map(|html| characters::scoped(html, Some(name)))
         };
-        let Some(body) = fields else { return page(self, g, path, ""); };
-        let mut form = Form { fields:characters::submitted(Some(name), body)?.split('&') };
+        let Some(request) = fields else { return page(self, g, path, ""); };
+        let mut form = Form { fields:characters::submitted(Some(name), request)?.split('&') };
         if form.word("rev=")? != self.post.revision { return Err("STALE_FORM"); }
         let root = group.encode(false);
         let key = member_key(actor);
