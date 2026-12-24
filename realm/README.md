@@ -50,7 +50,7 @@ Choose **Inventory → Equipment** to [manage your gear and browse the catalog](
 
 Open **Inventory → Storage** to [put items away or claim rewards](pack/README.md). Full and over-capacity backpacks have different rules. [See why a chest can list gear that you do not own](pack/results/REPORT.md).
 
-Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The equipment recipes are previews.
+Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The other 137 recipes let you [craft gear](smith/README.md). Start with a Copper Helm and see [why the first bonus roll is discarded](smith/results/REPORT.md). Some high-level supplies are still unavailable.
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 
