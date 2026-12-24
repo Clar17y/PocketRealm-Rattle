@@ -122,6 +122,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
+<p>Two kinds of goal are checked only when something changes. Thorough, Surveyor and World Walker wait for an expedition to complete a zone. Rising Star, Veteran and Legend wait for a hunt win, gathering or crafting to raise your level. Once every zone is complete or you are level 100, any still locked stay locked.</p>
 <p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
 <p>World bosses appear only in private groups. Some milestones need features unavailable here, including duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);

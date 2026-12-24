@@ -56,7 +56,10 @@ EXPECTED = {
         observed="Pinned refresh, categories, personal scores and Top/Around reads on synthetic data.",
         supplied="In-memory Redis reverse ASCII ties, local eligibility and invalid inputs. "
                  "Exact u64 cases use source-derived BigInt arithmetic and numeric ID ordering."),
-    "arrival_compare": PRIOR_CASES["arrival_compare"],
+    # Measured before the family gear release corrected the catalog, which this campaign opens and hashes.
+    "arrival_compare": dict(
+        PRIOR_CASES["arrival_compare"],
+        replay_sha256="5d9e4815dbd2bc178550eb0169d0ab2c22ddf5d1261bfa2f24e7f9e312074de7"),
     "rank_restart": dict(
         checkpoints=17, corruptions=16, forecasts=176, metrics=18, mode="http", pages=190, refused=49,
         rows=1496, writes=12,
@@ -71,16 +74,16 @@ def coverage_table():
         "| Recorded check | Coverage |",
         "|---|---|",
         f"| [Service comparison](rank_replay.json) | {replay['metrics']} metrics, "
-        f"{replay['serviceScores']} personal scores and {replay['serviceBoards']} boards "
+        f"{replay['serviceScores']:,} personal scores and {replay['serviceBoards']:,} boards "
         f"including {replay['privateBoards']} with supplied visibility |",
         f"| [Exact integer model](rank_replay.json) | {replay['exactScores']} scores and "
         f"{replay['exactBoards']} boards |",
         f"| [Combined windows](rank_replay.json) | {replay['top']} Top 25 and {replay['around']} My Rank, "
         f"{replay['offscreen']} off-screen viewers and {replay['absent']} absent viewers |",
-        f"| [Probe comparison](rank_replay.json) | {replay['rows']} rows including "
+        f"| [Probe comparison](rank_replay.json) | {replay['rows']:,} rows including "
         f"{replay['invalidMetrics']} invalid metrics and {replay['invalidRosters']} invalid rosters, "
         f"{len(replay['negativeControls'])} negative controls |",
-        f"| [Private forecasts](rank_restart.json) | {restart['forecasts']} views with {restart['rows']} rows "
+        f"| [Private forecasts](rank_restart.json) | {restart['forecasts']} views with {restart['rows']:,} rows "
         f"across {restart['checkpoints']} checkpoints and {restart['corruptions']} page corruption checks |",
         f"| [Private HTTP](rank_restart.json) | {restart['pages']} pages, {restart['writes']} committed writes "
         f"and {restart['refused']} refusals |",

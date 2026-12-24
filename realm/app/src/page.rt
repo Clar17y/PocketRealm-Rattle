@@ -1070,8 +1070,12 @@ fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, r
     let kind = p.id;
     let available = kind <= relics::PIECE_COUNT;
     let grant = kind == BUCKLER && g.origin.is_some();
-    let status = if held.count > 0 { "owned" } else if grant { "grant" }
-        else if available || styles::starter(kind) || recipe.is_some() { "find" } else { "unavailable" };
+    let award = gifts::award(kind);
+    let prize = badges::definition(award);
+    let book = match &g.badges { Some(r) => &r.book, None => &badges::EMPTY };
+    let claimed = prize.is_some() && book.claimed[award as usize];
+    let status = if held.count > 0 { "owned" } else if grant || claimed { "grant" }
+        else if available || styles::starter(kind) || recipe.is_some() || prize.is_some() { "find" } else { "unavailable" };
     let _ = write!(out, r#"<article id="template-{}" class="{}"><img loading="lazy" alt="" src="/{}.webp">
 <div><small>Tier {} · No. {}</small><h3>{}</h3><p>"#,
         kind, status, escape_html(p.icon), p.tier, kind, escape_html(p.name));
@@ -1081,14 +1085,20 @@ fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, r
         out.push_str("Unowned · Can drop");
     } else if styles::starter(kind) {
         out.push_str(r#"Unowned · <a href="/weapons">Starter weapon</a>"#);
-    } else if grant {
+    } else if grant || claimed {
         out.push_str("No longer owned");
-    } else if recipe.is_some() {
+    } else if recipe.is_some() || prize.is_some() {
         out.push_str("Unowned");
     } else {
         out.push_str("Unavailable · Catalog only");
     }
     if grant { out.push_str(" · Granted once at character creation"); }
+    if let Some(d) = prize {
+        let _ = write!(out, r#" · <a href="/achievements/detail/{}">{} reward · "#, award, escape_html(d.title));
+        if claimed { out.push_str("Claimed</a>"); }
+        else if book.at[award as usize] != 0 { out.push_str("Ready to claim</a>"); }
+        else { let _ = write!(out, "{} kills</a>", amount(d.threshold as u64)); }
+    }
     if let Some(r) = recipe {
         if r.advanced && production::learned(g, kind) { out.push_str(" · Recipe learned"); }
         if let Some((path, trade)) = production_page::TRADES.get(r.skill as usize) {
@@ -1115,7 +1125,7 @@ fn catalog(out: &mut String, g: &Game) {
 <div class="row tools"><a href="/equipment">‹ Equipment</a><a href="/inventory">Inventory</a><a href="/character">Character</a></div>
 <div class="panel loadout"><h2>Requirements</h2>
 <p>Character {} · Melee {} · Ranged {} · Magic {}<br>Equip a weapon to train its <a href="/skills">combat skill</a>.</p>
-<p>Caches and site chests can drop {} templates. Kessa offers <a href="/weapons">three training weapons</a>. See <a href="/recipes">workshop recipes</a> for ingredients and forge requirements.</p>
+<p>Caches and site chests can drop {} templates. Kessa offers <a href="/weapons">three training weapons</a>. Defeat 5,000 enemies in one <a href="/achievements/family">family</a> to claim its legendary item. See <a href="/recipes">workshop recipes</a> for ingredients and forge requirements.</p>
 <p>Stats and sale prices show common gear at full durability. Owned counts include your stash.</p></div>
 <div id="slots" class="slot-index" role="navigation" aria-label="Equipment slots">"#,
         wardrobe::COUNT, levels.character, levels.melee, levels.ranged, levels.magic, relics::PIECE_COUNT);
@@ -3244,6 +3254,7 @@ pub fn error(code: &str) -> String {
         "NO_ALTERNATIVES" => r#"No other quest is available for that slot. <a href="/quests">View your quests</a>."#,
         "NO_REROLLS" => r#"You used today’s free replacement. <a href="/quests">Check the board</a> again at 00:00 UTC."#,
         "SHOP_ITEM_NOT_FOUND" => r#"That scroll is unavailable. Choose a scroll in the <a href="/quest-shop">token shop</a>."#,
+        "INVALID_LETTER" => r#"Write a subject of up to 100 characters and a message of up to 1,000. <a href="/mail/compose">Return to Compose</a>."#,
         "SELF_MAIL" => r#"You cannot send mail to yourself. <a href="/mail/compose">Choose a friend</a>."#,
         "NOT_FRIENDS" => r#"You can only send mail to a current friend. <a href="/friends">Check your friends</a>."#,
         "INSUFFICIENT_GOLD" => r#"You need 25 gold to send a letter. <a href="/mail">Return to Mail</a>."#,
@@ -3354,7 +3365,7 @@ mod tests {
         assert!(list.contains("&lt;&amp;&quot;") && !list.contains("<&"));
         let old = render(&legacy(), "/", NOW, None).unwrap();
         assert!(old.contains(r#"href="/characters">Characters</a>"#) && !old.contains("/play/tutorial"));
-        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "SAVE_UNCONFIRMED", "INVALID_STEP", "TUTORIAL_COMPLETE"] {
+        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "SAVE_UNCONFIRMED", "INVALID_STEP", "TUTORIAL_COMPLETE", "INVALID_LETTER"] {
             assert!(!super::error(code).contains("Check your current state"));
         }
         assert!(super::error("<bad>").contains("&lt;bad&gt;"));
@@ -3407,7 +3418,7 @@ mod tests {
         assert!(kit.contains("Remove #1000000676") && !kit.contains("/play/equip"));
         assert!(kit.contains(r#"href="/storage#stash""#));
         let guide = render(&g, "/catalog", NOW, None).unwrap();
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 21);
+        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 2);
         assert!(guide.contains(r#"id="template-136" class="owned""#));
         let (removed, _) = g.change(g.version, Action::Remove(102), NOW).unwrap();
         let spare = render(&removed, "/equipment", NOW, None).unwrap();
@@ -4820,14 +4831,16 @@ mod tests {
         let g = legacy();
         let guide = render(&g, "/catalog", NOW, None).unwrap();
         assert_eq!(guide.matches(r#"<article id="template-"#).count(), 162);
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 22);
+        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 3);
+        for kind in 136..=138 { assert!(guide.contains(format!(r#"id="template-{}" class="unavailable""#, kind).as_str())); }
+        assert_eq!(guide.matches(" reward · 5,000 kills</a>").count(), 19);
         assert_eq!(guide.matches("#recipe-").count(), 137);
         assert!(guide.contains(r#"href="/recipes/4#recipe-59""#) && guide.contains(r#"href="/recipes/7#recipe-195""#));
         assert_eq!(guide.matches(r#"Unowned · <a href="/weapons">Starter weapon</a>"#).count(), 3);
         assert_eq!(guide.matches("Unowned · Can drop").count(), 36);
         assert_eq!(guide.matches("Goblin King&#39;s Crown").count(), 2);
         assert!(guide.contains(r#"id="template-28" class="find""#));
-        assert!(guide.contains(r#"id="template-153" class="unavailable""#));
+        assert!(guide.contains(r#"id="template-153" class="find""#));
         assert!(guide.contains("Requires Magic 8 · Level too low") && guide.contains("Requires Ranged 1 · Level met"));
         assert!(guide.contains("No durability · 75 gold") && guide.contains("+40 pack slots"));
         assert!(guide.contains("Durability 90 · 20 gold") && guide.contains("+15% critical damage"));
@@ -4841,6 +4854,28 @@ mod tests {
         for path in ["/equipment", "/character", "/inventory"] {
             assert!(render(&g, path, NOW, None).unwrap().contains(r#"href="/catalog""#));
         }
+    }
+
+    #[test]
+    fn catalog_follows_a_family_reward_from_unlock_to_loss() {
+        let mut g = Game::create(NOW, "Rook").unwrap();
+        g.badges = Some(crate::honors::Record::new(&g, NOW));
+        let entry = |g: &Game, class: &str, status: &str, goal: &str| {
+            let page = render(g, "/catalog", NOW, None).unwrap();
+            assert_eq!(page.matches("Unavailable · Catalog only").count(), 2);
+            let (_, rest) = page.split_once(format!(r#"<article id="template-144" class="{}">"#, class).as_str()).unwrap();
+            let (gloves, _) = rest.split_once("</article>").unwrap();
+            assert!(gloves.contains(format!(r#"<p>{} · <a href="/achievements/detail/54">Vermin&#39;s Bane reward · {}</a></p>"#,
+                status, goal).as_str()));
+        };
+        entry(&g, "find", "Unowned", "5,000 kills");
+        g.badges.as_mut().unwrap().book.at[54] = NOW;
+        entry(&g, "find", "Unowned", "Ready to claim");
+        let (g, receipt) = g.change(g.version, Action::Reward(54), NOW).unwrap();
+        let Receipt::Achievement(_, id) = receipt else { panic!("expected a reward") };
+        entry(&g, "owned", r#"<a href="/equipment">Owned × 1</a>"#, "Claimed");
+        let (g, _) = g.change(g.version, Action::Discard(id + 18, 1, false), NOW).unwrap();
+        entry(&g, "grant", "No longer owned", "Claimed");
     }
 
     #[test]

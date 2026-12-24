@@ -13,7 +13,6 @@ const DENIED: &str = "SIGN_IN_REQUIRED";
 pub struct Party {
     group: Circle,
     sessions: Sessions,
-    levels: Vec<u32>,
     mailbox: crate::post_store::Mailbox,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
@@ -68,14 +67,14 @@ fn denied(stream: &mut TcpStream) {
 
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
-        let (group, levels) = Circle::open(store, directory, names, now)?;
+        let group = Circle::open(store, directory, names, now)?;
         let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
         let sessions = Sessions::new(group.members.len())?;
         let mut standings = Vec::with_capacity(admitted.len());
         for bytes in &admitted {
             standings.push(crate::rankings::Summary::from_game(&state::Game::decode(bytes, now)?));
         }
-        Ok(Party { group, sessions, levels, mailbox, admitted, standings })
+        Ok(Party { group, sessions, mailbox, admitted, standings })
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -116,7 +115,8 @@ impl Party {
                 notice = receipt;
             }
         } else if path != "/friends" { return Err("NOT_FOUND"); }
-        let html = friend_page::render(&self.group, actor, &self.levels, &self.sessions.online(now), result, notice)?;
+        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
+        let html = friend_page::render(&self.group, actor, &levels, &self.sessions.online(now), result, notice)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
@@ -141,8 +141,9 @@ impl Party {
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         let before = g.version;
-        let response = if path == "/mail" || path.starts_with("/mail/") || path.starts_with("/play/mail-") {
-            if fields.is_some() != path.starts_with("/play/mail-") { return Err("NOT_FOUND"); }
+        let submit = path.starts_with("/play/mail-");
+        let response = if submit || path == "/mail" || path.starts_with("/mail/") {
+            if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else {
             Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
@@ -150,7 +151,6 @@ impl Party {
         if g.version != before {
             self.admitted[slot] = g.encode();
             self.standings[slot] = crate::rankings::Summary::from_game(&g);
-            self.levels[slot] = self.standings[slot].level;
         }
         Ok(response)
     }
