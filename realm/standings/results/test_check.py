@@ -89,12 +89,14 @@ class Standings(unittest.TestCase):
     def test_private_forecasts(self):
         expected = read("rank_restart", check.HERE)
         observed = rank_restart.run(["--reference-only"])
-        http = ("pages", "refused", "writes")
+        http = ("letters", "pages", "refused", "socialPages", "stops", "writes")
         self.assertEqual(observed, {**{k: v for k, v in expected.items() if k not in http}, "mode": "reference"})
         phases = rank_restart.plans()
         views = [v for group in phases.values() for v in group]
         defaults = sum(v.path() == "/leaderboard/character_level/party/top" for v in views)
-        self.assertEqual(expected["pages"], len(views) + defaults + 6)  # Six damage scenarios.
+        # Every conflict reads one view before the change and again after the repair.
+        self.assertEqual(expected["pages"], len(views) + defaults + 2*expected["stops"])
+        self.assertEqual(expected["letters"], len(rank_restart.LETTERS))
         self.assertEqual(phases["refused"], phases["gather"][::2])
         self.assertEqual(phases["restored"], phases["title_restart"])
         self.assertEqual([v.rank for v in phases["combat"][3::4]], [0, 1, 2])

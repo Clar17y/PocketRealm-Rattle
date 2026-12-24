@@ -56,14 +56,11 @@ EXPECTED = {
         observed="Pinned refresh, categories, personal scores and Top/Around reads on synthetic data.",
         supplied="In-memory Redis reverse ASCII ties, local eligibility and invalid inputs. "
                  "Exact u64 cases use source-derived BigInt arithmetic and numeric ID ordering."),
-    # Measured before the family gear release corrected the catalog, which this campaign opens and hashes.
-    "arrival_compare": dict(
-        PRIOR_CASES["arrival_compare"],
-        replay_sha256="5d9e4815dbd2bc178550eb0169d0ab2c22ddf5d1261bfa2f24e7f9e312074de7"),
+    "arrival_compare": PRIOR_CASES["arrival_compare"],
     "rank_restart": dict(
-        checkpoints=17, corruptions=16, forecasts=176, metrics=18, mode="http", pages=190, refused=49,
-        rows=1496, writes=12,
-        forecast_sha256="41f4bc904011baf795e2c0bb532c21e495bef648b8c17439d939c9668fc14507",
+        checkpoints=28, corruptions=17, forecasts=216, letters=8, metrics=18, mode="http", pages=246,
+        refused=57, rows=1602, socialPages=15, stops=8, writes=13,
+        forecast_sha256="c4b84cf444b84e5bd263d85d8320fefd4667f897d4dfb27ac46c47c650337c9c",
         members_sha256="d732b504e9c22d33d1fd3689748b954cee34f20b4ad553476df5461df9b2afc1"),
 }
 
@@ -85,8 +82,12 @@ def coverage_table():
         f"{len(replay['negativeControls'])} negative controls |",
         f"| [Private forecasts](rank_restart.json) | {restart['forecasts']} views with {restart['rows']:,} rows "
         f"across {restart['checkpoints']} checkpoints and {restart['corruptions']} page corruption checks |",
-        f"| [Private HTTP](rank_restart.json) | {restart['pages']} pages, {restart['writes']} committed writes "
-        f"and {restart['refused']} refusals |",
+        f"| [Private HTTP](rank_restart.json) | {restart['pages']} rankings pages, {restart['writes']} committed "
+        f"writes and {restart['refused']} refusals |",
+        f"| [Levels and letters](rank_restart.json) | {restart['socialPages']} Friends pages and searches, and the "
+        f"unread count beside the rankings after {restart['letters']} mailbox changes |",
+        f"| [Changed files](rank_restart.json) | {restart['stops']} conflicts that stop the game, each followed "
+        "by a restart from the last saved files |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, "
         f"{arrival['restarts']} restarts and {arrival['snapshots']} saved snapshots |",
     ]
