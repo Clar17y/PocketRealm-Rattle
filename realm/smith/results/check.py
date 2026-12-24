@@ -15,8 +15,9 @@ from realm.wilds.results.check import exact
 
 PROBES = ("smith_replay",)
 GAMES = ("arrival_compare", "smith_restart")
-SOURCE_COUNT = 645
+SOURCE_COUNT = 657
 ADDED = (
+    *(f"{area}/{path}" for area in ("craft", "bonuses") for path in LIBRARY),
     *(f"realm/smith/{path}" for path in (*LIBRARY, "probe/BUILD.bazel", "probe/src/main.rt")),
     *(f"realm/checks/{name}.mjs" for name in ("smith_replay", "smith-reference", "smith-campaigns")),
     "realm/checks/smith_restart.py", "realm/checks/smith_bench.py", "realm/results/recorded.py",
