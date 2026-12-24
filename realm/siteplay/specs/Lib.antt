@@ -1,6 +1,18 @@
-from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌%◌
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from std.Bool use Bool, cond, false
+from native.List use get_elem?
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Arithmetic use add, div, mul, sub
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64
+from Rattle.core.specs.Numbers.F64.Plain use least
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.curves.specs as C
+use Rattle.damage.specs as D
+use Rattle.support.specs as S
+use Rattle.wilds.specs as W
 
 -- Zero admits a new fight. The refusals follow the order of the original:
 -- recovery, load, no health, wrong zone and a site without living enemies.
@@ -29,10 +41,6 @@ manual living health rounds =
 abbrev pub price : ℕ → ℕ
 price living = 50 * living
 
--- The slot of a round counted from one. An empty template is Light Attack.
-abbrev pub turn : ℕ → ℕ → ℕ
-turn round size = cond (eqb size 0) 0 ((round - 1) % size)
-
 -- 84 hours after the last saved round the fight is gone.
 abbrev pub expired : ℕ → ℕ → Bool
 expired last now = ltb 302400000 (now - last)
@@ -41,23 +49,118 @@ expired last now = ltb 302400000 (now - last)
 abbrev pub locked : Bool → ℕ → ℕ → Bool
 locked open site here = cond open (eqb site here) false
 
--- Kills that reach the site: all of a cleared room, the fallen ones of an
--- automatic defeat, none of a manual defeat.
-abbrev pub kept : ℕ → Bool → ℕ → ℕ → ℕ
-kept result byHand fallen everyone =
-    cond (eqb result 2) (cond byHand 0 fallen) everyone
+-- The fallen enemies that the site records. A manual defeat keeps none.
+abbrev pub kept : ℕ → Bool → ℕ → ℕ
+kept outcome byHand fallen = cond (eqb outcome 2) (cond byHand 0 fallen) fallen
 
 -- Rooms that improve the chest.
 abbrev pub bonus : ℕ → ℕ → ℕ
 bonus cleared byHand = cleared - byHand
 
--- An accuracy never falls below zero before the action's own bonus.
+-- Experience of the enemies that the site did not yet count as gone.
+abbrev pub earned : List ℕ → List ℕ → ℕ
+earned [] _ = 0
+earned (_ ∷ _) [] = 0
+earned (xp ∷ rest) (new ∷ more) = cond (eqb new 0) 0 xp + earned rest more
+
+-- A manual fight takes the next 65,536 words of the character's stream.
+abbrev pub reserve : ℕ → ℕ
+reserve seed = (seed * 1338245121 + 3903127552) % 4294967296
+
+-- The slot of a round counted from one. An empty template is Light Attack.
+abbrev pub turn : ℕ → ℕ → ℕ
+turn round size = cond (eqb size 0) 0 ((round - 1) % size)
+
+-- A value after everything that lasts on one side. It never falls below zero.
+abbrev pub effective : ℕ → ℕ → ℕ → ℕ
+effective base gained lost = min 4294967295 (base + gained) - lost
+
+-- The action's own accuracy comes after that floor.
 abbrev pub aim : ℕ → ℕ → ℕ → ℕ → ℕ
-aim accuracy gained lost bonus = (accuracy + gained - lost) + bonus
+aim accuracy gained lost bonus = min 4294967295 (effective accuracy gained lost + bonus)
 
--- Health after a wound and the part of a leech or heal that fits.
-abbrev pub wound : ℕ → ℕ → ℕ
-wound health damage = health - damage
+-- One-based place of the enemy to strike: the chosen one while it lives,
+-- otherwise the first of those with the least health.
+abbrev pub target : ℕ → List ℕ → ℕ
+target chosen health =
+    let weakest = S.lowest 0 0 0 0 health in
+    cond (eqb chosen 0) weakest
+        (cond (ltb 0 (get_or (get_elem? health (chosen - 1)) 0)) chosen weakest)
 
-abbrev pub atLeastOne : ℕ → ℕ
-atLeastOne n = max 1 n
+abbrev pub next : ℕ → ℕ
+next seed = (seed * 1664525 + 1013904223) % 4294967296
+
+-- One draw against the open-world curve.
+abbrev pub lands : ℕ → ℕ → ℕ → Bool × ℕ
+lands accuracy avoid seed =
+    let word = next seed in
+    let chance = C.chance 1 (C.as_bits (W.fp accuracy)) (C.as_bits (W.fp avoid)) in
+    (lt (W.draw word) chance, word)
+
+-- Lasting damage of a landed blow. The share is floored on its own.
+abbrev pub lasting : ℕ → ℕ → ℕ → ℕ
+lasting flat percent damage =
+    let share = mul binary64 (div binary64 (W.fp percent) (W.fp 100)) (W.fp damage) in
+    min 4294967295 (flat + float_as_unsigned 32 share)
+
+-- An effect settles on a living side, after a hit or because it always applies.
+abbrev pub settles : Bool → Bool → ℕ → Bool
+settles landed always health = cond (eqb health 0) false (cond landed true always)
+
+-- 0 attack, 1 setup, 2 special blow, 3 finisher.
+abbrev pub phase : ℕ → ℕ → ℕ
+phase role round =
+    let four = round % 4 in
+    let five = round % 5 in
+    cond (eqb role 1) (cond (eqb four 1) 1 (cond (eqb four 3) 2 0))
+        (cond (eqb role 2) (cond (eqb five 2) 2 (cond (eqb five 3) 1 (cond (eqb five 0) 3 0))) 0)
+
+-- Only a finisher is announced, at the end of the round before it.
+abbrev pub announced : ℕ → ℕ → Bool
+announced role round = eqb (phase role (round + 1)) 3
+
+-- 0 it is down, 1 it is pinned, 2 the player is down, 3 it acts.
+abbrev pub stance : ℕ → Bool → ℕ → ℕ
+stance health pinned player =
+    cond (eqb health 0) 0 (cond pinned 1 (cond (eqb player 0) 2 3))
+
+-- Counter stops physical blows and Ward stops spells.
+abbrev pub blocked : Bool → ℕ → Bool
+blocked spell action = cond spell (eqb action 5) (eqb action 4)
+
+-- An enemy's damage range. Percentages are added up before they apply.
+abbrev pub range : ℕ → ℕ → Float → ℕ × ℕ
+range low high change =
+    let factor = add binary64 (W.fp 1) change in
+    let bottom = max 1 low in
+    let first = max 1 (float_as_unsigned 32 (mul binary64 (W.fp bottom) factor)) in
+    (first, max first (float_as_unsigned 32 (mul binary64 (W.fp (max bottom high)) factor)))
+
+-- An enemy never lands a critical hit. A channeling player takes half as much
+-- again, and Defend applies last.
+abbrev pub hurt : ℕ → ℕ → Bool → Bool → ℕ
+hurt raw armour open guard =
+    let crit = D.critical (D.fp 0) (D.fp 1) in
+    let hit = D.mitigate (D.scaled raw crit (D.multiplier crit (D.fp 0))) (D.reduction (D.fp armour)) in
+    let full = cond open (min 4294967295 (hit + hit / 2)) hit in
+    cond guard (W.guarded full) full
+
+abbrev pub leech : ℕ → ℕ → ℕ → ℕ
+leech health cap damage = health + min (cap - health) (damage / 4)
+
+-- What is still to pay at the end of the round.
+abbrev pub due : ℕ → Bool → Bool → ℕ
+due cost exhausted paid = cond exhausted 0 (cond paid 0 cost)
+
+abbrev pub refill : Float → ℕ → Float → ℕ → Float
+refill pool cost regen cap = least (add binary64 (sub binary64 pool (W.fp cost)) regen) (W.fp cap)
+
+-- A potion adds at most what is missing after its own price.
+abbrev pub drunk : Float → ℕ → ℕ → ℕ → Float
+drunk pool cost amount cap =
+    let left = sub binary64 pool (W.fp cost) in
+    add binary64 left (least (W.fp amount) (sub binary64 (W.fp cap) left))
+
+-- A blow that jumped counts twice for wear.
+abbrev pub wear : Bool → Bool → ℕ
+wear landed jumped = cond landed (cond jumped 2 1) 0
