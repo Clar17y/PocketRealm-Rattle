@@ -216,7 +216,7 @@ impl Reader<'_, '_> {
         for _ in 0..count {
             let key = self.n()?;
             let n = self.n()?;
-            if (!matches!(key, 1..=6 | 9 | 11..=38) && !goods::extra(key))
+            if (!matches!(key, 1..=6 | 9 | 11..=38) && !goods::world_key(key))
                 || n == 0 || n > field::MAX_STOCK || t.drops.iter().any(|d| d.0 == key) {
                 return Err(BAD_SAVE);
             }
@@ -440,7 +440,7 @@ impl Rewards {
                 gems += n;
             } else {
                 let kind = if (19..=38).contains(&key) { 1 + (key - 19) / 5 }
-                    else if goods::extra(key) && key >= goods::BASE + 88 { 5 + (key - goods::BASE - 88) / 5 }
+                    else if goods::world_key(key) && key >= goods::BASE + 88 { 5 + (key - goods::BASE - 88) / 5 }
                     else { return Err(BAD_SAVE); };
                 let family = relics::piece(kind).ok_or(BAD_SAVE)?.family;
                 if link(t.from, family).is_none() { return Err(BAD_SAVE); }
@@ -674,6 +674,147 @@ mod tests {
         for _ in 0..13 { text.push_str(" 0"); } // Drops and event count.
         text.push('\n');
         text
+    }
+
+    // Synthetic stock and training on an existing five-vitality campaign.
+    // This tests the transactions, not the reachability of every ingredient.
+    #[test]
+    fn all_stack_recipes_pay_once_and_restart_in_their_canonical_slots() {
+        use crate::{cargo, production, world};
+        use crate::state::{Action, Receipt};
+        let base = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        for id in 0..artisan::STACKS {
+            let r = artisan::recipe(id).unwrap();
+            let mut g = base.clone();
+            let mut w = read(EMPTY).unwrap();
+            w.pos = atlas::Position { known:7, ..atlas::start() };
+            g.world = Some(w);
+            world::sync(&mut g);
+            if r.required > 1 {
+                assert_eq!(production::quote(&g, NOW, id, 2), Err("INSUFFICIENT_LEVEL"));
+                assert!(r.required <= 100);
+                let s = field::Skill { xp:progression::threshold(r.required), reset_at:NOW, window:0, points:r.required-1 };
+                if r.skill < 2 { g.shop.as_mut().unwrap().skills[r.skill as usize] = s; }
+                else { g.production.skills[(r.skill-2) as usize] = Some(s); }
+            }
+            if r.required > 20 {
+                assert_eq!(production::quote(&g, NOW, id, 2), Err("FORGE_LEVEL_TOO_LOW"));
+                let town = atlas::THORNWALL;
+                g.world.as_mut().unwrap().pos = atlas::Position {
+                    zone:town, home:town, previous:atlas::NO_RETURN,
+                    known:atlas::reveal_town(7, town),
+                };
+            }
+            assert_eq!(production::quote(&g, NOW, id, 2), Err("INSUFFICIENT_ITEMS"));
+            for (key, n) in r.inputs {
+                if key == 0 { continue; }
+                let (held, stored) = cargo::balances(&mut g, key).unwrap();
+                *held = n;
+                *stored = n;
+            }
+            let g = Game::decode(&g.encode(), NOW).unwrap();
+            let plan = production::quote(&g, NOW, id, 2).unwrap();
+            assert_eq!((plan.cost, plan.reward, plan.produced), (2*r.turns, 2*r.xp, 2));
+            let (next, receipt) = g.change(g.version, Action::Craft(id, 2), NOW).unwrap();
+            let character = progression::compute_character(plan.reward);
+            match receipt {
+                Receipt::Workshop(Action::Craft(k, 2), c) => {
+                    assert!(id < 7 && k == id);
+                    assert_eq!((c.spent,c.skill_xp,c.character_xp), (plan.cost,plan.reward,character));
+                }
+                Receipt::Produced(k, 2, paid, xp, gain) => {
+                    assert!(id >= 7 && k == id);
+                    assert_eq!((paid,xp,gain), (plan.cost,plan.reward,character));
+                }
+                _ => panic!("wrong production receipt"),
+            }
+            let loaded = Game::decode(&next.encode(), NOW).unwrap();
+            assert_eq!((loaded.hero.turns, loaded.field.character_xp), (1000-plan.cost as u64, character));
+            assert_eq!(cargo::carried(&loaded, r.output), 2);
+            for (key, _) in r.inputs {
+                if key != 0 {
+                    let row = production::stack(&loaded, key);
+                    assert_eq!((row.carried,row.stored,row.older), (0,0,0));
+                }
+            }
+            for i in 0..9 {
+                let gain = if i == r.skill { plan.reward } else { 0 };
+                assert_eq!(production::skill(&loaded, i).xp, production::skill(&g, i).xp + gain);
+            }
+            assert!(matches!(loaded.change(g.version, Action::Craft(id, 1), NOW), Err("STALE_FORM")));
+            assert!(matches!(loaded.change(loaded.version, Action::Craft(id, 1), NOW), Err("INSUFFICIENT_ITEMS")));
+        }
+    }
+
+    #[test]
+    fn world_order_survives_claim_sale_and_a_two_ingredient_batch() {
+        use crate::{cargo, production, world};
+        use crate::state::Action;
+        let mut g = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        let mut w = read(EMPTY).unwrap();
+        w.pos = atlas::Position { known:7, ..atlas::start() };
+        w.goods.carried[14] = 3;
+        w.goods.stored[14] = 5;
+        w.goods.carried[88] = 23;
+        g.world = Some(w);
+        world::sync(&mut g);
+        g.shop.as_mut().unwrap().skills[1].xp = progression::threshold(15);
+        let moss = goods::BASE + 14;
+        let cap = goods::BASE + 16;
+        let balance = |g: &Game, key| {
+            let s = production::stack(g, key);
+            (s.carried,s.stored,s.older)
+        };
+        let apply = |g: &Game, a| {
+            let next = g.change(g.version, a, NOW).unwrap().0;
+            Game::decode(&next.encode(), NOW).unwrap()
+        };
+        let original = g.encode();
+        assert!(original.starts_with(b"PR9 "));
+        let mut g = Game::decode(&original, NOW).unwrap();
+        assert_eq!(balance(&g,moss), (3,5,0));
+        // Defer a stack, find some more before claiming, then split it.
+        let mut awards = cargo::Awards::new(&g, NOW);
+        assert!(!awards.receive(&mut g, cap, 2).unwrap());
+        awards.flush(&mut g.bag, NOW).unwrap();
+        g = apply(&g, Action::Discard(goods::BASE+88,1,false));
+        assert!(cargo::Awards::new(&g, NOW).receive(&mut g, cap, 7).unwrap());
+        g = apply(&g, Action::Move(true,cap,3));
+        assert!(g.encode().starts_with(b"PR18 0 0 1 100000016 4 PR9 "));
+        let saved = String::from_utf8(g.encode()).unwrap();
+        for bad in ["1 100000016 5", "1 100000016 0", "1 100000088 1",
+                    "2 100000016 4 100000016 1", "2 100000016 4 100000014 1"] {
+            let bytes = saved.replacen("1 100000016 4",bad,1);
+            assert!(Game::decode(bytes.as_bytes(),NOW).is_err());
+        }
+        g = apply(&g, Action::Batch(true,vec![goods::BASE+88]));
+        g = apply(&g, Action::Claim(1,vec![0]));
+        assert_eq!(balance(&g,cap), (6,3,4));
+        g = apply(&g, Action::WorldSell(cap,1));
+        assert_eq!(balance(&g,cap), (5,3,3));
+        g = apply(&g, Action::Craft(44,2));
+        assert_eq!(balance(&g,cap), (2,2,0));
+        assert_eq!(balance(&g,moss), (3,3,0));
+        assert_eq!(balance(&g,goods::BASE+62), (2,0,0));
+        assert!(g.encode().starts_with(b"PR9 "));
+    }
+
+    #[test]
+    fn local_leather_survives_first_world_arrival() {
+        use crate::state::Action;
+        let mut g = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        g.hunt.as_mut().unwrap().stock[1] = 4;
+        g.field.seed = 5; // No travel ambush on the fifty-turn crossing.
+        let apply = |g: &Game, a| g.change(g.version, a, NOW).unwrap().0;
+        let g = apply(&apply(&g, Action::Travel(0)), Action::Craft(20,2));
+        let g = apply(&g, Action::Move(true,100_000_261,1));
+        let g = Game::decode(&g.encode(), NOW).unwrap();
+        assert!(g.world.is_none());
+        let before = crate::production::stack(&g, 100_000_261);
+        let g = apply(&apply(&g, Action::Travel(1)), Action::Travel(2));
+        let g = Game::decode(&g.encode(), NOW).unwrap();
+        assert_eq!(crate::world::zone(&g), atlas::DEEP_FOREST);
+        assert_eq!(crate::production::stack(&g, 100_000_261), before);
     }
 
     #[test]

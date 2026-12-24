@@ -88,7 +88,30 @@ def _with_gear(images, data):
     return result
 
 
-ALL_IMAGES = _with_gear(IMAGES, (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8"))
+GEAR_IMAGES = _with_gear(IMAGES, (ROOT / "realm/wardrobe/src/data.rt").read_text(encoding="utf-8"))
+
+
+def _with_materials(images, data):
+    if not data.startswith(f"// Generated from {REVISION} "):
+        raise ValueError("Workshop and artwork revisions differ")
+    result = images.copy()
+    for skill in ("tanning", "weaving", "weaponsmithing", "armorsmithing",
+                  "leatherworking", "tailoring", "jewelcrafting"):
+        result[skill] = f"skills/skill_{skill}-pixelated-128"
+    rows = re.findall(r'^ +([0-9]+) => \("[^"]+", "[^"]+", "([a-z0-9_]+)", [0-9]+, [0-9]+, "([a-z_]*)",',
+                      data, re.MULTILINE)
+    new = [(int(i), icon, effect) for i, icon, effect in rows if int(i) >= 100_000_248]
+    if [i for i, _, _ in new] != list(range(100_000_248, 100_000_283)):
+        raise ValueError("Incomplete or invalid workshop icons")
+    for _, key, effect in new:
+        prefix = "consumables/consumable" if effect else "resources/resource"
+        source = f"{prefix}_{key}-pixelated-128"
+        if result.setdefault(key, source) != source:
+            raise ValueError(f"Conflicting workshop artwork for {key}")
+    return result
+
+
+ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
 
 
 def stage(game, destination):

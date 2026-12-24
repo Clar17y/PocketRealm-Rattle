@@ -4,16 +4,22 @@
 use crate::state::{Game, Outcome, Receipt};
 
 pub fn levels(g: &Game) -> [u32;15] {
+    levels_at(g, u64::MAX)
+}
+
+pub fn levels_at(g: &Game, at: u64) -> [u32;15] {
     let gathering = &g.field.skills;
-    let (refining, alchemy) = match &g.shop {
-        Some(shop) => (field::level(shop.skills[0].xp), field::level(shop.skills[1].xp)),
-        None => (1, 1),
+    let level = |index| {
+        let s = crate::production::skill(g, index);
+        // PR18 windows contain only earned XP. A later reset proves
+        // those gains were unavailable to an earlier hunt's talent book.
+        let xp = if index >= 2 && s.reset_at > at { s.xp.saturating_sub(s.window) } else { s.xp };
+        field::level(xp)
     };
-    // Combat, mining, foraging, woodcutting and the nine workshop skills.
-    // Seven of the workshop skills still start and stay at level one.
+    // Shared talent order puts alchemy between tailoring and jewelcrafting.
     [g.hero.melee, g.hero.ranged, g.hero.magic, field::level(gathering[0].xp),
         field::level(gathering[2].xp), field::level(gathering[1].xp),
-        refining, 1, 1, 1, 1, 1, 1, alchemy, 1]
+        level(0), level(2), level(3), level(4), level(5), level(6), level(7), level(1), level(8)]
 }
 
 pub fn record(g: &Game) -> bool {
@@ -35,6 +41,26 @@ mod tests {
     use super::*;
     use crate::state::Action;
     const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn each_trade_contributes_once_and_later_windows_cannot_fund_older_hunts() {
+        let mut g = Game::create(NOW,"Alder").unwrap();
+        g.version = 12;
+        g.hero.turn_at = NOW + 43_200_000;
+        for i in 0..9 {
+            let xp = progression::threshold(i+2);
+            let s = field::Skill { xp, window:xp, points:i+1, reset_at:g.hero.turn_at };
+            if i < 2 { g.shop.as_mut().unwrap().skills[i as usize] = s; }
+            else { g.production.skills[(i-2) as usize] = Some(s); }
+        }
+        let bytes = g.encode();
+        assert!(bytes.starts_with(b"PR18 127 "));
+        let g = Game::decode(&bytes, g.hero.turn_at).unwrap();
+        assert_eq!(levels(&g), [1,1,1,1,1,1,2,4,5,6,7,8,9,3,10]);
+        assert_eq!(talents::earned(&levels(&g)), 50);
+        assert_eq!(levels_at(&g,NOW), [1,1,1,1,1,1,2,1,1,1,1,1,1,3,1]);
+        assert_eq!(levels_at(&g,g.hero.turn_at), levels(&g));
+    }
 
     #[test]
     fn starts_at_five_and_earns_across_skills() {

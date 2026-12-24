@@ -137,6 +137,41 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .detail p img {width:26px; vertical-align:middle; margin-right:5px}
 .detail button {flex:none; margin-top:10px}
 .recipes .entry strong {font-size:.85rem; font-weight:500}
+.ledger .trade {display:block; text-decoration:none}
+.ledger .trade .entry {padding:14px 0}
+.ledger .trade h2 {color:var(--accent)}
+.ledger .trade:hover h2 {text-decoration:underline; text-underline-offset:4px}
+.ledger .trade+h2 {margin-top:18px}
+.production {min-width:0; font-variant-numeric:tabular-nums}
+.production .trades {display:flex; flex-wrap:wrap; gap:8px; scroll-margin-top:14px}
+.production .trades a {padding:10px 14px; font-size:.9rem; font-weight:600; border:1px solid var(--edge); border-radius:2rem; background:var(--surface); text-decoration:none}
+.production .trades a:hover {border-color:var(--accent)}
+.production .trades a[aria-current] {background:var(--accent); color:#211809}
+.production h2 {margin-top:24px}
+.production #ready,.production label[for=ready] {display:none}
+.production:has(article form) #ready {display:inline-block; width:1.2rem; height:1.2rem; margin:0; vertical-align:middle; accent-color:var(--accent)}
+.production:has(article form) label[for=ready] {display:inline; cursor:pointer; padding:10px 6px; font-size:.9rem; color:var(--accent)}
+.production #ready:checked ~ .formulae article:not(:has(form)),.production #ready:checked ~ .previews {display:none}
+.production #ready ~ .formulae {margin-top:12px}
+.production .formulae {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:12px}
+.production article {display:flex; flex-direction:column; min-width:0; padding:16px; scroll-margin-top:12px}
+.production article:has(form) {border-color:#809256; background:linear-gradient(145deg,#292f1d,var(--surface) 64%)}
+.production .result,.production li {display:flex; align-items:center; gap:12px}
+.production .result {margin-bottom:8px}
+.production img {width:50px; height:50px; object-fit:contain; image-rendering:pixelated; flex:none}
+.production article p {font-size:.88rem; line-height:1.45; margin:3px 0 0}
+.production ul {list-style:none; padding:10px 0; margin:12px 0; border-block:1px solid var(--edge)}
+.production li+li {margin-top:10px}
+.production li img {width:32px; height:32px}
+.production li p {font-size:.83rem}
+.production .short {font-size:.84rem; color:#ffb89e}
+.production article .refusal,.production form {margin-top:auto}
+.production .refusal {color:#ffe3a1}
+.production form {display:flex; flex-wrap:wrap; gap:10px; align-items:end}
+.production label {flex:1 1 8rem; min-width:0; margin:0 0 4px; font-size:.88rem}
+.production input[type=number] {max-width:100%; font-size:1rem}
+.production button {flex:auto; margin-right:0}
+.production .back {display:inline-block; padding:14px 0}
 .balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
 .balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}

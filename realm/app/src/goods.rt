@@ -1,6 +1,7 @@
-//! Only templates without an earlier campaign slot live here. The last
-//! 160 counters group identical pristine pieces for display and storage.
+//! PR9 has 88 stacks and 160 pristine piece counters. Additional stacks
+//! retain their own keys and balances in PR18 even before the first trip.
 use crate::state::{Game, Outcome, Receipt};
+use crate::production;
 
 pub const BASE: u32 = 100_000_000;
 pub const COUNT: usize = 248;
@@ -19,7 +20,7 @@ impl Goods {
     }
 
     pub fn balances(&mut self, key: u32) -> Outcome<(&mut u32, &mut u32)> {
-        if !extra(key) { return Err("NOT_FOUND"); }
+        if !world_key(key) { return Err("NOT_FOUND"); }
         let i = (key - BASE) as usize;
         Ok((&mut self.carried[i], &mut self.stored[i]))
     }
@@ -63,16 +64,22 @@ pub fn piece(kind: u32, rarity: u32) -> u32 {
     }
 }
 
-pub fn extra(key: u32) -> bool {
+// PR9 and the loot tables still end at the final pristine piece.
+pub fn world_key(key: u32) -> bool {
     key >= BASE && key < BASE + COUNT as u32
 }
 
+pub fn extra(key: u32) -> bool {
+    world_key(key) || production::index(key).is_some()
+}
+
 pub fn stackable(key: u32) -> bool {
-    (key > 0 && key <= 18) || (key >= BASE && key < PIECES)
+    (key > 0 && key <= 18) || (key >= BASE && key < PIECES) || production::index(key).is_some()
 }
 
 fn template(key: u32) -> Option<(&'static str, &'static str)> {
-    if !extra(key) { return None; }
+    if key >= artisan::EXTRA { return artisan::part(key).map(|p| (p.name, p.icon)); }
+    if !world_key(key) { return None; }
     if key < GEMS {
         let t = roster::item(12 + (key - BASE))?;
         Some((t.name, t.icon))
@@ -87,7 +94,7 @@ fn template(key: u32) -> Option<(&'static str, &'static str)> {
 
 pub fn label(key: u32) -> String {
     let Some((name, _)) = template(key) else { return String::new() };
-    if key < PIECES { return name.to_string(); }
+    if stackable(key) { return name.to_string(); }
     let grades = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
     format!("{} {}", grades[((key - PIECES) % 5) as usize], name)
 }
@@ -97,7 +104,8 @@ pub fn icon(key: u32) -> &'static str {
 }
 
 pub fn price(key: u32) -> u32 {
-    if !extra(key) { return 0; }
+    if key >= artisan::EXTRA { return artisan::part(key).map(|p| p.price).unwrap_or(0); }
+    if !world_key(key) { return 0; }
     if key < GEMS { return harvest::sale(12 + (key - BASE)); }
     // The 49b2bb4 cutGems seed prices each resource at its tier.
     // In relics order mining, foraging and woodcutting each run from 2 to 5.
@@ -106,24 +114,32 @@ pub fn price(key: u32) -> u32 {
 }
 
 pub fn count(g: &Game, key: u32, stash: bool) -> u32 {
-    if !extra(key) { return 0; }
+    if let Some(i) = production::index(key) {
+        let row = g.production.stock[i];
+        return if stash { row.stored } else { row.carried };
+    }
+    if !world_key(key) { return 0; }
     let Some(w) = &g.world else { return 0 };
     let i = (key - BASE) as usize;
     if stash { w.goods.stored[i] } else { w.goods.carried[i] }
 }
 
 pub fn occupied(g: &Game) -> u32 {
-    g.world.as_ref().map(|w| w.goods.slots()).unwrap_or(0)
+    let extra = g.production.stock.iter().filter(|row| row.carried != 0).count() as u32;
+    extra + g.world.as_ref().map(|w| w.goods.slots()).unwrap_or(0)
 }
 
 pub fn sell(g: &mut Game, key: u32, quantity: u32) -> Outcome<Receipt> {
     if !crate::cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
-    let goods = &mut g.world.as_mut().ok_or("NOT_FOUND")?.goods;
-    sale(goods, &mut g.field.gold, key, quantity)
+    let stock = if let Some(i) = production::index(key) {
+        &mut g.production.stock[i].carried
+    } else {
+        g.world.as_mut().ok_or("NOT_FOUND")?.goods.balances(key)?.0
+    };
+    sale(stock, &mut g.field.gold, key, quantity)
 }
 
-fn sale(goods: &mut Goods, gold: &mut u32, key: u32, quantity: u32) -> Outcome<Receipt> {
-    let (stock, _) = goods.balances(key)?;
+fn sale(stock: &mut u32, gold: &mut u32, key: u32, quantity: u32) -> Outcome<Receipt> {
     let unit = price(key);
     if unit == 0 { return Err("NOT_SELLABLE"); }
     if *stock == 0 { return Err("NOT_FOUND"); }
@@ -184,7 +200,7 @@ mod tests {
     #[test]
     fn invalid_keys_never_wrap_into_stock() {
         let mut goods = Goods::empty();
-        for key in [0, 19, 38, BASE - 1, BASE + 248, u32::MAX] {
+        for key in [0, 19, 38, BASE - 1, BASE + 283, u32::MAX] {
             assert!(!extra(key) && !stackable(key));
             assert!(icon(key).is_empty() && label(key).is_empty());
             assert_eq!(price(key), 0);
@@ -204,14 +220,14 @@ mod tests {
         goods.stored[87] = 9;
         goods.carried[88] = 3;
         assert_eq!(goods.slots(), 3);
-        assert!(sale(&mut goods, &mut gold, key, 1).is_err());
-        assert!(sale(&mut goods, &mut gold, piece(5, 1), 1).is_err());
+        assert!(sale(&mut goods.carried[87], &mut gold, key, 1).is_err());
+        assert!(sale(&mut goods.carried[88], &mut gold, piece(5, 1), 1).is_err());
         goods.carried[87] = 3;
         for n in [0, 3, 4, u32::MAX] {
-            assert!(sale(&mut goods, &mut gold, key, n).is_err());
+            assert!(sale(&mut goods.carried[87], &mut gold, key, n).is_err());
         }
         assert_eq!((goods.carried[87], gold, goods.slots()), (3, 2_147_483_637, 4));
-        let receipt = sale(&mut goods, &mut gold, key, 2).unwrap();
+        let receipt = sale(&mut goods.carried[87], &mut gold, key, 2).unwrap();
         assert!(matches!(receipt, Receipt::WorldSale(k, 2, 10) if k == key));
         assert_eq!((goods.carried[87], goods.stored[87], gold), (1, 9, 2_147_483_647));
     }

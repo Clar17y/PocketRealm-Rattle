@@ -239,6 +239,23 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "artisan": (("access", "level < required", "required > level"), {
+        "millbrook-one-late": ("station", "{ 20 }", "{ 21 }", "exact"),
+        "deny-last-batch": ("preflight", "quantity > MAX_QUANTITY", "quantity >= MAX_QUANTITY", "priority"),
+        "resume-while-hurt": ("preflight", "if recovering", "if recovering && overfull", "priority"),
+        "require-extra-level": ("access", "level < required", "level <= required", "priority"),
+        "ignore-station-limit": ("access", "forge < required", "forge == 0", "priority"),
+        "unlocked-by-mistake": ("access", "advanced && !learned", "advanced && learned", "priority"),
+        "forget-stash-debit": ("fifo", "stored: row.stored - rest", "stored: row.stored", "second conserved"),
+        "skip-oldest": ("fifo", "older: row.older - quantity", "older: 0", "first second"),
+        "single-ingredient": ("demand", "    units * quantity", "    units", "exact"),
+        "charge-once": ("totals", "(turns * quantity, xp * quantity)", "(turns, xp * quantity)", "cost"),
+        "award-once": ("totals", "(turns * quantity, xp * quantity)", "(turns * quantity, xp)", "reward"),
+        "reserve-one-gear-slot": ("slots", "gear { quantity }", "gear { 1 }", "exact"),
+        "deny-last-free-slot": ("payment", "free < needed", "free <= needed", "priority admitted"),
+        "deny-last-turn": ("payment", "turns < cost as u64", "turns <= cost as u64", "priority admitted"),
+        "reject-last-stack-unit": ("payment", "quantity > MAX_STOCK", "quantity >= MAX_STOCK", "priority admitted"),
+    }),
     "shares": (("winner", "m >= r", "r <= m"), {
         "half-the-damage": ("weight", "2 * (damage as u64)", "damage as u64", "exact"),
         "ignore-cost": ("weight", "+ (cost as u64)", "", "exact"),
@@ -259,6 +276,7 @@ WORLD_CONTROLS = {
         "miss-channel": ("scale", " * interaction", "", "exact"),
         "no-armour-piercing": ("pierce", "fp(1) - fp(percent) / fp(100)", "fp(1)", "exact"),
         "award-mutual-knockout": ("outcome", "hp > 0 && enemy == 0", "enemy == 0", "victory simultaneous"),
+    }),
     "rotations": (("shape", "kind > 8", "8 < kind"), {
         "missing-then": ("shape", "(kind != 0) != present", "kind == 0 && present",
                          "returns-then-kind-eq2-clause-exact returns-then-kind-eq2-clause-paired exact paired"),

@@ -5,6 +5,7 @@ import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
+import {names} from './phials-reference.mjs';
 
 const {values} = parseArgs({options:{game:{type:'string'}, write:{type:'boolean'}}});
 const game = values.game ?? fileURLToPath(new URL('../../game/', import.meta.url));
@@ -65,14 +66,16 @@ for (const [i,id] of ids.entries()) {
     e.dotDamageType === 'physical', e.healPerRound ?? 0]) + ',');
 }
 
-const names = ['Minor Health Potion','Minor Stamina Potion','Health Potion','Greater Health Potion',
-  'Resist Potion','Elixir of Power','Mana Potion','Focused Mana Potion','Greater Mana Potion'];
 const items = seed.getAllItemTemplates().filter(item => item.itemType === 'consumable');
+assert.equal(names.length,14);
+assert.deepEqual(items.map(item => item.name).sort(), [...names].sort());
 const potions = names.map((name,i) => {
   const {type, value:amount, duration = 0} = items.find(item => item.name === name).consumableEffect;
-  const index = {heal_flat:6, restore_stamina:7, restore_mana:8, buff_defence:10, buff_attack:11}[type];
+  const index = {heal_flat:6, restore_stamina:7, restore_mana:8, cleanse_magic_dot:9,
+    buff_defence:10, buff_attack:11}[type];
   assert.ok(index);
   assert.ok(amount > 0);
+  if (index === 9) assert.equal(amount,1); // one magic DOT group
   return '        ' + i + ' => ' + tuple([index, index === 11 ? percent(amount) : amount, duration]) + ', // ' + name;
 });
 const c = constants.COMBAT_ACTION_CONSTANTS;

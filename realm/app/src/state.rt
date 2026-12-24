@@ -53,6 +53,7 @@ pub struct Game {
     legacy: bool,
     pub field: field::Field,
     pub shop: Option<workshop::Shop>,
+    pub production: crate::production::Ledger,
     pub hunt: Option<Hunt>,
     pub journey: Option<journey::Journey>,
     pub room: Option<site::Rooms>,
@@ -112,7 +113,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -152,6 +153,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.production.encode(&mut text);
         self.direct.encode(&mut text);
         self.templates.encode(&mut text);
         if crate::study::record(self) {
@@ -203,6 +205,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let production = if tag == Some("PR18") {
+            let ledger = crate::production::Ledger::decode(&mut fields)?;
+            tag = fields.next();
+            Some(ledger)
+        } else { None };
         let direct = if tag == Some("PR17") {
             let history = crate::direct::History::decode(&mut fields)?;
             tag = fields.next();
@@ -410,7 +417,9 @@ impl Game {
         let created_count = templates.next - 1;
         if (created_count as u64) + (named as u64) + direct.count() > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
-        let mut game = Game {version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
+        let production = production.unwrap_or_else(crate::production::Ledger::empty);
+        let mut game = Game {production, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
@@ -419,6 +428,7 @@ impl Game {
         crate::origin::validate(&game)?;
         profile::validate(&game)?;
         game.bag.validate(&game)?;
+        game.production.validate(&game, time)?;
         world_store::validate(&game, time)?;
         ruins::validate(&game)?;
         attire::update(&mut game)?;
@@ -479,6 +489,10 @@ impl Game {
             }
             workshop::validate(shop, time)?;
         }
+        for skill in copy.production.skills.iter_mut().flatten() {
+            skill.reset_at = kernel_stamp(skill.reset_at, time)?;
+            field::validate_skill(skill, time)?;
+        }
         if let Some(p) = &mut copy.practice {
             for skill in [&mut p.ranged, &mut p.magic] {
                 skill.reset_at = kernel_stamp(skill.reset_at, time)?;
@@ -530,6 +544,11 @@ impl Game {
                 if updated.skills[i].reset_at != time {
                     updated.skills[i].reset_at = original.skills[i].reset_at;
                 }
+            }
+        }
+        for (before, after) in self.production.skills.iter().zip(next.production.skills.iter_mut()) {
+            if let (Some(original), Some(updated)) = (before, after) {
+                if updated.reset_at != time { updated.reset_at = original.reset_at; }
             }
         }
         if let (Some(original), Some(updated)) = (&self.hunt, &mut next.hunt) {
@@ -713,10 +732,13 @@ impl Game {
                 next.last = Some(Bout {at:time, mob, odd, even, seed});
                 return Ok((next, Receipt::Training));
             }
-            Action::Craft(_, _) | Action::Use(_) | Action::SellGoods(_, _) => {
+            Action::Craft(recipe, qty) => {
+                let receipt = crate::production::craft(&mut next, time, recipe, qty)?;
+                return Ok((next, receipt));
+            }
+            Action::Use(_) | Action::SellGoods(_, _) => {
                 let current = next.shop.unwrap_or_else(|| workshop::new_shop(time));
                 let result = match action {
-                    Action::Craft(recipe, qty) => cargo::craft(&mut next, &current, time, recipe, qty)?,
                     Action::Use(item) => workshop::consume(&next.field, &next.hero, &current, time, item)?,
                     Action::SellGoods(item, qty) => workshop::sell(&next.field, &next.hero, &current, time, item, qty)?,
                     _ => return Err("INVALID_FORM"),
@@ -821,4 +843,5 @@ pub enum Receipt {
     Gather(u32, field::Change),
     Sale(u32, field::Change),
     Workshop(Action, workshop::Change),
+    Produced(u32, u32, u32, u32, u32),
 }

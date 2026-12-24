@@ -2,7 +2,7 @@
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, goods as cargo_goods, rack, ruins, templates_page, world};
+use crate::{art, discipline, goods as cargo_goods, production, production_page, rack, ruins, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -390,25 +390,9 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     Ok(())
 }
 
-// The normal batch fits at once. Near a progress limit, ask the pure
-// proposal for the largest smaller batch instead of duplicating XP rules.
-fn batch_limit(g: &Game, shop: &workshop::Shop, time: u64, recipe: u32, mut high: u32) -> u32 {
-    let mut low = 0;
-    let mut qty = high;
-    while low < high {
-        if cargo::craft_preview(g, shop, time, recipe, qty).is_ok() {
-            low = qty;
-        } else {
-            high = qty - 1;
-        }
-        qty = (low + high + 1) / 2;
-    }
-    low
-}
-
 fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, time: u64, space: &Capacity) {
     let _ = write!(out, r#"<section><div class="scene workshop"><div><small>{}</small><h1>Workshop</h1></div></div>
-<div class="row tools"><a href="/">‹ {}</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g));
+<div class="row tools"><a href="/">‹ {}</a><a href="/recipes">All {} recipes</a><a href="/inventory">Inventory ›</a></div>"#, here(g), here(g), artisan::COUNT);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -441,7 +425,9 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             let stock = carried + stored;
             let room = field::MAX_STOCK - shop.stock[recipe as usize];
             let limit = (stock / 2).min(room).min((v.turns / 5) as u32);
-            let max = if locked.is_empty() { batch_limit(g, shop, time, recipe, limit) } else { 0 };
+            let max = if locked.is_empty() && limit > 0 {
+                production_page::offer(g, time, recipe, limit).unwrap_or(0)
+            } else { 0 };
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
 <h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack"#, art, name, material, label, amount(carried as u64));
             if stored > 0 { let _ = write!(out, " · {} in stash", amount(stored as u64)); }
@@ -450,10 +436,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             if recipe == 3 { out.push_str("<p>Combat only</p>"); }
             out.push_str("</div>");
             if max > 0 {
-                let _ = write!(out, r#"<form method="post" action="/play/craft">
-<input type="hidden" name="rev" value="{}"><input type="hidden" name="recipe" value="{}">
-<label>Batch · Max {}<input type="number" name="quantity" aria-label="Batch size for {}" min="1" max="{}" value="1" required></label>
-<button aria-label="Craft {}">Craft</button></form>"#, g.version, recipe, amount(max as u64), name, max, name);
+                production_page::craft_form(out, g.version, recipe, name, max);
             } else {
                 let reason = if !locked.is_empty() { "" } else if room == 0 { " · Stack full" }
                     else if space.available == 0 && shop.stock[recipe as usize] == 0 { " · Needs a free slot" }
@@ -1107,21 +1090,27 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots:
         out.push_str(r#"<p>Find tails, pelts, silk, hides and tusks at <a href="/map">Forest Edge</a>.</p>"#);
     }
     stacks(out, g, v, &loot, Stock::Loot);
-    if let Some(w) = &g.world {
+    for (keys, heading) in [
+        (cargo_goods::BASE..artisan::EXTRA, "Beyond Forest Edge"),
+        (artisan::EXTRA..extra_end(g), "Workshop supplies"),
+    ] {
         let mut shown = false;
-        for (index, &count) in w.goods.carried.iter().enumerate() {
+        for key in keys {
+            let count = cargo_goods::count(g, key, false);
             if count == 0 { continue; }
             if !shown {
-                out.push_str(r#"<h2>Beyond Forest Edge</h2>"#);
+                let _ = write!(out, "<h2>{}</h2>", heading);
                 shown = true;
             }
-            let key = cargo_goods::BASE + index as u32;
             let price = cargo_goods::price(key);
             let label = item_label(key);
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail"><h3>{}</h3><p>{} in pack"#,
                 escape_html(cargo_goods::icon(key)), label, amount(count as u64));
             if price > 0 {
                 let _ = write!(out, " · {} gold each", price);
+                if artisan::part(key).is_some_and(|p| !p.effect.is_empty()) {
+                    out.push_str(" · Combat only");
+                }
             } else if let Ok((kind, rarity, maximum)) = rack::counted(g, key) {
                 out.push_str(" · Pristine");
                 if !meets_level(g, kind) {
@@ -1164,7 +1153,7 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, slots:
     }
     let known = ruins::learned(g);
     if known != 0 {
-        out.push_str("<h2>Unlocked recipes</h2><p>Site chests teach gear recipes. Learned recipes take no backpack space. Crafting this gear isn’t available yet.</p>");
+        out.push_str(r#"<h2>Unlocked recipes</h2><p>Site chests teach <a href="/recipes">gear recipes</a>. Learned recipes take no backpack space. Crafting this gear isn’t available yet.</p>"#);
         for code in 1..=relics::PIECE_COUNT {
             if known & (1u64 << (code - 1)) != 0 { learned_recipe(out, code); }
         }
@@ -1300,17 +1289,21 @@ struct StorageRow {
     piece: Option<Item>,
 }
 
+// The additional stacks follow the original world keys but exist even on
+// saves that have never left the first two zones.
+fn extra_end(g: &Game) -> u32 {
+    artisan::EXTRA + g.production.stock.len() as u32
+}
+
 fn storage_rows(g: &Game, stored: bool) -> Vec<StorageRow> {
     let mut rows = Vec::new();
     for key in 1..=18 {
         let count = if stored { g.bag.stored[(key - 1) as usize] } else { cargo::carried(g, key) };
         if count > 0 { rows.push(StorageRow { key, count, piece:None }); }
     }
-    if let Some(w) = &g.world {
-        let stock = if stored { &w.goods.stored } else { &w.goods.carried };
-        for (i, &count) in stock.iter().enumerate() {
-            if count > 0 { rows.push(StorageRow { key:cargo_goods::BASE + i as u32, count, piece:None }); }
-        }
+    for key in cargo_goods::BASE..extra_end(g) {
+        let count = cargo_goods::count(g, key, stored);
+        if count > 0 { rows.push(StorageRow { key, count, piece:None }); }
     }
     let pieces = if stored { crate::gear::stored(g) } else { crate::gear::list(g) };
     for piece in pieces {
@@ -1379,6 +1372,9 @@ fn storage_row(out: &mut String, g: &Game, v: &View, row: &StorageRow, stored: b
     } else {
         let _ = write!(out, "<p>× {} · {} in {}</p>", amount(row.count as u64), amount(destination as u64),
             if stored { "backpack" } else { "stash" });
+        if key >= artisan::EXTRA {
+            let _ = write!(out, "<p>{} gold each</p>", cargo_goods::price(key));
+        }
         if !stack {
             out.push_str("<p>Pristine · One slot per piece. Move or discard one at a time. ");
             if stored { out.push_str("Withdraw before equipping."); }
@@ -1560,16 +1556,23 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
-fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
+fn skills(out: &mut String, g: &Game) {
     let f = &g.field;
     let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>"#, field::level(f.character_xp));
     character_progress(out, g);
     out.push_str(r#"<p>All four trees share your 5 starting talent points. Each skill level gained adds one more. Learning talents leaves each skill’s own points untouched.</p>
 <p><a href="/character">Character attributes ›</a></p>"#);
-    for index in 0..5 {
-        let s = if index < 3 { f.skills[index as usize] } else { shop.skills[(index - 3) as usize] };
+    for index in 0..3 {
+        let s = f.skills[index as usize];
         let (icon, name) = skill(index);
         skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
+    }
+    out.push_str(r#"<h2>Processing &amp; crafting</h2><p><a href="/recipes">Browse all recipes</a> · Equipment recipes are previews.</p>"#);
+    for (index, (path, name)) in production_page::TRADES.iter().enumerate() {
+        let s = production::skill(g, index as u32);
+        let _ = write!(out, r#"<a class="trade" href="{}">"#, path);
+        skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s.xp, s.points);
+        out.push_str("</a>");
     }
     out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. Hunt victories split XP across skills using damage and resource costs. Each skill has its own XP and points.</p>"#);
     starter_link(out, g);
@@ -1582,17 +1585,6 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
     ] {
         let (xp, points) = skill.map(|s| (s.xp, s.points)).unwrap_or((0, 0));
         skill_row(out, icon, name, level, xp, points);
-    }
-    if g.origin.is_some() {
-        out.push_str("<h2>Processing &amp; crafting · Coming later</h2>
-<p>These skills start at level 1. Training and recipes for them are still to come.</p>");
-        for (icon, name) in [
-            ("boar_hide_boots", "Tanning"), ("spider_silk_belt", "Weaving"),
-            ("sword", "Weaponsmithing"), ("copper_ingot", "Armorsmithing"),
-            ("rat_hide_gloves", "Leatherworking"), ("spider_silk", "Tailoring"), ("cut_ruby", "Jewelcrafting"),
-        ] {
-            skill_row(out, icon, name, 1, 0, 0);
-        }
     }
     out.push_str("</section>");
 }
@@ -1800,11 +1792,12 @@ fn potion_label(index: usize) -> String {
     match index {
         0 | 1 => goods(2 + index as u32).1.to_string(),
         2..=8 => item_label(cargo_goods::item(69 + (index - 2) as u32)),
+        9..=13 => item_label(100_000_276 + (index - 9) as u32),
         _ => String::new(),
     }
 }
 
-fn potion_list(out: &mut String, counts: &[u32; 9]) {
+fn potion_list(out: &mut String, counts: &[u32; 14]) {
     out.push_str(r#"<ul class="hunt-items">"#);
     for (i, &count) in counts.iter().enumerate() {
         if count != 0 {
@@ -1829,7 +1822,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     let uses_potions = g.templates.current().iter().any(|s| (6..=11).contains(&s.normal) || (6..=11).contains(&s.then));
     let _ = write!(out, "<details{}><summary>Carried potions · {}</summary>", if uses_potions { " open" } else { "" }, amount(count));
     if count > 0 { potion_list(out, &stock); }
-    out.push_str(r#"<p>Potion actions use the strongest matching potion in your backpack. Stashed items stay in storage. Cleanse potions are unavailable.</p>
+    out.push_str(r#"<p>Potion actions use the strongest matching potion in your backpack. Stashed items stay in storage. <a href="/recipes/1">Brew potions</a></p>
 <p>With no supply or during Potion Sickness, you try the affordable alternative or Defend. <a href="/storage">Manage supplies</a></p></details>
 <p>Travel, exploration and rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
@@ -2658,7 +2651,7 @@ fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
 
 fn hunt_loadout(out: &mut String, last: &crate::hunt::Log, record: &crate::direct::Record,
                 battle: &tactics::Battle) -> Outcome<()> {
-    if battle.consumed != [0; 9] {
+    if battle.consumed != [0; 14] {
         out.push_str("<h3>Potions consumed</h3>");
         potion_list(out, &battle.consumed);
     }
@@ -2670,7 +2663,7 @@ Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
         last.level, last.form.ranged, last.form.magic, gear.attack, gear.ranged_power, gear.magic_power,
         gear.accuracy, gear.armour, gear.magic_defence, gear.dodge, gear.health,
         f64::from_bits(gear.crit_chance.to_bits()) * 100.0, f64::from_bits(gear.crit_damage.to_bits()) * 100.0);
-    if record.stock == [0; 9] {
+    if record.stock == [0; 14] {
         out.push_str("<p>No potions carried.</p>");
     } else {
         out.push_str("<h3>Carried potions</h3>");
@@ -2701,7 +2694,7 @@ fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactic
         } else {
             let _ = write!(out, " · {} damage", row.player);
         }
-        if step.potion < 9 {
+        if step.potion < 14 {
             let _ = write!(out, "<br>Consumed 1 × {}", potion_label(step.potion as usize));
         } else if (6..=11).contains(&step.action) {
             out.push_str("<br>No potion consumed");
@@ -2921,6 +2914,14 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             let sold = amount(change.earned as u64);
             format!("Sold {} × {} · +{} gold", sold, name, sold)
         }
+        Receipt::Produced(id, qty, spent, skill_xp, character_xp) => {
+            let Some(r) = artisan::recipe(id) else { return };
+            let Some(p) = artisan::part(r.output) else { return };
+            let Some((_, trade)) = production_page::TRADES.get(r.skill as usize) else { return };
+            format!("Crafted {} × {} · +{} {} XP · +{} character XP · Spent {} turns · {} remaining",
+                amount(qty as u64), escape_html(p.name), skill_xp, trade, character_xp,
+                amount(spent as u64), amount(v.turns))
+        }
         Receipt::Workshop(action, change) => match action {
             Action::Craft(recipe, qty) => {
                 let (_, trade) = skill(3 + workshop::skill(recipe));
@@ -2941,6 +2942,10 @@ pub fn template_path(path: &str) -> bool {
     path == "/templates" || path.starts_with("/templates/")
 }
 
+pub fn recipe_path(path: &str) -> bool {
+    path == "/recipes" || path.starts_with("/recipes/")
+}
+
 pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> Outcome<String> {
     // All previews, including the largest affordable batch, must see the
     // same bounded ages as submission. This copy is never written to disk.
@@ -2948,6 +2953,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
+        _ if recipe_path(path) => "Workshop recipes",
         _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
         "/weapons" => "Starter weapons",
@@ -2961,6 +2967,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/inventory" => "Inventory", "/skills" => "Skills", "/workshop" => "Workshop", _ => here(g),
     };
     let tab = match path {
+        _ if recipe_path(path) => "/workshop",
         _ if tree.is_some() || template_path(path) => "/skills",
         "/character" => "/skills",
         "/travel-log" => "/map",
@@ -3005,7 +3012,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/catalog" => catalog(&mut out, g),
         "/storage" => storage(&mut out, g, &v, time, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
-        "/skills" => skills(&mut out, g, &shop),
+        _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time)?,
+        "/skills" => skills(&mut out, g),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
@@ -3060,7 +3068,7 @@ pub fn error(code: &str) -> String {
         "NOT_RECOVERING" => "You are already on your feet.",
         "NOT_IN_TOWN" => "Return to town to train, sell or move items.",
         "OVER_ENCUMBERED" => PACK_LOCK,
-        "INVENTORY_FULL" => r#"You need a free backpack slot. <a href="/storage">Manage storage</a>."#,
+        "INVENTORY_FULL" | "BACKPACK_FULL" => r#"You need a free backpack slot. <a href="/storage">Manage storage</a>."#,
         "ALREADY_STASHED" => r#"That item is already in your <a href="/storage#stash">stash</a>."#,
         "NOT_STASHED" => r#"That item is no longer in your <a href="/storage#stash">stash</a>."#,
         "ITEM_IN_STASH" => r#"<a href="/storage#stash">Withdraw this item</a> before selling it."#,
@@ -3082,6 +3090,9 @@ pub fn error(code: &str) -> String {
         "INSUFFICIENT_LEVEL" => "Check the character or skill level required for this item or resource.",
         "INVALID_QUANTITY" => "Choose a whole quantity within the displayed range.",
         "NO_CRAFTING_FACILITY" => "Return to town to craft.",
+        "FORGE_LEVEL_TOO_LOW" => r#"Use the forge in <a href="/map">Thornwall</a> for recipes above level 20."#,
+        "RECIPE_NOT_UNLOCKED" => r#"This advanced recipe has not been learned. <a href="/recipes">Browse recipes</a>."#,
+        "EQUIPMENT_RECIPE" => r#"Equipment recipes are previews only. <a href="/recipes">Browse recipes</a>."#,
         "INSUFFICIENT_ITEMS" => "Gather more materials or choose a smaller batch.",
         "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack.",
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
@@ -3397,6 +3408,167 @@ mod tests {
             goods:goods::Goods::empty(), trip:None, hunt:None, journey:None, recent:0,
         });
         g
+    }
+
+    #[test]
+    fn catalogue_partitions_every_recipe_and_only_offers_stackable_outputs() {
+        // Synthetic skills and stash, including ingredients with no live source.
+        let mut g = mapped(7, 6, 7);
+        let trained = field::Skill { xp:progression::threshold(45), window:0, reset_at:NOW, points:44 };
+        g.shop.as_mut().unwrap().skills = [trained;2];
+        g.production.skills = [Some(trained);7];
+        for i in 0..artisan::PARTS {
+            let (_, stored) = cargo::balances(&mut g, artisan::part_key(i)).unwrap();
+            *stored = 20;
+        }
+        g.room = Some(crate::site::Rooms { recipes:1, last:None });
+        let all = render(&g, "/recipes", NOW, None).unwrap();
+        assert_eq!(all.matches(r#"id="recipe-"#).count(), 196);
+        assert_eq!(all.matches(r#"action="/play/craft""#).count(), 59);
+        assert_eq!(all.matches("Equipment preview</small>").count(), 137);
+        assert_eq!(all.matches("Advanced · Learned").count(), 1);
+        assert_eq!(all.matches("Advanced · Not learned").count(), 35);
+        assert!(all.contains("Rat Hide Gloves") && all.contains("Alpha Wolf Fang") && all.contains("Spirit Essence"));
+        assert!(all.contains("Thornwall forge") && !all.contains("<script"));
+        let skills = render(&g, "/skills", NOW, None).unwrap();
+        assert_eq!(skills.matches("Level 45</h2>").count(), 9);
+        for (i, (path, name)) in super::production_page::TRADES.iter().enumerate() {
+            assert!(super::recipe_path(path));
+            assert!(skills.contains(format!(r#"href="{}""#, path).as_str()));
+            let page = render(&g, path, NOW, None).unwrap();
+            assert!(page.contains(format!("<h1>{}</h1>", name).as_str()));
+            for id in 0..artisan::COUNT {
+                let here = artisan::recipe(id).unwrap().skill == i as u32;
+                assert_eq!(page.contains(format!(r#"id="recipe-{}""#, id).as_str()), here);
+                assert_eq!(page.contains(format!(r#"name="recipe" value="{}""#, id).as_str()), here && id < 59);
+            }
+        }
+        assert!(super::recipe_path("/recipes") && !super::recipe_path("/recipes-other"));
+        for path in ["/recipes/", "/recipes/00", "/recipes/9", "/recipes/1/more", "/recipes/<x>"] {
+            assert!(matches!(render(&g, path, NOW, None), Err("NOT_FOUND")));
+        }
+    }
+
+    #[test]
+    fn catalogue_gates_and_batch_limits_follow_the_current_quote() {
+        let mut g = mapped(0, 1, 0);
+        let refining = |g: &Game| render(g, "/recipes/0", NOW, None).unwrap();
+        let page = refining(&g);
+        assert!(page.contains("Skill level too low") && page.contains("Missing ingredients"));
+        assert!(!page.contains("/play/craft"));
+        g.shop.as_mut().unwrap().skills[0].xp = progression::threshold(20);
+        g.world.as_mut().unwrap().goods.stored[3] = 8;
+        g.hero.turns = 17;
+        let short = refining(&g);
+        assert!(short.contains("Not enough turns") && !short.contains("/play/craft"));
+        g.hero.turns = 36;
+        let exact = refining(&g);
+        assert!(exact.contains(r#"Batch size for Dark Iron Ingot" min="1" max="2" value="1""#));
+        g.shop.as_mut().unwrap().skills[0].xp = progression::threshold(30);
+        assert!(refining(&g).contains("Forge level too low · Visit Thornwall"));
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        g.production.stock[3].stored = 1;
+        let full = refining(&g);
+        assert!(full.contains("Needs a free backpack slot") && !full.contains("/play/craft"));
+        g.journey.as_mut().unwrap().gear[0] = 23;
+        g.production.stock[3].carried = field::MAX_STOCK - 1;
+        assert!(refining(&g).contains(r#"Batch size for Dark Iron Ingot" min="1" max="1""#));
+        g.production.stock[3].carried = field::MAX_STOCK;
+        assert!(refining(&g).contains("Output stack full"));
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        let over = refining(&g);
+        assert!(over.contains("Backpack over capacity") && !over.contains("/play/craft"));
+        let mut wild = mapped(2, 1, 0);
+        wild.field.stock[0] = 2;
+        let away = refining(&wild);
+        assert!(away.contains("No forge here") && !away.contains("/play/craft"));
+        let mut hurt = with_gloves(0);
+        hurt.hero.hp = 0;
+        hurt.hero.recovery = 125;
+        hurt.field.stock[0] = 2;
+        assert!(refining(&hurt).contains("Recover at camp first") && !refining(&hurt).contains("/play/craft"));
+        g.version = u32::MAX;
+        assert!(refining(&g).contains("Save limit reached"));
+    }
+
+    #[test]
+    fn tanning_without_a_world_credits_skill_and_preserves_the_key_through_storage_and_sale() {
+        let mut g = with_gloves(0);
+        g.hunt.as_mut().unwrap().stock[1] = 7;
+        g.bag.stored[14] = 13;
+        let html = render(&g, "/recipes/2", NOW, None).unwrap();
+        let scoped = crate::characters::scoped(html, Some("Rowan_01"));
+        assert!(scoped.contains(r#"href="/c/Rowan_01/recipes/3""#));
+        assert!(scoped.contains(r#"action="/c/Rowan_01/play/craft""#));
+        assert!(scoped.contains(r#"name="player" value="Rowan_01""#));
+        assert!(scoped.contains(r#"name="recipe" value="20""#) && scoped.contains("Batch · Max 10"));
+        assert!(scoped.contains("7 in pack · 13 in stash"));
+        let (made, receipt) = g.change(g.version, Action::Craft(20, 10), NOW).unwrap();
+        let page = render(&made, "/recipes/2", NOW, Some(receipt)).unwrap();
+        assert!(page.contains("Crafted 10 × Rat Leather · +80 Tanning XP · +24 character XP · Spent 50 turns"));
+        assert!(!page.contains("/play/craft") && made.world.is_none());
+        let skills = render(&made, "/skills", NOW, None).unwrap();
+        assert!(skills.contains("Tanning · Level 2</h2>\n<p>80 XP · 1 skill point"));
+        assert!(skills.contains("6 points available · 0 used"));
+        let key = 100_000_261;
+        let (split, receipt) = made.change(made.version, Action::Move(true, key, 3), NOW).unwrap();
+        let store = render(&split, "/storage", NOW, Some(receipt)).unwrap();
+        assert!(store.contains("Deposited 3 × Rat Leather") && store.contains("1 / 24 slots used"));
+        assert!(store.contains(r#"form="backpack-0" name="item" value="100000261""#));
+        assert!(store.contains(r#"form="stash-0" name="item" value="100000261""#));
+        assert!(store.contains("Withdraw Rat Leather") && store.contains("Confirm discard Rat Leather"));
+        let sale = render(&split, "/inventory", NOW, None).unwrap();
+        assert!(sale.contains("/rat_leather.webp") && sale.contains("7 in pack · 1 gold each"));
+        assert!(sale.contains("/play/sell-world") && sale.contains(r#"name="item" value="100000261""#));
+        let (sold, receipt) = split.change(split.version, Action::WorldSell(key, 7), NOW).unwrap();
+        let result = render(&sold, "/inventory", NOW, Some(receipt)).unwrap();
+        assert!(result.contains("Sold 7 × Rat Leather · +7 gold") && !result.contains("Sell Rat Leather"));
+        let (back, _) = sold.change(sold.version, Action::Batch(false, vec![key]), NOW).unwrap();
+        assert!(render(&back, "/inventory", NOW, None).unwrap().contains("3 in pack · 1 gold each"));
+    }
+
+    #[test]
+    fn extra_goods_and_potion_labels_do_not_depend_on_world_history() {
+        for mut g in [with_gloves(0), mapped(7, 6, 7)] {
+            for row in &mut g.production.stock { row.carried = 1; row.stored = 2; }
+            g.hero.hp = 100;
+            let sales = render(&g, "/inventory", NOW, None).unwrap();
+            let storage = render(&g, "/storage", NOW, None).unwrap();
+            assert_eq!(sales.matches("/play/sell-world").count(), 35);
+            assert!(!sales.contains("/play/use") && !storage.contains("/play/use"));
+            for key in artisan::EXTRA..=100_000_282 {
+                let p = artisan::part(key).unwrap();
+                assert!(sales.contains(format!("Sell {}", p.name).as_str()));
+                assert!(sales.contains(format!("/{}.webp", p.icon).as_str()));
+                assert!(storage.contains(format!("Deposit {}", p.name).as_str()));
+                assert!(storage.contains(format!("Confirm discard {}", p.name).as_str()));
+                assert!(storage.contains(format!(r#"form="stash-0" name="item" value="{}""#, key).as_str()));
+            }
+            let hunt = render(&g, "/hunt", NOW, None).unwrap();
+            assert!(hunt.contains("Carried potions · 5"));
+            for name in ["Cleansing Potion", "Stamina Potion", "Greater Stamina Potion", "Minor Mana Potion", "Supreme Mana Potion"] {
+                assert!(hunt.contains(format!("1 × {}", name).as_str()));
+            }
+            assert!(super::potion_label(14).is_empty());
+            g.shop.as_mut().unwrap().stock[2] = 1;
+            assert!(render(&g, "/inventory", NOW, None).unwrap().contains("Use Minor Health Potion"));
+        }
+    }
+
+    #[test]
+    fn encounter_names_the_last_potion_slot_even_after_the_stack_is_gone() {
+        let mut g = mapped(2, 1, 0);
+        let mut slot = plain(2);
+        slot.condition = 2;
+        slot.then = 8;
+        g.templates.apply(Edit::New("Refill".to_string(), slot), &g.talents, false, NOW).unwrap();
+        let (held, _) = cargo::balances(&mut g, 100_000_280).unwrap();
+        *held = 1;
+        world::fight(&mut g, 11, NOW).unwrap();
+        let html = report(&g);
+        assert!(html.contains("Consumed 1 × Supreme Mana Potion"));
+        assert_eq!(html.matches("<li>1 × Supreme Mana Potion</li>").count(), 2);
+        assert_eq!(goods::count(&g, 100_000_280, false), 0);
     }
 
     #[test]
@@ -3732,7 +3904,7 @@ mod tests {
         let form = styles::Form { ranged:20, magic:20, broken:0 };
         let all: talents::Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
         let battle = tactics::hunt(&attributes::starter(), 50, 100, 100, 20, 0, &[0;12], form,
-            25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;9]).unwrap();
+            25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;14]).unwrap();
         let mut html = String::new();
         for (i, row) in battle.fight.log.iter().enumerate() {
             super::hunt_round(&mut html, i+1, row, &battle.steps[i], "Foe", "Melee");
@@ -3742,7 +3914,7 @@ mod tests {
         assert!(html.contains("Foe · Restored 8 HP") && html.contains("Arcane Blast · 40 mana"));
         for (index, expected) in [(12, "Talent locked · Intended Power Strike"), (7, "No potion consumed")] {
             let loss = tactics::hunt(&attributes::starter(), 1, 0, 0, 1, 0, &[0;12], styles::PLAIN,
-                0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;9]).unwrap();
+                0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;14]).unwrap();
             let mut log = String::new();
             super::hunt_round(&mut log, 1, &loss.fight.log[0], &loss.steps[0], "Foe", "Melee");
             assert!(log.contains(expected) && !log.contains("Consumed 1 ×"));
