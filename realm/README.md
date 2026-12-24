@@ -42,7 +42,7 @@ Open **Sites** in any wilderness to fight one room at a time. Each living oppone
 
 Open **Skills → Talents** to [spend your first five talent points](talents/README.md) and see the requirements for later choices. [The service comparison](talents/results/REPORT.md) covers all 68 talents and the 50,000-turn reset.
 
-Open **Hunt → Preview templates** to [build and rearrange a rotation](rotations/README.md). Check [how conditions, locked choices and exhaustion interact](rotations/results/REPORT.md). The preview is free. [Fight a direct hunt](tactics/README.md) to use that rotation and see [which skills earn XP](tactics/results/REPORT.md). Ambushes and rooms still use automatic combat.
+Open **Hunt → Preview templates** to [build and rearrange a rotation](rotations/README.md). Check [how conditions, locked choices and exhaustion interact](rotations/results/REPORT.md). The preview is free. [Fight a direct hunt](tactics/README.md) to use that rotation and see [which skills earn XP](tactics/results/REPORT.md). Your rotation also runs in [exploration and travel ambushes](ambushes/README.md). See [why a fractional point can change the next fight](ambushes/results/REPORT.md). Site rooms still use automatic combat.
 
 Choose **Skills → Character** to [spend earned points](attributes/README.md). See how the [same fight changes with Strength and Evasion](attributes/results/REPORT.md) and why your older logs stay the same.
 
@@ -50,7 +50,7 @@ Choose **Inventory → Equipment** to [manage your gear and browse the catalog](
 
 Open **Inventory → Storage** to [put items away or claim rewards](pack/README.md). Full and over-capacity backpacks have different rules. [See why a chest can list gear that you do not own](pack/results/REPORT.md).
 
-Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The equipment recipes are previews.
+Choose **Workshop → All 196 recipes** to [refine, brew, tan or weave](artisan/README.md). The two towns can make 59 stackable outputs. Check their [ingredient and skill rules](artisan/results/REPORT.md) or start with [seven basic recipes](workshop/README.md). The other 137 recipes let you [craft gear](smith/README.md). Start with a Copper Helm and see [why the first bonus roll is discarded](smith/results/REPORT.md). Some high-level supplies are still unavailable.
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 

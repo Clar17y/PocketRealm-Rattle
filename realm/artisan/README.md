@@ -2,7 +2,7 @@
 
 [Build and play](../README.md#build-and-launch) · [First seven recipes](../workshop/README.md) · [Recipe rules](CONTRACT.md) · [Measured outcomes](results/REPORT.md)
 
-Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your level, the station requirement and your available materials. Tick **Show only recipes I can craft now** to filter the stackable choices. The 137 equipment cards show their requirements, including any advanced recipe you have learned. In this release they are previews.
+Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your level, the station requirement and your available materials. Tick **Show only recipes I can craft now** to find orders you can fill. The 137 [equipment recipes](../smith/README.md) need a free backpack slot per piece. They include advanced designs you can learn by clearing sites.
 
 ## Your first leather
 
@@ -13,7 +13,7 @@ Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your l
 
 ## Provisions and limits
 
-| Trade | Stackable recipes | Equipment previews |
+| Trade | Stackable recipes | Equipment recipes |
 |---|---:|---:|
 | Refining | 30 | 0 |
 | Alchemy | 14 | 0 |
@@ -27,7 +27,7 @@ Open **Workshop → All 196 recipes**. Choose a trade to see its recipes, your l
 
 Millbrook accepts recipes through required level 20. More advanced orders need Thornwall. You can inspect the catalogue in the wilderness. There is no crafting station there. A missing material, low skill, insufficient turns or a full bag can prevent the entire order. Ingredients can come from both the backpack and the stash. An existing carried stack can grow in a full pack. An output only in the stash still needs a free backpack slot.
 
-The [direct hunt](../tactics/README.md) can use all fourteen potion types when they are in your backpack. Combat does not draw from the stash. Potions that you can brew depend on available ingredients and your Alchemy level. Some ingredients and high-level characters in the [reference tests](results/REPORT.md) were supplied by the test harness.
+Both [direct hunts](../tactics/README.md) and [ambushes](../ambushes/README.md) can use all fourteen potion types with an active rotation and stock in your backpack. Combat does not draw from the stash. Potions that you can brew depend on available ingredients and your Alchemy level. Some ingredients and high-level characters in the [reference tests](results/REPORT.md) were supplied by the test harness.
 
 ## Save compatibility and reproduction
 
