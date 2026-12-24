@@ -93,6 +93,25 @@ def coverage_table():
     ]
 
 
+def figures(build):
+    """Every number from the build record that the report states in a sentence."""
+    runs = {row["run"]: row for row in build["successful_builds"]}
+    changed, final, full = runs["trial-01"], runs[build["final_check"]["run"]], build["verification"]
+    return [
+        f"/tree/{changed['revision']}) with the two test targets that our last change affects took "
+        f"{changed['wall_s']:,.2f} seconds with the existing compiler and cache and reached {changed['peak_kib']:,} KiB.",
+        f"/tree/{final['revision']}) differs only in",
+        f"Building it took {final['wall_s']:,.2f} seconds,",
+        f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
+        f"including {build['app_tests']} application tests.",
+        f"the {build['binary_bytes']:,}-byte binary",
+        f"binds {build['source_count']} inputs",
+        f"into {full['parts']} parts",
+        f"They finished in {full['wall_s']:,.2f} seconds. Added together, the parts ran for {full['total_s']:,.2f} seconds. "
+        f"The largest process reached {full['peak_kib']:,} KiB. Together they rejected all {full['faults_refused']} deliberate",
+    ]
+
+
 def evidence(name, data):
     require(name in EXPECTED, "unknown observation")
     exact(data, EXPECTED[name], name)
@@ -100,8 +119,10 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    for figure in figures(build):
+        require(report.count(figure) == 1, f"stale figure: {figure}")
 
 
 if __name__ == "__main__":

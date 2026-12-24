@@ -12,7 +12,7 @@ Every rank belongs to one player. Between equal scores, the player listed later 
 
 Use an ordinary action such as gathering copper. Return to **Rankings → Category → Total XP** to see the saved change. A refused action cannot move you up the board. The game reads current campaigns, including players who are offline. There is no weekly reset or public server in this release.
 
-Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last, or remove one that it never wrote, and start it again.
+Do not change or replace saved files while the game runs. If **Rankings** finds a file that does not match the running game, the game stops for everyone. Restore the file that the game saved last, or remove one that it never wrote, and start it again. The game refuses a damaged file, but it cannot recognize an older valid copy.
 
 ## Reproduce the study
 
