@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import sys
 from threading import Barrier
@@ -385,12 +386,35 @@ def damaged(binary, assets, save, spent):
     return len(cases)
 
 
+def failed_writes(port, save):
+    # Use the same unprivileged Linux environment as the storage tests.
+    # This exercises the warning before replacement. A later directory
+    # sync failure can also reach it, even if the new bytes are visible.
+    if os.geteuid() == 0:
+        return
+    with untouched(save):
+        mode = save.parent.stat().st_mode & 0o777
+        save.parent.chmod(0o500)
+        try:
+            for path, form in [(CREATE, dict(name="Birch")),
+                               (f"/c/{FIRST}/play/allocate", dict(player=FIRST, **SPEND))]:
+                response = request(port, path, form)
+                error(response, 503, "SAVE_UNCONFIRMED")
+                check("reopen after uncertain save",
+                      b'The change may have been saved. <a href="/characters">Reopen your character</a>' in response[1], True)
+        finally:
+            save.parent.chmod(mode)
+        view(port, FIRST, 1, "/character")
+        check("no new name", sibling(save, "Birch").exists(), False)
+
+
 def run(binary, assets):
     with fixture(ROOT) as save, preserved(save):
         with resume(binary, assets, save, NOW) as port:
             home = ok(request(port, "/"))
             check("directory link", "/characters" in Page(home).links, True)
             create_all(port, save)
+            failed_writes(port, save)
             old = Page(ok(request(port, "/rest")))
             check("original form", old.values("/play/rest", "rev"), ["1"])
             check("original scope", old.values("/play/rest", "player"), [])
