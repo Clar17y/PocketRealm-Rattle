@@ -1,6 +1,10 @@
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, false
+from RattleIeee.Arithmetic use mul, div, to_whole, ties_away
+from RattleIeee.Float use binary64
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+use Rattle.rolls.specs as R
 
 -- Times are epoch milliseconds. Actual scheduling and IO are outside these decisions.
 abbrev pub deadline : ℕ → Bool → ℕ
@@ -39,6 +43,13 @@ perPlayer tier = cond (ltb tier 2) 150 (cond (eqb tier 2) 300
 
 abbrev pub health : ℕ → ℕ → ℕ
 health tier count = perPlayer tier * count
+
+-- The boss keeps its share of health when the maximum changes. The original divides
+-- before it multiplies. A boss that was never given a maximum starts at full health.
+abbrev pub rescaled : ℕ → ℕ → ℕ → ℕ
+rescaled hp cap scaled = cond (eqb cap 0) scaled
+    (float_as_unsigned 32 (to_whole ties_away binary64
+        (mul binary64 (R.fp scaled) (div binary64 (R.fp hp) (R.fp cap)))))
 
 -- One bounded integer draw in 0..2 per contributor on victory.
 abbrev pub trophies : Bool → Bool → ℕ → ℕ
