@@ -34,6 +34,16 @@ pub fn finish(out: &mut String) {
     out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
 }
 
+/// Links to the neighbours of one page of a longer list.
+pub fn pager(out: &mut String, base: &str, page: u32, pages: u32) {
+    if pages < 2 { return; }
+    out.push_str(r#"<div class="row tools">"#);
+    if page > 1 { let _ = write!(out, r#"<a href="{}/{}">Prev</a>"#, base, page - 1); }
+    let _ = write!(out, "<span>Page {} of {}</span>", page, pages);
+    if page < pages { let _ = write!(out, r#"<a href="{}/{}">Next</a>"#, base, page + 1); }
+    out.push_str("</div>");
+}
+
 pub fn amount(n: u64) -> String {
     if n < 1000 { n.to_string() } else { format!("{},{:03}", amount(n / 1000), n % 1000) }
 }
@@ -3376,7 +3386,7 @@ pub fn error(code: &str, path: &str) -> String {
     let _ = write!(out, r#"<section class="panel content"><h1>Action unavailable</h1><p>{}</p>
 <a class="primary" href="{}">Back to {}</a>"#, reason, page, title);
     if page != "/" { out.push_str(r#" <a href="/">Current location</a>"#); }
-    let _ = write!(out, "<p><small>Code · {}</small></p></section>", escape_html(code));
+    let _ = write!(out, "<p>Code: <small>{}</small></p></section>", escape_html(code));
     finish(&mut out);
     out
 }

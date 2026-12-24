@@ -143,7 +143,7 @@ impl Settling {
 
     fn round(&mut self) -> Outcome<()> {
         let mut f = self.next.fights.pop().ok_or("INVALID_STATE")?;
-        if f.beaten() || !encounters::due(!f.queue.is_empty(), f.next(), self.at) { return Err("INVALID_STATE"); }
+        if f.beaten() || !encounters::due(!f.queue.is_empty(), f.deadline(), self.at) { return Err("INVALID_STATE"); }
         let count = f.queue.len() as u32;
         if count > 64 { return Err("INVALID_STATE"); }
         let cap = f.health(count);
@@ -350,10 +350,10 @@ impl Ledger {
 
     /// A round starts as soon as it is due. At most once a minute the game
     /// looks for a new boss, and at most every twelve hours it draws a zone.
-    pub fn due(&mut self, now: u64) -> Option<Job> {
+    pub fn next_job(&mut self, now: u64) -> Option<Job> {
         if now < self.state.updated || now < self.held { return None; }
         let open = self.state.open();
-        if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.next(), now)) { return Some(Job::Round); }
+        if open.is_some_and(|f| encounters::due(!f.queue.is_empty(), f.deadline(), now)) { return Some(Job::Round); }
         if now.saturating_sub(self.looked) < MINUTE { return None; }
         self.looked = now;
         let last = self.state.fights.last().map(|f| f.start);
@@ -565,11 +565,11 @@ mod tests {
                 camp.check(&ledger);
             }
             let f = ledger.state.open().unwrap();
-            let next = f.next().max(at);
+            let next = f.deadline().max(at);
             assert_eq!(f.queue.len(), 3);
-            if next > at { assert!(ledger.due(next - 1).is_none()); }
+            if next > at { assert!(ledger.next_job(next - 1).is_none()); }
             at = next;
-            assert_eq!(ledger.due(at), Some(Job::Round));
+            assert_eq!(ledger.next_job(at), Some(Job::Round));
             let (d, s) = ledger.prepare(&camp.files(), Command::Round, at).unwrap();
             let f = s.next.fights.last().unwrap();
             let last = f.past.last().unwrap();
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(again.raw, bytes);
         assert!(again.prepare(&camp.files(), Command::Round, at + DAY).is_err());
         assert!(matches!(again.prepare(&camp.files(), Command::Join(1, false), at), Err("ENCOUNTER_ENDED")));
-        assert!(!matches!(again.due(at + DAY), Some(Job::Round)));
+        assert!(!matches!(again.next_job(at + DAY), Some(Job::Round)));
         camp.close();
         true
     }
@@ -710,7 +710,7 @@ mod tests {
             ledger.commit(&mut camp.files(), &d, s).unwrap();
             assert_eq!(camp.game(3, at).version, u32::MAX);
             let before = (ledger.raw.clone(), camp.members.clone());
-            let mut now = ledger.state.open().unwrap().next();
+            let mut now = ledger.state.open().unwrap().deadline();
             assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
             assert_eq!(camp.members, before.1);
             let fell = ledger.held != 0;
@@ -719,9 +719,9 @@ mod tests {
                 // The round stays due and is tried again a minute later.
                 for _ in 0..2 {
                     assert!(ledger.raw == before.0 && ledger.held == now + MINUTE);
-                    assert!(ledger.due(now + MINUTE - 1).is_none());
+                    assert!(ledger.next_job(now + MINUTE - 1).is_none());
                     now += MINUTE;
-                    assert_eq!(ledger.due(now), Some(Job::Round));
+                    assert_eq!(ledger.next_job(now), Some(Job::Round));
                     assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
                 }
             } else {
@@ -747,7 +747,7 @@ mod tests {
         for minute in 0..600u64 {
             let now = group.created + DAY + minute * MINUTE;
             let mut ledger = fresh(&state, 0);
-            match ledger.due(now) {
+            match ledger.next_job(now) {
                 Some(Job::Spawn(mob, zone, seed)) => {
                     seen[zone as usize] += 1;
                     assert_eq!((places::boss(zone), seed == state.seed), (Some(mob), false));
@@ -757,11 +757,11 @@ mod tests {
             }
             // An empty zone also uses up the attempt.
             assert_eq!((ledger.looked, ledger.tried), (now, now));
-            assert!(ledger.due(now + MINUTE - 1).is_none() && ledger.looked == now);
-            assert!(ledger.due(now + MINUTE).is_none() && ledger.looked == now + MINUTE && ledger.tried == now);
+            assert!(ledger.next_job(now + MINUTE - 1).is_none() && ledger.looked == now);
+            assert!(ledger.next_job(now + MINUTE).is_none() && ledger.looked == now + MINUTE && ledger.tried == now);
             for (age, again) in [(half - 1, false), (half, true)] {
                 let mut ledger = fresh(&state, now);
-                ledger.due(now + age);
+                ledger.next_job(now + age);
                 assert_eq!(ledger.tried == now + age, again);
             }
         }
@@ -771,14 +771,14 @@ mod tests {
         let start = group.created + DAY;
         let mut past = state.clone();
         past.begin(WOLF, 2, 0, start);
-        assert!(fresh(&past, 0).due(start + 2 * half).is_none());
+        assert!(fresh(&past, 0).next_job(start + 2 * half).is_none());
         for (age, tries) in [(half, false), (half + 1, true)] {
             let mut beaten = past.clone();
             let f = beaten.fights.last_mut().unwrap();
             f.round = 1;
             f.past.push(Past { at:start + 900_000, hp:0, dealt:300, taken:0, alive:1, dead:0, rows:Vec::new() });
             let mut ledger = fresh(&beaten, 0);
-            ledger.due(start + age);
+            ledger.next_job(start + age);
             assert_eq!(ledger.tried != 0, tries);
         }
     }

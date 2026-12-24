@@ -48,15 +48,6 @@ fn window(total: usize, page: u32) -> Outcome<(usize, usize, u32)> {
     Ok((from, total.min(from + SIZE as usize), pages))
 }
 
-fn pager(out: &mut String, base: &str, page: u32, pages: u32) {
-    if pages < 2 { return; }
-    out.push_str(r#"<div class="row tools">"#);
-    if page > 1 { let _ = write!(out, r#"<a href="{}/{}">Prev</a>"#, base, page - 1); }
-    let _ = write!(out, "<span>Page {} of {}</span>", page, pages);
-    if page < pages { let _ = write!(out, r#"<a href="{}/{}">Next</a>"#, base, page + 1); }
-    out.push_str("</div>");
-}
-
 fn took_part(f: &Fight, actor: u32) -> bool { f.side(actor).is_some() || f.place(actor).is_some() }
 
 fn phase(f: &Fight) -> &'static str {
@@ -169,7 +160,7 @@ impl View<'_> {
             if hp == 0 {
                 out.push_str("<p>The boss has no health left. It falls when somebody is still standing after a round.</p>");
             }
-            let next = f.next();
+            let next = f.deadline();
             if held {
                 out.push_str(r#"<p class="wear-alert">The next round is delayed. The game will try again soon.</p>"#);
             } else if now < next {
@@ -345,7 +336,7 @@ impl View<'_> {
         if page == pages && forgotten > 0 {
             let _ = write!(out, "<p>Rounds before round {} are no longer kept. The totals still include them.</p>", forgotten + 1);
         }
-        pager(out, &format!("/bosses/{}", f.id), page, pages);
+        page::pager(out, &format!("/bosses/{}", f.id), page, pages);
         out.push_str("</section>");
         Ok(())
     }
@@ -376,7 +367,7 @@ fn history(out: &mut String, state: &State, actor: u32, page: u32) -> Outcome<()
     }
     out.push_str("</ul>");
     if page == pages && forgotten { out.push_str("<p>Older fights are no longer kept.</p>"); }
-    pager(out, "/bosses/history", page, pages);
+    page::pager(out, "/bosses/history", page, pages);
     Ok(())
 }
 
@@ -473,7 +464,7 @@ mod tests {
     // The bookkeeping of a round without the fight itself.
     fn play(s: &mut State, hp: u32, rows: Vec<Row>) {
         let f = s.fights.last_mut().unwrap();
-        let at = f.next();
+        let at = f.deadline();
         let alive = rows.iter().filter(|r| r.turn.after.hp > 0).count() as u32;
         f.round += 1;
         f.queue.clear();
