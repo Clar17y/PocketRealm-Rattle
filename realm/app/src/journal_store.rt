@@ -124,7 +124,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64, custom: bool) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -181,7 +181,7 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, 
     let last = input.report(now, mask, stats, worn, form, level)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
     validate_discoveries(&j, played)?;
-    validate_report(&j, overflow)?;
+    validate_report(&j, overflow, custom)?;
     Ok(j)
 }
 
@@ -269,7 +269,7 @@ fn cache(data: [u32; 6], gear: &mut [u32; 20], overflow: bool) -> Outcome<()> {
     Ok(())
 }
 
-fn validate_report(j: &Journey, overflow: bool) -> Outcome<()> {
+fn validate_report(j: &Journey, overflow: bool, custom: bool) -> Outcome<()> {
     let r = &j.last;
     let highest = trail::unlocked(r.before);
     let max_hp = outfit::expanded_maximum(&r.stats, r.mask, &r.worn);
@@ -307,7 +307,8 @@ fn validate_report(j: &Journey, overflow: bool) -> Outcome<()> {
                 if mob > 10 || wilds::mob_level(mob) > highest || prefix > 10 || elite > 1
                     || !(1..=100).contains(&rounds) { return Err(BAD_SAVE); }
                 if result == 1 {
-                    if after == 0 || after > hp { return Err(BAD_SAVE); }
+                    // A template can heal. Its exact result is checked by patrol_log.
+                    if after == 0 || after > max_hp || (!custom && after > hp) { return Err(BAD_SAVE); }
                     wins += 1;
                 } else {
                     let (remaining, percent) = match result {
@@ -348,7 +349,8 @@ fn validate_report(j: &Journey, overflow: bool) -> Outcome<()> {
     // and each separate 30% character award discards at most nine tenths.
     let tenths = r.skill_xp as u64 * 3;
     let awarded = r.character_xp as u64 * 10;
-    if r.skill_xp > 112 * wins || awarded > tenths || tenths - awarded > wins as u64 * 9 {
+    let possible_grants = wins as u64 * if custom { 3 } else { 1 };
+    if r.skill_xp > 112 * wins || awarded > tenths || tenths - awarded > possible_grants * 9 {
         return Err(BAD_SAVE);
     }
     let maxima = [5, 3, 6, 3, 4, 4, 2, 2, 1, 1, 1, 1];

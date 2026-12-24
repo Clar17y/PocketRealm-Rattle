@@ -1,7 +1,7 @@
 //! PR9 wraps the unchanged backpack and campaign. Leave the next tag for state.
 use crate::state::{Game, Outcome, BAD_SAVE, as_u32, number};
 use crate::world::{Event, Found, HuntLog, Spot, Trip, World};
-use crate::{goods, hunt, profile};
+use crate::{goods, hunt, patrol, profile};
 use std::fmt::Write;
 
 const TRACKS: [usize; 8] = [2, 3, 4, 5, 6, 8, 9, 10];
@@ -244,7 +244,8 @@ fn site_shape(zone: u32, family: u32, size: u32, count: u32) -> bool {
         && matches!((size, count), (0, 2..=4) | (1, 6..=10) | (2, 6..=20))
 }
 
-pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &profile::Profiles) -> Outcome<World> {
+pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &profile::Profiles,
+    history: &patrol::History) -> Outcome<World> {
     let mut r = Reader { fields, now:time };
     let pos = atlas::Position { zone:r.n()?, previous:r.n()?, home:r.n()?, known:r.n()? };
     if !atlas::valid(pos) || (pos.previous == atlas::NO_RETURN && pos.zone != pos.home) {
@@ -287,8 +288,8 @@ pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64, profiles: &prof
         return Err(BAD_SAVE);
     }
     let w = World { pos, progress, next_id, recent, goods, entries, spots, sites, hunt, trip, journey };
-    if let Some(t) = &w.trip { report(&w, t, true)?; }
-    if let Some(t) = &w.journey { report(&w, t, false)?; }
+    if let Some(t) = &w.trip { report(&w, t, true, history.rows[patrol::TRAVEL].is_some())?; }
+    if let Some(t) = &w.journey { report(&w, t, false, history.rows[patrol::WORLD].is_some())?; }
     discoveries(&w)?;
     Ok(w)
 }
@@ -420,10 +421,11 @@ impl Rewards {
         Ok(())
     }
 
-    fn check(&self, t: &Trip) -> Outcome<()> {
+    fn check(&self, t: &Trip, custom: bool) -> Outcome<()> {
         let target = t.skill_xp as u64 * 3;
         let paid = t.character_xp as u64 * 10;
-        if t.skill_xp > self.xp || paid > target || target - paid > self.wins as u64 * 9 {
+        let grants = self.wins as u64 * if custom { 3 } else { 1 };
+        if t.skill_xp > self.xp || paid > target || target - paid > grants * 9 {
             return Err(BAD_SAVE);
         }
         let mut gems = 0;
@@ -452,7 +454,7 @@ impl Rewards {
     }
 }
 
-fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
+fn report(w: &World, t: &Trip, travel: bool, custom: bool) -> Outcome<()> {
     route(w, t, travel)?;
     let mut rewards = Rewards { wins:0, xp:0, items:[0; roster::ITEM_COUNT as usize], caches:0 };
     let mut previous = (0, 0);
@@ -482,7 +484,8 @@ fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
                     || (!travel && (m.tier > t.tier + 2 || t.tier > m.tier + 2))
                     || prefix > 10 || elite > 1 || !(1..=100).contains(&rounds) { return Err(BAD_SAVE); }
                 if result == 1 {
-                    if left == 0 || left > hp { return Err(BAD_SAVE); }
+                    // The earlier automatic rotation had no healing.
+                    if left == 0 || (!custom && left > hp) { return Err(BAD_SAVE); }
                     rewards.win(m, prefix, elite)?;
                 } else {
                     let max = outfit::expanded_maximum(&t.stats, t.mask, &t.worn);
@@ -532,7 +535,7 @@ fn report(w: &World, t: &Trip, travel: bool) -> Outcome<()> {
     if (!travel && revealed != t.revealed) || hp != t.end_hp
         || (!aborted && (t.end != t.to || t.spent != t.offered || t.lost != 0))
         || (aborted && travel && t.revealed != 0) { return Err(BAD_SAVE); }
-    rewards.check(t)
+    rewards.check(t, custom)
 }
 
 pub fn snapshot(g: &Game, at: u64, level: u32, mask: u32) -> Outcome<()> {
@@ -624,7 +627,7 @@ mod tests {
 
     fn read(body: &str) -> Outcome<World> {
         let mut fields = body.split(' ');
-        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false))?;
+        let w = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new())?;
         if fields.next().is_some() { return Err(BAD_SAVE); }
         Ok(w)
     }
@@ -635,7 +638,7 @@ mod tests {
         let stored = format!("{}PR8 1", text);
         let mut fields = stored.split(' ');
         assert_eq!(fields.next(), Some("PR9"));
-        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false)).unwrap();
+        let copy = decode(&mut fields, NOW, &crate::profile::Profiles::starter(false), &patrol::History::new()).unwrap();
         assert_eq!(fields.next(), Some("PR8"));
         let mut again = String::new();
         encode(&copy, &mut again);
@@ -1092,12 +1095,12 @@ mod tests {
         roundtrip(&w);
         t.offered = 0;
         t.spent = 0;
-        assert!(report(&w, &t, true).is_err());
+        assert!(report(&w, &t, true, false).is_err());
         t.events.clear();
         t.end = 1;
         t.end_hp = 35;
         t.lost = 0;
-        assert!(report(&w, &t, true).is_ok());
+        assert!(report(&w, &t, true, false).is_ok());
         w.pos.known |= 80;
         w.progress[2] = 45_000;
         t.to = 2;
@@ -1110,8 +1113,8 @@ mod tests {
         t.after = 45_000;
         t.revealed = 80;
         t.events = vec![Event::Combat(5, 12, 0, 0, 2, 4, 0), Event::Exit(100, 80)];
-        assert!(report(&w, &t, false).is_ok());
+        assert!(report(&w, &t, false, false).is_ok());
         t.events[1] = Event::Exit(5, 80);
-        assert!(report(&w, &t, false).is_err());
+        assert!(report(&w, &t, false, false).is_err());
     }
 }

@@ -80,9 +80,25 @@ pub fn total(g: &Game, skill: u32) -> u32 {
     }
 }
 
-// In the default rotation every damaging attack uses the same scaling
-// stat. Its positive contribution therefore receives the entire grant.
-// An encounter never grants XP on defeat or a draw.
+// Grant each positive share separately, in service order. Both efficiency
+// and character XP rounding apply to each call, including on a long trip.
+pub fn grants(
+    zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
+    now: u64, raw: [u32;3],
+) -> Outcome<([u32;3],u32,u32)> {
+    let mut paid = [0;3];
+    let mut total = 0;
+    let mut character = 0;
+    for (i, &xp) in raw.iter().enumerate() {
+        if xp == 0 { continue; }
+        let (amount, gain) = award(zone, h, practice, now, xp, i as u32)?;
+        paid[i] = amount;
+        total += amount;
+        character += gain;
+    }
+    Ok((paid, total, character))
+}
+
 pub fn award(
     zone: &mut field::Field, h: &mut hunt::Hunt, practice: &mut Option<Practice>,
     now: u64, xp: u32, skill: u32,

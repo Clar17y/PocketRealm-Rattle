@@ -273,14 +273,47 @@ fn direct_reports(g: &Game, history: &[Option<Input>;7]) -> Outcome<()> {
     Ok(())
 }
 
+// Every retained patrol must have a matching journal. Each victory
+// pays up to three grants, with the original rounding on every grant.
+fn patrol_awards(g: &Game, history: &[Option<Input>;7]) -> Outcome<[Option<[u32;3]>;7]> {
+    let mut result = [None;7];
+    if !g.patrol.any() { return Ok(result); }
+    let lanes = [(JOURNEY, crate::patrol::FOREST), (WORLD_JOURNEY, crate::patrol::WORLD),
+                 (TRAVEL, crate::patrol::TRAVEL)];
+    for (index, lane) in lanes {
+        if g.patrol.rows[lane].is_none() { continue; }
+        let b = history[index].ok_or(BAD_SAVE)?;
+        if index == JOURNEY && g.journey.as_ref().is_none_or(|j| j.last.level == 0) {
+            return Err(BAD_SAVE);
+        }
+        // A template can only be replaced, never deactivated. Trips
+        // before the upgrade can still be implicit, including tied clocks.
+        for (other, key) in lanes {
+            if history[other].is_some_and(|a| a.at > b.at) && g.patrol.rows[key].is_none() {
+                return Err(BAD_SAVE);
+            }
+        }
+        let mut sum = [0u32;3];
+        for scene in crate::patrol_log::inspect(g, lane)? {
+            for (n, paid) in sum.iter_mut().zip(scene.paid) {
+                *n = n.checked_add(paid).ok_or(BAD_SAVE)?;
+            }
+        }
+        if sum.iter().map(|&x| x as u64).sum::<u64>() != b.skill_xp as u64 { return Err(BAD_SAVE); }
+        result[index] = Some(sum);
+    }
+    Ok(result)
+}
+
 // Combat levels at departure cannot include the payout for that action
-// or any later report. Apply the direct hunt check to crafted gear too.
-fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3]) -> Outcome<()> {
+// or any later report. Include custom trips and crafted equipment.
+fn opening_levels(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7], totals: [u32;3],
+    trips: &[Option<[u32;3]>;7]) -> Outcome<()> {
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
         let direct = (index == HUNT && g.direct.forest.is_some())
             || (index == WORLD_HUNT && g.direct.world.is_some());
-        if !direct && (g.rack.first_craft == 0 ||
+        if !direct && trips[index].is_none() && (g.rack.first_craft == 0 ||
             (b.form.broken == 0 && b.worn.iter().all(|&code| code <= wardrobe::COUNT))) { continue; }
         let mut before = totals;
         for (j, other) in history.iter().enumerate() {
@@ -306,7 +339,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
     }
     if g.practice.is_some() {
-        if g.version == 0 || (g.rack.next < 2 && !g.direct.any()) { return Err(BAD_SAVE); }
+        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any()) { return Err(BAD_SAVE); }
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&
@@ -319,6 +352,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     let mut character = 0u64;
     let mut rolls = Vec::new();
     let history = inputs(g);
+    let trips = patrol_awards(g, &history)?;
     for (index, row) in history.iter().enumerate() {
         let Some(b) = row else { continue };
         if !precedes(b.stats,g.stats) || b.form.ranged > g.hero.ranged || b.form.magic > g.hero.magic {
@@ -334,6 +368,8 @@ pub fn validate(g: &Game) -> Outcome<()> {
         };
         if let Some(r) = record {
             awards[index] = r.paid;
+        } else if let Some(paid) = trips[index] {
+            awards[index] = paid;
         } else {
             awards[index][skill as usize] = b.skill_xp;
         }
@@ -352,6 +388,6 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if paid > totals[skill] as u64 { return Err(BAD_SAVE); }
     }
     if character > g.field.character_xp as u64 || !g.rack.covers(rolls) { return Err(BAD_SAVE); }
-    opening_levels(g, &history, &awards, totals)?;
+    opening_levels(g, &history, &awards, totals, &trips)?;
     direct_reports(g, &history)
 }

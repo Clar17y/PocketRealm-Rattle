@@ -128,11 +128,7 @@ pub fn stock(g: &Game) -> [u32;14] {
 }
 
 fn raw(b: &Log, battle: &tactics::Battle) -> Outcome<[u32;3]> {
-    if battle.fight.outcome != 1 { return Ok([0;3]); }
-    // The zero-contribution fallback is the physical weapon or Melee.
-    // Unarmed per-action scaling can use a higher skill.
-    let fallback = styles::chosen(b.level, b.form, b.mask, &b.worn, true)?;
-    shares::split(battle.fight.xp, fallback, &battle.damage, &battle.cost)
+    crate::patrol::shares(b.level, b.form, b.mask, &b.worn, battle)
 }
 
 // Both callers have admitted and charged a private proposal and resolved
@@ -185,13 +181,10 @@ pub fn resolve(
             world::loot(g, mob, prefix, &f, &mut awards, &mut Vec::new())?;
         }
         let h = g.hunt.as_mut().ok_or("INVALID_STATE")?;
-        for (i, &xp) in grants.iter().enumerate() {
-            if xp == 0 { continue; }
-            let (paid, character) = discipline::award(&mut g.field, h, &mut g.practice, now, xp, i as u32)?;
-            if let Some(r) = &mut record { r.paid[i] = paid; }
-            b.skill_xp += paid;
-            b.character_xp += character;
-        }
+        let (paid, total, character) = discipline::grants(&mut g.field, h, &mut g.practice, now, grants)?;
+        if let Some(r) = &mut record { r.paid = paid; }
+        b.skill_xp = total;
+        b.character_xp = character;
         g.hero.melee = field::level(h.melee.xp);
         awards.flush(&mut g.bag, now)?;
     }
