@@ -56,8 +56,9 @@ class Achievements(unittest.TestCase):
         # The Friends tests cover the rules shared by every release record.
         build = read("build", check.HERE)
         check.observations(build)
-        with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
-            check.observations(build)
+        for name in ("RELEASE", "GROUP"):
+            with patch.object(check, name, "0"*64), self.assertRaisesRegex(ValueError, name.lower() + " record"):
+                check.observations(build)
 
     def test_table(self):
         lines = check.coverage_table()

@@ -4,6 +4,8 @@
 
 Keep **Track achievements from the start** checked when you create a character. With an earlier character, open **Achievements** and select **Start tracking achievements**. Viewing the catalogue alone changes nothing. You do not need an open quest board.
 
+Characters in a [private group](../friends/README.md) begin with tracking off. Start it before your first action to count everything you do.
+
 ## Earn your first achievement
 
 1. At Forest Edge, spend 180 turns gathering Copper Ore. That completes six actions.
@@ -23,7 +25,11 @@ At this release, attribute points and legendary family equipment appear as pendi
 
 ## Older saves
 
-Known kills, levels and exploration progress can contribute at the next relevant action. The game cannot reconstruct earlier gathering, crafting and spending totals from missing records. Tracking starts these counters when you activate it. An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.
+Known kills, levels and exploration progress can contribute at the next relevant action. The game has no earlier count of gathers, crafts, rare or epic crafts, Forge upgrades, knockouts or turns spent. Those start at zero when you activate tracking.
+
+Two kinds of goal wait for a change, not only a total. The game checks fully explored zones when an expedition completes one, and character levels when yours rises. **If every wild zone was already complete when you started tracking, Thorough, Surveyor and World Walker stay locked.** A character who was already level 100 cannot unlock Rising Star, Veteran or Legend. The help on the Achievements page does not say this yet.
+
+An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.
 
 ## Reproduce the study
 
