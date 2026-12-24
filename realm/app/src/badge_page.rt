@@ -122,7 +122,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
-<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Legendary equipment rewards remain pending.</p>
+<p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
 <p>Some milestones need features unavailable here, including bosses, duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
@@ -400,6 +400,7 @@ mod tests {
         assert!(html.contains("<h3>Slayer</h3>") && html.contains("View all tiers · 5 / 5 unlocked"));
         assert!(html.contains("<h3>Naturalist</h3>") && !html.contains("<h3>Monster Scholar</h3>"));
         assert!(html.contains("Ratcatcher&#39;s Gloves") && html.contains("Claim gear"));
+        assert!(html.contains("Claim it once, even with a full bag.") && !html.contains("rewards remain pending"));
         assert_eq!(html.matches("/play/achievement-claim").count(), 2);
         assert_eq!(html.matches("Claim points").count(), 1);
         assert!(html.contains(r#"action="/c/Rowan_01/play/achievement-title""#));
