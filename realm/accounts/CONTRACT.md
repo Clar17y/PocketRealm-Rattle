@@ -1,0 +1,89 @@
+# Come back to your character with a name and a password
+
+Port the account pages and the player settings of the original to the private group game. Today an invitation opens the game for one hour and is worth nothing after a restart. With accounts, a member uses the invitation once to choose a password and signs in with name and password from then on. The rules come from the [account service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authRouteService.ts), the [password check](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/utils/passwordValidation.ts), the [lockout](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/lockoutService.ts), the [reset tokens](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authTokenService.ts), the [session limits](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/middleware/auth.ts), the [settings route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/player.ts) and the [settings screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Settings.tsx).
+
+## The password hash is still undecided
+
+A stored password needs a slow, salted hash. The original uses bcrypt with cost 10. The pinned Rattle library supplies secure random numbers, but no SHA-2, HMAC, PBKDF2, scrypt, Argon2 or bcrypt that a program can call. Its logic defines the SHA-256 round functions of FIPS 180-4, only to describe two compiler operations. The general-purpose hashes in the library (SipHash and wyhash) are unsuitable for passwords.
+
+There is no verified hash to build on, so this increment stops at that point. The game does not ask for, check or store a password, and invitations keep working as they do today, until one of these is chosen:
+
+1. Prove SHA-256 against the definitions already in the logic, then HMAC and PBKDF2 on top of it, and check all three against the published NIST and RFC vectors. Passwords would then use PBKDF2-HMAC-SHA-256 with a random 16-byte salt and 600,000 rounds in place of bcrypt. This is the recommended choice because no step leaves the proof.
+2. Ask the Linux kernel for SHA-256. This is less work, but the hash would be trusted instead of proved.
+3. Link a C library. This breaks the rule that the game adds no unproved assumptions.
+4. Keep invitations as the only way in.
+
+The rest of this contract describes the finished feature. Decisions that do not depend on the hash are proved now, and the settings do not need it at all.
+
+## What a member can do
+
+- **Register.** Enter the name from the invitation, the invitation code and a password twice. The host has already chosen the name under the original rule of 3 to 32 ASCII letters, digits or underscores. The code replaces the email address as proof of who is asking. It works once. A member with an account gets no further invitations, and an invitation alone no longer opens the game.
+- **Sign in** with the exact name and the password, in more than one browser at a time, and sign out.
+- **See their sessions**, with the time since each sign-in and last use, and end one or all of the others.
+- **Change the password** by entering the current one. All sessions end, including this one.
+- **Get back in** after forgetting it. The page gives the same answer for every name. If the name has an account, a recovery code appears on the host's private terminal, and the host decides whether to pass it on.
+- **Change settings** that have an effect in this edition.
+
+## Exact rules
+
+**Password.** Count UTF-16 units, as the original does. Fewer than 10 is too short and more than 100 is too long. Otherwise refuse a password that matches one of the original's 838 common passwords after lower-casing. Check in that order and use the messages of the original password check.
+
+**Attempts.** Count all attempts, including successful ones. A window starts with its first attempt and later attempts never extend it.
+
+| Attempt | Allowed | Window |
+|---|---|---|
+| Sign in or confirm the current password | 10 | 15 minutes |
+| Use an invitation or recovery code | 5 | 15 minutes |
+| Ask for a recovery code | 3 | 1 hour |
+
+**Lock.** Five wrong passwords lock the account until 15 minutes after the first of them. A correct password clears the count before that. Recovery does not lift a lock.
+
+**Recovery code.** It is valid for one hour, including the last millisecond, and only once. A new code replaces the previous one. A refused password does not use it up. Success stores the new password and ends every session of the account.
+
+**Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time.
+
+**Settings.** The original accepts these values. A character without changes uses the defaults and keeps its save file as it is.
+
+| Setting | Values | Default | Effect here |
+|---|---|---|---|
+| Default Explore Turns | 100 to 2,500 in steps of 10 | 100 | Fills in the exploration form |
+| Quick-Rest Heal Target | 25, 50, 75 or 100% | 100% | Sizes the rest button |
+| Default to Max Quantity | on or off | off | Fills in the largest batch for stackable recipes |
+| Low HP Warning | on or off | on | Asks before a fight or journey below 25% health |
+| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold |
+| Forge Destruction Confirmation | Off, or Common to Legendary | Rare | Asks before the Forge risks gear of this rarity or better |
+| Combat Log Speed, Exploration Playback Speed | 100 to 1,000 ms in steps of 100 | 800 ms | None, results appear at once |
+| Auto-Skip Known Combat | on or off | off | None, there is no playback to skip |
+| Loot Reveal Popup | Off, or Common to Legendary | Uncommon | None, there is no popup |
+| NPC Dialogue, Item Flavour Text, Bestiary Lore | on or off | on | None, these texts are not in this edition |
+| Seven push notifications | on or off | on | None, the game sends no notifications |
+
+The page offers only the settings with an effect. The rules and the save format cover all twenty, so another feature can add its control without a new format. The quick rest button restores the chosen share of missing health and all missing stamina and mana. It asks for the most turns any of them needs, rounded up to tens, at least 10, and never more than the player has.
+
+The original also lets a player make the current town their home. Here every arrival in a town already does that, and the save format requires it, so there is nothing left to set.
+
+## Adaptations
+
+- Every visitor reaches the game through the same local address, so attempts are counted for each member name instead of each address. Names outside the group share one set of windows. Anyone who can open the page and knows a name can keep that member from signing in, as in the original with an email address. Open sessions keep working.
+- A locked account refuses before looking at the password. The original looks first and says "locked" only for the right password, which tells a guesser that the guess was right.
+- A wrong current password counts towards the lock. The original does not limit it.
+- Sessions, recovery codes and attempt counts live only in memory. A restart keeps the accounts and signs everyone out. The original keeps sessions for 30 days after their last renewal and defines the 24-hour limit without using it.
+- One cookie replaces the original's pair of access and refresh tokens. An ended session stops at once instead of within 15 minutes.
+- Secrets are compared without an early exit. The proof covers the answer and not the time a processor needs.
+
+## Email, for a later deployment
+
+Nothing here sends email, so registration has no address, verification or reward for it. A public deployment should restore the original rules:
+
+- The address must match the pattern of zod 3.25.76 and be unique. Signing in uses the address exactly as stored.
+- A verification link is valid for 24 hours, and a new one replaces the old. The first verification grants 3 days of Champion on top of any remaining time. A signed-in player can ask for the message again 3 times an hour.
+- Changing the address needs the password, marks the new address as unverified and sends a new link.
+- A reset link is valid for one hour and goes only to a verified address, at most 3 times an hour for each address and 5 times an hour for each network address. The page never says whether an address is known.
+
+## Not included
+
+No public registration, email, social sign-in, second factor, administrator role, account deletion, season characters, Champion purchase or archives. The group trusts its host, who owns the save directory and sees every invitation and recovery code.
+
+## Evidence
+
+Prove the password order, attempt windows, lock, recovery code, session limits, setting ranges, confirmations and quick rest for all inputs. Compare them with the pinned original on both sides of each limit, on every common password in several spellings and on whole sequences of attempts. Add faults that break one rule each. In the running game, show registration, several sessions, ending them, a changed password, recovery, a restart, damaged and foreign account files, interrupted writes, stale and repeated forms, and requests for another member's account. Search every page, error, log and save for the secrets used. Keep proved decisions, comparisons and observed behaviour apart in the report.
