@@ -18,6 +18,8 @@ const READ_CHUNK_BYTES: usize = 1024;
 // The game answers one request at a time. A client that sends or reads its
 // bytes slowly must not hold up everybody else for longer than this.
 const SECONDS: u64 = 3;
+// The browser may keep a session cookie for as long as the longest session.
+const COOKIE_SECONDS: usize = 30 * 24 * 3600;
 
 const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -89,6 +91,18 @@ pub fn reply_party(
     session: Option<&str>,
 ) -> std::io::Result<()> {
     reply_party_to(&mut Timed::new(stream), status, body, world, session)?;
+    let _ = stream.shutdown(Shutdown::Write);
+    Ok(())
+}
+
+/// Send a browser on after a form. The target is one of the party's own pages.
+pub fn redirect_party(
+    stream: &mut TcpStream,
+    target: &str,
+    world: &str,
+    session: Option<&str>,
+) -> std::io::Result<()> {
+    redirect_party_to(&mut Timed::new(stream), target, world, session)?;
     let _ = stream.shutdown(Shutdown::Write);
     Ok(())
 }
@@ -589,7 +603,7 @@ fn reply_to<W: Write>(
     content_type: &str,
     body: &[u8],
 ) -> io::Result<()> {
-    write_response(writer, status, content_type, body, None)
+    write_response(writer, status, content_type, body, Extra::default())
 }
 
 fn reply_party_to<W: Write>(
@@ -599,19 +613,43 @@ fn reply_party_to<W: Write>(
     world: &str,
     session: Option<&str>,
 ) -> io::Result<()> {
+    if session.is_some() && status != 200 {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid session cookie"));
+    }
+    let extra = Extra { cookie: party_cookie(world, session)?, location: None };
+    write_response(writer, status, "text/html; charset=utf-8", body, extra)
+}
+
+fn redirect_party_to<W: Write>(
+    writer: &mut W,
+    target: &str,
+    world: &str,
+    session: Option<&str>,
+) -> io::Result<()> {
+    let cookie = party_cookie(world, session)?;
+    if !target.starts_with(&format!("/w/{}/", world)) || !is_valid_target(target.as_bytes()) {
+        return Err(Error::new(ErrorKind::InvalidInput, "invalid target"));
+    }
+    write_response(writer, 303, "text/plain; charset=utf-8", b"", Extra { cookie, location: Some(target) })
+}
+
+// An empty value removes the cookie.
+fn party_cookie<'a>(world: &'a str, session: Option<&'a str>) -> io::Result<Option<(&'a str, &'a str)>> {
     if !is_lower_hex(world.as_bytes(), 32) {
         return Err(Error::new(ErrorKind::InvalidInput, "invalid world"));
     }
-    let cookie = match session {
-        None => None,
-        Some(value) => {
-            if status != 200 || (!value.is_empty() && !is_lower_hex(value.as_bytes(), 64)) {
-                return Err(Error::new(ErrorKind::InvalidInput, "invalid session cookie"));
-            }
-            Some((world, value))
+    match session {
+        Some(value) if !value.is_empty() && !is_lower_hex(value.as_bytes(), 64) => {
+            Err(Error::new(ErrorKind::InvalidInput, "invalid session cookie"))
         }
-    };
-    write_response(writer, status, "text/html; charset=utf-8", body, cookie)
+        session => Ok(session.map(|value| (world, value))),
+    }
+}
+
+#[derive(Default)]
+struct Extra<'a> {
+    cookie: Option<(&'a str, &'a str)>,
+    location: Option<&'a str>,
 }
 
 fn write_response<W: Write>(
@@ -619,7 +657,7 @@ fn write_response<W: Write>(
     status: u16,
     content_type: &str,
     body: &[u8],
-    cookie: Option<(&str, &str)>,
+    extra: Extra<'_>,
 ) -> io::Result<()> {
     let reason = status_reason(status)
         .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "unsupported status"))?;
@@ -645,7 +683,11 @@ fn write_response<W: Write>(
     if status == 405 {
         head.extend_from_slice(b"\r\nAllow: GET, POST");
     }
-    if let Some((world, value)) = cookie {
+    if let Some(target) = extra.location {
+        head.extend_from_slice(b"\r\nLocation: ");
+        head.extend_from_slice(target.as_bytes());
+    }
+    if let Some((world, value)) = extra.cookie {
         head.extend_from_slice(b"\r\nSet-Cookie: pr_session_");
         head.extend_from_slice(world.as_bytes());
         head.push(b'=');
@@ -653,7 +695,7 @@ fn write_response<W: Write>(
         head.extend_from_slice(b"; Path=/w/");
         head.extend_from_slice(world.as_bytes());
         head.extend_from_slice(b"/; HttpOnly; SameSite=Strict; Max-Age=");
-        push_usize(&mut head, if value.is_empty() { 0 } else { 3600 });
+        push_usize(&mut head, if value.is_empty() { 0 } else { COOKIE_SECONDS });
     }
     head.extend_from_slice(b"\r\nConnection: close\r\n\r\n");
 
@@ -668,7 +710,9 @@ fn status_reason(status: u16) -> Option<&'static [u8]> {
     match status {
         200 => Some(b"OK"),
         201 => Some(b"Created"),
+        303 => Some(b"See Other"),
         400 => Some(b"Bad Request"),
+        401 => Some(b"Unauthorized"),
         403 => Some(b"Forbidden"),
         404 => Some(b"Not Found"),
         405 => Some(b"Method Not Allowed"),
@@ -677,6 +721,8 @@ fn status_reason(status: u16) -> Option<&'static [u8]> {
         413 => Some(b"Payload Too Large"),
         415 => Some(b"Unsupported Media Type"),
         422 => Some(b"Unprocessable Content"),
+        423 => Some(b"Locked"),
+        429 => Some(b"Too Many Requests"),
         431 => Some(b"Request Header Fields Too Large"),
         500 => Some(b"Internal Server Error"),
         503 => Some(b"Service Unavailable"),
