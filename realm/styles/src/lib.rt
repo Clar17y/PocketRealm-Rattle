@@ -28,6 +28,7 @@ pub fn starter(kind: u32) -> bool
 /// The route tests ownership, including stowed and broken items.
 #[total]
 pub fn claim(style: u32, owned: bool) -> u32
+    ensures exact { result ≡ specs.claim style owned }
     ensures absent { owned ≡ true → result ≡ 0 }
     ensures outside { 2 < style → result ≡ 0 }
     ensures grant { (owned ≡ false) × (style ≤ 2) → result ≡ 41 + style }
