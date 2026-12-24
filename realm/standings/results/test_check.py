@@ -31,7 +31,8 @@ class Standings(unittest.TestCase):
                          contract_commit="eaa0cd378920971d6aa3237e43abc2d943154f3d",
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
                          source_count=824, observations=observations, binary_bytes=2345678,
-                         native_targets=50, native_tests=610, app_tests=210, final_check=dict(run="last"),
+                         native_targets=50, native_tests=610, app_tests=210, added_faults=14, added_witnesses=9,
+                         final_check=dict(run="last"),
                          successful_builds=[
                              dict(run="trial-01", revision="1"*40, wall_s=1234.5, peak_kib=7654321),
                              dict(run="last", revision="2"*40, wall_s=12.25, peak_kib=765432)],
@@ -151,14 +152,15 @@ class Standings(unittest.TestCase):
             for damaged in (figures + [figure], [f for f in figures if f != figure]):
                 with self.subTest(figure=figure), self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(lines + damaged)
-        builds, full = self.build["successful_builds"], self.build["verification"]
+        full = self.build["verification"]
         changes = [dict(self.build, **{key: self.build[key]+1})
-                   for key in ("binary_bytes", "native_targets", "native_tests", "app_tests", "source_count")]
+                   for key in ("added_faults", "added_witnesses", "binary_bytes", "native_targets",
+                               "native_tests", "app_tests", "source_count")]
         changes += [dict(self.build, verification=dict(full, **{key: full[key]+1})) for key in full]
-        for i, row in enumerate(builds):
-            for key, wrong in (("revision", "3"*40), ("wall_s", row["wall_s"]+1), *((("peak_kib", 1),) if i == 0 else ())):
-                changes.append(dict(self.build, successful_builds=[
-                    dict(other, **{key: wrong}) if other is row else other for other in builds]))
+        for run, key, wrong in (("trial-01", "revision", "3"*40), ("trial-01", "wall_s", 1234.6),
+                                ("trial-01", "peak_kib", 1), ("last", "revision", "3"*40), ("last", "wall_s", 12.26)):
+            changes.append(dict(self.build, successful_builds=[
+                dict(row, **{key: wrong}) if row["run"] == run else row for row in self.build["successful_builds"]]))
         for build in changes:
             with self.assertRaisesRegex(ValueError, "stale figure"):
                 observe(lines + figures, build)

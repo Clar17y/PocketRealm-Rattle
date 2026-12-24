@@ -98,6 +98,7 @@ def figures(build):
     runs = {row["run"]: row for row in build["successful_builds"]}
     changed, final, full = runs["trial-01"], runs[build["final_check"]["run"]], build["verification"]
     return [
+        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
         f"/tree/{changed['revision']}) with the two test targets that our last change affects took "
         f"{changed['wall_s']:,.2f} seconds with the existing compiler and cache and reached {changed['peak_kib']:,} KiB.",
         f"/tree/{final['revision']}) differs only in",
