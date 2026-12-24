@@ -1,8 +1,9 @@
 from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
 from native.Bool use eqb, ltb
-from native.List use take
+from native.List use length, take, get_elem?
 from std.Bool use Bool, cond, true, false
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use get_or
 use Rattle.roulette.specs as R
 use Rattle.wilds.specs as W
 
@@ -63,10 +64,12 @@ admit number elapsed held count gold bet =
 abbrev pub spin : ℕ → ℕ
 spin word = min 36 (R.spin (W.draw word))
 
+-- A number that is not on the wheel pays nothing.
 abbrev pub pays : Bet → ℕ → ℕ
 pays bet n =
     let s = spot bet.0 in
-    R.gross s.0 bet.1 (R.win (reason bet) (R.includes s.0 s.1 s.2 s.3 s.4 n))
+    cond (ltb 36 n) 0
+        (R.gross s.0 bet.1 (R.win (reason bet) (R.includes s.0 s.1 s.2 s.3 s.4 n)))
 
 abbrev pub winnings : List Bet → ℕ → ℕ
 winnings [] _ = 0
@@ -85,12 +88,13 @@ remember n results = n ∷ take 199 results
 abbrev pub Past : Type 0
 Past = ℕ × ℕ × ℕ × ℕ
 
-abbrev pub stack : ℕ → ℕ → List Bet → List Past → List Past
-stack _ _ [] past = past
-stack round n (bet ∷ rest) past = stack round n rest ((round, n, bet.0, bet.1) ∷ past)
+abbrev pub newest : ℕ → ℕ → List Bet → List Past
+newest _ _ [] = []
+newest round n (bet ∷ rest) = newest round n rest ++ (round, n, bet.0, bet.1) ∷ []
 
+-- A round has at most twelve bets of one player, so new ones always fit in the fifty.
 abbrev pub archive : ℕ → ℕ → List Bet → List Past → List Past
-archive round n bets past = take 50 (stack round n bets past)
+archive round n bets past = newest round n bets ++ take (50 - length bets) past
 
 abbrev pub returned : List Past → ℕ
 returned [] = 0
@@ -114,6 +118,23 @@ abbrev pub ahead : Bool → ℕ × ℕ → ℕ → List ℕ → ℕ
 ahead _ _ _ [] = 0
 ahead cold b m (count ∷ rest) =
     cond (eqb m 0) 0 (cond (before cold (m, count) b) 1 0) + ahead cold b (m + 1) rest
+
+abbrev pub onWheel : List ℕ → Bool
+onWheel [] = true
+onWheel (n ∷ rest) = cond (ltb 36 n) false (onWheel rest)
+
+-- One number for each earlier round, up to two hundred.
+abbrev pub history : ℕ → List ℕ → Bool
+history number results = cond (eqb (length results) (min 200 (number - 1))) (onWheel results) false
+
+-- A player's copy is the table's round, or an earlier one that began in time
+-- and gave the number in the table's history, if that still reaches back so far.
+abbrev pub agrees : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Bool
+agrees held begun word number started current results =
+    cond (ltb number held) false
+    (cond (eqb held number) (cond (eqb begun started) (eqb word current) false)
+        (cond (ltb (started - begun) (65000 * (number - held))) false
+            (eqb (get_or (get_elem? results (number - held - 1)) (spin word)) (spin word))))
 
 -- Hundredths of a percent. Twice the expected share fills the bar.
 abbrev pub bar : ℕ → ℕ
