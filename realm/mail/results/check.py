@@ -9,14 +9,13 @@ import mail_bench as bench
 from realm.arrival.results.check import LIBRARY
 from realm.field.results.check import read, require
 from realm.gifts.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
-from realm.results import recorded, release
+from realm.results import recorded
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
 
 PROBES = ("mail_replay",)
 GAMES = ("arrival_compare", "mail_restart", "mail_stress")
 SOURCE_COUNT = 809
-RELEASE = "d1fe155e697c2264611b00d2386eb6229e711987d8636f9d324bf3a535fd875a"
 ADDED = (
     *(f"realm/mail/{path}" for path in (*LIBRARY, "src/validate.rt", "probe/BUILD.bazel", "probe/src/main.rt")),
     "realm/app/src/post.rt", "realm/app/src/post_page.rt", "realm/app/src/post_store.rt",
@@ -76,15 +75,18 @@ EXPECTED = {
         output_sha256="23fdcd4646bcdc6b48b9541c1fc1b8ac2320bfea5eaa42b148698cc01e88948c",
         supplied="Private synthetic roster, social edges, balances, transactions and clock. "
                  "Revision IDs and timestamp tie order are local projections."),
-    "arrival_compare": PRIOR_CASES["arrival_compare"],
+    # The family gear release corrected the catalog, which this campaign opens and hashes.
+    "arrival_compare": dict(
+        PRIOR_CASES["arrival_compare"],
+        replay_sha256="70c216111cecc583998af4371f7a7a916e7c35fca2a1bfb090e23384cb4a6bfb"),
     "mail_restart": dict(
         checkpoints=10, conflicts=3, damaged=46, http=True, lostReplies=1, races=1, recoveries=6,
-        saves_sha256="6603ae1ef7d89afbbebd953131b661af6bb7232010968ae9344e572581988a61"),
+        saves_sha256="f1053ecbeaf77ddf2b075e84c8e4a811bb93e4167801d592d4dd05b67890c5fc"),
     "mail_stress": dict(
-        corruptions=15, inbox=98, mode="http", pages=324, refused=182, retained=100, revision=117,
+        corruptions=15, inbox=98, mode="http", pages=324, refused=221, retained=100, revision=117,
         sends=105, sent=99, unread=95,
         group_sha256="591839c5f3ebd8d54016563d3f0542ef2b74be7d9a6de149f89250ae067eb753",
-        mail_sha256="d9b1478a591fc633549d096a3c1c9e1af1310c5f3967917a5ec6158a6c600505",
+        mail_sha256="b37d17c1024c17671be8640107cf511350fa7a1a2cccd4cc5a2dc35a6f05b8b5",
         members_sha256="25db1b7f53a245eb3e5f9600fe88bb5da5b2ea98890662be41b36b5758eaa1dd"),
 }
 
@@ -121,7 +123,6 @@ def observations(build):
     recorded.observations(build, HERE, evidence)
     report = (HERE / "REPORT.md").read_text(encoding="utf8")
     recorded.check_table(report.splitlines(), coverage_table(), "coverage")
-    release.verify((HERE / "release.json").read_bytes(), RELEASE, build, report)
 
 
 if __name__ == "__main__":

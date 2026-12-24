@@ -5,12 +5,14 @@
 Join the same private game in separate browser profiles. The recipient must already be an accepted friend. **Sending a letter costs the sender 25 gold.** The recipient can be offline.
 
 1. Open **Mail → Compose** and choose a friend. You can also select **Write mail** in the Friends list.
-2. Enter a subject and message. The limits are 100 and 1,000 UTF-16 code units. Most ordinary letters count as one unit. Some symbols, including many emoji, count as two.
+2. Enter a subject and message. The limits are 100 and 1,000 UTF-16 code units. Most characters and each line break count as one unit. Some symbols, including many emoji, count as two.
 3. Check the recipient and choose **Send (25 gold)**. The message appears in **Sent** after the game saves the payment and delivery.
 4. In the other profile, open **Mail** and choose **Open**. Reading a new letter changes the unread badge. **Reply** starts a separate paid letter.
 5. **Delete** asks for confirmation. The other player keeps their copy. The oldest visible copies fall out of each folder independently once Inbox exceeds 100 letters or Sent exceeds 50.
 
 The count beside Mail is the number of unread incoming messages. The tabs show total visible messages. Each page holds twenty letters. Former friends can still read earlier mail. A new send or reply requires a current friendship.
+
+The game doesn't keep the text of a letter it refuses, so copy a long one before you send it. It refuses a letter if the friendship has ended or if you sent another one after opening the page. A refused letter costs nothing.
 
 ## Backups and privacy
 
