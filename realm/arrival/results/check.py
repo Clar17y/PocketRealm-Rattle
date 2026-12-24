@@ -8,7 +8,7 @@ sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import arrival_bench
 from realm.results import recorded
 from realm.field.results.check import read, require
-from realm.outfit.results.check import SOURCES as OUTFIT_SOURCES
+from realm.styles.results.check import SOURCES as STYLES_SOURCES
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
 
@@ -18,13 +18,9 @@ METRICS = {"ready_ns": "Ready", "first_characters_ns": "First characters respons
 PROBES = ("birth_replay",)
 GAMES = ("arrival_compare", "arrival_restart")
 SOURCE_COUNT = 556
-# Keep the styles inputs even in checkouts without its results reader.
 LIBRARY = ("CONTRACT.md", "BUILD.bazel", "src/lib.rt", "src/tests.rt", "proofs/Lib.antt", "specs/Lib.antt")
 SOURCES = (
-    *OUTFIT_SOURCES, "realm/app/src/discipline.rt", "realm/checks/controls.py",
-    *(f"realm/styles/{path}" for path in LIBRARY),
-    *(f"realm/checks/{name}.mjs" for name in ("styles_replay", "squad_replay", "styles-gear", "kessa-reference")),
-    *(f"realm/checks/{name}.py" for name in ("kessa_compare", "styles_restart", "styles_bench")),
+    *STYLES_SOURCES,
     *(f"realm/arrival/{path}" for path in LIBRARY),
     *(f"realm/arrival/probe/{path}" for path in ("BUILD.bazel", "src/main.rt", "proofs/Lib.antt")),
     *(f"realm/checks/{name}.mjs" for name in (*PROBES, "birth-reference", "arrival-reference")),
