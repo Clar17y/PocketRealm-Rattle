@@ -1,0 +1,26 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond
+
+-- 1970-01-01 was Thursday. Day four is the first Monday.
+abbrev pub midnight : ℕ → ℕ
+midnight now = now - (now % 86400000)
+
+abbrev pub monday : ℕ → ℕ
+monday now = midnight now - (((now / 86400000 + 3) % 7) * 86400000)
+
+abbrev pub band : ℕ → ℕ
+band level = cond (ltb level 11) 0 (cond (ltb level 26) 1 2)
+
+abbrev pub step : ℕ → ℕ
+step seed = (seed * 1664525 + 1013904223) % 4294967296
+
+abbrev pub signal : ℕ → ℕ
+signal kind = cond (eqb kind 11) 0 (cond (eqb kind 12) 5 (cond (eqb kind 13) 2 kind))
+
+-- A second bonus attempt takes precedence over the daily count.
+abbrev pub bonusStatus : Bool → Bool → ℕ
+bonusStatus paid all = cond paid 1 (cond all 0 2)
+
+abbrev pub rerollStatus : Bool → Bool → Bool → ℕ
+rerollStatus active available used = cond active (cond available (cond used 3 0) 2) 1

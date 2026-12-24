@@ -1,0 +1,573 @@
+//! A board is settled before each action. The host commits refresh and action
+//! together. Only quest assignments consume this board's private random stream.
+use wilds::{next, roll};
+ghost { use Rattle.wilds.specs as W };
+
+mod data;
+pub use data::{key, title, description, category};
+
+#[cfg(test)]
+mod tests;
+
+const DAY: u64 = 86_400_000;
+const FIRST: u64 = 946_684_800_000;
+const END: u64 = 4_102_444_800_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Access {
+    pub level: u32,
+    pub zones: u32,
+    pub prefixed: bool,
+    pub pvp: bool,
+    pub casino: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub id: u32,
+    pub kind: u32,
+    pub level: u32,
+    pub target: u32,
+    pub progress: u32,
+    pub reward: u32,
+    pub prefix: u32,
+    pub assigned: u64,
+    pub completed: u64,
+    pub claimed: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Board {
+    pub next: u32,
+    pub seed: u32,
+    pub tokens: u32,
+    pub past: u32,
+    pub started: u64,
+    pub updated: u64,
+    pub day: u64,
+    pub week: u64,
+    pub rerolled: u64,
+    pub bonus: u32,
+    pub bonus_at: u64,
+    pub rows: [Row; 4],
+}
+
+#[total]
+pub fn day(now: u64) -> u64
+    ensures exact { result ≡ specs.midnight now }
+    ensures start { result ≤ now }
+    ensures period { now < result + 86400000 }
+{
+    now - now % DAY
+}
+
+#[total]
+pub fn week(now: u64) -> u64
+    ensures exact { result ≡ specs.monday now }
+    ensures start { result ≤ specs.midnight now }
+    ensures period { specs.midnight now < result + 604800000 }
+{
+    let since_monday = (now / DAY + 3) % 7;
+    // The first three Unix days have no representable preceding Monday.
+    day(now).saturating_sub(since_monday * DAY)
+}
+
+#[total]
+fn clock(now: u64) -> bool
+    ensures range { result ≡ true ↔ ((946684800000 ≤ now) × (now < 4102444800000)) }
+{
+    now >= FIRST && now < END
+}
+
+#[total]
+fn band(level: u32) -> u32
+    ensures exact { result ≡ specs.band level }
+    ensures low { result ≡ 0 ↔ level ≤ 10 }
+    ensures middle { result ≡ 1 ↔ ((10 < level) × (level ≤ 25)) }
+    ensures high { result ≡ 2 ↔ 25 < level }
+{
+    if level <= 10 { 0 } else if level <= 25 { 1 } else { 2 }
+}
+
+#[total]
+fn eligible(kind: u32, level: u32, a: Access) -> bool
+    ensures prefix { kind ≡ 1 → result ≡ a.prefixed }
+    ensures travel { kind ≡ 4 → (result ≡ true ↔ 2 ≤ a.zones) }
+    ensures arena { (7 ≤ kind) × (kind ≤ 8) → (result ≡ true ↔ ((a.pvp ≡ true) × (10 ≤ level))) }
+    ensures casino { (9 ≤ kind) × (kind ≤ 10) → result ≡ a.casino }
+    ensures weekly { (11 ≤ kind) × (kind < 15) → result ≡ true }
+    ensures outside { 15 ≤ kind → result ≡ false }
+{
+    if kind == 1 { a.prefixed }
+    else if kind == 4 { a.zones >= 2 }
+    else if kind == 7 || kind == 8 { a.pvp && level >= 10 }
+    else if kind == 9 || kind == 10 { a.casino }
+    else { kind < 15 }
+}
+
+#[total]
+fn pick(seed: u32, size: u32) -> (u32, u32)
+    requires nonempty { 0 < size }
+    ensures cursor { result.1 ≡ specs.step seed }
+    ensures exact { result.0 ≡ W.roll 0 (size - 1) (specs.step seed) }
+    ensures index { result.0 < size }
+{
+    let word = next(seed);
+    (roll(0, size - 1, word), word)
+}
+
+#[total]
+fn prize(seed: u32, low: u32, high: u32, filtered: bool) -> (u32, u32, u32)
+    requires ordered { low ≤ high }
+    ensures amount { result.0 ≡ W.roll low high (specs.step seed) }
+    ensures range { (low ≤ result.0) × (result.0 ≤ high) }
+    ensures plain { filtered ≡ false → (result.1 ≡ 0) × (result.2 ≡ specs.step seed) }
+    ensures extra { filtered ≡ true → result.2 ≡ specs.step (specs.step seed) }
+    ensures prefix { filtered ≡ true → result.1 ≡ W.roll 1 10 result.2 }
+    ensures valid { filtered ≡ true → (1 ≤ result.1) × (result.1 ≤ 10) }
+{
+    let word = next(seed);
+    let reward = roll(low, high, word);
+    if !filtered { return (reward, 0, word); }
+    let after = next(word);
+    (reward, roll(1, 10, after), after)
+}
+
+#[total]
+fn assign(seed: u32, id: u32, kind: u32, level: u32, now: u64) -> Result<(Row, u32), &'static str> {
+    let (target, low, high) = data::terms(kind, band(level));
+    if target == 0 || low > high { return Err("INVALID_STATE"); }
+    let (reward, prefix, after) = prize(seed, low, high, kind == 1);
+    let row = Row {
+        id, kind, level, target, progress: 0, reward, prefix,
+        assigned: now, completed: 0, claimed: 0,
+    };
+    Ok((row, after))
+}
+
+#[total]
+fn pool(a: Access, weekly: bool, exclude: Option<&Board>) -> ([u32; 11], u32) {
+    let mut choices = [0u32; 11];
+    let mut count = 0u32;
+    for kind in 0..15u32 {
+        if (kind >= 11) != weekly || !eligible(kind, a.level, a) { continue; }
+        if let Some(b) = exclude {
+            if kind == b.rows[0].kind || kind == b.rows[1].kind
+                || kind == b.rows[2].kind || kind == b.rows[3].kind { continue; }
+        }
+        if count < 11 {
+            choices[count as usize] = kind;
+            count += 1;
+        }
+    }
+    (choices, count)
+}
+
+// Fisher-Yates followed by selectWithCategorySpread with count=3, minimum=2.
+// The first different category is pick two. The first unused entry is
+// therefore either index one or index two. Even the smallest pool has four categories.
+#[total]
+fn daily(seed: u32, a: Access) -> Result<([u32; 3], u32), &'static str> {
+    let (mut choices, count) = pool(a, false, None);
+    if count < 3 || count > 11 { return Err("INVALID_STATE"); }
+    let mut word = seed;
+    for i in 1..count {
+        let last = count - i;
+        let (j, after) = pick(word, last + 1);
+        word = after;
+        let tmp = choices[last as usize];
+        choices[last as usize] = choices[j as usize];
+        choices[j as usize] = tmp;
+    }
+    let first = choices[0];
+    for i in 1..count {
+        let second = choices[i as usize];
+        if category(first) != category(second) {
+            let third = if i == 1 { choices[2] } else { choices[1] };
+            return Ok(([first, second, third], word));
+        }
+    }
+    Err("INVALID_STATE")
+}
+
+#[total]
+fn paid(row: Row) -> u32
+    ensures unpaid { row.claimed ≡ 0 → result ≡ 0 }
+    ensures collected { 0 < row.claimed → result ≡ row.reward }
+{
+    if row.claimed == 0 { 0 } else { row.reward }
+}
+
+// A single lazy batch, regardless of the number of dates skipped. An
+// unexpired weekly remains itemized, including a payment from an earlier day.
+#[total]
+fn issue(seed: u32, id: u32, now: u64, a: Access, held: Option<Row>) -> Result<Board, &'static str> {
+    if id > u32::MAX - 4 { return Err("PROGRESS_LIMIT"); }
+    let (kinds, shuffled) = daily(seed, a)?;
+    let (first, s1) = assign(shuffled, id, kinds[0], a.level, now)?;
+    let (second, s2) = assign(s1, id + 1, kinds[1], a.level, now)?;
+    let (third, s3) = assign(s2, id + 2, kinds[2], a.level, now)?;
+    let (weekly, after, cursor) = match held {
+        Some(row) => (row, s3, id + 3),
+        None => {
+            // All four weekly templates are always eligible, in index order.
+            let (offset, s4) = pick(s3, 4);
+            let (row, s5) = assign(s4, id + 3, 11 + offset, a.level, now)?;
+            (row, s5, id + 4)
+        }
+    };
+    Ok(Board {
+        next: cursor, seed: after, tokens: 0, past: 0, started: now, updated: now,
+        day: day(now), week: week(now), rerolled: 0, bonus: 0, bonus_at: 0,
+        rows: [first, second, third, weekly],
+    })
+}
+
+#[total]
+pub fn open(seed: u32, now: u64, a: Access) -> Result<Board, &'static str> {
+    if !clock(now) { return Err("CLOCK_RANGE"); }
+    if a.level == 0 || a.level > 100 { return Err("INVALID_STATE"); }
+    issue(seed, 1, now, a, None)
+}
+
+#[total]
+pub fn refresh(board: &mut Board, now: u64, a: Access) -> Result<(), &'static str> {
+    if !clock(now) || now < board.updated { return Err("CLOCK_RANGE"); }
+    if !validate(board, a) { return Err("INVALID_STATE"); }
+    if board.day == day(now) {
+        board.updated = now;
+        return Ok(());
+    }
+    let held = if board.week == week(now) { Some(board.rows[3]) } else { None };
+    let mut fresh = issue(board.seed, board.next, now, a, held)?;
+    let retained = paid(fresh.rows[3]);
+    if retained > board.tokens { return Err("INVALID_STATE"); }
+    fresh.started = board.started;
+    fresh.tokens = board.tokens;
+    fresh.past = board.tokens - retained;
+    *board = fresh;
+    Ok(())
+}
+
+// Operations without an Access argument follow a refresh that checked the
+// player's actual unlocks. Still reject structurally invalid boards directly.
+#[total]
+fn unrestricted(level: u32) -> Access {
+    Access { level, zones: 2, prefixed: true, pvp: true, casino: true }
+}
+
+#[total]
+fn ready(board: &Board, now: u64, a: Access) -> Result<(), &'static str> {
+    if !clock(now) || now != board.updated { return Err("CLOCK_RANGE"); }
+    if !validate(board, a) { return Err("INVALID_STATE"); }
+    Ok(())
+}
+
+#[total]
+fn event(kind: u32) -> u32
+    ensures exact { result ≡ specs.signal kind }
+    ensures daily { kind < 11 → result ≡ kind }
+    ensures rare { kind ≡ 14 → result ≡ 14 }
+{
+    match kind {
+        11 => 0,
+        12 => 5,
+        13 => 2,
+        _ => kind,
+    }
+}
+
+#[total]
+fn advance(current: u32, amount: u32, target: u32) -> u32
+    requires active { current < target }
+    ensures exact { result ≡ min target (current + amount) }
+    ensures bounds { (current ≤ result) × (result ≤ target) }
+    ensures complete { result ≡ target ↔ target ≤ current + amount }
+{
+    if amount >= target - current { target } else { current + amount }
+}
+
+#[total]
+fn credit(row: Row, now: u64, signal: u32, amount: u32, prefix: u32) -> Row
+    ensures finished { row.target ≤ row.progress → result ≡ row }
+    ensures identity { (result.id ≡ row.id) × (result.claimed ≡ row.claimed) }
+    ensures monotone { row.progress ≤ result.progress }
+    ensures unchanged { result.progress ≡ row.progress → result ≡ row }
+    ensures only_matching { row.progress < result.progress → (specs.signal row.kind ≡ signal) × (row.prefix ≡ prefix) }
+    ensures matched { (row.progress < row.target) × (specs.signal row.kind ≡ signal) × (row.prefix ≡ prefix) → result.progress ≡ min row.target (row.progress + amount) }
+    ensures completion { (row.progress < row.target) × (result.progress ≡ row.target) → result.completed ≡ now }
+{
+    let mut updated = row;
+    if row.progress < row.target && event(row.kind) == signal && row.prefix == prefix {
+        updated.progress = advance(row.progress, amount, row.target);
+        if updated.progress == row.target { updated.completed = now; }
+    }
+    updated
+}
+
+#[total]
+pub fn progress(
+    board: &mut Board, now: u64, signal: u32, amount: u32, prefix: u32,
+) -> Result<(), &'static str> {
+    ready(board, now, unrestricted(100))?;
+    if (signal > 10 && signal != 14) || (signal == 1 && (prefix == 0 || prefix > 10))
+        || (signal != 1 && prefix != 0) { return Err("INVALID_STATE"); }
+    for i in 0..4 {
+        let row = board.rows[i];
+        board.rows[i] = credit(row, now, signal, amount, prefix);
+    }
+    Ok(())
+}
+
+#[total]
+fn payment(tokens: u32, award: u32) -> u32
+    requires fits { tokens + award ≤ 4294967295 }
+    ensures exact { result ≡ tokens + award }
+    ensures gain { 0 < award → tokens < result }
+{
+    tokens + award
+}
+
+#[total]
+fn claimable(row: Row, id: u32) -> bool
+    ensures exact { result ≡ true ↔ ((row.id ≡ id) × (0 < row.completed) × (row.claimed ≡ 0)) }
+    ensures once { 0 < row.claimed → result ≡ false }
+{
+    row.id == id && row.completed != 0 && row.claimed == 0
+}
+
+#[total]
+pub fn claim(board: &mut Board, now: u64, id: u32) -> Result<u32, &'static str> {
+    ready(board, now, unrestricted(100))?;
+    for i in 0..4 {
+        let mut row = board.rows[i];
+        if claimable(row, id) {
+            if board.tokens > u32::MAX - row.reward { return Err("PROGRESS_LIMIT"); }
+            board.tokens = payment(board.tokens, row.reward);
+            row.claimed = now;
+            board.rows[i] = row;
+            return Ok(row.reward);
+        }
+    }
+    Err("QUEST_NOT_CLAIMABLE")
+}
+
+#[total]
+fn daily_value(level: u32) -> u32
+    requires player { (1 ≤ level) × (level ≤ 100) }
+    ensures amount { result ≡ 5 + level / 2 }
+    ensures range { (5 ≤ result) × (result ≤ 55) }
+{
+    5 + level / 2
+}
+
+#[total]
+fn all_paid(b: &Board) -> bool {
+    b.rows[0].claimed != 0 && b.rows[1].claimed != 0 && b.rows[2].claimed != 0
+}
+
+#[total]
+fn bonus_status(paid: bool, complete: bool) -> u32
+    ensures priority { result ≡ specs.bonusStatus paid complete }
+    ensures payable { result ≡ 0 ↔ ((paid ≡ false) × (complete ≡ true)) }
+{
+    if paid { 1 } else if !complete { 2 } else { 0 }
+}
+
+#[total]
+pub fn bonus(board: &mut Board, now: u64, level: u32) -> Result<u32, &'static str> {
+    ready(board, now, unrestricted(level))?;
+    match bonus_status(board.bonus_at != 0, all_paid(board)) {
+        1 => return Err("ALREADY_CLAIMED"),
+        2 => return Err("INCOMPLETE_DAILIES"),
+        _ => {}
+    }
+    if level == 0 || level > 100 { return Err("INVALID_STATE"); }
+    let award = daily_value(level);
+    if board.tokens > u32::MAX - award { return Err("PROGRESS_LIMIT"); }
+    board.tokens = payment(board.tokens, award);
+    board.bonus = award;
+    board.bonus_at = now;
+    Ok(award)
+}
+
+#[total]
+fn reroll_status(active: bool, available: bool, used: bool) -> u32
+    ensures priority { result ≡ specs.rerollStatus active available used }
+    ensures permitted { result ≡ 0 ↔ ((active ≡ true) × (available ≡ true) × (used ≡ false)) }
+{
+    if !active { 1 } else if !available { 2 } else if used { 3 } else { 0 }
+}
+
+#[total]
+pub fn reroll(board: &mut Board, now: u64, a: Access, id: u32) -> Result<(), &'static str> {
+    ready(board, now, a)?;
+    let mut slot: usize = 4;
+    for i in 0..4 {
+        if board.rows[i].id == id && board.rows[i].completed == 0 { slot = i; }
+    }
+    let (choices, count) = pool(a, slot == 3, Some(board));
+    match reroll_status(slot < 4, count != 0, board.rerolled != 0) {
+        1 => return Err("QUEST_NOT_ACTIVE"),
+        2 => return Err("NO_ALTERNATIVES"),
+        3 => return Err("NO_REROLLS"),
+        _ => {}
+    }
+    if slot >= 4 || count == 0 || count > 11 { return Err("INVALID_STATE"); }
+    if board.next == u32::MAX { return Err("PROGRESS_LIMIT"); }
+    let (i, word) = pick(board.seed, count);
+    let (row, after) = assign(word, board.next, choices[i as usize], a.level, now)?;
+    board.rows[slot] = row;
+    board.next += 1;
+    board.seed = after;
+    board.rerolled = now;
+    Ok(())
+}
+
+// Expired rows are compacted to one paid total. Dates and allocation counts
+// still bound how many batches could have paid out. A visit issues three
+// dailies, at most one reroll and one weekly on the first visit of each week.
+#[total]
+fn history(b: &Board, prior: u32, held: bool, level: u32) -> bool {
+    let start = day(b.started);
+    if start == b.day { return !held && prior == 0 && b.past == 0; }
+    let first_week = week(b.started);
+    if held && b.day == b.week { return false; }
+    let until = if held { b.day } else { b.week };
+    if until <= start || first_week > b.week || prior < 4 || level == 0 || level > 100 {
+        return false;
+    }
+    let span = (until - start) / DAY;
+    let old_weeks = (b.week - first_week) / 604_800_000;
+    let weeks = old_weeks + if held { 1 } else { 0 };
+    let count = prior as u64;
+    // At least one weekly for every seven daily batches. If a weekly
+    // survived from a later week than activation, at least two were issued.
+    let minimum = if held && old_weeks > 0 { 2 } else { 1 };
+    let visits = span.min((count - minimum) / 3).min(7 * count / 22);
+    if visits < minimum || count > 4 * visits + visits.min(weeks) { return false; }
+    // Three largest distinct rewards and the weekly ceiling per bracket.
+    let (max_daily, weekly) = match band(level) {
+        0 => (21, 20),
+        1 => (26, 25),
+        _ => (32, 30),
+    };
+    let expired = if held { visits.saturating_sub(1) } else { visits };
+    let maximum = visits * (max_daily + daily_value(level) as u64)
+        + old_weeks.min(expired) * weekly;
+    b.past == 0 || (b.past >= 3 && (b.past as u64) <= maximum)
+}
+
+// Check the retained weekly against both sides of its position in the ID
+// stream. After it, only a same-day replacement and 3..4 IDs per later
+// visited day are possible before the current batch.
+#[total]
+fn retained(b: &Board, w: Row, prior: u32) -> bool {
+    if w.id < 4 || w.id > prior || day(w.assigned) >= b.day { return false; }
+    let first = day(b.started);
+    let at = day(w.assigned);
+    if at < first { return false; }
+    if at == first {
+        if w.id > 5 || (w.id == 4 && w.assigned != b.started) { return false; }
+    } else {
+        let days = (at - first) / DAY;
+        let weeks = b.week.saturating_sub(week(b.started)) / 604_800_000;
+        if w.id < 8 || (w.id as u64) > 5 + 4 * days + weeks { return false; }
+    }
+    let remaining = (prior - w.id) as u64;
+    let gap = (b.day - at) / DAY;
+    let same_day = if w.id == 5 || (first >= b.week && w.id != 4) { 0 } else { 1 };
+    remaining != 2 && remaining <= same_day + 4 * gap.saturating_sub(1)
+}
+
+// Locate the unmodified daily batch from two or three surviving IDs. The
+// only possible extra ID today is next-1, in exactly one replacement slot.
+#[total]
+fn allocation(b: &Board) -> bool {
+    if b.next < 5 { return false; }
+    let replacement = if b.rerolled == 0 { 0 } else { b.next - 1 };
+    let batch = if b.rows[0].id == replacement { b.rows[1] } else { b.rows[0] };
+    let base = if b.rows[0].id == replacement { batch.id.saturating_sub(1) } else { batch.id };
+    if base == 0 || base > u32::MAX - 5 { return false; }
+    if day(b.started) == b.day && batch.assigned != b.started { return false; }
+    let cursor = if replacement == 0 { b.next } else { replacement };
+    if cursor != base + 3 && cursor != base + 4 { return false; }
+    let held = cursor == base + 3;
+    if !history(b, base - 1, held, batch.level) { return false; }
+    let mut found = false;
+    for i in 0..4 {
+        let row = b.rows[i];
+        if row.id == replacement {
+            if found || row.id == 0 || row.assigned != b.rerolled
+                || row.assigned < batch.assigned || row.level < batch.level { return false; }
+            found = true;
+        } else if i == 3 && held {
+            if row.level > batch.level || !retained(b, row, base - 1) { return false; }
+        } else if row.id != base + i as u32 || row.assigned != batch.assigned
+            || row.level != batch.level { return false; }
+        // Rows issued together see exactly the same increments up to
+        // their respective caps. A replacement starts with no back credit.
+        let weekly = b.rows[3];
+        if i < 3 && event(row.kind) == event(weekly.kind) {
+            if row.id < weekly.id && row.progress < weekly.progress.min(row.target) { return false; }
+            if (weekly.id < row.id || (!held && weekly.id != replacement))
+                && weekly.progress < row.progress.min(weekly.target) { return false; }
+        }
+    }
+    if found != (replacement != 0) { return false; }
+    b.rows[0].id == replacement || b.rows[1].id == replacement
+        || category(b.rows[0].kind) != category(b.rows[1].kind)
+}
+
+#[total]
+fn valid_row(row: Row, b: &Board, a: Access, weekly: bool) -> bool {
+    if row.id == 0 || row.id >= b.next || (row.kind >= 11) != weekly
+        || row.level == 0 || row.level > a.level || !eligible(row.kind, row.level, a)
+        || row.assigned < b.started || row.assigned > b.updated { return false; }
+    if weekly {
+        if week(row.assigned) != b.week { return false; }
+    } else if day(row.assigned) != b.day { return false; }
+    let (target, low, high) = data::terms(row.kind, band(row.level));
+    if target != row.target || row.reward < low || row.reward > high
+        || row.progress > target || (row.completed != 0) != (row.progress == target) { return false; }
+    if row.kind == 1 {
+        if row.prefix == 0 || row.prefix > 10 { return false; }
+    } else if row.prefix != 0 { return false; }
+    if row.completed != 0 && (row.completed < row.assigned || row.completed > b.updated) {
+        return false;
+    }
+    row.claimed == 0 || (row.completed != 0 && row.completed <= row.claimed && row.claimed <= b.updated)
+}
+
+#[total]
+pub fn validate(board: &Board, a: Access) -> bool {
+    if a.level == 0 || a.level > 100 || !clock(board.started) || !clock(board.updated)
+        || board.started > board.updated || board.day != day(board.updated)
+        || board.week != week(board.updated) { return false; }
+    if board.rerolled != 0 && (board.rerolled < board.day || board.rerolled > board.updated) {
+        return false;
+    }
+    if board.bonus_at == 0 {
+        if board.bonus != 0 { return false; }
+    } else if !all_paid(board) || board.bonus_at > board.updated || board.bonus_at < board.day
+        || board.bonus > daily_value(a.level) { return false; }
+
+    for i in 0..4 {
+        let row = board.rows[i];
+        if !valid_row(row, board, a, i == 3) { return false; }
+        for j in 0..i {
+            if board.rows[j].kind == row.kind || board.rows[j].id == row.id { return false; }
+        }
+        if board.bonus_at != 0 {
+            if i < 3 && row.claimed > board.bonus_at { return false; }
+            if row.level == 0 || row.level > 100 { return false; }
+            let value = daily_value(row.level);
+            if (i < 3 || row.assigned < board.bonus_at) && board.bonus < value { return false; }
+            if row.assigned > board.bonus_at && board.bonus > value { return false; }
+        }
+    }
+    let total = board.past as u64 + board.bonus as u64
+        + paid(board.rows[0]) as u64 + paid(board.rows[1]) as u64
+        + paid(board.rows[2]) as u64 + paid(board.rows[3]) as u64;
+    total == board.tokens as u64 && allocation(board)
+}

@@ -1,0 +1,65 @@
+//! QUEST_TEMPLATE_DEFINITIONS at 49b2bb4, in selection order.
+//! Check against the original with node realm/checks/quest_data.mjs --game ../turns-lab
+
+#[total]
+fn labels(kind: u32) -> (&'static str, &'static str, &'static str, &'static str) {
+    match kind {
+        0 => ("kill_mobs", "Slay Monsters", "Kill {target} monsters", "combat"),
+        1 => ("kill_prefix", "Hunt the {prefix}", "Kill {target} {prefix} monsters", "combat"),
+        2 => ("explore_turns", "Explore the Wilds", "Spend {target} turns exploring", "exploration"),
+        3 => ("open_chests", "Treasure Seeker", "Open {target} treasure chests", "exploration"),
+        4 => ("travel_zones", "Wanderer", "Travel to {target} zones", "exploration"),
+        5 => ("gather_resources", "Resource Run", "Gather resources {target} times", "gathering"),
+        6 => ("craft_items", "Busy Hands", "Craft {target} items", "crafting"),
+        7 => ("pvp_wins", "Arena Victor", "Win {target} arena fights", "pvp"),
+        8 => ("pvp_damage", "Arena Brawler", "Deal {target} damage in the arena", "pvp"),
+        9 => ("casino_wager", "High Roller", "Wager {target} gold at the casino", "casino"),
+        10 => ("casino_bets", "Gambler", "Place {target} bets at the casino", "casino"),
+        11 => ("weekly_kills", "Weekly Bounty", "Kill {target} monsters this week", "combat"),
+        12 => ("weekly_gather", "Stockpile", "Gather resources {target} times this week", "gathering"),
+        13 => ("weekly_explore", "Cartographer", "Spend {target} turns exploring this week", "exploration"),
+        14 => ("weekly_craft", "Quality Crafter", "Craft {target} rare+ items this week", "crafting"),
+        _ => ("", "", "", ""),
+    }
+}
+
+#[total]
+pub fn key(kind: u32) -> &'static str { labels(kind).0 }
+
+#[total]
+pub fn title(kind: u32) -> &'static str { labels(kind).1 }
+
+#[total]
+pub fn description(kind: u32) -> &'static str { labels(kind).2 }
+
+#[total]
+pub fn category(kind: u32) -> &'static str { labels(kind).3 }
+
+/// Each bracket stores (target, inclusive minimum, inclusive maximum).
+#[total]
+pub fn terms(kind: u32, band: u32) -> (u32, u32, u32) {
+    let (low, mid, high) = match kind {
+        0 => ((15, 3, 5), (30, 4, 6), (60, 6, 8)),
+        1 => ((2, 5, 8), (4, 7, 10), (8, 9, 12)),
+        2 => ((200, 3, 5), (500, 4, 6), (1000, 6, 8)),
+        3 => ((2, 4, 6), (4, 5, 8), (8, 7, 10)),
+        4 => ((2, 3, 4), (3, 4, 5), (5, 5, 6)),
+        5 => ((15, 3, 5), (30, 4, 6), (60, 6, 8)),
+        6 => ((8, 3, 5), (15, 4, 6), (25, 6, 8)),
+        7 => ((2, 5, 7), (3, 6, 8), (5, 8, 10)),
+        8 => ((300, 4, 6), (800, 5, 7), (2000, 6, 8)),
+        9 => ((100, 3, 5), (500, 4, 6), (2000, 6, 8)),
+        10 => ((5, 3, 4), (12, 4, 5), (25, 5, 6)),
+        11 => ((75, 15, 20), (200, 18, 25), (500, 22, 30)),
+        12 => ((75, 15, 20), (200, 18, 25), (400, 22, 30)),
+        13 => ((1000, 15, 20), (3000, 18, 25), (8000, 22, 30)),
+        14 => ((2, 15, 20), (5, 18, 25), (10, 22, 30)),
+        _ => return (0, 0, 0),
+    };
+    match band {
+        0 => low,
+        1 => mid,
+        2 => high,
+        _ => (0, 0, 0),
+    }
+}
