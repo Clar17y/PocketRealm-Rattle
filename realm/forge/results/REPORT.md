@@ -81,3 +81,9 @@ Builds used the existing cache and could overlap other compilation. Separate aut
 Each run used eight measured processes on Linux CPUs 14 and 15. Each process began with twenty prepared named miners. Four warmups left sixteen sampled cycles per process. An untimed restart reopened the final character and refused the old upgrade and equip forms. The process elapsed time includes checks between the requests. Server peak uses the process's own high-water mark.
 
 The local upgrade took a median of 3.2742 and 3.5014 ms. The quote took 0.3706 and 0.3613 ms. This measures the miner's loopback requests and local file writes. It supplies no comparison against a deployed online API.
+
+## Checking the release after review
+
+The original kit can leave the inventory counts and become an individually numbered piece. Review identified the same copy in both sections. In the measured game, a four-pair test showed **4, 4, 4 and 0** pairs after zero, one and two successful upgrades and then a failed upgrade. The save held **4, 3, 2 and 0** respectively. Each success had already consumed its sacrifice. The correction removes the transformed pair from the grouped counts and leaves its numbered entry. It does not change the save or the Forge transaction.
+
+The [release record](release.json) identifies the three changed source files and the rebuilt program. The [four-page inventory check](inventory.py) now reads 4, 3, 2 and 0. All 166 application tests passed. The 6 affected campaign comparisons matched their earlier recordings byte for byte. The rebuild took 618.59 seconds and reached 5,604,836 KiB. The saved timings and full verification above belong to the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/3af86b2469210ab7df11d3a756eb837d830586c6). The repeated checks used the rebuilt program. No new timing claim is made for the display change.
