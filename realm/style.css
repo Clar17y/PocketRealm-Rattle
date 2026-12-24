@@ -328,6 +328,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .bonuses span {display:inline-block; color:#cce3a7}
 .rolls {display:block; margin-top:4px; color:#ffe3a1; font-size:.88rem; line-height:1.5; overflow-wrap:anywhere}
 .notice .drop {align-items:flex-start; margin-top:12px; overflow-wrap:anywhere}
+.notice .drop a {display:inline-block; max-width:100%}
 .equipment .notice {margin-top:14px}
 .pieces {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px}
 .piece {padding:16px; border-radius:10px; border:1px solid var(--edge); background:linear-gradient(120deg,#27231d,var(--panel))}
