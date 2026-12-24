@@ -11,8 +11,7 @@ const {values, positionals} = parseArgs({allowPositionals:true, options:{
 }});
 assert.equal(positionals.length + Number(!!values['reference-only']), 1,
   'Specify exactly one of --reference-only or BINARY');
-const {step, definitions, prefixes, dates, claimBeforeReset, concurrentProgress} = await fixture(values.game);
-const signals = definitions.map(d => definitions.findIndex(other => other.progressType === d.progressType));
+const {step, definitions, signals, prefixes, dates, claimBeforeReset, concurrentProgress} = await fixture(values.game);
 assert.deepEqual(signals, [0,1,2,3,4,5,6,7,8,9,10,0,5,2,14]);
 assert.equal(new Set(prefixes).size, 10);
 const input = [], expected = [], random = [], errors = {};

@@ -298,5 +298,6 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       service.incrementQuestProgress(playerId, definitions[signal].progressType, amount))));
     return board(s);
   }
-  return {definitions, prefixes, dates, step, claimBeforeReset, concurrentProgress};
+  const signals = definitions.map(d => definitions.findIndex(other => other.progressType === d.progressType));
+  return {definitions, signals, prefixes, dates, step, claimBeforeReset, concurrentProgress};
 }

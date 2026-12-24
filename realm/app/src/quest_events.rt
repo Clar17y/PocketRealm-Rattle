@@ -28,7 +28,8 @@ pub fn any_sighting(g: &Game) -> bool {
         || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
 }
 
-pub fn access(g: &Game) -> quests::Access {
+pub fn has_prefix_access(g: &Game) -> bool {
+    if g.quest_prefix { return true; }
     // combat/startRouteService records even a direct defeat. Ambushes
     // only record victories, though the local seen mask covers both.
     // The journal retains just the last direct report on each map.
@@ -38,13 +39,16 @@ pub fn access(g: &Game) -> quests::Access {
         h.last.prefix != 0 || h.entries.iter().any(prefixed_kill)
             || (direct_only && h.last.at != 0 && h.entries.iter().any(|e| e.seen & !1 != 0))
     });
-    let other = g.world.as_ref().is_some_and(|w| {
+    forest || g.world.as_ref().is_some_and(|w| {
         w.hunt.as_ref().is_some_and(|b| b.input.prefix != 0) || w.entries.iter().any(prefixed_kill)
-    });
+    })
+}
+
+pub fn access(g: &Game) -> quests::Access {
     quests::Access {
         level: field::level(g.field.character_xp),
         zones: world::position(g).known.count_ones(),
-        prefixed: g.quest_prefix || forest || other,
+        prefixed: has_prefix_access(g),
         pvp: false,
         casino: false,
     }
@@ -204,9 +208,19 @@ mod tests {
         let mut ready = step(&forest(), Action::Template(Edit::New("Idle".to_string(), rotations::plain(7)))).0;
         ready.field.seed = 1200;
         ready.hero.hp = 1;
+        let ready = step(&ready, Action::QuestOpen).0;
         let (lost, events) = step(&ready, Action::Fight(0));
         assert_eq!(lost.hunt.as_ref().unwrap().last.prefix, 1);
-        assert!(events.is_empty() && access(&lost).prefixed);
+        assert!(events.is_empty() && access(&lost).prefixed && lost.quest_prefix);
+        let mut older = Game::decode(&lost.encode(), NOW).unwrap();
+        // Model an intervening expedition and a different latest direct
+        // report. The merged sightings no longer explain this unlock alone.
+        older.hunt.as_mut().unwrap().last.prefix = 0;
+        older.journey = Some(crate::origin::discoveries(NOW));
+        older.journey.as_mut().unwrap().last.at = NOW;
+        assert!(access(&older).prefixed);
+        older.quest_prefix = false;
+        assert!(!access(&older).prefixed);
     }
 
     #[test]
