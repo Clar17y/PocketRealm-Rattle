@@ -65,3 +65,11 @@ Builds used the existing compiler and action cache and could overlap other compi
 Each run used eight Linux processes on CPUs 14 and 15. In each process two of the three players changed their characters. They made 21 searches, requests and acceptances and removed twenty friendships. One friendship remained across restart. Four warmups left sixteen timed cycles per process. The last acceptance and recovery checks were outside the samples. Process elapsed time includes checks between requests. Server peak uses the process high-water mark.
 
 The median acceptance took 3.2548 ms and 3.2302 ms. Reading the list took 0.2964 ms and 0.2924 ms. These are local requests against a small roster with serialized file replacement. The result does not predict throughput for an online service or a busy world.
+
+## Checking the merged release
+
+The measured game predates one repair in the Token shop release. After a protected Forge failure, that [corrected receipt](../../tokens/results/REPORT.md#checking-the-release-after-review) opens the exact copy the player selected. Merging it changed one program input here, `realm/app/src/forge_page.rt`. We built the merged game in a separate directory and kept the measured program and its timings as they were.
+
+The rebuild took 409.91 seconds and reached 6,212,532 KiB. It reused 489 results from the existing cache. All 196 application tests passed, and the program matched its verification output with no outstanding axiom file. The packaged game then repeated all 39 campaign comparisons, including the three private clients. Each output matched its recorded file byte for byte. The [receipt cases](../../tokens/results/protected.py) opened the exact copy, and the [inventory check](../../forge/results/inventory.py) still showed 4, 3, 2 and 0 pairs.
+
+The [release record](release.json) lists the changed file, the rebuilt program and every digest. We did not repeat the full verification or the timings. Those sections describe the program at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/642e3ed4ab93b85f2614d73d151ff648b07e7a2b).

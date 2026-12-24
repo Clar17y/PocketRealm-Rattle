@@ -1,0 +1,139 @@
+{
+  "binary_sha256": "1716367bc222db6bb36e2f6d946eaac6a4b4c1c30549fb5abaadcaa1cde0c703",
+  "measured_revision": "642e3ed4ab93b85f2614d73d151ff648b07e7a2b",
+  "measured_binary_sha256": "e66c518544a88aa9681b6225dc4e2d37926aa9414801c1c3b03e875ee9809820",
+  "release_revision": "f6aa208384ab7ae61bbda25ad50fd81373fdf564",
+  "changed_source_sha256": {
+    "realm/app/src/forge_page.rt": "e67412c4a2100b439fc9dbd8ce17f70a29dc08fb69451db06fb98f5869e961b1"
+  },
+  "app_tests": 196,
+  "wall_s": 409.91,
+  "peak_kib": 6212532,
+  "replay_sha256": {
+    "lifecycle": "a91f3545cf179a3f3394f6de147db89913951b584cbc6ca4833df3a94d36d7a2",
+    "compare": "b00c596425743df6dd21ffa0e33707ae6e217558c60b9816f57ba425146995ef",
+    "field_compare": "2cc1798e1af5c85f509f5313aeeb4ccaee4e9957fcf3349a1cbeda148161ab54",
+    "upgrade": "43daca161c545d66bd7588e6201d95e0fea83f74955877845682d2322dbafc49",
+    "work_compare": "3ef484fd535893092444c4ae48367597fd17bef183bcddebadbb0df29d68b91e",
+    "work_restart": "9963efe834f77d1c90633f7da5de49e29e863d3d44212fe1cea3afd138829010",
+    "hunt_compare": "55b63632758c93afe9aa9c8e56ac9bea1cffbb8a685b058c35ecc6bfcd2ef6b3",
+    "hunt_restart": "94b00175c5a03d279c9602863c12ad3db2e3be94a7beb45b73467a8deb969b08",
+    "journey_compare": "6be56e375c11d1087e88cd74f2bd85b9a5effbcef2fd20a2271ecb8cd5ba5fc1",
+    "journey_restart": "f9424cfbdbec42f6e0d1f1aec9f44f9774f18d47bb2445b900cf214c00eb7b48",
+    "site_compare": "97d8cac0d51de44a48005de37808baa6aa2d7d5599010913518b83df18d3a5e6",
+    "site_restart": "dd00fd6eeec346add787f430dea79ebff5418bdee6c8558fd71550a1a65bcc75",
+    "gear_compare": "70f6f8c0d5835dfa0b072a1cec8a8bcf2b42bc05e3d2674f674a1bdd20179561",
+    "gear_restart": "2ae1d807d08c033be075fd5719e71eab3b50b49ec5c0b6d15c010fdd684464e5",
+    "pack_compare": "bc19f440dd9070389af1bb5d722a52a68426b0737c0ead6bcff9fe89a76e0a2b",
+    "pack_restart": "ef5a4f835bd6bfcbc79703d92a7be88414ececebe1da290cdf71a2510f4ee7ba",
+    "world_compare": "e5e131fd689cc92519fe073a9278f37c1ba681519b862b2e257ac06a6b62f89a",
+    "world_restart": "6c5880262bf4dd72773d7267fd68f840ac263560bdc5db2f540b21847e3bdd5c",
+    "vault_world": "a316ff7f529888b1938201ad19a0c52fa32e134099cd1f36240b5ff18acbc008",
+    "vault_restart": "77ca668d3312aac917a4871a09bdcf12dfcf101434fcd6c0e9edc3992bb784c3",
+    "build_compare": "18fc4caf32a6a6f0e2e46a719f940b07d3793e9a0e63f59da27bb69fbd35b6df",
+    "build_restart": "0fa66d68ea2fff97924515d3f3660b843f7688fe7ac3282052b21acb73a83a41",
+    "outfit_compare": "5d900be0d15263d02acaed0b6483ad2702c65db5b9ef0a622564c7c5741108dd",
+    "outfit_restart": "b8ebba55500b07370d6ed302bb4dab65a2f6c50685cd0783b825f6843974ad2b",
+    "kessa_compare": "ec638731fd3b9577061cee930839aab3c539304ae991c89ffa7a3bf9148992c1",
+    "styles_restart": "e91b0f2eca9867b9e750d9458da077cddbf8763c98b8c25c850c62cf455f89d5",
+    "arrival_restart": "a943d38efff28f3753550fca140abe0631031e28ab13cea0158f3d36330a12e5",
+    "talents_restart": "da0b7921de9a07822a748d9eb4da440450d03a21e494bd2f1b5e24e8741ca0b3",
+    "rotations_restart": "33cb400d4b4952b3e22f7ba66d07598c2f17960b00cb1d060b9899252f12cea6",
+    "tactics_restart": "eb1a31526e781e8ce97788246f2f7172e6c2558967a400084074446baad3f419",
+    "artisan_restart": "5aa146eaedcf932cbcf611238634be5866b7f55aed8e4aac1e5cf4fe090cdf68",
+    "smith_restart": "fa4a50fee488ef78059b71c64543f9835b02626390dbf922699e75d05d43d16c",
+    "patrol_restart": "7441f75be191c6deb948557fe54fcc4782abdb215e4b9a0dc77a47370e495ed6",
+    "patrol_varied": "94a7e251397a72f708c764774e1808df13a3f62d5eea8c751f4ca62a91aa7631",
+    "forge_restart": "9c9d1d9b916cefe342f97b1ec81800969805bffbcc2d1bed4ca9f6a3cd58f7c4",
+    "quest_restart": "6bb59a3dccec4781e383502e68b95c86ea7d8f9013ceee0c655946a20f121333",
+    "token_restart": "86dcab38466df4bbdebce12563821b41559b4ec1de347e69d3a5ae7b4135321a",
+    "arrival_compare": "f5dc8eda41b9cb60c0ab8a63e541edae72cbe14b00c5b7a080ccedf37251caf0",
+    "friend_restart": "2e0eb64d3e8801ff6381d8bccbd15febacf57d44786729a70d1f351ff288f85c"
+  },
+  "inventories": [
+    {
+      "grouped": [
+        [
+          "4",
+          "Common"
+        ]
+      ],
+      "items": [],
+      "displayed": 4
+    },
+    {
+      "grouped": [
+        [
+          "2",
+          "Common"
+        ]
+      ],
+      "items": [
+        [
+          "Uncommon",
+          "41"
+        ]
+      ],
+      "displayed": 3
+    },
+    {
+      "grouped": [],
+      "items": [
+        [
+          "Uncommon",
+          "1"
+        ],
+        [
+          "Uncommon",
+          "41"
+        ]
+      ],
+      "displayed": 2
+    },
+    {
+      "grouped": [],
+      "items": [],
+      "displayed": 0
+    }
+  ],
+  "protected_after": [
+    {
+      "target": 21,
+      "sacrifice": 6,
+      "link": "/forge/21",
+      "equipment": [
+        1
+      ],
+      "save_sha256": "9f1e6aa0280abe4b66b7c6ac0fe52774acd1a3c7c16ab7cc807a9d7ed8ab8775"
+    },
+    {
+      "target": 1,
+      "sacrifice": 6,
+      "link": "/forge/1",
+      "equipment": [
+        1
+      ],
+      "save_sha256": "9f1e6aa0280abe4b66b7c6ac0fe52774acd1a3c7c16ab7cc807a9d7ed8ab8775"
+    },
+    {
+      "target": 21,
+      "sacrifice": 1,
+      "link": "/forge/21",
+      "equipment": [
+        21,
+        6
+      ],
+      "save_sha256": "cab56e4a6ac672319f4c3bb1a8542aa57c326c1a43cb9a7a241c9a6225d0af63"
+    },
+    {
+      "target": 1,
+      "sacrifice": 21,
+      "link": "/forge/1",
+      "equipment": [
+        1,
+        6
+      ],
+      "save_sha256": "d58ae57847815c43b900ebe7330c63a47a5f971fb92d4a07a3739ed735cc50b0"
+    }
+  ]
+}
