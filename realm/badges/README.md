@@ -27,7 +27,10 @@ At this release, attribute points and legendary family equipment appear as pendi
 
 Known kills, levels and exploration progress can contribute at the next relevant action. The game has no earlier count of gathers, crafts, rare or epic crafts, Forge upgrades, knockouts or turns spent. Those start at zero when you activate tracking.
 
-Two kinds of goal wait for a change, not only a total. The game checks fully explored zones when an expedition completes one, and character levels when yours rises. **If every wild zone was already complete when you started tracking, Thorough, Surveyor and World Walker stay locked.** A character who was already level 100 cannot unlock Rising Star, Veteran or Legend. The help on the Achievements page does not say this yet.
+Two kinds of goal wait for a change, not only a total. The help on the Achievements page does not say this yet.
+
+- **Explored zones.** Thorough, Surveyor and World Walker are checked when an expedition completes a zone. If every wild zone was already complete when you started tracking, they stay locked.
+- **Character levels.** Rising Star, Veteran and Legend are checked when a direct hunt win, gathering or crafting raises your level. A level gained on an expedition, while travelling or inside a site has to wait for a later one of those. If you were already level 100, or reach it any other way, the ones still locked stay locked.
 
 An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.
 
@@ -50,3 +53,5 @@ bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
 python3 -B realm/badges/results/check.py --timings ordered/realm/badges
 ```
+
+To repeat the [private-group check](results/group.py), pass it the path of a built game and its `assets` folder.

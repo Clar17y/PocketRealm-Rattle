@@ -66,11 +66,14 @@ def run(binary, assets):
             party.records(save, party.world())
             require(offers(a) == offers(b) == 1, "tracking starts off")
             for step in g.steps:
-                if step.before.view:
-                    tracked(a, step.before, data)
                 fields = a.fields(step.before.rev, **step.fields)
                 with party.guard(save):
+                    if step.before.view:
+                        tracked(a, step.before, data)
+                    # The other session at this address, with this token, then with only the wrong name.
+                    party.expect(party.frame(server.port, a.base+step.path, fields, cookie=b.cookie), 403)
                     party.expect(b.request(step.path, fields), 403)
+                    party.expect(b.request(step.path, dict(fields, csrf=b.csrf)), 400, "WRONG_CHARACTER")
                 with party.guard(save, own, step.after.raw):
                     reply = a.request(step.path, fields)
                 a.rev = step.after.rev
