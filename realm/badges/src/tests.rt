@@ -176,7 +176,7 @@ fn local_save_accepts_only_earned_entries_and_delivered_turns() {
     for id in 0..COUNT {
         let mut b = EMPTY;
         let d = definition(id).unwrap();
-        let supported = matches!(d.metric, 0..=14 | 17 | 36..=54) || id == 153 || id == 154;
+        let supported = matches!(d.metric, 0..=14 | 17..=19 | 36..=54) || id == 153 || id == 154;
         b.at[id as usize] = NOW;
         assert_eq!(valid(&b, &values, NOW, NOW), supported, "id {id}");
         b.claimed[id as usize] = true;
