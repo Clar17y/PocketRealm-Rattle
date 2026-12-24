@@ -2880,6 +2880,7 @@ pub fn error(code: &str) -> String {
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
         "WRONG_CHARACTER" => r#"This form belongs to another character. <a href="/characters">Choose a character</a> and try again."#,
+        "SAVE_UNCONFIRMED" => r#"The change may have been saved. <a href="/characters">Reopen your character</a> and check before trying again."#,
         "CHARACTER_UNAVAILABLE" => r#"This character could not be opened. <a href="/characters">Return to Characters</a>."#,
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,
         "TUTORIAL_COMPLETE" => "The guide is no longer active. You can keep playing on your own.",
@@ -2979,7 +2980,7 @@ mod tests {
         assert!(list.contains("&lt;&amp;&quot;") && !list.contains("<&"));
         let old = render(&legacy(), "/", NOW, None).unwrap();
         assert!(old.contains(r#"href="/characters">Characters</a>"#) && !old.contains("/play/tutorial"));
-        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "INVALID_STEP", "TUTORIAL_COMPLETE"] {
+        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "SAVE_UNCONFIRMED", "INVALID_STEP", "TUTORIAL_COMPLETE"] {
             assert!(!super::error(code).contains("Check your current state"));
         }
         assert!(super::error("<bad>").contains("&lt;bad&gt;"));
