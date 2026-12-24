@@ -46,7 +46,7 @@ The first rule build needed termination measures for adding skill levels and cou
 
 The final game build took 417.84 seconds and reached 7,050,624 KiB. All 685 tests across 50 targets passed, including 236 application tests. The 2,711,232-byte binary matched its verification output with no outstanding axiom file. The [manifest](build.json) binds 824 inputs and the records of the [rankings](rank_replay.json), [private game](rank_restart.json) and [earlier path](arrival_compare.json) checks.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 43 parts and ran up to 4 at once. They finished in 1,870.00 seconds. Added together, the parts ran for 5,555.13 seconds. The largest process reached 1,576,528 KiB. Together they rejected all 361 deliberate faults across the native game and completed the historical replays with the same executable.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 43 parts and ran up to 3 at once. They finished in 1,870.00 seconds. Added together, the parts ran for 5,555.13 seconds. The largest process reached 1,576,528 KiB. Together they rejected all 361 deliberate faults across the native game and completed the historical replays with the same executable.
 
 Builds used the existing compiler and cache. Time spent on investigation, independent test fixtures, review and repairs is outside the measured build.
 
