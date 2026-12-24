@@ -1,0 +1,382 @@
+//! Project one accepted game action. Only the receipt selects a report:
+//! unrelated actions leave old combat, expedition and room logs in place.
+use crate::state::{Action, Game, Outcome, Receipt};
+use crate::{direct, hunt, world};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub signal: u32,
+    pub amount: u32,
+    pub prefix: u32,
+}
+
+const KILL: u32 = 0;
+const PREFIX: u32 = 1;
+const EXPLORE: u32 = 2;
+const CACHE: u32 = 3;
+const TRAVEL: u32 = 4;
+const GATHER: u32 = 5;
+const CRAFT: u32 = 6;
+const RARE: u32 = 14;
+
+fn prefixed_kill(entry: &hunt::Entry) -> bool {
+    entry.kills[1..].iter().any(|&n| n != 0)
+}
+
+pub fn any_sighting(g: &Game) -> bool {
+    g.hunt.as_ref().is_some_and(|h| h.entries.iter().any(|e| e.seen & !1 != 0))
+        || g.world.as_ref().is_some_and(|w| w.entries.iter().any(|e| e.seen & !1 != 0))
+}
+
+pub fn has_prefix_access(g: &Game) -> bool {
+    if g.quest_prefix { return true; }
+    // combat/startRouteService records even a direct defeat. Ambushes
+    // only record victories, though the local seen mask covers both.
+    // The journal retains just the last direct report on each map.
+    // Before any expeditions, all Forest sightings were direct.
+    let direct_only = g.world.is_none() && !g.journey.as_ref().is_some_and(|j| j.last.at != 0);
+    let forest = g.hunt.as_ref().is_some_and(|h| {
+        h.last.prefix != 0 || h.entries.iter().any(prefixed_kill)
+            || (direct_only && h.last.at != 0 && h.entries.iter().any(|e| e.seen & !1 != 0))
+    });
+    forest || g.world.as_ref().is_some_and(|w| {
+        w.hunt.as_ref().is_some_and(|b| b.input.prefix != 0) || w.entries.iter().any(prefixed_kill)
+    })
+}
+
+pub fn access(g: &Game) -> quests::Access {
+    quests::Access {
+        level: field::level(g.field.character_xp),
+        zones: world::position(g).known.count_ones(),
+        prefixed: has_prefix_access(g),
+        pvp: false,
+        casino: false,
+    }
+}
+
+fn award(out: &mut Vec<Event>, signal: u32, amount: u32) {
+    if amount != 0 { out.push(Event { signal, amount, prefix:0 }); }
+}
+
+fn victory(out: &mut Vec<Event>, prefix: u32) -> Outcome<()> {
+    if prefix > 10 { return Err("INVALID_STATE"); }
+    award(out, KILL, 1);
+    if prefix != 0 { out.push(Event { signal:PREFIX, amount:1, prefix }); }
+    Ok(())
+}
+
+// The room plan already excludes decayed and previously defeated slots.
+// On a clear every remaining slot died, including elites and mini-bosses.
+// The service groups matching prefixes in first appearance order.
+fn room(out: &mut Vec<Event>, party: &[dens::Slot], cleared: u32) -> Outcome<()> {
+    if cleared == 0 { return Ok(()); }
+    if cleared != 1 || party.is_empty() || party.len() > 5 { return Err("INVALID_STATE"); }
+    award(out, KILL, party.len() as u32);
+    for slot in party {
+        let prefix = slot.prefix;
+        if prefix == 0 { continue; }
+        if prefix > 10 { return Err("INVALID_STATE"); }
+        if let Some(row) = out.iter_mut().find(|e| e.prefix == prefix) {
+            row.amount += 1;
+        } else {
+            out.push(Event { signal:PREFIX, amount:1, prefix });
+        }
+    }
+    Ok(())
+}
+
+fn trip(out: &mut Vec<Event>, report: &world::Trip, travel: bool) -> Outcome<()> {
+    let mut caches = 0;
+    for event in &report.events {
+        match *event {
+            world::Event::Combat(_, _, prefix, _, 1, _, _) => victory(out, prefix)?,
+            // A knockout can respawn at the intended destination. Neither
+            // it nor a flee reached the service's zone_travel call.
+            world::Event::Combat(..) if travel => return Ok(()),
+            world::Event::Cache(..) => caches += 1,
+            _ => {}
+        }
+    }
+    if travel {
+        award(out, TRAVEL, 1);
+    } else {
+        award(out, EXPLORE, report.spent);
+        award(out, CACHE, caches);
+    }
+    Ok(())
+}
+
+pub fn collect(before: &Game, after: &Game, receipt: &Receipt) -> Outcome<Vec<Event>> {
+    let mut out = Vec::new();
+    if before.version == after.version { return Ok(out); }
+    match receipt {
+        Receipt::Encounter => {
+            let log = &after.hunt.as_ref().ok_or("INVALID_STATE")?.last;
+            if direct::validated_win(log, after.direct.forest.as_ref())? {
+                victory(&mut out, log.prefix)?;
+            }
+        }
+        Receipt::WorldHunt => {
+            let log = after.world.as_ref().and_then(|w| w.hunt.as_ref()).ok_or("INVALID_STATE")?;
+            if direct::validated_win(&log.input, after.direct.world.as_ref())? {
+                victory(&mut out, log.input.prefix)?;
+            }
+        }
+        Receipt::Room => {
+            let log = after.room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
+            room(&mut out, &log.party, log.battle()?.cleared)?;
+        }
+        Receipt::WorldRoom => {
+            let log = &after.ruins.as_ref().ok_or("INVALID_STATE")?.last;
+            room(&mut out, &log.party, log.battle()?.cleared)?;
+        }
+        Receipt::Explored => {
+            let report = &after.journey.as_ref().ok_or("INVALID_STATE")?.last;
+            let mut caches = 0;
+            for event in &report.events {
+                // Forest ambushes record [mob, prefix, elite, result, rounds, hp].
+                match event.kind {
+                    1 if event.data[3] == 1 => victory(&mut out, event.data[1])?,
+                    4 => caches += 1,
+                    _ => {}
+                }
+            }
+            award(&mut out, EXPLORE, report.spent);
+            award(&mut out, CACHE, caches);
+        }
+        Receipt::Travel(_) => award(&mut out, TRAVEL, 1),
+        Receipt::WorldJourney | Receipt::WorldTravel => {
+            let w = after.world.as_ref().ok_or("INVALID_STATE")?;
+            let travel = matches!(receipt, Receipt::WorldTravel);
+            let report = if travel { &w.trip } else { &w.journey };
+            trip(&mut out, report.as_ref().ok_or("INVALID_STATE")?, travel)?;
+        }
+        Receipt::Gather(_, change) => award(&mut out, GATHER, change.actions),
+        Receipt::WorldHarvest(_, change, _, _) => award(&mut out, GATHER, change.actions),
+        Receipt::Workshop(Action::Craft(_, quantity), _) | Receipt::Produced(_, quantity, ..) => {
+            award(&mut out, CRAFT, *quantity);
+            // Production appends one rack item per equipment roll. Stack
+            // orders change balances only. Ignore existing gear and serials.
+            let made = after.rack.items.get(before.rack.items.len()..).ok_or("INVALID_STATE")?;
+            if !made.is_empty() && made.len() != *quantity as usize { return Err("INVALID_STATE"); }
+            let rare = made.iter().filter(|item| (3..=5).contains(&item.rarity)).count();
+            award(&mut out, RARE, rare as u32);
+        }
+        _ => {}
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playbook::Edit;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn event(signal: u32, amount: u32) -> Event { Event { signal, amount, prefix:0 } }
+
+    fn step(g: &Game, action: Action) -> (Game, Vec<Event>) {
+        let (next, receipt) = g.change(g.version, action, NOW).unwrap();
+        let events = collect(g, &next, &receipt).unwrap();
+        assert!(collect(&next, &next, &receipt).unwrap().is_empty());
+        (next, events)
+    }
+
+    fn forest() -> Game {
+        let old = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        let (g, events) = step(&old, Action::Travel(1));
+        assert_eq!(events, vec![event(4,1)]);
+        g
+    }
+
+    #[test]
+    fn access_distinguishes_direct_encounters_from_ambush_sightings_and_sites() {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        assert_eq!(access(&g), quests::Access { level:1, zones:2, prefixed:false, pvp:false, casino:false });
+        let j = g.journey.as_mut().unwrap();
+        j.sites[0].site.slots[0].prefix = 7;
+        j.last.at = NOW;
+        g.hunt.as_mut().unwrap().entries[0].seen = 1 << 7;
+        assert!(!access(&g).prefixed);
+        g.hunt.as_mut().unwrap().entries[0].kills[7] = 1;
+        g.field.character_xp = progression::threshold(10);
+        g.journey.as_mut().unwrap().exits = 1;
+        assert_eq!(access(&g), quests::Access { level:10, zones:3, prefixed:true, pvp:false, casino:false });
+
+        // A non-attacking template can encounter a prefix without a kill.
+        let mut ready = step(&forest(), Action::Template(Edit::New("Idle".to_string(), rotations::plain(7)))).0;
+        ready.field.seed = 1200;
+        ready.hero.hp = 1;
+        let ready = step(&ready, Action::QuestOpen).0;
+        let (lost, events) = step(&ready, Action::Fight(0));
+        assert_eq!(lost.hunt.as_ref().unwrap().last.prefix, 1);
+        assert!(events.is_empty() && access(&lost).prefixed && lost.quest_prefix);
+        let mut older = Game::decode(&lost.encode(), NOW).unwrap();
+        // Model an intervening expedition and a different latest direct
+        // report. The merged sightings no longer explain this unlock alone.
+        older.hunt.as_mut().unwrap().last.prefix = 0;
+        older.journey = Some(crate::origin::discoveries(NOW));
+        older.journey.as_mut().unwrap().last.at = NOW;
+        assert!(access(&older).prefixed);
+        older.quest_prefix = false;
+        assert!(!access(&older).prefixed);
+    }
+
+    #[test]
+    fn direct_wins_use_the_new_report_only() {
+        let mut g = forest();
+        g.hunt = Some(hunt::Hunt::new(NOW));
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        g.hero.melee = 100;
+        g.field.seed = 1200;
+        let (mut won, events) = step(&g, Action::Fight(0));
+        assert_eq!(events, vec![event(0,1), Event { signal:1, amount:1, prefix:1 }]);
+        won.field.seed = 0;
+        let (again, events) = step(&won, Action::Fight(0));
+        assert_eq!(events, vec![event(0,1)]);
+        let (town, events) = step(&again, Action::Travel(0));
+        assert_eq!(events, vec![event(4,1)]);
+        assert!(step(&town, Action::Train(0,0,0)).1.is_empty());
+        assert!(access(&town).prefixed);
+    }
+
+    #[test]
+    fn interrupted_exploration_credits_only_paid_turns_and_resolved_events() {
+        let mut g = step(&forest(), Action::Template(Edit::New("Idle".to_string(), rotations::plain(7)))).0;
+        g.field.seed = 70;
+        g.hero.hp = 1;
+        let (mut next, events) = step(&g, Action::Explore(100,1));
+        assert_eq!(g.hero.turns - next.hero.turns, 56);
+        assert_eq!(events, vec![event(2,56)]);
+
+        // Model earlier successes before that same interruption.
+        let report = &mut next.journey.as_mut().unwrap().last;
+        report.events.insert(0, crate::journey::Event { turn:2, kind:4, data:[0;6] });
+        report.events.insert(0, crate::journey::Event { turn:1, kind:1, data:[0,10,1,1,4,1] });
+        assert_eq!(collect(&g, &next, &Receipt::Explored).unwrap(), vec![
+            event(0,1), Event { signal:1, amount:1, prefix:10 }, event(2,56), event(3,1),
+        ]);
+    }
+
+    #[test]
+    fn world_abort_keeps_earlier_wins_but_never_credits_arrival() {
+        let mut g = Game::create(NOW, "Fern").unwrap();
+        assert!(g.change(g.version, Action::Travel(2), NOW).is_err());
+        g = step(&g, Action::Template(Edit::New("Idle".to_string(), rotations::plain(7)))).0;
+        g.field.seed = 0;
+        g = step(&g, Action::Explore(100,1)).0;
+        let j = g.journey.as_mut().unwrap();
+        j.progress = 12_100;
+        j.exits = 1;
+        j.last.before = 12_000;
+        j.last.prior_exits = 1;
+        j.last.tier = 2;
+        g.hero.hp = 1;
+        g.field.seed = 42;
+        let (mut stopped, events) = step(&g, Action::Travel(2));
+        assert!(events.is_empty());
+        let report = stopped.world.as_mut().unwrap().trip.as_mut().unwrap();
+        report.end = report.to;
+        report.events.insert(0, world::Event::Combat(1,0,2,1,1,3,1));
+        assert_eq!(collect(&g, &stopped, &Receipt::WorldTravel).unwrap(),
+            vec![event(0,1), Event { signal:1, amount:1, prefix:2 }]);
+
+        g.field.seed = 5;
+        let (mut arrived, events) = step(&g, Action::Travel(2));
+        assert_eq!(events, vec![event(4,1)]);
+        arrived.field.seed = 63;
+        arrived.shop.as_mut().unwrap().stock[3] = 1;
+        let (mut end, events) = step(&arrived, Action::Explore(100,1));
+        assert_eq!(events, vec![event(2,89)]);
+        let report = end.world.as_mut().unwrap().journey.as_mut().unwrap();
+        report.events.insert(0, world::Event::Cache(1,1));
+        assert_eq!(collect(&arrived, &end, &Receipt::WorldJourney).unwrap(), vec![event(2,89),event(3,1)]);
+    }
+
+    #[test]
+    fn world_actions_use_their_own_reports_and_surviving_room_slots() {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        g.journey.as_mut().unwrap().exits = 1;
+        g.field.seed = 5;
+        let (mut away, _) = step(&g, Action::Travel(2));
+        away.hero.melee = 100;
+        away.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        away.field.seed = 1200;
+        let (won, events) = step(&away, Action::Fight(11));
+        assert_eq!(events, vec![event(0,1), Event { signal:1, amount:1, prefix:1 }]);
+        assert!(access(&won).prefixed);
+
+        away.field.skills[0].xp = progression::threshold(6);
+        let w = away.world.as_mut().unwrap();
+        w.next_id = 5;
+        w.spots.push(world::Spot { id:3, resource:3, at:NOW, node:field::Node { remaining:100, decayed:0 } });
+        w.sites.push(world::Found {
+            id:4, zone:2, family:3, size:0, at:NOW,
+            status:sitegate::Status { killed:1, decayed:0, automatic:0 },
+            slots:vec![
+                dens::Slot { mob:11, role:0, prefix:8, room:1 },
+                dens::Slot { mob:11, role:0, prefix:0, room:1 },
+            ],
+        });
+        assert_eq!(step(&away, Action::WorldGather(3,300)).1, vec![event(5,10)]);
+        let (cleared, events) = step(&away, Action::WorldRoom(4));
+        assert_eq!(cleared.ruins.as_ref().unwrap().last.party.len(), 1);
+        assert_eq!(events, vec![event(0,1)]);
+    }
+
+    #[test]
+    fn room_requires_a_clear_and_groups_fresh_slots_across_roles() {
+        let party = [
+            dens::Slot { mob:15, role:0, prefix:7, room:3 },
+            dens::Slot { mob:16, role:1, prefix:0, room:3 },
+            dens::Slot { mob:16, role:1, prefix:2, room:3 },
+            dens::Slot { mob:17, role:2, prefix:7, room:3 },
+        ];
+        let mut out = Vec::new();
+        room(&mut out, &party, 0).unwrap();
+        assert!(out.is_empty());
+        room(&mut out, &party, 1).unwrap();
+        assert_eq!(out, vec![event(0,4), Event { signal:1, amount:2, prefix:7 },
+            Event { signal:1, amount:1, prefix:2 }]);
+        let mut g = Game::create(NOW, "Fern").unwrap();
+        g.hero.melee = 100;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(100);
+        let (won, events) = step(&g, Action::Room(3));
+        assert_eq!(events, vec![event(0,1)]);
+        assert!(won.change(won.version, Action::Room(3), NOW).is_err());
+    }
+
+    #[test]
+    fn actions_differ_from_yield_and_workshop_sales_do_not_craft() {
+        let mut g = forest();
+        g.field.skills[0].xp = 80;
+        let (mined, events) = step(&g, Action::Gather(0,300));
+        assert_eq!(mined.field.stock[0], 11);
+        assert_eq!(events, vec![event(5,10)]);
+        let (town, events) = step(&mined, Action::Travel(0));
+        assert_eq!(town.hero.turns, mined.hero.turns);
+        assert_eq!(events, vec![event(4,1)]);
+        let (made, events) = step(&town, Action::Craft(0,3));
+        assert_eq!(events, vec![event(6,3)]);
+        assert!(step(&made, Action::SellGoods(0,1)).1.is_empty());
+    }
+
+    #[test]
+    fn rare_progress_uses_only_this_orders_equipment_rolls() {
+        let mut g = step(&Game::create(NOW, "Sage").unwrap(), Action::Travel(0)).0;
+        g.shop.as_mut().unwrap().stock[1] = 12;
+        g.field.seed = 1975;
+        assert!(g.change(g.version, Action::Craft(59,5), NOW).is_err());
+        let (mut made, events) = step(&g, Action::Craft(59,2));
+        assert_eq!((made.rack.items[1].rarity, made.rack.items[2].rarity), (3,2));
+        assert_eq!(events, vec![event(6,2),event(14,1)]);
+        made.field.seed = 0;
+        let (mut more, events) = step(&made, Action::Craft(59,2));
+        assert_eq!(events, vec![event(6,2)]);
+        let left = more.rack.items[3].id;
+        let right = more.rack.items[4].id;
+        more.field.seed = 0;
+        assert!(step(&more, Action::Forge(false,left,right)).1.is_empty());
+    }
+}

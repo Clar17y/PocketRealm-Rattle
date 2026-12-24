@@ -1,0 +1,295 @@
+#![dialect(Rust)]
+
+use super::{
+    Access, Board, DAY, END, FIRST, band, bonus, category, claim, day, description,
+    eligible, event, key, open, progress, refresh, reroll, title, validate, week,
+};
+
+const MONDAY: u64 = 946_857_600_000;
+const LOCAL: Access = Access { level: 10, zones: 1, prefixed: false, pvp: false, casino: false };
+const FULL: Access = Access { level: 26, zones: 2, prefixed: true, pvp: true, casino: true };
+
+fn snapshot(b: Board) -> [(u32, u32, u32, u32); 4] {
+    b.rows.map(|r| (r.kind, r.target, r.reward, r.prefix))
+}
+
+#[test]
+fn catalogue_and_unlocks() {
+    assert_eq!(title(1), "Hunt the {prefix}");
+    assert_eq!(description(1), "Kill {target} {prefix} monsters");
+    assert_eq!(key(14), "weekly_craft");
+    assert_eq!(category(15), "");
+    for (level, expected) in [(1, 0), (10, 0), (11, 1), (25, 1), (26, 2), (100, 2)] {
+        assert_eq!(band(level), expected);
+        for kind in 0..15 {
+            let local = Access { level, ..LOCAL };
+            let full = Access { level, ..FULL };
+            assert_eq!(eligible(kind, level, local), !matches!(kind, 1 | 4 | 7..=10));
+            assert_eq!(eligible(kind, level, full), level >= 10 || !matches!(kind, 7 | 8));
+            assert_eq!(event(kind), [0,1,2,3,4,5,6,7,8,9,10,0,5,2,14][kind as usize]);
+        }
+    }
+    assert!(!eligible(7, 9, FULL));
+    assert!(!eligible(8, 9, FULL));
+    assert!(open(0, FIRST, Access { level: 0, ..FULL }).is_err());
+    assert!(open(0, FIRST, Access { level: 101, ..FULL }).is_err());
+}
+
+// Vectors from pinned selectWithCategorySpread and randomIntInclusive.
+#[test]
+fn exact_assignment_and_replacement_draws() {
+    let mut b = open(0, FIRST, LOCAL).unwrap();
+    assert_eq!(snapshot(b), [(0,15,4,0), (5,15,4,0), (3,2,5,0), (13,1000,18,0)]);
+    assert_eq!((b.next, b.seed), (5, 2_180_890_343));
+    reroll(&mut b, FIRST, LOCAL, 1).unwrap();
+    assert_eq!(snapshot(b)[0], (6,8,5,0));
+    assert_eq!((b.rows[0].id, b.next, b.seed), (5, 6, 3_421_909_937));
+    assert!(validate(&b, LOCAL));
+
+    let mut b = open(1, FIRST, FULL).unwrap();
+    assert_eq!(snapshot(b), [(8,2000,6,0), (1,8,10,6), (6,25,8,0), (11,500,30,0)]);
+    assert_eq!(b.seed, 4_212_701_329);
+    reroll(&mut b, FIRST, FULL, 4).unwrap();
+    assert_eq!(snapshot(b)[3], (14,10,24,0));
+    assert_eq!(b.seed, 1_403_919_595);
+    progress(&mut b, FIRST, 6, 25, 0).unwrap();
+    assert_eq!(b.rows[3].progress, 0);
+    progress(&mut b, FIRST, 14, 3, 0).unwrap();
+    assert_eq!(b.rows[3].progress, 3);
+
+    let a = Access { level: 100, ..FULL };
+    let mut b = open(u32::MAX, FIRST, a).unwrap();
+    assert_eq!(snapshot(b), [(0,60,7,0), (8,2000,6,0), (3,8,9,0), (14,10,29,0)]);
+    assert_eq!(b.seed, 3_343_299_440);
+    reroll(&mut b, FIRST, a, 2).unwrap();
+    assert_eq!(snapshot(b)[1], (1,8,11,3));
+    assert_eq!(b.seed, 1_273_349_913);
+    assert!(validate(&b, a));
+}
+
+#[test]
+fn local_spread_and_prefix_coverage() {
+    let mut seen = [false; 10];
+    let local = Access { pvp: false, casino: false, ..FULL };
+    for seed in 0..512 {
+        let b = open(seed, FIRST, local).unwrap();
+        assert!(validate(&b, local));
+        assert_ne!(category(b.rows[0].kind), category(b.rows[1].kind));
+        for row in &b.rows[..3] {
+            assert!(row.kind <= 6);
+            if row.kind == 1 { seen[(row.prefix - 1) as usize] = true; }
+        }
+    }
+    assert_eq!(seen, [true; 10]);
+}
+
+#[test]
+fn active_only_and_exact_prefix() {
+    let mut b = open(1, FIRST, FULL).unwrap();
+    let original = b;
+    for (signal, prefix) in [(1,0), (1,11), (0,6), (11,0), (12,0), (13,0), (15,0)] {
+        assert!(progress(&mut b, FIRST, signal, 1, prefix).is_err());
+    }
+    progress(&mut b, FIRST, 1, 8, 5).unwrap();
+    assert_eq!(b, original);
+    progress(&mut b, FIRST, 0, 1, 0).unwrap();
+    progress(&mut b, FIRST, 1, 1, 6).unwrap();
+    assert_eq!((b.rows[3].progress, b.rows[1].progress), (1,1));
+    assert_eq!(claim(&mut b, FIRST, 2), Err("QUEST_NOT_CLAIMABLE"));
+    refresh(&mut b, FIRST + 1, FULL).unwrap();
+    progress(&mut b, FIRST + 1, 1, u32::MAX, 6).unwrap();
+    assert_eq!((b.rows[1].completed, b.rows[1].progress), (FIRST + 1, 8));
+    assert_eq!(reroll(&mut b, FIRST + 1, FULL, 2), Err("QUEST_NOT_ACTIVE"));
+    refresh(&mut b, FIRST + 2, FULL).unwrap();
+    progress(&mut b, FIRST + 2, 1, 1, 6).unwrap();
+    assert_eq!(b.rows[1].completed, FIRST + 1);
+    assert_eq!(claim(&mut b, FIRST + 2, 2), Ok(10));
+    let paid = b;
+    assert_eq!(claim(&mut b, FIRST + 2, 2), Err("QUEST_NOT_CLAIMABLE"));
+    progress(&mut b, FIRST + 2, 1, 1, 6).unwrap();
+    assert_eq!(b, paid);
+}
+
+#[test]
+fn daily_replacement_bonus_and_retained_payment() {
+    let mut b = open(0, FIRST, LOCAL).unwrap();
+    progress(&mut b, FIRST, 0, 1, 0).unwrap();
+    reroll(&mut b, FIRST, LOCAL, 1).unwrap();
+    let replaced = b;
+    assert_eq!(b.rows[0].progress, 0);
+    assert_eq!(reroll(&mut b, FIRST, LOCAL, 1), Err("QUEST_NOT_ACTIVE"));
+    assert_eq!(reroll(&mut b, FIRST, LOCAL, 4), Err("NO_REROLLS"));
+    assert_eq!(claim(&mut b, FIRST, 1), Err("QUEST_NOT_CLAIMABLE"));
+    assert_eq!(bonus(&mut b, FIRST, 10), Err("INCOMPLETE_DAILIES"));
+    assert_eq!(b, replaced);
+    for signal in [6, 5, 3, 2] { progress(&mut b, FIRST, signal, 1000, 0).unwrap(); }
+    assert_eq!(reroll(&mut b, FIRST, LOCAL, 5), Err("QUEST_NOT_ACTIVE"));
+    for id in [4, 2, 5] { claim(&mut b, FIRST, id).unwrap(); }
+    assert_eq!(bonus(&mut b, FIRST, 10), Err("INCOMPLETE_DAILIES"));
+    claim(&mut b, FIRST, 3).unwrap();
+    let grown = Access { level: 25, ..LOCAL };
+    refresh(&mut b, FIRST + 1, grown).unwrap();
+    assert_eq!(bonus(&mut b, FIRST + 1, 25), Ok(17));
+    assert_eq!(bonus(&mut b, FIRST + 1, 25), Err("ALREADY_CLAIMED"));
+    assert_eq!((b.tokens, b.past, b.seed), (49, 0, replaced.seed));
+    let mut forged = b;
+    forged.bonus += 1;
+    forged.tokens += 1;
+    assert!(!validate(&forged, grown));
+    let weekly = b.rows[3];
+    refresh(&mut b, FIRST + DAY, grown).unwrap();
+    assert_eq!((b.next, b.tokens, b.past, b.bonus, b.rerolled), (9,49,31,0,0));
+    assert_eq!(b.rows[3], weekly);
+    assert_eq!(claim(&mut b, FIRST + DAY, 4), Err("QUEST_NOT_CLAIMABLE"));
+    refresh(&mut b, MONDAY, grown).unwrap();
+    assert_eq!((b.next, b.tokens, b.past), (13,49,49));
+    assert!(validate(&b, grown));
+}
+
+#[test]
+fn utc_edges_shared_progress_and_missed_periods() {
+    assert_eq!(week(FIRST), 946_252_800_000);
+    assert_eq!(day(MONDAY - 1), MONDAY - DAY);
+    assert_eq!(week(MONDAY - 1), MONDAY - 7 * DAY);
+    assert_eq!(week(MONDAY), MONDAY);
+    assert_eq!(week(MONDAY + 1), MONDAY);
+    assert_eq!(day(END - 1), 4_102_358_400_000);
+    assert_eq!(week(END - 1), 4_102_099_200_000);
+    assert_eq!(open(0, FIRST - 1, LOCAL), Err("CLOCK_RANGE"));
+    assert_eq!(open(0, END, LOCAL), Err("CLOCK_RANGE"));
+    let mut b = open(2, MONDAY - DAY - 1, LOCAL).unwrap();
+    let t = b.updated;
+    progress(&mut b, t, 5, 20, 0).unwrap();
+    assert_eq!((b.rows[1].progress, b.rows[3].progress), (15,20));
+    let mut forged = b;
+    forged.rows[3].progress = 14;
+    assert!(!validate(&forged, LOCAL));
+    let prior = b;
+    assert_eq!(refresh(&mut b, t - 1, LOCAL), Err("CLOCK_RANGE"));
+    assert_eq!(claim(&mut b, t + 1, 2), Err("CLOCK_RANGE"));
+    assert_eq!(progress(&mut b, t + 1, 5, 1, 0), Err("CLOCK_RANGE"));
+    assert_eq!(b, prior);
+    refresh(&mut b, t + 1, LOCAL).unwrap();
+    assert_eq!(b.rows[3], prior.rows[3]);
+    assert_eq!(b.next, 8);
+    assert_eq!(claim(&mut b, t + 1, 2), Err("QUEST_NOT_CLAIMABLE"));
+    let mut direct = b;
+    refresh(&mut b, MONDAY - 1, LOCAL).unwrap();
+    progress(&mut b, MONDAY - 1, 5, 55, 0).unwrap();
+    assert_eq!(b.rows[3].completed, MONDAY - 1);
+    refresh(&mut b, MONDAY, LOCAL).unwrap();
+    assert_eq!(claim(&mut b, MONDAY, 4), Err("QUEST_NOT_CLAIMABLE"));
+    assert_eq!((b.next, b.tokens, b.past), (12,0,0));
+    refresh(&mut direct, END - 1, LOCAL).unwrap();
+    assert_eq!(snapshot(b), snapshot(direct));
+    assert_eq!((b.next, b.seed), (direct.next, direct.seed));
+    assert!(validate(&direct, LOCAL));
+    assert_eq!(refresh(&mut direct, END, LOCAL), Err("CLOCK_RANGE"));
+}
+
+#[test]
+fn weekly_replacement_keeps_monday_expiry_and_uses_current_level() {
+    let mut b = open(0, MONDAY, LOCAL).unwrap();
+    let grown = Access { level: 11, zones: 2, prefixed: true, ..LOCAL };
+    let old = b;
+    refresh(&mut b, MONDAY, grown).unwrap();
+    assert_eq!(b, old);
+    let t = MONDAY + DAY;
+    refresh(&mut b, t, grown).unwrap();
+    assert_eq!(snapshot(b), [(1,4,9,8), (5,30,4,0), (0,30,5,0), (13,1000,18,0)]);
+    let mut word = old.seed;
+    for _ in 0..10 { word = wilds::next(word); }
+    assert_eq!(b.seed, word);
+    reroll(&mut b, t, grown, 4).unwrap();
+    assert_eq!((b.rows[3].id, b.rows[3].level), (8,11));
+    assert_ne!(b.rows[3].kind, 13);
+    assert_eq!(reroll(&mut b, t, grown, 5), Err("NO_REROLLS"));
+    let held = b.rows[3];
+    refresh(&mut b, t + DAY, grown).unwrap();
+    assert_eq!(b.rows[3], held);
+    let later = Access { level: 26, ..grown };
+    refresh(&mut b, t + DAY + 1, later).unwrap();
+    reroll(&mut b, t + DAY + 1, later, 10).unwrap();
+    assert_eq!(b.rows[1].level, 26);
+    assert!(validate(&b, later));
+    refresh(&mut b, MONDAY + 7 * DAY, later).unwrap();
+    assert_eq!(b.rows[3].id, 16);
+    assert!(validate(&b, later));
+}
+
+#[test]
+fn reject_impossible_records_before_mutating() {
+    let good = open(1, MONDAY, FULL).unwrap();
+    assert!(!validate(&good, Access { pvp: false, ..FULL }));
+    assert!(!validate(&good, Access { prefixed: false, ..FULL }));
+    let mut bad = good;
+    bad.rows[0].id = 2;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows.swap(0, 1);
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.next += 1;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[3].kind = 1;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[1].prefix = 11;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[1].reward = 13;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[1].level = 25;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[1].target += 1;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[0].progress = 2000;
+    assert!(!validate(&bad, FULL));
+    bad.rows[0].completed = MONDAY + 1;
+    assert!(!validate(&bad, FULL));
+    bad.rows[0].completed = MONDAY;
+    bad.rows[0].progress += 1;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rerolled = MONDAY;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.past = 3;
+    bad.tokens = 3;
+    assert!(!validate(&bad, FULL));
+    bad = good;
+    bad.rows[0].claimed = MONDAY;
+    bad.tokens = bad.rows[0].reward;
+    assert!(!validate(&bad, FULL));
+    let prior = bad;
+    assert_eq!(refresh(&mut bad, MONDAY + DAY, FULL), Err("INVALID_STATE"));
+    assert_eq!(bad, prior);
+    let mut replaced = good;
+    reroll(&mut replaced, MONDAY, FULL, 1).unwrap();
+    replaced.rerolled = 0;
+    assert!(!validate(&replaced, FULL));
+}
+
+#[test]
+fn repeated_weekly_and_daily_replacements_across_skipped_dates() {
+    let mut b = open(5, FIRST, FULL).unwrap();
+    for offset in [1, 2, 3, 5, 8, 9, 13, 21, 22, 23, 24, 25, 26, 27, 28] {
+        let t = FIRST + DAY * offset;
+        refresh(&mut b, t, FULL).unwrap();
+        let slot = if offset % 2 == 0 { 3 } else { 0 };
+        let id = b.rows[slot].id;
+        reroll(&mut b, t, FULL, id).unwrap();
+        assert!(validate(&b, FULL));
+        for i in 0..3 {
+            let row = b.rows[i];
+            progress(&mut b, t, event(row.kind), row.target, row.prefix).unwrap();
+            claim(&mut b, t, row.id).unwrap();
+        }
+        bonus(&mut b, t, FULL.level).unwrap();
+        assert!(validate(&b, FULL));
+    }
+}

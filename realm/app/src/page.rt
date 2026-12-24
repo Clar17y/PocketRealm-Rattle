@@ -83,12 +83,17 @@ pub fn characters(names: &[String]) -> String {
 const BUCKLER: u32 = arrival::BUCKLER;
 
 fn player_bar(out: &mut String, g: &Game, path: &str) {
+    let show_board = matches!(path, "/" | "/character") || (g.quests.is_some() && path != "/quests");
     if let Some(origin) = &g.origin {
-        let _ = write!(out, r#"<div class="row player"><span>Playing as <a href="/character">{}</a></span><a href="/characters">Characters</a></div>"#,
+        let _ = write!(out, r#"<div class="row player"><span>Playing as <a href="/character">{}</a></span>"#,
             escape_html(&origin.name));
-    } else if path == "/" {
-        out.push_str(r#"<div class="row player"><span>Existing adventurer</span><a href="/characters">Characters</a></div>"#);
+    } else if show_board {
+        out.push_str(r#"<div class="row player"><span>Existing adventurer</span>"#);
+    } else {
+        return;
     }
+    if show_board { out.push_str(r#"<a href="/quests">Quest board</a>"#); }
+    out.push_str(r#"<a href="/characters">Characters</a></div>"#);
 }
 
 fn item(index: u32) -> (&'static str, &'static str) {
@@ -1841,7 +1846,7 @@ fn creature(code: u32) -> (&'static str, &'static str, u32) {
     roster::mob(code).map(|m| (m.icon, m.name, m.hp)).unwrap_or(("sword", "Unknown foe", 0))
 }
 
-fn variant(code: u32) -> &'static str {
+pub fn variant(code: u32) -> &'static str {
     match code {
         1 => "Weak", 2 => "Frail", 3 => "Tough", 4 => "Gigantic", 5 => "Swift",
         6 => "Ferocious", 7 => "Shaman", 8 => "Venomous", 9 => "Ancient", 10 => "Spectral",
@@ -2987,6 +2992,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
+        Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Forged(row) => forge_page::receipt(row, v),
         Receipt::Template(_, true) => "Template deleted".to_string(),
         Receipt::Template(id, false) => {
@@ -3118,6 +3124,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
         "/weapons" => "Starter weapons",
+        "/quests" => "Quest board",
         "/character" => "Character",
         "/map" => "World map", "/travel-log" => "Travel log",
         "/equipment" => "Equipment", "/catalog" => "Gear catalog", "/storage" => "Storage",
@@ -3179,6 +3186,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
+        "/quests" => crate::quest_page::render(&mut out, g, time),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
@@ -3208,7 +3216,14 @@ pub fn error(code: &str) -> String {
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,
         "TUTORIAL_COMPLETE" => "The guide is no longer active. You can keep playing on your own.",
         "INVALID_STYLE" => r#"Choose a sword, bow or staff from <a href="/weapons">Kessa Ironweld</a>."#,
-        "ALREADY_CLAIMED" => r#"You already own a starter weapon. Check <a href="/equipment">Equipment</a>, including your stash."#,
+        "ALREADY_CLAIMED" => r#"You already claimed this reward. Check the <a href="/quests">quest board</a> for your bonus or <a href="/equipment">Equipment</a> for your starter weapon."#,
+        "QUEST_ALREADY_OPEN" => r#"You already have assignments. <a href="/quests">View your quests</a>."#,
+        "QUEST_NOT_STARTED" => r#"Open the <a href="/quests">quest board</a> to start earning tokens."#,
+        "QUEST_NOT_ACTIVE" => r#"That assignment is no longer active. <a href="/quests">Check your current quests</a>."#,
+        "QUEST_NOT_CLAIMABLE" => r#"Only completed quests with uncollected rewards can be claimed. <a href="/quests">Check your progress</a>."#,
+        "INCOMPLETE_DAILIES" => r#"Claim all three <a href="/quests">daily rewards</a> to unlock the bonus."#,
+        "NO_ALTERNATIVES" => r#"No other quest is available for that slot. <a href="/quests">View your quests</a>."#,
+        "NO_REROLLS" => r#"You used today’s free replacement. <a href="/quests">Check the board</a> again at 00:00 UTC."#,
         "INVALID_ATTRIBUTE" => r#"Choose an attribute on your <a href="/character">Character page</a>."#,
         "INVALID_POINTS" => r#"Choose a positive whole number of <a href="/character">attribute points</a>."#,
         "INSUFFICIENT_ATTRIBUTE_POINTS" => r#"You have fewer unspent points than requested. <a href="/character">Check your balance</a>."#,

@@ -1,0 +1,197 @@
+//! PR22 is absent until the first explicit opening. The quest stream is
+//! independent of the field stream used by combat, gathering and crafting.
+use crate::quest_events;
+use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
+use quests::{Access, Board, Row};
+use std::fmt::Write;
+
+fn seed(g: &Game) -> u32 {
+    let name = g.origin.as_ref().map(|o| o.name.as_str()).unwrap_or("");
+    name.bytes().fold(0x5155_4553, |word, byte| wilds::next(word ^ byte as u32))
+}
+
+pub fn encode(g: &Game, text: &mut String) {
+    let Some(b) = &g.quests else { return };
+    let _ = write!(text, "PR22 {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        g.quest_prefix as u32, g.quest_actions, b.next, b.seed, b.tokens, b.past,
+        b.started, b.updated, b.day, b.week, b.rerolled, b.bonus, b.bonus_at);
+    for r in &b.rows {
+        let _ = write!(text, " {} {} {} {} {} {} {} {} {} {}", r.id, r.kind, r.level,
+            r.target, r.progress, r.reward, r.prefix, r.assigned, r.completed, r.claimed);
+    }
+    text.push(' ');
+}
+
+pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<(bool, u32, Option<Board>)> {
+    let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+    let prefixed = word()?;
+    let actions = as_u32(word()?)?;
+    if prefixed > 1 || actions == 0 { return Err(BAD_SAVE); }
+    let next = as_u32(word()?)?;
+    let seed = as_u32(word()?)?;
+    let tokens = as_u32(word()?)?;
+    let past = as_u32(word()?)?;
+    let started = word()?;
+    let updated = word()?;
+    let day = word()?;
+    let week = word()?;
+    let rerolled = word()?;
+    let bonus = as_u32(word()?)?;
+    let bonus_at = word()?;
+    let mut row = || -> Outcome<Row> {
+        Ok(Row {
+            id:as_u32(word()?)?, kind:as_u32(word()?)?, level:as_u32(word()?)?,
+            target:as_u32(word()?)?, progress:as_u32(word()?)?, reward:as_u32(word()?)?,
+            prefix:as_u32(word()?)?, assigned:word()?, completed:word()?, claimed:word()?,
+        })
+    };
+    let b = Board { next, seed, tokens, past, started, updated, day, week,
+        rerolled, bonus, bonus_at, rows:[row()?, row()?, row()?, row()?] };
+    Ok((prefixed != 0, actions, Some(b)))
+}
+
+fn same_draws(b: &Board, expected: &Board) -> bool {
+    expected.seed == b.seed && b.rows.iter().zip(expected.rows.iter()).all(|(r, saved)| {
+        Row { progress:0, completed:0, claimed:0, ..*r } == *saved
+    })
+}
+
+// Before the first rollover we can reproduce every assignment, even if the
+// player gained a level or encountered the first prefix between actions.
+// After rollover the old draws and unlock dates have been compacted.
+fn initial_draws(g: &Game, b: &Board, access: Access) -> bool {
+    let Some(first) = b.rows.iter().find(|r| r.id <= 4) else { return false };
+    let changed = b.rows.iter().position(|r| r.id == 5);
+    let word = seed(g);
+    for initial in [false, true] {
+        if initial && !access.prefixed { continue; }
+        let start = Access { level:first.level, prefixed:initial, ..access };
+        let Ok(opening) = quests::open(word, b.started, start) else { continue };
+        let Some(i) = changed else {
+            if same_draws(b, &opening) { return true; }
+            continue;
+        };
+        for later in [false, true] {
+            if (initial && !later) || (later && !access.prefixed) { continue; }
+            let mut expected = opening;
+            let a = Access { level:b.rows[i].level, prefixed:later, ..access };
+            let id = expected.rows[i].id;
+            if quests::refresh(&mut expected, b.rerolled, a).is_ok()
+                && quests::reroll(&mut expected, b.rerolled, a, id).is_ok()
+                && same_draws(b, &expected) { return true; }
+        }
+    }
+    false
+}
+
+pub fn validate(g: &Game, time: u64) -> Outcome<()> {
+    let Some(b) = &g.quests else { return Ok(()) };
+    if b.updated > time { return Err("CLOCK_RANGE"); }
+    let access = quest_events::access(g);
+    if !quests::validate(b, access) || access.prefixed != g.quest_prefix
+        || g.origin.as_ref().is_some_and(|o| b.started < o.created)
+        || g.hero.turn_at > b.updated || g.hero.hp_at > b.updated
+        || g.hero.mana_at > b.updated || g.hero.stamina_at > b.updated { return Err(BAD_SAVE); }
+    if g.quest_prefix && !quest_events::any_sighting(g) { return Err(BAD_SAVE); }
+    // Every payment and replacement has its own committed revision. Calendar
+    // refresh and progress are free side effects of the underlying action.
+    let current = 1 + (b.rerolled != 0) as u32 + (b.bonus_at != 0) as u32
+        + b.rows.iter().filter(|r| r.claimed != 0).count() as u32;
+    let days = (b.day - quests::day(b.started)) / 86_400_000;
+    let actions = g.quest_actions;
+    let old_payments = b.past.div_ceil(55);
+    if actions < current + old_payments || actions as u64 > current as u64 + 6 * days
+        || (days == 0 && !initial_draws(g, b, access)) { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+pub fn project(g: &mut Game, time: u64) -> Outcome<()> {
+    if g.quests.is_none() { return Ok(()); }
+    let access = quest_events::access(g);
+    if let Some(b) = &mut g.quests { quests::refresh(b, time, access)?; }
+    Ok(())
+}
+
+pub fn apply(g: &mut Game, time: u64, action: Action) -> Outcome<Receipt> {
+    let access = quest_events::access(g);
+    let paid = if matches!(&action, Action::QuestOpen) {
+        if g.quests.is_some() { return Err("QUEST_ALREADY_OPEN"); }
+        g.quests = Some(quests::open(seed(g), time, access)?);
+        g.quest_prefix = access.prefixed;
+        0
+    } else {
+        let b = g.quests.as_mut().ok_or("QUEST_NOT_STARTED")?;
+        match action {
+            Action::QuestClaim(id) => quests::claim(b, time, id)?,
+            Action::QuestBonus(id) => {
+                if b.rows[0].id != id { return Err("QUEST_NOT_ACTIVE"); }
+                quests::bonus(b, time, access.level)?
+            }
+            Action::QuestReroll(id) => { quests::reroll(b, time, access, id)?; 0 }
+            _ => return Err("INVALID_FORM"),
+        }
+    };
+    g.quest_actions = g.quest_actions.checked_add(1).ok_or("REVISION_LIMIT")?;
+    Ok(Receipt::Quest(action, paid))
+}
+
+pub fn settle(before: &Game, next: &mut Game, receipt: &Receipt, time: u64) -> Outcome<()> {
+    if before.quests.is_none() || matches!(receipt, Receipt::Quest(..)) { return Ok(()); }
+    if before.version == next.version {
+        next.quests = before.quests;
+        return Ok(());
+    }
+    next.quest_prefix = quest_events::has_prefix_access(next);
+    let events = quest_events::collect(before, next, receipt)?;
+    let b = next.quests.as_mut().ok_or("INVALID_STATE")?;
+    for event in events {
+        quests::progress(b, time, event.signal, event.amount, event.prefix)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn opening_and_replacement_preserve_gameplay_draws_and_reject_a_swapped_board() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let h = Game::create(NOW, "rowan_01").unwrap();
+        let (a, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
+        let (mut b, _) = h.change(h.version, Action::QuestOpen, NOW).unwrap();
+        assert_ne!(a.quests, b.quests);
+        b.quests = a.quests;
+        assert!(Game::decode(&b.encode(), NOW).is_err());
+        let (c, _) = a.change(a.version, Action::QuestReroll(4), NOW+1).unwrap();
+        assert_eq!(c.field.seed, g.field.seed);
+        let saved = c.encode();
+        assert_eq!(Game::decode(&saved, NOW+1).unwrap().encode(), saved);
+        let later = quests::day(NOW) + 86_400_000;
+        assert!(c.change(c.version, Action::QuestClaim(1), later).is_err());
+        assert!(c.change(c.version, Action::QuestBonus(1), later).is_err());
+        assert_eq!(c.encode(), saved);
+        let next = c.projected(later).unwrap().quests.unwrap();
+        assert_eq!(next.rows[3], c.quests.unwrap().rows[3]);
+        assert_eq!((next.rows[0].id, next.rerolled), (6, 0));
+    }
+
+    #[test]
+    fn no_credit_for_work_before_activation_or_failed_after_it() {
+        let fresh = Game::create(NOW, "rowan_01").unwrap();
+        let (mined, _) = fresh.change(fresh.version, Action::Gather(0, 180), NOW).unwrap();
+        let (late, _) = mined.change(mined.version, Action::QuestOpen, NOW).unwrap();
+        assert!(late.quests.unwrap().rows.iter().all(|r| r.progress == 0));
+        let (early, _) = fresh.change(fresh.version, Action::QuestOpen, NOW).unwrap();
+        let original = early.encode();
+        assert!(early.change(early.version, Action::Gather(0, 29), NOW).is_err());
+        assert_eq!(early.encode(), original);
+        let (earned, _) = early.change(early.version, Action::Gather(0, 180), NOW).unwrap();
+        assert_eq!(earned.field.seed, late.field.seed);
+        let b = earned.quests.unwrap();
+        assert_eq!((b.rows[1].progress, b.rows[3].progress), (6, 6));
+        assert_eq!(Game::decode(&earned.encode(), NOW).unwrap().quests, Some(b));
+    }
+}

@@ -239,6 +239,26 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "quests": (("band", "level <= 10", "level < 11"), {
+        "shift-midnight": ("day", "now % DAY", "now % (DAY - 1)", "exact"),
+        "sunday-reset": ("week", "now / DAY + 3", "now / DAY + 4", "exact"),
+        "drop-final-ms": ("clock", "now < END", "now < END - 1", "range"),
+        "early-middle": ("band", "level <= 10", "level < 10", "exact low middle"),
+        "late-high": ("band", "level <= 25", "level <= 26", "exact middle high"),
+        "allow-unseen": ("eligible", "{ a.prefixed }", "{ true }", "prefix"),
+        "require-extra-zone": ("eligible", "a.zones >= 2", "a.zones > 2", "travel"),
+        "early-arena": ("eligible", "level >= 10", "level >= 9", "arena"),
+        "prefix-first": ("prize", "roll(1, 10, after)", "roll(1, 10, word)", "prefix"),
+        "repeat-reward": ("prize", "(reward, 0, word)", "(reward, 0, seed)", "returns-then-not-filtered-clause-plain"),
+        "pay-expired": ("paid", "if row.claimed == 0", "if row.completed == 0", "unpaid collected"),
+        "wrong-weekly": ("event", "12 => 5", "12 => 6", "exact"),
+        "miss-last-step": ("advance", "{ target }", "{ current }", "exact complete"),
+        "any-prefix": ("credit", "&& row.prefix == prefix", "", "only_matching"),
+        "claim-twice": ("claimable", "&& row.claimed == 0", "", "exact once"),
+        "omit-level-bonus": ("daily_value", "5 + level / 2", "5", "amount"),
+        "award-incomplete": ("bonus_status", "!complete", "complete", "priority payable"),
+        "reuse-replacement": ("reroll_status", "else if used", "else if !used", "priority permitted"),
+    }),
     "forge": (("eligible", "kind <= 136", "136 >= kind"), {
         "omit-buckler": ("eligible", "kind <= 136", "kind < 136", "catalogue"),
         "accept-unreleased": ("eligible", "kind >= 139", "kind >= 137", "catalogue"),
@@ -461,13 +481,18 @@ def check_world():
         def expected(name):
             goals = [field if field.startswith("returns-") else "returns-clause-" + field
                      for field in changes[name][3].split()]
+            if name == "award-incomplete":
+                return goals, ["returns-clause-payable"]
+            if name == "reuse-replacement":
+                return goals, ["returns-clause-permitted"]
             if name == "accept-action-fifty":
                 return goals, ["returns-clause-known"]
             if name in ("one-parent", "unknown-allowed"):
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
+            no_example = {"early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
+                          "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
                           "short-elite-hp", "extra-elite-grant",
                           "drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
                           "skip-last-draw", "old-craft-ceiling", "deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",

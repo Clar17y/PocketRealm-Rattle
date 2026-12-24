@@ -1,0 +1,101 @@
+//! Decimal TSV. REFRESH is explicit so a failed operation cannot conceal a reset.
+#![dialect(Rust)]
+
+use quests::{Access, Board};
+use std::io::{self, BufWriter, Write};
+use std::str::Split;
+
+type Fields<'a> = Split<'a, char>;
+type State = (Board, Access);
+
+fn decimal<'a>(fields: &mut Fields<'a>) -> Result<&'a str, &'static str> {
+    let value = fields.next().ok_or("INVALID_STATE")?;
+    if value.is_empty() || !value.bytes().all(|c| c.is_ascii_digit()) { return Err("INVALID_STATE"); }
+    Ok(value)
+}
+
+fn number(fields: &mut Fields<'_>) -> Result<u32, &'static str> {
+    decimal(fields)?.parse().map_err(|_| "INVALID_STATE")
+}
+
+fn time(fields: &mut Fields<'_>) -> Result<u64, &'static str> {
+    decimal(fields)?.parse().map_err(|_| "CLOCK_RANGE")
+}
+
+fn flag(fields: &mut Fields<'_>) -> Result<bool, &'static str> {
+    match number(fields)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err("INVALID_STATE"),
+    }
+}
+
+fn access(fields: &mut Fields<'_>) -> Result<Access, &'static str> {
+    Ok(Access {
+        level: number(fields)?, zones: number(fields)?, prefixed: flag(fields)?,
+        pvp: flag(fields)?, casino: flag(fields)?,
+    })
+}
+
+fn execute(line: &str, previous: Option<State>) -> Result<State, &'static str> {
+    let mut fields = line.split('\t');
+    let op = fields.next().ok_or("INVALID_STATE")?;
+    let (board, a) = if op == "OPEN" {
+        let seed = number(&mut fields)?;
+        let now = time(&mut fields)?;
+        let a = access(&mut fields)?;
+        (quests::open(seed, now, a)?, a)
+    } else {
+        let (mut board, mut a) = previous.ok_or("INVALID_STATE")?;
+        let now = time(&mut fields)?;
+        match op {
+            "REFRESH" => {
+                a = access(&mut fields)?;
+                quests::refresh(&mut board, now, a)?;
+            }
+            "PROGRESS" => {
+                let signal = number(&mut fields)?;
+                let amount = number(&mut fields)?;
+                let prefix = number(&mut fields)?;
+                quests::progress(&mut board, now, signal, amount, prefix)?;
+            }
+            "CLAIM" => { quests::claim(&mut board, now, number(&mut fields)?)?; }
+            "BONUS" => {
+                if number(&mut fields)? != a.level { return Err("INVALID_STATE"); }
+                quests::bonus(&mut board, now, a.level)?;
+            }
+            "REROLL" => {
+                if access(&mut fields)? != a { return Err("INVALID_STATE"); }
+                quests::reroll(&mut board, now, a, number(&mut fields)?)?;
+            }
+            _ => return Err("INVALID_STATE"),
+        }
+        (board, a)
+    };
+    if fields.next().is_some() || !quests::validate(&board, a) { return Err("INVALID_STATE"); }
+    Ok((board, a))
+}
+
+fn main() -> io::Result<()> {
+    let mut state = None;
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match execute(&line?, state) {
+            Ok((b, a)) => {
+                state = Some((b, a));
+                write!(out, "OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    b.next, b.seed, b.tokens, b.past, b.started, b.updated, b.day,
+                    b.week, b.rerolled, b.bonus, b.bonus_at)?;
+                for r in b.rows {
+                    write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        r.id, r.kind, r.level, r.target, r.progress, r.reward,
+                        r.prefix, r.assigned, r.completed, r.claimed)?;
+                }
+                writeln!(out)?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

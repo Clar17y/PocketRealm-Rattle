@@ -9,6 +9,9 @@ mod production_page;
 mod forge_store;
 mod smithy;
 mod forge_page;
+mod quest_store;
+mod quest_events;
+mod quest_page;
 mod playbook;
 mod direct;
 mod patrol;
@@ -77,6 +80,7 @@ impl Server {
             Action::Rest(_, _) => "/rest",
             Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
+            Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
             Action::Forge(..) => "/forge",
             _ => "/",
         };
@@ -103,7 +107,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -156,7 +160,7 @@ impl Server {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)
-        } else if req.post || api_read || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons") {
+        } else if req.post || api_read || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests") {
             let mut local;
             let game = if let Some(player) = name {
                 local = characters::open(&self.save, player, time);
@@ -183,6 +187,8 @@ impl Server {
                     "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
                     "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
                     "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
+                    "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
+                    "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,
                     "MAX_RARITY" | "MIN_RARITY_REQUIRED" | "FORGE_INVALID_SACRIFICE" |
                     "INVALID_STACK" | "FORGE_LEVEL_TOO_LOW" | "BACKPACK_FULL" => 400,
                     "INVALID_NAME" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
