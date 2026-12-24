@@ -1,0 +1,88 @@
+// Generated from 49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31 by node realm/checks/rotations.mjs --write
+pub const COUNT: u32 = 50;
+
+/// Unlock is the talent node index, or 68 for an always available action.
+#[derive(Clone, Copy)]
+pub struct Action {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub category: &'static str,
+    pub scaling: &'static str,
+    pub stamina: u32,
+    pub mana: u32,
+    pub unlock: u32,
+    pub channeling: bool,
+}
+
+#[total]
+pub fn action(index: u32) -> Option<Action>
+    ensures outside { 50 ≤ index → result ≡ None }
+{
+    if index >= COUNT { return None; }
+    let (id, name, description, category, scaling, stamina, mana, unlock, channeling) = match index {
+        0 => ("light_attack", "Light Attack", "A quick, light strike. Low cost, low damage.", "offensive", "weapon", 10, 0, 68, false),
+        1 => ("normal_attack", "Normal Attack", "A standard weapon strike.", "offensive", "weapon", 20, 0, 68, false),
+        2 => ("heavy_attack", "Heavy Attack", "A powerful, committed swing. High damage but leaves you vulnerable.", "offensive", "weapon", 35, 0, 68, true),
+        3 => ("defend", "Defend", "Brace for impact. Reduces incoming damage. Free fallback when out of resources.", "defensive", "weapon", 0, 0, 68, false),
+        4 => ("counter", "Counter", "Anticipate a physical attack and avoid it entirely. Wasted against spells.", "defensive", "weapon", 35, 0, 68, false),
+        5 => ("ward", "Ward", "Raise a magical barrier to resist spells. Wasted against physical attacks.", "defensive", "weapon", 0, 30, 68, false),
+        6 => ("use_hp_potion", "Use Health Potion", "Drink a health potion to restore HP. Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        7 => ("use_stamina_potion", "Use Stamina Potion", "Drink a stamina potion to restore stamina. Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        8 => ("use_mana_potion", "Use Mana Potion", "Drink a mana potion to restore mana. Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        9 => ("use_cleanse_potion", "Use Cleanse Potion", "Drink a cleanse potion to remove magic DOTs (Poison, Burn, etc.). Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        10 => ("use_resist_potion", "Use Resist Potion", "Drink a resist potion to boost defence and magic defence. Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        11 => ("use_elixir_of_power", "Use Elixir of Power", "Drink an elixir to boost attack damage. Triggers potion sickness.", "supportive", "weapon", 5, 0, 68, true),
+        12 => ("power_strike", "Power Strike", "A focused strike with extra force behind it.", "offensive", "melee", 15, 0, 0, false),
+        13 => ("rending_slash", "Rending Slash", "A brutal slash that causes deep bleeding.", "offensive", "melee", 25, 0, 1, false),
+        14 => ("cleave", "Cleave", "A wide swing that hits all enemies in raids.", "offensive", "melee", 30, 0, 4, false),
+        15 => ("venomous_strike", "Venomous Strike", "Coat your weapon in poison, applying a lingering toxin.", "offensive", "melee", 25, 10, 5, false),
+        16 => ("battle_cry", "Battle Cry", "A war cry that boosts attack power.", "supportive", "melee", 20, 0, 6, false),
+        17 => ("devastating_blow", "Devastating Blow", "A devastating overhead strike. Leaves you open.", "offensive", "melee", 35, 0, 8, true),
+        18 => ("whirlwind", "Whirlwind", "A spinning strike hitting all enemies in raids.", "offensive", "melee", 40, 0, 9, false),
+        19 => ("berserker_rage", "Berserker Rage", "Enter a frenzy, greatly boosting attack power.", "supportive", "melee", 30, 0, 10, false),
+        20 => ("execute", "Execute", "A finishing strike that deals bonus damage to wounded targets.", "offensive", "melee", 40, 0, 12, false),
+        21 => ("flame_sword", "Flame Sword", "Engulf your blade in fire, dealing magic damage that bypasses physical armour.", "offensive", "melee", 25, 15, 13, false),
+        22 => ("titans_wrath", "Titan's Wrath", "Ultimate melee strike of devastating power. Leaves you open.", "offensive", "melee", 50, 0, 16, true),
+        23 => ("aimed_shot", "Aimed Shot", "A carefully aimed shot with increased damage.", "offensive", "ranged", 15, 0, 18, false),
+        24 => ("barbed_arrow", "Barbed Arrow", "A serrated arrowhead tears flesh, causing deep bleeding.", "offensive", "ranged", 20, 0, 19, false),
+        25 => ("scatter_shot", "Scatter Shot", "A spread of arrows hitting all enemies and reducing their accuracy in raids.", "offensive", "ranged", 30, 0, 22, false),
+        26 => ("crippling_shot", "Crippling Shot", "A precise shot that pins the target, forcing them to defend next turn.", "offensive", "ranged", 20, 0, 23, false),
+        27 => ("eagle_eye", "Eagle Eye", "Intense focus grants a massive accuracy boost.", "supportive", "ranged", 15, 0, 24, false),
+        28 => ("volley", "Volley", "A rain of arrows that suppresses all enemies in raids.", "offensive", "ranged", 40, 0, 26, false),
+        29 => ("snipers_mark", "Sniper's Mark", "Mark a target, reducing their evasion. Always hits.", "supportive", "ranged", 25, 0, 27, false),
+        30 => ("flame_arrow", "Flame Arrow", "Ignite your arrow, scorching the target even on a glancing hit.", "offensive", "ranged", 20, 15, 28, false),
+        31 => ("piercing_shot", "Piercing Shot", "An armour-piercing shot that punches through defences.", "offensive", "ranged", 35, 0, 30, false),
+        32 => ("shadow_arrow", "Shadow Arrow", "An arrow infused with dark energy that siphons life on impact.", "offensive", "ranged", 15, 25, 31, false),
+        33 => ("death_mark", "Death Mark", "Ultimate ranged shot that marks the target for death.", "offensive", "ranged", 45, 0, 34, false),
+        34 => ("fire_bolt", "Fire Bolt", "Hurl a bolt of fire dealing magic damage.", "offensive", "magic", 0, 15, 36, false),
+        35 => ("enfeeble", "Enfeeble", "Sap the target's strength, reducing their attack power.", "offensive", "magic", 0, 15, 37, false),
+        36 => ("minor_heal", "Minor Heal", "Channel healing energy to restore HP.", "supportive", "magic", 0, 20, 38, true),
+        37 => ("frost_nova", "Frost Nova", "A blast of frost that freezes all enemies in raids.", "offensive", "magic", 0, 30, 40, false),
+        38 => ("curse", "Curse", "Curse the target, weakening their magical defences.", "offensive", "magic", 0, 20, 41, false),
+        39 => ("enhanced_fortitude", "Enhanced Fortitude", "A magical barrier that boosts defence.", "defensive", "magic", 0, 25, 42, false),
+        40 => ("blizzard", "Blizzard", "A storm of ice hitting all enemies and freezing them in raids.", "offensive", "magic", 0, 40, 44, false),
+        41 => ("earth_spikes", "Earth Spikes", "Conjure jagged stone that pierces armour, dealing physical damage.", "offensive", "magic", 10, 30, 45, false),
+        42 => ("heal_ally", "Heal Ally", "Powerful healing spell targeting an ally in raids.", "supportive", "magic", 0, 35, 46, true),
+        43 => ("arcane_blast", "Arcane Blast", "Concentrated arcane energy dealing heavy magic damage.", "offensive", "magic", 0, 40, 48, false),
+        44 => ("life_drain", "Life Drain", "Siphon the target's life force to heal yourself.", "offensive", "magic", 0, 35, 49, false),
+        45 => ("regeneration", "Regeneration", "Healing magic that restores HP over time.", "supportive", "magic", 0, 30, 50, false),
+        46 => ("meteor_strike", "Meteor Strike", "Call down a meteor dealing massive AoE magic damage. Leaves you open.", "offensive", "magic", 0, 50, 52, true),
+        47 => ("taunt", "Taunt", "Force a boss to target you. Raid only.", "defensive", "weapon", 20, 0, 57, false),
+        48 => ("fortify", "Fortify", "Magical fortification that boosts defence and magic defence.", "defensive", "weapon", 15, 10, 60, false),
+        49 => ("rally", "Rally", "Rally allies, boosting the whole group's defence.", "supportive", "weapon", 25, 15, 64, false),
+        _ => return None,
+    };
+    Some(Action { id, name, description, category, scaling, stamina, mana, unlock, channeling })
+}
+
+/// Unknown IDs return COUNT.
+#[total]
+pub fn lookup(id: &str) -> u32 {
+    for index in 0..COUNT {
+        if let Some(a) = action(index) {
+            if a.id == id { return index; }
+        }
+    }
+    COUNT
+}

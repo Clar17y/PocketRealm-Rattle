@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "rotations",
+    deps = [
+        "//actions:actions",
+        "//realm/talents:talents",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "rotations_test",
+    size = "small",
+    crate = ":rotations",
+)

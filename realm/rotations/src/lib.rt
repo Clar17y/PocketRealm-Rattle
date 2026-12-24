@@ -1,0 +1,246 @@
+//! Template admission and preview. A reset can lock a stored choice without
+//! invalidating the template. Only edits require both actions to be unlocked.
+mod data;
+pub use data::{Action, action, lookup, COUNT};
+
+#[cfg(test)]
+mod tests;
+
+const LIGHT_ATTACK: u32 = 0;
+const DEFEND: u32 = 3;
+const STAMINA_POTION: u32 = 7;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Slot {
+    pub normal: u32,
+    pub condition: u32,
+    pub resource: u32,
+    pub threshold: u32,
+    pub effect: String,
+    pub then: u32,
+}
+
+/// Matches for the selected actor and slot. A positive match sets both
+/// named and buff. The named debuff conditions use named alone.
+#[derive(Clone, Copy, Default)]
+pub struct Flags {
+    pub named: bool,
+    pub buff: bool,
+    pub debuff: bool,
+    pub dot: bool,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Choice {
+    pub index: u32,
+    pub intended: u32,
+    pub actual: u32,
+    pub reason: u32,
+    pub pinned: bool,
+    pub alternate: u32,
+}
+
+#[total]
+pub fn plain(index: u32) -> Slot {
+    Slot {
+        normal: index, condition: 0, resource: 0, threshold: 0,
+        effect: String::new(), then: COUNT,
+    }
+}
+
+#[total]
+fn shape(kind: u32, pool: u32, threshold: u32, named: bool, present: bool) -> bool
+    ensures exact { result ≡ specs.shape kind pool threshold named present }
+    ensures bounds { result ≡ true → (kind ≤ 8) × (pool < 3) × (threshold ≤ 100) }
+    ensures paired { result ≡ true → (kind ≡ 0 ↔ present ≡ false) }
+{
+    if kind > 8 || (kind != 0) != present { return false; }
+    if kind == 1 || kind == 2 {
+        return pool < 3 && threshold <= 100 && !named;
+    }
+    pool == 0 && threshold == 0 && named == (kind >= 3 && kind <= 6)
+}
+
+#[total]
+fn unlocked(a: Action, book: &talents::Book) -> bool {
+    a.unlock == talents::COUNT || talents::has(book, a.unlock)
+}
+
+#[total]
+pub fn available(index: u32, book: &talents::Book) -> bool {
+    match action(index) {
+        Some(a) => unlocked(a, book),
+        None => false,
+    }
+}
+
+// The registry is dense. COUNT denotes absence only in the then field.
+#[total]
+fn admission(id: u32, allowed: bool) -> u32
+    ensures priority { result ≡ specs.admission id allowed }
+    ensures known { result ≡ 0 ↔ ((id < 50) × (allowed ≡ true)) }
+    ensures unknown { 50 ≤ id → result ≡ 1 }
+{
+    if id >= COUNT { 1 } else if !allowed { 2 } else { 0 }
+}
+
+#[total]
+fn check_action(index: u32, book: Option<&talents::Book>) -> Result<(), &'static str> {
+    let allowed = match book {
+        Some(b) => available(index, b),
+        None => true,
+    };
+    match admission(index, allowed) {
+        0 => Ok(()),
+        1 => Err("UNKNOWN_ACTION"),
+        _ => Err("ACTION_UNAVAILABLE"),
+    }
+}
+
+#[total]
+fn check(slot: &Slot, book: Option<&talents::Book>) -> Result<(), &'static str> {
+    let present = slot.then != COUNT;
+    if !shape(slot.condition, slot.resource, slot.threshold, slot.effect.len() != 0, present) {
+        return Err("INVALID_SLOT");
+    }
+    check_action(slot.normal, book)?;
+    if present { check_action(slot.then, book)?; }
+    Ok(())
+}
+
+#[total]
+pub fn valid(slot: &Slot) -> bool {
+    check(slot, None).is_ok()
+}
+
+#[total]
+pub fn validate(slots: &[Slot], book: &talents::Book) -> Result<(), &'static str> {
+    if slots.len() == 0 { return Err("EMPTY_TEMPLATE"); }
+    for slot in slots { check(slot, Some(book))?; }
+    Ok(())
+}
+
+#[total]
+pub fn limit(champion: bool) -> u32
+    ensures exact { result ≡ specs.limit champion }
+    ensures free { champion ≡ false → result ≡ 5 }
+    ensures premium { champion ≡ true → result ≡ 20 }
+{
+    if champion { 20 } else { 5 }
+}
+
+#[total]
+pub fn create(
+    count: u32, champion: bool, slots: &[Slot], book: &talents::Book,
+) -> Result<(), &'static str> {
+    if count >= limit(champion) { return Err("TEMPLATE_LIMIT"); }
+    validate(slots, book)
+}
+
+#[total]
+fn deletion(found: bool, active: bool) -> u32
+    ensures priority { result ≡ specs.deletion found active }
+    ensures allowed { result ≡ 0 ↔ ((found ≡ true) × (active ≡ false)) }
+    ensures absent { found ≡ false → result ≡ 1 }
+{
+    if !found { 1 } else if active { 2 } else { 0 }
+}
+
+#[total]
+pub fn removal(found: bool, active: bool) -> Result<(), &'static str> {
+    match deletion(found, active) {
+        0 => Ok(()),
+        1 => Err("NOT_FOUND"),
+        _ => Err("ACTIVE_TEMPLATE"),
+    }
+}
+
+#[total]
+fn position(round: u32, count: u32) -> u32
+    requires bounds { (1 ≤ round) × (1 ≤ count) }
+    ensures exact { result ≡ specs.index round count }
+    ensures bound { result < count }
+{
+    (round - 1) % count
+}
+
+#[total]
+fn kind(id: u32, allowed: bool) -> u32
+    ensures exact { result ≡ specs.kind id allowed }
+    ensures bound { result ≤ 2 }
+    ensures locked { allowed ≡ false → result ≡ 0 }
+{
+    if !allowed { 0 } else if id == STAMINA_POTION { 2 } else { 1 }
+}
+
+#[total]
+fn costs(index: u32, book: &talents::Book) -> (u32, u32, u32) {
+    match action(index) {
+        Some(a) => (kind(index, unlocked(a, book)), a.stamina, a.mana),
+        None => (0, 0, 0),
+    }
+}
+
+// The resolver uses different branch codes for the selected and alternate
+// actions. Translate them back to registry indices before exposing a choice.
+#[total]
+fn picked(branch: u32, normal: u32, other: u32) -> u32
+    ensures exact { result ≡ specs.picked branch normal other }
+    ensures fallback { branch ≡ 2 → result ≡ 3 }
+{
+    if branch == 0 { normal } else if branch == 1 { other } else { DEFEND }
+}
+
+#[total]
+fn alternate(branch: u32, normal: u32, other: u32) -> u32
+    ensures exact { result ≡ specs.alternate branch normal other }
+    ensures absent { branch ≡ 0 → result ≡ 50 }
+{
+    if branch == 1 { normal } else if branch == 2 { other } else { COUNT }
+}
+
+#[total]
+fn flag(value: bool) -> u32
+    ensures bound { result ≤ 1 }
+    ensures set { result ≡ 1 ↔ value ≡ true }
+{
+    if value { 1 } else { 0 }
+}
+
+/// One-based round and pools in HP, stamina, mana order. An empty list
+/// represents a character with no active template.
+#[total]
+pub fn choose(
+    slots: &[Slot], book: &talents::Book, round: u32,
+    current: [u32; 3], maximum: [u32; 3], flags: Flags,
+) -> Result<Choice, &'static str> {
+    if round == 0 { return Err("INVALID_ROUND"); }
+    for slot in slots { check(slot, None)?; }
+
+    // No u32 round can reach a slot beyond the first u32::MAX entries.
+    let count = if slots.len() == 0 { 1 } else { slots.len().min(4_294_967_295) as u32 };
+    let index = position(round, count);
+    let default_slot = plain(LIGHT_ATTACK);
+    let slot = if slots.len() == 0 { &default_slot } else { &slots[index as usize] };
+    if slot.resource >= 3 { return Err("INVALID_SLOT"); }
+    let pool = slot.resource as usize;
+    let met = actions::condition(
+        slot.condition, current[pool], maximum[pool], slot.threshold,
+        flag(flags.named), flag(flags.buff), flag(flags.debuff), flag(flags.dot),
+    );
+    let (ak, asc, amc) = costs(slot.normal, book);
+    let (bk, bsc, bmc) = costs(slot.then, book);
+    let decision = actions::choose(
+        round, count, slot.condition, met, flag(flags.pinned), flag(slot.then != COUNT),
+        current[1], current[2], ak, asc, amc, bk, bsc, bmc,
+    );
+    Ok(Choice {
+        index: decision.index,
+        intended: picked(decision.intended, slot.normal, slot.then),
+        actual: picked(decision.actual, slot.normal, slot.then),
+        reason: decision.reason,
+        pinned: decision.forced != 0,
+        alternate: alternate(decision.alternate, slot.normal, slot.then),
+    })
+}
