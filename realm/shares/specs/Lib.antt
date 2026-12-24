@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ
+from RattleIeee.Arithmetic use mul, div
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+-- Multiply before dividing, including the intermediate binary64 rounding.
+abbrev pub portion : ℕ → ℕ → ℕ → ℕ
+portion xp part total =
+    float_as_unsigned 32 (div binary64 (mul binary64 (fp xp) (fp part)) (fp total))
