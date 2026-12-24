@@ -524,7 +524,7 @@ fn meets_level(g: &Game, kind: u32) -> bool {
 // A sale or failed repair has already removed the item from the list.
 fn gear_label(id: u32) -> String {
     if cargo_goods::extra(id) {
-        return format!("{} #{}", escape_html(&cargo_goods::label(id)), id);
+        return escape_html(&cargo_goods::label(id));
     }
     let (kind, rarity) = if let Some(identity) = rack::identity(id) { identity }
         else if id > 0 && id <= 20 * field::MAX_STOCK {
@@ -551,7 +551,7 @@ fn gear_form(out: &mut String, rev: u32, path: &str, field: &str, value: u32, la
 }
 
 fn can_add_gear(g: &Game) -> bool {
-    g.version < u32::MAX && g.rack.next < 3_000_001
+    g.version < u32::MAX && g.rack.next < rack::LIMIT
 }
 
 fn starter_link(out: &mut String, g: &Game) {
@@ -3657,7 +3657,7 @@ mod tests {
     fn world_gear_receipts_work_after_sale_destruction_and_discard() {
         let g = mapped(7, 6, 7);
         for (receipt, text) in [
-            (Receipt::GearSold(goods::piece(10, 3), 80), "Sold Rare Bat Wing Crossbow #100000115 · +80 gold"),
+            (Receipt::GearSold(goods::piece(10, 3), 80), "Sold Rare Bat Wing Crossbow · +80 gold"),
             (Receipt::GearSold(1_000_000_096, 30), "Sold Common Crawler Fang Blade #1000000096 · +30 gold"),
             (Receipt::Repaired(1_000_000_026, 113, 0), "Common Bandit&#39;s Lucky Ring #1000000026 destroyed"),
             (Receipt::Discarded(1_000_000_044, 1), "Discarded 1 × Common Bandit&#39;s Lucky Ring #1000000026"),

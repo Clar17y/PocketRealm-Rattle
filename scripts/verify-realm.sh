@@ -19,7 +19,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/harvest:harvest_test //realm/places:places_test //realm/relics:relics_test \
     //realm/vault:vault_test //realm/arena:arena_test \
     //realm/attributes:attributes_test //realm/fortune:fortune_test \
-    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test
+    //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -94,5 +94,8 @@ compare_probe outfit duels loadout_replay
 compare_probe outfit formation company_replay
 compare_probe outfit harvest lucky_replay
 check_campaign outfit outfit_compare outfit_restart
+compare_probe styles duels styles_replay
+compare_probe styles formation squad_replay
+check_campaign styles kessa_compare styles_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

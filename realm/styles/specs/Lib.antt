@@ -1,0 +1,8 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use ltb
+from std.Bool use Bool, cond
+
+-- A zero result means no new item. The three consecutive catalog IDs
+-- retain the original choice of sword, bow or staff.
+abbrev pub claim : ℕ → Bool → ℕ
+claim style owned = cond owned 0 (cond (ltb style 3) (41 + style) 0)
