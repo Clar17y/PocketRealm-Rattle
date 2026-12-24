@@ -1,10 +1,13 @@
 // Node 24. Run the pinned guild services unchanged on a small in-memory
-// database, with a supplied clock and supplied draws.
+// database, with a supplied clock and supplied draws, and compare a native
+// probe with their answers.
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {database, errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
+import {parseArgs} from 'node:util';
+import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
 
 const service = name => 'apps/api/src/services/' + name + '.ts';
 const files = {
@@ -19,7 +22,8 @@ const files = {
   dates:['apps/api/src/utils/dateHelpers.ts', 'be81e1270f709b028340d34770df3ce2b0bbe8711e9a40e6a85c7327ea88bdfb'],
   random:['apps/api/src/utils/random.ts', '7f8f1de28a54d0096b1761ba2507317290ac258f7341a02f53f1eb9895523aa8'],
 };
-export const source_sha256 = createHash('sha256').update(JSON.stringify(files)).digest('hex');
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const source_sha256 = hash(JSON.stringify(files));
 
 // The original's texts, numbered as in the native specifications.
 const refusals = [
@@ -230,4 +234,70 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   } finally {
     source.close();
   }
+}
+
+export const product = (...lists) =>
+  lists.reduce((all, list) => all.flatMap(row => list.map(x => [...row, x])), [[]]);
+
+/// Requests to the probe with the answers of the original.
+export function recorder() {
+  const inputs = [], outputs = [], coverage = {};
+  return {inputs, outputs, coverage, record(verb, fields, ...answer) {
+    inputs.push([verb, ...fields.map(Number)].join('\t'));
+    outputs.push(['OK', ...answer].join('\t'));
+    coverage[verb] = (coverage[verb] ?? 0) + 1;
+  }};
+}
+
+const encode = lines => Buffer.from(lines.join('\n') + '\n');
+
+// Compare the unmodified bytes, including the final line end.
+function compare(inputs, expected, actual) {
+  if (expected.equals(actual)) return;
+  const [want, got] = [expected, actual].map(bytes => bytes.toString().split('\n'));
+  const line = want.findIndex((text, i) => text !== got[i]);
+  throw Error('Probe mismatch at line ' + (line + 1) + ' [' + inputs[line] + '], expected ' + want[line] +
+    ', received ' + got[line]);
+}
+
+// Each wrong answer names a rule that the comparison has to notice.
+function controls({inputs, outputs}, expected, wrong) {
+  compare(inputs, expected, encode(outputs));
+  const changed = wrong.map(([name, line, answer]) => {
+    const index = inputs.indexOf(line);
+    assert.ok(index >= 0 && outputs[index] !== answer, name);
+    return [name, encode(outputs.with(index, answer))];
+  });
+  changed.push(['missingLine', encode(outputs.slice(0, -1))], ['extraLine', encode([...outputs, 'OK\t0'])]);
+  return changed.map(([name, bytes]) => {
+    assert.throws(() => compare(inputs, expected, bytes), /Probe mismatch at line/, name);
+    return name;
+  });
+}
+
+/// The command line of a comparison: PROBE | --reference-only, with [--game PATH].
+export async function replay({corpus, wrong, frozen, observed, supplied}) {
+  const {values, positionals} = parseArgs({allowPositionals:true, options:{
+    game:{type:'string'}, 'reference-only':{type:'boolean'},
+  }});
+  if (positionals.length !== (values['reference-only'] ? 0 : 1)) {
+    throw Error('Usage: node ' + process.argv[1] + ' PROBE|--reference-only [--game PATH]');
+  }
+  const f = await fixture(values.game), cases = recorder();
+  await corpus(f, cases.record);
+  f.close();
+  const requests = encode(cases.inputs), expected = encode(cases.outputs);
+  const negativeControls = controls(cases, expected, wrong);
+  const hashes = {source_sha256, input_sha256:hash(requests), output_sha256:hash(expected)};
+  if (positionals.length) {
+    // Both streams are frozen before the independent probe runs.
+    assert.deepEqual([hashes.input_sha256, hashes.output_sha256], frozen);
+    const result = spawnSync(positionals[0], [], {env:{}, input:requests, timeout:90000, maxBuffer:1 << 26});
+    if (result.error) throw result.error;
+    assert.equal(result.status, 0, 'Probe failed: ' + (result.signal ?? result.status));
+    assert.equal(result.stderr.length, 0, 'Unexpected probe diagnostics');
+    compare(cases.inputs, expected, result.stdout);
+  }
+  console.log(JSON.stringify({revision, compared:!!positionals.length, rows:cases.inputs.length,
+    coverage:cases.coverage, negativeControls, ...hashes, observed, supplied}));
 }

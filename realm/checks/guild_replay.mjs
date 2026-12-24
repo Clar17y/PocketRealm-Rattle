@@ -1,28 +1,18 @@
 // Node 24. node realm/checks/guild_replay.mjs (PROBE | --reference-only) [--game PATH]
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
-import {parseArgs} from 'node:util';
-import {revision} from '../../inventory/pinned.mjs';
-import {fixture, source_sha256} from './guild-reference.mjs';
+import {product, replay} from './guild-reference.mjs';
 
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const encode = lines => Buffer.from(lines.join('\n') + '\n');
 const roles = [null, 'member', 'officer', 'leader'];
 const modes = ['open', 'request_to_join', 'closed'];
-const product = (...lists) => lists.reduce((all, list) => all.flatMap(row => list.map(x => [...row, x])), [[]]);
 const bits = [0, 1];
 
 // Each case prepares the tables, calls the service once and records its answer.
-export async function corpus(game) {
-  const f = await fixture(game);
+async function corpus(f, answer) {
   const {db, outcome, guilds, members, constants} = f;
-  const inputs = [], outputs = [], coverage = {}, codes = new Set();
+  const codes = new Set();
   f.clock.now = Date.UTC(2026, 0, 7, 12);
   function record(verb, fields, code) {
-    inputs.push([verb, ...fields.map(Number)].join('\t'));
-    outputs.push('OK\t' + code);
-    coverage[verb] = (coverage[verb] ?? 0) + 1;
+    answer(verb, fields, code);
     codes.add(code);
   }
   const player = (id, level = 50, turns = 0) =>
@@ -34,9 +24,7 @@ export async function corpus(game) {
   };
 
   for (const level of [1, 2, 3, 9, 10, 11, 24, 25, 40, 99, 100, 999, 1000]) {
-    inputs.push('ROOM\t' + level);
-    outputs.push('OK\t' + guilds.calculateMaxMembers(level));
-    coverage.ROOM = (coverage.ROOM ?? 0) + 1;
+    answer('ROOM', [level], guilds.calculateMaxMembers(level));
   }
 
   for (const [name, tag, text, level, seated, taken, turns] of
@@ -171,74 +159,26 @@ export async function corpus(game) {
   }
   assert.deepEqual([...codes].sort((a, b) => a - b), Array.from({length:28}, (_, i) => i));
   assert.equal(constants.GUILD_CONSTANTS.CREATION_TURN_COST, 50000);
-  f.close();
-  return {inputs, outputs, coverage};
 }
 
-// Compare the unmodified bytes, including the final line end.
-export function compare(inputs, expected, actual) {
-  if (expected.equals(actual)) return;
-  const [want, got] = [expected, actual].map(bytes => bytes.toString().split('\n'));
-  const line = want.findIndex((text, i) => text !== got[i]);
-  throw Error('Probe mismatch at line ' + (line + 1) + ' [' + inputs[line] + '], expected ' + want[line] +
-    ', received ' + got[line]);
-}
-
-function controls(inputs, outputs, expected) {
-  compare(inputs, expected, encode(outputs));
-  const labels = [];
-  function reject(name, bytes) {
-    assert.throws(() => compare(inputs, expected, bytes), /Probe mismatch at line/, name);
-    labels.push(name);
-  }
-  const at = line => inputs.indexOf(line);
-  function change(name, line, answer) {
-    const index = at(line);
-    assert.ok(index >= 0 && outputs[index] !== answer, name);
-    reject(name, encode(outputs.with(index, answer)));
-  }
-  change('freeGuild', 'FOUND\t3\t2\t0\t20\t0\t0\t49999', 'OK\t0');
-  change('tagBeforeName', 'FOUND\t2\t1\t0\t20\t0\t0\t50000', 'OK\t2');
-  change('youngFounder', 'FOUND\t3\t2\t0\t19\t0\t0\t50000', 'OK\t0');
-  change('levelBeforeGuild', 'JOIN\t0\t0\t9\t0\t0\t9\t10', 'OK\t4');
-  change('guildBeforeLevel', 'ASK\t0\t9\t0\t0\t9\t10\t0\t0', 'OK\t8');
-  change('fullGuild', 'JOIN\t0\t1\t10\t0\t0\t10\t10', 'OK\t0');
-  change('secondGuild', 'ANSWER\t3\t1\t1\t9\t10\t1', 'OK\t0');
-  change('officerRemovesOfficer', 'REMOVE\t0\t2\t1\t2', 'OK\t0');
-  change('memberPromotes', 'PROMOTE\t1\t1\t1', 'OK\t0');
-  change('leaderLeaves', 'LEAVE\t3\t1', 'OK\t0');
-  change('higherTax', 'SETTLE\t3\t1\t21\t0', 'OK\t0');
-  change('officerDisbands', 'CLOSE\t2\t1', 'OK\t0');
-  reject('missingLine', encode(outputs.slice(0, -1)));
-  reject('extraLine', encode([...outputs, 'OK\t0']));
-  return labels;
-}
-
-async function replay() {
-  const {values, positionals} = parseArgs({allowPositionals:true, options:{
-    game:{type:'string'}, 'reference-only':{type:'boolean'},
-  }});
-  if (positionals.length !== (values['reference-only'] ? 0 : 1)) {
-    throw Error('Usage: node realm/checks/guild_replay.mjs PROBE|--reference-only [--game PATH]');
-  }
-  const {inputs, outputs, coverage} = await corpus(values.game);
-  const requests = encode(inputs), expected = encode(outputs);
-  const negativeControls = controls(inputs, outputs, expected);
-  const hashes = {source_sha256, input_sha256:hash(requests), output_sha256:hash(expected)};
-  // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256, '20cd67b1b661065f37b144c9136152d6875488d00bc5da258db8a1099744ffa3');
-  assert.equal(hashes.output_sha256, '5fb8c31b1de845276cd3414d71992abb5541506319ca57ae5d19464963a491a7');
-  if (positionals.length) {
-    const result = spawnSync(positionals[0], [], {env:{}, input:requests, timeout:90000, maxBuffer:1 << 24});
-    if (result.error) throw result.error;
-    assert.equal(result.status, 0, 'Probe failed: ' + (result.signal ?? result.status));
-    assert.equal(result.stderr.length, 0, 'Unexpected probe diagnostics');
-    compare(inputs, expected, result.stdout);
-  }
-  console.log(JSON.stringify({revision, compared:!!positionals.length, rows:inputs.length, coverage,
-    negativeControls, ...hashes,
-    observed:'Pinned guild and membership services, one call per case, with the tables checked after it.',
-    supplied:'In-memory tables with the original defaults, the clock, the turn bank and the caches.'}));
-}
-
-if (import.meta.main) await replay();
+await replay({
+  corpus,
+  wrong:[
+    ['freeGuild', 'FOUND\t3\t2\t0\t20\t0\t0\t49999', 'OK\t0'],
+    ['tagBeforeName', 'FOUND\t2\t1\t0\t20\t0\t0\t50000', 'OK\t2'],
+    ['youngFounder', 'FOUND\t3\t2\t0\t19\t0\t0\t50000', 'OK\t0'],
+    ['levelBeforeGuild', 'JOIN\t0\t0\t9\t0\t0\t9\t10', 'OK\t4'],
+    ['guildBeforeLevel', 'ASK\t0\t9\t0\t0\t9\t10\t0\t0', 'OK\t8'],
+    ['fullGuild', 'JOIN\t0\t1\t10\t0\t0\t10\t10', 'OK\t0'],
+    ['secondGuild', 'ANSWER\t3\t1\t1\t9\t10\t1', 'OK\t0'],
+    ['officerRemovesOfficer', 'REMOVE\t0\t2\t1\t2', 'OK\t0'],
+    ['memberPromotes', 'PROMOTE\t1\t1\t1', 'OK\t0'],
+    ['leaderLeaves', 'LEAVE\t3\t1', 'OK\t0'],
+    ['higherTax', 'SETTLE\t3\t1\t21\t0', 'OK\t0'],
+    ['officerDisbands', 'CLOSE\t2\t1', 'OK\t0'],
+  ],
+  frozen:['20cd67b1b661065f37b144c9136152d6875488d00bc5da258db8a1099744ffa3',
+    '5fb8c31b1de845276cd3414d71992abb5541506319ca57ae5d19464963a491a7'],
+  observed:'Pinned guild and membership services, one call per case, with the tables checked after it.',
+  supplied:'In-memory tables with the original defaults, the clock, the turn bank and the caches.',
+});
