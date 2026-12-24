@@ -255,8 +255,13 @@ fn equipped_capacity(g: &Game, champion: bool, used: u32) -> inventory::Capacity
     inventory::capacity(tier, rank, belt, if champion { 1 } else { 0 }, used)
 }
 
+pub fn occupancy(g: &Game, time: u64) -> (u32, inventory::Capacity) {
+    let used = gear::used(g);
+    (used, equipped_capacity(g, g.hero.champion_until > time, used))
+}
+
 pub fn capacity(g: &Game, time: u64) -> inventory::Capacity {
-    equipped_capacity(g, g.hero.champion_until > time, gear::used(g))
+    occupancy(g, time).1
 }
 
 pub fn admit(g: &Game, time: u64, action: u32, merging: bool) -> Outcome<()> {

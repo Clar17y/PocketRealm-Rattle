@@ -21,9 +21,9 @@ There are playable features in **14 of the 27 areas** in the [original screen sw
 | `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
 | `crafting` | Refine materials and brew potions with seven recipes. | [Workshop](workshop/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
-| `combat` | Spend turns on hunts and rooms, win loot or suffer defeat, then inspect the log. Fights use an automatic rotation. | [Encounters](wilds/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
+| `combat` | Hunt with a saved rotation, share XP between skills and replay a fight. Ambushes and rooms still use automatic combat. | [Hunt outcomes](tactics/results/REPORT.md) · [Sites](vault/results/REPORT.md) |
 | `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |
-| `templates` | Save, edit, switch and preview ordered actions with eight kinds of conditions. | [Template editor](rotations/results/REPORT.md) |
+| `templates` | Save, edit, switch and preview conditional actions. Use the active template on direct hunts. | [Template editor](rotations/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
 | `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |
 

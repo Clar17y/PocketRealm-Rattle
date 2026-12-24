@@ -239,6 +239,22 @@ def check_rooms():
 
 
 WORLD_CONTROLS = {
+    "smith": (("craftable", "id <= 40", "40 >= id"), {
+        "miss-backpack": ("craftable", "id <= 143", "id < 143", "catalogue"),
+        "allow-training": ("craftable", "id >= 44", "id >= 41", "catalogue"),
+        "belt-pool": ("category", "8 => 9", "8 => 8", "pool_slot"),
+        "swap-weapon-bases": ("bases", "p.magic_power, p.ranged_power", "p.ranged_power, p.magic_power", "offense"),
+        "extra-crit-point": ("legal", "points <= 5", "points <= 6", "returns-then-key-eq10-clause-range"),
+        "allow-high-tie": ("legal", "3 * base + 4", "3 * base + 5", "range"),
+        "short-crit-damage": ("unpack", "digit + 9", "digit + 8", "exact"),
+        "repeat-second-bonus": ("pack", "16777216 * c", "16777216 * b", "encoded third"),
+        "drop-epic-bonus": ("layout", "c != 0 { 4 }", "c != 0 { 3 }", "rarity"),
+        "early-durability": ("maximum", "/ 10) * 5", "/ 9) * 5", "original"),
+        "roll-same-stat": ("initial", "draw(two), draw(three)", "draw(two), draw(two)", "order"),
+        "keep-discarded": ("continuation", "next(next(next(seed)))", "next(seed)", "order cursor"),
+        "skip-last-draw": ("continuation", "{ d } else { f }", "{ d } else { e }", "cursor"),
+        "no-champion-boost": ("factor", "0x3ff1_9999_9999_999a", "0x3ff0_0000_0000_0000", "exact"),
+    }),
     "artisan": (("access", "level < required", "required > level"), {
         "millbrook-one-late": ("station", "{ 20 }", "{ 21 }", "exact"),
         "deny-last-batch": ("preflight", "quantity > MAX_QUANTITY", "quantity >= MAX_QUANTITY", "priority"),
@@ -338,12 +354,15 @@ WORLD_CONTROLS = {
         "broken-base": ("sum", "else { total }", "else { total.saturating_add(base) }", "broken"),
         "exclude-instance": ("sum", ".saturating_add(bonus)", "", "applied"),
         "percent-as-tenths": ("critical", "fp(bonus) / fp(100)", "fp(bonus) / fp(10)", "exact"),
+        "drop-crafted-hp": ("expanded_health", " + bonus", "", "exact"),
         "forget-gear-hp": ("health", " + bonus", "", "exact"),
     }),
     "upkeep": (("turns", "tier == 0", "0 == tier"), {
         "broken-floor": ("turns", "3 * base + 1", "3 * base", "exact"),
         "discard-top-durability": ("repair", "maximum > 200", "maximum >= 200", "returns-then-rarity-gt5-clause-valid"),
         "light-prefixed": ("wear", "hits, enhanced", "hits, false", "applied"),
+        "old-craft-ceiling": ("crafted_repair", "maximum > 290", "maximum > 200", "returns-then-rarity-gt5-clause-valid"),
+        "block-fully-trained": ("admits", " * 145", " * 144", "boosted"),
         "underprice-epic": ("quote", "4 => base * 8", "4 => base * 7", "intact adjusted"),
     }),
     "attributes": (("valid", "allocated(s) <= 104", "104 >= allocated(s)"), {
@@ -423,7 +442,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",
+            no_example = {"drop-epic-bonus", "early-durability", "keep-discarded", "roll-same-stat",
+                          "skip-last-draw", "old-craft-ceiling", "deny-last-turn", "ignore-station-limit", "reject-last-stack-unit",
                           "resume-while-hurt", "unlocked-by-mistake", "magic-wins-tie", "skip-ratio", "allow-equal-threshold", "reverse-mana-check",
                           "early-regen", "keep-unavailable", "miss-channel", "no-armour-piercing",
                           "exhausted-potion", "deny-exact-purchase", "duplicate-cost", "gate-one-late",
