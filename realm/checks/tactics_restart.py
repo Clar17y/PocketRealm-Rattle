@@ -381,7 +381,10 @@ def zones(binary, assets, refusals):
             second = report(ok(request(port, *fight_form(port, 46, LOCKED))), LOCKED)
             raw = save.read_bytes()
             forms = {1: (2, 2, 0), 16: (2, 2, 0)}
-            head = (history(LOCKED, WOLF) + template(LOCKED) + practice((97, 18, NOW, 1), magic, past=forms)
+            # The free trip retained an idle template journey. The two
+            # hunt records beneath it are still separate PR17 reports.
+            head = (b"PR20 4 0 " + history(LOCKED, WOLF) + template(LOCKED)
+                    + practice((97, 18, NOW, 1), magic, past=forms)
                     + rack(2, [(BOW, 6985, 70, 0)], {8: worn(42)}))
             check("separate histories", raw.startswith(head + b"PR9 "), True)
             check("earlier wolf", (" ".join(map(str, WOLF.log())) + " 0 ").encode() in raw, True)
