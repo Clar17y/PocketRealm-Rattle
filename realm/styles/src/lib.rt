@@ -118,7 +118,8 @@ pub fn prepare(
     if !attributes::valid_build(s) || melee > 100 || form.ranged > 100 || form.magic > 100 || style > 2 {
         return Err("invalid combat stats");
     }
-    if g.health > 128 || g.armour > 240 || g.attack > 200 || g.accuracy > 200
+    // Six legendary armor pieces can add a fourth defense roll.
+    if g.health > 128 || g.armour > 249 || g.attack > 200 || g.accuracy > 200
         || g.magic_defence > 200 || g.dodge > 200 || g.magic_power > 200
         || g.ranged_power > 200 || g.luck > 200 || g.inventory_slots > 200 {
         return Err("invalid equipment");

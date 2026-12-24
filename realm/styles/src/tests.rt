@@ -130,6 +130,25 @@ fn top_tier_armour_and_weapon_picks_reach_damage_preparation_intact() {
 }
 
 #[test]
+fn the_fourth_forge_roll_can_take_defence_to_249() {
+    let mut worn = [0;12];
+    // The old mace supplies one armor point. The gloves have thirteen
+    // base armor but cannot roll armor, so use four critical picks.
+    for (kind, stat, points) in [(24,4,2), (103,4,6), (104,4,8), (105,4,7),
+                                  (106,4,5), (107,11,20), (108,4,4)] {
+        let code = forge::encode(forge::Details { kind, rarity:5, picks:[(stat,points);4] }).unwrap();
+        worn[(wardrobe::slot(kind)-1) as usize] = code;
+    }
+    let g = outfit::equipped(8, &worn).unwrap();
+    assert_eq!(g.armour, 249);
+    assert_eq!(g.crit_damage.to_bits(), (0.20f64 + 0.20 + 0.20 + 0.20).to_bits());
+    for room in [false, true] {
+        let p = prepare(&attributes::starter(), 125, 30, 8, &worn, PLAIN, room).unwrap();
+        assert_eq!(p.defence, 249);
+    }
+}
+
+#[test]
 fn reject_bad_weapon_history_and_collisions_even_outside_the_hand() {
     let mut worn = [0;12];
     for code in [4, 37, 54, 0xff00 | 42, 0xa200 | 52, 0xff00 | 55] {

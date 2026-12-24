@@ -1,0 +1,383 @@
+//! Pure Forge rules. The caller checks ownership, distinct copies, equipment
+//! and payment, and commits the returned cursor with the whole transaction.
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use craft::{Bases, Tape};
+use wilds::{draw, next};
+
+ghost { use Rattle.craft.specs as C };
+ghost { use Rattle.rarity.specs as R };
+ghost { use Rattle.smith.specs as S };
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Details {
+    pub kind: u32,
+    pub rarity: u32,
+    /// Divide each key 10 or 11 amount by 100 before adding in order.
+    pub picks: [(u32, u32); 4],
+}
+
+#[derive(Clone, Copy)]
+pub struct Terms {
+    pub cost: u32,
+    pub chance: MaybeNan<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    pub status: u32,
+    pub rarity: u32,
+    pub code: u32,
+    pub next: u32,
+    pub draws: u32,
+    pub consumed: u32,
+    pub reported: u32,
+}
+
+#[total]
+fn eligible(kind: u32) -> bool
+    ensures catalogue { result ≡ specs.eligible kind }
+    ensures byte { result ≡ true → (1 ≤ kind) × (kind ≤ 143) }
+{
+    (kind >= 1 && kind <= 136) || (kind >= 139 && kind <= 143)
+}
+
+/// Only the sacrificial match. Rarity limits on the action belong to quote.
+#[total]
+pub fn matches(reroll: bool, kind: u32, rarity: u32, other_kind: u32, other_rarity: u32) -> bool
+    ensures equal_rank { result ≡ true → rarity ≡ other_rarity }
+    ensures template { (result ≡ true) × (reroll ≡ true) → kind ≡ other_kind }
+    ensures obtainable { result ≡ true → (specs.eligible kind ≡ true) × (specs.eligible other_kind ≡ true) }
+{
+    if !eligible(kind) || !eligible(other_kind) || rarity == 0 || rarity > 5 || rarity != other_rarity {
+        return false;
+    }
+    same(reroll, kind, wardrobe::slot(kind), other_kind, wardrobe::slot(other_kind))
+}
+
+#[total]
+fn same(reroll: bool, kind: u32, slot: u32, other: u32, position: u32) -> bool
+    ensures rule { result ≡ specs.same reroll kind slot other position }
+    ensures identical { reroll ≡ true → (result ≡ true ↔ kind ≡ other) }
+{
+    if reroll { kind == other } else { (slot == 1) == (position == 1) }
+}
+
+/// Marker recognition alone says nothing about the validity of the payload.
+#[total]
+pub fn forged(code: u32) -> bool
+    ensures reserved { result ≡ true ↔ ((208 ≤ specs.marker code) × (specs.marker code < 240)) }
+{
+    let marker = (code / 256) % 256;
+    marker >= 208 && marker < 240
+}
+
+#[total]
+fn limits(key: u32, base: u32) -> (u32, u32)
+    requires bounded { base ≤ 1000000 }
+    ensures first { result.0 ≡ specs.low key base }
+    ensures last { result.1 ≡ specs.high key base }
+    ensures bounds { (1 ≤ result.0) × (result.0 ≤ result.1) × (result.1 ≤ 300000) }
+{
+    if key == 10 { return (3, 5); }
+    if key == 11 { return (10, 20); }
+    (1u32.max((base + 5) / 10), 1u32.max((3 * base + 4) / 10))
+}
+
+// Both directions use the same ordered dictionary. Zero is padding. Fail
+// closed if the catalogue ever outgrows the reserved 24 positive digits.
+#[total]
+fn options(kind: u32) -> Option<([(u32, u32); 25], u32)>
+    requires obtainable { specs.eligible kind ≡ true }
+{
+    let p = match wardrobe::piece(kind) { Some(p) => p, None => return None };
+    let b = smith::bases(p, wardrobe::inventory_slots(kind));
+    if !smith::bounded(b) { return None; }
+    let (item, slot) = smith::category(wardrobe::slot(kind));
+    let mut pool = bonuses::pool(item, slot, b.0, b.1, b.2, b.3, b.4);
+    let mut table = [(0u32, 0u32); 25];
+    let mut count = 0u32;
+    let width = bonuses::width(pool);
+    for _ in 0..width {
+        let key = pool % 16;
+        pool = pool / 16;
+        let base = bonuses::base(key, b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9);
+        let (low, high) = limits(key, base);
+        for amount in low..(high + 1) {
+            if count >= 24 { return None; }
+            count += 1;
+            table[count as usize] = (key, amount);
+        }
+    }
+    Some((table, count))
+}
+
+#[total]
+fn digit(table: &[(u32, u32); 25], pick: (u32, u32)) -> u32
+    ensures bound { result ≤ 25 }
+{
+    for i in 0..25u32 {
+        let (key, amount) = table[i as usize];
+        if key == pick.0 && amount == pick.1 { return i; }
+    }
+    25
+}
+
+#[total]
+fn length(a: u32, b: u32, c: u32, d: u32) -> u32
+    ensures layout { result ≡ specs.length a b c d }
+    ensures bound { result ≤ 4 }
+    ensures first { 0 < result → 0 < a }
+    ensures full { result ≡ 4 ↔ ((0 < a) × (0 < b) × (0 < c) × (0 < d)) }
+{
+    if a == 0 || (b == 0 && c != 0) || (c == 0 && d != 0) { return 0; }
+    if d != 0 { 4 } else if c != 0 { 3 } else if b != 0 { 2 } else { 1 }
+}
+
+#[total]
+fn payload(rarity: u32, a: u32, b: u32, c: u32, d: u32) -> u32
+    requires rank { (2 ≤ rarity) × (rarity ≤ 5) }
+    requires digits { (a < 25) × (b < 25) × (c < 25) × (d < 25) }
+    ensures exact { result ≡ specs.payload rarity a b c d }
+    ensures bound { result < 1562500 }
+    ensures first { result % 25 ≡ a }
+    ensures second { (result / 25) % 25 ≡ b }
+    ensures third { (result / 625) % 25 ≡ c }
+    ensures fourth { (result / 15625) % 25 ≡ d }
+    ensures tier { result / 390625 + 2 ≡ rarity }
+{
+    a + 25 * b + 625 * c + 15625 * d + 390625 * (rarity - 2)
+}
+
+#[total]
+fn pack(kind: u32, value: u32) -> u32
+    requires byte { kind < 256 }
+    requires bounded { value < 1562500 }
+    ensures encoded { result ≡ specs.wire kind value }
+    ensures template { result % 256 ≡ kind }
+    ensures reserved { (208 ≤ specs.marker result) × (specs.marker result < 240) }
+    ensures inverse { specs.read_payload result ≡ value }
+{
+    kind + 256 * (208 + value / 65536) + 65536 * (value % 65536)
+}
+
+#[total]
+pub fn encode(d: Details) -> Option<u32>
+    ensures common { d.rarity < 2 → result ≡ None }
+    ensures outside { 5 < d.rarity → result ≡ None }
+{
+    if !eligible(d.kind) || d.rarity < 2 || d.rarity > 5 { return None; }
+    let (table, _) = match options(d.kind) { Some(t) => t, None => return None };
+    let a = digit(&table, d.picks[0]);
+    let b = digit(&table, d.picks[1]);
+    let c = digit(&table, d.picks[2]);
+    let e = digit(&table, d.picks[3]);
+    if a >= 25 || b >= 25 || c >= 25 || e >= 25 { return None; }
+    let n = length(a, b, c, e);
+    if n == 0 || n >= d.rarity { return None; }
+    Some(pack(d.kind, payload(d.rarity, a, b, c, e)))
+}
+
+#[total]
+fn unpack(code: u32) -> (u32, u32, u32, u32, u32)
+    requires reserved { (208 ≤ specs.marker code) × (specs.marker code < 240) }
+    ensures rank { result.0 ≡ specs.read_payload code / 390625 + 2 }
+    ensures digits { (result.1 < 25) × (result.2 < 25) × (result.3 < 25) × (result.4 < 25) }
+    ensures canonical {
+        specs.payload result.0 result.1 result.2 result.3 result.4 ≡ specs.read_payload code
+    }
+{
+    let value = ((code / 256) % 256 - 208) * 65536 + code / 65536;
+    (value / 390625 + 2, value % 25, (value / 25) % 25,
+        (value / 625) % 25, (value / 15625) % 25)
+}
+
+#[total]
+pub fn decode(code: u32) -> Option<Details>
+    ensures plain { code < 256 → result ≡ None }
+    ensures missing { code % 256 ≡ 0 → result ≡ None }
+{
+    if !forged(code) {
+        let old = match smith::decode(code) { Some(d) => d, None => return None };
+        return Some(Details {
+            kind: old.kind, rarity: old.rarity,
+            picks: [old.picks[0], old.picks[1], old.picks[2], (0, 0)],
+        });
+    }
+    let kind = smith::kind(code);
+    if !eligible(kind) { return None; }
+    let (rarity, a, b, c, d) = unpack(code);
+    let n = length(a, b, c, d);
+    if rarity > 5 || n == 0 || n >= rarity { return None; }
+    let (table, count) = match options(kind) { Some(t) => t, None => return None };
+    if a > count || b > count || c > count || d > count { return None; }
+    Some(Details {
+        kind, rarity,
+        picks: [table[a as usize], table[b as usize], table[c as usize], table[d as usize]],
+    })
+}
+
+#[total]
+fn available(reroll: bool, rarity: u32) -> Result<(), &'static str> {
+    if reroll && rarity == 1 { return Err("MIN_RARITY_REQUIRED"); }
+    if !reroll && rarity == 5 { return Err("MAX_RARITY"); }
+    Ok(())
+}
+
+#[total]
+fn decision(
+    k: u32, luck: u32, skill: u32, need: u32, known: bool, buff: u32, protected: bool, word: u32,
+) -> rarity::Forge
+    requires tier { k ≤ 4 }
+    ensures upgrade { result.price ≡ R.price k skill need (specs.flag known) }
+    ensures reroll { result.reroll ≡ R.reroll k }
+    ensures odds { result.adjusted ≡ specs.chance false k luck buff }
+    ensures status { result.status ≡ specs.status k luck buff protected word }
+    ensures hit { result.status ≡ 1 → (result.after ≡ k + 1) × (result.draws ≡ 3) }
+    ensures miss { 1 < result.status → result.draws ≡ 1 }
+    ensures spent { result.consumed ≡ R.consumed result.status buff (specs.flag protected) }
+    ensures log { result.reported ≡ R.reported result.status buff (specs.flag protected) }
+{
+    rarity::forge(k, luck, skill, need, if known { 1 } else { 0 },
+        buff, if protected { 1 } else { 0 }, draw(word))
+}
+
+#[total]
+fn terms(reroll: bool, k: u32, luck: u32, skill: u32, need: u32, known: bool, buff: u32) -> Terms
+    requires tier { k ≤ 4 }
+    ensures cost { result.cost ≡ specs.price reroll k skill need known }
+    ensures chance { result.chance ≡ specs.chance reroll k luck buff }
+{
+    // The decision word never affects the price or probability.
+    let q = decision(k, luck, skill, need, known, buff, false, 0);
+    if reroll {
+        Terms { cost: q.reroll, chance: FloatCast::cast(1u32) }
+    } else {
+        Terms { cost: q.price, chance: q.adjusted }
+    }
+}
+
+#[total]
+pub fn quote(
+    reroll: bool, rarity: u32, luck: u32, skill: u32, need: u32, known: bool, buff: u32,
+) -> Result<Terms, &'static str> {
+    if rarity == 0 || rarity > 5 { return Err("INVALID_ITEM"); }
+    available(reroll, rarity)?;
+    Ok(terms(reroll, rarity - 1, luck, skill, need, known, buff))
+}
+
+#[total]
+fn tape(seed: u32, count: u32) -> (Tape, u32)
+    requires picks { (1 ≤ count) × (count ≤ 4) }
+    ensures order { result.0 ≡ specs.tape seed }
+    ensures cursor { result.1 ≡ specs.cursor seed count }
+    ensures single { count ≡ 1 → result.1 ≡ S.pair seed }
+{
+    let a = next(seed);
+    let b = next(a);
+    let c = next(b);
+    let d = next(c);
+    let e = next(d);
+    let f = next(e);
+    let g = next(f);
+    let h = next(g);
+    let end = match count { 1 => b, 2 => d, 3 => f, _ => h };
+    ((draw(a), draw(b), draw(c), draw(d), draw(e), draw(f), draw(g), draw(h)), end)
+}
+
+// A zero mask selects the generated tape without clamping any supplied roll.
+// Preserve single amounts, even when all four picks have the same key.
+#[total]
+fn fresh(item: u32, slot: u32, b: Bases, count: u32, t: Tape)
+    -> ((u32, u32), (u32, u32), (u32, u32), (u32, u32), u32)
+    requires offense { (b.0 ≤ 1000000) × (b.1 ≤ 1000000) × (b.2 ≤ 1000000) }
+    requires defense { (b.3 ≤ 1000000) × (b.4 ≤ 1000000) × (b.5 ≤ 1000000) }
+    requires utility { (b.6 ≤ 1000000) × (b.7 ≤ 1000000) × (b.8 ≤ 1000000) × (b.9 ≤ 1000000) }
+    requires picks { count ≤ 4 }
+    ensures first { result.0 ≡ specs.stored (C.picks item slot b count 0 t t).0 }
+    ensures second { result.1 ≡ specs.stored (C.picks item slot b count 0 t t).1 }
+    ensures third { result.2 ≡ specs.stored (C.picks item slot b count 0 t t).2 }
+    ensures fourth { result.3 ≡ specs.stored (C.picks item slot b count 0 t t).3 }
+    ensures draws { result.4 ≡ (C.picks item slot b count 0 t t).3.2 }
+    ensures bound { result.4 ≤ 8 }
+{
+    let r = craft::bonus(item, slot, b, count, 0, t, t);
+    ((r.p0.key, smith::points(r.p0.key, r.p0.value)),
+        (r.p1.key, smith::points(r.p1.key, r.p1.value)),
+        (r.p2.key, smith::points(r.p2.key, r.p2.value)),
+        (r.p3.key, smith::points(r.p3.key, r.p3.value)), r.used)
+}
+
+#[total]
+fn roll(kind: u32, count: u32, seed: u32) -> Result<([(u32, u32); 4], u32), &'static str>
+    requires picks { (1 ≤ count) × (count ≤ 4) }
+{
+    let p = wardrobe::piece(kind).ok_or("INVALID_ITEM")?;
+    let b = smith::bases(p, wardrobe::inventory_slots(kind));
+    if !smith::bounded(b) { return Err("INVALID_STATE"); }
+    let (item, slot) = smith::category(wardrobe::slot(kind));
+    let (t, end) = tape(seed, count);
+    let (first, second, third, fourth, used) = fresh(item, slot, b, count, t);
+    if used != 2 * count { return Err("INVALID_STATE"); }
+    Ok(([first, second, third, fourth], end))
+}
+
+#[total]
+fn failed(status: u32, rarity: u32, code: u32, word: u32, consumed: u32, reported: u32) -> Outcome
+    requires miss { (2 ≤ status) × (status ≤ 3) }
+    ensures preserved { status ≡ 2 → (result.rarity ≡ rarity) × (result.code ≡ code) }
+    ensures destroyed { status ≡ 3 → (result.rarity ≡ 0) × (result.code ≡ 0) }
+    ensures decision_only { (result.next ≡ word) × (result.draws ≡ 1) }
+    ensures buffs { (result.consumed ≡ consumed) × (result.reported ≡ reported) }
+    ensures outcome { result.status ≡ status }
+{
+    Outcome {
+        status, rarity: if status == 2 { rarity } else { 0 },
+        code: if status == 2 { code } else { 0 }, next: word, draws: 1, consumed, reported,
+    }
+}
+
+#[total]
+pub fn apply(
+    reroll: bool, kind: u32, rarity: u32, code: u32, luck: u32, skill: u32, need: u32,
+    known: bool, buff: u32, protected: bool, seed: u32,
+) -> Result<Outcome, &'static str> {
+    if !eligible(kind) || rarity == 0 || rarity > 5 { return Err("INVALID_ITEM"); }
+    available(reroll, rarity)?;
+    let mut old = [(0u32, 0u32); 4];
+    if code != 0 {
+        let d = decode(code).ok_or("INVALID_ITEM")?;
+        if d.kind != kind || d.rarity != rarity { return Err("INVALID_ITEM"); }
+        old = d.picks;
+    }
+    let k = rarity - 1;
+    if reroll {
+        if k == 0 { return Err("MIN_RARITY_REQUIRED"); }
+        let (picks, end) = roll(kind, k, seed)?;
+        let updated = encode(Details { kind, rarity, picks }).ok_or("INVALID_STATE")?;
+        return Ok(Outcome {
+            status: 4, rarity, code: updated, next: end, draws: 2 * k, consumed: 0, reported: 0,
+        });
+    }
+    let word = next(seed);
+    let q = decision(k, luck, skill, need, known, buff, protected, word);
+    if q.status == 2 || q.status == 3 {
+        return Ok(failed(q.status, rarity, code, word, q.consumed, q.reported));
+    }
+    if q.status != 1 || q.after > 4 { return Err("INVALID_STATE"); }
+    let (picks, end) = roll(kind, 1, word)?;
+    // Inputs are already gap-free, but a drop can have fewer than k picks.
+    let n = length(old[0].0, old[1].0, old[2].0, old[3].0);
+    if n >= 4 { return Err("INVALID_STATE"); }
+    old[n as usize] = picks[0];
+    let after = q.after + 1;
+    let updated = encode(Details { kind, rarity: after, picks: old }).ok_or("INVALID_STATE")?;
+    Ok(Outcome {
+        status: 1, rarity: after, code: updated, next: end, draws: q.draws,
+        consumed: q.consumed, reported: q.reported,
+    })
+}
