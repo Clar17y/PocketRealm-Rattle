@@ -1,0 +1,25 @@
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+
+-- A subscription can only insert a missing milestone.
+abbrev pub unlock : ℕ → Bool → ℕ → ℕ → Bool
+unlock at subscribed value threshold =
+    cond (eqb at 0) (cond (ltb value threshold) false subscribed) false
+
+abbrev pub claimStatus : ℕ → Bool → ℕ
+claimStatus at claimed = cond (eqb at 0) 1 (cond claimed 2 0)
+
+abbrev pub titleStatus : ℕ → Bool → ℕ → ℕ
+titleStatus id named at = cond (eqb id 155) 0 (cond named (cond (eqb at 0) 2 0) 1)
+
+-- In ordered traversal an equal priority retains the earlier entry, except
+-- that a chain with no pending or missing entry shows its final member.
+abbrev pub priority : ℕ → Bool → Bool → ℕ
+priority at claimed reward = cond (eqb at 0) 1 (cond claimed 2 (cond reward 0 2))
+
+abbrev pub replace : ℕ → ℕ → Bool
+replace best next = cond (eqb best 2) true (ltb next best)
+
+abbrev pub localMetric : ℕ → Bool
+localMetric metric = cond (ltb metric 14) true (cond (ltb metric 36) false (ltb metric 55))

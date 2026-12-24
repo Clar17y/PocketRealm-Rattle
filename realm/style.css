@@ -292,6 +292,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .directory label {margin:0}
 .directory input {font-size:1rem; border-color:#93764a}
 .directory #name-help {margin:8px 0 16px; font-size:.88rem}
+.directory .tracking {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:10px; cursor:pointer}
+.tracking input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
 .directory button {width:100%; margin-right:0}
 .directory ul {list-style:none; padding:0; margin:0}
 .directory li+li {margin-top:8px}
@@ -435,6 +437,49 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .character select {font-size:1rem; max-width:100%}
 .character .loadout {margin-top:16px; scroll-margin-top:16px}
 .character .loadout p+.row {border-top:1px solid var(--edge); padding-top:16px; margin-top:16px}
+/* Achievement catalogue and equipped titles */
+.honor {color:#d6d6e2; font-weight:600}
+.honor.uncommon {color:#94d57d}
+.honor.rare {color:#7dc7ed}
+.honor.epic {color:#d6a5f4}
+.honor.legendary {color:#f0c461}
+@supports (background-clip:text) {
+  .honor.rainbow {background:linear-gradient(100deg,#ffaaa2,#ffda84,#a4e795,#83d6ff,#dfa9fb); background-clip:text; color:transparent}
+}
+.badges {min-width:0; font-variant-numeric:tabular-nums}
+.badges .row {flex-wrap:wrap; gap:4px 12px}
+.badges h1 {margin-top:0}
+.badges h2 {margin:24px 0 14px}
+.badges h3 {font-size:1.4rem}
+.badges b,.badges h3 {color:#ffe3a1}
+.badges p {margin:0; font-size:.93rem}
+.badges .profile p {margin:8px 0}
+.badges button {max-width:100%; padding:11px 14px; margin-right:0; overflow-wrap:anywhere}
+.badges form {max-width:100%}
+.badges progress {width:100%; height:12px; accent-color:var(--accent)}
+.badges details {border-top:1px solid var(--edge)}
+.badges .profile details {margin-top:10px}
+.badges summary,.badges article>a {cursor:pointer; color:var(--accent); padding:10px 0; min-height:44px}
+.badges summary:hover,.badges article>a:hover {color:var(--ink)}
+.badge-list {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:12px}
+.badge-filters {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-top:14px}
+.badge-filters a {
+  display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:0 6px;
+  border:1px solid var(--edge); border-radius:7px; background:var(--panel); min-height:44px;
+  text-decoration:none; color:var(--ink); font-size:.88rem; font-weight:600; padding:6px 4px;
+}
+.badge-filters a:first-child {grid-column:1/-1}
+.badge-filters span {color:var(--muted); font-size:.83rem}
+.badge-filters a[aria-current],.badge-filters a:hover {color:#ffda89; border-color:var(--accent); background:#392d1f}
+.badge-filters a[aria-current] span {color:inherit}
+.badge-list article {min-width:0; display:flex; flex-direction:column; gap:8px; padding:16px; font-size:.93rem}
+.badge-list article>a {margin-top:auto; border-top:1px solid var(--edge)}
+.badge-list strong {color:var(--muted)}
+.badge-list .earned {border-color:#76865b}
+.badge-list .earned strong {color:#cceda4}
+@media(min-width:560px) and (max-width:760px), (min-width:900px) {
+  .badge-filters {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 .quests {font-variant-numeric:tabular-nums}
 .quests .row {flex-wrap:wrap; gap:4px 12px}
 .quests h1 {margin:0}

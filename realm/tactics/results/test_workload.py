@@ -146,7 +146,7 @@ class Workload(unittest.TestCase):
         stamps = {save: 0}
         clock = calls = probes = 0
         directory = ('<h1>Characters</h1><form method="post" action="/play/create">'
-                     '<input name="name" required></form><a href="/">Existing adventurer</a>')
+                     '<input name="name" required><input type="checkbox" name="tracking" value="1" checked></form><a href="/">Existing adventurer</a>')
         directory += "".join(f'<a href="/c/{p.name}/"><img src="/wayfinder_buckler.webp">{p.name}</a>'
                              for p in self.cycles)
         responses = sha256(directory.encode())

@@ -67,6 +67,7 @@ pub struct Game {
     pub forge: crate::forge_store::Ledger,
     pub quests: Option<quests::Board>,
     pub purchases: tokens::Stock,
+    pub badges: Option<crate::honors::Record>,
     pub quest_actions: u32,
     pub quest_prefix: bool,
     pub templates: crate::playbook::Library,
@@ -119,7 +120,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -159,6 +160,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        if let Some(r) = &self.badges { r.encode(&mut text); }
         crate::scrolls::encode(&self.purchases, &mut text);
         crate::quest_store::encode(self, &mut text);
         self.forge.encode(&mut text);
@@ -220,6 +222,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let badges = if tag == Some("PR24") {
+            let record = crate::honors::Record::decode(&mut fields)?;
+            tag = fields.next();
+            Some(record)
+        } else { None };
         let purchases = if tag == Some("PR23") {
             let stock = crate::scrolls::decode(&mut fields)?;
             tag = fields.next();
@@ -337,7 +344,7 @@ impl Game {
             _ => return Err(BAD_SAVE),
         };
         let legacy = size == 17;
-        if legacy && (quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
+        if legacy && (badges.is_some() || quests.is_some() || practice.is_some() || talents != talents::EMPTY || !templates.items.is_empty()) {
             return Err(BAD_SAVE);
         }
         let mut x = [0u64; hunt::WORDS];
@@ -466,11 +473,12 @@ impl Game {
         let crafted = (first_craft != 0) as u64;
         let trips = patrol.rows.iter().flatten().count() as u64;
         if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
-            + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64 > x[0]
+            + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
+            + badges.as_ref().map_or(0, |r| r.changes(named)) > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, quests, purchases, badges, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
@@ -484,11 +492,14 @@ impl Game {
         world_store::validate(&game, time)?;
         ruins::validate(&game)?;
         crate::quest_store::validate(&game, time)?;
+        crate::honors::validate(&game, time)?;
         crate::scrolls::validate(&game)?;
         attire::update(&mut game)?;
         if game.encode().as_slice() != raw { return Err(BAD_SAVE); }
         if let Some(o) = game.origin.as_ref().filter(|_| game.version == 1) {
-            if Game::create(o.created, &o.name)?.encode().as_slice() != raw { return Err(BAD_SAVE); }
+            let mut fresh = Game::create(o.created, &o.name)?;
+            if game.badges.is_some() { fresh.badges = Some(crate::honors::Record::new(&fresh, o.created)); }
+            if fresh.encode().as_slice() != raw { return Err(BAD_SAVE); }
         }
         game.view(time)?;
         Ok(game)
@@ -525,6 +536,7 @@ impl Game {
                 || w.journey.as_ref().is_some_and(|b| b.at > time)
                 || w.hunt.as_ref().is_some_and(|b| b.input.at > time) { return Err("CLOCK_RANGE"); }
         }
+        crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
         if copy.purchases.spent != 0 { tokens::refresh(&mut copy.purchases, time)?; }
@@ -628,6 +640,7 @@ impl Game {
         attire::update(&mut next)?;
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }
+        crate::honors::settle(self, &mut next, &receipt, time)?;
         Ok((next, receipt))
     }
 
@@ -790,6 +803,10 @@ impl Game {
                 next.last = Some(Bout {at:time, mob, odd, even, seed});
                 return Ok((next, Receipt::Training));
             }
+            Action::Track | Action::Title(_) | Action::Reward(_) => {
+                let receipt = crate::honors::apply(&mut next, action, time)?;
+                return Ok((next, receipt));
+            }
             Action::BuyScroll(id) => {
                 let receipt = crate::scrolls::apply(&mut next, time, id)?;
                 return Ok((next, receipt));
@@ -844,6 +861,9 @@ impl Game {
 
 #[derive(Clone)]
 pub enum Action {
+    Track,
+    Title(u32),
+    Reward(u32),
     BuyScroll(u32),
     QuestOpen,
     QuestClaim(u32),
@@ -886,6 +906,7 @@ pub enum Action {
 
 #[derive(Clone)]
 pub enum Receipt {
+    Achievement(Action, u32),
     Purchase(crate::scrolls::Purchase),
     Quest(Action, u32),
     Forged(crate::smithy::ResultRow),

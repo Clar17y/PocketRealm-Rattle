@@ -1,0 +1,205 @@
+#![dialect(Rust)]
+
+use super::{
+    Book, Chain, COUNT, EMPTY, METRICS, NONE, chains, check, claim, data, definition,
+    prestige, progress, select, unclaimed, valid, visible,
+};
+
+const NOW: u64 = 1_700_000_000_000;
+
+#[test]
+fn catalogue_and_stable_group_order() {
+    assert_eq!((COUNT, NONE, METRICS, data::GROUPS), (155, 155, 55, 59));
+    assert_eq!(definition(NONE), None);
+    assert_eq!(definition(u32::MAX), None);
+    let mut seen = [false; 155];
+    let mut metrics = [false; METRICS];
+    let mut last_first = None;
+    for group in 0..data::GROUPS {
+        let (ids, size) = data::group(group);
+        let members = &ids[..size as usize];
+        let first = *members.iter().min().unwrap();
+        assert!(last_first < Some(first));
+        last_first = Some(first);
+        let metric = definition(first).unwrap().metric;
+        if metric == 55 {
+            assert_eq!(size, 1);
+        } else {
+            assert!(!metrics[metric as usize]);
+            metrics[metric as usize] = true;
+        }
+        let mut previous = None;
+        for &id in members {
+            let d = definition(id).unwrap();
+            assert_eq!(d.metric, metric);
+            assert!(!seen[id as usize]);
+            seen[id as usize] = true;
+            let key = (if d.tier == 0 { d.threshold } else { d.tier }, id);
+            assert!(previous < Some(key));
+            previous = Some(key);
+        }
+    }
+    assert_eq!(seen, [true; 155]);
+    assert_eq!(metrics, [true; METRICS]);
+    assert_eq!(data::group(0), ([1, 2, 3, 4, 0], 5));
+    assert_eq!(data::group(4), ([14, 13, 15, NONE, NONE], 3));
+    for family in 0..19 {
+        let d = definition(54 + 3 * family).unwrap();
+        assert_eq!((d.metric, d.item), (36 + family, 144 + family));
+    }
+}
+
+#[test]
+fn subscriptions_and_progress_at_each_boundary() {
+    for id in 0..COUNT {
+        let d = definition(id).unwrap();
+        let mut values = [u64::MAX; METRICS];
+        if d.metric == 55 {
+            assert_eq!(progress(&d, &values), 0);
+            continue;
+        }
+        let threshold = d.threshold as u64;
+        let bit = 1u64 << d.metric;
+        for value in [threshold - 1, threshold, threshold + 1, u64::MAX] {
+            values[d.metric as usize] = value;
+            assert_eq!(progress(&d, &values) as u64, threshold.min(value));
+            let mut b = EMPTY;
+            let expected: Vec<_> = (0..COUNT).filter(|&i| {
+                let entry = definition(i).unwrap();
+                entry.metric == d.metric && entry.threshold as u64 <= value
+            }).collect();
+            assert_eq!(check(&mut b, &values, bit, NOW), expected);
+            let saved = b;
+            assert!(check(&mut b, &values, bit, NOW + 1).is_empty());
+            assert_eq!(b, saved);
+        }
+    }
+    let mut b = EMPTY;
+    let values = [u64::MAX; METRICS];
+    assert!(check(&mut b, &values, 1 << 55, NOW).is_empty());
+    assert!(check(&mut b, &values, u64::MAX, 0).is_empty());
+    assert_eq!(b, EMPTY);
+    assert_eq!(check(&mut b, &values, (1 << 54) | 1, NOW), [0, 1, 2, 3, 4, 106, 107, 108]);
+    assert_eq!(check(&mut b, &values, (1 << 15) | 1, NOW + 1), [24, 51]);
+    assert_eq!((b.at[4], b.at[51]), (NOW, NOW + 1));
+    assert_eq!(check(&mut b, &values, u64::MAX, NOW + 2).len(), 141);
+    for id in [43, 152, 153, 154] { assert_eq!(b.at[id], 0); }
+}
+
+#[test]
+fn pending_then_incomplete_then_last() {
+    let mut b = EMPTY;
+    assert_eq!(chains(&b)[0], Chain { id: 1, current: 1, total: 5, completed: 0 });
+    b.at[2] = NOW;
+    b.at[3] = NOW;
+    assert_eq!(unclaimed(&b), 2);
+    assert_eq!(chains(&b)[0], Chain { id: 2, current: 2, total: 5, completed: 2 });
+    assert_eq!(claim(&mut b, 2).unwrap().points, 1);
+    assert_eq!(chains(&b)[0].id, 3);
+    claim(&mut b, 3).unwrap();
+    assert_eq!(chains(&b)[0].id, 1);
+
+    let mut b = Book { at: [NOW; 155], claimed: [true; 155], active: NONE };
+    assert_eq!(unclaimed(&b), 0);
+    for (i, c) in chains(&b).iter().enumerate() {
+        let (ids, total) = data::group(i as u32);
+        assert_eq!((c.id, c.current, c.total, c.completed), (ids[total as usize - 1], total, total, total));
+    }
+    b.claimed[0] = false;
+    b.claimed[13] = false;
+    assert_eq!(unclaimed(&b), 1);
+    assert_eq!(chains(&b)[4], Chain { id: 13, current: 2, total: 3, completed: 3 });
+}
+
+#[test]
+fn service_errors_rewardless_claims_and_titles() {
+    let mut b = EMPTY;
+    assert_eq!(claim(&mut b, NONE), Err("NOT_FOUND"));
+    assert_eq!(claim(&mut b, 0), Err("NOT_UNLOCKED"));
+    assert_eq!(select(&mut b, u32::MAX), Err("NO_TITLE_REWARD"));
+    assert_eq!(select(&mut b, 0), Err("NO_TITLE_REWARD"));
+    assert_eq!(select(&mut b, 1), Err("NOT_UNLOCKED"));
+    assert_eq!(b, EMPTY);
+    b.at[0] = NOW;
+    b.at[1] = NOW;
+    let d = claim(&mut b, 0).unwrap();
+    assert_eq!((d.points, d.turns, d.item), (0, 0, 0));
+    assert_eq!(claim(&mut b, 0), Err("ALREADY_CLAIMED"));
+    select(&mut b, 1).unwrap();
+    assert_eq!(select(&mut b, 2), Err("NOT_UNLOCKED"));
+    assert_eq!(b.active, 1);
+    select(&mut b, NONE).unwrap();
+    assert_eq!(b.active, NONE);
+}
+
+#[test]
+fn locked_presentation() {
+    for id in 0..COUNT {
+        let d = definition(id).unwrap();
+        let shown = visible(d, false);
+        assert_eq!(visible(d, true), d);
+        assert_eq!((shown.flavor, shown.honor, shown.style), ("", "", ""));
+        assert_eq!((shown.title, shown.description),
+            if d.secret { ("???", "???") } else { (d.title, d.description) });
+    }
+    assert!(definition(49).unwrap().secret);
+    assert_eq!(definition(152).unwrap().style, "rainbow");
+}
+
+#[test]
+fn prestige_is_idempotent_and_does_not_equip() {
+    let mut b = EMPTY;
+    for product in [0, 15, 18, u32::MAX] { assert!(prestige(&mut b, product, NOW).is_err()); }
+    assert!(prestige(&mut b, 16, 0).is_err());
+    assert_eq!(b, EMPTY);
+    for (product, id, key) in [(16, 153, "shop_title_questmaster"), (17, 154, "shop_title_token_hoarder")] {
+        assert_eq!(prestige(&mut b, product, NOW), Ok(id));
+        assert_eq!(definition(id).unwrap().id, key);
+        assert_eq!(b.active, NONE);
+        select(&mut b, id).unwrap();
+        let saved = b;
+        assert_eq!(prestige(&mut b, product, NOW + 1), Ok(id));
+        assert_eq!(b, saved);
+        assert!(valid(&b, &[0; METRICS], NOW, NOW));
+        select(&mut b, NONE).unwrap();
+    }
+}
+
+#[test]
+fn local_save_accepts_only_earned_entries_and_delivered_turns() {
+    let mut values = [u64::MAX; METRICS];
+    assert!(valid(&EMPTY, &values, NOW, NOW));
+    assert!(!valid(&EMPTY, &values, NOW, NOW - 1));
+    assert!(!valid(&EMPTY, &values, 946_684_799_999, NOW));
+    assert!(!valid(&EMPTY, &values, NOW, 4_102_444_800_000));
+    assert!(valid(&EMPTY, &values, 946_684_800_000, 4_102_444_799_999));
+    for id in 0..COUNT {
+        let mut b = EMPTY;
+        let d = definition(id).unwrap();
+        let supported = matches!(d.metric, 0..=13 | 36..=54) || id == 153 || id == 154;
+        b.at[id as usize] = NOW;
+        assert_eq!(valid(&b, &values, NOW, NOW), supported, "id {id}");
+        b.claimed[id as usize] = true;
+        assert_eq!(valid(&b, &values, NOW, NOW), id == 13, "claim {id}");
+    }
+    let mut b = EMPTY;
+    b.active = 1;
+    assert!(!valid(&b, &values, NOW, NOW));
+    b.active = 156;
+    assert!(!valid(&b, &values, NOW, NOW));
+    b.active = NONE;
+    b.claimed[13] = true;
+    assert!(!valid(&b, &values, NOW, NOW));
+    for stamp in [NOW - 1, NOW + 1] {
+        b.at[13] = stamp;
+        assert!(!valid(&b, &values, NOW, NOW));
+    }
+    b = EMPTY;
+    values[1] = 3;
+    assert_eq!(check(&mut b, &values, 2, NOW), [13]);
+    assert_eq!(claim(&mut b, 13).unwrap().turns, 1000);
+    assert_eq!(claim(&mut b, 13), Err("ALREADY_CLAIMED"));
+    assert!(valid(&b, &values, NOW, NOW));
+    values[1] = 2;
+    assert!(!valid(&b, &values, NOW, NOW));
+}

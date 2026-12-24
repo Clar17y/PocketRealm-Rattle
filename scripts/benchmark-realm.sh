@@ -44,3 +44,4 @@ measure_campaign forge forge_bench
 measure_campaign quests quests_bench
 measure_campaign tokens tokens_bench
 measure_campaign friends friends_bench
+measure_campaign badges badges_bench

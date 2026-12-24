@@ -1,0 +1,104 @@
+//! A fresh synthetic player per TSV request. All text fields are hex UTF-8.
+#![dialect(Rust)]
+
+use badges::{Book, COUNT, EMPTY, METRICS, definition};
+use std::fmt::Write as _;
+use std::io::{self, BufWriter, Write};
+
+const NOW: u64 = 1_700_000_000_000;
+const INVALID: &str = "INVALID_STATE";
+
+fn number<T: std::str::FromStr>(s: &str) -> Result<T, &'static str> {
+    if s.is_empty() || !s.bytes().all(|c| c.is_ascii_digit()) { return Err(INVALID); }
+    s.parse().map_err(|_| INVALID)
+}
+
+fn flag(s: &str) -> Result<bool, &'static str> {
+    match s {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(INVALID),
+    }
+}
+
+fn hex(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() { write!(out, "{:02x}", byte).unwrap(); }
+    out
+}
+
+fn status(b: &mut Book, id: u32, state: u8) -> Result<(), &'static str> {
+    if !matches!(state, b'0'..=b'2') { return Err(INVALID); }
+    if id < COUNT {
+        if state != b'0' { b.at[id as usize] = NOW; }
+        b.claimed[id as usize] = state == b'2';
+    }
+    Ok(())
+}
+
+fn execute(line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    let mut b = EMPTY;
+    let mut values = [0u64; METRICS];
+    match fields.as_slice() {
+        ["DEF", id] => {
+            let d = definition(number(id)?).ok_or("NOT_FOUND")?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                hex(d.id), hex(d.category), hex(d.title), hex(d.description), hex(d.flavor),
+                hex(d.honor), hex(d.style), d.threshold, d.tier, d.secret as u8, d.metric,
+                d.points, d.turns, d.item))
+        }
+        ["CHECK", key, value, already] => {
+            let metric: usize = number(key)?;
+            if metric >= METRICS { return Err(INVALID); }
+            values[metric] = number(value)?;
+            let mask = 1u64 << metric;
+            if flag(already)? { badges::check(&mut b, &values, mask, NOW); }
+            let added = badges::check(&mut b, &values, mask, NOW);
+            let mut out = format!("OK\t{}", added.len());
+            for id in added { write!(out, "\t{}", id).unwrap(); }
+            Ok(out)
+        }
+        ["CLAIM" | "TITLE", id, state] if state.len() == 1 => {
+            let index = number(id)?;
+            status(&mut b, index, state.as_bytes()[0])?;
+            if fields[0] == "TITLE" {
+                badges::select(&mut b, index)?;
+                Ok(format!("OK\t{}", b.active))
+            } else {
+                let d = badges::claim(&mut b, index)?;
+                Ok(format!("OK\t{}\t{}\t{}", d.points, d.turns, d.item))
+            }
+        }
+        ["CHAINS", pattern] if pattern.len() == COUNT as usize => {
+            for (i, state) in pattern.bytes().enumerate() { status(&mut b, i as u32, state)?; }
+            let chains = badges::chains(&b);
+            let mut out = format!("OK\t{}\t{}", badges::unclaimed(&b), chains.len());
+            for c in chains {
+                write!(out, "\t{}\t{}\t{}\t{}", c.id, c.current, c.total, c.completed).unwrap();
+            }
+            Ok(out)
+        }
+        ["PROGRESS", id, value, owned] => {
+            let d = definition(number(id)?).ok_or("NOT_FOUND")?;
+            let value: u64 = number(value)?;
+            if d.metric < METRICS as u32 { values[d.metric as usize] = value; }
+            let shown = badges::visible(d, flag(owned)?);
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}", badges::progress(&d, &values),
+                hex(shown.title), hex(shown.description), hex(shown.flavor), hex(shown.honor), hex(shown.style)))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match execute(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

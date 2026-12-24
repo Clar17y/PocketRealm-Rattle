@@ -85,7 +85,7 @@ pub fn heading(out: &mut String, g: &Game, title: &str) {
     let _ = write!(out, r#"<div class="row"><h1><img alt="" src="/scroll.webp">{}</h1>
 <b>Quest tokens · {} available</b></div>
 <p>{} earned · {} spent in total</p>"#, escape_html(title), amount(crate::scrolls::balance(g) as u64),
-        amount(earned as u64), amount(g.purchases.spent as u64));
+        amount(earned as u64), amount(crate::scrolls::spent(g) as u64));
 }
 
 pub fn render(out: &mut String, g: &Game, now: u64) {

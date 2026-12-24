@@ -84,7 +84,8 @@ def verify_directory(response, names):
         check(phrase, page.count(phrase), 1)
     check("directory links", re.findall(r'href="/c/([^"]*)"', page), [n + "/" for n in names])
     check("directory names", re.findall(r'src="/wayfinder_buckler\.webp">([^<]*)</a>', page), names)
-    check("creation fields", re.findall(r'<input [^>]*name="([^"]+)"', page), ["name"])
+    check("creation fields", re.findall(r'<input [^>]*name="([^"]+)"', page), ["name", "tracking"])
+    check("default tracking", page.count('<input type="checkbox" name="tracking" value="1" checked>'), 1)
 
 
 def verify_page(response, plan, mode):

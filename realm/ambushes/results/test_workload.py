@@ -95,7 +95,7 @@ class Workload(unittest.TestCase):
         files, stamps = {save: self.root}, {save: 0}
         paths = [save.with_name(f"character-{p.name}.save") for p in plans]
         directory = ('<h1>Characters</h1><form method="post" action="/play/create">'
-                     '<input name="name" required></form><a href="/">Existing adventurer</a>')
+                     '<input name="name" required><input type="checkbox" name="tracking" value="1" checked></form><a href="/">Existing adventurer</a>')
         directory += "".join(f'<a href="/c/{p.name}/"><img src="/wayfinder_buckler.webp">{p.name}</a>'
                              for p in plans)
         history = sha256(directory.encode())

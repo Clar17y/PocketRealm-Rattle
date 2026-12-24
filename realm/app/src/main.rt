@@ -3,6 +3,9 @@
 
 mod api;
 mod circle;
+mod badge_events;
+mod badge_page;
+mod honors;
 mod friend_page;
 mod party;
 mod session;
@@ -93,6 +96,7 @@ impl Server {
             Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
+            Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(_) => "/quest-shop",
             Action::Forge(..) => "/forge",
             _ => "/",
@@ -120,11 +124,12 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
-        let body = characters::scoped(page::render(&next, target, time, Some(receipt))?, name);
+        let view = page::render(&next, target, time, Some(receipt))?;
+        let body = characters::scoped(honors::notify(game, &next, view), name);
         if unchanged { return Ok(body); }
         if let Some((key, previous)) = snapshot {
             if !characters::commit(save, key, Some(previous), &bytes)? {
@@ -136,7 +141,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -160,6 +165,8 @@ impl Server {
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
+            "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
+            "ALREADY_TRACKING" | "NO_REWARD" | "REWARD_PENDING" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,
             "MAX_RARITY" | "MIN_RARITY_REQUIRED" | "FORGE_INVALID_SACRIFICE" |

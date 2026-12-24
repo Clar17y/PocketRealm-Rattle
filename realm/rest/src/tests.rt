@@ -28,6 +28,26 @@ fn base_player(now: u64) -> Player {
     }
 }
 
+#[test]
+fn the_displayed_credit_uses_the_projected_bank_and_preserves_other_clocks() {
+    let mut hero = base_player(1000);
+    hero.carry = 77;
+    for (stored, champion, cap, gain, carry) in [
+        (63_000, false, FREE_CAP, 1000, 77), (64_700, false, FREE_CAP, 99, 0),
+        (86_400, false, FREE_CAP, 0, 0), (95_039, true, CHAMPION_CAP, 0, 0),
+        (95_040, false, FREE_CAP, 0, 0),
+    ] {
+        hero.turns = stored;
+        hero.champion_until = if champion { 2001 } else { 2000 };
+        let (next, added) = super::refund(&hero, 2000, 1000).unwrap();
+        assert_eq!(added, gain);
+        assert_eq!(next, Player { turns:if gain == 1000 { 64_001 } else { cap },
+            carry, turn_at:2000, ..hero });
+    }
+    assert_eq!(super::refund(&hero, 999, 1000), Err("CLOCK_RANGE"));
+    assert_eq!(super::refund(&hero, 1000, 0), Err("INVALID_TURNS"));
+}
+
 fn check_act_ok(player: &Player, now: u64, kind: u32, amount: u32) -> Change {
     let change = act(player, now, kind, amount).expect("expected action to succeed");
     let after = view(&change.player, now).expect("view after successful act must succeed");

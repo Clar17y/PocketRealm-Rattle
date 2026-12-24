@@ -172,6 +172,11 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Sell(a[1], a[2])))
         }
+        "/play/achievement-start" => Ok((fields(text, &["rev"])?[0], Action::Track)),
+        "/play/achievement-title" | "/play/achievement-claim" => {
+            let a = fields(text, &["rev", "achievement"])?;
+            Ok((a[0], if path == "/play/achievement-title" { Action::Title(a[1]) } else { Action::Reward(a[1]) }))
+        }
         "/play/buy-scroll" => {
             let a = fields(text, &["rev", "item"])?;
             Ok((a[0], Action::BuyScroll(a[1])))

@@ -1,0 +1,292 @@
+//! Catalogue indices are stable. Only a subscribed event or a paid prestige
+//! purchase writes an unlock time. Zero means the achievement is still locked.
+mod data;
+pub use data::{COUNT, definition};
+
+#[cfg(test)]
+mod tests;
+
+pub const NONE: u32 = 155;
+pub const METRICS: usize = 55;
+pub type Values = [u64; 55];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Definition {
+    pub id: &'static str,
+    pub category: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub flavor: &'static str,
+    pub honor: &'static str,
+    pub style: &'static str,
+    pub threshold: u32,
+    pub tier: u32,
+    pub secret: bool,
+    pub metric: u32,
+    pub points: u32,
+    pub turns: u32,
+    pub item: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Book {
+    pub at: [u64; 155],
+    pub claimed: [bool; 155],
+    pub active: u32,
+}
+
+pub const EMPTY: Book = Book {
+    at: [0; 155], claimed: [false; 155], active: NONE,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chain {
+    pub id: u32,
+    pub current: u32,
+    pub total: u32,
+    pub completed: u32,
+}
+
+#[total]
+pub fn visible(d: Definition, owned: bool) -> Definition {
+    let mut shown = d;
+    if !owned {
+        if d.secret {
+            shown.title = "???";
+            shown.description = "???";
+        }
+        shown.flavor = "";
+        shown.honor = "";
+        shown.style = "";
+    }
+    shown
+}
+
+#[total]
+fn clamp(value: u64, threshold: u32) -> u32
+    ensures exact { result ≡ min value threshold }
+    ensures bounded { result ≤ threshold }
+    ensures reached { result ≡ threshold ↔ threshold ≤ value }
+{
+    if value >= threshold as u64 { threshold } else { value as u32 }
+}
+
+#[total]
+pub fn progress(d: &Definition, values: &Values) -> u32 {
+    if d.metric >= 55 { return 0; }
+    clamp(values[d.metric as usize], d.threshold)
+}
+
+#[total]
+fn fresh(at: u64, subscribed: bool, value: u64, threshold: u32) -> bool
+    ensures exact { result ≡ specs.unlock at subscribed value threshold }
+    ensures eligible { result ≡ true ↔ ((at ≡ 0) × (subscribed ≡ true) × (threshold ≤ value)) }
+    ensures once { 0 < at → result ≡ false }
+{
+    at == 0 && subscribed && value >= threshold as u64
+}
+
+/// The caller supplies the event mask. Comparison fixtures can exercise
+/// producers that do not exist in the local game.
+pub fn check(b: &mut Book, values: &Values, mask: u64, now: u64) -> Vec<u32> {
+    let mut added: Vec<u32> = Vec::new();
+    if now == 0 { return added; }
+    for id in 0..COUNT {
+        let i = id as usize;
+        if b.at[i] != 0 { continue; }
+        if let Some(d) = definition(id) {
+            if d.metric >= 55 { continue; }
+            let subscribed = mask & (1u64 << d.metric) != 0;
+            if fresh(b.at[i], subscribed, values[d.metric as usize], d.threshold) {
+                b.at[i] = now;
+                added.push(id);
+            }
+        }
+    }
+    added
+}
+
+#[total]
+fn priority(at: u64, claimed: bool, reward: bool) -> u32
+    ensures exact { result ≡ specs.priority at claimed reward }
+    ensures pending { result ≡ 0 ↔ ((0 < at) × (claimed ≡ false) × (reward ≡ true)) }
+    ensures locked { result ≡ 1 ↔ at ≡ 0 }
+    ensures bound { result ≤ 2 }
+{
+    if at == 0 { 1 } else if reward && !claimed { 0 } else { 2 }
+}
+
+#[total]
+pub fn has_reward(d: &Definition) -> bool {
+    d.points != 0 || d.turns != 0 || d.item != 0
+}
+
+#[total]
+fn rank(b: &Book, id: u32) -> u32
+    requires index { id < 155 }
+    ensures bound { result ≤ 2 }
+{
+    let reward = match definition(id) {
+        Some(d) => has_reward(&d),
+        None => false,
+    };
+    priority(b.at[id as usize], b.claimed[id as usize], reward)
+}
+
+#[total]
+pub fn unclaimed(b: &Book) -> u32 {
+    let mut count = 0u32;
+    for id in 0..COUNT {
+        if rank(b, id) == 0 { count = count.saturating_add(1); }
+    }
+    count
+}
+
+// Scan in the generated stable (tier ?? threshold) order. Only completed,
+// settled entries tie in favor of the later member.
+#[total]
+fn prefer(best: u32, next: u32) -> bool
+    ensures exact { result ≡ specs.replace best next }
+    ensures first_pending { best ≡ 0 → result ≡ false }
+    ensures first_missing { best ≡ 1 → (result ≡ true ↔ next ≡ 0) }
+    ensures last_settled { best ≡ 2 → result ≡ true }
+{
+    best == 2 || next < best
+}
+
+pub fn chains(b: &Book) -> Vec<Chain> {
+    let mut result: Vec<Chain> = Vec::new();
+    for group in 0..data::GROUPS {
+        let (ids, total) = data::group(group);
+        let mut chain = Chain { id: NONE, current: 0, total, completed: 0 };
+        let mut best = 2u32;
+        for pos in 0..total {
+            let id = ids[pos as usize];
+            if id >= COUNT { continue; }
+            let next = rank(b, id);
+            if next != 1 { chain.completed = chain.completed.saturating_add(1); }
+            if prefer(best, next) {
+                chain.id = id;
+                chain.current = pos + 1;
+                best = next;
+            }
+        }
+        result.push(chain);
+    }
+    result
+}
+
+#[total]
+fn title_status(id: u32, named: bool, at: u64) -> u32
+    ensures exact { result ≡ specs.titleStatus id named at }
+    ensures clear { id ≡ 155 → result ≡ 0 }
+    ensures earned { (id < 155) × (result ≡ 0) → (named ≡ true) × (0 < at) }
+{
+    if id == NONE { 0 } else if !named { 1 } else if at == 0 { 2 } else { 0 }
+}
+
+#[total]
+fn title(b: &Book, id: u32) -> u32 {
+    let named = match definition(id) {
+        Some(d) => d.honor != "",
+        None => false,
+    };
+    let at = if id < COUNT { b.at[id as usize] } else { 0 };
+    title_status(id, named, at)
+}
+
+#[total]
+pub fn select(b: &mut Book, id: u32) -> Result<(), &'static str> {
+    match title(b, id) {
+        0 => {}
+        1 => return Err("NO_TITLE_REWARD"),
+        _ => return Err("NOT_UNLOCKED"),
+    }
+    b.active = id;
+    Ok(())
+}
+
+#[total]
+fn claim_status(at: u64, claimed: bool) -> u32
+    ensures exact { result ≡ specs.claimStatus at claimed }
+    ensures eligible { result ≡ 0 ↔ ((0 < at) × (claimed ≡ false)) }
+    ensures locked { at ≡ 0 → result ≡ 1 }
+    ensures repeat { (0 < at) × (claimed ≡ true) → result ≡ 2 }
+{
+    if at == 0 { 1 } else if claimed { 2 } else { 0 }
+}
+
+/// The original service consumes even a rewardless claim. The local caller
+/// commits only a fulfilled turn refund together with this mutation.
+#[total]
+pub fn claim(b: &mut Book, id: u32) -> Result<Definition, &'static str> {
+    if id >= COUNT { return Err("NOT_FOUND"); }
+    let d = match definition(id) {
+        Some(d) => d,
+        None => return Err("NOT_FOUND"),
+    };
+    let i = id as usize;
+    match claim_status(b.at[i], b.claimed[i]) {
+        0 => {}
+        1 => return Err("NOT_UNLOCKED"),
+        _ => return Err("ALREADY_CLAIMED"),
+    }
+    b.claimed[i] = true;
+    Ok(d)
+}
+
+#[total]
+pub fn prestige_id(product: u32) -> u32
+    ensures master { result ≡ 153 ↔ product ≡ 16 }
+    ensures hoarder { result ≡ 154 ↔ product ≡ 17 }
+    ensures earlier { product < 16 → result ≡ 155 }
+    ensures later { 17 < product → result ≡ 155 }
+{
+    if product == 16 { 153 } else if product == 17 { 154 } else { NONE }
+}
+
+#[total]
+pub fn prestige(b: &mut Book, product: u32, now: u64) -> Result<u32, &'static str> {
+    let id = prestige_id(product);
+    if id >= COUNT { return Err("SHOP_ITEM_NOT_FOUND"); }
+    if b.at[id as usize] == 0 {
+        if now == 0 { return Err("CLOCK_RANGE"); }
+        b.at[id as usize] = now;
+    }
+    Ok(id)
+}
+
+#[total]
+fn local(metric: u32) -> bool
+    ensures exact { result ≡ specs.localMetric metric }
+    ensures unavailable { (14 ≤ metric) × (metric < 36) → result ≡ false }
+    ensures in_range { result ≡ true → metric < 55 }
+{
+    metric < 14 || (metric >= 36 && metric < 55)
+}
+
+/// A displayed counter can reach a threshold before its first subscription.
+/// Validate recorded awards without inferring any from the counters alone.
+#[total]
+pub fn valid(b: &Book, values: &Values, started: u64, updated: u64) -> bool {
+    if started < 946_684_800_000 || started > updated || updated >= 4_102_444_800_000
+        || title(b, b.active) != 0 { return false; }
+    for id in 0..COUNT {
+        let i = id as usize;
+        let at = b.at[i];
+        if at == 0 {
+            if b.claimed[i] { return false; }
+            continue;
+        }
+        if at < started || at > updated { return false; }
+        let d = match definition(id) {
+            Some(d) => d,
+            None => return false,
+        };
+        if b.claimed[i] && d.turns == 0 { return false; }
+        if id != prestige_id(16) && id != prestige_id(17) {
+            if !local(d.metric) || progress(&d, values) != d.threshold { return false; }
+        }
+    }
+    true
+}
