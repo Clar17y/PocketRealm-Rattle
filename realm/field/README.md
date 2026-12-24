@@ -6,13 +6,15 @@ A player can now **travel to Forest Edge, gather materials, gain levels, return 
 
 ## Try the route
 
+This example uses **Existing adventurer**. A [new named character](../arrival/README.md) already starts at Forest Edge with six ore, six logs and no sage available to gather.
+
 1. Recover if needed. Travel from Millbrook to Forest Edge for 50 turns.
 2. Offer 480 turns for Copper Ore. A new free character makes 16 mining actions and gains 80 Mining XP, enough for level two. A fresh local draw stream also gives two Rough Rubies.
 3. Visit Skills and Inventory. The supplies remain in the pack when you change screens. Sales are available in town.
 4. Return to Millbrook. Sell seven ore, then travel out again. Both moves are free because the destination is the previous location.
 5. Offer 319 turns at level two. With enough remaining capacity, the ten actions cost 300 turns and yield eleven ore.
 
-The local game starts with two connected zones and one known node of each kind on the first visit. Each starts with 80 units and decays with time. **Revisiting does not refill a node.** The [exploration update](../trail/README.md) lets you discover additional spots. Gem draws are deterministic for replay. The example assumes a new stream and enough capacity. A prior action can change later results.
+The original adventurer starts with two connected zones and one known node of each kind on the first visit. Each starts with 80 units and decays with time. **Revisiting does not refill a node.** The [exploration update](../trail/README.md) lets you discover additional spots. Gem draws are deterministic for replay. The example assumes a new stream and enough capacity. A prior action can change later results.
 
 ## What carries forward
 

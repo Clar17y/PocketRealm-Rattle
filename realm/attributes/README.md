@@ -4,7 +4,7 @@
 
 Choose **Skills → Character** or use the **Character** link in your adventurer panel. Your level, character XP and unspent points appear at the top. The bar shows progress to your next level. The level cap is 100.
 
-Your local adventurer started with all five starting points in Vitality. Each character level earned after that gives you one point. Earlier campaigns keep the unspent balance they already earned. A level in a skill such as Mining or Melee has its own separate progression.
+A [new named character](../arrival/README.md) has five unspent points and zero Vitality. The existing adventurer keeps the original five in Vitality. Each character level earned after that gives you one point. Earlier campaigns keep the unspent balance they already earned. A level in a skill such as Mining or Melee has its own separate progression.
 
 Choose **Raise** under an attribute and select how many points to spend. Check the new total in the menu before you confirm. **Spending is permanent.** You can leave points unspent as long as you like. A second tab with an old form needs a refresh.
 
@@ -23,7 +23,7 @@ Check **Combat & health** to see your current stats with working [gear](../outfi
 
 Keep a backup before upgrading. Reading the game never spends a point or converts an old file. The first successful allocation adds a `PR11` record. Previous executables cannot open the new format. It preserves your earlier battle inputs, so spending points after a fight cannot make you stronger in that replay. The local campaign retains the 64 KiB file limit.
 
-You can inspect the current character via `GET /api/v1/player/attributes`. Allocation uses the local `POST /play/allocate` form with the save revision, attribute number and number of points. It does not spend turns. This is a local single-character implementation.
+You can inspect the current character via `GET /api/v1/player/attributes`. Allocation uses the local `POST /play/allocate` form with the save revision, attribute number and number of points. It does not spend turns. Named forms also include the player name and use the character’s own URL.
 
 ## Reproduce
 

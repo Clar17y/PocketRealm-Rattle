@@ -1,8 +1,8 @@
 # Play PocketRealm in Rattle
 
-**One Rattle executable now serves a playable part of PocketRealm.** Recover in Millbrook, spend turns to rest, train and replay a fight. Then [travel to Forest Edge](field/README.md), gather ore, logs and sage, gain XP and sell items. Close the program, start it again with the same save directory and continue.
+**One Rattle executable now serves a playable part of PocketRealm.** [Create a character at Forest Edge](arrival/README.md) or keep playing your existing campaign. Choose a weapon, gather supplies, fight for loot and [visit Millbrook](field/README.md) to process or sell what you found. Close the program, start it again with the same save directory and continue.
 
-[Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
+[New characters](arrival/README.md) · [First-day results](arrival/results/REPORT.md) · [Combat styles](styles/README.md) · [Character](attributes/README.md) · [World map](atlas/README.md) · [Storage and claims](pack/README.md) · [Equipment](outfit/README.md) · [Site battles](vault/README.md) · [Explore Forest Edge](trail/README.md) · [Hunting and bestiary](wilds/README.md) · [Workshop and potions](workshop/README.md) · [Forest Edge results](field/results/REPORT.md) · [First campaign results](results/REPORT.md) · [Game contract](CONTRACT.md) · [Server](app/src/main.rt) · [Saved state](app/src/state.rt) · [Original application map](../appmap/README.md)
 
 ## Build and launch
 
@@ -18,13 +18,15 @@ The last line gives a new directory under `ordered/realm`. In that directory run
 ./play
 ```
 
-The launcher makes a private local save directory under `$XDG_DATA_HOME/pocketrealm-rattle`, defaulting to `$HOME/.local/share/pocketrealm-rattle`. You can also use `./play /path/to/private-save 0`. Zero selects a free port. To try a new campaign, give it another empty directory. The application binds only to 127.0.0.1. Stop it with Ctrl+C.
+The launcher makes a private local save directory under `$XDG_DATA_HOME/pocketrealm-rattle`, defaulting to `$HOME/.local/share/pocketrealm-rattle`. You can also use `./play /path/to/private-save 0`. Zero selects a free port. Choose **Characters** to make another adventurer in the same directory. The application binds only to 127.0.0.1. Stop it with Ctrl+C.
 
-Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save`. Make a backup with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This is a single-player local build. Anyone with access to the loopback endpoint can play the same character. Do not expose it on a network or use real account data.
+Use a trusted directory on a local Linux filesystem. The program holds an exclusive directory lock and writes `realm.save` for the original game and `character-Name.save` for each new character. Back up the whole directory with the application stopped before moving a campaign. A second owner, invalid save or clock outside the supported range causes a refusal. This is a single-player local build. Anyone with access to the loopback endpoint can play any character. Do not expose it on a network or use real account data.
 
 ## First visit
 
-The starting scene uses a synthetic adventurer who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
+**Characters → Create character** starts you at Forest Edge with the Wayfinder Buckler, five unspent points and a one-mouse encounter. Follow the [first-day guide](arrival/README.md) or skip it to play freely.
+
+**Existing adventurer** keeps the original campaign. On a new installation this is a synthetic adventurer in Millbrook who needs recovery. The original free-account grant of 86,400 displays as 64,800. Recovery costs 125 turns and restores 31 HP. Resting applies the same turn offer to all three pools and charges the largest actual cost. Refresh to see passive regeneration.
 
 The training roster contains a Forest Rat, a Forest Wolf and a Forest Spider. Choose an odd-round action and an even-round action. Expand individual rounds on the battle log page to see each side’s damage, healing and remaining resources. A simulation changes the last battle and cooldown. It leaves the adventurer’s own pools and turns untouched. The same opponent and recorded tape replay identically across a restart.
 

@@ -83,7 +83,7 @@ impl Server {
         let body = characters::scoped(page::render(&next, target, time, Some(receipt))?, name);
         if unchanged { return Ok(body); }
         if let Some((player, previous)) = snapshot {
-            if !save.commit_character(player, Some(previous), &bytes).map_err(|_| "CHARACTER_UNAVAILABLE")? {
+            if !characters::commit(save, player, Some(previous), &bytes)? {
                 return Err("STALE_FORM");
             }
         } else if !save.commit(Some(&game.encode()), &bytes)? { return Err("SAVE_CONFLICT"); }
@@ -168,7 +168,7 @@ impl Server {
                     "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
                     "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
                     "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
-                    "CHARACTER_UNAVAILABLE" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
+                    "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
                     _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,
                     _ => 500,
                 };
