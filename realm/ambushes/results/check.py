@@ -14,7 +14,7 @@ from realm.wilds.results.check import exact
 
 PROBES = ("patrol_replay",)
 GAMES = ("arrival_compare", "patrol_restart", "patrol_varied")
-SOURCE_COUNT = 653
+SOURCE_COUNT = 665
 ADDED = (
     "realm/ambushes/CONTRACT.md", "realm/app/src/patrol.rt", "realm/app/src/patrol_log.rt",
     "realm/checks/patrol_replay.mjs", "realm/checks/patrol-plans.mjs",

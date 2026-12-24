@@ -2,7 +2,7 @@
 use crate::page::{self, amount, escape_html, grade};
 use crate::smithy::{self, Choice, ResultRow};
 use crate::state::{Game, Outcome};
-use crate::{attire, production, production_page, rack};
+use crate::{production_page, rack};
 use camp::View;
 use std::fmt::Write;
 
@@ -29,7 +29,7 @@ fn item(out: &mut String, choice: &Choice) -> Outcome<()> {
     Ok(())
 }
 
-fn selected(out: &mut String, g: &Game, target: &Choice) -> Outcome<()> {
+fn selected(out: &mut String, g: &Game, target: &Choice, inputs: &smithy::Inputs) -> Outcome<()> {
     let kind = target.piece.kind;
     out.push_str(r##"<div class="row tools"><h2>Selected item</h2><a href="#targets">Change item ↓</a></div>
 <article class="piece selected">"##);
@@ -42,13 +42,12 @@ fn selected(out: &mut String, g: &Game, target: &Choice) -> Outcome<()> {
     if target.counted {
         out.push_str("<p>This copy gets its own equipment ID if it survives.</p>");
     }
-    if let Some(r) = production::recipe_for(kind) {
+    if let Some(r) = inputs.recipe {
         let (path, trade) = *production_page::TRADES.get(r.skill as usize).ok_or("INVALID_STATE")?;
-        let known = !r.advanced || production::learned(g, kind);
         let _ = write!(out, r#"<p><a href="{}#recipe-{}">{} recipe</a> · {} · Recipe level {} · Yours {}<br>{}</p>"#,
-            path, r.id, trade, if known { "Known" } else { "Not learned" }, r.required,
-            field::level(production::skill(g, r.skill).xp),
-            if known { "Each level above the recipe saves 20% on upgrades, up to 100%." }
+            path, r.id, trade, if inputs.known { "Known" } else { "Not learned" }, r.required,
+            inputs.skill,
+            if inputs.known { "Each level above the recipe saves 20% on upgrades, up to 100%." }
             else { "Learn this recipe to qualify for upgrade discounts." });
     } else {
         out.push_str("<p>No recipe · No skill discount</p>");
@@ -79,11 +78,11 @@ fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, rero
 }
 
 fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[Choice],
-    reroll: bool, enabled: bool) -> Outcome<()> {
+    inputs: &smithy::Inputs, reroll: bool, enabled: bool) -> Outcome<()> {
     let piece = target.piece;
     let (anchor, title) = if reroll { ("reroll", "Reroll") } else { ("upgrade", "Upgrade") };
     let _ = write!(out, r#"<h2 id="{}">{}</h2>"#, anchor, title);
-    let terms = match smithy::terms(g, target, reroll) {
+    let terms = match inputs.terms(piece.rarity, reroll) {
         Ok(terms) => terms,
         Err("MAX_RARITY") => { out.push_str("<p>Legendary gear cannot be upgraded.</p>"); return Ok(()); }
         Err("MIN_RARITY_REQUIRED") => { out.push_str("<p>Common gear cannot be rerolled.</p>"); return Ok(()); }
@@ -100,7 +99,7 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
         }
         let _ = write!(out, "<p>Advance to <b>{}</b>, keep existing bonuses and add one roll.</p>
 <p>Luck · {} allocated + {} from working gear · +0.1 percentage points per point, up to +10.</p>",
-            grade(piece.rarity + 1), g.stats.luck, attire::luck(g)?);
+            grade(piece.rarity + 1), g.stats.luck, inputs.gear_luck);
     }
     let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, risk(reroll, terms));
     if reroll {
@@ -147,7 +146,8 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> O
     if let Some(key) = key {
         out.push_str("<p>Level requirements only apply when equipping gear.</p>");
         let target = smithy::lookup(g, key)?;
-        selected(out, g, &target)?;
+        let inputs = smithy::inputs(g, target.piece.kind)?;
+        selected(out, g, &target, &inputs)?;
         if target.piece.worn {
             out.push_str(r#"<p class="wear-alert">Remove this item in <a href="/equipment">Equipment</a> first.</p>"#);
         } else {
@@ -156,7 +156,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> O
             out.push_str(r##"<div class="row tools"><a href="#upgrade">Upgrade ↓</a><a href="#reroll">Reroll ↓</a></div>
 <p>Choose one sacrifice to review. You lose it even on failure or a free attempt. The surviving item keeps its location and durability.</p>"##);
             for reroll in [false, true] {
-                operation(out, g, v, &target, &choices, reroll, lock.is_empty() && !limited)?;
+                operation(out, g, v, &target, &choices, &inputs, reroll, lock.is_empty() && !limited)?;
             }
         }
     }
