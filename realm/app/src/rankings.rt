@@ -1,0 +1,79 @@
+//! Public fields computed from the campaigns already admitted for this
+//! private party. Never trust a request to supply a player, score or rank.
+use crate::circle::{Circle, member_key};
+use crate::state::{Game, Outcome};
+use crate::{characters, rank_page, study};
+use localsave::Store;
+
+pub struct Summary {
+    pub level: u32,
+    pub scores: [u64;18],
+    pub recorded: bool,
+    pub title: String,
+}
+
+impl Summary {
+    pub fn from_game(game: &Game) -> Self {
+        let level = field::level(game.field.character_xp);
+        let skills = study::levels(game);
+        let bestiary = crate::badge_events::bestiary(game);
+        let mut scores = [0;18];
+        for (i, value) in scores.iter_mut().enumerate() {
+            *value = standings::score(i as u32, level, game.field.character_xp, &skills, bestiary.unwrap_or(0));
+        }
+        let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
+            .map(|d| d.honor).unwrap_or("").to_string();
+        Self { level, scores, recorded:bestiary.is_some(), title }
+    }
+}
+
+pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
+    all: &[Summary], path: &str) -> Outcome<String> {
+    let name = group.name(actor)?;
+    if admitted.len() != group.members.len() || all.len() != admitted.len()
+        || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
+        return Err("SAVE_CONFLICT");
+    }
+    // A changed or absent file must not leave an old score in the table.
+    for (i, expected) in admitted.iter().enumerate() {
+        let raw = store.read_character(&member_key(i as u32 + 1)).map_err(|_| "SAVE_CONFLICT")?;
+        if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
+    }
+    let html = rank_page::render(group, actor, all, path)?;
+    Ok(characters::scoped(html, Some(name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    #[test]
+    fn a_refused_action_does_not_change_the_score() {
+        let start = Game::create(NOW, "Hazel").unwrap();
+        let first = Summary::from_game(&start);
+        assert!(!first.recorded);
+        assert_eq!(first.scores, [1,0,15,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0]);
+        let (grown, _) = start.change(start.version, crate::state::Action::Gather(0,180), NOW).unwrap();
+        assert!(grown.change(start.version, crate::state::Action::Gather(1,30), NOW).is_err());
+        let resumed = Game::decode(&grown.encode(), NOW).unwrap();
+        assert_eq!(Summary::from_game(&resumed).scores[1], 9);
+        assert_eq!(Summary::from_game(&start).scores[1], 0);
+    }
+
+    #[test]
+    fn only_recorded_kills_or_a_retained_direct_encounter_enter_the_board() {
+        let mut g = Game::create(NOW, "Branch").unwrap();
+        g.hunt.as_mut().unwrap().entries[0].seen = 1;
+        assert!(!Summary::from_game(&g).recorded);
+        g.hunt.as_mut().unwrap().last.at = NOW;
+        let lost = Summary::from_game(&g);
+        assert!(lost.recorded);
+        assert_eq!(lost.scores[17], 0);
+        let h = g.hunt.as_mut().unwrap();
+        h.entries[0].kills[0] = u32::MAX;
+        h.entries[1].kills[10] = 4;
+        assert_eq!(Summary::from_game(&g).scores[17], u32::MAX as u64 + 4);
+    }
+}

@@ -18,6 +18,7 @@ pub struct Party {
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
+    standings: Vec<crate::rankings::Summary>,
 }
 
 // Only server-generated tags are rewritten. All player text has already
@@ -28,9 +29,9 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32) -> 
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, name, name);
+        prefix, prefix, badge, prefix, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -70,7 +71,11 @@ impl Party {
         let (group, levels) = Circle::open(store, directory, names, now)?;
         let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
         let sessions = Sessions::new(group.members.len())?;
-        Ok(Party { group, sessions, levels, mailbox, admitted })
+        let mut standings = Vec::new();
+        for bytes in &admitted {
+            standings.push(crate::rankings::Summary::from_game(&state::Game::decode(bytes, now)?));
+        }
+        Ok(Party { group, sessions, levels, mailbox, admitted, standings })
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -117,6 +122,10 @@ impl Party {
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
+        if path == "/leaderboard" || path.starts_with("/leaderboard/") {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, path);
+        }
         if path == "/friends" || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
         }
@@ -133,8 +142,11 @@ impl Party {
         } else {
             Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
         };
-        if g.version != before { self.admitted[slot] = g.encode(); }
-        self.levels[slot] = field::level(g.field.character_xp);
+        if g.version != before {
+            self.admitted[slot] = g.encode();
+            self.standings[slot] = crate::rankings::Summary::from_game(&g);
+            self.levels[slot] = self.standings[slot].level;
+        }
         Ok(response)
     }
 

@@ -797,3 +797,37 @@ footer span {color:var(--accent); margin:0 7px}
   .mail-page button {width:100%}
   .mail-page nav {gap:0 12px; justify-content:space-between}
 }
+
+/* Private rankings */
+.rank-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.rank-page>p {margin-bottom:12px}
+.rank-page details {background:var(--panel); border:1px solid var(--edge); border-radius:10px}
+.rank-page summary {padding:12px 16px; color:var(--accent); cursor:pointer}
+.rank-page summary:hover {color:#ffeab5}
+.rank-page nav,.rank-page nav div {display:flex; flex-wrap:wrap; justify-content:start; gap:4px 8px}
+.rank-page nav a {height:auto; min-height:44px; padding:8px; text-align:center; font-size:.94rem}
+.rank-page nav a[aria-current] {background:#392e1b; color:#ffe3a1}
+.rank-page details nav {display:block; padding:0 12px 12px}
+.rank-page details nav div {border-top:1px solid var(--edge); padding-block:10px}
+.rank-page nav small {width:100%; padding-left:8px; color:var(--muted)}
+.rank-page .rank-filters {display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px 24px; margin:12px 0}
+.rank-page .panel {padding:clamp(12px,3vw,24px); background:linear-gradient(135deg,#30291c,var(--surface) 22rem)}
+.rank-page .row {flex-wrap:wrap; gap:6px 14px; color:var(--muted)}
+.rank-page h2,.rank-page p strong {color:#ffe3a1}
+.rank-page .panel p {margin:8px 0 14px}
+.rank-page article {
+  display:grid; grid-template-columns:3rem minmax(0,1fr) auto; align-items:center; gap:4px 12px;
+  padding:14px 8px; border-top:1px solid var(--edge); font-size:.92rem; color:var(--muted);
+}
+.rank-page .rank-place {text-align:center; color:var(--ink); font-size:1rem}
+.rank-page .rank-place span {display:block; font-size:1.25rem}
+.rank-page .rank-me {background:#413421; box-shadow:inset 3px 0 var(--accent)}
+.rank-page h3 {line-height:1.35; margin-bottom:2px}
+.rank-page .rank-score {text-align:right}
+.rank-page .rank-score strong {display:block; font-size:1rem; color:#ffe3a1}
+@media(max-width:560px) {
+  .rank-page .rank-filters nav {width:100%; gap:4px}
+  .rank-page .rank-filters a {flex:1; min-width:0; padding-inline:3px}
+  .rank-page article {grid-template-columns:2.25rem minmax(0,1fr); column-gap:8px; padding:12px 6px}
+  .rank-page .rank-score {grid-column:1/-1; display:flex; flex-wrap:wrap; justify-content:end; gap:0 8px; align-items:baseline}
+}

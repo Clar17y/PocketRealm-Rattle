@@ -1,0 +1,259 @@
+//! Read-only party standings. Only resolve display fields for the ranked window.
+use crate::circle::Circle;
+use crate::page::{self, amount, escape_html};
+use crate::rankings::Summary;
+use crate::state::Outcome;
+use standings::{Board, Score};
+use std::fmt::Write;
+
+// Indices match the campaign projection and standings::score.
+const KILLS: usize = 17;
+const METRICS: [(&str, &str); 18] = [
+    ("character_level", "Character Level"), ("character_xp", "Total XP"),
+    ("total_skill_level", "Total Skill Level"),
+    ("skill_melee", "Melee"), ("skill_ranged", "Ranged"), ("skill_magic", "Magic"),
+    ("skill_mining", "Mining"), ("skill_foraging", "Foraging"), ("skill_woodcutting", "Woodcutting"),
+    ("skill_refining", "Refining"), ("skill_tanning", "Tanning"), ("skill_weaving", "Weaving"),
+    ("skill_weaponsmithing", "Weaponsmithing"), ("skill_armorsmithing", "Armorsmithing"),
+    ("skill_leatherworking", "Leatherworking"), ("skill_tailoring", "Tailoring"),
+    ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"),
+];
+
+fn route(path: &str) -> Outcome<(usize, &str, &str)> {
+    if path == "/leaderboard" { return Ok((0, "party", "top")); }
+    let (slug, rest) = path.strip_prefix("/leaderboard/").and_then(|s| s.split_once('/')).ok_or("NOT_FOUND")?;
+    let (scope, window) = rest.split_once('/').ok_or("NOT_FOUND")?;
+    if !matches!(scope, "party" | "friends") || !matches!(window, "top" | "me") {
+        return Err("NOT_FOUND");
+    }
+    let metric = METRICS.iter().position(|m| m.0 == slug).ok_or("NOT_FOUND")?;
+    Ok((metric, scope, window))
+}
+
+fn board(group: &Circle, actor: u32, all: &[Summary], metric: usize, friends_only: bool, around: bool) -> Outcome<Board> {
+    if all.len() != group.members.len() || !(2..=64).contains(&all.len()) { return Err("INVALID_STATE"); }
+    let mut scores = Vec::new();
+    for (i, player) in all.iter().enumerate() {
+        scores.push(Score {
+            id: i as u32 + 1, score: player.scores[metric],
+            friend: false, blocked: false, recorded: metric != KILLS || player.recorded,
+        });
+    }
+    // Either endpoint of a block is excluded, including when both have blocked.
+    for edge in &group.rows {
+        let other = if edge.from == actor { edge.to } else if edge.to == actor { edge.from } else { continue };
+        let index = other.checked_sub(1).ok_or("INVALID_STATE")? as usize;
+        let score = scores.get_mut(index).ok_or("INVALID_STATE")?;
+        match edge.kind {
+            friends::ACCEPTED => score.friend = true,
+            friends::BLOCKED => score.blocked = true,
+            friends::PENDING => (),
+            _ => return Err("INVALID_STATE"),
+        }
+    }
+    standings::rank(all.len() as u32, actor, friends_only, around, &scores).map_err(|_| "INVALID_STATE")
+}
+
+fn current(selected: bool) -> &'static str {
+    if selected { r#" aria-current="page""# } else { "" }
+}
+
+fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
+    let (slug, label) = METRICS[metric];
+    let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
+<nav aria-label="Ranking category">"#, label);
+    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, KILLS + 1)] {
+        let _ = write!(out, "<div><small>{}</small>", group);
+        for i in start..end {
+            let (key, name) = METRICS[i];
+            let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
+                key, scope, window, current(i == metric), name);
+        }
+        out.push_str("</div>");
+    }
+    out.push_str(r#"</nav></details><div class="rank-filters"><nav aria-label="Compare with">"#);
+    for (key, name) in [("party", "Party"), ("friends", "Friends")] {
+        let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
+            slug, key, window, current(key == scope), name);
+    }
+    out.push_str(r#"</nav><nav aria-label="Positions">"#);
+    for (key, name) in [("top", "Top 25"), ("me", "View my rank")] {
+        let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#,
+            slug, scope, key, current(key == window), name);
+    }
+    out.push_str("</nav></div>");
+}
+
+fn placement(out: &mut String, board: &Board, metric: usize) {
+    let (rank, score) = match board.mine {
+        Some(me) => (me.rank, me.score),
+        None => (0, 0),
+    };
+    let _ = write!(out, r#"<section data-total="{}" data-rank="{}" data-score="{}" class="panel" aria-labelledby="rank-metric">
+<div class="row"><h2 id="rank-metric">{}</h2><span>{} player{} ranked</span></div>"#,
+        board.count, rank, score, METRICS[metric].1, board.count, if board.count == 1 { "" } else { "s" });
+    if let Some(me) = board.mine {
+        let _ = write!(out, r#"<p>Your rank <strong>#{}</strong> · Your score <strong>{}</strong>"#,
+            me.rank, amount(me.score));
+        if !board.rows.iter().any(|row| row.id == me.id) { out.push_str(" · Outside the top 25"); }
+        out.push_str("</p>");
+    } else {
+        out.push_str("<p><strong>Unranked</strong> · Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.</p>");
+        if board.count == 0 { out.push_str("<p>No players in this view have a bestiary entry yet.</p>"); }
+        else { out.push_str("<p>Showing the top ranked players.</p>"); }
+    }
+}
+
+pub fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
+    let (metric, scope, window) = route(path)?;
+    let board = board(group, actor, all, metric, scope == "friends", window == "me")?;
+    let mut out = page::start("Rankings", "/leaderboard");
+    out.push_str(r#"<div class="rank-page"><h1>Rankings</h1>
+<p>Scores reflect current local saves. There are no weekly or seasonal resets.</p>"#);
+    controls(&mut out, metric, scope, window);
+    placement(&mut out, &board, metric);
+    for row in &board.rows {
+        let name = group.name(row.id).map_err(|_| "INVALID_STATE")?;
+        let player = &all[row.id as usize - 1];
+        let mine = row.id == actor;
+        let medal = match row.rank { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => "" };
+        let _ = write!(out, r#"<article data-place="{}" data-value="{}"{}>
+<strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
+<div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, row.score, if mine { r#" class="rank-me""# } else { "" },
+            medal, row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
+        if !player.title.is_empty() {
+            let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(&player.title));
+        }
+        let _ = write!(out, r#"Level {}</div><div class="rank-score">Score <strong>{}</strong></div></article>"#,
+            player.level, amount(row.score));
+    }
+    out.push_str("</section></div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use friends::{ACCEPTED, BLOCKED, Edge, PENDING};
+
+    fn players(n: usize) -> (Circle, Vec<Summary>) {
+        let mut group = Circle::fixture(&[], 0, Vec::new());
+        let mut all = Vec::new();
+        for id in 1..=n {
+            group.members.push(format!("Player_{:025}", id));
+            all.push(Summary { level: 7, scores: [7; 18], recorded: false, title: String::new() });
+        }
+        (group, all)
+    }
+
+    #[test]
+    fn social_filters_precede_counts_and_display() {
+        let (mut group, mut all) = players(7);
+        for (from, to, kind) in [(2, 1, ACCEPTED), (1, 3, ACCEPTED), (4, 1, PENDING),
+            (1, 5, BLOCKED), (6, 1, BLOCKED), (7, 2, BLOCKED)] {
+            group.revision += 1;
+            group.rows.push(Edge { id: group.revision, from, to, kind, created: group.created,
+                accepted: if kind == ACCEPTED { group.created } else { 0 } });
+        }
+        for i in [4, 5] {
+            all[i].title = "Hidden honor".to_string();
+            all[i].scores[0] = 99;
+        }
+        let party = render(&group, 1, &all, "/leaderboard").unwrap();
+        let friends = render(&group, 1, &all, "/leaderboard/character_level/friends/me").unwrap();
+        assert!(party.contains(r#"<section data-total="5" data-rank="5" data-score="7""#));
+        assert!(friends.contains(r#"<section data-total="3" data-rank="3" data-score="7""#));
+        for (i, name) in group.members.iter().enumerate() {
+            assert_eq!(party.contains(name.as_str()), i != 4 && i != 5);
+            assert_eq!(friends.contains(name.as_str()), i < 3);
+        }
+        for html in [&party, &friends] {
+            assert!(!html.contains("Hidden honor") && !html.contains(r#"data-value="99""#));
+            assert_eq!(html.matches(r#"class="rank-me""#).count(), 1);
+            for medal in ["🥇", "🥈", "🥉"] { assert_eq!(html.matches(medal).count(), 1); }
+        }
+    }
+
+    #[test]
+    fn bestiary_absence_zero_and_exact_large_totals() {
+        let (mut group, mut all) = players(2);
+        group.members[1] = "Ash<&>".to_string();
+        all[1].title = "Hero \"<&>'".to_string();
+        all[0].scores[KILLS] = 0;
+        all[1].scores[KILLS] = u64::MAX;
+        let path = "/leaderboard/total_kills/party/me";
+        let empty = render(&group, 1, &all, path).unwrap();
+        assert!(empty.contains(r#"data-total="0" data-rank="0" data-score="0""#));
+        assert!(empty.contains("No players") && empty.contains("bestiary") && !empty.contains("<article"));
+        all[1].recorded = true;
+        let absent = render(&group, 1, &all, path).unwrap();
+        assert!(absent.contains(r#"data-total="1" data-rank="0" data-score="0""#));
+        assert!(absent.contains("Unranked") && !absent.contains(r#"class="rank-me""#));
+        assert!(!absent.contains(&group.members[0]));
+        assert!(absent.contains("Ash&lt;&amp;&gt;") && absent.contains("Hero &quot;&lt;&amp;&gt;&#39;"));
+        assert!(!absent.contains("<&>"));
+        assert!(absent.contains(r#"<article data-place="1" data-value="18446744073709551615""#));
+        assert!(absent.contains("18,446,744,073,709,551,615"));
+        all[0].recorded = true;
+        let zero = render(&group, 1, &all, path).unwrap();
+        assert!(zero.contains(r#"data-total="2" data-rank="2" data-score="0""#));
+        assert!(zero.contains(r#"<article data-place="2" data-value="0" class="rank-me""#));
+        assert!(!zero.contains("Unranked"));
+    }
+
+    #[test]
+    fn ties_and_window_edges_keep_real_positions_without_extra_cards() {
+        for n in [24, 25, 26, 64] {
+            let (group, all) = players(n);
+            let top = render(&group, 1, &all, "/leaderboard").unwrap();
+            assert_eq!(top.matches("<article").count(), n.min(25));
+            assert!(top.contains(&format!(r#"data-total="{}" data-rank="{}" data-score="7""#, n, n)));
+            assert_eq!(top.contains("Outside the top 25"), n > 25);
+            assert_eq!(top.contains(&group.members[0]), n <= 25);
+            assert!(top.find(&group.members[n - 1]).unwrap() < top.find(&group.members[n - 2]).unwrap());
+            for actor in 1..=n {
+                let me = render(&group, actor as u32, &all, "/leaderboard/character_level/party/me").unwrap();
+                assert_eq!(me.matches("<article").count(), n.min(25));
+                assert_eq!(me.matches(&group.members[actor - 1]).count(), 1);
+                assert!(me.contains(&format!(r#"data-place="{}" data-value="7" class="rank-me""#, n + 1 - actor)));
+                assert!(!me.contains("Outside the top 25"));
+            }
+        }
+    }
+
+    #[test]
+    fn categories_preserve_scope_and_window_and_select_the_projected_score() {
+        let (group, mut all) = players(2);
+        all[0].recorded = true;
+        let slugs = ["character_level", "character_xp", "total_skill_level", "skill_melee", "skill_ranged",
+            "skill_magic", "skill_mining", "skill_foraging", "skill_woodcutting", "skill_refining",
+            "skill_tanning", "skill_weaving", "skill_weaponsmithing", "skill_armorsmithing",
+            "skill_leatherworking", "skill_tailoring", "skill_alchemy", "total_kills"];
+        for i in 0..18 { all[0].scores[i] = 7 + i as u64; }
+        assert_eq!(render(&group, 1, &all, "/leaderboard"), render(&group, 1, &all, "/leaderboard/character_level/party/top"));
+        for (i, slug) in slugs.iter().enumerate() {
+            let path = format!("/leaderboard/{}/friends/me", slug);
+            let html = render(&group, 1, &all, &path).unwrap();
+            assert!(html.contains(&format!(r#"data-total="1" data-rank="1" data-score="{}""#, 7 + i)));
+            assert_eq!(html.matches(&format!(r#"href="{}" aria-current="page""#, path)).count(), 3);
+            assert!(html.contains(&format!(r#"href="/leaderboard/{}/party/me">Party"#, slug)));
+            assert!(html.contains(&format!(r#"href="/leaderboard/{}/friends/top">Top 25"#, slug)));
+            for other in slugs { assert!(html.contains(&format!(r#"href="/leaderboard/{}/friends/me""#, other))); }
+            assert!(!html.contains("<form") && !html.contains("<script"));
+        }
+    }
+
+    #[test]
+    fn noncanonical_paths_and_misaligned_inputs_fail_closed() {
+        let (group, all) = players(2);
+        for path in ["/leaderboard/", "/leaderboard/character_level", "/leaderboard/character_xp/party",
+            "/leaderboard/skill_jewelcrafting/party/top", "/leaderboard/total_kills/all/me",
+            "/leaderboard/skill_magic/party/around", "/leaderboard/total_kills/party/top/",
+            "/leaderboard/skill_melee/friends/me?x=1"] {
+            assert_eq!(render(&group, 1, &all, path), Err("NOT_FOUND"));
+        }
+        assert_eq!(render(&group, 1, &all[..1], "/leaderboard"), Err("INVALID_STATE"));
+        assert_eq!(render(&group, 3, &all, "/leaderboard"), Err("INVALID_STATE"));
+    }
+}
