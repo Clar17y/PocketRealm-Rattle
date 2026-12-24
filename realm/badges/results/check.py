@@ -9,13 +9,14 @@ import badges_bench as bench
 from realm.arrival.results.check import LIBRARY
 from realm.field.results.check import require
 from realm.friends.results.check import EXPECTED as PRIOR_CASES, SOURCES as PRIOR
-from realm.results import recorded
+from realm.results import recorded, release
 from realm.rooms.results.check import REVISION
 from realm.wilds.results.check import exact
 
 PROBES = ("badge_replay",)
 GAMES = ("arrival_compare", "badge_restart")
 SOURCE_COUNT = 758
+RELEASE = "dc3b8afbe21c54baf94da98009e1153d78199500f75c0a59945461f9c36a5b16"
 ADDED = (
     *(f"realm/badges/{p}" for p in (*LIBRARY, "src/data.rt", "probe/BUILD.bazel", "probe/src/main.rt")),
     "realm/app/src/badge_events.rt", "realm/app/src/badge_page.rt", "realm/app/src/honors.rt",
@@ -85,8 +86,9 @@ def evidence(name, data):
 
 def observations(build):
     recorded.observations(build, HERE, evidence)
-    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
-    recorded.check_table(report, coverage_table(), "coverage")
+    report = (HERE / "REPORT.md").read_text(encoding="utf8")
+    recorded.check_table(report.splitlines(), coverage_table(), "coverage")
+    release.verify((HERE / "release.json").read_bytes(), RELEASE, build, report)
 
 
 if __name__ == "__main__":

@@ -74,3 +74,11 @@ Builds used the existing compiler and a shared cache. Other verification could r
 Each run used eight Linux processes on CPUs 14 and 15. Each process played twenty independently prepared characters through 240 gathering actions. Four warmup characters left sixteen timed cycles. All twenty characters unlocked Prospector. A restart and a stale submission checked the saved outcome. Process elapsed time includes checks between requests. Server memory uses the process high-water mark.
 
 The median request that earned Prospector took 3.3712 and 3.3514 ms. That includes gathering, progress, rendering and a file replacement. It does not measure the isolated cost of an achievement or compare the local process with a production database.
+
+## Checking the merged release
+
+The measured game predates the Friends release and its corrected [Forge receipt](../../tokens/results/REPORT.md#checking-the-release-after-review). Merging that release changed one program input here, `realm/app/src/forge_page.rt`. We built the [merged game](https://github.com/Clar17y/PocketRealm-Rattle/tree/9e44caea46fd9ab5ffb1f6f87b8a800b277da991) in a separate directory and kept the measured program and its timings as they were.
+
+The rebuild took 226.28 seconds and reached 6,558,348 KiB. It reused cached results for 26 of its 44 steps. Other steps were already up to date from the Friends release, so this is not the time of a clean build. All 211 application tests passed, and the program matched its verification output with no outstanding axiom file. The packaged game then repeated all 40 campaign comparisons, including the nine tracked campaigns. Each output matched its recorded file byte for byte. The [receipt cases](../../tokens/results/protected.py) opened the exact copy, and the [inventory check](../../forge/results/inventory.py) still showed 4, 3, 2 and 0 pairs.
+
+The [release record](release.json) lists the changed file, the rebuilt program and every digest. The [checker](check.py) compares it with this report and the recorded campaigns. It does not check the digests of the rebuilt program and the changed file. We recorded those from the build. We did not repeat the full verification or the timings. Those sections describe the program at the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/f3e3e08ef003a353bab8aaab985927ba88d412e8).

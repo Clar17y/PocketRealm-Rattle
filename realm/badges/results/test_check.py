@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from realm.badges.results import check
+from realm.field.results.check import read
 
 
 def identity():
@@ -50,6 +51,13 @@ class Achievements(unittest.TestCase):
         for key, data in cases.items():
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                 check.evidence(key, data)
+
+    def test_release_record(self):
+        # The Friends tests cover the rules shared by every release record.
+        build = read("build", check.HERE)
+        check.observations(build)
+        with patch.object(check, "RELEASE", "0"*64), self.assertRaisesRegex(ValueError, "release record"):
+            check.observations(build)
 
     def test_table(self):
         lines = check.coverage_table()
