@@ -65,3 +65,13 @@ Builds used a shared cache and could run alongside other compilation. Separate w
 Each run used eight separate Linux processes on CPUs 14 and 15. In each process twenty characters spent 700 tokens on twenty purchases, consumed twenty charges and twenty sacrifices, spent 2,000 turns and advanced the adventure stream by sixty draws. Four warmups left sixteen timed cycles per process. An untimed restart and two stale submissions checked the saved outcome. Elapsed process time includes checks between requests. The server peak is the process high-water mark.
 
 A purchase took a median of 3.2443 and 3.2444 ms. A successful upgrade took 3.2591 and 3.2629 ms. These are loopback requests with a prepared save and a local file replacement. There is no measurement of online transactions or a matched TypeScript server here.
+
+## Checking the release after review
+
+The preceding Forge release corrected a duplicate listing for transformed starter-region drops. The measured game included both the grouped count and the individual entry. This release includes the [inventory correction](../../forge/results/REPORT.md#checking-the-release-after-review).
+
+One additional review case exposed a broken link after a protected failure. Two pristine pairs of Common Rat Hide Gloves had numbers 1 and 21. We selected 21 and sacrificed a different piece. Protection kept the target, but Equipment grouped both pairs under number 1. The receipt linked to a nonexistent row for 21. It now opens the exact selected copy at the Forge. Counted world items still return to the stack because those selectors can change when another copy is removed.
+
+The [four receipt cases](protected.py) try each pair with a different sacrifice and with the other pair. They check the protection charge, lost sacrifice, surviving selection, stale submission and restart. Every resulting file had the same digest before and after the navigation change. The [release record](release.json) includes those results and the hashes of all four changed inputs relative to the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/505d3c2cbe72c064ef517154c2070b0fcd51cea7). The [inventory check](../../forge/results/inventory.py) still showed 4, 3, 2 and 0 pairs on the separate destruction path.
+
+The last rebuild took 391.58 seconds and reached 5,952,652 KiB. All 188 application tests passed. Eight affected comparisons matched their earlier files byte for byte. The timings and full verification above refer to the measured program. The release checks cover the later display and navigation repairs.
