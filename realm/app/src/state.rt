@@ -61,6 +61,7 @@ pub struct Game {
     pub practice: Option<crate::discipline::Practice>,
     pub origin: Option<crate::origin::Origin>,
     pub talents: talents::Book,
+    pub direct: crate::direct::History,
     pub templates: crate::playbook::Library,
     pub bag: cargo::Bag,
     pub world: Option<world::World>,
@@ -111,7 +112,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -151,6 +152,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.direct.encode(&mut text);
         self.templates.encode(&mut text);
         if crate::study::record(self) {
             text.push_str("PR15");
@@ -201,6 +203,12 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let direct = if tag == Some("PR17") {
+            let history = crate::direct::History::decode(&mut fields)?;
+            tag = fields.next();
+            if tag != Some("PR16") { return Err(BAD_SAVE); }
+            history
+        } else { crate::direct::History::new() };
         let templates = if tag == Some("PR16") {
             let library = crate::playbook::Library::decode(&mut fields, time)?;
             tag = fields.next();
@@ -224,9 +232,10 @@ impl Game {
             let level = as_u32(word(fields.next())?)?;
             let history = profile::read_forms(&mut fields)?;
             tag = fields.next();
-            if tag != Some("PR12") { return Err(BAD_SAVE); }
+            if tag != Some("PR12") && (!direct.any() || named) { return Err(BAD_SAVE); }
             (Some(p), level, history)
         } else { (None, 0, [styles::PLAIN;7]) };
+        if direct.any() && practice.is_none() { return Err(BAD_SAVE); }
         let (rack, worn) = if tag == Some("PR12") {
             let inventory = rack::Rack::decode(&mut fields)?;
             let past = profile::read_equipment(&mut fields)?;
@@ -351,7 +360,8 @@ impl Game {
             None
         };
         let hunt = if size == hunt::WORDS {
-            Some(Hunt::decode(&x, time, explored, masks[0], profiles.past[profile::HUNT], profiles.worn[profile::HUNT], profiles.forms[profile::HUNT])?)
+            Some(Hunt::decode(&x, time, explored, masks[0], profiles.past[profile::HUNT],
+                profiles.worn[profile::HUNT], profiles.forms[profile::HUNT], direct.forest.as_ref())?)
         } else {
             if field.previous == field::NO_RETURN { return Err(BAD_SAVE); }
             None
@@ -398,10 +408,10 @@ impl Game {
         // One creation per revision at most. Deleted identifiers are never
         // reused and a named game's first revision is its birth record.
         let created_count = templates.next - 1;
-        if (created_count as u64) + (named as u64) > x[0]
+        if (created_count as u64) + (named as u64) + direct.count() > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         let mut game = Game {version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
-            journey, room, gear, rack, practice, origin, talents, templates, bag, world, ruins};
+            journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
@@ -530,6 +540,8 @@ impl Game {
         if let (Some(before), Some(after)) = (&self.practice, &mut next.practice) {
             if after.ranged.reset_at != time { after.ranged.reset_at = before.ranged.reset_at; }
             if after.magic.reset_at != time { after.magic.reset_at = before.magic.reset_at; }
+        }
+        if let Some(after) = &next.practice {
             next.hero.ranged = field::level(after.ranged.xp);
             next.hero.magic = field::level(after.magic.xp);
         }

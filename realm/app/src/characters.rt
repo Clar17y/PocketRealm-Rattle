@@ -6,6 +6,12 @@ use localsave::Store;
 
 const DOWN: &str = "CHARACTER_UNAVAILABLE";
 
+/// A directory sync can fail after a replacement becomes visible. Never
+/// suggest that a failed confirmation means the previous file is current.
+pub fn commit(save: &Store, name: &str, previous: Option<&[u8]>, bytes: &[u8]) -> Outcome<bool> {
+    save.commit_character(name, previous, bytes).map_err(|_| "SAVE_UNCONFIRMED")
+}
+
 /// Split exactly one profile segment. The suffix retains its opening slash.
 pub fn split(target: &str) -> Outcome<(Option<&str>, &str)> {
     let Some(tail) = target.strip_prefix("/c/") else { return Ok((None, target)) };
@@ -38,7 +44,7 @@ pub fn create(save: &Store, form: &str, time: u64) -> Outcome<String> {
     let bytes = g.encode();
     Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
     let page = scoped(page::render(&g, "/", time, None)?, Some(name));
-    if !save.commit_character(name, None, &bytes).map_err(|_| DOWN)? { return Err("NAME_TAKEN"); }
+    if !commit(save, name, None, &bytes)? { return Err("NAME_TAKEN"); }
     Ok(page)
 }
 

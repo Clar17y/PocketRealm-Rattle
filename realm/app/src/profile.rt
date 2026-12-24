@@ -184,6 +184,48 @@ fn ordered(a: &Input, b: &Input) -> bool {
     precedes(a.stats,b.stats) && a.form.ranged <= b.form.ranged && a.form.magic <= b.form.magic
 }
 
+// A template cannot be deactivated without selecting another. Once a
+// custom hunt exists, the newest direct report must have a snapshot too.
+fn direct_reports(g: &Game, history: &[Option<Input>;7], awards: &[[u32;3];7]) -> Outcome<()> {
+    if !g.direct.any() { return Ok(()); }
+    let remote = g.world.as_ref().is_some_and(|w| w.recent & 2 != 0);
+    if g.practice.is_none() || g.templates.current().is_empty()
+        || (remote && g.direct.world.is_none()) || (!remote && g.direct.forest.is_none())
+    { return Err(BAD_SAVE); }
+    let (older, newest) = if remote { (HUNT, WORLD_HUNT) } else { (WORLD_HUNT, HUNT) };
+    if let (Some(a), Some(b)) = (history[older], history[newest]) {
+        if a.level > b.level || !ordered(&a, &b) { return Err(BAD_SAVE); }
+    }
+    for (index, record) in [(HUNT, &g.direct.forest), (WORLD_HUNT, &g.direct.world)] {
+        let Some(r) = record else { continue };
+        let b = history[index].ok_or(BAD_SAVE)?;
+        // A deleted first template has no surviving creation timestamp.
+        if b.at > g.hero.turn_at || g.templates.get(1).is_some_and(|t| t.created > b.at)
+            || (g.world.is_none() && r.stock[2..].iter().any(|&n| n != 0))
+        { return Err(BAD_SAVE); }
+        let mut levels = crate::study::levels(g);
+        levels[0] = b.level;
+        levels[1] = b.form.ranged;
+        levels[2] = b.form.magic;
+        // Noncombat skills are monotone but have no departure snapshot.
+        if !talents::validate(&r.book, &levels) { return Err(BAD_SAVE); }
+        // An opening level cannot rely on its own payout or a known later
+        // report. Only the two direct reports have a tie-breaking selector.
+        let mut before = [0;3];
+        for i in 0..3 { before[i] = crate::discipline::total(g, i as u32); }
+        for (j, other) in history.iter().enumerate() {
+            let Some(a) = other else { continue };
+            if j == index || a.at > b.at || j == newest {
+                for i in 0..3 { before[i] = before[i].checked_sub(awards[j][i]).ok_or(BAD_SAVE)?; }
+            }
+        }
+        for i in 0..3 {
+            if levels[i] > field::level(before[i]) { return Err(BAD_SAVE); }
+        }
+    }
+    Ok(())
+}
+
 pub fn validate(g: &Game) -> Outcome<()> {
     if g.origin.is_none() && g.stats != attributes::starter() {
         let mut total = g.field.attributes as u64;
@@ -191,7 +233,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if total > 104 || g.version == 0 { return Err(BAD_SAVE); }
     }
     if g.practice.is_some() {
-        if g.version == 0 || g.rack.next < 2 { return Err(BAD_SAVE); }
+        if g.version == 0 || (g.rack.next < 2 && !g.direct.any()) { return Err(BAD_SAVE); }
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&
@@ -200,7 +242,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
     }
     // All seven records describe distinct actions, including on tied clocks.
     // No reports can collectively award more XP than the character has.
-    let mut earned = [0u64;3];
+    let mut awards = [[0u32;3];7];
     let mut character = 0u64;
     let history = inputs(g);
     for (index, row) in history.iter().enumerate() {
@@ -215,7 +257,16 @@ pub fn validate(g: &Game) -> Outcome<()> {
             // and level requirement still apply, even after a later sale.
             crate::world_store::snapshot(g, b.at, b.level, 8)?;
         }
-        earned[skill as usize] += b.skill_xp as u64;
+        let record = match index {
+            HUNT => g.direct.forest.as_ref(),
+            WORLD_HUNT => g.direct.world.as_ref(),
+            _ => None,
+        };
+        if let Some(r) = record {
+            awards[index] = r.paid;
+        } else {
+            awards[index][skill as usize] = b.skill_xp;
+        }
         character += b.character_xp as u64;
         // Submissions can share a clock tick. Without a respec the two
         // profiles must still be comparable, even if their order is unknown.
@@ -224,9 +275,10 @@ pub fn validate(g: &Game) -> Outcome<()> {
             if a.at == b.at && !ordered(a,b) && !ordered(b,a) { return Err(BAD_SAVE); }
         }
     }
-    for (skill, &paid) in earned.iter().enumerate() {
+    for skill in 0..3 {
+        let paid: u64 = awards.iter().map(|row| row[skill] as u64).sum();
         if paid > crate::discipline::total(g, skill as u32) as u64 { return Err(BAD_SAVE); }
     }
     if character > g.field.character_xp as u64 { return Err(BAD_SAVE); }
-    Ok(())
+    direct_reports(g, &history, &awards)
 }

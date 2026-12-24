@@ -215,11 +215,23 @@ pub fn admit(g: &Game, time: u64, action: u32, merging: bool) -> Outcome<()> {
     }
 }
 
+// Debit the carried stack before the loot pass. If the last older row
+// went away, even a drop of this same kind now sits behind the stash.
+pub fn consume(g: &mut Game, key: u32, count: u32) -> Outcome<()> {
+    let (held, _) = balances(g, key)?;
+    *held = held.checked_sub(count).ok_or("INVALID_STATE")?;
+    if key > 0 && key <= STACKS {
+        let older = &mut g.bag.older[(key-1) as usize];
+        if count >= *older { *older = 0; }
+    }
+    Ok(())
+}
+
 // Finalize only a successful write. Purchases and ordinary grants merge
 // into existing rows. Claims always create newer material rows.
 pub fn settle(before: &Game, after: &mut Game, claim: bool, now: u64) {
     for i in 0..18 {
-        let was = before.bag.older[i];
+        let was = after.bag.older[i];
         let key = i as u32 + 1;
         let old = carried(before, key);
         let new = carried(after, key);
@@ -513,6 +525,43 @@ mod tests {
             trip:None, hunt:None, journey:None, recent:0,
         });
         g
+    }
+
+    #[test]
+    fn consumed_before_drops_and_replacement_is_younger_than_the_stash() {
+        use crate::playbook::Edit;
+        let mut g = campaign(23);
+        g.world = None;
+        g.field = field::travel(&g.field, NOW, 1, false).unwrap().field;
+        g.hero.hp = 70;
+        g.hero.melee = 20;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(20);
+        g.shop.as_mut().unwrap().stock[2] = 1;
+        g.bag.stored[8] = 3;
+        g.bag.older[8] = 1;
+        // Pre-initiative word 172. The first two drops precede a replacement
+        // minor health potion. With 23 other slots only the first drop fits.
+        g.field.seed = 1_687_270_465;
+        let (g, _) = g.change(7, Action::Template(Edit::New("Heal".to_string(), rotations::plain(6))), NOW).unwrap();
+        let slots = vec![rotations::plain(6), rotations::plain(2), rotations::plain(2)];
+        let (mut g, _) = g.change(8, Action::Template(Edit::Set(1, slots)), NOW).unwrap();
+        let (full, _) = g.change(9, Action::Fight(2), NOW).unwrap();
+        assert_eq!(full.field.seed, 2_358_657_688);
+        assert_eq!((carried(&full, 9),full.bag.stored[8],full.bag.older[8]), (0,3,0));
+        assert!(carried(&full, 14) > 0);
+        let deferred = &full.bag.pending[0].items;
+        assert_eq!((deferred.len(),deferred[0].code,deferred[1].code), (2,15,9));
+        assert!(Game::decode(&full.encode(), NOW).is_ok());
+
+        g.journey.as_mut().unwrap().gear[0] = 0;
+        let (room, _) = g.change(9, Action::Fight(2), NOW).unwrap();
+        assert_eq!((carried(&room, 9),room.bag.stored[8],room.bag.older[8]), (1,3,0));
+        assert!(room.bag.pending.is_empty());
+        assert!(Game::decode(&room.encode(), NOW).is_ok());
+        g.hunt.as_mut().unwrap().stock[0] = field::MAX_STOCK;
+        let before = g.encode();
+        assert!(matches!(g.change(9, Action::Fight(2), NOW), Err("STOCK_LIMIT")));
+        assert_eq!(g.encode(), before);
     }
 
     #[test]

@@ -595,9 +595,12 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     if let Some(log) = w.hunt {
         let b = log.input;
         snapshot(g, b.at, b.level, b.mask)?;
-        let f = log.fight().map_err(|_| BAD_SAVE)?;
+        let f = match &g.direct.world {
+            Some(record) => record.checked(&b)?,
+            None => log.fight().map_err(|_| BAD_SAVE)?,
+        };
         sighting(h, w, &mut kills, b.mob, b.prefix, f.outcome == 1)?;
-        if b.skill_xp > f.xp || b.character_xp as u64 != b.skill_xp as u64 * 3 / 10
+        if b.skill_xp > f.xp || (g.direct.world.is_none() && b.character_xp as u64 != b.skill_xp as u64 * 3 / 10)
             || (f.outcome != 1 && b.skill_xp != 0) { return Err(BAD_SAVE); }
     }
     for t in w.trip.iter().chain(w.journey.iter()) {
@@ -671,6 +674,102 @@ mod tests {
         for _ in 0..13 { text.push_str(" 0"); } // Drops and event count.
         text.push('\n');
         text
+    }
+
+    #[test]
+    fn broken_mace_and_old_injury_precede_first_practice() {
+        use crate::gear;
+        use crate::playbook::Edit;
+        use crate::state::Action;
+        let mut g = Game::decode(campaign("PR7", false).as_bytes(), NOW).unwrap();
+        g.journey.as_mut().unwrap().gear[15] = 1;
+        let q = g.gear.as_mut().unwrap();
+        q.slots[3] = 16;
+        q.edits.push(gear::Condition { id:16, current:0, maximum:90 });
+        g.hero.melee = 8;
+        g.hero.hp = 125;
+        g.hero.stamina = 100;
+        g.hunt.as_mut().unwrap().melee.xp = progression::threshold(8);
+        g.hunt.as_mut().unwrap().entries[0].injury = spoils::saved(1,12,NOW);
+        g.field.seed = 4_100_280_769;
+        let change = |g: &Game, action| g.change(g.version, action, NOW).unwrap().0;
+        let g = change(&g, Action::Template(Edit::New("Mace".to_string(), rotations::plain(2))));
+        assert!(g.practice.is_none());
+        let fought = change(&g, Action::Fight(0));
+        let h = fought.hunt.unwrap();
+        assert_eq!((h.last.mask,h.last.form.broken,h.last.enemy,h.last.seed), (0,4,1,wilds::next(44)));
+        assert_eq!(h.entries[0].injury.hp, 0);
+        let battle = fought.direct.forest.as_ref().unwrap().replay(&h.last).unwrap();
+        assert_eq!(battle.fight.outcome, 1);
+        let removed = change(&fought, Action::Remove(4));
+        let discarded = change(&removed, Action::Discard(34,1,false));
+        let mut loaded = Game::decode(&discarded.encode(), NOW).unwrap();
+        assert_eq!(loaded.direct.forest.as_ref().unwrap().replay(&loaded.hunt.unwrap().last).unwrap(), battle);
+        loaded.gear.as_mut().unwrap().edits.clear();
+        loaded.journey.as_mut().unwrap().gear[15] = 0;
+        assert!(Game::decode(&loaded.encode(), NOW).is_err());
+    }
+
+    #[test]
+    fn both_templates_survive_independent_windows_and_a_changed_belt() {
+        use crate::playbook::Edit;
+        use crate::state::Action;
+        let mut g = Game::decode(campaign("PR5", false).as_bytes(), NOW).unwrap();
+        let change = |g: &Game, action| g.change(g.version, action, NOW).unwrap().0;
+        g.field.skills[0].xp = progression::threshold(6);
+        g.hero.hp = 125;
+        g.hero.stamina = 100;
+        g.hero.mana = 50;
+        g.field.seed = 4_100_280_769;
+        let g = change(&change(&g, Action::Talent(18)), Action::Talent(36));
+        let g = change(&g, Action::Template(Edit::New("First".to_string(), rotations::plain(23))));
+        let mut g = change(&g, Action::Fight(0));
+        let first = g.direct.forest.as_ref().unwrap().replay(&g.hunt.unwrap().last).unwrap();
+        let mut w = read(EMPTY).unwrap();
+        let key = (goods::item(75) - goods::BASE) as usize;
+        w.goods.carried[key] = 1;
+        w.goods.stored[key] = 4;
+        g.world = Some(w);
+        g.hero.hp = 125;
+        g.hero.stamina = 100;
+        g.hero.mana = 0;
+        g.field.seed = 4_100_280_769;
+        let p = g.practice.as_mut().unwrap();
+        p.ranged.xp = 79;
+        p.magic.xp = 79;
+        p.ranged.window = 2100;
+        p.magic.window = 3500;
+        let slots = vec![rotations::plain(8), rotations::plain(23), rotations::plain(34)];
+        let g = change(&g, Action::Template(Edit::Set(1, slots)));
+        let fought = change(&g, Action::Fight(11));
+        let bytes = fought.encode();
+        assert!(bytes.starts_with(b"PR17 3 "));
+        let loaded = Game::decode(&bytes, NOW).unwrap();
+        let w = loaded.world.as_ref().unwrap();
+        let b = w.hunt.unwrap().input;
+        let record = loaded.direct.world.as_ref().unwrap();
+        let battle = record.replay(&b).unwrap();
+        // Pinned service: raw [0,10,8], independently discounted to [0,9,6].
+        assert_eq!((battle.fight.seed,battle.fight.rounds,battle.fight.hp), (2_819_133_458,36,11));
+        assert_eq!(battle.cost, [5,180,180]);
+        assert_eq!((record.stock[8],w.goods.carried[key],w.goods.stored[key]), (1,0,4));
+        assert_eq!(record.paid, [0,9,6]);
+        assert_eq!((b.skill_xp,b.character_xp), (15,3));
+        assert_eq!((fought.hero.ranged,fought.hero.magic), (2,2));
+        let p = loaded.practice.unwrap();
+        assert_eq!((p.ranged.xp,p.ranged.window,p.magic.xp,p.magic.window), (88,2109,85,3506));
+        assert_eq!(loaded.direct.forest.as_ref().unwrap().replay(&loaded.hunt.unwrap().last).unwrap(), first);
+        let mut bad = loaded.clone();
+        // Each report fits individually, but both need 15 Ranged XP.
+        bad.practice.as_mut().unwrap().ranged.xp = 14;
+        bad.practice.as_mut().unwrap().ranged.points = 0;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = loaded.clone();
+        bad.direct.world = None;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
+        let mut bad = loaded.clone();
+        bad.world.as_mut().unwrap().hunt.as_mut().unwrap().input.character_xp = 4;
+        assert!(Game::decode(&bad.encode(), NOW).is_err());
     }
 
     #[test]

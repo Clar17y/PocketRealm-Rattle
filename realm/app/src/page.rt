@@ -2,7 +2,7 @@
 //! No raw request body, player-supplied markup or file path is echoed.
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, goods as cargo_goods, rack, ruins, world};
+use crate::{art, discipline, goods as cargo_goods, rack, ruins, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -310,7 +310,8 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
 <div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn {} XP and bring home loot.</p></div><strong>›</strong></a>
 <a class="wide" href="/sites"><img alt="" src="/sword.webp">
 <div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#,
-        percent(zone, progress), land::unlocked(zone, progress), first.icon, current_attack(g, false).skill);
+        percent(zone, progress), land::unlocked(zone, progress), first.icon,
+        if g.templates.current().is_empty() { current_attack(g, false).skill } else { "combat" });
     paths(out, g, v, space.blocked != 0, false);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
@@ -625,7 +626,7 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
                 out.push_str(r#"<h2>Template saved</h2><p>Try its choices in <a href="/templates">Combat templates</a> or continue to your attributes.</p>"#);
             } else {
                 out.push_str(r#"<h2>Save a combat template</h2>
-<p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. You can change the order and add conditions later. Automatic fights still use Light Attack.</p>"#);
+<p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. Your first template becomes active on <a href="/hunt">Hunt</a>. You can change the order and add conditions later.</p>"#);
             }
         }
         _ => out.push_str(r#"<h2>Attribute points</h2>
@@ -672,7 +673,7 @@ fn weapons(out: &mut String, g: &Game, space: &Capacity) {
         }
         out.push_str("</article>");
     }
-    out.push_str(r#"</div><p>Training weapons cannot be sold. Your main hand sets your combat skill, even when broken. Light Attack costs stamina in all three styles.</p></section>"#);
+    out.push_str(r#"</div><p>Training weapons cannot be sold. Your main hand sets the skill for weapon attacks, even when broken. Light Attack costs stamina in all three styles.</p></section>"#);
 }
 
 fn repair_option(out: &mut String, g: &Game, v: &View, piece: Item) {
@@ -899,13 +900,16 @@ fn combat_stats(out: &mut String, g: &Game, v: &View) -> Outcome<()> {
         _ => ("Strength", g.stats.strength, bonus.attack),
     };
     let _ = write!(out, "<p><b>{}</b> · Light Attack · {} level {} · 10 stamina</p>", a.weapon, a.skill, a.level);
+    if !g.templates.current().is_empty() {
+        out.push_str(r#"<p>These stats describe your weapon attack. <a href="/hunt">Hunt</a> uses your active template. Talent actions can use a different skill and cost.</p>"#);
+    }
     let _ = write!(out, r#"<div class="bonuses"><span>Attack <b>{}</b></span><span>Accuracy <b>{}</b></span><span>Base damage <b>{}–{}</b></span><span>Armor <b>{}</b></span><span>Dodge <b>{}</b></span><span>HP bonus <b>+{}</b></span></div>
 <div class="bonuses"><span>Avoidance <b>{}</b></span><span>Speed <b>{}</b></span></div>
 <p>Attack combines {} {} + {} {} + gear {}. Avoidance combines Dodge {} + Evasion {}.</p>"#,
         p.attack, p.accuracy, p.low, p.high, p.defence, p.dodge, bonus.health,
         p.dodge + p.evasion, p.speed, a.skill, a.level, attribute, points, power, p.dodge, p.evasion);
     if a.unarmed {
-        out.push_str("<p>Unarmed hunts and ambushes use your highest skill. Ties favor Melee, then Ranged, then Magic. Unarmed rooms always use Melee.</p>");
+        out.push_str("<p>Unarmed weapon attacks in hunts and ambushes use your highest skill. Ties favor Melee, then Ranged, then Magic. Unarmed rooms always use Melee.</p>");
         if p.skill != 0 {
             let room = styles::prepare(&g.stats, v.hp.max(1), g.hero.melee, mask, &extra, form, true)?;
             let _ = write!(out, "<p>Rooms · Melee level {} · Strength {} · Attack {} · Accuracy {} · Base damage {}–{}</p>",
@@ -928,7 +932,7 @@ fn equipment(out: &mut String, g: &Game, v: &View, slots: u32) -> Outcome<()> {
         here(g), g.hero.melee, g.hero.ranged, g.hero.magic, v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana, amount(v.turns),
         amount(g.field.gold as u64));
     combat_stats(out, g, v)?;
-    out.push_str("<p>Gear attack bonuses apply to Melee. Ranged and Magic use their own power bonuses. Health bonuses raise your maximum without healing you. Broken gear gives no bonuses. A broken weapon still sets your combat skill.</p></div>");
+    out.push_str("<p>Gear attack bonuses apply to Melee. Ranged and Magic use their own power bonuses. Health bonuses raise your maximum without healing you. Broken gear gives no bonuses. A broken weapon still sets the skill for weapon attacks.</p></div>");
     welcome(out, g, "/equipment");
     if g.version == u32::MAX {
         out.push_str(r#"<p class="notice">This save has reached its limit for changes.</p>"#);
@@ -1567,7 +1571,7 @@ fn skills(out: &mut String, g: &Game, shop: &workshop::Shop) {
         let (icon, name) = skill(index);
         skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
     }
-    out.push_str(r#"<h2>Combat skills</h2><p>Equip a weapon to earn XP in its skill. Each skill has its own XP and points.</p>"#);
+    out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. Hunt victories split XP across skills using damage and resource costs. Each skill has its own XP and points.</p>"#);
     starter_link(out, g);
     preview(out, g, "Hunts and ambushes", false);
     preview(out, g, "Automatic rooms", true);
@@ -1682,7 +1686,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
-<p>Unlocked actions are saved. Automatic combat still uses Light Attack. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>. Automatic combat still uses Light Attack during travel, exploration and rooms. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
@@ -1791,13 +1795,43 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
     out.push_str("<p>Not yet encountered · 0 kills</p>");
 }
 
-fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) {
+// Same order as direct::stock and tactics::Battle.consumed.
+fn potion_label(index: usize) -> String {
+    match index {
+        0 | 1 => goods(2 + index as u32).1.to_string(),
+        2..=8 => item_label(cargo_goods::item(69 + (index - 2) as u32)),
+        _ => String::new(),
+    }
+}
+
+fn potion_list(out: &mut String, counts: &[u32; 9]) {
+    out.push_str(r#"<ul class="hunt-items">"#);
+    for (i, &count) in counts.iter().enumerate() {
+        if count != 0 {
+            let _ = write!(out, "<li>{} × {}</li>", amount(count as u64), potion_label(i));
+        }
+    }
+    out.push_str("</ul>");
+}
+
+fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     let zone = world::zone(g);
     out.push_str("<section>");
     scene(out, zone, &format!("{} · 50 turns per fight", here(g)), "Hunt", true);
     let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="/encounter">Last encounter ›</a></div>"#,
         here(g));
-    preview(out, g, "Light Attack", false);
+    out.push_str(r#"<div class="rotations hunt-plan"><div class="panel rotation-active">"#);
+    templates_page::hunt_preview(out, g, v)?;
+    preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
+    let stock = crate::direct::stock(g);
+    let mut count = 0u64;
+    for &n in &stock { count += n as u64; }
+    let uses_potions = g.templates.current().iter().any(|s| (6..=11).contains(&s.normal) || (6..=11).contains(&s.then));
+    let _ = write!(out, "<details{}><summary>Carried potions · {}</summary>", if uses_potions { " open" } else { "" }, amount(count));
+    if count > 0 { potion_list(out, &stock); }
+    out.push_str(r#"<p>Potion actions use the strongest matching potion in your backpack. Stashed items stay in storage. Cleanse potions are unavailable.</p>
+<p>With no supply or during Potion Sickness, you try the affordable alternative or Defend. <a href="/storage">Manage supplies</a></p></details>
+<p>Travel, exploration and rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -1816,13 +1850,13 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) {
     if !locked.is_empty() {
         let _ = write!(out, r#"<p class="notice">{}</p>"#, locked);
     } else {
-        let _ = write!(out, r#"<p><b>{} / {} HP · {} / {} stamina · {} turns</b> · <a href="/rest">Rest at camp</a><br>
-You’ll use Light Attack and defend when tired. Defeat costs gold and can send you back to {}.</p>"#,
-            v.hp, v.max_hp, v.stamina, v.max_stamina, amount(v.turns), atlas::name(world::position(g).home));
+        let _ = write!(out, r#"<p><b>{} / {} HP · {} / {} stamina · {} / {} mana · {} turns</b> · <a href="/rest">Rest at camp</a><br>
+Defeat costs gold and can send you back to {}.</p>"#,
+            v.hp, v.max_hp, v.stamina, v.max_stamina, v.mana, v.max_mana, amount(v.turns), atlas::name(world::position(g).home));
     }
     if in_town(g) {
         out.push_str("</section>");
-        return;
+        return Ok(());
     }
     out.push_str(r#"<h2>Bestiary</h2><p>These are base stats. A creature’s traits can change its health, attacks and rewards.</p>
 <div class="bestiary">"#);
@@ -1841,6 +1875,7 @@ You’ll use Light Attack and defend when tired. Defeat costs gold and can send 
         out.push_str("</article>");
     }
     out.push_str("</div></section>");
+    Ok(())
 }
 
 fn family(code: u32) -> &'static str {
@@ -2610,16 +2645,110 @@ Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>
     Ok(())
 }
 
+fn hunt_rewards(out: &mut String, paid: &[u32; 3], character: u32) {
+    out.push_str(r#"<div class="notice">"#);
+    for (i, skill) in ["Melee", "Ranged", "Magic"].iter().enumerate() {
+        if paid[i] > 0 {
+            let _ = write!(out, "+{} {} XP · ", amount(paid[i] as u64), skill);
+        }
+    }
+    if *paid == [0; 3] { out.push_str("No skill XP · "); }
+    let _ = write!(out, "+{} character XP", amount(character as u64));
+}
+
+fn hunt_loadout(out: &mut String, last: &crate::hunt::Log, record: &crate::direct::Record,
+                battle: &tactics::Battle) -> Outcome<()> {
+    if battle.consumed != [0; 9] {
+        out.push_str("<h3>Potions consumed</h3>");
+        potion_list(out, &battle.consumed);
+    }
+    let gear = outfit::equipped(last.mask, &last.worn)?;
+    let _ = write!(out, r#"<details class="hunt-loadout"><summary>At the start of the hunt</summary>
+<p>Melee {} · Ranged {} · Magic {}<br>Gear bonuses · Melee +{} · Ranged +{} · Magic +{}<br>
+Accuracy +{} · Armor +{} · Magic defense +{} · Dodge +{} · HP +{}<br>
+Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
+        last.level, last.form.ranged, last.form.magic, gear.attack, gear.ranged_power, gear.magic_power,
+        gear.accuracy, gear.armour, gear.magic_defence, gear.dodge, gear.health,
+        f64::from_bits(gear.crit_chance.to_bits()) * 100.0, f64::from_bits(gear.crit_damage.to_bits()) * 100.0);
+    if record.stock == [0; 9] {
+        out.push_str("<p>No potions carried.</p>");
+    } else {
+        out.push_str("<h3>Carried potions</h3>");
+        potion_list(out, &record.stock);
+    }
+    out.push_str("</details>");
+    Ok(())
+}
+
+fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactics::Step,
+              name: &str, weapon_skill: &str) {
+    let choice = rotations::action(step.action);
+    let interrupted = if choice.is_some() && !step.executed { " (interrupted)" } else { "" };
+    let _ = write!(out, r#"<details class="hunt-round"><summary>Round {} · {}{} <span>{} HP · {} HP</span></summary>"#,
+        number, templates_page::action_label(step.action), interrupted, row.hp, row.enemy);
+    if step.reason != 0 {
+        let _ = write!(out, r#"<p class="rotation-alert">{} · Intended {}</p>"#,
+            templates_page::reason(step.reason), templates_page::action_label(step.intended));
+    }
+    if let Some(a) = choice {
+        let skill = match a.scaling {
+            "melee" => "Melee", "ranged" => "Ranged", "magic" => "Magic", _ => weapon_skill,
+        };
+        let _ = write!(out, "<p><b>You</b> · {}", skill);
+        if !step.executed {
+            out.push_str(" · Interrupted before acting");
+            if a.stamina != 0 || a.mana != 0 { out.push_str(" · Cost still paid"); }
+        } else {
+            let _ = write!(out, " · {} damage", row.player);
+        }
+        if step.potion < 9 {
+            let _ = write!(out, "<br>Consumed 1 × {}", potion_label(step.potion as usize));
+        } else if (6..=11).contains(&step.action) {
+            out.push_str("<br>No potion consumed");
+        }
+        out.push_str("</p>");
+    }
+    let _ = write!(out, "<p><b>{}</b> · {}", name, escape_html(step.mob_action));
+    if step.mob_executed {
+        let _ = write!(out, " · {} damage", row.mob);
+    } else {
+        out.push_str(" (skipped)");
+    }
+    out.push_str("</p>");
+    for effect in &step.effects {
+        if effect.name.is_empty() { continue; }
+        let _ = write!(out, "<p>{} → {}</p>", escape_html(effect.name), if effect.enemy { name } else { "You" });
+    }
+    for (target, healed, tick) in [("You", step.healed, step.player_tick), (name, step.enemy_healed, step.enemy_tick)] {
+        if healed > 0 { let _ = write!(out, "<p>{} · Restored {} HP</p>", target, healed); }
+        if tick > 0 { let _ = write!(out, "<p>{} · Took {} ongoing damage</p>", target, tick); }
+    }
+    let _ = write!(out, "<p>End of round · {} HP · {} stamina · {} mana<br>{} · {} HP</p></details>",
+        row.hp, row.stamina, row.mana, name, row.enemy);
+}
+
 fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     let remote = g.world.as_ref().filter(|w| w.recent & 2 != 0).and_then(|w| w.hunt.as_ref());
-    let (last, fight) = if let Some(h) = remote {
-        (&h.input, h.fight()?)
+    let (last, record) = if let Some(h) = remote {
+        (&h.input, g.direct.world.as_ref())
     } else if let Some(h) = g.hunt.as_ref().filter(|h| h.last.at != 0) {
-        (&h.last, h.last.fight()?)
+        (&h.last, g.direct.forest.as_ref())
     } else {
         out.push_str(r#"<section class="panel content"><h1>No encounters yet</h1><p>Fight a creature in the wilderness to record your first hunt here.</p>
 <a class="primary" href="/hunt">View bestiary</a> <a href="/log">Training log</a></section>"#);
         return Ok(());
+    };
+    // Never substitute the current template, unlocks or inventory for a replay.
+    let battle = match record {
+        Some(r) => Some(r.replay(last)?),
+        None => None,
+    };
+    let legacy;
+    let fight = if let Some(b) = &battle {
+        &b.fight
+    } else {
+        legacy = match remote { Some(h) => h.fight()?, None => last.fight()? };
+        &legacy
     };
     let m = roster::mob(last.mob).ok_or("INVALID_MOB")?;
     let a = attack(last.level, last.form, last.mask, &last.worn, false);
@@ -2628,11 +2757,17 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     let result = match fight.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" };
     let first = if fight.first == 1 { "You" } else { name.as_str() };
     let start_hp = if last.enemy == 0 { fight.maximum } else { last.enemy };
-    let mut dealt = 0;
-    let mut taken = 0;
+    let mut dealt = 0u64;
+    let mut taken = 0u64;
     for row in fight.log.iter() {
-        dealt += row.player;
-        taken += row.mob;
+        dealt += row.player as u64;
+        taken += row.mob as u64;
+    }
+    if let Some(b) = &battle {
+        for step in &b.steps {
+            dealt += step.enemy_tick as u64;
+            taken += step.player_tick as u64;
+        }
     }
     let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1>
 <h2>{}</h2><p>{} · Level {}{}</p></div></div>
@@ -2642,14 +2777,18 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
         fight.rounds, if fight.rounds == 1 { "" } else { "s" }, first, dealt, taken);
     match fight.outcome {
         1 => {
-            combat_rewards(out, a.skill, last.skill_xp, last.character_xp);
+            if let Some(r) = record {
+                hunt_rewards(out, &r.paid, last.character_xp);
+            } else {
+                combat_rewards(out, a.skill, last.skill_xp, last.character_xp);
+            }
             if remote.is_some() {
                 let (rolls, _) = harvest::drops(last.mob, fight.seed)?;
                 let items: Vec<(u32, u32)> = rolls.iter().map(|&(id, n)| (cargo_goods::item(id), n)).collect();
                 if items.is_empty() { out.push_str("<br>No items dropped."); }
                 rolled_drops(out, &items);
             } else {
-                let rewards = last.rewards(&fight)?;
+                let rewards = last.rewards(fight)?;
                 if rewards.iter().all(|n| *n == 0) {
                     out.push_str("<br>No items dropped.");
                 } else {
@@ -2660,7 +2799,7 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
             }
             out.push_str("</div>");
         }
-        2 => defeat(out, match remote { Some(h) => h.flight(&fight), None => last.flight(&fight) }),
+        2 => defeat(out, match remote { Some(h) => h.flight(fight), None => last.flight(fight) }),
         _ => out.push_str("<p>Time ran out. No rewards. Your health, stamina and mana stayed unchanged.</p>"),
     }
     out.push_str(r#"<div class="continue">"#);
@@ -2669,12 +2808,24 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     } else {
         out.push_str(r#"<a class="primary" href="/hunt">Back to hunt</a><a href="/rest">Visit camp</a>"#);
     }
-    out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a></div>"#);
+    out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a><a href="/templates">Combat templates</a></div>"#);
     let _ = write!(out, r#"<h2>Combat summary</h2><p>Start → end of combat · {} level {} · {}<br>
-Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</p>
-<h2>Round history</h2><div class="log">"#, a.skill, a.level, a.weapon, last.hp, fight.hp, start_hp, fight.enemy,
+Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</p>"#, a.skill, a.level, a.weapon, last.hp, fight.hp, start_hp, fight.enemy,
         last.stamina, fight.stamina, last.mana, fight.mana);
+    if let (Some(r), Some(b)) = (record, &battle) {
+        hunt_loadout(out, last, r, b)?;
+        if r.slots.is_empty() {
+            out.push_str("<small>Starter rotation · Light Attack</small>");
+        } else {
+            let _ = write!(out, "<small>Combat template · {} step{}</small>", r.slots.len(), if r.slots.len() == 1 { "" } else { "s" });
+        }
+    }
+    out.push_str(r#"<h2>Round history</h2><div class="log">"#);
     for (i, row) in fight.log.iter().enumerate() {
+        if let Some(b) = &battle {
+            hunt_round(out, i + 1, row, b.steps.get(i).ok_or("INVALID_STATE")?, &name, a.skill);
+            continue;
+        }
         let player = if row.defend == 1 { "Defend" } else { "Light Attack" };
         let enemy = if row.spell == 1 { "Spell" } else { "Attack" };
         // Both actions are chosen even if the second actor falls before striking.
@@ -2859,7 +3010,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/rest" => rest(&mut out, g, &v, time)?,
         "/training" => training(&mut out, g, time),
         "/log" => battle_log(&mut out, g)?,
-        "/hunt" => hunt(&mut out, g, &v, blocked),
+        "/hunt" => hunt(&mut out, g, &v, blocked)?,
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
         "/sites" => sites_page(&mut out, g, &v, time, blocked)?,
         "/room-log" => room_log(&mut out, g)?,
@@ -2880,6 +3031,7 @@ pub fn error(code: &str) -> String {
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
         "WRONG_CHARACTER" => r#"This form belongs to another character. <a href="/characters">Choose a character</a> and try again."#,
+        "SAVE_UNCONFIRMED" => r#"The change may have been saved. <a href="/characters">Reopen your character</a> and check before trying again."#,
         "CHARACTER_UNAVAILABLE" => r#"This character could not be opened. <a href="/characters">Return to Characters</a>."#,
         "INVALID_STEP" => r#"Check the current step in your <a href="/">guide</a> before continuing."#,
         "TUTORIAL_COMPLETE" => "The guide is no longer active. You can keep playing on your own.",
@@ -2958,7 +3110,9 @@ mod tests {
     use super::{Action, Game, Item, Receipt, gear_card, render};
     use crate::cargo;
     use crate::journey::{Den, Journey, Report};
+    use crate::playbook::Edit;
     use crate::{goods, world};
+    use rotations::plain;
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -2979,7 +3133,7 @@ mod tests {
         assert!(list.contains("&lt;&amp;&quot;") && !list.contains("<&"));
         let old = render(&legacy(), "/", NOW, None).unwrap();
         assert!(old.contains(r#"href="/characters">Characters</a>"#) && !old.contains("/play/tutorial"));
-        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "INVALID_STEP", "TUTORIAL_COMPLETE"] {
+        for code in ["INVALID_NAME", "NAME_TAKEN", "WRONG_CHARACTER", "CHARACTER_UNAVAILABLE", "SAVE_UNCONFIRMED", "INVALID_STEP", "TUTORIAL_COMPLETE"] {
             assert!(!super::error(code).contains("Check your current state"));
         }
         assert!(super::error("<bad>").contains("&lt;bad&gt;"));
@@ -3487,6 +3641,120 @@ mod tests {
         assert!(replay.contains("Deep Forest · Last encounter") && replay.contains("Young Wolf"));
         assert!(replay.contains("Round history") && replay.contains("Map · Thornwall"));
         assert!(!replay.contains("Forest Rat"));
+    }
+
+    // Isolate the archived report from today's player bar and equipment warnings.
+    fn report(g: &Game) -> String {
+        let mut html = String::new();
+        super::encounter(&mut html, g).unwrap();
+        html
+    }
+
+    #[test]
+    fn named_hunt_keeps_the_original_branch_and_buckler_after_reset_and_restart() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let (learned, _) = g.change(1, Action::Talent(36), NOW).unwrap();
+        let mut slot = plain(0);
+        slot.condition = 5;
+        slot.effect = "Spark<&".to_string();
+        slot.then = 34;
+        let new = Edit::New("Flame <&>".to_string(), slot);
+        let (created, _) = learned.change(2, Action::Template(new), NOW).unwrap();
+        let (ready, _) = created.change(3, Action::Template(Edit::Add(1, plain(1))), NOW).unwrap();
+        let page = crate::characters::scoped(render(&ready, "/hunt", NOW, None).unwrap(), Some("Rowan_01"));
+        assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
+        assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
+        assert!(page.contains(r#"action="/c/Rowan_01/play/fight""#) && page.contains(r#"name="player" value="Rowan_01""#));
+        assert!(page.contains("rooms still use automatic combat") && !page.contains("You’ll use Light Attack"));
+        assert!(matches!(ready.change(2, Action::Fight(0), NOW), Err("STALE_FORM")));
+        assert!(report(&ready).contains("No encounters yet"));
+        let (won, _) = ready.change(ready.version, Action::Fight(0), NOW).unwrap();
+        let original = report(&won);
+        assert!(original.contains("Round 1 · Fire Bolt · 15 mana") && original.contains("<b>You</b> · Magic"));
+        assert!(original.contains("Round 2 · Normal Attack · 20 stamina"));
+        let paid = won.direct.forest.as_ref().unwrap().paid;
+        assert!(paid[0] > 0 && paid[2] > 0);
+        assert!(original.contains(&format!("+{} Melee XP · +{} Magic XP", paid[0], paid[2])));
+        assert!(original.contains("Accuracy +7") && original.contains("HP +4"));
+        let (reset, _) = won.change(won.version, Action::Respec, NOW).unwrap();
+        let preview = render(&reset, "/hunt", NOW, None).unwrap();
+        assert!(preview.contains("Talent locked for Fire Bolt") && preview.contains("Defend · Free</strong>"));
+        let (removed, _) = reset.change(reset.version, Action::Remove(102), NOW).unwrap();
+        let (lost, _) = removed.change(removed.version, Action::Discard(1_000_000_676 + 18, 1, false), NOW).unwrap();
+        let (changed, _) = lost.change(lost.version, Action::Template(Edit::Set(1, vec![plain(2)])), NOW).unwrap();
+        let restored = Game::decode(&changed.encode(), NOW).unwrap();
+        assert_eq!(report(&restored), original);
+    }
+
+    #[test]
+    fn world_hunt_uses_only_carried_potions_and_retains_the_old_supply() {
+        let mut g = mapped(2, 1, 0);
+        let index = (goods::item(75) - goods::BASE) as usize;
+        g.world.as_mut().unwrap().goods.stored[index] = 3;
+        let mut slot = plain(2);
+        slot.condition = 2;
+        slot.then = 8;
+        g.templates.apply(Edit::New("Refill".to_string(), slot), &g.talents, false, NOW).unwrap();
+        let page = render(&g, "/hunt", NOW, None).unwrap();
+        assert!(page.contains("Carried potions · 0") && !page.contains("Greater Mana Potion"));
+        assert!(page.contains("Affordable alternative · Heavy Attack · 35 stamina"));
+        let mut dry = g.clone();
+        world::fight(&mut dry, 11, NOW).unwrap();
+        let fallback = report(&dry);
+        assert!(fallback.contains("Round 1 · Heavy Attack") && fallback.contains("Potion unavailable · Intended Use Mana Potion"));
+        assert!(fallback.contains("No potions carried") && !fallback.contains("Potions consumed"));
+        g.world.as_mut().unwrap().goods.carried[index] = 2;
+        assert!(render(&g, "/hunt", NOW, None).unwrap().contains("2 × Greater Mana Potion"));
+        world::fight(&mut g, 11, NOW).unwrap();
+        let original = report(&g);
+        assert!(original.contains("Deep Forest · Last encounter") && original.contains("Consumed 1 × Greater Mana Potion"));
+        assert!(original.contains("Potion Sickness → You") && original.contains("Round 2 · Heavy Attack"));
+        g.world.as_mut().unwrap().goods.carried[index] = 9;
+        g.templates.apply(Edit::Set(1, vec![plain(0)]), &g.talents, false, NOW).unwrap();
+        assert_eq!(report(&g), original);
+    }
+
+    #[test]
+    fn implicit_hunt_keeps_its_old_narration_after_template_creation() {
+        let g = Game::create(NOW, "Rowan").unwrap();
+        let page = render(&g, "/hunt", NOW, None).unwrap();
+        assert!(page.contains("Starter rotation") && page.contains("You’ll use Light Attack and defend when tired"));
+        let (fought, _) = g.change(1, Action::Fight(0), NOW).unwrap();
+        let old = report(&fought);
+        assert!(old.contains("<b>You</b> · Light Attack") && !old.contains("hunt-round"));
+        let edit = Edit::New("Guard".to_string(), plain(3));
+        let (later, _) = fought.change(2, Action::Template(edit), NOW).unwrap();
+        assert_eq!(report(&later), old);
+    }
+
+    #[test]
+    fn real_steps_distinguish_burn_healing_locks_and_interrupted_costs() {
+        let form = styles::Form { ranged:20, magic:20, broken:0 };
+        let all: talents::Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
+        let battle = tactics::hunt(&attributes::starter(), 50, 100, 100, 20, 0, &[0;12], form,
+            25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;9]).unwrap();
+        let mut html = String::new();
+        for (i, row) in battle.fight.log.iter().enumerate() {
+            super::hunt_round(&mut html, i+1, row, &battle.steps[i], "Foe", "Melee");
+        }
+        assert!(html.contains("Flame Arrow · 20 stamina + 15 mana") && html.contains("<b>You</b> · Ranged"));
+        assert!(html.contains("Burn → Foe") && html.contains("Foe · Took 5 ongoing damage"));
+        assert!(html.contains("Foe · Restored 8 HP") && html.contains("Arcane Blast · 40 mana"));
+        for (index, expected) in [(12, "Talent locked · Intended Power Strike"), (7, "No potion consumed")] {
+            let loss = tactics::hunt(&attributes::starter(), 1, 0, 0, 1, 0, &[0;12], styles::PLAIN,
+                0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;9]).unwrap();
+            let mut log = String::new();
+            super::hunt_round(&mut log, 1, &loss.fight.log[0], &loss.steps[0], "Foe", "Melee");
+            assert!(log.contains(expected) && !log.contains("Consumed 1 ×"));
+            if index == 7 {
+                assert!(log.contains("Interrupted before acting · Cost still paid"));
+            } else {
+                assert!(log.contains("Defend · Free"));
+            }
+        }
+        let mut paid = String::new();
+        super::hunt_rewards(&mut paid, &[2, 0, 7], 3);
+        assert!(paid.contains("+2 Melee XP · +7 Magic XP · +3 character XP") && !paid.contains("Ranged XP"));
     }
 
     #[test]

@@ -74,8 +74,34 @@ fn word(fields: &mut Split<'_, char>) -> Outcome<u64> {
     number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
 }
 
-fn field(fields: &mut Split<'_, char>) -> Outcome<u32> {
+pub fn field(fields: &mut Split<'_, char>) -> Outcome<u32> {
     as_u32(word(fields)?)
+}
+
+pub fn encode_slots(text: &mut String, slots: &[Slot]) {
+    let _ = write!(text, " {}", slots.len());
+    for slot in slots {
+        let _ = write!(text, " {} {} {} {} ", slot.normal, slot.condition, slot.resource, slot.threshold);
+        hex(text, &slot.effect);
+        let _ = write!(text, " {}", slot.then);
+    }
+}
+
+pub fn decode_slots(fields: &mut Split<'_, char>) -> Outcome<Vec<Slot>> {
+    let size = field(fields)?;
+    if size == 0 { return Err(BAD_SAVE); }
+    // Grow only for complete rows from the bounded campaign. A reset
+    // may lock either action, but both must still be in the registry.
+    let mut slots = Vec::new();
+    for _ in 0..size {
+        let slot = Slot {
+            normal:field(fields)?, condition:field(fields)?, resource:field(fields)?,
+            threshold:field(fields)?, effect:unhex(fields)?, then:field(fields)?,
+        };
+        if slot.effect.chars().any(|c| c.is_control()) || !rotations::valid(&slot) { return Err(BAD_SAVE); }
+        slots.push(slot);
+    }
+    Ok(slots)
 }
 
 impl Library {
@@ -100,12 +126,7 @@ impl Library {
         for item in &self.items {
             let _ = write!(text, " {} {} {} ", item.id, item.created, item.updated);
             hex(text, &item.name);
-            let _ = write!(text, " {}", item.slots.len());
-            for slot in &item.slots {
-                let _ = write!(text, " {} {} {} {} ", slot.normal, slot.condition, slot.resource, slot.threshold);
-                hex(text, &slot.effect);
-                let _ = write!(text, " {}", slot.then);
-            }
+            encode_slots(text, &item.slots);
         }
         text.push(' ');
     }
@@ -129,19 +150,8 @@ impl Library {
             }
             if updated > now { return Err("CLOCK_RANGE"); }
             let name = unhex(fields)?;
-            let size = field(fields)?;
-            if !valid_name(&name) || size == 0 { return Err(BAD_SAVE); }
-            // Grow only for complete rows from the bounded campaign. A reset
-            // may lock either action, but both must still be in the registry.
-            let mut slots = Vec::new();
-            for _ in 0..size {
-                let slot = Slot {
-                    normal:field(fields)?, condition:field(fields)?, resource:field(fields)?,
-                    threshold:field(fields)?, effect:unhex(fields)?, then:field(fields)?,
-                };
-                if slot.effect.chars().any(|c| c.is_control()) || !rotations::valid(&slot) { return Err(BAD_SAVE); }
-                slots.push(slot);
-            }
+            if !valid_name(&name) { return Err(BAD_SAVE); }
+            let slots = decode_slots(fields)?;
             library.items.push(Template { id, name, created, updated, slots });
             last_id = id;
             last_created = created;

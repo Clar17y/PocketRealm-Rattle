@@ -183,6 +183,15 @@ const later = await run({rotation:slots(16,45,10,11,49,48,27,19,32,44),gear:bare
 assert.deepEqual([later.rounds[3].action,later.rounds[3].reason,later.rounds[13].potion],[3,6,5]);
 assert.deepEqual(later.consumed,[0,0,0,0,1,1,0,0,0]);
 
+// The native two-report campaign starts its second hunt unarmed at level
+// one, with no mana and one carried Greater Mana Potion. The first roll
+// has already selected a normal prefix, leaving the cursor at 44.
+const fresh = await run({rotation:slots(8,23,34),gear:bare,profile:base,levels:novice,
+  mob:11,prefix:0,seed:44,hp:125,stamina:100,mana:0,stock:[0,0,0,0,0,0,0,0,1]});
+assert.deepEqual(fresh.words.slice(0,7),[1,36,198,2819133458,11,98,38]);
+assert.deepEqual(fresh.words.slice(16,19),[5,180,180]);
+assert.deepEqual(fresh.shares,[0,10,8]);
+
 assert.equal(Math.random,random);
 assert.deepEqual(intended,new Set(actions.keys()));
 assert.deepEqual(executed,new Set(actions.keys()));
