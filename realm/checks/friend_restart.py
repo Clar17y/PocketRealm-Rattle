@@ -5,13 +5,13 @@ output, request headers, forms, response bodies and process details stay private
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import pbkdf2_hmac, sha256
 from http.client import HTTPResponse
 import json
 import os
 from pathlib import Path
 import re
-from secrets import token_hex
+from secrets import token_bytes, token_hex
 import select
 import socket
 from struct import pack
@@ -112,6 +112,17 @@ def accounts(data, group):
         rest = rest[end:]
     require(found and not rest, "complete account file")
     return found
+
+
+def enrolled(group, names):
+    """An account file of this group with the usual password for everybody. Its single round makes each
+    sign-in quick, for drivers that measure something else or have to be on time."""
+    raw = b"PRA1" + group[5:13] + bytes([len(names)])
+    for name in names:
+        salt = token_bytes(16)
+        raw += bytes([len(name)]) + name.encode("ascii") + b"\1" + pack("<I", 1) + salt
+        raw += pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 1)
+    return raw
 
 
 def passwords(files, save):

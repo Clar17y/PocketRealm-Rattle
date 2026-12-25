@@ -59,7 +59,7 @@ def forecast(n):
 def verify(save, files):
     # A start may bring a world boss, which changes no other file.
     found = {path.name: path.read_bytes() for path in save.parent.iterdir()
-             if path.name.endswith(".save") and path.name != "encounters.save"}
+             if path.name.endswith(".save") and path.name not in ("accounts.save", "encounters.save")}
     require(found == files, "forecast")
 
 
@@ -72,7 +72,7 @@ def timed(action, *args):
 def start(app, save, at, names):
     with clock(at):
         began = perf_counter_ns()
-        with party.server(app, save, ("party",), names):
+        with party.server(app, save, ("party",), names, names):
             return perf_counter_ns() - began
 
 
@@ -81,8 +81,9 @@ def measure(app, n):
     counts = dict(page=REPEATS*n, bet=REPEATS*n, payment=REPEATS, idle_start=REPEATS, opening=REPEATS)
     samples = {mode: [] for mode in counts}
     rev = 3+PAST+OPEN
+    accounts = party.enrolled(before["realm.save"], names)
     for _ in range(REPEATS):
-        with root(before) as save:
+        with root(before | {"accounts.save": accounts}) as save:
             with clock(NOW+1_000), party.server(app, save, ("party",), names) as live:
                 clients = [live.login(name, rev) for name in names]
                 for client in clients:
