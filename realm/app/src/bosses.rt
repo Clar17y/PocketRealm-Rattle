@@ -458,6 +458,8 @@ impl Ledger {
 mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
+    use crate::guild_store;
+    use guildhall::{Act, Hall};
     use std::fs;
     use std::os::unix::fs::DirBuilderExt;
 
@@ -475,7 +477,9 @@ mod tests {
     }
 
     impl Camp {
-        fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self {
+        fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self { Self::with(label, group, members, None) }
+
+        fn with(label: &str, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>) -> Self {
             let dir = format!("/tmp/pocketrealm-bosses-{}-{}", label, std::process::id());
             fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
             let store = Store::open_party(&dir).unwrap();
@@ -486,6 +490,9 @@ mod tests {
             // `start` reads the guilds again, with these campaigns.
             let fresh: Vec<Game> = group.members.iter().map(|name| Game::create(group.created, name).unwrap()).collect();
             let guilds = Guilds::open(&store, group, &fresh, None, group.created).unwrap();
+            if let Some(bytes) = hall {
+                assert_eq!(store.commit_shared(Shared::Guilds, None, bytes, &group.encode(false), &[], &[]), Ok(true));
+            }
             Self { dir, store, group:group.clone(), members:members.to_vec(), guilds }
         }
 
@@ -552,14 +559,14 @@ mod tests {
 
     // Stop the game after each file in turn. The next start must reach the
     // same files as a game that never stopped, and must refuse any other file.
-    fn interrupt(state: &State, group: &Circle, members: &[Vec<u8>], d: &Decision, s: &Settled) {
+    fn interrupt(state: &State, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>, d: &Decision, s: &Settled) {
         let mut done = members.to_vec();
         for c in &s.changes { done[c.actor as usize - 1] = c.bytes.clone(); }
         let pending = state.encode(group, Some(d));
         for written in 0..=s.changes.len() {
             let mut now = members.to_vec();
             for c in &s.changes[..written] { now[c.actor as usize - 1] = c.bytes.clone(); }
-            let mut camp = Camp::new("stop", group, &now);
+            let mut camp = Camp::with("stop", group, &now, hall);
             assert_eq!(camp.store.commit_encounter(None, &pending, &group.encode(false), None, &now), Ok(true));
             let ledger = camp.start(d.at + 1).unwrap();
             assert_eq!(camp.members, done);
@@ -582,7 +589,7 @@ mod tests {
                 g
             };
             now[i] = other.encode();
-            let mut camp = Camp::new("other", group, &now);
+            let mut camp = Camp::with("other", group, &now, hall);
             assert_eq!(camp.store.commit_encounter(None, &pending, &group.encode(false), None, &now), Ok(true));
             assert!(camp.start(d.at).is_err());
             assert_eq!(camp.store.read_encounter().unwrap().as_ref(), Some(&pending));
@@ -622,7 +629,7 @@ mod tests {
                 // Until the boss has beaten all of them at once, everyone comes badly hurt.
                 if !stopped[2] { camp.wound(actor, at); }
                 let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(actor, actor != 3), at).unwrap();
-                if !stopped[0] { stopped[0] = true; interrupt(&ledger.state, group, &camp.members, &d, &s); }
+                if !stopped[0] { stopped[0] = true; interrupt(&ledger.state, group, &camp.members, None, &d, &s); }
                 let left = camp.game(actor, at).view(at).unwrap().turns;
                 ledger.commit(&mut camp.files(), &d, s).unwrap();
                 assert_eq!(left - camp.game(actor, at).view(at).unwrap().turns, boss_log::PLACE as u64);
@@ -641,7 +648,7 @@ mod tests {
             let kind = if f.beaten() { 3 } else if last.alive == 0 { 2 } else { 1 };
             if !stopped[kind] && !s.changes.is_empty() {
                 stopped[kind] = true;
-                interrupt(&ledger.state, group, &camp.members, &d, &s);
+                interrupt(&ledger.state, group, &camp.members, None, &d, &s);
             }
             // A renewal pays at once, also for the next round.
             for q in &f.queue { paid[q.actor as usize - 1] += 1; }
@@ -742,7 +749,7 @@ mod tests {
             }
         }
         let (d, s) = found.unwrap();
-        interrupt(&ledger.state, &group, &camp.members, &d, &s);
+        interrupt(&ledger.state, &group, &camp.members, None, &d, &s);
         assert_eq!(camp.store.commit_character("P01", Some(&members[0]), &camp.members[0]), Ok(true));
         ledger.commit(&mut camp.files(), &d, s).unwrap();
         camp.check(&ledger);
@@ -799,6 +806,78 @@ mod tests {
             if seen == [true; 2] { return; }
         }
         panic!("saw {seen:?}");
+    }
+
+    // Hazel and Briar in one guild, Cedar alone in another. Both have the
+    // contract that counts requests at a boss.
+    fn halls(group: &Circle, at: u64) -> Vec<u8> {
+        let found = |name: &str, tag: &str| Act::Found { name:name.to_string(), tag:tag.to_string(), text:String::new() };
+        let mut hall = Hall::new(3, 1);
+        hall.apply(1, at, &found("Iron Oath", "IO"));
+        hall.apply(1, at, &Act::Settle { guild:1, mode:guilds::OPEN, minimum:0, tax:5, text:String::new() });
+        hall.apply(2, at, &Act::Join { guild:1 });
+        hall.apply(3, at, &found("Dawn", "DW"));
+        for player in [1, 3] { hall.apply(player, at, &Act::Draw); }
+        for g in &mut hall.guilds {
+            if g.contracts.iter().all(|c| c.offer.kind != 2) {
+                g.contracts[0].offer.kind = 2;
+                g.contracts[0].offer.target = guildworks::goal(2, 1);
+            }
+        }
+        let place = guildhall::ledger::Place { revision:1, through:0 };
+        guild_store::encode(group, &guildhall::ledger::Stored { place, marks:vec![0; 3], hall })
+    }
+
+    // What the first and the second guild have: requests counted, and experience.
+    fn standing(camp: &Camp) -> [(u32, u64); 2] {
+        let guild = |i: usize| {
+            let g = &camp.guilds.present.hall.guilds[i];
+            (g.contracts.iter().find(|c| c.offer.kind == 2).unwrap().count, g.xp)
+        };
+        [guild(0), guild(1)]
+    }
+
+    #[test]
+    fn a_round_teaches_each_guild_once_and_a_request_counts_once() {
+        for full in [false, true] {
+            let (group, mut members, at) = hunters();
+            if full {
+                // The payment is the last change that Cedar's campaign can hold.
+                let mut g = Game::decode(&members[2], at).unwrap();
+                g.version = u32::MAX - 1;
+                members[2] = g.encode();
+            }
+            let file = halls(&group, at);
+            let mut camp = Camp::with("guilds", &group, &members, Some(&file));
+            let mut ledger = camp.start(at).unwrap();
+            let [(_, first), (_, second)] = standing(&camp);
+            ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+            // Two payments of the first guild, then two new preferences.
+            for (step, (actor, auto)) in [(1, true), (2, false), (3, true), (2, true), (2, false)].into_iter().enumerate() {
+                let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(actor, auto), at).unwrap();
+                assert_eq!(s.changes.len(), 1);
+                if !full { interrupt(&ledger.state, &group, &camp.members, Some(&file), &d, &s); }
+                ledger.commit(&mut camp.files(), &d, s).unwrap();
+                camp.check(&ledger);
+                let requests = [[1, 0], [2, 0], [2, 1], [3, 1], [4, 1]][step];
+                assert_eq!(standing(&camp), [(requests[0], first), (requests[1], second)]);
+            }
+            let next = ledger.state.open().unwrap().next();
+            let (d, s) = ledger.prepare(&mut camp.files(), Command::Round, next).unwrap();
+            if !full { interrupt(&ledger.state, &group, &camp.members, Some(&file), &d, &s); }
+            ledger.run(&mut camp.files(), Job::Round, next).unwrap();
+            camp.check(&ledger);
+            assert_eq!(ledger.state.open().unwrap().round, 1);
+            // Two members of one guild teach it once. A full campaign teaches nobody, but holds up no round.
+            let taught = if full { second } else { second + 10 };
+            assert_eq!(standing(&camp), [(4, first + 10), (1, taught)]);
+            // All of it lives in the campaigns, and a start adds it up again.
+            assert_eq!(camp.guilds.raw(), Some(file.as_slice()));
+            let hall = camp.guilds.present.hall.clone();
+            camp.start(next).unwrap();
+            assert!(camp.guilds.present.hall == hall);
+            camp.close();
+        }
     }
 
     #[test]
