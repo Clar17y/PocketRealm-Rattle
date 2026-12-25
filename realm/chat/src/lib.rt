@@ -100,15 +100,15 @@ pub fn form(rev: u32, count: u32, same: bool) -> u32
 }
 
 #[total]
-pub fn verdict(form: u32, open: bool, units: u32, free: bool) -> u32
-    ensures exact { result ≡ specs.verdict form open units free }
-    ensures stored { result ≡ 0 → (form ≡ 0) × (open ≡ true) × (0 < units) × (units ≤ 200) × (free ≡ true) }
+pub fn verdict(form: u32, joined: bool, units: u32, free: bool) -> u32
+    ensures exact { result ≡ specs.verdict form joined units free }
+    ensures stored { result ≡ 0 → (form ≡ 0) × (joined ≡ true) × (0 < units) × (units ≤ 200) × (free ≡ true) }
     ensures earlier { 0 < form → result ≡ form }
-    ensures closed { (form ≡ 0) × (open ≡ false) → result ≡ 3 }
+    ensures closed { (form ≡ 0) × (joined ≡ false) → result ≡ 3 }
     ensures hurried { result ≡ 6 → (0 < units) × (units ≤ 200) × (free ≡ false) }
 {
     if form != 0 { return form; }
-    if !open { return 3; }
+    if !joined { return 3; }
     if units == 0 { return 4; }
     if units > 200 { return 5; }
     if free { 0 } else { 6 }
@@ -369,8 +369,8 @@ impl Room {
             None => 0,
         };
         if last >= END { return Err("INVALID_STATE"); }
-        let open = access(channel, scope, zone, guild);
-        match verdict(form(rev, m.sent, same), open, units(text.as_str()), free(last, limit(channel), at)) {
+        let joined = access(channel, scope, zone, guild);
+        match verdict(form(rev, m.sent, same), joined, units(text.as_str()), free(last, limit(channel), at)) {
             0 => (),
             1 => return Ok(false),
             2 => return Err("STALE_FORM"),
