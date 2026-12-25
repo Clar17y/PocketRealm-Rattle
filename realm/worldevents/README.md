@@ -1,6 +1,6 @@
 # Live with world events
 
-[Rules](CONTRACT.md) · [Play alone](../arrival/README.md) · [Start a private party](../friends/README.md)
+[Rules](CONTRACT.md) · [What we tested](results/REPORT.md) · [Play alone](../arrival/README.md) · [Start a private party](../friends/README.md)
 
 For a few hours an event makes one zone, or every zone, easier, harder or richer. Events come on their own, also while the game is closed. You can also find one while exploring.
 
