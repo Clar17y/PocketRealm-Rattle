@@ -6,7 +6,7 @@ Port three features of the original that have no native counterpart yet: [salvag
 
 Salvage needs a place with [crafting facilities](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed.ts#L96-L103). Only the two towns have them. How good they are does not matter here, although crafting depends on it. The piece may lie in the backpack or in the stash. What comes back goes to the same place.
 
-**What comes back.** Return 60 percent of each material of the recipe that makes the piece, and round each amount down. The original multiplies by 0.6 in binary64. For every amount in use that equals `amount * 3 / 5` in whole numbers. If rounding leaves nothing at all, one unit of one material comes back. The original looks for the largest amount there. But rounding leaves nothing only if every amount is one, so the first material always wins. Rarity, durability, bonus stats and earlier upgrades change nothing. A legendary sword returns as much as a common one. There is no random draw, no experience and no gold.
+**What comes back.** Return 60 percent of each material of the recipe that makes the piece, and round each amount down. The original multiplies by 0.6 in binary64. For every amount in use that equals `amount * 3 / 5` in whole numbers. If rounding leaves nothing at all, one unit of one material comes back. The original looks for the largest amount there. But rounding leaves nothing only if every amount is one, so the first material always wins. Rarity, durability, bonus stats and earlier upgrades change nothing. A legendary sword returns as much as a common one. What [Vex](../vex/CONTRACT.md) did to a piece is lost with it. There is no random draw, no experience and no gold.
 
 **The price** is 50 turns. Each level of the crafting skill above the level of the recipe saves ten of them, so a piece five levels below the skill is free. A recipe that a site chest has to teach saves nothing until the character has learned it. A free salvage leaves the turn bank and its clock alone.
 
@@ -82,7 +82,7 @@ This edition has no scripts, so the total price of a selection appears only afte
 
 ## Outside this increment
 
-A fight that stays open inside a site and an expedition of a guild do not exist here yet. The part of the game that adds one of them must refuse salvage while it lasts, before all other rules, with `ENCOUNTER_SITE_LOCKED` or `EXPEDITION_LOCKED`. Repairs stay possible there, as in the original. Nothing in this edition is soulbound yet either. The rule is here and waits for the features that add such pieces.
+A fight that stays open inside a site and an expedition of a guild do not exist here yet. The part of the game that adds one of them must refuse salvage while it lasts, before all other rules, with `ENCOUNTER_SITE_LOCKED` or `EXPEDITION_LOCKED`. Repairs stay possible there, as in the original. So far only the two shields of Vex are soulbound. Expeditions and seasons will add more.
 
 Leave out the guild tax on the price of a salvage, the check for an active season and the limit of twenty requests a minute. They belong to guilds and seasons or need an online service. Leave out the button that copies a fight as text, because it needs a script.
 
