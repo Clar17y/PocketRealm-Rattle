@@ -578,14 +578,16 @@ def delivery(save, a, b, c):
     # Either participant can retire that request. Both outcomes converge here.
     change(save, a, "decline", 14, 14)
     with guard(save, save, world(16, (16, 1, 3, 1))):
-        a.action("send", 15, 3, abandon=True)
+        # Nothing has ever changed between these two, so their first page is still good.
+        a.action("send", 0, 3, abandon=True)
         deadline = monotonic()+5
         while save.read_bytes() == world(15):
             require(monotonic() < deadline, "unread action did not commit")
             sleep(.01)
         require(offered(c, c.friends(16), "accept", 16), "durable after lost reply")
     with guard(save):
-        expect(a.action("send", 15, 3), 409, "STALE_FORM")
+        for rev in (0, 15):
+            expect(a.action("send", rev, 3), 409, "STALE_FORM")
     change(save, c, "accept", 16, 16, (16, 1, 3, 2))
     records(save, FINAL, STRENGTH)
 
