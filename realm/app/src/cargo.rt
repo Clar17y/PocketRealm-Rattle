@@ -541,7 +541,7 @@ mod tests {
                 stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, level:0,
                 mask:0, at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
-                drops:[0; 12], events:Vec::new(),
+                drops:[0; 12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
             },
         });
         g.world = Some(World {

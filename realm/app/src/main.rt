@@ -12,6 +12,9 @@ mod boss_page;
 mod boss_store;
 mod bosses;
 mod deliveries;
+mod event_log;
+mod event_page;
+mod calendar;
 mod friend_page;
 mod party;
 mod post;
@@ -91,7 +94,7 @@ struct Plan {
     page: String,
     // A repair of nothing is shown and not saved.
     unchanged: bool,
-    // The offer and tier of a journey on which a shared boss could appear.
+    // The offer and tier of a journey that could change what a party shares.
     scouted: Option<(u32, u32)>,
 }
 
@@ -115,10 +118,8 @@ impl Server {
         let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
         let mut scouted = None;
         if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
-            if world::zone(game) >= 2 {
-                scouted = Some((*offer, *tier));
-                action = Action::Scout(*offer, *tier, mark);
-            }
+            scouted = Some((*offer, *tier));
+            action = world::scouting(game, *offer, *tier, mark);
         }
         let target = match &action {
             Action::Talent(index) => page::talent_path(*index),
@@ -141,6 +142,7 @@ impl Server {
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(_) => "/quest-shop",
+            Action::EventsStart => "/events",
             Action::Forge(..) => "/forge",
             _ => "/",
         };
@@ -177,7 +179,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events")
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -207,7 +209,7 @@ impl Server {
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
-            "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
+            "EVENTS_ALREADY_STARTED" | "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
             "ALREADY_TRACKING" | "NO_REWARD" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,

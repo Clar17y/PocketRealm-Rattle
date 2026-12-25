@@ -172,6 +172,9 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .production input[type=number] {max-width:100%; font-size:1rem}
 .production button {flex:auto; margin-right:0}
 .production .back {display:inline-block; padding:14px 0}
+.event {display:inline-block; padding:3px 8px; font:700 .72rem system-ui,sans-serif; border:1px solid; border-radius:1rem; vertical-align:middle; white-space:nowrap}
+.event.good {color:#a9d57f; background:#4caf5026}
+.event.bad {color:#ff9d8a; background:#f4433626}
 .balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
 .balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}

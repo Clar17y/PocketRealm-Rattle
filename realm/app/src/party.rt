@@ -1,8 +1,9 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{api, art, characters, friend_page, page, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
-use crate::bosses::{Change, Files, Ledger};
+use crate::bosses::{self, Change, Files, Job, Ledger};
+use crate::calendar::{self, Calendar};
 use crate::circle::Circle;
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
@@ -11,6 +12,7 @@ use crate::state::{Outcome, as_u32, number};
 use localhttp::{receive_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
+use worldevents::Facts;
 
 const DENIED: &str = "SIGN_IN_REQUIRED";
 
@@ -19,6 +21,7 @@ pub struct Party {
     sessions: Sessions,
     mailbox: Mailbox,
     bosses: Ledger,
+    calendar: Calendar,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -71,22 +74,30 @@ fn denied(stream: &mut TcpStream) {
     let _ = reply(stream, 403, crate::HTML, body.as_bytes());
 }
 
-// What a shared decision about a boss reads and writes.
-fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
-    Files { store, group, mail:mailbox.stable(group), members }
+// What a shared decision reads and writes.
+fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, calendar: &Calendar, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
+    Files { store, group, mail:mailbox.stable(group), events:calendar.raw(), land:calendar.land, members }
 }
 
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
         let (mut bosses, decision) = Ledger::open(store, &group, now)?;
-        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some())?;
+        let (mut calendar, found) = Calendar::open(store, &group, now)?;
+        if decision.is_some() && found.is_some() { return Err("SAVE_CONFLICT"); }
+        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some() || found.is_some())?;
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
-        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let changes = bosses.resume(&mut files(store, &group, &mailbox, &calendar, &mut admitted), &games, decision)?;
+        if let Some(d) = found {
+            let i = d.actor as usize - 1;
+            let mut files = files(store, &group, &mailbox, &calendar, &mut admitted);
+            calendar.resume(&mut files, &bosses, d)?;
+            games[i] = state::Game::decode(&admitted[i], now)?;
+        }
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, sessions, mailbox, bosses, calendar, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -99,11 +110,32 @@ impl Party {
     /// Everything the clock has made due, before anybody sees or changes
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        // Fights and positions change below or after this, so the checks that
+        // were due before come first. The original looks for an event last.
+        self.advance(store, now - 1)?;
         while let Some(job) = self.bosses.due(now) {
-            let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?;
+            // A boss without a place in its zone waits for the next search.
+            if let Job::Spawn(_, zone, _) = job {
+                if !self.calendar.hosts(zone, now) { continue; }
+            }
+            let mut files = files(store, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+            let changes = self.bosses.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
-        Ok(())
+        self.advance(store, now)
+    }
+
+    // The original asks where every character stands, also those who are away.
+    fn facts(&self) -> Facts {
+        let zones = self.standings.iter().fold(0, |bits, player| bits | worldevents::bit(player.zone));
+        Facts { zones, ..bosses::facts(&self.bosses.state) }
+    }
+
+    fn advance(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        let facts = self.facts();
+        let Some(land) = self.calendar.advance(facts, now) else { return Ok(()) };
+        let files = files(store, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+        self.calendar.keep(&files, &self.bosses, land)
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -171,6 +203,9 @@ impl Party {
         let slot = actor as usize - 1;
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
+        if self.calendar.land.is_some_and(|w| w.checked > time) { return Err("CLOCK_RANGE"); }
+        g.events.join(self.calendar.land, self.bosses.zone());
+        if path == "/events" { self.calendar.intact(save)?; }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
@@ -182,14 +217,31 @@ impl Party {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else if let Some(form) = fields {
-            let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
+            let facts = self.facts();
+            let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+            if path == "/play/events-start" {
+                let (rev, _) = api::form(path, characters::submitted(Some(name), form)?)?;
+                if rev != g.version { return Err("STALE_FORM"); }
+                let land = self.calendar.opening(&self.group, facts, time)?;
+                g.events.join(Some(land), self.bosses.zone());
+                let html = page::render(&g, "/events", time, Some(state::Receipt::EventsStarted))?;
+                self.calendar.keep(&files, &self.bosses, land)?;
+                return Ok(characters::scoped(html, Some(name)));
+            }
             if path == "/play/boss-join" {
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
                 self.refresh(&changes);
                 return Ok(html);
             }
             let plan = Server::plan(&g, path, form, time, Some(self.bosses.next_mark()))?;
-            if plan.next.bosses.mark != g.bosses.mark {
+            if plan.next.events.world != g.events.world {
+                // This journey found an event, so both files belong together.
+                let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
+                let d = calendar::Decision { actor, turns, tier, at:time, before:raw };
+                self.calendar.find(&mut files, &self.bosses, d, &plan.bytes)?;
+                g = plan.next;
+                plan.page
+            } else if plan.next.bosses.mark != g.bosses.mark {
                 // This journey met a boss, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
                 let (d, s) = self.bosses.prepare(&files, Command::Find(actor, turns, tier), time)?;

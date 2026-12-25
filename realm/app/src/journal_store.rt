@@ -103,12 +103,12 @@ impl Words<'_> {
         Ok(dens::Site { family, size, count, slots, seed:0 })
     }
 
-    fn report(&mut self, now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32) -> Outcome<Report> {
+    fn report(&mut self, now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, marks: Marks, found: u32) -> Outcome<Report> {
         let mut r = Report {
             stats, worn, form, level, mask, at:self.time(now)?, offered:self.number()?, spent:self.number()?, tier:self.number()?,
             before:self.number()?, prior_exits:self.number()?, skill_xp:self.number()?,
             character_xp:self.number()?, lost:self.number()?, start_hp:self.number()?,
-            end_hp:self.number()?, drops:[0; 12], events:Vec::new(),
+            end_hp:self.number()?, drops:[0; 12], events:Vec::new(), marks, found,
         };
         for n in &mut r.drops { *n = self.number()?; }
         let count = self.count(8)?;
@@ -124,7 +124,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64, custom: bool) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64, custom: bool, marks: Marks, found: u32) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -178,7 +178,7 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, 
         { return Err(BAD_SAVE); }
         return Ok(Journey { progress, exits, next_id, gear, nodes, sites, last:crate::origin::no_journey() });
     }
-    let last = input.report(now, mask, stats, worn, form, level)?;
+    let last = input.report(now, mask, stats, worn, form, level, marks, found)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
     validate_discoveries(&j, played)?;
     validate_report(&j, overflow, custom)?;

@@ -10,6 +10,8 @@ pub struct Summary {
     pub scores: [u64;18],
     pub recorded: bool,
     pub title: &'static str,
+    /// Where the character stands. Only the land's events ask for it.
+    pub zone: u32,
 }
 
 impl Summary {
@@ -23,7 +25,7 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), title }
+        Self { level, scores, recorded:bestiary.is_some(), title, zone:crate::world::zone(game) }
     }
 }
 

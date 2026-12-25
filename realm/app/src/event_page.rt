@@ -1,0 +1,198 @@
+//! What is going on in the land. The original explains its events on a page of
+//! their own and marks the enemies and resources they concern with a short
+//! badge. Reading any of these pages writes nothing.
+use crate::event_log::{CALM, Marks};
+use crate::page::escape_html;
+use crate::state::{Game, Outcome};
+use crate::world;
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use std::fmt::Write;
+use worldevents::{Event, Mark, NONE};
+
+fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
+
+// Only an event everywhere is over after four hours.
+fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
+
+// Its title or description, with the name of its target.
+fn told(text: &str, (template, target): Mark) -> String {
+    let name = if of_resources(template) { roster::item(target).map(|t| t.name) }
+        else { roster::family(target).map(|f| f.name) };
+    escape_html(&text.replace("{target}", name.unwrap_or("")))
+}
+
+fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }
+
+fn share(template: u32) -> String {
+    let (effect, percent) = worldevents::effect(template);
+    format!("{}{}%", if effect % 2 == 1 { "+" } else { "-" }, percent)
+}
+
+/// The events that concern this enemy family or resource.
+pub fn badges(marks: &Marks, kind: u32, id: u32) -> String {
+    let mut out = String::new();
+    for &m in marks.all() {
+        if !worldevents::shown(m, kind, id) { continue; }
+        let (_, short, good) = worldevents::label(worldevents::effect(m.0).0);
+        let _ = write!(out, r#" <span class="event {}" title="{}{}">{} {}</span>"#, if good { "good" } else { "bad" },
+            title(m), if everywhere(m.0) { " (Global)" } else { "" }, share(m.0), short);
+    }
+    out
+}
+
+/// Say what a page or a report is under the influence of.
+pub fn active(out: &mut String, marks: &Marks, past: bool) {
+    for &m in marks.all() {
+        let _ = write!(out, r#"<p class="hint">World event {}: {} ({})</p>"#, if past { "at the time" } else { "active" },
+            title(m), share(m.0));
+    }
+}
+
+/// The turns for one gathering action, and what the events do to it.
+pub fn gathering(marks: &Marks, item: u32) -> (u32, String) {
+    let one: MaybeNan<f64> = MaybeNan::new(1.0);
+    let factor = marks.harvest(item);
+    let percent = |x: MaybeNan<f64>| -> u32 { FloatCast::cast((x - one) * MaybeNan::new(100.0) + MaybeNan::new(0.5)) };
+    let cost: u32 = FloatCast::cast(events::cost(factor));
+    let hint = if factor > one { format!(" · Yield (+{}% event)", percent(factor)) }
+        else if factor < one { format!(" · {} turns per action (+{}% turn cost)", cost, percent(one / factor)) }
+        else { String::new() };
+    (cost, hint)
+}
+
+/// The sentence of a journey that started an event, from its code there.
+pub fn triggered(code: u32) -> String {
+    let m = (worldevents::found(code), 0);
+    format!("You triggered a world event: <b>{}</b> — {} <a href=\"/events\">World Events</a>", title(m),
+        told(worldevents::text(m.0).1, m))
+}
+
+fn card(out: &mut String, e: &Event, now: u64) {
+    let m = (e.template, e.target);
+    let (hours, minutes) = worldevents::clock(worldevents::left(*e, now));
+    let time = match (hours, minutes) {
+        (0, _) => format!("{}m", minutes),
+        (_, 0) => format!("{}h", hours),
+        _ => format!("{}h {}m", hours, minutes),
+    };
+    let place = if e.zone == 0 { String::new() } else { format!("<p>{}</p>", atlas::name(e.zone)) };
+    let _ = write!(out, r#"<article class="panel"><div class="row"><h3>{}</h3><small>{}{}</small></div>{}<p>{}</p>
+<div class="row"><b>{} {}</b><span>{}</span></div></article>"#, title(m), if e.zone == 0 { "Global · " } else { "" },
+        if of_resources(e.template) { "Resource" } else { "Mob" }, place, told(worldevents::text(e.template).1, m),
+        worldevents::label(worldevents::effect(e.template).0).0, share(e.template), time);
+}
+
+pub fn render(out: &mut String, g: &Game, now: u64) {
+    out.push_str(r#"<section class="quests"><div class="panel profile"><h1>World Events</h1>
+<p>World events are timed occurrences that modify zones with buffs and debuffs. Events can boost drop rates, increase mob spawns, or change resource yields.</p>
+<p><b>Global events</b> affect all zones. <b>Zone events</b> only affect specific areas. Check the event badges on encounter sites and gathering nodes to see active modifiers.</p>"#);
+    if g.events.shared() {
+        out.push_str("<p><b>Tip:</b> Boss encounters spawn during certain events. Rally other players to take them down for unique loot.</p>");
+    }
+    let Some(w) = &g.events.world else {
+        if g.origin.is_none() {
+            out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
+        } else if g.version < u32::MAX {
+            let _ = write!(out, r#"<p>{} Once started, they come and go on their own, also while nobody plays. This costs no turns and cannot be undone.</p>
+<form method="post" action="/play/events-start"><input type="hidden" name="rev" value="{}"><button>Start world events</button></form>"#,
+                if g.events.shared() { "Your party's land is still quiet." } else { "Your land is still quiet." }, g.version);
+        }
+        out.push_str("</div></section>");
+        return;
+    };
+    out.push_str(r#"<a href="/events">Refresh</a></div>"#);
+    let here = world::zone(g);
+    let all = || w.events.iter().rev().filter(|e| e.zone != NONE.zone);
+    if g.events.boss() != 0 {
+        let _ = write!(out, r#"<h2>Active Boss Encounters</h2><p class="panel"><a href="/bosses">A world boss is in {}.</a></p>"#,
+            atlas::name(g.events.boss()));
+    } else if all().next().is_none() {
+        out.push_str(r#"<p class="panel">No active world events right now. Explore to discover them!</p>"#);
+    }
+    let group = |zone: u32| if zone == 0 { 0 } else if zone == here { 1 } else { 2 };
+    for (i, heading) in ["Global Events".to_string(), format!("Active in {}", atlas::name(here)), "Other Zones".to_string()].iter().enumerate() {
+        let mut events = all().filter(|e| group(e.zone) == i).peekable();
+        if events.peek().is_none() { continue; }
+        let _ = write!(out, r#"<h2>{}</h2><div class="dailies">"#, heading);
+        for e in events { card(out, e, now); }
+        out.push_str("</div>");
+    }
+    out.push_str("</section>");
+}
+
+/// The events where this character stands. A town has none.
+pub fn around(g: &Game) -> Marks { g.events.here(world::zone(g)).unwrap_or(CALM) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldevents::{ENEMY, RESOURCE, World};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn land(events: &[(u32, u32, u32, u64)]) -> Game {
+        let mut g = Game::create(NOW, "Hazel").unwrap();
+        let mut w = World { checked:NOW, seed:1, events:[NONE; 4] };
+        for (slot, &(template, zone, target, start)) in w.events.iter_mut().zip(events) {
+            *slot = Event { template, zone, target, start };
+        }
+        assert!(worldevents::valid(&w, NOW));
+        g.events.world = Some(w);
+        g
+    }
+
+    fn page(g: &Game, now: u64) -> String {
+        let mut out = String::new();
+        render(&mut out, g, now);
+        out
+    }
+
+    #[test]
+    fn a_quiet_land_offers_to_start_once() {
+        let g = Game::create(NOW, "Hazel").unwrap();
+        let html = page(&g, NOW);
+        assert!(html.contains(r#"action="/play/events-start""#) && html.contains(r#"name="rev" value="1""#));
+        assert!(html.contains("Your land is still quiet.") && !html.contains("Tip:"));
+        let html = page(&land(&[]), NOW);
+        assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
+    }
+
+    #[test]
+    fn events_are_grouped_with_their_target_effect_and_time() {
+        let mut g = land(&[(6, 1, 0, NOW - 7_200_000), (12, 2, 3, NOW - 3_600_000)]);
+        let html = page(&g, NOW);
+        for part in ["Active in Forest Edge", "Frenzy", "Mob Damage +25%", "<span>4h</span>", "Other Zones", "Deep Forest",
+            "Wolves Uprising", "Wolves are rampaging through this zone", "Mob Damage +40%", "<span>5h</span>"] {
+            assert!(html.contains(part), "{part}");
+        }
+        assert!(!html.contains("Global Events") && html.find("Frenzy").unwrap() < html.find("Other Zones").unwrap());
+        let html = page(&g, NOW + 14_340_001);
+        assert!(html.contains("<span>0m</span>") && html.contains("<span>1h</span>"));
+        // In town every zone is another one. The newest event comes first.
+        g.field.zone = 0;
+        let html = page(&g, NOW);
+        assert!(!html.contains("Active in") && html.find("Wolves Uprising").unwrap() < html.find("Frenzy").unwrap());
+        // In a party the boss has a page of its own.
+        g.events.join(Some(World { checked:NOW, seed:1, events:[NONE; 4] }), 2);
+        let html = page(&g, NOW);
+        assert!(html.contains("Active Boss Encounters") && html.contains("A world boss is in Deep Forest."));
+        assert!(html.contains("Tip:") && !html.contains("No active world events"));
+    }
+
+    #[test]
+    fn badges_only_name_what_concerns_them() {
+        let g = land(&[(6, 1, 0, NOW - 7_200_000), (15, 0, 18, NOW - 3_600_000)]);
+        let marks = g.events.here(1).unwrap();
+        let rat = badges(&marks, ENEMY, 0);
+        assert!(rat.contains("+25% DMG") && rat.contains(r#"class="event bad""#) && !rat.contains("HP"));
+        assert!(badges(&marks, ENEMY, 18).contains("(Global)"));
+        assert_eq!(badges(&marks, RESOURCE, 0), "");
+        assert_eq!(gathering(&marks, 0), (30, String::new()));
+        let rich = land(&[(0, 1, 0, NOW)]).events.here(1).unwrap();
+        assert_eq!(gathering(&rich, 0), (30, " · Yield (+25% event)".to_string()));
+        let poor = land(&[(1, 1, 0, NOW)]).events.here(1).unwrap();
+        assert_eq!(gathering(&poor, 0), (40, " · 40 turns per action (+33% turn cost)".to_string()));
+        assert!(triggered(0).contains("<b>Bountiful Harvest</b>"));
+    }
+}
