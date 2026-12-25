@@ -167,12 +167,12 @@ pub fn text(code: &str) -> Option<&'static str> { reason(code).map(|r| r.2) }
 
 // ---------------------------------------------------------------- forms
 
-// The limit counts before the ends are cut, as in the original.
+// The limit counts before the ends are cut, as in the original. A line break
+// becomes a space, as a page shows it anyway.
 fn written(raw: &str, most: u32, refused: &'static str) -> Outcome<String> {
     let input = decoded(raw)?.replace("\r\n", "\n");
     if units(&input) > most { return Err(refused); }
-    let line = input.replace(['\n', '\r', '\t'], " ");
-    if line.chars().any(|c| c.is_control()) { return Err("INVALID_FORM"); }
+    let line: String = input.replace(['\n', '\r', '\t'], " ").chars().filter(|c| !c.is_control()).collect();
     Ok(line.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace()).to_string())
 }
 
@@ -981,7 +981,8 @@ mod tests {
         bad("/play/guild-settings", &settings("0", "5", "0", &"x".repeat(201)), "INVALID_DESCRIPTION");
         bad("/play/guild-settings", &settings("0", "5", "0", "%zz"), "INVALID_FORM");
         bad("/play/guild-settings", &settings("0", "5", "0", "%ff"), "INVALID_FORM");
-        bad("/play/guild-settings", &settings("0", "5", "0", "%00"), "INVALID_FORM");
+        let clean = submitted(&g, 1, "/play/guild-settings", &settings("0", "5", "0", "+a%00b%0Ac%7F%EF%BB%BF")).unwrap();
+        assert!(matches!(clean.act, Act::Settle { text, .. } if text == "ab c"));
         // Two units for one sign outside the basic plane, as in the original.
         let signs = "%F0%9F%90%BA";
         assert!(submitted(&g, 1, "/play/guild-create", &format!("rev=1&name=Wolves&tag={}&text=", signs.repeat(2))).is_ok());
