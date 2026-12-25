@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+
+-- Channel kinds: 0 World, 1 Zone, 2 Guild, 3 Casino.
+-- Message kinds: 0 player, 1 system, 2 activity.
+
+-- A zone or guild channel is open only to its current occupants. Zero is
+-- no guild, and the only scope of World and Casino.
+abbrev pub access : ℕ → ℕ → ℕ → ℕ → Bool
+access kind scope zone guild =
+    cond (eqb kind 1) (cond (eqb scope 0) false (eqb scope zone))
+    (cond (eqb kind 2) (cond (eqb scope 0) false (eqb scope guild))
+    (cond (ltb kind 4) (eqb scope 0) false))
+
+abbrev pub limit : ℕ → ℕ
+limit kind = cond (eqb kind 0) 2000 1000
+
+-- A wait ends strictly after its length. Zero means never before.
+abbrev pub free : ℕ → ℕ → ℕ → Bool
+free last wait now = cond (eqb last 0) true (ltb (last + wait) now)
+
+-- 0 new, 1 the last form again, 2 stale.
+abbrev pub form : ℕ → ℕ → Bool → ℕ
+form rev count same =
+    cond (eqb rev count) 0 (cond (eqb (rev + 1) count) (cond same 1 2) 2)
+
+-- 0 store, 1 already stored, 2 STALE_FORM, 3 NOT_IN_CHANNEL,
+-- 4 EMPTY_MESSAGE, 5 MESSAGE_TOO_LONG, 6 RATE_LIMITED.
+abbrev pub verdict : ℕ → Bool → ℕ → Bool → ℕ
+verdict form open units free =
+    cond (eqb form 0)
+        (cond open
+            (cond (eqb units 0) 4 (cond (ltb 200 units) 5 (cond free 0 6))) 3)
+        form
+
+abbrev pub advance : ℕ → ℕ
+advance revision = cond (ltb revision 4294967295) (revision + 1) 0
+
+abbrev pub expired : ℕ → ℕ → Bool
+expired at now = ltb (at + 172800000) now
+
+-- Filters: 0 all, 1 player, 2 system, 3 activity, 4 all but activity.
+abbrev pub shown : ℕ → ℕ → Bool → Bool
+shown filter kind old =
+    cond (eqb kind 2)
+        (cond (eqb filter 0) (cond old false true)
+            (cond (eqb filter 3) (cond old false true) false))
+        (cond (eqb filter 0) true
+            (cond (eqb filter 4) true (cond (eqb filter 3) false (eqb filter (kind + 1)))))
+
+-- `newer` counts later messages of the same channel and kind.
+abbrev pub keep : ℕ → ℕ → Bool → Bool
+keep kind newer old =
+    cond (eqb kind 2) (cond old false (ltb newer 50)) (ltb newer 50)
+
+-- World activity stands in the shelf and is never unread.
+abbrev pub unread : ℕ → ℕ → ℕ → ℕ → Bool
+unread channel kind id mark =
+    cond (ltb mark id) (cond (eqb channel 0) (cond (eqb kind 2) false true) true) false
+
+-- 100 is written as "99+".
+abbrev pub badge : ℕ → ℕ
+badge count = min count 100
+
+-- Rarity: 0 none or unknown, 1 common to 5 legendary. Rare is 3.
+abbrev pub notable : ℕ → Bool
+notable rarity = cond (ltb rarity 3) false (ltb rarity 6)
+
+-- Position from one of the first notable item of the highest rarity, zero
+-- for none. `best` and `at` describe the choice among earlier items.
+abbrev pub choose : List ℕ → ℕ → ℕ → ℕ → ℕ
+choose [] _ at _ = at
+choose (rarity ∷ rest) best at index =
+    cond (notable rarity)
+        (cond (ltb best rarity) (choose rest rarity index (index + 1))
+            (choose rest best at (index + 1)))
+        (choose rest best at (index + 1))
+
+abbrev pub pick : List ℕ → ℕ
+pick loot = choose loot 0 0 1
+
+-- An event without an actor never waits.
+abbrev pub tell : ℕ → ℕ → ℕ → Bool
+tell actor last now = cond (eqb actor 0) true (free last 60000 now)
+
+abbrev pub present : Bool → ℕ → ℕ → ℕ → Bool
+present online kind scope zone =
+    cond online (cond (eqb kind 0) true (cond (eqb kind 1) (eqb scope zone) false)) false
