@@ -4,6 +4,7 @@
 
 use std::io::{self, Error, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,9 @@ const MAX_BODY_BYTES: usize = 4 * 1024;
 const MAX_MAIL_BODY: usize = 12 * 1024;
 const MAX_HEADERS: usize = 64;
 const READ_CHUNK_BYTES: usize = 1024;
+// The game answers one request at a time. A client that sends or reads its
+// bytes slowly must not hold up everybody else for longer than this.
+const SECONDS: u64 = 3;
 
 const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -30,12 +34,40 @@ pub struct PartyRequest {
     pub session: Option<String>,
 }
 
+/// One deadline for a whole request or a whole reply, not for each piece.
+struct Timed<'a> { stream: &'a mut TcpStream, end: Instant }
+
+impl<'a> Timed<'a> {
+    fn new(stream: &'a mut TcpStream) -> Self { Self { stream, end:Instant::now() + Duration::from_secs(SECONDS) } }
+
+    // Never zero, which would mean no limit at all.
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() { Err(ErrorKind::TimedOut.into()) } else { Ok(Some(left)) }
+    }
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(buf)
+    }
+}
+
+impl Write for Timed<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> { self.stream.flush() }
+}
+
 pub fn receive(stream: &mut TcpStream, port: u16) -> Result<Request, u16> {
-    receive_from(stream, port)
+    receive_from(&mut Timed::new(stream), port)
 }
 
 pub fn receive_party(stream: &mut TcpStream, port: u16, world: &str) -> Result<PartyRequest, u16> {
-    read_request(stream, port, Some(world))
+    read_request(&mut Timed::new(stream), port, Some(world))
 }
 
 pub fn reply(
@@ -44,7 +76,7 @@ pub fn reply(
     content_type: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
-    reply_to(stream, status, content_type, body)?;
+    reply_to(&mut Timed::new(stream), status, content_type, body)?;
     let _ = stream.shutdown(Shutdown::Write);
     Ok(())
 }
@@ -56,7 +88,7 @@ pub fn reply_party(
     world: &str,
     session: Option<&str>,
 ) -> std::io::Result<()> {
-    reply_party_to(stream, status, body, world, session)?;
+    reply_party_to(&mut Timed::new(stream), status, body, world, session)?;
     let _ = stream.shutdown(Shutdown::Write);
     Ok(())
 }

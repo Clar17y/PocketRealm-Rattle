@@ -1,0 +1,55 @@
+//! Strict readers for saved bytes and submitted forms. Both expect every part
+//! in its fixed order.
+use crate::state::{BAD_SAVE, Outcome, as_u32, number};
+
+const INVALID: &str = "INVALID_FORM";
+
+pub struct Reader<'a> { pub rest: &'a [u8] }
+
+impl<'a> Reader<'a> {
+    pub fn take(&mut self, count: usize) -> Outcome<&'a [u8]> {
+        if count > self.rest.len() { return Err(BAD_SAVE); }
+        let (bytes, rest) = self.rest.split_at(count);
+        self.rest = rest;
+        Ok(bytes)
+    }
+    pub fn byte(&mut self) -> Outcome<u8> { Ok(self.take(1)?[0]) }
+    pub fn short(&mut self) -> Outcome<u16> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    pub fn word(&mut self) -> Outcome<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    pub fn long(&mut self) -> Outcome<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| BAD_SAVE)?))
+    }
+    pub fn text(&mut self, limit: usize) -> Outcome<String> {
+        let len = self.short()? as usize;
+        if len == 0 || len > limit { return Err(BAD_SAVE); }
+        String::from_utf8(self.take(len)?.to_vec()).map_err(|_| BAD_SAVE)
+    }
+}
+
+pub struct Form<'a> { fields: std::str::Split<'a, char> }
+
+impl<'a> Form<'a> {
+    pub fn new(body: &'a str) -> Self { Self { fields:body.split('&') } }
+    pub fn value(&mut self, key: &str) -> Outcome<&'a str> {
+        self.fields.next().and_then(|s| s.strip_prefix(key)).ok_or(INVALID)
+    }
+    pub fn word(&mut self, key: &str) -> Outcome<u32> {
+        as_u32(number(self.value(key)?).ok_or(INVALID)?).map_err(|_| INVALID)
+    }
+    /// A box that is not ticked sends nothing, so it can only come last.
+    pub fn ticked(&mut self, field: &str) -> Outcome<bool> {
+        match self.fields.next() {
+            None => Ok(false),
+            Some(value) if value == field => self.end().map(|_| true),
+            Some(_) => Err(INVALID),
+        }
+    }
+    pub fn end(&mut self) -> Outcome<()> {
+        if self.fields.next().is_some() { return Err(INVALID); }
+        Ok(())
+    }
+}

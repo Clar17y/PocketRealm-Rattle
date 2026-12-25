@@ -286,7 +286,7 @@ mod tests {
         }
         for code in ["QUEST_ALREADY_OPEN", "QUEST_NOT_STARTED", "QUEST_NOT_ACTIVE",
             "QUEST_NOT_CLAIMABLE", "ALREADY_CLAIMED", "INCOMPLETE_DAILIES", "NO_ALTERNATIVES", "NO_REROLLS"] {
-            assert!(page::error(code).contains(r#"href="/quests""#));
+            assert!(page::error(code, "/").contains(r#"href="/quests""#));
         }
     }
 }

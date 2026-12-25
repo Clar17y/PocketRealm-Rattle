@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "bossloot",
+    deps = [
+        "//realm/encounters:encounters",
+        "//realm/harvest:harvest",
+        "//realm/wilds:wilds",
+        "//rolls:rolls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "bossloot_test",
+    size = "small",
+    crate = ":bossloot",
+)

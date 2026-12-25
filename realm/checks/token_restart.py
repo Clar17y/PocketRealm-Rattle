@@ -324,16 +324,18 @@ def delivery(binary, assets, options, lost):
             compare_bytes(save.read_bytes(), winner.raw)
 
 
-def crowded_board(state):
+def crowded_board(state, at=NOW):
     # Fit PR22 just inside the existing 64 KiB campaign limit. Use the
     # established crowded-site fixture to size a shorter, valid journal.
     _, last = crowded()
     s = site_start()
     s.update(rev=2000, character_xp=67600, attributes=25)
     j = s["journey"]
+    if at != NOW:
+        j["summary"]["at"] = at
     for end in range(last, last-24, -1):
         j.update(next_id=end+1, events=[[42, 2, end, 0, 0, 2, 0, 0]],
-                 sites=[dict(id=i, at=NOW, family=0, size=0, count=2, slots=[1, 0, 0, 1]*2)
+                 sites=[dict(id=i, at=at, family=0, size=0, count=2, slots=[1, 0, 0, 1]*2)
                         for i in range(3, end+1)])
         raw = envelope(state, packed(s))
         if len(raw) <= LIMIT:
@@ -445,6 +447,13 @@ def run(game, binary=None, assets=None):
     for step in conflicts:
         quests.interrupted(binary, assets, step)
     for raw, at, path, fields, status, code in blocked:
+        if code == "CAMPAIGN_LIMIT":
+            # The sites of the recorded save have expired by then, so the game gives them up and sells the scroll.
+            with fixture(raw) as save, resume(binary, assets, save, at) as port:
+                ok(request(port, path, fields))
+                check("room for the order", save.stat().st_size < LIMIT // 2, True)
+            # It refuses while every site still has opponents.
+            raw = crowded_board(games["exact"][-1].event["before"], at)
         with fixture(raw) as save, resume(binary, assets, save, at) as port:
             reject(port, save, path, fields, status, code)
     monday = games["reset"][-1]

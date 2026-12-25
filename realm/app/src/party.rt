@@ -1,9 +1,14 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, Server, JSON, TEXT};
+use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::boss_store::{Command, Fight};
+use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
+use crate::post_store::Mailbox;
+use crate::rankings::Summary;
+use crate::reader::Form;
 use crate::session::Sessions;
-use crate::state::{Outcome, as_u32, number};
+use crate::state::Outcome;
 use localhttp::{receive_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
@@ -13,24 +18,26 @@ const DENIED: &str = "SIGN_IN_REQUIRED";
 pub struct Party {
     group: Circle,
     sessions: Sessions,
-    mailbox: crate::post_store::Mailbox,
+    mailbox: Mailbox,
+    bosses: Ledger,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
-    standings: Vec<crate::rankings::Summary>,
+    standings: Vec<Summary>,
 }
 
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, boss: Option<&Fight>) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a>
+    let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, name, name);
+        prefix, prefix, badge, prefix, prefix, boss, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -56,25 +63,44 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32) -> 
     page
 }
 
-fn numeric(value: &str) -> Outcome<u32> {
-    as_u32(number(value).ok_or("INVALID_FORM")?).map_err(|_| "INVALID_FORM")
-}
-
 fn denied(stream: &mut TcpStream) {
     let body = friend_page::login("Use a fresh invitation for this game.");
     let _ = reply(stream, 403, crate::HTML, body.as_bytes());
 }
 
+// What a shared decision about a boss reads and writes.
+fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
+    Files { store, group, mail:mailbox.stable(group), members }
+}
+
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
-        let (mailbox, admitted) = crate::post_store::Mailbox::load(store, &group, now)?;
+        let (mut bosses, decision) = Ledger::open(store, &group, now)?;
+        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some())?;
         let sessions = Sessions::new(group.members.len())?;
-        let mut standings = Vec::with_capacity(admitted.len());
-        for bytes in &admitted {
-            standings.push(crate::rankings::Summary::from_game(&state::Game::decode(bytes, now)?));
+        let mut games = Vec::with_capacity(admitted.len());
+        for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
+        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let standings = games.iter().map(Summary::from_game).collect();
+        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        party.refresh(&changes);
+        party.jobs(store, now)?;
+        Ok(party)
+    }
+
+    fn refresh(&mut self, changes: &[Change]) {
+        for c in changes { self.standings[c.actor as usize - 1] = Summary::from_game(&c.game); }
+    }
+
+    /// Everything the clock has made due, before anybody sees or changes
+    /// anything. An error means the files are not what this process wrote.
+    pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        while let Some(job) = self.bosses.next_job(now) {
+            let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?;
+            self.refresh(&changes);
         }
-        Ok(Party { group, sessions, mailbox, admitted, standings })
+        Ok(())
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -90,18 +116,21 @@ impl Party {
         let mut notice = "";
         if let Some(body) = fields {
             let values = characters::submitted(Some(self.group.name(actor)?), body)?;
-            let (revision, arg) = values.split_once('&').ok_or("INVALID_FORM")?;
-            let rev = numeric(revision.strip_prefix("rev=").ok_or("INVALID_FORM")?)?;
+            let mut form = Form::new(values);
+            let rev = form.word("rev=")?;
             let action = path.strip_prefix("/play/friend-").ok_or("INVALID_FORM")?;
             if action == "search" {
-                let query = arg.strip_prefix("query=").ok_or("INVALID_FORM")?;
+                // A form sends a space as a plus sign.
+                let query = form.value("query=")?.trim_matches('+');
+                form.end()?;
                 if query.is_empty() || query.len() > 32
                     || !query.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
-                    return Err("INVALID_FORM");
+                    return Err("INVALID_SEARCH");
                 }
                 result = Some(self.group.search(actor, query).unwrap_or(0));
             } else {
-                let target = numeric(arg.strip_prefix("target=").ok_or("INVALID_FORM")?)?;
+                let target = form.word("target=")?;
+                form.end()?;
                 let (op, receipt) = match action {
                     "send" => (friends::SEND, "Friend request sent"),
                     "accept" => (friends::ACCEPT, "Friend request accepted"),
@@ -122,8 +151,10 @@ impl Party {
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
+        self.jobs(save, time)?;
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
+            self.bosses.intact(save)?;
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
             if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
@@ -140,19 +171,50 @@ impl Party {
         let slot = actor as usize - 1;
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
+        if path == "/bosses" || path.starts_with("/bosses/") {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            self.bosses.intact(save)?;
+            return self.bosses.page(&self.group, actor, &g, path, time);
+        }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
         let response = if submit || path == "/mail" || path.starts_with("/mail/") {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
-        } else {
-            Server::play(&mut g, save, Some((&key, &raw)), path, fields, time)?
-        };
+        } else if let Some(form) = fields {
+            if path == "/play/boss-join" {
+                let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
+                let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
+                self.refresh(&changes);
+                return Ok(html);
+            }
+            let plan = Server::plan(&g, path, form, time, Some(self.bosses.next_mark()))?;
+            if plan.next.bosses.mark != g.bosses.mark {
+                // This journey met a boss, so both files belong together.
+                let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
+                let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
+                let (d, s) = self.bosses.prepare(&files, Command::Find(actor, turns, tier), time)?;
+                if s.changes.len() != 1 || s.changes[0].bytes != plan.bytes { return Err("INVALID_STATE"); }
+                self.bosses.commit(&mut files, &d, s)?;
+                g = plan.next;
+                plan.page
+            } else { plan.keep(&mut g, save, Some((&key, &raw)))? }
+        } else { Server::read(&g, path, time)? };
         if g.version != before {
             self.admitted[slot] = g.encode();
-            self.standings[slot] = crate::rankings::Summary::from_game(&g);
+            self.standings[slot] = Summary::from_game(&g);
         }
+        if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
         Ok(response)
+    }
+
+    // The journey page itself only knows about signs of a boss. Here they lead
+    // to it, unless it came before this party shared its bosses.
+    fn sighting(&self, actor: u32, g: &state::Game, html: String) -> String {
+        let at = g.world.as_ref().and_then(|w| w.journey.as_ref()).map(|j| j.at);
+        let Some(f) = self.bosses.state.fights.iter().find(|f| f.finder == actor && Some(f.start) == at) else { return html };
+        let Some(owner) = self.group.members.get(actor as usize - 1) else { return html };
+        html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
 
     pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
@@ -170,7 +232,7 @@ impl Party {
             return Ok(());
         }
         if !req.post && req.target == "/" {
-            let _ = reply(stream, 200, crate::HTML, friend_page::login("").as_bytes());
+            let _ = reply(stream, 200, crate::HTML, friend_page::front(&self.sessions.world).as_bytes());
             return Ok(());
         }
         let time = state::now(clock)?;
@@ -188,10 +250,11 @@ impl Party {
                 denied(stream); return Ok(());
             };
             let owner = self.group.name(actor)?;
-            let base = format!("/w/{}/c/{}", self.sessions.world, owner);
-            let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
-                denied(stream); return Ok(());
-            };
+            let home = format!("/w/{}/", self.sessions.world);
+            let base = format!("{}c/{}", home, owner);
+            let path = if !req.post && req.target == home { Some("/") }
+                else { req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) };
+            let Some(path) = path else { denied(stream); return Ok(()); };
             let fields = if req.post {
                 let Ok(body) = self.sessions.submitted(actor, &req.body, now) else {
                     denied(stream); return Ok(());
@@ -238,11 +301,11 @@ impl Party {
                     let _ = reply(stream, status, TEXT, safe.as_bytes());
                     return Err(code);
                 }
-                (status, characters::scoped(page::error(code), Some(name)))
+                (status, characters::scoped(page::error(code, path), Some(name)))
             }
         };
         let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,
-            self.mailbox.post.unread(actor));
+            self.mailbox.post.unread(actor), self.bosses.state.open());
         let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
         if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
             self.sessions.logout(actor)?;

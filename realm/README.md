@@ -24,7 +24,7 @@ Use a trusted directory on a local Linux filesystem. The program holds an exclus
 
 ### Play with friends
 
-For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person uses an individual invitation and a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts. Accepted friends can [write to each other](mail/README.md) for 25 gold a letter. The [recovery checks](mail/results/REPORT.md) reopen saves prepared to look as if the game stopped between the payment and the delivery. Everyone in the group can [compare ranks](standings/README.md).
+For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person uses an individual invitation and a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts. Accepted friends can [write to each other](mail/README.md) for 25 gold a letter. The [recovery checks](mail/results/REPORT.md) reopen saves prepared to look as if the game stopped between the payment and the delivery. Everyone in the group can [compare ranks](standings/README.md) and [fight the same world boss](encounters/README.md). Its rounds start on time even if nobody is online, as long as the game is running.
 
 ## First visit
 
