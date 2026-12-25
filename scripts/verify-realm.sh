@@ -149,5 +149,6 @@ for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
 done
 check_probe pvp pvp_replay
+check_campaign pvp pvp_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

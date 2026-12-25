@@ -415,7 +415,7 @@ WORLD_CONTROLS = {
         "spar-with-blocker": ("sparring", "    if blocked { return 3; }\n", "", "exact"),
         "draw-as-defeat": ("score", "frac(1, 2)", "fp(0)", "exact"),
         "steep-odds": ("expected", "fp(400)", "fp(200)", "exact"),
-        "round-loss-away": ("points", "(chance - score) - frac(1, 2)).ceil()", "(chance - score)).round()", "down"),
+        "round-loss-up": ("points", "(chance - score) - frac(1, 2)).ceil()", "(chance - score)).ceil()", "down"),
         "double-factor": ("points", "fp(32) * (score - chance)", "fp(64) * (score - chance)", "up"),
         "spare-the-defender": ("ratings", "other.saturating_sub(up)", "other", "defender"),
         "draw-ends-streak": ("enter", "{ s.streak }", "{ 0 }", "exact"),
@@ -722,7 +722,7 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"nine-opponents", "draw-as-defeat", "steep-odds", "round-loss-away", "double-factor", "knock-out-attacker",
+            no_example = {"nine-opponents", "draw-as-defeat", "steep-odds", "round-loss-up", "double-factor", "knock-out-attacker",
                           "late-clean-escape", "tenth-of-health", "defender-leads-ties", "same-initiative-word", "overdraw-any-pool",
                           "useless-arena-defend", "monster-hit-curve", "lucky-one", "unlucky-twenty", "ticks-pierce-armour",
                           "late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",

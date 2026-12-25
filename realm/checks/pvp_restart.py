@@ -1,13 +1,16 @@
 """Play the Arena in a private Linux party. Run with python3 -B pvp_restart.py BINARY ASSETS.
 
 Three members scout, challenge, take revenge and spar over loopback HTTP with a
-fixed clock. Only the experience of their first ten levels is supplied. Every
-decision is also interrupted after each file. Never print responses, sessions,
-letters or save bytes.
+fixed clock. Only the experience of their first levels is supplied. Ratings,
+records and prices are also computed here, apart from the game. Every decision
+is interrupted after each file. Never print responses, sessions, letters or
+save bytes.
 """
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
+from math import floor
 from pathlib import Path
 import re
 from struct import calcsize, pack, unpack_from
@@ -21,11 +24,20 @@ from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, fram
 from build_restart import player
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
+from world_compare import prefix
 
-GROUP, MAIL, ARENA = "realm.save", "mail.save", "arena.save"
+GROUP, MAIL, ARENA, BOSSES = "realm.save", "mail.save", "arena.save", "encounters.save"
 MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
 HOUR = 3_600_000
+WEEK = 7 * 24 * HOUR
 LEVEL, XP = 12, 14_400
+# Words of a campaign that a fight may change. The attacker pays turns and keeps
+# health, stamina and mana as they are after the fight, each with its clock.
+REVISION, HEALTH, CONDITION = 1, 6, 19
+PAID = {REVISION, 2, 3, 4, *range(HEALTH, 12)}
+# Three challenges every six hours. Then every pair is free again.
+ROUNDS = 6
+PAIRS = (((1, 2), (2, 3), (3, 1)), ((2, 1), (3, 2), (1, 3)))
 HEAD = 4 + 8 + 1 + sum(1 + len(name) for name in NAMES)
 STANDING = "<8I"
 FRIENDS = world(2, (1, 1, 2, 2))
@@ -51,7 +63,7 @@ def root(records):
 
 def snapshot(save):
     """Every file but the world boss, who can appear whenever the game starts."""
-    return {path.name: entry for path, entry in party.snapshot(save).items() if path.name != "encounters.save"}
+    return {path.name: entry for path, entry in party.snapshot(save).items() if path.name != BOSSES}
 
 
 def files(save):
@@ -116,8 +128,60 @@ def changed(before, after):
     return {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
 
 
+def rated(own, other, score):
+    """The rating formula of the original, for the attacker's result."""
+    change = floor(32 * (score - 1 / (1 + 10 ** ((other - own) / 400))) + .5)
+    return max(0, own + change), max(0, other - change)
+
+
+def entered(standing, mark, rating, score):
+    """One member's line of the shared record after another fight."""
+    _, _, wins, losses, draws, streak, best, peak = standing
+    streak = {1: streak + 1, 0: 0}.get(score, streak)
+    return (mark, rating, wins + (score == 1), losses + (score == 0), draws + (score == .5), streak,
+            max(best, streak), max(peak, rating))
+
+
+def words(raw):
+    """The outer and inner words of a campaign, without its Arena record in front."""
+    outer, base = player(raw)
+    outer = outer.split()
+    return outer[5:] if outer[0] == b"PR31" else outer, base.split()
+
+
+def differences(before, after, part):
+    pair = words(before)[part], words(after)[part]
+    return {i for i, (x, y) in enumerate(zip(*pair, strict=True)) if x != y}
+
+
+def fought(before, after, a, b, table):
+    """What a fight may change in both campaigns. Gold and experience stay, and so does everything of the defender's but wear."""
+    for actor in (a, b):
+        key = MEMBERS[actor-1]
+        mark, count, wins, streak = map(int, after[key].split()[1:5])
+        old = int(before[key].split()[2]) if before[key].startswith(b"PR31 ") else 0
+        line = table[actor-1]
+        require((mark, count, wins, streak) == (line[0], old + 1, line[2], line[6]), "record in the campaign")
+        inner = differences(before[key], after[key], 1)
+        require(inner <= PAID if actor == a else inner == {REVISION}, "campaign after a fight")
+
+
+def worn(before, after, *actors):
+    for actor in actors:
+        key = MEMBERS[actor-1]
+        require(differences(before[key], after[key], 0) == {CONDITION} and
+                int(words(after[key])[0][CONDITION]) < int(words(before[key])[0][CONDITION]), "wear")
+
+
+def interrupted(raw, at, command, files):
+    """A shared record with the decision that it was writing. World bosses use the same ending."""
+    require(raw[HEAD] == 0, "settled record")
+    tail = b"".join(pack("<I", len(file)) + file for file in files)
+    return raw[:HEAD] + b"\1" + raw[HEAD+1:] + pack("<Q4I", at, *command) + tail
+
+
 def pending(before, what, a, b, at, mail=0):
-    """The shared record while a decision is being written. All four parts are fixed by its format."""
+    """The Arena record while one decision is being written."""
     raw = before.get(ARENA)
     if raw is None:
         # A record that nobody has used yet. Its first word follows from the group's birth.
@@ -125,12 +189,7 @@ def pending(before, what, a, b, at, mail=0):
         raw = b"PRV1" + pack("<QB", NOW, len(NAMES))
         raw += b"".join(bytes([len(n)]) + n.encode() for n in NAMES) + b"\0"
         raw += pack("<IIQ", 0, seed, NOW) + pack(STANDING, 0, 1000, 0, 0, 0, 0, 0, 1000) * len(NAMES) + pack("<4I", 0, 0, 0, 0)
-    require(raw[HEAD] == 0, "settled record")
-    tail = pack("<Q4I", at, what, a, b, mail)
-    for actor in (a, b):
-        mine = before[MEMBERS[actor-1]]
-        tail += pack("<I", len(mine)) + mine
-    return raw[:HEAD] + b"\1" + raw[HEAD+1:] + tail
+    return interrupted(raw, at, (what, a, b, mail), [before[MEMBERS[actor-1]] for actor in (a, b)])
 
 
 def settled(save, old):
@@ -251,8 +310,8 @@ def play(app, before):
                 require("Style: " not in b.get() + c.get(), "private report")
                 require(f"{A} is sizing you up in the arena!" in b.get("/arena/alerts"), "warning")
                 require("sizing you up" not in c.get("/arena/alerts"), "somebody else's warning")
-            # Two copies of one challenge are paid once.
-            form = a.form(2)
+            # Two copies of one challenge are paid once. An open form of the defender is out of date afterwards.
+            form, open_form = a.form(2), b.form(3)
             start = Barrier(2, timeout=5)
 
             def submit(_):
@@ -264,8 +323,12 @@ def play(app, before):
             result = expect(first, 200).decode()
             expect(second, 409, "STALE_FORM")
             require("Arena Replay" in result and "Spent 500 turns" in result, "result")
+            old = before
             step(save, MEMBERS[:2], 0, 1, 2, NOW)
+            fought(old, before, 1, 2, standings(before[ARENA]))
+            worn(old, before, 1, 2)
             with guard(save):
+                b.post("scout", open_form, 409, "STALE_FORM")
                 a.act("fight", 2, 400, "ON_COOLDOWN")
                 require(turns(a.get()) == rich - 600, "price of a challenge")
                 require(f"<h3>{B}</h3>" not in a.get(), "cooldown on the ladder")
@@ -347,11 +410,119 @@ def play(app, before):
                 require(sum(r[2] for r in ranks) == sum(r[3] for r in ranks), "wins and losses")
                 for seat, rank in zip(seats, ranks):
                     require(f"<dt>Rating</dt><dd>{rank[1]}</dd>" in seat.get(), "own rating")
-        damaged(app, before, at)
     return done, before
 
 
+def earned(seat):
+    return int(re.search(r"<b>(\d+) / \d+ unlocked</b>", seat.get("/achievements"))[1])
+
+
+def season(app, town):
+    """Rounds of three challenges. Two of the members track achievements."""
+    done, ends = [], Counter()
+    table = [(0, 1000, 0, 0, 0, 0, 0, 1000)] * len(NAMES)
+    attacks, goals = {}, {2: set(), 3: set()}
+    with root(town) as save:
+        with server(app, save, NOW) as live:
+            for name in (B, C):
+                seat = Seat(live, save, name)
+                expect(seat.client.request("/play/achievement-start", seat.client.fields(seat.rev)), 200)
+        before = files(save)
+        for turn in range(ROUNDS):
+            at = NOW + (turn + 1) * 6 * HOUR
+            with server(app, save, at) as live:
+                seats = [Seat(live, save, name) for name in NAMES]
+                for a, b in PAIRS[turn % 2]:
+                    mine, theirs = seats[a-1], seats[b-1]
+                    price = 250 if at <= attacks.get((b, a), -WEEK) + WEEK else 500
+                    rich = turns(mine.get())
+                    page = mine.act("fight", b)
+                    after = files(save)
+                    require(changed(before, after) == {ARENA, MEMBERS[a-1], MEMBERS[b-1]}, "files of one fight")
+                    require(f"Spent {price} turns" in page and rich - turns(mine.get()) == price, "price of a fight")
+                    end = re.search(r"<h2>(Victory|Defeat|Draw)!</h2>", page)[1]
+                    score = dict(Victory=1, Defeat=0, Draw=.5)[end]
+                    ratings = rated(table[a-1][1], table[b-1][1], score)
+                    mark = len(done) + 1
+                    for actor, rating, own in zip((a, b), ratings, (score, 1 - score)):
+                        table[actor-1] = entered(table[actor-1], mark, rating, own)
+                    require(standings(after[ARENA]) == table, "ratings and records")
+                    fought(before, after, a, b, table)
+                    left = int(re.search(r"You have (\d+) HP left", page)[1])
+                    clean, limp = "escape relatively unscathed" in page, "limp away wounded" in page
+                    require(int(words(after[MEMBERS[a-1]])[1][HEALTH]) == left, "health after a fight")
+                    # Knocked out attackers get away with 15 percent of their health or with one point.
+                    require(left == (15 if clean else 1 if limp else left) and not clean & limp and
+                            (score == .5 or (clean or limp) == (score == 0)), "defeat")
+                    other = dict(Victory="Defeat!", Defeat="Victory!", Draw="Draw!")[end]
+                    require(f"<h2>{other}</h2>" in theirs.get(f"/arena/fight/{mark}"), "the other side")
+                    # Only a win against somebody else's attack unlocks a goal.
+                    if score == 0 and b in goals:
+                        goals[b] |= {goal for goal, reached in ((1, table[b-1][2] >= 1), (5, table[b-1][6] >= 5)) if reached}
+                    require(all(earned(seats[i-1]) == len(have) for i, have in goals.items()), "goals")
+                    ends[end] += 1
+                    ends["clean"] += clean
+                    done.append((before, after, pending(before, 0, a, b, at), (MEMBERS[a-1], MEMBERS[b-1]), at))
+                    attacks[a, b] = at
+                    before = after
+                if len(done) > 15:
+                    with guard(save):
+                        seats[0].get("/arena/history/2")
+                        seats[0].get("/arena/history/3", 404, "NOT_FOUND")
+    require(ends["Victory"] and ends["clean"] and ends["Defeat"] > ends["clean"], "every ending")
+    return done, before, ends, sum(map(len, goals.values()))
+
+
+def two_decisions(app):
+    """A paid place at a world boss and a friendly fight. A start finishes either one and refuses both together."""
+    # The first boss can appear half a day after the party's birth.
+    at = NOW + 13 * HOUR
+    everything = lambda save: {path.name: entry[2] for path, entry in party.snapshot(save).items()}
+
+    def played(state, act):
+        with root(state) as save:
+            with server(app, save, at) as live:
+                act(live, save)
+            return everything(save)
+
+    def join(live, save):
+        c = Seat(live, save, C)
+        form = re.search(r'<form method="post" action="[^"]*/play/boss-join">.*?</form>', c.get("/bosses"), re.S)[0]
+        fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', form))
+        expect(c.client.request("/play/boss-join", fields), 200)
+
+    # Cedar has explored Forest Edge with a last quiet journey and walked on to Deep Forest.
+    outer, base = player(START[MEMBERS[2]])
+    base = patch(base, {17: 1, 18: 0, 249: 30_000, 250: 3})
+    leg = [NOW, 2500, 2500, 4, 27_500, 0, 0, 0, 0, 100, 100, *[0]*12, 1, 2500, 5, 3, 1, 0, 0, 0, 0]
+    base = base.rstrip().rsplit(b" ", 1)[0] + b" " + " ".join(map(str, leg)).encode() + base[len(base.rstrip()):]
+    before = played(START | {MEMBERS[2]: outer + prefix(2, 1, 0, 15) + base}, lambda live, save: None)
+    require(before[BOSSES][HEAD+78:HEAD+89] == bytes.fromhex("01000000000000000e0200"), "a boss in the forest")
+    joined = played(before, join)
+    sparred = played(before, lambda live, save: Seat(live, save, A).act("spar", 2))
+    place = interrupted(before[BOSSES], at, (0, 3, 0, 0), [before[MEMBERS[2]]])
+    spar = pending(before, 2, 1, 2, at)
+    for records, after in (({BOSSES: place}, joined), ({ARENA: spar}, sparred)):
+        require(played(before | records, lambda live, save: None) == after, "one unfinished decision")
+    with root(before | {BOSSES: place, ARENA: spar}) as save:
+        later(app, save, at)
+
+
+def replaced_files(app, state, older, at):
+    """An older file put back while the game runs stops it. Nothing is written over it."""
+    for key in (ARENA, MEMBERS[0], MEMBERS[1]):
+        with root(state) as save, server(app, save, at) as live:
+            a = Seat(live, save, A)
+            form = a.form(2)
+            save.with_name(key).write_bytes(older[key])
+            with guard(save):
+                a.post("fight", form, 503, "SAVE_CONFLICT")
+                require(live.proc.wait(timeout=5) == 1, "stopped game")
+    return 3
+
+
 def damaged(app, state, at):
+    """Changed, foreign and mismatched files. Returns how many folders the game refused."""
     raw = state[ARENA]
     record = HEAD + 1 + 16
     cases = [raw[:4], raw[:-1], raw + b"\0", b"X" + raw[1:], raw[:HEAD] + b"\2" + raw[HEAD+1:], raw[:HEAD] + b"\1" + raw[HEAD+1:],
@@ -360,17 +531,16 @@ def damaged(app, state, at):
     cases.append(raw[:HEAD+1] + bytes([raw[HEAD+1] - 1]) + raw[HEAD+2:])
     for at_byte in (HEAD + 9, record, record + 4, record + 8, record + 12, record + 28):
         cases.append(raw[:at_byte] + bytes([raw[at_byte] ^ 1]) + raw[at_byte+1:])
-    for bad in cases:
-        with root(state | {ARENA: bad}) as save:
-            later(app, save, at)
+    folders = [state | {ARENA: bad} for bad in cases]
     # Neither side of a finished decision can be put back alone.
-    with root({k: v for k, v in state.items() if k != ARENA}) as save:
-        later(app, save, at)
-    with root(state | {MEMBERS[0]: START[MEMBERS[0]]}) as save:
-        later(app, save, at)
+    folders += [{k: v for k, v in state.items() if k != ARENA}, state | {MEMBERS[0]: START[MEMBERS[0]]}]
+    for folder in folders:
+        with root(folder) as save:
+            later(app, save, at)
     # An earlier clock than the record is refused too.
     with root(state) as save:
         later(app, save, at - 1)
+    return len(folders) + 1
 
 
 def compatibility(app, town):
@@ -395,13 +565,20 @@ def run(binary, assets):
     app = binary.resolve(), assets.resolve()
     town = walk(app)
     compatibility(app, town)
-    done, last = play(app, town)
+    story, last = play(app, town)
+    bouts, final, ends, goals = season(app, town)
+    done = story + bouts
     totals = [recovered(app, *entry) for entry in done]
+    broken = damaged(app, last, NOW + 6 * HOUR)
+    conflicts = replaced_files(app, last, story[1][1], NOW + 12 * HOUR)
+    two_decisions(app)
     digest = sha256()
-    for name, raw in sorted(last.items()):
+    for name, raw in [*sorted(last.items()), *sorted(final.items())]:
         digest.update(pack("<I", len(name)) + name.encode() + pack("<I", len(raw)) + raw)
     return dict(decisions=len(done), stops=sum(n for n, _ in totals), refusedStarts=sum(n for _, n in totals),
-                fights=3, scouts=1, spars=1, races=1, lostReplies=1, saves_sha256=digest.hexdigest())
+                damaged=broken, conflicts=conflicts, rounds=ROUNDS, fights=len(bouts), victories=ends["Victory"], defeats=ends["Defeat"],
+                draws=ends["Draw"], cleanEscapes=ends["clean"], goals=goals, scouts=1, spars=1, races=1, lostReplies=1,
+                saves_sha256=digest.hexdigest())
 
 
 if __name__ == "__main__":
