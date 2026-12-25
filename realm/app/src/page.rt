@@ -3378,6 +3378,7 @@ pub fn error(code: &str) -> String {
 mod tests {
     use super::{Action, Game, Item, Receipt, gear_card, render};
     use crate::cargo;
+    use crate::event_log::{CALM, NOTED};
     use crate::journey::{Den, Journey, Report};
     use crate::playbook::Edit;
     use crate::{goods, patrol, world};
@@ -3646,7 +3647,7 @@ mod tests {
                 level:0, form:styles::PLAIN,
                 stats:attributes::starter(), mask:0, worn:[0;12], at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
-                drops:[0; 12], events:Vec::new(), marks:event_log::CALM, found:event_log::NOTED,
+                drops:[0; 12], events:Vec::new(), marks:CALM, found:NOTED,
             },
         });
         g.hero.turns = 1000;
@@ -4565,7 +4566,7 @@ mod tests {
             after:0, revealed:0, skill_xp:2, character_xp:1, lost:3, start_hp:125, end_hp:1,
             events:vec![world::Event::Combat(30, 11, 0, 0, 3, 10, 1)],
             drops:vec![(goods::BASE, 2)], mask:0, worn:[0;12], stats:attributes::starter(),
-            marks:event_log::CALM, found:event_log::NOTED,
+            marks:CALM, found:NOTED,
         };
         w.trip = Some(trip.clone());
         trip.to = 2;

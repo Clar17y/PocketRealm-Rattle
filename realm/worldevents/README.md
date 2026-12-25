@@ -30,7 +30,7 @@ A journey can trigger one of ten events in its zone. It needs a free place there
 
 ## Backups
 
-Alone, the events are part of the character's own save. In a party they are in `events.save` next to `realm.save`. Back up the whole folder of a stopped party and never remove one file to get past a refusal at startup. If the game stopped during a journey that found an event, start the same version once more before you update, so it can finish the journey. Older versions of the game cannot open a character whom an event has touched. Setting the computer's clock back makes the game refuse to open the events until that time has passed.
+Alone, the events are part of the character's own save. In a party they are in `events.save` next to `realm.save`. Back up the whole folder of a stopped party and never remove one file to get past a refusal at startup. If the game stopped during a journey that found an event, start the same version once more before you update, so it can finish the journey. Older versions of the game cannot open a character whom an event has touched. If you set the computer's clock back, the game refuses to open the character or the party until that time has passed again.
 
 ## Reproduce the comparison
 

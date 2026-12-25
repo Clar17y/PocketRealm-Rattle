@@ -193,7 +193,7 @@ def influence(app):
 def together(app, game):
     """Everyone shares the events, and only a draw or a find writes them."""
     names = " ".join(NAMES)
-    until = LATER - 60_000
+    until = LATER - 45_000  # The search of this restart finds no boss.
     plan = forecast(game, names, [1], until)
     members = {f"member-P{i+1:02}.save": party.campaign(name) for i, name in enumerate(NAMES)}
     folder = {"realm.save": circle()} | members

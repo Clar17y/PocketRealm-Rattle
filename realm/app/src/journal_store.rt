@@ -1,4 +1,5 @@
 //! Preserve PR5 discovery rows. PR6 adds an ordered list of changed site IDs.
+use crate::event_log::Marks;
 use crate::journey::{Den, Event, Journey, Report, Spot};
 use crate::state::{Outcome, BAD_SAVE, as_u32};
 use std::fmt::Write;
