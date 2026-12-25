@@ -5211,13 +5211,15 @@ mod tests {
         // The choice belongs to the save. An old form cannot change it back.
         let (kept, _) = choose(&legacy(), [2_500, 25, 1, 0, 5, 1]);
         let raw = kept.encode();
-        assert!(raw.starts_with(b"PR36 6 4 2500 5 25 6 1 7 0 8 5 10 1 PR1 "));
+        let record = "PR36 6 4 2500 5 25 6 1 7 0 8 5 10 1 ";
+        assert!(raw.starts_with(format!("{}PR", record).as_bytes()));
         let again = Game::decode(&raw, NOW).unwrap();
         assert!(again.settings == kept.settings && again.encode() == raw);
         assert!(!choose(&kept, [100, 100, 0, 1, 2, 3]).0.encode().starts_with(b"PR36"));
-        for bad in ["PR36 1 4 100 PR1 ", "PR36 PR1 ", "PR36 1 4 200 PR36 1 4 200 PR1 "] {
-            let text = String::from_utf8(legacy().encode()).unwrap().replacen("PR1 ", bad, 1);
-            assert!(Game::decode(text.as_bytes(), NOW).is_err(), "{}", bad);
+        for (other, valid) in [("", true), ("PR36 1 4 200 ", true), ("PR36 1 4 100 ", false), ("PR36 ", false),
+                               ("PR36 1 4 200 PR36 1 4 200 ", false)] {
+            let text = String::from_utf8(raw.clone()).unwrap().replacen(record, other, 1);
+            assert_eq!(Game::decode(text.as_bytes(), NOW).is_ok(), valid, "{}", other);
         }
         assert_eq!(kept.change(kept.version - 1, Action::Settings([100, 100, 0, 1, 2, 3]), NOW).err(), Some("STALE_FORM"));
         // A quarter of the maximum is enough health.

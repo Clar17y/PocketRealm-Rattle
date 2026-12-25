@@ -172,8 +172,10 @@ def process(app, save, args):
 
 
 def refused(app, save, args=PARTY):
-    with guard(save), process(app, save, args) as proc:
+    before = snapshot(save)
+    with process(app, save, args) as proc:
         require(proc.wait(timeout=5) == 1 and not proc.stdout.read(1), "refusal before serving")
+    require(snapshot(save) == before, "refused start without a write")
 
 
 def line(pipe):

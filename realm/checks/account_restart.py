@@ -96,59 +96,60 @@ def account(client, path="/settings/account", status=200, **fields):
 
 
 def registration(app):
-    with fixture() as save, server(app, save) as live:
-        secrets.update(live.seen)
-        for path, names in DOORS.items():
-            page = Page(expect(party.frame(live.port, path), 200).decode())
-            require([(p, [c["name"] for c in f]) for p, f in page.forms] == [(path, names)], "door form")
-        require([(p, [c["name"] for c in f]) for p, f in Page(expect(front(live.port), 200).decode()).forms]
-                == party.LOGIN, "start page")
-        code = live.codes[A]
-        with party.guard(save):
-            # An unknown name, a foreign code and a wrong code get one answer.
-            answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
-                       for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
-            require(len(answers) == 1, "one answer")
-            for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
-                told(live.register(A, code, password), 400, message)
-            told(live.submit("/register", name=A, code=code, password=party.PASSWORD, confirm="x"*12), 400, MISMATCH)
-            require(not stored(save), "no account yet")
-        # Five requests are used up now, so A has to wait. B was asked once.
-        told(live.register(A, code), 429, "Too many registration attempts, please try again later")
-        file = member(save, B)
-        good = file.read_bytes()
-        file.write_bytes(b"invalid")
-        with party.guard(save):
-            told(live.register(B, live.codes[B]), 503, "This game could not be opened. Nothing has changed.")
-            require(not stored(save), "refused account")
-        file.write_bytes(good)
-        b = live.login(B)
-        require(set(stored(save)) == {B} and opens(stored(save)[B], party.PASSWORD), "stored hash")
-        told(live.register(B, live.codes[B]), 400, NO_INVITE)
-        # The printed address brings a signed-in browser back to its game.
-        moved = party.frame(live.port, "/")
-        home = party.frame(live.port, moved[1]["Location"], cookie=b.cookie)
-        require(home[0] == 303 and home[1]["Location"] == b.base+"/", "return to the game")
-        first = live.scope
-    with server(app, save, ("party",)) as live:
-        secrets.update(live.seen)
-        require(set(live.codes) == {A, C} and live.registered == {B}, "invitations after a restart")
-        told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
-        again = live.login(B)
-        require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
-        told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
-        told(again.request("/"), 403, "Sign in to continue.")
-        live.login(A)
-        # The browser vanishes before the answer. The account is there all the same.
-        form = dict(name=C, code=live.codes[C], password=party.PASSWORD, confirm=party.PASSWORD)
-        party.frame(live.port, "/register", form, abandon=True)
-        end = monotonic() + party.SLOW
-        while C not in stored(save):
-            require(monotonic() < end, "stored account")
-            sleep(.05)
-        told(live.register(C, live.codes[C]), 400, NO_INVITE)
-        play(live, C)
-        require(set(stored(save)) == {A, B, C}, "all accounts")
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            for path, names in DOORS.items():
+                page = Page(expect(party.frame(live.port, path), 200).decode())
+                require([(p, [c["name"] for c in f]) for p, f in page.forms] == [(path, names)], "door form")
+            require([(p, [c["name"] for c in f]) for p, f in Page(expect(front(live.port), 200).decode()).forms]
+                    == party.LOGIN, "start page")
+            code = live.codes[A]
+            with party.guard(save):
+                # An unknown name, a foreign code and a wrong code get one answer.
+                answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
+                           for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
+                require(len(answers) == 1, "one answer")
+                for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
+                    told(live.register(A, code, password), 400, message)
+                told(live.submit("/register", name=A, code=code, password=party.PASSWORD, confirm="x"*12), 400, MISMATCH)
+                require(not stored(save), "no account yet")
+            # Five requests are used up now, so A has to wait. B was asked once.
+            told(live.register(A, code), 429, "Too many registration attempts, please try again later")
+            file = member(save, B)
+            good = file.read_bytes()
+            file.write_bytes(b"invalid")
+            with party.guard(save):
+                told(live.register(B, live.codes[B]), 503, "This game could not be opened. Nothing has changed.")
+                require(not stored(save), "refused account")
+            file.write_bytes(good)
+            b = live.login(B)
+            require(set(stored(save)) == {B} and opens(stored(save)[B], party.PASSWORD), "stored hash")
+            told(live.register(B, live.codes[B]), 400, NO_INVITE)
+            # The printed address brings a signed-in browser back to its game.
+            moved = party.frame(live.port, "/")
+            home = party.frame(live.port, moved[1]["Location"], cookie=b.cookie)
+            require(home[0] == 303 and home[1]["Location"] == b.base+"/", "return to the game")
+            first = live.scope
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            require(set(live.codes) == {A, C} and live.registered == {B}, "invitations after a restart")
+            told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
+            again = live.login(B)
+            require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
+            told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
+            told(again.request("/"), 403, "Sign in to continue.")
+            live.login(A)
+            # The browser vanishes before the answer. The account is there all the same.
+            form = dict(name=C, code=live.codes[C], password=party.PASSWORD, confirm=party.PASSWORD)
+            party.frame(live.port, "/register", form, abandon=True)
+            end = monotonic() + party.SLOW
+            while C not in stored(save):
+                require(monotonic() < end, "stored account")
+                sleep(.05)
+            told(live.register(C, live.codes[C]), 400, NO_INVITE)
+            play(live, C)
+            require(set(stored(save)) == {A, B, C}, "all accounts")
 
 
 def guessing(app):
