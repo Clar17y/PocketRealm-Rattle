@@ -1,7 +1,5 @@
 # Drop events are shown and do nothing
 
-This is a draft. It describes a local build that has not been released or measured.
-
 The original has 68 event templates. Ten of them change drop rates, two in one zone and eight everywhere. It works out a factor for them and never reads it. A player who sees **Lucky Finds · +30%** gets the same loot as on any other day. The native game keeps this, and the [guide](../README.md) says so.
 
 [Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · [Event library](../src/lib.rt) · [A character's record](../../app/src/event_log.rt) · [A party's record](../../app/src/calendar.rt) · [Page](../../app/src/event_page.rt)
@@ -10,7 +8,7 @@ The original has 68 event templates. Ten of them change drop rates, two in one z
 
 In the original no timer starts events. The events page, a login, a session refresh and the start of an exploration each run the scheduler, at most once a minute, and the server only remembers the last run while it is up. A server that nobody visits has no events.
 
-The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step.
+The native game behaves as if such a request came at every full minute. What is going on therefore follows from the saved record, the time, the record's own random stream and where the characters stand. Reading a page works out the missed minutes and writes nothing. The next stored action works out the same minutes, however the time was cut into visits. We replayed 691,200 minutes this way against the original scheduler, including three months in one step. In a party the game itself works out each minute as it passes, whether or not a page is open, and stores it if the check drew a random number.
 
 A player can notice three differences:
 
@@ -18,7 +16,7 @@ A player can notice three differences:
 - A character who plays alone starts the events once, so older saves stay as they are. A party's events begin on their own when its game has been running for five minutes.
 - The original announces every start and end in its chat. This game has no chat yet.
 
-A year away leaves 525,600 minutes to work out. A character who plays alone waits for that at every look until the next stored action. A party waits once, when its game starts. The [benchmark](../../checks/event_bench.py) measures both, but its timings have not been recorded.
+A year away leaves 525,600 minutes to work out. A character who plays alone waits for that at every look until the next stored action. A party waits once, when its game starts. The times for both are [below](#measured-cost).
 
 ## One find, two files
 
@@ -26,7 +24,7 @@ A find in a party changes the finder's file and the shared `events.save`. The ga
 
 We killed the game 9 times, four times during such a journey and five times in a start that was finishing one. Each kill came just before a file was replaced or right after it. A kill before the decision was saved left everything as it had been. After all others the next start ended with exactly the files of a game that nobody had disturbed. These tests stop the game, not the computer. We did not test a power failure.
 
-A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the game refuses the party's pages and journeys, writes nothing and goes on when the time has caught up. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this. The rule against it is now proved, and the test sets the clock back.
+A find also happens between two full minutes. If the computer's clock then goes back by one millisecond, the game refuses the pages and actions of the party's characters until the time has caught up. Members who are signed in can still open friends and rankings, and other work that falls due is still done. The code refuses new sign-ins until then, which we did not test. None of this changes the events. An earlier build accepted another find at such a moment and could then never be started again. A review noticed this. The rule against it is now proved, and the test sets the clock back.
 
 ## What else we found in the original
 
@@ -44,12 +42,13 @@ A find also happens between two full minutes. If the computer's clock then goes 
 |---|---|
 | [Clock](event_replay.json) | 691,200 minutes with 4,377 events, all 68 templates, 19 enemy families and 24 resources. Each visit compares the last check, the random word and every event with its zone, target and start |
 | [Finds](event_replay.json) | 1,683 accepted and 36,889 refused, 36,830 of them because four events were active, 20 in a full zone and 39 because of the same effect |
-| [Factors and badges](event_replay.json) | 36,387 combinations of the events of a zone with one that is everywhere, with the exact bits of each factor |
+| [Factors and badges](event_replay.json) | 36,387 comparisons with the exact bits of each factor. They take 12,129 lists of up to three events in a zone, some of them empty, each with three pairs of an enemy family and a resource |
 | [Time on a card](event_replay.json) | 2,416 moments, at and just before each change of a digit |
 | [Exploring](event_effects.json) | 540 rolls for an encounter, 3,600 ambushes and 1,350 encounter sites |
 | [Enemies in rooms](event_effects.json) | 17,655, with every prefix and role |
 | [Gathering](event_effects.json) | 3,000 deposits. 150 handed out more than they held |
 | [Private games](event_restart.json) | 180 journeys with room for an event, without room and without any events. 4 of the 60 with room find one |
+| [Gathering in a party](event_restart.json) | 8 gatherings at 30, 40, 43 and 58 turns per action, half of them by a member who tracks achievements |
 | [Interrupted finds](event_restart.json) | 9 kills, just before a file is replaced or right after it |
 | [Damaged files](event_restart.json) | 15 folders of a party, all refused |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
@@ -58,7 +57,9 @@ The [reference script](../../checks/event-reference.mjs) runs the pinned schedul
 
 The second comparison was wrong three times before it passed, always on our side. It numbered the first enemy family zero, which the original takes for no family. It asked for a set of known zones that no character can have. It read the damage of a room enemy from the wrong place.
 
-The [HTTP driver](../../checks/event_restart.py) plays the real pages. The original scheduler first forecasts five hours for one character and for a party of three. After a restart the pages show its events with the same names, effects and remaining minutes, and the saved record is the same too. Sixty characters then make the same journey in three lands. A find starts an event where there is room, stays unmentioned where there is none and is only noted before world events have begun. The rewards are the same each time. For the party the driver moves the clock of the running game. Its events begin after exactly five minutes and not a millisecond earlier. The random words and most of the starting files in these games are ours.
+The [HTTP driver](../../checks/event_restart.py) plays the real pages. The original scheduler first forecasts five hours for one character and for a party of three. After a restart the pages show its events with the same names, effects and remaining minutes, and the saved record is the same too. Sixty characters then make the same journey in three lands. A find starts an event where there is room, stays unmentioned where there is none and is only noted before world events have begun. The rewards are the same each time. For the party the driver moves the clock of the running game. Its events begin after exactly five minutes and not a millisecond earlier. Two members then gather while events lower the yield of at least one resource, and only one of them tracks achievements. Both pay the same turns for the same pieces, and the achievements count what was paid. The random words and most of the starting files in these games are ours.
+
+Agents who played an earlier build found that a character who tracks achievements got an error page instead of gathering while an event lowered the yield, because the counter expected 30 turns per action. It now counts the turns that were paid.
 
 ## Proof coverage
 
@@ -66,6 +67,34 @@ The [formal rules](../specs/Lib.antt) state when an event is over, when the cloc
 
 All 34 new deliberate faults were refused, 13 of them with a printed counterexample. For the other 21 the checker names the broken rule.
 
+## Measured cost
+
+Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the casino and the trophy exchange.
+
+Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all four comparisons and game runs above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/event_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| World Events page, nothing missed (ms) | 100 | 0.3730 | 0.5354 | 0.3762 | 0.5086 |
+| World Events page, 30 days missed (ms) | 100 | 1.7166 | 1.9397 | 1.7081 | 2.0471 |
+| World Events page, 365 days missed (ms) | 100 | 16.8521 | 18.1193 | 17.3993 | 21.6782 |
+| Next action, nothing missed (ms) | 20 | 3.8073 | 5.4456 | 3.5876 | 6.3235 |
+| Next action, 30 days missed (ms) | 20 | 5.1450 | 5.5692 | 4.9384 | 6.1950 |
+| Next action, 365 days missed (ms) | 20 | 21.4477 | 30.8519 | 27.3022 | 31.8687 |
+| Start of a party's game, nothing missed (ms) | 20 | 2.1986 | 2.4113 | 2.2123 | 2.5533 |
+| Start of a party's game, 30 days missed (ms) | 20 | 6.5614 | 7.1172 | 6.2767 | 6.8032 |
+| Start of a party's game, 365 days missed (ms) | 20 | 22.4382 | 25.3261 | 21.9666 | 24.7402 |
+| Journey that finds an event (ms) | 20 | 8.4117 | 8.5820 | 8.4361 | 8.6477 |
+| Same journey without room for one (ms) | 20 | 3.2501 | 3.3650 | 3.2715 | 3.3796 |
+
+A character who plays alone returns to a land with four events after 0, 30 or 365 days, and a party of three returns to a land of its own. Nothing is saved while they are away, and reading a page saves nothing for the character either, so every page works out the missed minutes again. In each of the 20 repeats the character opens **World Events** five times and then spends five attribute points. That action also stores the events. A party's game stores them when it starts. This is measured from launching the program until it has printed its address and been stopped again. The last two rows compare one journey of a party member in a zone with room for an event and in a full one. With a find the game also replaces the file that the party shares. These are local requests, one after another. They say nothing about a public server.
+
 ## Limits
 
-The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The original's guided first journey ignores events, and this version has no such guide yet. We did not open these pages in a browser.
+The game notices that `events.save` is missing only while a member's file still shows an event. Otherwise the events begin again. A party that starts while the computer's clock is far ahead gets the events of that day and stays closed until it comes. The original's guided first journey ignores events, and this version has no such guide yet. An agent opened the events page of an earlier build in a real browser, 390 and 1,280 pixels wide, and found nothing cut off. That is not among the recorded checks.

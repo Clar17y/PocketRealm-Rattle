@@ -260,6 +260,43 @@ def together(app, held, hand, game):
     return finds_together(app, held, hand)
 
 
+def counted(raw):
+    """The gathering actions and the turns that this save has counted toward its goals."""
+    return list(map(int, raw[raw.index(b"PR24 "):].split(b" ", 12)[10:12]))
+
+
+def dearer(app):
+    """A member who tracks goals pays a raised price like everybody else, and the goals count what was paid."""
+    # Each land with the turns that one action costs there for copper and for oak.
+    barren, shortage = [1, 1, 0, NOW - 2*HOUR], [5, 1, 5, NOW - HOUR]
+    lands = [([NOW, 7, 2, *barren, 65, 0, 5, NOW - HOUR], (58, 40)), ([NOW, 7, 1, *shortage], (43, 30))]
+    gathered = 0
+    for record, prices in lands:
+        with camp(campaigns() | {EVENTS: events_file(record)}) as save:
+            with party.server(app, save, ("party",)) as live:
+                a, b = live.login(A), live.login(B)
+                expect(a.request("/play/achievement-start", a.fields(1)), 200)
+                a.rev = 2
+                for node, price in enumerate(prices):
+                    told = []
+                    for who in (a, b):
+                        # Two actions. The rest of the limit stays in the bank.
+                        reply = who.request("/play/gather", who.fields(who.rev, node=node, turns=3*price - 1))
+                        who.rev += 1
+                        told += re.findall(r"Gathered [^<]+ remaining", unescape(who.page(reply).html))
+                        gathered += 1
+                    require(len(told) == 2 and told[0] == told[1], "the same for both")
+                    require(told[0].startswith("Gathered 2 × ") and f" · Spent {2*price} turns · " in told[0],
+                            "two pieces for this price")
+            after = {path.name: info[2] for path, info in party.saves(save).items()}
+            tracked, plain = after[FINDER], after["member-P02.save"]
+            check("counted", (counted(tracked), b"PR24 " in plain), ([4, 2*sum(prices)], False))
+            # Apart from the number of changes, both characters have the same turns, goods, skills and random word.
+            check("the same character", player(tracked)[1].split()[2:], player(plain)[1].split()[2:])
+            again(app, save, after)
+    return gathered
+
+
 def again(app, save, expected):
     with party.server(app, save, ("party",)):
         verify(save, expected)
@@ -306,7 +343,10 @@ def stops(app, held, hand, states):
 
 
 def set_back(app, held, hand, folder):
-    """The clock goes back to a moment between the last check and a find. Nobody plays until it has caught up."""
+    """The clock goes back to a moment between the last check and a find.
+
+    No character plays until it has caught up. Friends and rankings stay open.
+    """
     found = NOW + 40_000
     with camp(folder) as save:
         with replaced.object(party, "NOW", "live"):
@@ -320,6 +360,8 @@ def set_back(app, held, hand, folder):
                 with guard(save):
                     for path, form in (("/", None), ("/events", None), ("/play/explore", b.fields(1, tier=1, turns=100))):
                         expect(b.request(path, form), 503, "CLOCK_RANGE")
+                    for path in ("/friends", "/leaderboard"):
+                        expect(b.request(path), 200)
                 hand.clock(found)
                 expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
         with replaced.object(party, "NOW", found - 1), guard(save):
@@ -382,11 +424,12 @@ def run(game, binary, assets):
     plan = alone(app, game)
     trips, finds = journeys(app, plan["found"])
     influence(app)
+    gathered = dearer(app)
     with controlled(app[0]) as (command, hand):
         held = command, app[1]
         begins(held, hand, game)
         shared = together(app, held, hand, game)
-    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds) | shared
+    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds, gathered=gathered) | shared
 
 
 if __name__ == "__main__":

@@ -10,13 +10,14 @@ sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import event_bench as bench
 from realm.accounts.results.check import SOURCES as PRIOR
 from realm.arrival.results.check import LIBRARY
+from realm.casino.results.check import figures
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
 from realm.wilds.results.check import exact
 
 PROBES = ("event_replay", "event_effects")
 GAMES = ("arrival_compare", "event_restart")
-CONTRACT = "1ce3cc0e3dc4faaaeeb4bb5f34402b677935a33e"
+CONTRACT = "2eaae5df29e1c04faf43ec26f9a97e1d0d4559c1"
 ADDED = (
     *(f"realm/worldevents/{path}" for path in
       (*LIBRARY, "src/data.rt", "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
@@ -65,8 +66,9 @@ def table(first, repeat):
 
 
 def verify_build(build, verify_sources=False):
-    # The areas released together add their files to the same record, so it may hold more than these.
-    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES, separate=True)
+    # One probe answers both comparisons. The areas released together add their files to the same record,
+    # so it may hold more than these.
+    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "world event contract")
 
@@ -76,7 +78,7 @@ EXPECTED = {
     "event_replay": "41e0eb4cdf0e6f2549222329350fd69db01515031b02761d62543a6bfa5eb037",
     "event_effects": "e3e47e246038eef6e7c52ea986dcdb21bd31df0f82d51ba7340924b5572024ea",
     "arrival_compare": "1c8850f72461271690c470c5ef239f711217bcdb63c43fd1a5f6d9f904511554",
-    "event_restart": "2ea365b686d2de2c21cee24ebb8f0190529e348ba3d3f08b28ed6cede144c86b",
+    "event_restart": "c60a736b44fdb5146b766c3ced48496807256227d2228e0c8bb0a33e6eaf5d58",
 }
 
 
@@ -100,8 +102,9 @@ def coverage_table():
         f"| [Finds](event_replay.json) | {clock['finds']:,} accepted and "
         f"{clock['fullLand'] + clock['fullZone'] + clock['sameEffect']:,} refused, {clock['fullLand']:,} of them because four "
         f"events were active, {clock['fullZone']} in a full zone and {clock['sameEffect']} because of the same effect |",
-        f"| [Factors and badges](event_replay.json) | {clock['effects']:,} combinations of the events of a zone with one that "
-        "is everywhere, with the exact bits of each factor |",
+        f"| [Factors and badges](event_replay.json) | {clock['effects']:,} comparisons with the exact bits of each factor. They take "
+        f"{clock['effects'] // 3:,} lists of up to three events in a zone, some of them empty, each with three pairs of an enemy "
+        "family and a resource |",
         f"| [Time on a card](event_replay.json) | {clock['cards']:,} moments, at and just before each change of a digit |",
         f"| [Exploring](event_effects.json) | {effects['rolls']} rolls for an encounter, {effects['ambushes']:,} ambushes and "
         f"{effects['sites']:,} encounter sites |",
@@ -110,6 +113,8 @@ def coverage_table():
         "they held |",
         f"| [Private games](event_restart.json) | {played['journeys']} journeys with room for an event, without room and "
         f"without any events. {played['finds']} of the {played['journeys'] // 3} with room find one |",
+        f"| [Gathering in a party](event_restart.json) | {played['gathered']} gatherings at 30, 40, 43 and 58 turns per action, "
+        "half of them by a member who tracks achievements |",
         f"| [Interrupted finds](event_restart.json) | {played['kills']} kills, just before a file is replaced or right after it |",
         f"| [Damaged files](event_restart.json) | {played['damaged']} folders of a party, all refused |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
@@ -124,25 +129,6 @@ def statements():
     return [f"We replayed {clock['minutes']:,} minutes this way",
             f"Both comparisons noticed all {controls} answers that we changed on purpose.",
             f"We killed the game {played['kills']} times"]
-
-
-def figures(build):
-    """The numbers of the build record that the report states in a sentence."""
-    trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
-    return [
-        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
-        f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
-        f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
-        f"including {build['app_tests']} application tests.",
-        f"the {build['binary_bytes']:,}-byte binary",
-        f"binds {build['source_count']} inputs",
-        f"into {full['parts']} parts",
-        f"They finished in {full['wall_s']:,.2f} seconds. Added together, the parts ran for {full['total_s']:,.2f} seconds. "
-        f"The largest process reached {full['peak_kib']:,} KiB. Together they rejected all {full['faults_refused']} deliberate",
-    ]
 
 
 def check_report(text, sentences):

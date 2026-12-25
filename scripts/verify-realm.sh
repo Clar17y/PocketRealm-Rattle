@@ -145,7 +145,7 @@ check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
 check_campaign standings rank_restart
-check_probe casino casino_replay
+check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.
 check_campaign casino casino_restart quest_restart token_restart
