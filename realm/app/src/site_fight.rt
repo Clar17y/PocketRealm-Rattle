@@ -225,7 +225,8 @@ mod tests {
             // The first nest holds one mouse. Only the wounded lose to it.
             let mut g = edge(seed);
             if seed % 3 != 0 { g.hero.hp = 1 + seed % 5; }
-            let g = act(&g, Action::SiteStart(true, 3), NOW);
+            // This character's quests ask for fifteen victories.
+            let g = act(&act(&g, Action::QuestOpen, NOW), Action::SiteStart(true, 3), NOW);
             assert_eq!(g.field.seed, siteplay::reserve(seed));
             assert!(g.encode().starts_with(b"PR35 0 0 1 "));
             let (before, g, at) = finish(g, NOW);
@@ -235,6 +236,8 @@ mod tests {
             let price = 50 * r.room.foes.len() as u64;
             assert_eq!(before.view(at).unwrap().turns - g.view(at).unwrap().turns, price);
             assert_eq!(g.field.seed, siteplay::reserve(seed));
+            let quest = g.quests.as_ref().unwrap().rows.iter().find(|r| r.target == 15).unwrap();
+            assert_eq!(quest.progress, (f.outcome != 2) as u32);
             if f.outcome == 2 {
                 assert_eq!((status(&g, true, 3), r.end.fresh, r.end.paid), (Some(sitegate::fresh()), 0, [0; 3]));
             } else {
@@ -249,8 +252,9 @@ mod tests {
 
     #[test]
     fn without_a_template_both_kinds_of_record_agree() {
+        let mut counted = 0;
         for seed in 0..60 {
-            let g = edge(seed);
+            let g = act(&edge(seed), Action::QuestOpen, NOW);
             let mut new = g.clone();
             new.sites = Some(Log::new());
             new.practice.get_or_insert_with(|| discipline::Practice::new(NOW));
@@ -263,7 +267,10 @@ mod tests {
             };
             assert_eq!(all(&old), all(&new));
             assert_eq!((status(&old, true, 3), ruins::learned(&old)), (status(&new, true, 3), ruins::learned(&new)));
+            assert!(old.quests == new.quests && old.badges.as_ref().unwrap().counters == new.badges.as_ref().unwrap().counters);
+            counted += (old.quests != g.quests) as u32;
         }
+        assert!(counted > 0);
     }
 
     #[test]
