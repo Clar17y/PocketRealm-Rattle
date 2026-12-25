@@ -16,7 +16,7 @@ The game uses your equipment, skills and active [template](../rotations/README.m
 
 If you fall while others are still standing, you only drop out of the next round. It costs you no gold and you may sign up again. If **nobody** is left standing, everyone in that round flees. You may be knocked out or get away, and either way you lose some gold. The boss keeps the damage it has taken and waits for the next party.
 
-When the boss falls, everyone who fought in any round is rewarded, even if they fell or left earlier. Each player gets two to four trophies, other drops and experience for the weapon they hold at that moment. There is a small chance to learn one of the boss's recipes. The size of your part in the fight only changes the experience. Rewards go straight to your inventory, even if your backpack is full. Trade Alpha Wolf Fangs and Spirit Essences with [Vex](../vex/README.md).
+When the boss falls, everyone who fought in any round is rewarded, even if they fell or left earlier. Each player gets two to four trophies, other drops and experience for the weapon they hold at that moment. There is a small chance to learn one of the boss's recipes. The size of your part in the fight only changes the experience. Rewards go straight to your inventory, even if your backpack is full. Alpha Wolf Fangs and Spirit Essences have no use yet, because this version has no trophy exchange.
 
 **Boss History** lists the fights you took part in. Everyone can see who fought and how much damage and healing they did. Only those who took part see health, threat and chosen actions. What you won, and what a defeat cost you, is shown to nobody else.
 
