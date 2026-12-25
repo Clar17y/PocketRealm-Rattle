@@ -1,0 +1,181 @@
+{
+ "revision": "49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31",
+ "fights": 400,
+ "rounds": 6,
+ "effects": {
+  "battle_cry": {
+   "effect": "Battle Cry",
+   "single": 383,
+   "group": 0,
+   "boss": 0
+  },
+  "berserker_rage": {
+   "effect": "Berserker Rage",
+   "single": 307,
+   "group": 0,
+   "boss": 0
+  },
+  "crippling_shot": {
+   "effect": "Pinned",
+   "single": 288,
+   "group": 370,
+   "boss": 0
+  },
+  "eagle_eye": {
+   "effect": "Eagle Eye",
+   "single": 97,
+   "group": 125,
+   "boss": 0
+  },
+  "volley": {
+   "effect": "Suppressed",
+   "single": 86,
+   "group": 0,
+   "boss": 0
+  },
+  "snipers_mark": {
+   "effect": "Sniper's Mark",
+   "single": 177,
+   "group": 0,
+   "boss": 0
+  },
+  "death_mark": {
+   "effect": "Death Mark",
+   "single": 277,
+   "group": 370,
+   "boss": 0
+  },
+  "frost_nova": {
+   "effect": "Frozen",
+   "single": 77,
+   "group": 0,
+   "boss": 0
+  },
+  "enhanced_fortitude": {
+   "effect": "Fortitude",
+   "single": 343,
+   "group": 398,
+   "boss": 400
+  },
+  "arcane_blast": {
+   "effect": "Arcane Burn",
+   "single": 59,
+   "group": 340,
+   "boss": 0
+  },
+  "regeneration": {
+   "effect": "Regeneration",
+   "single": 397,
+   "group": 0,
+   "boss": 0
+  },
+  "flame_sword": {
+   "effect": "Burn",
+   "single": 287,
+   "group": 370,
+   "boss": 0
+  },
+  "venomous_strike": {
+   "effect": "Poison",
+   "single": 287,
+   "group": 370,
+   "boss": 0
+  },
+  "rending_slash": {
+   "effect": "Bleed",
+   "single": 287,
+   "group": 370,
+   "boss": 0
+  },
+  "flame_arrow": {
+   "effect": "Burn",
+   "single": 330,
+   "group": 370,
+   "boss": 0
+  },
+  "barbed_arrow": {
+   "effect": "Bleed",
+   "single": 287,
+   "group": 370,
+   "boss": 0
+  },
+  "earth_spikes": {
+   "effect": "Armor Break",
+   "single": 89,
+   "group": 335,
+   "boss": 0
+  },
+  "curse": {
+   "effect": "Curse",
+   "single": 79,
+   "group": 309,
+   "boss": 0
+  },
+  "enfeeble": {
+   "effect": "Enfeeble",
+   "single": 261,
+   "group": 357,
+   "boss": 0
+  },
+  "scatter_shot": {
+   "effect": "Suppressed",
+   "single": 48,
+   "group": 0,
+   "boss": 0
+  },
+  "blizzard": {
+   "effect": "Frozen",
+   "single": 139,
+   "group": 0,
+   "boss": 0
+  },
+  "rally": {
+   "effect": "Rally",
+   "single": 304,
+   "group": 398,
+   "boss": 400
+  },
+  "fortify": {
+   "effect": "Fortified",
+   "single": 314,
+   "group": 398,
+   "boss": 400
+  },
+  "use_elixir_of_power": {
+   "effect": "Elixir of Power",
+   "single": 283,
+   "group": 0
+  },
+  "use_resist_potion": {
+   "effect": "Resist Potion",
+   "single": 356,
+   "group": 399
+  }
+ },
+ "missing_potion": {
+  "single_fights_unlike_defend": 0,
+  "health_lost_in_one_group_round": {
+   "defend": 3234,
+   "defend_after_missing_potion": 8041,
+   "no_defence": 5445
+  }
+ },
+ "bonuses": {
+  "talents": 68,
+  "passive_talents": 30,
+  "passive_talents_named_outside_their_definition": 0,
+  "files_with_the_talent_bonus": [
+   "apps/web/src/components/screens/TalentTree.tsx",
+   "packages/shared/src/constants/talentTreeDefinitions.ts",
+   "packages/shared/src/types/combatAction.types.ts"
+  ],
+  "event_templates": 68,
+  "drop_rate_templates": 10,
+  "files_with_the_drop_rate": [
+   "apps/api/src/services/worldEventService.ts",
+   "packages/shared/src/types/worldEvent.types.ts"
+  ]
+ },
+ "observed": "Pinned single fight engine, group round and boss round with their own action definitions. Pinned tables of talents and events.",
+ "supplied": "One player with 1,000 stamina and mana, equal opponents, tactics and random numbers. No site, expedition or database."
+}

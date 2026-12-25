@@ -84,9 +84,39 @@ class Report(unittest.TestCase):
                 self.assertIn(phrase, text, name)
 
     def test_the_stated_number_of_findings_is_the_number_listed(self):
-        rows = re.findall(r"^\| \d+ \|", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), re.M)
+        parts = re.split(r"^## \d\. ", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), flags=re.M)[1:]
+        mistakes, surprises, texts = [len(re.findall(r"^\| \d+ \|", part, re.M)) for part in parts]
         report = (HERE / "README.md").read_text(encoding="utf-8")
-        self.assertIn(f"lists {len(rows)} findings", report)
+        self.assertIn(f"lists {mistakes + surprises + texts} findings", report)
+        self.assertIn(f"{mistakes} mistakes, {surprises} surprises that may be intended, and {texts} places", report)
+
+    def test_the_effects_named_in_the_page_are_the_ones_in_the_record(self):
+        effects = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))["effects"]
+        plain = lambda words: words.lower().replace("'", "").replace("_", " ").removeprefix("use ")
+        rows = re.findall(r"^\| [12] \| ([^|]*)\|", (HERE / "ORIGINAL.md").read_text(encoding="utf-8"), re.M)
+        for text, names in zip(rows, (
+            [plain(i) for i, r in effects.items() if not r["group"]],
+            [plain(i) for i, r in effects.items() if r.get("boss")],
+        ), strict=True):
+            named = [plain(i) for i in effects if plain(i) in plain(text)]
+            self.assertEqual(sorted(named), sorted(names))
+
+    def test_no_bonus_called_unused_is_read_by_the_server(self):
+        bonuses = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))["bonuses"]
+        self.assertEqual(bonuses["passive_talents_named_outside_their_definition"], 0)
+        self.assertEqual([p for p in bonuses["files_with_the_talent_bonus"] if p.startswith("apps/")],
+                         ["apps/web/src/components/screens/TalentTree.tsx"])
+        self.assertEqual([p for p in bonuses["files_with_the_drop_rate"] if p.startswith("apps/")],
+                         ["apps/api/src/services/worldEventService.ts"])
+
+    def test_every_finding_links_to_the_pinned_original(self):
+        text = (HERE / "ORIGINAL.md").read_text(encoding="utf-8")
+        revision = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))["revision"]
+        source = f"https://github.com/Clar17y/PocketRealm/blob/{revision}/"
+        for row in re.findall(r"^\| \d+ \|.*$", text, re.M):
+            self.assertRegex(row, re.escape(source) + r"\S+#L\d+", row[:80])
+        for link in re.findall(r"https://github\.com/Clar17y/PocketRealm/\S+?(?=[)\s])", text):
+            self.assertIn(revision, link)
 
     def test_release_reports_agree_with_their_records(self):
         self.assertEqual(figures.report_disagreements(), [])
@@ -99,7 +129,7 @@ class Report(unittest.TestCase):
                 self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
 
     def test_nothing_private_is_published(self):
-        for page in PAGES + [HERE / "figures.py", HERE / "figures.json"]:
+        for page in PAGES + [HERE / name for name in ("figures.py", "figures.json", "effects.mjs", "effects.json")]:
             text = page.read_bytes().decode("utf-8")
             self.assertNotRegex(text, r"\b[A-Za-z]:[\\/](?!/)|/home/|/Users/|\r", page.name)
 

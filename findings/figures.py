@@ -163,6 +163,30 @@ def report_disagreements() -> list[str]:
     return bad
 
 
+def original() -> dict:
+    """What findings/effects.mjs measured and counted in the original game."""
+    record = json.loads((HERE / "effects.json").read_text(encoding="utf-8"))
+    rows, bonuses = list(record["effects"].values()), record["bonuses"]
+    bosses = [r["boss"] for r in rows if "boss" in r]
+    idle = [r["single"] for r in rows if not r["group"]]
+    lost = record["missing_potion"]["health_lost_in_one_group_round"]
+    return {
+        "effect_fights": record["fights"],
+        "effects_in_group": len(rows),
+        "effects_idle_group": len(idle),
+        "effects_in_boss": len(bosses),
+        "effects_idle_boss": bosses.count(0),
+        "idle_single_low": min(idle),
+        "idle_single_high": max(idle),
+        "lost_defend": lost["defend"],
+        "lost_fallback": lost["defend_after_missing_potion"],
+        "talents": bonuses["talents"],
+        "passive_talents": bonuses["passive_talents"],
+        "event_templates": bonuses["event_templates"],
+        "drop_rate_events": bonuses["drop_rate_templates"],
+    }
+
+
 def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]
@@ -224,6 +248,7 @@ def compute() -> dict:
         "all_clauses": total(game + app + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
+        **original(),
         "crates": groups,
         "rows": rows,
     }

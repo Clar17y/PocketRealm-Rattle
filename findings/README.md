@@ -61,20 +61,19 @@ Three observations follow from the cases.
 
 ## 3. Bugs and surprises in the original game
 
-[Appendix B](ORIGINAL.md) lists 40 findings with their sources. The port keeps the original behaviour in all but a few cases, and says so. Examples:
+[Appendix B](ORIGINAL.md) lists 72 findings, each with a link to the line in the original: 29 mistakes, 22 surprises that may be intended, and 21 places where the game's wiki or a help text says something else. The port keeps the original behaviour in most cases and says so. Examples:
 
 | Finding in the original | Port |
 |---|---|
-| A new free account is given 86,400 turns and immediately shown the cap of 64,800. | Keeps |
-| Thirty talents describe passive bonuses. No calculation in the pinned server or engine uses them. | Keeps the costs, labels the effects as previews |
-| A full backpack makes a chest report gear that the player does not receive. | Keeps |
-| A completed quest can still be paid after its deadline if the claim arrives before the reset. | **Changes**: checks expiry first |
-| A forge upgrade names Protection as used on success, but only a failure spends it. | Keeps the spending rule |
+| 9<!--=effects_idle_group--> of 25<!--=effects_in_group--> combat effects change nothing in encounter sites and expeditions, and 20<!--=effects_idle_boss--> of 23<!--=effects_in_boss--> change nothing against a world boss. Players pay for them in stamina, mana or potions. | Keeps this for world bosses. Its sites use only the basic attack |
+| 30<!--=passive_talents--> of 68<!--=talents--> talents promise a bonus that no code applies. | Keeps the costs, labels the bonuses as previews |
+| A round of roulette is paid only if somebody looks at the table within ten seconds after its end. Otherwise the stakes are gone. | **Changes**: every player's own file settles the bets |
+| A finished quest can still be claimed after its deadline. | **Changes**: checks the date first |
+| A site whose last enemies decay pays no chest, although the wiki promises one. | Keeps |
+| A new free account is stored with 86,400 turns and shown 64,800 at the first look. | Keeps |
 | A fight can be won at zero health, and the chest still opens. | Keeps |
-| The first gathering achievement sorts after the thousand-gather one. | Keeps |
-| Timestamps older than one year are rejected by the calculations, which would lock a long-idle save. | **Adapts**: older intervals are translated |
 
-These are findings about one pinned revision, read and run with synthetic data. None was confirmed on the live service.
+These are findings about one pinned revision, read in the code or run with made-up data. Nobody tried them on the live service. One finding of an earlier version was wrong: a limit on old timestamps is the port's own, not the original's.
 
 ## 4. What it cost
 
