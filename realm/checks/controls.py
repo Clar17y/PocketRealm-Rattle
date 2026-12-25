@@ -270,6 +270,8 @@ WORLD_CONTROLS = {
         "omit-last-family": ("local", "metric < 55", "metric < 54", "exact"),
         "lose-exchange-goals": ("local", "metric < 28", "metric < 27", "exact"),
         "accept-next-area": ("local", "metric < 28", "metric <= 28", "exact after_casino"),
+        "lose-first-crowns": ("local", "metric >= 29", "metric > 29", "exact crowns"),
+        "lose-every-crown": ("local", "metric >= 29", "metric >= 36", "exact crowns"),
     }),
     "mail": (("clock", "updated <= now", "now >= updated"), {
         "accept-foreign-id": ("member", "id <= players", "id <= players.saturating_add(1)", "exact"),
