@@ -30,6 +30,10 @@ fn code() -> Outcome<String> { Ok(hex(&random::<32>()?)) }
 
 fn same(a: &str, b: &str) -> bool { accounts::same(a.as_bytes(), b.as_bytes()) }
 
+/// Fresh chance for one casino round. Unlike the game generator, no earlier
+/// result says anything about it.
+pub fn word() -> Outcome<u32> { Ok(u32::from_le_bytes(random()?)) }
+
 struct Session {
     id: u32,
     cookie: String,

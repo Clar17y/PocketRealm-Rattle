@@ -4,7 +4,7 @@ use crate::characters;
 use crate::reader::Reader;
 use crate::state::{BAD_SAVE, Game, Outcome};
 use friends::Edge;
-use localsave::Store;
+use localsave::{Shared, Store};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
@@ -120,7 +120,7 @@ impl Circle {
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
         if preparing {
-            for kind in localsave::Shared::ALL {
+            for kind in Shared::ALL {
                 if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
             }
         }

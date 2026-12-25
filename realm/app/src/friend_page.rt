@@ -124,7 +124,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
 <form method="post" action="/play/friend-search">
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
-maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="search-help"></label>
+maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
     if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");

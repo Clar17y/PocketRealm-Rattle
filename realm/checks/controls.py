@@ -377,6 +377,38 @@ WORLD_CONTROLS = {
         "rest-past-the-bank": ("offer", ".min(available)", "", "exact affordable"),
         "share-of-mana": ("quick_rest", "needed(mana.missing, 100,", "needed(mana.missing, percent,", "exact"),
     }),
+    "casino": (("waits", "held != number", "number != held"), {
+        "refuse-last-turn": ("price", "turns < amount as u64", "turns <= amount as u64", "exact"),
+        "pass-gold-limit": ("price", "> LIMIT as u64", "> LIMIT as u64 + 1", "exact fits"),
+        "keep-bought-gold": ("exchange", "gold + amount", "gold", "bought"),
+        "forget-bought-peak": ("exchange", "peak: peak.max(gold)", "peak", "highest"),
+        "bet-while-spinning": ("phase", "elapsed < 50_000", "elapsed <= 50_000", "exact"),
+        "stake-above-limit": ("reason", "1001", "1000", "exact accepted"),
+        "reuse-round-number": ("opens", " && number < u32::MAX", "", "exact numbered"),
+        "skip-result-display": ("opens", "65_000", "60_000", "exact"),
+        "bet-before-payment": ("waits", "60_000", "65_000", "exact"),
+        "free-bet": ("admit", "gold: gate.balance", "gold", "debit"),
+        "thirteenth-bet": ("admit", "if held == 0 { 0 } else { count }", "0", "reason"),
+        "keep-old-clock": ("admit", "if fresh { 0 } else { elapsed }", "elapsed", "returns-then-reason-ne0-clause-reason"),
+        "join-finished-round": ("admit", "if fresh { number + 1 } else { number }", "number", "next"),
+        "early-result": ("reveal", "60_000", "50_000", "silent"),
+        "skip-one-payment": ("winnings", "pays(*first, n) + winnings(rest, n)", "winnings(rest, n)", "exact"),
+        "early-payment": ("settle", "60_000", "50_000",
+                          "returns-then-gold-clause-silent returns-then-gold-clause-state silent state"),
+        "ignore-twelfth-bet": ("settle", "min(BETS)", "min(BETS - 1)", "returns-then-gold-clause-payout payout"),
+        "cut-payment": ("settle", "payout, gold, peak };\n    }\n", "payout, gold: LIMIT, peak };\n    }\n", "returns-then-gold-clause-waiting"),
+        "lose-payment": ("settle", "gold + payout;", "gold;", "paid"),
+        "peak-after-loss": ("settle", "if payout == 0 { peak } else { peak.max(gold) }", "peak.max(gold)", "unchanged"),
+        "keep-201-numbers": ("remember", "RESULTS - 1", "RESULTS", "loop-r-init"),
+        "oldest-bet-first": ("newest", "            newest(round, n, rest, out);\n            out.push((round, n, first.0, first.1));", "            out.push((round, n, first.0, first.1));\n            newest(round, n, rest, out);", "exact"),
+        "keep-62-bets": ("archive", "PAST - mine.len()", "PAST", "loop-p-init"),
+        "accept-short-history": ("history", "results.len() == ", "results.len() <= ", "exact"),
+        "accept-foreign-word": ("agrees", " && word == current", "", "returns-then-held-number-2-clause-exact"),
+        "check-wrong-round": ("agrees", "back - 1", "back", "exact"),
+        "larger-number-first": ("before", "a.0 < b.0", "a.0 > b.0", "exact ties"),
+        "list-zero": ("ahead", "m != 0 && ", "", "exact"),
+        "half-bar": ("bar", "925", "462", "exact"),
+    }),
     "encounters": (("renew", "turns >= 200", "200 <= turns"), {
         "first-round-too-soon": ("deadline", "now + 900_000", "now + 300_000", "exact"),
         "shorter-gap": ("deadline", "now + 300_000", "now + 299_999", "exact"),
@@ -690,7 +722,7 @@ def check_world():
         faults = {name: rule[:3] for name, rule in changes.items()}
 
         def expected(name):
-            goals = [field if field.startswith("returns-") else "returns-clause-" + field
+            goals = [field if field.startswith(("returns-", "loop-")) else "returns-clause-" + field
                      for field in changes[name][3].split()]
             if name == "prioritize-collected":
                 return goals, ["returns-clause-pending"]
@@ -738,7 +770,10 @@ def check_world():
                           "share-of-mana", "rest-rounds-down",
                           "rotate-for-shift", "wrong-choice", "forget-oldest-word", "repeat-schedule-word",
                           "wrong-round-constant", "forget-earlier-blocks", "low-byte-first", "skip-outer-hash",
-                          "sum-for-xor"}
+                          "sum-for-xor",
+                          "refuse-last-turn", "skip-one-payment", "early-payment", "ignore-twelfth-bet",
+                          "cut-payment", "lose-payment", "peak-after-loss", "keep-201-numbers", "oldest-bet-first",
+                          "keep-62-bets", "accept-short-history", "accept-foreign-word", "check-wrong-round", "list-zero"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)

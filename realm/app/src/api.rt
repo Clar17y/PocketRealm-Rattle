@@ -139,6 +139,15 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             form.end()?;
             Ok((version, Action::Settings(values)))
         }
+        "/play/casino-exchange" => {
+            let a = fields(text, &["rev", "turns"])?;
+            Ok((a[0], Action::Exchange(a[1])))
+        }
+        // The server adds the table.
+        "/play/casino-bet" => {
+            let a = fields(text, &["rev", "place", "amount"])?;
+            Ok((a[0], Action::Bet((a[1], a[2]), None)))
+        }
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))
