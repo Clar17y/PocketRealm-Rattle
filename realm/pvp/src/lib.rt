@@ -14,7 +14,7 @@ mod fight_tests;
 #[cfg(test)]
 mod tests;
 
-pub use fight::{Applied, Check, Event, Fight, Fighter, Kind, Loadout, fight, fighter};
+pub use fight::{Applied, Check, Event, Fight, Fighter, Kind, Loadout, PATIENCE, fight, fighter};
 
 type F = MaybeNan<f64>;
 

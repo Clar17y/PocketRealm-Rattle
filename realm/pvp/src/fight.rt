@@ -520,8 +520,10 @@ fn play(state: &mut State, pair: [&Fighter; 2], first: bool, round: u32) -> Resu
     Ok(outcome)
 }
 
-/// Fight to the end from the attacker's HP, stamina and mana. A hundred rounds
-/// without a winner are a draw.
+/// Rounds without a winner that end in a draw.
+pub const PATIENCE: u32 = 100;
+
+/// Fight to the end from the attacker's HP, stamina and mana.
 pub fn fight(
     attacker: &Fighter, start: [u32; 3], target: &Fighter, seed: u32,
 ) -> Result<Fight, &'static str> {
@@ -539,7 +541,7 @@ pub fn fight(
     };
     let mut outcome = OPEN;
     let mut rounds = 0;
-    for round in 1..101u32 {
+    for round in 1..PATIENCE + 1 {
         rounds = round;
         outcome = play(&mut state, pair, first, round)?;
         if outcome != OPEN { break; }
