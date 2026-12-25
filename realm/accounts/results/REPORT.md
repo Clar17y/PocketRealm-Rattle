@@ -34,7 +34,7 @@ The [comparison](../../checks/account_replay.mjs) runs the [pinned services](../
 
 ## What a slow hash costs
 
-A new password gets 1,000,000 rounds. In the finished application one sign-in used 0.76 to 1.03 seconds of processor time on the development PC while many other programs were running, and the answer took 1.5 to 5.5 seconds. An idle PC should answer sooner, but we have not timed the finished application on one. The game serves one request at a time, so everybody waits for a sign-in. The limits on attempts keep that short.
+A new password gets 1,000,000 rounds. In the finished application one sign-in used 0.76 to 1.03 seconds of processor time on the development PC while many other programs were running, and the answer took 1.5 to 5.5 seconds. An idle PC should answer sooner, but we have not timed the finished application on one. The game serves one request at a time, so everybody waits for a sign-in. A name takes at most five wrong passwords in 15 minutes, and all unknown names together ten. In a group of three that is 25 calculations. In a group of 64 somebody who tries every name could keep the game busy for about a third of the time.
 
 ## Findings in the original
 
