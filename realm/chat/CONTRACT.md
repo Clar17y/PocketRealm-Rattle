@@ -135,3 +135,7 @@ Prove the [formal rules](specs/Lib.antt) for every decision: access, the order o
 ## Additions of 25 December 2026
 
 **A clock that was set back.** Nothing said what happens when the newest change of the chat is later than the computer's clock. The chat must not keep a game from starting. So it opens, everybody can read it, and nothing in it expires in the meantime. It takes nothing new until the clock has caught up. A message is refused with `CLOCK_RANGE`, and the page gives its text back. What the game would tell in that time is left out.
+
+**A closed channel has its own code.** The text above refuses to show a closed channel with `FORBIDDEN`. The arena uses this code for something else, and each code has one sentence. So chat answers `CHANNEL_CLOSED`. Nothing else changes.
+
+**Two realms.** A season is a second realm with zones and guilds of its own. In the original World and Casino belong to both realms, each zone and each guild to one. The file has no mark for the realm. Each realm keeps a `chat.save` in its own folder, so the folder says whose zone or guild is meant. World and Casino are only in the file of the permanent realm, and a seasonal character reads and writes them there. A member with two characters appears as the one that is active now, as on the pages for friends and mail. The original stores the name with each message. The area of the seasons connects the two files. Until then there is one realm and one file.
