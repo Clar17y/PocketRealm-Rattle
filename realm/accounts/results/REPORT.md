@@ -4,7 +4,7 @@ After five wrong passwords the original locks an account for the rest of 15 minu
 
 [Guide](../README.md) · [Rules](../CONTRACT.md) · [Rule library](../src/lib.rt) · [Hash functions](../../digest/src/lib.rt) · [Sessions](../../app/src/session.rt) · [Account file](../../app/src/account_store.rt)
 
-*Draft. The timings and the study of a finished release are still missing.*
+*Draft. The study of a finished release is still missing.*
 
 ## What is proved
 
@@ -13,6 +13,8 @@ The kernel decides whether a password is acceptable, whether an attempt still fi
 SHA-256, HMAC and PBKDF2 are proved against rules built on the round and schedule definitions of the pinned logic. The proof covers the returned bytes. It says nothing about the time a comparison or a hash takes, and it doesn't show that PBKDF2 is hard to guess. That is an assumption about SHA-256, as everywhere.
 
 Whether the application calls these rules in the right place is not proved. The tests below observe it.
+
+To see whether the written rules are strict enough, we changed 35 single places in the program, 25 in the account rules and 10 in the hash functions. The compiler refused every one at the rule we had named for it. The functions for padding, long keys and repetition have proofs written by hand. A change there breaks the text of the proof first, so we don't count it, and rely on the comparison with OpenSSL.
 
 ## What was compared
 
@@ -25,9 +27,14 @@ Whether the application calls these rules in the right place is not proved. The 
 | [Settings](account_replay.json) | 6,168 values through the original's settings route and its database defaults |
 | [Quick rest](account_replay.json) | 61,591 calls of the original's button |
 | [Hash functions](../../digest/results/digest_replay.json) | 2,327 rows against OpenSSL, 6 published vectors and one password with a million rounds |
-| [Private game over HTTP](account_restart.json) | Registration, guessing, sessions, a changed password, recovery, damaged files and settings |
+| [Private game over HTTP](account_restart.json) | Registration, guessing, sessions, a changed password, recovery, damaged files, crashes while writing and settings |
+| [Older character path](arrival_compare.json) | 2 games and 4 restarts with the new pages |
 
 The [comparison](../../checks/account_replay.mjs) runs the [pinned services](../../checks/account-reference.mjs) on data held in memory. No database, Redis or bcrypt ran. The limiter package of the original is not available here, so the plain window that its options describe is our model. A small stand-in replaces zod. The original's own version of zod gives the same rows.
+
+## What a slow hash costs
+
+A new password gets 1,000,000 rounds. In the finished application one sign-in used 0.76 to 1.03 seconds of processor time on the development PC while many other programs were running, and the answer took 1.5 to 5.5 seconds. An idle PC should answer sooner, but we have not timed the finished application on one. The game serves one request at a time, so everybody waits for a sign-in. The limits on attempts keep that short.
 
 ## Findings in the original
 
