@@ -3457,7 +3457,7 @@ mod tests {
         assert!(kit.contains("Remove #1000000676") && !kit.contains("/play/equip"));
         assert!(kit.contains(r#"href="/storage#stash""#));
         let guide = render(&g, "/catalog", NOW, None).unwrap();
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 2);
+        assert!(!guide.contains("Unavailable · Catalog only"));
         assert!(guide.contains(r#"id="template-136" class="owned""#));
         let (removed, _) = g.change(g.version, Action::Remove(102), NOW).unwrap();
         let spare = render(&removed, "/equipment", NOW, None).unwrap();
@@ -4870,8 +4870,10 @@ mod tests {
         let g = legacy();
         let guide = render(&g, "/catalog", NOW, None).unwrap();
         assert_eq!(guide.matches(r#"<article id="template-"#).count(), 162);
-        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 3);
-        for kind in 136..=138 { assert!(guide.contains(format!(r#"id="template-{}" class="unavailable""#, kind).as_str())); }
+        assert_eq!(guide.matches("Unavailable · Catalog only").count(), 1);
+        assert!(guide.contains(r#"id="template-136" class="unavailable""#));
+        for kind in 137..=138 { assert!(guide.contains(format!(r#"id="template-{}" class="find""#, kind).as_str())); }
+        assert_eq!(guide.matches(r#"Unowned · <a href="/vex">Trade with Vex</a>"#).count(), 2);
         assert_eq!(guide.matches(" reward · 5,000 kills</a>").count(), 19);
         assert_eq!(guide.matches("#recipe-").count(), 137);
         assert!(guide.contains(r#"href="/recipes/4#recipe-59""#) && guide.contains(r#"href="/recipes/7#recipe-195""#));
@@ -4901,7 +4903,7 @@ mod tests {
         g.badges = Some(crate::honors::Record::new(&g, NOW));
         let entry = |g: &Game, class: &str, status: &str, goal: &str| {
             let page = render(g, "/catalog", NOW, None).unwrap();
-            assert_eq!(page.matches("Unavailable · Catalog only").count(), 2);
+            assert!(!page.contains("Unavailable · Catalog only"));
             let (_, rest) = page.split_once(format!(r#"<article id="template-144" class="{}">"#, class).as_str()).unwrap();
             let (gloves, _) = rest.split_once("</article>").unwrap();
             assert!(gloves.contains(format!(r#"<p>{} · <a href="/achievements/detail/54">Vermin&#39;s Bane reward · {}</a></p>"#,

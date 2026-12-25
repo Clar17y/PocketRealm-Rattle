@@ -244,7 +244,12 @@ pub mod tests {
         }
         g = walk(&g, 0, &mut at);
         g.field.gold = 100_000;
-        g.field.character_xp = g.field.character_xp.max(progression::threshold(8));
+        // Every level comes with an attribute point.
+        let level = field::level(g.field.character_xp);
+        if level < 8 {
+            g.field.character_xp = progression::threshold(8);
+            g.field.attributes += 8 - level;
+        }
         (g, at)
     }
 
@@ -289,6 +294,10 @@ pub mod tests {
         assert_eq!(cargo::capacity(&own, at).available + 1, cargo::capacity(&g, at).available);
         let (own, t) = trade(&own, 2, id, at);
         assert_eq!(condition(&t.after), (vex::WAYFARER, 1, 0, 12_000, 120, false));
+        // Only the mark explains a maximum above the template's.
+        let text = String::from_utf8(own.encode()).unwrap();
+        let marks = format!(" 1 {} 1 PR28 ", id);
+        assert!(text.contains(&marks) && Game::decode(text.replacen(&marks, " 0 PR28 ", 1).as_bytes(), at).is_err());
         let own = act(&own, Action::Equip(id), at);
         assert_eq!(own.hero.health_bonus, 8);
         let (own, t) = trade(&own, 1, id, at);
@@ -306,7 +315,8 @@ pub mod tests {
         let gone = act(&bare, Action::Discard(new + 18, 1, false), at);
         assert!(gone.trades.marks.is_empty() && gone.deliveries.retired(1) == 1 && gone.deliveries.any());
         // Another shield is another serial.
-        let (_, t) = trade(&trader([1, 0]).0, 0, 0, at + 1);
+        let (g, at) = trader([1, 0]);
+        let (_, t) = trade(&g, 0, 0, at);
         assert_eq!(rack::serial(t.after.id), 2);
     }
 
@@ -360,7 +370,7 @@ pub mod tests {
     fn a_counted_drop_gets_a_number_and_a_stone_only_once() {
         let (mut g, at) = trader([0, 3]);
         let key = goods::piece(ROBES, 3);
-        cargo::credit(&mut g, key, 3).unwrap();
+        for _ in 0..3 { cargo::credit(&mut g, key, 1).unwrap(); }
         // The copies are one choice, and wearing them needs level 16.
         assert_eq!(targets(&g, 3).unwrap().len(), 1);
         let (g, t) = trade(&g, 3, key, at);
@@ -434,22 +444,23 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn a_finished_fight_keeps_equipment_that_is_gone() {
-        let (mut g, mut at) = trader([2, 0]);
-        for key in [100_000_248, 100_000_264] { cargo::credit(&mut g, key, 20).unwrap(); }
-        g.production.skills[2] = Some(field::Skill { xp:progression::threshold(20), points:19, window:0, reset_at:NOW });
-        let i = production::index(TROPHIES[0]).unwrap();
-        // Two victories pay for this blade or for the trades, never for both.
-        let made = act(&g, Action::Craft(187, 1), at);
-        assert_eq!(made.production.stock[i].carried, 2);
-        refused(&made, 4, made.rack.items[1].id, at, "INSUFFICIENT_ITEMS");
-        let (mut g, later) = trader([5, 0]);
-        at = later;
-        for key in [100_000_248, 100_000_264] { cargo::credit(&mut g, key, 20).unwrap(); }
+    // The boss teaches the recipe. The training and the other materials are supplied.
+    fn smith(wins: u32) -> (Game, Item, u64) {
+        let (mut g, at) = trader([wins, 0]);
+        for key in [100_000_248, 100_000_264] { g.production.stock[production::index(key).unwrap()].carried = 20; }
         g.production.skills[2] = Some(field::Skill { xp:progression::threshold(20), points:19, window:0, reset_at:NOW });
         let g = act(&g, Action::Craft(187, 1), at);
         let blade = g.rack.items[1];
+        (g, blade, at)
+    }
+
+    #[test]
+    fn a_finished_fight_keeps_equipment_that_is_gone() {
+        // Two victories pay for this blade or for the trades, never for both.
+        let (poor, blade, at) = smith(2);
+        assert_eq!(owned(&poor, TROPHIES[0]), 2);
+        refused(&poor, 4, blade.id, at, "INSUFFICIENT_ITEMS");
+        let (g, blade, mut at) = smith(5);
         let (g, _) = trade(&g, 4, blade.id, at);
         let (g, t) = trade(&g, 0, 0, at);
         let g = act(&act(&g, Action::Equip(blade.id), at), Action::Equip(t.after.id), at);
@@ -494,7 +505,7 @@ pub mod tests {
         // Purchases without their shield, trophies, revision or victory.
         for (i, value) in [(1, "0"), (1, "2"), (2, "0"), (2, "2"), (3, "0"), (3, "4"), (4, "3"), (5, "2"), (6, "4"),
             (1, "4294967296"), (3, "01"), (7, "1"), (7, "3"), (8, "0"), (9, "0"), (10, "0"), (11, "0"), (12, "9"), (13, "9"),
-            (14, "0"), (14, "2"), (15, "1"), (16, "0"), (16, "2"), (16, "3"), (16, "6"), (17, "PR29")] { refuse(i, value); }
+            (14, "0"), (14, "2"), (15, "1000000001"), (16, "0"), (16, "2"), (16, "3"), (16, "6"), (17, "PR29")] { refuse(i, value); }
         let future = (at + 1).to_string();
         for i in [9, 11] { refuse(i, &future); }
         let version = (g.version + 1).to_string();
