@@ -36,6 +36,8 @@ pub fn allowed(path: &str) -> bool {
         "explore" | "gold" | "xp" | "stamina" | "mana") {
         return true;
     }
+    // The list above belongs to the map. Pictures of later screens stand here.
+    if matches!(key, "casino") { return true; }
     for id in 0..atlas::ZONE_COUNT {
         if zone(id) == key { return true; }
     }
@@ -103,7 +105,7 @@ mod tests {
         for i in 0..9 {
             assert!(allowed(&format!("/{}.webp", artisan::skill(i))));
         }
-        assert!(allowed("/sword.webp"));
+        assert!(allowed("/sword.webp") && allowed("/casino.webp"));
     }
 
     #[test]

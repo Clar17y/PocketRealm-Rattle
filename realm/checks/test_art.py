@@ -61,7 +61,10 @@ class ArtTests(unittest.TestCase):
         keys = re.findall(r'=> \("[^"]+", "[^"]+", "([a-z0-9_]+)", [0-9]+, [0-9]+, "', data)
         self.assertEqual(len(keys), 141)
         self.assertFalse(set(keys) - assets.ALL_IMAGES.keys())
-        self.assertEqual(len(assets.ALL_IMAGES), 458)
+        self.assertEqual(len(assets.ALL_IMAGES), 459)
+        # Pictures of later screens are not part of the map's recorded count.
+        screens = set(re.findall(r'"(\w+)"', ART.split("matches!(key,", 2)[2].split(")", 1)[0]))
+        self.assertEqual(screens, {key for key, path in assets.ALL_IMAGES.items() if path.startswith("screens/")} - set(assets.EXTRAS))
         self.assertEqual(assets.ALL_IMAGES["greater_mana_potion"], assets.IMAGES["greater_mana_potion"])
         for key in ("../bad", "town", "oak/log", "broken.png"):
             with self.subTest(key=key), self.assertRaises(ValueError):

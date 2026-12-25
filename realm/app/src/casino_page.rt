@@ -12,6 +12,10 @@ const SHOWN: usize = 20;
 const LISTED: u32 = 10;
 /// The original celebrates a payment above two thousand gold.
 const BIG: u64 = 2001;
+/// The original buttons fill in these amounts. Here they place a bet.
+const STAKES: [u32; 3] = [10, 50, 100];
+/// So many chips are drawn on one place.
+const PILE: usize = 3;
 
 pub fn label(place: u32) -> String {
     let (kind, a, b, c, d) = casino::spot(place);
@@ -40,9 +44,38 @@ fn chip(out: &mut String, n: u32, title: &str) {
 
 fn seconds(ms: u32) -> u32 { ms.div_ceil(1000) }
 
-fn choice(out: &mut String, place: u32, class: &str, text: &str) {
-    let _ = write!(out, r#"<label class="{}"><input type="radio" name="place" value="{}" required><span>{}</span></label>"#,
-        class, place, text);
+fn choice(out: &mut String, place: u32, class: &str, text: &str, chips: &str) {
+    let _ = write!(out, r#"<label class="{}"><input type="radio" name="place" value="{}" required><span>{}</span>{}</label>"#,
+        class, place, text, chips);
+}
+
+/// The button of the board that carries the chips of a place, and where. Pairs
+/// and squares have none, so theirs lie at the edge of their first number.
+fn edge(place: u32) -> (u32, &'static str) {
+    match casino::spot(place) {
+        (1, 0, b, _, _) => (b, " above"),
+        (1, a, b, _, _) => (a, if b == a + 1 { " beside" } else { " below" }),
+        (8, a, _, _, _) => (a, " corner"),
+        _ => (place, ""),
+    }
+}
+
+/// The chips on each button of the board, gold for the player and silver for others.
+fn piles(own: &[Bet], crowd: &[(String, Vec<Bet>)]) -> Vec<String> {
+    let mut piles = vec![String::new(); 47];
+    for place in 0..PLACES {
+        let count = |bets: &[Bet]| bets.iter().filter(|b| b.0 == place).count();
+        let mine = count(own);
+        let all = mine + crowd.iter().map(|(_, bets)| count(bets)).sum::<usize>();
+        if all == 0 { continue; }
+        let (button, side) = edge(place);
+        let out = &mut piles[button as usize];
+        let _ = write!(out, r#"<b class="chips{}" aria-hidden="true">"#, side);
+        for i in 0..all.min(PILE) { out.push_str(if i < mine { "<i></i>" } else { r#"<i class="other"></i>"# }); }
+        if all > PILE { let _ = write!(out, "<u>x{}</u>", all); }
+        out.push_str("</b>");
+    }
+    piles
 }
 
 fn net(bet: Bet, n: u32) -> String {
@@ -52,27 +85,40 @@ fn net(bet: Bet, n: u32) -> String {
 
 // The board and each list have a form of their own. In one form a browser would
 // also miss the choice in a closed list, where it cannot show the reader anything.
-fn board(out: &mut String, g: &Game, closed: Option<&str>, open: usize) {
+fn board(out: &mut String, g: &Game, closed: Option<&str>, open: usize, piles: &[String], won: Option<u32>) {
     let off = if closed.is_some() { " disabled" } else { "" };
     let last = g.casino.bets.last().map(|b| b.1).or_else(|| g.casino.past.first().map(|p| p.3)).unwrap_or(10);
     let start = format!(r#"<form method="post" action="/play/casino-bet"><input type="hidden" name="rev" value="{}">"#, g.version);
-    let end = format!(r#"<div class="row"><label>Bet amount <input type="number" name="amount" min="1" max="1000" value="{}" required{}></label>
-<button{}>{}</button></div></form>"#, last, off, off, closed.unwrap_or("Place bet"));
+    // Enter in the field presses the first button, so the stakes come after it.
+    let mut end = format!(r#"<div class="row"><label>Bet amount <input type="number" name="amount" min="1" max="1000" value="{}" required{}></label>
+<button{}>{}</button></div><div class="stakes">"#, last, off, off, closed.unwrap_or("Place bet"));
+    let mut stakes = STAKES.map(|n| n.min(g.field.gold)).to_vec();
+    stakes.dedup();
+    for n in stakes.into_iter().filter(|&n| n != 0) {
+        let _ = write!(end, r#"<button name="stake" value="{}"{}>Bet {}</button>"#, n, off, n);
+    }
+    end.push_str("</div></form>");
+    let mark = |n: u32| if won == Some(n) { " won" } else { "" };
     let _ = write!(out, r#"{}
 <fieldset class="board"{}><legend>Choose a place</legend>"#, start, off);
-    choice(out, 0, "green wide", "0");
-    for n in 1..37 { choice(out, n, &color(n).to_lowercase(), &n.to_string()); }
-    for column in 1..4 { choice(out, 43 + column, "", &format!("Col {}", column)); }
-    for place in 41..44 { choice(out, place, "", &label(place)); }
+    choice(out, 0, &format!("green wide{}", mark(0)), "0", &piles[0]);
+    out.push_str(r#"<div class="inside">"#);
+    for n in 1..37 { choice(out, n, &format!("{}{}", color(n).to_lowercase(), mark(n)), &n.to_string(), &piles[n as usize]); }
+    out.push_str("</div>");
+    for column in 1..4 { choice(out, 43 + column, "outside", &format!("Col {}", column), &piles[43 + column as usize]); }
+    for place in 41..44 { choice(out, place, "outside", &label(place), &piles[place as usize]); }
     let _ = write!(out, r#"</fieldset><fieldset class="board even"{}>"#, off);
-    for place in 37..41 { choice(out, place, if place < 39 { ["red", "black"][place as usize - 37] } else { "" }, &label(place)); }
+    for place in 37..41 {
+        let class = match place { 37 => "outside red", 38 => "outside black", _ => "outside" };
+        choice(out, place, class, &label(place), &piles[place as usize]);
+    }
     let _ = write!(out, "</fieldset>{}", end);
     for (name, places) in [("Four numbers in a corner", 47..69), ("Two neighbours", 69..PLACES)] {
         let _ = write!(out, r#"<details><summary>{}</summary>{}<fieldset class="board spots"{}>"#, name, start, off);
         for place in places {
             let (_, a, b, c, d) = casino::spot(place);
             let text = if place < 69 { format!("{}, {}, {}, {}", a, b, c, d) } else { format!("{}, {}", a, b) };
-            choice(out, place, "", &text);
+            choice(out, place, "", &text, "");
         }
         let _ = write!(out, "</fieldset>{}</details>", end);
     }
@@ -149,7 +195,7 @@ const LIMIT: &str = "<p>Your winnings wait until they fit below 2,147,483,647 go
 const FULL: &str = r#"<p>Your last round waits because your save file is full. Abandon some <a href="/sites">sites</a> to make room. You cannot bet before that.</p>"#;
 const BEHIND: &str = "<p>The clock of the game was set back. Your last round is paid when it reaches the end of that round again.</p>";
 const RULES: &str = r#"<details class="panel"><summary>How it works</summary>
-<p>The first bet starts a round for everybody at the table. Pick a number, colour, or group and place your bet within 50 seconds. The wheel stops after 60, and the next round can start five seconds later.</p>
+<p>The first bet starts a round for everybody at the table. Pick a number, colour, or group and place your bet within 50 seconds. The buttons with an amount bet it at once. Your bets lie on the table as gold chips, those of others as silver ones. The wheel stops after 60, and the next round can start five seconds later.</p>
 <p>A win returns 36 times the stake for a number, 18 times for two neighbours, 9 times for a corner, 3 times for a column or dozen and twice the stake for red, black, odd or even. This includes the stake. Zero wins only for bets that name it.</p>
 <p>A finished round is always paid, also if nobody watches. This is gold inside the game and has no other value.</p></details>"#;
 
@@ -169,7 +215,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
         Some(Receipt::Bet((place, stake))) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Bet {} gold on {}</div>"#, amount(*stake as u64), label(*place)); }
         _ => {}
     }
-    let _ = write!(out, r#"<div class="casino-page"><div class="row"><h1>Casino</h1><strong>{} gold</strong></div>"#, amount(g.field.gold as u64));
+    let _ = write!(out, r#"<div class="casino-page"><div class="scene casino"><h1>Casino</h1><strong>{} gold</strong></div>"#, amount(g.field.gold as u64));
     if !cargo::in_town(g) {
         out.push_str("<p>You must be in a town to visit the casino.</p>");
         if !g.casino.bets.is_empty() { out.push_str("<p>Your bets stay on the table. A win is paid wherever you are.</p>"); }
@@ -205,7 +251,12 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
     let open = if playing && !waiting { g.casino.bets.len() } else { 0 };
     let closed = if waiting { Some("Payment waits") } else if phase > 1 { Some("Waiting for betting phase...") }
         else if open >= BETS { Some("Max bets reached (12)") } else if g.field.gold == 0 { Some("Not enough gold") } else { None };
-    board(&mut out, g, closed, open);
+    // The table is empty again when the next round can start.
+    let piles = match phase {
+        0 => piles(&[], &[]),
+        _ => piles(if playing { &mine.bets } else { &[] }, &hall.crowd),
+    };
+    board(&mut out, g, closed, open, &piles, result.filter(|_| phase == 3));
     out.push_str(r#"<p><a href="/casino">Look at the table again</a></p></section>"#);
     let mut bets: Vec<(&str, &[Bet])> = hall.crowd.iter().map(|(name, bets)| (name.as_str(), bets.as_slice())).collect();
     if playing { bets.push(("You", mine.bets.as_slice())); }
@@ -244,12 +295,95 @@ mod tests {
             assert_eq!(label(place), name);
         }
         assert!(!html.contains("http-equiv") && html.contains("Idle"));
-        // A choice is only required next to the button that sends it.
-        for part in html.split(r#"action="/play/casino-bet""#).skip(1) {
-            let form = part.split_once("</form>").unwrap().0;
+        // A choice is only required next to the button that sends it. Enter in the field presses the first one.
+        for form in forms(&html) {
             assert!(form.contains(r#"name="place""#) && form.contains(r#"value="10" required>"#) && !form.contains("<details"));
+            assert!(form.split_once("<button").unwrap().1.starts_with(">Place bet</button>"));
         }
-        assert_eq!(html.matches("<button>Place bet</button></div></form>").count(), 3);
+    }
+
+    fn forms(html: &str) -> Vec<&str> {
+        let forms: Vec<&str> = html.split(r#"action="/play/casino-bet""#).skip(1).map(|part| part.split_once("</form>").unwrap().0).collect();
+        assert_eq!(forms.len(), 3);
+        forms
+    }
+
+    #[test]
+    fn a_stake_button_bets_its_own_amount_and_never_more_than_the_balance() {
+        let mut g = rich("Hazel");
+        for (gold, stakes) in [(0, vec![]), (1, vec![1]), (10, vec![10]), (11, vec![10, 11]), (50, vec![10, 50]),
+            (99, vec![10, 50, 99]), (100, vec![10, 50, 100]), (2_147_483_647, vec![10, 50, 100])] {
+            g.field.gold = gold;
+            let html = render(&g, &Hall::alone(&g, NOW), NOW, None).unwrap();
+            let buttons: String = stakes.iter().map(|n| format!(r#"<button name="stake" value="{}">Bet {}</button>"#, n, n)).collect();
+            for form in forms(&html) { assert!(form.ends_with(&format!(r#"<div class="stakes">{}</div>"#, buttons)), "{}", gold); }
+        }
+        let form = |text: &str| crate::api::form("/play/casino-bet", text).map(|(rev, action)| match action {
+            crate::state::Action::Bet(bet, None) => (rev, bet),
+            _ => panic!("no bet"),
+        });
+        assert_eq!(form("rev=7&place=17&amount=33"), Ok((7, (17, 33))));
+        for beside in [0, 33, 5_000] { assert_eq!(form(&format!("rev=7&place=17&amount={}&stake=50", beside)), Ok((7, (17, 50)))); }
+        for text in ["rev=7&place=17&stake=50", "rev=7&place=17&amount=33&stake=", "rev=7&place=17&amount=&stake=50", "rev=7&amount=33&stake=50",
+            "rev=7&place=17&amount=33&stake=50&stake=50", "rev=7&place=17&amount=33&stake=1.5", "rev=7&place=17&amount=33&amount=50"] {
+            assert_eq!(form(text).err(), Some("INVALID_FORM"), "{}", text);
+        }
+    }
+
+    // What the button of a place shows after its name.
+    fn on(html: &str, place: u32) -> &str {
+        let button = html.split_once(&format!(r#"name="place" value="{}" required><span>"#, place)).unwrap().1;
+        button.split_once("</label>").unwrap().0.split_once("</span>").unwrap().1
+    }
+
+    fn pile(side: &str, mine: usize, others: usize, count: &str) -> String {
+        format!(r#"<b class="chips{}" aria-hidden="true">{}{}{}</b>"#, side, "<i></i>".repeat(mine), r#"<i class="other"></i>"#.repeat(others), count)
+    }
+
+    #[test]
+    fn every_bet_of_the_round_lies_on_the_board() {
+        let g = rich("Hazel");
+        let word = 0; // zero, which is green
+        let table = Table::new().next(word, NOW).unwrap();
+        let see = |own: &[Bet], others: &[&[Bet]], at: u64| {
+            let mut g = g.clone();
+            for &bet in own {
+                let hall = if g.casino.round == 0 { Hall::new(Table::new()) } else { Hall::new(table.clone()) };
+                g = act(&g, crate::state::Action::Bet(bet, Some(crate::casino_log::Seat { hall, word, shared:true })), NOW);
+            }
+            let g = crate::casino_log::paid(&g, NOW + at).unwrap_or(g);
+            let crowd = others.iter().map(|bets| ("Briar".to_string(), bets.to_vec())).collect();
+            render(&g, &Hall { crowd, ..Hall::new(table.clone()) }, NOW + at, None).unwrap()
+        };
+        // Alone on the board, each place has one chip where the numbers meet.
+        for place in 0..PLACES {
+            let name = label(place);
+            let n: Vec<u32> = name.split([' ', ',', '#']).filter_map(|w| w.parse().ok()).collect();
+            let (button, side) = match n[..] {
+                [0, b] if name.starts_with("Split") => (b, " above"),
+                [a, b] if name.starts_with("Split") => (a, if b - a == 1 { " beside" } else { " below" }),
+                [a, _, _, _] => (a, " corner"),
+                _ => (place, ""),
+            };
+            let html = see(&[], &[&[(place, 1)]], 0);
+            assert_eq!((on(&html, button), html.matches("chips").count() - 1), (pile(side, 0, 1, "").as_str(), 1), "{}", name);
+        }
+        // The player's own come first. Three are drawn, from four on with their number.
+        for (mine, others, gold, silver, count) in [(1, 0, 1, 0, ""), (3, 0, 3, 0, ""), (4, 0, 3, 0, "<u>x4</u>"), (1, 1, 1, 1, ""), (1, 2, 1, 2, ""),
+            (2, 2, 2, 1, "<u>x4</u>"), (0, 3, 0, 3, ""), (0, 13, 0, 3, "<u>x13</u>"), (12, 12, 3, 0, "<u>x24</u>")] {
+            let (own, crowd) = (vec![(39, 1); mine], vec![(39, 1_000); others]);
+            assert_eq!(on(&see(&own, &[&crowd[..others / 2], &crowd[others / 2..]], 0), 39), pile("", gold, silver, count), "{} {}", mine, others);
+        }
+        // They stay until the next round can start, and so does the mark of the number.
+        for at in [0, 50_000, 59_999, 60_000, 64_999, 65_000] {
+            let html = see(&[(0, 5), (17, 5), (69, 5)], &[&[(0, 5)]], at);
+            let open = at < 65_000;
+            for (button, side, others) in [(0, "", 1), (17, "", 0), (1, " above", 0)] {
+                assert_eq!(on(&html, button), if open { pile(side, 1, others, "") } else { String::new() }, "{} {}", at, button);
+            }
+            assert_eq!(html.matches(" won\"").count(), (at >= 60_000 && open) as usize, "{}", at);
+            assert_eq!(html.contains(r#"<label class="green wide won"><input type="radio" name="place" value="0""#), at >= 60_000 && open, "{}", at);
+        }
     }
 
     #[test]
@@ -271,7 +405,7 @@ mod tests {
             }
         }
         let html = see(&crate::casino_log::paid(&g, NOW + 60_000).unwrap(), 60_000);
-        for text in [r#"data-number="36""#, "Big win! You staked 100 and get 3,600 gold.", "+3,500 g", "-7 g", "Spin #1: 36 Red", "1 red · 0 black"] {
+        for text in [r#"data-number="36""#, r#"<label class="red won"><input type="radio" name="place" value="36""#, "Big win! You staked 100 and get 3,600 gold.", "+3,500 g", "-7 g", "Spin #1: 36 Red", "1 red · 0 black"] {
             assert!(html.contains(text), "{}", text);
         }
         // A payment that is still open lacks room, either for the gold or in the file.
