@@ -1,4 +1,4 @@
-"""Check recorded casino rules, played rounds and timings."""
+"""Check recorded casino rules, goals, played rounds and timings."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,26 +9,26 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import casino_bench as bench
 from realm.arrival.results.check import LIBRARY
+from realm.encounters.results.check import SOURCES as PRIOR
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
-# The area that was released before this one.
-from realm.standings.results.check import SOURCES as PRIOR
 from realm.wilds.results.check import exact
 
-PROBES = ("casino_replay",)
-GAMES = ("arrival_compare", "casino_restart")
-CONTRACT = "05d1b1a5777936a357c532ab4f938856de86edfe"
+PROBES = ("casino_replay", "casino_goals_replay")
+# The casino added two kinds of quests, so the quests and the token shop are played again.
+GAMES = ("casino_restart", "quest_restart", "token_restart")
+CONTRACT = "bee42bd9ed434defe1a933d29c6e0586965ebd8c"
 ADDED = (
     *(f"realm/casino/{path}" for path in
       (*LIBRARY, "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt")),
     *(f"realm/app/src/casino_{name}.rt" for name in ("log", "page", "store")),
     *(f"realm/checks/{name}" for name in
-      ("casino-reference.mjs", "casino_replay.mjs", "casino_restart.py", "casino_bench.py")),
+      ("casino-reference.mjs", "casino_replay.mjs", "casino-goals-reference.mjs", "casino_goals_replay.mjs",
+       "casino_restart.py", "casino_bench.py")),
     # The game uses the proved wheel for the first time.
     *(f"roulette/{path}" for path in (*LIBRARY, "game.mjs")),
 )
 SOURCES = (*PRIOR, *ADDED)
-SOURCE_COUNT = len(SOURCES)
 MODES = {"page": "Page of a full table", "bet": "Bet in a running round", "opening": "Bet that opens a round",
          "payment": "Start that pays everybody", "idle_start": "Start with nothing due"}
 
@@ -61,7 +61,8 @@ def table(first, repeat):
 
 
 def verify_build(build, verify_sources=False):
-    recorded.verify_build(build, verify_sources, SOURCE_COUNT, SOURCES, PROBES, GAMES, separate=True)
+    # The areas released together add their files to the same record, so it may hold more than these.
+    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "casino contract")
 
@@ -69,8 +70,10 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "casino_replay": "f29066e7b67587359fc6b255c9bc0a1bbcf55d75b78677f2c3be31d0110c643c",
-    "arrival_compare": "ecb46eef67e3745b20f3d124697dc605b37d1a958ed6d120cc4449c3e1a38d2f",
-    "casino_restart": "5e68e69c5889925b726584fb8d094abb4c0a095685eb35cf3e0bdf7562fbea6a",
+    "casino_goals_replay": "598cfc6bc37ce4cb7f3b55d87c869c634bfee1010a8d768f6699a41304389a60",
+    "casino_restart": "5a5bddef97feb4d9373da8aecbb43c6c23eb4eceb8234918e3be1da4bfc8b640",
+    "quest_restart": "b710de121c019d7a3dd3a4c51b66614758ad3972bdf0b3a9348634adf618ef82",
+    "token_restart": "c0d179f8621d5ccba0e8c7c23e4931ecb19608246ada2a157947806d123caef0",
 }
 
 
@@ -84,34 +87,46 @@ def evidence(name, data):
 
 
 def coverage_table():
-    rules, played, arrival = (read(name, HERE) for name in ("casino_replay", "casino_restart", "arrival_compare"))
+    rules, goals, played, quests, tokens = (read(name, HERE) for name in (*PROBES, *GAMES))
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
         f"| [Comparison with the original](casino_replay.json) | {rules['rows']:,} replies, {rules['places']} places, "
         f"{rules['payments']:,} payments, {rules['rounds']} paid rounds and {len(rules['negativeControls'])} altered "
         "replies that were refused |",
+        f"| [Goals and rankings](casino_goals_replay.json) | {goals['exchanges']} exchanges, {goals['bets']} bets, "
+        f"{goals['payments'] + goals['emptyPayments']} payments, {goals['boards'] + goals['exactBoards']:,} reads of a ranking "
+        f"and {len(goals['negativeControls'])} altered replies that were refused |",
         f"| [Every button](casino_restart.json) | {played['places']} places played over HTTP, with payment, history "
         "and balance as the button says |",
         f"| [Before the wheel stops](casino_restart.json) | {played['comparedReplies']} replies compared between two "
         "games with different numbers |",
+        f"| [Bets at the size limit](casino_restart.json) | {played['attemptsAtTheLimit']} refused attempts at a new round, and "
+        "equal replies for a short and a long word |",
+        f"| [Clock set back](casino_restart.json) | {played['clockSteps']} earlier times after the number was shown, "
+        "no bet accepted |",
         f"| [Interrupted saves](casino_restart.json) | {played['interruptedPayments']} states of the payments and "
         f"{played['interruptedOpenings']} of an opened round, {played['lostReplies']} lost reply and "
         f"{played['races']} race |",
         f"| [Full save files](casino_restart.json) | {played['fullSaves']} files without room for the payment. One drops its "
-        "empty sites, the other waits for room |",
+        "empty sites, two wait for room |",
         f"| [Damaged files](casino_restart.json) | {played['damaged']} altered folders, all refused |",
         f"| [Real clock](casino_restart.json) | {played['liveRounds']} round that is paid without a request |",
-        f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
-        f"and {arrival['snapshots']} saved snapshots |",
+        f"| [Goals and a quest in play](casino_restart.json) | {played['exchangeDays']} days of exchanges, 7 of the 10 goals, "
+        "one quest and one goal that a payment unlocked |",
+        f"| [Quests from the larger pool](quest_restart.json) | {len(quests['campaigns'])} campaigns, and "
+        f"[{len(tokens['campaigns'])} of the token shop](token_restart.json) |",
     ]
 
 
 def statements():
     """Recorded results that the report states in a sentence."""
-    played = read("casino_restart", HERE)
+    rules, goals, played = (read(name, HERE) for name in (*PROBES, "casino_restart"))
     return [f"**All {played['comparedReplies']} replies were the same in both games**",
-            f"The game refused {played['damaged']} altered folders"]
+            f"The game refused {played['damaged']} altered folders",
+            f"All {goals['rows']:,} replies agree",
+            f"exchanges turns on {played['exchangeDays']} days",
+            f"happened {rules['lateBets']} times in the comparison"]
 
 
 def figures(build):

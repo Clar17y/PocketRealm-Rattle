@@ -5,15 +5,21 @@
 Go to a town and choose **Casino** on the town page. The casino uses only gold inside the game. It has no other value and cannot be bought or cashed.
 
 1. Under **Gold Exchange**, trade turns for gold. One turn is one gold. There is no way back.
-2. Under **Roulette**, choose a place on the board, enter 1 to 1,000 gold and select **Place bet**. The corners of four numbers and the pairs of neighbours are in the two lists below the board.
-3. The first bet starts a round for everybody at the table. You have 50 seconds to bet, up to twelve times. The wheel stops after 60 seconds.
-4. The page loads itself again when betting closes, when the wheel stops and when the next round can start. To see new bets of other players sooner, select **Look at the table again**.
+2. Under **Roulette**, choose a place on the board, enter 1 to 1,000 gold and select **Place bet**. Corners of four numbers and pairs of neighbours are in two lists below the board. Each list has its own amount and its own button.
+3. The first bet starts a round for everybody at the table. You have 50 seconds to bet, up to twelve times. The wheel stops after 60 seconds, and the next round can start five seconds later.
+4. The page loads itself again when the wheel stops and when the next round can start. It remembers the amount of your last bet.
 
 A win returns 36 times the stake for a number, 18 times for a pair, 9 times for a corner, 3 times for a column or dozen, and twice the stake for red, black, odd or even. The stake is part of that sum. Zero wins only for bets that name it.
 
 **Live Bets** shows the bets of the whole group with names, also those of a player you blocked. **My Bets** keeps your last fifty finished bets, and the figure beside the title is what you won or lost with them. **Spin History** has the last twenty numbers. **Hot / Cold** counts the last 200. No number is ever due. The next one does not depend on them.
 
-In a private group all members share one table. A solo character plays alone at its own table.
+In a private group all members share one table. While no round is running, an open page does not notice that somebody else has started one. If you want to bet together, agree on a moment or select **Look at the table again**. A solo character plays alone at its own table.
+
+## Goals, quests and rankings
+
+- **Achievements.** Ten goals belong to the casino. They ask for your first bet, for the gold you bet, for the turns you exchange and for the gold you hold at once. Start tracking on the achievements page, or nothing unlocks. Your earlier bets and exchanges still count. A goal that you have already met unlocks with the next exchange, bet or win that checks it. For the last kind, only the gold you hold right after an exchange or a win counts.
+- **Daily quests.** High Roller asks for 100, 500 or 2,000 gold in bets and Gambler for 5, 12 or 25 bets, depending on your level. You can also get them outside a town. A bet counts as soon as the game accepts it. If you do not want to bet, replace the quest like any other.
+- **Rankings.** Casino Profit and Total Wagered show how you compare with your group. They count a bet once its round has been paid. A profit can be negative, and the other members can see it.
 
 ## If something gets in the way
 
@@ -23,20 +29,21 @@ If the browser loses a reply, open the casino again and look at **My Bets** befo
 
 You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. If your save file is full, the game first drops sites that every opponent has left. If that is not enough, your winnings wait as well. The casino page then says so, and abandoning some sites makes room.
 
-Betting, the exchange and the wheel do not count toward achievements, quests or rankings yet.
+Leave the computer's clock alone while you play. After it has been set back, a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. The world bosses and events of a group keep times of their own. While the clock is behind one of them, the game may refuse its pages or not start at all. Correct the clock and start it again.
 
 ## Backups and privacy
 
 Use the same trusted local operator and Linux directory as the [private group](../friends/README.md). The save files contain the word that decides the current round, so whoever can read them during a round knows its number. The game itself shows nothing about it before the wheel stops.
 
-After the first bet, back up the entire stopped party directory, including `casino.save`. Never remove that file to get past a refusal at startup. Older versions of the game cannot open a character who has used the casino.
+After the first bet, back up the entire stopped party directory, including `casino.save`. Never remove that file to get past a refusal at startup. Older versions of the game cannot open a character who has used the casino. A character who used it in an earlier test build cannot be opened by this version.
 
 ## Check the rules
 
-For the comparison with the original game and the played rounds, follow the [Linux setup](../../README.md#reproduce-from-source).
+For the comparisons with the original game and the played rounds, follow the [Linux setup](../../README.md#reproduce-from-source).
 
 ```sh
 node realm/checks/casino_replay.mjs --reference-only
+node realm/checks/casino_goals_replay.mjs --reference-only
 python3 -B -m unittest discover -s realm/casino/results
 bash scripts/verify-realm.sh
 bash scripts/benchmark-realm.sh
