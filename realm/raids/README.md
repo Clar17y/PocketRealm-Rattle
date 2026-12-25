@@ -4,7 +4,7 @@
 
 An expedition leads members of one guild through four rooms of enemies to a final boss. **Signing up costs 300 turns, again for every attempt.** The game plays the rounds for you, so nobody has to be online when one starts.
 
-1. An officer or the guild leader opens **Expeditions** and launches one. It costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
+1. An officer or the guild leader, also of level 10 or higher, opens **Expeditions** and launches one. It costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
 2. Members of character level 10 or higher choose **Sign Up (300 turns)** within ten minutes. You join with full health, stamina and mana. You cannot take it back.
 3. With five members or more the expedition starts by itself after ten minutes. An officer can start it earlier with at least one. If the time runs out with fewer than five, it ends and no turns are returned.
 4. A round follows every two minutes, against the final boss every three. Choose an enemy with **Target** and somebody for your heals with **Heal Target**, or leave both to the game.

@@ -636,18 +636,18 @@ pub mod tests {
             guilds:vec![(GUILD, 1_000_000)] }
     }
 
-    // The walk to Deep Forest is played. The training after it is supplied.
-    // Everyone drinks a health potion in every second round until none is left.
+    // The walk to Deep Forest is played with a melee level of 20. The training
+    // after it is supplied. The template drinks a health potion every fourth round.
     fn member(name: &str, born: u64, level: u32) -> (Game, u64) {
         let (mut g, at) = hunter(name, born);
-        let xp = progression::threshold(level.min(100));
-        g.hunt.as_mut().unwrap().melee = field::Skill { xp, window:0, reset_at:born, points:level - 1 };
-        g.hero.melee = level;
-        g.field.character_xp = xp;
+        let melee = level.max(20).min(100);
+        g.hunt.as_mut().unwrap().melee = field::Skill { xp:progression::threshold(melee), window:0, reset_at:born, points:melee - 1 };
+        g.hero.melee = melee;
+        g.field.character_xp = progression::threshold(level.min(100));
         let points = rewards::entitled(level, g.hero.earned);
         g.stats = attributes::Stats { vitality:points / 2, strength:points - points / 2, dexterity:0, intelligence:0, luck:0, evasion:0 };
         g.field.attributes = 0;
-        *cargo::balances(&mut g, direct::potion_key(1)).unwrap().0 = 3;
+        *cargo::balances(&mut g, direct::potion_key(0)).unwrap().0 = 3;
         let g = act(&g, Action::Template(Edit::New("Raid".to_string(), rotations::plain(1))), at);
         (act(&g, Action::Template(Edit::Add(1, rotations::plain(6))), at), at)
     }
@@ -852,7 +852,7 @@ pub mod tests {
         for actor in 1..=5 {
             let g = t.camp.game(actor, t.at);
             assert_eq!((g.raids.tokens, g.raids.joined, g.raids.locks), (owed, joined, [t.at + raids::LOCKOUT, 0, 0]));
-            assert!(direct::stock(&g)[1] < 3);
+            assert!(direct::stock(&g)[0] < 3);
         }
         assert_eq!(t.camp.game(6, t.at).raids.mark, 0);
         // Joining, starting, clearing and completing were all interrupted.
@@ -891,6 +891,20 @@ pub mod tests {
         t.at = ended + raids::PAUSE;
         assert_eq!(t.submit(2, "launch", &form(id + 1)), Err("STALE_FORM"));
         assert!(t.submit(2, "launch", &form(id)).unwrap().contains("Recruiting"));
+        t.camp.close();
+    }
+
+    // Rank needs no experience. The original asks only those who sign up for a level.
+    #[test]
+    fn an_officer_can_launch_on_the_first_day() {
+        let mut t = Trip::new("first", 10);
+        let newborn = Game::create(t.camp.group.created, NAMES[1]).unwrap();
+        t.camp.put(2, newborn.encode());
+        assert_eq!(t.submit(2, "join", "run=1&place=0"), Err("NOT_FOUND"));
+        assert!(t.submit(2, "launch", "last=0&tier=1&confirm=1").unwrap().contains("Level 10 Required"));
+        assert_eq!(t.submit(2, "join", "run=1&place=0"), Err("LEVEL_TOO_LOW"));
+        assert_eq!(t.camp.game(2, t.at).raids.steps, 1);
+        assert!(start(&mut t.camp, t.at).is_ok());
         t.camp.close();
     }
 

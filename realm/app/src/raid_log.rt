@@ -59,13 +59,14 @@ impl Log {
     }
 }
 
+// An officer can launch before ever leaving the first zone.
 pub fn validate(g: &Game) -> Outcome<()> {
-    if g.raids.mark != 0 && (g.origin.is_none() || g.world.is_none()) { return Err(BAD_SAVE); }
+    if g.raids.mark != 0 && g.origin.is_none() { return Err(BAD_SAVE); }
     Ok(())
 }
 
 pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<()> {
-    if g.origin.is_none() || g.world.is_none() || mark <= g.raids.mark { return Err("INVALID_STATE"); }
+    if g.origin.is_none() || mark <= g.raids.mark { return Err("INVALID_STATE"); }
     if effect.joins {
         g.hero = camp::charge(&g.hero, now, raids::TURNS)?.player;
         g.raids.joined += 1;
@@ -113,6 +114,9 @@ mod tests {
             poor.hero.turns = turns;
             assert_eq!(poor.change(poor.version, Action::Raid(2, joins()), at).is_ok(), enough);
         }
+        let newborn = Game::create(NOW, "Hazel").unwrap();
+        assert!(newborn.world.is_none());
+        assert!(raid(&newborn, 1, Effect::default(), NOW).encode().starts_with(b"PR34 1 1 0 0 0 0 0 PR14 Hazel "));
         let solo = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", at).unwrap();
         assert!(matches!(solo.change(7, Action::Raid(2, joins()), at), Err("INVALID_STATE")));
     }
