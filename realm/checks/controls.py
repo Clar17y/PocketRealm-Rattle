@@ -411,6 +411,56 @@ WORLD_CONTROLS = {
         "disband-elsewhere": ("closing", "if own { 0 } else { 26 }", "{ 0 }", "order allowed"),
         "two-leaders": ("handover", "(OFFICER, LEADER)", "(LEADER, LEADER)", "former"),
     }),
+    "guildworks": (("active", "now.saturating_sub(last) < 172_800_000", "172_800_000 > now.saturating_sub(last)"), {
+        "smaller-vault": ("vault", "15_000", "14_000", "exact"),
+        "tax-on-top": ("tax", "turns.min(share)", "share", "exact bound"),
+        "round-tax-up": ("tax", "fp(turns) * percent(rate)", "(fp(turns) * percent(rate)).ceil()", "exact"),
+        "floor-raised-cost": ("raised", ".ceil()", "", "exact"),
+        "raise-by-tax": ("raised", "fp(cost) / kept(rate)", "fp(cost) + fp(cost) * percent(rate)", "exact"),
+        "overfill-treasury": ("received", "(amount as u64).min(free) as u32", "amount", "exact full fits"),
+        "threshold-above": ("threshold", "fifth(middle) <= goal", "fifth(middle) < goal", "loop-high-preserved"),
+        "long-activity": ("active", "< 172_800_000", "<= 172_800_000", "exact window"),
+        "flat-tiers": ("strength", "5 * step(tier)", "5", "exact"),
+        "cheap-fortune": ("price", "2 <= kind", "3 <= kind", "exact"),
+        "member-buys": ("buying", "    if rank != 0 { return rank; }\n", "", "returns-then-not-own-clause-order returns-then-level-tier-clause-order returns-then-treasury-price-clause-order order allowed"),
+        "early-upgrade": ("buying", "    if level < tier { return 34; }\n", "", "returns-then-treasury-price-clause-order order allowed"),
+        "upgrade-on-credit": ("buying", "    if treasury < price(kind, tier) as u64 { return 35; }\n", "", "order paid"),
+        "stack-upgrade": ("buying", "if running { 36 } else { 0 }", "0", "order allowed"),
+        "unlimited-scale": ("scale", ".min(fp(1))", "", "exact"),
+        "path-before-project": ("bonus", "percent(project) + percent(path)", "percent(path) + percent(project)", "exact"),
+        "unlimited-training": ("trained", ".min(percent(50))", "", "exact"),
+        "floor-damage": ("boosted", ".round()", "", "exact"),
+        "free-travel": ("reduced", "less.max(1)", "less", "exact least"),
+        "half-luck": ("luck", "fp(2) / fp(1000)", "fp(4) / fp(1000)", "exact"),
+        "scroll-first": ("harvest", "fp(1) + (guild + percent(scroll))", "(fp(1) + guild) + percent(scroll)", "exact"),
+        "wide-middle": ("band", "level <= 25", "level <= 26", "exact"),
+        "small-hunt": ("goal", "0 => (2000, 5000, 15_000)", "0 => (2000, 5000, 1500)", "exact"),
+        "renown-before-treasury": ("offer", "    let (treasury, seed) = draw(seed, 5000, 15_000);\n    let (renown, seed) = draw(seed, 50, 200);\n", "    let (renown, seed) = draw(seed, 50, 200);\n    let (treasury, seed) = draw(seed, 5000, 15_000);\n", "treasury renown"),
+        "shuffle-from-front": ("shuffle", "draw(seed, 0, last)", "draw(seed, 0, last - 1)", "exact"),
+        "same-category": ("second", "category(*kind) == category(first)", "*kind == first", "exact"),
+        "repeat-kind": ("third", "*kind == a || *kind == b", "*kind == a", "exact fresh"),
+        "member-rerolls": ("rerolling", "role < 2", "role < 1", "order"),
+        "reroll-to-open-kind": ("free", "    if has(used, kind) { return free(fuel - 1, used, place); }\n", "", "exact unused"),
+        "early-completion": ("advance", "target <= sum", "target <= count", "completed"),
+        "cheap-project": ("effort", "150_000", "100_000", "exact"),
+        "free-cloth": ("need", "(6, 6) => 750,", "", "exact"),
+        "sum-perks": ("best", "perk(*project, effect).max(best(rest, effect))", "perk(*project, effect).saturating_add(best(rest, effect))", "exact bound"),
+        "skip-apothecary": ("unlocked", "has(built, project - 4) && has(built, 6)", "has(built, project - 4)", "exact"),
+        "apothecary-needs-forge": ("unlocked", "has(built, 0) || has(built, 1) || has(built, 2)", "has(built, 0)", "returns-then-project-eq6-clause-exact"),
+        "two-projects": ("starting", "    if running { return 42; }\n", "", "returns-then-completed-clause-order order allowed"),
+        "build-twice": ("starting", "    if completed { return 43; }\n", "", "order allowed"),
+        "give-too-much": ("clipped", "needed.saturating_sub(given)", "needed", "exact fits"),
+        "ignore-turn-limit": ("funding", "> 50_000 { 49 }", "> 50_001 { 49 }", "order limit"),
+        "endow-any-project": ("endowing", "    if project != 1 { return 46; }\n", "", "returns-then-given-needed-clause-order order"),
+        "endow-on-credit": ("endowing", "if treasury < clipped(amount, given, needed) as u64 { 48 } else { 0 }", "0", "order paid"),
+        "ignore-piece-limit": ("supplying", "> 200 { 49 }", "> 201 { 49 }", "order limit"),
+        "late-tier": ("rung", "level < 25", "level <= 25", "exact"),
+        "add-lower-tiers": ("gift", "if tier == 3 { 50 } else { 15 * tier }", "15 * tier", "exact"),
+        "officer-chooses": ("choosing", "    if right != 0 { return right; }\n", "", "returns-then-not-own-clause-order returns-then-level-lt10-clause-order order allowed"),
+        "early-choice": ("choosing", "level < 10", "level < 9", "order allowed"),
+        "change-to-same": ("changing", "    if current == path { return 65; }\n", "", "order other"),
+        "cheap-change": ("changing", "    if treasury < RESPEC as u64 { 66 } else { 0 }", "    { 0 }", "order allowed"),
+    }),
     "bossloot": (("base", "tier == 3", "3 == tier"), {
         "reward-lost-health": ("score", "- fp(lost)", "+ fp(lost)", "exact"),
         "full-absorb-credit": ("score", "fp(9) / fp(10)", "fp(10) / fp(10)", "exact"),
@@ -683,7 +733,7 @@ def check_world():
         faults = {name: rule[:3] for name, rule in changes.items()}
 
         def expected(name):
-            goals = [field if field.startswith("returns-") else "returns-clause-" + field
+            goals = [field if field.startswith(("returns-", "loop-")) else "returns-clause-" + field
                      for field in changes[name][3].split()]
             if name == "prioritize-collected":
                 return goals, ["returns-clause-pending"]
@@ -724,7 +774,12 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
+                          "add-lower-tiers", "apothecary-needs-forge", "cheap-fortune", "floor-damage", "floor-raised-cost",
+                          "free-travel", "half-luck", "late-tier", "member-rerolls", "path-before-project", "raise-by-tax",
+                          "renown-before-treasury", "repeat-kind", "reroll-to-open-kind", "round-tax-up", "same-category",
+                          "scroll-first", "shuffle-from-front", "skip-apothecary", "sum-perks", "tax-on-top",
+                          "threshold-above", "unlimited-scale", "unlimited-training", "wide-middle"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
