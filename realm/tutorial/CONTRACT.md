@@ -21,14 +21,14 @@ The original's server does not check that a step was done. The browser reports e
 | 6 Explore | an exploration ended, won or lost | the guided exploration is saved, won or lost |
 | 7 Combat | an encounter site was cleared | a room fight clears the last enemy of a site |
 | 8 Gather | any deposit was worked | any deposit is worked |
-| 9 Travel | a journey reached a town | a journey ends in a town |
+| 9 Travel | a journey ended in a town | a journey ends in a town |
 | 10 Refine | anything was crafted | anything is crafted |
 | 11 Craft | anything was crafted after that | anything is crafted after that |
 | 12 Done | the player closes the last dialog | the player finishes the guide |
 
 Steps 6 to 11 advance inside the same saved change as the action, so an interruption can never separate the two. One action advances at most one step. The original does not look at the recipe in steps 10 and 11. Crafting gear first, or refining twice, also counts. Keep that.
 
-An action that fails, is refused or belongs to another step changes nothing in the guide. A lost guided exploration does advance. A lost room fight, an abandoned site and a journey that ends in the wild or in a knockout do not.
+An action that fails, is refused or belongs to another step changes nothing in the guide. A lost guided exploration does advance. A lost room fight, an abandoned site and a journey that ends in the wild do not. Only the place where the journey ends matters. The [travel route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/zoneRoutesService.ts#L650-L686) reports the town where a knocked out character wakes, or the town that a fleeing character left and returned to, and the [browser](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/hooks/useTravelActions.ts) counts both. A knockout outside a journey does not count.
 
 ## Refusals
 
