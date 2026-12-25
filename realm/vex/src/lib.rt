@@ -160,7 +160,13 @@ fn debit(purse: u32, price: u32) -> u32
 #[total]
 pub fn buy(
     offer: u32, free: u32, choice: u32, suitable: bool, applied: bool, purse: u32, stock: Stack,
-) -> Result<(u32, Stack), &'static str> {
+) -> Result<(u32, Stack), &'static str>
+    ensures price { (left : _) → result ≡ Ok left → left.0 + specs.gold offer ≡ purse }
+    ensures goods {
+        (left : _) → result ≡ Ok left →
+            left.1.carried + left.1.stored + specs.trophies offer ≡ stock.carried + stock.stored
+    }
+{
     let held = stock.carried.saturating_add(stock.stored);
     match refusal(offer, free, choice, suitable, applied, purse, held) {
         0 => {}

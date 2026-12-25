@@ -138,7 +138,6 @@ check_campaign friends friend_restart
 node realm/checks/badge_data.mjs
 check_probe badges badge_replay
 check_campaign badges badge_restart
-check_probe rewards reward_replay
 check_campaign rewards reward_restart
 check_probe gifts gift_replay
 check_campaign gifts gift_restart
@@ -149,15 +148,16 @@ check_campaign standings rank_restart
 check_probe casino casino_replay
 check_campaign casino casino_restart
 check_probe encounters encounter_replay
-for area in bossfight bossloot; do
-    compare_probe encounters "$area" "${area}_replay"
-done
+compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress
 check_probe digest digest_replay
 check_probe accounts account_replay
 check_campaign accounts account_restart
 check_probe vex vex_replay vex_outfit
 compare_probe vex forge vex_forge
+# These two cover the health that Vex's goods add since their first release.
+compare_probe vex rewards reward_replay
+compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects

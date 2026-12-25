@@ -109,14 +109,17 @@ pub fn validate(g: &Game, time: u64) -> Outcome<()> {
     let born = g.origin.as_ref().ok_or(BAD_SAVE)?.created;
     g.deliveries.shields.validate(g, born, time)?;
     // Low tier, high tier, Fangstone and Spiritstone. An upgraded shield can
-    // still carry the cheaper tempering of the old one.
+    // still carry the cheaper tempering of the old one, but that never took
+    // it above the maximum of a new shield.
+    let plain = wardrobe::piece(vex::SPIRITBOUND).ok_or(BAD_SAVE)?.durability;
     let mut worked = [0u32; 4];
     for m in &list.marks {
-        let kind = gear::lookup(g, m.id).map_err(|_| BAD_SAVE)?.kind;
+        let piece = gear::lookup(g, m.id).map_err(|_| BAD_SAVE)?;
+        let kind = piece.kind;
         if m.tempered {
             if vex::fits(2, kind) { worked[0] += 1; }
             else if !vex::fits(3, kind) { return Err(BAD_SAVE); }
-            else if kind != vex::SPIRITBOUND { worked[1] += 1; }
+            else if kind != vex::SPIRITBOUND || piece.maximum > plain { worked[1] += 1; }
         }
         if m.stone != 0 {
             let i = if vex::fits(4, kind) { 2 } else if vex::fits(5, kind) { 3 } else { return Err(BAD_SAVE) };
@@ -158,7 +161,7 @@ pub fn targets(g: &Game, offer: u32) -> Outcome<Vec<Item>> {
         let p = choice.piece;
         if choice.stored || !vex::fits(offer, p.kind) { continue; }
         let same = |q: &Item| !rack::numbered(q.id) && !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
-            && (q.kind, q.rarity, q.maximum, q.current) == (p.kind, p.rarity, p.maximum, p.current);
+            && (q.kind, q.rarity, q.code, q.maximum, q.current) == (p.kind, p.rarity, p.code, p.maximum, p.current);
         if rack::numbered(p.id) || !list.iter().any(same) { list.push(p); }
     }
     Ok(list)
@@ -418,6 +421,118 @@ pub mod tests {
         refused(&next, 5, id, at, "AUGMENT_ALREADY_APPLIED");
         let last = act(&next, Action::Discard(id + 18, 1, false), at);
         assert!(last.trades.marks.is_empty() && last.trades.bought == [0, 0, 0, 1, 0, 1]);
+    }
+
+    // Every seed in turn, until both a success and a loss were seen.
+    fn upgraded(g: &Game, target: u32, other: u32, at: u64) -> [Game; 2] {
+        let mut found = [None, None];
+        for seed in seeds() {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let next = act(&g, Action::Forge(false, target, other), at);
+            assert!(gear::lookup(&next, other).is_err());
+            let won = gear::lookup(&next, target).is_ok();
+            found[won as usize].get_or_insert(next);
+        }
+        found.map(Option::unwrap)
+    }
+
+    #[test]
+    fn a_lost_upgrade_takes_both_shields_at_once() {
+        let (g, at) = trader([5, 2]);
+        let (g, one) = trade(&g, 0, 0, at);
+        let (g, two) = trade(&g, 0, 0, at);
+        let (one, two) = (one.after.id, two.after.id);
+        let (raised, t) = trade(&g, 1, one, at);
+        for (g, target, other) in [(&g, one, two), (&raised, t.after.id, two), (&raised, two, t.after.id)] {
+            let [lost, won] = upgraded(g, target, other, at + 1_000);
+            assert_eq!((lost.deliveries.retired(1), won.deliveries.retired(1)), (2, 1));
+            assert_eq!(gear::lookup(&won, target).unwrap().rarity, 2);
+            // The next shields come and go like the first ones.
+            let (next, t) = trade(&lost, 0, 0, at + 2_000);
+            let next = act(&next, Action::Discard(t.after.id + 18, 1, false), at + 2_000);
+            assert_eq!(next.deliveries.retired(1), 3);
+        }
+    }
+
+    #[test]
+    fn a_forged_shield_from_an_earlier_fight_can_be_lost_too() {
+        let (mut g, mut at) = trader([4, 0]);
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let (next, t) = trade(&g, 0, 0, at);
+            g = next;
+            ids.push(t.after.id);
+        }
+        let [_, g] = upgraded(&g, ids[0], ids[1], at);
+        let [_, g] = upgraded(&g, ids[2], ids[3], at);
+        let g = walk(&act(&g, Action::Equip(ids[0]), at), 1, &mut at);
+        at += 3_600_000;
+        let g = act(&g, Action::Fight(1), at);
+        let used = |g: &Game| g.hunt.as_ref().unwrap().last.worn[1];
+        assert!(forge::forged(used(&g)) && smith::kind(used(&g)) == vex::WAYFARER);
+        let g = walk(&act(&g, Action::Remove(102), at), 0, &mut at);
+        let [lost, _] = upgraded(&g, ids[2], ids[0], at);
+        assert_eq!((lost.deliveries.retired(1), used(&lost)), (4, used(&g)));
+    }
+
+    #[test]
+    fn kit_pieces_forged_differently_are_two_choices() {
+        let (mut g, at) = trader([1, 0]);
+        g.journey.as_mut().unwrap().gear[15] = 4;
+        let listed = |g: &Game| targets(g, 2).unwrap().iter().filter(|p| p.kind == 4).count();
+        assert_eq!(listed(&g), 1);
+        let forged = |g: &Game, id: u32, other: u32| -> Vec<Game> {
+            seeds().map(|seed| {
+                let mut g = g.clone();
+                g.field.seed = seed;
+                act(&g, Action::Forge(false, id, other), at)
+            }).filter(|g| gear::lookup(g, id).is_ok()).collect()
+        };
+        let one = forged(&g, 16, 56).remove(0);
+        assert_eq!(listed(&one), 2);
+        let mut differ = false;
+        for next in forged(&one, 36, 76) {
+            let code = |id| gear::lookup(&next, id).unwrap().code;
+            let same = code(16) == code(36);
+            differ |= !same;
+            assert_eq!(listed(&next), 2 - same as usize);
+        }
+        assert!(differ);
+    }
+
+    #[test]
+    fn a_higher_maximum_needs_the_dearer_tempering() {
+        let (g, at) = trader([2, 2]);
+        let (g, t) = trade(&g, 0, 0, at);
+        let (cheap, t) = trade(&trade(&g, 2, t.after.id, at).0, 1, t.after.id, at);
+        let id = t.after.id;
+        let (raised, _) = trade(&g, 1, g.rack.items.last().unwrap().id, at);
+        let (dear, _) = trade(&raised, 3, id, at);
+        assert_eq!((cheap.trades.bought, dear.trades.bought), ([1, 1, 1, 0, 0, 0], [1, 1, 0, 1, 0, 0]));
+        for (g, most) in [(&raised, 140), (&cheap, 140), (&dear, 168)] {
+            for maximum in [139, 140, 141, 167, 168, 169] {
+                let mut g = g.clone();
+                let row = g.rack.items.iter_mut().find(|p| p.id == id).unwrap();
+                row.maximum = maximum;
+                row.current = row.current.min(maximum * 100);
+                assert_eq!(Game::decode(&g.encode(), at).is_ok(), maximum <= most, "{maximum} of {most}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_trade_explains_the_last_nine_points_of_health() {
+        let (g, _, at) = smith(5);
+        let (own, _) = trade(&g, 0, 0, at);
+        assert!(g.hero.crafted_gear && !g.hero.traded_gear && own.hero.traded_gear);
+        for (g, most) in [(&g, 128), (&own, 137)] {
+            for extra in [128, 129, 137, 138] {
+                let mut g = g.clone();
+                g.hero.hp = 100 + 5 * g.stats.vitality + extra;
+                assert_eq!(Game::decode(&g.encode(), at).is_ok(), extra <= most, "{extra} of {most}");
+            }
+        }
     }
 
     #[test]

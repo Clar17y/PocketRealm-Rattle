@@ -69,6 +69,7 @@ const answers = {
   },
   stats: async ({pieces}) => (await kit(pieces)).equipment,
   craft: ({recipe, skill, seed}) => forge.roll(recipe, skill, 0, false, seed),
+  upgrade: ({kind, rarity, seed}) => forge.apply({kind, rarity, seed, skill: 1}),
   reroll: ({kind, rarity, seed}) => forge.apply({kind, rarity, seed, reroll: true, skill: 1}),
   async repair({piece, seed}) {
     const [cost, , current, maximum] = await shop.repair(piece.kind, piece.current, piece.maximum, piece.rarity, next(seed), false, 145);

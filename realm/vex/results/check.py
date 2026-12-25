@@ -14,6 +14,8 @@ EXPECTED = {
     "vex_replay": "7a3aba5d2dd363449f5952907dcd37f84088e71c3280b222ab773261797830a5",
     "vex_outfit": "3495256dd995fcb8ad39d5b776142f78381814d0f66201ba29a2c22fbeabaf75",
     "vex_forge": "ac2a4aea19f6e299ac5b9e6e2a9451b8898b7ea4a09b0c580a68fa89fc10f65d",
+    "reward_replay": "c78ccec63e9ad86e4da5d788fd9b2e3c71fb2c4b9023b78845daeaeb661049ac",
+    "bossfight_replay": "43e419498472dfe15101ccf622b7beeef035336288bcf78ca46b7edbba17bd85",
     "vex_restart": "ada4f173535b01340a231d25e1f9b34bed738f91a209fa7b5889157a8aa13e52",
     "arrival_compare": "a4a75c421edf947c31fdb3e3df27d455d1a704f55a6f86083c4aea9a51b9674a",
 }
@@ -25,7 +27,7 @@ def evidence(name, data):
 
 
 def coverage_table():
-    rules, worn, forge, play, start = (read(name, HERE) for name in EXPECTED)
+    rules, worn, forge, health, rounds, play, start = (read(name, HERE) for name in EXPECTED)
     kinds, effects, pieces, attempts = rules["counts"], rules["effects"], worn["counts"], forge["counts"]
     return [
         "| Recorded check | Coverage |",
@@ -41,6 +43,10 @@ def coverage_table():
         f"{pieces['shields']} shields and {pieces['broken']} broken pieces |",
         f"| [Forge](vex_forge.json) | {attempts['upgrade']} upgrades, {attempts['reroll']} rerolls and "
         f"{attempts['refused']} refusals with both shields |",
+        f"| [Health and recovery](reward_replay.json) | {health['verbs']['LIFE']:,} states of a character, with up to 137 "
+        "health from equipment |",
+        f"| [Boss rounds](bossfight_replay.json) | {rounds['rows']} rounds with {rounds['members']:,} turns of members, "
+        "who have up to 1,037 health |",
         f"| [Private games](vex_restart.json) | {play['trades']} trades, {sum(play['refused'].values())} refusals for "
         f"{len(play['refused'])} reasons, {play['fights']} hunts, {play['starts']} starts and {play['pages']} pages |",
         f"| [Earned trophies](vex_restart.json) | One boss that fell after {play['rounds']} rounds and left "

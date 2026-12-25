@@ -22,6 +22,7 @@ pub fn update(g: &mut Game) -> Outcome<()> {
     g.hero.expanded_gear = g.rack.next > 1 || g.forge.changed != 0;
     g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any()
         || g.trades.any();
+    g.hero.traded_gear = g.trades.any();
     g.hero.health_bonus = if g.hero.expanded_gear {
         bonuses(g)?.health
     } else { kit::stats(gear::mask(g)).health };

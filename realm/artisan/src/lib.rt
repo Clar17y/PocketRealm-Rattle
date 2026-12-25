@@ -118,7 +118,11 @@ fn fifo(row: Stack, quantity: u32) -> Stack
 
 /// Material demand can exceed the limit on the number of crafts.
 #[total]
-pub fn consume(row: Stack, quantity: u32) -> Result<Stack, &'static str> {
+pub fn consume(row: Stack, quantity: u32) -> Result<Stack, &'static str>
+    ensures paid {
+        (left : _) → result ≡ Ok left → left.carried + left.stored + quantity ≡ row.carried + row.stored
+    }
+{
     if quantity == 0 { return Err("INVALID_QUANTITY"); }
     if row.carried > MAX_STOCK || row.stored > MAX_STOCK || row.older > row.carried
         || (row.stored == 0 && row.older != 0)

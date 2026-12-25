@@ -354,10 +354,10 @@ const negHeal = record({boss: ALPHA, hp: 500, cap: 500, round: 3, members: [
   member(bare, starter, mid, slots(3), {hp: 300}),
   member(staff, starter, mid, slots(36), {hp: 400, mana: 100}),
   member(staff, starter, mid, slots(45), {hp: 350, mana: 100}),
-  member(bare, starter, mid, slots(3), {hp: 1028}),
+  member(bare, starter, mid, slots(3), {hp: 1037}),
 ]});
 assert.deepEqual(negHeal.members.map(m => m.healing), [-175, 0, -275, -225, 0]);
-assert.deepEqual(negHeal.members.map(m => m.hp), [500, 125, 125, 125, 1028]);
+assert.deepEqual(negHeal.members.map(m => m.hp), [500, 125, 125, 125, 1037]);
 assert.deepEqual(negHeal.members.map(m => m.threat), [-87.5, 0, -137.5, -112.5, 0]);
 
 // 8. Stacked Rally + Fortify + Enhanced Fortitude against physical AoE and Arcane Storm.

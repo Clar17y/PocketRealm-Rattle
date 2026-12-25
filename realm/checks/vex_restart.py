@@ -523,6 +523,31 @@ def spirits(app, source, report):
         return t.files()
 
 
+def gambled(app, source, report):
+    """Two shields go into one upgrade, and the draw loses both. The next purchase is like the first."""
+    members = [Member(NAMES[0], zone=0, gold=2250, wins=(3, 0), stock=((12, 0, 0), (0, 0, 0))), *map(Member, NAMES[1:])]
+    smith = members[0]
+    t = Table(app, source, members, {GROUP: party.world(names=NAMES), SHARED: shared(members, (800, 0, 0))}, report)
+    with root(t.files()) as t.save:
+        with t.at(NOW):
+            pair = [t.trade(0, 0) for _ in range(2)]
+        draws = (source.ask("upgrade", kind=WAYFARER, rarity=1, seed=seed) | dict(seed=seed) for seed in count(1))
+        draw = next(d for d in draws if d["status"] == 3)
+        # The game has written everything but this seed.
+        smith.base[WORDS["seed"]] = draw["seed"]
+        t.path(0).write_bytes(smith.encode())
+        with t.at(NOW + MINUTE):
+            smith.pieces = [p for p in smith.pieces if p not in pair]
+            for row in smith.shields:
+                row[5:] = smith.rev + 1, t.now
+            t.errand(0, "/play/forge-upgrade", ("PR5",), item=pair[0].id, sacrifice=pair[1].id)
+            require(smith.base[WORDS["seed"]] == draw["next"], "the draw of the original")
+            report["lost_pairs"] += 1
+            t.look(0)
+            t.trade(0, 0)
+        return t.files()
+
+
 def crowded(t, i):
     """A new shield needs room, which the list does not say in the original. Then it needs training."""
     m = t.members[i]
@@ -719,8 +744,9 @@ def damaged(rich, shield):
     yield file(PR28=log)
     yield edit("PR18", stock.index(TROPHIES[0]) + 1, 60)
     yield edit("PR18", stock.index(TROPHIES[1]) + 2, 60)
-    # A maximum above what Vex can give this shield.
-    yield edit("PR12", pieces.index(shield) + 2, 169)
+    # Its cheaper tempering came before the upgrade, so it has no more than a new shield. Nothing gives more than 168.
+    for maximum in (141, 168, 169):
+        yield edit("PR12", pieces.index(shield) + 2, maximum)
 
 
 def evening(app, source, report):
@@ -829,7 +855,7 @@ def run(app, game):
     report = Counter()
     report["refused"] = Counter()
     digest = sha256()
-    for story in (alone, counter, spirits, evening):
+    for story in (alone, counter, spirits, gambled, evening):
         for name, raw in sorted(story(app, source, report).items()):
             digest.update(name.encode() + pack("<I", len(raw)) + raw)
     return dict(report, revision=PIN, source_sha256=source.source, saves_sha256=digest.hexdigest(), http=True)
