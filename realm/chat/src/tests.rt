@@ -1,0 +1,339 @@
+#![dialect(Rust)]
+
+use super::*;
+
+const T: u64 = 946_684_800_000;
+const LAST: u64 = 4_102_444_799_999;
+const DAYS: u64 = 172_800_000;
+
+fn say(room: &mut Room, actor: u32, channel: u32, scope: u32, at: u64, text: &str) -> Result<bool, &'static str> {
+    let rev = match room.members.get((actor.max(1) - 1) as usize) {
+        Some(m) => m.sent,
+        None => 0,
+    };
+    let zone = if channel == ZONE { scope } else { 1 };
+    let guild = if channel == GUILD { scope } else { 0 };
+    room.send(actor, rev, channel, scope, zone, guild, at, String::from(text))
+}
+
+fn refuse(room: &mut Room, result: Result<bool, &'static str>, before: &Room, code: &'static str) {
+    assert_eq!(result, Err(code));
+    assert_eq!(*room, *before);
+}
+
+#[test]
+fn access_follows_zone_and_guild() {
+    assert!(access(WORLD, 0, 5, 0) && access(CASINO, 0, 5, 0));
+    assert!(!access(WORLD, 1, 1, 1) && !access(CASINO, 3, 3, 3));
+    assert!(access(ZONE, 5, 5, 0) && !access(ZONE, 4, 5, 0) && !access(ZONE, 0, 0, 0));
+    assert!(access(GUILD, 7, 1, 7) && !access(GUILD, 7, 7, 0) && !access(GUILD, 0, 1, 0));
+    assert!(!access(4, 0, 0, 0) && !access(u32::MAX, 0, 0, 0));
+}
+
+#[test]
+fn waits_end_strictly_after_their_length() {
+    assert_eq!((limit(WORLD), limit(ZONE), limit(GUILD), limit(CASINO)), (2000, 1000, 1000, 1000));
+    assert!(free(0, 2000, T));
+    assert!(!free(T, 2000, T) && !free(T, 2000, T + 2000) && free(T, 2000, T + 2001));
+    assert!(!free(T, 1000, T + 1000) && free(T, 1000, T + 1001));
+    assert!(tell(0, T, T) && tell(1, 0, T));
+    assert!(!tell(1, T, T + 60_000) && tell(1, T, T + 60_001));
+    assert!(!expired(T, T + DAYS) && expired(T, T + DAYS + 1));
+}
+
+#[test]
+fn the_first_failing_check_decides() {
+    assert_eq!((form(3, 3, false), form(2, 3, true), form(2, 3, false), form(1, 3, true)), (0, 1, 2, 2));
+    assert_eq!((form(4, 3, true), form(u32::MAX, 0, true), form(0, u32::MAX, true)), (2, 2, 2));
+    assert_eq!(verdict(2, false, 0, false), 2);
+    assert_eq!(verdict(1, false, 0, false), 1);
+    assert_eq!(verdict(0, false, 0, false), 3);
+    assert_eq!(verdict(0, true, 0, false), 4);
+    assert_eq!(verdict(0, true, 201, false), 5);
+    assert_eq!(verdict(0, true, 200, false), 6);
+    assert_eq!((verdict(0, true, 200, true), verdict(0, true, 1, true)), (0, 0));
+}
+
+#[test]
+fn filters_and_retention() {
+    for filter in 0..6 {
+        assert_eq!(shown(filter, PLAYER, false), filter == 0 || filter == 1 || filter == 4);
+        assert_eq!(shown(filter, SYSTEM, true), filter == 0 || filter == 2 || filter == 4);
+        assert_eq!(shown(filter, ACTIVITY, false), filter == 0 || filter == 3);
+        assert!(!shown(filter, ACTIVITY, true));
+    }
+    assert!(keep(PLAYER, 49, true) && !keep(PLAYER, 50, false));
+    assert!(keep(ACTIVITY, 49, false) && !keep(ACTIVITY, 0, true) && !keep(ACTIVITY, 50, false));
+    assert!(unread(ZONE, ACTIVITY, 2, 1) && !unread(WORLD, ACTIVITY, 2, 1));
+    assert!(unread(WORLD, SYSTEM, 2, 1) && !unread(WORLD, PLAYER, 1, 1));
+    assert_eq!((badge(0), badge(99), badge(100), badge(u32::MAX)), (0, 99, 100, 100));
+}
+
+#[test]
+fn the_first_drop_of_the_highest_rarity_is_named() {
+    assert_eq!(pick(&[]), 0);
+    assert_eq!(pick(&[0, 1, 2, 6, 9]), 0);
+    assert_eq!(pick(&[2, 3, 3]), 2);
+    assert_eq!(pick(&[3, 5, 4, 5]), 2);
+    assert_eq!(pick(&[4, 0, 6, 3]), 1);
+    assert!(notable(3) && notable(5) && !notable(2) && !notable(6) && !notable(0));
+}
+
+#[test]
+fn presence_counts_each_signed_in_member_once() {
+    let online = [true, false, true, true];
+    let zones = [1, 1, 2, 1];
+    assert_eq!(crowd(&online, &zones, WORLD, 0), 3);
+    assert_eq!((crowd(&online, &zones, ZONE, 1), crowd(&online, &zones, ZONE, 2), crowd(&online, &zones, ZONE, 3)), (2, 1, 0));
+    assert_eq!((crowd(&online, &zones, GUILD, 1), crowd(&online, &zones, CASINO, 0)), (0, 0));
+}
+
+#[test]
+fn a_message_is_stored_once() {
+    let mut room = Room::new(3, T);
+    assert!(room.valid(3, T, T));
+    assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, T, String::from("hello")), Ok(true));
+    assert!(room.valid(3, T, T));
+    assert_eq!((room.revision, room.messages.len(), room.members[0].sent, room.members[0].last), (1, 1, 1, 1));
+    let before = room.clone();
+    // The same form again, at once and much later.
+    assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, T, String::from("hello")), Ok(false));
+    assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, T + 5000, String::from("hello")), Ok(false));
+    assert_eq!(room, before);
+    let r = room.send(1, 0, WORLD, 0, 1, 0, T + 5000, String::from("other"));
+    refuse(&mut room, r, &before, "STALE_FORM");
+    let r = room.send(1, 0, ZONE, 1, 1, 0, T + 5000, String::from("hello"));
+    refuse(&mut room, r, &before, "STALE_FORM");
+    let r = room.send(1, 2, WORLD, 0, 1, 0, T + 5000, String::from("hello"));
+    refuse(&mut room, r, &before, "STALE_FORM");
+    // The new form may say the same again.
+    assert_eq!(room.send(1, 1, WORLD, 0, 1, 0, T + 2001, String::from("hello")), Ok(true));
+    assert_eq!((room.revision, room.messages.len(), room.members[0].sent), (2, 2, 2));
+    assert!(room.valid(3, T, T + 2001));
+}
+
+#[test]
+fn refusals_in_order_change_nothing() {
+    let mut room = Room::new(2, T);
+    assert_eq!(say(&mut room, 1, WORLD, 0, T, "a"), Ok(true));
+    let before = room.clone();
+    let long = "x".repeat(201);
+    let r = room.send(1, 0, ZONE, 2, 1, 0, T, String::new());
+    refuse(&mut room, r, &before, "STALE_FORM");
+    let r = room.send(1, 1, ZONE, 2, 1, 0, T, String::new());
+    refuse(&mut room, r, &before, "NOT_IN_CHANNEL");
+    let r = room.send(1, 1, GUILD, 4, 4, 0, T, String::new());
+    refuse(&mut room, r, &before, "NOT_IN_CHANNEL");
+    let r = room.send(1, 1, WORLD, 0, 1, 0, T, String::new());
+    refuse(&mut room, r, &before, "EMPTY_MESSAGE");
+    let r = room.send(1, 1, WORLD, 0, 1, 0, T, long.clone());
+    refuse(&mut room, r, &before, "MESSAGE_TOO_LONG");
+    let r = room.send(1, 1, WORLD, 0, 1, 0, T + 2000, String::from("b"));
+    refuse(&mut room, r, &before, "RATE_LIMITED");
+    for actor in [0, 3, u32::MAX] {
+        let r = room.send(actor, 0, WORLD, 0, 1, 0, T + 9000, String::from("b"));
+        refuse(&mut room, r, &before, "NOT_FOUND");
+    }
+    let r = room.send(1, 1, WORLD, 0, 1, 0, T + 9000, String::from("a\u{7}b"));
+    refuse(&mut room, r, &before, "INVALID_STATE");
+    let r = room.send(1, 1, ZONE, 12, 12, 0, T + 9000, String::from("b"));
+    refuse(&mut room, r, &before, "INVALID_STATE");
+    let r = room.send(2, 0, WORLD, 0, 1, 0, T - 1, String::from("b"));
+    refuse(&mut room, r, &before, "CLOCK_RANGE");
+    let r = room.send(2, 0, WORLD, 0, 1, 0, LAST + 1, String::from("b"));
+    refuse(&mut room, r, &before, "CLOCK_RANGE");
+    // Each kind waits alone, and so does each member.
+    assert_eq!(say(&mut room, 1, ZONE, 1, T, "z"), Ok(true));
+    assert_eq!(say(&mut room, 2, WORLD, 0, T, "w"), Ok(true));
+    assert_eq!(say(&mut room, 1, ZONE, 2, T + 1000, "z"), Err("RATE_LIMITED"));
+    assert_eq!(say(&mut room, 1, ZONE, 2, T + 1001, "z"), Ok(true));
+    assert_eq!(say(&mut room, 1, CASINO, 0, T + 1001, "c"), Ok(true));
+    assert_eq!(say(&mut room, 1, GUILD, 9, T + 1001, "g"), Ok(true));
+    assert_eq!(say(&mut room, 1, WORLD, 0, T + 2001, "w"), Ok(true));
+    assert!(room.valid(2, T, T + 2001));
+    assert_eq!(room.revision, 7);
+}
+
+#[test]
+fn text_is_measured_in_utf16_units() {
+    assert_eq!((units(""), units("a"), units("é"), units("界"), units("📬")), (0, 1, 1, 1, 2));
+    assert!(clean("a\tb\r\nc") && clean(" a ") && !clean(""));
+    for bad in ["\u{0}", "a\u{8}", "\u{b}", "\u{c}", "\u{e}", "\u{1f}", "\u{7f}", "\u{80}", "\u{9f}"] {
+        assert!(!clean(bad));
+    }
+    assert!(clean("\u{a0}") && clean("\u{7e}") && clean("\u{20}"));
+    assert!(clean(&"界".repeat(200)) && !clean(&"界".repeat(201)));
+    assert!(clean(&"📬".repeat(100)) && !clean(&"📬".repeat(100).replace("📬📬", "📬a📬")));
+    let mut room = Room::new(2, T);
+    assert_eq!(say(&mut room, 1, WORLD, 0, T, &"📬".repeat(100)), Ok(true));
+    assert_eq!(say(&mut room, 2, WORLD, 0, T, &("a".to_string() + &"📬".repeat(100))), Err("MESSAGE_TOO_LONG"));
+}
+
+#[test]
+fn history_holds_fifty_and_drops_what_no_filter_returns() {
+    let mut room = Room::new(2, T);
+    let mut at = T;
+    for i in 0..60u32 {
+        at += 2001;
+        assert_eq!(say(&mut room, 1, WORLD, 0, at, "p"), Ok(true));
+        if i < 55 { assert_eq!(room.notice(WORLD, 0, at, String::from("s")), Ok(2 * i + 2)); }
+    }
+    assert!(room.valid(2, T, at));
+    assert_eq!(room.revision, 115);
+    assert_eq!(room.messages.len(), 100);
+    assert_eq!(room.history(WORLD, 0, 1, at).len(), 50);
+    assert_eq!(room.history(WORLD, 0, 2, at).len(), 50);
+    assert_eq!(room.history(WORLD, 0, 3, at).len(), 0);
+    let all = room.history(WORLD, 0, 0, at);
+    assert_eq!((all.len(), all[0], all[49]), (50, 66, 115));
+    assert_eq!(room.history(WORLD, 0, 4, at), all);
+    assert_eq!(room.history(ZONE, 1, 0, at).len(), 0);
+    assert_eq!(room.history(WORLD, 0, 5, at).len(), 0);
+    // The oldest player message is the eleventh, the oldest notice the sixth.
+    assert_eq!(room.history(WORLD, 0, 1, at)[0], 21);
+    assert_eq!(room.history(WORLD, 0, 2, at)[0], 12);
+    assert_eq!((room.unread(WORLD, 0, 0), room.unread(WORLD, 0, 105), room.unread(WORLD, 0, 115)), (100, 10, 0));
+    // Other channels are untouched by a full one.
+    assert_eq!(say(&mut room, 2, ZONE, 3, at, "z"), Ok(true));
+    assert_eq!((room.messages.len(), room.unread(ZONE, 3, 115), room.unread(ZONE, 2, 0)), (101, 1, 0));
+}
+
+#[test]
+fn activity_waits_expires_and_stays_out_of_unread_world() {
+    let mut room = Room::new(2, T);
+    assert_eq!(room.activity(1, 0, ZONE, 2, T, String::from("found")), Ok(true));
+    let before = room.clone();
+    assert_eq!(room.activity(1, 0, ZONE, 2, T + 60_000, String::from("found")), Ok(false));
+    assert_eq!(room, before);
+    assert_eq!(room.activity(1, 1, ZONE, 2, T + 60_000, String::from("crafted")), Ok(true));
+    assert_eq!(room.activity(2, 0, ZONE, 2, T + 60_000, String::from("found")), Ok(true));
+    assert_eq!(room.activity(1, 0, ZONE, 2, T + 60_001, String::from("found")), Ok(true));
+    // A boss defeat has no actor and no wait.
+    assert_eq!(room.activity(0, 4, WORLD, 0, T + 60_001, String::from("boss")), Ok(true));
+    assert_eq!(room.activity(0, 4, ZONE, 2, T + 60_001, String::from("boss")), Ok(true));
+    assert_eq!(room.activity(0, 4, WORLD, 0, T + 60_001, String::from("boss")), Ok(true));
+    assert_eq!(room.activity(1, 4, WORLD, 0, T + 60_001, String::from("x")), Err("INVALID_STATE"));
+    assert_eq!(room.activity(3, 0, WORLD, 0, T + 60_001, String::from("x")), Err("NOT_FOUND"));
+    assert!(room.valid(2, T, T + 60_001));
+    assert_eq!((room.unread(WORLD, 0, 0), room.unread(ZONE, 2, 0)), (0, 5));
+    assert_eq!(room.shelf(T + 60_001), vec![5, 7]);
+    assert_eq!(room.history(ZONE, 2, 0, T + DAYS).len(), 5);
+    assert_eq!(room.history(ZONE, 2, 0, T + DAYS + 1).len(), 4);
+    assert_eq!(room.history(ZONE, 2, 3, T + DAYS + 60_001).len(), 2);
+    assert_eq!(room.history(ZONE, 2, 3, T + DAYS + 60_002).len(), 0);
+    assert_eq!(room.shelf(T + DAYS + 60_002).len(), 0);
+    // The next change drops what has expired, here everything but itself.
+    assert_eq!(room.notice(CASINO, 0, T + DAYS + 60_002, String::from("n")), Ok(8));
+    assert_eq!(room.messages.len(), 1);
+    assert!(room.valid(2, T, T + DAYS + 60_002));
+}
+
+#[test]
+fn the_shelf_shows_the_newest_three() {
+    let mut room = Room::new(2, T);
+    for i in 0..5 { assert_eq!(room.activity(0, 4, WORLD, 0, T + i, String::from("boss")), Ok(true)); }
+    assert_eq!(room.shelf(T + 4), vec![3, 4, 5]);
+}
+
+#[test]
+fn a_dissolved_guild_leaves_no_messages() {
+    let mut room = Room::new(2, T);
+    assert_eq!(say(&mut room, 1, GUILD, 4, T, "a"), Ok(true));
+    assert_eq!(say(&mut room, 2, GUILD, 5, T, "b"), Ok(true));
+    assert_eq!(room.dissolve(0, T), Err("INVALID_STATE"));
+    assert_eq!(room.dissolve(4, T + 1), Ok(()));
+    assert_eq!((room.revision, room.messages.len(), room.messages[0].scope), (3, 1, 5));
+    assert!(room.valid(2, T, T + 1));
+    // The lost message can no longer vouch for its form.
+    assert_eq!(room.send(1, 0, GUILD, 4, 1, 4, T + 1, String::from("a")), Err("STALE_FORM"));
+}
+
+#[test]
+fn damaged_records_are_refused() {
+    let mut room = Room::new(2, T);
+    assert_eq!(say(&mut room, 1, WORLD, 0, T + 1, "a"), Ok(true));
+    assert_eq!(room.activity(2, 3, ZONE, 1, T + 2, String::from("b")), Ok(true));
+    assert_eq!(room.notice(ZONE, 11, T + 3, String::from("c")), Ok(3));
+    assert!(room.valid(2, T, T + 3));
+    assert!(!room.valid(3, T, T + 3) && !room.valid(2, T + 2, T + 3) && !room.valid(2, T, T + 2));
+    assert!(!Room::new(1, T).valid(1, T, T) && !Room::new(65, T).valid(65, T, T) && Room::new(64, T).valid(64, T, T));
+    let good = room.clone();
+    let mut edits: Vec<Room> = Vec::new();
+    let mut edit = |change: &dyn Fn(&mut Room)| {
+        let mut copy = good.clone();
+        change(&mut copy);
+        edits.push(copy);
+    };
+    edit(&|r| r.revision = 2);
+    edit(&|r| r.updated = T + 2);
+    edit(&|r| r.updated = T + 4);
+    edit(&|r| r.messages[0].id = 0);
+    edit(&|r| r.messages[1].id = 1);
+    edit(&|r| r.messages[2].id = 4);
+    edit(&|r| r.messages[0].at = T + 3);
+    edit(&|r| r.messages[0].at = T - 1);
+    edit(&|r| r.messages[0].kind = 3);
+    edit(&|r| r.messages[0].kind = SYSTEM);
+    edit(&|r| r.messages[0].sender = 0);
+    edit(&|r| r.messages[0].sender = 2);
+    edit(&|r| r.messages[0].sender = 3);
+    edit(&|r| r.messages[1].sender = 2);
+    edit(&|r| r.messages[0].scope = 1);
+    edit(&|r| r.messages[0].channel = 4);
+    edit(&|r| r.messages[2].scope = 12);
+    edit(&|r| r.messages[2].scope = 0);
+    edit(&|r| r.messages[0].text = String::new());
+    edit(&|r| r.messages[0].text = String::from("\u{1}"));
+    edit(&|r| r.messages[0].text = "x".repeat(201));
+    edit(&|r| r.members[0].sent = 0);
+    edit(&|r| r.members[0].sent = 4);
+    edit(&|r| r.members[0].last = 0);
+    edit(&|r| r.members[0].last = 4);
+    edit(&|r| r.members[0].said[0] = 0);
+    edit(&|r| r.members[0].said[0] = T);
+    edit(&|r| r.members[0].said[1] = T + 4);
+    edit(&|r| r.members[1].sent = 1);
+    edit(&|r| r.members[1].last = 1);
+    edit(&|r| r.members[1].said[3] = T + 1);
+    edit(&|r| r.members[1].told[3] = T - 1);
+    edit(&|r| r.members[1].told[0] = T + 4);
+    edit(&|r| r.members.push(r.members[0]));
+    edit(&|r| { r.members.pop(); });
+    edit(&|r| r.messages.swap(0, 1));
+    edit(&|r| { let m = r.messages[2].clone(); r.messages.push(m); });
+    for (i, bad) in edits.iter().enumerate() {
+        assert!(!bad.valid(2, T, T + 3), "{i}");
+    }
+    // An expired activity cannot have survived the last change.
+    let mut late = good.clone();
+    late.updated = T + 2 + DAYS + 1;
+    late.messages.pop();
+    late.revision = 4;
+    assert!(!late.valid(2, T, LAST));
+    // Fifty-one of one kind in one channel cannot either.
+    let mut full = Room::new(2, T);
+    for i in 0..51u32 { assert_eq!(full.notice(WORLD, 0, T, String::from("n")), Ok(i + 1)); }
+    assert_eq!(full.messages.len(), 50);
+    assert!(full.valid(2, T, T));
+    let mut extra = full.messages[0].clone();
+    extra.id = 1;
+    full.messages.insert(0, extra);
+    assert!(!full.valid(2, T, T));
+    // An untouched group has nothing.
+    let mut fresh = Room::new(2, T);
+    fresh.members[0].told[0] = T;
+    assert!(!fresh.valid(2, T, T));
+}
+
+#[test]
+fn the_last_revision_and_moment() {
+    let mut room = Room::new(2, LAST);
+    room.revision = u32::MAX - 1;
+    assert_eq!(room.notice(WORLD, 0, LAST, String::from("n")), Ok(u32::MAX));
+    let before = room.clone();
+    assert_eq!(room.notice(WORLD, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
+    assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
+    assert_eq!(room.dissolve(1, LAST), Err("REVISION_LIMIT"));
+    assert_eq!(room.activity(0, 4, WORLD, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
+    assert_eq!(room, before);
+}

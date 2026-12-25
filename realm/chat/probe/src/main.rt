@@ -1,0 +1,133 @@
+//! Tab-separated commands. Every text travels as hexadecimal UTF-8, with
+//! "-" for an absent one, so that a line can hold any character.
+#![dialect(Rust)]
+
+use chat::Room;
+use std::io::{self, BufRead, BufWriter, Write};
+
+fn number(raw: &str) -> Result<u32, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn time(raw: &str) -> Result<u64, &'static str> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn text(raw: &str) -> Result<String, &'static str> {
+    if raw.len() % 2 != 0 { return Err("INVALID_FORM"); }
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    for pair in raw.as_bytes().chunks(2) {
+        let digits = std::str::from_utf8(pair).map_err(|_| "INVALID_FORM")?;
+        bytes.push(u8::from_str_radix(digits, 16).map_err(|_| "INVALID_FORM")?);
+    }
+    String::from_utf8(bytes).map_err(|_| "INVALID_FORM")
+}
+
+fn optional(raw: &str) -> Result<Option<String>, &'static str> {
+    if raw == "-" { Ok(None) } else { text(raw).map(Some) }
+}
+
+fn hex(value: &str) -> String {
+    value.bytes().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn rows(room: &Room, ids: Vec<u32>) -> String {
+    let mut reply = String::from("OK");
+    for id in ids {
+        if let Some(m) = room.get(id) {
+            reply.push_str(&format!("\t{}:{}:{}:{}:{}", m.id, m.kind, m.sender, m.at, hex(&m.text)));
+        }
+    }
+    reply
+}
+
+fn pair(texts: [String; 2]) -> String {
+    format!("OK\t{}\t{}", hex(&texts[0]), hex(&texts[1]))
+}
+
+fn command(world: &mut Option<Room>, players: &mut u32, created: &mut u64, line: &str) -> Result<String, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    match fields.as_slice() {
+        ["TIDY", raw] => return Ok(format!("OK\t{}", hex(&chatwords::tidy(&text(raw)?)))),
+        ["CUT", raw] => return Ok(format!("OK\t{}", hex(&chatwords::cut(&text(raw)?)))),
+        ["UNITS", raw] => return Ok(format!("OK\t{}", chat::units(&text(raw)?))),
+        ["PICK", list] => {
+            let mut loot = Vec::new();
+            for part in list.split(',').filter(|p| !p.is_empty()) { loot.push(number(part)?); }
+            if loot.len() > 1000 { return Err("INVALID_FORM"); }
+            return Ok(format!("OK\t{}", chat::pick(&loot)));
+        }
+        ["SENTENCE", event, actor, subject, rarity, place] => {
+            let (actor, subject, rarity, place) = (optional(actor)?, optional(subject)?, optional(rarity)?, optional(place)?);
+            let sentence = chatwords::activity(number(event)?, actor.as_deref(), subject.as_deref(),
+                rarity.as_deref(), place.as_deref());
+            return Ok(format!("OK\t{}", hex(&chatwords::cut(&sentence))));
+        }
+        ["APPEARED", boss, zone] => return Ok(pair(chatwords::appeared(&text(boss)?, &text(zone)?))),
+        ["AWAKENED", boss, zone] => return Ok(pair(chatwords::awakened(&text(boss)?, &text(zone)?))),
+        ["WIPED", boss, zone] => return Ok(pair(chatwords::wiped(&text(boss)?, &text(zone)?))),
+        ["ROUND", round, damage, boss, percent] => {
+            let percent: i64 = percent.parse().map_err(|_| "INVALID_FORM")?;
+            return Ok(format!("OK\t{}", hex(&chatwords::round(number(round)?, time(damage)?, &text(boss)?, percent))));
+        }
+        ["ACCESS", kind, scope, zone, guild] => {
+            return Ok(format!("OK\t{}", chat::access(number(kind)?, number(scope)?, number(zone)?, number(guild)?) as u32));
+        }
+        ["START", count, at] => {
+            *players = number(count)?;
+            *created = time(at)?;
+            let room = Room::new(*players, *created);
+            if !room.valid(*players, *created, *created) { return Err("INVALID_STATE"); }
+            *world = Some(room);
+            return Ok(String::from("OK"));
+        }
+        _ => (),
+    }
+    let room = world.as_mut().ok_or("INVALID_STATE")?;
+    match fields.as_slice() {
+        ["SEND", actor, rev, channel, scope, zone, guild, at, raw] => {
+            let stored = room.send(number(actor)?, number(rev)?, number(channel)?, number(scope)?,
+                number(zone)?, number(guild)?, time(at)?, chatwords::tidy(&text(raw)?))?;
+            Ok(format!("OK\t{}\t{}", stored as u32, room.revision))
+        }
+        ["NOTICE", channel, scope, at, raw] => {
+            let id = room.notice(number(channel)?, number(scope)?, time(at)?, chatwords::cut(&text(raw)?))?;
+            Ok(format!("OK\t{}", id))
+        }
+        ["ACTIVITY", actor, event, channel, scope, at, raw] => {
+            let told = room.activity(number(actor)?, number(event)?, number(channel)?, number(scope)?,
+                time(at)?, chatwords::cut(&text(raw)?))?;
+            Ok(format!("OK\t{}\t{}", told as u32, room.revision))
+        }
+        ["DISSOLVE", guild, at] => {
+            room.dissolve(number(guild)?, time(at)?)?;
+            Ok(String::from("OK"))
+        }
+        ["HISTORY", channel, scope, filter, now] => {
+            let ids = room.history(number(channel)?, number(scope)?, number(filter)?, time(now)?);
+            Ok(rows(room, ids))
+        }
+        ["SHELF", now] => Ok(rows(room, room.shelf(time(now)?))),
+        ["UNREAD", channel, scope, mark] => {
+            Ok(format!("OK\t{}", room.unread(number(channel)?, number(scope)?, number(mark)?)))
+        }
+        ["STATE", now] => Ok(format!("OK\t{}\t{}\t{}\t{}", room.revision, room.updated, room.messages.len(),
+            room.valid(*players, *created, time(now)?) as u32)),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let (mut world, mut players, mut created) = (None, 0, 0);
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        match command(&mut world, &mut players, &mut created, line.trim_end_matches('\r')) {
+            Ok(reply) => writeln!(out, "{}", reply)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

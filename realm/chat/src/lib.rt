@@ -1,0 +1,546 @@
+//! Messages oldest first, numbered by the change that stored them. The host
+//! authenticates the member, looks up their zone and guild, cleans the text
+//! and supplies the clock. It publishes the new record as one file.
+
+mod text;
+pub use text::{clean, units};
+
+#[cfg(test)]
+mod tests;
+
+pub const WORLD: u32 = 0;
+pub const ZONE: u32 = 1;
+pub const GUILD: u32 = 2;
+pub const CASINO: u32 = 3;
+
+pub const PLAYER: u32 = 0;
+pub const SYSTEM: u32 = 1;
+pub const ACTIVITY: u32 = 2;
+
+pub const ZONES: u32 = 11;
+pub const HISTORY: u32 = 50;
+pub const SHELF: usize = 3;
+/// World, Casino, every zone and one guild for each of 64 members, with
+/// 50 messages of each of three kinds.
+pub const CAPACITY: usize = 11_550;
+const END: u64 = 4_102_444_800_000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Message {
+    pub id: u32,
+    pub kind: u32,
+    pub channel: u32,
+    pub scope: u32,
+    /// Zero for the game itself.
+    pub sender: u32,
+    pub at: u64,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// Accepted messages, which every send form carries.
+    pub sent: u32,
+    /// The last of them, to recognize its form sent twice.
+    pub last: u32,
+    /// When the last message of each channel kind was accepted.
+    pub said: [u64; 4],
+    /// When the last activity of each event with an actor was told.
+    pub told: [u64; 4],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Room {
+    pub revision: u32,
+    pub updated: u64,
+    pub members: Vec<Member>,
+    pub messages: Vec<Message>,
+}
+
+#[total]
+pub fn access(kind: u32, scope: u32, zone: u32, guild: u32) -> bool
+    ensures exact { result ≡ specs.access kind scope zone guild }
+    ensures local { (kind ≡ 1) × (result ≡ true) → (0 < scope) × (scope ≡ zone) }
+    ensures guilded { (kind ≡ 2) × (result ≡ true) → (0 < scope) × (scope ≡ guild) }
+    ensures common { (result ≡ true) × ((kind ≡ 0) ⊎ (kind ≡ 3)) → scope ≡ 0 }
+    ensures known { result ≡ true → kind < 4 }
+{
+    if kind == 1 { return scope != 0 && scope == zone; }
+    if kind == 2 { return scope != 0 && scope == guild; }
+    kind < 4 && scope == 0
+}
+
+#[total]
+pub fn limit(kind: u32) -> u64
+    ensures exact { result ≡ specs.limit kind }
+    ensures bound { result ≤ 2000 }
+{
+    if kind == 0 { 2000 } else { 1000 }
+}
+
+#[total]
+pub fn free(last: u64, wait: u64, now: u64) -> bool
+    requires bound { (last ≤ 4102444800000) × (wait ≤ 172800000) }
+    ensures exact { result ≡ specs.free last wait now }
+    ensures first { last ≡ 0 → result ≡ true }
+    ensures strict { 0 < last → (result ≡ true ↔ last + wait < now) }
+{
+    last == 0 || last + wait < now
+}
+
+#[total]
+pub fn form(rev: u32, count: u32, same: bool) -> u32
+    ensures exact { result ≡ specs.form rev count same }
+    ensures fresh { result ≡ 0 ↔ rev ≡ count }
+    ensures again { result ≡ 1 → (rev + 1 ≡ count) × (same ≡ true) }
+    ensures range { result ≤ 2 }
+{
+    if rev == count { return 0; }
+    if rev as u64 + 1 == count as u64 && same { 1 } else { 2 }
+}
+
+#[total]
+pub fn verdict(form: u32, open: bool, units: u32, free: bool) -> u32
+    ensures exact { result ≡ specs.verdict form open units free }
+    ensures stored { result ≡ 0 → (form ≡ 0) × (open ≡ true) × (0 < units) × (units ≤ 200) × (free ≡ true) }
+    ensures earlier { 0 < form → result ≡ form }
+    ensures closed { (form ≡ 0) × (open ≡ false) → result ≡ 3 }
+    ensures hurried { result ≡ 6 → (0 < units) × (units ≤ 200) × (free ≡ false) }
+{
+    if form != 0 { return form; }
+    if !open { return 3; }
+    if units == 0 { return 4; }
+    if units > 200 { return 5; }
+    if free { 0 } else { 6 }
+}
+
+#[total]
+fn advance(revision: u32) -> u32
+    ensures exact { result ≡ specs.advance revision }
+    ensures exhausted { result ≡ 0 ↔ revision ≡ 4294967295 }
+    ensures fresh { 0 < result → result ≡ revision + 1 }
+{
+    if revision == u32::MAX { 0 } else { revision + 1 }
+}
+
+#[total]
+fn clock(updated: u64, now: u64) -> bool
+    ensures range { result ≡ true ↔ ((946684800000 ≤ updated) × (updated ≤ now) × (now < 4102444800000)) }
+{
+    updated >= 946_684_800_000 && updated <= now && now < 4_102_444_800_000
+}
+
+#[total]
+pub fn expired(at: u64, now: u64) -> bool
+    requires bound { at ≤ 4102444800000 }
+    ensures exact { result ≡ specs.expired at now }
+    ensures strict { result ≡ true ↔ at + 172800000 < now }
+{
+    at + 172_800_000 < now
+}
+
+#[total]
+pub fn shown(filter: u32, kind: u32, old: bool) -> bool
+    requires known { kind ≤ 2 }
+    ensures exact { result ≡ specs.shown filter kind old }
+    ensures lapsed { (kind ≡ 2) × (old ≡ true) → result ≡ false }
+    ensures all { (filter ≡ 0) × (kind < 2) → result ≡ true }
+    ensures only { (0 < filter) × (filter < 4) × (result ≡ true) → filter ≡ kind + 1 }
+    ensures other { filter ≡ 4 → (result ≡ true ↔ kind < 2) }
+    ensures unknown { 4 < filter → result ≡ false }
+{
+    if kind == 2 { return (filter == 0 || filter == 3) && !old; }
+    if filter == 0 || filter == 4 { return true; }
+    filter != 3 && filter == kind + 1
+}
+
+#[total]
+pub fn keep(kind: u32, newer: u32, old: bool) -> bool
+    ensures exact { result ≡ specs.keep kind newer old }
+    ensures recent { result ≡ true → newer < 50 }
+    ensures lapsed { (kind ≡ 2) × (old ≡ true) → result ≡ false }
+    ensures talk { ((kind < 2) ⊎ (2 < kind)) → (result ≡ true ↔ newer < 50) }
+{
+    if kind == 2 && old { return false; }
+    newer < 50
+}
+
+#[total]
+pub fn unread(channel: u32, kind: u32, id: u32, mark: u32) -> bool
+    ensures exact { result ≡ specs.unread channel kind id mark }
+    ensures later { result ≡ true → mark < id }
+    ensures shelf { (channel ≡ 0) × (kind ≡ 2) → result ≡ false }
+{
+    if channel == 0 && kind == 2 { return false; }
+    mark < id
+}
+
+#[total]
+pub fn badge(count: u32) -> u32
+    ensures exact { result ≡ specs.badge count }
+    ensures capped { result ≤ 100 }
+{
+    if count > 100 { 100 } else { count }
+}
+
+#[total]
+pub fn notable(rarity: u32) -> bool
+    ensures exact { result ≡ specs.notable rarity }
+    ensures rare { result ≡ true ↔ ((3 ≤ rarity) × (rarity ≤ 5)) }
+{
+    rarity >= 3 && rarity <= 5
+}
+
+#[total]
+fn choose(loot: &[u32], best: u32, at: u32, index: u32) -> u32
+    requires room { index + length loot.now ≤ 4294967295 }
+    ensures exact { result ≡ specs.choose loot.now best at index }
+{
+    match loot {
+        [] => at,
+        [rarity, rest @ ..] => {
+            if notable(*rarity) {
+                if best < *rarity { choose(rest, *rarity, index, index + 1) }
+                else { choose(rest, best, at, index + 1) }
+            } else { choose(rest, best, at, index + 1) }
+        }
+    }
+}
+
+/// Which drop an activity names, counted from one. Zero for none. A drop
+/// without a name has rarity zero.
+#[total]
+pub fn pick(loot: &[u32]) -> u32
+    requires size { length loot.now ≤ 1000 }
+    ensures exact { result ≡ specs.pick loot.now }
+{
+    choose(loot, 0, 0, 1)
+}
+
+#[total]
+pub fn tell(actor: u32, last: u64, now: u64) -> bool
+    requires bound { last ≤ 4102444800000 }
+    ensures exact { result ≡ specs.tell actor last now }
+    ensures nobody { actor ≡ 0 → result ≡ true }
+    ensures strict { (0 < actor) × (0 < last) → (result ≡ true ↔ last + 60000 < now) }
+{
+    actor == 0 || free(last, 60_000, now)
+}
+
+#[total]
+pub fn present(online: bool, kind: u32, scope: u32, zone: u32) -> bool
+    ensures exact { result ≡ specs.present online kind scope zone }
+    ensures away { online ≡ false → result ≡ false }
+    ensures here { (kind ≡ 1) × (result ≡ true) → scope ≡ zone }
+{
+    online && (kind == 0 || (kind == 1 && scope == zone))
+}
+
+fn exists(kind: u32, scope: u32) -> bool {
+    if kind == ZONE { return scope >= 1 && scope <= ZONES; }
+    if kind == GUILD { return scope >= 1; }
+    (kind == WORLD || kind == CASINO) && scope == 0
+}
+
+// Only the new message's kind in its channel can have grown past the limit.
+// Activity anywhere may have expired meanwhile. Report whether any row goes.
+fn retire(rows: &mut [Message], kind: u32, channel: u32, scope: u32, now: u64) -> bool {
+    let mut newer = 0u32;
+    let mut retired = false;
+    let n = rows.len();
+    for i in 0..n {
+        let row = &mut rows[n - 1 - i];
+        let mut old = true;
+        if row.at < END { old = expired(row.at, now); }
+        let mine = row.kind == kind && row.channel == channel && row.scope == scope;
+        let rank = if mine { newer } else { 0 };
+        if !keep(row.kind, rank, old) {
+            row.id = 0;
+            retired = true;
+        }
+        if mine { newer = newer.saturating_add(1); }
+    }
+    retired
+}
+
+struct Tally {
+    kind: u32,
+    channel: u32,
+    scope: u32,
+    count: u32,
+}
+
+// How many newer rows of this kind and channel the walk has passed.
+fn passed(seen: &mut Vec<Tally>, row: &Message) -> u32 {
+    for t in seen.iter_mut() {
+        if t.kind == row.kind && t.channel == row.channel && t.scope == row.scope {
+            let before = t.count;
+            t.count = before.saturating_add(1);
+            return before;
+        }
+    }
+    seen.push(Tally { kind:row.kind, channel:row.channel, scope:row.scope, count:1 });
+    0
+}
+
+fn stamp(at: u64, created: u64, updated: u64) -> bool {
+    at == 0 || (at >= created && at <= updated)
+}
+
+impl Member {
+    fn new() -> Self {
+        Self { sent:0, last:0, said:[0; 4], told:[0; 4] }
+    }
+
+    fn valid(&self, created: u64, revision: u32, updated: u64) -> bool {
+        if self.sent > revision || self.last > revision || (self.last == 0) != (self.sent == 0) {
+            return false;
+        }
+        let mut spoken = false;
+        for &at in self.said.iter() {
+            if !stamp(at, created, updated) { return false; }
+            if at != 0 { spoken = true; }
+        }
+        if spoken != (self.sent != 0) { return false; }
+        for &at in self.told.iter() {
+            if !stamp(at, created, updated) { return false; }
+        }
+        true
+    }
+}
+
+impl Room {
+    pub fn new(players: u32, created: u64) -> Self {
+        let mut members = Vec::new();
+        for _ in 0..players.min(64) { members.push(Member::new()); }
+        Self { revision:0, updated:created, members, messages:Vec::new() }
+    }
+
+    fn member(&self, actor: u32) -> Option<Member> {
+        if actor == 0 { return None; }
+        self.members.get((actor - 1) as usize).copied()
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Message> {
+        for row in self.messages.iter() {
+            if row.id == id { return Some(row); }
+        }
+        None
+    }
+
+    fn repeats(&self, actor: u32, last: u32, channel: u32, scope: u32, text: &str) -> bool {
+        if last == 0 { return false; }
+        match self.get(last) {
+            Some(row) => row.sender == actor && row.kind == PLAYER && row.channel == channel
+                && row.scope == scope && row.text.as_str() == text,
+            None => false,
+        }
+    }
+
+    fn append(&mut self, kind: u32, channel: u32, scope: u32, sender: u32, at: u64, text: String) -> Result<u32, &'static str> {
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let id = advance(self.revision);
+        if id == 0 { return Err("REVISION_LIMIT"); }
+        self.messages.push(Message { id, kind, channel, scope, sender, at, text });
+        if retire(self.messages.as_mut_slice(), kind, channel, scope, at) {
+            self.messages.retain(|r| r.id != 0);
+        }
+        self.revision = id;
+        self.updated = at;
+        Ok(id)
+    }
+
+    /// A member's message. `zone` and `guild` are where the member is now,
+    /// `rev` what the form carried. Ok(false) means this form was already
+    /// stored and nothing changed.
+    pub fn send(
+        &mut self, actor: u32, rev: u32, channel: u32, scope: u32, zone: u32, guild: u32,
+        at: u64, text: String,
+    ) -> Result<bool, &'static str> {
+        if actor == 0 { return Err("NOT_FOUND"); }
+        let m = match self.member(actor) {
+            Some(m) => m,
+            None => return Err("NOT_FOUND"),
+        };
+        let same = self.repeats(actor, m.last, channel, scope, text.as_str());
+        let last = match m.said.get(channel as usize) {
+            Some(at) => *at,
+            None => 0,
+        };
+        if last >= END { return Err("INVALID_STATE"); }
+        let open = access(channel, scope, zone, guild);
+        match verdict(form(rev, m.sent, same), open, units(text.as_str()), free(last, limit(channel), at)) {
+            0 => (),
+            1 => return Ok(false),
+            2 => return Err("STALE_FORM"),
+            3 => return Err("NOT_IN_CHANNEL"),
+            4 => return Err("EMPTY_MESSAGE"),
+            5 => return Err("MESSAGE_TOO_LONG"),
+            _ => return Err("RATE_LIMITED"),
+        }
+        if !exists(channel, scope) || !clean(text.as_str()) { return Err("INVALID_STATE"); }
+        if m.sent == u32::MAX { return Err("REVISION_LIMIT"); }
+        let id = self.append(PLAYER, channel, scope, actor, at, text)?;
+        let mut next = Member { sent:m.sent + 1, last:id, said:m.said, told:m.told };
+        if let Some(said) = next.said.get_mut(channel as usize) { *said = at; }
+        if let Some(slot) = self.members.get_mut((actor - 1) as usize) { *slot = next; }
+        Ok(true)
+    }
+
+    /// A system message of another part of the game.
+    pub fn notice(&mut self, channel: u32, scope: u32, at: u64, text: String) -> Result<u32, &'static str> {
+        if !exists(channel, scope) || !clean(text.as_str()) { return Err("INVALID_STATE"); }
+        self.append(SYSTEM, channel, scope, 0, at, text)
+    }
+
+    /// What somebody achieved. `actor` is zero for an event without one.
+    /// Ok(false) means the actor's wait for this event still runs and nothing
+    /// changed.
+    pub fn activity(&mut self, actor: u32, event: u32, channel: u32, scope: u32, at: u64, text: String)
+        -> Result<bool, &'static str> {
+        if !exists(channel, scope) || !clean(text.as_str()) { return Err("INVALID_STATE"); }
+        let mut last = 0u64;
+        if actor != 0 {
+            let m = match self.member(actor) {
+                Some(m) => m,
+                None => return Err("NOT_FOUND"),
+            };
+            last = match m.told.get(event as usize) {
+                Some(told) => *told,
+                None => return Err("INVALID_STATE"),
+            };
+        }
+        if last >= END { return Err("INVALID_STATE"); }
+        if !tell(actor, last, at) { return Ok(false); }
+        self.append(ACTIVITY, channel, scope, 0, at, text)?;
+        if actor != 0 {
+            if let Some(m) = self.members.get_mut((actor - 1) as usize) {
+                if let Some(told) = m.told.get_mut(event as usize) { *told = at; }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Nobody can read the channel of a guild that is gone.
+    pub fn dissolve(&mut self, guild: u32, at: u64) -> Result<(), &'static str> {
+        if guild == 0 { return Err("INVALID_STATE"); }
+        if !clock(self.updated, at) { return Err("CLOCK_RANGE"); }
+        let next = advance(self.revision);
+        if next == 0 { return Err("REVISION_LIMIT"); }
+        self.messages.retain(|r| r.channel != GUILD || r.scope != guild);
+        self.revision = next;
+        self.updated = at;
+        Ok(())
+    }
+
+    /// Up to fifty message numbers of one channel, oldest first.
+    pub fn history(&self, channel: u32, scope: u32, filter: u32, now: u64) -> Vec<u32> {
+        let mut newest = Vec::new();
+        let n = self.messages.len();
+        for i in 0..n {
+            if newest.len() >= HISTORY as usize { break; }
+            if i >= self.messages.len() { break; }
+            let row = &self.messages[n - 1 - i];
+            if row.channel != channel || row.scope != scope || row.kind > 2 || row.at >= END { continue; }
+            if shown(filter, row.kind, expired(row.at, now)) { newest.push(row.id); }
+        }
+        let mut ids = Vec::new();
+        let count = newest.len();
+        for i in 0..count {
+            if let Some(id) = newest.get(count - 1 - i) { ids.push(*id); }
+        }
+        ids
+    }
+
+    /// The newest activity of the world, below its stream.
+    pub fn shelf(&self, now: u64) -> Vec<u32> {
+        let all = self.history(WORLD, 0, 3, now);
+        let skip = all.len().saturating_sub(SHELF);
+        let mut ids = Vec::new();
+        for i in skip..all.len() {
+            if let Some(id) = all.get(i) { ids.push(*id); }
+        }
+        ids
+    }
+
+    /// Messages of one channel after the member's mark, at most 100.
+    pub fn unread(&self, channel: u32, scope: u32, mark: u32) -> u32 {
+        let mut count = 0u32;
+        for row in self.messages.iter() {
+            if row.channel == channel && row.scope == scope && unread(channel, row.kind, row.id, mark) {
+                count = count.saturating_add(1);
+            }
+        }
+        badge(count)
+    }
+
+    pub fn valid(&self, players: u32, created: u64, now: u64) -> bool {
+        if players < 2 || players > 64 || self.members.len() != players as usize
+            || self.messages.len() > CAPACITY {
+            return false;
+        }
+        if !clock(created, self.updated) || !clock(self.updated, now) { return false; }
+        let mut total = 0u64;
+        for m in self.members.iter() {
+            if !m.valid(created, self.revision, self.updated) { return false; }
+            total = total.saturating_add(m.sent as u64);
+        }
+        if total > self.revision as u64 { return false; }
+        if self.revision == 0 {
+            for m in self.members.iter() {
+                for &at in m.told.iter() {
+                    if at != 0 { return false; }
+                }
+            }
+            return self.messages.len() == 0 && self.updated == created;
+        }
+
+        let mut last = 0u32;
+        let mut latest = created;
+        for row in self.messages.iter() {
+            if row.id <= last || row.id > self.revision || row.at < latest || row.at > self.updated {
+                return false;
+            }
+            last = row.id;
+            latest = row.at;
+            if row.kind > 2 || !exists(row.channel, row.scope) || !clean(row.text.as_str()) { return false; }
+            if row.at >= END { return false; }
+            if row.kind == ACTIVITY && expired(row.at, self.updated) { return false; }
+            if row.kind != PLAYER {
+                if row.sender != 0 { return false; }
+                continue;
+            }
+            let m = match self.member(row.sender) {
+                Some(m) => m,
+                None => return false,
+            };
+            let said = match m.said.get(row.channel as usize) {
+                Some(at) => *at,
+                None => return false,
+            };
+            if row.id > m.last || row.at > said { return false; }
+        }
+        if last == self.revision && latest != self.updated { return false; }
+
+        let mut seen = Vec::new();
+        let n = self.messages.len();
+        for i in 0..n {
+            if i >= self.messages.len() { return false; }
+            let row = &self.messages[n - 1 - i];
+            if !keep(row.kind, passed(&mut seen, row), false) { return false; }
+        }
+        true
+    }
+}
+
+/// How many signed-in members a channel's tab shows. `zones` is where each
+/// member is.
+pub fn crowd(online: &[bool], zones: &[u32], kind: u32, scope: u32) -> u32 {
+    let mut count = 0u32;
+    for i in 0..online.len() {
+        if let (Some(here), Some(zone)) = (online.get(i), zones.get(i)) {
+            if present(*here, kind, scope, *zone) { count = count.saturating_add(1); }
+        }
+    }
+    count
+}
