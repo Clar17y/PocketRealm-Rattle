@@ -51,11 +51,11 @@ Any later exploration is ordinary again.
 
 ## Rewards
 
-Completing the guide unlocks the achievement `tutorial_complete`, "The Graduate", with its title. It pays no turns, points or items, in the original either. Skipping unlocks nothing and cannot be undone. Kessa's weapon and the starting buckler, deposits and mouse site keep their own rules.
+Completing the guide unlocks the achievement `tutorial_complete`, "The Graduate", with its title. It pays no turns, points or items, in the original either. An achievement needs [tracking](../badges/CONTRACT.md), and the guide can be completed only once. So the last section tells a character without tracking and offers to start it first. Skipping unlocks nothing and cannot be undone. Kessa's weapon and the starting buckler, deposits and mouse site keep their own rules.
 
 ## Never stuck
 
-Every step can be skipped while the guide is active, also while recovering, without turns or with a full backpack. The guide names what is missing and links to the page that solves it: recovering at camp, returning to Forest Edge, exploring for another site or deposit, gathering more logs.
+Every step can be skipped while the guide is active, also while recovering, without turns or with a full backpack. Only the last step shows no skip, because everybody can finish it. The original covers its skip with the closing dialog there. The server still accepts one, as in the original. The guide names what is missing and links to the page that solves it: recovering at camp, returning to Forest Edge, exploring for another site or deposit, gathering more logs.
 
 The original can get stuck where the browser's event cannot happen again. One example is a player who spent all attribute points before step 5. There the native game looks at the character and offers to continue.
 
@@ -71,13 +71,15 @@ The unnamed first campaign has no guide, as before.
 
 While the guide is active, every page of the character shows the original's banner for the step and a skip. The page of the current location also shows the original's dialog as an ordinary section. The tab that the original highlights gets a visible and spoken mark. The banner links to the page where the step is done. The original opens that page by itself.
 
+Pages that a party shares, such as Friends, Mail, Rankings and the account page, hold no forms of a campaign. Their banner only links to the guide.
+
 On the Explore page, step 6 offers only the fixed 100 turns, without a choice of turns or tier.
 
 ## Hints that appear once
 
 The original explains some features once: the Forge, the town stash, loot overflow, the skill tree, combat templates and the XP rate. Ten more pages use the same component. The [seen mark is kept by the browser](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/common/FeatureTutorial.tsx), not by the player: all characters used in one browser share it and the server never learns it.
 
-Keep that. A hint appears on its page until the player presses "Got it". This stores a mark in a cookie of this browser. No campaign or shared file changes. Reading a page never sets the mark. No hint appears while the guide is active. The XP rate hint can appear on every page. It names the skill with the lowest current rate and needs a rate that is rounded below 100%.
+Keep that. A hint appears when its page is opened, until the player presses "Got it". The answer to a form shows none. This stores a mark in a cookie of this browser. No campaign or shared file changes. Reading a page never sets the mark. No hint appears while the guide is active. The XP rate hint can appear on every page of a campaign, but not on the pages that a party shares. It names the skill with the lowest current rate and needs a rate that is rounded below 100%.
 
 Loot that waits for a choice hides the hints in the original. The hint about loot overflow is part of that choice, so [its own switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/page.tsx#L320-L364) hides it too and no player ever sees it. The native game shows this one hint next to the pending loot in Storage, where the original meant it to be. The others wait until the loot is claimed, discarded or expired.
 
@@ -94,4 +96,4 @@ Usage analytics, the changelog window, animated dialogs and automatic page chang
 * Prove the step rules, the guided cost and refund and the validity of the new record. Deliberate faults must be refused for the stated reason.
 * Play the whole guide over loopback HTTP as a solo character and as a party member, with a restart after each step, a skip, refusals, a stale form, a repeated form and an interrupted save.
 * Open campaigns of earlier releases at every old step. Their bytes stay the same until the player confirms step 6, and exploring stays ordinary.
-* The recorded results of existing drivers do not change.
+* The recorded results of existing drivers do not change. The one exception is the comparison of the [first day](../arrival/CONTRACT.md). It stores hashes of whole pages, and those of a new character now show the guide. Record it again and check that only page hashes differ.
