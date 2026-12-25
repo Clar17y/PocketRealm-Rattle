@@ -26,7 +26,7 @@ Every twelve hours the game picks one of nine wild zones. Three of them have a b
 
 Keep the game running for rounds to start on time. If it was stopped when a round was due, it plays that one round at the next start.
 
-A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too.
+A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one.
 
 ## Backups
 
