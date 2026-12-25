@@ -5,6 +5,7 @@ use crate::boss_log::{self, Effect, Note, Prize};
 use crate::boss_store::{Command, Decision, Fight, Past, Place, Row, Spoils, State};
 use crate::circle::{Circle, member_key};
 use crate::reader::Form;
+use crate::shared_files::{SharedFiles, everyone};
 use crate::state::{Action, BAD_SAVE, Game, Outcome, Receipt, as_u32};
 use crate::{boss_page, characters, discipline, gear, rack, ruins, terminal, world};
 use bossfight::{Boss, Carried, Fighter, Member};
@@ -23,9 +24,7 @@ const MINUTE: u64 = 60_000;
 pub struct Files<'a> {
     pub store: &'a Store,
     pub group: &'a Circle,
-    pub mail: Option<Vec<u8>>,
-    pub events: Option<Vec<u8>>,
-    pub arena: Option<&'a [u8]>,
+    pub shared: &'a mut SharedFiles,
     /// The land in which a member meets a boss.
     pub land: Option<World>,
     pub members: &'a mut Vec<Vec<u8>>,
@@ -238,11 +237,9 @@ pub enum Job {
     Spawn(u32, u32, u32),
 }
 
-/// The shared record in memory and on disk.
+/// The shared record in memory.
 pub struct Ledger {
     pub state: State,
-    // None until the first boss appears.
-    raw: Option<Vec<u8>>,
     // When this process last looked for a new boss and last drew a zone. As in
     // the original, neither is saved.
     looked: u64,
@@ -260,14 +257,18 @@ fn admitted(group: &Circle, state: &State, d: Option<&Decision>) -> Outcome<Vec<
     Ok(bytes)
 }
 
+fn publish(files: &mut Files, bytes: Vec<u8>) -> Outcome<()> {
+    files.shared.publish(files.store, files.group, Shared::Encounters, bytes, &everyone(files.members))
+}
+
 impl Ledger {
-    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
-        let raw = store.read_encounter()?;
-        let (state, decision) = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
+        // There is no file until the first boss appears.
+        let (state, decision) = match shared.get(Shared::Encounters) {
             Some(bytes) => State::decode(group, bytes, now)?,
             None => (State::new(group), None),
         };
-        Ok((Self { state, raw, looked:0, tried:0, held:0, delay:"" }, decision))
+        Ok((Self { state, looked:0, tried:0, held:0, delay:"" }, decision))
     }
 
     /// Check every character against the record, then finish what was
@@ -293,17 +294,8 @@ impl Ledger {
         self.finish(files, s, last)
     }
 
-    /// The record that another shared decision may rely on.
-    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
-
     /// The zone of the open fight, or zero.
     pub fn zone(&self) -> u32 { self.state.open().map_or(0, |f| f.zone) }
-
-    /// Whether nothing else has replaced the record.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_encounter().map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
-    }
 
     pub fn prepare(&self, files: &Files, what: Command, at: u64) -> Outcome<(Decision, Settled)> {
         if at < self.state.updated { return Err("CLOCK_RANGE"); }
@@ -320,7 +312,7 @@ impl Ledger {
         let last = admitted(files.group, &s.next, None)?;
         if !s.changes.is_empty() {
             let first = admitted(files.group, &self.state, Some(d))?;
-            self.publish(files, first)?;
+            publish(files, first)?;
         }
         self.finish(files, s, last)
     }
@@ -332,17 +324,9 @@ impl Ledger {
             characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
             files.members[i] = c.bytes.clone();
         }
-        self.publish(files, last)?;
+        publish(files, last)?;
         self.state = s.next;
         Ok(s.changes)
-    }
-
-    fn publish(&mut self, files: &Files, bytes: Vec<u8>) -> Outcome<()> {
-        characters::published(files.store.commit_party(Shared::Encounters, self.raw.as_deref(), &bytes, &files.group.encode(false),
-            &[(Shared::Mail, files.mail.as_deref()), (Shared::Events, files.events.as_deref()), (Shared::Arena, files.arena)],
-            files.members.as_slice()))?;
-        self.raw = Some(bytes);
-        Ok(())
     }
 
     pub fn page(&self, group: &Circle, actor: u32, g: &Game, path: &str, now: u64) -> Outcome<String> {
@@ -453,6 +437,7 @@ impl Ledger {
 pub mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
+    use crate::shared_files::tests::seen;
     use std::fs;
     use std::os::unix::fs::DirBuilderExt;
 
@@ -465,6 +450,7 @@ pub mod tests {
         pub dir: String,
         pub store: Store,
         pub group: Circle,
+        pub shared: SharedFiles,
         pub members: Vec<Vec<u8>>,
     }
 
@@ -477,12 +463,14 @@ pub mod tests {
             for (i, bytes) in members.iter().enumerate() {
                 assert_eq!(store.commit_character(&member_key(i as u32 + 1), None, bytes), Ok(true));
             }
-            Self { dir, store, group:group.clone(), members:members.to_vec() }
+            Self { shared:seen(&store), dir, store, group:group.clone(), members:members.to_vec() }
         }
 
         pub fn files(&mut self) -> Files<'_> {
-            Files { store:&self.store, group:&self.group, mail:None, events:None, arena:None, land:None, members:&mut self.members }
+            Files { store:&self.store, group:&self.group, shared:&mut self.shared, land:None, members:&mut self.members }
         }
+
+        fn kept(&self) -> Option<Vec<u8>> { self.shared.get(Shared::Encounters).map(|bytes| bytes.to_vec()) }
 
         fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
 
@@ -506,7 +494,8 @@ pub mod tests {
         }
 
         pub fn start(&mut self, now: u64) -> Outcome<Ledger> {
-            let (mut ledger, decision) = Ledger::open(&self.store, &self.group, now)?;
+            self.shared = seen(&self.store);
+            let (mut ledger, decision) = Ledger::open(&self.shared, &self.group, now)?;
             let games: Vec<Game> = (1..=self.members.len() as u32).map(|actor| self.game(actor, now)).collect();
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)
@@ -514,8 +503,8 @@ pub mod tests {
 
         // Every file must hold what the game believes.
         fn check(&self, ledger: &Ledger) {
-            assert_eq!(self.store.read_encounter().unwrap(), ledger.raw);
-            assert_eq!(ledger.raw.as_ref().unwrap(), &ledger.state.encode(&self.group, None));
+            assert_eq!(self.store.read_encounter().unwrap(), Some(ledger.state.encode(&self.group, None)));
+            assert_eq!(self.shared.intact(&self.store, Shared::Encounters), Ok(()));
             for (i, bytes) in self.members.iter().enumerate() {
                 assert_eq!(self.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
             }
@@ -556,7 +545,9 @@ pub mod tests {
             assert_eq!(ledger.state.encode(group, None), s.next.encode(group, None));
             camp.check(&ledger);
             // A second start finds nothing to finish.
-            assert_eq!(camp.start(d.at + 1).unwrap().raw, ledger.raw);
+            let again = camp.start(d.at + 1).unwrap();
+            camp.check(&again);
+            assert_eq!(again.state.encode(group, None), ledger.state.encode(group, None));
             camp.close();
         }
         // An ordinary action after the interruption is not part of the decision.
@@ -593,7 +584,7 @@ pub mod tests {
     fn whole_fight(group: &Circle, members: &[Vec<u8>], mut at: u64, seed: u32) -> bool {
         let mut camp = Camp::new("fight", group, members);
         let mut ledger = camp.start(at).unwrap();
-        assert!(ledger.raw.is_none());
+        assert!(camp.shared.get(Shared::Encounters).is_none());
         ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, seed), at).unwrap();
         let mut stopped = [false; 4];
         let mut paid = [0u32; 3];
@@ -658,9 +649,9 @@ pub mod tests {
             assert_eq!(g.bosses.mark, ledger.state.members[s.actor as usize - 1].mark);
         }
         // Everything still reads the same after a restart, and nobody is paid again.
-        let bytes = ledger.raw.clone();
         let mut again = camp.start(at).unwrap();
-        assert_eq!(again.raw, bytes);
+        camp.check(&again);
+        assert_eq!(again.state.encode(group, None), ledger.state.encode(group, None));
         assert!(again.prepare(&camp.files(), Command::Round, at + DAY).is_err());
         assert!(matches!(again.prepare(&camp.files(), Command::Join(1, false), at), Err("ENCOUNTER_ENDED")));
         assert!(!matches!(again.next_job(at + DAY), Some(Job::Round)));
@@ -764,7 +755,7 @@ pub mod tests {
             let (d, s) = ledger.prepare(&camp.files(), Command::Join(3, true), at).unwrap();
             ledger.commit(&mut camp.files(), &d, s).unwrap();
             assert_eq!(camp.game(3, at).version, u32::MAX);
-            let before = (ledger.raw.clone(), camp.members.clone());
+            let before = (camp.kept(), camp.members.clone());
             let mut now = ledger.state.open().unwrap().deadline();
             assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
             assert_eq!(camp.members, before.1);
@@ -773,7 +764,7 @@ pub mod tests {
             if fell {
                 // The round stays due and is tried again a minute later.
                 for _ in 0..2 {
-                    assert!(ledger.raw == before.0 && ledger.held == now + MINUTE && ledger.delay == "REVISION_LIMIT");
+                    assert!(camp.kept() == before.0 && ledger.held == now + MINUTE && ledger.delay == "REVISION_LIMIT");
                     assert!(ledger.next_job(now + MINUTE - 1).is_none());
                     now += MINUTE;
                     assert_eq!(ledger.next_job(now), Some(Job::Round));
@@ -803,12 +794,12 @@ pub mod tests {
         let due = ledger.state.open().unwrap().deadline();
         let later = due + 10 * MINUTE;
         camp.wound(1, later);
-        let before = (ledger.raw.clone(), camp.members.clone());
+        let before = (camp.kept(), camp.members.clone());
         // The last try is made after the clock went back once more.
         for now in [due + MINUTE, later - 1, due] {
             assert_eq!(ledger.next_job(now), Some(Job::Round));
             assert!(ledger.run(&mut camp.files(), Job::Round, now).unwrap().is_empty());
-            assert!(ledger.raw == before.0 && camp.members == before.1 && ledger.delay == "CLOCK_RANGE");
+            assert!(camp.kept() == before.0 && camp.members == before.1 && ledger.delay == "CLOCK_RANGE");
             let html = ledger.page(&camp.group, 2, &camp.game(2, now), "/bosses", now).unwrap();
             assert!(html.contains("The next round is delayed.") && !html.contains("is full"));
         }
@@ -848,7 +839,7 @@ pub mod tests {
     #[test]
     fn a_new_boss_waits_for_both_clocks() {
         let group = Circle::fixture(&NAMES, 0, Vec::new());
-        let fresh = |state: &State, tried: u64| Ledger { state:state.clone(), raw:None, looked:0, tried, held:0, delay:"" };
+        let fresh = |state: &State, tried: u64| Ledger { state:state.clone(), looked:0, tried, held:0, delay:"" };
         let state = State::new(&group);
         let half = 43_200_000;
         let mut seen = [0u32; 11];

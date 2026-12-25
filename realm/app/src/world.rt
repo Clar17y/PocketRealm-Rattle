@@ -221,15 +221,17 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
 }
 
 /// Give up sites that every opponent has left and spots with nothing to
-/// gather. The original deletes them as soon as somebody looks at them.
+/// gather. The original deletes them as soon as somebody looks at them. A
+/// fight in progress keeps its site.
 pub fn clear(g: &mut Game, now: u64) {
+    let busy = crate::site_fight::current(g, now).map(|o| (o.room.forest(), o.room.id));
     if let Some(w) = &mut g.world {
-        w.sites.retain(|s| !sitegate::world_plan(&s.slots, s.status, s.at, now).is_ok_and(|p| p.live == 0));
+        w.sites.retain(|s| busy == Some((false, s.id)) || !sitegate::world_plan(&s.slots, s.status, s.at, now).is_ok_and(|p| p.live == 0));
         w.spots.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
     }
     if let Some(j) = &mut g.journey {
         let known = j.sites.len();
-        j.sites.retain(|d| !sitegate::plan(&d.site, d.status, d.at, now).is_ok_and(|p| p.live == 0));
+        j.sites.retain(|d| busy == Some((true, d.id)) || !sitegate::plan(&d.site, d.status, d.at, now).is_ok_and(|p| p.live == 0));
         j.nodes.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
         if j.sites.len() < known { crate::site::open_rooms(g); }
     }

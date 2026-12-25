@@ -3,11 +3,12 @@
 //! the previous state and the command. Recovery recalculates the payment.
 use crate::circle::{Circle, member_key};
 use crate::characters::published;
+use crate::shared_files::SharedFiles;
 use crate::post_store::{Draft, Mailbox};
 use crate::reader::{Form, decoded};
 use crate::state::{Action, BAD_SAVE, Game, Outcome};
 use crate::{characters, post_page};
-use localsave::Store;
+use localsave::{Shared, Store};
 
 const FAILED: &str = "SAVE_UNCONFIRMED";
 const CONFLICT: &str = "SAVE_CONFLICT";
@@ -30,7 +31,6 @@ struct Delivery {
     next: Mailbox,
     validated: Game,
     debit: Vec<u8>,
-    final_mail: Vec<u8>,
 }
 
 impl Mailbox {
@@ -65,30 +65,30 @@ impl Mailbox {
         let validated = Game::decode(&debit, d.at).map_err(|_| "INVALID_STATE")?;
         next.check_member(group, d.actor, &validated)?;
         if !next.valid(group, d.at) { return Err("INVALID_STATE"); }
-        let final_mail = next.encode(group, None);
-        Ok(Delivery { next, validated, debit, final_mail })
+        Ok(Delivery { next, validated, debit })
     }
 
     // The pending decision stays on disk on any error here. Never send a
     // receipt or attempt another command against uncertain cached state.
-    fn finish(store: &Store, root: &[u8], raw: &[u8], d: &Draft, delivery: &Delivery) -> Outcome<()> {
+    fn finish(store: &Store, group: &Circle, shared: &mut SharedFiles, d: &Draft, delivery: &Delivery) -> Outcome<()> {
         let key = member_key(d.actor);
         let current = store.read_character(&key).map_err(|_| FAILED)?.ok_or(CONFLICT)?;
         if current == d.before {
             published(store.commit_character(&key, Some(&current), &delivery.debit))?;
         } else if current != delivery.debit { return Err(CONFLICT); }
-        published(store.commit_mail(Some(raw), &delivery.final_mail, root, Some((&key, &delivery.debit))))
+        shared.publish(store, group, Shared::Mail, delivery.next.encode(group, None), &[(d.actor, &delivery.debit)])
     }
 
-    /// Only one kind of shared work can be unfinished. If the caller has some,
-    /// a pending letter is refused.
-    pub fn load(store: &Store, group: &Circle, now: u64, busy: bool) -> Outcome<(Self, Vec<Vec<u8>>)> {
-        let raw = store.read_mail()?;
-        let (value, pending) = match &raw {
-            None => (Self::new(group), None),
-            Some(bytes) => Self::decode(group, bytes, now)?,
-        };
-        if busy && pending.is_some() { return Err(BAD_SAVE); }
+    /// There is no file until somebody sends the first letter.
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<(Self, Option<Draft>)> {
+        match shared.get(Shared::Mail) {
+            Some(bytes) => Self::decode(group, bytes, now),
+            None => Ok((Self::new(group), None)),
+        }
+    }
+
+    /// Every member's campaign, after an interrupted letter was finished.
+    pub fn resume(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, pending: Option<Draft>, now: u64) -> Outcome<Vec<Vec<u8>>> {
         // Check every other member before completing an interrupted send.
         // The sender may already have the new marker and is compared in full.
         let mut admitted = vec![Vec::new(); group.members.len()];
@@ -96,19 +96,19 @@ impl Mailbox {
             let id = i as u32 + 1;
             if pending.as_ref().is_some_and(|d| d.actor == id) { continue; }
             let (g, bytes) = characters::open_as(store, &member_key(id), name, now)?;
-            value.check_member(group, id, &g)?;
+            self.check_member(group, id, &g)?;
             admitted[i] = bytes;
         }
         if let Some(d) = pending {
-            let paid = value.prepare(group, &d).map_err(|_| BAD_SAVE)?;
-            Self::finish(store, &group.encode(false), raw.as_deref().ok_or(BAD_SAVE)?, &d, &paid)?;
+            let paid = self.prepare(group, &d).map_err(|_| BAD_SAVE)?;
+            Self::finish(store, group, shared, &d, &paid)?;
             admitted[d.actor as usize - 1] = paid.debit;
-            return Ok((paid.next, admitted));
+            *self = paid.next;
         }
-        Ok((value, admitted))
+        Ok(admitted)
     }
 
-    pub fn visit(&mut self, store: &Store, group: &Circle, actor: u32, g: &mut Game, raw: Vec<u8>,
+    pub fn visit(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, g: &mut Game, raw: Vec<u8>,
         path: &str, fields: Option<&str>, now: u64) -> Outcome<String> {
         let name = group.name(actor)?;
         let page = |mail: &Mailbox, game: &Game, route: &str, notice: &str| {
@@ -118,8 +118,6 @@ impl Mailbox {
         let Some(request) = fields else { return page(self, g, path, ""); };
         let mut form = Form::new(characters::submitted(Some(name), request)?);
         let rev = form.word("rev=")?;
-        let root = group.encode(false);
-        let key = member_key(actor);
         if path == "/play/mail-send" {
             let target = form.word("to=")?;
             let subject = text(form.value("subject=")?, 100)?;
@@ -134,8 +132,8 @@ impl Mailbox {
             let pending = self.encode(group, Some(&d));
             let checked = Self::decode(group, &pending, now)?;
             if checked.1.is_none() { return Err("INVALID_STATE"); }
-            published(store.commit_mail(self.stable(group).as_deref(), &pending, &root, Some((&key, &d.before))))?;
-            Self::finish(store, &root, &pending, &d, &delivery)?;
+            shared.publish(store, group, Shared::Mail, pending, &[(actor, &d.before)])?;
+            Self::finish(store, group, shared, &d, &delivery)?;
             *self = delivery.next;
             *g = delivery.validated;
             return Ok(html);
@@ -158,8 +156,7 @@ impl Mailbox {
         };
         if next.post.revision != self.post.revision {
             if !next.valid(group, now) { return Err("INVALID_STATE"); }
-            let bytes = next.encode(group, None);
-            published(store.commit_mail(self.stable(group).as_deref(), &bytes, &root, Some((&key, &raw))))?;
+            shared.publish(store, group, Shared::Mail, next.encode(group, None), &[(actor, &raw)])?;
             *self = next;
         }
         Ok(html)

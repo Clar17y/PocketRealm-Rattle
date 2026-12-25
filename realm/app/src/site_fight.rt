@@ -23,9 +23,8 @@ pub fn locked(g: &Game, now: u64) -> bool {
 
 pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
-    // Every activity that the original refuses during a site fight. Two more join this list
-    // with their areas: scouting and attacking in the arena (a friendly spar stays free) and
-    // both kinds of salvage.
+    // Every activity that the original refuses during a site fight. The Arena asks for the same
+    // lock among its own checks. Both kinds of salvage join this list with their area.
     locked(g, now) && match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,

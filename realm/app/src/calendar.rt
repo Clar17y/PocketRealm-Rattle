@@ -6,9 +6,10 @@ use crate::characters;
 use crate::circle::{Circle, member_key};
 use crate::event_log;
 use crate::reader::Reader;
+use crate::shared_files::{SharedFiles, everyone};
 use crate::state::{BAD_SAVE, Game, Outcome};
 use crate::world;
-use localsave::{Shared, Store};
+use localsave::Shared;
 use worldevents::{Event, Facts, NONE, World};
 
 /// A journey that finds an event.
@@ -27,10 +28,8 @@ const QUIET: u64 = 300_000;
 pub struct Calendar {
     /// The land at this moment. None until its events have begun.
     pub land: Option<World>,
-    // The record on disk, and its bytes. It lags behind only by checks that
-    // drew nothing.
+    // The record on disk. It lags behind only by checks that drew nothing.
     saved: Option<World>,
-    raw: Option<Vec<u8>>,
     // When this process started.
     since: u64,
 }
@@ -104,35 +103,22 @@ fn settle(land: &World, group: &Circle, bosses: &Ledger, d: &Decision) -> Outcom
     Ok((after, next.encode()))
 }
 
+fn publish(files: &mut Files, w: &World, d: Option<&Decision>) -> Outcome<()> {
+    let bytes = encode(files.group, w, d);
+    files.shared.publish(files.store, files.group, Shared::Events, bytes, &everyone(files.members))
+}
+
 impl Calendar {
-    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
-        let raw = store.read_shared(Shared::Events)?;
-        let (land, decision) = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
+        let (land, decision) = match shared.get(Shared::Events) {
             Some(bytes) => decode(group, bytes, now).map(|(w, d)| (Some(w), d))?,
             None => (None, None),
         };
-        Ok((Self { land, saved:land, raw, since:now }, decision))
+        Ok((Self { land, saved:land, since:now }, decision))
     }
 
-    /// The record that another shared decision may rely on.
-    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
-
-    /// Whether nothing else has replaced the record.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Events).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
-    }
-
-    fn publish(&mut self, files: &Files, bosses: &Ledger, bytes: Vec<u8>) -> Outcome<()> {
-        characters::published(files.store.commit_party(Shared::Events, self.raw.as_deref(), &bytes, &files.group.encode(false),
-            &[(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, bosses.stable()), (Shared::Arena, files.arena)],
-            files.members.as_slice()))?;
-        self.raw = Some(bytes);
-        Ok(())
-    }
-
-    pub fn keep(&mut self, files: &Files, bosses: &Ledger, w: World) -> Outcome<()> {
-        self.publish(files, bosses, encode(files.group, &w, None))?;
+    pub fn keep(&mut self, files: &mut Files, w: World) -> Outcome<()> {
+        publish(files, &w, None)?;
         self.land = Some(w);
         self.saved = self.land;
         Ok(())
@@ -167,17 +153,17 @@ impl Calendar {
         let land = self.land.ok_or("INVALID_STATE")?;
         let (after, member) = settle(&land, files.group, bosses, &d)?;
         if member != bytes { return Err("INVALID_STATE"); }
-        self.publish(files, bosses, encode(files.group, &land, Some(&d)))?;
-        self.finish(files, bosses, &d, after, member)
+        publish(files, &land, Some(&d))?;
+        self.finish(files, &d, after, member)
     }
 
-    fn finish(&mut self, files: &mut Files, bosses: &Ledger, d: &Decision, after: World, member: Vec<u8>) -> Outcome<()> {
+    fn finish(&mut self, files: &mut Files, d: &Decision, after: World, member: Vec<u8>) -> Outcome<()> {
         let i = d.actor as usize - 1;
         if files.members[i] != member {
             characters::published(files.store.commit_character(&member_key(d.actor), Some(&files.members[i]), &member))?;
             files.members[i] = member;
         }
-        self.keep(files, bosses, after)
+        self.keep(files, after)
     }
 
     /// Finish what was interrupted. The finder's file must be exactly as
@@ -187,7 +173,7 @@ impl Calendar {
         let (after, member) = settle(&land, files.group, bosses, &d)?;
         let now = &files.members[d.actor as usize - 1];
         if *now != d.before && *now != member { return Err("SAVE_CONFLICT"); }
-        self.finish(files, bosses, &d, after, member)
+        self.finish(files, &d, after, member)
     }
 }
 
@@ -197,13 +183,14 @@ pub mod tests {
     use crate::boss_store::Command;
     use crate::bosses::{self, tests::{Camp, hunters}};
     use crate::event_log::{STARTED, tests::land};
+    use crate::shared_files::tests::seen;
     use crate::state::Action;
 
     const MINUTE: u64 = 60_000;
 
     fn start(camp: &mut Camp, now: u64) -> Outcome<(Calendar, Ledger)> {
         let ledger = camp.start(now)?;
-        let (mut calendar, decision) = Calendar::open(&camp.store, &camp.group, now)?;
+        let (mut calendar, decision) = Calendar::open(&camp.shared, &camp.group, now)?;
         if let Some(d) = decision { calendar.resume(&mut camp.files(), &ledger, d)?; }
         Ok((calendar, ledger))
     }
@@ -218,7 +205,7 @@ pub mod tests {
     /// A journey in Deep Forest on which the first hunter finds an event.
     pub fn find(label: &str, group: &Circle, members: &mut [Vec<u8>], w: &World, at: u64) -> (Decision, World, Vec<u8>) {
         let none = Camp::new(label, group, members);
-        let ledger = Ledger::open(&none.store, group, at).unwrap().0;
+        let ledger = Ledger::open(&none.shared, group, at).unwrap().0;
         none.close();
         for seed in 1..2000 {
             let mut g = Game::decode(&members[0], at).unwrap();
@@ -257,7 +244,7 @@ pub mod tests {
         calendar.find(&mut played.files(), &ledger, again, &member).unwrap();
         let last = encode(&group, &after, None);
         assert_eq!((played.store.read_shared(Shared::Events).unwrap(), &played.members), (Some(last.clone()), &done));
-        calendar.intact(&played.store).unwrap();
+        played.shared.intact(&played.store, Shared::Events).unwrap();
         played.close();
 
         // Stopped before and after the finder's file.
@@ -266,7 +253,7 @@ pub mod tests {
             let mut stopped = camp("halt", &group, now, &pending);
             for _ in 0..2 {
                 let (calendar, _) = start(&mut stopped, at + 1).unwrap();
-                assert_eq!((calendar.land, calendar.raw), (Some(after), Some(last.clone())));
+                assert_eq!((calendar.land, stopped.shared.get(Shared::Events)), (Some(after), Some(last.as_slice())));
                 assert_eq!(stopped.members, done);
             }
             stopped.close();
@@ -339,19 +326,21 @@ pub mod tests {
         let next = calendar.advance(facts, at + 31 * MINUTE).unwrap();
         assert!(next.seed != w.seed);
         // The record of a game that stopped at the start gives the same.
-        let (mut again, ledger) = start(&mut camp, at + 31 * MINUTE).unwrap();
+        let (mut again, _) = start(&mut camp, at + 31 * MINUTE).unwrap();
         assert_eq!(again.advance(facts, at + 31 * MINUTE), Some(next));
-        again.keep(&camp.files(), &ledger, next).unwrap();
+        let older = seen(&camp.store);
+        again.keep(&mut camp.files(), next).unwrap();
         assert_eq!(start(&mut camp, at + 31 * MINUTE).unwrap().0.land, Some(next));
         // Two processes never write the same record.
-        assert!(calendar.keep(&camp.files(), &ledger, next).is_err() && calendar.intact(&camp.store).is_err());
+        camp.shared = older;
+        assert!(calendar.keep(&mut camp.files(), next).is_err() && camp.shared.intact(&camp.store, Shared::Events).is_err());
         camp.close();
     }
 
     #[test]
     fn events_begin_once_after_five_minutes() {
         let (group, _, at) = hunters();
-        let mut calendar = Calendar { land:None, saved:None, raw:None, since:at };
+        let mut calendar = Calendar { land:None, saved:None, since:at };
         let facts = Facts { zones:0, boss:0, seen:0 };
         for (now, begins) in [(at - 60 * MINUTE, false), (at, false), (at + QUIET - 1, false), (at + QUIET, true)] {
             assert_eq!(calendar.opening(&group, facts, now).is_some(), begins);
@@ -369,7 +358,7 @@ pub mod tests {
     #[test]
     fn a_boss_search_respects_the_places_of_a_zone() {
         let at = hunters().2;
-        let mut calendar = Calendar { land:None, saved:None, raw:None, since:at };
+        let mut calendar = Calendar { land:None, saved:None, since:at };
         assert!(calendar.hosts(2, at));
         calendar.land = Some(land(&[(6, 0)], 2, at));
         assert!(!calendar.hosts(2, at) && calendar.hosts(4, at));

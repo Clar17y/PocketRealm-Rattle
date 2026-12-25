@@ -68,11 +68,6 @@ impl Mailbox {
         out
     }
 
-    // Absence is canonical for a party that has never sent a letter.
-    pub fn stable(&self, group: &Circle) -> Option<Vec<u8>> {
-        if self.post.revision == 0 { None } else { Some(self.encode(group, None)) }
-    }
-
     pub fn valid(&self, group: &Circle, now: u64) -> bool {
         let n = group.members.len();
         if !self.post.valid(n as u32, group.created, now) { return false; }

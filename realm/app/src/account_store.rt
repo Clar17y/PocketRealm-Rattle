@@ -1,8 +1,8 @@
 //! Password hashes of a private group, in `accounts.save`. Passwords, codes
 //! and sessions never reach this file. Without accounts there is no file.
-use crate::characters::published;
 use crate::circle::Circle;
 use crate::reader::Reader;
+use crate::shared_files::SharedFiles;
 use crate::state::{BAD_SAVE, Outcome};
 use localsave::{Shared, Store};
 use std::fs::File;
@@ -48,7 +48,6 @@ impl Secret {
 
 pub struct Accounts {
     secrets: Vec<Option<Secret>>,
-    raw: Option<Vec<u8>>,
 }
 
 impl Accounts {
@@ -95,13 +94,12 @@ impl Accounts {
         Ok(secrets)
     }
 
-    pub fn open(store: &Store, group: &Circle) -> Outcome<Self> {
-        let raw = store.read_shared(Shared::Accounts)?;
-        let secrets = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle) -> Outcome<Self> {
+        let secrets = match shared.get(Shared::Accounts) {
             Some(bytes) => Self::decode(group, bytes)?,
             None => vec![None; group.members.len()],
         };
-        Ok(Self { secrets, raw })
+        Ok(Self { secrets })
     }
 
     pub fn exists(&self, actor: u32) -> bool { self.secret(actor).is_some() }
@@ -123,14 +121,13 @@ impl Accounts {
     }
 
     /// The password counts only once it is on disk.
-    pub fn set(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
+    pub fn set(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, actor: u32, password: &str) -> Outcome<()> {
         let mut secrets = self.secrets.clone();
         let slot = actor.checked_sub(1).and_then(|i| secrets.get_mut(i as usize)).ok_or("INVALID_STATE")?;
         *slot = Some(Secret::new(password, ROUNDS)?);
         let bytes = Self::encode(group, &secrets);
-        published(store.commit_shared(Shared::Accounts, self.raw.as_deref(), &bytes, &group.encode(false), &[], &[]))?;
+        shared.publish(store, group, Shared::Accounts, bytes, &[])?;
         self.secrets = secrets;
-        self.raw = Some(bytes);
         Ok(())
     }
 }
@@ -153,7 +150,7 @@ mod tests {
         assert!(!one.matches("correct hors") && !one.matches("correct horsE") && !one.matches(""));
         assert!(one.salt != two.salt && one.hash != two.hash);
         assert!(!one.matches(&"a".repeat(301)) && Secret::new(&"a".repeat(301), 2).is_err());
-        let accounts = Accounts { secrets:vec![Some(one), None], raw:None };
+        let accounts = Accounts { secrets:vec![Some(one), None] };
         assert!(accounts.matches(Some(1), "correct horse"));
         assert!(accounts.exists(1) && !accounts.exists(2) && !accounts.exists(0) && !accounts.exists(3));
     }
