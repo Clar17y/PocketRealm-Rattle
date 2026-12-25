@@ -7,13 +7,15 @@ use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
 use crate::calendar::{self, Calendar};
 use crate::casino_store::{self, Hall};
-use crate::circle::{Circle, member_key};
+use crate::circle::{Circle, Seat, member_key};
 use crate::post_store::Mailbox;
-use crate::rankings::Summary;
+use crate::rankings::{self, Summary};
 use crate::reader::Form;
 use crate::realms::{Crowd, Realms};
+use crate::season_store::{NOTHING, Scores};
 use crate::session::Caller;
 use crate::sign_in::{Answer, Desk};
+use crate::season_log::Step;
 use crate::state::Outcome;
 use localhttp::{receive_party, redirect_party, reply, reply_party};
 use localsave::{Shared, Store};
@@ -52,9 +54,9 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, bos
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a><a href="{}settings">Settings</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}seasons">Seasons</a><a href="{}bosses">Bosses{}</a><a href="{}settings">Settings</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, boss, prefix, prefix, name, name);
+        prefix, prefix, badge, prefix, prefix, prefix, boss, prefix, prefix, name, name);
     let switch = format!(r#"<a href="{}settings">Settings</a><a href="/characters">Characters</a>"#, prefix);
     let html = &html.replace(settings::TITLE, &format!("{}{}", settings::TITLE, account_page::tabs(&prefix, false)));
     let mut out = if html.contains(&switch) {
@@ -266,7 +268,30 @@ impl Party {
         // A send can be between its mailbox decision and member
         // debit. Never mix that state with cached scores and unread counts.
         characters::unchanged(save, Shared::Mail, self.mailbox.stable(&self.group).as_deref())?;
-        crate::rankings::intact(save, &self.group, &self.admitted)
+        rankings::intact(save, &self.group, &self.admitted)
+    }
+
+    /// What everybody has dealt to bosses here.
+    pub fn damage(&self) -> Vec<u64> { self.bosses.state.members.iter().map(|m| m.damage).collect() }
+
+    /// One number for each member and category: a score, or what a week counts.
+    pub fn scores(&self, by: fn(&Summary, usize, u64) -> Option<u64>) -> Vec<Scores> {
+        self.standings.iter().zip(self.damage()).enumerate().map(|(i, (player, damage))| {
+            if !self.group.present(i as u32 + 1) { return NOTHING; }
+            rankings::BOARDS.map(|board| board.and_then(|metric| by(player, metric, damage)))
+        }).collect()
+    }
+
+    /// A member has joined this season. Its unused place becomes a character.
+    pub fn seat(&mut self, save: &Store, actor: u32, seat: Seat, time: u64) -> Outcome<()> {
+        let slot = actor as usize - 1;
+        self.group.seats[slot] = Some(seat);
+        self.group.settle_seat(save, actor, time)?;
+        let (g, raw) = characters::open_as(save, &member_key(actor), self.group.name(actor)?, time)?;
+        self.group.check_member(actor, &g)?;
+        self.admitted[slot] = raw;
+        self.standings[slot] = Summary::from_game(&g);
+        Ok(())
     }
 
     /// The land as its characters see it. A season that has ended has no events.
@@ -282,6 +307,26 @@ impl Party {
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.land(), self.bosses.zone());
         Ok((g, raw))
+    }
+
+    /// What a season brings to one character, in one write of its own file.
+    pub fn bring(&mut self, save: &Store, actor: u32, step: Step, time: u64) -> Outcome<()> {
+        let (g, raw) = self.character(save, actor, time)?;
+        let (next, _) = g.change(g.version, state::Action::Season(step), time)?;
+        let bytes = next.encode();
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        // Never publish a file that the next start would refuse.
+        state::Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
+        characters::published(save.commit_character(&member_key(actor), Some(raw.as_slice()), &bytes))?;
+        self.adopt(actor, &next);
+        Ok(())
+    }
+
+    /// The achievements among these that a character does not have yet.
+    pub fn gift(&mut self, save: &Store, actor: u32, mut ids: Vec<u32>, time: u64) -> Outcome<()> {
+        let (g, _) = self.character(save, actor, time)?;
+        if let Some(r) = &g.badges { ids.retain(|id| r.book.at.get(*id as usize) == Some(&0)); }
+        if ids.is_empty() { Ok(()) } else { self.bring(save, actor, Step::Gifts(ids), time) }
     }
 
     fn adopt(&mut self, actor: u32, g: &state::Game) {
@@ -520,6 +565,21 @@ impl Realms {
 }
 
 #[cfg(test)]
+impl Party {
+    /// The permanent realm of a group alone.
+    pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
+        let mut party = Self::open(store, Circle::open(store, directory, names, now)?, now, Pace::Live)?;
+        party.jobs(store, now)?;
+        Ok(party)
+    }
+
+    fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>, time: u64) -> Outcome<String> {
+        self.jobs(save, time)?;
+        self.visit(save, actor, path, fields, time)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::account_store::tests::enrolled;
@@ -547,10 +607,10 @@ mod tests {
     }
 
     // The first member signs in over a real connection. Also return the reply.
-    fn sign_in(p: &mut Party, store: &Store, at: u64) -> (Outcome<()>, String) {
+    fn sign_in(p: &mut Realms, store: &Store, at: u64) -> (Outcome<()>, String) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let form = format!("name={}&password={}", p.group.members[0], PASSWORD);
+        let form = format!("name={}&password={}", p.home.group.members[0], PASSWORD);
         let from = format!("Host: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}", port, port);
         let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", form.len());
         let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -585,7 +645,7 @@ mod tests {
         // The round takes four writes: the decision, two members and the result.
         for written in [4, 0, 1, 2, 3] {
             let store = Store::open_party(&dir).unwrap();
-            let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+            let mut p = Realms::new(&store, &dir, &[], due - 1).unwrap();
             assert!(disk(&dir) == before);
             // Each write needs a new name for its first copy. The names after
             // these writes are taken, as many as the store tries.
@@ -615,7 +675,7 @@ mod tests {
         }
         // A file that somebody replaced ends the game in the same way.
         let store = Store::open_party(&dir).unwrap();
-        let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+        let mut p = Realms::new(&store, &dir, &[], due - 1).unwrap();
         fs::write(format!("{}/member-P01.save", dir), &members[0]).unwrap();
         let (result, reply) = sign_in(&mut p, &store, due - 1);
         assert!(result == Err("SAVE_CONFLICT") && reply.starts_with("HTTP/1.1 503 ") && reply.ends_with("SAVE_CONFLICT"));
@@ -626,7 +686,7 @@ mod tests {
     fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
         let rev = state::Game::decode(&p.admitted[actor as usize - 1], at)?.version;
         let form = format!("player={}&rev={}{}", p.group.name(actor)?, rev, more);
-        p.member(&camp.store, actor, path, Some(&form), at, 0)
+        p.member(&camp.store, actor, path, Some(&form), at)
     }
 
     #[test]
@@ -643,7 +703,7 @@ mod tests {
         let camp = Camp::new("land", &group, &members);
         let mut p = Party::new(&camp.store, &camp.dir, &[], start).unwrap();
         for now in [start, at - 1] {
-            let html = p.member(&camp.store, 1, "/events", None, now, 0).unwrap();
+            let html = p.member(&camp.store, 1, "/events", None, now).unwrap();
             assert!(html.contains("land is still quiet") && !html.contains("events-start"));
             assert!(matches!(send(&mut p, &camp, 2, "/play/events-start", "", now), Err("NOT_FOUND")));
             assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), None);
@@ -657,15 +717,15 @@ mod tests {
         assert_eq!(p.calendar.land, Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land);
         // Checks without a draw do not hold a clock that is set back.
         p.jobs(&camp.store, at + 20 * MINUTE).unwrap();
-        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, 0).is_ok());
-        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0), Err("CLOCK_RANGE")));
+        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE).is_ok());
+        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1), Err("CLOCK_RANGE")));
 
         // One member finds an event in an empty land, and the others see it.
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, quiet).unwrap();
         let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
         assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
-        assert!(p.member(&camp.store, 3, "/events", None, at, 0).unwrap().contains("Active in Deep Forest"));
+        assert!(p.member(&camp.store, 3, "/events", None, at).unwrap().contains("Active in Deep Forest"));
         assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));
 
         // The find may come after the last check. If the clock is set back to
@@ -673,10 +733,10 @@ mod tests {
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, World { checked:at - 30_000, ..after }).unwrap();
         let kept = camp.store.read_shared(Shared::Events).unwrap();
-        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0), Err("CLOCK_RANGE")));
+        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1), Err("CLOCK_RANGE")));
         assert!(matches!(send(&mut p, &camp, 2, "/play/explore", "&turns=2500&tier=1", at - 1), Err("CLOCK_RANGE")));
         assert!(matches!(Calendar::open(&camp.store, &p.group, at - 1), Err("CLOCK_RANGE")));
-        assert!(p.member(&camp.store, 2, "/", None, at, 0).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
+        assert!(p.member(&camp.store, 2, "/", None, at).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
         assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), kept);
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, after).unwrap();
@@ -731,14 +791,14 @@ mod casino_tests {
     const CLOSED: Option<&str> = Some("BETTING_CLOSED");
 
     // Two members in town with gold, and the program that they play in.
-    struct Folder { dir: String, store: Store, party: Party }
+    struct Folder { dir: String, store: Store, party: Realms }
 
     impl Folder {
         fn new(test: &str) -> Self {
             let dir = format!("/tmp/pocketrealm-party-{}-{}", test, std::process::id());
             fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
             let store = Store::open_party(&dir).unwrap();
-            let party = Party::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
+            let party = Realms::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
             let mut f = Self { dir, store, party };
             for actor in [1, 2] {
                 f.play(actor, "/play/travel", "destination=0", NOW).unwrap();
@@ -748,11 +808,11 @@ mod casino_tests {
         }
 
         fn restart(&mut self, at: u64) {
-            self.party = Party::new(&self.store, &self.dir, &NAMES.map(String::from), at).unwrap();
+            self.party = Realms::new(&self.store, &self.dir, &NAMES.map(String::from), at).unwrap();
         }
 
         // Only the clock of a later request can read every save of these tests.
-        fn game(&self, actor: u32) -> Game { Game::decode(&self.party.admitted[actor as usize - 1], NOW + 86_400_000).unwrap() }
+        fn game(&self, actor: u32) -> Game { Game::decode(&self.party.home.admitted[actor as usize - 1], NOW + 86_400_000).unwrap() }
 
         fn form(&mut self, actor: u32, path: &str, rev: u32, values: &str, at: u64) -> Outcome<String> {
             let form = format!("player={}&rev={}&{}", NAMES[actor as usize - 1], rev, values);
@@ -776,7 +836,7 @@ mod casino_tests {
         fn supply(&mut self, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
             let mut g = self.game(actor);
             edit(&mut g);
-            let old = &self.party.admitted[actor as usize - 1];
+            let old = &self.party.home.admitted[actor as usize - 1];
             assert!(self.store.commit_character(&member_key(actor), Some(old), &g.encode()).unwrap());
             self.restart(at);
         }

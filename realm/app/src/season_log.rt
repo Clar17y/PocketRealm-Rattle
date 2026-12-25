@@ -1,0 +1,371 @@
+//! PR38 keeps what the seasons have added to a character: weekly crowns, the
+//! achievements of a reward and everything that a seasonal character left when
+//! it was merged. The other records explain what a character did itself. What
+//! came from elsewhere is only counted here, so none of them has to lie.
+use crate::badge_events::{self, PREFIXES};
+use crate::deliveries::Spares;
+use crate::honors::{PRESTIGE, Record};
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{forge_store, rack, ruins};
+use badges::{Book, COUNT, NONE};
+use field::Skill;
+use seasons::{Badge, COLUMN, EXPERIENCE};
+use std::fmt::Write;
+
+const FIRST: u64 = 946_684_800_000;
+const RECIPES: u64 = 1 << 36;
+// The goals for weekly crowns, one for each group of rankings.
+const CROWNS: std::ops::Range<u32> = 29..36;
+
+/// An achievement whose goal this character did not reach itself, or that has
+/// the date of a seasonal one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Given {
+    id: u32,
+    /// It came claimed, so nothing here paid its reward.
+    claimed: bool,
+    /// When this character bought the title itself, if the date has changed.
+    bought: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Merge {
+    season: u32,
+    rev: u32,
+    at: u64,
+}
+
+/// Defeats of one enemy in the seasons.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Kills {
+    mob: u32,
+    /// The variants that count for the bestiary.
+    pub seen: u32,
+    pub count: [u32; 11],
+}
+
+impl Kills {
+    pub fn total(&self) -> u64 { self.count.iter().map(|&n| n as u64).sum() }
+
+    /// Every variant that the seasonal character has met or beaten.
+    pub fn met(&self) -> u32 {
+        self.count.iter().enumerate().fold(self.seen, |mask, (i, &n)| if n != 0 { mask | (1 << i) } else { mask })
+    }
+}
+
+#[derive(Clone)]
+pub struct Log {
+    /// Weekly crowns for each group of rankings.
+    pub crowns: [u32; 7],
+    // Steps with a revision of their own.
+    steps: u32,
+    pub recipes: u64,
+    /// Forge changes that a returned off-hand had before it came here.
+    pub forged: u32,
+    merges: Vec<Merge>,
+    given: Vec<Given>,
+    kills: Vec<Kills>,
+}
+
+/// Only the realms of a group create these. No form can.
+#[derive(Clone)]
+pub enum Step {
+    /// All crowns that this character holds now.
+    Crowns([u32; 7]),
+    /// The achievements of a reward.
+    Gifts(Vec<u32>),
+    /// The number of a season, its frozen character and the crowns it won.
+    Merge(u32, Box<Game>, [u32; 7]),
+}
+
+fn bit(key: u32) -> u64 { 1u64 << key }
+
+impl Log {
+    pub fn new() -> Self {
+        Self { crowns:[0; 7], steps:0, recipes:0, forged:0, merges:Vec::new(), given:Vec::new(), kills:Vec::new() }
+    }
+
+    pub fn changes(&self) -> u64 { self.steps as u64 }
+
+    fn any(&self) -> bool {
+        self.steps != 0 || self.crowns != [0; 7] || !self.merges.is_empty() || !self.given.is_empty()
+    }
+
+    /// The seasons whose character has come home, one bit for each number.
+    pub fn merged(&self) -> u64 { self.merges.iter().fold(0, |mask, m| mask | bit(m.season - 1)) }
+
+    pub fn kills(&self, mob: usize) -> Option<&Kills> {
+        self.kills.binary_search_by_key(&(mob as u32), |k| k.mob).ok().map(|i| &self.kills[i])
+    }
+
+    fn gift(&self, id: u32) -> Option<&Given> {
+        self.given.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.given[i])
+    }
+
+    fn give(&mut self, id: u32, claimed: bool, bought: u64) {
+        match self.given.binary_search_by_key(&id, |row| row.id) {
+            Ok(i) => self.given[i].claimed |= claimed,
+            Err(i) => self.given.insert(i, Given { id, claimed, bought }),
+        }
+    }
+
+    /// When the character itself paid for this prestige title. Zero if never.
+    pub fn bought(&self, book: &Book, id: u32) -> u64 {
+        match self.gift(id) {
+            Some(row) => row.bought,
+            None => book.at.get(id as usize).copied().unwrap_or(0),
+        }
+    }
+
+    /// The achievements that the character reached itself.
+    pub fn own(&self, book: &Book) -> Book {
+        let mut own = *book;
+        for row in &self.given {
+            own.at[row.id as usize] = 0;
+            own.claimed[row.id as usize] = false;
+            if own.active == row.id { own.active = NONE; }
+        }
+        own
+    }
+
+    /// The achievements whose reward was claimed here.
+    pub fn paid(&self, book: &Book) -> Book {
+        let mut paid = *book;
+        for row in self.given.iter().filter(|row| row.claimed) { paid.claimed[row.id as usize] = false; }
+        paid
+    }
+
+    pub fn encode(&self, spares: &Spares, text: &mut String) {
+        if !self.any() { return; }
+        text.push_str("PR38");
+        for n in self.crowns { let _ = write!(text, " {}", n); }
+        let _ = write!(text, " {} {} {} {}", self.steps, self.recipes, self.forged, self.merges.len());
+        for m in &self.merges { let _ = write!(text, " {} {} {}", m.season, m.rev, m.at); }
+        let _ = write!(text, " {}", self.given.len());
+        for row in &self.given { let _ = write!(text, " {} {} {}", row.id, row.claimed as u32, row.bought); }
+        spares.encode(text);
+        let _ = write!(text, " {}", self.kills.len());
+        for k in &self.kills {
+            let beaten = k.count.iter().enumerate().fold(0u32, |mask, (i, &n)| if n != 0 { mask | (1 << i) } else { mask });
+            let _ = write!(text, " {} {} {}", k.mob, k.seen, beaten);
+            for n in k.count.iter().filter(|&&n| n != 0) { let _ = write!(text, " {}", n); }
+        }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<(Self, Spares)> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let mut log = Self::new();
+        for n in &mut log.crowns { *n = as_u32(word()?)?; }
+        log.steps = as_u32(word()?)?;
+        log.recipes = word()?;
+        log.forged = as_u32(word()?)?;
+        for _ in 0..word()? {
+            let m = Merge { season:as_u32(word()?)?, rev:as_u32(word()?)?, at:word()? };
+            if !(1..=64).contains(&m.season) || log.merged() & bit(m.season - 1) != 0
+                || log.merges.last().is_some_and(|last| m.rev <= last.rev || m.at < last.at) { return Err(BAD_SAVE); }
+            log.merges.push(m);
+        }
+        for _ in 0..word()? {
+            let row = Given { id:as_u32(word()?)?, claimed:match word()? { 0 => false, 1 => true, _ => return Err(BAD_SAVE) }, bought:word()? };
+            if row.id >= COUNT || log.given.last().is_some_and(|last| row.id <= last.id) { return Err(BAD_SAVE); }
+            log.given.push(row);
+        }
+        let spares = Spares::decode(&mut word)?;
+        for _ in 0..word()? {
+            let mut k = Kills { mob:as_u32(word()?)?, seen:as_u32(word()?)?, count:[0; 11] };
+            let beaten = as_u32(word()?)?;
+            if k.mob >= roster::MOB_COUNT || log.kills.last().is_some_and(|last| k.mob <= last.mob)
+                || k.seen & !PREFIXES != 0 || beaten >= 1 << 11 || (k.seen == 0 && beaten == 0) { return Err(BAD_SAVE); }
+            for (i, n) in k.count.iter_mut().enumerate() {
+                if beaten & (1 << i) == 0 { continue; }
+                *n = as_u32(word()?)?;
+                if *n == 0 { return Err(BAD_SAVE); }
+            }
+            log.kills.push(k);
+        }
+        if !log.any() || log.recipes >= RECIPES
+            || (log.merges.is_empty() && (log.recipes != 0 || log.forged != 0 || !log.kills.is_empty() || spares.any()))
+        { return Err(BAD_SAVE); }
+        Ok((log, spares))
+    }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let log = &g.seasons;
+    if !log.any() { return Ok(()); }
+    // Every step starts the record of achievements if there is none.
+    let r = g.badges.as_ref().ok_or(BAD_SAVE)?;
+    if g.origin.is_none() || log.merges.len() as u64 > log.steps as u64 + 1 || log.forged > g.forge.changed { return Err(BAD_SAVE); }
+    for m in &log.merges {
+        if m.rev > g.version || !r.covers(m.rev, m.at) { return Err(BAD_SAVE); }
+    }
+    for row in &log.given {
+        let i = row.id as usize;
+        let title = PRESTIGE.iter().any(|&p| badges::prestige_id(p) == row.id);
+        if r.book.at[i] < FIRST || !r.covers(g.version, r.book.at[i].max(r.started)) || (row.claimed && !r.book.claimed[i])
+            || (row.bought != 0 && (!title || row.bought < r.book.at[i])) { return Err(BAD_SAVE); }
+    }
+    if log.kills.iter().any(|k| k.total() > COLUMN) { return Err(BAD_SAVE); }
+    g.deliveries.spares.validate(g, &log.merges.iter().map(|m| (m.rev, m.at)).collect::<Vec<(u32, u64)>>())
+}
+
+/// The goals for crowns may be reached by the step that starts the record.
+pub fn opening(own: &Book, started: u64, expected: &mut Book) {
+    for id in 0..COUNT {
+        let i = id as usize;
+        if own.at[i] == started && badges::definition(id).is_some_and(|d| CROWNS.contains(&d.metric)) { expected.at[i] = started; }
+    }
+}
+
+/// Returns the goals that the achievements check now.
+pub fn apply(g: &mut Game, step: Step, now: u64) -> Outcome<u64> {
+    if g.origin.is_none() { return Err("INVALID_STATE"); }
+    // The first step can start the record of achievements at the same revision.
+    if g.badges.is_none() { g.badges = Some(Record::new(g, now)); }
+    else { g.seasons.steps = g.seasons.steps.checked_add(1).ok_or("PROGRESS_LIMIT")?; }
+    match step {
+        Step::Crowns(held) => {
+            let mut mask = 0;
+            for (k, (count, &new)) in g.seasons.crowns.iter_mut().zip(&held).enumerate() {
+                if new < *count { return Err("SAVE_CONFLICT"); }
+                if new > *count { mask |= bit(CROWNS.start + k as u32); }
+                *count = new;
+            }
+            if mask == 0 { return Err("INVALID_STATE"); }
+            Ok(mask)
+        }
+        Step::Gifts(ids) => {
+            let r = g.badges.as_mut().ok_or("INVALID_STATE")?;
+            let mut new = false;
+            for id in ids {
+                let at = r.book.at.get_mut(id as usize).ok_or("INVALID_STATE")?;
+                if *at != 0 { continue; }
+                *at = now;
+                g.seasons.give(id, false, 0);
+                new = true;
+            }
+            if !new { return Err("INVALID_STATE"); }
+            Ok(0)
+        }
+        Step::Merge(season, from, won) => {
+            merge(g, season, &from, won, now)?;
+            Ok(0)
+        }
+    }
+}
+
+fn raise(skill: &mut Skill, more: u32) -> Outcome<()> {
+    let sum = seasons::add(skill.xp as u64, more as u64, EXPERIENCE);
+    if !sum.fits { return Err("PROGRESS_LIMIT"); }
+    let total = as_u32(sum.total)?;
+    if skill.points > 100 { return Err("INVALID_STATE"); }
+    skill.points = seasons::grow(field::level(skill.xp), skill.points, more as u64, field::level(total)).points;
+    skill.xp = total;
+    Ok(())
+}
+
+fn skills(g: &mut Game, s: &Game) -> Outcome<()> {
+    let born = g.origin.as_ref().ok_or("INVALID_STATE")?.created;
+    let (h, theirs) = (g.hunt.as_mut().ok_or("INVALID_STATE")?, s.hunt.as_ref().ok_or("INVALID_STATE")?);
+    raise(&mut h.melee, theirs.melee.xp)?;
+    g.hero.melee = field::level(h.melee.xp);
+    let (p, theirs) = (g.practice.as_mut().ok_or("INVALID_STATE")?, s.practice.as_ref().ok_or("INVALID_STATE")?);
+    raise(&mut p.ranged, theirs.ranged.xp)?;
+    raise(&mut p.magic, theirs.magic.xp)?;
+    for (skill, theirs) in g.field.skills.iter_mut().zip(&s.field.skills) { raise(skill, theirs.xp)?; }
+    let (shop, theirs) = (g.shop.as_mut().ok_or("INVALID_STATE")?, s.shop.as_ref().ok_or("INVALID_STATE")?);
+    for (skill, theirs) in shop.skills.iter_mut().zip(&theirs.skills) { raise(skill, theirs.xp)?; }
+    for (skill, theirs) in g.production.skills.iter_mut().zip(&s.production.skills) {
+        let Some(theirs) = theirs else { continue };
+        raise(skill.get_or_insert(Skill { xp:0, window:0, reset_at:born, points:0 }), theirs.xp)?;
+    }
+    Ok(())
+}
+
+fn character(g: &mut Game, s: &Game) -> Outcome<()> {
+    let gold = seasons::add(g.field.gold as u64, s.field.gold as u64, COLUMN);
+    if !gold.fits { return Err("GOLD_LIMIT"); }
+    g.field.gold = as_u32(gold.total)?;
+    skills(g, s)?;
+    let more = s.field.character_xp as u64;
+    let sum = seasons::add(g.field.character_xp as u64, more, EXPERIENCE);
+    if !sum.fits { return Err("PROGRESS_LIMIT"); }
+    let total = as_u32(sum.total)?;
+    if g.field.attributes > 1000 { return Err("INVALID_STATE"); }
+    g.field.attributes = seasons::grow(field::level(g.field.character_xp), g.field.attributes, more, field::level(total)).points;
+    g.field.character_xp = total;
+    Ok(())
+}
+
+fn achievements(g: &mut Game, theirs: &Book) -> Outcome<()> {
+    let ours = &mut g.badges.as_mut().ok_or("INVALID_STATE")?.book;
+    for id in 0..COUNT {
+        let i = id as usize;
+        if theirs.at[i] == 0 { continue; }
+        let old = Badge { at:ours.at[i], claimed:ours.claimed[i] };
+        let from = Badge { at:theirs.at[i], claimed:theirs.claimed[i] };
+        let new = if old.at == 0 { from } else { seasons::badge(old, from) };
+        if new == old { continue; }
+        ours.at[i] = new.at;
+        ours.claimed[i] = new.claimed;
+        // Only a title from the shop has a price that its date explains.
+        let title = PRESTIGE.iter().any(|&p| badges::prestige_id(p) == id);
+        g.seasons.give(id, new.claimed && !old.claimed, if title { old.at } else { 0 });
+    }
+    Ok(())
+}
+
+fn bestiary(g: &mut Game, s: &Game) -> Outcome<()> {
+    for mob in 0..roster::MOB_COUNT {
+        let mut row = Kills { mob, seen:s.badges.as_ref().map_or(0, |r| r.counters.seen[mob as usize]), count:[0; 11] };
+        if let Some(entry) = badge_events::entry(s, mob as usize) { row.count = entry.kills; }
+        if row.met() == 0 { continue; }
+        let own = badge_events::entry(g, mob as usize).map_or(0, badge_events::total) + g.seasons.kills(mob as usize).map_or(0, Kills::total);
+        if !seasons::add(own, row.total(), COLUMN).fits { return Err("PROGRESS_LIMIT"); }
+        match g.seasons.kills.binary_search_by_key(&mob, |k| k.mob) {
+            Ok(i) => {
+                let k = &mut g.seasons.kills[i];
+                k.seen |= row.seen;
+                for (n, more) in k.count.iter_mut().zip(&row.count) { *n = n.checked_add(*more).ok_or("PROGRESS_LIMIT")?; }
+            }
+            Err(i) => g.seasons.kills.insert(i, row),
+        }
+    }
+    Ok(())
+}
+
+// The off-hand of the first day goes to storage as worn as it is, with what
+// the Forge made of it. What Vex did to it stays behind.
+fn offhand(g: &mut Game, s: &Game, now: u64) -> Outcome<()> {
+    let Some(old) = s.rack.holding(1).filter(|item| item.kind == arrival::BUCKLER) else { return Ok(()) };
+    let id = rack::spare(&mut g.rack, old.current, old.maximum)?;
+    if let Some(code) = s.forge.get(old.id) {
+        let steps = forge_store::made(1, code).ok_or("INVALID_STATE")?;
+        g.forge.adopt(id, code, steps)?;
+        g.seasons.forged = g.seasons.forged.checked_add(steps).ok_or("PROGRESS_LIMIT")?;
+    }
+    g.bag.gear.push(id);
+    g.deliveries.spares.issue(id, g.version, now);
+    Ok(())
+}
+
+fn merge(g: &mut Game, season: u32, from: &Game, won: [u32; 7], now: u64) -> Outcome<()> {
+    if !(1..=64).contains(&season) || g.seasons.merged() & bit(season - 1) != 0 || from.origin.is_none() { return Err("INVALID_STATE"); }
+    // The wheel can have stopped without a visit since. Its payment is gold too.
+    let settled = crate::casino_log::settled(from, now);
+    let s = settled.as_ref().map_or(from, |(paid, _)| paid);
+    character(g, s)?;
+    if let Some(r) = &s.badges { achievements(g, &r.book)?; }
+    for (count, more) in g.seasons.crowns.iter_mut().zip(&won) { *count = count.saturating_add(*more); }
+    bestiary(g, s)?;
+    g.seasons.recipes |= ruins::learned(s) & !ruins::learned(g);
+    offhand(g, s, now)?;
+    g.seasons.merges.push(Merge { season, rev:g.version, at:now });
+    Ok(())
+}
+
+/// A returned off-hand can be sold, sacrificed or worn out like any other.
+pub fn settle(g: &mut Game, now: u64) {
+    if g.deliveries.spares.any() { g.deliveries.spares.settle(&g.rack, g.version, now); }
+}

@@ -1,0 +1,124 @@
+//! The host's steps for a season, one at a time, while the game is stopped:
+//! `pocketrealm SAVE_DIRECTORY --season live|EPOCH_MS STEP ...`
+use crate::crown_page::slug;
+use crate::post_page::timestamp;
+use crate::realms::Realms;
+use crate::season_store::{Book, CATEGORIES, Tier};
+use crate::state::Outcome;
+use localsave::Store;
+use std::fmt::Write;
+
+const USAGE: &str = "usage: pocketrealm SAVE_DIRECTORY --season live|EPOCH_MS list | create NAME START END | reward SEASON CATEGORY FIRST LAST TITLE [ACHIEVEMENT ...] | unreward SEASON NUMBER | prepare SEASON | activate SEASON | end SEASON | evaluate SEASON | merge SEASON (dates in UTC as 2026-01-05 or 2026-01-05T18:00)";
+
+/// Why a step was refused, in the original's words where it has some.
+pub fn reason(code: &'static str) -> &'static str {
+    match code {
+        "SEASON_NOT_UPCOMING" => "Season must be upcoming",
+        "SEASON_ALREADY_BOOTSTRAPPED" => "Season already bootstrapped",
+        "SEASON_NOT_BOOTSTRAPPED" => "Season must be bootstrapped before activation",
+        "ACTIVE_SEASON_EXISTS" => "Another season is already active",
+        "SEASON_NOT_ACTIVE" => "Season is not active",
+        "SEASON_NOT_ENDED" => "Season must be ended first",
+        "NOT_FOUND" => "There is no such season or reward",
+        "INVALID_SEASON" => "Use a name of 1 to 64 characters and two dates such as 2026-01-05 or 2026-01-05T18:00",
+        "INVALID_REWARD" => "Use a category, first and last place, a title of up to 64 characters and up to 8 different achievements",
+        "SEASON_LIMIT" => "A group can have 64 seasons",
+        "REWARD_LIMIT" => "A season can have 50 rewards",
+        _ => code,
+    }
+}
+
+/// A day, or a day and a time as a browser sends them. Always UTC.
+pub fn moment(text: &str) -> Outcome<u64> {
+    let (day, clock) = text.split_once('T').unwrap_or((text, "00:00"));
+    let mut parts = day.split('-').chain(clock.split(':')).map(|word| word.parse::<u64>().unwrap_or(u64::MAX));
+    let mut next = |low: u64, high: u64| parts.next().filter(|n| (low..=high).contains(n)).ok_or("INVALID_SEASON");
+    let (year, month, date, hour, minute) = (next(1970, 2099)?, next(1, 12)?, next(1, 31)?, next(0, 23)?, next(0, 59)?);
+    // March starts the year, so that a leap day is its last one.
+    let (y, m) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + date - 1 - 719_468;
+    let at = ((days * 24 + hour) * 60 + minute) * 60_000;
+    if timestamp(at) != format!("{} {}:00 UTC", day, clock) { return Err("INVALID_SEASON"); }
+    Ok(at)
+}
+
+fn list(book: &Book) -> String {
+    let mut out = String::new();
+    for (i, s) in book.seasons.iter().enumerate() {
+        let state = ["upcoming", "active", "ended", "archived"].get(s.status as usize).copied().unwrap_or("");
+        let _ = writeln!(out, "Season {}: {} · {}{} · {} to {} · {} characters", i + 1, s.name, state,
+            if s.status == 0 && s.prepared != 0 { ", bootstrapped" } else { "" }, timestamp(s.starts), timestamp(s.ends),
+            s.seats.iter().flatten().count());
+        for (k, t) in s.tiers.iter().enumerate() {
+            let _ = writeln!(out, "  Reward {}: {} · places {} to {} · {} · achievements {:?}", k + 1, slug(t.category), t.first, t.last, t.title, t.achievements);
+        }
+    }
+    if out.is_empty() { out.push_str("No seasons yet.\n"); }
+    out
+}
+
+fn number(text: &str) -> Outcome<u32> { text.parse().map_err(|_| "NOT_FOUND") }
+
+pub fn run(save: &Store, directory: &str, words: &[String], now: u64) -> Outcome<String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (step, values) = words.split_first().ok_or(USAGE)?;
+    let known = match (*step, values.len()) {
+        ("list", 0) | ("create", 3) | ("unreward", 2) => true,
+        ("reward", n) => n >= 5,
+        ("prepare" | "activate" | "end" | "evaluate" | "merge", 1) => true,
+        _ => false,
+    };
+    if !known { return Err(USAGE); }
+    let mut realms = Realms::new(save, directory, &[], now)?;
+    if *step == "list" { return Ok(list(&realms.seasons.book)); }
+    if *step == "create" {
+        let season = realms.create(save, values[0], moment(values[1])?, moment(values[2])?, now)?;
+        return Ok(format!("Season {} created\n", season));
+    }
+    let season = number(values[0])?;
+    match *step {
+        "reward" => {
+            let word = |text: &str| text.parse::<u32>().map_err(|_| "INVALID_REWARD");
+            let category = (0..CATEGORIES as u32).find(|c| slug(*c) == values[1]).ok_or("INVALID_REWARD")?;
+            let mut achievements = Vec::new();
+            for id in &values[5..] { achievements.push(word(id)?); }
+            let tier = Tier { category, first:word(values[2])?, last:word(values[3])?, title:values[4].to_string(), achievements };
+            realms.add_tier(save, season, tier, now)?;
+            Ok("Reward added\n".to_string())
+        }
+        "unreward" => {
+            let index = number(values[1])?.checked_sub(1).ok_or("NOT_FOUND")?;
+            realms.remove_tier(save, season, index as usize, now)?;
+            Ok("Reward removed\n".to_string())
+        }
+        "prepare" => realms.prepare(save, season, now).map(|_| "Season bootstrapped\n".to_string()),
+        "activate" => realms.activate(save, season, now).map(|_| "Season activated\n".to_string()),
+        "end" => realms.end(save, season, now).map(|_| "Season ended. Run merge when ready.\n".to_string()),
+        "evaluate" => realms.evaluate(save, season, now).map(|n| format!("Rewards evaluated. Hall of fame entries: {}\n", n)),
+        _ => {
+            let (merged, errors) = realms.merge(save, season, now)?;
+            let mut out = format!("Merge complete. Merged: {}\n", merged);
+            for (actor, code) in errors {
+                let _ = writeln!(out, "Failed to merge player {}: {}", realms.home.group.name(actor)?, code);
+            }
+            Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn season_dates_are_real_days_in_utc() {
+        for (text, at) in [("1970-01-01", 0), ("2026-01-05", 1_767_571_200_000), ("2026-01-05T18:30", 1_767_637_800_000),
+            ("2024-02-29", 1_709_164_800_000), ("2000-02-29T00:01", 951_782_460_000), ("2099-12-31T23:59", 4_102_444_740_000)] {
+            assert_eq!(moment(text), Ok(at), "{}", text);
+        }
+        for text in ["", "2026", "2026-1-5", "2025-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "1969-12-31", "2100-01-01",
+            "2026-01-05T24:00", "2026-01-05T1:00", "2026-01-05T10:00:00", "2026-01-05 10:00", "+2026-01-05", "2026-01-05T"] {
+            assert_eq!(moment(text), Err("INVALID_SEASON"), "{}", text);
+        }
+    }
+}

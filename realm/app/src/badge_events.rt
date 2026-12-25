@@ -24,11 +24,12 @@ const GOLD: usize = 24;
 const BETS: usize = 25;
 const WAGERED: usize = 26;
 const EXCHANGED: usize = 27;
+const CROWNS: usize = 29;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
-const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
+pub const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
 const ENCOUNTER_COST: u32 = 50;
 const GATHER_COST: u64 = 30; // An event can only raise it.
 const MAX_GATHER: u32 = 200;
@@ -47,7 +48,7 @@ impl Counters {
 fn bit(key: usize) -> u64 { 1u64 << key }
 
 // Travel out of Forest Edge writes to the original eleven rows too.
-fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
+pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
     if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
     else { g.world.as_ref()?.entries.get(id) }
 }
@@ -124,7 +125,7 @@ pub fn valid(g: &Game, c: &Counters) -> bool {
     true
 }
 
-fn total(row: &hunt::Entry) -> u64 {
+pub fn total(row: &hunt::Entry) -> u64 {
     row.kills.iter().map(|&n| n as u64).sum()
 }
 
@@ -134,6 +135,7 @@ pub fn bestiary(g: &Game) -> Option<u64> {
     let mut kills = 0;
     for i in 0..roster::MOB_COUNT as usize {
         if let Some(row) = entry(g, i) { kills += total(row); }
+        if let Some(more) = g.seasons.kills(i) { kills += more.total(); }
     }
     if kills > 0 || latest(g, 0).is_some() || latest(g, FOREST_MOBS).is_some() {
         Some(kills)
@@ -151,6 +153,7 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[BETS] = g.casino.placed as u64;
     v[WAGERED] = g.casino.wagered;
     v[EXCHANGED] = g.casino.exchanged;
+    for (value, &crowns) in v[CROWNS..CROWNS + 7].iter_mut().zip(&g.seasons.crowns) { *value = crowns as u64; }
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -158,9 +161,10 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     }
     // 107 rows of eleven u32 kill counts fit in u64 even at their maxima.
     for (id, &mask) in c.seen.iter().enumerate() {
-        let Some(row) = entry(g, id) else { continue };
-        if mask == PREFIXES { v[BESTIARY] += 1; }
-        let kills = total(row);
+        let (own, more) = (entry(g, id), g.seasons.kills(id));
+        if own.is_none() && more.is_none() { continue; }
+        if mask | more.map_or(0, |k| k.seen) == PREFIXES { v[BESTIARY] += 1; }
+        let kills = own.map_or(0, total) + more.map_or(0, |k| k.total());
         if kills == 0 { continue; }
         v[KILLS] += kills;
         v[UNIQUE] += 1;
@@ -385,6 +389,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Season(goals) => return Ok(*goals),
         Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
         Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),

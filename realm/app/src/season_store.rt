@@ -108,17 +108,27 @@ impl Tally {
         sums
     }
 
+    /// What everybody has gained since the starting values.
+    pub fn gains(&self, rows: &[Scores], now: u64) -> Vec<Scores> {
+        if self.taken == 0 || self.taken >= END || !seasons::fresh(now, self.taken) { return vec![NOTHING; rows.len()]; }
+        rows.iter().zip(&self.base).map(|(row, base)| {
+            let mut gains = NOTHING;
+            for (gain, (current, start)) in gains.iter_mut().zip(row.iter().zip(base)) {
+                let more = seasons::gain(current.is_some(), start.is_some(), current.unwrap_or(0), start.unwrap_or(0));
+                *gain = (more != 0).then_some(more);
+            }
+            gains
+        }).collect()
+    }
+
     /// Award the gains since the last starting values and take new ones.
     pub fn week(&self, rows: &[Scores], now: u64) -> (Self, u32) {
         let mut next = Self { taken:now, base:rows.to_vec(), crowns:self.crowns.clone() };
         let mut given = 0;
-        if self.taken == 0 || self.taken >= END || !seasons::fresh(now, self.taken) { return (next, given); }
+        let gains = self.gains(rows, now);
         for category in 0..CATEGORIES {
-            let gains: Vec<(u32, u64)> = rows.iter().zip(&self.base).enumerate().map(|(i, (row, base))| {
-                let (current, start) = (row[category], base[category]);
-                (i as u32 + 1, seasons::gain(current.is_some(), start.is_some(), current.unwrap_or(0), start.unwrap_or(0)))
-            }).collect();
-            for (actor, place) in seasons::winners(&gains) {
+            let list: Vec<(u32, u64)> = gains.iter().enumerate().map(|(i, row)| (i as u32 + 1, row[category].unwrap_or(0))).collect();
+            for (actor, place) in seasons::winners(&list) {
                 let count = &mut next.crowns[actor as usize - 1][category][place as usize - 1];
                 if *count < u32::MAX { *count += 1; given += 1; }
             }
@@ -555,9 +565,11 @@ impl Ledger {
 
     /// Whether nothing else has replaced the file.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Seasons).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        crate::characters::unchanged(store, Shared::Seasons, self.raw.as_deref())
     }
+
+    /// Whether this group has no season file yet.
+    pub fn absent(&self) -> bool { self.raw.is_none() }
 
     /// Replace the file by the next book. Nothing changes on a refusal.
     pub fn publish(&mut self, store: &Store, group: &Circle, mut next: Book, now: u64) -> Outcome<()> {

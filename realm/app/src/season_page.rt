@@ -1,0 +1,157 @@
+//! The seasons of a group: what runs now, who takes part and what is left of
+//! the ones that are over.
+use crate::circle::Circle;
+use crate::crown_page::{category, score};
+use crate::page::{self, amount, escape_html};
+use crate::post_page::timestamp;
+use crate::season_store::{Book, CATEGORIES, Season};
+use crate::state::Outcome;
+use seasons::{ACTIVE, ENDED, UPCOMING};
+use std::fmt::Write;
+
+const FROZEN: &str = "This season has ended. Your character is frozen pending merge.";
+
+fn state(s: &Season) -> &'static str {
+    match s.status {
+        UPCOMING => "Upcoming",
+        ACTIVE => "Active",
+        ENDED => "Ended",
+        _ => "Archived",
+    }
+}
+
+fn day(at: u64) -> String {
+    let text = timestamp(at);
+    let month = text[5..7].parse::<usize>().unwrap_or(1).clamp(1, 12);
+    let name = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1];
+    format!(r#"<time datetime="{}">{} {}, {}</time>"#, &text[..10], name, text[8..10].trim_start_matches('0'), &text[..4])
+}
+
+fn left(ends: u64, now: u64) -> String {
+    if ends <= now { return "Its planned end has passed. The host ends it.".to_string(); }
+    let minutes = (ends - now) / 60_000;
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+    let text = match (hours, minutes) {
+        (0, m) => format!("{}m", m),
+        (h, 0) => format!("{}h", h),
+        (h, m) => format!("{}h {}m", h, m),
+    };
+    format!("Ends in {}.", text)
+}
+
+// The season that runs, for a member who has no character in it.
+fn banner(out: &mut String, number: u32, s: &Season, name: &str, now: u64) {
+    let _ = write!(out, r#"<section class="panel" id="join"><small>Seasonal Realm</small><h2>{} is live</h2>
+<p>Create a fresh seasonal character to compete. Your Preseason character stays separate. {}</p>
+<form method="post" action="/play/season-join"><input type="hidden" name="rev" value="{}">
+<label>Seasonal name <input name="name" value="{}" placeholder="Choose a seasonal name" minlength="3" maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" required></label>
+<button class="primary">Join season</button></form></section>"#, escape_html(&s.name), left(s.ends, now), number, escape_html(name));
+}
+
+/// A short hint on the first page for a member who can still join.
+pub fn hint(book: &Book, actor: u32) -> String {
+    match book.running() {
+        Some((_, s)) if s.seat(actor).is_none() => format!(r#"<p class="notice">Seasonal Realm: {} is live. <a href="/seasons">Join season</a></p>"#, escape_html(&s.name)),
+        _ => String::new(),
+    }
+}
+
+// One character of the member, with the way to play it.
+fn character(out: &mut String, playing: u32, number: u32, realm: &str, name: &str, level: u32, note: &str, open: bool) {
+    let _ = write!(out, r#"<article{}><div><h3>{}</h3><bdi>{}</bdi> · Level {}{}</div><div class="rank-score">"#,
+        if playing == number { r#" class="rank-me""# } else { "" }, escape_html(realm), escape_html(name), level, note);
+    if playing == number { out.push_str("Playing now"); }
+    else if open {
+        let _ = write!(out, r#"<form method="post" action="/play/season-switch"><input type="hidden" name="rev" value="{}"><input type="hidden" name="season" value="{}"><button>Switch</button></form>"#,
+            playing, number);
+    }
+    out.push_str("</div></article>");
+}
+
+/// `levels` has the member's level in every realm. `typed` is a refused name.
+pub fn all(book: &Book, home: &Circle, actor: u32, levels: &[u32], now: u64, message: &str, typed: Option<&str>) -> String {
+    let own = home.name(actor).unwrap_or("");
+    let playing = book.playing(actor);
+    let mut out = page::start("Seasons", "/seasons");
+    out.push_str(r#"<div class="rank-page"><h1>Seasons</h1>
+<p>A season is a realm of its own with fresh characters and rankings. The host starts and ends it.</p>"#);
+    if !message.is_empty() { let _ = write!(out, r#"<p class="notice" role="alert">{}</p>"#, escape_html(message)); }
+    if let Some((number, s)) = book.running() {
+        if s.seat(actor).is_none() { banner(&mut out, number, s, typed.unwrap_or(own), now); }
+    }
+    out.push_str(r#"<section class="panel" id="realms"><h2>Your characters</h2>"#);
+    let level = |number: u32| levels.get(number as usize).copied().unwrap_or(1);
+    character(&mut out, playing, 0, "Preseason", own, level(0), "", true);
+    for (i, s) in book.seasons.iter().enumerate() {
+        let number = i as u32 + 1;
+        let Some(seat) = s.seat(actor).filter(|_| s.row(actor).is_none() && matches!(s.status, ACTIVE | ENDED)) else { continue };
+        let note = if s.status == ACTIVE { format!(" · Ends {}", day(s.ends)) } else { format!("<br>{}", FROZEN) };
+        character(&mut out, playing, number, &s.name, &seat.name, level(number), &note, s.status == ACTIVE);
+    }
+    out.push_str(r#"<p>Switching signs you out everywhere else.</p></section><section class="panel" id="list"><h2>All seasons</h2>"#);
+    if book.seasons.is_empty() { out.push_str("<p>The host has not planned a season yet.</p>"); }
+    for (i, s) in book.seasons.iter().enumerate().rev() {
+        let count = s.seats.iter().flatten().count();
+        let _ = write!(out, r#"<article data-season="{}" data-status="{}"><div><h3><a href="/seasons/{}">{}</a></h3>{} to {} · {} character{}</div><div class="rank-score">{}</div></article>"#,
+            i + 1, s.status, i + 1, escape_html(&s.name), day(s.starts), day(s.ends), count, if count == 1 { "" } else { "s" }, state(s));
+    }
+    out.push_str(r#"</section><section class="panel" id="archives"><h2>Season Archives</h2>"#);
+    let mut empty = true;
+    for s in book.seasons.iter().rev() {
+        let (Some(seat), Some(row)) = (s.seat(actor), s.row(actor)) else { continue };
+        empty = false;
+        let ranks = s.finals[actor as usize - 1].iter().flatten().count();
+        let _ = write!(out, r#"<article><div><h3>{}</h3><bdi>{}</bdi> · Level {}<br>{} tracked rank{} · {} XP</div><div class="rank-score">Archived</div></article>"#,
+            escape_html(&s.name), escape_html(&seat.name), row.level, ranks, if ranks == 1 { "" } else { "s" }, amount(row.xp));
+    }
+    if empty { out.push_str("<p>No past seasons yet.</p>"); }
+    out.push_str("</section></div>");
+    page::finish(&mut out);
+    out
+}
+
+pub fn one(book: &Book, number: u32) -> Outcome<String> {
+    let s = book.season(number)?;
+    let mut out = page::start("Season", "/seasons");
+    let _ = write!(out, r#"<div class="rank-page"><p><a href="/seasons">All seasons</a></p><h1>{}</h1>
+<section class="panel" data-status="{}"><h2>{}</h2><p>Planned from {} to {}. The dates are only shown. The host starts and ends every season."#,
+        escape_html(&s.name), s.status, state(s), day(s.starts), day(s.ends));
+    if s.activated != 0 { let _ = write!(out, " It began on {}.", day(s.activated)); }
+    if s.ended != 0 { let _ = write!(out, " It ended on {}.", day(s.ended)); }
+    out.push_str(r#"</p></section><section class="panel" id="rewards"><h2>Rewards</h2>"#);
+    if s.tiers.is_empty() { out.push_str("<p>This season has no rewards. The final boards are kept.</p>"); }
+    for t in &s.tiers {
+        let _ = write!(out, r#"<article><div><h3>{} · {}</h3>"#, category(t.category),
+            if t.first == t.last { format!("Place {}", t.first) } else { format!("Places {} to {}", t.first, t.last) });
+        if !t.title.is_empty() { let _ = write!(out, "<bdi>{}</bdi>", escape_html(&t.title)); }
+        for id in &t.achievements {
+            if let Some(d) = badges::definition(*id) { let _ = write!(out, "<br>Achievement: {}", escape_html(d.title)); }
+        }
+        out.push_str("</div></article>");
+    }
+    out.push_str(r#"</section><section class="panel" id="characters"><h2>Characters</h2>"#);
+    if s.seats.iter().all(Option::is_none) { out.push_str("<p>Nobody has joined yet.</p>"); }
+    for (seat, row) in s.seats.iter().zip(&s.rows) {
+        let Some(seat) = seat else { continue };
+        let _ = write!(out, "<article><div><h3><bdi>{}</bdi></h3>Joined {}", escape_html(&seat.name), day(seat.since));
+        if let Some(row) = row { let _ = write!(out, "<br>Merged {} · Level {} · {} XP", day(row.at), row.level, amount(row.xp)); }
+        out.push_str("</div></article>");
+    }
+    out.push_str("</section>");
+    if s.ended != 0 {
+        let _ = write!(out, r#"<section class="panel" id="finals"><h2>Final boards</h2><p>The <a href="/hall-of-fame/{}">Hall of Fame</a> holds the places with a reward.</p>"#, number);
+        for c in 0..CATEGORIES as u32 {
+            let rows = s.places(c);
+            if rows.is_empty() { continue; }
+            let _ = write!(out, r#"<details><summary>{}</summary><ol data-category="{}">"#, category(c), c);
+            for (actor, value) in rows {
+                let _ = write!(out, "<li><bdi>{}</bdi> · {}</li>", s.seat(actor).map_or(String::new(), |seat| escape_html(&seat.name)), score(c, value));
+            }
+            out.push_str("</ol></details>");
+        }
+        out.push_str("</section>");
+    }
+    out.push_str("</div>");
+    page::finish(&mut out);
+    Ok(out)
+}

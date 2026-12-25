@@ -29,7 +29,7 @@ pub fn age(now: u64, at: u64) -> String {
     else { format!("{}d ago", minutes / 1440) }
 }
 
-fn timestamp(at: u64) -> String {
+pub fn timestamp(at: u64) -> String {
     let text = crate::api::iso(at);
     format!("{} {} UTC", &text[..10], &text[11..19])
 }
