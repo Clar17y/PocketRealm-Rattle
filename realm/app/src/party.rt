@@ -86,8 +86,13 @@ fn denied(stream: &mut TcpStream, why: &str) {
     let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
 }
 
-// A conflicting snapshot or an uncertain write needs a restart from disk,
-// never a retry with what this process still remembers.
+// A conflicting snapshot, an uncertain write or a failure without a page of its
+// own needs a restart from disk, never a retry with what this process still
+// remembers.
+fn fatal(code: &str) -> bool {
+    matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") || Server::status(code) == 500
+}
+
 fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
@@ -385,9 +390,11 @@ impl Party {
             Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
             Answer::Admit(actor, password) => (actor, password),
         };
-        // A campaign that does not open must not use up the invitation.
-        if self.member(save, actor, "/", None, time, now).is_err() {
-            let html = account_page::door(door, "This game could not be opened. Nothing has changed.", true, "");
+        // A campaign that does not open must not use up the invitation. What the
+        // clock had made due may be stored all the same.
+        if let Err(code) = self.member(save, actor, "/", None, time, now) {
+            if fatal(code) { return stop(stream, code); }
+            let html = account_page::door(door, "This game could not be opened.", true, "");
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
         }
@@ -488,11 +495,8 @@ impl Party {
                 return Ok(());
             }
             Ok(page) => page,
-            Err(code) => {
-                let status = Server::status(code);
-                if status == 500 || matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") { return stop(stream, code); }
-                (status, characters::scoped(page::error(code, path), Some(name)))
-            }
+            Err(code) if fatal(code) => return stop(stream, code),
+            Err(code) => (Server::status(code), characters::scoped(page::error(code, path), Some(name))),
         };
         let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
             self.mailbox.post.unread(actor), self.arena.state.alerts(actor).len(), self.bosses.state.open());
@@ -504,15 +508,108 @@ impl Party {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account_store::tests::enrolled;
+    use crate::boss_log::BOSSES;
     use crate::bosses::tests::{Camp, hunters};
     use crate::circle::member_key;
     use crate::event_log::tests::land;
     use crate::post_store::Draft;
     use crate::{boss_store, pvp_store};
     use friends::Edge;
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
 
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
+    const PASSWORD: &str = "correct-horse";
+
+    // Every file of a party, in a fixed order.
+    fn disk(dir: &str) -> Vec<(String, Vec<u8>)> {
+        let mut all = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            all.push((path.file_name().unwrap().to_str().unwrap().to_string(), fs::read(&path).unwrap()));
+        }
+        all.sort();
+        all
+    }
+
+    // The first member signs in over a real connection. Also return the reply.
+    fn sign_in(p: &mut Party, store: &Store, at: u64) -> (Outcome<()>, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let form = format!("name={}&password={}", p.group.members[0], PASSWORD);
+        let from = format!("Host: 127.0.0.1:{}\r\nOrigin: http://127.0.0.1:{}", port, port);
+        let kind = format!("Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}", form.len());
+        let mut browser = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        browser.write_all(format!("POST /login HTTP/1.1\r\n{}\r\n{}\r\n\r\n{}", from, kind, form).as_bytes()).unwrap();
+        let (mut stream, _) = listener.accept().unwrap();
+        let result = p.serve(store, "", Some(at), &mut stream, port);
+        drop(stream);
+        let mut reply = String::new();
+        browser.read_to_string(&mut reply).unwrap();
+        (result, reply)
+    }
+
+    // The sign-in page once turned this into "Nothing has changed." and the game
+    // went on with files that it no longer knew.
+    #[test]
+    fn a_round_that_is_half_saved_during_a_sign_in_ends_the_game() {
+        let (group, members, at) = hunters();
+        let mut camp = Camp::new("door", &group, &members);
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(BOSSES[0], 2, 7), at).unwrap();
+        for actor in [1, 2] {
+            let (d, s) = ledger.prepare(&camp.files(), Command::Join(actor, true), at).unwrap();
+            ledger.commit(&mut camp.files(), &d, s).unwrap();
+        }
+        let due = ledger.state.open().unwrap().deadline();
+        let accounts = enrolled(&group, PASSWORD);
+        assert_eq!(camp.store.commit_shared(Shared::Accounts, None, &accounts, &group.encode(false), &[], &[]), Ok(true));
+        let Camp { dir, store, .. } = camp;
+        drop(store);
+        let before = disk(&dir);
+        let mut done = Vec::new();
+        // The round takes four writes: the decision, two members and the result.
+        for written in [4, 0, 1, 2, 3] {
+            let store = Store::open_party(&dir).unwrap();
+            let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+            assert!(disk(&dir) == before);
+            // Each write needs a new name for its first copy. The names after
+            // these writes are taken, as many as the store tries.
+            let taken: Vec<String> = (written..written + 1_024)
+                .map(|n| format!("{}/.realm.save.tmp.{}.{}", dir, std::process::id(), n)).collect();
+            for name in &taken { fs::write(name, "").unwrap(); }
+            let (result, reply) = sign_in(&mut p, &store, due);
+            for name in &taken { fs::remove_file(name).unwrap(); }
+            let after = disk(&dir);
+            let changed: Vec<&str> = before.iter().zip(&after).filter(|(old, new)| old != new).map(|(old, _)| old.0.as_str()).collect();
+            assert_eq!(changed, ["encounters.save", "member-P01.save", "member-P02.save"][..written.min(3)]);
+            if written == 4 {
+                assert!(result == Ok(()) && reply.starts_with("HTTP/1.1 303 ") && reply.contains("Set-Cookie"));
+                done = after;
+            } else {
+                assert_eq!(result, Err("SAVE_UNCONFIRMED"));
+                assert!(reply.starts_with("HTTP/1.1 503 ") && reply.ends_with("SAVE_UNCONFIRMED") && !reply.contains("Set-Cookie"));
+            }
+            drop(store);
+            // The next start finishes this round. Another one has nothing left to do.
+            for _ in 0..2 {
+                let store = Store::open_party(&dir).unwrap();
+                let p = Party::new(&store, &dir, &[], due).unwrap();
+                assert!(p.bosses.state.open().unwrap().round == 1 && disk(&dir) == done);
+            }
+            for (name, bytes) in &before { fs::write(format!("{}/{}", dir, name), bytes).unwrap(); }
+        }
+        // A file that somebody replaced ends the game in the same way.
+        let store = Store::open_party(&dir).unwrap();
+        let mut p = Party::new(&store, &dir, &[], due - 1).unwrap();
+        fs::write(format!("{}/member-P01.save", dir), &members[0]).unwrap();
+        let (result, reply) = sign_in(&mut p, &store, due - 1);
+        assert!(result == Err("SAVE_CONFLICT") && reply.starts_with("HTTP/1.1 503 ") && reply.ends_with("SAVE_CONFLICT"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     // The land is supplied instead of played.
     fn keep(p: &mut Party, camp: &Camp, w: World) {
@@ -583,7 +680,7 @@ mod tests {
         assert_eq!(later.shared.intact(&camp.store, Shared::Events), Ok(()));
         assert!(Party::new(&camp.store, &camp.dir, &[], at + 4 * HOUR).is_err());
         // The finder's report shows that there were events.
-        std::fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
+        fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
         assert!(matches!(Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1), Err("SAVE_CONFLICT")));
         camp.close();
     }
@@ -784,6 +881,28 @@ mod casino_tests {
         assert!(f.play(1, "/play/quest-reroll", "quest=1", NOW + 62_000).is_err());
         f.play(1, "/play/quest-reroll", "quest=1", NOW + 80_000).unwrap();
         assert_eq!(f.game(1).casino.bets.len(), 3);
+    }
+
+    #[test]
+    fn a_payment_that_had_to_wait_names_its_goal() {
+        let line = r#"<p>Achievement unlocked since your last finished round · <a href="/c/Alder/achievements/casino">"#;
+        let mut f = Folder::new("waits");
+        f.play(1, "/play/achievement-start", "", NOW).unwrap();
+        for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
+        f.supply(1, NOW, |g| g.field.gold = 2_147_483_647);
+        let html = f.see(1, NOW + 70_000);
+        assert!(html.contains("until they fit below") && !html.contains("Achievement unlocked"));
+        // Somebody else opens the next round. This action is later than both, and the payment only fits after it.
+        f.bet(2, 1, NOW + 70_000).unwrap();
+        f.play(1, "/play/quest-open", "", NOW + 180_000).unwrap();
+        f.supply(1, NOW + 180_000, |g| g.field.gold = 99_000);
+        assert_eq!(f.game(1).badges.unwrap().book.at[129], NOW + 180_000);
+        let html = f.see(1, NOW + 180_000);
+        assert!(html.contains(r#"data-round="2""#) && html.contains(line) && html.matches("Achievement unlocked").count() == 1);
+        assert!(!f.see(2, NOW + 180_000).contains("Achievement unlocked"));
+        // The reply to the next bet is the last page with it.
+        assert!(f.bet(1, 5, NOW + 180_000).unwrap().contains(line));
+        assert!(!f.see(1, NOW + 180_000).contains("Achievement unlocked"));
     }
 
     #[test]

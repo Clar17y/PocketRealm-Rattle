@@ -227,7 +227,7 @@ pub fn clear(g: &mut Game, now: u64) {
     let busy = crate::site_fight::current(g, now).map(|o| (o.room.forest(), o.room.id));
     if let Some(w) = &mut g.world {
         w.sites.retain(|s| busy == Some((false, s.id)) || !sitegate::world_plan(&s.slots, s.status, s.at, now).is_ok_and(|p| p.live == 0));
-        w.spots.retain(|s| field::available_one(s.node, s.at, now) != Ok(0));
+        w.spots.retain(|s| harvest::available(s.resource, s.node, s.at, now) != Ok(0));
     }
     if let Some(j) = &mut g.journey {
         let known = j.sites.len();

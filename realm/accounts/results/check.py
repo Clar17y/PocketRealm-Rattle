@@ -16,8 +16,8 @@ from realm.results import recorded
 from realm.wilds.results.check import exact
 
 PROBES = ("account_replay", "digest_replay")
-GAMES = ("account_restart", "arrival_compare")
-CONTRACT = "49489b10b164693cbded4521a47b7b3ccc8750b6"
+GAMES = ("account_restart",)
+CONTRACT = "2eaae5df29e1c04faf43ec26f9a97e1d0d4559c1"
 # Both areas are part of the measured game, in whichever order they were released.
 PRIOR = tuple(dict.fromkeys((*BOSSES, *CASINO)))
 ADDED = (
@@ -25,12 +25,11 @@ ADDED = (
       (*LIBRARY[1:], "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
     "realm/accounts/CONTRACT.md", "realm/accounts/src/common.rt",
     "realm/digest/proofs/Blocks.antt", "realm/digest/proofs/Vectors.antt",
-    *(f"realm/app/src/{name}.rt" for name in ("account_page", "account_store", "settings", "sign_in")),
+    *(f"realm/app/src/{name}.rt" for name in ("account_page", "account_store", "settings", "sign_in", "terminal")),
     *(f"realm/checks/{name}" for name in ("account-reference.mjs", "account_replay.mjs", "digest_replay.mjs",
                                          "account_restart.py", "account_bench.py", "entrance.py")),
 )
 SOURCES = (*PRIOR, *ADDED)
-SOURCE_COUNT = len(SOURCES)
 MODES = {"create": "Create an account", "sign_in": "Sign in", "wrong": "Wrong password", "unknown": "Unknown name",
          "page": "Page of a signed-in player"}
 
@@ -56,17 +55,17 @@ def table(first, repeat):
 
 
 def verify_build(build, verify_sources=False):
-    recorded.verify_build(build, verify_sources, SOURCE_COUNT, SOURCES, PROBES, GAMES, separate=True)
+    # The areas released together add their files to the same record, so it may hold more than these.
+    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES, separate=True)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "account contract")
 
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
-    "account_replay": "62ce3e735531d31db08d479f9d50274b635fdd4967d641e3f2bb1fdc63cd6619",
+    "account_replay": "be65a16681fb4ebb5a0e451b800a7fffcec6f59f3be2aa6c30bf0fab1af6fe90",
     "digest_replay": "9acf05306761a565aa9304d630d7b2443cd7f06545d03b5090a0fe091d69e409",
-    "account_restart": "eb4400c6250cf33ecfd3392e34bd9c0e7b399e8e75acefb53366bf051bea91e4",
-    "arrival_compare": "cfe3c16199271b2ce8def0fea71eb09ae1677dfb89ca225d119d3f1422918422",
+    "account_restart": "3a210bfeb21c97d40d9e8d7252b5265f943aa27ad71d8d2965b7d5f2025a637c",
 }
 
 
@@ -80,7 +79,7 @@ def evidence(name, data):
 
 
 def coverage_table():
-    rules, hashes, played, arrival = (read(name, HERE) for name in (*PROBES, *GAMES))
+    rules, hashes, played = (read(name, HERE) for name in (*PROBES, *GAMES))
     return [
         "| Recorded check | Coverage |",
         "|---|---|",
@@ -105,8 +104,6 @@ def coverage_table():
         f"| [Damaged files](account_restart.json) | {played['damagedFiles']} altered account files, all refused |",
         f"| [Interrupted writes](account_restart.json) | {played['crashMoments']} moments, before and after the new "
         "account file replaced the old one |",
-        f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
-        f"and {arrival['snapshots']} saved snapshots |",
     ]
 
 

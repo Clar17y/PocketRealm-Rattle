@@ -25,7 +25,7 @@ Claim [attribute points](../rewards/README.md) and [legendary family gear](../gi
 
 ## Older saves
 
-Known kills, levels and exploration progress can contribute at the next relevant action. The game has no earlier count of gathers, crafts, rare or epic crafts, Forge upgrades, knockouts or turns spent. Those start at zero when you activate tracking.
+Known kills, levels, exploration progress and what you exchanged and bet at the [casino](../casino/README.md#goals-quests-and-rankings) can contribute at the next relevant action. The game has no earlier count of gathers, crafts, rare or epic crafts, Forge upgrades, knockouts or turns spent. Those start at zero when you activate tracking.
 
 Some goals are checked only when something changes, even if your total already meets them. The Achievements page explains this too.
 

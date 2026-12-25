@@ -1,7 +1,8 @@
 //! The casino screen. It works without scripts, so a page that loads again
 //! forgets a choice that was not sent. It does that when the wheel stops and
 //! when the next round can start, but not while a bet can still be placed.
-use crate::{cargo, casino_log};
+use crate::cargo;
+use crate::casino_log::{self, CLOSE, NEXT, SPIN};
 use crate::casino_store::Hall;
 use crate::page::{self, amount, escape_html};
 use crate::state::{Game, Outcome, Receipt};
@@ -94,12 +95,13 @@ fn crowd(out: &mut String, bets: &[(&str, &[Bet])], result: Option<u32>) {
     out.push_str("</ul></section>");
 }
 
-fn own(out: &mut String, g: &Game, waiting: bool) {
+fn own(out: &mut String, g: &Game, waiting: bool, goals: &[&str]) {
     let c = &g.casino;
     let (returned, staked) = casino::totals(&c.past);
     let _ = write!(out, r#"<section class="panel" data-returned="{}" data-staked="{}"><div class="row"><h2>My Bets</h2><strong>{}{} g</strong></div>"#,
         returned, staked, if returned < staked { "-" } else { "+" }, amount(returned.abs_diff(staked)));
     if c.bets.is_empty() && c.past.is_empty() { out.push_str("<p>You have not placed a bet yet.</p>"); }
+    if !goals.is_empty() { let _ = write!(out, r#"<p>Achievement unlocked since your last finished round · <a href="/achievements/casino">{}</a></p>"#, goals.join(" · ")); }
     out.push_str("<ul>");
     for &(place, stake) in c.bets.iter().rev() {
         let _ = write!(out, "<li>{} · {} g · {}</li>", label(place), amount(stake as u64), if waiting { "payment waits" } else { "pending..." });
@@ -153,8 +155,9 @@ const RULES: &str = r#"<details class="panel"><summary>How it works</summary>
 <p>A win returns 36 times the stake for a number, 18 times for two neighbours, 9 times for a corner, 3 times for a column or dozen and twice the stake for red, black, odd or even. This includes the stake. Zero wins only for bets that name it.</p>
 <p>A finished round is always paid, also if nobody watches. This is gold inside the game and has no other value.</p></details>"#;
 
-/// The page before the wheel stops is the same for every possible number.
-pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Outcome<String> {
+/// The page before the wheel stops is the same for every possible number. The
+/// reply to an action gets its receipt and the character from before it.
+pub fn render(g: &Game, hall: &Hall, now: u64, reply: Option<(&Game, &Receipt)>) -> Outcome<String> {
     let t = &hall.table;
     // Countdowns follow the clock itself, everything else how far the round has come.
     let clock = t.elapsed(now)?;
@@ -164,9 +167,9 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
     let turns = g.view(now)?.turns;
     let mut out = page::start("Casino", "/casino");
     page::player_bar(&mut out, g, "/casino");
-    match receipt {
-        Some(Receipt::Exchanged(n)) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Exchanged {} turns for {} gold</div>"#, amount(*n as u64), amount(*n as u64)); }
-        Some(Receipt::Bet((place, stake))) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Bet {} gold on {}</div>"#, amount(*stake as u64), label(*place)); }
+    match reply {
+        Some((_, Receipt::Exchanged(n))) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Exchanged {} turns for {} gold</div>"#, amount(*n as u64), amount(*n as u64)); }
+        Some((_, Receipt::Bet((place, stake)))) => { let _ = write!(out, r#"<div class="notice" role="status">Saved · Bet {} gold on {}</div>"#, amount(*stake as u64), label(*place)); }
         _ => {}
     }
     let _ = write!(out, r#"<div class="casino-page"><div class="row"><h1>Casino</h1><strong>{} gold</strong></div>"#, amount(g.field.gold as u64));
@@ -178,9 +181,9 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
         return Ok(out);
     }
     let (state, left) = match phase {
-        1 => (format!("{}s until the wheel stops · Betting closes in {}s", seconds(60_000 - clock), seconds(50_000 - clock)), 60_000 - clock),
-        2 => (format!("Spinning... · {}s until the wheel stops", seconds(60_000 - clock)), 60_000 - clock),
-        3 => (format!("Result · The next round can start in {}s", seconds(65_000 - clock)), 65_000 - clock),
+        1 => (format!("{}s until the wheel stops · Betting closes in {}s", seconds(SPIN - clock), seconds(CLOSE - clock)), SPIN - clock),
+        2 => (format!("Spinning... · {}s until the wheel stops", seconds(SPIN - clock)), SPIN - clock),
+        3 => (format!("Result · The next round can start in {}s", seconds(NEXT - clock)), NEXT - clock),
         _ => ("Idle · The next bet starts a round".to_string(), 0),
     };
     let _ = write!(out, r#"<section class="panel" data-round="{}" data-phase="{}"><h2>Roulette</h2><p>{}</p>"#, t.number, phase, state);
@@ -190,11 +193,9 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
         let _ = write!(out, r#"<p class="landed {}" data-number="{}">{} {}</p>"#, color(n).to_lowercase(), n, n, color(n));
         if playing {
             let won: u64 = mine.bets.iter().map(|&b| casino::pays(b, n) as u64).sum();
-            let staked: u64 = mine.bets.iter().map(|b| b.1 as u64).sum();
+            let staked = casino_log::stakes(&mine.bets);
             if won != 0 { let _ = write!(out, "<p><strong>{}You staked {} and get {} gold.</strong></p>", if won >= BIG { "Big win! " } else { "" }, amount(staked), amount(won)); }
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
-            let goals = crate::honors::paid(g);
-            if !goals.is_empty() { let _ = write!(out, r#"<p>Achievement unlocked · <a href="/achievements/casino">{}</a></p>"#, goals.join(" · ")); }
         }
     }
     // A finished round is paid before the page is made, unless there is no room for it.
@@ -210,7 +211,8 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
     let mut bets: Vec<(&str, &[Bet])> = hall.crowd.iter().map(|(name, bets)| (name.as_str(), bets.as_slice())).collect();
     if playing { bets.push(("You", mine.bets.as_slice())); }
     crowd(&mut out, &bets, result);
-    own(&mut out, g, waiting);
+    // The table can be in a later round by now. What the action itself unlocked has a notice of its own.
+    own(&mut out, g, waiting, &crate::honors::fresh(reply.map_or(g, |(before, _)| before)));
     let known = match result { Some(n) => casino::remember(n, &t.results), None => t.results.clone() };
     history(&mut out, if result.is_some() { t.number } else { t.number.saturating_sub(1) }, &known);
     exchange(&mut out, g, turns);
@@ -219,7 +221,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
     page::finish(&mut out);
     if left != 0 {
         // The address after a form is one level deeper.
-        let tag = format!(r#"<meta http-equiv="refresh" content="{};url={}casino"></head>"#, seconds(left), if receipt.is_some() { "../" } else { "" });
+        let tag = format!(r#"<meta http-equiv="refresh" content="{};url={}casino"></head>"#, seconds(left), if reply.is_some() { "../" } else { "" });
         out = out.replacen("</head>", &tag, 1);
     }
     Ok(out)

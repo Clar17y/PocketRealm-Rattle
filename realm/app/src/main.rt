@@ -209,7 +209,7 @@ impl Server {
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some(&receipt))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
         } else { page::render(&next, target, time, Some(receipt))? };
         let page = characters::scoped(honors::notify(game, &next, view), name);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened })

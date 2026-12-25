@@ -240,7 +240,7 @@ check_probe siteplay siteplay_replay
 check_campaign siteplay siteplay_restart
 check_probe standings rank_replay
 check_campaign standings rank_restart
-check_probe casino casino_replay
+check_probe casino casino_replay casino_goals_replay
 # The casino added two kinds of quests to the daily pool, so later boards differ from
 # the ones that the quests and the token shop were released with.
 check_campaign casino casino_restart quest_restart token_restart
@@ -258,10 +258,7 @@ compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-for report in arrival_compare event_restart; do
-    python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
-    cmp "realm/worldevents/results/$report.json" "$out/$report.json"
-done
+check_campaign worldevents arrival_compare event_restart
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py

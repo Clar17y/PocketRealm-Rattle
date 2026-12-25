@@ -9,8 +9,11 @@ use std::fmt::Write;
 
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
-/// Milliseconds from the start of a round until the wheel stops.
-const SPIN: u32 = 60_000;
+// Milliseconds from the start of a round until betting closes, until the wheel
+// stops and until the next round can start.
+pub const CLOSE: u32 = 50_000;
+pub const SPIN: u32 = 60_000;
+pub const NEXT: u32 = 65_000;
 /// The file adds this to the word of a round, which then always has ten digits.
 /// If a small word made a save shorter, a full save would accept a bet or not
 /// depending on the number to come.
@@ -65,6 +68,8 @@ impl Chips {
     pub fn paid(&self) -> bool { self.round != 0 && self.due.is_none() }
 }
 
+pub fn stakes(bets: &[Bet]) -> u64 { bets.iter().map(|b| b.1 as u64).sum() }
+
 impl Log {
     pub fn new() -> Self {
         Self { exchanges:0, exchanged:0, placed:0, wagered:0, paid:0, peak:0, round:0, begun:0, word:0,
@@ -75,7 +80,7 @@ impl Log {
     pub fn changes(&self) -> u64 { self.exchanges as u64 + self.placed as u64 }
 
     /// Stakes of the bets that are still in play.
-    pub fn staked(&self) -> u64 { self.bets.iter().map(|b| b.1 as u64).sum() }
+    pub fn staked(&self) -> u64 { stakes(&self.bets) }
 
     /// When the wheel stops in the last round.
     pub fn stopped(&self) -> u64 { self.begun + SPIN as u64 }
@@ -292,6 +297,7 @@ pub mod tests {
     use std::os::unix::fs::DirBuilderExt;
 
     const NOW: u64 = 1_700_000_000_000;
+    const SINCE: &str = "Achievement unlocked since your last finished round";
 
     // The original formula, without the kernel.
     fn lands(word: u32) -> u32 { (word as u64 * 37 >> 32) as u32 }
@@ -531,10 +537,10 @@ pub mod tests {
             bad.badges.as_mut().unwrap().book.at[id] = at;
             assert!(Game::decode(&bad.encode(), stop).is_err(), "{}", id);
         }
-        let titles = crate::honors::paid(&done);
-        assert!(titles.len() == 2 && crate::honors::paid(&tracked).is_empty());
+        let titles = crate::honors::fresh(&done);
+        assert!(titles.len() == 2 && crate::honors::fresh(&tracked).is_empty());
         let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, None).unwrap();
-        assert!(html.contains(&format!("Achievement unlocked · <a href=\"/achievements/casino\">{}</a>", titles.join(" · "))));
+        assert!(html.contains(&format!("{} · <a href=\"/achievements/casino\">{}</a>", SINCE, titles.join(" · "))));
         // The very next action can claim it, once.
         let claimed = act(&done, Action::Reward(130), stop);
         assert_eq!(claimed.hero.earned, done.hero.earned + 3);
@@ -543,9 +549,23 @@ pub mod tests {
         // A loss checks nothing, whatever the purse holds. The next exchange does.
         let quiet = act(&g, Action::Track, last);
         let lost = paid(&act(&quiet, alone(&quiet, (1, 10), 7), last), stop).unwrap();
-        assert!(lost.field.gold > 100_000 && crate::honors::paid(&lost).is_empty());
+        assert!(lost.field.gold > 100_000 && crate::honors::fresh(&lost).is_empty());
         assert_eq!(unlocked(&lost), [last, 0, 0]);
-        assert_eq!(unlocked(&act(&lost, Action::Exchange(1), stop + 1)), [last, stop + 1, 0]);
+        let later = act(&lost, Action::Exchange(1), stop + 1);
+        assert_eq!((unlocked(&later), crate::honors::fresh(&later).len()), ([last, stop + 1, 0], 1));
+        // The reply names it once in its notice, and every later page once next to the bets.
+        let form = format!("player=Hazel&rev={}&turns=1", lost.version);
+        let reply = crate::Server::plan(&lost, "/play/casino-exchange", &form, stop + 1, &Hall::alone(&lost, stop), None).unwrap().page;
+        for (html, since) in [(reply, false), (page(&later, stop + 2), true), (page(&later, stop + 86_400_000), true)] {
+            assert!(html.matches("Achievement unlocked").count() == 1 && html.contains(SINCE) == since);
+        }
+        // Without a finished round there is nothing to name.
+        let mut idle = act(&arrived("Hazel"), Action::Track, NOW);
+        idle.field.gold = 200_000;
+        let idle = act(&idle, Action::Exchange(1), NOW);
+        assert!(unlocked(&idle) == [0, NOW, 0] && !page(&idle, NOW).contains("Achievement unlocked"));
+        // The next round has nothing to do with it.
+        assert!(crate::honors::fresh(&act(&later, alone(&later, (1, 10), 7), stop + 5_000)).is_empty());
     }
 
     #[test]

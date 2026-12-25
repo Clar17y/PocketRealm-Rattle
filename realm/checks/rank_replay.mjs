@@ -27,7 +27,7 @@ function scores({level,xp,levels,kills}) {
 
 // Check service observations in numeric ID space, including every rank and
 // the viewer's separate record. For synthetic u64 cases this supplies the answer.
-function model(roster,actor,friends,around) {
+export function model(roster,actor,friends,around) {
   const sorted = roster.filter(r => r.recorded && !r.blocked && (!friends || r.friend || r.id === actor))
     .sort((a,b) => a.score === b.score ? b.id-a.id : a.score > b.score ? -1 : 1)
     .map(({id,score},i) => [i+1,id,score]);

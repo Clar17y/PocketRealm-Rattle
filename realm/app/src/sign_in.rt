@@ -29,13 +29,14 @@ fn find(group: &Circle, name: &str) -> Option<u32> {
     group.members.iter().position(|member| member == name).map(|i| i as u32 + 1)
 }
 
-/// The original's order and messages for a new password.
-fn refused(password: &str, confirm: &str) -> Option<&'static str> {
+/// The original's order and messages for a new password. Its account page has
+/// other words for two different entries.
+fn refused(password: &str, confirm: &str, mismatch: &'static str) -> Option<&'static str> {
     match accounts::password(password) {
         accounts::SHORT => Some("Password must be at least 10 characters"),
         accounts::LONG => Some("Password must be at most 100 characters"),
         accounts::COMMON => Some("That password is too common — please choose something less guessable"),
-        _ if password != confirm => Some(MISMATCH),
+        _ if password != confirm => Some(mismatch),
         _ => None,
     }
 }
@@ -49,11 +50,13 @@ struct Fields {
 
 // Each form sends exactly its own fields in the order of the page.
 fn fields(kind: Door, body: &str) -> Outcome<Fields> {
+    // A new password needs a code and is typed twice.
+    let fresh = matches!(kind, Door::Register | Door::Reset);
     let mut form = Form::new(body);
     let name = decoded(form.value("name=")?)?;
-    let code = if matches!(kind, Door::Register | Door::Reset) { form.value("code=")?.to_string() } else { String::new() };
+    let code = if fresh { form.value("code=")?.to_string() } else { String::new() };
     let password = if kind == Door::Forgot { String::new() } else { decoded(form.value("password=")?)? };
-    let confirm = if matches!(kind, Door::Register | Door::Reset) { decoded(form.value("confirm=")?)? } else { String::new() };
+    let confirm = if fresh { decoded(form.value("confirm=")?)? } else { String::new() };
     form.end()?;
     Ok(Fields { name, code, password, confirm })
 }
@@ -108,7 +111,7 @@ impl Desk {
             }
             Door::Register => match actor.filter(|_| self.sessions.invited(actor, &f.code)) {
                 None => refuse(400, "This invitation does not open an account for that name."),
-                Some(actor) => match refused(&f.password, &f.confirm) {
+                Some(actor) => match refused(&f.password, &f.confirm, MISMATCH) {
                     Some(message) => refuse(400, message),
                     None => Ok(Answer::Admit(actor, Some(f.password))),
                 },
@@ -124,7 +127,7 @@ impl Desk {
             Door::Reset => match actor.filter(|_| self.sessions.recoverable(actor, &f.code, now)) {
                 None => refuse(400, "Invalid or expired recovery code"),
                 Some(actor) => {
-                    if let Some(message) = refused(&f.password, &f.confirm) { return refuse(400, message); }
+                    if let Some(message) = refused(&f.password, &f.confirm, MISMATCH) { return refuse(400, message); }
                     if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
                     self.renew(store, group, shared, actor, &f.password)?;
                     let message = "Password reset successfully. Please log in with your new password.";
@@ -185,8 +188,8 @@ impl Desk {
         let confirm = decoded(form.value("confirm=")?)?;
         form.end()?;
         // Slips in the new password cost no attempt and no hash.
-        if let Some(message) = refused(&password, &confirm) {
-            return Ok(Some((400, if message == MISMATCH { "New password confirmation does not match." } else { message })));
+        if let Some(message) = refused(&password, &confirm, "New password confirmation does not match.") {
+            return Ok(Some((400, message)));
         }
         // Every right password ends the session, so only wrong ones need a limit.
         if self.sessions.locked(Some(actor), Place::Inside, now) { return Ok(Some((423, LOCK))); }
@@ -196,5 +199,39 @@ impl Desk {
         }
         self.renew(store, group, shared, actor, &password)?;
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account_store::tests::enrolled;
+    use crate::bosses::tests::Camp;
+    use localsave::Shared;
+
+    // Every 401 for a known name costs one slow calculation.
+    #[test]
+    fn nine_wrong_passwords_fit_around_a_right_one_and_five_without_it() {
+        let group = Circle::fixture(&["Alder", "Briar"], 0, Vec::new());
+        let camp = Camp::new("desk", &group, &[]);
+        let file = enrolled(&group, "correct-horse");
+        assert_eq!(camp.store.commit_shared(Shared::Accounts, None, &file, &group.encode(false), &[], &[]), Ok(true));
+        let mut shared = crate::shared_files::tests::seen(&camp.store);
+        let mut desk = Desk::open(&shared, &group).unwrap();
+        let mut enter = |name: &str, right: bool, at: u64| {
+            let form = format!("name={}&password={}", name, if right { "correct-horse" } else { "correct-mouse" });
+            match desk.door(&camp.store, &group, &mut shared, Door::SignIn, &form, at).unwrap() {
+                Answer::Page(status, _) => status,
+                Answer::Admit(..) => 200,
+            }
+        };
+        // The second window begins when the lock of the first one has ended, too.
+        for start in [0, accounts::SIGN_IN.span + 5] {
+            let without: Vec<u16> = (0..11).map(|i| enter("Briar", false, start + i)).collect();
+            assert_eq!(without, [401, 401, 401, 401, 401, 423, 423, 423, 423, 423, 429]);
+            let around: Vec<u16> = (0..11).map(|i| enter("Alder", i == 4, start + i)).collect();
+            assert_eq!(around, [401, 401, 401, 401, 200, 401, 401, 401, 401, 401, 429]);
+        }
+        camp.close();
     }
 }

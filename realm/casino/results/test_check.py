@@ -1,4 +1,4 @@
-"""Offline controls for the casino manifest, three saved observations, the timings and the driver's forecasts."""
+"""Offline controls for the casino manifest, five saved observations, the timings and the driver's forecasts."""
 from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
@@ -29,13 +29,13 @@ class Casino(unittest.TestCase):
     def setUpClass(cls):
         for target in ("subprocess.Popen", "socket.socket"):
             cls.enterClassContext(patch(target, side_effect=AssertionError("offline reader")))
-        binaries = dict(zip((*check.PROBES, *check.GAMES), "baa"))
-        cls.build = dict(binary_sha256="a"*64, probe_sha256=dict(casino_replay="b"*64), contract_commit=check.CONTRACT,
+        binaries = dict(zip((*check.PROBES, *check.GAMES), "bbaaa"))
+        cls.build = dict(binary_sha256="a"*64, probe_sha256="b"*64, contract_commit=check.CONTRACT,
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
-                         source_count=check.SOURCE_COUNT, binary_bytes=2345678,
+                         source_count=len(check.SOURCES), binary_bytes=2345678,
                          observations={name: dict(binary_sha256=letter*64, result_sha256=digest(check.HERE / f"{name}.json"))
                                        for name, letter in binaries.items()},
-                         native_targets=60, native_tests=710, app_tests=250, added_faults=29, added_witnesses=15,
+                         native_targets=60, native_tests=710, app_tests=250, added_faults=40, added_witnesses=26,
                          successful_builds=[dict(run="trial", revision="1"*40, wall_s=1.5, peak_kib=7),
                                             dict(run="last", revision="2"*40, wall_s=1234.5, peak_kib=7654321)],
                          verification=dict(parts=40, wall_s=2345.6, total_s=6789.1, peak_kib=1234567,
@@ -44,7 +44,14 @@ class Casino(unittest.TestCase):
     def test_manifest(self):
         check.verify_build(self.build, verify_sources=True)
         sources = self.build["source_sha256"]
-        self.assertEqual((len(check.ADDED), len(sources)), (23, len(check.PRIOR) + 23))
+        self.assertEqual((len(check.ADDED), len(sources)), (25, len(check.PRIOR) + 25))
+        # Another area of the same release adds a file, and the count has to follow.
+        with patch.dict(sources, {"other.rt": "1"*64}):
+            check.verify_build(dict(self.build, source_count=len(sources)))
+            with self.assertRaisesRegex(ValueError, "inputs"):
+                check.verify_build(self.build)
+        with self.assertRaisesRegex(ValueError, "source count"):
+            check.verify_build({k: v for k, v in self.build.items() if k != "source_count"})
         for path in (*check.ADDED, "realm/app/src/party.rt", "realm/app/src/state.rt", "realm/save/src/lib.rt",
                      "roulette/src/lib.rt"):
             with self.subTest(path=path), patch.dict(sources), self.assertRaisesRegex(ValueError, "inputs"):
@@ -55,7 +62,7 @@ class Casino(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Recorded source differs"):
                 check.verify_build(dict(self.build, source_sha256=wrong), verify_sources=True)
         for change in (dict(contract_commit="f"*40), dict(source_count=824), dict(native_tests=True),
-                       dict(binary_sha256="b"*64), dict(probe_sha256="b"*64), dict(probe_sha256=dict(rank_replay="b"*64))):
+                       dict(binary_sha256="b"*64), dict(probe_sha256="c"*64), dict(probe_sha256=dict(casino_replay="b"*64))):
             with self.subTest(keys=list(change)), self.assertRaises(ValueError):
                 check.verify_build(dict(self.build, **change))
 
@@ -66,7 +73,7 @@ class Casino(unittest.TestCase):
             with self.subTest(name=name):
                 with patch.dict(record, binary_sha256="e"*64), self.assertRaisesRegex(ValueError, name):
                     check.verify_build(self.build)
-                other = "casino_restart" if name == "arrival_compare" else "arrival_compare"
+                other = "casino_replay" if name == "casino_restart" else "casino_restart"
                 with (patch.dict(record, result_sha256=records[other]["result_sha256"]),
                       self.assertRaisesRegex(ValueError, name)):
                     check.recorded.observations(self.build, check.HERE, check.evidence)
@@ -96,13 +103,21 @@ class Casino(unittest.TestCase):
                     check.evidence(name, wrong)
 
     def test_accounting(self):
-        rules, played = read("casino_replay", check.HERE), read("casino_restart", check.HERE)
-        self.assertTrue(rules["compared"])
+        rules, goals, played = (read(name, check.HERE) for name in (*check.PROBES, "casino_restart"))
+        self.assertTrue(rules["compared"] and goals["compared"])
         self.assertEqual(set(rules["refused"]), {"1", "2", "10", "11", "12", "13"})
         self.assertGreater(min(rules["lostStakes"], rules["lateBets"], rules["bigWins"]), 0)
         # Fifteen pages and three refused forms for each player at four moments, one more form after betting closed.
         self.assertEqual(played["comparedReplies"], 3 * (4*18 + 2))
         self.assertEqual(rules["places"], played["places"])
+        self.assertEqual(set(goals["unlocked"]), {str(goal) for goal in range(121, 131)})
+        self.assertEqual(goals["rows"], sum(goals[kind] for kind in (
+            "exchanges", "bets", "payments", "emptyPayments", "boards", "exactBoards")))
+        # The records of the first releases stay with their areas. The same plans now draw from the larger pool.
+        for area, name in (("quests", "quest_restart"), ("tokens", "token_restart")):
+            before, after = read(name, check.REALM / area / "results"), read(name, check.HERE)
+            self.assertEqual(before["planned"], after["planned"])
+            self.assertNotEqual(before["saves_sha256"], after["saves_sha256"])
 
     def test_report_table_and_figures(self):
         # The draft already states what does not depend on the build.

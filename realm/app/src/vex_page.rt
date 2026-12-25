@@ -1,6 +1,7 @@
 //! Vex's camp. He trades everywhere, also with someone who is recovering.
 use crate::gear::Item;
 use crate::page::{self, amount, escape_html};
+use crate::smithy::{self, Choice};
 use crate::state::{Game, Outcome};
 use crate::trades::{self, Trade};
 use crate::goods;
@@ -48,10 +49,10 @@ fn choice(out: &mut String, g: &Game, id: u32, piece: Item) {
     out.push_str("</option>");
 }
 
-fn card(out: &mut String, g: &Game, id: u32, o: &Offer, free: u32) -> Outcome<()> {
+fn card(out: &mut String, g: &Game, id: u32, o: &Offer, choices: &[Choice], free: u32) {
     let trophy = trades::trophy(id);
     let (needed, held) = (vex::trophies(id), trades::owned(g, trophy));
-    let targets = trades::targets(g, id)?;
+    let targets = trades::targets(g, choices, id);
     let fresh = targets.iter().filter(|p| !g.trades.taken(id, p.id)).count() as u32;
     let label = TABS.iter().find(|tab| tab.category == o.category).map_or("", |tab| tab.label);
     let _ = write!(out, r#"<article class="piece" id="offer-{}"><div class="drop"><img alt="" src="/{}.webp">
@@ -85,12 +86,12 @@ fn card(out: &mut String, g: &Game, id: u32, o: &Offer, free: u32) -> Outcome<()
         out.push_str("</select></label>");
     }
     let _ = write!(out, r#"<button aria-label="Trade {}"{}>Trade</button></form></article>"#, o.name, off);
-    Ok(())
 }
 
 /// Vex himself never mentions a full backpack before the trade. The page does.
 pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> {
     let category = TABS.iter().find(|tab| tab.path == path).ok_or("NOT_FOUND")?.category;
+    let choices = smithy::choices(g)?;
     let _ = write!(out, r#"<section class="forge vex"><h1>Vex, Collector of Trophies</h1><p>{}</p>
 <p><q>Boss trophies, broken relics, strange stones. Lay them out. I will tell you which ones still have a use.</q></p>
 <div class="row tools"><b>Gold: {}</b><a href="/equipment">Equipment</a><a href="/storage">Storage ›</a></div>
@@ -102,7 +103,7 @@ pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> 
     out.push_str(r#"</nav><div class="pieces">"#);
     for id in 0..COUNT {
         let o = offer(id).ok_or("INVALID_STATE")?;
-        if category.is_empty() || category == o.category { card(out, g, id, &o, free)?; }
+        if category.is_empty() || category == o.category { card(out, g, id, &o, &choices, free); }
     }
     out.push_str("</div></section>");
     Ok(())
@@ -124,7 +125,7 @@ pub fn receipt(trade: Trade) -> String {
 mod tests {
     use super::*;
     use crate::state::{Action, Receipt};
-    use crate::trades::tests::trader;
+    use crate::trades::tests::{offered, trader};
 
     const REASON: &str = r#"<p class="wear-alert">"#;
 
@@ -187,7 +188,7 @@ mod tests {
     fn a_full_backpack_is_only_a_hint_and_a_working_stone_shows_its_stats() {
         let (mut g, at) = trader([1, 1]);
         crate::cargo::credit(&mut g, goods::piece(36, 2), 1).unwrap();
-        let piece = trades::targets(&g, 5).unwrap()[0].id;
+        let piece = offered(&g, 5)[0].id;
         let (own, receipt) = g.change(g.version, Action::Trade(5, piece), at).unwrap();
         let Receipt::Traded(trade) = receipt else { panic!("no trade") };
         assert!(self::receipt(trade).starts_with(r#"Spiritstone applied to <a href="/equipment#gear-"#));

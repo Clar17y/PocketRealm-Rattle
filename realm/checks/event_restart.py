@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 MINUTE, HOUR = 60_000, 3_600_000
 LATER = NOW + 5 * HOUR + 90_000
 START, EVENTS = "/play/events-start", "events.save"
+FINDER = "member-P01.save"
 # A party's events begin when its game has been running for so long.
 WAIT = 300_000
 QUIET = [NOW, 7, 0]
@@ -218,6 +219,18 @@ def begins(app, hand, game):
     check("first check", raw, events_file(forecast(game, " ".join(NAMES), [1], NOW + WAIT, NOW + WAIT)["first"]))
 
 
+def campaigns():
+    return {"realm.save": circle()} | {f"member-P{i+1:02}.save": party.campaign(name) for i, name in enumerate(NAMES)}
+
+
+def finder():
+    """A party whose first member finds an event with the next journey."""
+    files = campaigns()
+    head, base = player(revised(files[FINDER], 3))
+    # The journey draws from this word.
+    return files | {FINDER: head + patch(base, {20: 134_623}), EVENTS: events_file(QUIET)}
+
+
 def camp(files):
     """A party's folder in which everybody already has an account, so that signing in is quick."""
     return root(files | {"accounts.save": party.enrolled(files["realm.save"])})
@@ -227,8 +240,7 @@ def together(app, held, hand, game):
     """Everyone shares the events, and only a draw or a find writes them."""
     until = LATER - 45_000  # The search of this restart finds no boss.
     plan = forecast(game, " ".join(NAMES), [1], until)
-    members = {f"member-P{i+1:02}.save": party.campaign(name) for i, name in enumerate(NAMES)}
-    folder = {"realm.save": circle()} | members
+    folder = campaigns()
     with camp(folder) as save, party.server(app, save, ("party",)) as live:
         a, b = live.login(A), live.login(B)
         with guard(save):
@@ -245,7 +257,44 @@ def together(app, held, hand, game):
                     expect(client.request(START, client.fields(1)), 404, "NOT_FOUND")
         with replaced.object(party, "NOW", NOW), guard(save):
             party.refused(app, save, ("party",))
-    return finds_together(app, held, hand, members)
+    return finds_together(app, held, hand)
+
+
+def counted(raw):
+    """The gathering actions and the turns that this save has counted toward its goals."""
+    return list(map(int, raw[raw.index(b"PR24 "):].split(b" ", 12)[10:12]))
+
+
+def dearer(app):
+    """A member who tracks goals pays a raised price like everybody else, and the goals count what was paid."""
+    # Each land with the turns that one action costs there for copper and for oak.
+    barren, shortage = [1, 1, 0, NOW - 2*HOUR], [5, 1, 5, NOW - HOUR]
+    lands = [([NOW, 7, 2, *barren, 65, 0, 5, NOW - HOUR], (58, 40)), ([NOW, 7, 1, *shortage], (43, 30))]
+    gathered = 0
+    for record, prices in lands:
+        with camp(campaigns() | {EVENTS: events_file(record)}) as save:
+            with party.server(app, save, ("party",)) as live:
+                a, b = live.login(A), live.login(B)
+                expect(a.request("/play/achievement-start", a.fields(1)), 200)
+                a.rev = 2
+                for node, price in enumerate(prices):
+                    told = []
+                    for who in (a, b):
+                        # Two actions. The rest of the limit stays in the bank.
+                        reply = who.request("/play/gather", who.fields(who.rev, node=node, turns=3*price - 1))
+                        who.rev += 1
+                        told += re.findall(r"Gathered [^<]+ remaining", unescape(who.page(reply).html))
+                        gathered += 1
+                    require(len(told) == 2 and told[0] == told[1], "the same for both")
+                    require(told[0].startswith("Gathered 2 × ") and f" · Spent {2*price} turns · " in told[0],
+                            "two pieces for this price")
+            after = {path.name: info[2] for path, info in party.saves(save).items()}
+            tracked, plain = after[FINDER], after["member-P02.save"]
+            check("counted", (counted(tracked), b"PR24 " in plain), ([4, 2*sum(prices)], False))
+            # Apart from the number of changes, both characters have the same turns, goods, skills and random word.
+            check("the same character", player(tracked)[1].split()[2:], player(plain)[1].split()[2:])
+            again(app, save, after)
+    return gathered
 
 
 def again(app, save, expected):
@@ -294,7 +343,10 @@ def stops(app, held, hand, states):
 
 
 def set_back(app, held, hand, folder):
-    """The clock goes back to a moment between the last check and a find. Nobody plays until it has caught up."""
+    """The clock goes back to a moment between the last check and a find.
+
+    No character plays until it has caught up. Friends and rankings stay open.
+    """
     found = NOW + 40_000
     with camp(folder) as save:
         with replaced.object(party, "NOW", "live"):
@@ -308,6 +360,8 @@ def set_back(app, held, hand, folder):
                 with guard(save):
                     for path, form in (("/", None), ("/events", None), ("/play/explore", b.fields(1, tier=1, turns=100))):
                         expect(b.request(path, form), 503, "CLOCK_RANGE")
+                    for path in ("/friends", "/leaderboard"):
+                        expect(b.request(path), 200)
                 hand.clock(found)
                 expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
         with replaced.object(party, "NOW", found - 1), guard(save):
@@ -316,59 +370,53 @@ def set_back(app, held, hand, folder):
             pass
 
 
-def finds_together(app, held, hand, members):
+def finds_together(app, held, hand):
     """A journey that finds an event changes two files."""
-    quiet = events_file(QUIET)
-    head, base = player(revised(members["member-P01.save"], 3))
-    for word in range(1, 60):
-        before = head + patch(base, {20: 7919 * word})
-        folder = {"realm.save": circle()} | members | {"member-P01.save": before, EVENTS: quiet}
-        with camp(folder) as save:
-            with party.server(app, save, ("party",)) as live:
-                a, b = live.login(A, 3), live.login(B)
-                reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
-                a.rev = 4
-                html = a.page(reply).html
-                if "You triggered a world event" not in html:
-                    continue
-                require("Active in Forest Edge" in b.page(b.request("/events")).html, "seen by the others")
-            after = {path.name: info[2] for path, info in party.saves(save).items()}
-        require(sorted(name for name in after if after[name] != folder[name]) == [EVENTS, "member-P01.save"], "two files")
-        require(after["member-P01.save"].startswith(header(None, found=(2, 0))), "finder's note")
-        checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
-        check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
-        pending = events_file(QUIET, (1, 2500, 1, NOW, before))
-        half = folder | {EVENTS: pending}
-        kills = stops(app, held, hand, [folder, half, half | {"member-P01.save": after["member-P01.save"]}, after])
-        set_back(app, held, hand, folder)
-        broken = [
-            folder | {EVENTS: pending, "member-P01.save": party.campaign(A, 1)},
-            folder | {EVENTS: events_file(QUIET, names=(B, A, NAMES[2]))},
-            folder | {EVENTS: events_file(QUIET, (2, 2500, 1, NOW, before))},
-            folder | {EVENTS: events_file(QUIET, (1, 2500, 2, NOW, before))},
-            folder | {EVENTS: events_file(QUIET, (1, 2500, 1, NOW - 1, before))},
-            folder | {EVENTS: events_file([NOW + 1, 7, 0])},
-            folder | {EVENTS: events_file([NOW, 7, 1, 6, 7, 0, NOW])},
-            folder | {EVENTS: events_file([NOW, 7, 1, 68, 1, 0, NOW])},
-            folder | {EVENTS: quiet[:-1]}, folder | {EVENTS: quiet + b"\0"}, folder | {EVENTS: b"PRE2" + quiet[4:]},
-            folder | {"member-P01.save": header(QUIET) + before},
-            {name: raw for name, raw in folder.items() if name != "member-P02.save"},
-            {name: raw for name, raw in after.items() if name != EVENTS},
-        ]
-        # Two unfinished decisions can never come from this game.
-        letter = interrupted(FIRST, False)
-        require(letter["realm.save"] == INITIAL and "mail.save" in letter, "unfinished letter")
-        broken.append(letter | {EVENTS: events_file(QUIET, (1, 2500, 1, NOW, letter["member-P01.save"]))})
-        for index, state in enumerate(broken):
-            with root(state) as save:
-                try:
-                    party.refused(app, save, ("party",))
-                except Exception:
-                    raise SystemExit(f"event_restart damaged folder {index+1}") from None
-        with root(letter | {EVENTS: quiet}) as save, party.server(app, save, ("party",)):
-            verify(save, mail_files(1) | {EVENTS: quiet})
-        return dict(kills=kills, damaged=len(broken))
-    raise AssertionError("no event in 59 journeys")
+    folder = finder()
+    before, quiet = folder[FINDER], folder[EVENTS]
+    with camp(folder) as save:
+        with party.server(app, save, ("party",)) as live:
+            a, b = live.login(A, 3), live.login(B)
+            reply = a.request("/play/explore", a.fields(3, tier=1, turns=2500))
+            a.rev = 4
+            require("You triggered a world event" in a.page(reply).html, "a find")
+            require("Active in Forest Edge" in b.page(b.request("/events")).html, "seen by the others")
+        after = {path.name: info[2] for path, info in party.saves(save).items()}
+    require(sorted(name for name in after if after[name] != folder[name]) == [EVENTS, FINDER], "two files")
+    require(after[FINDER].startswith(header(None, found=(2, 0))), "finder's note")
+    checked, drawn, count, template, zone, target, start = unpack_from("<QIBBBBQ", after[EVENTS], len(quiet) - 13)
+    check("the find", (checked, drawn, count, zone, target, start), (NOW, 7, 1, 1, 0, NOW))
+    pending = events_file(QUIET, (1, 2500, 1, NOW, before))
+    half = folder | {EVENTS: pending}
+    kills = stops(app, held, hand, [folder, half, half | {FINDER: after[FINDER]}, after])
+    set_back(app, held, hand, folder)
+    broken = [
+        folder | {EVENTS: pending, FINDER: party.campaign(A, 1)},
+        folder | {EVENTS: events_file(QUIET, names=(B, A, NAMES[2]))},
+        folder | {EVENTS: events_file(QUIET, (2, 2500, 1, NOW, before))},
+        folder | {EVENTS: events_file(QUIET, (1, 2500, 2, NOW, before))},
+        folder | {EVENTS: events_file(QUIET, (1, 2500, 1, NOW - 1, before))},
+        folder | {EVENTS: events_file([NOW + 1, 7, 0])},
+        folder | {EVENTS: events_file([NOW, 7, 1, 6, 7, 0, NOW])},
+        folder | {EVENTS: events_file([NOW, 7, 1, 68, 1, 0, NOW])},
+        folder | {EVENTS: quiet[:-1]}, folder | {EVENTS: quiet + b"\0"}, folder | {EVENTS: b"PRE2" + quiet[4:]},
+        folder | {FINDER: header(QUIET) + before},
+        {name: raw for name, raw in folder.items() if name != "member-P02.save"},
+        {name: raw for name, raw in after.items() if name != EVENTS},
+    ]
+    # Two unfinished decisions can never come from this game.
+    letter = interrupted(FIRST, False)
+    require(letter["realm.save"] == INITIAL and "mail.save" in letter, "unfinished letter")
+    broken.append(letter | {EVENTS: events_file(QUIET, (1, 2500, 1, NOW, letter[FINDER]))})
+    for index, state in enumerate(broken):
+        with root(state) as save:
+            try:
+                party.refused(app, save, ("party",))
+            except Exception:
+                raise SystemExit(f"event_restart damaged folder {index+1}") from None
+    with root(letter | {EVENTS: quiet}) as save, party.server(app, save, ("party",)):
+        verify(save, mail_files(1) | {EVENTS: quiet})
+    return dict(kills=kills, damaged=len(broken))
 
 
 def run(game, binary, assets):
@@ -376,11 +424,12 @@ def run(game, binary, assets):
     plan = alone(app, game)
     trips, finds = journeys(app, plan["found"])
     influence(app)
+    gathered = dearer(app)
     with controlled(app[0]) as (command, hand):
         held = command, app[1]
         begins(held, hand, game)
         shared = together(app, held, hand, game)
-    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds) | shared
+    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds, gathered=gathered) | shared
 
 
 if __name__ == "__main__":

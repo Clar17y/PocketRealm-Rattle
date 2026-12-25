@@ -133,13 +133,18 @@ impl Accounts {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn group() -> Circle { Circle::fixture(&["Alder", "Briar"], 0, Vec::new()) }
 
     fn stored(password: &str) -> Vec<u8> {
         Accounts::encode(&group(), &[Some(Secret::new(password, 2).unwrap()), None])
+    }
+
+    /// A file in which every member has this password, with a quick hash.
+    pub fn enrolled(group: &Circle, password: &str) -> Vec<u8> {
+        Accounts::encode(group, &vec![Some(Secret::new(password, 1).unwrap()); group.members.len()])
     }
 
     #[test]
