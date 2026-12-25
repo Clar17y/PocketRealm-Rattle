@@ -101,7 +101,7 @@ Bonuses use the guild before the action. Inside one action the tax comes first, 
 - Drawing the week's contracts is a button, because opening a page never writes.
 - Bonuses always follow the present state. The original can keep an expired bonus for 90 seconds and a former membership for five minutes. It can also lose guild experience or contract progress when two members act in the same instant. Here actions run one after another.
 - Names compare in lower case without wildcards. Control characters are removed. Contracts are always listed by key, not in drawing order on first sight. Equal levels list the older guild first. A sent request stays visible to the applicant.
-- A guild achievement earned through another member's action is recorded with one's own next action.
+- A guild achievement earned through another member's action, or through one's own decision about guild property such as joining, is recorded with one's own next action. Such a decision writes only the guild file.
 - The log keeps 500 lines per guild. Levels stop at 1,000. Sums stop at their storage limit.
 - The guild's own seed supplies the draws for contracts.
 
