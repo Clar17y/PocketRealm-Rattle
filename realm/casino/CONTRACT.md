@@ -10,7 +10,7 @@ One turn buys one gold at the [original rate](https://github.com/Clar17y/PocketR
 
 Offer all 129 places that the original server accepts: 37 numbers, 60 pairs of neighbours, 22 squares of four numbers, three dozens, three columns, red, black, odd and even. A win returns 36, 18, 9, 3, 3 or 2 times the stake, and that sum includes the stake. Zero wins only for bets that name it. The [original board](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/casino/RouletteBoardCard.tsx) shows no pairs, although its server takes them.
 
-A bet is 1 to 1,000 gold. A player may place twelve in one round, also several on the same place. Refuse in the original order: invalid bet, betting closed, too little gold, too many bets. Reuse the proved [roulette rules](../../roulette/CONTRACT.md) for number sets, payments and admission. A native form sends the number of a place. The game never reads the text that the original accepts, such as `12.9` for 12, so the [text rules](../../bets/CONTRACT.md) are not needed here.
+A bet is 1 to 1,000 gold. A player may place twelve in one round, also several on the same place. Refuse in the original order: no positive whole amount, not in a town, no such place or more than 1,000 gold, betting closed, too little gold, too many bets. Reuse the proved [roulette rules](../../roulette/CONTRACT.md) for number sets, payments and admission. A native form sends the number of a place. The game never reads the text that the original accepts, such as `12.9` for 12, so the [text rules](../../bets/CONTRACT.md) are not needed here.
 
 ## One clock
 
@@ -18,25 +18,29 @@ Betting closes 50 seconds after a round begins, the wheel stops after 60, and th
 
 In the original any look at the table starts a round when none is running. Here reading a page writes nothing, so the first accepted bet starts one. All members of a private group share one table. In a solo campaign every character has its own.
 
+Added on 25 December 2026: the clock of a computer can be set back. The running game never takes a round behind the latest moment at which it has looked at it, and a round that any member's save shows as paid has stopped for good. This decides whether a bet is accepted and what the pages show. Countdowns, payments and the start of the next round follow the clock itself. Prove this rule. Two cases remain, both only after a restart with an earlier clock. In a group, the number of a round can be known while no save shows a payment, because nobody had bet or every payment was waiting. In a solo campaign, a payment is saved only with the next action. Whoever can set the clock can also read the save files and is trusted.
+
 ## The number
 
 The original draws `Math.floor(Math.random() * 37)` during the first request after 60 seconds and saves it together with the payments. Before that there is no result. Here a round gets a random 32-bit word from the operating system when it opens. The word is saved before the first bet is accepted, and the number comes from the original formula with the word divided by 2^32 as its draw. The result is therefore fixed before anyone bets. A repeat or a restart finds the same one.
 
 Do not continue the game's own 32-bit generator from round to round. The history is public, and in each of three trials seven results in a row left only one possible state, which gives away every later number.
 
-Before the wheel stops, no page, form, refusal or log may contain the word, the number or anything that depends on them. The save files do contain the word. As with every other private record, somebody who can read them is trusted.
+Before the wheel stops, no page, form, refusal or log may contain the word, the number or anything that depends on them. This includes the length of a save, because a full one refuses whatever no longer fits. Write every word with ten digits, and refuse any other form when reading. The save files do contain the word. As with every other private record, somebody who can read them is trusted.
 
 ## Payment
 
 A bet and its stake are one write to the player's own file, which also keeps a copy of the round. That file alone is enough to settle the round. Pay all bets of a finished round in one step and once. A private group pays as soon as its clock passes the end, also if nobody asks for anything. A solo campaign pays together with the player's next accepted action. Its pages show the paid balance even before that, because they calculate it from the saved bets. A round that nobody watches is settled late, and nothing is lost. The original forgets a round if nobody asks for it between 60 and 70 seconds after its start. Nothing else settles it, so its stakes are gone.
 
-If the winnings do not fit below the gold limit, the whole payment waits, and the player cannot bet again until there is room. In the original one such payment fails the settlement for the whole table.
+If the winnings do not fit below the gold limit, the whole payment waits, and the player cannot bet again until there is room. The same holds for a save without room for the longer history. Every other action that still fits stays possible in the meantime, and nobody else has to wait. In the original one such payment fails the settlement for the whole table.
 
 Write a new round to the table before the bet that opened it. An interruption in between leaves a round without bets and costs nobody anything. Every form carries the player's revision. Refuse a repeated or outdated one before any rule above.
 
 ## What the table shows
 
 Show the state of the round, the seconds until the wheel stops, the result with its color, everyone's bets with name, place and amount, the player's own bets with their outcome, the last twenty numbers and the counts of the last 200. List the ten most and the ten least frequent numbers from 1 to 36. On equal counts the smaller number comes first. The original labels the seconds until the wheel stops "betting open", which is ten seconds too long. Keep that figure and add when betting closes.
+
+The page has no scripts, so loading it again forgets a choice that was not sent. Let it load again when the wheel stops and when the next round can start, not when betting closes. Offer no choice while betting is closed. Keep the amount of the last bet in the form.
 
 The original keeps a player's own bets in the memory of the browser tab, fifty at most. Keep the last fifty in the save. A blocked member's bets stay visible at the table, as in the original.
 

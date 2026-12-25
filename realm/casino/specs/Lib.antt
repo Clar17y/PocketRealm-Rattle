@@ -16,6 +16,13 @@ exchange turns gold amount = cond (eqb amount 0) 1 (cond (ltb turns amount) 2
 abbrev pub phase : ℕ → ℕ
 phase elapsed = cond (ltb elapsed 50000) 1 (cond (ltb elapsed 60000) 2 (cond (ltb elapsed 65000) 3 0))
 
+-- A clock can be set back. `seen` is the furthest that the running game has
+-- looked, and a paid round has stopped for good. Only the clock itself starts
+-- the next round.
+abbrev pub reached : ℕ → ℕ → Bool → ℕ
+reached elapsed seen paid = cond (ltb elapsed 65000)
+    (max (max elapsed (min 64999 seen)) (cond paid 60000 0)) elapsed
+
 -- A roulette kind and its numbers.
 abbrev pub Spot : Type 0
 Spot = ℕ × ℕ × ℕ × ℕ × ℕ
