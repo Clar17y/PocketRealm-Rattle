@@ -9,9 +9,11 @@ from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
 from compare import canonical, check, instance, request, server
+from gear_compare import encode as legacy
 from journey_restart import EXPLORE, OFFER, field
 from lifecycle import NOW, error, fixture, frame, ok, preserved, refused_start
 from site_restart import rooms
+from world_restart import veteran
 
 NAME = "Ash"
 KEEP = 302_400_000
@@ -20,7 +22,7 @@ START = "/play/site-start"
 LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
           ("/play/gather", dict(node=0, turns=30)), ("/play/train", dict(mob=0, odd=1, even=1)),
           ("/play/craft", dict(recipe=1, quantity=1)), ("/play/forge-reroll", dict(item=1, sacrifice=2)),
-          ("/play/room", dict(site=99)), (START, dict(map=0, site=99))]
+          ("/play/room", dict(site=99)), ("/play/world-room", dict(site=99)), (START, dict(map=0, site=99))]
 
 
 class Player:
@@ -43,17 +45,17 @@ class Player:
         with preserved(self.file):
             return Page(ok(request(self.port, self.home + path)))
 
-    def form(self, page, action, **choice):
+    def form(self, page, action, site=None, **choice):
         """What a browser sends: hidden fields and the selected choices."""
         for path, fields in page.forms:
-            if path == self.home + action:
-                sent = {a["name"]: a["value"] for a in fields
-                        if a.get("type") == "hidden" or (a.get("type") == "radio" and "checked" in a)}
+            sent = {a["name"]: a["value"] for a in fields
+                    if a.get("type") == "hidden" or (a.get("type") == "radio" and "checked" in a)}
+            if path == self.home + action and (site is None or sent["site"] == str(site)):
                 return sent | choice
         raise AssertionError(f"no form for {action}")
 
-    def offers(self, page, action):
-        return any(path == self.home + action for path, _ in page.forms)
+    def automatic(self, page):
+        return any(path in (self.home + "/play/room", self.home + "/play/world-room") for path, _ in page.forms)
 
     def post(self, action, form):
         return request(self.port, self.home + action, form)
@@ -75,11 +77,9 @@ def create(player, gathers):
 
 
 def enter(player, site=3):
-    page = player.get("/sites")
-    form = player.form(page, START)
-    check("site", form["site"], str(site))
+    form = player.form(player.get("/sites"), START, site)
     page = Page(ok(player.post(START, form)))
-    check("first round", "<h1>Round 1</h1>" in page.html and player.offers(page, "/play/room"), True)
+    check("first round", "<h1>Round 1</h1>" in page.html and player.automatic(page), True)
     player.refuse(START, form, 409, "STALE_FORM")
 
 
@@ -101,7 +101,7 @@ def fight(player, target=0, epoch=NOW):
         with player.serve(epoch):
             page = player.get("/site-fight")
             check("round shown", f"<h1>Round {rounds + 1}</h1>" in page.html, True)
-            check("automatic offer", player.offers(page, "/play/room") or player.offers(page, "/play/world-room"), rounds == 0)
+            check("automatic offer", player.automatic(page), rounds == 0)
             form = player.form(page, ROUND, target=target)
             turns = player.turns()
             if rounds == 1:
@@ -167,6 +167,27 @@ def by_hand(binary, assets):
     return results
 
 
+def abroad(binary, assets):
+    """Deep Forest, reached and searched by a character of an older version."""
+    with fixture(legacy(veteran())) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve():
+            ok(player.post("/play/travel", dict(rev=37, destination=2)))
+            ok(player.post("/play/explore", dict(rev=38, tier=1, turns=2500)))
+            enter(player, 3)
+        report = fight(player)
+        # The same words and targets as the automatic fight in vault_restart.py.
+        for phrase in ("<h1>Site cleared</h1>", "9 rounds", "Spent 150 turns", "+54 Melee XP", "+16 character XP"):
+            check("abroad " + phrase, phrase in report, True)
+        with player.serve():
+            sites = player.get("/sites").html
+            check("only this site is gone", ('id="site-3"' in sites, 'id="site-5"' in sites), (False, True))
+            enter(player, 5)
+            ok(player.post("/play/abandon-world", player.form(player.get("/site-fight"), "/play/abandon-world")))
+            check("no fight abroad", "No fight in progress" in player.get("/site-fight").html, True)
+            check("first report stays", player.get("/room-log").html.count("Site cleared"), 1)
+
+
 def templates(binary, assets):
     with fixture(ROOT) as save:
         player = Player(binary, assets, save, NAME)
@@ -215,7 +236,7 @@ def leaving(binary, assets):
             turns = player.turns()
         started = player.file.read_bytes()
         with player.serve(NOW + KEEP):
-            check("kept for 84 hours", player.offers(player.get("/site-fight"), ROUND), True)
+            check("kept for 84 hours", "<h1>Round 2</h1>" in player.get("/site-fight").html, True)
         with player.serve(NOW + KEEP + 1):
             page = player.get("/site-fight")
             check("gone after 84 hours", "No fight in progress" in page.html, True)
@@ -274,7 +295,7 @@ def older(binary, assets):
             check("opens unchanged", save.read_bytes(), one)
             check("older report", "Room cleared" in player.get("/room-log").html, True)
             page = player.get("/sites")
-            form = player.form(page, START, site=3)
+            form = player.form(page, START, 3)
             page = Page(ok(player.post(START, form)))
             ok(player.post(ROUND, player.form(page, ROUND)))
         middle = save.read_bytes()
@@ -301,12 +322,13 @@ def older(binary, assets):
 
 def run(binary, assets):
     results = by_hand(binary, assets)
+    abroad(binary, assets)
     templates(binary, assets)
     leaving(binary, assets)
     # How often the round was already saved depends on the machine.
     print("killed with the round saved:", killed(binary, assets), file=sys.stderr)
     older(binary, assets)
-    return dict(ends=results, passed=["round_restarts", "lost_responses", "stale_forms", "locks",
+    return dict(ends=results, passed=["round_restarts", "lost_responses", "stale_forms", "locks", "wider_map",
                                                   "templates", "automatic", "expiry", "abandon", "older_save", "damage"])
 
 

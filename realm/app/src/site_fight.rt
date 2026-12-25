@@ -427,17 +427,20 @@ mod tests {
         };
         let mut opened = [0; 5];
         for (n, id) in ids.into_iter().enumerate() {
-            let mut g = rested(&base, start);
+            // Two enemies leave every eight hours, so that the others can be beaten.
+            let mut at = start + 28_800_000;
+            let mut g = rested(&base, at);
             // Before any template and this record, a room is an older room.
             if n % 3 != 0 {
-                g = act(&g, Action::WorldRoom(id), start);
+                g = act(&g, Action::WorldRoom(id), at);
                 assert!(g.sites.is_none() && g.ruins.as_ref().unwrap().last.id == id);
+                at += 28_800_000;
             }
             let older = status(&g, false, id);
-            let (mut hands, mut at) = (0, start);
+            let (mut hands, mut alone) = (0, older.map_or(0, |s| s.automatic));
             for k in 0..4 {
                 let before = status(&g, false, id);
-                if before.is_none() || g.hero.recovery != 0 { break; }
+                if g.hero.recovery != 0 || g.change(g.version, Action::SiteStart(false, id), at).is_err() { break; }
                 let by_hand = k == 0 || n % 2 == 0;
                 if by_hand {
                     let begun = act(&rested(&g, at), Action::SiteStart(false, id), at);
@@ -447,10 +450,10 @@ mod tests {
                 } else { g = act(&rested(&g, at), Action::WorldRoom(id), at); }
                 let (now, r) = (status(&g, false, id), last(&g));
                 assert_eq!(r.room.by_hand, by_hand);
-                hands += (by_hand && r.room.fight().unwrap().outcome != 2) as u32;
+                let won = r.room.fight().unwrap().outcome != 2;
+                if by_hand { hands += won as u32; } else { alone += won as u32; }
                 if r.end.complete {
-                    // Every room not cleared by hand improves the chest.
-                    assert_eq!((now, r.end.bonus), (None, r.room.total - hands));
+                    assert_eq!((now, r.end.bonus), (None, alone));
                     opened[r.end.bonus as usize] += 1;
                     break;
                 }
@@ -459,6 +462,7 @@ mod tests {
                     assert_eq!((Some(s.before), Some(s.now), s.by_hand), (older, now, hands));
                 }
                 vanish(&g, false, id, at);
+                at += 28_800_000;
             }
         }
         assert!(opened[0] > 0 && opened[1] > 0, "{opened:?}");
