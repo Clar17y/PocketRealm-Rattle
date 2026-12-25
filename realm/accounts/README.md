@@ -28,7 +28,7 @@ If you see a session that isn't yours, change your password. Ending the session 
 ## Forgotten password
 
 1. Choose **Forgot password?**, enter your name and ask for a code. The page gives the same answer for every name.
-2. The host sees a line such as `Recovery Alder` with a code in the terminal of the game. Ask for it in person, so that the host knows who is asking.
+2. The host sees a line such as `Recovery Alder` with a code in the terminal of the game. Ask for it in person, so that the host knows who is asking. If no line appears, the game may have lost its terminal. It keeps running, but the host has to restart it to see new codes.
 3. Enter the code and a new password within an hour. The code works once, and a newer one replaces it.
 
 ## Settings
