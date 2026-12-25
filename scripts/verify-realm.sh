@@ -153,7 +153,6 @@ done
 check_probe raids raid_replay
 node realm/checks/raidfight_data.mjs
 compare_probe raids raidfight raidfight_replay
-python3 -B realm/checks/raid_restart.py "$bundle/pocketrealm" "$bundle/assets" > "$out/raid_restart.json"
-cmp realm/raids/results/raid_restart.json "$out/raid_restart.json"
+check_campaign raids raid_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

@@ -24,7 +24,7 @@ The final boss ends the expedition. Everybody then receives the tokens of all ro
 
 After the end everyone who was signed up waits seven days before they can launch another expedition. They can still join one that somebody else launches. The guild waits eighteen hours. An officer can stop an expedition at any time with **Abandon**, with the same waits.
 
-**History** keeps the guild's expeditions. Each attempt shows the rooms reached, everybody's damage and healing and every round in detail.
+**History** keeps the guild's expeditions. Each attempt shows the room it reached, everybody's damage and healing, and its rounds in detail. **Auto-Resolve** drops the rounds of earlier rooms from that log, as in the original.
 
 ## Tokens
 
