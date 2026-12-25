@@ -96,6 +96,8 @@ impl Party {
         let desk = Desk::open(store, &group)?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
+        // No character shows an event that its land never kept.
+        if calendar.land.is_none() && games.iter().any(|g| g.events.kept) { return Err("SAVE_CONFLICT"); }
         let casino = casino_store::Ledger::open(store, &group, &games, now)?;
         let changes = bosses.resume(&mut files(store, &group, &mailbox, &calendar, &mut admitted), &games, decision)?;
         if let Some(d) = found {
@@ -240,7 +242,7 @@ impl Party {
         let slot = actor as usize - 1;
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
-        if self.calendar.land.is_some_and(|w| w.checked > time) { return Err("CLOCK_RANGE"); }
+        if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
         if path == "/events" { self.calendar.intact(save)?; }
         if path == "/bosses" || path.starts_with("/bosses/") {
@@ -506,12 +508,28 @@ mod tests {
         assert!(p.member(&camp.store, 3, "/events", None, at, 0).unwrap().contains("Active in Deep Forest"));
         assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));
 
+        // The find may come after the last check. If the clock is set back to
+        // a moment between the two, everybody waits until it has caught up.
+        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
+        p.calendar.keep(&shared, &p.bosses, World { checked:at - 30_000, ..after }).unwrap();
+        let kept = camp.store.read_shared(Shared::Events).unwrap();
+        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0), Err("CLOCK_RANGE")));
+        assert!(matches!(send(&mut p, &camp, 2, "/play/explore", "&turns=2500&tier=1", at - 1), Err("CLOCK_RANGE")));
+        assert!(matches!(Calendar::open(&camp.store, &p.group, at - 1), Err("CLOCK_RANGE")));
+        assert!(p.member(&camp.store, 2, "/", None, at, 0).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
+        assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), kept);
+        let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
+        p.calendar.keep(&shared, &p.bosses, after).unwrap();
+
         // A restart reads the same land and works out what it missed.
         assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land, Some(after));
         let later = Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1).unwrap().calendar;
         assert_eq!(later.land.unwrap().checked, at + 5 * HOUR);
         assert!(later.stable() == camp.store.read_shared(Shared::Events).unwrap().as_deref());
         assert!(Party::new(&camp.store, &camp.dir, &[], at + 4 * HOUR).is_err());
+        // The finder's report shows that there were events.
+        std::fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
+        assert!(matches!(Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1), Err("SAVE_CONFLICT")));
         camp.close();
     }
 

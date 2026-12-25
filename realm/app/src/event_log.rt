@@ -92,7 +92,7 @@ fn facts(g: &Game) -> Facts { Facts { zones:worldevents::bit(world::zone(g)), bo
 /// Bring a character's own events up to this moment.
 pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
     let Some(&w) = g.events.own() else { return Ok(()) };
-    if w.checked > now { return Err("CLOCK_RANGE"); }
+    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
     g.events.world = Some(worldevents::settle(w, facts(g), now));
     Ok(())
 }
@@ -146,7 +146,7 @@ fn read_world(fields: &mut Split<'_, char>, now: u64) -> Outcome<World> {
     for e in w.events.get_mut(..count).ok_or(BAD_SAVE)? {
         *e = Event { template:field(fields)?, zone:field(fields)?, target:field(fields)?, start:long(fields)? };
     }
-    if w.checked > now { return Err("CLOCK_RANGE"); }
+    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
     if !worldevents::valid(&w, now) { return Err(BAD_SAVE); }
     Ok(w)
 }
@@ -283,6 +283,17 @@ pub mod tests {
         assert!(w.events[1].zone != NONE.zone);
         // The same time and place always give the same land.
         assert_eq!(act(&g, Action::Track, NOW + 5 * HOUR).encode(), later.encode());
+    }
+
+    // The clock goes back to a moment between the last check and a find.
+    #[test]
+    fn a_land_waits_for_its_latest_find() {
+        let mut g = act(&Game::create(NOW, "Hazel").unwrap(), Action::EventsStart, NOW);
+        let quiet = World { events:[NONE; 4], ..*g.events.own().unwrap() };
+        g.events.world = worldevents::discover(quiet, 1, 0, 0, NOW + 9);
+        assert!(matches!(g.change(g.version, Action::Track, NOW + 8), Err("CLOCK_RANGE")));
+        assert!(matches!(Game::decode(&g.encode(), NOW + 8), Err("CLOCK_RANGE")));
+        assert_eq!(act(&g, Action::Track, NOW + 9).events.world, g.events.world);
     }
 
     #[test]

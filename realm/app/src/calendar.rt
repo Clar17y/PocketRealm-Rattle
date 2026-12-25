@@ -77,13 +77,13 @@ fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<(World, Option<Deci
     for e in w.events.get_mut(..count).ok_or(BAD_SAVE)? {
         *e = Event { template:input.byte()? as u32, zone:input.byte()? as u32, target:input.byte()? as u32, start:input.long()? };
     }
-    if w.checked > now { return Err("CLOCK_RANGE"); }
+    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
     if w.checked < group.created || !worldevents::valid(&w, now) { return Err(BAD_SAVE); }
     let decision = if pending == 1 {
         let (actor, turns, tier, at) = (input.byte()? as u32, input.word()?, input.byte()? as u32, input.long()?);
         let size = input.word()? as usize;
         // The land was brought up to date just before.
-        if group.name(actor).is_err() || at < w.checked || at - w.checked >= 60_000 || size == 0
+        if group.name(actor).is_err() || !worldevents::reached(&w, at) || at - w.checked >= 60_000 || size == 0
             || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
         if at > now { return Err("CLOCK_RANGE"); }
         Some(Decision { actor, turns, tier, at, before:input.take(size)?.to_vec() })
@@ -303,6 +303,13 @@ pub mod tests {
         }
         for land in [land(&[(8, 0), (8, 0)], 2, at), land(&[(8, 0)], 7, at), World { checked:group.created - 1, ..land(&[], 2, at) }] {
             assert!(decode(&group, &encode(&group, &land, None), at).is_err());
+        }
+        // An event was found after the last check. Nothing was decided before it.
+        let late = worldevents::discover(World { checked:at - 9, ..land(&[], 2, at) }, 2, 0, 0, at).unwrap();
+        assert!(matches!(decode(&group, &encode(&group, &late, None), at - 1), Err("CLOCK_RANGE")));
+        for (at, fine) in [(at - 1, false), (at, true)] {
+            let bytes = encode(&group, &late, Some(&Decision { actor:1, turns:100, tier:1, at, before:vec![7] }));
+            assert_eq!(decode(&group, &bytes, at + 1).is_ok(), fine);
         }
         let now = at + MINUTE;
         for (actor, at, size, fine) in [(1, at, 1, true), (3, at + MINUTE - 1, 1, true), (0, at, 1, false), (4, at, 1, false),

@@ -443,8 +443,19 @@ fn joined(w: World, e: Event) -> World
     World { checked: w.checked, seed: w.seed, events: add(w.events, e) }
 }
 
+/// Whether the clock has reached everything in the record. A journey can have
+/// found an event after the last check.
+#[total]
+pub fn reached(w: &World, now: u64) -> bool
+    ensures exact {
+        result ≡ specs.reached (specs.latest w.now.checked (map (λ e. e.start) w.now.events)) now
+    }
+{
+    latest(w.checked, &w.events) <= now
+}
+
 /// A journey finds the event with this code at the time to which the record is
-/// settled. None if the limits refuse it.
+/// settled. None if the limits refuse it, or if the clock was set back.
 #[total]
 pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<World>
     ensures unknown { 10 ≤ code → result ≡ None }
@@ -453,9 +464,14 @@ pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<W
                 (map (λ e. (e.zone, e.template)) w.events)
             → result ≡ None
     }
+    ensures ordered {
+        specs.reached (specs.latest w.checked (map (λ e. e.start) w.events)) now ≡ false
+            → result ≡ None
+    }
 {
     let template = found(code);
-    if bit(zone) == 0 || template >= WIDE || admission(zone, numbers(template).0, boss, &w.events) > 0 {
+    if bit(zone) == 0 || template >= WIDE || !reached(&w, now)
+        || admission(zone, numbers(template).0, boss, &w.events) > 0 {
         None
     } else {
         Some(joined(w, Event { template, zone, target: 0, start: now }))

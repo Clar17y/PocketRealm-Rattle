@@ -157,6 +157,10 @@ fn a_find_obeys_the_limits_but_not_the_clock() {
     // It holds the clock back from then on.
     assert_eq!(settle(found, ALONE, START + 1_800_000).seed, 7);
     assert_ne!(settle(found, ALONE, START + 1_860_000).seed, 7);
+    // The clock is set back to a moment between the last check and the find.
+    assert!(reached(&found, START + 9) && !reached(&found, START + 8) && !reached(&empty, START - 1));
+    assert_eq!(discover(found, 2, 4, 0, START + 8), None);
+    assert!(valid(&discover(found, 2, 4, 0, START + 9).unwrap(), START + 9));
     for zone in [0, 7, 11, 31, 32, u32::MAX] { assert_eq!(discover(empty, zone, 0, 0, START), None); }
     for code in [10, 66, u32::MAX] { assert_eq!(discover(empty, 1, code, 0, START), None); }
 

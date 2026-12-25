@@ -63,6 +63,10 @@ latest seen (start ∷ rest) = max start (latest seen rest)
 abbrev pub resting : ℕ → ℕ → Bool
 resting last now = cond (ltb (last + 1800000) now) false true
 
+-- Nothing happens at a time before something that the record already tells.
+abbrev pub reached : ℕ → ℕ → Bool
+reached last now = cond (ltb now last) false true
+
 -- Zone and template of each of the four places in the record. The zone of a
 -- free place is `nowhere`, zone zero is everywhere.
 abbrev pub Place : Type 0
