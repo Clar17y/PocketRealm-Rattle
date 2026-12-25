@@ -1,0 +1,18 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use ltb
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+-- Victories over one creature in all its forms, or over one variant among all creatures.
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (kills ∷ rest) = kills + total rest
+
+-- Creatures that were beaten at least once.
+abbrev pub beaten : List ℕ → ℕ
+beaten [] = 0
+beaten (kills ∷ rest) = cond (ltb 0 kills) 1 0 + beaten rest
+
+abbrev pub count : List Bool → ℕ
+count [] = 0
+count (met ∷ rest) = cond met 1 0 + count rest
