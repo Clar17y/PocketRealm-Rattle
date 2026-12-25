@@ -34,7 +34,7 @@ const files = {
 };
 export const source_sha256 = createHash('sha256').update(JSON.stringify(files)).digest('hex');
 
-const database = stub('export const prisma = {}, Prisma = {DbNull:null}; // expeditions');
+export const database = stub('export const prisma = {}, Prisma = {DbNull:null}; // expeditions');
 const world = stub('export const calls = [], state = {}; // expeditions');
 const said = name => `export const ${name} = async (...a) => { calls.push(['${name}',...a]); };`;
 const outside = code => stub(`import {calls,state} from ${JSON.stringify(world)}; ${code}`);
@@ -190,7 +190,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
     const turns = await load('calculator');
     const {prisma} = await import(database), {AppError} = await import(errors);
     const {calls,state} = await import(world), {impl} = await import(engine);
-    const rows = Object.fromEntries(['guild','guildMember','guildExpedition','guildExpeditionMember',
+    const rows = Object.fromEntries(['guild','guildMember','guildUpgrade','guildProject','guildExpedition','guildExpeditionMember',
       'expeditionCooldown','player','zone','itemTemplate','item','turnBank','playerExpeditionBestiary'].map(n => [n,[]]));
     let clock = 0;
     connect(prisma,rows,() => new RealDate(clock));

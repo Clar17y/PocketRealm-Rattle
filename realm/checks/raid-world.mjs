@@ -6,7 +6,9 @@
 // own files and holds every field against the tables.
 import assert from 'node:assert/strict';
 import {createInterface} from 'node:readline';
-import {fixture} from './raid-reference.mjs';
+import {fileURLToPath} from 'node:url';
+import {errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
+import {database, fixture} from './raid-reference.mjs';
 import {NOBODY, poolBits, reference} from './raidfight-reference.mjs';
 import {services} from './styles-gear.mjs';
 
@@ -25,8 +27,42 @@ const keyed = (names,values) => Object.fromEntries(names.map((name,i) => [name,v
 const plain = value => JSON.parse(JSON.stringify(value));
 const time = date => date ? +date : 0;
 
+// What a guild adds for a member at this moment and what a new member brings it,
+// from the original's guild services on the same tables.
+async function guildRules() {
+  const game = fileURLToPath(new URL('../../game/',import.meta.url));
+  const service = (name,hash) => [`apps/api/src/services/${name}.ts`,hash];
+  const constants = new URL(shared[0],new URL('../../game/',import.meta.url)).href;
+  const {urls,close} = pinned(game,{
+    guilds:service('guildService','0cfdf0f9043573dc98032dc531e20e4c9e16d25e5494c1aa463d86e51d622b1b'),
+    upgrades:service('guildUpgradeService','4b1e7ab48ee68244288f69f062668c42011048c872a0c91a6629128594501e8f'),
+  },{
+    '@pocketrealm/database':database,
+    // guildService imports four names of types without saying so.
+    '@pocketrealm/shared':stub(`export * from ${JSON.stringify(constants)};
+      export const GuildData = 0, GuildMemberData = 0, GuildLogEntry = 0, GuildSearchResult = 0;`),
+    '../middleware/errorHandler':errors,
+    '../logger':stub('export const logger = {info() {}, warn(x) { throw Error(JSON.stringify(x)); }};'),
+    './turnBankService':stub('export const spendPlayerTurnsTx = null;'),
+    './achievementService':stub('export const checkAchievements = null, emitAchievementNotifications = null;'),
+    './cacheService':stub('export const cachedQuery = (key,load) => load(), invalidateCache = () => {};'),
+    './guildService':'guilds', './guildUpgradeService':'upgrades',
+  });
+  const [{addGuildXp},{getPlayerGuildModifiers},{GUILD_CONSTANTS}] = await Promise.all(
+    [urls.guilds,urls.upgrades,constants].map(url => import(url))).finally(close);
+  return {modifiers:getPlayerGuildModifiers, async welcome(guild) {
+    guild.xp = BigInt(guild.xp);
+    await addGuildXp(guild.id,GUILD_CONSTANTS.XP_PER_MEMBER_JOIN);
+    guild.xp = guild.seen = Number(guild.xp);
+  }};
+}
+const {modifiers,welcome} = await guildRules();
+const UPGRADES = ['xp_boost','gathering_yield','crafting_fortune','warriors_might','iron_skin'];
+const guildId = number => `guild-${number}`;
+const guildOf = id => Number(id.slice(6));
+
 // The campaign, and what only the native game counts: decisions and their marks.
-let people, word, now, revision, updated;
+let people, word, now, revision, updated, history;
 const person = id => people[actorOf(id)-1];
 
 // The original's preparation reads its player from one place, so one at a time.
@@ -49,12 +85,12 @@ const brings = {
   equipment:id => person(id).gear.equipment,
   attributes:id => keyed(STATS,person(id).stats),
   skills:id => keyed(SKILLS,person(id).skills),
-  prepare(id,options) {
-    const p = person(id), {combatDamage,defenseBoost} = p.guild;
+  async prepare(id,options) {
+    const p = person(id), guildMods = await modifiers(id), {combatDamage,defenseBoost} = guildMods;
     // The native game keeps the same choice of equipment until the room ends.
     p.dressed = {stats:p.stats,levels:p.skills,mask:p.gear.mask,broken:p.broken.includes(p.gear.main) ? p.gear.main : 0,
       worn:p.gear.worn,bonus:[combatDamage,defenseBoost]};
-    const guildMods = {xpBoost:0,combatDamage,defenseBoost};
+    if (combatDamage || defenseBoost) counted.bonuses++;
     return alone(id,() => src.preparePlayerForCombat(id,{...options,preloaded:{...options.preloaded,guildMods}}));
   },
   fresh:(id,maxHp) => alone(id,() => src.fetchFreshTemplateData(id,maxHp)),
@@ -117,7 +153,7 @@ const tokens = id => rows.player.find(p => p.id === id).expeditionTokens;
 const turns = id => { const b = bank(id); return [b.currentTurns,b.regenProgress,+b.lastRegenAt]; };
 const fate = id => JSON.stringify([turns(id),tokens(id),[1,2,3].map(tier => lock(id,tier)),person(id).stock]);
 
-const counted = {orders:0,refused:0,rounds:0,keys:0,agreed:0,lines:0};
+const counted = {orders:0,refused:0,rounds:0,keys:0,agreed:0,lines:0,bonuses:0};
 async function decide(work,always = false) {
   const parties = new Map(rows.guildExpedition.map(e => [e.id,partyOf(e).map(m => m.playerId)]));
   const fates = people.map((_,i) => fate(id(i+1)));
@@ -148,9 +184,10 @@ async function decide(work,always = false) {
   }
   // Whoever speaks for the guild: the first of the party who is still in it,
   // or else its first member.
-  const [log] = f.calls.slice(said).filter(([what]) => what === 'addGuildLog');
+  const logs = f.calls.slice(said).filter(([what]) => what === 'addGuildLog');
+  for (const log of logs) history.push({guild:guildOf(log[1]),at:now,text:log[3]});
   const paid = rows.guild.filter(g => g.xp !== g.seen);
-  const carriers = [...new Set([log?.[1],...paid.map(g => g.id)].filter(Boolean))].map(guild => {
+  const carriers = [...new Set([...logs.map(log => log[1]),...paid.map(g => g.id)])].map(guild => {
     const [e] = rows.guildExpedition.filter(e => e.guildId === guild).slice(-1);
     const seated = id => rows.guildMember.some(m => m.playerId === id && m.guildId === guild);
     return [...parties.get(e.id) ?? [e.launchedBy],...people.map((_,i) => id(i+1))].find(seated);
@@ -168,22 +205,49 @@ async function decide(work,always = false) {
 const call = (route,actor,params,body) => () => f.call(route,id(actor),params,body);
 const row = number => rows.guildExpedition.find(e => e.native.id === number)?.id ?? '00000000-0000-4000-8000-000000000000';
 
+// Who is in which guild, and what each guild has. Its experience stays, but
+// somebody may just have joined one.
+async function seat({seats,guilds,joined}) {
+  rows.guildMember.length = rows.guildUpgrade.length = 0;
+  seats.forEach(({guild,role,active},i) => {
+    if (guild) rows.guildMember.push({playerId:id(i+1),guildId:guildId(guild),role,lastActiveAt:new Date(active)});
+  });
+  guilds.forEach(({level,treasury,upgrades},i) => {
+    Object.assign(rows.guild[i],{level,treasuryTurns:treasury});
+    upgrades.forEach(([tier,until],kind) => {
+      if (tier) rows.guildUpgrade.push({guildId:guildId(i+1),upgradeType:UPGRADES[kind],tier,expiresAt:new Date(until)});
+    });
+  });
+  if (joined) await welcome(rows.guild[joined-1]);
+  return {code:'OK'};
+}
+
 const orders = {
   async open(order) {
     f.reset();
     state.brings = brings;
-    [word,revision,updated] = [order.seed,0,0];
+    [word,revision,updated,history] = [order.seed,0,0,[]];
     people = [];
     for (const [i,p] of order.people.entries()) {
       const playerId = id(i+1);
-      people.push({...p,gear:await kit(p.worn,p.broken),mark:0,steps:0,joined:0,guild:{combatDamage:p.might,defenseBoost:p.guard}});
+      people.push({...p,gear:await kit(p.worn,p.broken),mark:0,steps:0,joined:0});
       rows.player.push({id:playerId,username:`P${i}`,characterLevel:p.level,expeditionTokens:0,currentZoneId:'zone',isBot:false});
       rows.turnBank.push({playerId,currentTurns:p.turns[0],regenProgress:p.turns[1],lastRegenAt:new Date(p.turns[2])});
-      if (p.role) rows.guildMember.push({playerId,guildId:'guild-1',role:p.role});
     }
     rows.zone.push({id:'zone',zoneType:'wild'});
-    rows.guild.push({id:'guild-1',treasuryTurns:order.treasury,xp:0,seen:0});
-    return {code:'OK'};
+    rows.guild.push(...order.guilds.map((_,i) => ({id:guildId(i+1),specialization:null,xp:0,seen:0})));
+    return seat(order);
+  },
+  seat,
+  // The database deletes the expeditions of a guild with it.
+  disband({guild,...order}) {
+    const gone = rows.guildExpedition.filter(e => e.guildId === guildId(guild)).map(e => e.id);
+    for (const [name,key] of [['guildExpedition','id'],['guildExpeditionMember','expeditionId']]) {
+      rows[name].splice(0,Infinity,...rows[name].filter(r => !gone.includes(r[key])));
+    }
+    assert.equal(rows.guild.pop().id,guildId(guild));
+    if (gone.length) [revision,updated] = [revision+1,now];
+    return seat(order);
   },
   launch:({actor,tier}) => decide(call('POST /launch',actor,{},{tier})),
   async join({actor,run}) {
@@ -202,8 +266,16 @@ const orders = {
   },
   ally:({actor,run,choice}) => decide(call('PATCH /:id/heal-target',actor,{id:row(run)},{targetPlayerId:choice ? id(choice) : null,
     healTargetPlayerId:choice ? id(choice) : null}),true),
-  // The background timer. One step for each expedition that is due.
-  tick:() => decide(() => f.services.rounds.checkAndResolveExpeditionRounds(null)),
+  // The background timer. One step for each expedition that is due, and the
+  // one that has waited longest comes first.
+  async tick() {
+    const due = rows.guildExpedition.filter(e => time(e.nextRoundAt) && +e.nextRoundAt <= now).sort((a,b) => a.nextRoundAt-b.nextRoundAt);
+    for (const e of due) {
+      const answer = await decide(() => f.services.rounds.resolveDueExpeditionStep(e.id,null));
+      assert.ok(answer.changed);
+    }
+    return {code:'OK',steps:due.map(e => guildOf(e.guildId))};
+  },
   // What somebody does between rounds, as it is after that.
   async change({actor,...now}) {
     const p = Object.assign(people[actor-1],now);
@@ -267,7 +339,16 @@ const shown = (theme,mobs) => mobs.map(m => ({id:number(theme,m.id,m.name),hp:m.
   phase:m.phaseTemplates ? phases(theme).findIndex(p => JSON.stringify(p) === JSON.stringify(m.actionTemplate))+1 : 1}));
 const zero = n => n === 0 ? 0 : n;
 
-function agree({record,created,names,characters}) {
+// The page of a guild shows these numbers and the last lines of its log.
+function chronicle(guild,{treasury,xp,lines,whole}) {
+  const g = rows.guild[guild-1], own = history.filter(h => h.guild === guild);
+  assert.deepEqual([treasury,xp],[g.treasuryTurns,g.xp],`guild ${guild}`);
+  const told = own.map(h => [h.text,new Date(h.at).toISOString().slice(0,16).replace('T',' ')]);
+  assert.deepEqual(lines,whole ? told : told.slice(told.length-lines.length));
+  counted.lines += lines.length;
+}
+
+function agree({record,created,names,characters,guilds}) {
   const native = decode(Buffer.from(record,'base64'));
   assert.deepEqual([native.magic,native.created,native.names,native.pending],['PRX1',created,names,0]);
   assert.deepEqual([native.revision,native.updated,native.seed],[revision,updated,word]);
@@ -281,7 +362,7 @@ function agree({record,created,names,characters}) {
     for (const m of [...found.foes,...found.party]) m.active = lasting(m.active);
     found.bouts = found.bouts.map(b => told(b,index));
     for (const t of found.tries) t.bouts = t.bouts.map(b => told(b,index));
-    const wanted = {guild:1,tier:e.tier,theme:index,by:actorOf(e.launchedBy),status:STATES.indexOf(e.status),room:e.currentRoom,
+    const wanted = {guild:guildOf(e.guildId),tier:e.tier,theme:index,by:actorOf(e.launchedBy),status:STATES.indexOf(e.status),room:e.currentRoom,
       wipes:e.wipeCount,start:time(e.startedAt),next:time(e.nextRoundAt),ended:time(e.completedAt),round:fighting ? e.roundNumber : 0,
       foes:fighting ? shown(theme,room.mobs.filter(m => m.hp > 0)) : [],
       party:open ? signed.map(m => {
@@ -310,19 +391,20 @@ function agree({record,created,names,characters}) {
     assert.deepEqual(c,{log:[p.mark,p.steps,p.joined,tokens(playerId),...[1,2,3].map(tier => lock(playerId,tier))],stock:p.stock,
       turns:turns(playerId)},`character ${i+1}`);
   });
+  guilds.forEach((g,i) => chronicle(i+1,g));
   counted.agreed++;
   return {code:'OK'};
 }
 
-// What the original says about the campaign, for a driver that has no game.
-function view() {
-  const e = rows.guildExpedition.at(-1);
-  if (!e) return null;
+// What the original says about the last expedition of a guild, for a driver
+// that has no game.
+function view({id:guild,treasuryTurns:treasury,xp}) {
+  const e = rows.guildExpedition.findLast(e => e.guildId === guild);
+  if (!e) return {id:0,status:0,party:[],treasury,xp};
   return {id:e.native.id,status:STATES.indexOf(e.status),room:e.currentRoom,rooms:e.totalRooms,round:e.roundNumber,wipes:e.wipeCount,
     next:time(e.nextRoundAt),ended:time(e.completedAt),kind:KINDS.indexOf(e.roomDefinitions[e.currentRoom].roomType),
     foes:e.roomDefinitions[e.currentRoom].mobs.filter(m => m.hp > 0).map(m => number(themeOf(e),m.id,m.name)),
-    party:partyOf(e).map(m => [actorOf(m.playerId),m.currentHp]),treasury:rows.guild[0].treasuryTurns,xp:rows.guild[0].xp,
-    tokens:people.map((_,i) => tokens(id(i+1)))};
+    party:partyOf(e).map(m => [actorOf(m.playerId),m.currentHp]),treasury,xp};
 }
 
 for await (const text of createInterface({input:process.stdin})) {
@@ -336,5 +418,5 @@ for await (const text of createInterface({input:process.stdin})) {
     if (order !== 'agree') throw e;
     answer = {code:'DIFFERENT',message:`${e.name} ${e.message}`.slice(0,3000)};
   }
-  process.stdout.write(JSON.stringify({...answer,view:view(),counted})+'\n');
+  process.stdout.write(JSON.stringify({...answer,views:rows.guild.map(view),counted})+'\n');
 }
