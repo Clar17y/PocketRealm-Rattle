@@ -1,7 +1,7 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
 use crate::{account_page, art, casino_log, casino_page, characters, expeditions, friend_page, guild_log, guild_page, page, pvp_ledger, settings,
-    state, world, Plan, Server, HTML, JSON, TEXT};
+    site_fight, state, world, Plan, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
@@ -375,7 +375,10 @@ impl Party {
                 self.refresh(&changes);
                 return Ok(html);
             }
-            if expeditions::locked(path) && self.raids.engaged(&self.guilds.present.hall, actor) { return Err("EXPEDITION_LOCKED"); }
+            // An open fight in a site has a lock of its own, which the original asks for first.
+            if expeditions::locked(path) && !site_fight::locked(&g, time) && self.raids.engaged(&self.guilds.present.hall, actor) {
+                return Err("EXPEDITION_LOCKED");
+            }
             if path == "/play/boss-join" {
                 let (mut files, bosses, ..) = self.parts(save);
                 let (html, changes) = bosses.join(&mut files, actor, &g, form, time)?;
@@ -622,7 +625,7 @@ impl Party {
 mod tests {
     use super::*;
     use crate::account_store::tests::enrolled;
-    use crate::boss_log::BOSSES;
+    use crate::boss_log::{BOSSES, tests::{act, crowd}};
     use crate::bosses::tests::{Camp, hunters};
     use crate::circle::member_key;
     use crate::event_log::tests::land;
@@ -819,6 +822,36 @@ mod tests {
         // A file that something else has replaced is not shown.
         assert_eq!(camp.store.commit_character(&member_key(2), Some(&p.admitted[1]), &members[1]), Ok(true));
         assert!(matches!(open(&mut p, 1, "/friends/2"), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    #[test]
+    fn a_site_fight_locks_before_an_expedition() {
+        let sites = |g: &state::Game| -> Vec<u32> { g.world.as_ref().unwrap().sites.iter().filter(|s| s.zone == 2).map(|s| s.id).collect() };
+        let (camp, at) = expeditions::tests::departed("locks", |g, at| {
+            let g = crowd(&act(g, state::Action::Explore(100, 1), at), 2, 0, at, at);
+            act(&g, state::Action::SiteStart(false, sites(&g)[0]), at)
+        });
+        let rowan = sites(&camp.game(4, at));
+        let start = format!("&map=1&site={}", rowan[1]);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let mut refusal = |actor: u32, path: &str, more: &str| send(&mut p, &camp, actor, path, more, at).err();
+        let explore = ("/play/explore", "&turns=2500&tier=1");
+        // Cedar is only on the expedition. The shop and a friendly fight stay open.
+        for (path, more) in [explore, ("/play/site-start", "&map=1&site=1"), ("/play/arena-scout", "&target=4")] {
+            assert_eq!(refusal(3, path, more), Some("EXPEDITION_LOCKED"), "{path}");
+        }
+        assert_eq!(refusal(3, "/play/buy-scroll", "&item=3"), Some("INSUFFICIENT_TOKENS"));
+        assert_eq!(refusal(3, "/play/arena-spar", "&target=4"), Some("NOT_FOUND"));
+        // Rowan can end the open fight. Only then the expedition is in the way.
+        for (path, more) in [explore, ("/play/site-start", start.as_str()), ("/play/arena-scout", "&target=3")] {
+            assert_eq!(refusal(4, path, more), Some("ENCOUNTER_SITE_LOCKED"), "{path}");
+        }
+        assert_eq!(refusal(4, "/play/world-room", &format!("&site={}", rowan[0])), None);
+        for (path, more) in [explore, ("/play/site-start", start.as_str())] {
+            assert_eq!(refusal(4, path, more), Some("EXPEDITION_LOCKED"), "{path}");
+        }
+        assert_eq!(refusal(5, explore.0, explore.1), None);
         camp.close();
     }
 

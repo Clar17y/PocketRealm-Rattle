@@ -31,7 +31,7 @@ const ROUNDS: u32 = 67_108_864;
 pub const PINNED: u32 = 28;
 const BOSS: u32 = 7;
 /// An instant room gives up after this many rounds.
-const PATIENCE: u32 = 100;
+pub const PATIENCE: u32 = 100;
 
 // Template action indices.
 const DEFEND: u32 = 3;
@@ -53,7 +53,8 @@ const POWER: u32 = 100;
 const RESISTANCE: u32 = 101;
 const WARDING: u32 = 102;
 const SICKNESS: u32 = 103;
-const SICK_ROUNDS: u32 = 4;
+/// How long somebody cannot drink again.
+pub const SICK_ROUNDS: u32 = 4;
 
 /// Kinds of deeds, as the generated table counts them.
 const ASSAULT: u32 = 0;

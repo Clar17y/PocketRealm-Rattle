@@ -248,7 +248,7 @@ impl Settling {
         }
         for m in run.party.iter_mut() {
             self.effect(m.actor).tokens = pay;
-            for (i, percent) in [20, 30, 30].into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
+            for (i, percent) in raids::REST.into_iter().enumerate() { m.pools[i] = raids::rest(m.pools[i], m.caps[i], percent); }
             m.threat = 0;
             m.target = NOBODY;
             m.active.clear();
@@ -607,10 +607,11 @@ impl Ledger {
 }
 
 /// What members of a running expedition cannot do. The original leaves their
-/// equipment, templates, potions, rest, trade and mail alone.
+/// equipment, templates, potions, rest, trade and mail alone, and refuses rooms
+/// only on its page. The Arena asks for itself.
 pub fn locked(path: &str) -> bool {
-    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/train" | "/play/travel"
-        | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll" | "/play/buy-scroll")
+    matches!(path, "/play/explore" | "/play/fight" | "/play/room" | "/play/world-room" | "/play/site-start" | "/play/train"
+        | "/play/travel" | "/play/gather" | "/play/gather-world" | "/play/craft" | "/play/forge-upgrade" | "/play/forge-reroll")
 }
 
 // The original asks in a dialog. Here the form carries a box for it.
@@ -873,6 +874,17 @@ pub mod tests {
         }
     }
 
+    /// A folder in which Cedar and Rowan are on an expedition. Rowan did this before it began.
+    pub fn departed(label: &str, before: impl Fn(&Game, u64) -> Game) -> (Camp, u64) {
+        let mut t = Trip::new(label, 20);
+        let g = before(&t.camp.game(4, t.at), t.at);
+        t.camp.put(4, g.encode());
+        let id = t.launch(1);
+        for actor in [3, 4] { t.join(actor, id); }
+        t.take(Command::Start(id, true));
+        (t.camp, t.at)
+    }
+
     /// A record with an expedition that was called back and one in its second round.
     pub fn sample(label: &str) -> (Circle, State) {
         let mut t = Trip::new(label, 20);
@@ -1083,12 +1095,12 @@ pub mod tests {
     #[test]
     fn an_expedition_locks_real_forms_only() {
         let known = |path: &str| !matches!(crate::api::form(path, ""), Err("NOT_FOUND"));
-        for verb in ["explore", "fight", "room", "world-room", "train", "travel", "gather", "gather-world", "craft",
-            "forge-upgrade", "forge-reroll", "buy-scroll"] {
+        for verb in ["explore", "fight", "room", "world-room", "site-start", "train", "travel", "gather", "gather-world", "craft",
+            "forge-upgrade", "forge-reroll"] {
             let path = format!("/play/{}", verb);
             assert!(locked(&path) && known(&path), "{verb}");
         }
-        for verb in ["rest", "equip", "sell", "talent", "allocate", "deposit", "use", "template-new"] {
+        for verb in ["rest", "equip", "sell", "talent", "allocate", "deposit", "use", "template-new", "site-round", "buy-scroll"] {
             assert!(!locked(&format!("/play/{}", verb)), "{verb}");
         }
         assert!(!known("/play/explores"));
