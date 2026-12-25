@@ -38,9 +38,9 @@ c161b5817e1579638d141c899e667b4f1b0087248214c2d78660d33318d45f32  realm/badges/C
 555c66605a7c553e484129f99b0137c5b0179d91ebcd40d3db5f4472057cefe7  realm/standings/CONTRACT.md
 6f8d2be861161b496c59d725f2b6382bbbc36bc307c2e82dc06a36b95ac9caaa  realm/casino/CONTRACT.md
 764367c4614b38e3eac6067c6363b413cf11ef10af7d45659a570458e6a37a92  realm/encounters/CONTRACT.md
-ff6bf1c7ca13b43a3f35268952c1f99d1d769fc0dd1581a31afbf0a8b153cab1  realm/accounts/CONTRACT.md
+b17deddb4ec348355ae2d96c1a3c02b66759b976d6cf8854e03cb549bb297869  realm/accounts/CONTRACT.md
 d6a4a572169f332224e6ca94ec48255084fae9c2fbe39426d17cdbd29d85b7ef  realm/vex/CONTRACT.md
-94f252123c81ab4c3f125b1d5ca8cc082c2cb364d415982c53f99c5e9f340ad9  realm/worldevents/CONTRACT.md
+c70e39988c887f3bee1ae25190c9d9ce833cd87a19013677178a50c0985a42c1  realm/worldevents/CONTRACT.md
 42f6a1d59f600fb45973f2aa6c27cf77a68200418df4094ea479d16f76f68a58  realm/gate/specs/Lib.antt
 HASHES
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' //realm/app:pocketrealm

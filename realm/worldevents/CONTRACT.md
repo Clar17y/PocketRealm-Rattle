@@ -66,3 +66,4 @@ Compare the [formal rules](specs/Lib.antt) with the implementation and the origi
 - A journey can find an event up to a minute after the last check. A character or a party is refused until the clock has reached both. Otherwise a clock that was set back a little could put a second find before the first, and no later start would accept that order.
 - The report of a journey between two zones names the events of the zone where it began if there was an ambush. A quiet journey names none.
 - A party is refused if its shared record is missing while the file of a member still shows an event.
+- Correction: the second point says too much about a party that is already running. A start is refused, and so are the pages and actions of every character. Friends, rankings and due work of the clock go on. None of them changes the events then.
