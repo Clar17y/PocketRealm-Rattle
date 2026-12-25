@@ -1,4 +1,4 @@
-//! PR54 holds the last training fight against a creature of the bestiary.
+//! PR55 holds the last training fight against a creature of the bestiary.
 //! Training changes nothing else, so the save keeps what the character brought
 //! and plays the fight again on load. See realm/siteplay/CONTRACT.md.
 use crate::fighter::{self, Fighter};
@@ -44,7 +44,7 @@ impl Training {
     }
 
     pub fn encode(&self, text: &mut String) {
-        let _ = write!(text, "PR54 {} {} {}", self.at, self.mob, self.prefix);
+        let _ = write!(text, "PR55 {} {} {}", self.at, self.mob, self.prefix);
         self.hero.encode(text);
         for n in [self.seed].iter().chain(&self.book) { let _ = write!(text, " {}", n); }
         playbook::encode_slots(text, &self.slots);
@@ -123,7 +123,7 @@ pub mod tests {
             // The next one replaces it and draws other words.
             let again = act(&next, Action::TrainOn(mob, prefix), at + 60_000);
             assert_eq!(again.training.as_ref().unwrap().seed, next.field.seed);
-            assert_eq!(String::from_utf8(again.encode()).unwrap().matches("PR54 ").count(), 1);
+            assert_eq!(String::from_utf8(again.encode()).unwrap().matches("PR55 ").count(), 1);
         }
     }
 
@@ -207,10 +207,10 @@ pub mod tests {
         at += 3_600_000;
         assert!(g.origin.is_none() && g.practice.is_none());
         let g = act(&g, Action::TrainOn(0, 0), at);
-        assert!(g.practice.is_some() && g.encode().starts_with(b"PR54 "));
+        assert!(g.practice.is_some() && g.encode().starts_with(b"PR55 "));
         // The older record that the training needs cannot be left out.
         let text = String::from_utf8(g.encode()).unwrap();
-        let from = text.find("PR12 ").unwrap();
+        let from = text.find("PR13 ").unwrap();
         let to = from + 5 + text[from + 5..].find("PR").unwrap();
         assert_eq!(Game::decode(format!("{}{}", &text[..from], &text[to..]).as_bytes(), at).err(), Some(BAD_SAVE));
     }
@@ -218,6 +218,8 @@ pub mod tests {
     #[test]
     fn a_record_that_the_game_cannot_have_written_is_refused() {
         let (before, at) = home();
+        // The birth of the character and this template count as two changes.
+        let before = act(&before, Action::Template(Edit::New("Plain".to_string(), plain(0))), at);
         let (mob, prefix) = known(&before)[0];
         let g = act(&before, Action::TrainOn(mob, prefix), at);
         let text = String::from_utf8(g.encode()).unwrap();
@@ -249,6 +251,6 @@ pub mod tests {
             young.version = v;
             Game::decode(&young.encode(), at).is_ok()
         }).unwrap();
-        assert_eq!(least(&g), least(&before) + 1);
+        assert_eq!([least(&before), least(&g)], [2, 3]);
     }
 }

@@ -28,7 +28,7 @@ POSSIBLE = {"at", "mask", "hp", "stamina", "mana", "seed", "talents", "action"}
 def split(raw):
     """The words of the training record and those of the older save behind it."""
     words = raw.decode().split(" ")
-    check("newest record", words[0], "PR54")
+    check("newest record", words[0], "PR55")
     size = len(NAMES) + 6*int(words[len(NAMES) - 1])
     return words[:size], words[size:]
 
@@ -36,7 +36,7 @@ def split(raw):
 def only_the_report(before, after):
     """Nothing but the report, the revision and the random stream may change."""
     record, rest = split(after)
-    old = split(before)[1] if before.startswith(b"PR54 ") else before.decode().split(" ")
+    old = split(before)[1] if before.startswith(b"PR55 ") else before.decode().split(" ")
     check("same length", len(rest), len(old))
     changed = [(a, b) for a, b in zip(old, rest) if a != b]
     check("two other words", len(changed), 2)
@@ -53,6 +53,7 @@ def opponents(player):
     """Every creature on the page with the variants to choose from."""
     found = {}
     for card in player.get("/training").html.split("<article")[1:]:
+        card = card.split("</article>")[0]
         mob = int(re.search(r'name="mob" value="(\d+)"', card)[1])
         found[mob] = [0, *(int(p) for p in re.findall(r'<option value="(\d+)"', card) if p != "0")]
     return found
@@ -207,7 +208,7 @@ def older(binary, assets, raw):
             report = player.get("/log").html
         words = save.read_bytes().split()
         # The character had no weapon levels yet, so their record joins.
-        check("records", (words[0], b"PR12" in words, b"PR6" in words), (b"PR54", True, True))
+        check("records", (words[0], b"PR12" in words, b"PR6" in words), (b"PR55", True, True))
         with player.serve(NOW + HOUR):
             check("report", player.get("/log").html, report)
         return save.read_bytes()

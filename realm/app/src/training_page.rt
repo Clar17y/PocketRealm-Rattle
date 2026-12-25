@@ -119,7 +119,8 @@ mod tests {
         assert_eq!(html.matches(r#"action="/play/train-creature""#).count(), beaten.len());
         assert!(beaten.windows(2).all(|w| (w[0].0.zone, w[0].0.name) < (w[1].0.zone, w[1].0.name)));
         for (m, seen) in &beaten {
-            let card = html.split("<article").find(|part| part.contains(&format!(r#"name="mob" value="{}""#, m.id))).unwrap();
+            let card = html.split("</article>").find(|part| part.contains(&format!(r#"name="mob" value="{}""#, m.id))).unwrap();
+            let card = card.rsplit("<article").next().unwrap();
             let met: Vec<u32> = met(&g).iter().filter(|f| f.0 == m.id).map(|f| f.1).collect();
             assert_eq!(met.len() as u32, seen.count_ones() + (seen & 1 == 0) as u32);
             for p in 1..11 { assert_eq!(card.contains(&format!(r#"<option value="{}">"#, p)), met.contains(&p)); }
@@ -161,8 +162,9 @@ mod tests {
 
     #[test]
     fn nobody_to_train_against_leaves_the_practice_fighter() {
-        let g = Game::create(1_700_000_000_000, "Rowan").unwrap();
-        let html = page(&g, "/training", 1_700_000_000_000);
+        let at = 1_700_000_000_000;
+        let g = act(&Game::create(at, "Rowan").unwrap(), Action::Travel(0), at);
+        let html = page(&g, "/training", at);
         assert!(html.contains("You have not beaten a creature yet.") && html.contains(r#"action="/play/train""#));
         assert!(!html.contains("/play/train-creature"));
         let (mut g, at) = home();
