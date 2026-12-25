@@ -133,12 +133,14 @@ def statements():
 def figures(build):
     """The numbers of the build record that the report states in a sentence."""
     trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
+    link = lambda name, run: f"[{name}](https://github.com/Clar17y/PocketRealm-Rattle/tree/{run['revision']})"
+    same = trial["revision"] == final["revision"]
+    second = "A second build of the same revision" if same else f"Building the {link('measured revision', final)}"
     return [
         f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [measured revision]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
+        f"Building the {link('measured revision' if same else 'game', trial)} and its tests took {trial['wall_s']:,.2f} seconds with the "
         f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"A second build of the same revision took {final['wall_s']:,.2f} seconds",
+        f"{second} took {final['wall_s']:,.2f} seconds",
         f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
         f"including {build['app_tests']} application tests.",
         f"the {build['binary_bytes']:,}-byte binary",
