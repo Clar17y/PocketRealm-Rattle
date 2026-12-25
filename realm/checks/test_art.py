@@ -61,16 +61,18 @@ class ArtTests(unittest.TestCase):
         keys = re.findall(r'=> \("[^"]+", "[^"]+", "([a-z0-9_]+)", [0-9]+, [0-9]+, "', data)
         self.assertEqual(len(keys), 141)
         self.assertFalse(set(keys) - assets.ALL_IMAGES.keys())
-        self.assertEqual(len(assets.ALL_IMAGES), 459)
-        # Pictures of later screens are not part of the map's recorded count.
-        screens = set(re.findall(r'"(\w+)"', ART.split("matches!(key,", 2)[2].split(")", 1)[0]))
-        self.assertEqual(screens, {key for key, path in assets.ALL_IMAGES.items() if path.startswith("screens/")} - set(assets.EXTRAS))
+        # Pictures of later screens do not count here. Each screen tests its own.
+        self.assertEqual(len(assets._with_materials(assets.GEAR_IMAGES, data)), 458)
         self.assertEqual(assets.ALL_IMAGES["greater_mana_potion"], assets.IMAGES["greater_mana_potion"])
         for key in ("../bad", "town", "oak/log", "broken.png"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 assets._with_materials(assets.GEAR_IMAGES, data.replace('"tin_ingot"', f'"{key}"'))
         with self.assertRaises(ValueError):
             assets._with_materials(assets.GEAR_IMAGES, data.replace(assets.REVISION, "old"))
+
+    def test_arena_picture(self):
+        self.assertEqual(assets.ALL_IMAGES["arena"], "screens/screen_arena")
+        self.assertEqual(ART.count('if matches!(key, "arena") { return true; }'), 1)
 
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES
