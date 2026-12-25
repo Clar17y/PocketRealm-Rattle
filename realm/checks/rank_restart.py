@@ -28,9 +28,11 @@ ROOT = "/leaderboard"
 SKILLS = ("melee ranged magic mining foraging woodcutting refining tanning weaving "
           "weaponsmithing armorsmithing leatherworking tailoring alchemy").split()
 SLUGS = ["character_level", "character_xp", "total_skill_level",
-         *("skill_" + s for s in SKILLS), "total_kills", "boss_damage"]
+         *("skill_" + s for s in SKILLS), "total_kills"]
 LABELS = ["Character Level", "Total XP", "Total Skill Level",
-          *(s.capitalize() for s in SKILLS), "Total Kills", "Boss Damage"]
+          *(s.capitalize() for s in SKILLS), "Total Kills"]
+# World bosses added a category later. Their own checks cover its scores.
+LINKS = dict(zip(SLUGS, LABELS)) | {"boss_damage": "Boss Damage"}
 LEVEL, XP, SUM, KILLS = 0, 1, 2, 17
 A, B, C = 1, 2, 3
 LARGE = tuple(f"Ember_{i:02}" for i in range(26, 0, -1))
@@ -245,8 +247,7 @@ def check_page(client, view, html, unread=0):
     require(not re.search(r"\bP(?:0[1-9]|[1-5]\d|6[0-4])\b", decoded), "member identifier")
     base = client.base + ROOT
     require((base, "Rankings") in page.anchors, "ranking navigation")
-    controls = {f"{base}/{slug}/{view.scope}/{view.window}": label
-                for slug, label in zip(SLUGS, LABELS)}
+    controls = {f"{base}/{slug}/{view.scope}/{view.window}": label for slug, label in LINKS.items()}
     metric = base + "/" + SLUGS[view.metric]
     controls.update({f"{metric}/party/{view.window}": "Party",
                      f"{metric}/friends/{view.window}": "Friends",
@@ -623,8 +624,7 @@ def self_test(phases, members):
     view = View(1, XP, "friends", "me", 2, 2, 3,
                 (Row(1, "Fern", HONOR, 10, 10_005), Row(2, "Birch", "", 1, 3)), ("Larch",))
     base = client.base + ROOT
-    links = "".join(f'<a href="{base}/{slug}/friends/me">{label}</a>'
-                    for slug, label in zip(SLUGS, LABELS))
+    links = "".join(f'<a href="{base}/{slug}/friends/me">{label}</a>' for slug, label in LINKS.items())
     html = (f'<h1>Rankings</h1><a href="{base}">Rankings</a><a href="{client.base}/mail">Mail (1)</a>{links}'
             f'<a href="{base}/character_xp/party/me">Party</a> Friends '
             f'<a href="{base}/character_xp/friends/top">Top 25</a> View my rank '
