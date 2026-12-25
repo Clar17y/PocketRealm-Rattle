@@ -16,7 +16,7 @@ from realm.wilds.results.check import exact
 
 PROBES = ("event_replay", "event_effects")
 GAMES = ("arrival_compare", "event_restart")
-CONTRACT = "1ce3cc0e3dc4faaaeeb4bb5f34402b677935a33e"
+CONTRACT = "2eaae5df29e1c04faf43ec26f9a97e1d0d4559c1"
 ADDED = (
     *(f"realm/worldevents/{path}" for path in
       (*LIBRARY, "src/data.rt", "proofs/Invariants.antt", "probe/BUILD.bazel", "probe/src/main.rt", "probe/proofs/Lib.antt")),
@@ -100,8 +100,9 @@ def coverage_table():
         f"| [Finds](event_replay.json) | {clock['finds']:,} accepted and "
         f"{clock['fullLand'] + clock['fullZone'] + clock['sameEffect']:,} refused, {clock['fullLand']:,} of them because four "
         f"events were active, {clock['fullZone']} in a full zone and {clock['sameEffect']} because of the same effect |",
-        f"| [Factors and badges](event_replay.json) | {clock['effects']:,} combinations of the events of a zone with one that "
-        "is everywhere, with the exact bits of each factor |",
+        f"| [Factors and badges](event_replay.json) | {clock['effects']:,} comparisons with the exact bits of each factor. They take "
+        f"{clock['effects'] // 3:,} lists of up to three events in a zone, some of them empty, each with three pairs of an enemy "
+        "family and a resource |",
         f"| [Time on a card](event_replay.json) | {clock['cards']:,} moments, at and just before each change of a digit |",
         f"| [Exploring](event_effects.json) | {effects['rolls']} rolls for an encounter, {effects['ambushes']:,} ambushes and "
         f"{effects['sites']:,} encounter sites |",

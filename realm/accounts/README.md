@@ -33,7 +33,7 @@ If you see a session that isn't yours, change your password. Ending the session 
 2. The host sees a line such as `Recovery Alder` with a code in the terminal of the game. Ask for it in person, so that the host knows who is asking. If no line appears, the terminal may be paused. The host presses **Ctrl+Q** in it, and you ask again. A game that has lost its terminal keeps running, but the host has to restart it to see new codes.
 3. Enter the code and a new password within an hour. The code works once, and a newer one replaces it.
 
-A name can ask for three codes in an hour. If somebody else has used them up, the last code in the terminal still works.
+A name can ask for three codes in an hour, and requests while the terminal is paused count too. If somebody else has used them up, the last code in the terminal still works. If there is none, wait until an hour after the first request. The host can also restart the game, which signs everybody out.
 
 ## Settings
 

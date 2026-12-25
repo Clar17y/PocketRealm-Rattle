@@ -306,7 +306,10 @@ def stops(app, held, hand, states):
 
 
 def set_back(app, held, hand, folder):
-    """The clock goes back to a moment between the last check and a find. Nobody plays until it has caught up."""
+    """The clock goes back to a moment between the last check and a find.
+
+    No character plays until it has caught up. Friends and rankings stay open.
+    """
     found = NOW + 40_000
     with camp(folder) as save:
         with replaced.object(party, "NOW", "live"):
@@ -320,6 +323,8 @@ def set_back(app, held, hand, folder):
                 with guard(save):
                     for path, form in (("/", None), ("/events", None), ("/play/explore", b.fields(1, tier=1, turns=100))):
                         expect(b.request(path, form), 503, "CLOCK_RANGE")
+                    for path in ("/friends", "/leaderboard"):
+                        expect(b.request(path), 200)
                 hand.clock(found)
                 expect(b.request("/play/explore", b.fields(1, tier=1, turns=100)), 200)
         with replaced.object(party, "NOW", found - 1), guard(save):

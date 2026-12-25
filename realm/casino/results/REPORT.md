@@ -10,7 +10,7 @@ Two copies of the same group game differed only in the hidden word that decides 
 
 An earlier build passed the same comparison, and agents who reviewed it still found two ways to win every round.
 
-The first was the length of a save. The hidden word was written with one to ten digits, and the game refuses whatever makes a save too long. A player could fill the save until only a short word fitted. A short word always stands for zero, and a refused bet costs nothing, so it was enough to repeat the bet until the game took it. In each of three games this turned 20,000 gold into 440,000. The comparison above had missed it because its saves were small. Every word now has ten digits. The test fills a save to the last byte, repeats a refused bet 40 times and compares a short word with a long one.
+The first was the length of a save. The hidden word was written with one to ten digits, and the game refuses whatever makes a save too long. A player could fill the save until only a short word fitted. A short word always stands for zero, and a refused bet costs nothing, so it was enough to repeat the bet until the game took it. In each of three games this turned 20,000 gold into 440,000. These three games are not among the recorded checks. The comparison above had missed it because its saves were small. Every word now has ten digits. The test fills a save to the last byte, repeats a refused bet 40 times and compares a short word with a long one.
 
 The second was a clock set back after the wheel had stopped. Betting opened again on a number that everybody had seen. A round that a save shows as paid now stays closed, and so does one that the running game has already seen finished. We prove this rule and try three earlier times. Two cases remain after a restart with an earlier clock, and both need somebody who can change the computer's clock. The [contract](../CONTRACT.md#one-clock) names them.
 
@@ -32,7 +32,7 @@ The number comes from the original formula. The original draws from JavaScript's
 
 ## Goals, quests and rankings
 
-The casino counts toward ten achievements, two daily quests and two rankings, as in the original. We ran the original's requests, payments, statistics, achievements and rankings together and sent the same steps to the native rules. All 2,780 replies agree. Each goal is checked one below its number, at it and above it, by every way to reach it.
+The casino counts toward ten achievements, two daily quests and two rankings, as in the original. We ran the original's requests, payments, statistics, achievements and rankings together and sent the same steps to the native rules. All 2,780 replies agree. In 32 of them the sums are too large for the original's 32 bits, and exact arithmetic supplied the expected ranking. Each goal is checked one below its number, at it and above it, by every way to reach it.
 
 The original looks at the goals for gold only after an exchange or a win. Gold from a sale or a letter does not unlock them until the next exchange or win. We kept that, and the achievement page says so. A bet counts when it is accepted, but the rankings count it only once its round is paid. Somebody without a finished bet is in neither ranking.
 
@@ -55,7 +55,7 @@ In the played games one character exchanges turns on 16 days until a million is 
 | [Goals and a quest in play](casino_restart.json) | 16 days of exchanges, 7 of the 10 goals, one quest and one goal that a payment unlocked |
 | [Quests from the larger pool](quest_restart.json) | 12 campaigns, and [8 of the token shop](token_restart.json) |
 
-The [first comparison](../../checks/casino_replay.mjs) and the [second](../../checks/casino_goals_replay.mjs) run the original's code on data in memory. No database, Redis or browser took part. The original adds up bets in 32-bit columns, and a stand-in fails where such a sum would. Quests and the token shop are played again because their recorded games now draw from a larger pool.
+The [first comparison](../../checks/casino_replay.mjs) and the [second](../../checks/casino_goals_replay.mjs) run the original's code on data in memory. No database, Redis or browser took part. The original adds up bets in 32-bit columns, and a stand-in fails where such a sum would. The original never pays 4 of the bets in the first comparison, because nobody asked in time or one payment did not fit. We worked out their expected payments from its own multipliers. Quests and the token shop are played again because their recorded games now draw from a larger pool.
 
 The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment, both histories, which goals a step checks, and who is ranked with which score. They do not cover request handling, pages or files. All 40 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused in the function that it changes. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 

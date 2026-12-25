@@ -13,7 +13,7 @@ A defeated world boss leaves trophies with everyone who fought it. The Alpha Wol
 | Fangstone | 1,500 gold, 3 fangs | Attack +2, accuracy +2, armor +1 and health +3 for a Wolfsbane Blade or an Alpha Pelt Chest. |
 | Spiritstone | 3,500 gold, 3 essences | Magic power +3, accuracy +2, magic defense +2 and health +4 for a Spirit Staff or Ethereal Robes. |
 
-Trophies in your storage count too. The piece Vex works on must be in your backpack or on your body. The two boss weapons and the two boss armors are crafts that a boss can teach you.
+Trophies in your storage count too. The piece Vex works on must be in your backpack or on your body. If you put it on straight from your storage, withdraw it first. The two boss weapons and the two boss armors are crafts that a boss can teach you.
 
 ## Before you trade
 
@@ -33,7 +33,7 @@ Open **Hunt → World Bosses**. One victory shows a boss's health for each parti
 
 ## Saves and reproduction
 
-World bosses need a private party, so a single campaign can look at the offers but never pay for them. The first trade adds a `PR30` record to that character. Characters who never trade keep their files unchanged. If the game stops during a trade, you have paid and own the goods, or nothing has happened. Stop the game and copy the entire save directory before switching versions. An older executable cannot read the new record.
+World bosses need a private party, so a single campaign can look at the offers but never pay for them. The first trade adds a `PR30` record to that character. Characters who never trade keep their files unchanged. The record keeps an entry for every Wayfarer Aegis you ever bought, also after you lose it. A save holds at most 65,536 bytes, so after roughly a thousand shields it is full, and the game refuses further changes before it writes anything. If the game stops during a trade, you have paid and own the goods, or nothing has happened. Stop the game and copy the entire save directory before switching versions. An older executable cannot read the new record.
 
 For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
 

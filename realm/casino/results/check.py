@@ -124,7 +124,8 @@ def statements():
     rules, goals, played = (read(name, HERE) for name in (*PROBES, "casino_restart"))
     return [f"**All {played['comparedReplies']} replies were the same in both games**",
             f"The game refused {played['damaged']} altered folders",
-            f"All {goals['rows']:,} replies agree",
+            f"All {goals['rows']:,} replies agree. In {goals['exactBoards']} of them the sums are too large",
+            f"The original never pays {rules['lostStakes']} of the bets in the first comparison",
             f"exchanges turns on {played['exchangeDays']} days",
             f"happened {rules['lateBets']} times in the comparison"]
 
