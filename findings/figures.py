@@ -31,8 +31,6 @@ PINNED = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f
 
 # Numbers that belong to another checked-in page: figure -> page and the words around the number.
 CITED = {
-    "areas_playable": ("realm/PROGRESS.md", r"\*\*(\d+) of the \d+ areas"),
-    "areas": ("realm/PROGRESS.md", r"\*\*\d+ of the (\d+) areas"),
     "routes": ("README.md", r"all (\d+) method and path pairs"),
     "compiler_hours": ("README.md", r"recorded bootstrap took (\d+) h \d+ min"),
     "compiler_minutes": ("README.md", r"recorded bootstrap took \d+ h (\d+) min"),
@@ -79,19 +77,44 @@ def tree_lines(folder: Path, pattern: str) -> int:
     return sum(lines(p) for p in sorted(folder.glob(pattern)))
 
 
+def without_tests(text: str) -> tuple[str, int]:
+    """A source file without its test items, and the number of lines these items have."""
+    source, code, at = text.splitlines(), [], 0
+    while at < len(source):
+        if source[at].strip() != "#[cfg(test)]":
+            code.append(source[at])
+            at += 1
+            continue
+        indent = source[at][:source[at].index("#")]
+        at += 1
+        while source[at].strip().startswith("#["):
+            at += 1
+        if not source[at].rstrip().endswith((";", "}")):  # The item has a body of several lines.
+            while source[at] != indent + "}":
+                at += 1
+        at += 1
+    return "\n".join(code), len(source) - len(code)
+
+
 def crate(folder: Path) -> dict:
     """Size and clause counts of one Rattle package."""
-    code = [p for p in sorted((folder / "src").glob("*.rt")) if p.name != "tests.rt"]
-    text = [p.read_text(encoding="utf-8") for p in code]
+    sources = sorted((folder / "src").glob("*.rt"))
+    code = [p for p in sources if not p.name.endswith("tests.rt")]
+    parts = [without_tests(p.read_text(encoding="utf-8")) for p in code]
+    text = [part for part, _ in parts]
     return {
         "path": folder.relative_to(ROOT).as_posix(),
         "clauses": sum(len(CLAUSE.findall(t)) for t in text),
         "total_functions": sum(len(TOTAL.findall(t)) for t in text),
         "files": len(code),
-        "code_lines": sum(lines(p) for p in code),
-        "test_lines": tree_lines(folder / "src", "tests.rt"),
+        "code_lines": sum(len(t.splitlines()) for t in text),
+        "largest_file_lines": max(len(t.splitlines()) for t in text),
+        "test_lines": sum(tests for _, tests in parts) + sum(lines(p) for p in sources if p not in code),
         "spec_lines": tree_lines(folder, "specs/*.antt"),
         "proof_lines": tree_lines(folder, "proofs/*.antt"),
+        # One line only names the automatic proof method. Facts about loops have a file of their own.
+        "hand_proofs": any(lines(p) > 1 for p in folder.glob("proofs/*.antt") if p.name != "Invariants.antt"),
+        "loop_facts": (folder / "proofs" / "Invariants.antt").exists(),
     }
 
 
@@ -221,10 +244,25 @@ def cited() -> dict:
         if len(values) != 1:
             raise ValueError(f"{page} no longer gives one number for {name}: {sorted(values)}")
         found[name] = values.pop()
-    return {**found, "areas_outside": found["areas"] - found["areas_playable"],
+    return {**found,
             "early_check_s_low": round(found["early_check_s_low"]),
             "early_check_s_high": round(found["early_check_s_high"]),
             "later_comparisons": found["later_rattle_beats_node"] + found["later_node_beats_rattle"]}
+
+
+def areas() -> dict:
+    """Screen areas that a recorded release made playable. An unfinished release does not count yet."""
+    page = (ROOT / "realm" / "PROGRESS.md").read_text(encoding="utf-8")
+    playable, missing = page.split("## What still needs", 1)
+    listed, known = map(int, re.search(r"\*\*(\d+) of the (\d+) areas", playable).groups())
+    rows = dict(re.findall(r"^\| `(\w+)` \|(.*)$", playable, re.M))
+    recorded = {area for area, row in rows.items() if any(
+        (ROOT / "realm" / folder / "build.json").exists() for folder in re.findall(r"\]\(((?:\w+/)?results)/", row))}
+    named = {area for cell in re.findall(r"^\| (`[^|]*) \|", missing, re.M) for area in re.findall(r"`(\w+)`", cell)}
+    outside = (named | set(rows)) - recorded
+    if len(rows) != listed or len(recorded) + len(outside) != known:
+        raise ValueError(f"realm/PROGRESS.md lists {len(rows)} playable areas and {len(outside)} others, but states {listed} of {known}")
+    return {"areas": known, "areas_playable": len(recorded), "areas_outside": len(outside), "areas_missing": sorted(outside)}
 
 
 def bosses() -> dict:
@@ -283,6 +321,8 @@ def compute() -> dict:
     first, last = rows[0], rows[-1]
     game, app, engine = groups["game"], groups["application"], groups["engine"]
     bare = [c for c in game if not c["clauses"]]
+    by_hand = [c for c in game if c["clauses"] and c["hand_proofs"]]
+    loops = [c for c in game if c["clauses"] and c["loop_facts"] and not c["hand_proofs"]]
     with_faults = [r for r in rows if r["faults"] is not None]
     checked = [r for r in rows if r["check_wall_s"]]
     unsplit = max((r for r in checked if not r["check_summed_s"]), key=lambda r: r["check_wall_s"])
@@ -304,14 +344,14 @@ def compute() -> dict:
         "faults_refused_last": last["check_faults_refused"],
         "check_minutes_first": round(checked[0]["check_wall_s"] / 60),
         "check_minutes_longest": round(unsplit["check_wall_s"] / 60),
+        "check_longest_release": unsplit["area"],
         "check_minutes_last": round(last["check_wall_s"] / 60),
         "check_summed_minutes_last": round(last["check_summed_s"] / 60),
         "build_s_first": round(first["longest_build_s"]),
         "build_s_last": round(last["longest_build_s"]),
         "sources_first": first["sources"],
-        "build_s_longest": round(max(r["longest_build_s"] for r in rows)),
         "build_peak_gib_first": round(first["build_peak_kib"] / 2**20, 1),
-        "build_peak_gib_max": round(max(r["build_peak_kib"] for r in rows) / 2**20, 1),
+        "build_peak_gib_last": round(last["build_peak_kib"] / 2**20, 1),
         "slowest_request_ms_high": round(max(slow), 1),
         "slowest_request_ms_median": round(statistics.median(slow), 1),
         "fastest_request_ms_low": round(min(fast), 2),
@@ -320,6 +360,10 @@ def compute() -> dict:
         "server_peak_last_release": measured_peaks[-1]["area"],
         "game_crates": len(game),
         "game_crates_without_clauses": sorted(c["path"] for c in bare),
+        "packages_with_clauses": len(game) - len(bare),
+        "packages_with_hand_proofs": len(by_hand),
+        "packages_with_loop_facts": len(loops),
+        "packages_proved_alone": len(game) - len(bare) - len(by_hand) - len(loops),
         "game_clauses": total(game, "clauses"),
         "game_total_functions": total(game, "total_functions"),
         "game_code_lines": total(game, "code_lines"),
@@ -332,16 +376,20 @@ def compute() -> dict:
         "app_code_lines": total(app, "code_lines"),
         "app_clauses": total(app, "clauses"),
         "app_proof_lines": total(app, "proof_lines"),
-        "largest_app_file_lines": max(lines(p) for p in (ROOT / "realm" / "app" / "src").glob("*.rt")),
+        "app_test_lines": total(app, "test_lines"),
+        "largest_app_file_lines": max(c["largest_file_lines"] for c in app),
+        "native_test_lines": total(game + app, "test_lines"),
         "engine_crates": len(engine),
         "engine_clauses": total(engine, "clauses"),
         "engine_code_lines": total(engine, "code_lines"),
         "engine_spec_lines": total(engine, "spec_lines"),
         "engine_proof_lines": total(engine, "proof_lines"),
+        "engine_test_lines": total(engine, "test_lines"),
         "all_clauses": total(game + app + engine, "clauses"),
         "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
         + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
         **cited(),
+        **areas(),
         **bosses(),
         **findings(),
         **original(),
@@ -395,7 +443,8 @@ def areas_page(data: dict) -> str:
             "",
             f"## {title}",
             "",
-            "A clause is one `ensures` statement in non-test source. Lines are physical lines.",
+            "A clause is one `ensures` statement outside of tests. Lines are physical lines. "
+            "Tests inside a source file count as test lines.",
             "",
             "| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |",
             "|---|---:|---:|---:|---:|---:|---:|",

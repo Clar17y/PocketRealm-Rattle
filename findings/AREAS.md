@@ -41,126 +41,126 @@ One row per `build.json`, ordered by the cumulative number of native tests. Test
 
 ## Game packages under `realm/`
 
-A clause is one `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/accounts` | 36 | 21 | 406 | 99 | 11 | 164 |
-| `realm/arena` | 106 | 25 | 753 | 13 | 21 | 464 |
-| `realm/arrival` | 17 | 4 | 74 | 9 | 1 | 40 |
-| `realm/artisan` | 22 | 16 | 761 | 32 | 1 | 176 |
-| `realm/atlas` | 34 | 31 | 380 | 7 | 1 | 127 |
-| `realm/attributes` | 33 | 14 | 217 | 9 | 1 | 218 |
-| `realm/badges` | 34 | 23 | 552 | 27 | 1 | 205 |
-| `realm/bossfight` | 14 | 8 | 383 | 70 | 1 | 80 |
-| `realm/bossloot` | 9 | 7 | 153 | 45 | 1 | 71 |
-| `realm/casino` | 83 | 33 | 471 | 170 | 83 | 249 |
-| `realm/coffer` | 38 | 12 | 257 | 40 | 16 | 168 |
-| `realm/dens` | 21 | 8 | 170 | 7 | 12 | 106 |
-| `realm/digest` | 28 | 24 | 355 | 100 | 346 | 51 |
-| `realm/encounters` | 15 | 11 | 110 | 56 | 1 | 126 |
-| `realm/field` | 14 | 29 | 441 | 8 | 12 | 495 |
-| `realm/finds` | 21 | 10 | 178 | 8 | 14 | 123 |
-| `realm/forge` | 58 | 22 | 383 | 73 | 1 | 213 |
-| `realm/fortune` | 13 | 5 | 77 | 30 | 1 | 78 |
-| `realm/friends` | 25 | 13 | 400 | 27 | 1 | 305 |
-| `realm/frontier` | 49 | 20 | 649 | 23 | 21 | 479 |
-| `realm/gate` | 5 | 1 | 49 | 13 | 1 | 0 |
-| `realm/gifts` | 14 | 5 | 62 | 15 | 1 | 72 |
-| `realm/harvest` | 11 | 11 | 187 | 5 | 12 | 135 |
-| `realm/http` | 0 | 0 | 812 | 0 | 0 | 896 |
-| `realm/kit` | 48 | 18 | 271 | 67 | 1 | 139 |
-| `realm/land` | 11 | 6 | 189 | 6 | 1 | 151 |
-| `realm/mail` | 26 | 10 | 404 | 37 | 1 | 342 |
-| `realm/outfit` | 39 | 27 | 693 | 21 | 1 | 336 |
-| `realm/pack` | 23 | 8 | 119 | 20 | 1 | 112 |
-| `realm/places` | 15 | 5 | 233 | 7 | 1 | 144 |
-| `realm/quests` | 51 | 40 | 638 | 26 | 1 | 295 |
-| `realm/relics` | 28 | 14 | 349 | 8 | 1 | 128 |
-| `realm/rest` | 23 | 21 | 488 | 0 | 1 | 1,396 |
-| `realm/rewards` | 11 | 4 | 46 | 13 | 1 | 27 |
-| `realm/rooms` | 56 | 15 | 465 | 48 | 21 | 269 |
-| `realm/roster` | 18 | 11 | 999 | 0 | 1 | 123 |
-| `realm/rotations` | 24 | 22 | 334 | 39 | 1 | 215 |
-| `realm/save` | 0 | 0 | 863 | 0 | 0 | 0 |
-| `realm/shares` | 12 | 5 | 86 | 14 | 1 | 65 |
-| `realm/sitegate` | 17 | 15 | 310 | 8 | 27 | 186 |
-| `realm/smith` | 51 | 22 | 334 | 101 | 1 | 168 |
-| `realm/spoils` | 9 | 9 | 143 | 10 | 1 | 144 |
-| `realm/standings` | 29 | 9 | 190 | 33 | 11 | 145 |
-| `realm/styles` | 10 | 15 | 349 | 8 | 1 | 219 |
-| `realm/tactics` | 26 | 15 | 967 | 34 | 1 | 448 |
-| `realm/talents` | 15 | 14 | 291 | 18 | 1 | 193 |
-| `realm/tokens` | 27 | 17 | 281 | 31 | 1 | 215 |
-| `realm/trail` | 14 | 9 | 187 | 15 | 1 | 135 |
-| `realm/training` | 4 | 0 | 166 | 0 | 1 | 238 |
-| `realm/upkeep` | 45 | 11 | 170 | 19 | 1 | 162 |
-| `realm/vault` | 23 | 10 | 806 | 18 | 1 | 180 |
-| `realm/vex` | 52 | 30 | 448 | 129 | 1 | 199 |
-| `realm/wardrobe` | 11 | 4 | 394 | 0 | 1 | 86 |
-| `realm/wilds` | 66 | 24 | 518 | 54 | 9 | 361 |
-| `realm/workshop` | 15 | 13 | 197 | 14 | 1 | 355 |
-| `realm/worldevents` | 70 | 55 | 906 | 177 | 60 | 293 |
+| `realm/accounts` | 36 | 21 | 404 | 99 | 11 | 166 |
+| `realm/arena` | 106 | 25 | 751 | 13 | 21 | 466 |
+| `realm/arrival` | 17 | 4 | 72 | 9 | 1 | 42 |
+| `realm/artisan` | 22 | 16 | 759 | 32 | 1 | 178 |
+| `realm/atlas` | 34 | 31 | 378 | 7 | 1 | 129 |
+| `realm/attributes` | 33 | 14 | 215 | 9 | 1 | 220 |
+| `realm/badges` | 34 | 23 | 550 | 27 | 1 | 207 |
+| `realm/bossfight` | 14 | 8 | 381 | 70 | 1 | 82 |
+| `realm/bossloot` | 9 | 7 | 151 | 45 | 1 | 73 |
+| `realm/casino` | 83 | 33 | 469 | 170 | 83 | 251 |
+| `realm/coffer` | 38 | 12 | 255 | 40 | 16 | 170 |
+| `realm/dens` | 21 | 8 | 168 | 7 | 12 | 108 |
+| `realm/digest` | 28 | 24 | 353 | 100 | 346 | 53 |
+| `realm/encounters` | 15 | 11 | 108 | 56 | 1 | 128 |
+| `realm/field` | 14 | 29 | 439 | 8 | 12 | 497 |
+| `realm/finds` | 21 | 10 | 176 | 8 | 14 | 125 |
+| `realm/forge` | 58 | 22 | 381 | 73 | 1 | 215 |
+| `realm/fortune` | 13 | 5 | 75 | 30 | 1 | 80 |
+| `realm/friends` | 25 | 13 | 398 | 27 | 1 | 307 |
+| `realm/frontier` | 49 | 20 | 647 | 23 | 21 | 481 |
+| `realm/gate` | 5 | 1 | 23 | 13 | 1 | 25 |
+| `realm/gifts` | 14 | 5 | 60 | 15 | 1 | 74 |
+| `realm/harvest` | 11 | 11 | 185 | 5 | 12 | 137 |
+| `realm/http` | 0 | 0 | 810 | 0 | 0 | 898 |
+| `realm/kit` | 48 | 18 | 269 | 67 | 1 | 141 |
+| `realm/land` | 11 | 6 | 187 | 6 | 1 | 153 |
+| `realm/mail` | 26 | 10 | 402 | 37 | 1 | 344 |
+| `realm/outfit` | 39 | 27 | 488 | 21 | 1 | 541 |
+| `realm/pack` | 23 | 8 | 117 | 20 | 1 | 114 |
+| `realm/places` | 15 | 5 | 231 | 7 | 1 | 146 |
+| `realm/quests` | 51 | 40 | 636 | 26 | 1 | 297 |
+| `realm/relics` | 28 | 14 | 347 | 8 | 1 | 130 |
+| `realm/rest` | 23 | 21 | 484 | 0 | 1 | 1,400 |
+| `realm/rewards` | 11 | 4 | 44 | 13 | 1 | 29 |
+| `realm/rooms` | 56 | 15 | 463 | 48 | 21 | 271 |
+| `realm/roster` | 18 | 11 | 997 | 0 | 1 | 125 |
+| `realm/rotations` | 24 | 22 | 332 | 39 | 1 | 217 |
+| `realm/save` | 0 | 0 | 480 | 0 | 0 | 382 |
+| `realm/shares` | 12 | 5 | 84 | 14 | 1 | 67 |
+| `realm/sitegate` | 17 | 15 | 308 | 8 | 27 | 188 |
+| `realm/smith` | 51 | 22 | 332 | 101 | 1 | 170 |
+| `realm/spoils` | 9 | 9 | 141 | 10 | 1 | 146 |
+| `realm/standings` | 29 | 9 | 188 | 33 | 11 | 147 |
+| `realm/styles` | 10 | 15 | 178 | 8 | 1 | 390 |
+| `realm/tactics` | 26 | 15 | 965 | 34 | 1 | 450 |
+| `realm/talents` | 15 | 14 | 289 | 18 | 1 | 195 |
+| `realm/tokens` | 27 | 17 | 279 | 31 | 1 | 217 |
+| `realm/trail` | 14 | 9 | 185 | 15 | 1 | 137 |
+| `realm/training` | 3 | 0 | 118 | 0 | 1 | 286 |
+| `realm/upkeep` | 45 | 11 | 168 | 19 | 1 | 164 |
+| `realm/vault` | 23 | 10 | 804 | 18 | 1 | 182 |
+| `realm/vex` | 52 | 30 | 446 | 129 | 1 | 201 |
+| `realm/wardrobe` | 11 | 4 | 391 | 0 | 1 | 88 |
+| `realm/wilds` | 66 | 24 | 516 | 54 | 9 | 363 |
+| `realm/workshop` | 15 | 13 | 195 | 14 | 1 | 357 |
+| `realm/worldevents` | 70 | 55 | 904 | 177 | 60 | 295 |
 
 ## The application
 
-A clause is one `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 31,891 | 0 | 12 | 0 |
+| `realm/app` | 0 | 0 | 20,615 | 0 | 12 | 11,222 |
 
 ## Engine studies at the repository root
 
-A clause is one `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement outside of tests. Lines are physical lines. Tests inside a source file count as test lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `accrual` | 28 | 7 | 142 | 42 | 11 | 261 |
-| `accuracy` | 26 | 14 | 205 | 61 | 1 | 354 |
-| `actions` | 58 | 21 | 401 | 86 | 13 | 347 |
-| `assignment` | 16 | 5 | 117 | 59 | 15 | 489 |
-| `bank` | 25 | 6 | 184 | 47 | 1 | 386 |
-| `battle` | 91 | 24 | 591 | 220 | 13 | 341 |
-| `bets` | 38 | 13 | 273 | 96 | 14 | 471 |
-| `bonuses` | 32 | 21 | 356 | 100 | 1 | 409 |
-| `boss` | 109 | 30 | 559 | 120 | 1 | 366 |
-| `bossround` | 52 | 13 | 420 | 190 | 15 | 387 |
-| `bridge` | 30 | 13 | 190 | 52 | 22 | 298 |
-| `chests` | 64 | 24 | 407 | 89 | 1 | 555 |
-| `craft` | 55 | 14 | 411 | 97 | 1 | 675 |
-| `curves` | 30 | 12 | 228 | 93 | 1 | 506 |
-| `damage` | 71 | 21 | 464 | 65 | 1 | 610 |
-| `duel` | 82 | 31 | 493 | 129 | 1 | 323 |
-| `escape` | 52 | 20 | 285 | 74 | 1 | 398 |
-| `events` | 40 | 17 | 294 | 73 | 25 | 317 |
-| `expedition` | 49 | 14 | 321 | 65 | 1 | 448 |
-| `exploration` | 60 | 21 | 351 | 80 | 1 | 717 |
-| `healing` | 10 | 6 | 113 | 63 | 13 | 267 |
-| `inventory` | 14 | 2 | 95 | 42 | 20 | 168 |
-| `numerals` | 47 | 19 | 434 | 130 | 27 | 403 |
-| `participants` | 19 | 10 | 204 | 97 | 12 | 438 |
-| `power` | 17 | 17 | 464 | 395 | 83 | 106 |
-| `prefixes` | 74 | 23 | 536 | 126 | 25 | 430 |
-| `progression` | 31 | 14 | 271 | 57 | 30 | 570 |
-| `raid` | 35 | 15 | 290 | 72 | 1 | 312 |
-| `raidround` | 67 | 24 | 614 | 219 | 40 | 404 |
-| `rarity` | 65 | 24 | 468 | 98 | 1 | 625 |
-| `regen` | 4 | 2 | 40 | 21 | 1 | 27 |
-| `resources` | 51 | 26 | 414 | 75 | 1 | 363 |
-| `roles` | 68 | 18 | 371 | 69 | 1 | 485 |
-| `rolls` | 33 | 15 | 238 | 69 | 16 | 411 |
-| `rooms` | 19 | 9 | 206 | 72 | 17 | 418 |
-| `roster` | 18 | 7 | 170 | 65 | 43 | 422 |
-| `rotation` | 27 | 18 | 305 | 133 | 33 | 186 |
-| `roulette` | 49 | 17 | 393 | 88 | 10 | 490 |
-| `sales` | 30 | 11 | 229 | 46 | 11 | 333 |
-| `spawns` | 28 | 15 | 223 | 81 | 40 | 363 |
-| `spellbook` | 18 | 9 | 199 | 76 | 240 | 588 |
-| `support` | 32 | 12 | 231 | 53 | 18 | 313 |
-| `templates` | 43 | 13 | 227 | 57 | 37 | 337 |
-| `threat` | 22 | 6 | 135 | 35 | 25 | 372 |
-| `traversal` | 14 | 4 | 116 | 45 | 16 | 531 |
-| `turnbridge` | 36 | 9 | 202 | 58 | 1 | 205 |
-| `windows` | 12 | 8 | 135 | 65 | 12 | 452 |
-| `.` | 2 | 1 | 35 | 9 | 1 | 0 |
+| `accrual` | 28 | 7 | 139 | 42 | 11 | 263 |
+| `accuracy` | 26 | 14 | 203 | 61 | 1 | 356 |
+| `actions` | 58 | 21 | 399 | 86 | 13 | 349 |
+| `assignment` | 16 | 5 | 115 | 59 | 15 | 491 |
+| `bank` | 25 | 6 | 181 | 47 | 1 | 388 |
+| `battle` | 91 | 24 | 589 | 220 | 13 | 343 |
+| `bets` | 38 | 13 | 271 | 96 | 14 | 473 |
+| `bonuses` | 32 | 21 | 354 | 100 | 1 | 411 |
+| `boss` | 109 | 30 | 557 | 120 | 1 | 368 |
+| `bossround` | 52 | 13 | 418 | 190 | 15 | 389 |
+| `bridge` | 30 | 13 | 187 | 52 | 22 | 300 |
+| `chests` | 64 | 24 | 405 | 89 | 1 | 557 |
+| `craft` | 55 | 14 | 409 | 97 | 1 | 677 |
+| `curves` | 30 | 12 | 226 | 93 | 1 | 508 |
+| `damage` | 71 | 21 | 462 | 65 | 1 | 612 |
+| `duel` | 82 | 31 | 491 | 129 | 1 | 325 |
+| `escape` | 52 | 20 | 283 | 74 | 1 | 400 |
+| `events` | 40 | 17 | 292 | 73 | 25 | 319 |
+| `expedition` | 49 | 14 | 318 | 65 | 1 | 450 |
+| `exploration` | 60 | 21 | 348 | 80 | 1 | 719 |
+| `healing` | 10 | 6 | 111 | 63 | 13 | 269 |
+| `inventory` | 14 | 2 | 93 | 42 | 20 | 170 |
+| `numerals` | 47 | 19 | 432 | 130 | 27 | 405 |
+| `participants` | 19 | 10 | 202 | 97 | 12 | 440 |
+| `power` | 17 | 17 | 461 | 395 | 83 | 108 |
+| `prefixes` | 74 | 23 | 534 | 126 | 25 | 432 |
+| `progression` | 31 | 14 | 269 | 57 | 30 | 572 |
+| `raid` | 35 | 15 | 287 | 72 | 1 | 314 |
+| `raidround` | 67 | 24 | 612 | 219 | 40 | 406 |
+| `rarity` | 65 | 24 | 466 | 98 | 1 | 627 |
+| `regen` | 4 | 2 | 37 | 21 | 1 | 29 |
+| `resources` | 51 | 26 | 411 | 75 | 1 | 365 |
+| `roles` | 68 | 18 | 369 | 69 | 1 | 487 |
+| `rolls` | 33 | 15 | 236 | 69 | 16 | 413 |
+| `rooms` | 19 | 9 | 203 | 72 | 17 | 420 |
+| `roster` | 18 | 7 | 168 | 65 | 43 | 424 |
+| `rotation` | 27 | 18 | 303 | 133 | 33 | 188 |
+| `roulette` | 49 | 17 | 390 | 88 | 10 | 492 |
+| `sales` | 30 | 11 | 226 | 46 | 11 | 335 |
+| `spawns` | 28 | 15 | 221 | 81 | 40 | 365 |
+| `spellbook` | 18 | 9 | 197 | 76 | 240 | 590 |
+| `support` | 32 | 12 | 229 | 53 | 18 | 315 |
+| `templates` | 43 | 13 | 225 | 57 | 37 | 339 |
+| `threat` | 22 | 6 | 133 | 35 | 25 | 374 |
+| `traversal` | 14 | 4 | 113 | 45 | 16 | 533 |
+| `turnbridge` | 36 | 9 | 199 | 58 | 1 | 207 |
+| `windows` | 12 | 8 | 133 | 65 | 12 | 454 |
+| `.` | 2 | 1 | 9 | 9 | 1 | 25 |

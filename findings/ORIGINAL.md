@@ -16,6 +16,8 @@ Every link in the column "Where" leads to the [pinned revision](https://github.c
 - **Read** means that we followed the code and did not execute this case. A reading can miss something elsewhere that changes the outcome.
 - The last column says what the native game does: it *keeps* the behaviour, *changes* it or does *not have* that part of the game.
 
+Some words of the game: an **encounter site** is a small dungeon made of rooms. An **expedition** is the raid of a guild. A **tactic** is the list of conditions and actions by which a character fights, and the game also calls it a template. At the **Forge** a piece of gear becomes rarer or gets new bonuses. The **exchange** takes the trophies of world bosses for improvements to gear.
+
 Rows are numbered through and start with what costs a player most. Findings about signing in are in the [accounts report](../realm/accounts/results/REPORT.md) and not repeated here.
 
 ## 1. Mistakes

@@ -16,7 +16,7 @@ import figures
 HERE = Path(__file__).resolve().parent
 PAGES = sorted(HERE.glob("*.md"))
 QUOTED = re.compile(r"([0-9][0-9,.]*[0-9]|[0-9])<!--=(\w+)-->")
-LINK = re.compile(r"\]\(([^)#\s]+)(#[^)\s]*)?\)")
+LINK = re.compile(r"\]\(([^)#\s]*)(#[^)\s]*)?\)")
 
 
 def mismatches(text: str, data: dict) -> list[str]:
@@ -78,7 +78,7 @@ class Report(unittest.TestCase):
         for name in figures.CITED:
             self.assertTrue(name in used or any(name in parts and total in used for total, parts in only_for_sums.items()), name)
         for pattern in (r"no page says (\d+) of this", r"(\d+)"):  # A lost phrase, and one that no longer names a single number.
-            with mock.patch.dict(figures.CITED, areas=("realm/PROGRESS.md", pattern)), self.assertRaises(ValueError):
+            with mock.patch.dict(figures.CITED, routes=("realm/PROGRESS.md", pattern)), self.assertRaises(ValueError):
                 figures.cited()
 
     def test_missing_numbers_are_filled_in(self):
@@ -94,6 +94,16 @@ class Report(unittest.TestCase):
         })
         self.assertEqual(requests, {"read": [2000, 4000], "page, 8 fighters": [3000]})
         self.assertEqual(starts, {"round, 8 fighters": [9000], "idle_start, 8 fighters": [5000]})
+
+    def test_tests_do_not_count_as_code(self):
+        source = "use a;\n\n#[cfg(test)]\n#[allow(dead)]\npub fn made(\n) -> u8 {\n    1\n}\n\nfn b() {}\n#[cfg(test)]\nuse c;\n"
+        source += "impl D {\n    #[cfg(test)]\n    fn e() {\n        if x {\n        }\n    }\n    fn f() {}\n}\n#[cfg(test)]\nmod tests {\n    fn g() {}\n}\n"
+        code, tests = figures.without_tests(source)
+        self.assertEqual(code, "use a;\n\n\nfn b() {}\nimpl D {\n    fn f() {}\n}")
+        self.assertEqual(tests, 6 + 2 + 5 + 4)
+        for path in figures.ROOT.glob("realm/*/src/*.rt"):
+            if not path.name.endswith("tests.rt"):
+                self.assertNotIn("#[test]", figures.without_tests(path.read_text(encoding="utf-8"))[0], path)
 
     def test_the_packages_without_clauses_are_named(self):
         text = (HERE / "README.md").read_text(encoding="utf-8")
@@ -137,12 +147,30 @@ class Report(unittest.TestCase):
     def test_release_reports_agree_with_their_records(self):
         self.assertEqual(figures.report_disagreements(), [])
 
+    def test_the_text_about_releases_is_current(self):
+        # New records change the figures by themselves. These sentences need an editor.
+        text = (HERE / "README.md").read_text(encoding="utf-8")
+        self.assertIn("The latest release covered here is World bosses.", text)
+        self.assertEqual(self.data["rows"][-1]["area"], "encounters", "the report describes an older release as the latest")
+        self.assertEqual(self.data["server_peak_last_release"], "standings", "the table names Rankings for the server's memory")
+        self.assertEqual(self.data["check_longest_release"], "quests", "the text names Quests for the longest full check")
+        self.assertGreater(self.data["driver_lines"], self.data["game_code_lines"] + self.data["app_code_lines"],
+                           "the text says that the drivers are larger than the native game")
+        outside = re.search(r"\*\*Outside the port:\*\*.*?\.", text)[0]
+        words = {"admin": "administration", "arena": "arena", "casino": "casino", "guild": "guilds", "settings": "settings", "vex": "trophy exchange"}
+        self.assertEqual(sorted(area for area, word in words.items() if word in outside), self.data["areas_missing"])
+
     def test_links_lead_somewhere(self):
         for page in PAGES:
-            for target, _ in LINK.findall(page.read_text(encoding="utf-8")):
+            for target, anchor in LINK.findall(page.read_text(encoding="utf-8")):
                 if "://" in target:
                     continue
-                self.assertTrue((page.parent / target).exists(), f"{page.name}: {target}")
+                goal = page.parent / target if target else page
+                self.assertTrue(goal.exists(), f"{page.name}: {target}")
+                if anchor and goal.suffix == ".md":
+                    titles = re.findall(r"^#+ (.*)$", goal.read_text(encoding="utf-8"), re.M)
+                    slugs = {re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-") for title in titles}
+                    self.assertIn(anchor[1:], slugs, f"{page.name}: {target}{anchor}")
 
     def test_nothing_private_is_published(self):
         for page in PAGES + [HERE / name for name in ("figures.py", "figures.json", "effects.mjs", "effects.json")]:

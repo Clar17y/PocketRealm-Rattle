@@ -53,7 +53,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **An error that said too little.** If a write could not be confirmed, the page did not tell the player that the change may have been saved. [New adventurer](../realm/arrival/results/REPORT.md).
 - **A wrong count in a report.** [Equipment](../realm/outfit/results/REPORT.md).
 
-## Play in a browser
+## Play through the pages
 
 - **Every form refused.** A no-referrer policy removed the origin that the server requires. No proof or test had exercised a real browser. [First campaign](../realm/results/REPORT.md).
 - **A crashing character page.** After an earned point the page used an older limit of 104<!--=old_point_limit--> points and failed, while the action itself was correct. Six of the reads in one sweep failed. [Attribute awards](../realm/rewards/results/REPORT.md).
