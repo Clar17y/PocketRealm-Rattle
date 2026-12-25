@@ -5,16 +5,6 @@
 use super::{Count, WEEK, alpha, medals, skip, step, window};
 use std::cmp::Ordering;
 
-const REFUSALS: [&[&str]; 7] = [
-    &["SEASON_NOT_UPCOMING", "SEASON_ALREADY_BOOTSTRAPPED"],
-    &["SEASON_NOT_UPCOMING", "SEASON_NOT_BOOTSTRAPPED", "ACTIVE_SEASON_EXISTS"],
-    &["SEASON_NOT_ACTIVE"],
-    &["SEASON_NOT_ENDED"],
-    &["NO_ACTIVE_SEASON", "SEASON_CHARACTER_EXISTS", "USERNAME_TAKEN"],
-    &["SEASON_STATE_UNAVAILABLE", "SEASON_ENDED"],
-    &["SEASON_CHARACTER_UNPLAYABLE"],
-];
-
 pub const PREPARE: usize = 0;
 pub const ACTIVATE: usize = 1;
 pub const FINISH: usize = 2;
@@ -25,9 +15,22 @@ pub const SWITCH: usize = 6;
 
 /// The code of a decision that returned `position`.
 pub fn refusal(decision: usize, position: u32) -> Result<(), &'static str> {
-    if position == 0 { return Ok(()); }
-    let codes = REFUSALS.get(decision).ok_or("INVALID_STATE")?;
-    Err(codes.get(position as usize - 1).copied().unwrap_or("INVALID_STATE"))
+    Err(match (decision, position) {
+        (_, 0) => return Ok(()),
+        (PREPARE, 1) | (ACTIVATE, 1) => "SEASON_NOT_UPCOMING",
+        (PREPARE, 2) => "SEASON_ALREADY_BOOTSTRAPPED",
+        (ACTIVATE, 2) => "SEASON_NOT_BOOTSTRAPPED",
+        (ACTIVATE, 3) => "ACTIVE_SEASON_EXISTS",
+        (FINISH, 1) => "SEASON_NOT_ACTIVE",
+        (SETTLE, 1) => "SEASON_NOT_ENDED",
+        (JOIN, 1) => "NO_ACTIVE_SEASON",
+        (JOIN, 2) => "SEASON_CHARACTER_EXISTS",
+        (JOIN, 3) => "USERNAME_TAKEN",
+        (GUARD, 1) => "SEASON_STATE_UNAVAILABLE",
+        (GUARD, 2) => "SEASON_ENDED",
+        (SWITCH, 1) => "SEASON_CHARACTER_UNPLAYABLE",
+        _ => "INVALID_STATE",
+    })
 }
 
 pub fn monday(now: u64) -> u64 {
@@ -37,7 +40,7 @@ pub fn monday(now: u64) -> u64 {
 /// Milliseconds until the original would try the weekly job.
 pub fn wait(now: u64, include: bool) -> u64 {
     let week = monday(now);
-    if include && window(now, week) { 0 } else { (week + WEEK).saturating_sub(now) }
+    if include && week < 4_102_444_800_000 && window(now, week) { 0 } else { (week + WEEK).saturating_sub(now) }
 }
 
 /// Places for `(member, gain)` rows of one category. Larger members come
@@ -49,6 +52,8 @@ pub fn winners(rows: &[(u32, u64)]) -> Vec<(u32, u32)> {
     let mut place = 0;
     let mut last = 0;
     for (member, gain) in eligible {
+        // A place is never above three. Saying so here spares a loop invariant.
+        if place > 3 { break; }
         place = step(out.len() as u32, place, !out.is_empty() && gain == last);
         if place == 0 { break; }
         out.push((member, place));
@@ -116,7 +121,11 @@ pub fn collectors(rows: &[Medals]) -> Vec<Collector> {
 /// Half-open row range of a collectors page. `index` is the viewer's
 /// zero-based position when ranked.
 pub fn page(count: u32, index: Option<u32>, limit: Option<u32>, around: bool) -> (u32, u32) {
-    let size = limit.unwrap_or(25).clamp(1, 25);
+    let size = match limit {
+        Some(wanted) if wanted < 1 => 1,
+        Some(wanted) if wanted <= 25 => wanted,
+        _ => 25,
+    };
     let start = match index {
         Some(i) if around => skip(count, i, size, true),
         _ => 0,

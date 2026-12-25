@@ -30,6 +30,7 @@ fn life_cycle_refuses_in_order() {
     assert_eq!(refusal(JOIN, join(true, false, true)), Err("USERNAME_TAKEN"));
     assert_eq!(refusal(JOIN, join(true, false, false)), Ok(()));
     assert_eq!(refusal(99, 1), Err("INVALID_STATE"));
+    assert_eq!(refusal(99, 0), Ok(()));
     assert_eq!(refusal(JOIN, 9), Err("INVALID_STATE"));
 }
 

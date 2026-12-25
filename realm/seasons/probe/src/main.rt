@@ -68,6 +68,7 @@ fn command(line: &str) -> Result<String, &'static str> {
         ["WEEK", now] => {
             let now = clock(now)?;
             let week = monday(now);
+            if week < WEEK || week >= 4_102_444_800_000 { return Err("CLOCK_RANGE"); }
             format!("{}\t{}\t{}\t{}\t{}", week, previous(week), window(now, week) as u8, wait(now, true), wait(now, false))
         }
         ["JOB", now, done, taken] => {
