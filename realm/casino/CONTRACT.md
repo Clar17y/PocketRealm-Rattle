@@ -54,7 +54,7 @@ An accepted [exchange](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5
 
 The totals have been saved since the first exchange. Somebody who played before this addition sees them as progress at once. A goal that is already met unlocks with the next action that checks it, which is how the [original check](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/achievementService.ts#L32-L103) treats any saved total.
 
-A payment is no action of the player and has no revision of its own. Write what it unlocks together with the gold. The time of that unlock is the moment when the wheel stopped, or the last saved change if that is later. A group is paid while nobody asks for a page, so the casino page names the new goal next to the result.
+A payment is no action of the player and has no revision of its own. Write what it unlocks together with the gold. The time of that unlock is the moment when the wheel stopped, or the last saved change if that is later. A group is paid while nobody asks for a page, so the casino page names under My Bets every goal for gold that was unlocked since the wheel stopped in the player's last paid round.
 
 The quest High Roller asks for 100, 500 or 2,000 gold in bets and Gambler for 5, 12 or 25 bets, by level as for the other daily quests. Anybody can get them, also outside a town. The original [asks for the town only when somebody bets](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/questService.ts#L37-L38). A bet counts when it is accepted, whatever the wheel does later. An exchange and a payment count nothing. Quests that were drawn before this addition stay as they are. Every later set and replacement comes from the larger pool.
 
@@ -77,6 +77,26 @@ Chips depend only on the bets, and the lights only on the pointer and the choice
 The original lays a [picture](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/assets.ts#L71-L99) of the casino behind the whole screen. Show it as the head of the page, like those of the training grounds and the workshop.
 
 For evidence, evaluate the rules of the style sheet for all ten buttons and compare the numbers that they light up with the sets of the original code. In the application, bet with each button, with less gold than it says and with another amount in the field beside it. Count the chips of two players on a number, zero, a pair, a square and a color, below, at and above three, in every phase and after the next round has begun. Repeat the search for the hidden number on the new page.
+
+## While the page is open
+
+Added on 25 December 2026 after a play test. An open page of the original [asks for news every three seconds](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/casino/useRouletteRound.ts#L53-L58). A page without scripts stands still.
+
+Let the style sheet count the shown seconds down. When betting closes, take the buttons for a bet away and say so, without loading the page, so that nothing chosen or typed is lost. Only the game decides whether a bet is in time, whatever the browser shows.
+
+After a bet, begin the view with its news and the table right below. On a phone, everything before them is longer than the screen. News are the accepted bet, new goals and quests.
+
+An idle page cannot notice that another member starts a round. Offer a group a page that waits. While no round runs, it looks at the table every five seconds and offers no choice. Otherwise it is the ordinary table. The ordinary page never loads again while a place can be chosen.
+
+Give somebody without gold a link to the exchange.
+
+For evidence, check in a browser the running seconds, the end of betting with a chosen place and a typed amount, the start of the view after a bet on a phone, and a waiting page next to a page that bets. Over HTTP, check the reload times of both pages in every phase, that the waiting page has no active button while no round runs, and that a solo campaign does not offer it.
+
+## Corrections of 25 December 2026
+
+The text above is the corrected one. This statement stood here before:
+
+- *The casino page names the new goal next to the result.* When the player comes back, the table can be in a later round, with another result or none. A payment that had to wait for room unlocks a goal later than its round ends, and an exchange can unlock one after any round.
 
 ## Outside this increment
 
