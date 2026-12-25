@@ -1,14 +1,16 @@
 # Take your guild on an expedition
 
-[Start a private party](../friends/README.md) · [Expedition rules](CONTRACT.md)
+[Start a private party](../friends/README.md) · [Found a guild](../guilds/README.md) · [Expedition rules](CONTRACT.md)
 
 An expedition leads members of one guild through four rooms of enemies to a final boss. **Signing up costs 300 turns, again for every attempt.** The game plays the rounds for you, so nobody has to be online when one starts.
 
-1. An officer or the guild leader, also of level 10 or higher, opens **Expeditions** and launches one. It costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
+1. An officer or the guild leader, also of level 10 or higher, opens **Guild**, then **Expeditions**, and launches one. It costs the guild treasury 50,000 turns, whatever happens next. The game picks one of four dungeons.
 2. Members of character level 10 or higher choose **Sign Up (300 turns)** within ten minutes. You join with full health, stamina and mana. You cannot take it back.
 3. With five members or more the expedition starts by itself after ten minutes. An officer can start it earlier with at least one. If the time runs out with fewer than five, it ends and no turns are returned.
 4. A round follows every two minutes, against the final boss every three. Choose an enemy with **Target** and somebody for your heals with **Heal Target**, or leave both to the game.
 5. An officer can play the next round at once with **Force Next Round**. Before the first round of a room, **Auto-Resolve** plays the whole room at once.
+
+Leave the page open and it shows by itself what happens. It loads again every 30 seconds and right after each round. While you can still sign up it stands still, so that it does not interrupt you.
 
 The game uses your equipment, skills and guild bonuses as they are when a room starts, and your active [template](../rotations/README.md) and potions as they are in each round. A template with a taunt keeps enemies away from the others. If somebody has nothing to attack with, they defend.
 
@@ -23,6 +25,8 @@ If **nobody** is left standing, the attempt is over. The first two times the exp
 The final boss ends the expedition. Everybody then receives the tokens of all rooms once more, and the guild another 100 experience.
 
 After the end everyone who was signed up waits seven days before they can launch another expedition. They can still join one that somebody else launches. The guild waits eighteen hours. An officer can stop an expedition at any time with **Abandon**, with the same waits.
+
+If you leave the guild on the way, you fight on and are paid, but you no longer see the expedition. If the guild is disbanded, its expedition is gone at once. Then nobody gets tokens and nobody has to wait.
 
 **History** keeps the guild's expeditions. Each attempt shows the room it reached, everybody's damage and healing, and its rounds in detail. **Auto-Resolve** drops the rounds of earlier rooms from that log, as in the original.
 

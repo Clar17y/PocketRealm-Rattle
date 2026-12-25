@@ -6,11 +6,13 @@ responses, sessions or save bytes.
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+import re
 import sys
 
 import friend_restart as party
 from friend_restart import A, B, NAMES, NOW, canonical, expect, guard, require
 from build_restart import player
+from guild_restart import HALL, contents, encode_hall, group, hall
 from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
 from mail_restart import ALDER, BRIAR, REPLY, deny, files, interrupted, root, verify
@@ -18,9 +20,11 @@ from struct import pack
 
 RAIDS = "expeditions.save"
 RESUMED = ("party",)
-GUILD = 7
 PAGES = ("/expeditions", "/expeditions/history", "/expeditions/shop")
-LAUNCH, JOIN, BUY = ("/play/expedition-" + verb for verb in ("launch", "join", "buy"))
+LAUNCH, JOIN, START, BUY = ("/play/expedition-" + verb for verb in ("launch", "join", "start", "buy"))
+HEAD = 13 + sum(1 + len(name) for name in NAMES)
+# Alder leads the others, and the treasury pays for one launch.
+IRON = encode_hall(hall(level=10, treasury=60_000))
 
 
 def following(word):
@@ -39,9 +43,9 @@ def record(revision=0, seed=FIRST, updated=NOW, marks=(0, 0, 0), pending=b"", na
     return raw + pack(f"<{len(marks)}I", *marks) + pack("<H", 0) + pending
 
 
-def launch(before, at=NOW, actor=1, guild=GUILD, tier=1, carrier=1):
+def launch(before, at=NOW, actor=1, tier=1, carrier=1, more=b""):
     """The decision to launch, with the one file that it reads."""
-    return pack("<Q4IBI", at, 0, actor, guild, tier, carrier, len(before)) + before
+    return pack("<Q4IBI", at, 0, actor, tier, 0, carrier, len(before)) + before + more
 
 
 def revision(raw):
@@ -127,40 +131,76 @@ def shop(app):
         verify(save, before)
 
 
-# A launch was decided when the game stopped, before or after the officer's
-# file was written. The next start finishes it. Its guild does not exist here,
-# so the expedition itself is dropped again.
+# An officer launches. If the game stops at that moment, before or after the
+# officer's file was written, the next start ends with the same files.
 def recover(app, before):
-    after = before | {ALDER: raider(before[ALDER])}
-    rev = revision(after[ALDER])
+    before = before | {HALL: IRON}
+    rev = revision(before[ALDER])
+    with playing(app, before) as (save, live):
+        client = live.login(A, rev)
+        first = contents(save)
+        look(client, "/guild", "60,000/")
+        html = expect(client.request(LAUNCH, client.fields(0, tier=1, confirm=1)), 200).decode()
+        require("Recruiting" in html and "Spent 50,000 turns of the treasury" in html, "launched")
+        look(client, "/guild", "10,000/")
+        look(client, "/guild/log", "Tier 1 expedition launched")
+        deny(client.request(LAUNCH, client.fields(1, tier=1, confirm=1)), 400, "ACTIVE_EXPEDITION_EXISTS")
+        after = contents(save)
+    require({name for name in after if after[name] != first.get(name)} == {ALDER, RAIDS}, "written files")
+    after = {name: after[name] for name in (*before, RAIDS)}
+    # The guild's payment lies in the officer's save, which is otherwise the same.
+    require(player(after[ALDER])[1] == patch(player(before[ALDER])[1], {0: rev+1}), "nothing else for the officer")
+    word, drawn = int.from_bytes(after[RAIDS][HEAD+5:HEAD+9], "little"), FIRST
+    for _ in range(64):
+        drawn = following(drawn)
+        if drawn == word:
+            break
+    require(drawn == word, "words drawn in order")
     pending = record(pending=launch(before[ALDER]))
-    finals = []
-    for written in (False, True):
-        with root((after if written else before) | {RAIDS: pending}) as save:
+    for written in (before, before | {ALDER: after[ALDER]}):
+        with root(written | {RAIDS: pending}) as save:
             with party.server(app, save, RESUMED) as live:
-                live.login(A, rev)
-            final = save.with_name(RAIDS).read_bytes()
-            word = int.from_bytes(final[-26:-22], "little")
-            require(final == record(2, word, marks=(1, 0, 0)), "finished record")
-            drawn = FIRST
-            for _ in range(64):
-                drawn = following(drawn)
-                if drawn == word:
-                    break
-            require(drawn == word, "words drawn in order")
-            verify(save, after | {RAIDS: final})
+                look(live.login(A, rev+1), "/guild", "10,000/")
+            verify(save, after)
             with guard(save), party.server(app, save, RESUMED) as again:
-                again.login(A, rev)
-            finals.append(final)
-    require(finals[0] == finals[1], "one result")
+                again.login(A, rev+1)
     # Any other file means that somebody else changed it.
-    foreign = before | {ALDER: raider(before[ALDER], joined=1), RAIDS: pending}
-    refused(app, foreign, "a foreign file")
-    return finals[0]
+    refused(app, before | {ALDER: raider(before[ALDER], joined=1), RAIDS: pending}, "a foreign file")
+    return after[RAIDS]
+
+
+# The page loads itself again unless somebody can still sign up. A running
+# expedition shows pictures, and the game serves every one of them.
+def scenery(app):
+    again = '<meta http-equiv="refresh" content="30"></head>'
+    with playing(app, group(hall(level=10, treasury=60_000))) as (save, live):
+        a, b, c = (live.login(name, 2) for name in NAMES)
+        with guard(save):
+            require(again not in look(a, "/expeditions", "Launch").html, "nothing to wait for")
+        run = 1
+        expect(a.request(LAUNCH, a.fields(0, tier=1, confirm=1)), 200)
+        for client in (a, b):
+            require(again not in look(client, "/expeditions", "Sign Up (300 turns)").html, "a choice to make")
+            html = expect(client.request(JOIN, client.fields(0, run=run)), 200).decode()
+            require(';url=../expeditions"></head>' in html and "Signed Up" in html, "the page behind the form")
+            require(again in look(client, "/expeditions", "Signed Up").html, "nothing left to choose")
+        expect(a.request(START, a.fields(0, run=run, confirm=1)), 200)
+        with guard(save):
+            shown = set()
+            for client in (a, b, c):
+                html = look(client, "/expeditions", "Mobs Remaining").html
+                require(again in html, "a round is on its way")
+                shown |= set(re.findall(r'(?:src="|url\()/(\w+)\.webp', html))
+            require(sum(name.startswith("expedition_") for name in shown) == 1 and len(shown) > 2, "scenery and enemies")
+            for name in shown:
+                body = expect(party.frame(live.port, f"/{name}.webp"), 200)
+                require(body == (app[1] / f"{name}.webp").read_bytes(), "picture")
+            for path in (f"/expeditions/{run}/1", *PAGES[1:]):
+                require("http-equiv" not in look(a, path).html, "a page to read")
 
 
 def damaged():
-    base = fresh()
+    base = fresh() | {HALL: IRON}
     alder = base[ALDER]
     good = record(1, marks=(1, 0, 0))
     paid = {ALDER: raider(alder)}
@@ -186,15 +226,17 @@ def damaged():
         "a decision of nobody": launch(alder, actor=4, carrier=4),
         "a decision about nothing": launch(b""),
         "a decision without a theme": launch(alder, tier=2),
-        "a decision for no guild": launch(alder, guild=0),
+        "a decision with something in the place of nothing": launch(alder)[:20] + b"\1" + launch(alder)[21:],
+        "a decision that another member carries": launch(alder, carrier=2, more=pack("<I", len(base[BRIAR])) + base[BRIAR]),
         "half a decision": launch(alder)[:-1],
         "more than a decision": launch(alder) + b"\0",
         "another decision": pack("<Q4IB", NOW, 6, 1, 0, 0, 0),
         "a start of nothing": pack("<Q4IB", NOW, 2, 1, 1, 0, 0),
     }.items():
         yield label, base | {RAIDS: record(pending=pending)}
+    yield "a decision of a member without a guild", fresh() | {RAIDS: record(pending=launch(alder))}
     # A letter was being paid for at the same moment. One of the two is wrong.
-    letter = interrupted(REPLY, False)
+    letter = interrupted(REPLY, False) | {HALL: IRON}
     yield "two open decisions", letter | {RAIDS: record(pending=launch(letter[ALDER]))}
 
 
@@ -227,6 +269,7 @@ def run(binary, assets):
     # With and without letters. The mailbox has no open decision of its own here.
     final = recover(app, fresh())
     require(recover(app, files(2)) == final, "one result for every party")
+    scenery(app)
     bad = list(damaged())
     for label, records in bad:
         refused(app, records, label)
