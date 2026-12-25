@@ -345,7 +345,7 @@ class Driver:
             self.reject(403, party.frame, a.port, a.base + suffix, cookie=b.cookie)
             self.reject(403, party.frame, a.port, b.base + suffix, cookie=a.cookie)
         for suffix in ("/", "/party/top", "/character_xp", "/character_xp/party",
-                       "/skill_jewelcrafting/party/top", "/boss_damage/party/top",
+                       "/skill_jewelcrafting/party/top", "/boss_kills/party/top",
                        "/character_xp/all/top", "/character_xp/party/near",
                        "/character_xp/party/top/", "/character_xp/party/top?limit=1"):
             self.reject(404, a.request, ROOT + suffix, owner=a.name, code="NOT_FOUND")
