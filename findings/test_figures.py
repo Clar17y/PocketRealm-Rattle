@@ -82,6 +82,9 @@ class Report(unittest.TestCase):
         report = (HERE / "README.md").read_text(encoding="utf-8")
         self.assertIn(f"lists {len(rows)} findings", report)
 
+    def test_release_reports_agree_with_their_records(self):
+        self.assertEqual(figures.report_disagreements(), [])
+
     def test_links_lead_somewhere(self):
         for page in PAGES:
             for target, _ in LINK.findall(page.read_text(encoding="utf-8")):

@@ -127,6 +127,26 @@ def releases() -> list[dict]:
     return sorted(rows, key=lambda r: (r["native_tests"], r["binary_bytes"]))
 
 
+def stated(text: str, pattern: str) -> list[int]:
+    return [int(n.replace(",", "")) for n in re.findall(pattern, text)]
+
+
+def report_disagreements() -> list[str]:
+    """Counts and sizes that a release report states but its own record does not hold."""
+    bad = []
+    for row in releases():
+        text = (ROOT / row["report"]).read_text(encoding="utf-8")
+        checks = {
+            "native tests": (stated(text, r"([\d,]+) native tests"), row["native_tests"], False),
+            "application tests": (stated(text, r"([\d,]+) application tests"), row["app_tests"], False),
+            "executable bytes": (stated(text, r"([\d,]{6,})[- ]byte"), row["binary_bytes"], True),
+        }
+        for name, (found, recorded, required) in checks.items():
+            if (found or required) and recorded not in found:
+                bad.append(f"{row['area']}: {name} in the report {found}, in the record {recorded}")
+    return bad
+
+
 def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]

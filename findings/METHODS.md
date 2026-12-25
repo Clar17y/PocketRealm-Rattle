@@ -53,6 +53,8 @@ Back to the [overall report](README.md). Each case names the report that describ
 
 We compared the test counts, program sizes, build times and memory figures in the text of all 29 release reports with each report's own `build.json` and the other JSON files beside it.
 
+The [test](test_figures.py) now repeats the comparison of test counts and program sizes for every release, including new ones. The comparison of build times and memory was done once by hand.
+
 **No count, size or recorded build figure in a report contradicts its record.** What we found is prose without a record:
 
 | Report | Stated in the text | Record |
