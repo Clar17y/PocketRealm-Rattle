@@ -143,12 +143,13 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
-check_campaign standings arrival_compare rank_restart
+check_campaign standings rank_restart
 check_probe encounters encounter_replay
 for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
 done
 check_probe vex vex_replay vex_outfit
 compare_probe vex forge vex_forge
+check_campaign vex arrival_compare vex_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

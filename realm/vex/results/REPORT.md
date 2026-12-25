@@ -2,7 +2,7 @@
 
 In a [private game](vex_restart.json), a character set a **Spiritstone** in Ethereal Robes and later rerolled them at the Forge. The roll replaced every bonus, also the four bonuses of the stone. Vex still listed the robes, but as **already applied**, and refused a second stone. The original [clears the bonuses](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/crafting/forge.ts) in one place and remembers the [stone](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/vexExchangeService.ts) in another. We kept that result, and the Forge now warns before such a reroll. An upgrade keeps the stone.
 
-We supplied the victories, trophies, gold and crafted pieces of this character. In a second game, three hunters earned their first trophies. The Alpha Wolf came by itself, fell after 31 rounds and left them 4, 4 and 3 fangs. One hunter bought a **Wayfarer Aegis** and put it on. Another had the shield from the start tempered.
+We supplied the victories, trophies, gold and crafted pieces of this character. In a second game, three hunters earned their first trophies. The Alpha Wolf came by itself, fell after 31 rounds and left them 4, 4 and 3 fangs. One hunter bought a **Wayfarer Aegis** and put it on. Another had the shield that every character starts with tempered.
 
 [Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · [Native decisions](../src/lib.rt) · [Trade record](../../app/src/trades.rt) · [Vex's page](../../app/src/vex_page.rt) · [Boss pages](../../app/src/boss_guide.rt)
 
@@ -24,7 +24,7 @@ Boss gear that a player crafts is not soulbound in the original, only the recipe
 
 Two shields and two stones add to what equipment can give. The original equipment service puts the largest sum of health at **137**, against 115 before. A character with 160 Vitality can then have 1,037 HP. Six native libraries allowed only 128. We raised that limit in the [hunts](../../arena/src/lib.rt), [zones](../../frontier/src/lib.rt), [equipment](../../outfit/src/lib.rt), [recovery](../../rest/src/lib.rt), [fighting styles](../../styles/src/lib.rt) and [boss rounds](../../bossfight/src/lib.rt), and repeated their older comparisons. No other stat passes a limit.
 
-Each sum is the best for its stat alone. One set cannot reach all of them, and we did not look for the shortest way to 137.
+Each sum is the best for its own stat, so no single set of equipment reaches all of them.
 
 ## One count of victories
 
@@ -38,10 +38,20 @@ The original has a second list of a boss's moves, on the page of the ordinary mo
 
 | Recorded check | Coverage |
 |---|---|
+| [Trades](vex_replay.json) | 39,060 decisions about a purchase with 9 reasons to refuse it, and 320 lists of offers |
+| [Effects](vex_replay.json) | 288 new and 192 upgraded shields, 672 temperings and 384 stones |
+| [Durability](vex_replay.json) | 1,104 maximum durabilities across the catalogue |
+| [Boss pages and ranking](vex_replay.json) | 18 pages, 14 moves of the bosses and 90 rankings |
+| [Worn equipment](vex_outfit.json) | 825 totals with 366 stones, 318 shields and 463 broken pieces |
+| [Forge](vex_forge.json) | 8 upgrades, 26 rerolls and 4 refusals with both shields |
+| [Private games](vex_restart.json) | 10 trades, 16 refusals for 12 reasons, 86 starts and 146 pages |
+| [Earned trophies](vex_restart.json) | One boss that fell after 31 rounds and left 11 trophies with 3 hunters |
+| [Damaged records](vex_restart.json) | 42 altered saves, all refused at the start |
+| [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
 The [reference](../../checks/vex-reference.mjs) runs the pinned original services on data held in memory. The [trade comparison](../../checks/vex_replay.mjs) covers every offer with amounts just below, at and above the price, trophies split between backpack and storage, all orders of two failures, and every weapon and armor template as the target. The [equipment comparison](../../checks/vex_outfit.mjs) adds stones and shields to the original's own totals, and the [Forge comparison](../../checks/vex_forge.mjs) puts both shields on either side.
 
-The [HTTP driver](../../checks/vex_restart.py) asks the original what each trade does and compares the page and the complete save file after it. One member takes every offer in one sitting. The driver also sends stale, repeated and damaged forms, another member's form, two copies of one form at the same moment and a form whose sender does not wait for the answer. The character then hunts with the stone and the shield. The original fights the same rounds with the same health and wear. A single campaign can open the page but cannot pay.
+The [HTTP driver](../../checks/vex_restart.py) asks the original what each trade does and compares the page and the complete save file after it. One member takes every offer, with a restart in between. The driver also sends stale, repeated and damaged forms, another member's form, two copies of one form at the same moment and a form whose sender does not wait for the answer. The character then hunts with the blade and its stone, the stronger shield and tempered gauntlets. The original fights the same rounds with the same health and wear, and repairs the blade and the gauntlets to the same durability for the same turns. A single campaign can open the page but cannot pay.
 
 Only the second game earned its trophies, and only from the Alpha Wolf. The Spirit Essences, the four boss recipes and the crafts were always supplied. We did not stop the game in the middle of a trade. A trade replaces one character file in one step, like every other action of one character, and has no recovery of its own. Nobody has opened these pages in a browser yet.
 

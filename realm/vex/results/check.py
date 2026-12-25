@@ -14,8 +14,8 @@ EXPECTED = {
     "vex_replay": "7a3aba5d2dd363449f5952907dcd37f84088e71c3280b222ab773261797830a5",
     "vex_outfit": "3495256dd995fcb8ad39d5b776142f78381814d0f66201ba29a2c22fbeabaf75",
     "vex_forge": "ac2a4aea19f6e299ac5b9e6e2a9451b8898b7ea4a09b0c580a68fa89fc10f65d",
-    "vex_restart": "",
-    "arrival_compare": "",
+    "vex_restart": "9a5f6b5e3849488b624b39fe87297c8e74ef4651c761e0b98caf70c3a4b44d15",
+    "arrival_compare": "a4a75c421edf947c31fdb3e3df27d455d1a704f55a6f86083c4aea9a51b9674a",
 }
 
 
