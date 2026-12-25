@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "realm/checks"), str(ROOT)]
 import friend_restart as party
 import friends_bench as bench
+from entrance import Entrance
 from realm.results import recorded
 
 
@@ -85,14 +86,16 @@ def reply(body, status=200):
     return status, headers, body.encode()
 
 
-class Offline:
+class Offline(Entrance):
     """Use real harness clients, cookie parsing, file guards and record checks in memory."""
+    save, names = SAVE, NAMES
+
     def __init__(self, fault):
         self.fault = fault
         self.clock = self.calls = self.launches = 0
         self.files = {}
 
-    def replace(self, path, data):
+    def write(self, path, data):
         self.files[path] = (self.files.get(path, (0,))[0]+1, self.clock, data)
 
     @contextmanager
@@ -100,45 +103,38 @@ class Offline:
         self.launches += 1
         if self.launches == 1:
             party.require(args == ("party", *NAMES), "ordered roster")
-            self.replace(save, graph(0))
+            self.write(save, graph(0))
             for name in NAMES:
-                self.replace(party.member(save, name), party.campaign(name))
+                self.write(party.member(save, name), party.campaign(name))
         else:
             party.require(args == ("party",) and self.calls == 125, "recovery boundary")
             if self.fault == "restart rewrite":
-                self.replace(save, graph(62))
-        self.world = token_hex(16)
+                self.write(save, graph(62))
+        self.scope = f"/w/{token_hex(16)}/"
         self.port = 12000 + self.launches
         self.clients = {}
-        self.codes = {n: token_hex(32) for n in NAMES}
-        lines = [f"http://127.0.0.1:{self.port}/"] + [f"Invite {n} {c}" for n, c in self.codes.items()]
-        lines.extend(f"Invite {n} {token_hex(32)}" for n in NAMES[:2])
+        lines = [f"http://127.0.0.1:{self.port}/", *self.invite()]
         self.clock += 10
         yield SimpleNamespace(pid=10, stdout=iter(lines))
 
-    def frame(self, port, path, form=None, *, cookie=None):
+    def admit(self, name):
+        party.require(name == NAMES[len(self.clients)], "login order")
+        client = party.Client(self.port, name, self.scope, f"pr_session_{self.scope[3:-1]}={token_hex(32)}", self.launches)
+        client.csrf = token_hex(32)
+        self.clients[name] = client
+        return client, page(client, "game", self.launches)
+
+    def frame(self, port, path, form=None, *, cookie=None, timeout=None):
         party.require(port == self.port, "current process")
-        if path == "/":
-            self.clock += 5
-            return reply('<form method="post" action="/join"><input name="code"></form>')
-        if path == "/join":
-            name = NAMES[len(self.clients)]
-            party.require(form == dict(code=self.codes[name]) and cookie is None, "invitation")
-            scope = f"/w/{self.world}/"
-            pair = f"pr_session_{self.world}={token_hex(32)}"
-            client = party.Client(port, name, scope, pair, self.launches)
-            client.csrf = token_hex(32)
-            self.clients[name] = client
-            response = reply(page(client, "game", self.launches))
-            response[1]["Set-Cookie"] = f"{pair}; Path={scope}; SameSite=Strict; Max-Age=3600; HttpOnly"
-            return response
+        if opened := self.door(path, form, cookie):
+            return opened
         if path.endswith("/allocate"):
             name = form["player"]
             client = self.clients[name]
             points = 5 if name == "Alder" else 2
             party.require(path == client.base + "/play/allocate" and cookie == client.cookie and
                           form == client.fields(1, attribute=1, points=points), "campaign owner")
-            self.replace(party.member(SAVE, name), party.campaign(name, points))
+            self.write(party.member(SAVE, name), party.campaign(name, points))
             return reply(page(client, "game", 2))
 
         index = self.calls
@@ -166,18 +162,18 @@ class Offline:
         party.require(path == client.base + suffix and form == expected, "ordered request")
         if index == 124:
             if self.fault == "stale write":
-                self.replace(SAVE, graph(62))
+                self.write(SAVE, graph(62))
             return reply(page(client, "stale", 62), 400 if self.fault == "stale status" else 409)
         if self.fault != "zero time":
             self.clock += self.calls
         if mode in ("send", "accept", "remove"):
             rev += 1
-            self.replace(SAVE, graph(rev-1 if self.fault == mode else rev))
+            self.write(SAVE, graph(rev-1 if self.fault == mode else rev))
         if self.fault == "sibling" and mode == "accept":
             path = party.member(SAVE, "Cedar")
-            self.replace(path, self.files[path][2])
+            self.write(path, self.files[path][2])
         if self.fault == "read rewrite" and mode == "list":
-            self.replace(SAVE, graph(rev))
+            self.write(SAVE, graph(rev))
         if self.fault == "restart id" and self.launches == 2:
             key = 1
         return reply(page(client, mode, rev, key))

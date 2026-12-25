@@ -1,0 +1,194 @@
+//! Password hashes of a private group, in `accounts.save`. Passwords, codes
+//! and sessions never reach this file. Without accounts there is no file.
+use crate::characters::published;
+use crate::circle::Circle;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Outcome};
+use localsave::{Shared, Store};
+use std::fs::File;
+use std::io::Read;
+
+/// Rounds for a new password. Each password keeps the number it was made with.
+/// More are refused, so a changed file cannot make a sign-in slower than this.
+const ROUNDS: u32 = 1_000_000;
+const MAGIC: &[u8] = b"PRA1";
+
+pub fn random<const N: usize>() -> Outcome<[u8; N]> {
+    let mut bytes = [0u8; N];
+    File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut bytes))
+        .map_err(|_| "RANDOM_SOURCE_UNAVAILABLE")?;
+    Ok(bytes)
+}
+
+// No Debug, so that a hash cannot slip into a message.
+#[derive(Clone, PartialEq, Eq)]
+struct Secret {
+    rounds: u32,
+    salt: [u8; 16],
+    hash: [u8; 32],
+}
+
+impl Secret {
+    fn hash(password: &str, salt: &[u8; 16], rounds: u32) -> Outcome<[u8; 32]> {
+        let bytes = password.as_bytes();
+        // Every accepted password is shorter, so nobody can order extra work.
+        if rounds == 0 || bytes.len() > 300 { return Err("INVALID_FORM"); }
+        Ok(digest::pbkdf2(bytes, salt, rounds))
+    }
+
+    fn new(password: &str, rounds: u32) -> Outcome<Self> {
+        let salt = random()?;
+        Ok(Self { rounds, salt, hash:Self::hash(password, &salt, rounds)? })
+    }
+
+    fn matches(&self, password: &str) -> bool {
+        Self::hash(password, &self.salt, self.rounds).is_ok_and(|hash| accounts::same(&hash, &self.hash))
+    }
+}
+
+pub struct Accounts {
+    secrets: Vec<Option<Secret>>,
+    raw: Option<Vec<u8>>,
+}
+
+impl Accounts {
+    fn encode(group: &Circle, secrets: &[Option<Secret>]) -> Vec<u8> {
+        let mut out = MAGIC.to_vec();
+        out.extend_from_slice(&group.created.to_le_bytes());
+        out.push(secrets.len() as u8);
+        for (name, secret) in group.members.iter().zip(secrets) {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+            out.push(secret.is_some() as u8);
+            if let Some(s) = secret {
+                out.extend_from_slice(&s.rounds.to_le_bytes());
+                out.extend_from_slice(&s.salt);
+                out.extend_from_slice(&s.hash);
+            }
+        }
+        out
+    }
+
+    fn decode(group: &Circle, raw: &[u8]) -> Outcome<Vec<Option<Secret>>> {
+        let mut input = Reader { rest:raw };
+        if input.take(4)? != MAGIC || input.long()? != group.created
+            || input.byte()? as usize != group.members.len() { return Err(BAD_SAVE); }
+        let mut secrets = Vec::with_capacity(group.members.len());
+        for name in &group.members {
+            let size = input.byte()? as usize;
+            if input.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
+            secrets.push(match input.byte()? {
+                0 => None,
+                1 => {
+                    let rounds = input.word()?;
+                    if rounds == 0 || rounds > ROUNDS { return Err(BAD_SAVE); }
+                    Some(Secret {
+                        rounds,
+                        salt:input.take(16)?.try_into().map_err(|_| BAD_SAVE)?,
+                        hash:input.take(32)?.try_into().map_err(|_| BAD_SAVE)?,
+                    })
+                }
+                _ => return Err(BAD_SAVE),
+            });
+        }
+        if !input.rest.is_empty() || secrets.iter().all(|s| s.is_none()) { return Err(BAD_SAVE); }
+        Ok(secrets)
+    }
+
+    pub fn open(store: &Store, group: &Circle) -> Outcome<Self> {
+        let raw = store.read_shared(Shared::Accounts)?;
+        let secrets = match &raw {
+            Some(bytes) => Self::decode(group, bytes)?,
+            None => vec![None; group.members.len()],
+        };
+        Ok(Self { secrets, raw })
+    }
+
+    pub fn exists(&self, actor: u32) -> bool { self.secret(actor).is_some() }
+
+    fn secret(&self, actor: u32) -> Option<&Secret> {
+        self.secrets.get(actor.checked_sub(1)? as usize)?.as_ref()
+    }
+
+    /// Takes as long for a name without an account, so the time tells nothing.
+    pub fn matches(&self, actor: Option<u32>, password: &str) -> bool {
+        match actor.and_then(|actor| self.secret(actor)) {
+            Some(secret) => secret.matches(password),
+            None => {
+                let nobody = Secret { rounds:ROUNDS, salt:[0; 16], hash:[0; 32] };
+                let _ = nobody.matches(password);
+                false
+            }
+        }
+    }
+
+    /// The password counts only once it is on disk.
+    pub fn set(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
+        let mut secrets = self.secrets.clone();
+        let slot = actor.checked_sub(1).and_then(|i| secrets.get_mut(i as usize)).ok_or("INVALID_STATE")?;
+        *slot = Some(Secret::new(password, ROUNDS)?);
+        let bytes = Self::encode(group, &secrets);
+        published(store.commit_shared(Shared::Accounts, self.raw.as_deref(), &bytes, &group.encode(false), &[], &[]))?;
+        self.secrets = secrets;
+        self.raw = Some(bytes);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    fn group() -> Circle { Circle::fixture(&["Alder", "Briar"], 0, Vec::new()) }
+
+    fn stored(password: &str) -> Vec<u8> {
+        Accounts::encode(&group(), &[Some(Secret::new(password, 2).unwrap()), None])
+    }
+
+    /// A file in which every member has this password, with a quick hash.
+    pub fn enrolled(group: &Circle, password: &str) -> Vec<u8> {
+        Accounts::encode(group, &vec![Some(Secret::new(password, 1).unwrap()); group.members.len()])
+    }
+
+    #[test]
+    fn a_password_matches_only_itself_and_never_repeats_its_salt() {
+        let one = Secret::new("correct horse", 2).unwrap();
+        let two = Secret::new("correct horse", 2).unwrap();
+        assert!(one.matches("correct horse") && two.matches("correct horse"));
+        assert!(!one.matches("correct hors") && !one.matches("correct horsE") && !one.matches(""));
+        assert!(one.salt != two.salt && one.hash != two.hash);
+        assert!(!one.matches(&"a".repeat(301)) && Secret::new(&"a".repeat(301), 2).is_err());
+        let accounts = Accounts { secrets:vec![Some(one), None], raw:None };
+        assert!(accounts.matches(Some(1), "correct horse"));
+        assert!(accounts.exists(1) && !accounts.exists(2) && !accounts.exists(0) && !accounts.exists(3));
+    }
+
+    #[test]
+    fn the_file_holds_no_password_and_refuses_every_change_to_its_frame() {
+        let raw = stored("correct horse");
+        assert!(!raw.windows(7).any(|part| part == b"correct"));
+        assert_eq!(raw.len(), 13 + 2 * 7 + 52);
+        let secrets = Accounts::decode(&group(), &raw).ok().unwrap();
+        assert!(secrets[0].as_ref().unwrap().matches("correct horse") && secrets[1].is_none());
+        assert!(Accounts::encode(&group(), &secrets) == raw);
+        for cut in 0..raw.len() { assert!(Accounts::decode(&group(), &raw[..cut]).is_err()); }
+        let mut longer = raw.clone();
+        longer.push(0);
+        assert!(Accounts::decode(&group(), &longer).is_err());
+        // Magic, creation time, count, name, flag and rounds. Hash bytes stay free.
+        for (at, value) in [(3, b'2'), (4, 1), (12, 3), (13, 4), (14, b'a'), (19, 2), (19, 0), (23, 255)] {
+            let mut bad = raw.clone();
+            assert!(bad[at] != value);
+            bad[at] = value;
+            assert!(Accounts::decode(&group(), &bad).is_err(), "byte {}", at);
+        }
+        for (rounds, good) in [(0, false), (1, true), (ROUNDS, true), (ROUNDS + 1, false), (u32::MAX, false)] {
+            let mut other = raw.clone();
+            other[20..24].copy_from_slice(&rounds.to_le_bytes());
+            assert_eq!(Accounts::decode(&group(), &other).is_ok(), good, "{} rounds", rounds);
+        }
+        assert!(Accounts::decode(&group(), &Accounts::encode(&group(), &[None, None])).is_err());
+        let other = Circle::fixture(&["Alder", "Cedar"], 0, Vec::new());
+        assert!(Accounts::decode(&other, &raw).is_err());
+    }
+}

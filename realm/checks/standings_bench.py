@@ -158,16 +158,9 @@ def login(live, miner_rev, responses):
     clients = {}
     for actor, rev in ((MINER, miner_rev), (PEER, 2)):
         name = NAMES[actor-1]
-        reply = party.frame(live.port, "/join", dict(code=live.codes[name]))
-        party.expect(reply, 200)
-        live.rotate(name)
-        scope, cookie = party.session(reply[1])
-        require(live.scope in (None, scope), "one world")
-        live.scope = scope
-        client = party.Client(live.port, name, scope, cookie, rev)
-        page = client.page(reply)
+        client, reply, page = live.enter(name, rev)
         require(client.base+ROOT in page.links, "rankings navigation")
-        record(responses, reply[1], page, client, joining=True)
+        record(responses, reply[1], page, client)
         clients[actor] = client
     secrets = credentials(clients)
     require(len(secrets) == 4 and secrets.isdisjoint(live.seen), "separate credentials")
@@ -195,7 +188,7 @@ def play(save, snapshot, clients, steps, responses):
         times[step.mode] = perf_counter_ns() - start
         require(times[step.mode] > 0, "request time")
         verify(step, client, reply, responses)
-        require(party.snapshot(save) == snapshot, "read changed saves")
+        require(party.saves(save) == snapshot, "read changed saves")
     return times
 
 
@@ -212,16 +205,16 @@ def group(binary, assets, number, recovery, cycles, result):
             with path.open("xb") as target:
                 target.write(data)
             path.chmod(0o600)
-        original = party.snapshot(save)
+        original = party.saves(save)
         require({p: f[2] for p, f in original.items()} == files, "initial saves")
         before = perf_counter_ns()
-        with party.server(app, save, ("party",), NAMES) as live:
+        with party.server(app, save, ("party",), NAMES, ()) as live:
             ready = perf_counter_ns() - before
-            first = party.frame(live.port, "/")
+            first = party.front(live.port)
             opened = perf_counter_ns() - before
             require(0 < ready < opened, "startup order")
             public = party.named.Page(party.expect(first, 200).decode())
-            require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == [("/join", ["code"])]
+            require([(p, [c["name"] for c in fields]) for p, fields in public.forms] == party.LOGIN
                     and not any(n in public.html for n in NAMES), "public login")
             record(responses, first[1], public)
             with party.guard(save):
@@ -250,10 +243,10 @@ def group(binary, assets, number, recovery, cycles, result):
                 miner.rev += 1
                 record(responses, reply[1], miner.page(reply), miner)
             files[target] = mined
-            committed = party.snapshot(save)
+            committed = party.saves(save)
             require({p: f[2] for p, f in committed.items()} == files, "committed saves")
             refused(miner.request("/play/gather", fields), 409, responses, miner, "STALE_FORM")
-            require(party.snapshot(save) == committed, "stale write")
+            require(party.saves(save) == committed, "stale write")
             play(save, committed, clients, after, responses)
 
         with party.server(app, save, ("party",), NAMES) as resumed:

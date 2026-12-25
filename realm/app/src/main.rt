@@ -1,17 +1,26 @@
 //! PocketRealm local application. Rattle owns the listener and all game state.
 #![dialect(Rust)]
 
+mod account_page;
+mod account_store;
 mod api;
 mod circle;
 mod badge_events;
 mod badge_page;
 mod honors;
 mod attribute_awards;
+mod boss_guide;
 mod boss_log;
 mod boss_page;
 mod boss_store;
 mod bosses;
+mod casino_log;
+mod casino_page;
+mod casino_store;
 mod deliveries;
+mod event_log;
+mod event_page;
+mod calendar;
 mod friend_page;
 mod party;
 mod post;
@@ -21,8 +30,13 @@ mod rankings;
 mod rank_page;
 mod reader;
 mod session;
+mod settings;
+mod sign_in;
 mod origin;
 mod study;
+mod trades;
+mod vex_page;
+mod terminal;
 mod production;
 mod production_page;
 mod forge_store;
@@ -58,6 +72,7 @@ mod journal_store;
 mod page;
 mod state;
 
+use casino_store::{Hall, Table, Watch};
 use localhttp::{receive, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
@@ -82,6 +97,8 @@ struct Server {
     save: Store,
     assets: String,
     clock: Option<u64>,
+    // The casino rounds of solo characters. A party keeps its own.
+    watch: Watch,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -91,8 +108,10 @@ struct Plan {
     page: String,
     // A repair of nothing is shown and not saved.
     unchanged: bool,
-    // The offer and tier of a journey on which a shared boss could appear.
+    // The offer and tier of a journey that could change what a party shares.
     scouted: Option<(u32, u32)>,
+    // The casino round that this bet opens. A party shares it.
+    opened: Option<Table>,
 }
 
 impl Plan {
@@ -109,18 +128,21 @@ impl Plan {
 }
 
 impl Server {
-    /// The mark is only for a party. See [`Action::Scout`].
-    fn plan(game: &Game, path: &str, form: &str, time: u64, mark: Option<u32>) -> Outcome<Plan> {
+    /// Only a party has a mark, see [`Action::Scout`]. It also shares the casino table.
+    fn plan(game: &Game, path: &str, form: &str, time: u64, hall: &Hall, mark: Option<u32>) -> Outcome<Plan> {
         let name = game.origin.as_ref().map(|o| o.name.as_str());
         let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
         let mut scouted = None;
         if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
-            if world::zone(game) >= 2 {
-                scouted = Some((*offer, *tier));
-                action = Action::Scout(*offer, *tier, mark);
-            }
+            scouted = Some((*offer, *tier));
+            action = world::scouting(game, *offer, *tier, mark);
+        }
+        if let Action::Bet(bet, None) = action {
+            action = Action::Bet(bet, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
         }
         let target = match &action {
+            Action::Settings(_) => "/settings",
+            Action::Exchange(_) | Action::Bet(..) => "/casino",
             Action::Talent(index) => page::talent_path(*index),
             Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
@@ -141,7 +163,9 @@ impl Server {
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(_) => "/quest-shop",
+            Action::EventsStart => "/events",
             Action::Forge(..) => "/forge",
+            Action::Trade(..) => "/vex",
             _ => "/",
         };
         let (next, receipt) = game.change(version, action, time)?;
@@ -167,30 +191,45 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.casino.changes() != 0 || next.settings.changes() != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
-        let view = page::render(&next, target, time, Some(receipt))?;
+        let mut opened = None;
+        let view = if target == "/casino" {
+            if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
+            let fresh = opened.clone().map(Hall::new);
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
+        } else { page::render(&next, target, time, Some(receipt))? };
         let page = characters::scoped(honors::notify(game, &next, view), name);
-        Ok(Plan { next, bytes, page, unchanged, scouted })
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened })
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64) -> Outcome<String> {
-        let Some(fields) = form else { return Self::read(game, path, time) };
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch) -> Outcome<String> {
+        let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
+        let Some(fields) = form else { return Self::read(game, path, time, seen) };
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
-        Self::plan(game, path, fields, time, None)?.keep(game, save, prior)
+        Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
     }
 
-    fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
+    fn read(saved: &Game, path: &str, time: u64, seen: u64) -> Outcome<String> {
+        // Reading writes nothing, so show a casino payment that is due but not saved.
+        let paid = casino_log::settled(saved, time);
+        let game = paid.as_ref().map_or(saved, |(g, _)| g);
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        let html = match path {
+            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, None)?,
+            // Nobody survives a round alone. A party passes its own record.
+            boss_guide::PATH => boss_guide::render(game, [0; 2]),
+            _ => page::render(game, path, time, None)?,
+        };
+        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
     fn status(code: &str) -> u16 {
@@ -207,7 +246,9 @@ impl Server {
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
-            "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
+            "INVALID_EXCHANGE" | "TARGET_REQUIRED" | "ITEM_STASHED" | "INVALID_TARGET" |
+            "AUGMENT_ALREADY_APPLIED" | "ITEM_SOULBOUND" => 400,
+            "EVENTS_ALREADY_STARTED" | "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
             "ALREADY_TRACKING" | "NO_REWARD" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,
@@ -219,6 +260,7 @@ impl Server {
             "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
             "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" | "TIER_LOCKED" |
             "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+            "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
             "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
@@ -275,9 +317,9 @@ impl Server {
             let form = if req.post { Some(req.body.as_str()) } else { None };
             if let Some(player) = name {
                 characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time)
+                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch)
                 })
-            } else { Self::play(game, &self.save, None, path, form, time) }
+            } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch) }
         } else {
             Self::asset(&self.assets, &req.target, stream);
             return Ok(());
@@ -320,9 +362,10 @@ fn run() -> Outcome<()> {
     let mode = if shared {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
-    let mut server = Server { mode, save, assets, clock:fixed };
-    println!("http://127.0.0.1:{}/", bound);
-    io::stdout().flush().map_err(|_| "CANNOT_PRINT_ADDRESS")?;
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
+    // Unlike println!, this gives a reason instead of a panic.
+    let mut terminal = io::stdout();
+    writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;
     if let Mode::Shared(party) = &server.mode {
         party.announce()?;
         // Without requests the party still looks at the clock every second.

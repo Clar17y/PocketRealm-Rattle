@@ -66,8 +66,10 @@ fn impossible_positions_are_refused() {
         assert!(resolve(&wrong, &crowd[..1], 1).is_err());
     }
     let fine = crowd[0].now;
+    crowd[0].now = Carried { hp: 1037, ..fine };
+    assert!(resolve(&boss, &crowd[..1], 1).is_ok());
     for wrong in [
-        Carried { hp: 1029, ..fine }, Carried { turn: 0, ..fine }, Carried { turn: u32::MAX, ..fine },
+        Carried { hp: 1038, ..fine }, Carried { turn: 0, ..fine }, Carried { turn: u32::MAX, ..fine },
         Carried { stamina: fp(1001), ..fine }, Carried { mana: fp(0) - fp(1), ..fine },
         Carried { stamina: fp(0) / fp(0), ..fine }, Carried { mana: fp(1) / fp(0), ..fine },
         Carried { threat: 4_294_967_297, ..fine }, Carried { threat: -4_294_967_297, ..fine },

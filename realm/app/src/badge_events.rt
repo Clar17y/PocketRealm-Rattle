@@ -20,13 +20,17 @@ const TURNS: usize = 12;
 const DEATHS: usize = 13;
 const RECIPES: usize = 14;
 const BOSSES: usize = 17;
+const GOLD: usize = 24;
+const BETS: usize = 25;
+const WAGERED: usize = 26;
+const EXCHANGED: usize = 27;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
 const FOREST_MOBS: usize = 11;
 const PREFIXES: u32 = 0b111_1111_1110; // Normal (bit zero) has no prefix row.
 const ENCOUNTER_COST: u32 = 50;
-const GATHER_COST: u64 = 30;
+const GATHER_COST: u64 = 30; // An event can only raise it.
 const MAX_GATHER: u32 = 200;
 const MIN_CRAFT_COST: u64 = 5;
 
@@ -143,6 +147,10 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[GOLD] = g.casino.peak as u64;
+    v[BETS] = g.casino.placed as u64;
+    v[WAGERED] = g.casino.wagered;
+    v[EXCHANGED] = g.casino.exchanged;
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -159,6 +167,16 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
         if let Some(mob) = roster::mob(id as u32) { v[FAMILY + mob.family as usize] += kills; }
     }
     v
+}
+
+/// The checks after an exchange, a bet or the payment of a round.
+pub fn casino_checks(event: u32, payout: u32) -> u64 {
+    (GOLD..=EXCHANGED).filter(|&key| casino::checks(event, payout, key as u32)).map(bit).sum()
+}
+
+/// Only the payment of a round can unlock a goal without a revision.
+pub fn by_payment(id: u32) -> bool {
+    badges::definition(id).is_some_and(|d| casino::checks(casino::PAYMENT, 1, d.metric))
 }
 
 fn add(c: &mut Counters, key: usize, amount: u32) -> Outcome<()> {
@@ -266,8 +284,11 @@ fn trip(c: &mut Counters, before: &Game, after: &Game, travel: bool) -> Outcome<
     Ok(mask)
 }
 
-fn gather(c: &mut Counters, actions: u32, spent: u32) -> Outcome<u64> {
-    if !(1..=MAX_GATHER).contains(&actions) || actions as u64 * GATHER_COST != spent as u64 {
+// Gathering leaves the events as they were when it was paid.
+fn gather(c: &mut Counters, after: &Game, resource: u32, actions: u32, spent: u32) -> Outcome<u64> {
+    let r = roster::resource(resource).ok_or("INVALID_STATE")?;
+    let price = after.events.here(r.zone)?.price(r.item);
+    if !(1..=MAX_GATHER).contains(&actions) || actions as u64 * price as u64 != spent as u64 {
         return Err("INVALID_STATE");
     }
     add(c, GATHERS, actions)?;
@@ -343,8 +364,8 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             after.ruins.as_ref().ok_or("INVALID_STATE")?;
             0
         }
-        Receipt::Gather(_, change) => gather(&mut next, change.actions, change.spent)?,
-        Receipt::WorldHarvest(_, change, _, _) => gather(&mut next, change.actions, change.spent)?,
+        Receipt::Gather(id, change) => gather(&mut next, after, *id, change.actions, change.spent)?,
+        Receipt::WorldHarvest(id, change, _, _) => gather(&mut next, after, *id, change.actions, change.spent)?,
         Receipt::Workshop(Action::Craft(id, qty), change) =>
             craft(&mut next, before, after, *id, *qty, change.spent)?,
         Receipt::Produced(id, qty, spent, ..) => craft(&mut next, before, after, *id, *qty, *spent)?,
@@ -364,6 +385,8 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
+        Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),
     };
     // Gathering and crafting test xpGrant.newLevel (always positive),
@@ -385,7 +408,10 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::event_log::{Marks, tests::under};
     use crate::playbook::Edit;
+    use worldevents::Mark;
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -493,6 +519,89 @@ mod tests {
         let saved = c.clone();
         assert_eq!(step(&pots, &mut c, Action::SellGoods(0,1)).1, 0);
         assert_eq!(c, saved);
+    }
+
+    // Every price of one action that events can bring about for this resource, with the fewest events for it.
+    fn prices(id: u32) -> Vec<(u32, Vec<Mark>)> {
+        let r = roster::resource(id).unwrap();
+        let yields: Vec<Mark> = (0..68).filter(|&t| worldevents::effect(t).0 > 8).flat_map(|t| [(t, 0), (t, r.item)]).collect();
+        let mut lists: Vec<Vec<Mark>> = vec![Vec::new()];
+        let mut found: Vec<(u32, Vec<Mark>)> = Vec::new();
+        let mut i = 0;
+        while i < lists.len() {
+            let events = lists[i].clone();
+            let price = Marks::new(&events).unwrap().price(r.item);
+            if found.iter().all(|f| f.0 != price) { found.push((price, events.clone())); }
+            for &m in &yields {
+                let more = [&events[..], &[m]].concat();
+                if worldevents::coherent(&more, r.zone) { lists.push(more); }
+            }
+            i += 1;
+        }
+        found.sort();
+        found
+    }
+
+    // An event that lowers a yield makes every action dearer. The counter takes what was paid.
+    #[test]
+    fn gathering_counts_the_turns_that_events_charge() {
+        let mut all: Vec<u32> = (0..25).flat_map(prices).map(|p| p.0).collect();
+        all.sort();
+        all.dedup();
+        assert_eq!(all, [30, 31, 32, 33, 35, 36, 39, 40, 41, 43, 46, 49, 54, 58, 62]);
+        let (mut far, at) = hunter("Hazel", NOW);
+        for skill in &mut far.field.skills {
+            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
+        }
+        // Supplied spots, each with the number of its resource, and the exploration that found them.
+        let w = far.world.as_mut().unwrap();
+        for id in 3..6 { w.spots.push(world::Spot { id, resource:id, at, node:field::Node { remaining:100, decayed:0 } }); }
+        w.next_id = 6;
+        let far = act(&far, Action::Explore(100, 1), at);
+        let near = act(&far, Action::Travel(1), at);
+        let new = act(&Game::create(NOW, "Hazel").unwrap(), Action::Gather(0, 30), NOW);
+        // All three resources of Forest Edge, two of them where every character finds them, and of Deep Forest.
+        for id in 0..6 {
+            let (g, at) = match id { 0 | 1 => (&new, NOW), 2 => (&near, at), _ => (&far, at) };
+            let spot = if id != 2 { id } else {
+                let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
+                g.journey.as_ref().unwrap().nodes.iter().filter(|s| s.kind == id).max_by_key(left).unwrap().id
+            };
+            let gather = |turns| if id < 3 { Action::Gather(spot, turns) } else { Action::WorldGather(spot, turns) };
+            let pay = |g: &Game, turns: u32| {
+                let next = act(g, gather(turns), at);
+                let (actions, spent, pieces) = match g.change(g.version, gather(turns), at).unwrap().1 {
+                    Receipt::Gather(_, c) => (c.actions, c.spent, c.yielded),
+                    Receipt::WorldHarvest(_, y, _, _) => (y.actions, y.spent, y.quantity),
+                    _ => panic!("no gathering"),
+                };
+                assert_eq!(g.view(at).unwrap().turns - next.view(at).unwrap().turns, spent as u64);
+                (next, (actions, spent, pieces))
+            };
+            for (price, events) in prices(id) {
+                let plain = under(g, &events, at);
+                let tracked = act(&plain, Action::Track, at);
+                let form = format!(r#"name="node" value="{}">"#, spot);
+                let html = crate::page::render(&tracked, "/", at, None).unwrap();
+                let html = html.split(&form).nth(1).unwrap().split("</form>").next().unwrap();
+                assert!(html.contains(&format!(r#"min="{}" max="95040" value="{}""#, price, price)), "{id} {price}");
+                for g in [&plain, &tracked] { assert!(g.change(g.version, gather(price - 1), at).is_err()); }
+                // The rest of the offer stays in the bank.
+                let (once, paid) = pay(&tracked, 4 * price - 1);
+                assert_eq!((paid.0, paid.1), (3, 3 * price), "{id} {events:?}");
+                assert_eq!(pay(&plain, 4 * price - 1).1, paid);
+                let (twice, _) = pay(&once, price);
+                let c = &twice.badges.as_ref().unwrap().counters;
+                assert_eq!((c.values[GATHERS], c.values[TURNS]), (4, 4 * price as u64));
+            }
+        }
+        // The event ends five hours later. Nothing was stored at that moment, so the gathering has to notice it.
+        let g = act(&under(&new, &[(1, 0)], NOW), Action::Track, NOW);
+        for (wait, price) in [(5 * 3_600_000 - 1, 40), (5 * 3_600_000, 30)] {
+            let next = act(&g, Action::Gather(0, 40), NOW + wait);
+            let c = &next.badges.as_ref().unwrap().counters;
+            assert_eq!((c.values[GATHERS], c.values[TURNS]), (1, price));
+        }
     }
 
     #[test]

@@ -8,23 +8,25 @@
 
 Try [creating a character](arrival/README.md), taking a starter weapon and learning a talent. Hunt a Field Mouse, check the battle log and reopen the same character after restarting the server. Each character has a separate save. In solo mode anyone who can reach the server can open those saves. The [private group mode](friends/README.md) uses separate accounts and campaigns.
 
-There are playable features in **21 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
+There are playable features in **24 of the 27 areas** in the [original screen switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/GameScreenRenderer.tsx). One original screen can cover several local pages. A row here means a player can do the listed actions. It makes no claim of complete parity. The links lead to the evidence from the release that introduced or extended each action.
 
 | Original area | What the local player can do | Evidence |
 |---|---|---|
 | `home` | Choose a named character, inspect resources and continue a saved game. | [Creation and recovery](arrival/results/REPORT.md) |
 | `explore` | Unlock paths, uncover deposits and caches, survive ambushes and enter sites. | [Exploration](trail/results/REPORT.md) · [Ambushes](ambushes/results/REPORT.md) · [Rooms](vault/results/REPORT.md) |
 | `inventory` | Move goods to storage, claim rewards, sell supplies and use health potions. | [Storage](pack/results/REPORT.md) |
-| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) · [Family rewards](gifts/results/REPORT.md) |
+| `equipment` | Browse 162 gear templates, equip available items, repair them and see their effects. | [Gear](outfit/results/REPORT.md) · [Crafted pieces](smith/results/REPORT.md) · [Starter weapons](styles/results/REPORT.md) · [Family rewards](gifts/results/REPORT.md) · [Shields and boss stones](vex/results/REPORT.md) |
 | `skills` | Train combat, gathering and production skills, see XP and spend character points from levels and achievements. | [Combat skills](styles/results/REPORT.md) · [Attributes](attributes/results/REPORT.md) · [Earned points](rewards/results/REPORT.md) |
 | `zones` | Discover and travel between two towns and nine wilderness regions. | [Map and travel](atlas/results/REPORT.md) |
-| `bestiary` | Track kills by creature and variant. | [Hunts](wilds/results/REPORT.md) |
+| `bestiary` | Track kills by creature and variant, and read what your victories revealed about the two world bosses. | [Hunts](wilds/results/REPORT.md) · [Boss pages](vex/results/REPORT.md) |
 | `crafting` | Make supplies or individual gear in nine trades. All 196 recipes have production rules. Some need unavailable materials. | [137 gear recipes](smith/results/REPORT.md) · [59 stackable outputs](artisan/results/REPORT.md) · [First workshop](workshop/results/REPORT.md) |
 | `achievements` | Track progress, uncover lore, claim attribute points, legendary family gear and the discovery turn award, and equip or clear a title. | [Awards and titles](badges/results/REPORT.md) · [Attribute points](rewards/results/REPORT.md) · [Family gear](gifts/results/REPORT.md) |
 | `friends` | Join a local group, search for a player, accept or cancel requests and manage friends and blocks. | [Private accounts](friends/results/REPORT.md) |
 | `mail` | Send paid letters to accepted friends in a local group, read and answer them and delete your own copies. | [Letters and recovery](mail/results/REPORT.md) |
-| `leaderboard` | Compare levels, experience, skills and kills with the players of a local group or only with friends. | [Ranks and visibility](standings/results/REPORT.md) |
-| `worldEvents` | Fight one of two world bosses with a local group in timed rounds, collect the rewards and look back at your fights. The other world events are missing. | [World bosses](encounters/results/REPORT.md) |
+| `leaderboard` | Compare levels, experience, skills, kills, boss damage and casino results with the players of a local group or only with friends. | [Ranks and visibility](standings/results/REPORT.md) · [Boss damage](vex/results/REPORT.md) · [Casino](casino/results/REPORT.md) |
+| `worldEvents` | See which events change enemies, encounters or gathering and how long they last, and find one while exploring. Fight one of two world bosses with a local group in timed rounds, collect the rewards and look back at your fights. | [Events](worldevents/results/REPORT.md) · [World bosses](encounters/results/REPORT.md) |
+| `vex` | Trade the trophies of a world boss and gold for a shield, more durability or a stone with four bonuses. | [Trades and their effects](vex/results/REPORT.md) |
+| `casino` | Trade turns for gold in a town and bet on one roulette wheel, alone or with a local group. See your last bets and the last numbers. | [Bets and payments](casino/results/REPORT.md) |
 | `quests` | Open three daily quests and one weekly, replace an objective, collect tokens and buy talent scrolls, Forge scrolls or two titles. | [Assignments and resets](quests/results/REPORT.md) · [Shop](tokens/results/REPORT.md) |
 | `forge` | Review a sacrifice, upgrade rarity or replace bonuses and use the surviving piece. | [Upgrades and rerolls](forge/results/REPORT.md) |
 | `gathering` | Harvest deposits, earn skill XP and bring resources back to town. | [Gathering](field/results/REPORT.md) · [Travel](atlas/results/REPORT.md) |
@@ -32,16 +34,16 @@ There are playable features in **21 of the 27 areas** in the [original screen sw
 | `rest` | Spend turns to restore HP, stamina and mana or recover after a defeat. | [Rest and recovery](results/REPORT.md) |
 | `templates` | Save, edit, switch and preview conditional actions. Use the active template on direct hunts, exploration and travel. | [Template editor](rotations/results/REPORT.md) · [Ambush behavior](ambushes/results/REPORT.md) |
 | `talentTree` | Buy from 68 talents across four trees and reset the allocation for 50,000 turns. | [Talents](talents/results/REPORT.md) |
+| `settings` | Sign in to a private game with a name and password, end other sessions, recover access through the host and choose when the game asks for confirmation. Six of the twenty original settings have an effect. | [Accounts and settings](accounts/results/REPORT.md) |
 | `training` | Practise against three enemies, pick alternating actions and replay the last simulation. | [Training](results/REPORT.md) |
 
 ## What still needs a player-facing implementation
 
 | Original areas | Outstanding work |
 |---|---|
-| `vex` | The Vex exchange. |
-| `worldEvents`, `arena`, `casino` | Events other than bosses, player battles and timed casino rounds. |
+| `arena` | Battles between players. |
 | `guild` | Guilds and expeditions. |
-| `settings`, `admin` | Account controls and administration. |
+| `admin` | Administration. |
 
 ## Work beyond the screen list
 

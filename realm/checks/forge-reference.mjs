@@ -125,7 +125,7 @@ function indexOf(piece, [key, points]) {
   return index;
 }
 
-function encode(piece, rarity, picks) {
+export function encode(piece, rarity, picks) {
   assert.ok(rarity <= 5 && picks.length > 0 && picks.length < rarity);
   let payload = rarity - 2;
   for (let i = 3; i >= 0; i--) payload = 25 * payload + (picks[i] ? indexOf(piece, picks[i]) : 0);
@@ -178,7 +178,8 @@ const buffCode = name => {
 // Campaign entry point. apply({kind, rarity, code, seed, reroll, luck, skill,
 // known, buff, protection}) returns the probe fields plus the original totals.
 // Recipe level comes from the seed. For advanced recipes known defaults false.
-export async function fixture(game = fileURLToPath(new URL('../../game/', import.meta.url))) {
+// Vex's two shields join on request, so that the recorded corpus stays as it was.
+export async function fixture(game = fileURLToPath(new URL('../../game/', import.meta.url)), shields = false) {
   assert.equal(revision, '49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31');
   // Smith pins and loads the same seed and engine modules with stable IDs.
   const {recipes, roll} = await smith(game);
@@ -201,13 +202,13 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   const rest = templates.filter(t => ['weapon','armor'].includes(t.itemType) && !first.has(t.id));
   assert.equal(rest.length, 126);
   for (let kind = 1; kind <= 143; kind++) {
-    if (kind === 137 || kind === 138) continue;
+    if (!shields && (kind === 137 || kind === 138)) continue;
     const recipe = byKind.get(kind);
     const template = kind <= 36 ? recipe.resultTemplate : rest[kind - 37];
     if (recipe) assert.deepEqual(template, recipe.resultTemplate);
     gear.set(kind, {kind, template, recipe, ...alphabet(template, engine)});
   }
-  assert.deepEqual([...gear.keys()].filter(k => !byKind.has(k)), [41,42,43,136]);
+  assert.deepEqual([...gear.keys()].filter(k => !byKind.has(k)), [41,42,43,136,...(shields ? [137,138] : [])]);
 
   function request(input, options = {}) {
     const {kind, rarity, code = 0, reroll = false, skill = 0, luck = 0,
@@ -369,5 +370,5 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       consumed: consumed.reduce((mask, key) => mask | buffCode(key), 0),
       reported: buffCode(forge.buffUsed), picks, bonusStats};
   }
-  return {gear, apply, matches, roll, decode: (kind, rarity, code) => decode(gear.get(kind), rarity, code)};
+  return {gear, request, apply, matches, roll, decode: (kind, rarity, code) => decode(gear.get(kind), rarity, code)};
 }

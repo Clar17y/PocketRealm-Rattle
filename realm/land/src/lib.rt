@@ -4,6 +4,7 @@
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use wilds::{draw, next};
+use worldevents::Mark;
 pub use trail::Tape;
 
 #[cfg(test)]
@@ -63,6 +64,13 @@ fn fp(n: u32) -> MaybeNan<f64> {
 pub fn roll(
     zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
 ) -> Result<Tape, &'static str> {
+    roll_under(&[], zone, progress, known, champion, turns, seed)
+}
+
+/// Zone events change how often a turn meets enemies.
+pub fn roll_under(
+    marks: &[Mark], zone: u32, progress: u32, known: u32, champion: bool, turns: u32, seed: u32,
+) -> Result<Tape, &'static str> {
     validate(zone, progress)?;
     if !atlas::valid_known(known) || !atlas::known(known, zone) {
         return Err("INVALID_STATE");
@@ -84,7 +92,7 @@ pub fn roll(
     if draws.len() != 6 * n { return Err("INVALID_STATE"); }
     let mut masks = vec![0u32; n];
     let end = traversal::simulate(
-        fp(1), fp(1), fp(1), present, cache, base, percent, &draws, &mut masks,
+        worldevents::rate(marks, zone), fp(1), fp(1), present, cache, base, percent, &draws, &mut masks,
     );
     // Unused slots after a one-shot hit belong to subsequent draws.
     let mut cursor = seed;
@@ -115,7 +123,7 @@ fn pick(ids: &[u32], weights: &[MaybeNan<f64>], word: u32) -> Result<u32, &'stat
 // Every seeded zone has positive weights in all four tiers. Zero-weight
 // expedition rows trail the ordinary rows and are absent from roster.
 fn choose(
-    zone: u32, highest: u32, band: u32, seed: u32,
+    marks: &[Mark], zone: u32, highest: u32, band: u32, seed: u32,
 ) -> Result<(u32, u32, u32, u32), &'static str> {
     let (start, end) = roster::mob_range(zone);
     let several = if highest > 1 { 1 } else { 0 };
@@ -125,7 +133,8 @@ fn choose(
         let mob = roster::mob(id).ok_or("INVALID_STATE")?;
         if mob.tier <= highest && (band == 0 || mob.tier == band) {
             ids.push(id);
-            weights.push(spawns::weight(mob.tier, highest, several, fp(mob.weight)));
+            let (own, general) = worldevents::swarm(marks, mob.family);
+            weights.push(spawns::weight(mob.tier, highest, several, fp(mob.weight)) * (general * own));
         }
     }
     let selection = next(seed);
@@ -138,20 +147,27 @@ fn choose(
 pub fn ambush(
     zone: u32, progress: u32, tier: u32, seed: u32,
 ) -> Result<(u32, u32, u32, u32), &'static str> {
+    ambush_under(&[], zone, progress, tier, seed)
+}
+
+/// Zone events change which enemies are likely.
+pub fn ambush_under(
+    marks: &[Mark], zone: u32, progress: u32, tier: u32, seed: u32,
+) -> Result<(u32, u32, u32, u32), &'static str> {
     validate(zone, progress)?;
     let highest = unlocked(zone, progress);
     if tier == 0 || tier > highest { return Err("TIER_LOCKED"); }
     let shift = next(seed);
     let target = spawns::displace(tier, 1, 4, draw(shift));
     // With all four bands populated, searching downward stops at this cap.
-    choose(zone, highest, target.tier.min(highest), shift)
+    choose(marks, zone, highest, target.tier.min(highest), shift)
 }
 
 pub fn travel_mob(
     zone: u32, progress: u32, seed: u32,
 ) -> Result<(u32, u32, u32, u32), &'static str> {
     validate(zone, progress)?;
-    choose(zone, unlocked(zone, progress), 0, seed)
+    choose(&[], zone, unlocked(zone, progress), 0, seed)
 }
 
 /// No prospecting bias. Capacity is inclusive and independent of the pick.

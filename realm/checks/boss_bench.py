@@ -13,8 +13,8 @@ from time import perf_counter_ns
 import friend_restart as party
 from friend_restart import NOW, expect, require
 from journey_bench import checked_binary
-from mail_restart import root, verify
-from boss_restart import JOIN, RESUME, clock, start
+from mail_restart import verify
+from boss_restart import JOIN, RESUME, clock, root, start
 from boss_saves import MINUTE, Original, Party, deadline, fought, hunter, main, remembered
 
 

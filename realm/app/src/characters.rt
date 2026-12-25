@@ -2,7 +2,7 @@
 //! of another tab. This isolates local saves, not users of the same PC.
 use crate::state::{Game, Outcome};
 use crate::page;
-use localsave::Store;
+use localsave::{Shared, Store};
 
 const DOWN: &str = "CHARACTER_UNAVAILABLE";
 
@@ -15,6 +15,12 @@ pub fn commit(save: &Store, name: &str, previous: Option<&[u8]>, bytes: &[u8]) -
 /// The same confirmation for a decision that must replace exactly what was read.
 pub fn published(result: Result<bool, &'static str>) -> Outcome<()> {
     if result.map_err(|_| "SAVE_UNCONFIRMED")? { Ok(()) } else { Err("SAVE_CONFLICT") }
+}
+
+/// Whether nothing else has replaced this shared file.
+pub fn unchanged(store: &Store, kind: Shared, raw: Option<&[u8]>) -> Outcome<()> {
+    if store.read_shared(kind).map_err(|_| "SAVE_CONFLICT")?.as_deref() != raw { return Err("SAVE_CONFLICT"); }
+    Ok(())
 }
 
 /// Split exactly one profile segment. The suffix retains its opening slash.
@@ -34,9 +40,15 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
     Ok(rest)
 }
 
+/// Whether nothing in this save belongs to a group: no letter, no shared boss
+/// and no casino round at a table that is kept elsewhere.
+pub fn alone(g: &Game) -> bool {
+    g.posted == 0 && g.bosses.mark == 0 && (g.casino.round == 0 || g.casino.results.is_some())
+}
+
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
     let pair = open_as(save, name, name, time)?;
-    if pair.0.posted != 0 || pair.0.bosses.mark != 0 { return Err(DOWN); }
+    if !alone(&pair.0) { return Err(DOWN); }
     Ok(pair)
 }
 

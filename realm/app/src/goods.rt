@@ -92,11 +92,16 @@ fn template(key: u32) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Only pristine world gear has a rarity without having an ID.
+pub fn rarity(key: u32) -> Option<u32> {
+    if world_key(key) && key >= PIECES { Some((key - PIECES) % 5 + 1) } else { None }
+}
+
 pub fn label(key: u32) -> String {
     let Some((name, _)) = template(key) else { return String::new() };
-    if stackable(key) { return name.to_string(); }
+    let Some(rarity) = rarity(key) else { return name.to_string() };
     let grades = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
-    format!("{} {}", grades[((key - PIECES) % 5) as usize], name)
+    format!("{} {}", grades[(rarity - 1) as usize], name)
 }
 
 pub fn icon(key: u32) -> &'static str {

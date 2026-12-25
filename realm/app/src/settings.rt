@@ -1,0 +1,184 @@
+//! The choices a player saves for their own pages. The record can hold all
+//! twenty settings of the original. The page offers the six that change
+//! something in this edition. Without changes there is no record.
+use crate::page::escape_html;
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, word};
+use camp::View;
+use accounts::{CONFIRM_RARITY, EXPLORE_TURNS, FORGE_RARITY, FULL_BATCH, LOW_HP_WARNING, Need, REST_PERCENT};
+use std::fmt::Write as _;
+
+/// The fields of the form, in its order.
+pub const OFFERED: [(u32, &str); 6] = [
+    (EXPLORE_TURNS, "explore"), (REST_PERCENT, "rest"), (FULL_BATCH, "batch"),
+    (LOW_HP_WARNING, "health"), (CONFIRM_RARITY, "confirm"), (FORGE_RARITY, "forge"),
+];
+const RARITIES: [&str; 6] = ["Off", "Common", "Uncommon", "Rare", "Epic", "Legendary"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Settings([u32; accounts::SETTINGS as usize]);
+
+impl Settings {
+    pub fn new() -> Self {
+        let mut values = [0; accounts::SETTINGS as usize];
+        for (id, value) in (1..).zip(&mut values) { *value = accounts::initial(id); }
+        Self(values)
+    }
+
+    pub fn get(&self, id: u32) -> u32 {
+        id.checked_sub(1).and_then(|i| self.0.get(i as usize)).copied().unwrap_or(0)
+    }
+
+    fn set(&mut self, id: u32, value: u32) -> bool {
+        if !accounts::allowed(id, value) { return false; }
+        match id.checked_sub(1).and_then(|i| self.0.get_mut(i as usize)) {
+            Some(slot) => { *slot = value; true }
+            None => false,
+        }
+    }
+
+    /// All submitted values or none of them.
+    pub fn change(&self, values: [u32; 6]) -> Outcome<Self> {
+        let mut next = *self;
+        for ((id, _), value) in OFFERED.into_iter().zip(values) {
+            if !next.set(id, value) { return Err("INVALID_FORM"); }
+        }
+        Ok(next)
+    }
+
+    /// A stored record proves at least one saved change.
+    pub fn changes(&self) -> u64 { (*self != Self::new()) as u64 }
+
+    pub fn encode(&self, text: &mut String) {
+        let changed: Vec<(u32, u32)> = (1..).zip(self.0).filter(|&(id, value)| value != accounts::initial(id)).collect();
+        if changed.is_empty() { return; }
+        let _ = write!(text, "PR36 {}", changed.len());
+        for (id, value) in changed { let _ = write!(text, " {} {}", id, value); }
+        text.push(' ');
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        let mut value = Self::new();
+        let count = as_u32(word(fields.next())?)?;
+        if count == 0 || count > accounts::SETTINGS { return Err(BAD_SAVE); }
+        let mut last = 0;
+        for _ in 0..count {
+            let id = as_u32(word(fields.next())?)?;
+            let choice = as_u32(word(fields.next())?)?;
+            if id <= last || choice == accounts::initial(id) || !value.set(id, choice) { return Err(BAD_SAVE); }
+            last = id;
+        }
+        Ok(value)
+    }
+}
+
+/// Whether this gear is rare enough to ask first. Goods without a rarity
+/// always ask, but only when they are discarded.
+pub fn asks(g: &Game, rarity: Option<u32>) -> bool {
+    rarity.is_none_or(|rarity| accounts::asks(g.settings.get(CONFIRM_RARITY), rarity))
+}
+
+/// The button that starts something dangerous. With little health it hides
+/// behind a warning, unless the player turned that off.
+pub fn start_button(out: &mut String, g: &Game, v: &View, label: &str, inside: &str) {
+    if g.settings.get(LOW_HP_WARNING) == 0 || !accounts::hurt(v.hp, v.max_hp) {
+        let _ = write!(out, r#"<button aria-label="{}">{}</button>"#, label, inside);
+        return;
+    }
+    let _ = write!(out, r#"<details class="abandon"><summary aria-label="{}">{}</summary>
+<p class="wear-alert">You have {} of {} health, less than a quarter. A knockout costs turns to recover.</p><button>Continue anyway</button></details>"#,
+        label, inside, v.hp, v.max_hp);
+}
+
+/// Turns that the quick rest button offers, or nothing to do.
+fn rest(g: &Game, v: &View, time: u64) -> Outcome<u64> {
+    let pools = [camp::hp_info(&g.hero, time)?, camp::stamina_info(&g.hero, time)?, camp::mana_info(&g.hero, time)?];
+    let [hp, stamina, mana] = pools.map(|p| Need { missing:p.maximum.saturating_sub(p.current), rate:p.per_turn });
+    if g.hero.recovery > 0 || g.version == u32::MAX || (hp.missing | stamina.missing | mana.missing) == 0 { return Ok(0); }
+    Ok(accounts::quick_rest(g.settings.get(REST_PERCENT), hp, stamina, mana, v.turns))
+}
+
+pub fn quick_rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let turns = rest(g, v, time)?;
+    if turns > 0 {
+        let _ = write!(out, r#"<form class="quick-rest" method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
+<input type="hidden" name="pool" value="0"><input type="hidden" name="turns" value="{}"><button>Rest {}%</button>
+<span>{} of {} HP · Offers up to {} turns</span></form>"#, g.version, turns, g.settings.get(REST_PERCENT), v.hp, v.max_hp, turns);
+    }
+    Ok(())
+}
+
+fn choice(out: &mut String, name: &str, title: &str, help: &str, value: u32, options: &[(u32, &str)]) {
+    let _ = write!(out, r#"<label>{}<select name="{}" aria-describedby="{}-help">"#, title, name, name);
+    for &(key, label) in options {
+        let _ = write!(out, r#"<option value="{}"{}>{}</option>"#, key, if key == value { " selected" } else { "" }, label);
+    }
+    let _ = write!(out, r#"</select></label><p id="{}-help">{}</p>"#, name, help);
+}
+
+pub fn page(out: &mut String, g: &Game) {
+    let s = &g.settings;
+    out.push_str(r#"<section class="panel content settings">"#);
+    if let Some(o) = &g.origin { let _ = write!(out, "<small>{}</small>", escape_html(&o.name)); }
+    out.push_str(TITLE);
+    if g.version == u32::MAX {
+        out.push_str("<p>This save has reached its limit for changes.</p></section>");
+        return;
+    }
+    let _ = write!(out, r#"<form method="post" action="/play/settings"><input type="hidden" name="rev" value="{}">
+<label>Default Explore Turns<input type="number" name="explore" min="100" max="2500" step="10" value="{}" required aria-describedby="explore-help"></label>
+<p id="explore-help">Fills in the exploration form, as far as you have the turns.</p>"#, g.version, s.get(EXPLORE_TURNS));
+    choice(out, "rest", "Quick-Rest Heal Target", "Used by the rest button at your location. It also refills stamina and mana.",
+        s.get(REST_PERCENT), &[(25, "25%"), (50, "50%"), (75, "75%"), (100, "100%")]);
+    let switch = [(0, "Off"), (1, "On")];
+    choice(out, "batch", "Default to Max Quantity", "Fills in the largest batch when a recipe makes stackable items.", s.get(FULL_BATCH), &switch);
+    choice(out, "health", "Low HP Warning", "Asks before a fight or journey below 25% health.", s.get(LOW_HP_WARNING), &switch);
+    let rarities: Vec<(u32, &str)> = (0..).zip(RARITIES).collect();
+    choice(out, "confirm", "Confirm Before Discard / Sell", "Asks before you discard or sell gear of this rarity or better.", s.get(CONFIRM_RARITY), &rarities);
+    choice(out, "forge", "Forge Destruction Confirmation", "Asks before you forge gear of this rarity or better.", s.get(FORGE_RARITY), &rarities);
+    out.push_str("<button>Save settings</button></form></section>");
+}
+
+/// A private game puts the link to the account page after it.
+pub const TITLE: &str = "<h1>Settings</h1>";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(s: &Settings) -> String { let mut out = String::new(); s.encode(&mut out); out }
+
+    fn read(raw: &str) -> Outcome<Settings> {
+        let mut fields = raw.split(' ');
+        assert_eq!(fields.next(), Some("PR36"));
+        let value = Settings::decode(&mut fields)?;
+        if fields.next() == Some("") && fields.next().is_none() { Ok(value) } else { Err(BAD_SAVE) }
+    }
+
+    #[test]
+    fn only_changes_are_stored_and_every_record_has_one_form() {
+        let fresh = Settings::new();
+        assert_eq!((text(&fresh).as_str(), fresh.changes()), ("", 0));
+        assert_eq!(OFFERED.map(|(id, _)| fresh.get(id)), [100, 100, 0, 1, 2, 3]);
+        let mine = fresh.change([2500, 25, 1, 0, 0, 5]).unwrap();
+        assert_eq!((text(&mine).as_str(), mine.changes()), ("PR36 6 4 2500 5 25 6 1 7 0 8 0 10 5 ", 1));
+        assert_eq!(read(&text(&mine)), Ok(mine));
+        assert_eq!(mine.change([100, 100, 0, 1, 2, 3]), Ok(fresh));
+        // Settings without a control here still survive a restart.
+        let other = read("PR36 2 1 300 20 0 ").unwrap();
+        assert_eq!((other.get(1), other.get(20), text(&other).as_str()), (300, 0, "PR36 2 1 300 20 0 "));
+        assert_eq!(text(&other.change([110, 100, 0, 1, 2, 3]).unwrap()), "PR36 3 1 300 4 110 20 0 ");
+        for raw in ["PR36 0 ", "PR36 1 4 100 ", "PR36 1 4 105 ", "PR36 1 4 2510 ", "PR36 2 7 0 4 200 ", "PR36 2 4 200 4 300 ",
+                    "PR36 1 21 1 ", "PR36 1 0 1 ", "PR36 2 4 200 ", "PR36 1 4 200 5 25 ", "PR36 1 04 200 ", "PR36 21 4 200 "] {
+            assert!(read(raw).is_err(), "{}", raw);
+        }
+    }
+
+    #[test]
+    fn one_bad_value_refuses_the_whole_form() {
+        let fresh = Settings::new();
+        for bad in [[90, 100, 0, 1, 2, 3], [105, 100, 0, 1, 2, 3], [2510, 100, 0, 1, 2, 3], [100, 30, 0, 1, 2, 3],
+                    [100, 0, 0, 1, 2, 3], [100, 100, 2, 1, 2, 3], [100, 100, 0, 2, 2, 3], [100, 100, 0, 1, 6, 3], [100, 100, 0, 1, 2, 6]] {
+            assert_eq!(fresh.change(bad), Err("INVALID_FORM"));
+        }
+    }
+}

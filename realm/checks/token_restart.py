@@ -33,6 +33,8 @@ from upgrade import resume
 from world_compare import BASE
 
 SHOP = "/quest-shop"
+# The first of them has one token less than a scroll costs. token-plans.mjs has the same names.
+FIRST, SECOND = "Rowan_219", "rowan_219"
 BUY = "/play/buy-scroll"
 COST = {1: 40, 3: 35, 4: 75}
 NAMES = {1: "Talent Reset Scroll", 3: "Forge Luck Scroll", 4: "Forge Protection Scroll"}
@@ -286,7 +288,7 @@ def replay(binary, assets, save, plan, steps):
                 for route, fields, status, code in step.denials:
                     error(request(port, route, fields), status, code)
                 if name and event["op"] == "buy":
-                    other = named.SECOND if name == named.FIRST else named.FIRST
+                    other = SECOND if name == FIRST else FIRST
                     error(request(port, quests.scope(other)+BUY, form), 400, "WRONG_CHARACTER")
                     error(request(port, BUY, form), 400, "INVALID_FORM")
                     error(request(port, path, dict(rev=step.rev, item=3)), 400, "WRONG_CHARACTER")
@@ -434,7 +436,7 @@ def run(game, binary=None, assets=None):
         who = plans[name]["name"]
         with fixture(named.ROOT if who else group[0].initial) as save:
             if who:
-                other = named.SECOND if who == named.FIRST else named.FIRST
+                other = SECOND if who == FIRST else FIRST
                 named.sibling(save, other).write_bytes(birth().replace(named.FIRST.encode(), other.encode(), 1))
                 named.sibling(save, who).write_bytes(group[0].initial)
             try:

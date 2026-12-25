@@ -19,8 +19,8 @@ from urllib.parse import urlencode
 import friend_restart as party
 from friend_restart import NOW, expect, guard, require
 from lifecycle import FORM
-from mail_restart import root, verify
-from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, start
+from mail_restart import verify
+from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, root, start
 from boss_saves import (BOSS_FILE, FIRST_WAIT, MINUTE, PEOPLE, Original, Party, deadline, decode, fought, hunter, main,
                         member_file, remembered)
 
@@ -49,10 +49,10 @@ def again(app, save, now, kills):
         path.unlink()
 
 
-def attempt(client, fields, killed=True):
-    """One sign-up's answer, or None if the game was killed before it came."""
+def attempt(client, fields, killed=True, path=JOIN):
+    """The answer to one form, or None if the game was killed before it came."""
     try:
-        return client.request(JOIN, client.fields(**fields))
+        return client.request(path, client.fields(**fields))
     except (OSError, HTTPException):
         if not killed:
             raise
@@ -194,9 +194,12 @@ class Aim:
         return self.span * self.rng.uniform(.5, 1.5)
 
     def learn(self, save, step):
-        """See what the first kill left. Kill later until one comes after the decision, then close in on its start."""
+        """See what the first kill left."""
         raw = save.with_name(BOSS_FILE).read_bytes()
-        kind = "between" if decode(raw)[1] else "before" if raw == step.before[BOSS_FILE] else "after"
+        self.saw("between" if decode(raw)[1] else "before" if raw == step.before[BOSS_FILE] else "after")
+
+    def saw(self, kind):
+        """Kill later until one comes after the decision, then close in on its start."""
         self.seen[kind] += 1
         # How many more it takes until all kinds have come differs from run to run.
         self.hits += kind == "between" and self.seen[kind] <= CAUGHT

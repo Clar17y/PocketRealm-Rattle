@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "worldevents",
+    deps = [
+        "//events:events",
+        "//realm/roster:roster",
+        "//realm/wilds:wilds",
+        "//spawns:spawns",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "worldevents_test",
+    size = "small",
+    crate = ":worldevents",
+)

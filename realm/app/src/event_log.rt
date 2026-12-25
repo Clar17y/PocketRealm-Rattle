@@ -1,0 +1,482 @@
+//! PR29 keeps what world events did to one character. A character with a world
+//! of its own also keeps the events. A party shares them in its own file.
+use crate::playbook::field;
+use crate::state::{BAD_SAVE, Game, Outcome, Receipt, number};
+use crate::world;
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use std::fmt::Write;
+use std::str::Split;
+use worldevents::{Event, Facts, Mark, NONE, World};
+
+/// The events that applied to one report, in the order in which they multiply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Marks { count: usize, list: [Mark; 3] }
+
+pub const CALM: Marks = Marks { count:0, list:[(0, 0); 3] };
+
+impl Marks {
+    pub fn new(marks: &[Mark]) -> Outcome<Self> {
+        let mut out = CALM;
+        for &m in marks {
+            *out.list.get_mut(out.count).ok_or("INVALID_STATE")? = m;
+            out.count += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn all(&self) -> &[Mark] { &self.list[..self.count] }
+
+    pub fn any(&self) -> bool { self.count != 0 }
+
+    /// What these events make of a creature, before its prefix and role.
+    pub fn creature(&self, mob: u32) -> Outcome<roster::Mob> {
+        Ok(worldevents::changed(roster::mob(mob).ok_or("INVALID_MOB")?, self.all()))
+    }
+
+    pub fn harvest(&self, item: u32) -> MaybeNan<f64> { worldevents::harvest(self.all(), item) }
+
+    /// The turns of one gathering action, by the rule that charges them.
+    pub fn price(&self, item: u32) -> u32 { FloatCast::cast(events::cost(self.harvest(item))) }
+}
+
+/// What became of the ordinary event on a journey. Without a record of events
+/// it is only noted.
+pub const NOTED: u32 = 0;
+/// The land had no room. As in the original the journey does not mention it.
+pub const REFUSED: u32 = 1;
+pub const STARTED: u32 = 2;
+
+#[derive(Clone)]
+pub struct Diary {
+    /// Set for good as soon as an event touches this character, because a
+    /// creature that got away can still be stronger than usual.
+    pub kept: bool,
+    pub world: Option<World>,
+    /// The events belong to a party with its open boss fight in this zone.
+    party: Option<u32>,
+}
+
+impl Diary {
+    pub fn new() -> Self { Self { kept:false, world:None, party:None } }
+
+    pub fn join(&mut self, world: Option<World>, boss: u32) {
+        self.world = world;
+        self.party = Some(boss);
+    }
+
+    pub fn shared(&self) -> bool { self.party.is_some() }
+
+    /// The zone of the party's open boss fight, or zero.
+    pub fn boss(&self) -> u32 { self.party.unwrap_or(0) }
+
+    /// The events of this character alone.
+    pub fn own(&self) -> Option<&World> { self.world.as_ref().filter(|_| self.party.is_none()) }
+
+    pub fn here(&self, zone: u32) -> Outcome<Marks> {
+        self.world.as_ref().map_or(Ok(CALM), |w| Marks::new(&worldevents::here(w, zone)))
+    }
+
+    /// Start the event that a journey found, if there is room for it.
+    pub fn find(&mut self, zone: u32, code: u32, now: u64) -> u32 {
+        let Some(w) = self.world else { return NOTED };
+        let Some(next) = worldevents::discover(w, zone, code, self.boss(), now) else { return REFUSED };
+        self.world = Some(next);
+        STARTED
+    }
+}
+
+/// The start of the stream of events, which never touches the other draws.
+pub fn seed(name: &str) -> u32 {
+    name.bytes().fold(0x4556_4e54, |word, byte| wilds::next(word ^ byte as u32))
+}
+
+fn facts(g: &Game) -> Facts { Facts { zones:worldevents::bit(world::zone(g)), boss:0, seen:0 } }
+
+/// Bring a character's own events up to this moment.
+pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
+    let Some(&w) = g.events.own() else { return Ok(()) };
+    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
+    g.events.world = Some(worldevents::settle(w, facts(g), now));
+    Ok(())
+}
+
+pub fn start(g: &mut Game, now: u64) -> Outcome<Receipt> {
+    // The events of a party begin on their own.
+    if g.events.shared() { return Err("NOT_FOUND"); }
+    let name = &g.origin.as_ref().ok_or("NOT_FOUND")?.name;
+    if g.events.world.is_some() { return Err("EVENTS_ALREADY_STARTED"); }
+    g.events.world = Some(worldevents::open(seed(name), facts(g), now));
+    Ok(Receipt::EventsStarted)
+}
+
+// The reports in the order of profile::HUNT, each with its zone. Enemies on
+// the road show the events and are not changed by them.
+fn reports(g: &Game) -> [Option<(u32, Marks)>; 7] {
+    let w = g.world.as_ref();
+    let hunt = w.and_then(|w| w.hunt.as_ref()).map(|h| (roster::mob(h.input.mob).map_or(0, |m| m.zone), h.input.marks));
+    [g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (1, h.last.marks)),
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (1, b.marks)),
+        g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| (1, j.last.marks)), hunt,
+        w.and_then(|w| w.trip.as_ref()).map(|t| (t.from, t.marks)),
+        w.and_then(|w| w.journey.as_ref()).map(|t| (t.from, t.marks)),
+        g.ruins.as_ref().map(|r| (r.last.zone, r.last.marks))]
+}
+
+// What became of the event on both kinds of journey, and whether there is one.
+fn found(g: &Game) -> [(u32, bool); 2] {
+    let forest = g.journey.as_ref().map(|j| (j.last.found, j.last.events.iter().any(|e| e.kind == 6)));
+    let trip = g.world.as_ref().and_then(|w| w.journey.as_ref()).map(|t| (t.found,
+        t.events.iter().any(|e| matches!(*e, world::Event::Local(_, code) if code < finds::EVENT_COUNT))));
+    [forest, trip].map(|row| row.unwrap_or((NOTED, false)))
+}
+
+/// Remember for good that events touched this character.
+pub fn keep(g: &mut Game) {
+    g.events.kept |= g.events.own().is_some() || reports(g).iter().flatten().any(|(_, m)| m.any())
+        || found(g).iter().any(|f| f.0 != NOTED);
+}
+
+fn write_world(text: &mut String, w: &World) {
+    let count = w.events.iter().filter(|e| e.zone != NONE.zone).count();
+    let _ = write!(text, " {} {} {}", w.checked, w.seed, count);
+    for e in &w.events[..count] { let _ = write!(text, " {} {} {} {}", e.template, e.zone, e.target, e.start); }
+}
+
+fn long(fields: &mut Split<'_, char>) -> Outcome<u64> { number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE) }
+
+fn read_world(fields: &mut Split<'_, char>, now: u64) -> Outcome<World> {
+    let mut w = World { checked:long(fields)?, seed:field(fields)?, events:[NONE; 4] };
+    let count = field(fields)? as usize;
+    for e in w.events.get_mut(..count).ok_or(BAD_SAVE)? {
+        *e = Event { template:field(fields)?, zone:field(fields)?, target:field(fields)?, start:long(fields)? };
+    }
+    if !worldevents::reached(&w, now) { return Err("CLOCK_RANGE"); }
+    if !worldevents::valid(&w, now) { return Err(BAD_SAVE); }
+    Ok(w)
+}
+
+pub fn encode(g: &Game, text: &mut String) {
+    if !g.events.kept { return; }
+    text.push_str("PR29");
+    match g.events.own() {
+        Some(w) => {
+            text.push_str(" 1");
+            write_world(text, w);
+        }
+        None => text.push_str(" 0"),
+    }
+    for row in reports(g) {
+        let marks = row.map_or(CALM, |(_, m)| m);
+        let _ = write!(text, " {}", marks.count);
+        for m in marks.all() { let _ = write!(text, " {} {}", m.0, m.1); }
+    }
+    for (what, _) in found(g) { let _ = write!(text, " {}", what); }
+    text.push(' ');
+}
+
+/// The events of each report and what became of the finds go to the reports,
+/// which follow later in the save.
+pub fn decode(fields: &mut Split<'_, char>, now: u64) -> Outcome<(Diary, [Marks; 7], [u32; 2])> {
+    let world = match field(fields)? {
+        0 => None,
+        1 => Some(read_world(fields, now)?),
+        _ => return Err(BAD_SAVE),
+    };
+    let mut marks = [CALM; 7];
+    for m in &mut marks {
+        m.count = field(fields)? as usize;
+        for mark in m.list.get_mut(..m.count).ok_or(BAD_SAVE)? { *mark = (field(fields)?, field(fields)?); }
+    }
+    Ok((Diary { kept:true, world, party:None }, marks, [field(fields)?, field(fields)?]))
+}
+
+// The most health of a creature with the strongest prefix as an elite. Two
+// events can add 75.5 percent before that.
+fn toughest(mob: u32, events: bool) -> u32 {
+    roster::mob(mob).map_or(0, |m| {
+        let base = if events { wilds::promoted(m.hp, 176, 1) } else { m.hp };
+        wilds::promoted(2 * base, 160, 1)
+    })
+}
+
+/// Whether a creature can have been left with this maximum, or met with this
+/// health, at a time without events.
+pub fn ordinary(mob: u32, health: u32) -> bool { health <= toughest(mob, false) }
+
+pub fn possible(mob: u32, health: u32) -> bool { health <= toughest(mob, true) }
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    if !g.events.kept {
+        let forest = g.hunt.iter().flat_map(|h| h.entries.iter().map(|e| e.injury.maximum).chain([h.last.enemy]));
+        let entries = g.world.iter().flat_map(|w| w.entries.iter().enumerate().skip(11));
+        let hunt = g.world.as_ref().and_then(|w| w.hunt.as_ref());
+        // Only an event leaves a stronger creature.
+        return if forest.max().is_some_and(|n| n > 160) || entries.into_iter().any(|(i, e)| !ordinary(i as u32, e.injury.maximum))
+            || hunt.is_some_and(|h| !ordinary(h.input.mob, h.input.enemy)) { Err(BAD_SAVE) } else { Ok(()) };
+    }
+    let since = g.origin.as_ref().ok_or(BAD_SAVE)?.created;
+    if g.events.world.is_some_and(|w| w.checked < since)
+        || reports(g).iter().flatten().any(|(zone, m)| m.any() && !worldevents::coherent(m.all(), *zone))
+        || found(g).iter().any(|&(what, event)| what > STARTED || (what != NOTED && !event)) { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::state::Action;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+
+    /// A land in which these events started an hour apart, the last one an hour ago.
+    pub fn land(events: &[Mark], zone: u32, at: u64) -> World {
+        let mut w = World { checked:at, seed:1, events:[NONE; 4] };
+        for (i, &(template, target)) in events.iter().enumerate() {
+            let start = at - (events.len() - i) as u64 * HOUR;
+            w.events[i] = Event { template, zone:if template < 15 { zone } else { 0 }, target, start };
+        }
+        w
+    }
+
+    /// The same character alone in that land.
+    pub fn under(g: &Game, events: &[Mark], at: u64) -> Game {
+        let mut g = g.clone();
+        g.events.world = Some(land(events, world::zone(&g), at));
+        g.events.kept = true;
+        g
+    }
+
+    fn header(g: &Game) -> (Vec<String>, String) {
+        let mut head = String::new();
+        encode(g, &mut head);
+        let text = String::from_utf8(g.encode()).unwrap();
+        let body = text.strip_prefix(head.as_str()).unwrap().to_string();
+        (head.split_whitespace().map(|s| s.to_string()).collect(), body)
+    }
+
+    fn read(head: &[String], body: &str, at: u64) -> Outcome<Game> {
+        Game::decode(format!("{} {}", head.join(" "), body).as_bytes(), at)
+    }
+
+    #[test]
+    fn a_character_starts_the_events_once() {
+        let born = Game::create(NOW, "Hazel").unwrap();
+        assert!(!born.encode().starts_with(b"PR29 "));
+        let g = act(&born, Action::EventsStart, NOW + HOUR);
+        assert_eq!(g.version, born.version + 1);
+        assert!(g.encode().starts_with(b"PR29 1 1700003600000 "));
+        assert_eq!(g.events.own().unwrap().checked, NOW + HOUR);
+        assert!(matches!(g.change(g.version, Action::EventsStart, NOW + HOUR), Err("EVENTS_ALREADY_STARTED")));
+        assert!(matches!(Game::decode(&g.encode(), NOW + HOUR - 1), Err("CLOCK_RANGE")));
+        assert!(seed("Hazel") != seed("Hazem") && seed("Hazel") != seed("aHzel"));
+        let nameless = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        assert!(matches!(nameless.change(7, Action::EventsStart, NOW), Err("NOT_FOUND")));
+        let mut member = born.clone();
+        member.events.join(None, 0);
+        assert!(matches!(member.change(born.version, Action::EventsStart, NOW), Err("NOT_FOUND")));
+    }
+
+    #[test]
+    fn an_action_keeps_every_check_since_the_last() {
+        let g = act(&Game::create(NOW, "Hazel").unwrap(), Action::EventsStart, NOW);
+        let later = act(&g, Action::Track, NOW + 5 * HOUR);
+        let mut w = *g.events.own().unwrap();
+        for minute in 1..=300 { w = worldevents::settle(w, facts(&g), NOW + minute * 60_000); }
+        assert_eq!(later.events.own(), Some(&w));
+        assert!(w.events[1].zone != NONE.zone);
+        // The same time and place always give the same land.
+        assert_eq!(act(&g, Action::Track, NOW + 5 * HOUR).encode(), later.encode());
+    }
+
+    // The clock goes back to a moment between the last check and a find.
+    #[test]
+    fn a_land_waits_for_its_latest_find() {
+        let mut g = act(&Game::create(NOW, "Hazel").unwrap(), Action::EventsStart, NOW);
+        let quiet = World { events:[NONE; 4], ..*g.events.own().unwrap() };
+        g.events.world = worldevents::discover(quiet, 1, 0, 0, NOW + 9);
+        assert!(matches!(g.change(g.version, Action::Track, NOW + 8), Err("CLOCK_RANGE")));
+        assert!(matches!(Game::decode(&g.encode(), NOW + 8), Err("CLOCK_RANGE")));
+        assert_eq!(act(&g, Action::Track, NOW + 9).events.world, g.events.world);
+    }
+
+    #[test]
+    fn a_find_needs_a_place_in_its_zone() {
+        let mut d = Diary::new();
+        assert_eq!((d.find(2, 0, NOW), d.world), (NOTED, None));
+        d.world = Some(land(&[], 2, NOW));
+        assert_eq!([0, 0, 1, 2].map(|code| d.find(2, code, NOW)), [STARTED, REFUSED, STARTED, REFUSED]);
+        assert_eq!(d.here(2).unwrap().all(), &[(1, 0), (0, 0)]);
+        assert!(!d.here(3).unwrap().any() && !d.here(0).unwrap().any());
+        // An open boss fight takes one of the two places.
+        d.join(Some(land(&[], 2, NOW)), 2);
+        assert_eq!([(2, 0), (2, 1), (3, 1)].map(|(zone, code)| d.find(zone, code, NOW)), [STARTED, REFUSED, STARTED]);
+        assert!(d.own().is_none() && d.shared());
+    }
+
+    #[test]
+    fn a_fight_keeps_the_events_of_its_day() {
+        let (g, at) = hunter("Hazel", NOW);
+        let mob = roster::mob_range(2).0;
+        let usual = act(&g, Action::Fight(mob), at);
+        let next = act(&under(&g, &[(8, 0), (6, 0)], at), Action::Fight(mob), at);
+        let fight = |g: &Game| g.world.as_ref().unwrap().hunt.as_ref().unwrap().fight().unwrap();
+        assert!(!usual.encode().starts_with(b"PR29 ") && fight(&next).maximum > fight(&usual).maximum);
+        // The report stays the same long after the events, and in a land without any.
+        let mut later = act(&next, Action::Track, at + 30 * HOUR);
+        assert_eq!(fight(&later), fight(&next));
+        later.events.world = None;
+        assert!(later.encode().starts_with(b"PR29 0 0 0 0 2 6 0 8 0 0 0 0 0 0 "));
+        assert_eq!(fight(&Game::decode(&later.encode(), at + 30 * HOUR).unwrap()), fight(&next));
+        // Events need a report, a place where they are possible and room for all.
+        let (head, body) = header(&later);
+        for edit in ["2 8 0 6 0 0 0 0 0 0 0 0 0", "0 0 0 2 8 0 12 0 0 0 0 0 0", "0 0 0 2 8 0 8 0 0 0 0 0 0",
+            "0 0 0 2 8 0 6 0 0 0 0 0 3", "0 0 0 4 8 0 6 0 15 18 0 0 0 0 0 0 0", "0 0 0 2 8 0 6 0 0 0 0 0"] {
+            let head: Vec<String> = ["PR29", "0"].into_iter().chain(edit.split(' ')).map(|s| s.to_string()).collect();
+            assert!(read(&head, &body, at + 30 * HOUR).is_err(), "{edit}");
+        }
+        assert!(read(&head, &body, at + 30 * HOUR).is_ok());
+    }
+
+    #[test]
+    fn a_journey_tells_what_became_of_its_event() {
+        let (g, at) = hunter("Hazel", NOW);
+        let at = at + 48 * HOUR;
+        let trip = |g: &Game| {
+            let next = act(g, Action::Explore(1000, 1), at);
+            let t = next.world.as_ref().unwrap().journey.clone().unwrap();
+            (next, t)
+        };
+        for seed in 1..400 {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let (_, t) = trip(&g);
+            let Some(code) = t.events.iter().find_map(|e| match *e { world::Event::Local(_, code) => Some(code), _ => None }) else { continue };
+            let (next, started) = trip(&under(&g, &[], at));
+            // Two events that only concern gathering leave no room for a third.
+            let full = under(&g, &[(0, 0), (1, 0)], at);
+            let (after, refused) = trip(&full);
+            assert_eq!((t.found, started.found, refused.found), (NOTED, STARTED, REFUSED));
+            let e = next.events.own().unwrap().events[0];
+            assert_eq!((e.template, e.zone, e.start), (worldevents::found(code), 2, at));
+            assert_eq!(after.events.world, full.events.world);
+            // The find is no reason for a different journey.
+            for other in [&started, &refused] {
+                assert_eq!((&other.drops, other.spent, other.end_hp, other.events.len()), (&t.drops, t.spent, t.end_hp, t.events.len()));
+            }
+            let (head, body) = header(&next);
+            let mut other = head.clone();
+            *other.last_mut().unwrap() = "3".to_string();
+            assert!(read(&head, &body, at).is_ok() && read(&other, &body, at).is_err());
+            return;
+        }
+        panic!("no event in 400 journeys");
+    }
+
+    #[test]
+    fn enemies_on_the_road_show_the_events_and_ignore_them() {
+        let (g, at) = hunter("Hazel", NOW);
+        // The way back is free and safe, the way on to the town is not.
+        let g = act(&g, Action::Travel(1), at);
+        let road = |g: &Game| {
+            let next = act(g, Action::Travel(0), at);
+            let t = next.world.as_ref().unwrap().trip.clone().unwrap();
+            (next, t)
+        };
+        let mut seen = [false; 2];
+        for seed in 1..400 {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let (usual, t) = road(&g);
+            let (next, trip) = road(&under(&g, &[(8, 0), (6, 0)], at));
+            let fought = !t.events.is_empty();
+            assert_eq!(trip.marks.all(), if fought { &[(6, 0), (8, 0)][..] } else { &[] });
+            assert!(!t.marks.any() && !usual.encode().starts_with(b"PR29 "));
+            assert_eq!((&trip.drops, trip.spent, trip.end_hp, trip.events.len()), (&t.drops, t.spent, t.end_hp, t.events.len()));
+            let html = crate::page::render(&next, "/travel-log", at + 30 * HOUR, None).unwrap();
+            assert_eq!(html.contains("World event at the time: "), fought);
+            seen[fought as usize] = true;
+            if seen == [true; 2] { return; }
+        }
+        panic!("saw {seen:?}");
+    }
+
+    // Goals and quests read the report of every action. Whatever an event does, they refuse none and change none.
+    #[test]
+    fn goals_and_quests_change_no_action_under_any_event() {
+        // Everything except the goals, the quests and the number of changes.
+        let bare = |g: &Game| {
+            let mut g = g.clone();
+            g.badges = None;
+            g.quests = None;
+            g.quest_actions = 0;
+            g.quest_prefix = false;
+            g.version = 99;
+            g.encode()
+        };
+        let (mut far, at) = hunter("Hazel", NOW);
+        for skill in &mut far.field.skills {
+            *skill = field::Skill { xp:progression::threshold(5), window:0, reset_at:at, points:4 };
+        }
+        let w = far.world.as_mut().unwrap();
+        w.spots.push(world::Spot { id:3, resource:3, at, node:field::Node { remaining:100, decayed:0 } });
+        w.next_id = 4;
+        // A journey that nobody has to break off and that finds a site.
+        let far = (1..2000).find_map(|seed| {
+            let mut g = far.clone();
+            g.field.seed = seed;
+            let next = act(&g, Action::Explore(2500, 1), at);
+            if next.hero.recovery == 0 && !next.world.as_ref().unwrap().sites.is_empty() { Some(next) } else { None }
+        }).unwrap();
+        let near = act(&far, Action::Travel(1), at);
+        let left = |s: &&crate::journey::Spot| field::available_one(s.node, s.at, at).unwrap();
+        let spot = near.journey.as_ref().unwrap().nodes.iter().max_by_key(left).unwrap().id;
+        let site = far.world.as_ref().unwrap().sites[0].id;
+        let mut played = 0;
+        for (g, zone, own) in [
+            (&near, 1, vec![Action::Gather(spot, 900), Action::Travel(2)]),
+            (&far, 2, vec![Action::WorldGather(3, 900), Action::WorldRoom(site), Action::Travel(1)]),
+        ] {
+            let actions = [vec![Action::Fight(roster::mob_range(zone).0), Action::Explore(2500, 1)], own].concat();
+            for mark in (0..68).flat_map(|template| (0..33).map(move |target| (template, target))) {
+                if !worldevents::coherent(&[mark], zone) { continue; }
+                let mut plain = under(g, &[mark], at);
+                plain.field.seed = mark.0 * 33 + mark.1 + 1;
+                let tracked = act(&act(&plain, Action::Track, at), Action::QuestOpen, at);
+                for action in &actions {
+                    let (a, b) = (act(&plain, action.clone(), at), act(&tracked, action.clone(), at));
+                    assert!(bare(&a) == bare(&b), "{zone} {mark:?}");
+                    played += 1;
+                }
+            }
+        }
+        assert_eq!(played, 278 * (4 + 5));
+    }
+
+    #[test]
+    fn only_an_event_explains_a_very_strong_creature() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        let mob = roster::mob_range(2).0;
+        let (usual, most) = (toughest(mob, false), toughest(mob, true));
+        assert!(ordinary(mob, usual) && !ordinary(mob, usual + 1) && possible(mob, most) && !possible(mob, most + 1));
+        g = act(&g, Action::Fight(mob), at);
+        for (maximum, kept, fine) in [(usual, false, true), (usual + 1, false, false), (usual + 1, true, true),
+            (most, true, true), (most + 1, true, false)] {
+            let mut g = g.clone();
+            g.world.as_mut().unwrap().entries[mob as usize].injury = spoils::Injury { hp:1, maximum, at };
+            g.events.kept = kept;
+            assert_eq!(Game::decode(&g.encode(), at).is_ok(), fine, "{maximum} {kept}");
+        }
+    }
+
+    #[test]
+    fn a_land_older_than_its_character_is_refused() {
+        let g = act(&Game::create(NOW, "Hazel").unwrap(), Action::EventsStart, NOW);
+        let (mut head, body) = header(&g);
+        assert!(read(&head, &body, NOW + HOUR).is_ok());
+        head[2] = (NOW - 60_000).to_string();
+        assert!(read(&head, &body, NOW + HOUR).is_err());
+    }
+}

@@ -4,7 +4,7 @@ import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {database, errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
 
-const files = {
+export const files = {
   shared,
   player:['packages/shared/src/types/player.types.ts',
     'f2b754d62288280cb072c6f7edfa987efceebebe87350d0c2acc93e89dcad460'],
@@ -61,9 +61,9 @@ function memory() {
 
 // Synthetic, preselected permanent non-bot query results. Respect both the
 // skill cursor and the bestiary offset across the original 500-row batches.
-function tables(profiles,types) {
-  const players = [], skills = [], bestiary = [];
-  for (const {id,level,xp,levels,kills} of profiles) {
+function tables(profiles,types,bets) {
+  const players = [], skills = [], bestiary = [], bosses = [];
+  for (const {id,level,xp,levels,kills,damage = []} of profiles) {
     const playerId = member(id);
     const player = {id:playerId,username:'Pilot'+playerId,characterLevel:level,
       characterXp:BigInt(xp),isBot:false,activeTitle:null,account:{role:'player'}};
@@ -72,22 +72,41 @@ function tables(profiles,types) {
       id:playerId+'-'+String(i).padStart(2,'0'),playerId,player,skillType,level:levels[i],xp:0n,
     }));
     for (const count of kills) bestiary.push({playerId,player,kills:count});
+    damage.forEach((totalDamage,i) => bosses.push({id:playerId+'-'+i,playerId,player,totalDamage}));
   }
   function table(rows) {
-    return {findMany({take,skip = 0,cursor}) {
+    return {findMany({take = Infinity,skip = 0,cursor}) {
       const index = cursor ? rows.findIndex(r => r.id === cursor.id) : 0;
       assert.ok(index >= 0);
       return rows.slice(index+skip,index+skip+take);
     }};
   }
+  // The casino adds up the paid bets. PostgreSQL refuses a sum beyond 32 bits.
+  function sums([sql]) {
+    assert.equal(sql.trim().replace(/\s+/g,' '),'SELECT rb.player_id AS "playerId", '+
+      'SUM(rb.amount)::int AS "totalWagered", COALESCE(SUM(rb.payout), 0)::int AS "totalPayout" '+
+      'FROM roulette_bets rb WHERE rb.payout IS NOT NULL GROUP BY rb.player_id');
+    const rows = new Map();
+    for (const {playerId,amount,payout} of bets()) {
+      if (payout === null) continue;
+      const row = rows.get(playerId) ?? {playerId,totalWagered:0,totalPayout:0};
+      row.totalWagered += amount;
+      row.totalPayout += payout;
+      rows.set(playerId,row);
+    }
+    for (const {totalWagered,totalPayout} of rows.values()) {
+      if (Math.max(totalWagered,totalPayout) > 2_147_483_647) throw Object.assign(Error('integer out of range'),{code:'22003'});
+    }
+    return [...rows.values()];
+  }
   const empty = {findMany:() => []};
   return {
     player:table(players), playerSkill:table(skills), playerBestiary:table(bestiary),
-    season:empty, pvpRating:empty, bossParticipant:empty, guild:empty, $queryRaw:() => [],
+    season:empty, pvpRating:empty, bossParticipant:table(bosses), guild:empty, $queryRaw:sums,
   };
 }
 
-export async function fixture(profiles,game = fileURLToPath(new URL('../../game/',import.meta.url))) {
+export async function fixture(profiles,game = fileURLToPath(new URL('../../game/',import.meta.url)),bets = () => []) {
   process.env.GIT_NO_LAZY_FETCH = '1';
   process.env.GIT_ALLOW_PROTOCOL = 'none';
   const cache = stub('export const redis = {};');
@@ -114,7 +133,7 @@ export async function fixture(profiles,game = fileURLToPath(new URL('../../game/
         .map(c => c.slug));
     assert.deepEqual(categories,['character_level','character_xp','total_skill_level',
       ...ALL_SKILLS.slice(0,-1).map(s => 'skill_'+s),'total_kills']);
-    Object.assign(prisma,tables(profiles,ALL_SKILLS));
+    Object.assign(prisma,tables(profiles,ALL_SKILLS,bets));
     Object.assign(redis,memory());
     await service.refreshAllLeaderboards();
     assert.ok(redis.get(service.LEADERBOARD_LAST_REFRESH_KEY));
@@ -124,7 +143,7 @@ export async function fixture(profiles,game = fileURLToPath(new URL('../../game/
       return [rank,Number(playerId.slice(1)),BigInt(score)];
     }
     return {
-      categories,
+      categories,refresh:service.refreshAllLeaderboards,clear() { Object.assign(redis,memory()); },
       // Replace just the score set after the refresh tests. Eligibility is a
       // local policy supplied by the caller. Keep the original player metadata.
       seed(rows) {

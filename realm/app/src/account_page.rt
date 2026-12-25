@@ -1,0 +1,166 @@
+//! Pages for signing in, for a new account and for a lost password, and the
+//! account's own page. Passwords and codes are never written back.
+use crate::page::{self, escape_html};
+use crate::post_page::age;
+use crate::session::Row;
+use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Door { SignIn, Register, Forgot, Reset }
+
+impl Door {
+    pub const ALL: [Door; 4] = [Door::SignIn, Door::Register, Door::Forgot, Door::Reset];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Door::SignIn => "/login",
+            Door::Register => "/register",
+            Door::Forgot => "/forgot-password",
+            Door::Reset => "/reset-password",
+        }
+    }
+}
+
+const NEW_PASSWORD: &str = r#"<label>New password<input type="password" name="password" required minlength="10" maxlength="100"
+autocomplete="new-password" aria-describedby="password-help"></label>
+<p id="password-help">Use at least 10 characters and avoid common passwords.</p>
+<label>Confirm password<input type="password" name="confirm" required minlength="10" maxlength="100" autocomplete="new-password"></label>"#;
+
+fn code(out: &mut String, label: &str, help: &str) {
+    let _ = write!(out, r#"<label>{}<input type="password" name="code" required minlength="64" maxlength="64" pattern="[0-9a-f]{{64}}"
+autocomplete="off" aria-describedby="code-help"></label>
+<p id="code-help">{}</p>"#, label, help);
+}
+
+// `alert` tells an error from good news. Without a message there is no line.
+fn notice(out: &mut String, message: &str, alert: bool) {
+    if message.is_empty() { return; }
+    let (class, role) = if alert { (r#" class="wear-alert""#, "alert") } else { ("", "status") };
+    let _ = write!(out, r#"<p{} role="{}">{}</p>"#, class, role, escape_html(message));
+}
+
+/// `name` is what the visitor typed.
+pub fn door(kind: Door, message: &str, alert: bool, name: &str) -> String {
+    let title = match kind {
+        Door::SignIn => "Welcome Back",
+        Door::Register => "Create Your Account",
+        Door::Forgot => "Forgot Password",
+        Door::Reset => "Reset Password",
+    };
+    let mut out = page::start(title, "/characters");
+    let _ = write!(out, r#"<section class="panel party-join"><small>Private game</small><h1>{}</h1>"#, title);
+    out.push_str(match kind {
+        Door::SignIn => "",
+        Door::Register => "<p>Ask the host for your invitation. It belongs to your name and works once.</p>",
+        Door::Forgot => "<p>This game sends no email. If your name has an account, the host gets a recovery code and can pass it on to you.</p>",
+        Door::Reset => "<p>A recovery code works once, for one hour. All your sessions end when the password changes.</p>",
+    });
+    notice(&mut out, message, alert);
+    let kept = if localsave::valid_name(name) { name } else { "" };
+    let _ = write!(out, r#"<form method="post" action="{}">
+<label>Name<input name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{{3,32}}" value="{}"
+autocomplete="username" autocapitalize="none" spellcheck="false"></label>"#, kind.path(), kept);
+    let button = match kind {
+        Door::SignIn => {
+            out.push_str(r#"<label>Password<input type="password" name="password" required maxlength="100" autocomplete="current-password"></label>"#);
+            "Enter World"
+        }
+        Door::Register => {
+            code(&mut out, "Invitation code", "Paste all 64 characters from the host.");
+            out.push_str(NEW_PASSWORD);
+            "Begin Journey"
+        }
+        Door::Forgot => "Ask for a code",
+        Door::Reset => {
+            code(&mut out, "Recovery code", "Paste all 64 characters from the host.");
+            out.push_str(NEW_PASSWORD);
+            "Reset Password"
+        }
+    };
+    let _ = write!(out, "\n<button>{}</button></form><p class=\"doors\">", button);
+    out.push_str(match kind {
+        Door::SignIn => r#"<a href="/forgot-password">Forgot password?</a> <a href="/register">New here? Create an account</a>"#,
+        Door::Register => r#"<a href="/">Already playing? Log in</a>"#,
+        Door::Forgot => r#"<a href="/reset-password">I have a code</a> <a href="/">Back to login</a>"#,
+        Door::Reset => r#"<a href="/forgot-password">Ask for a code</a> <a href="/">Back to login</a>"#,
+    });
+    out.push_str("</p></section>");
+    page::finish(&mut out);
+    out
+}
+
+pub fn tabs(base: &str, account: bool) -> String {
+    let (game, own) = if account { ("", r#" aria-current="page""#) } else { (r#" aria-current="page""#, "") };
+    format!(r#"<nav class="badge-filters" aria-label="Settings"><a href="{}settings"{}>Game</a> <a href="{}settings/account"{}>Account</a></nav>"#,
+        base, game, base, own)
+}
+
+/// The first row is the browser that asks.
+pub fn account(name: &str, rows: &[Row], now: u64, message: &str, alert: bool) -> String {
+    let mut out = page::start("Account", "/settings");
+    let _ = write!(out, r#"<section class="panel content settings"><small>{}</small><h1>Account</h1>"#, escape_html(name));
+    out.push_str(&tabs("/", true));
+    notice(&mut out, message, alert);
+    out.push_str(r#"<h2>Change password</h2><form method="post" action="/play/password">
+<label>Current password<input type="password" name="current" required maxlength="100" autocomplete="current-password"></label>
+"#);
+    out.push_str(NEW_PASSWORD);
+    out.push_str(r#"
+<button>Update password</button></form><p>All your sessions end, including this one.</p>
+<h2>Sessions</h2><ul class="sessions">"#);
+    for (i, row) in rows.iter().enumerate() {
+        let signed = age(now, row.issued).to_lowercase();
+        if i == 0 {
+            let _ = write!(out, "<li><b>This browser</b> <span>Signed in {}</span></li>", signed);
+        } else {
+            let _ = write!(out, r#"<li><b>Another browser</b> <span>Signed in {}. Last used {}.</span>
+<form method="post" action="/play/end-session"><input type="hidden" name="session" value="{}"><button>End session</button></form></li>"#,
+                signed, age(now, row.used).to_lowercase(), row.id);
+        }
+    }
+    out.push_str("</ul>");
+    if rows.len() > 1 {
+        out.push_str(r#"<form method="post" action="/play/end-sessions"><input type="hidden" name="others" value="1"><button>End all other sessions</button></form>"#);
+    }
+    out.push_str("<p>A session ends after 24 hours without use and after 30 days at the latest. Restarting the game ends all of them.</p></section>");
+    page::finish(&mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_door_has_one_form_and_never_repeats_what_was_secret() {
+        for kind in Door::ALL {
+            let html = door(kind, "A <b> & c", true, "Alder");
+            assert_eq!(html.matches("<form ").count(), 1);
+            assert!(html.contains(&format!(r#"method="post" action="{}""#, kind.path())));
+            for absent in ["<nav", "/characters", "/play/"] { assert!(!html.contains(absent)); }
+            assert!(html.contains(r#"role="alert">A &lt;b&gt; &amp; c<"#) && html.contains(r#"value="Alder""#));
+            for field in ["password", "confirm", "code"] {
+                let at = format!(r#"name="{}""#, field);
+                if let Some((_, rest)) = html.split_once(at.as_str()) {
+                    assert!(!rest.split('>').next().unwrap().contains("value="), "{:?} {}", kind, field);
+                }
+            }
+            // Only a valid name comes back, so nothing typed can become markup.
+            let odd = door(kind, "", false, r#""><script>"#);
+            assert!(odd.contains(r#"value="""#) && !odd.contains("script") && !odd.contains("role="));
+            assert!(door(kind, "Done", false, "").contains(r#"<p role="status">Done</p>"#));
+        }
+    }
+
+    #[test]
+    fn the_account_page_offers_to_end_only_other_sessions() {
+        let row = |id, issued, used| Row { id, issued, used };
+        let alone = account("Alder", &[row(7, 0, 60_000)], 60_000, "", false);
+        assert!(alone.contains("This browser") && !alone.contains("end-session"));
+        let html = account("Alder", &[row(7, 0, 7_200_000), row(9, 3_600_000, 7_140_000)], 7_200_000, "Ended", false);
+        assert_eq!(html.matches("name=\"session\"").count(), 1);
+        assert!(html.contains(r#"name="session" value="9""#) && !html.contains(r#"value="7""#));
+        assert!(html.contains("Signed in 2h ago") && html.contains("Signed in 1h ago. Last used 1m ago."));
+        assert!(html.contains("End all other sessions") && html.contains(r#"<p role="status">Ended</p>"#));
+    }
+}

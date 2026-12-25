@@ -1,0 +1,149 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use casino::{Bet, Past};
+use standings::Score;
+use std::io::{self, BufWriter, Write};
+
+const INVALID: &str = "INVALID_FORM";
+
+fn narrow(value: u64) -> Result<u32, &'static str> {
+    u32::try_from(value).map_err(|_| INVALID)
+}
+
+fn bets(fields: &[u64]) -> Result<Vec<Bet>, &'static str> {
+    if fields.len() % 2 != 0 { return Err(INVALID); }
+    fields.chunks_exact(2).map(|b| Ok((narrow(b[0])?, narrow(b[1])?))).collect()
+}
+
+fn past(fields: &[u64]) -> Result<Vec<Past>, &'static str> {
+    if fields.len() % 4 != 0 { return Err(INVALID); }
+    fields.chunks_exact(4)
+        .map(|p| Ok((narrow(p[0])?, narrow(p[1])?, narrow(p[2])?, narrow(p[3])?))).collect()
+}
+
+/// What one event unlocks for somebody with these totals, asked as the game asks.
+fn goals(event: u32, payout: u32, totals: [u64; 4], owned: &[u64]) -> Result<Vec<u32>, &'static str> {
+    let mut book = badges::EMPTY;
+    for &id in owned { *book.at.get_mut(id as usize).ok_or(INVALID)? = 1; }
+    let mut values = [0u64; badges::METRICS];
+    for (i, &total) in totals.iter().enumerate() { values[24 + i] = total; }
+    let mut mask = 0u64;
+    for metric in 0..badges::METRICS as u32 {
+        if casino::checks(event, payout, metric) { mask |= 1u64 << metric; }
+    }
+    Ok(badges::check(&mut book, &values, mask, 1))
+}
+
+/// The ranking by profit (0) or by stakes (1), with the sign in front of each score.
+fn board(metric: u64, actor: u32, around: bool, players: &[u64]) -> Result<Vec<u64>, &'static str> {
+    if metric > 1 || players.len() % 5 != 0 { return Err(INVALID); }
+    let mut scores: Vec<Score> = Vec::new();
+    for p in players.chunks_exact(5) {
+        let own = casino::standing(narrow(p[0])?, narrow(p[1])?, p[2], p[3], p[4]);
+        let (profit, staked) = own.unwrap_or((0, 0));
+        scores.push(Score { id: scores.len() as u32 + 1, score: if metric == 0 { profit } else { staked },
+            friend: false, blocked: false, recorded: own.is_some() });
+    }
+    let board = standings::rank(scores.len() as u32, actor, false, around, &scores)?;
+    let mut out = vec![board.count as u64];
+    let mut show = |score: u64, out: &mut Vec<u64>| {
+        let (loss, size) = if metric == 0 { casino::signed(score) } else { (false, score) };
+        out.push(loss as u64);
+        out.push(size);
+    };
+    match board.mine {
+        Some(me) => { out.push(me.rank as u64); show(me.score, &mut out); }
+        None => { for _ in 0..3 { out.push(0); } }
+    }
+    for row in &board.rows {
+        out.push(row.rank as u64);
+        out.push(row.id as u64);
+        show(row.score, &mut out);
+    }
+    Ok(out)
+}
+
+fn command(line: &str) -> Result<Vec<u64>, &'static str> {
+    let mut parts = line.split('\t');
+    let verb = parts.next().ok_or(INVALID)?;
+    let mut fields: Vec<u64> = Vec::new();
+    for part in parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) { return Err(INVALID); }
+        fields.push(part.parse().map_err(|_| INVALID)?);
+    }
+    Ok(match (verb, fields.as_slice()) {
+        ("SPOT", &[id]) => {
+            let (kind, a, b, c, d) = casino::spot(narrow(id)?);
+            [kind, a, b, c, d].map(u64::from).to_vec()
+        }
+        ("EXCHANGE", &[turns, gold, peak, amount]) => {
+            let e = casino::exchange(turns, narrow(gold)?, narrow(peak)?, narrow(amount)?);
+            [e.reason, e.gold, e.peak].map(u64::from).to_vec()
+        }
+        ("PHASE", &[started, now]) => {
+            let elapsed = casino::elapsed(started, now).ok_or("CLOCK")?;
+            [elapsed, casino::phase(elapsed)].map(u64::from).to_vec()
+        }
+        ("ADMIT", &[number, elapsed, held, count, gold, place, amount]) => {
+            let a = casino::admit(narrow(number)?, narrow(elapsed)?, narrow(held)?, narrow(count)?,
+                narrow(gold)?, (narrow(place)?, narrow(amount)?));
+            [a.reason, a.gold, a.round, a.fresh as u32].map(u64::from).to_vec()
+        }
+        ("REVEAL", &[elapsed, word]) => {
+            casino::reveal(narrow(elapsed)?, narrow(word)?).into_iter().map(u64::from).collect()
+        }
+        ("PAYS", &[place, amount, n]) => {
+            vec![casino::pays((narrow(place)?, narrow(amount)?), narrow(n)?) as u64]
+        }
+        ("SETTLE", [elapsed, word, gold, peak, rest @ ..]) => {
+            let s = casino::settle(narrow(*elapsed)?, narrow(*word)?, narrow(*gold)?, narrow(*peak)?,
+                &bets(rest)?);
+            [s.state, s.number, s.payout, s.gold, s.peak].map(u64::from).to_vec()
+        }
+        ("REMEMBER", [n, rest @ ..]) => {
+            let results = rest.iter().map(|&r| narrow(r)).collect::<Result<Vec<_>, _>>()?;
+            casino::remember(narrow(*n)?, &results).into_iter().map(u64::from).collect()
+        }
+        ("ARCHIVE", [round, n, count, rest @ ..]) if rest.len() as u64 / 2 >= *count => {
+            let (new, old) = rest.split_at(2 * *count as usize);
+            casino::archive(narrow(*round)?, narrow(*n)?, &bets(new)?, &past(old)?).into_iter()
+                .flat_map(|(r, n, place, gold)| [r, n, place, gold].map(u64::from)).collect()
+        }
+        ("TOTALS", rest) => {
+            let (returned, staked) = casino::totals(&past(rest)?);
+            vec![returned, staked]
+        }
+        ("HEAT", rest) => {
+            let results = rest.iter().map(|&r| narrow(r)).collect::<Result<Vec<_>, _>>()?;
+            let mut counts = [0u32; 37];
+            for (n, count) in counts.iter_mut().enumerate() { *count = casino::tally(n as u32, &results); }
+            (0..37).flat_map(|n| {
+                let count = counts[n as usize];
+                [count, casino::rank(false, n, &counts), casino::rank(true, n, &counts), casino::bar(count)]
+                    .map(u64::from)
+            }).collect()
+        }
+        ("GOALS", [event, payout, peak, placed, wagered, exchanged, owned @ ..]) => {
+            goals(narrow(*event)?, narrow(*payout)?, [*peak, *placed, *wagered, *exchanged], owned)?
+                .into_iter().map(u64::from).collect()
+        }
+        ("BOARD", [metric, actor, around, players @ ..]) => board(*metric, narrow(*actor)?, *around != 0, players)?,
+        _ => return Err(INVALID),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(fields) => {
+                out.write_all(b"OK")?;
+                for field in fields { write!(out, "\t{}", field)?; }
+                out.write_all(b"\n")?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

@@ -174,7 +174,7 @@ def forge(page, plan, mode):
              "Advance to <b>Uncommon</b>", f'<p class="wear-alert">{risk}</p>',
              f"Target · <b>{TARGET}</b><br>Permanent sacrifice · <b>{OTHER}</b>",
              risk + " The sacrifice is always consumed. This cannot be undone.",
-             f"<button>Confirm upgrade · 100 turns<br>Target #{HELM} · Sacrifice #{BUCKLER}</button>")
+             f"<button>Start upgrade · 100 turns<br>Target #{HELM} · Sacrifice #{BUCKLER}</button>")
         offer(page, base + UP, plan.upgrade)
         check("hidden sacrifice", page.forms[0][1][-1].get("type"), "hidden")
 
