@@ -18,6 +18,14 @@ The wiki of the original game is wrong in several places. If you know it, look a
 
 A page never shows anything about you or your party. The same address gives the same page to everybody, with or without a character.
 
+## Descriptions in the game
+
+Open **Description** on a card to read what an item looks like. You find it on the equipment and inventory pages.
+
+A creature tells you more with each victory. Below the creature on the Hunt page you read what it looks like after the first victory, how it behaves after 10 and its story after 25.
+
+Open **Zone Lore** below a place on the world map to read what you see when you arrive. Its second paragraph describes a mood of the place, which changes while you play.
+
 ## Reproduce the comparison
 
 For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).

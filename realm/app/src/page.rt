@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, lore, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_page, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -310,7 +310,9 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
             out.push_str(atlas::name(other));
             first = false;
         }
-        out.push_str("</p></article>");
+        out.push_str("</p>");
+        lore::place(out, g, atlas::name(id));
+        out.push_str("</article>");
     }
     out.push_str("</section></section>");
 }
@@ -895,6 +897,7 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
     gear_details(out, g, piece, p);
+    lore::item(out, g, p.name);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
             out.push_str(r#"<p><a href="/rest">Recover at camp</a> to change equipment.</p>"#);
@@ -932,6 +935,7 @@ fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) ->
                 let _ = write!(out, "<p>Pristine × {} · One copy per action.</p><p>Requires {} {}<br>Durability <b>{}.00 / {}</b></p>",
                     amount(count as u64), requirement(kind), p.required, p.durability, p.durability);
                 template_stats(out, p, false);
+                lore::item(out, g, p.name);
                 if g.version != u32::MAX {
                     if g.hero.recovery == 0 {
                         equip_option(out, g, p, key, worn[(wardrobe::slot(kind) - 1) as usize]);
@@ -1281,7 +1285,9 @@ fn inventory(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, used: 
                 if sale > 0 { let _ = write!(out, " · {} gold each", sale); }
                 let _ = write!(out, r#" · <a href="/equipment#gear-{}">Manage equipment</a> · <a href="/storage#backpack">Manage in storage</a>"#, key);
             }
-            out.push_str("</p></div>");
+            out.push_str("</p>");
+            if cargo_goods::rarity(key).is_none() { lore::item(out, g, &cargo_goods::label(key)); }
+            out.push_str("</div>");
             sell_form(out, g, key, count, price, &label, "/play/sell-world");
             out.push_str("</div>");
         }
@@ -1335,6 +1341,7 @@ fn stacks(out: &mut String, g: &Game, v: &View, stock: &[u32], kind: Stock) {
         } else if crafted && index == 3 {
             out.push_str("<p>Combat only</p>");
         }
+        lore::item(out, g, name);
         out.push_str("</div>");
         sell_form(out, g, index, count, price, name, path);
         out.push_str("</div>");
@@ -1956,6 +1963,7 @@ fn sightings(out: &mut String, g: &Game, mob: u32) {
                     entry.injury.hp, entry.injury.maximum);
             }
             out.push_str("</details>");
+            if let Some(m) = roster::mob(mob) { lore::creature(out, g, m.name, total); }
             return;
         }
     }

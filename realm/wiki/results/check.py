@@ -18,15 +18,15 @@ from realm.worldevents.results.check import SOURCES as PRIOR
 
 PROBES = ("wiki_replay",)
 # The footer of every page leads to the wiki, so the earlier path is recorded again.
-GAMES = ("arrival_compare", "wiki_read")
+GAMES = ("arrival_compare", "wiki_read", "lore_read")
 CONTRACT = "6a8ac3c53f9d671660c87ae11aef7290aff8a89c"
 ADDED = (
     *(f"realm/wiki/{path}" for path in LIBRARY if path != "specs/Lib.antt"),
     *(f"realm/wiki/src/{name}.rt" for name in ("combat", "goods", "growth", "missing", "paper", "war", "wild")),
     *(f"realm/wiki/probe/{path}" for path in ("BUILD.bazel", "src/main.rt")),
-    "realm/app/src/wiki_page.rt",
+    *(f"realm/app/src/{name}.rt" for name in ("lore", "wiki_page")),
     *(f"realm/checks/wiki-{name}.mjs" for name in ("original", "pages", "reference", "goods", "travels", "battles")),
-    *(f"realm/checks/{name}" for name in ("wiki_replay.mjs", "wiki_read.py")),
+    *(f"realm/checks/{name}" for name in ("wiki_replay.mjs", "wiki_read.py", "lore_compare.mjs", "lore_read.py")),
 )
 SOURCES = (*PRIOR, *ADDED)
 PINNED = "https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/"
@@ -47,6 +47,7 @@ EXPECTED = {
     "wiki_replay": "9369deabcf2c4c7a6fcb46066aed124e265f9a8ab61e43e907620a2aaec8f0f3",
     "arrival_compare": "fdc37be70ea42c0abf42347e1d1eee60023354fcda07a21ad5a5fd3c76d1a058",
     "wiki_read": "59636af6bb1328a8d06c69a1f50b58c25509b7e9977efe728262dca37eeb495f",
+    "lore_read": "",
 }
 
 
@@ -60,7 +61,7 @@ def evidence(name, data):
 
 
 def coverage_table():
-    pages, arrival, opened = (read(name, HERE) for name in (*PROBES, *GAMES))
+    pages, arrival, opened, told = (read(name, HERE) for name in (*PROBES, *GAMES))
     total = pages["total"]
     return [
         "| Recorded check | Coverage |",
@@ -70,6 +71,8 @@ def coverage_table():
         f"| [Changed numbers](wiki_replay.json) | {pages['changed_numbers_noticed']:,} pages with one number changed, all refused |",
         f"| [Reading in both kinds of games](wiki_read.json) | {opened['pages']} pages, alone and in a party, with a session and "
         f"without, and {opened['wrongAddresses']} wrong addresses |",
+        f"| [Descriptions](lore_read.json) | {told['compared']['lines']} texts compared with the original, {told['items']} items, "
+        f"{told['creatures']} creatures and {told['places']} places opened, and {told['damagedFiles']} damaged files |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "
         f"and {arrival['snapshots']} saved snapshots |",
     ]

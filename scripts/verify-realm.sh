@@ -264,7 +264,7 @@ check_campaign worldevents event_restart
 check_probe pvp pvp_replay
 check_campaign pvp pvp_restart
 check_probe wiki wiki_replay
-# Every page has a link to the wiki now, so the wiki records the earlier path again.
-check_campaign wiki arrival_compare wiki_read
+# Every page has a link to the wiki now, and cards have descriptions, so the wiki records the earlier path again.
+check_campaign wiki arrival_compare wiki_read lore_read
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

@@ -37,7 +37,7 @@ class Wiki(unittest.TestCase):
     def setUpClass(cls):
         for target in ("subprocess.Popen", "socket.socket"):
             cls.enterClassContext(patch(target, side_effect=AssertionError("offline reader")))
-        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "baa"))
+        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "baaa"))
         cls.build = dict(binary_sha256="a"*64, probe_sha256="b"*64,
                          contract_commit=check.CONTRACT,
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
@@ -53,12 +53,13 @@ class Wiki(unittest.TestCase):
     def test_manifest(self):
         check.verify_build(self.build, verify_sources=True)
         sources = self.build["source_sha256"]
-        self.assertEqual((len(check.ADDED), len(sources)), (23, len(check.PRIOR) + 23))
+        self.assertEqual((len(check.ADDED), len(sources)), (26, len(check.PRIOR) + 26))
         ours = {path.relative_to(check.REALM.parent).as_posix() for path in (check.REALM / "wiki").rglob("*")
                 if path.suffix in (".rt", ".antt", ".bazel")}
         self.assertLess(ours, set(check.ADDED))
         for path in (*check.ADDED, "realm/app/src/main.rt", "realm/app/src/page.rt", "realm/app/src/party.rt",
-                     "realm/style.css", "realm/land/src/lib.rt", "realm/smith/src/lib.rt", "realm/tactics/src/lib.rt"):
+                     "realm/assets.py", "realm/style.css", "realm/land/src/lib.rt", "realm/smith/src/lib.rt",
+                     "realm/tactics/src/lib.rt"):
             with self.subTest(path=path), patch.dict(sources), self.assertRaisesRegex(ValueError, "inputs"):
                 sources["other.rt"] = sources.pop(path)
                 check.verify_build(self.build)
@@ -116,7 +117,15 @@ class Wiki(unittest.TestCase):
         # A number can stand in a cell or a line of its own and in a heading of a table.
         self.assertGreaterEqual(compared["changed_numbers_noticed"], compared["total"]["numbers"])
         self.assertEqual(len({page["sha256"] for page in pages.values()}), 35)
-        # The link and the sentence change what the pages of the earlier path say and nothing that they do.
+        # The program reads the file that was compared. Only two shields have no text, and no text is left over.
+        told = read("lore_read", check.HERE)
+        compared = told["compared"]
+        self.assertIn(compared["sha256"], (check.REALM / "assets.py").read_text(encoding="utf-8"))
+        self.assertIn(compared["revision"], check.PINNED)
+        self.assertEqual((compared["without"], compared["unused"]), (["Wayfarer Aegis", "Spiritbound Aegis"], []))
+        self.assertEqual([told[kind] for kind in ("creatures", "places")],
+                         [compared[kind]["described"] for kind in ("creatures", "places")])
+        # The additions change what the pages of the earlier path say and nothing that they do.
         now, before = (read("arrival_compare", check.REALM / area / "results") for area in ("wiki", "worldevents"))
         self.assertEqual([key for key in before if now[key] != before[key]], ["replay_sha256"])
         self.assertEqual(now.keys(), before.keys())

@@ -942,6 +942,10 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .heat li {display:flex; align-items:center; gap:10px; padding:3px 0}
 .casino-page progress {flex:1; min-width:0; height:8px; accent-color:var(--accent)}
 
+/* Descriptions of items, creatures and places. */
+.lore summary {width:fit-content; padding:6px 0; cursor:pointer; color:var(--accent); font-size:.9rem}
+.lore p {font-style:italic}
+
 /* The rule wiki. Wide tables scroll inside their own frame. */
 .wiki {display:grid; gap:18px; margin-top:12px}
 .wiki nav {display:block}
