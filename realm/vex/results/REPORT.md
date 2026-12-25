@@ -22,7 +22,7 @@ Boss gear that a player crafts is not soulbound in the original, only the recipe
 
 ## More health than the game allowed
 
-Two shields and two stones add to what equipment can give. The original equipment service puts the largest sum of health at **137**, against 115 before. A character with 160 Vitality can then have 1,037 HP. Six native libraries allowed only 128. We raised that limit in the [hunts](../../arena/src/lib.rt), [zones](../../frontier/src/lib.rt), [equipment](../../outfit/src/lib.rt), [recovery](../../rest/src/lib.rt), [fighting styles](../../styles/src/lib.rt) and [boss rounds](../../bossfight/src/lib.rt), and repeated their older comparisons. No other stat passes a limit.
+The stronger shield, together with a stone in the staff and one in the robes, raises the largest sum of health that equipment can give. The original equipment service puts it at **137**, against 115 before. A character with 160 Vitality can then have 1,037 HP. Six native libraries allowed only 128. We raised that limit for [equipment](../../outfit/src/lib.rt), [fighting styles](../../styles/src/lib.rt), [recovery](../../rest/src/lib.rt), [hunts](../../frontier/src/lib.rt), [rooms](../../arena/src/lib.rt) and [boss rounds](../../bossfight/src/lib.rt). Fifteen older comparisons with these libraries gave the same recorded results again. No other stat passes a limit.
 
 Each sum is the best for its own stat, so no single set of equipment reaches all of them.
 
