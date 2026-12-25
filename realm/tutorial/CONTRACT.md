@@ -85,9 +85,28 @@ Loot that waits for a choice hides the hints in the original. The hint about loo
 
 Offer every hint whose page exists natively, with the original's text. A sentence about something the native page does not have is left out or names the native way. The casino's hint appears in a town, where the original shows its table. The World Events page always shows the text of its hint, so it needs none. Areas that arrive later, such as guilds, add theirs to the end of the same list.
 
+## Progress, rates and costs
+
+The Skills page shows the sum of all skill levels. For every skill it shows the [experience of the next level](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/SkillCard.tsx) and the current XP rate. The bar shows the total experience as a share of that threshold, as in the original. The rate is the [efficiency](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/game-engine/src/skills/xpCalculator.ts#L62) of the skill's rolling window, rounded to whole percent. A window that is over counts as empty. A skill at level 100 shows no next level. The original shows a threshold there that nobody can reach.
+
+The page of a combat template compares [the cost of one pass through all steps](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Templates.tsx#L337-L360) with what comes back in as many rounds. A step with a condition counts with its more expensive action, for stamina and mana separately. A resource is sustainable when a pass costs no more than what comes back. Otherwise the page divides the current pool by the shortfall and rounds up. The original calls this number rounds, but it counts passes. The native page keeps the number and says passes. The original changes the preview while the player edits. The native page shows it for the saved steps.
+
+## Waiting rewards, news and an app
+
+The links to the achievements and to the quest board show how many rewards wait, like the original's [menu](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/page.tsx#L428-L439). An unlocked achievement counts while its reward is unclaimed. A title alone is no reward. A quest counts while it is completed and not claimed. The daily bonus never counts. The original also puts a dot on its Home tab. The native links stand on every page of the character, so it needs none.
+
+"What's New" lists what changed in the native game, newest first. The [original's list](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/changelog.ts) tells the history of the original, so its entries are not repeated. Its behaviour stays:
+
+* The newest entry appears once for each browser until the player presses "Got it". The native game shows it on the page of the current location. The mark is kept next to those of the hints.
+* It waits while the guide is active or loot waits for a choice. It hides the hint on its page meanwhile.
+* A new player never sees old news. The original marks them as seen at step 0. Here the first answer to the guide does that, because reading a page never sets a mark.
+* The full list can be opened at any time from the page of the current location. The original's menu has a dot while news are unread. The native entry stays on the page instead.
+
+A manifest lets a browser install the game as an app. It has the [original's](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/public/manifest.json) name, description, colours, start page and its two large icons. The smaller icons are left out.
+
 ## What stays out
 
-Usage analytics, the changelog window, animated dialogs and automatic page changes. Guild tax on explored turns belongs to the guild area. The original takes it from the character without shortening the guided exploration.
+Usage analytics, animated dialogs, automatic page changes and the page that the original shows without a connection, which needs a script. Guild tax on explored turns belongs to the guild area. The original takes it from the character without shortening the guided exploration.
 
 ## Evidence required
 
@@ -95,5 +114,6 @@ Usage analytics, the changelog window, animated dialogs and automatic page chang
 * Run the original exploration service at step 6 and compare cost, events, enemy, draws, refund and progress with the native result for wins, flights and knockouts, in Forest Edge and in a region without a Field Mouse.
 * Prove the step rules, the guided cost and refund and the validity of the new record. Deliberate faults must be refused for the stated reason.
 * Play the whole guide over loopback HTTP as a solo character and as a party member, with a restart after each step, a skip, refusals, a stale form, a repeated form and an interrupted save.
+* Compare thresholds, rates and the cost of a pass with the original's own functions, also at their limits. Check the counts, the news and the manifest over HTTP.
 * Open campaigns of earlier releases at every old step. Their bytes stay the same until the player confirms step 6, and exploring stays ordinary.
 * The recorded results of existing drivers do not change. The one exception is the comparison of the [first day](../arrival/CONTRACT.md). It stores hashes of whole pages, and those of a new character now show the guide. Record it again and check that only page hashes differ.
