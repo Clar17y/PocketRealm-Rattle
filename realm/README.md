@@ -62,7 +62,7 @@ Enable [achievement tracking](badges/README.md) from character creation or start
 
 [Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md). [Spend tokens](tokens/README.md) on a talent reset or Forge scrolls. Check [when each charge is used](tokens/results/REPORT.md).
 
-[Start world events](worldevents/README.md) and look at them before you spend turns. For a few hours they change enemies, encounters or gathering in one zone or everywhere, also while the game is closed. [Drop events do nothing](worldevents/results/REPORT.md), as in the original.
+[World events](worldevents/README.md) change enemies, encounters or gathering in one zone or everywhere for a few hours, also while the game is closed. Look at them before you spend turns. [Drop events do nothing](worldevents/results/REPORT.md), as in the original.
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 

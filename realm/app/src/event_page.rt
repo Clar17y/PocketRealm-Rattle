@@ -93,10 +93,11 @@ pub fn render(out: &mut String, g: &Game, now: u64) {
     let Some(w) = &g.events.world else {
         if g.origin.is_none() {
             out.push_str(r#"<p>Only a named character can live in a land with events. <a href="/characters">Choose a character</a>.</p>"#);
+        } else if g.events.shared() {
+            out.push_str("<p>Your party's land is still quiet. World events begin on their own when the game has been running for five minutes.</p>");
         } else if g.version < u32::MAX {
-            let _ = write!(out, r#"<p>{} Once started, they come and go on their own, also while nobody plays. This costs no turns and cannot be undone.</p>
-<form method="post" action="/play/events-start"><input type="hidden" name="rev" value="{}"><button>Start world events</button></form>"#,
-                if g.events.shared() { "Your party's land is still quiet." } else { "Your land is still quiet." }, g.version);
+            let _ = write!(out, r#"<p>Your land is still quiet. Once started, they come and go on their own, also while nobody plays. This costs no turns and cannot be undone.</p>
+<form method="post" action="/play/events-start"><input type="hidden" name="rev" value="{}"><button>Start world events</button></form>"#, g.version);
         }
         out.push_str("</div></section>");
         return;
@@ -154,6 +155,11 @@ mod tests {
         let html = page(&g, NOW);
         assert!(html.contains(r#"action="/play/events-start""#) && html.contains(r#"name="rev" value="1""#));
         assert!(html.contains("Your land is still quiet.") && !html.contains("Tip:"));
+        // A party has nothing to press.
+        let mut member = g.clone();
+        member.events.join(None, 0);
+        let html = page(&member, NOW);
+        assert!(html.contains("Your party's land is still quiet.") && !html.contains("<form"));
         let html = page(&land(&[]), NOW);
         assert!(html.contains("No active world events right now. Explore to discover them!") && !html.contains("<form"));
     }

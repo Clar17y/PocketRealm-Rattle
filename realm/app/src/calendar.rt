@@ -20,11 +20,19 @@ pub struct Decision {
     pub before: Vec<u8>,
 }
 
+/// How long a game runs before the events of its party begin. A short look
+/// into an older campaign leaves its files as they were.
+const QUIET: u64 = 300_000;
+
 pub struct Calendar {
-    /// None until a member starts the events.
+    /// The land at this moment. None until its events have begun.
     pub land: Option<World>,
-    // What a restart reads. It lags behind only by checks that drew nothing.
+    // The record on disk, and its bytes. It lags behind only by checks that
+    // drew nothing.
+    saved: Option<World>,
     raw: Option<Vec<u8>>,
+    // When this process started.
+    since: u64,
 }
 
 fn encode(group: &Circle, w: &World, d: Option<&Decision>) -> Vec<u8> {
@@ -103,7 +111,7 @@ impl Calendar {
             Some(bytes) => decode(group, bytes, now).map(|(w, d)| (Some(w), d))?,
             None => (None, None),
         };
-        Ok((Self { land, raw }, decision))
+        Ok((Self { land, saved:land, raw, since:now }, decision))
     }
 
     pub fn raw(&self) -> Option<Vec<u8>> { self.raw.clone() }
@@ -124,21 +132,22 @@ impl Calendar {
     pub fn keep(&mut self, files: &Files, bosses: &Ledger, w: World) -> Outcome<()> {
         self.publish(files, bosses, encode(files.group, &w, None))?;
         self.land = Some(w);
+        self.saved = self.land;
         Ok(())
     }
 
-    /// The land after its first check. Any member can start the events, but
-    /// only once.
-    pub fn opening(&self, group: &Circle, facts: Facts, now: u64) -> Outcome<World> {
-        if self.land.is_some() { return Err("EVENTS_ALREADY_STARTED"); }
-        Ok(worldevents::open(event_log::seed(&group.members.join(" ")), facts, now))
+    /// The land after its first check, as soon as that is due.
+    pub fn opening(&self, group: &Circle, facts: Facts, now: u64) -> Option<World> {
+        if self.saved.is_some() || now.saturating_sub(self.since) < QUIET { return None; }
+        Some(worldevents::open(event_log::seed(&group.members.join(" ")), facts, now))
     }
 
     /// Run the checks up to this moment and return the land if it has to be
-    /// written. A check without a draw says the same again after a restart,
-    /// whatever happened since.
+    /// written. A check without a draw says the same again whatever happened
+    /// since. So this always begins with the saved record, and a clock that was
+    /// set back gives the same as a restart.
     pub fn advance(&mut self, facts: Facts, now: u64) -> Option<World> {
-        let w = self.land.filter(|w| w.checked <= now)?;
+        let w = self.saved.filter(|w| w.checked <= now)?;
         let next = worldevents::settle(w, facts, now);
         if next.seed != w.seed { return Some(next); }
         self.land = Some(next);
@@ -311,10 +320,12 @@ pub mod tests {
         let mut camp = camp("quiet", &group, &members, &bytes);
         let facts = Facts { zones:worldevents::bit(2), boss:0, seen:0 };
         let (mut calendar, _) = start(&mut camp, at).unwrap();
-        for minute in 1..=30 {
+        // The clock may also be set back, but not to before the saved check.
+        for minute in (0..=30).chain([7, 0, 30]) {
             assert!(calendar.advance(facts, at + minute * MINUTE).is_none());
             assert_eq!(calendar.land.unwrap().checked, at + minute * MINUTE);
         }
+        assert!(calendar.advance(facts, at - 1).is_none() && calendar.land.unwrap().checked >= at);
         assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), Some(bytes));
         let next = calendar.advance(facts, at + 31 * MINUTE).unwrap();
         assert!(next.seed != w.seed);
@@ -325,22 +336,36 @@ pub mod tests {
         assert_eq!(start(&mut camp, at + 31 * MINUTE).unwrap().0.land, Some(next));
         // Two processes never write the same record.
         assert!(calendar.keep(&camp.files(), &ledger, next).is_err() && calendar.intact(&camp.store).is_err());
-        assert!(matches!(again.opening(&group, facts, at + 31 * MINUTE), Err("EVENTS_ALREADY_STARTED")));
         camp.close();
     }
 
     #[test]
-    fn a_boss_search_respects_the_places_of_a_zone() {
+    fn events_begin_once_after_five_minutes() {
         let (group, _, at) = hunters();
-        let mut calendar = Calendar { land:None, raw:None };
+        let mut calendar = Calendar { land:None, saved:None, raw:None, since:at };
+        let facts = Facts { zones:0, boss:0, seen:0 };
+        for (now, begins) in [(at - 60 * MINUTE, false), (at, false), (at + QUIET - 1, false), (at + QUIET, true)] {
+            assert_eq!(calendar.opening(&group, facts, now).is_some(), begins);
+            assert!(calendar.advance(facts, now).is_none() && calendar.land.is_none());
+        }
+        let first = calendar.opening(&group, facts, at + QUIET).unwrap();
+        assert_eq!((first.checked, first.events[0].start, first.events[1]), (at + QUIET, at + QUIET, NONE));
+        // Right after a boss the land is ready and stays quiet.
+        let later = calendar.opening(&group, Facts { boss:2, seen:at, ..facts }, at + QUIET).unwrap();
+        assert_eq!((later.checked, later.events), (at + QUIET, [NONE; 4]));
+        calendar.saved = Some(first);
+        assert!(calendar.opening(&group, facts, at + 2 * QUIET).is_none());
+    }
+
+    #[test]
+    fn a_boss_search_respects_the_places_of_a_zone() {
+        let at = hunters().2;
+        let mut calendar = Calendar { land:None, saved:None, raw:None, since:at };
         assert!(calendar.hosts(2, at));
         calendar.land = Some(land(&[(6, 0)], 2, at));
         assert!(!calendar.hosts(2, at) && calendar.hosts(4, at));
         // An event that is over gives its place back even between two checks.
         assert!(calendar.hosts(2, at + 5 * 60 * MINUTE));
-        let facts = Facts { zones:0, boss:0, seen:0 };
-        calendar.land = None;
-        assert_eq!(calendar.opening(&group, facts, at).unwrap(), calendar.opening(&group, facts, at).unwrap());
     }
 
     // A boss that a journey meets is replayed in the land of that journey.

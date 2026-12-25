@@ -5,7 +5,7 @@
 For a few hours an event makes one zone, or every zone, easier, harder or richer. Events come on their own, also while the game is closed. You can also find one while exploring.
 
 1. Open **World Events** from the Location page of a named character.
-2. Choose **Start world events**. This costs no turns and cannot be undone. The first event usually starts at once. In a party one member starts them for everyone.
+2. If you play alone, choose **Start world events**. This costs no turns and cannot be undone. The first event starts at once. In a private party nobody has to do this. The events begin on their own when the game has been running for five minutes.
 3. Look at the page before you spend turns. It shows events everywhere, events in your zone and events in other zones, each with what it changes and how long it still lasts.
 
 Up to four events run at the same time, at most one of them everywhere and at most two in one zone. An event in one zone lasts six hours, one that is everywhere four. More than half an hour passes between two events that come on their own.
@@ -26,11 +26,11 @@ The events at the moment of your action count for the whole action. A wounded en
 
 ## Finding an event
 
-A journey can trigger one of ten events in its zone. It needs a free place there. If there is none, the journey says nothing about it. The event starts when you return and does not change the journey that found it. Before you start world events, a journey only notes what it saw.
+A journey can trigger one of ten events in its zone. It needs a free place there. If there is none, the journey says nothing about it. The event starts when you return and does not change the journey that found it. Before world events begin, a journey only notes what it saw.
 
 ## Backups
 
-Alone, the events are part of the character's own save. In a party they are in `events.save` next to `realm.save`. Back up the whole folder of a stopped party and never remove one file to get past a refusal at startup. If the game stopped during a journey that found an event, start the same version once more before you update, so it can finish the journey. Older versions of the game cannot open a character whom an event has touched. If you set the computer's clock back, the game refuses to open the character or the party until that time has passed again.
+Alone, the events are part of the character's own save. In a party they are in `events.save` next to `realm.save`. Back up the whole folder of a stopped party and never remove one file to get past a refusal at startup. If the game stopped during a journey that found an event, start the same version once more before you update, so it can finish the journey. Older versions of the game cannot open a character whom an event has touched. If you set the computer's clock back to before the last change, the game refuses to open the character or the party until that time has passed again.
 
 ## Reproduce the comparison
 

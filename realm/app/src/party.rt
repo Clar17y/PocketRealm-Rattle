@@ -1,6 +1,6 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{api, art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
 use crate::calendar::{self, Calendar};
@@ -12,7 +12,7 @@ use crate::state::{Outcome, as_u32, number};
 use localhttp::{receive_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
-use worldevents::Facts;
+use worldevents::{Facts, World};
 
 const DENIED: &str = "SIGN_IN_REQUIRED";
 
@@ -122,6 +122,8 @@ impl Party {
             let changes = self.bosses.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
+        let first = self.calendar.opening(&self.group, self.facts(), now);
+        self.keep(store, first)?;
         self.advance(store, now)
     }
 
@@ -133,7 +135,12 @@ impl Party {
 
     fn advance(&mut self, store: &Store, now: u64) -> Outcome<()> {
         let facts = self.facts();
-        let Some(land) = self.calendar.advance(facts, now) else { return Ok(()) };
+        let land = self.calendar.advance(facts, now);
+        self.keep(store, land)
+    }
+
+    fn keep(&mut self, store: &Store, land: Option<World>) -> Outcome<()> {
+        let Some(land) = land else { return Ok(()) };
         let files = files(store, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
         self.calendar.keep(&files, &self.bosses, land)
     }
@@ -217,17 +224,7 @@ impl Party {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else if let Some(form) = fields {
-            let facts = self.facts();
             let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
-            if path == "/play/events-start" {
-                let (rev, _) = api::form(path, characters::submitted(Some(name), form)?)?;
-                if rev != g.version { return Err("STALE_FORM"); }
-                let land = self.calendar.opening(&self.group, facts, time)?;
-                g.events.join(Some(land), self.bosses.zone());
-                let html = page::render(&g, "/events", time, Some(state::Receipt::EventsStarted))?;
-                self.calendar.keep(&files, &self.bosses, land)?;
-                return Ok(characters::scoped(html, Some(name)));
-            }
             if path == "/play/boss-join" {
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
                 self.refresh(&changes);
@@ -371,7 +368,8 @@ mod tests {
     use crate::circle::member_key;
     use crate::event_log::tests::land;
 
-    const HOUR: u64 = 3_600_000;
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
 
     // A member's form as the page sends it.
     fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
@@ -382,23 +380,34 @@ mod tests {
 
     #[test]
     fn a_party_lives_in_one_land() {
-        let (group, mut members, mut at) = hunters();
+        let (group, mut members, mut start) = hunters();
         let search = Camp::new("search", &group, &members);
-        while Ledger::open(&search.store, &group, at).unwrap().0.due(at).is_some() { at += 60_000; }
+        while Ledger::open(&search.store, &group, start).unwrap().0.due(start).is_some() { start += MINUTE; }
         search.close();
+        let at = start + 5 * MINUTE;
         let quiet = land(&[], 2, at);
         let (_, after, _) = calendar::tests::find("party", &group, &mut members, &quiet, at);
 
-        // Any member starts the events for all, and only their file changes.
+        // The events begin on their own, and only their file changes.
         let camp = Camp::new("land", &group, &members);
-        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
-        assert!(p.member(&camp.store, 1, "/events", None, at, 0).unwrap().contains("land is still quiet"));
-        assert!(send(&mut p, &camp, 2, "/play/events-start", "", at).unwrap().contains("World events started"));
-        assert!(matches!(send(&mut p, &camp, 1, "/play/events-start", "", at), Err("EVENTS_ALREADY_STARTED")));
+        let mut p = Party::new(&camp.store, &camp.dir, &[], start).unwrap();
+        for now in [start, at - 1] {
+            let html = p.member(&camp.store, 1, "/events", None, now, 0).unwrap();
+            assert!(html.contains("land is still quiet") && !html.contains("events-start"));
+            assert!(matches!(send(&mut p, &camp, 2, "/play/events-start", "", now), Err("NOT_FOUND")));
+            assert_eq!(camp.store.read_shared(localsave::Shared::Events).unwrap(), None);
+        }
+        p.jobs(&camp.store, at).unwrap();
+        assert_eq!(p.calendar.land.unwrap().events[0].start, at);
+        assert!(matches!(send(&mut p, &camp, 2, "/play/events-start", "", at), Err("NOT_FOUND")));
         for (i, bytes) in members.iter().enumerate() {
             assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
         }
         assert_eq!(p.calendar.land, Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land);
+        // Checks without a draw do not hold a clock that is set back.
+        p.jobs(&camp.store, at + 20 * MINUTE).unwrap();
+        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, 0).is_ok());
+        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0), Err("CLOCK_RANGE")));
 
         // One member finds an event in an empty land, and the others see it.
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
@@ -422,7 +431,7 @@ mod tests {
         let (group, members, mut at) = hunters();
         let search = Camp::new("lair", &group, &members);
         let zone = loop {
-            at += 60_000;
+            at += MINUTE;
             if let Some(Job::Spawn(_, zone, _)) = Ledger::open(&search.store, &group, at).unwrap().0.due(at) { break zone; }
         };
         search.close();
@@ -434,7 +443,7 @@ mod tests {
             // Two events leave no room in the zone where the boss would appear.
             assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().bosses.zone(), home);
             // A boss that has just appeared holds back the next event.
-            let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * 60_000).unwrap().calendar.land.unwrap();
+            let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * MINUTE).unwrap().calendar.land.unwrap();
             assert_eq!(later.events == w.events, home != 0);
             camp.close();
         }

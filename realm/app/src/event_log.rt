@@ -98,8 +98,9 @@ pub fn settle(g: &mut Game, now: u64) -> Outcome<()> {
 }
 
 pub fn start(g: &mut Game, now: u64) -> Outcome<Receipt> {
+    // The events of a party begin on their own.
+    if g.events.shared() { return Err("NOT_FOUND"); }
     let name = &g.origin.as_ref().ok_or("NOT_FOUND")?.name;
-    if g.events.party.is_some() { return Err("INVALID_STATE"); }
     if g.events.world.is_some() { return Err("EVENTS_ALREADY_STARTED"); }
     g.events.world = Some(worldevents::open(seed(name), facts(g), now));
     Ok(Receipt::EventsStarted)
@@ -267,6 +268,9 @@ pub mod tests {
         assert!(seed("Hazel") != seed("Hazem") && seed("Hazel") != seed("aHzel"));
         let nameless = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
         assert!(matches!(nameless.change(7, Action::EventsStart, NOW), Err("NOT_FOUND")));
+        let mut member = born.clone();
+        member.events.join(None, 0);
+        assert!(matches!(member.change(born.version, Action::EventsStart, NOW), Err("NOT_FOUND")));
     }
 
     #[test]

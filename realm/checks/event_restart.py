@@ -1,18 +1,21 @@
-"""World events in private fixed-clock Linux games, alone and in a party.
+"""World events in private Linux games, alone and in a party.
 
 Run with python3 -B event_restart.py BINARY ASSETS [--game PATH]. The original
-scheduler forecasts every record before a game opens. All campaigns are
-synthetic. Never print responses, sessions or save bytes.
+scheduler forecasts every record. One party waits on the real clock until its
+events begin, which takes five minutes. All other games have a fixed clock.
+All campaigns are synthetic. Never print responses, sessions or save bytes.
 """
 import argparse
+from contextlib import ExitStack, contextmanager
 from html import unescape
+import json
 from pathlib import Path
 import re
 from struct import pack, unpack_from
 import subprocess
 import sys
+from time import monotonic, sleep
 from unittest.mock import patch as replaced
-import json
 
 import arrival_restart as named
 import friend_restart as party
@@ -30,6 +33,8 @@ HERE = Path(__file__).resolve().parent
 MINUTE, HOUR = 60_000, 3_600_000
 LATER = NOW + 5 * HOUR + 90_000
 START, EVENTS = "/play/events-start", "events.save"
+# A party's events begin when its game has been running for so long.
+WAIT = 300_000
 QUIET = [NOW, 7, 0]
 
 
@@ -40,9 +45,9 @@ def seed(name):
     return word
 
 
-def forecast(game, name, zones, until):
+def forecast(game, name, zones, until, at=NOW):
     raw = subprocess.run(["node", HERE / "event-plans.mjs", game], check=True, capture_output=True, timeout=120,
-                         input=canonical(dict(seed=seed(name), zones=zones, at=NOW, until=until)).encode()).stdout
+                         input=canonical(dict(seed=seed(name), zones=zones, at=at, until=until)).encode()).stdout
     return json.loads(raw)
 
 
@@ -56,9 +61,9 @@ def header(record, marks=None, found=(0, 0)):
     return (" ".join(map(str, [*fields, *found])) + " ").encode()
 
 
-def events_file(record, pending=None, names=NAMES):
+def events_file(record, pending=None, names=NAMES, born=NOW):
     checked, word, count, *rows = record
-    raw = pack("<4sBQB", b"PRE1", pending is not None, NOW, len(names))
+    raw = pack("<4sBQB", b"PRE1", pending is not None, born, len(names))
     for name in names:
         raw += bytes([len(name)]) + name.encode()
     raw += pack("<QIB", checked, word, count)
@@ -191,32 +196,50 @@ def influence(app):
             check("paid price", player(target.read_bytes())[1].split()[1:3], [b"4", b"64760"])
 
 
+@contextmanager
+def unattended(app, game):
+    """A party on the real clock. Its events begin without a request, while other games run."""
+    with ExitStack() as stack:
+        save = stack.enter_context(fixture())
+        with replaced.object(party, "NOW", "live"):
+            stack.enter_context(party.server(app, save))
+        begun, file, before = monotonic(), save.with_name(EVENTS), party.snapshot(save)
+        yield
+        while not file.exists():
+            require(monotonic() < begun + WAIT / 1000 + 5, "the events begin")
+            sleep(.1)
+        after = party.snapshot(save)
+        raw = after.pop(file)[2]
+        require(after == before, "only the events are written")
+        born, checked = unpack_from("<Q", before[save][2], 5)[0], unpack_from("<Q", raw, len(events_file(QUIET)) - 13)[0]
+        require(born + WAIT <= checked < born + WAIT + 5000, "after five minutes")
+        first = forecast(game, " ".join(NAMES), [1], checked, checked)["first"]
+        # A boss that came with the start of the game holds the first event back.
+        if save.with_name("encounters.save").exists():
+            first = [checked, seed(" ".join(NAMES)), 0]
+        check("first check", raw, events_file(first, born=born))
+
+
 def together(app, game):
     """Everyone shares the events, and only a draw or a find writes them."""
-    names = " ".join(NAMES)
     until = LATER - 45_000  # The search of this restart finds no boss.
-    plan = forecast(game, names, [1], until)
+    plan = forecast(game, " ".join(NAMES), [1], until)
     members = {f"member-P{i+1:02}.save": party.campaign(name) for i, name in enumerate(NAMES)}
     folder = {"realm.save": circle()} | members
-    with root(folder) as save:
-        with party.server(app, save, ("party",)) as live:
-            a, b = live.login(A), live.login(B)
-            with guard(save):
-                page = a.page(a.request("/events"))
-                require("Your party's land is still quiet." in unescape(page.html), "quiet land")
-                b.page(b.request("/"))
-                expect(a.request(START, a.fields(2)), 409, "STALE_FORM")
-            require("World events started" in b.page(b.request(START, b.fields(1))).html, "receipt")
-            verify(save, folder | {EVENTS: events_file(plan["first"])})
-            with guard(save):
-                expect(b.request(START, b.fields(1)), 400, "EVENTS_ALREADY_STARTED")
-                expect(a.request(START, a.fields(1)), 400, "EVENTS_ALREADY_STARTED")
+    with root(folder) as save, party.server(app, save, ("party",)) as live:
+        a, b = live.login(A), live.login(B)
+        with guard(save):
+            page = a.page(a.request("/events")).html
+            require("Your party's land is still quiet." in unescape(page) and START not in page, "quiet land")
+            expect(b.request(START, b.fields(1)), 404, "NOT_FOUND")
+    with root(folder | {EVENTS: events_file(plan["first"])}) as save:
         with replaced.object(party, "NOW", until), party.server(app, save, ("party",)) as live:
             verify(save, folder | {EVENTS: events_file(plan["last"])})
             with guard(save):
                 for who in (A, B):
                     client = live.login(who)
                     cards(client.page(client.request("/events")).html, plan, (1, "Forest Edge"))
+                    expect(client.request(START, client.fields(1)), 404, "NOT_FOUND")
         with replaced.object(party, "NOW", NOW), guard(save):
             party.refused(app, save, ("party",))
     return finds_together(app, members)
@@ -281,10 +304,12 @@ def finds_together(app, members):
 
 def run(game, binary, assets):
     app = binary.resolve(), assets.resolve()
-    plan = alone(app, game)
-    trips, finds = journeys(app, plan["found"])
-    influence(app)
-    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds) | together(app, game)
+    with unattended(app, game):
+        plan = alone(app, game)
+        trips, finds = journeys(app, plan["found"])
+        influence(app)
+        shared = together(app, game)
+    return dict(cards=len(plan["cards"]), journeys=trips, finds=finds, liveStarts=1) | shared
 
 
 if __name__ == "__main__":
