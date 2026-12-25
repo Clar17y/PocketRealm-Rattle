@@ -34,7 +34,7 @@ The number comes from the original formula. The original draws from JavaScript's
 
 The casino counts toward ten achievements, two daily quests and two rankings, as in the original. We ran the original's requests, payments, statistics, achievements and rankings together and sent the same steps to the native rules. All 2,780 replies agree. In 32 of them the sums are too large for the original's 32 bits, and exact arithmetic supplied the expected ranking. Each goal is checked one below its number, at it and above it, by every way to reach it.
 
-The original looks at the goals for gold only after an exchange or a win. Gold from a sale or a letter does not unlock them until the next exchange or win. We kept that, and the achievement page says so. A bet counts when it is accepted, but the rankings count it only once its round is paid. Somebody without a finished bet is in neither ranking.
+The original looks at the goals for gold only after an exchange or a win. Gold from a sale or a letter does not unlock them until the next exchange or win. We kept that, and the achievement page says so. A bet counts when it is accepted, but the rankings count it only once its round is paid. Somebody without a finished bet is in neither ranking. If the clock is set back inside a finished round and an exchange then unlocks a goal, the reply names that goal but the casino page does not. The goal itself is kept.
 
 In the played games one character exchanges turns on 16 days until a million is reached and claims points and titles. Another finishes the quest Gambler. In a group, a payment unlocks a goal although nobody has asked for a page. The goals for 100,000 to 10,000,000 gold in bets were only checked in the comparison, not played.
 
@@ -59,7 +59,7 @@ The [first comparison](../../checks/casino_replay.mjs) and the [second](../../ch
 
 The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment, both histories, which goals a step checks, and who is ranked with which score. They do not cover request handling, pages or files. All 40 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused in the function that it changes. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 
-Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected.
+Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected. Another agent tried those later. Alone it staked ten million gold in 1,003 rounds on all 129 places, and every balance matched its own count. It unlocked all ten goals and finished both quests. A second game had two players at one table, one of them in a window 390 pixels wide, and both saw the same rankings.
 
 Rounds and saves in the recorded checks are synthetic. The [benchmark](../../checks/casino_bench.py) for groups of 2, 8 and 32 players is ready, but its timings have not been recorded.
 
@@ -69,7 +69,7 @@ Rounds and saves in the recorded checks are synthetic. The [benchmark](../../che
 - The page says when betting closes. The original's countdown "betting open" runs until the wheel stops, which is ten seconds too long.
 - The page reloads when the wheel stops and when the next round can start, not every three seconds. New bets of others appear only then, after your own bet or when you look again.
 - The board also offers the 60 pairs of neighbours, which the original accepts but does not show.
-- A payment waits if it would exceed the gold limit or if a full save has no empty sites to drop. Until then the player cannot bet.
+- A payment waits if it would exceed the gold limit or if a full save has no empty sites or used-up gathering spots to drop. Until then the player cannot bet.
 - Your last fifty bets are part of the save. The original keeps them in the browser tab.
 - Achievements count only after tracking has been switched on, as everywhere in this game.
 - Rankings are worked out when the page is opened and show exact numbers. The original keeps the old rows when no paid bet is left or a sum no longer fits.

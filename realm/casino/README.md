@@ -27,7 +27,7 @@ You can close the page or stop the game after a bet. A finished round is always 
 
 If the browser loses a reply, open the casino again and look at **My Bets** before you repeat the bet. An old page cannot place the same bet twice. The game says that the page is out of date.
 
-You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. If your save file is full, the game first drops sites that every opponent has left. If that is not enough, your winnings wait as well. The casino page then says so, and abandoning some sites makes room.
+You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. If your save file is full, the game first drops sites that every opponent has left and gathering spots that are used up. If that is not enough, your winnings wait as well. The casino page then says so, and abandoning some sites makes room.
 
 Leave the computer's clock alone while you play. After it has been set back, a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. If the clock is even behind the start of the last round, the casino is closed, a character with a bet in that round cannot play at all, and a group that was stopped cannot start again. This ends when the clock reaches that moment. The world bosses and events of a group keep times of their own. While the clock is behind one of them, the game may refuse its pages or not start at all. Correct the clock and start it again.
 
