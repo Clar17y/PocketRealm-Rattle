@@ -1,6 +1,6 @@
 //! The fight in a site room, round by round, and the report when it is over.
 //! Both play the saved decisions again and never read today's equipment.
-use crate::page::{abandon, amount, escape_html, hunt_rewards, overflow_hint, potion_label, potion_list, variant, world_chest};
+use crate::page::{abandon, amount, escape_html, hunt_rewards, potion_label, potion_list, variant, world_chest};
 use crate::site_log::{self, Entry, Report};
 use crate::state::{Game, Outcome};
 use crate::templates_page::{self, action_label};
@@ -214,7 +214,10 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         if let Some(c) = &chest {
             out.push_str("<h3>Site chest · Loot rolled</h3>");
             world_chest(out, c);
-            overflow_hint(out);
+            // Every overflow is kept under the time of its action.
+            if g.bag.pending.iter().any(|s| s.at == end.at) {
+                out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
+            }
         } else if end.fresh != 0 { out.push_str("<br>The chest opens when you clear the site."); }
         out.push_str("</div>");
         if f.outcome == 1 && f.hp == 0 {

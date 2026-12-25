@@ -2602,7 +2602,7 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
     Ok(())
 }
 
-pub fn overflow_hint(out: &mut String) {
+fn overflow_hint(out: &mut String) {
     out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
 }
 
