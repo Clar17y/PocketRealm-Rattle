@@ -26,6 +26,9 @@ TABLE = "casino.save"
 ALDER, BRIAR, CEDAR = MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
 EXCHANGE, BET, TRAVEL = "/play/casino-exchange", "/play/casino-bet", "/play/travel"
 GOLD = 21
+# A save adds this to the word, so that every word has ten digits.
+WIDE = 2**32
+LIMIT = 65_536
 REDS = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
 WHEEL = set(range(1, 37))
 # Place, winning numbers and multiple of the stake.
@@ -74,6 +77,7 @@ def record(raw):
     words = raw.split(b" ")
     x = iter(words[1:])
     r = {key: int(next(x)) for key in KEYS}
+    r["word"] -= WIDE
     r["bets"] = [(int(next(x)), int(next(x))) for _ in range(int(next(x)))]
     r["past"] = [tuple(int(next(x)) for _ in range(4)) for _ in range(int(next(x)))]
     count = int(next(x))
@@ -82,10 +86,27 @@ def record(raw):
 
 
 def recorded(r, rest):
-    x = [r[key] for key in KEYS] + [len(r["bets"])] + [n for bet in r["bets"] for n in bet]
+    x = [r[key] + WIDE*(key == "word") for key in KEYS] + [len(r["bets"])] + [n for bet in r["bets"] for n in bet]
     x += [len(r["past"])] + [n for row in r["past"] for n in row]
     x += [0] if r["results"] is None else [len(r["results"])+1, *r["results"]]
     return b"PR32 " + " ".join(map(str, x)).encode() + b" " + rest
+
+
+def goals(raw):
+    """The unlocked casino achievements of a save with their time and whether they are claimed."""
+    x = iter([int(n) for n in raw.split(b"PR24 ", 1)[1].split(b" ")[:400] if n.isdigit()])
+    for _ in range(12):
+        next(x)
+    for _ in range(2*next(x)):
+        next(x)
+    found = [(next(x), next(x), next(x)) for _ in range(next(x))]
+    return {number: (at, claimed) for number, at, claimed in found if 121 <= number <= 130}
+
+
+def quests(raw):
+    """Tokens and the four quests of a save. A quest has number, kind, level, target, progress and reward first."""
+    x = [int(n) for n in raw.split(b"PR22 ", 1)[1].split(b" ")[:53]]
+    return x[4], [x[13+10*i:23+10*i] for i in range(4)]
 
 
 def purse(raw):
@@ -136,6 +157,8 @@ def root(records):
     with fixture() as save:
         for name, raw in records.items():
             save.with_name(name).write_bytes(raw)
+        # Sign-in has its own driver. Here it only has to be quick.
+        save.with_name("accounts.save").write_bytes(party.enrolled(records[save.name]))
         yield save
 
 
@@ -166,8 +189,10 @@ def begin(live, turns=2_000):
     """All three are in town and have gold. Nobody has placed a bet."""
     clients = [live.login(name) for name in NAMES]
     for client in clients:
-        for path, values in ((EXCHANGE, dict(turns=1)), (BET, dict(place=1, amount=1))):
+        for path, values in ((EXCHANGE, dict(turns=1)), (BET, dict(place=1, amount=1)),
+                             (BET, dict(place=1, amount=1_001)), (BET, dict(place=129, amount=1))):
             denied(client, 403, "NOT_IN_TOWN", path, **values)
+        denied(client, 400, "INVALID_BET", BET, place=1, amount=0)
         expect(client.request(TRAVEL, client.fields(client.rev, destination=0)), 200)
         client.rev += 1
         exchange(client, turns)
@@ -199,7 +224,10 @@ def opening(app):
         require('data-phase="0"' in see(a) and TABLE not in files(save), "idle table")
         first = a.fields(a.rev, place=RED, amount=100)
         with writes(save, TABLE, ALDER):
-            bet(a, RED, 100)
+            html = bet(a, RED, 100)
+        # The page loads again when the wheel stops, not when betting closes. The amount stays.
+        require('http-equiv="refresh" content="60;' in html and '<fieldset class="board">' in html
+                and html.count('max="1000" value="100" required>') == 3, "a choice is not lost")
         opened = files(save)[TABLE]
         with writes(save):
             expect(a.request(BET, first), 409, "STALE_FORM")
@@ -283,6 +311,7 @@ def payment(app, state):
                     html = see(a)
                     require(f'data-number="{n}"' in html and 'data-phase="3"' in html and see(c).count(f"<bdi>{A}</bdi>") == 2, "result")
                     require("1 red" in html if n in REDS else ("1 green" if n == 0 else "1 black") in html, "history")
+                    require('<fieldset class="board" disabled>' in html and "refresh" in html, "no choice before the next round")
                     denied(a, 400, "BETTING_CLOSED", BET, place=1, amount=1)
             with writes(save), clock(NOW+3_600_000), party.server(app, save, ("party",)) as live:
                 require("Spin #1" in see(live.login(B, 6)), "paid once")
@@ -392,7 +421,7 @@ def damaged(app, state):
                   tabled(number, started, word, [(results[0]+1) % 37]), tabled(1, NOW, word, []),
                   tabled(number+1, started+64_999, word, [lands(word), *results])):
         bad.append(state | {TABLE: value})
-    for change in (dict(word=word ^ 1), dict(begun=started+1), dict(results=results), dict(wagered=21), dict(paid=1),
+    for change in (dict(word=word ^ 1), dict(word=word-WIDE), dict(word=word+WIDE), dict(begun=started+1), dict(results=results), dict(wagered=21), dict(paid=1),
                    dict(bets=[(PAIR, 1_001)]), dict(peak=0), dict(placed=2)):
         bad.append(state | {CEDAR: recorded(r | change, rest)})
     past = alder["past"]
@@ -406,12 +435,97 @@ def damaged(app, state):
         save.with_name(f"character-{A}.save").write_bytes(state[ALDER])
         with instance(*app, save.parent, NOW+65_000) as (port, _):
             require(request(port, f"/c/{A}/casino")[0] == 503, "group save refused alone")
-    return len(bad)
+    # Nor does the unnamed campaign start without its own table.
+    with fixture() as save:
+        with instance(*app, save.parent, NOW) as (port, _):
+            rev = int(re.search(rb'name="rev" value="(\d+)"', request(port, "/casino")[1])[1])
+            for route, values in ((EXCHANGE, dict(turns=500)), (BET, dict(place=RED, amount=10))):
+                require(request(port, route, dict(rev=rev, **values))[0] == 200, "unnamed campaign")
+                rev += 1
+        r, rest = record(save.read_bytes())
+        require(r["results"] == [], "own table")
+        save.write_bytes(recorded(r | dict(results=None), rest))
+        party.refused(app, save, ())
+    return len(bad)+1
+
+
+def measured(app):
+    """No refusal of a full save depends on the word, however often somebody asks."""
+    attempts = 40
+
+    @contextmanager
+    def seats(state, *names):
+        with root(state) as save, party.server(app, save, ("party",)) as live:
+            yield save, *(live.login(name, revs[name]) for name in names)
+
+    with fixture() as save:
+        with party.server(app, save) as live:
+            a, b, _ = begin(live)
+            for path, values in (("/play/template-new", dict(name="Long", **rotations.slot(2, 3, effect="x", then=1))),
+                                 ("/play/template-add", dict(id=1, **rotations.slot(2, 1, threshold=5, then=1)))):
+                expect(a.request(path, a.fields(a.rev, **values)), 200)
+                a.rev += 1
+            revs = {A: a.rev, B: b.rev}
+        state = files(save)
+    with seats(state, A) as (save, a):
+        bet(a, 5, 10)
+        grow = len(files(save)[ALDER]) - len(state[ALDER])
+
+    def filled(spare):
+        """The same campaign with exactly that many free bytes. A letter takes two, another digit one."""
+        letters, odd = divmod(LIMIT-spare-len(state[ALDER]), 2)
+        raw = state[ALDER].replace(b" 2 3 0 0 78 1 ", b" 2 3 0 0 78" + b"78"*letters + b" 1 ")
+        raw = raw.replace(b" 2 1 0 5 - 1 ", b" 2 1 0 50 - 1 ") if odd else raw
+        require(len(raw) == LIMIT-spare, "exact size")
+        return state | {ALDER: raw}
+
+    with seats(filled(grow-1), A, B) as (save, a, b):
+        with writes(save):
+            for _ in range(attempts):
+                denied(a, 400, "CAMPAIGN_LIMIT", BET, place=5, amount=10)
+        bet(b, RED, 10)
+        opened = {name: files(save)[name] for name in (TABLE, BRIAR)}
+    for _ in range(5):
+        with seats(filled(grow), A) as (save, a):
+            bet(a, 5, 10)
+            require(len(files(save)[ALDER]) == LIMIT, "the last byte")
+    # The same at a table that somebody else opened, with a short and with a long word.
+    for spare, status in ((grow-1, 400), (grow, 200)):
+        seen = []
+        for word in (7, 4_000_000_000):
+            with seats(reworded(filled(spare) | opened, word), A) as (save, a):
+                code, _, body = a.request(BET, a.fields(a.rev, place=5, amount=10))
+                seen.append((code, re.sub(rb"[0-9a-f]{32,64}", b"", body), len(files(save)[ALDER])))
+        require(seen[0] == seen[1] and seen[0][0] == status, "a full save shows something of the word")
+    return attempts
+
+
+def turned_back(app):
+    """The clock goes back after everybody has seen the number. No bet on it is taken."""
+    with fixture() as save:
+        with party.server(app, save) as live:
+            a, _, _ = begin(live)
+            bet(a, RED, 100)
+        with clock(NOW+61_000), party.server(app, save, ("party",)) as live:
+            n = int(re.search(r'data-number="(\d+)"', see(live.login(B, 3)))[1])
+        # Without the file of the world bosses. If one came, it would refuse an earlier clock for everybody.
+        state = files(save)
+    moments = (45_000, 1_000, 64_999)
+    for moment in moments:
+        with root(state) as save, writes(save), clock(NOW+moment), party.server(app, save, ("party",)) as live:
+            for name, rev in ((B, 3), (A, 4)):
+                client = live.login(name, rev)
+                denied(client, 400, "BETTING_CLOSED", BET, place=n, amount=1_000)
+                html = see(client)
+                require(f'data-number="{n}"' in html and 'data-phase="3"' in html, "the round stays over")
+    with root(state) as save, clock(NOW+65_000), party.server(app, save, ("party",)) as live:
+        require('data-phase="1"' in bet(live.login(B, 3), n, 1_000) and table(files(save)[TABLE])[0] == 2, "next round")
+    return len(moments)
 
 
 def emptied(app):
     """A full file gives up the sites that every opponent has left, so its round is paid at once."""
-    limit, later = 65_536, NOW + 100*3_600_000
+    later = NOW + 100*3_600_000
     with fixture() as save:
         with party.server(app, save) as live:
             a = live.login(A)
@@ -432,22 +546,22 @@ def emptied(app):
             bet(b, RED, 10)
         state = files(save)
         head, tail = state[ALDER].split(b" 2 3 0 0 78 1 ")
-        full = head + b" 2 3 0 0 78" + b"78" * ((limit-len(state[ALDER]))//2) + b" 1 " + tail
+        full = head + b" 2 3 0 0 78" + b"78" * ((LIMIT-len(state[ALDER]))//2) + b" 1 " + tail
         paid = settled(full)
-        require(len(full) <= limit < len(paid), "no room for the payment")
+        require(len(full) <= LIMIT < len(paid), "no room for the payment")
         save.with_name(ALDER).write_bytes(full)
         with writes(save, ALDER, BRIAR), clock(later+65_000), party.server(app, save, ("party",)) as live:
             after = files(save)
             require(after[BRIAR] == settled(state[BRIAR]), "the others are paid")
             (mine, rest), (due, other) = record(after[ALDER]), record(paid)
             require(mine == due and purse(rest) == purse(other), "paid at once")
-            require(player(rest)[0] == player(other)[0] and len(after[ALDER]) <= limit, "only the journal is shorter")
+            require(player(rest)[0] == player(other)[0] and len(after[ALDER]) <= LIMIT, "only the journal is shorter")
             require("save file is full" not in see(live.login(A, a.rev)), "nothing waits")
 
 
 def crowded(app):
     """One member's file has no room for the payment. It waits, the others are paid, and room brings it."""
-    word, limit = 3_000_000_000, 65_536
+    word = 3_000_000_000
 
     def seated(name, bets, before=b""):
         r, rest = record(party.campaign(name))
@@ -462,9 +576,9 @@ def crowded(app):
         rows = [rotations.record(1 + i//6, "Long", *(rotations.slot(2, 3, effect=x, then=1) for x in texts[i:i+6])) for i in (0, 6)]
         return seated(A, [(RED, 10)]*12, rotations.library(3, 2, *rows))
 
-    full = stuffed(31_000 + (limit - len(stuffed(31_000)))//2)
+    full = stuffed(31_000 + (LIMIT - len(stuffed(31_000)))//2)
     paid = settled(full)
-    require(len(full) <= limit < len(paid), "no room for the payment")
+    require(len(full) <= LIMIT < len(paid), "no room for the payment")
     state = {"realm.save": party.world(), TABLE: tabled(1, NOW, word, []),
              ALDER: full, BRIAR: seated(B, [(RED, 10)]), CEDAR: party.campaign(C)}
     with root(state) as save, clock(NOW+65_000):
@@ -476,8 +590,27 @@ def crowded(app):
         with writes(save, ALDER), party.server(app, save, ("party",)) as live:
             a = live.login(A, 22)
             expect(a.request("/play/template-delete", a.fields(22, id=1)), 200)
+            require("your save file is full" not in see(a), "nothing waits any more")
             after, before = files(save)[ALDER], record(paid)[0]
             require(purse(after) == purse(paid) and record(after)[0] == before and not before["bets"], "paid once there is room")
+    # Alone, the page says the same, and whatever fits without the payment is still possible.
+    r, rest = record(full)
+    with fixture() as save:
+        path = save.with_name(f"character-{A}.save")
+        path.write_bytes(recorded(r | dict(results=[]), rest))
+        with instance(*app, save.parent, NOW+65_000) as (port, _):
+            def act(route, rev, **values):
+                require(request(port, f"/c/{A}{route}", dict(player=A, rev=rev, **values))[0] == 200, "still possible")
+                return record(path.read_bytes())[0]
+
+            def full_page():
+                return "your save file is full" in request(port, f"/c/{A}/casino")[1].decode()
+
+            require(full_page(), "the reason")
+            require(act("/play/template-rename", 22, id=1, name="L")["bets"] and full_page(), "still waiting")
+            require(act("/play/template-delete", 23, id=1)["bets"] and not full_page(), "room")
+            require(act(EXCHANGE, 24, turns=1)["paid"] == record(paid)[0]["paid"]
+                    and purse(path.read_bytes()) == purse(paid)+1, "paid with the next action")
 
 
 def alone(app):
@@ -524,6 +657,104 @@ def alone(app):
         require((r["round"], r["results"]) == (2, [n]), "own history")
 
 
+def ambitions(app):
+    """Achievements, points, titles and quests of solo characters. Every fact is read back from the save."""
+    with fixture() as save:
+        revs = {}
+
+        def path(name):
+            return save.with_name(f"character-{name}.save")
+
+        def act(port, name, route, status=200, **values):
+            before = path(name).read_bytes()
+            result = request(port, f"/c/{name}{route}", dict(player=name, rev=revs[name], **values))
+            require(result[0] == status and (status == 200) == (path(name).read_bytes() != before), "reply and write")
+            revs[name] += status == 200
+            return result[1].decode()
+
+        def arrive(port, name, **extra):
+            require(request(port, "/play/create", dict(name=name, **extra))[0] == 200, "new character")
+            revs[name] = 1
+            act(port, name, TRAVEL, destination=0)
+
+        needs = {126: 10_000, 127: 100_000, 128: 1_000_000, 129: 100_000, 130: 1_000_000}
+        at, exchanged, days = NOW, 0, 0
+        while exchanged < 1_000_000:
+            with instance(*app, save.parent, at) as (port, _):
+                if not days:
+                    arrive(port, A, tracking=1)
+                turns = int(re.search(rb'name="turns" min="1" max="(\d+)"', request(port, f"/c/{A}/casino")[1])[1])
+                act(port, A, EXCHANGE, turns=turns)
+            exchanged, days = exchanged+turns, days+1
+            require(goals(path(A).read_bytes()).keys() == {number for number, need in needs.items() if exchanged >= need}, "exchange goals")
+            at += 95_040_000
+        with instance(*app, save.parent, at) as (port, _):
+            require("Achievement unlocked" in act(port, A, BET, place=RED, amount=1_000), "the first bet")
+            for i in range(9):
+                require(goals(path(A).read_bytes()).keys() == {121, *needs}, "one below")
+                act(port, A, BET, place=i, amount=1_000)
+            require(goals(path(A).read_bytes()).keys() == {121, 122, *needs}, "10,000 gold wagered")
+            for number in (128, 130):
+                act(port, A, "/play/achievement-claim", achievement=number)
+                act(port, A, "/play/achievement-claim", 400, achievement=number)
+                act(port, A, "/play/achievement-title", achievement=number)
+            for route in ("/play/achievement-claim", "/play/achievement-title"):
+                act(port, A, route, 400, achievement=125)
+            require({number for number, row in goals(path(A).read_bytes()).items() if row[1]} == {128, 130}, "claimed once")
+            for i in range(60):
+                name = f"Hazel{i}"
+                arrive(port, name)
+                act(port, name, EXCHANGE, turns=500)
+                act(port, name, "/play/quest-open")
+                row = next((row for row in quests(path(name).read_bytes())[1] if row[1] == 10), None)
+                if row:
+                    break
+            require(row and row[3:5] == [5, 0] and "Gambler" in request(port, f"/c/{name}/quests")[1].decode(), "a quest for five bets")
+            for i in range(5):
+                act(port, name, "/play/quest-claim", 400, quest=row[0])
+                act(port, name, BET, 400, place=129, amount=1)
+                act(port, name, BET, place=i, amount=1)
+                require(next(r for r in quests(path(name).read_bytes())[1] if r[1] == 10)[4] == i+1, "each accepted bet counts")
+            tokens = quests(path(name).read_bytes())[0]
+            act(port, name, "/play/quest-claim", quest=row[0])
+            act(port, name, "/play/quest-claim", 400, quest=row[0])
+            require(quests(path(name).read_bytes())[0] == tokens+row[5], "paid once")
+    return days
+
+
+def honored(app):
+    """A payment that nobody asked for unlocks a goal and moves the rankings."""
+    with fixture() as save:
+        with party.server(app, save) as live:
+            begin(live)
+        raw = save.with_name(ALDER).read_bytes()
+        r, rest = record(raw)
+        outer, base = player(rest)
+        save.with_name(ALDER).write_bytes(recorded(r, outer + patch(base, {GOLD: 150_000})))
+        with party.server(app, save, ("party",)) as live:
+            a, b, c = (live.login(name, 3) for name in NAMES)
+            for place in (RED, BLACK, 0):
+                bet(a, place, 100)
+            expect(a.request("/play/achievement-start", a.fields(a.rev)), 200)
+            bet(b, 5, 10)
+        require(goals(files(save)[ALDER]) == {}, "nothing yet")
+        with clock(NOW+60_000), party.server(app, save, ("party",)) as live:
+            state = files(save)
+            require(goals(state[ALDER]) == {129: (NOW+60_000, 0)}, "unlocked when the wheel stopped")
+            a, b, c = live.login(A, 7), live.login(B, 4), live.login(C, 3)
+            html = see(a)
+            require("Achievement unlocked" in html and '/achievements/casino">' in html and "Achievement unlocked" not in see(b), "named at the table")
+        with clock(NOW+65_000), party.server(app, save, ("party",)) as live:
+            a, b, c = live.login(A, 7), live.login(B, 4), live.login(C, 3)
+            bet(c, RED, 10)
+            totals = [record(state[name])[0] for name in (ALDER, BRIAR)]
+            for slug, scores in (("casino_profit", [r["paid"]-r["wagered"] for r in totals]), ("casino_wagered", [r["wagered"] for r in totals])):
+                for client in (a, c):
+                    html = expect(client.request(f"/leaderboard/{slug}/party/top"), 200).decode()
+                    rows = [int(score) for score in re.findall(r'<article data-place="\d+" data-value="(-?\d+)"', html)]
+                    require(rows == sorted(scores, reverse=True) and ("Unranked" in html) == (client is c), "only finished bets are ranked")
+
+
 def unattended(app):
     """A real round on the real clock. Nobody asks for anything when it ends."""
     with fixture() as save, clock("live"), party.server(app, save) as live:
@@ -551,12 +782,17 @@ def run(app):
     interrupted(app)
     retries(app)
     count = damaged(app, second)
+    attempts = measured(app)
+    steps = turned_back(app)
     emptied(app)
     crowded(app)
     alone(app)
+    days = ambitions(app)
+    honored(app)
     unattended(app)
     return dict(comparedReplies=compared, damaged=count, interruptedPayments=4, interruptedOpenings=1, lostReplies=1,
-                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=2)
+                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=3,
+                attemptsAtTheLimit=attempts, clockSteps=steps, exchangeDays=days)
 
 
 if __name__ == "__main__":
