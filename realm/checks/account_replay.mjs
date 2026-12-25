@@ -271,8 +271,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'84b8434215b3d72896f0552b2ab311534d6eb2e3feddede1d3ae99f67f3e5435');
-  assert.equal(hashes.output_sha256,'7fc68e7875b87e41aa7ae9a09508bf1efcd225bc337757ca453595635a76a8d9');
+  assert.equal(hashes.input_sha256,'140fb5e61a73095cbef81b780606e7f51ad212ece7ea83d0ab6b62e46bf3f913');
+  assert.equal(hashes.output_sha256,'e4b87a58629a833abbb69c172da43cd4c562cb6628d8467c1723ba7603488275');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{
       env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536,
