@@ -1411,6 +1411,12 @@ fn pending_loot(out: &mut String, g: &Game, time: u64, free: u32) {
     if free == 0 {
         out.push_str(r##"<p class="wear-alert">Nothing fits. <a href="#backpack">Make room</a> before claiming or you’ll lose everything in the session.</p>"##);
     }
+    let waiting = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
+    if waiting > 1 && free != 0 && g.version != u32::MAX {
+        let _ = write!(out, r#"<form method="post" action="/play/claim-all"><input type="hidden" name="rev" value="{}">
+<button>Claim everything that fits</button></form>
+<p>This takes whole sessions, oldest first. A session that doesn’t fit stays here until its time runs out.</p>"#, g.version);
+    }
     for session in &g.bag.pending {
         if !pack::active(session.at, time) { continue; }
         let seconds = (600_000 - (time - session.at)).div_ceil(1000);
@@ -4296,6 +4302,22 @@ mod tests {
                 assert!(g.world.unwrap().spots.is_empty(), "resource {resource}");
             }
         }
+    }
+
+    #[test]
+    fn several_waiting_groups_share_one_button() {
+        let mut g = mapped(2, 1, 0);
+        let mut wait = |id: u32, at: u64| {
+            g.bag.pending.push(cargo::Session { id, at, items:vec![cargo::Drop { code:1, quantity:1 }] });
+            let page = render(&g, "/storage", NOW, None).unwrap();
+            (page.contains(r#"action="/play/claim-all""#), page.contains("/play/claim\""))
+        };
+        assert_eq!(wait(1, NOW - 600_000), (false, false));
+        assert_eq!(wait(2, NOW - 599_999), (false, true));
+        assert_eq!(wait(3, NOW), (true, true));
+        // Nothing fits into a full backpack.
+        g.journey.as_mut().unwrap().gear[0] = 24;
+        assert!(!render(&g, "/storage", NOW, None).unwrap().contains("claim-all"));
     }
 
     fn wolf_site(seed: u32) -> Game {

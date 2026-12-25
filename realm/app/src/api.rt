@@ -120,6 +120,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
     }
     match path {
         "/play/claim" | "/play/deposit-batch" | "/play/withdraw-batch" => selection(path, text),
+        "/play/claim-all" => Ok((fields(text, &["rev"])?[0], Action::Claim(0, Vec::new()))),
         "/play/deposit" | "/play/withdraw" => {
             let a = fields(text, &["rev", "item", "quantity"])?;
             Ok((a[0], Action::Move(path == "/play/deposit", a[1], a[2])))
