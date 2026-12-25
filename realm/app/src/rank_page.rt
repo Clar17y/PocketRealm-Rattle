@@ -9,7 +9,9 @@ use std::fmt::Write;
 // The first 18 indices match the campaign projection and standings::score.
 const KILLS: usize = 17;
 const DAMAGE: usize = 18;
-const METRICS: [(&str, &str); 19] = [
+const PROFIT: usize = 19;
+const WAGERED: usize = 20;
+const METRICS: [(&str, &str); 21] = [
     ("character_level", "Character Level"), ("character_xp", "Total XP"),
     ("total_skill_level", "Total Skill Level"),
     ("skill_melee", "Melee"), ("skill_ranged", "Ranged"), ("skill_magic", "Magic"),
@@ -18,6 +20,7 @@ const METRICS: [(&str, &str); 19] = [
     ("skill_weaponsmithing", "Weaponsmithing"), ("skill_armorsmithing", "Armorsmithing"),
     ("skill_leatherworking", "Leatherworking"), ("skill_tailoring", "Tailoring"),
     ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"), ("boss_damage", "Boss Damage"),
+    ("casino_profit", "Casino Profit"), ("casino_wagered", "Total Wagered"),
 ];
 
 fn route(path: &str) -> Outcome<(usize, &str, &str)> {
@@ -37,6 +40,8 @@ fn board(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], metric: us
     for (i, player) in all.iter().enumerate() {
         let (score, recorded) = match metric {
             DAMAGE => (damage[i], player.fought),
+            PROFIT => (player.casino.map_or(0, |c| c.0), player.casino.is_some()),
+            WAGERED => (player.casino.map_or(0, |c| c.1), player.casino.is_some()),
             _ => (player.scores[metric], metric != KILLS || player.recorded),
         };
         scores.push(Score { id: i as u32 + 1, score, friend: false, blocked: false, recorded });
@@ -56,6 +61,13 @@ fn board(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], metric: us
     standings::rank(all.len() as u32, actor, friends_only, around, &scores).map_err(|_| "INVALID_STATE")
 }
 
+// A profit is ranked as a whole number and can stand for a loss.
+fn signed(metric: usize, score: u64) -> (&'static str, u64) {
+    if metric != PROFIT { return ("", score); }
+    let (loss, size) = casino::signed(score);
+    (if loss { "-" } else { "" }, size)
+}
+
 fn link(out: &mut String, slug: &str, scope: &str, window: &str, selected: bool, label: &str) {
     let here = if selected { r#" aria-current="page""# } else { "" };
     let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#, slug, scope, window, here, label);
@@ -65,7 +77,7 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
     let (slug, label) = METRICS[metric];
     let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
 <nav aria-label="Ranking category">"#, label);
-    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, METRICS.len())] {
+    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, PROFIT), ("Casino", PROFIT, METRICS.len())] {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];
@@ -85,23 +97,23 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
 }
 
 fn open_board(out: &mut String, board: &Board, metric: usize) {
-    let (rank, score) = match board.mine {
-        Some(me) => (me.rank, me.score),
-        None => (0, 0),
+    let (rank, (sign, score)) = match board.mine {
+        Some(me) => (me.rank, signed(metric, me.score)),
+        None => (0, ("", 0)),
     };
-    let _ = write!(out, r#"<section data-total="{}" data-rank="{}" data-score="{}" class="panel" aria-labelledby="rank-metric">
+    let _ = write!(out, r#"<section data-total="{}" data-rank="{}" data-score="{}{}" class="panel" aria-labelledby="rank-metric">
 <div class="row"><h2 id="rank-metric">{}</h2><span>{} player{} ranked</span></div>"#,
-        board.count, rank, score, METRICS[metric].1, board.count, if board.count == 1 { "" } else { "s" });
+        board.count, rank, sign, score, METRICS[metric].1, board.count, if board.count == 1 { "" } else { "s" });
     if let Some(me) = board.mine {
-        let _ = write!(out, r#"<p>Your rank <strong>#{}</strong> · Your score <strong>{}</strong>"#,
-            me.rank, amount(me.score));
+        let _ = write!(out, r#"<p>Your rank <strong>#{}</strong> · Your score <strong>{}{}</strong>"#,
+            me.rank, sign, amount(score));
         if !board.rows.iter().any(|row| row.id == me.id) { out.push_str(" · Outside the top 25"); }
         out.push_str("</p>");
     } else {
-        let (way, nobody) = if metric == DAMAGE {
-            ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet.")
-        } else {
-            ("Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.", "No players in this view have a bestiary entry yet.")
+        let (way, nobody) = match metric {
+            DAMAGE => ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet."),
+            PROFIT | WAGERED => ("Place a bet in the casino. It counts once the wheel has stopped.", "No players in this view have a finished bet yet."),
+            _ => ("Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.", "No players in this view have a bestiary entry yet."),
         };
         let _ = write!(out, "<p><strong>Unranked</strong> · {}</p>", way);
         if board.count == 0 { let _ = write!(out, "<p>{}</p>", nobody); }
@@ -122,15 +134,16 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path:
         let player = &all[row.id as usize - 1];
         let mine = row.id == actor;
         let medal = match row.rank { 1 => "🥇", 2 => "🥈", 3 => "🥉", _ => "" };
-        let _ = write!(out, r#"<article data-place="{}" data-value="{}"{}>
+        let (sign, score) = signed(metric, row.score);
+        let _ = write!(out, r#"<article data-place="{}" data-value="{}{}"{}>
 <strong class="rank-place"><span aria-hidden="true">{}</span>#{}</strong>
-<div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, row.score, if mine { r#" class="rank-me""# } else { "" },
+<div><h3><bdi>{}</bdi>{}</h3>"#, row.rank, sign, score, if mine { r#" class="rank-me""# } else { "" },
             medal, row.rank, escape_html(name), if mine { " <small>You</small>" } else { "" });
         if !player.title.is_empty() {
             let _ = write!(out, "<bdi>{}</bdi> · ", escape_html(player.title));
         }
-        let _ = write!(out, r#"Level {}</div><div class="rank-score">Score <strong>{}</strong></div></article>"#,
-            player.level, amount(row.score));
+        let _ = write!(out, r#"Level {}</div><div class="rank-score">Score <strong>{}{}</strong></div></article>"#,
+            player.level, sign, amount(score));
     }
     out.push_str("</section></div>");
     page::finish(&mut out);
@@ -147,7 +160,7 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, title: "",
+            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, casino: None, title: "",
                 chips: crate::casino_log::Log::new().chips(), zone: 0 });
         }
         (group, all)
@@ -231,6 +244,29 @@ mod tests {
                 assert!(!me.contains("Outside the top 25"));
             }
         }
+    }
+
+    #[test]
+    fn casino_boards_show_a_loss_and_count_only_finished_bets() {
+        let (group, mut all) = players(4);
+        all[0].casino = casino::standing(3, 0, 300, 0, 100);
+        all[1].casino = casino::standing(2, 1, 1_020, 1_000, 40);
+        all[2].casino = casino::standing(1, 1, 50, 50, 0);
+        all[3].casino = casino::standing(9, 0, 5_000_000_000, 0, 180_000_000_000);
+        let see = |all: &[Summary], actor, slug| render(&group, actor, all, &format!("/leaderboard/{}/party/top", slug)).unwrap();
+        let html = see(&all, 1, "casino_profit");
+        assert!(html.contains(r#"data-total="3" data-rank="3" data-score="-200""#) && html.contains("Your score <strong>-200</strong>"));
+        for (place, value) in [(1, "175000000000"), (2, "20"), (3, "-200")] {
+            assert!(html.contains(&format!(r#"<article data-place="{}" data-value="{}""#, place, value)), "{}", value);
+        }
+        let html = see(&all, 2, "casino_wagered");
+        for (place, value) in [(1, "5000000000"), (2, "300"), (3, "20")] {
+            assert!(html.contains(&format!(r#"<article data-place="{}" data-value="{}""#, place, value)), "{}", value);
+        }
+        let html = see(&all, 3, "casino_profit");
+        assert!(html.contains("Unranked") && html.contains("once the wheel has stopped") && html.contains("top ranked"));
+        for player in &mut all { player.casino = None; }
+        assert!(see(&all, 3, "casino_wagered").contains("No players in this view have a finished bet yet."));
     }
 
     #[test]
