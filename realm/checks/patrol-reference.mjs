@@ -81,7 +81,9 @@ async function trip(s,lane,tier=1,reset=false,guided=false) {
   const profile = s.profile ?? [s.named ? 0 : 5,0,0,0,0,0];
   const rotation = s.actions.map(id => [id,0,0,0,50,'-']);
   const fights = [];
+  const maxHp = 100+5*profile[0]+gear.equipment.health;
   const t = {lane,before,tier:travel ? 0 : tier,offered,spent:offered,levels,reset,fights,character:0,lost:0};
+  if (guided) t.maximum = maxHp;
   s.seed = tape.word;
   for (const turn of tape.turns) {
     const [mob,prefix,elite,seed] = guided ? [mobs.findIndex(m => m.zoneId === land.zones[zone].id),0,0,s.seed] :
@@ -114,8 +116,7 @@ async function trip(s,lane,tier=1,reset=false,guided=false) {
       }
     } else {
       s.seed = next(s.seed);
-      const loss = calculateFleeResult({evasionLevel:0,mobLevel:mobs[mob].level,
-        maxHp:100+5*profile[0]+gear.equipment.health,currentGold:s.gold},s.seed / 2**32);
+      const loss = calculateFleeResult({evasionLevel:0,mobLevel:mobs[mob].level,maxHp,currentGold:s.gold},s.seed / 2**32);
       s.hp = loss.remainingHp;
       s.gold -= loss.goldLost;
       t.lost = loss.goldLost;
