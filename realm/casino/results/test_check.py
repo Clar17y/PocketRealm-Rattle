@@ -38,6 +38,7 @@ class Records(unittest.TestCase):
         self.assertGreater(min(replay["lostStakes"], replay["lateBets"], replay["bigWins"]), 0)
         self.assertEqual((played["interruptedPayments"], played["interruptedOpenings"], played["liveRounds"]), (4, 1, 1))
         self.assertGreater(min(played["comparedReplies"], played["damaged"]), 20)
+        self.assertEqual((played["places"], played["wonBets"]), (129, 10))
 
 
 class Expectations(unittest.TestCase):
@@ -51,6 +52,12 @@ class Expectations(unittest.TestCase):
             self.assertEqual(0 in numbers, place in (0, casino.PAIR))
             # Every place returns 36 for each stake on average over its numbers.
             self.assertEqual(len(numbers) * multiple, 36)
+
+    def test_a_button_promises_the_numbers_it_names(self):
+        for text, numbers in (("0", {0}), ("#17", {17}), ("Split 0,1", {0, 1}), ("32, 33, 35, 36", {32, 33, 35, 36}),
+                              ("Col 3", set(range(3, 37, 3))), ("Column 1", casino.WINS[casino.COLUMN][0]),
+                              ("1st 12", casino.WINS[casino.DOZEN][0]), ("Black", casino.WINS[casino.BLACK][0])):
+            self.assertEqual(casino.promised(text), numbers)
 
     def test_a_payment_happens_once_and_changes_nothing_else(self):
         raw = save([(casino.RED, 100), (casino.BLACK, 100)], 116_080_198)

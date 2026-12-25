@@ -27,7 +27,7 @@ The number comes from the original formula. The original draws from JavaScript's
 | Check | Coverage |
 |---|---|
 | [Comparison with the original](casino_replay.json) | 33,175 replies, 129 places, 23,865 payments, 231 paid rounds and 21 altered replies that were refused |
-| [Played rounds](casino_restart.json) | 222 compared replies, 24 altered folders, 4 interrupted payments, 1 interrupted opening, 1 lost reply, 1 race and 1 round on the real clock |
+| [Played rounds](casino_restart.json) | All 129 buttons paid as their text says, 222 compared replies, 24 altered folders, 4 interrupted payments, 1 interrupted opening, 1 lost reply, 1 race and 1 round on the real clock |
 | [Deliberate faults](../../checks/controls.py) | 29 of 29 refused, each in the function and for the rule it breaks |
 
 The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment and both histories. They do not cover request handling, pages or files. For 14 of the 29 faults the checker names the broken rule but prints no counterexample.

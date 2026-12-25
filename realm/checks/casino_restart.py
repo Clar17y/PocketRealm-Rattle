@@ -38,6 +38,16 @@ def lands(word):
     return word * 37 >> 32
 
 
+def promised(text):
+    """The winning numbers that a button or a finished bet names."""
+    groups = {"Red": REDS, "Black": WHEEL - REDS, "Odd": set(range(1, 37, 2)), "Even": set(range(2, 37, 2)),
+              "1st 12": set(range(1, 13)), "2nd 12": set(range(13, 25)), "3rd 12": set(range(25, 37))}
+    if text in groups:
+        return groups[text]
+    n = [int(x) for x in re.findall(r"\d+", text)]
+    return set(range(n[0], 37, 3)) if text.startswith("Col") else set(n)
+
+
 def pays(bet, n):
     numbers, multiple = WINS[bet[0]]
     return multiple * bet[1] if n in numbers else 0
@@ -234,11 +244,13 @@ def pages(app, state, moment):
 
 
 def reworded(state, word):
-    result = dict(state)
-    result[TABLE] = tabled(*table(state[TABLE])[:2], word, [])
-    for name in (ALDER, BRIAR):
+    """The same folder with another word for the current round."""
+    number, started, _, results = table(state[TABLE])
+    result = state | {TABLE: tabled(number, started, word, results)}
+    for name in MEMBERS:
         r, rest = record(state[name])
-        result[name] = recorded(r | dict(word=word), rest)
+        if r["round"] == number:
+            result[name] = recorded(r | dict(word=word), rest)
     return result
 
 
@@ -282,6 +294,43 @@ def payment(app, state):
         require((number, started, results) == (2, NOW+65_000, [n]), "second round")
         require({name: state[name] for name in (ALDER, BRIAR)} == {name: after[name] for name in (ALDER, BRIAR)}, "others kept")
     return state
+
+
+def everywhere(app):
+    """Every button once. The payment and the history must match its text, not its hidden number."""
+    won = 0
+    with fixture() as save:
+        with party.server(app, save) as live:
+            begin(live, 10_000)
+        revs = [3, 3, 3]
+        for turn, n in enumerate((0, 1, 17, 36)):
+            at = NOW + turn*65_000
+            with clock(at), party.server(app, save, ("party",)) as live:
+                clients = [live.login(name, rev) for name, rev in zip(NAMES, revs)]
+                texts = re.findall(r'name="place" value="(\d+)" required><span>([^<]*)</span>', see(clients[0]))
+                buttons = {int(place): promised(text) for place, text in texts}
+                require(len(texts) == 129 and sorted(buttons) == list(range(129))
+                        and len({frozenset(numbers) for numbers in buttons.values()}) == 129, "129 different buttons")
+                for i, client in enumerate(clients):
+                    for place in range(129)[36*turn+12*i:36*turn+12*i+12]:
+                        bet(client, place, 100 + place)
+                revs = [client.rev for client in clients]
+            state = reworded(files(save), (n * 2**32 + 36) // 37)
+            for name in (TABLE, *MEMBERS):
+                save.with_name(name).write_bytes(state[name])
+            with replaced.dict(WINS, {place: (numbers, 36 // len(numbers)) for place, numbers in buttons.items()}):
+                after = {name: settled(state[name]) for name in MEMBERS}
+                with clock(at+60_000), party.server(app, save, ("party",)) as live:
+                    require(files(save) == state | after, "payments as the buttons say")
+                    for name, member, rev in zip(NAMES, MEMBERS, revs):
+                        html = see(live.login(name, rev))
+                        rows = re.findall(r"<li>([^<·]*) · ([\d,]+) g · <strong>([+-][\d,]+) g</strong> <small>Spin #(\d+): (\d+) ", html)
+                        shown = [(promised(text), stake, net) for text, stake, net, spin, number in rows if (spin, number) == (str(turn+1), str(n))]
+                        bets = record(state[member])[0]["bets"][::-1]
+                        require(shown == [(buttons[place], f"{stake:,}", f"{pays((place, stake), n)-stake:+,}") for place, stake in bets], "history")
+                        require(f"<strong>{purse(after[member]):,} gold</strong>" in html, "balance")
+                        won += sum(pays(bet, n) != 0 for bet in bets)
+    return won
 
 
 def interrupted(app):
@@ -426,13 +475,14 @@ def run(app):
     state = opening(app)
     compared = silence(app, state)
     second = payment(app, state)
+    won = everywhere(app)
     interrupted(app)
     retries(app)
     count = damaged(app, second)
     alone(app)
     unattended(app)
     return dict(comparedReplies=compared, damaged=count, interruptedPayments=4, interruptedOpenings=1, lostReplies=1,
-                races=1, liveRounds=1, players=len(PARTY)-1)
+                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won)
 
 
 if __name__ == "__main__":
