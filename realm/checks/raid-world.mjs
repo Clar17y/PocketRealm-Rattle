@@ -10,7 +10,7 @@ import {fixture} from './raid-reference.mjs';
 import {NOBODY, poolBits, reference} from './raidfight-reference.mjs';
 import {services} from './styles-gear.mjs';
 
-const {kit,themes,rows:enemies,read,effect,slot,phases,drinks,src} = await reference();
+const {kit,actions,themes,rows:enemies,read,effect,slot,phases,drinks,src} = await reference();
 const f = await fixture();
 const {state:one} = await import(services);
 const {rows,state} = f;
@@ -81,6 +81,10 @@ function number(theme,mobId,mobName) {
 }
 const named = n => n < 64 ? `mob-0-${n}` : `mob-summon-${n >> 6}-${n >> 3 & 7}`;
 
+// The original looks for the name of every action in what the first fighter
+// knows, and falls back to its key. The native game always has the name.
+const spelled = new Map(actions.map(a => [a.id.replaceAll('_',' '),a.name]));
+
 // A round's log with places instead of players and rooms.
 function localised(value,theme,party) {
   if (Array.isArray(value)) return value.map(v => localised(v,theme,party));
@@ -92,6 +96,10 @@ function localised(value,theme,party) {
     Object.assign(next,{[key]:String(place),[name]:`P${place}`});
   };
   const mob = (key,name) => { next[key] = named(number(theme,next[key],next[name])); };
+  for (const key of ['actionLabel','intendedActionLabel','fallbackActionLabel']) if (spelled.has(next[key])) {
+    next[key] = spelled.get(next[key]);
+    counted.keys++;
+  }
   if (next.playerId) player('playerId','username');
   if (next.targetPlayerId) player('targetPlayerId','targetUsername');
   if (next.mobId) mob('mobId','mobName');
@@ -106,10 +114,11 @@ const lock = (id,tier) => time(rows.expeditionCooldown.find(c => c.playerId === 
 const bank = id => rows.turnBank.find(b => b.playerId === id);
 const tokens = id => rows.player.find(p => p.id === id).expeditionTokens;
 // Everything an expedition can change about a character.
-const fate = id => JSON.stringify([bank(id).currentTurns,tokens(id),[1,2,3].map(tier => lock(id,tier)),person(id).stock]);
+const turns = id => { const b = bank(id); return [b.currentTurns,b.regenProgress,+b.lastRegenAt]; };
+const fate = id => JSON.stringify([turns(id),tokens(id),[1,2,3].map(tier => lock(id,tier)),person(id).stock]);
 
-const counted = {orders:0,refused:0,rounds:0,wipes:0,completed:0,deserted:0,abandoned:0,agreed:0,lines:0};
-async function decide(work,{quiet = false} = {}) {
+const counted = {orders:0,refused:0,rounds:0,keys:0,agreed:0,lines:0};
+async function decide(work,always = false) {
   const parties = new Map(rows.guildExpedition.map(e => [e.id,partyOf(e).map(m => m.playerId)]));
   const fates = people.map((_,i) => fate(id(i+1)));
   const before = JSON.stringify([rows,state.redis.size],(_,v) => typeof v === 'bigint' ? String(v) : v);
@@ -123,7 +132,8 @@ async function decide(work,{quiet = false} = {}) {
     return {code:answer.code,status:answer.status};
   }
   word = answer.word;
-  if (!changed) return {code:'OK',changed};
+  // The timer decides nothing while nobody is due. The same choice twice does.
+  if (!changed && !always) return {code:'OK',changed};
   revision++;
   updated = now;
   for (const e of rows.guildExpedition) {
@@ -143,12 +153,12 @@ async function decide(work,{quiet = false} = {}) {
   const carriers = [...new Set([log?.[1],...paid.map(g => g.id)].filter(Boolean))].map(guild => {
     const [e] = rows.guildExpedition.filter(e => e.guildId === guild).slice(-1);
     const seated = id => rows.guildMember.some(m => m.playerId === id && m.guildId === guild);
-    return [quiet || e.launchedBy,...parties.get(e.id) ?? [],...people.map((_,i) => id(i+1))].filter(seated);
+    return [...parties.get(e.id) ?? [e.launchedBy],...people.map((_,i) => id(i+1))].find(seated);
   });
   for (const g of rows.guild) g.seen = g.xp;
   people.forEach((p,i) => {
     const mine = id(i+1);
-    if (fate(mine) === fates[i] && !carriers.some(c => c[0] === mine)) return;
+    if (fate(mine) === fates[i] && !carriers.includes(mine)) return;
     p.mark = revision;
     p.steps++;
   });
@@ -181,19 +191,19 @@ const orders = {
     if (answer.code === 'OK') people[actor-1].joined++;
     return answer;
   },
-  start:({actor,run}) => decide(call('POST /:id/force-start',actor,{id:row(run)}),{quiet:true}),
-  round:({actor,run}) => decide(call('POST /:id/force-round',actor,{id:row(run)}),{quiet:true}),
-  sweep:({actor,run}) => decide(call('POST /:id/auto-resolve',actor,{id:row(run)}),{quiet:true}),
-  abandon:({actor,run}) => decide(call('POST /:id/abandon',actor,{id:row(run)}),{quiet:true}),
+  start:({actor,run}) => decide(call('POST /:id/force-start',actor,{id:row(run)})),
+  round:({actor,run}) => decide(call('POST /:id/force-round',actor,{id:row(run)})),
+  sweep:({actor,run}) => decide(call('POST /:id/auto-resolve',actor,{id:row(run)})),
+  abandon:({actor,run}) => decide(call('POST /:id/abandon',actor,{id:row(run)})),
   target({actor,run,choice}) {
     const e = rows.guildExpedition.find(e => e.native.id === run);
     const mob = e?.roomDefinitions[e.currentRoom].mobs.find(m => number(themeOf(e),m.id,m.name) === choice);
-    return decide(call('PATCH /:id/target',actor,{id:row(run)},{targetMobId:choice === NOBODY ? null : mob?.id ?? 'nobody'}));
+    return decide(call('PATCH /:id/target',actor,{id:row(run)},{targetMobId:choice === NOBODY ? null : mob?.id ?? 'nobody'}),true);
   },
   ally:({actor,run,choice}) => decide(call('PATCH /:id/heal-target',actor,{id:row(run)},{targetPlayerId:choice ? id(choice) : null,
-    healTargetPlayerId:choice ? id(choice) : null})),
+    healTargetPlayerId:choice ? id(choice) : null}),true),
   // The background timer. One step for each expedition that is due.
-  tick:() => decide(() => f.services.rounds.checkAndResolveExpeditionRounds(null),{quiet:true}),
+  tick:() => decide(() => f.services.rounds.checkAndResolveExpeditionRounds(null)),
   // What somebody does between rounds, as it is after that.
   async change({actor,...now}) {
     const p = Object.assign(people[actor-1],now);
@@ -221,6 +231,7 @@ function decode(bytes) {
   const effects = () => list(small(),() => [small(),small(),small()]);
   const entry = () => {
     const first = small(), fields = list(9,(_,i) => Math.floor(first/16) >> i & 1 ? small() : 0);
+    assert.ok(first < 16 << 9,'nine fields');
     return {kind:first % 16,...keyed(['who','what','whom','amount','rolled','word','score','avoid','mark'],fields)};
   };
   const bouts = () => list(short(),() => ({at:long(),room:small(),round:small(),log:list(small(),entry)}));
@@ -295,9 +306,9 @@ function agree({record,created,names,characters}) {
     assert.deepEqual([layout(again),cursor],[layout(e.roomDefinitions),e.after]);
   }
   characters.forEach((c,i) => {
-    const p = people[i], playerId = id(i+1), {currentTurns,regenProgress,lastRegenAt} = bank(playerId);
+    const p = people[i], playerId = id(i+1);
     assert.deepEqual(c,{log:[p.mark,p.steps,p.joined,tokens(playerId),...[1,2,3].map(tier => lock(playerId,tier))],stock:p.stock,
-      turns:[currentTurns,regenProgress,+lastRegenAt]},`character ${i+1}`);
+      turns:turns(playerId)},`character ${i+1}`);
   });
   counted.agreed++;
   return {code:'OK'};
@@ -321,8 +332,9 @@ for await (const text of createInterface({input:process.stdin})) {
   try {
     answer = await orders[order](what);
   } catch (e) {
-    if (order !== 'agree' || !(e instanceof assert.AssertionError || e instanceof RangeError)) throw e;
-    answer = {code:'DIFFERENT',message:e.message.slice(0,3000)};
+    // Whatever stops the comparison means that the files are different.
+    if (order !== 'agree') throw e;
+    answer = {code:'DIFFERENT',message:`${e.name} ${e.message}`.slice(0,3000)};
   }
   process.stdout.write(JSON.stringify({...answer,view:view(),counted})+'\n');
 }

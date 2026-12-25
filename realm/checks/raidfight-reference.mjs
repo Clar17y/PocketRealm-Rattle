@@ -382,6 +382,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       const sure = l.kind === 8 && (l.mark === 1 || registry[deeds[l.what]].alwaysHits);
       const blank = [...unused[l.kind],...(missed ? ['rolled'] : []),...(sure ? ['word'] : [])];
       assert.deepEqual(blank.filter(name => l[name] !== 0),[]);
+      assert.ok(l.mark <= (l.kind === 2 ? 1 : 3),'a mark that no entry shows');
       assert.equal(l.chance,src.calculateHitChance('pve_expedition',l.score,l.avoid).hitChance);
       readers[l.kind](l);
     }
