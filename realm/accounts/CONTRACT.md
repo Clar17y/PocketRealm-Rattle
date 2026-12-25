@@ -68,7 +68,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 
 **Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time. Friends shows a member as online if one of their browsers asked for a page in the last five minutes. The original looks for an open connection instead.
 
-**Clock.** All these times stand still while the computer sleeps or the game is paused with it. A session, a lock or a code can therefore last longer than the clock on the wall says.
+**Clock.** All these times stand still while the computer sleeps. A session, a lock or a code can therefore last longer than the clock on the wall says.
 
 **Settings.** The original accepts these values. A character without changes uses the defaults and keeps its save file as it is.
 
