@@ -18,6 +18,8 @@ pub struct Summary {
     pub chips: crate::casino_log::Chips,
     /// Where the character stands. Only the land's events ask for it.
     pub zone: u32,
+    /// What the turn bank depends on. Only the notices ask for it.
+    pub hero: camp::Player,
 }
 
 impl Summary {
@@ -32,7 +34,7 @@ impl Summary {
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
         Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
-            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game) }
+            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game), hero:game.hero }
     }
 }
 

@@ -52,7 +52,7 @@ class Reader:
         require(self.bytes(4) == b"PRO1" and self.word("Q") == NOW, "header")
         self.names = [self.bytes(self.word("B")).decode() for _ in range(self.word("B"))]
         self.updated, self.written, self.paused = self.words("QQQ")
-        self.seats = [(self.word("Q"), self.word("I"), self.word("Q"), self.text()) for _ in self.names]
+        self.seats = [(*self.words("QIQQ"), self.text()) for _ in self.names]
         self.log = [self.entry() for _ in range(self.word("H"))]
         self.last = (self.word("Q"), *self.decision()) if self.word("B") else None
         self.pending = self.decision() if self.word("B") else None
@@ -356,7 +356,7 @@ def grants(app):
                 require(back.base[0] == old.base[0] + 2, "a new revision")
                 back.base[0] = old.base[0]
                 require(back.encode() == before[member(name)] and state.last is None, "as before")
-                require(state.seats == [(0, 0, 0, "")]*3, "nothing left at the desk")
+                require(state.seats == [(0, 0, 0, 0, "")]*3, "nothing left at the desk")
                 log.append(state.log[-1])
                 require(log[-1][2:4] == (KINDS["undo"], (state.written - 1,)), "entry of the way back")
                 count += 1
@@ -432,7 +432,7 @@ def bans(app):
             require("Banned since" in page.html and "Banned</b>" in host.page().html, "shown to the host")
             after = folder(save)
             require({key for key in after if after[key] != before.get(key)} == {FILE}, "one write")
-            require(desk(save).seats[0][2:] == (NOW, REASON), "since when and why")
+            require(desk(save).seats[0][3:] == (NOW, REASON), "since when and why")
             with guard(save):
                 for client in (a, other):
                     html = expect(client.request("/"), 403).decode()
@@ -636,6 +636,35 @@ def waiting(held, hand):
             require(EVENTS in folder(save), "the land begins")
 
 
+def notices(app):
+    """A member learns once what happened meanwhile, and nothing about the others."""
+    with root(camp()) as save:
+        def told(client, new):
+            page = Page(expect(client.request("/notices"), 200).decode())
+            require(page.html.count(">New<") == new and (f"Notices ({new})</a>" in page.html) == (new > 0), "how many are new")
+            return page
+        with party.server(app, save, RESUME) as live:
+            host, a, b = Host(live), live.login(A, 100), live.login(B, 100)
+            require("Nothing has happened yet." in told(a, 0).html, "a quiet day")
+            boss, place = next(text for text, zone in host.page().options["zone"].items() if zone == "2").split(" in ")
+            host.decide("", "boss", f"{boss} called to {place}", zone=2)
+            host.decide(address(A), "turns", "59,800 turns given", amount=1_000_000)
+            page = told(a, 2)
+            require(f"{boss} has appeared in {place}!" in page.html and "Your turns are full (64,800/64,800)!" in page.html, "both")
+            require("turns" not in told(b, 1).html.split("<h1>Notices</h1>")[1], "only the boss")
+            before = folder(save)
+            read = page.form(a.base+"/play/notices-read")
+            expect(a.request("/play/notices-read", read), 200)
+            after = folder(save)
+            require({key for key in after if after[key] != before.get(key)} == {FILE}, "one write")
+            told(b, 1)
+        with party.server(app, save, RESUME) as live:
+            page = told(live.login(A, 100), 0)
+            require(boss in page.html and "/play/notices-read" not in page.html, "still there and read")
+            told(live.login(B, 100), 1)
+            require(folder(save) == after, "reading a page writes nothing")
+
+
 def reports(app):
     """Only the host reads what a member reports, and the member learns only the state."""
     texts = dict(title="Lost my <sword>", description="It was gone. Mail me at hazel@example.com", expected="", actual="Nothing",
@@ -676,6 +705,9 @@ def reports(app):
             host.decide("/report/1", "report", "Your decision is saved", state=1, note="Which <one>?", flags="account, exploit")
             require("Needs information" in expect(a.request("/reports"), 200).decode() and
                     "Which" not in expect(a.request("/reports"), 200).decode(), "only the state")
+            for client, said in ((a, True), (b, False)):
+                html = expect(client.request("/notices"), 200).decode()
+                require(("SUP-00000001 is now: Needs information" in html) == said and "Which" not in html, "a notice for the member")
             many = [json.dumps(dict(id="SUP-00000001", status="accepted")), json.dumps(dict(id="SUP-2", duplicateTicketIds=["SUP-00000001"], status="duplicate"))]
             with guard(save):
                 for bad in ("{}", "x", json.dumps(dict(id="SUP-3", status="new")), json.dumps(dict(id="SUP-1", status="open"))):
@@ -730,7 +762,8 @@ def damaged(app):
     raw, seats = good[FILE], 4 + 8 + 1 + sum(1 + len(name) for name in NAMES) + 24
     cases = [raw[:at] for at in (0, 4, 13, seats, seats+20, len(raw)//2, len(raw)-1)] + [raw+b"\0", b"PRO2"+raw[4:]]
     for at, new in [(4, pack("<Q", NOW-1)), (12, b"\2"), (seats-24, pack("<Q", NOW+1)), (seats-16, pack("<Q", 0)), (seats-16, pack("<Q", 3)),
-                    (seats-8, pack("<Q", NOW+1)), (seats, pack("<Q", 0)), (seats, pack("<Q", NOW+31*DAY)), (seats+8, pack("<I", 1))]:
+                    (seats-8, pack("<Q", NOW+1)), (seats, pack("<Q", 0)), (seats, pack("<Q", NOW+31*DAY)), (seats+8, pack("<I", 1)),
+                    (seats+12, pack("<Q", NOW-1)), (seats+12, pack("<Q", NOW+1))]:
         cases.append(raw[:at] + new + raw[at+len(new):])
     states = [good | {FILE: case} for case in cases]
     states.append({name: value for name, value in good.items() if name != FILE})
@@ -748,6 +781,7 @@ def run(app):
     rounds(app)
     bans(app)
     lands(app)
+    notices(app)
     reports(app)
     copies(app)
     results["damaged"] = damaged(app)

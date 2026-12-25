@@ -1,0 +1,89 @@
+# Host a private group
+
+[Start a private group](../friends/README.md) · [Rules](CONTRACT.md) · [Findings and limits](results/REPORT.md)
+
+Whoever starts the game runs it. As the host you have a desk of your own: you can help a member who lost something, start an event, answer reports, pause the game and close an account. No member can reach it, whatever they hold or guess.
+
+## Open the desk
+
+1. The terminal in which you started the game shows a line with `Host` and 64 characters after the invitations. It is new after every start.
+2. Open the address of the game with `/host` at the end, such as `http://127.0.0.1:39391/host`, and paste the 64 characters.
+3. Choose **Leave the desk** when you are done.
+
+Only one browser holds the desk. Entering the code again moves it there. The desk is no character: if you play too, sign in with your name as everybody does, best in another browser profile. Never show the code to anybody. It opens every character of the group.
+
+## Help a member
+
+Choose a name under **Members**. Each form asks for an optional private reason, which only the desk shows.
+
+| Form | What happens |
+|---|---|
+| Give turns | Up to 1,000,000. The bank takes what fits, and the log says how many |
+| Give experience, set the level | Attribute points follow the level. A level goes down only while its points are unspent |
+| Set skill levels | Fill in the skills that should change |
+| Give an item | Search by a part of the name or by kind. Found equipment comes unidentified |
+| Give Champion time | 1 to 3,650 days with a larger turn bank, faster turns and the title Champion |
+| Give quest tokens | Once the member has opened the quests |
+| Discover all zones, move to a zone | After the first journey. A town becomes the home |
+
+A crafted or awarded piece isn't in the list. The save explains each of them by its craft or its award, so a gift would make it unreadable.
+
+**Take back the last change** restores the character exactly as it was, until the member plays on. The **Log** keeps your newest 1,000 decisions with their numbers. A decision is written there before it happens. If the computer stops in between, the next start finishes it. It never happens twice.
+
+If the desk says that something changed after the page was opened, nothing was done. Look at the log and try again.
+
+## Events, bosses and pauses
+
+Under **World events** you start an event for one zone (six hours) or for everybody (four hours), and you can end each early. The zones keep their limits: two events, or a boss with one event, and four in the whole land. An event for everybody, or for one kind of enemy or resource, needs half an hour after the last one. **Call a boss** brings one to its zone when no other is there.
+
+**Pause the game** when you want to repair something in peace. Everybody can still read every page and sign in, but nobody can act, and shared fights, bosses and events wait. Turns and health follow the clock as always. The pause survives a restart.
+
+**Ban** signs a member out at once and refuses their password and invitation. Their character, letters and place in a shared fight stay, and you can lift the ban at any time.
+
+## Reports
+
+Members choose **Report** at the top of their pages. They see the state of their own reports, never your notes or the reports of others. Each member can have 20 reports waiting. A new state also appears under **Notices**, where a member reads what happened meanwhile: a boss came or fell, or the turn bank is full.
+
+Open **Reports** at the desk, read one and decide: its state, a note for yourself, duplicates and flags. **Export this list** gives one line of JSON for each report without a name. Addresses, tokens and passwords are replaced, and a report that the member didn't call public shows no text at all. Read the file before you pass it on, because no rule finds every private word.
+
+Somebody else, or an assistant, can sort the export. Paste the answer under **Decide several at once**, one line for each report:
+
+```json
+{"id": "SUP-00000001", "status": "accepted", "note": "Seen in the forest too"}
+{"id": "SUP-00000002", "status": "duplicate", "duplicateTicketIds": ["SUP-00000001"]}
+```
+
+All lines are checked first. If one is wrong, the page names it and nothing changes.
+
+## Copies of the save folder
+
+On each day on which the game runs, it copies the whole save folder into `copies`, under the date in UTC. The newest seven copies stay. The desk shows the date of the last one. If a copy fails, the terminal and the desk say why, the game goes on and tries again every hour. A copy on the same disk doesn't help when the disk breaks, so take one elsewhere from time to time.
+
+To go back to a copy, stop the game first. Then put the present files aside and the old ones in their place, always all of them together:
+
+```sh
+cd "$HOME/.local/share/pocketrealm-friends"
+mkdir -m 700 ../pocketrealm-aside
+mv *.save ../pocketrealm-aside/
+cp -p copies/2026-12-24/*.save .
+```
+
+If the group has played seasons, move and copy the folders `season-…` in the same way. Start the game as always. Everybody has the character and the password of that day. The game doesn't start with a mixture of two days, because its files refer to each other.
+
+## For a program that watches the game
+
+`/health/live` answers as long as the game runs. `/health/ready` answers with status 503 when somebody else has changed the save files. `/health` always answers with 200 and says `ok` or `degraded`. None of them needs a session, and none says anything about the group.
+
+## Limits
+
+The desk changes the permanent characters, not those of a season. Guild treasuries and waiting times of expeditions are not on it yet. A boss fight can't be ended, only won. There is no way to read letters or passwords. The desk works on the same computer as the game, without encryption, like the rest of it.
+
+## Check it yourself
+
+For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
+
+```sh
+node realm/checks/operations_replay.mjs --reference-only
+python3 -B -m unittest discover -s realm/operations/results
+bash scripts/verify-realm.sh
+```

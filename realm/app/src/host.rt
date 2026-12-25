@@ -252,6 +252,15 @@ impl Office {
         Ok(serial)
     }
 
+    /// This member has read every notice.
+    pub fn read(&mut self, files: &Files, bosses: &Ledger, actor: u32, at: u64) -> Outcome<()> {
+        if at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.state.clone();
+        next.updated = at;
+        next.seats.get_mut(actor as usize - 1).ok_or("NOT_FOUND")?.seen = at;
+        self.publish(files, bosses, next)
+    }
+
     /// Decide about reports together in one write, or about none of them. The
     /// number says which decision is wrong.
     pub fn sort(&mut self, files: &Files, bosses: &Ledger, all: Vec<(u32, Update)>, at: u64) -> Outcome<Result<(), (usize, &'static str)>> {

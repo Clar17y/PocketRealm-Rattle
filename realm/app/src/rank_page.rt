@@ -157,11 +157,12 @@ mod tests {
 
     fn players(n: usize) -> (Circle, Vec<Summary>) {
         let mut group = Circle::fixture(&[], 0, Vec::new());
+        let hero = crate::state::Game::create(1_700_000_000_000, "Alder").unwrap().hero;
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
             all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, casino: None, title: "",
-                chips: crate::casino_log::Log::new().chips(), zone: 0 });
+                chips: crate::casino_log::Log::new().chips(), zone: 0, hero });
         }
         (group, all)
     }

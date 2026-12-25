@@ -558,7 +558,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const DAY: u64 = 86_400_000;
@@ -619,6 +619,14 @@ mod tests {
         s.members[2].mark = s.revision;
         s.fights[1].queue.push(Place { actor:3, auto:true, now:stand(40, 1) });
         s
+    }
+
+    /// A wolf that only the first member fought.
+    pub fn fought(start: u64, end: u64) -> Vec<Fight> {
+        let mut s = State::new(&group());
+        s.begin(14, 2, 0, start);
+        advance(&mut s, end, 0, vec![row(1, 50, 20)]);
+        s.fights
     }
 
     fn check(g: &Circle, s: &State) {

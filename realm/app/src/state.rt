@@ -104,7 +104,7 @@ pub fn decode_skill(x: &[u64], k: usize) -> Outcome<field::Skill> {
     Ok(field::Skill { xp:as_u32(x[k])?, window:as_u32(x[k+1])?, reset_at:x[k+2], points:as_u32(x[k+3])? })
 }
 
-fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
+pub fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
     if start < FIRST || start > time { return Err("CLOCK_RANGE"); }
     Ok(time - field::represented_age(time - start))
 }

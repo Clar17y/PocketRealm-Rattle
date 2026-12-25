@@ -8,7 +8,7 @@ use crate::state::Outcome;
 use std::fmt::Write as _;
 
 const ROWS: usize = 50;
-const STATE_WORDS: [&str; 8] = ["New", "Needs information", "Duplicate", "Accepted", "Rejected", "Security", "Known issue", "Closed"];
+pub const STATE_WORDS: [&str; 8] = ["New", "Needs information", "Duplicate", "Accepted", "Rejected", "Security", "Known issue", "Closed"];
 const PRIVACY_WORDS: [&str; 3] = ["Safe to discuss publicly", "Private or sensitive", "Not sure"];
 const CATEGORY_WORDS: [&str; 7] = ["Bug", "Suggestion", "Balance", "Account", "Security", "Abuse or harassment", "Other"];
 const AREA_WORDS: [&str; 12] = ["Combat", "Exploration", "Crafting", "Inventory", "Social", "Guild", "Casino", "Payments", "Login or account",
