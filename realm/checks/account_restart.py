@@ -6,11 +6,12 @@ and a failure names lines of this file instead of a reply.
 """
 from hashlib import pbkdf2_hmac
 from html import escape
-from os import listdir
+import os
 from pathlib import Path
 import re
 from secrets import token_hex
 from struct import unpack
+import subprocess
 import sys
 from tempfile import TemporaryFile
 from time import monotonic, sleep, time
@@ -335,6 +336,14 @@ def unseen(app):
         new = fresh()
         told(live.submit("/reset-password", name=A, code=code, password=new, confirm=new), 200, RESET, "status")
         play(live, A, new)
+    with fixture() as save:
+        # Without a terminal at the start, nobody could learn the address or an invitation.
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer) as closed:
+            ended = subprocess.run([app[0], save.parent, app[1], "0", str(party.NOW), *party.PARTY], cwd=save.parent, env={},
+                                   stdin=subprocess.DEVNULL, stdout=closed, stderr=subprocess.PIPE, timeout=5)
+        require((ended.returncode, ended.stderr) == (1, b"PocketRealm stopped. CANNOT_PRINT_ADDRESS\n"), "reason to stop")
 
 
 def absent(app):
@@ -407,7 +416,7 @@ def interrupted(live, save, early):
     old = file.read_bytes()
     end = monotonic() + party.SLOW
     while monotonic() < end:
-        if early and any(n.startswith(".realm.save.tmp.") for n in listdir(save.parent)) or file.read_bytes() != old:
+        if early and any(n.startswith(".realm.save.tmp.") for n in os.listdir(save.parent)) or file.read_bytes() != old:
             live.proc.kill()
             live.proc.wait(timeout=5)
             return

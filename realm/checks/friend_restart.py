@@ -114,14 +114,14 @@ def accounts(data, group):
     return found
 
 
-def enrolled(group, names):
+def enrolled(group):
     """An account file of this group with the usual password for everybody. Its single round makes each
     sign-in quick, for drivers that measure something else or have to be on time."""
-    raw = b"PRA1" + group[5:13] + bytes([len(names)])
-    for name in names:
-        salt = token_bytes(16)
-        raw += bytes([len(name)]) + name.encode("ascii") + b"\1" + pack("<I", 1) + salt
-        raw += pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 1)
+    raw, rest = b"PRA1" + group[5:13] + group[25:26], group[26:]
+    for _ in range(group[25]):
+        size, salt = rest[0] + 1, token_bytes(16)
+        raw += rest[:size] + b"\1" + pack("<I", 1) + salt + pbkdf2_hmac("sha256", PASSWORD.encode(), salt, 1)
+        rest = rest[size:]
     return raw
 
 

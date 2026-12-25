@@ -354,8 +354,9 @@ fn run() -> Outcome<()> {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
     let mut server = Server { mode, save, assets, clock:fixed };
-    println!("http://127.0.0.1:{}/", bound);
-    io::stdout().flush().map_err(|_| "CANNOT_PRINT_ADDRESS")?;
+    // Unlike println!, this gives a reason instead of a panic.
+    let mut terminal = io::stdout();
+    writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;
     if let Mode::Shared(party) = &server.mode {
         party.announce()?;
         // Without requests the party still looks at the clock every second.

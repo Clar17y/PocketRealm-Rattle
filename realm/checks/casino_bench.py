@@ -81,7 +81,7 @@ def measure(app, n):
     counts = dict(page=REPEATS*n, bet=REPEATS*n, payment=REPEATS, idle_start=REPEATS, opening=REPEATS)
     samples = {mode: [] for mode in counts}
     rev = 3+PAST+OPEN
-    accounts = party.enrolled(before["realm.save"], names)
+    accounts = party.enrolled(before["realm.save"])
     for _ in range(REPEATS):
         with root(before | {"accounts.save": accounts}) as save:
             with clock(NOW+1_000), party.server(app, save, ("party",), names) as live:
