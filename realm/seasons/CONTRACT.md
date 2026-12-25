@@ -55,7 +55,7 @@ Merge handles one seasonal character after another, in roster order. For each on
 - Gold is added.
 - Experience of each skill is added when above zero and the level follows from the new total.
 - Character experience is added when above zero. The level follows from the new total. Each level gained gives one attribute point. A level never falls.
-- Achievements the permanent character lacks are added with their date and claim state. For one both have, the earlier date wins and a claimed reward stays claimed.
+- Achievements the permanent character lacks are added with their date and claim state. For one both have, an earlier seasonal date replaces the date, and only then a claimed seasonal reward also marks it claimed.
 - Crowns move to the permanent character and keep the realm they were won in.
 - Bestiary kills are added per enemy and prefix. The earlier first meeting wins.
 - Recipes and discovered zones the permanent character lacks are added.

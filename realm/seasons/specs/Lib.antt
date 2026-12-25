@@ -51,15 +51,29 @@ by-xp c = cond (ltb c 6) false (cond (ltb c 21) true (eqb c 22))
 abbrev pub gain : Bool → Bool → ℕ → ℕ → ℕ
 gain row snapshot current start = cond row (cond snapshot (current - start) 0) 0
 
--- Places for gains of at least 1 in decreasing order. The arguments are
--- the crowns given so far, the place and the gain of the one before.
+-- One step over gains of at least 1 in decreasing order: the place of
+-- the next gain, or 0 to stop. The arguments are the crowns given so
+-- far, the place of the one before and whether the gain equals it.
+abbrev pub step : ℕ → ℕ → Bool → ℕ
+step given place same =
+    cond (ltb given 5) (cond same place (cond (ltb given 3) (given + 1) 0)) 0
+
 abbrev pub places : List ℕ → ℕ → ℕ → ℕ → List ℕ
 places [] _ _ _ = []
 places (g ∷ rest) given place last =
-    cond (ltb given 5)
-        (cond (eqb g last) (place ∷ places rest (given + 1) place g)
-            (cond (ltb given 3) ((given + 1) ∷ places rest (given + 1) (given + 1) g) []))
-        []
+    cond (eqb (step given place (eqb g last)) 0) []
+        (step given place (eqb g last) ∷ places rest (given + 1) (step given place (eqb g last)) g)
+
+-- A seasonal achievement meets one the permanent character has: the
+-- earlier date wins, and only then are the claims combined.
+abbrev pub earlier : ℕ → ℕ → Bool
+earlier seasonal permanent = ltb seasonal permanent
+
+-- Group names in dictionary order: casino, combat, crafting, gathering,
+-- progression, pvp, skills.
+abbrev pub alpha : ℕ → ℕ
+alpha g = cond (eqb g 0) 5 (cond (eqb g 1) 1 (cond (eqb g 2) 6 (cond (eqb g 3) 2
+    (cond (eqb g 4) 3 (cond (eqb g 5) 4 (cond (eqb g 6) 0 7))))))
 
 -- A snapshot counts for fourteen days after it was taken.
 abbrev pub fresh : ℕ → ℕ → Bool
