@@ -1,18 +1,18 @@
 # Fight other players in the Arena
 
-[Start a private party](../friends/README.md) · [Arena rules](CONTRACT.md)
+[Start a private party](../friends/README.md) · [Arena rules](CONTRACT.md) · [What was checked](results/REPORT.md)
 
 The Arena opens to every member of a private party at character level 10. Your opponent can be offline. A solo game has no Arena.
 
 1. Go to a town and open **Arena**. The ladder lists the members near your rating, best first. Everybody starts at 1000.
 2. **Scout** costs 100 turns. It shows the opponent's style, armor, total power beside yours, the size of the saved rotation, stamina and mana. The other player learns that you looked. Your last report stays on the ladder with its date.
 3. **Fight** costs 500 turns. You bring your current health, stamina and mana. The defender is always at full strength and uses the equipment and rotation of that moment. After 100 rounds the fight is a draw.
-4. The result shows the replay and your new rating. The defender finds an alert beside **Arena** and the same replay in **History**, also after a restart. Each side keeps its last 100 fights.
+4. The result shows the replay and your new rating. The defender finds an alert beside **Arena** and the same replay in **History**, also after a restart.
 5. To fight a friend without a rating, open **Friends** and choose **Spar**. It costs 200 turns.
 
 ## What a fight changes
 
-- Only the ratings and records of both fighters change, and their equipment wears. Nobody gains or loses gold, experience or items.
+- You pay the turns and keep the health, stamina and mana that remain. Both ratings and records change, and both sides' equipment wears. Nobody gains or loses gold, experience or items.
 - If you lose your own attack, you get away with 15% of your health or with 1. You never have to recover afterwards. The defender loses no health at all.
 - You can attack the same player again after six hours. If that player attacked you in the last seven days, your attack is a revenge and costs 250 turns. The button still asks for 500, as in the original.
 - You can challenge players within a quarter of your own rating, or 100 points if that is more. The ladder looks further when it finds fewer than ten opponents, so it can show somebody whom you cannot challenge yet.
@@ -27,6 +27,8 @@ The game refuses an attack before it costs anything: outside a town, below level
 - The ladder and the rankings list every member from level 10, not only those who have opened the Arena before.
 - Arena assignments can appear on your quest board after your first scouting, attack or defense.
 - Alerts stay until you choose **Mark all as read**. There are no push messages.
+- Each side keeps its last 100 fights. Rotations with hundreds of steps can fill the file sooner. Then the group's oldest fights go first.
+- Somebody else's attack changes your save. If the game then calls a form outdated, reload the page and try again. Nothing was charged.
 
 ## Backups
 
@@ -34,7 +36,7 @@ The first scouting or fight creates `arena.save` in the party directory. Back up
 
 ## Reproduce the study
 
-The comparison runs the pinned original without changes and needs Node.js 24. The second program plays three members over HTTP on Linux and stops the game after every file.
+The comparison runs the pinned original without changes and needs Node.js 24. The second program plays three members over HTTP on Linux. It also opens saves that look as if the game had stopped after each file of a decision.
 
 ```sh
 node realm/checks/pvp_replay.mjs --reference-only

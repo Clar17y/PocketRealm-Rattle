@@ -867,6 +867,7 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .arena-row p {margin:4px 0}
 .arena-actions {display:flex; flex-wrap:wrap; gap:8px}
 .arena-page .arena-ranks {padding:0; list-style:none}
+.arena-ranks .arena-row>div:first-child {flex-basis:8rem}
 .arena-page .arena-log ol {padding:0; list-style:none}
 .arena-log li {display:flex; flex-wrap:wrap; gap:2px 8px}
 .arena-log span:first-of-type {color:var(--ink)}

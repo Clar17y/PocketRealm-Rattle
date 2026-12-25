@@ -408,6 +408,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::playbook::Edit;
     use crate::pvp_log::tests::fighter;
     use friends::Edge;
     use std::fs;
@@ -594,6 +595,50 @@ mod tests {
             camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
             camp.act(&mut ledger, 2, "spar", 1, at).unwrap();
         }
+        camp.close();
+    }
+
+    // The same member with a rotation that fills almost the whole campaign.
+    fn lengthy(bytes: &[u8], at: u64) -> Vec<u8> {
+        let mut g = Game::decode(bytes, at).unwrap();
+        let step = rotations::Slot { normal:3, condition:5, resource:0, threshold:0, effect:"x".repeat(500), then:0 };
+        let book = g.talents;
+        let id = g.templates.apply(Edit::New("Long".to_string(), step.clone()), &book, false, at).unwrap();
+        g.templates.apply(Edit::Set(id, vec![step; 60]), &book, false, at).unwrap();
+        g.version += 1;
+        g.encode()
+    }
+
+    #[test]
+    fn a_full_record_forgets_the_oldest_fight_and_goes_on() {
+        let group = circle();
+        let (mut members, mut at) = fighters(&group);
+        for bytes in members.iter_mut().take(2) { *bytes = lengthy(bytes, at); }
+        let mut state = State::new(&group);
+        let mut turn = 0;
+        while state.lost == 0 {
+            assert!(turn < 100);
+            at += 6 * HOUR;
+            for (a, b) in [(1u32, 2u32), (2, 1)] {
+                let before = [members[a as usize - 1].clone(), members[b as usize - 1].clone()];
+                let s = settle(&state, &group, &Decision { at, what:Command::Fight(a, b), before }).unwrap();
+                for c in s.changes { members[c.actor as usize - 1] = c.bytes; }
+                state = s.next;
+            }
+            turn += 1;
+        }
+        let mut camp = Camp::new("full", &group, &members, &Mailbox::new(&group), Some(&state.encode(&group, None)));
+        let mut ledger = camp.start(at).unwrap();
+        at += 6 * HOUR;
+        // The pending record also holds both long campaigns.
+        interrupt(&camp, &ledger.state, Command::Fight(1, 2), at);
+        let (lost, kept) = (ledger.state.lost, ledger.state.matches.len());
+        camp.act(&mut ledger, 1, "fight", 2, at).unwrap();
+        camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
+        camp.act(&mut ledger, 3, "fight", 1, at).unwrap();
+        assert!(ledger.state.lost > lost && ledger.state.matches.len() <= kept);
+        assert_eq!((ledger.state.spars.len(), ledger.state.history(3).len()), (1, 1));
+        camp.check(&ledger, at);
         camp.close();
     }
 

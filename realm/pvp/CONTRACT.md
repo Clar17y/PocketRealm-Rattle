@@ -51,7 +51,7 @@ An accepted friend can be fought for 200 turns from the friends list, as in the 
 - Every member from level 10 is listed with the starting rating. The original creates a rating when a player first opens the Arena. Here reading a page writes nothing.
 - Equal ratings follow the tie order of [Rankings](../standings/CONTRACT.md). The original leaves their order open. The Arena ignores blocks, as the original does.
 - One time and one stream of random words serve a whole decision, in the original order of draws. The original reads its clock several times.
-- Keep each member's newest 100 fights and 50 scouting notices. A fight remains while either side keeps it. Cooldown and revenge use a separate table of last attacks and do not depend on this limit.
+- Keep each member's newest 100 fights and 50 scouting notices. A fight remains while either side keeps it. All kept fights together may take 8,000,000 bytes, which only very long rotations can reach. Then forget the group's oldest fights first instead of refusing the next one. Cooldown and revenge use a separate table of last attacks and do not depend on these limits.
 - Store the inputs of a fight instead of its log, and compute the replay again. Refuse a record whose replay does not give the stored result.
 - Marking alerts as read is a form. The original does it when the tab opens. Scouting notices appear beside the alerts, because the original only sends them to push devices and has no page for them.
 - Arena quests can join a character's quest board after the first Arena action or defence. The original offers them from level 10. Progress counts only on a board of the same day, so an attack never deals new quests to an absent player.

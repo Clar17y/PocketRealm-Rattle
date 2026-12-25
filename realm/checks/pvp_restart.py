@@ -38,7 +38,10 @@ PAID = {REVISION, 2, 3, 4, *range(HEALTH, 12)}
 # Three challenges every six hours. Then every pair is free again.
 ROUNDS = 6
 PAIRS = (((1, 2), (2, 3), (3, 1)), ((2, 1), (3, 2), (1, 3)))
+# Birth and names. Then the flag of an unfinished decision, the revision, the last random word, the newest
+# fight forgotten for want of room, the time of the last change and one line for each member.
 HEAD = 4 + 8 + 1 + sum(1 + len(name) for name in NAMES)
+LINES = HEAD + 1 + calcsize("<IIIQ")
 STANDING = "<8I"
 FRIENDS = world(2, (1, 1, 2, 2))
 PLAY = "/play/arena-"
@@ -120,8 +123,7 @@ def turns(page):
 def standings(raw):
     """Mark, rating, wins, losses, draws, streak, best streak and best rating of each member."""
     require(raw[:4] == b"PRV1" and unpack_from("<Q", raw, 4)[0] == NOW, "arena record")
-    at = HEAD + 1 + 4 + 4 + 8
-    return [unpack_from(STANDING, raw, at + i * calcsize(STANDING)) for i in range(len(NAMES))]
+    return [unpack_from(STANDING, raw, LINES + i * calcsize(STANDING)) for i in range(len(NAMES))]
 
 
 def changed(before, after):
@@ -188,7 +190,7 @@ def pending(before, what, a, b, at, mail=0):
         seed = ((NOW & 0xFFFFFFFF ^ 0x4152454E) * 1664525 + 1013904223) % 2**32
         raw = b"PRV1" + pack("<QB", NOW, len(NAMES))
         raw += b"".join(bytes([len(n)]) + n.encode() for n in NAMES) + b"\0"
-        raw += pack("<IIQ", 0, seed, NOW) + pack(STANDING, 0, 1000, 0, 0, 0, 0, 0, 1000) * len(NAMES) + pack("<4I", 0, 0, 0, 0)
+        raw += pack("<IIIQ", 0, seed, 0, NOW) + pack(STANDING, 0, 1000, 0, 0, 0, 0, 0, 1000) * len(NAMES) + pack("<4I", 0, 0, 0, 0)
     return interrupted(raw, at, (what, a, b, mail), [before[MEMBERS[actor-1]] for actor in (a, b)])
 
 
@@ -524,13 +526,14 @@ def replaced_files(app, state, older, at):
 def damaged(app, state, at):
     """Changed, foreign and mismatched files. Returns how many folders the game refused."""
     raw = state[ARENA]
-    record = HEAD + 1 + 16
     cases = [raw[:4], raw[:-1], raw + b"\0", b"X" + raw[1:], raw[:HEAD] + b"\2" + raw[HEAD+1:], raw[:HEAD] + b"\1" + raw[HEAD+1:],
              raw[:5] + pack("<Q", NOW - 1)[1:] + raw[12:], raw.replace(b"Alder", b"Cedar", 1)]
-    # An older revision, then newest change, mark, rating, totals and best rating of the first member.
+    # An older revision, a fight forgotten in the future, then the newest change and the first member's mark,
+    # rating, wins, losses and best rating.
     cases.append(raw[:HEAD+1] + bytes([raw[HEAD+1] - 1]) + raw[HEAD+2:])
-    for at_byte in (HEAD + 9, record, record + 4, record + 8, record + 12, record + 28):
-        cases.append(raw[:at_byte] + bytes([raw[at_byte] ^ 1]) + raw[at_byte+1:])
+    cases.append(raw[:HEAD+9] + b"\xff" + raw[HEAD+10:])
+    for spot in (LINES - 8, LINES, LINES + 4, LINES + 8, LINES + 12, LINES + 28):
+        cases.append(raw[:spot] + bytes([raw[spot] ^ 1]) + raw[spot+1:])
     folders = [state | {ARENA: bad} for bad in cases]
     # Neither side of a finished decision can be put back alone.
     folders += [{k: v for k, v in state.items() if k != ARENA}, state | {MEMBERS[0]: START[MEMBERS[0]]}]

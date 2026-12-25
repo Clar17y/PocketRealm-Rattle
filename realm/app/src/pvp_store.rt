@@ -10,6 +10,9 @@ use pvp::{FIGHTS, Fight, Loadout, NOTICES, Standing};
 
 pub const ATTACKER: usize = 0;
 pub const DEFENDER: usize = 1;
+/// Bytes for all kept fights together. The rest of the largest group's record
+/// and a decision with two full campaigns fit beside them.
+const ROOM: usize = 8_000_000;
 // Every time is in this century.
 const FIRST: u64 = 946_684_800_000;
 const LAST: u64 = 4_102_444_799_999;
@@ -21,6 +24,8 @@ pub struct State {
     pub updated: u64,
     /// The last random word drawn.
     pub seed: u32,
+    /// The newest fight that was forgotten for want of room, or zero.
+    pub lost: u32,
     pub members: Vec<Member>,
     /// Attacker, defender and the time of the last attack, in that order.
     pub attacks: Vec<(u32, u32, u64)>,
@@ -177,6 +182,12 @@ impl Match {
 
     pub fn side(&self, actor: u32) -> Option<usize> { self.actors.iter().position(|&a| a == actor) }
 
+    fn size(&self) -> usize {
+        let mut out = Vec::new();
+        self.encode(&mut out);
+        out.len()
+    }
+
     fn encode(&self, out: &mut Vec<u8>) {
         words(out, &[self.id]);
         out.extend_from_slice(&self.at.to_le_bytes());
@@ -257,7 +268,7 @@ fn ordered(rows: impl Iterator<Item = (u32, u64)>, revision: u32, created: u64, 
 impl State {
     pub fn new(group: &Circle) -> Self {
         // Not the stream of the world bosses.
-        Self { revision:0, updated:group.created, seed:wilds::next(group.created as u32 ^ 0x4152_454E),
+        Self { revision:0, updated:group.created, seed:wilds::next(group.created as u32 ^ 0x4152_454E), lost:0,
             members:vec![Member { mark:0, standing:pvp::NEW }; group.members.len()],
             attacks:Vec::new(), matches:Vec::new(), notices:Vec::new(), spars:Vec::new() }
     }
@@ -308,7 +319,9 @@ impl State {
         self.notices.iter().rev().filter(|n| n.to == actor && !n.read).collect()
     }
 
-    /// Forget what is above the limits. A fight stays while either side keeps it.
+    /// Forget what is above the limits. A fight stays while either side keeps
+    /// it. Very long rotations can use up the room before, and then the oldest
+    /// fights of the whole group go first.
     pub fn trim(&mut self) {
         let mut newer = vec![0u32; self.members.len() + 1];
         let mut keep = Vec::with_capacity(self.matches.len());
@@ -324,13 +337,26 @@ impl State {
             newer[n.to as usize] += 1;
         }
         self.notices.retain(|_| keep.pop() == Some(true));
+        let mut sizes: Vec<(u32, usize)> = self.matches.iter().chain(&self.spars).map(|m| (m.id, m.size())).collect();
+        sizes.sort_unstable();
+        let mut room = ROOM;
+        for &(id, size) in sizes.iter().rev() {
+            if size > room {
+                self.lost = self.lost.max(id);
+                break;
+            }
+            room -= size;
+        }
+        let lost = self.lost;
+        self.matches.retain(|m| m.id > lost);
+        self.spars.retain(|m| m.id > lost);
     }
 
     fn valid(&self, group: &Circle, now: u64, replay: bool) -> bool {
         let players = group.members.len() as u32;
         // Before the first decision there is only one possible record.
         if self.revision == 0 { return self.encode(group, None) == Self::new(group).encode(group, None); }
-        if self.updated < group.created || self.updated > now { return false; }
+        if self.updated < group.created || self.updated > now || self.lost > self.revision { return false; }
         let row = |m: &Match| (m.id, m.at);
         if !ordered(self.matches.iter().map(row), self.revision, group.created, self.updated)
             || !ordered(self.spars.iter().map(row), self.revision, group.created, self.updated)
@@ -347,7 +373,8 @@ impl State {
         }
         let mut trimmed = self.clone();
         trimmed.trim();
-        if trimmed.matches.len() != self.matches.len() || trimmed.notices.len() != self.notices.len() { return false; }
+        if trimmed.matches.len() != self.matches.len() || trimmed.notices.len() != self.notices.len()
+            || trimmed.spars.len() != self.spars.len() { return false; }
         self.tables(players) && self.records()
             && (!replay || (self.matches.iter().all(|m| m.confirmed(false)) && self.spars.iter().all(|m| m.confirmed(true))))
     }
@@ -381,7 +408,8 @@ impl State {
             let actor = i as u32 + 1;
             let total = s.wins as u64 + s.losses as u64 + s.draws as u64;
             let mine = self.history(actor);
-            if m.mark > self.revision || total > self.revision as u64 || mine.len() as u64 != total.min(FIGHTS as u64)
+            let (held, most) = (mine.len() as u64, total.min(FIGHTS as u64));
+            if m.mark > self.revision || total > self.revision as u64 || held > most || (held < most && self.lost == 0)
                 || mine.first().is_some_and(|f| f.id > m.mark) { return false; }
             let entries: Vec<(u32, u32, u32)> = mine.iter().map(|f| {
                 let side = f.side(actor).unwrap_or(ATTACKER);
@@ -396,7 +424,7 @@ impl State {
             }
             let mut kept = Standing { rating:first, ..pvp::NEW };
             for &(_, outcome, after) in entries.iter().rev() { kept = pvp::enter(kept, outcome, after); }
-            if total <= FIGHTS as u64 { return first == pvp::NEW.rating && kept == *s; }
+            if held == total { return first == pvp::NEW.rating && kept == *s; }
             // Forgotten fights can only add to the record.
             s.wins >= kept.wins && s.losses >= kept.losses && s.draws >= kept.draws
                 && s.best_rating >= first.max(kept.best_rating) && s.best_streak >= kept.best_streak.max(s.streak)
@@ -419,7 +447,7 @@ impl State {
     pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
         let mut out = Self::header(group);
         out.push(decision.is_some() as u8);
-        words(&mut out, &[self.revision, self.seed]);
+        words(&mut out, &[self.revision, self.seed, self.lost]);
         out.extend_from_slice(&self.updated.to_le_bytes());
         for m in &self.members {
             let s = &m.standing;
@@ -459,6 +487,7 @@ impl State {
         let mut state = Self::new(group);
         state.revision = input.word()?;
         state.seed = input.word()?;
+        state.lost = input.word()?;
         state.updated = input.long()?;
         for m in state.members.iter_mut() {
             m.mark = input.word()?;
@@ -499,6 +528,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rotations::Slot;
 
     const HOUR: u64 = 3_600_000;
 
@@ -510,9 +540,12 @@ mod tests {
     }
 
     // One more finished fight, entered as the coordinator does.
-    fn bout(state: &mut State, a: u32, b: u32, at: u64) {
+    fn bout(state: &mut State, a: u32, b: u32, at: u64) { bout_with(state, a, b, at, &[]) }
+
+    fn bout_with(state: &mut State, a: u32, b: u32, at: u64, slots: &[Slot]) {
         let id = state.revision + 1;
-        let loadouts = [loadout(a * 3), loadout(b * 3)];
+        let mut loadouts = [loadout(a * 3), loadout(b * 3)];
+        for l in loadouts.iter_mut() { l.slots = slots.to_vec(); }
         let f = pvp::fighter(&loadouts[ATTACKER]).unwrap();
         let ratings = [state.standing(a).unwrap().rating, state.standing(b).unwrap().rating];
         let mut m = Match { id, at, actors:[a, b], loadouts, start:[f.hp, f.stamina, f.mana], seed:state.seed, outcome:0,
@@ -561,6 +594,88 @@ mod tests {
         let s = |actor: u32| *state.standing(actor).unwrap();
         assert_eq!(s(1).wins + s(2).wins + s(3).wins, s(1).losses + s(2).losses + s(3).losses);
         assert!(state.owed(1, 3, state.updated) || state.attacked(3, 1) + 7 * 24 * HOUR < state.updated);
+    }
+
+    // Almost a full campaign as text. Every step attacks, because nobody has such an effect.
+    fn long() -> Vec<Slot> {
+        vec![Slot { normal:3, condition:5, resource:0, threshold:0, effect:"x".repeat(500), then:0 }; 60]
+    }
+
+    #[test]
+    fn long_rotations_shorten_the_history_without_filling_the_file() {
+        let group = circle();
+        let mut state = State::new(&group);
+        let slots = long();
+        let at = |state: &State| state.updated + 7 * HOUR;
+        // Cedar's only fight and Briar's friendly one are the first to go.
+        let time = at(&state);
+        bout(&mut state, 3, 1, time);
+        let mut spar = state.matches[0].clone();
+        state.revision += 1;
+        (spar.id, spar.actors, spar.ratings, spar.level, spar.read) = (state.revision, [2, 1], [0, 0], 0, true);
+        spar.left = spar.replay().unwrap().hp[ATTACKER];
+        state.spars.push(spar);
+        for i in 0..72u32 {
+            let time = at(&state);
+            bout_with(&mut state, 1 + i % 2, 2 - i % 2, time, &slots);
+            if i % 12 == 0 { assert!(accepted(&state, &group), "after {}", i); }
+        }
+        // About 120 KB for each fight.
+        let kept = state.matches.len() as u32;
+        assert!(kept > 60 && kept < 72 && state.spars.is_empty(), "{} fights", kept);
+        assert_eq!((state.lost, state.matches[0].id), (state.revision - kept, state.revision - kept + 1));
+        for (actor, n) in [(1, kept), (2, kept), (3, 0)] { assert_eq!(state.history(actor).len() as u32, n); }
+        let s = *state.standing(1).unwrap();
+        assert_eq!(s.wins + s.losses + s.draws, 73);
+        assert!(accepted(&state, &group));
+        let cases: Vec<(&str, fn(&mut State))> = vec![
+            ("a kept fight that was forgotten", |s| s.lost = s.matches[0].id),
+            ("a fight forgotten in the future", |s| s.lost = s.revision + 1),
+            ("missing fights", |s| s.lost = 0),
+            ("a gap", |s| { s.matches.remove(20); }),
+            ("the oldest rating", |s| s.matches[0].ratings[0] += 40),
+            ("a loss", |s| s.members[2].standing.losses += 1),
+        ];
+        for (what, change) in cases {
+            let mut bad = state.clone();
+            change(&mut bad);
+            assert!(!accepted(&bad, &group), "{}", what);
+        }
+        // Short rotations need little room again.
+        for _ in 0..3 {
+            let time = at(&state);
+            bout(&mut state, 2, 3, time);
+        }
+        assert_eq!((state.matches.len() as u32, state.history(3).len()), (kept + 3, 3));
+        assert!(accepted(&state, &group));
+    }
+
+    #[test]
+    fn the_largest_record_has_room_for_every_decision() {
+        let names: Vec<String> = (10..74).map(|i| format!("Challenger_of_the_{}", i)).collect();
+        let group = Circle::fixture(&names.iter().map(|n| n.as_str()).collect::<Vec<_>>(), 0, Vec::new());
+        let mut state = State::new(&group);
+        let report = Report { level:12, style:0, armour:1, power:40, mine:41, slots:0, kinds:[0; 3], stamina:100, mana:50 };
+        for a in 1..=64u32 {
+            for b in (1..=64).filter(|&b| b != a) { state.strike(a, b, group.created); }
+            for _ in 0..NOTICES {
+                state.revision += 1;
+                state.notices.push(Notice { id:state.revision, at:group.created, from:1, to:a, read:false, report });
+            }
+        }
+        let mut l = loadout(3);
+        l.slots = long();
+        for _ in 0..80 {
+            state.revision += 1;
+            state.matches.push(Match { id:state.revision, at:group.created, actors:[1, 2], loadouts:[l.clone(), l.clone()],
+                start:[100, 100, 50], seed:1, outcome:0, left:0, ratings:[1000, 1000], level:12, revenge:false, read:false });
+        }
+        state.trim();
+        assert!(state.lost != 0 && state.attacks.len() == 4032 && state.notices.len() == 3200);
+        let full = vec![b'x'; localsave::MAX_PAYLOAD_LEN];
+        let d = Decision { at:group.created, what:Command::Fight(1, 2), before:[full.clone(), full] };
+        let size = state.encode(&group, Some(&d)).len();
+        assert!(size > 8_000_000 && size <= localsave::MAX_ARENA_LEN, "{} bytes", size);
     }
 
     #[test]
