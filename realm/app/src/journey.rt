@@ -1,5 +1,6 @@
 //! A journey uses one revision and one private proposal. Pay for the full
 //! request before rolling. Settle caches only after resolving the events.
+use crate::guide_store;
 use crate::hunt::{self, Hunt};
 use crate::patrol::{self, Party};
 use crate::state::{Game, Outcome, Receipt};
@@ -145,7 +146,8 @@ impl Party {
         &mut self, g: &mut Game, trip: &mut Journey, h: &mut Hunt,
         shop: &mut workshop::Shop, turn: u32,
     ) -> Outcome<bool> {
-        let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
+        let (mob, prefix, elite, seed) = if guide_store::special(g) { guide_store::enemy(1, g.field.seed) }
+            else { trail::ambush(trip.last.before, trip.last.tier, g.field.seed)? };
         let (f, grants) = self.fight(&trip.last.stats, trip.last.mask, &trip.last.worn, trip.last.form,
             mob, prefix, elite, seed)?;
         crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
@@ -179,9 +181,14 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     let champion = g.hero.champion_until > now;
     let (before, prior_exits) = g.journey.as_ref().map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
     if tier == 0 || tier > trail::unlocked(before) { return Err("INVALID_TIER"); }
+    let special = guide_store::special(g);
+    let offer = tutorial::cost(special, offer);
     g.hero = camp::charge(&g.hero, now, offer)?.player;
-    let tape = trail::roll(before, prior_exits, champion, offer, g.field.seed)?;
-    g.field.seed = tape.seed;
+    let masks = if special { guide_store::route() } else {
+        let tape = trail::roll(before, prior_exits, champion, offer, g.field.seed)?;
+        g.field.seed = tape.seed;
+        tape.masks
+    };
 
     let mut party = Party::depart(g, &v, now)?;
     let last = Report {
@@ -199,7 +206,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     };
     let mut h = g.hunt.unwrap_or_else(|| Hunt::new(now));
     let mut shop = g.shop.unwrap_or_else(|| workshop::new_shop(now));
-    for (i, &mask) in tape.masks.iter().enumerate() {
+    for (i, &mask) in masks.iter().enumerate() {
         if mask == 0 { continue; }
         let turn = i as u32 + 1;
         if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn)? {

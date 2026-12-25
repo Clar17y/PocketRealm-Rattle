@@ -1,0 +1,137 @@
+//! The guide after the attribute points. PR50 holds the current step and
+//! which saved exploration report is the guided one. The first day keeps
+//! its own record, which then stays at step 5.
+use crate::journey::Report;
+use crate::patrol::{FOREST, WORLD};
+use crate::playbook;
+use crate::state::{Action, Game, Outcome, Receipt, BAD_SAVE};
+use crate::world::{self, Event, Trip};
+use std::fmt::Write;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Guide {
+    pub step: u32,
+    pub mark: u32,
+}
+
+impl Guide {
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, "PR50 {} {} ", self.step, self.mark);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>) -> Outcome<Self> {
+        Ok(Guide { step:playbook::field(fields)?, mark:playbook::field(fields)? })
+    }
+
+    /// Whether the saved report of this lane is the guided exploration.
+    pub fn marked(&self, lane: usize) -> bool { self.mark == lane as u32 + 1 }
+}
+
+/// The unnamed first campaign has no guide.
+pub fn step(g: &Game) -> Option<u32> {
+    let first = g.origin.as_ref()?.tutorial;
+    Some(g.guide.map_or(first, |r| r.step))
+}
+
+/// A form can start, continue, finish or skip. It cannot claim a deed.
+pub fn submit(g: &mut Game, requested: u32) -> Outcome<Receipt> {
+    let current = step(g).ok_or("NOT_FOUND")?;
+    if current > arrival::SKIPPED { return Err("INVALID_STATE"); }
+    if requested > arrival::SKIPPED { return Err("INVALID_STEP"); }
+    match tutorial::request(current, requested, g.talents != talents::EMPTY,
+        !g.templates.items.is_empty(), g.field.attributes == 0) {
+        0 => {}
+        1 => return Err("INVALID_STEP"),
+        _ => return Err("TUTORIAL_COMPLETE"),
+    }
+    if let Some(r) = &mut g.guide { r.step = requested; }
+    else if requested == tutorial::EXPLORE { g.guide = Some(Guide { step:requested, mark:0 }); }
+    else if let Some(o) = &mut g.origin { o.tutorial = requested; }
+    Ok(Receipt::Tutorial(requested))
+}
+
+fn deed(g: &Game, receipt: &Receipt) -> u32 {
+    let done = match receipt {
+        Receipt::Explored | Receipt::WorldJourney => return tutorial::EXPLORED,
+        Receipt::Gather(..) | Receipt::WorldHarvest(..) => return tutorial::GATHERED,
+        Receipt::Produced(..) | Receipt::Workshop(Action::Craft(..), _) => return tutorial::CRAFTED,
+        Receipt::Travel(_) | Receipt::WorldTravel =>
+            return if atlas::town(world::zone(g)) { tutorial::ARRIVED } else { 0 },
+        Receipt::Room => g.room.as_ref().and_then(|r| r.last.as_ref()).is_some_and(|b| b.complete == 1),
+        Receipt::WorldRoom => g.ruins.as_ref().is_some_and(|r| r.last.complete == 1),
+        _ => false,
+    };
+    if done { tutorial::CLEARED } else { 0 }
+}
+
+/// The step and the mark change together with the action that caused it.
+pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt) {
+    if before.version == after.version { return; }
+    let Some(mut r) = after.guide else { return };
+    let lane = match receipt {
+        Receipt::Explored => Some(FOREST),
+        Receipt::WorldJourney => Some(WORLD),
+        _ => None,
+    };
+    if let Some(lane) = lane {
+        if tutorial::guided(r.step) { r.mark = lane as u32 + 1; }
+        else if r.marked(lane) { r.mark = 0; }
+    }
+    r.step = tutorial::after(r.step, deed(after, receipt));
+    after.guide = Some(r);
+}
+
+/// The next exploration is the guided one.
+pub fn special(g: &Game) -> bool {
+    step(g).is_some_and(tutorial::guided)
+}
+
+/// One ambush halfway and nothing else.
+pub fn route() -> Vec<u32> {
+    let mut masks = vec![0; tutorial::AMBUSH as usize];
+    if let Some(last) = masks.last_mut() { *last = 1; }
+    masks
+}
+
+/// Roster number, prefix, role and random state. Nothing is drawn.
+pub fn enemy(zone: u32, seed: u32) -> (u32, u32, u32, u32) {
+    (tutorial::foe(zone, roster::mob_range(zone).0), 0, 0, seed)
+}
+
+fn paid(offered: u32, spent: u32, won: bool) -> bool {
+    offered == tutorial::cost(true, offered) && spent == tutorial::used(won)
+}
+
+fn local(t: &Report) -> bool {
+    let Some((first, rest)) = t.events.split_first() else { return false };
+    let [mob, prefix, elite, result, _, _] = first.data;
+    (first.kind, first.turn) == (1, tutorial::AMBUSH) && (mob, prefix, elite, 0) == enemy(1, 0)
+        && paid(t.offered, t.spent, result == 1)
+        && rest.len() <= 1 && rest.iter().all(|e| e.kind == 5 && e.data[1] == 1)
+}
+
+fn distant(t: &Trip) -> bool {
+    let Some((first, rest)) = t.events.split_first() else { return false };
+    let Event::Combat(turn, mob, prefix, elite, result, _, _) = *first else { return false };
+    let full = atlas::turns_to_explore(t.from);
+    turn == tutorial::AMBUSH && (mob, prefix, elite, 0) == enemy(t.from, 0)
+        && paid(t.offered, t.spent, result == 1) && rest.len() <= 1
+        && rest.iter().all(|e| matches!(e, Event::Exit(at, _) if *at == t.offered)
+            && t.before < full && t.after == full)
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    let Some(r) = g.guide else { return Ok(()) };
+    let first = g.origin.as_ref().ok_or(BAD_SAVE)?.tutorial;
+    if !tutorial::stored(first, r.step, r.mark, g.version) { return Err(BAD_SAVE); }
+    // Reports are replaced but never removed. A skipped guide proves none.
+    let forest = g.journey.as_ref().map(|j| &j.last).filter(|t| t.at != 0);
+    let world = g.world.as_ref().and_then(|w| w.journey.as_ref());
+    let fought = g.ruins.is_some() || g.room.as_ref().is_some_and(|r| r.last.is_some());
+    if r.step != arrival::SKIPPED && ((r.step > tutorial::EXPLORE && forest.is_none() && world.is_none())
+        || (r.step > tutorial::EXPLORE + 1 && !fought)) { return Err(BAD_SAVE); }
+    if (r.marked(FOREST) && !forest.is_some_and(local)) || (r.marked(WORLD) && !world.is_some_and(distant)) {
+        return Err(BAD_SAVE);
+    }
+    Ok(())
+}

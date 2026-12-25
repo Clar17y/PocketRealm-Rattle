@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, Timed, read_request,
-    receive_from, reply_party_to, reply_to,
+    receive_from, reply_hints_to, reply_party_to, reply_to,
 };
 
 struct ChunkedReader<'a> {
@@ -81,6 +81,7 @@ fn browser_get_requests_and_queries() {
             post: false,
             target: String::from("/realm/map?zone=forest&turn=12"),
             body: String::new(),
+            hints: 0,
         }
     );
 
@@ -117,6 +118,7 @@ fn browser_post_form_and_json_shapes() {
             post: true,
             target: String::from("/action/rest"),
             body: String::from(form_body),
+            hints: 0,
         }
     );
 
@@ -825,6 +827,40 @@ fn party_replies_preserve_protections_and_scope_cookie_changes() {
             std::str::from_utf8(CSP_HEADER).unwrap(), WORLD, value, WORLD, age
         );
         assert_eq!(out, expected.as_bytes());
+    }
+}
+
+#[test]
+fn confirmed_hints_never_refuse_a_request() {
+    let session = format!("pr_session_{}={}", WORLD, SESSION);
+    for (cookie, hints) in [
+        ("pr_hints=5", 5), ("a=1; pr_hints=4294967295 ; b=2", u32::MAX), ("pr_hints=1; pr_hints=4", 5),
+        ("pr_hints=", 0), ("pr_hints=4294967296", 0), ("pr_hints=-1", 0), ("pr_hints=1x", 0), ("pr_hints=x; pr_hints=2", 2),
+        ("PR_hints=1; xpr_hints=2", 0),
+    ] {
+        let raw = get_with(&format!("Cookie: {}\r\n", cookie));
+        assert_eq!(parse(raw.as_bytes(), 8080).unwrap().hints, hints, "{cookie}");
+        let member = get_with(&format!("Cookie: {}; {}\r\n", cookie, session));
+        let got = party(member.as_bytes()).unwrap();
+        assert_eq!((got.request.hints, got.session.as_deref()), (hints, Some(SESSION)), "{cookie}");
+    }
+    // One player's game still accepts what the shared game refuses.
+    let twice = get_with("Cookie: pr_hints=1\r\nCookie: broken, pr_hints=2; pr_hints=8\r\n");
+    assert_eq!(parse(twice.as_bytes(), 8080).unwrap().hints, 9);
+    assert_eq!(party(twice.as_bytes()).err(), Some(400));
+}
+
+#[test]
+fn a_confirmed_hint_only_adds_its_cookie_to_a_page() {
+    for hints in [0, 6, u32::MAX] {
+        let mut out = Vec::new();
+        let mut ordinary = Vec::new();
+        reply_hints_to(&mut out, b"1", hints).unwrap();
+        reply_to(&mut ordinary, 200, "text/html; charset=utf-8", b"1").unwrap();
+        let cookie = format!("Set-Cookie: pr_hints={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000\r\n", hints);
+        assert_eq!(String::from_utf8(out).unwrap().replacen(&cookie, "", 1), String::from_utf8(ordinary).unwrap());
+        let raw = get_with(&format!("Cookie: pr_hints={}\r\n", hints));
+        assert_eq!(parse(raw.as_bytes(), 8080).unwrap().hints, hints);
     }
 }
 
