@@ -31,9 +31,16 @@ SLUGS = ["character_level", "character_xp", "total_skill_level",
          *("skill_" + s for s in SKILLS), "total_kills"]
 LABELS = ["Character Level", "Total XP", "Total Skill Level",
           *(s.capitalize() for s in SKILLS), "Total Kills"]
-# World bosses added a category later. Their own checks cover its scores.
-LINKS = dict(zip(SLUGS, LABELS)) | {"boss_damage": "Boss Damage", "casino_profit": "Casino Profit",
-                                    "casino_wagered": "Total Wagered"}
+# World bosses, the casino and the Arena added categories later. Their own checks cover the scores.
+LINKS = dict(zip(SLUGS, LABELS)) | {
+    "boss_damage": "Boss Damage",
+    "casino_profit": "Casino Profit",
+    "casino_wagered": "Total Wagered",
+    "pvp_rating": "PvP Rating",
+    "pvp_wins": "PvP Wins",
+    "pvp_best_rating": "Best Rating",
+    "pvp_win_streak": "Win Streak",
+}
 # The lists of guilds have neither friends nor an own place.
 GUILDS = {"guild_level": "Guild Level", "guild_renown": "Renown", "guild_members": "Member Count"}
 LEVEL, XP, SUM, KILLS = 0, 1, 2, 17

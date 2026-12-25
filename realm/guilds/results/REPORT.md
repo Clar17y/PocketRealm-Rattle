@@ -35,6 +35,7 @@ We kept surprising rules where a player could rely on them. Changing the special
 - The dialog for a new project names its turns as a cost. Starting one is free, and the members give the turns later.
 - A character in the game says that changing the specialization costs two million turns.
 - Weekly contracts exist only once somebody opens the tab. What the guild did before that in the same week does not count.
+- The contract for Arena wins counts only what defenders win. After an attacker's win the [challenge service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/pvp/challenge.ts#L257-L261) reports an error before the guild hears of it. The game keeps this, and the [Arena](../../pvp/results/REPORT.md) has more about the cause.
 - Fights on an exploration use the guild's damage bonus and ignore its defence bonus. Travel ambushes and direct fights use both.
 - Experience from a guild expedition raises the level only with the guild's next other gain.
 - Tax on a fixed price can cost one turn too much through rounding. For the prices we tried, that happens only at 6% and 7%.
@@ -59,9 +60,9 @@ We kept surprising rules where a player could rely on them. Changing the special
 
 The [reference script](../../checks/guild-reference.mjs) runs the pinned original services on tables held in memory. We supplied the clock, the random words and the turn bank. No database server ran, so rules that depend on one, such as upper and lower case in names, come from our reading. The original code for resting, travelling and exploring was not run with a tax. There we compared only the two formulas that raise a price and lower the turns. The three comparisons of the guild rules noticed all 36 answers that we changed on purpose.
 
-The [comparison of whole groups](../../checks/guildhall_replay.mjs) lets the original and the native state play the same random histories, including 678 awards of a guild expedition. The expeditions themselves are not part of this version. No guild in these histories saves the 500,000 turns for another specialization, so only the comparison of the single rules and the private games cover that step.
+The [comparison of whole groups](../../checks/guildhall_replay.mjs) lets the original and the native state play the same random histories, including 678 awards of a guild expedition. The expeditions themselves are not part of this version.
 
-In the [private games](../../checks/guild_restart.py) two or three players use the buttons of the real pages. They found a guild with exactly 50,000 turns, and one turn less is refused. A single victory completes a contract although the treasury is full. The last three herbs complete a project, which makes a journey cheaper for as long as its member is active. An upgrade helps until the last millisecond of its two hours. Each reason that the guild pages have for a refusal is seen at least once, and no refusal changes a file, except that accepting somebody who has joined another guild closes the request. Most of the guilds, contracts and stocks in these games are supplied.
+In the [private games](../../checks/guild_restart.py) two or three players use the buttons of the real pages. They found a guild with exactly 50,000 turns, and one turn less is refused. A single victory completes a contract although the treasury is full. The last three herbs complete a project, which makes a journey cheaper for as long as its member is active. An upgrade helps until the last millisecond of its two hours. A member who leaves the guild in the middle of a room by hand still learns 15% more from it, as at its start. Each reason that the guild pages have for a refusal is seen at least once, and no refusal changes a file, except that accepting somebody who has joined another guild closes the request. Most of the guilds, contracts and stocks in these games are supplied.
 
 The tests found four mistakes in our own code before anybody could play it:
 
@@ -80,4 +81,4 @@ All 83 new deliberate faults were refused, 58 of them with a printed counterexam
 
 ## Limits
 
-A contract for arena wins can be drawn, as in the original, but this version has no arena yet. A leader or officer can replace it. The game keeps the newest 500 lines of a guild's history, and levels stop at 1,000. A game for one person has no guilds. The [benchmark](../../checks/guild_bench.py) for guilds of 2, 16 and 64 members is ready, but its timings have not been recorded.
+The game keeps the newest 500 lines of a guild's history, and levels stop at 1,000. A game for one person has no guilds. The [benchmark](../../checks/guild_bench.py) for guilds of 2, 16 and 64 members is ready, but its timings have not been recorded.

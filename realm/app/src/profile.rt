@@ -14,13 +14,17 @@ pub const WORLD_HUNT: usize = 3;
 pub const TRAVEL: usize = 4;
 pub const WORLD_JOURNEY: usize = 5;
 pub const WORLD_ROOM: usize = 6;
+/// Rooms with a template keep everything but the guild's bonus in PR35.
+pub const OPEN_ROOM: usize = 7;
+pub const LAST_ROOM: usize = 8;
+pub const LANES: usize = 9;
 
 pub struct Profiles {
     pub current: Stats,
     pub past: [Stats;7],
     pub worn: [Worn;7],
     pub forms: [styles::Form;7],
-    pub boons: [Boon;7],
+    pub boons: [Boon;LANES],
     pub marks: [Marks;7],
     pub found: [u32;2],
 }
@@ -78,8 +82,16 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
     ]
 }
 
-/// The guild bonuses of the seven stored fights. PR33 holds them.
-pub fn boons(g: &Game) -> [Boon;7] { inputs(g).map(|row| row.map_or(Boon::NONE, |b| b.boon)) }
+/// The guild bonuses of every stored fight. PR33 holds them.
+pub fn boons(g: &Game) -> [Boon;LANES] { lanes(g, g.sites.as_ref().map_or([Boon::NONE; 2], |log| log.boons())) }
+
+/// A save is written without its rooms with a template, so they come apart.
+pub fn lanes(g: &Game, rooms: [Boon;2]) -> [Boon;LANES] {
+    let mut boons = [Boon::NONE; LANES];
+    for (boon, row) in boons.iter_mut().zip(inputs(g)) { *boon = row.map_or(Boon::NONE, |b| b.boon); }
+    boons[OPEN_ROOM..].copy_from_slice(&rooms);
+    boons
+}
 
 // PR12 stores only working gear. Start PR13 on the first departure
 // with a broken Blade, even if the player never claimed a starter.
@@ -184,7 +196,7 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
-        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;7],
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;LANES],
             marks:[CALM;7], found:[NOTED;2] }
     }
 
@@ -384,7 +396,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
         return Err(BAD_SAVE);
     }
     if g.practice.is_some() {
-        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any()) { return Err(BAD_SAVE); }
+        if g.version == 0 || (g.rack.next < 2 && !g.direct.any() && !g.patrol.any() && g.sites.is_none()) { return Err(BAD_SAVE); }
         if let Some(j) = &g.journey {
             let r = &j.last;
             if r.level > g.hero.melee || (r.level == 0 &&

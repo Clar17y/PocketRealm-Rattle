@@ -116,9 +116,8 @@ class Guilds(unittest.TestCase):
         self.assertEqual(sum(check.acts(whole)) + whole["lists"] // 3 + whole["materials"] + whole["other items"] + 41,
                          reports["guildhall_replay"]["rows"])
         self.assertEqual(whole["lists"] % 3, 0)
-        # Every act also succeeds in these histories, except the expensive change to another path.
-        verbs = {name.removesuffix(" refused") for name in whole if name.removesuffix(" refused").isupper()}
-        self.assertEqual(verbs - whole.keys(), {"CHANGE"})
+        # Every act also succeeds in these histories.
+        self.assertTrue(all(name.removesuffix(" refused") in whole for name in whole))
         fights, trips = reports["guild_fight_replay"]["counts"], reports["guild_gather_replay"]["counts"]
         self.assertEqual(fights["hunts"] + fights["journeys"] + fights["explorations"], reports["guild_fight_replay"]["rows"])
         self.assertTrue(all(n > 0 for n in (*fights.values(), *trips.values())))

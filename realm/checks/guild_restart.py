@@ -4,6 +4,7 @@ Use BINARY ASSETS. Every fixture is synthetic. The checks press the buttons that
 the pages offer, as a browser would. Never print responses, sessions or saves.
 """
 import argparse
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
@@ -17,6 +18,7 @@ from time import monotonic, sleep
 from unittest.mock import patch as replaced
 
 import friend_restart as party
+import pvp_restart as pvp
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, guard, require, world
 from boss_saves import hunter
 from build_restart import player
@@ -561,6 +563,80 @@ def bonuses(app):
             [(161, 45), (161, 45), (144, 45), (144, 45), (144, 50)], "two hours and two days")
 
 
+def arena(app):
+    """The contract for Arena wins counts a defender's win and nothing else."""
+    goals = [[7, 1000, 500, 5000, 50, 998, 0], [5, 10_000, 500, 5000, 50, 0, 0], [6, 500_000, 500, 5000, 50, 0, 0]]
+    count, won = 998, Counter()
+    with root(group(hall(week=MONDAY, contracts=goals), levels=(12, 12, 12))) as save:
+        with party.server(app, save) as live:
+            for name in NAMES:
+                play(live.login(name, 2), "travel", destination=0)
+        for n, (a, b) in enumerate(pair for turn in range(6) for pair in pvp.PAIRS[turn % 2]):
+            at = NOW + n//3*6*HOUR
+            with pvp.server(app, save, at, ("party",)) as live:
+                seat = pvp.Seat(live, save, NAMES[a-1])
+                before = pvp.files(save)
+                seat.act("fight", b)
+                after = pvp.files(save)
+                require(pvp.changed(before, after) == {pvp.ARENA, FILES[a-1], FILES[b-1]}, "files of a fight")
+                wins = [sum(line[2] for line in pvp.standings(state[pvp.ARENA])[i-1:i]) if pvp.ARENA in state else 0
+                        for i in (a, b) for state in (before, after)]
+                won.update(attacker=wins[1]-wins[0], defender=wins[3]-wins[2])
+                count += wins[3]-wins[2]
+                view, own = look(seat.client, "/guild/contracts"), facts(seat.client)
+                require(f"{count:,} / 1,000" in view.html, "only a won defence counts")
+                done = count >= 1000
+                require((view.html.count("<span>Complete</span>"), own["treasury"], own["level"]) ==
+                        ((1, 5000, 3) if done else (0, 0, 1)), "the reward comes once")
+            if count == 1000 and wins[3] > wins[2]:
+                # A stop after any file of the fight that completes the contract.
+                record = pvp.pending(before, 0, a, b, at)
+                pvp.recovered(app, before, after, record, (FILES[a-1], FILES[b-1]), at)
+            if done and won["attacker"]:
+                break
+        require(done and won["attacker"], "both ends seen")
+
+
+def rooms(app):
+    """A fight in a room keeps the bonuses of its first round, also for
+    somebody who leaves the guild before the last."""
+    goals = [[0, 2000, 500, 5000, 50, 0, 0], [5, 10_000, 500, 5000, 50, 0, 0], [6, 500_000, 500, 5000, 50, 0, 0]]
+    # Its third tier of Warfare gives 15% experience and damage.
+    warriors = hall(level=40, path=1, week=MONDAY, contracts=goals)
+
+    def fight(state, way):
+        """What the room teaches, and how many it held."""
+        with root(group(state)) as save:
+            with party.server(app, save) as live:
+                b = live.login(B, 2)
+                if way == "template":
+                    play(b, "template-new", name="Heavy", normal=1, condition=0, resource=1, threshold=50, effect="", then=50)
+                    spent = play(b, "room", site=3)
+                else:
+                    spent = play(b, "site-start", map=0, site=3)
+                    if way == "leave" and state:
+                        with writes(save, HALL):
+                            press(b, "/guild/members", "leave", "You left the guild", guild=1)
+            with party.server(app, save, ("party",)) as live:
+                b = live.login(B, b.rev)
+                while "No fight in progress" not in look(b, "/site-fight").html:
+                    with writes(save, BRIAR):
+                        spent += play(b, "site-round", target=0)
+                report = look(b, "/room-log").html
+                require("Site cleared" in report and ("Fought by hand" in report) == (way != "template"), "a whole room")
+                if state:
+                    a = live.login(A, 2)
+                    require(f"{0 if way == 'leave' else spent//50} / 2,000" in look(a, "/guild/contracts").html, "victories for the contract")
+                    require("<span>Guild XP</span><span>0 / " in look(a).html, "no guild experience")
+            with guard(save), party.server(app, save, ("party",)) as live:
+                require(look(live.login(B, b.rev), "/room-log").html == report, "report after a restart")
+            return int(re.search(r"\+(\d+) Melee XP", report)[1]), spent//50
+
+    for way in ("stay", "leave", "template"):
+        (alone, foes), helped = fight(None, way), fight(warriors, way)
+        require(foes > 0 and helped == (alone*115//100, foes) and helped[0] > alone, "a room with "+way)
+
+
 REFUSED = """
 Alder create name=Another tag=AN text= ALREADY_IN_GUILD
 Fern join guild=9 GUILD_NOT_FOUND
@@ -815,6 +891,8 @@ def run(app):
     rerolls(app)
     edges(app)
     bonuses(app)
+    arena(app)
+    rooms(app)
     refusals(app)
     full_campaign(app)
     races(app)
@@ -832,7 +910,7 @@ def run(app):
                 party.refused(app, save, ("party",))
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=10, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
+    return dict(campaigns=12, refusals=len(denied), damaged=len(bad), parted=pairs, conflicts=3, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 

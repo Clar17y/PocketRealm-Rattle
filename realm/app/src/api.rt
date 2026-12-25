@@ -156,6 +156,19 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "site"])?;
             Ok((a[0], Action::WorldRoom(a[1])))
         }
+        "/play/site-start" => {
+            let a = fields(text, &["rev", "map", "site"])?;
+            if a[1] > 1 { return Err("INVALID_FORM"); }
+            Ok((a[0], Action::SiteStart(a[1] == 0, a[2])))
+        }
+        "/play/site-round" => {
+            let a = fields(text, &["rev", "target"])?;
+            Ok((a[0], Action::SiteRound(a[1])))
+        }
+        "/play/site-template" => {
+            let a = fields(text, &["rev", "template"])?;
+            Ok((a[0], Action::SiteTemplate(a[1])))
+        }
         "/play/abandon-world" => {
             let a = fields(text, &["rev", "site"])?;
             Ok((a[0], Action::WorldAbandon(a[1])))

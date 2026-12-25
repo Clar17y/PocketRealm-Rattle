@@ -292,6 +292,13 @@ async function corpus(f, record) {
       if (to > 0) { room[to]--; await done(i, 'JOIN', [to]); }
       if ([40, 39, 38, 31].includes(i)) await lists(i, false);
     }
+    // One guild gathers the price of another path. Below level 20 no treasury holds that much.
+    await done(1, 'SETTLE', [1, 0, 0, 20, '']);
+    for (let n = 0; n < 2; n++) await done(1, 'WORK', [0, 0, 0, 40000, 0, 0, 0, 0, 0, 0]);
+    for (let n = 0; n < 3; n++) await done(1, 'WORK', [1000000, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    await done(1, 'CHOOSE', [1]);
+    await done(1, 'CHANGE', [2]);
+    assert.notEqual(await act(1, 1e9, 'CHANGE', [3]), 0);
   }
 
   for (let h = 0; h < HISTORIES; h++) {
@@ -335,8 +342,8 @@ await replay({
       ['otherTie', tie, outputs[tie].replace(TIE, '1 $4 $2 $5,2 $1 $2 $3')],
     ];
   },
-  frozen:['2559e579ad9e7ce12d589af85d5d265d36ee9528c7bd3db500f9a83da02e76cb',
-    'a66b93aed9198c526b5964b8e20924930f5ebd83d8a7fe7017d5ed532902c8ce'],
+  frozen:['d60fc428a6fa8293222575108e669223b7f3866c270440afd42e993c668754c3',
+    '2a9de4dc5fa880982dbcc50c8691ae4263ac74c1763d4b17d3c8db7262584ee8'],
   observed:'Pinned guild services, one act after another, with every table after each act, and the pinned rankings of guilds.',
   supplied:'In-memory tables with the original defaults, the sorted sets, the clock, draws of the native generator, the turn bank, materials and the caches.',
 });

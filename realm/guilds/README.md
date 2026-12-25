@@ -17,7 +17,7 @@ The tax also keeps you active. **Only members who joined or paid tax into the tr
 ## What your guild gives
 
 - **Upgrades** cost turns from the treasury and last two hours. Every active member adds a tenth of their strength, so ten active members get all of it.
-- **Contracts** change every Monday at 00:00 UTC. Somebody has to choose **Open this week’s board** first. Only what you do after that counts. The leader and each officer can replace one open contract a week for 20 quest tokens. The new one brings no renown. A contract for arena wins can come up although this version has no arena yet, so replace that one.
+- **Contracts** change every Monday at 00:00 UTC. Somebody has to choose **Open this week’s board** first. Only what you do after that counts. The leader and each officer can replace one open contract a week for 20 quest tokens. The new one brings no renown. **Arena Champion** counts only the fights that your members win as defenders.
 - **Projects** need turns and materials from everybody, at most 50,000 turns and 200 pieces of each kind from one member. Their bonuses last. A guild builds one at a time and cannot stop it. Any member can spend the treasury on the War Room.
 - **Specialization** starts at guild level 10. The first choice is free. Changing it costs 500,000 turns from the treasury, and tax alone can fill it that far only from guild level 20.
 

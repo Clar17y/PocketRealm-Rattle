@@ -4,30 +4,21 @@
 //! for one more act.
 use crate::circle::Circle;
 use crate::guild_log::{Present, Tie};
+use crate::guild_store;
+use crate::shared_files::{SharedFiles, everyone};
 use crate::state::{BAD_SAVE, Game, Outcome};
-use crate::{characters, guild_store};
 use guildhall::Hall;
 use guildhall::ledger::{Journal, Stored};
 use localsave::{Shared, Store};
 use std::rc::Rc;
 
 pub struct Guilds {
+    // As the guild file has it. There is none before the first decision about
+    // guild property.
     stored: Stored,
-    // None until the first decision about guild property.
-    raw: Option<Vec<u8>>,
     // Of every member, P01 first.
     journals: Vec<Journal>,
     pub present: Rc<Present>,
-}
-
-/// Every other file of the group. The guild file depends on all of them.
-pub struct Around<'a> {
-    pub store: &'a Store,
-    pub group: &'a Circle,
-    pub mail: Option<&'a [u8]>,
-    pub encounters: Option<&'a [u8]>,
-    pub events: Option<&'a [u8]>,
-    pub members: &'a [Vec<u8>],
 }
 
 /// The next guild file, before it is written.
@@ -41,9 +32,8 @@ impl Guilds {
     /// `before` holds campaigns by member as they were before an unfinished
     /// decision about something else. The guilds count from there, because it
     /// is about to be finished. Files that disagree are refused, not repaired.
-    pub fn open(store: &Store, group: &Circle, games: &[Game], before: &[(u32, Vec<u8>)], now: u64) -> Outcome<Self> {
-        let raw = store.read_shared(Shared::Guilds)?;
-        let stored = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], before: &[(u32, Vec<u8>)], now: u64) -> Outcome<Self> {
+        let stored = match shared.get(Shared::Guilds) {
             Some(bytes) => guild_store::decode(group, bytes, now)?,
             None => Stored::new(group.members.len() as u32, wilds::next(!group.created as u32)),
         };
@@ -58,19 +48,11 @@ impl Guilds {
             if log.peaks.iter().zip(&seat.peaks).any(|(seen, best)| seen > best) { return Err(BAD_SAVE); }
         }
         let present = Rc::new(Present { hall, last, place:stored.place });
-        Ok(Self { stored, raw, journals:logs.into_iter().map(|log| log.journal).collect(), present })
+        Ok(Self { stored, journals:logs.into_iter().map(|log| log.journal).collect(), present })
     }
-
-    pub fn raw(&self) -> Option<&[u8]> { self.raw.as_deref() }
 
     /// The number of writes, which forms about guild property carry.
     pub fn revision(&self) -> u32 { self.stored.place.revision }
-
-    /// Whether nothing else has replaced the file.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Guilds).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
-    }
 
     /// Whether each of these campaigns has room for one more act.
     #[cfg(test)]
@@ -101,21 +83,18 @@ impl Guilds {
         Ok(Decided { stored, bytes, present })
     }
 
-    pub fn commit(&mut self, around: &Around, d: Decided) -> Outcome<()> {
-        characters::published(around.store.commit_party(Shared::Guilds, self.raw(), &d.bytes, &around.group.encode(false),
-            &[(Shared::Mail, around.mail), (Shared::Encounters, around.encounters), (Shared::Events, around.events)],
-            around.members))?;
+    pub fn commit(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, members: &[Vec<u8>], d: Decided) -> Outcome<()> {
+        shared.publish(store, group, Shared::Guilds, d.bytes, &everyone(members))?;
         self.present = d.present;
         self.stored = d.stored;
-        self.raw = Some(d.bytes);
         Ok(())
     }
 
     /// Store the present state, so that every campaign has room for more acts.
     /// This changes nothing that anybody sees.
-    pub fn make_room(&mut self, around: &Around, now: u64) -> Outcome<()> {
-        let d = self.prepare(around.group, self.present.hall.clone(), now)?;
-        self.commit(around, d)
+    pub fn make_room(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles, members: &[Vec<u8>], now: u64) -> Outcome<()> {
+        let d = self.prepare(group, self.present.hall.clone(), now)?;
+        self.commit(store, group, shared, members, d)
     }
 }
 
@@ -123,7 +102,9 @@ impl Guilds {
 pub mod tests {
     use super::*;
     use crate::circle::member_key;
-    use crate::guild_log::{FULL, enter};
+    use crate::guild_log::{Boon, FIGHT, FULL, enter};
+    use crate::playbook::Edit;
+    use crate::shared_files::tests::seen;
     use crate::state::{Action, Receipt};
     use guildhall::{Act, Built, UPGRADE};
     use guilds::{MEMBER, OFFICER, OPEN};
@@ -147,6 +128,7 @@ pub mod tests {
         dir: String,
         pub store: Store,
         pub group: Circle,
+        pub shared: SharedFiles,
         pub members: Vec<Vec<u8>>,
         pub guilds: Guilds,
         pub now: u64,
@@ -170,8 +152,9 @@ pub mod tests {
                 assert_eq!(store.commit_character(&member_key(i as u32 + 1), None, bytes), Ok(true));
             }
             let games: Vec<Game> = members.iter().map(|b| Game::decode(b, now).unwrap()).collect();
-            let guilds = Guilds::open(&store, &group, &games, &[], now).unwrap();
-            Self { dir, store, group, members, guilds, now }
+            let shared = seen(&store);
+            let guilds = Guilds::open(&shared, &group, &games, &[], now).unwrap();
+            Self { dir, store, group, shared, members, guilds, now }
         }
 
         pub fn game(&self, actor: u32) -> Game {
@@ -180,9 +163,7 @@ pub mod tests {
             g
         }
 
-        fn around(&self) -> Around<'_> {
-            Around { store:&self.store, group:&self.group, mail:None, encounters:None, events:None, members:&self.members }
-        }
+        fn file(&self) -> Option<Vec<u8>> { self.shared.get(Shared::Guilds).map(|bytes| bytes.to_vec()) }
 
         /// An action of one member, written as the party writes it.
         pub fn act(&mut self, actor: u32, action: Action) -> Outcome<Receipt> {
@@ -209,8 +190,7 @@ pub mod tests {
         }
 
         fn write(&mut self, d: Decided) {
-            let around = Around { store:&self.store, group:&self.group, mail:None, encounters:None, events:None, members:&self.members };
-            self.guilds.commit(&around, d).unwrap();
+            self.guilds.commit(&self.store, &self.group, &mut self.shared, &self.members, d).unwrap();
         }
 
         /// A decision about guild property, or the number of its rule.
@@ -249,7 +229,7 @@ pub mod tests {
         /// What a start finds with these files.
         pub fn reopen(&self) -> Outcome<Guilds> {
             let games: Vec<Game> = self.members.iter().map(|b| Game::decode(b, self.now)).collect::<Outcome<_>>()?;
-            Guilds::open(&self.store, &self.group, &games, &[], self.now)
+            Guilds::open(&seen(&self.store), &self.group, &games, &[], self.now)
         }
 
         /// Everybody in one guild that takes this part of the turns.
@@ -270,9 +250,9 @@ pub mod tests {
     fn what_members_do_reaches_the_guild_without_its_file() {
         let mut camp = Camp::new("ordinary");
         // Nobody stores anything about guilds before the first one exists.
-        assert!(camp.guilds.raw().is_none());
+        assert!(camp.file().is_none());
         camp.act(2, Action::Gather(0, 30)).unwrap();
-        assert!(camp.members.iter().all(|b| !b.starts_with(b"PR33 ")) && camp.guilds.raw().is_none());
+        assert!(camp.members.iter().all(|b| !b.starts_with(b"PR33 ")) && camp.file().is_none());
         camp.guild(10);
         assert!(camp.members[0].starts_with(b"PR33 "));
         // One action for 30 turns costs 34 with the tax on top.
@@ -289,13 +269,13 @@ pub mod tests {
                 else if g.view(camp.now).unwrap().hp < 60 { (Action::Rest(0, 20), true) }
                 else if crate::world::zone(&g) == 0 { (Action::Travel(1), true) }
                 else { (Action::Fight(0), false) };
-            let (raw, bank, before) = (camp.guilds.raw().unwrap().to_vec(), turns(&camp, actor), treasury(&camp));
+            let (raw, bank, before) = (camp.file(), turns(&camp, actor), treasury(&camp));
             let room = camp.guilds.fits(&[actor]);
             camp.act(actor, action).unwrap();
             let spent = (bank - turns(&camp, actor)) as u32;
             assert_eq!(treasury(&camp) - before, if taxed { guildworks::tax(spent, 10) as u64 } else { 0 });
             // The file changes only when a campaign has no more room.
-            let same = camp.guilds.raw().unwrap() == raw;
+            let same = camp.file() == raw;
             assert!(same || !room);
             written += !same as u32;
             let again = camp.reopen().unwrap();
@@ -313,17 +293,17 @@ pub mod tests {
         let mut camp = Camp::new("older");
         camp.guild(5);
         camp.act(2, Action::Gather(0, 100)).unwrap();
-        let old = (camp.guilds.raw().unwrap().to_vec(), camp.members.clone());
+        let old = (camp.file().unwrap(), camp.members.clone());
         assert_eq!(camp.decide(1, Act::Promote { player:2 }), 0);
         camp.act(2, Action::Gather(0, 100)).unwrap();
         camp.act(3, Action::Gather(0, 100)).unwrap();
-        let new = (camp.guilds.raw().unwrap().to_vec(), camp.members.clone());
+        let new = (camp.file().unwrap(), camp.members.clone());
         assert_ne!(old.0, new.0);
         let games = |members: &[Vec<u8>]| members.iter().map(|b| Game::decode(b, camp.now).unwrap()).collect::<Vec<_>>();
         // The guild file from before the promotion, but later campaigns.
         fs::write(format!("{}/guilds.save", camp.dir), &old.0).unwrap();
         assert!(camp.reopen().is_err());
-        assert!(camp.guilds.intact(&camp.store).is_err());
+        assert!(camp.shared.intact(&camp.store, Shared::Guilds).is_err());
         // An older campaign lost what the guild file says about it.
         fs::write(format!("{}/guilds.save", camp.dir), b"PRG1").unwrap();
         assert!(camp.reopen().is_err());
@@ -367,7 +347,7 @@ pub mod tests {
         let mut camp = Camp::new("errands");
         camp.guild(0);
         camp.supply(|hall| hall.guilds[0].treasury = 50_000);
-        let file = camp.guilds.raw().unwrap().to_vec();
+        let file = camp.file();
         let note = Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
         let mut errands = vec![Act::Charge { amount:50_000 }];
         errands.extend(vec![Act::Teach { xp:100 }; 4]);
@@ -385,7 +365,7 @@ pub mod tests {
         camp.keep(2, &first);
         let g = &camp.guilds.present.hall.guilds[0];
         assert_eq!((camp.guilds.present.last, g.treasury, g.level, g.xp), (9, 0, 2, 400));
-        assert!(camp.guilds.raw() == Some(file.as_slice()) && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        assert!(camp.file() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
         // The guild file stores experience that waits for the next award, here for a new member.
         assert_eq!((camp.decide(2, Act::Leave), camp.guilds.present.hall.guilds[0].level), (0, 2));
         assert!(camp.reopen().is_ok());
@@ -436,7 +416,7 @@ pub mod tests {
         assert_eq!((camp.decide(1, Act::Draw), camp.decide(1, Act::Start { project:0 })), (0, 0));
         let shop = crate::page::render(&camp.game(1), "/quest-shop", camp.now, None).unwrap();
         assert!(shop.contains("Quest tokens · 45 available") && shop.contains(r#"<a href="/guild/contracts">"#));
-        let (file, others) = (camp.guilds.raw().unwrap().to_vec(), camp.members[1..].to_vec());
+        let (file, others) = (camp.file(), camp.members[1..].to_vec());
         // The shop itself names no contract. Alone there is no such product.
         let scroll = |g: &Game| g.change(g.version, Action::BuyScroll(tokens::REROLL), camp.now).err();
         let mut alone = camp.game(1);
@@ -457,7 +437,7 @@ pub mod tests {
         }
         // One in a week, although there are enough tokens for a second one.
         assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:0 }, 0)), Err("WEEKLY_LIMIT_REACHED")));
-        assert!(camp.guilds.raw().unwrap() == file && camp.members[1..] == others);
+        assert!(camp.file() == file && camp.members[1..] == others);
 
         let owned = |camp: &Camp| crate::production::stack(&camp.game(2), 1).carried;
         let ore = owned(&camp);
@@ -468,7 +448,56 @@ pub mod tests {
         assert_eq!(owned(&camp), 0);
         let project = |camp: &Camp| camp.guilds.present.hall.guilds[0].project.clone().unwrap();
         assert_eq!((project(&camp).goods[0], project(&camp).share(2).unwrap().goods[0]), (ore, ore));
-        assert!(camp.guilds.raw().unwrap() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        assert!(camp.file() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        camp.close();
+    }
+
+    // Rooms by hand or with a template are stored apart from all other fights.
+    #[test]
+    fn a_room_keeps_the_bonuses_of_its_start() {
+        let mut camp = Camp::new("rooms");
+        camp.guild(10);
+        camp.raise(1);
+        for actor in 1..=3 { camp.act(actor, Action::Gather(0, 30)).unwrap(); }
+        let boon = camp.game(2).guild.boon().only(false, &FIGHT);
+        assert!(boon.fights() && boon.trained(100) > 100 && boon.tax == 0);
+        let boons = |camp: &Camp, actor: u32| camp.game(actor).sites.map_or([Boon::NONE; 2], |log| log.boons());
+        camp.act(2, Action::SiteStart(true, 3)).unwrap();
+        assert_eq!(boons(&camp, 2), [boon, Boon::NONE]);
+        // The guild makes the player stronger in this room.
+        let room = camp.game(2).sites.unwrap().open.unwrap().room;
+        let alone = crate::site_log::Entry { boon:Boon::NONE, ..room.clone() }.fight().unwrap().hero.stats;
+        let armed = room.fight().unwrap().hero.stats;
+        assert!(armed.low > alone.low && armed.high > alone.high && armed.defence > alone.defence);
+        // It stays so when the member leaves the guild before the end.
+        assert_eq!(camp.decide(2, Act::Leave), 0);
+        assert_eq!(camp.game(2).guild.boon(), Boon::NONE);
+        while camp.game(2).sites.unwrap().open.is_some() { camp.act(2, Action::SiteRound(0)).unwrap(); }
+        assert_eq!(boons(&camp, 2), [Boon::NONE, boon]);
+        let r = camp.game(2).sites.unwrap().last.unwrap();
+        let shares = r.room.shares(&r.room.fight().unwrap(), r.end.fresh).unwrap();
+        assert!(r.end.fresh != 0 && r.end.paid.iter().sum::<u32>() > shares.iter().sum());
+        assert_eq!(r.end.paid, shares.map(|xp| boon.trained(xp)));
+        // Only the room that had the bonuses can have them.
+        let text = String::from_utf8(camp.members[1].clone()).unwrap();
+        assert!(text.starts_with("PR35 ") && text.matches(" 256 0 ").count() == 1);
+        for mask in [" 128 0 ", " 64 0 ", " 512 0 "] {
+            assert!(Game::decode(text.replace(" 256 0 ", mask).as_bytes(), camp.now).is_err());
+        }
+        // Its victories count for a contract, but teach the guild nothing.
+        camp.act(3, Action::Template(Edit::New("Strike".to_string(), rotations::plain(0)))).unwrap();
+        let before = camp.guilds.present.hall.guilds[0].xp;
+        assert!(matches!(camp.act(3, Action::Room(3)), Ok(Receipt::Site(true))));
+        assert_eq!(boons(&camp, 3), [Boon::NONE, boon]);
+        let beaten = camp.game(3).sites.unwrap().last.unwrap().end.fresh.count_ones();
+        let done = camp.game(3).guild.journal.entries.last().unwrap().act.clone();
+        assert!(beaten > 0 && matches!(&done, Act::Work(w) if (w.kills, w.wins) == (beaten, 0)));
+        assert_eq!(camp.guilds.present.hall.guilds[0].xp, before);
+        // An abandoned site takes the fight and its bonuses with it.
+        camp.act(1, Action::SiteStart(true, 3)).unwrap();
+        assert_eq!(boons(&camp, 1), [boon, Boon::NONE]);
+        camp.act(1, Action::Abandon(3)).unwrap();
+        assert_eq!(boons(&camp, 1), [Boon::NONE; 2]);
         camp.close();
     }
 

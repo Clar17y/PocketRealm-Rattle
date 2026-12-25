@@ -124,3 +124,11 @@ The text above leaves out guild rankings, because the rankings belonged to anoth
 - All pages of the guild show the original's [picture of the guild screen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/assets.ts#L71-L73).
 
 Compare all three lists with the pinned refresh and the pinned reading of a list along the random histories of whole groups, and for up to 64 guilds around the limit of 25 rows. In the running game, read the lists before and after guilds are founded, joined, raised and closed, and after a restart.
+
+The Arena and the fights by hand or with a template in encounter sites came into the game after these rules were written. The guilds take part in them as in the original.
+
+- Arena Champion counts a fight that the defender wins. An attacker's win does not count, because the original's [challenge service](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/pvp/challenge.ts#L257-L261) then fails before its [route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/pvp.ts#L119) can report the win. The quests of the Arena have [the same gap](../pvp/CONTRACT.md). A draw counts for nobody, and neither do friendly fights and scouting. An Arena fight brings a guild no experience. As before, it takes no tax and uses no guild bonus.
+- The win is entered in the winner's campaign as part of the fight. After an interruption the fight and the progress of the contract are both there or both missing.
+- A fight in a room by hand or with a template keeps the damage, defence and experience bonuses that the player had [at its start](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/encounterSiteCombatCore.ts#L710). They stay when an upgrade ends or the player leaves the guild before the last round. Its victories advance the contracts for kills like those of the older site fights and bring the guild no experience.
+
+Let guilds on both sides win, lose and draw in the Arena, once with a campaign that has no more room for an act, and stop after every file. Fight in rooms by hand and with a template, leave the guild in between, and compare the reward with that of the same character without a guild.
