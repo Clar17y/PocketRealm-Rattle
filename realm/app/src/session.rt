@@ -47,11 +47,27 @@ struct Session {
 struct Guard {
     sign_in: Window,
     recovery: Window,
-    failures: Window,
+    // Wrong passwords at the door and in an open session.
+    door: Window,
+    inside: Window,
+}
+
+impl Guard {
+    fn failures(&mut self, place: Place) -> &mut Window {
+        match place {
+            Place::Door => &mut self.door,
+            Place::Inside => &mut self.inside,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Try { SignIn, Recovery }
+
+/// Where a password is entered. Everybody reaches the door, so guesses there
+/// must not keep a signed-in member from a new password.
+#[derive(Clone, Copy)]
+pub enum Place { Door, Inside }
 
 struct Member {
     invite: Option<String>,
@@ -138,18 +154,20 @@ impl Sessions {
         Ok(allowed)
     }
 
-    pub fn locked(&self, actor: Option<u32>, now: u64) -> bool {
-        actor.is_some_and(|actor| self.member(actor).is_ok_and(|m| accounts::locked(m.guard.failures, now)))
+    pub fn locked(&mut self, actor: Option<u32>, place: Place, now: u64) -> bool {
+        let Some(actor) = actor else { return false };
+        self.member_mut(actor).is_ok_and(|m| accounts::locked(*m.guard.failures(place), now))
     }
 
-    pub fn failed(&mut self, actor: u32, now: u64) -> Outcome<()> {
-        let guard = &mut self.member_mut(actor)?.guard;
-        guard.failures = accounts::fail(guard.failures, now);
+    pub fn failed(&mut self, actor: u32, place: Place, now: u64) -> Outcome<()> {
+        let failures = self.member_mut(actor)?.guard.failures(place);
+        *failures = accounts::fail(*failures, now);
         Ok(())
     }
 
+    /// The right password at the door. It says nothing about guesses inside.
     pub fn proved(&mut self, actor: u32) -> Outcome<()> {
-        self.member_mut(actor)?.guard.failures = Window::default();
+        self.member_mut(actor)?.guard.door = Window::default();
         Ok(())
     }
 
@@ -383,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn attempts_and_locks_belong_to_one_name() {
+    fn attempts_and_locks_belong_to_one_name_and_place() {
         let mut s = Sessions::new(&[true, true]).unwrap();
         for i in 0..10 { assert_eq!(s.attempt(Some(1), Try::SignIn, i), Ok(true)); }
         assert_eq!(s.attempt(Some(1), Try::SignIn, 10), Ok(false));
@@ -393,14 +411,16 @@ mod tests {
         assert_eq!(s.attempt(None, Try::Recovery, 10), Ok(false));
         assert_eq!(s.attempt(Some(1), Try::SignIn, 900_000), Ok(true));
         assert!(s.attempt(Some(3), Try::SignIn, 0).is_err());
-        for i in 0..4 { s.failed(1, i).unwrap(); }
-        assert!(!s.locked(Some(1), 4));
-        s.failed(1, 4).unwrap();
-        assert!(s.locked(Some(1), 5) && !s.locked(Some(2), 5) && !s.locked(None, 5));
-        assert!(!s.locked(Some(1), 900_000));
-        s.failed(2, 6).unwrap();
-        s.proved(2).unwrap();
-        assert_eq!(s.members[1].guard.failures.count, 0);
+        for (place, other) in [(Place::Door, Place::Inside), (Place::Inside, Place::Door)] {
+            let mut s = Sessions::new(&[true, true]).unwrap();
+            for i in 0..4 { s.failed(1, place, i).unwrap(); }
+            assert!(!s.locked(Some(1), place, 4));
+            s.failed(1, place, 4).unwrap();
+            assert!(s.locked(Some(1), place, 5) && !s.locked(Some(1), other, 5) && !s.locked(Some(1), place, 900_000));
+            assert!(!s.locked(Some(2), place, 5) && !s.locked(None, place, 5) && !s.locked(Some(3), place, 5));
+            s.proved(1).unwrap();
+            assert_eq!(s.locked(Some(1), place, 5), matches!(place, Place::Inside));
+        }
     }
 
     #[test]
@@ -430,13 +450,14 @@ mod tests {
             cookies.push(signed_in(&mut s, actor, 0).1);
             for i in 0..10 { s.attempt(Some(actor), Try::SignIn, i).unwrap(); }
             for i in 0..3 { s.attempt(Some(actor), Try::Recovery, i).unwrap(); }
-            for i in 0..5 { s.failed(actor, i).unwrap(); }
+            for i in 0..5 { for place in [Place::Door, Place::Inside] { s.failed(actor, place, i).unwrap(); } }
         }
         let codes: Vec<String> = s.members.iter().map(|m| m.recovery.as_ref().unwrap().0.clone()).collect();
         s.renewed(1).unwrap();
         for (i, old) in [(0, false), (1, true)] {
             let actor = Some(i as u32 + 1);
-            assert_eq!((s.invited(actor, &invites[i]), s.recoverable(actor, &codes[i], 9), s.locked(actor, 9)), (old, old, old));
+            assert_eq!((s.invited(actor, &invites[i]), s.recoverable(actor, &codes[i], 9)), (old, old));
+            assert_eq!((s.locked(actor, Place::Door, 9), s.locked(actor, Place::Inside, 9)), (old, old));
             assert_eq!(s.caller(Some(&cookies[i]), 9).is_ok(), old);
             assert_eq!(s.attempt(actor, Try::SignIn, 10), Ok(!old));
             assert_eq!(s.attempt(actor, Try::Recovery, 10), Ok(false));

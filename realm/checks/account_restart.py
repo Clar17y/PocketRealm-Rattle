@@ -195,17 +195,26 @@ def guessing(app):
                 told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
                 play(live, B)
                 a.page(a.request("/"))
-                new = fresh()
-                _, _, reply = account(a, "/play/password", 423, current=party.PASSWORD, password=new, confirm=new)
-                told(reply, 423, LOCK)
-                for _ in range(2):
+                for _ in range(3):
                     told(live.submit("/login", name=A, password=party.PASSWORD), 423, LOCK)
-                told(live.submit("/login", name=A, password=party.PASSWORD), 429,
-                     "Too many login attempts, please try again later")
-                b.page(b.request("/"))
+                told(live.submit("/login", name=A, password=party.PASSWORD), 429, BUSY)
+                # Guesses in an open session lock the change of the password and nothing else.
+                new = fresh()
+                for current, status, message in (*((fresh(), 401, "Current password is incorrect") for _ in range(5)),
+                                                 (party.PASSWORD, 423, LOCK)):
+                    _, _, reply = account(b, "/play/password", status, current=current, password=new, confirm=new)
+                    told(reply, status, message)
+                play(live, B)
+            # Nobody at the door can keep a signed-in member from a new password.
+            told(a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
+                           timeout=party.SLOW), 200, UPDATED, "status")
+            play(live, A, new)
+            for _ in range(5):
+                told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
+            told(live.submit("/login", name=B, password=party.PASSWORD), 423, LOCK)
         # Attempts and locks live in memory, like sessions.
         with party.guard(save), server(app, save, ("party",)) as live:
-            live.login(A)
+            play(live, B)
 
 
 def sessions(app):
