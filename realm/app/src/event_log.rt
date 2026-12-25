@@ -113,7 +113,8 @@ fn reports(g: &Game) -> [Option<(u32, Marks)>; 7] {
     let hunt = w.and_then(|w| w.hunt.as_ref()).map(|h| (roster::mob(h.input.mob).map_or(0, |m| m.zone), h.input.marks));
     [g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| (1, h.last.marks)),
         g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| (1, b.marks)),
-        g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| (1, j.last.marks)), hunt, None,
+        g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| (1, j.last.marks)), hunt,
+        w.and_then(|w| w.trip.as_ref()).map(|t| (t.from, t.marks)),
         w.and_then(|w| w.journey.as_ref()).map(|t| (t.from, t.marks)),
         g.ruins.as_ref().map(|r| (r.last.zone, r.last.marks))]
 }
@@ -367,6 +368,34 @@ pub mod tests {
             return;
         }
         panic!("no event in 400 journeys");
+    }
+
+    #[test]
+    fn enemies_on_the_road_show_the_events_and_ignore_them() {
+        let (g, at) = hunter("Hazel", NOW);
+        // The way back is free and safe, the way on to the town is not.
+        let g = act(&g, Action::Travel(1), at);
+        let road = |g: &Game| {
+            let next = act(g, Action::Travel(0), at);
+            let t = next.world.as_ref().unwrap().trip.clone().unwrap();
+            (next, t)
+        };
+        let mut seen = [false; 2];
+        for seed in 1..400 {
+            let mut g = g.clone();
+            g.field.seed = seed;
+            let (usual, t) = road(&g);
+            let (next, trip) = road(&under(&g, &[(8, 0), (6, 0)], at));
+            let fought = !t.events.is_empty();
+            assert_eq!(trip.marks.all(), if fought { &[(6, 0), (8, 0)][..] } else { &[] });
+            assert!(!t.marks.any() && !usual.encode().starts_with(b"PR29 "));
+            assert_eq!((&trip.drops, trip.spent, trip.end_hp, trip.events.len()), (&t.drops, t.spent, t.end_hp, t.events.len()));
+            let html = crate::page::render(&next, "/travel-log", at + 30 * HOUR, None).unwrap();
+            assert_eq!(html.contains("World event at the time: "), fought);
+            seen[fought as usize] = true;
+            if seen == [true; 2] { return; }
+        }
+        panic!("saw {seen:?}");
     }
 
     #[test]

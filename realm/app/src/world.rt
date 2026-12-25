@@ -457,6 +457,8 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
             break;
         }
     }
+    // Enemies on the road show the events of the zone and ignore them.
+    if !r.events.is_empty() { r.marks = g.events.here(origin.zone)?; }
     party.finish(g, now, patrol::TRAVEL, !r.events.is_empty())?.flush(&mut g.bag, now)?;
     let w = map(g)?;
     w.pos = arrival;
