@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+use Rattle.accounts.crate.given as given
+from native.List use length
+
+abbrev pub units-size {𝓁} : given.units-size-type {𝓁}
+units-size bytes = length bytes.now
+
+abbrev pub same-size {𝓁} : given.same-size-type {𝓁}
+same-size a _ = length a.now

@@ -1,5 +1,6 @@
 //! A journey uses one revision and one private proposal. Pay for the full
 //! request before rolling. Settle caches only after resolving the events.
+use crate::event_log::{Diary, Marks, NOTED};
 use crate::hunt::{self, Hunt};
 use crate::patrol::{self, Party};
 use crate::state::{Game, Outcome, Receipt};
@@ -47,6 +48,9 @@ pub struct Report {
     pub end_hp: u32,
     pub drops: [u32; 12],
     pub events: Vec<Event>,
+    pub marks: Marks,
+    /// What became of an ordinary event on the way.
+    pub found: u32,
 }
 
 #[derive(Clone)]
@@ -78,9 +82,9 @@ impl Journey {
         }
     }
 
-    fn finds(&mut self, turn: u32, mask: u32, zone: &mut field::Field) -> Outcome<()> {
+    fn finds(&mut self, turn: u32, mask: u32, zone: &mut field::Field, diary: &mut Diary) -> Outcome<()> {
         if mask & 2 != 0 {
-            let site = dens::discover(self.last.tier, zone.seed)?;
+            let site = den(places::discover_under(self.last.marks.all(), 1, self.last.tier, zone.seed)?)?;
             zone.seed = site.seed;
             let id = self.allocate()?;
             self.sites.push(Den { id, at:self.last.at, site, status:sitegate::fresh() });
@@ -107,6 +111,7 @@ impl Journey {
         if mask & 32 != 0 {
             let (code, seed) = finds::event(zone.seed);
             zone.seed = seed;
+            self.last.found = diary.find(1, code - 1, self.last.at);
             self.record(turn, 6, [code, 0, 0, 0, 0, 0]);
         }
         Ok(())
@@ -140,12 +145,19 @@ impl Journey {
     }
 }
 
+// A Forest Edge site has at most ten occupants.
+fn den(s: places::Site) -> Outcome<dens::Site> {
+    let mut slots = [dens::Slot { mob:0, role:0, prefix:0, room:0 }; 10];
+    slots.get_mut(..s.slots.len()).ok_or("INVALID_SITE")?.copy_from_slice(&s.slots);
+    Ok(dens::Site { family:s.family, size:s.size, count:s.slots.len() as u32, slots, seed:s.seed })
+}
+
 impl Party {
     fn ambush(
         &mut self, g: &mut Game, trip: &mut Journey, h: &mut Hunt,
         shop: &mut workshop::Shop, turn: u32,
     ) -> Outcome<bool> {
-        let (mob, prefix, elite, seed) = trail::ambush(trip.last.before, trip.last.tier, g.field.seed)?;
+        let (mob, prefix, elite, seed) = land::ambush_under(self.marks.all(), 1, trip.last.before, trip.last.tier, g.field.seed)?;
         let (f, grants) = self.fight(&trip.last.stats, trip.last.mask, &trip.last.worn, trip.last.form,
             mob, prefix, elite, seed)?;
         crate::attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, prefix != 0 || elite != 0)?;
@@ -180,15 +192,17 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
     let (before, prior_exits) = g.journey.as_ref().map(|j| (j.progress, j.exits)).unwrap_or((0, 0));
     if tier == 0 || tier > trail::unlocked(before) { return Err("INVALID_TIER"); }
     g.hero = camp::charge(&g.hero, now, offer)?.player;
-    let tape = trail::roll(before, prior_exits, champion, offer, g.field.seed)?;
+    let marks = g.events.here(1)?;
+    let tape = land::roll_under(marks.all(), 1, before, atlas::START_KNOWN | (prior_exits << 2), champion, offer, g.field.seed)?;
     g.field.seed = tape.seed;
 
     let mut party = Party::depart(g, &v, now)?;
+    party.marks = marks;
     let last = Report {
         stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g),
         level:if g.practice.is_some() { g.hero.melee } else { 0 }, mask:crate::gear::mask(g), at:now, offered:offer, spent:offer, tier, before, prior_exits,
         skill_xp:0, character_xp:0, lost:0, start_hp:v.hp, end_hp:v.hp,
-        drops:[0; 12], events:Vec::new(),
+        drops:[0; 12], events:Vec::new(), marks, found:NOTED,
     };
     let mut trip = match g.journey.take() {
         Some(mut j) => { j.last = last; j }
@@ -205,7 +219,7 @@ pub fn start(g: &mut Game, now: u64, offer: u32, tier: u32) -> Outcome<()> {
         if mask & 1 != 0 && !party.ambush(g, &mut trip, &mut h, &mut shop, turn)? {
             break;
         }
-        trip.finds(turn, mask, &mut g.field)?;
+        trip.finds(turn, mask, &mut g.field, &mut g.events)?;
     }
     trip.last.end_hp = party.hp;
     // Restore all carried stacks and legacy gear before debiting the bag
@@ -236,8 +250,9 @@ pub fn gather(g: &mut Game, now: u64, id: u32, offer: u32) -> Outcome<Receipt> {
     let i = j.nodes.iter().position(|spot| spot.id == id).ok_or("NOT_FOUND")?;
     let spot = &j.nodes[i];
     let kind = spot.kind;
-    let (update, node) = field::gather_one_with_luck(&g.field, now, kind, spot.node, spot.at,
-        offer, g.hero.champion_until > now, g.hero.recovery > 0, luck)?;
+    let event = g.events.here(1)?.harvest(roster::resource(kind).ok_or("INVALID_NODE")?.item);
+    let (update, node) = field::gather_one_under(&g.field, now, kind, spot.node, spot.at,
+        offer, g.hero.champion_until > now, g.hero.recovery > 0, luck, event)?;
     g.hero = camp::charge(&g.hero, now, update.spent)?.player;
     if node.remaining == 0 {
         j.nodes.remove(i);

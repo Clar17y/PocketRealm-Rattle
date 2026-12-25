@@ -33,6 +33,8 @@ from upgrade import resume
 from world_compare import BASE
 
 SHOP = "/quest-shop"
+# The first of them has one token less than a scroll costs. token-plans.mjs has the same names.
+FIRST, SECOND = "Rowan_219", "rowan_219"
 BUY = "/play/buy-scroll"
 COST = {1: 40, 3: 35, 4: 75}
 NAMES = {1: "Talent Reset Scroll", 3: "Forge Luck Scroll", 4: "Forge Protection Scroll"}
@@ -286,7 +288,7 @@ def replay(binary, assets, save, plan, steps):
                 for route, fields, status, code in step.denials:
                     error(request(port, route, fields), status, code)
                 if name and event["op"] == "buy":
-                    other = named.SECOND if name == named.FIRST else named.FIRST
+                    other = SECOND if name == FIRST else FIRST
                     error(request(port, quests.scope(other)+BUY, form), 400, "WRONG_CHARACTER")
                     error(request(port, BUY, form), 400, "INVALID_FORM")
                     error(request(port, path, dict(rev=step.rev, item=3)), 400, "WRONG_CHARACTER")
@@ -324,16 +326,18 @@ def delivery(binary, assets, options, lost):
             compare_bytes(save.read_bytes(), winner.raw)
 
 
-def crowded_board(state):
+def crowded_board(state, at=NOW):
     # Fit PR22 just inside the existing 64 KiB campaign limit. Use the
     # established crowded-site fixture to size a shorter, valid journal.
     _, last = crowded()
     s = site_start()
     s.update(rev=2000, character_xp=67600, attributes=25)
     j = s["journey"]
+    if at != NOW:
+        j["summary"]["at"] = at
     for end in range(last, last-24, -1):
         j.update(next_id=end+1, events=[[42, 2, end, 0, 0, 2, 0, 0]],
-                 sites=[dict(id=i, at=NOW, family=0, size=0, count=2, slots=[1, 0, 0, 1]*2)
+                 sites=[dict(id=i, at=at, family=0, size=0, count=2, slots=[1, 0, 0, 1]*2)
                         for i in range(3, end+1)])
         raw = envelope(state, packed(s))
         if len(raw) <= LIMIT:
@@ -432,7 +436,7 @@ def run(game, binary=None, assets=None):
         who = plans[name]["name"]
         with fixture(named.ROOT if who else group[0].initial) as save:
             if who:
-                other = named.SECOND if who == named.FIRST else named.FIRST
+                other = SECOND if who == FIRST else FIRST
                 named.sibling(save, other).write_bytes(birth().replace(named.FIRST.encode(), other.encode(), 1))
                 named.sibling(save, who).write_bytes(group[0].initial)
             try:
@@ -445,6 +449,13 @@ def run(game, binary=None, assets=None):
     for step in conflicts:
         quests.interrupted(binary, assets, step)
     for raw, at, path, fields, status, code in blocked:
+        if code == "CAMPAIGN_LIMIT":
+            # The sites of the recorded save have expired by then, so the game gives them up and sells the scroll.
+            with fixture(raw) as save, resume(binary, assets, save, at) as port:
+                ok(request(port, path, fields))
+                check("room for the order", save.stat().st_size < LIMIT // 2, True)
+            # It refuses while every site still has opponents.
+            raw = crowded_board(games["exact"][-1].event["before"], at)
         with fixture(raw) as save, resume(binary, assets, save, at) as port:
             reject(port, save, path, fields, status, code)
     monday = games["reset"][-1]

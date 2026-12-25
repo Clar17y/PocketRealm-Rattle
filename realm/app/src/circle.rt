@@ -4,7 +4,7 @@ use crate::characters;
 use crate::reader::Reader;
 use crate::state::{BAD_SAVE, Game, Outcome};
 use friends::Edge;
-use localsave::Store;
+use localsave::{Shared, Store};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 
@@ -119,8 +119,10 @@ impl Circle {
         // Never repair an active world by regenerating missing progress.
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
-        for kind in localsave::Shared::ALL {
-            if preparing && store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
+        if preparing {
+            for kind in Shared::ALL {
+                if store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
+            }
         }
         let present = store.characters()?;
         let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
@@ -150,7 +152,9 @@ impl Circle {
 
     pub fn check_member(&self, actor: u32, game: &Game) -> Outcome<()> {
         let name = self.name(actor)?;
-        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == self.created) { return Err(BAD_SAVE); }
+        // A member lives in the party's land and has no events alone.
+        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == self.created)
+            || game.events.own().is_some() { return Err(BAD_SAVE); }
         Ok(())
     }
 

@@ -56,35 +56,36 @@ fn same_draws(b: &Board, expected: &Board) -> bool {
     })
 }
 
-// Whether a prefixed monster was met and whether the Arena was used.
-const FACTS: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+// The first prefix and the first use of the Arena enlarge the pool, and so did
+// the casino. A board from before any of them stays valid.
+fn pools(last: Access) -> Vec<Access> {
+    (0..8).map(|bits| Access { prefixed:bits & 1 != 0, casino:bits & 2 != 0, pvp:bits & 4 != 0, ..last })
+        .filter(|a| follows(&last, a)).collect()
+}
 
-// Neither fact is ever undone.
-fn follows(later: (bool, bool), earlier: (bool, bool)) -> bool {
-    (later.0 || !earlier.0) && (later.1 || !earlier.1)
+// Nothing leaves the pool again.
+fn follows(later: &Access, earlier: &Access) -> bool {
+    (later.prefixed || !earlier.prefixed) && (later.casino || !earlier.casino) && (later.pvp || !earlier.pvp)
 }
 
 // Before the first rollover we can reproduce every assignment, even if the
-// player gained a level, encountered the first prefix or first used the Arena
-// between actions. After rollover the old draws and unlock dates have been
-// compacted.
+// player gained a level or the pool grew between actions.
+// After rollover the old draws and unlock dates have been compacted.
 fn initial_draws(g: &Game, b: &Board, access: Access) -> bool {
     let Some(first) = b.rows.iter().find(|r| r.id <= 4) else { return false };
     let changed = b.rows.iter().position(|r| r.id == 5);
     let word = seed(g);
-    let last = (access.prefixed, access.pvp);
-    for initial in FACTS {
-        if !follows(last, initial) { continue; }
-        let start = Access { level:first.level, prefixed:initial.0, pvp:initial.1, ..access };
+    for initial in pools(access) {
+        let start = Access { level:first.level, ..initial };
         let Ok(opening) = quests::open(word, b.started, start) else { continue };
         let Some(i) = changed else {
             if same_draws(b, &opening) { return true; }
             continue;
         };
-        for later in FACTS {
-            if !follows(later, initial) || !follows(last, later) { continue; }
+        for later in pools(access) {
+            if !follows(&later, &initial) { continue; }
             let mut expected = opening;
-            let a = Access { level:b.rows[i].level, prefixed:later.0, pvp:later.1, ..access };
+            let a = Access { level:b.rows[i].level, ..later };
             let id = expected.rows[i].id;
             if quests::refresh(&mut expected, b.rerolled, a).is_ok()
                 && quests::reroll(&mut expected, b.rerolled, a, id).is_ok()
@@ -190,7 +191,11 @@ mod tests {
 
     #[test]
     fn no_credit_for_work_before_activation_or_failed_after_it() {
-        let fresh = Game::create(NOW, "rowan_01").unwrap();
+        // A board with a daily and a weekly quest for gathering.
+        let fresh = (0..1000).map(|i| Game::create(NOW, &format!("rowan_{:03}", i)).unwrap()).find(|g| {
+            let b = g.change(g.version, Action::QuestOpen, NOW).unwrap().0.quests.unwrap();
+            b.rows[1].kind == 5 && b.rows[3].kind == 12
+        }).unwrap();
         let (mined, _) = fresh.change(fresh.version, Action::Gather(0, 180), NOW).unwrap();
         let (late, _) = mined.change(mined.version, Action::QuestOpen, NOW).unwrap();
         assert!(late.quests.unwrap().rows.iter().all(|r| r.progress == 0));
@@ -203,5 +208,35 @@ mod tests {
         let b = earned.quests.unwrap();
         assert_eq!((b.rows[1].progress, b.rows[3].progress), (6, 6));
         assert_eq!(Game::decode(&earned.encode(), NOW).unwrap().quests, Some(b));
+    }
+
+    #[test]
+    fn boards_from_before_the_casino_stay_valid() {
+        let (mut other, mut refused) = (0, 0);
+        for i in 0..40 {
+            let g = Game::create(NOW, &format!("Hazel{}", i)).unwrap();
+            let large = quest_events::access(&g);
+            let small = Access { casino:false, ..large };
+            let (opened, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
+            let (replaced, _) = opened.change(opened.version, Action::QuestReroll(1), NOW + 1).unwrap();
+            let first = |a: Access| quests::open(seed(&g), NOW, a).unwrap();
+            let second = |a: Access, later: Access| {
+                let mut b = first(a);
+                quests::refresh(&mut b, NOW + 1, later).and_then(|_| quests::reroll(&mut b, NOW + 1, later, 1)).ok().map(|_| b)
+            };
+            let loads = |g: &Game, b: Board| {
+                let mut g = g.clone();
+                g.quests = Some(b);
+                Game::decode(&g.encode(), NOW + 1).is_ok()
+            };
+            assert!(loads(&opened, first(small)) && loads(&opened, first(large)));
+            for (a, later) in [(small, small), (small, large), (large, large)] {
+                assert!(loads(&replaced, second(a, later).unwrap()));
+            }
+            // Nobody loses the casino again.
+            if second(large, small).is_some_and(|b| !loads(&replaced, b)) { refused += 1; }
+            if first(small) != first(large) { other += 1; }
+        }
+        assert!(other != 0 && refused != 0);
     }
 }

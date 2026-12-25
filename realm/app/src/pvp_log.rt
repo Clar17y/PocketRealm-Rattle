@@ -120,12 +120,15 @@ pub fn defend(g: &Game, mark: u32, share: Share, now: u64) -> Outcome<Game> {
         for e in events { quests::progress(b, now, e.signal, e.amount, e.prefix)?; }
     }
     honors::settle(g, &mut next, &receipt, now)?;
+    // Whoever saves the result refuses it if it is still too long.
+    if next.encode().len() > localsave::MAX_PAYLOAD_LEN { world::clear(&mut next, now); }
     Ok(next)
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::boss_log::tests::{act, crowd, hunter};
     use crate::state::Action;
     use crate::{discipline, gear, rack};
 
@@ -220,6 +223,26 @@ pub mod tests {
         assert_eq!((at_of(8), at_of(9), at_of(11), at_of(12)), (at + 1, 0, at + 1, 0));
         let skipped = saved(defend(&past, 6, share(true, 5, 5, false), at + 1).unwrap(), at + 1);
         assert!(skipped.badges.as_ref().unwrap().book.at.iter().all(|&t| t == 0));
+    }
+
+    #[test]
+    fn a_full_defender_gives_up_only_what_time_has_emptied() {
+        let (g, at) = hunter("Hazel", NOW);
+        let later = at + 5 * DAY;
+        let g = act(&g, Action::Explore(100, 1), later);
+        let sites = |g: &Game, since: u64| {
+            g.world.as_ref().unwrap().sites.iter().filter(|s| s.at >= since).map(|s| s.id).collect::<Vec<_>>()
+        };
+        for (old, fits) in [(3, true), (1300, false)] {
+            let before = crowd(&g, old, 2, at, later);
+            assert_eq!(before.encode().len() <= localsave::MAX_PAYLOAD_LEN, fits);
+            let after = saved(defend(&before, 1, share(false, 0, 0, false), later).unwrap(), later);
+            assert_eq!(sites(&after, 0), sites(&before, if fits { 0 } else { later }));
+            assert!(sites(&after, later).len() >= 2);
+        }
+        // Without anything to give up it stays too long.
+        let full = crowd(&g, 0, 1300, at, later);
+        assert!(defend(&full, 1, share(false, 0, 0, false), later).unwrap().encode().len() > localsave::MAX_PAYLOAD_LEN);
     }
 
     #[test]

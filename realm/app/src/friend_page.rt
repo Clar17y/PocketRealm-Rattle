@@ -5,23 +5,6 @@ use crate::state::Outcome;
 use friends::{ACCEPTED, BLOCKED, PENDING};
 use std::fmt::Write;
 
-pub fn login(message: &str) -> String {
-    let mut out = page::start("Join game", "/characters");
-    out.push_str(r#"<section class="panel party-join"><small>Private local game</small>
-<h1>Join game</h1><p>Ask the host for your one-use invitation. Keep it private.
-You’ll need a fresh invitation if you sign out or the game restarts.</p>"#);
-    if !message.is_empty() {
-        let _ = write!(out, r#"<p class="wear-alert" role="alert">{}</p>"#, escape_html(message));
-    }
-    out.push_str(r#"<form method="post" action="/join">
-<label>Invitation code<input type="password" name="code" required minlength="64" maxlength="64"
-pattern="[0-9a-f]{64}" autocomplete="one-time-code" aria-describedby="invite-help"></label>
-<p id="invite-help">Paste all 64 characters from the host.</p>
-<button>Join game</button></form></section>"#);
-    page::finish(&mut out);
-    out
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum List { Friends, Incoming, Outgoing, Blocked }
 
@@ -141,7 +124,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
 <form method="post" action="/play/friend-search">
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
-maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="search-help"></label>
+maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
     if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");
@@ -191,7 +174,7 @@ maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="sear
 
 #[cfg(test)]
 mod tests {
-    use super::{Circle, login, render, ACCEPTED, BLOCKED, PENDING};
+    use super::{Circle, render, ACCEPTED, BLOCKED, PENDING};
     use friends::Edge;
 
     const NOW: u64 = 1_700_000_000_000;
@@ -209,19 +192,6 @@ mod tests {
         html.contains(&format!(r#"<form method="post" action="/play/friend-{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="target" value="{}">
 <button>{}</button></form>"#, action, rev, target, label))
-    }
-
-    #[test]
-    fn invitation_is_the_only_public_form() {
-        let html = login("");
-        assert!(html.contains(r#"<form method="post" action="/join">"#));
-        assert_eq!(html.matches("<input").count(), 1);
-        assert!(html.contains(r#"type="password" name="code" required"#));
-        assert!(html.contains("<button>Join game</button>"));
-        for absent in ["<nav", "/characters", "/play/", "role=\"alert\"", "value="] {
-            assert!(!html.contains(absent));
-        }
-        assert!(login("<expired> & retry").contains(r#"role="alert">&lt;expired&gt; &amp; retry</p>"#));
     }
 
     #[test]

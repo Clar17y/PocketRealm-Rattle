@@ -21,6 +21,8 @@ pub struct Files<'a> {
     pub store: &'a Store,
     pub group: &'a Circle,
     pub mailbox: &'a mut Mailbox,
+    pub bosses: Option<&'a [u8]>,
+    pub events: Option<&'a [u8]>,
     pub members: &'a mut Vec<Vec<u8>>,
 }
 
@@ -285,6 +287,9 @@ impl Ledger {
         self.finish(files, &d, s, post, last)
     }
 
+    /// The record that another shared decision may rely on.
+    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
+
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
         if store.read_shared(Shared::Arena).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
@@ -326,7 +331,7 @@ impl Ledger {
         let members: Vec<(&str, &[u8])> = keys.iter().zip(actors)
             .map(|(key, &a)| (key.as_str(), files.members[a as usize - 1].as_slice())).collect();
         characters::published(files.store.commit_shared(Shared::Arena, self.raw.as_deref(), &bytes, &files.group.encode(false),
-            &[(Shared::Mail, mail.as_deref())], &members))?;
+            &[(Shared::Mail, mail.as_deref()), (Shared::Encounters, files.bosses), (Shared::Events, files.events)], &members))?;
         self.raw = Some(bytes);
         Ok(())
     }
@@ -460,7 +465,8 @@ mod tests {
         }
 
         fn files(&mut self) -> Files<'_> {
-            Files { store:&self.store, group:&self.group, mailbox:&mut self.mailbox, members:&mut self.members }
+            Files { store:&self.store, group:&self.group, mailbox:&mut self.mailbox, bosses:None, events:None,
+                members:&mut self.members }
         }
 
         fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
@@ -503,9 +509,9 @@ mod tests {
         // Every file must hold what the game believes, and a restart must agree.
         fn check(&mut self, ledger: &Ledger, at: u64) {
             let disk = self.disk();
-            assert_eq!(disk[2], ledger.raw);
-            assert_eq!(disk[0], self.mailbox.stable(&self.group));
-            for i in 0..3 { assert_eq!(disk[3 + i].as_ref(), Some(&self.members[i])); }
+            assert_eq!(self.store.read_shared(Shared::Arena).unwrap(), ledger.raw);
+            assert_eq!(self.store.read_mail().unwrap(), self.mailbox.stable(&self.group));
+            for (i, bytes) in self.members.iter().enumerate() { assert_eq!(disk[Shared::ALL.len() + i].as_ref(), Some(bytes)); }
             let again = self.start(at).unwrap();
             assert_eq!(again.raw, ledger.raw);
             assert_eq!(again.state.encode(&self.group, None), ledger.state.encode(&self.group, None));

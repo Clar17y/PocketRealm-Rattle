@@ -62,8 +62,8 @@ function memory() {
 // Synthetic, preselected permanent non-bot query results. Respect both the
 // skill cursor and the bestiary offset across the original 500-row batches.
 function tables(profiles,types) {
-  const players = [], skills = [], bestiary = [];
-  for (const {id,level,xp,levels,kills} of profiles) {
+  const players = [], skills = [], bestiary = [], bosses = [];
+  for (const {id,level,xp,levels,kills,damage = []} of profiles) {
     const playerId = member(id);
     const player = {id:playerId,username:'Pilot'+playerId,characterLevel:level,
       characterXp:BigInt(xp),isBot:false,activeTitle:null,account:{role:'player'}};
@@ -72,6 +72,7 @@ function tables(profiles,types) {
       id:playerId+'-'+String(i).padStart(2,'0'),playerId,player,skillType,level:levels[i],xp:0n,
     }));
     for (const count of kills) bestiary.push({playerId,player,kills:count});
+    damage.forEach((totalDamage,i) => bosses.push({id:playerId+'-'+i,playerId,player,totalDamage}));
   }
   function table(rows) {
     return {findMany({take,skip = 0,cursor}) {
@@ -83,7 +84,7 @@ function tables(profiles,types) {
   const empty = {findMany:() => []};
   return {
     player:table(players), playerSkill:table(skills), playerBestiary:table(bestiary),
-    season:empty, pvpRating:empty, bossParticipant:empty, guild:empty, $queryRaw:() => [],
+    season:empty, pvpRating:empty, bossParticipant:table(bosses), guild:empty, $queryRaw:() => [],
   };
 }
 

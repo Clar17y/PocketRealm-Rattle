@@ -4,7 +4,8 @@
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character or party member files. Parties may also have larger snapshots in
-//! `mail.save`, `encounters.save` and `arena.save`.
+//! `mail.save`, `encounters.save`, `events.save` and `arena.save`, and small
+//! ones in `casino.save` and `accounts.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
@@ -25,22 +26,33 @@ pub const MAX_PAYLOAD_LEN: usize = 65_536;
 pub const MAX_MAIL_LEN: usize = 34_000_000;
 // Bounded history plus before and after snapshots for up to 64 members.
 pub const MAX_ENCOUNTER_LEN: usize = 16_777_216;
-// 64 members × 100 fights × under 600 bytes, scouting notices, the last attack
-// of each pair, one friendly fight each and two campaigns.
+// One round and the last two hundred numbers.
+pub const MAX_CASINO_LEN: usize = 1_024;
+// 64 members × (a name of 32 bytes, its length, a flag and 52 bytes for the
+// password hash) plus the header.
+pub const MAX_ACCOUNT_LEN: usize = 8_192;
+// One earlier campaign with the names of 64 members and the land's events.
+pub const MAX_EVENTS_LEN: usize = 70_000;
+// 8,000,000 bytes of fights, then scouting notices, the last attack of each
+// pair and two earlier campaigns.
 pub const MAX_ARENA_LEN: usize = 8_388_608;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Arena }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Events, Arena }
 
 impl Shared {
-    pub const ALL: [Shared; 3] = [Shared::Mail, Shared::Encounters, Shared::Arena];
+    pub const ALL: [Shared; 6] =
+        [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Events, Shared::Arena];
 
     fn file(self) -> (&'static str, usize) {
         match self {
             Shared::Mail => ("mail.save", MAX_MAIL_LEN),
             Shared::Encounters => ("encounters.save", MAX_ENCOUNTER_LEN),
+            Shared::Casino => ("casino.save", MAX_CASINO_LEN),
+            Shared::Accounts => ("accounts.save", MAX_ACCOUNT_LEN),
+            Shared::Events => ("events.save", MAX_EVENTS_LEN),
             Shared::Arena => ("arena.save", MAX_ARENA_LEN),
         }
     }
@@ -261,23 +273,25 @@ impl Store {
         self.read_shared(Shared::Encounters)
     }
 
-    /// Replaces only the encounter decision. The caller must supply every
-    /// campaign in the admitted roster's order and length for `group` (P01 first).
-    pub fn commit_encounter(
+    /// Replaces one shared file that depends on the whole party. The caller must
+    /// supply every campaign in the admitted roster's order and length for
+    /// `group` (P01 first).
+    pub fn commit_party(
         &self,
+        kind: Shared,
         expected: Option<&[u8]>,
         next: &[u8],
         group: &[u8],
-        mail: Option<&[u8]>,
+        others: &[(Shared, Option<&[u8]>)],
         members: &[Vec<u8>],
     ) -> Result<bool, &'static str> {
         if !(2..=64).contains(&members.len()) {
-            return Err("encounters require 2 to 64 members");
+            return Err("a party requires 2 to 64 members");
         }
         let keys: Vec<String> = (1..=members.len()).map(|i| format!("P{:02}", i)).collect();
         let members: Vec<(&str, &[u8])> =
             keys.iter().zip(members).map(|(key, bytes)| (key.as_str(), bytes.as_slice())).collect();
-        self.commit_shared(Shared::Encounters, expected, next, group, &[(Shared::Mail, mail)], &members)
+        self.commit_shared(kind, expected, next, group, others, &members)
     }
 
     /// Atomically replaces `realm.save` with `next` if the current snapshot
@@ -473,8 +487,8 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store, snapshots_match, valid_name,
-        validate_file_len, validate_payload,
+        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_EVENTS_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store,
+        snapshots_match, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
@@ -500,8 +514,9 @@ mod tests {
         assert_eq!(MAX_PAYLOAD_LEN, 65_536);
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
+        assert_eq!(MAX_EVENTS_LEN, 70_000);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -511,7 +526,7 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_EVENTS_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
@@ -575,6 +590,12 @@ mod tests {
         fs::remove_dir(&dir).unwrap();
     }
 
+    // An encounter decision with only the mail beside it.
+    fn commit(store: &Store, expected: Option<&[u8]>, next: &[u8], group: &[u8], mail: Option<&[u8]>, members: &[Vec<u8>])
+        -> Result<bool, &'static str> {
+        store.commit_party(Shared::Encounters, expected, next, group, &[(Shared::Mail, mail)], members)
+    }
+
     fn encounter_dir(label: &str) -> String {
         let dir = format!("/tmp/pocketrealm-encounter-{}-{}", label, process::id());
         // Never reuse or clean up a pre-existing directory.
@@ -605,7 +626,7 @@ mod tests {
         {
             let solo = Store::open(&dir).unwrap();
             assert!(solo.read_encounter().is_err());
-            assert!(solo.commit_encounter(None, b"1", b"g", None, &members).is_err());
+            assert!(commit(&solo, None, b"1", b"g", None, &members).is_err());
         }
         {
             let party = Store::open_party(&dir).unwrap();
@@ -613,10 +634,10 @@ mod tests {
             assert_eq!(party.read_encounter(), Ok(None));
             assert_eq!(party.commit(None, b"g"), Ok(true));
             assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
-            let create = || party.commit_encounter(None, b"1", b"g", None, &members);
+            let create = || commit(&party, None, b"1", b"g", None, &members);
             assert_eq!(create(), Ok(false));
             assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
-            assert_eq!(party.commit_encounter(Some(b"0"), b"1", b"g", None, &members), Ok(false));
+            assert_eq!(commit(&party, Some(b"0"), b"1", b"g", None, &members), Ok(false));
             assert_eq!(party.read_encounter(), Ok(None));
             assert_eq!(create(), Ok(true));
             assert_eq!(create(), Ok(false));
@@ -624,32 +645,32 @@ mod tests {
             assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
             let old: Option<&[u8]> = Some(b"1");
             let mail: Option<&[u8]> = Some(b"m");
-            assert_eq!(party.commit_encounter(old, b"2", b"x", mail, &members), Ok(false));
-            assert_eq!(party.commit_encounter(old, b"2", b"g", None, &members), Ok(false));
-            assert_eq!(party.commit_encounter(old, b"2", b"g", Some(b"n"), &members), Ok(false));
-            assert_eq!(party.commit_encounter(Some(b"0"), b"2", b"g", mail, &members), Ok(false));
+            assert_eq!(commit(&party, old, b"2", b"x", mail, &members), Ok(false));
+            assert_eq!(commit(&party, old, b"2", b"g", None, &members), Ok(false));
+            assert_eq!(commit(&party, old, b"2", b"g", Some(b"n"), &members), Ok(false));
+            assert_eq!(commit(&party, Some(b"0"), b"2", b"g", mail, &members), Ok(false));
             for i in 0..2 {
                 let mut stale = members.clone();
                 stale[i][0] = b'x';
-                assert_eq!(party.commit_encounter(old, b"2", b"g", mail, &stale), Ok(false));
+                assert_eq!(commit(&party, old, b"2", b"g", mail, &stale), Ok(false));
             }
             assert_party_files(&party, &members, mail, b"1");
 
-            let update = || party.commit_encounter(old, b"2", b"g", mail, &members);
+            let update = || commit(&party, old, b"2", b"g", mail, &members);
             let (a, b) = std::thread::join(|| update(), || update());
             assert_ne!(a.unwrap(), b.unwrap());
             assert_eq!(update(), Ok(false));
             assert_party_files(&party, &members, mail, b"2");
             fs::remove_file(format!("{}/mail.save", dir)).unwrap();
-            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", mail, &members), Ok(false));
+            assert_eq!(commit(&party, Some(b"2"), b"3", b"g", mail, &members), Ok(false));
             assert_party_files(&party, &members, None, b"2");
             fs::remove_file(format!("{}/member-P02.save", dir)).unwrap();
-            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", None, &members), Ok(false));
+            assert_eq!(commit(&party, Some(b"2"), b"3", b"g", None, &members), Ok(false));
             assert_eq!(party.read_character("P02"), Ok(None));
             assert!(snapshots_match(&party.read_encounter().unwrap(), Some(b"2")));
             assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
             fs::remove_file(format!("{}/realm.save", dir)).unwrap();
-            assert_eq!(party.commit_encounter(Some(b"2"), b"3", b"g", None, &members), Ok(false));
+            assert_eq!(commit(&party, Some(b"2"), b"3", b"g", None, &members), Ok(false));
             assert_eq!(party.read(), Ok(None));
         }
         remove_test_members(&dir, members.len());
@@ -658,6 +679,37 @@ mod tests {
         assert!(snapshots_match(&reopened.read_encounter().unwrap(), Some(b"2")));
         drop(reopened);
         fs::remove_file(format!("{}/encounters.save", dir)).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_shared_file_is_compared_with_every_other_one() {
+        let dir = encounter_dir("events");
+        let members = vec![b"a".to_vec(), b"b".to_vec()];
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+            assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
+            assert_eq!(commit(&party, None, b"1", b"g", None, &members), Ok(true));
+            let events = |old: Option<&[u8]>, next: &[u8], fights: Option<&[u8]>| party.commit_party(Shared::Events,
+                old, next, b"g", &[(Shared::Mail, None), (Shared::Encounters, fights)], &members);
+            assert_eq!(events(None, b"e", None), Ok(false));
+            assert_eq!(events(None, b"e", Some(b"1")), Ok(true));
+            assert_eq!(events(None, b"f", Some(b"1")), Ok(false));
+            // A fight must know the events as well.
+            let fight = |known: Option<&[u8]>| party.commit_party(Shared::Encounters, Some(b"1"), b"2", b"g",
+                &[(Shared::Mail, None), (Shared::Events, known)], &members);
+            assert_eq!(fight(None), Ok(false));
+            assert_eq!(fight(Some(b"e")), Ok(true));
+            assert!(events(Some(b"e"), &vec![0u8; MAX_EVENTS_LEN + 1], Some(b"2")).is_err());
+            assert!(snapshots_match(&party.read_shared(Shared::Events).unwrap(), Some(b"e")));
+        }
+        remove_test_members(&dir, members.len());
+        for name in ["realm.save", "encounters.save"] { fs::remove_file(format!("{}/{}", dir, name)).unwrap(); }
+        // The events alone still mark the folder as a party's.
+        assert!(Store::open(&dir).is_err());
+        fs::remove_file(format!("{}/events.save", dir)).unwrap();
         fs::remove_dir(&dir).unwrap();
     }
 
@@ -676,9 +728,9 @@ mod tests {
         let decision = &large[..MAX_ENCOUNTER_LEN];
         let mail = &large[..MAX_ENCOUNTER_LEN + 1];
         assert_eq!(party.commit_mail(None, mail, b"g", None), Ok(true));
-        assert_eq!(party.commit_encounter(None, b"1", b"g", Some(mail), &members), Ok(true));
+        assert_eq!(commit(&party, None, b"1", b"g", Some(mail), &members), Ok(true));
         let old: Option<&[u8]> = Some(b"1");
-        let update = |roster: &[Vec<u8>]| party.commit_encounter(old, b"2", b"g", Some(mail), roster);
+        let update = |roster: &[Vec<u8>]| commit(&party, old, b"2", b"g", Some(mail), roster);
         assert!(update(&[]).is_err());
         assert!(update(&members[..1]).is_err());
         members.push(vec![65]);
@@ -688,14 +740,14 @@ mod tests {
         assert_eq!(update(&members), Ok(false));
         members[63][0] = 64;
         for bad in [&large[..0], &large[..MAX_ENCOUNTER_LEN + 1]] {
-            assert!(party.commit_encounter(old, bad, b"g", Some(mail), &members).is_err());
-            assert!(party.commit_encounter(Some(bad), b"2", b"g", Some(mail), &members).is_err());
+            assert!(commit(&party, old, bad, b"g", Some(mail), &members).is_err());
+            assert!(commit(&party, Some(bad), b"2", b"g", Some(mail), &members).is_err());
         }
         for bad in [&large[..0], &large[..]] {
-            assert!(party.commit_encounter(old, b"2", b"g", Some(bad), &members).is_err());
+            assert!(commit(&party, old, b"2", b"g", Some(bad), &members).is_err());
         }
         for bad in [&large[..0], &large[..MAX_PAYLOAD_LEN + 1]] {
-            assert!(party.commit_encounter(old, b"2", bad, Some(mail), &members).is_err());
+            assert!(commit(&party, old, b"2", bad, Some(mail), &members).is_err());
             let mut invalid = members.clone();
             invalid[63] = bad.to_vec();
             assert!(update(&invalid).is_err());
@@ -704,13 +756,40 @@ mod tests {
             assert!(update(&invalid).is_err());
         }
         assert_party_files(&party, &members, Some(mail), b"1");
-        assert_eq!(party.commit_encounter(old, decision, b"g", Some(mail), &members), Ok(true));
+        assert_eq!(commit(&party, old, decision, b"g", Some(mail), &members), Ok(true));
         assert_party_files(&party, &members, Some(mail), decision);
-        assert_eq!(party.commit_encounter(Some(decision), b"2", b"g", Some(mail), &members), Ok(true));
+        assert_eq!(commit(&party, Some(decision), b"2", b"g", Some(mail), &members), Ok(true));
         assert_party_files(&party, &members, Some(mail), b"2");
         drop(party);
         remove_test_members(&dir, members.len());
         for name in ["realm.save", "mail.save", "encounters.save"] {
+            fs::remove_file(format!("{}/{}", dir, name)).unwrap();
+        }
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn accounts_are_one_private_file_bound_to_the_group() {
+        let dir = encounter_dir("accounts");
+        let party = Store::open_party(&dir).unwrap();
+        assert_eq!(party.commit(None, b"g"), Ok(true));
+        assert_eq!(party.read_shared(Shared::Accounts), Ok(None));
+        let save = |old: Option<&[u8]>, next: &[u8], group: &[u8]| {
+            party.commit_shared(Shared::Accounts, old, next, group, &[], &[])
+        };
+        assert_eq!(save(None, b"1", b"other"), Ok(false));
+        assert_eq!(save(Some(b"1"), b"2", b"g"), Ok(false));
+        assert_eq!(party.read_shared(Shared::Accounts), Ok(None));
+        assert_eq!(save(None, b"1", b"g"), Ok(true));
+        assert_eq!(save(None, b"2", b"g"), Ok(false));
+        assert_eq!(save(Some(b"1"), &[7; MAX_ACCOUNT_LEN], b"g"), Ok(true));
+        assert!(save(Some(&[7; MAX_ACCOUNT_LEN]), &[7; MAX_ACCOUNT_LEN + 1], b"g").is_err());
+        assert_eq!(party.read_shared(Shared::Accounts), Ok(Some(vec![7; MAX_ACCOUNT_LEN])));
+        assert_eq!(party.read_shared(Shared::Mail), Ok(None));
+        let path = format!("{}/accounts.save", dir);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
+        drop(party);
+        for name in ["realm.save", "accounts.save"] {
             fs::remove_file(format!("{}/{}", dir, name)).unwrap();
         }
         fs::remove_dir(&dir).unwrap();
@@ -726,11 +805,11 @@ mod tests {
         assert_eq!(party.commit_character("P02", None, b"b"), Ok(true));
         assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
         let mail: Option<&[u8]> = Some(b"m");
-        assert_eq!(party.commit_encounter(None, b"1", b"g", mail, &members), Ok(true));
+        assert_eq!(commit(&party, None, b"1", b"g", mail, &members), Ok(true));
         let path = format!("{}/encounters.save", dir);
         let sentinel = format!("{}/sentinel", dir);
         assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
-        let update = || party.commit_encounter(Some(b"1"), b"2", b"g", mail, &members);
+        let update = || commit(&party, Some(b"1"), b"2", b"g", mail, &members);
         for name in ["realm.save", "mail.save", "member-P02.save", "encounters.save"] {
             let file = format!("{}/{}", dir, name);
             fs::hard_link(&file, &sentinel).unwrap();
@@ -749,7 +828,7 @@ mod tests {
         assert!(fs::symlink_metadata(&path).unwrap().is_symlink());
         assert_eq!(fs::read(&sentinel).unwrap(), b"1".to_vec());
         fs::remove_file(&sentinel).unwrap();
-        let create = || party.commit_encounter(None, b"2", b"g", mail, &members);
+        let create = || commit(&party, None, b"2", b"g", mail, &members);
         assert!(party.read_encounter().is_err());
         assert!(create().is_err());
         assert!(fs::symlink_metadata(&path).unwrap().is_symlink());

@@ -1,0 +1,199 @@
+//! Who may enter a private game. This module turns the forms outside the
+//! game and the account page into the rules of `accounts`. No password, code,
+//! cookie or token leaves it, except a one-use code on the host's terminal.
+use crate::account_page::{self, Door};
+use crate::account_store::Accounts;
+use crate::circle::Circle;
+use crate::reader::{Form, decoded};
+use crate::session::{Caller, Place, Sessions, Try};
+use crate::state::Outcome;
+use localsave::Store;
+
+const MISMATCH: &str = "Passwords do not match.";
+const FORM: &str = "Fill in every field and try again.";
+const LOCK: &str = "Account temporarily locked, try again later";
+
+pub enum Answer {
+    Page(u16, String),
+    /// This member may enter. A new account still has to store its password.
+    Admit(u32, Option<String>),
+}
+
+pub struct Desk {
+    pub sessions: Sessions,
+    accounts: Accounts,
+}
+
+fn find(group: &Circle, name: &str) -> Option<u32> {
+    group.members.iter().position(|member| member == name).map(|i| i as u32 + 1)
+}
+
+/// The original's order and messages for a new password.
+fn refused(password: &str, confirm: &str) -> Option<&'static str> {
+    match accounts::password(password) {
+        accounts::SHORT => Some("Password must be at least 10 characters"),
+        accounts::LONG => Some("Password must be at most 100 characters"),
+        accounts::COMMON => Some("That password is too common — please choose something less guessable"),
+        _ if password != confirm => Some(MISMATCH),
+        _ => None,
+    }
+}
+
+struct Fields {
+    name: String,
+    code: String,
+    password: String,
+    confirm: String,
+}
+
+// Each form sends exactly its own fields in the order of the page.
+fn fields(kind: Door, body: &str) -> Outcome<Fields> {
+    let mut form = Form::new(body);
+    let name = decoded(form.value("name=")?)?;
+    let code = if matches!(kind, Door::Register | Door::Reset) { form.value("code=")?.to_string() } else { String::new() };
+    let password = if kind == Door::Forgot { String::new() } else { decoded(form.value("password=")?)? };
+    let confirm = if matches!(kind, Door::Register | Door::Reset) { decoded(form.value("confirm=")?)? } else { String::new() };
+    form.end()?;
+    Ok(Fields { name, code, password, confirm })
+}
+
+impl Desk {
+    pub fn open(store: &Store, group: &Circle) -> Outcome<Self> {
+        let accounts = Accounts::open(store, group)?;
+        let known: Vec<bool> = (1..=group.members.len() as u32).map(|actor| accounts.exists(actor)).collect();
+        Ok(Self { sessions:Sessions::new(&known)?, accounts })
+    }
+
+    pub fn announce(&self, group: &Circle) -> Outcome<()> {
+        for (i, name) in group.members.iter().enumerate() { self.sessions.announce(i as u32 + 1, name)?; }
+        Ok(())
+    }
+
+    /// A form from somebody who is not signed in.
+    pub fn door(&mut self, store: &Store, group: &Circle, kind: Door, body: &str, now: u64) -> Outcome<Answer> {
+        let Ok(f) = fields(kind, body) else {
+            return Ok(Answer::Page(400, account_page::door(kind, FORM, true, "")));
+        };
+        let actor = find(group, &f.name);
+        let refuse = |status: u16, message: &str| Ok(Answer::Page(status, account_page::door(kind, message, true, &f.name)));
+        let limit = match kind {
+            Door::SignIn => Some((Try::SignIn, "Too many login attempts, please try again later")),
+            Door::Forgot => Some((Try::Recovery, "Too many password reset requests, please try again later")),
+            // Nobody can guess 256 random bits. A limit would only let a stranger
+            // keep the right code out. A wrong one costs a short comparison.
+            Door::Register | Door::Reset => None,
+        };
+        if let Some((attempt, busy)) = limit {
+            if !self.sessions.attempt(actor, attempt, now)? { return refuse(429, busy); }
+        }
+        match kind {
+            Door::SignIn => {
+                // A locked name gets its answer before the password is looked at. Names
+                // without an account lock too, because a guess costs as much there.
+                let locked = self.sessions.locked(actor, Place::Door, now);
+                let right = !locked && self.accounts.matches(actor, &f.password);
+                match (accounts::entry(actor.is_some(), locked, right), actor) {
+                    (accounts::OPENED, Some(actor)) => {
+                        self.sessions.proved(actor)?;
+                        Ok(Answer::Admit(actor, None))
+                    }
+                    (accounts::LOCKED, _) => refuse(423, LOCK),
+                    (accounts::COUNTED, Some(actor)) => {
+                        self.sessions.failed(actor, Place::Door, now)?;
+                        refuse(401, "Invalid credentials")
+                    }
+                    _ => refuse(401, "Invalid credentials"),
+                }
+            }
+            Door::Register => match actor.filter(|_| self.sessions.invited(actor, &f.code)) {
+                None => refuse(400, "This invitation does not open an account for that name."),
+                Some(actor) => match refused(&f.password, &f.confirm) {
+                    Some(message) => refuse(400, message),
+                    None => Ok(Answer::Admit(actor, Some(f.password))),
+                },
+            },
+            Door::Forgot => {
+                if let Some(actor) = actor.filter(|&actor| self.accounts.exists(actor)) {
+                    self.sessions.recover(actor, group.name(actor)?, now)?;
+                }
+                // The same words for every name, and still true without a terminal.
+                let message = "If that name has an account, a recovery code should now be on the host's terminal.";
+                Ok(Answer::Page(200, account_page::door(Door::Reset, message, false, &f.name)))
+            }
+            Door::Reset => match actor.filter(|_| self.sessions.recoverable(actor, &f.code, now)) {
+                None => refuse(400, "Invalid or expired recovery code"),
+                Some(actor) => {
+                    if let Some(message) = refused(&f.password, &f.confirm) { return refuse(400, message); }
+                    if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
+                    self.renew(store, group, actor, &f.password)?;
+                    let message = "Password reset successfully. Please log in with your new password.";
+                    Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
+                }
+            },
+        }
+    }
+
+    /// Every new password comes this way, whoever asked for it.
+    fn renew(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
+        self.accounts.set(store, group, actor, password)?;
+        self.sessions.renewed(actor)
+    }
+
+    /// The campaign has opened, so the invitation can turn into an account.
+    pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
+        if let Some(password) = password { self.renew(store, group, actor, password)?; }
+        self.sessions.open(actor, now)
+    }
+
+    pub fn owns(path: &str) -> bool {
+        matches!(path, "/settings/account" | "/play/password" | "/play/end-session" | "/play/end-sessions")
+    }
+
+    /// The account page of a signed-in member. `None` means that the password
+    /// changed and that this session ended with all others.
+    pub fn account(&mut self, store: &Store, group: &Circle, caller: Caller, path: &str,
+        form: Option<&str>, now: u64) -> Outcome<Option<(u16, String)>> {
+        let name = group.name(caller.actor)?;
+        let (status, message) = match (path, form) {
+            ("/settings/account", None) => (200, String::new()),
+            ("/play/password", Some(body)) => match self.replace(store, group, caller.actor, body, now)? {
+                None => return Ok(None),
+                Some((status, message)) => (status, message.to_string()),
+            },
+            ("/play/end-session", Some(body)) => {
+                let mut form = Form::new(body);
+                let id = form.word("session=")?;
+                form.end()?;
+                if self.sessions.end_other(caller, id)? { (200, "Session ended.".to_string()) }
+                    else { (400, "That session has already ended.".to_string()) }
+            }
+            ("/play/end-sessions", Some("others=1")) => {
+                let count = self.sessions.end_others(caller)?;
+                (200, format!("{} other session{} ended.", count, if count == 1 { "" } else { "s" }))
+            }
+            _ => return Err("NOT_FOUND"),
+        };
+        let rows = self.sessions.list(caller.actor)?;
+        Ok(Some((status, account_page::account(name, &rows, now, &message, status != 200))))
+    }
+
+    fn replace(&mut self, store: &Store, group: &Circle, actor: u32, body: &str, now: u64) -> Outcome<Option<(u16, &'static str)>> {
+        let mut form = Form::new(body);
+        let current = decoded(form.value("current=")?)?;
+        let password = decoded(form.value("password=")?)?;
+        let confirm = decoded(form.value("confirm=")?)?;
+        form.end()?;
+        // Slips in the new password cost no attempt and no hash.
+        if let Some(message) = refused(&password, &confirm) {
+            return Ok(Some((400, if message == MISMATCH { "New password confirmation does not match." } else { message })));
+        }
+        // Every right password ends the session, so only wrong ones need a limit.
+        if self.sessions.locked(Some(actor), Place::Inside, now) { return Ok(Some((423, LOCK))); }
+        if !self.accounts.matches(Some(actor), &current) {
+            self.sessions.failed(actor, Place::Inside, now)?;
+            return Ok(Some((401, "Current password is incorrect")));
+        }
+        self.renew(store, group, actor, &password)?;
+        Ok(None)
+    }
+}
