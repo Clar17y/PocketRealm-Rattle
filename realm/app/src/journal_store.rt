@@ -1,4 +1,5 @@
 //! Preserve PR5 discovery rows. PR6 adds an ordered list of changed site IDs.
+use crate::guild_log::Boon;
 use crate::journey::{Den, Event, Journey, Report, Spot};
 use crate::state::{Outcome, BAD_SAVE, as_u32};
 use std::fmt::Write;
@@ -103,9 +104,9 @@ impl Words<'_> {
         Ok(dens::Site { family, size, count, slots, seed:0 })
     }
 
-    fn report(&mut self, now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32) -> Outcome<Report> {
+    fn report(&mut self, now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, level: u32) -> Outcome<Report> {
         let mut r = Report {
-            stats, worn, form, level, mask, at:self.time(now)?, offered:self.number()?, spent:self.number()?, tier:self.number()?,
+            stats, worn, form, boon, level, mask, at:self.time(now)?, offered:self.number()?, spent:self.number()?, tier:self.number()?,
             before:self.number()?, prior_exits:self.number()?, skill_xp:self.number()?,
             character_xp:self.number()?, lost:self.number()?, start_hp:self.number()?,
             end_hp:self.number()?, drops:[0; 12], events:Vec::new(),
@@ -124,7 +125,7 @@ impl Words<'_> {
     }
 }
 
-pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, level: u32, created: u64, custom: bool) -> Outcome<Journey> {
+pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, boon: Boon, level: u32, created: u64, custom: bool) -> Outcome<Journey> {
     let mut input = Words { rest:words };
     let progress = input.number()?;
     let exits = input.number()?;
@@ -178,7 +179,7 @@ pub fn decode(words: &[u64], now: u64, played: bool, mask: u32, overflow: bool, 
         { return Err(BAD_SAVE); }
         return Ok(Journey { progress, exits, next_id, gear, nodes, sites, last:crate::origin::no_journey() });
     }
-    let last = input.report(now, mask, stats, worn, form, level)?;
+    let last = input.report(now, mask, stats, worn, form, boon, level)?;
     let j = Journey { progress, exits, next_id, gear, nodes, sites, last };
     validate_discoveries(&j, played)?;
     validate_report(&j, overflow, custom)?;
@@ -273,7 +274,7 @@ fn validate_report(j: &Journey, overflow: bool, custom: bool) -> Outcome<()> {
     let r = &j.last;
     let highest = trail::unlocked(r.before);
     let max_hp = outfit::rewarded_maximum(&r.stats, r.mask, &r.worn);
-    if !(100..=2500).contains(&r.offered) || r.spent == 0 || r.spent > r.offered
+    if !(100..=2500).contains(&r.offered) || r.spent == 0 || r.spent > r.turns()
         || r.before > 30_000 || r.prior_exits > 3 || r.tier == 0 || r.tier > highest
         || trail::advance(r.before, r.tier, r.spent) != j.progress
         || r.start_hp == 0 || r.start_hp > max_hp {
@@ -292,7 +293,7 @@ fn validate_report(j: &Journey, overflow: bool, custom: bool) -> Outcome<()> {
         // Completion is settled after the tape, even after a failed ambush.
         if e.kind == 5 && e.data[1] == 1 {
             let settled = trail::finish_exits(r.before, j.progress, exits);
-            if i + 1 != r.events.len() || e.turn != r.offered || code == 0 || code != (settled ^ exits)
+            if i + 1 != r.events.len() || e.turn != r.turns() || code == 0 || code != (settled ^ exits)
                 || e.data[2..] != [0; 4] { return Err(BAD_SAVE); }
             exits = settled;
             continue;
@@ -342,7 +343,7 @@ fn validate_report(j: &Journey, overflow: bool, custom: bool) -> Outcome<()> {
         }
     }
     if exits != j.exits || exits != trail::finish_exits(r.before, j.progress, exits)
-        || hp != r.end_hp || (!aborted && (r.spent != r.offered || r.lost != 0)) {
+        || hp != r.end_hp || (!aborted && (r.spent != r.turns() || r.lost != 0)) {
         return Err(BAD_SAVE);
     }
     // At most one victory per turn. The maximum raw XP is 40 × 2 × 1.4,
@@ -350,7 +351,7 @@ fn validate_report(j: &Journey, overflow: bool, custom: bool) -> Outcome<()> {
     let tenths = r.skill_xp as u64 * 3;
     let awarded = r.character_xp as u64 * 10;
     let possible_grants = wins as u64 * if custom { 3 } else { 1 };
-    if r.skill_xp > 112 * wins || awarded > tenths || tenths - awarded > possible_grants * 9 {
+    if r.skill_xp > r.boon.trained(112 * wins) || awarded > tenths || tenths - awarded > possible_grants * 9 {
         return Err(BAD_SAVE);
     }
     let maxima = [5, 3, 6, 3, 4, 4, 2, 2, 1, 1, 1, 1];

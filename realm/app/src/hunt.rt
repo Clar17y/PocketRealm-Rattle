@@ -1,5 +1,6 @@
 //! Resolve a paid open-world fight on the private campaign proposal. The
 //! caller installs it only after validation, rendering and compare-and-save.
+use crate::guild_log::Boon;
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE, as_u32, decode_skill, encode_skill};
 use std::fmt::Write;
 
@@ -13,6 +14,7 @@ pub struct Log {
     pub stats: attributes::Stats,
     pub worn: crate::attire::Worn,
     pub form: styles::Form,
+    pub boon: Boon,
     pub mask: u32,
     pub at: u64,
     pub mob: u32,
@@ -65,7 +67,7 @@ pub struct Hunt {
 impl Hunt {
     pub fn new(now: u64) -> Hunt {
         let last = Log {
-            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, mask:0, at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
+            stats:attributes::starter(), worn:[0;12], form:styles::PLAIN, boon:Boon::NONE, mask:0, at:0, mob:0, prefix:0, hp:0, stamina:0, mana:0, level:0, enemy:0,
             seed:0, gold:0, skill_xp:0, character_xp:0,
         };
         Hunt { melee:field::Skill { xp:0, window:0, reset_at:now, points:0 },
@@ -88,7 +90,7 @@ impl Hunt {
 
     pub fn decode(
         x: &[u64], now: u64, explored: bool, mask: u32, stats: attributes::Stats,
-        worn: crate::attire::Worn, form: styles::Form, record: Option<&crate::direct::Record>,
+        worn: crate::attire::Worn, form: styles::Form, boon: Boon, record: Option<&crate::direct::Record>,
     ) -> Outcome<Hunt> {
         if x.len() != WORDS || x[0] == 0 || x[0] > u32::MAX as u64 || x[19] == 0 { return Err(BAD_SAVE); }
         let melee = decode_skill(x, 63)?;
@@ -116,7 +118,7 @@ impl Hunt {
         }
         let a = &x[LAST..];
         let last = Log {
-            stats, worn, form, mask, at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
+            stats, worn, form, boon, mask, at:a[0], mob:as_u32(a[1])?, prefix:as_u32(a[2])?, hp:as_u32(a[3])?,
             stamina:as_u32(a[4])?, mana:as_u32(a[5])?, level:as_u32(a[6])?,
             enemy:as_u32(a[7])?, seed:as_u32(a[8])?, gold:as_u32(a[9])?,
             skill_xp:as_u32(a[10])?, character_xp:as_u32(a[11])?,

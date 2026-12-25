@@ -1,6 +1,7 @@
 //! The item identifiers in storage can disappear on sale or destruction.
 //! Battles keep working templates and exact rolls from their departure.
 use crate::state::{Game, Outcome, BAD_SAVE};
+use crate::guild_log::Boon;
 use crate::{forge_store, gear, rack};
 use core::num::MaybeNan;
 
@@ -106,7 +107,13 @@ pub fn luck(g: &Game) -> Outcome<u32> {
     Ok(bonuses(g)?.luck)
 }
 
+// A guild's part of the damage counts inside each strike. Only the fight with
+// a template knows that step. Without slots it is the plain fight.
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
+    if b.boon.fights() {
+        return Ok(tactics::hunt(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.mob, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might())?.fight);
+    }
     if legacy(&b.worn, b.form) && attributes::valid(&b.stats) {
         return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
             b.level, b.enemy, b.seed, b.mask);
@@ -125,8 +132,13 @@ type F = MaybeNan<f64>;
 
 pub fn ambush(
     stats: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32,
-    stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form,
+    stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, boon: &Boon,
 ) -> Outcome<(wilds::Fight, F, F)> {
+    if boon.fights() {
+        let (b, stamina, mana) = tactics::ambush(stats, hp, stamina, mana, level, mask, worn, form,
+            mob, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might())?;
+        return Ok((b.fight, stamina, mana));
+    }
     if legacy(worn, form) && attributes::valid(stats) {
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
     }
@@ -142,8 +154,12 @@ pub fn ambush(
 
 pub fn battle(
     stats: &attributes::Stats, hp: u32, stamina: u32, mana: u32,
-    level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form,
+    level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form, boon: &Boon,
 ) -> Outcome<chamber::Battle> {
+    if boon.fights() {
+        let p = boon.arm(styles::rewarded(stats, hp, level, mask, worn, form, true)?);
+        return arena::rewarded(p, stamina, mana, styles::levels(level,form), seed, party);
+    }
     if legacy(worn, form) && attributes::valid(stats) {
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
     }
@@ -352,13 +368,13 @@ mod tests {
                 assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence + (mask == 8) as u32));
                 let direct = b.fight().unwrap();
                 let (surprise, _, _) = ambush(&b.stats, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
-                    30, 0, mask, &b.worn, b.form).unwrap();
+                    30, 0, mask, &b.worn, b.form, &Boon::NONE).unwrap();
                 assert_eq!(direct, surprise);
-                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form).unwrap();
+                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, &Boon::NONE).unwrap();
                 assert_eq!(room, arena::rewarded(p, 100, 50, styles::levels(30, b.form), 0, &party).unwrap());
                 let active = record.replay(&b).unwrap();
                 let (trip, _, _) = tactics::ambush(&b.stats, hp, F::new(100.0), F::new(50.0), 30,
-                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock).unwrap();
+                    mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock, tactics::alone()).unwrap();
                 assert_eq!(active, trip);
             }
         }

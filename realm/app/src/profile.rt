@@ -2,6 +2,7 @@
 //! Never recalculate a saved result with the player's later allocation.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
 use crate::attire::{self, Worn, EMPTY};
+use crate::guild_log::Boon;
 use attributes::Stats;
 use std::fmt::Write;
 
@@ -18,6 +19,7 @@ pub struct Profiles {
     pub past: [Stats;7],
     pub worn: [Worn;7],
     pub forms: [styles::Form;7],
+    pub boons: [Boon;7],
 }
 
 fn values(s: Stats) -> [u32;6] {
@@ -36,19 +38,20 @@ struct Input {
     mask: u32,
     level: u32,
     form: styles::Form,
+    boon: Boon,
     skill_xp: u32,
     character_xp: u32,
 }
 
 fn inputs(g: &Game) -> [Option<Input>;7] {
     let w = g.world.as_ref();
-    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+    let hunt = |b: &crate::hunt::Log| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp };
-    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form,
+    let trip = |t: &crate::world::Trip| Input { at:t.at, stats:t.stats, worn:t.worn, mask:t.mask, level:t.level, form:t.form, boon:t.boon,
                 skill_xp:t.skill_xp, character_xp:t.character_xp };
     [
         g.hunt.as_ref().filter(|h| h.last.at != 0).map(|h| hunt(&h.last)),
-        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+        g.room.as_ref().and_then(|r| r.last.as_ref()).map(|b| Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }),
         g.journey.as_ref().filter(|j| j.last.at != 0).map(|j| {
             let b = &j.last;
@@ -58,7 +61,7 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
                 let xp = crate::discipline::total(g, 0);
                 field::level(xp.saturating_sub(b.skill_xp))
             } else { b.level };
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form,
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
         w.and_then(|m| m.hunt.as_ref()).map(|h| hunt(&h.input)),
@@ -66,11 +69,14 @@ fn inputs(g: &Game) -> [Option<Input>;7] {
         w.and_then(|m| m.journey.as_ref()).map(trip),
         g.ruins.as_ref().map(|r| {
             let b = &r.last;
-            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form,
+            Input { at:b.at, stats:b.stats, worn:b.worn, mask:b.mask, level:b.level, form:b.form, boon:b.boon,
                 skill_xp:b.skill_xp, character_xp:b.character_xp }
         }),
     ]
 }
+
+/// The guild bonuses of the seven stored fights. PR33 holds them.
+pub fn boons(g: &Game) -> [Boon;7] { inputs(g).map(|row| row.map_or(Boon::NONE, |b| b.boon)) }
 
 // PR12 stores only working gear. Start PR13 on the first departure
 // with a broken Blade, even if the player never claimed a starter.
@@ -175,7 +181,7 @@ pub fn read_equipment(fields: &mut std::str::Split<'_, char>) -> Outcome<[Worn;7
 impl Profiles {
     pub fn starter(named: bool) -> Self {
         let first = crate::origin::initial_stats(named);
-        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7] }
+        Profiles { current:first, past:[first;7], worn:[EMPTY;7], forms:[styles::PLAIN;7], boons:[Boon::NONE;7] }
     }
 
     pub fn decode(fields: &mut std::str::Split<'_, char>, named: bool) -> Outcome<Self> {

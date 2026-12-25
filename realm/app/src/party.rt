@@ -1,9 +1,10 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, characters, friend_page, guild_log, guild_page, page, state, world, Plan, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
+use crate::guild::{Around, Guilds};
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::session::Sessions;
@@ -19,6 +20,7 @@ pub struct Party {
     sessions: Sessions,
     mailbox: Mailbox,
     bosses: Ledger,
+    guilds: Guilds,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -34,9 +36,9 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, bos
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a><a href="{}guild">Guild</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, boss, prefix, name, name);
+        prefix, prefix, badge, prefix, prefix, boss, prefix, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -72,8 +74,8 @@ fn denied(stream: &mut TcpStream) {
 }
 
 // What a shared decision about a boss reads and writes.
-fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
-    Files { store, group, mail:mailbox.stable(group), members }
+fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, members: &'a mut Vec<Vec<u8>>, guilds: &'a mut Guilds) -> Files<'a> {
+    Files { store, group, mail:mailbox.stable(group), members, guilds }
 }
 
 impl Party {
@@ -84,9 +86,10 @@ impl Party {
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
-        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let mut guilds = Guilds::open(store, &group, &games, decision.as_ref(), now)?;
+        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted, &mut guilds), &games, decision)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, sessions, mailbox, bosses, guilds, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -100,7 +103,7 @@ impl Party {
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
         while let Some(job) = self.bosses.due(now) {
-            let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?;
+            let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds), job, now)?;
             self.refresh(&changes);
         }
         Ok(())
@@ -149,6 +152,21 @@ impl Party {
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
+    // What a member does also counts for its guild. A campaign without room for
+    // that has the guild file written first, which nobody sees.
+    fn plan(&mut self, save: &Store, actor: u32, g: &mut state::Game, path: &str, form: &str, time: u64) -> Outcome<Plan> {
+        for _ in 0..2 {
+            g.guild.tie = Some(self.guilds.tie(actor, time));
+            match Server::plan(g, path, form, time, Some(self.bosses.next_mark())) {
+                Err(guild_log::FULL) => {}
+                result => return result,
+            }
+            files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds)
+                .make_room(self.bosses.raw(), &[actor], time)?;
+        }
+        Err("INVALID_STATE")
+    }
+
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
         self.jobs(save, time)?;
@@ -181,30 +199,92 @@ impl Party {
         let response = if submit || path == "/mail" || path.starts_with("/mail/") {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
+        } else if path == "/guild" || path.starts_with("/guild/") || path.starts_with("/play/guild-") {
+            return self.guild(save, actor, g, raw, path, fields, time);
         } else if let Some(form) = fields {
-            let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
             if path == "/play/boss-join" {
+                let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds);
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
                 self.refresh(&changes);
                 return Ok(html);
             }
-            let plan = Server::plan(&g, path, form, time, Some(self.bosses.next_mark()))?;
+            let plan = self.plan(save, actor, &mut g, path, form, time)?;
             if plan.next.bosses.mark != g.bosses.mark {
                 // This journey met a boss, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
-                let (d, s) = self.bosses.prepare(&files, Command::Find(actor, turns, tier), time)?;
+                let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds);
+                let (d, s) = self.bosses.prepare(&mut files, Command::Find(actor, turns, tier), time)?;
                 if s.changes.len() != 1 || s.changes[0].bytes != plan.bytes { return Err("INVALID_STATE"); }
                 self.bosses.commit(&mut files, &d, s)?;
                 g = plan.next;
                 plan.page
             } else { plan.keep(&mut g, save, Some((&key, &raw)))? }
-        } else { Server::read(&g, path, time)? };
+        } else {
+            g.guild.tie = Some(self.guilds.tie(actor, time));
+            Server::read(&g, path, time)?
+        };
         if g.version != before {
+            self.guilds.follow(actor, &g);
             self.admitted[slot] = g.encode();
             self.standings[slot] = Summary::from_game(&g);
         }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
         Ok(response)
+    }
+
+    /// The pages and forms of the guilds. What a character pays for is one
+    /// write of its own campaign, everything else one write of the guild file.
+    fn guild(&mut self, save: &Store, actor: u32, mut g: state::Game, raw: Vec<u8>, path: &str,
+        fields: Option<&str>, time: u64) -> Outcome<String> {
+        self.guilds.intact(save)?;
+        g.guild.tie = Some(self.guilds.tie(actor, time));
+        let name = self.group.name(actor)?;
+        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
+        let view = guild_page::View { group:&self.group, levels:&levels, actor, revision:self.guilds.revision(), now:time };
+        let Some(body) = fields else {
+            return Ok(characters::scoped(guild_page::render(&view, &g, path, None)?, Some(name)));
+        };
+        let order = guild_page::submitted(&g, actor, path, characters::submitted(Some(name), body)?)?;
+        let key = crate::circle::member_key(actor);
+        if order.act.paid() {
+            if !self.guilds.fits(&[actor]) {
+                files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds)
+                    .make_room(self.bosses.raw(), &[actor], time)?;
+                g.guild.tie = Some(self.guilds.tie(actor, time));
+            }
+            let (next, receipt) = g.change(order.revision, state::Action::Guild(order.act, order.item), time)?;
+            let bytes = next.encode();
+            if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+            state::Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
+            let view = guild_page::View { revision:self.guilds.revision(), ..view };
+            let html = guild_page::render(&view, &next, order.page, Some(&guild_page::notice(&next, actor, &receipt)?))?;
+            let html = characters::scoped(crate::honors::notify(&g, &next, html), Some(name));
+            if !characters::commit(save, &key, Some(&raw), &bytes)? { return Err("SAVE_CONFLICT"); }
+            let slot = actor as usize - 1;
+            self.guilds.follow(actor, &next);
+            self.admitted[slot] = bytes;
+            self.standings[slot] = Summary::from_game(&next);
+            return Ok(html);
+        }
+        if order.revision != view.revision { return Err("STALE_FORM"); }
+        let hall = &self.guilds.present.hall;
+        let me = guild_page::facts(&g, &order.act, time)?;
+        let code = hall.verdict(actor, me, time, &order.act);
+        // Rule 18 closes the request of somebody who joined another guild.
+        if code != 0 && code != 18 { return Err(guild_page::refusal(code, &order.act)); }
+        let mut hall = hall.clone();
+        hall.apply(actor, time, &order.act);
+        let decided = self.guilds.prepare(&self.group, hall, time)?;
+        g.guild.tie = Some(guild_log::Tie::new(actor, decided.present.clone(), time));
+        let view = guild_page::View { revision:view.revision + 1, ..view };
+        let html = if code == 0 {
+            let notice = guild_page::done(&self.group, &order.act)?;
+            characters::scoped(guild_page::render(&view, &g, order.page, Some(&notice))?, Some(name))
+        } else { String::new() };
+        let mail = self.mailbox.stable(&self.group);
+        self.guilds.commit(&Around { store:save, group:&self.group, mail:mail.as_deref(),
+            encounters:self.bosses.raw(), members:&self.admitted }, decided)?;
+        if code == 0 { Ok(html) } else { Err(guild_page::refusal(code, &order.act)) }
     }
 
     // The journey page itself only knows about signs of a boss. Here they lead

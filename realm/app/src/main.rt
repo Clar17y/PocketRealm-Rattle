@@ -13,6 +13,10 @@ mod boss_store;
 mod bosses;
 mod deliveries;
 mod friend_page;
+mod guild;
+mod guild_log;
+mod guild_page;
+mod guild_store;
 mod party;
 mod post;
 mod post_store;
@@ -226,8 +230,9 @@ impl Server {
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
             "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
-            "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
+            "INSUFFICIENT_TURNS" | "TAXED_OFFER" | "MISSING_TARGET_CONTRACT" | "FULLY_RESTED" => 400,
             "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,
+            _ if guild_page::status(code).is_some() => guild_page::status(code).unwrap_or(400),
             _ if code.bytes().all(|c| c.is_ascii_uppercase() || c == b'_') => 422,
             _ => 500,
         }

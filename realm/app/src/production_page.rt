@@ -79,7 +79,7 @@ fn card(out: &mut String, g: &Game, limit: production::Budget, r: artisan::Recip
 <p>{} level {} · Yours {}</p><p>Forge · {}</p>
 <p>{} turns · {} base XP each</p>"#, r.id, escape_html(icon),
         if equipment { "Equipment" } else { "Stackable" }, name, trade, r.required, level,
-        station, r.turns, r.xp);
+        station, g.guild.boon().price(r.turns), r.xp);
     if equipment {
         if r.advanced {
             let family = family.ok_or("INVALID_STATE")?;

@@ -201,8 +201,15 @@ fn percent(zone: u32, progress: u32) -> String {
     format!("{}.{:02}%", hundredths / 100, hundredths % 100)
 }
 
+// What a member should know before spending turns.
+fn tax_note(out: &mut String, g: &Game, text: &str) {
+    let rate = g.guild.tax();
+    if rate != 0 { let _ = write!(out, "<p>Guild tax {}% · {}</p>", rate, text); }
+}
+
 fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
     let pos = world::position(g);
+    let boon = g.guild.boon();
     let _ = write!(out, r#"<section class="routes"><div class="row tools"><h2>Paths from {}</h2>"#, here(g));
     if !on_map {
         out.push_str(r#"<a href="/map">World map</a><a href="/travel-log">Travel log ›</a>"#);
@@ -216,9 +223,12 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
     } else {
         ambush_preview(out, g, "Travel ambushes");
     }
+    if boon.fare(1_000) != 1_000 { out.push_str("<p>Your guild shortens every paid route.</p>"); }
+    tax_note(out, g, "Included in every fare");
     for target in 0..atlas::ZONE_COUNT {
         let Ok(plan) = atlas::plan(pos, target, true, u32::MAX) else { continue };
-        let cost = if plan.breadcrumb { "Free return".to_string() } else { format!("{} turns", plan.fare) };
+        let fare = boon.price(boon.fare(plan.fare));
+        let cost = if plan.breadcrumb { "Free return".to_string() } else { format!("{} turns", fare) };
         let risk = if plan.ambush_turns > 0 { "4% ambush chance per turn" } else { "Safe passage" };
         let _ = write!(out, r#"<div class="panel journey" id="route-{}"><img alt="" src="/{}.webp">
 <div><small>Travel · {}</small><h3>{}</h3><p>{}{}</p></div>"#, target, art::zone(target), cost,
@@ -231,8 +241,8 @@ fn paths(out: &mut String, g: &Game, v: &View, blocked: bool, on_map: bool) {
             out.push_str(r#"<a class="primary" href="/storage#backpack">Free up backpack space</a>"#);
         } else if g.version == u32::MAX {
             out.push_str("<p>This save has reached its limit for changes.</p>");
-        } else if v.turns < plan.fare as u64 {
-            let _ = write!(out, "<p>Need {} more turns</p>", plan.fare as u64 - v.turns);
+        } else if v.turns < fare as u64 {
+            let _ = write!(out, "<p>Need {} more turns</p>", fare as u64 - v.turns);
         } else {
             let verb = if target == 0 || (plan.breadcrumb && pos.zone != 0) { "Return to" } else { "Travel to" };
             let _ = write!(out, r#"<form method="post" action="/play/travel">
@@ -333,7 +343,9 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
         if g.templates.current().is_empty() { current_attack(g, false).skill } else { "combat" });
     paths(out, g, v, space.blocked != 0, false);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
-<p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
+<p>Each action costs {} turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#,
+        amount(v.turns), g.guild.boon().price(30));
+    tax_note(out, g, "Included in the cost of an action");
     if zone == 1 {
         forest_spots(out, g, v, time, full)?;
     } else if let Some(w) = &g.world {
@@ -386,14 +398,15 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
     let label = if id < 3 { name } else { format!("{} · Spot #{}", name, id) };
     let level = field::level(g.field.skills[r.skill as usize].xp);
     let stock = cargo::carried(g, cargo_goods::item(r.item));
+    let cost = g.guild.boon().price(30);
     let _ = write!(out, r#"<div class="entry" id="spot-{}"><img alt="" src="/{}.webp">
 <div><h2>{}</h2><p>{} · Level {}<br>{} remaining</p></div>"#, id, t.icon, label, skill(r.skill).1, level, remaining);
     if remaining == 0 {
         out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
     } else if level < r.level {
         let _ = write!(out, r#"<a href="/skills">Requires {} level {}</a>"#, skill(r.skill).1, r.level);
-    } else if v.turns < 30 {
-        out.push_str("<strong>Need 30 turns</strong>");
+    } else if v.turns < cost as u64 {
+        let _ = write!(out, "<strong>Need {} turns</strong>", cost);
     } else if stock == field::MAX_STOCK {
         out.push_str(r#"<a href="/storage#backpack">Stack full</a>"#);
     } else if full && stock == 0 {
@@ -402,8 +415,8 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
         let path = if r.zone == 1 { "/play/gather" } else { "/play/gather-world" };
         let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="node" value="{}">
-<label>Turn limit<input type="number" name="turns" aria-label="Turn limit for {}" min="30" max="95040" value="30" required></label>
-<button aria-label="Gather {}">Gather</button></form>"#, path, g.version, id, label, label);
+<label>Turn limit<input type="number" name="turns" aria-label="Turn limit for {}" min="{}" max="95040" value="{}" required></label>
+<button aria-label="Gather {}">Gather</button></form>"#, path, g.version, id, label, cost, cost, label);
     }
     out.push_str("</div>");
     Ok(())
@@ -420,8 +433,8 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
         r#"Return to <a href="/map">town</a> to craft."#
     } else if space.blocked != 0 {
         PACK_LOCK
-    } else if v.turns < 5 {
-        r#"You need 5 turns to craft. <a href="/workshop">Check turns</a>"#
+    } else if v.turns < g.guild.boon().price(5) as u64 {
+        r#"You need more turns to craft. <a href="/workshop">Check turns</a>"#
     } else {
         ""
     };
@@ -450,7 +463,7 @@ fn workshop_page(out: &mut String, g: &Game, v: &View, shop: &workshop::Shop, ti
             let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div class="detail">
 <h3>{}</h3><p><img alt="" src="/{}.webp">2 × {} · {} in pack"#, art, name, material, label, amount(carried as u64));
             if stored > 0 { let _ = write!(out, " · {} in stash", amount(stored as u64)); }
-            let _ = write!(out, "</p><p>5 turns · {} base XP each</p>", workshop::raw_xp(recipe));
+            let _ = write!(out, "</p><p>{} turns · {} base XP each</p>", g.guild.boon().price(5), workshop::raw_xp(recipe));
             if recipe == 2 { out.push_str("<p>Restores up to 50 HP</p>"); }
             if recipe == 3 { out.push_str("<p>Combat only</p>"); }
             out.push_str("</div>");
@@ -691,7 +704,7 @@ fn repair_option(out: &mut String, g: &Game, v: &View, piece: Item) {
         out.push_str("<p>Full durability</p>");
         return;
     }
-    let cost = upkeep::cost(piece.kind, piece.current == 0);
+    let cost = crate::gear::price(g, piece.kind, piece.current == 0);
     if v.turns < cost as u64 {
         let _ = write!(out, r#"<p>Repair costs {} turns. Need {} more. <a href="/equipment">Check turns</a></p>"#,
             cost, cost as u64 - v.turns);
@@ -1851,6 +1864,7 @@ fn rest(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
             let _ = write!(out, r#"<a class="primary" href="/">Back to {}</a>"#, here(g));
         }
     } else {
+        tax_note(out, g, &format!("Of 100 turns you offer, {} restore your resources", g.guild.boon().left(100)));
         let _ = write!(out, r#"<p>Rest all three pools together and pay for the one that needs the most turns, or focus on a single resource.</p>
 <form method="post" action="/play/rest"><input type="hidden" name="rev" value="{}">
 <label>Recover<select name="pool"><option value="0">All resources</option><option value="1">Stamina only</option><option value="2">Mana only</option></select></label>
@@ -2232,6 +2246,8 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
     let _ = write!(out, r#"<b>{} / {} HP · {} turns available</b> · <a href="/rest">Visit camp</a>
 <p>Offer 100–2,500 turns up front. An ambush can cost you gold or knock you out. If you escape or fall, the journey ends and unused turns are refunded.</p>"#,
         v.hp, v.max_hp, amount(v.turns));
+    let boon = g.guild.boon();
+    tax_note(out, g, &format!("An offer of 100 turns explores for {}. The guild keeps its part when a journey ends early", boon.left(100)));
     ambush_preview(out, g, "Ambushes");
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
@@ -2445,6 +2461,11 @@ fn combat_rewards(out: &mut String, skill: &str, xp: u32, character_xp: u32) {
         amount(xp as u64), skill, amount(character_xp as u64));
 }
 
+// The guild keeps its part even when a journey ends early.
+fn taxed(out: &mut String, paid: u32, used: u32, rate: u32) {
+    if paid > used { let _ = write!(out, "<p>Guild tax ({}%) · {} turns</p>", rate, amount((paid - used) as u64)); }
+}
+
 fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outcome<()> {
     let travel = lane == patrol::TRAVEL;
     let abort = trip.events.iter().find_map(|event| match *event {
@@ -2476,11 +2497,12 @@ fn trip_log(out: &mut String, g: &Game, trip: &world::Trip, lane: usize) -> Outc
         let _ = write!(out, "<p>Ambushes · {}</p>", a.weapon);
     }
     let _ = write!(out, "<p>{} turns spent of {} offered · Health {} → {} HP<br>Ended at {} · {} level {}</p>",
-        amount(trip.spent as u64), amount(trip.offered as u64), trip.start_hp, trip.end_hp,
+        amount(trip.spent as u64), amount(trip.turns() as u64), trip.start_hp, trip.end_hp,
         atlas::name(trip.end), a.skill, a.level);
+    taxed(out, trip.paid(), trip.turns(), trip.boon.tax);
     if abort.is_some() {
         let _ = write!(out, "<p>Ended in an ambush · {} turns refunded · Lost {} gold</p>",
-            amount(trip.offered.saturating_sub(trip.spent) as u64), amount(trip.lost as u64));
+            amount(trip.turns().saturating_sub(trip.spent) as u64), amount(trip.lost as u64));
     }
     if trip.revealed != 0 {
         let _ = write!(out, r#"<p>New paths · <a href="/map">{}</a></p>"#, zone_names(trip.revealed));
@@ -2540,10 +2562,11 @@ fn journey(out: &mut String, g: &Game) -> Outcome<()> {
     let abort = r.events.iter().find(|ev| ev.kind == 1 && ev.data[3] != 1);
     let title = match abort { Some(ev) => ambush_result(ev.data[3]), None => "Journey complete" };
     let _ = write!(out, "<h1>{}</h1><h2>Tier {} · {} turns spent of {} offered</h2>",
-        title, r.tier, amount(r.spent as u64), amount(r.offered as u64));
+        title, r.tier, amount(r.spent as u64), amount(r.turns() as u64));
+    taxed(out, r.offered, r.turns(), r.boon.tax);
     if abort.is_some() {
         let _ = write!(out, "<p>Journey ended in an ambush · {} turns refunded · Lost {} gold</p>",
-            amount((r.offered - r.spent) as u64), amount(r.lost as u64));
+            amount((r.turns() - r.spent) as u64), amount(r.lost as u64));
     }
     let _ = write!(out, "<p>Health {} → {} HP<br>Exploration {} → {} / 30,000 turns",
         r.start_hp, r.end_hp, amount(r.before as u64), amount(j.progress as u64));
@@ -3012,7 +3035,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Posted => "Mail sent".to_string(),
-        Receipt::Boss(_) => return,
+        Receipt::Boss(_) | Receipt::Guild(..) => return,
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
@@ -3325,13 +3348,15 @@ pub fn error(code: &str) -> String {
         "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",
         "INVALID_FORM" | "INVALID_TURNS" => "Check the values on the form and use whole numbers within the allowed range.",
         "INSUFFICIENT_TURNS" => "You need more turns for this action.",
+        "TAXED_OFFER" => "Not enough turns after guild tax. Raise the turn limit.",
+        "MISSING_TARGET_CONTRACT" => "Choose a contract on your guild’s contracts page.",
         "FULLY_RESTED" | "RESOURCE_FULL" => "The selected resources are already full.",
         "REVISION_LIMIT" => "This save has reached its limit for changes.",
         "INVALID_STATE" | "INVALID_SAVE" => "The saved game could not be read safely.",
         "NOT_FOUND" => "This page or action could not be found.",
         "SAVE_FAILURE" | "SAVE_CONFLICT" => "The result could not be confirmed. Reopen the saved game before trying again.",
         "CLOCK_RANGE" => "The current time is outside this save’s supported interval.",
-        _ => "The action is unavailable. Check your current state and try again.",
+        _ => crate::guild_page::text(code).unwrap_or("The action is unavailable. Check your current state and try again."),
     };
     let _ = write!(out, r#"<section class="panel content"><small>{}</small><h1>Action unavailable</h1><p>{}</p>
 <a class="primary" href="/">Back to location</a></section>"#, escape_html(code), reason);
@@ -3608,7 +3633,7 @@ mod tests {
             progress:100, exits:0, next_id:4, gear, nodes:Vec::new(),
             sites:vec![Den { id:3, at:NOW, site:dens::discover(1, 12345).unwrap(), status:sitegate::fresh() }],
             last:Report {
-                level:0, form:styles::PLAIN,
+                level:0, form:styles::PLAIN, boon:crate::guild_log::Boon::NONE,
                 stats:attributes::starter(), mask:0, worn:[0;12], at:NOW, offered:100, spent:100, tier:1, before:0, prior_exits:0,
                 skill_xp:0, character_xp:0, lost:0, start_hp:125, end_hp:125,
                 drops:[0; 12], events:Vec::new(),
@@ -4347,7 +4372,7 @@ mod tests {
         let form = styles::Form { ranged:20, magic:20, broken:0 };
         let all: talents::Book = [0x3ffff, 0x3ffff, 0x3ffff, 0x3fff];
         let battle = tactics::hunt(&attributes::starter(), 50, 100, 100, 20, 0, &[0;12], form,
-            25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;14]).unwrap();
+            25, 0, 0, 1, &[plain(30), plain(21), plain(43), plain(44)], &all, &[0;14], tactics::alone()).unwrap();
         let mut html = String::new();
         for (i, row) in battle.fight.log.iter().enumerate() {
             super::hunt_round(&mut html, i+1, row, &battle.steps[i], "Foe", "Melee");
@@ -4357,7 +4382,7 @@ mod tests {
         assert!(html.contains("Foe · Restored 8 HP") && html.contains("Arcane Blast · 40 mana"));
         for (index, expected) in [(12, "Talent locked · Intended Power Strike"), (7, "No potion consumed")] {
             let loss = tactics::hunt(&attributes::starter(), 1, 0, 0, 1, 0, &[0;12], styles::PLAIN,
-                0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;14]).unwrap();
+                0, 0, 0, 1, &[plain(index)], &talents::EMPTY, &[1;14], tactics::alone()).unwrap();
             let mut log = String::new();
             super::hunt_round(&mut log, 1, &loss.fight.log[0], &loss.steps[0], "Foe", "Melee");
             assert!(log.contains(expected) && !log.contains("Consumed 1 ×"));
@@ -4525,7 +4550,7 @@ mod tests {
         let mut g = mapped(7, 6, 7);
         let w = g.world.as_mut().unwrap();
         let mut trip = world::Trip {
-            form:styles::PLAIN,
+            form:styles::PLAIN, boon:crate::guild_log::Boon::NONE,
             at:NOW, from:2, to:4, end:2, offered:150, spent:30, level:1, tier:0, before:0,
             after:0, revealed:0, skill_xp:2, character_xp:1, lost:3, start_hp:125, end_hp:1,
             events:vec![world::Event::Combat(30, 11, 0, 0, 3, 10, 1)],

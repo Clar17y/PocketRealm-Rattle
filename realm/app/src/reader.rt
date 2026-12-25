@@ -30,6 +30,22 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// One submitted value. Split the fields first, because an encoded & or =
+/// belongs to the value.
+pub fn decoded(value: &str) -> Outcome<String> {
+    let digit = |b: Option<u8>| b.and_then(|b| (b as char).to_digit(16)).map(|n| n as u8).ok_or(INVALID);
+    let mut data = Vec::with_capacity(value.len());
+    let mut bytes = value.bytes();
+    while let Some(b) = bytes.next() {
+        data.push(match b {
+            b'+' => b' ',
+            b'%' => digit(bytes.next())? * 16 + digit(bytes.next())?,
+            _ => b,
+        });
+    }
+    String::from_utf8(data).map_err(|_| INVALID)
+}
+
 pub struct Form<'a> { fields: std::str::Split<'a, char> }
 
 impl<'a> Form<'a> {

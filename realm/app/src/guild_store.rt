@@ -1,0 +1,262 @@
+//! The guild file of a group holds every guild up to one serial. A damaged,
+//! foreign or impossible file is refused as a whole and never repaired.
+use crate::circle::Circle;
+use crate::guild_log::written;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Outcome};
+use guildhall::ledger::{Place, Stored};
+use guildhall::{Built, Contract, Guild, Hall, LINES, Line, Project, Request, Seat, Share, UPGRADE};
+use guildworks::{Offer, TOP};
+use std::collections::BTreeSet;
+
+fn put(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn words(out: &mut Vec<u8>, list: &[u32]) {
+    for n in list { out.extend_from_slice(&n.to_le_bytes()); }
+}
+
+fn longs(out: &mut Vec<u8>, list: &[u64]) {
+    for n in list { out.extend_from_slice(&n.to_le_bytes()); }
+}
+
+pub fn encode(group: &Circle, s: &Stored) -> Vec<u8> {
+    let mut out = b"PRG1".to_vec();
+    longs(&mut out, &[group.created]);
+    out.push(group.members.len() as u8);
+    for name in &group.members {
+        out.push(name.len() as u8);
+        out.extend_from_slice(name.as_bytes());
+    }
+    words(&mut out, &[s.place.revision, s.place.through]);
+    words(&mut out, &s.marks);
+    words(&mut out, &[s.hall.last, s.hall.seed]);
+    for seat in &s.hall.seats {
+        words(&mut out, &[seat.guild]);
+        out.push(seat.role as u8);
+        longs(&mut out, &[seat.joined, seat.active, seat.given]);
+        longs(&mut out, &seat.peaks);
+    }
+    out.push(s.hall.guilds.len() as u8);
+    for g in &s.hall.guilds { put_guild(&mut out, g); }
+    out.extend_from_slice(&(s.hall.requests.len() as u16).to_le_bytes());
+    for r in &s.hall.requests {
+        words(&mut out, &[r.guild]);
+        out.extend_from_slice(&[r.player as u8, r.state as u8]);
+        longs(&mut out, &[r.created]);
+    }
+    out
+}
+
+fn put_guild(out: &mut Vec<u8>, g: &Guild) {
+    words(out, &[g.id]);
+    for text in [&g.name, &g.tag, &g.text] { put(out, text); }
+    out.extend_from_slice(&[g.leader as u8, g.mode as u8, g.minimum as u8, g.tax as u8, g.path as u8]);
+    words(out, &[g.level]);
+    longs(out, &[g.founded, g.xp, g.renown, g.treasury, g.finished, g.week]);
+    for (tier, until) in g.upgrades {
+        out.push(tier as u8);
+        longs(out, &[until]);
+    }
+    out.push(g.contracts.len() as u8);
+    for c in &g.contracts {
+        let o = &c.offer;
+        words(out, &[o.kind, o.target, o.xp, o.treasury, o.renown, c.count, c.done as u32]);
+    }
+    out.push(g.project.is_some() as u8);
+    if let Some(p) = &g.project {
+        words(out, &[p.key]);
+        longs(out, &[p.started]);
+        words(out, &[p.turns]);
+        words(out, &p.goods);
+        out.push(p.shares.len() as u8);
+        for s in &p.shares {
+            words(out, &[s.player, s.turns]);
+            words(out, &s.goods);
+        }
+    }
+    out.push(g.built.len() as u8);
+    for b in &g.built {
+        words(out, &[b.key]);
+        longs(out, &[b.started, b.completed]);
+    }
+    out.extend_from_slice(&(g.log.len() as u16).to_le_bytes());
+    for l in &g.log {
+        longs(out, &[l.at]);
+        out.extend_from_slice(&[l.kind as u8, l.who as u8]);
+        words(out, &l.facts);
+    }
+}
+
+// Every list grows only as complete rows arrive, never from an advertised size.
+fn read_guild(r: &mut Reader) -> Outcome<Guild> {
+    let id = r.word()?;
+    let [name, tag, text] = [read_text(r)?, read_text(r)?, read_text(r)?];
+    let [leader, mode, minimum, tax, path] = [r.byte()?, r.byte()?, r.byte()?, r.byte()?, r.byte()?].map(u32::from);
+    let level = r.word()?;
+    let [founded, xp, renown, treasury, finished, week] =
+        [r.long()?, r.long()?, r.long()?, r.long()?, r.long()?, r.long()?];
+    let mut upgrades = [(0, 0); 5];
+    for row in &mut upgrades { *row = (r.byte()? as u32, r.long()?); }
+    let mut contracts = Vec::new();
+    for _ in 0..r.byte()? {
+        let offer = Offer { kind:r.word()?, target:r.word()?, xp:r.word()?, treasury:r.word()?, renown:r.word()? };
+        let count = r.word()?;
+        contracts.push(Contract { offer, count, done:read_flag(r.word()?)? });
+    }
+    let project = if read_flag(r.byte()? as u32)? {
+        let mut p = Project { key:r.word()?, started:r.long()?, turns:r.word()?, goods:read_goods(r)?, shares:Vec::new() };
+        for _ in 0..r.byte()? {
+            p.shares.push(Share { player:r.word()?, turns:r.word()?, goods:read_goods(r)? });
+        }
+        Some(p)
+    } else { None };
+    let mut built = Vec::new();
+    for _ in 0..r.byte()? { built.push(Built { key:r.word()?, started:r.long()?, completed:r.long()? }); }
+    let mut log = Vec::new();
+    for _ in 0..r.short()? {
+        let (at, kind, who) = (r.long()?, r.byte()? as u32, r.byte()? as u32);
+        log.push(Line { at, kind, who, facts:[r.word()?, r.word()?, r.word()?, r.word()?] });
+    }
+    Ok(Guild { id, leader, name, tag, text, founded, mode, minimum, tax, level, xp, renown, treasury, path,
+        upgrades, week, contracts, finished, project, built, log })
+}
+
+fn read_flag(n: u32) -> Outcome<bool> {
+    match n { 0 => Ok(false), 1 => Ok(true), _ => Err(BAD_SAVE) }
+}
+
+fn read_text(r: &mut Reader) -> Outcome<String> {
+    let len = r.short()? as usize;
+    String::from_utf8(r.take(len)?.to_vec()).map_err(|_| BAD_SAVE)
+}
+
+fn read_goods(r: &mut Reader) -> Outcome<[u32; 7]> {
+    let mut goods = [0; 7];
+    for n in &mut goods { *n = r.word()?; }
+    Ok(goods)
+}
+
+pub fn decode(group: &Circle, bytes: &[u8], now: u64) -> Outcome<Stored> {
+    if bytes.len() > localsave::MAX_GUILD_LEN { return Err(BAD_SAVE); }
+    let mut r = Reader { rest:bytes };
+    if r.take(4)? != b"PRG1" || r.long()? != group.created || r.byte()? as usize != group.members.len() {
+        return Err(BAD_SAVE);
+    }
+    for name in &group.members {
+        let size = r.byte()? as usize;
+        if r.take(size)? != name.as_bytes() { return Err(BAD_SAVE); }
+    }
+    let players = group.members.len();
+    let place = Place { revision:r.word()?, through:r.word()? };
+    let mut marks = Vec::with_capacity(players);
+    for _ in 0..players { marks.push(r.word()?); }
+    let mut hall = Hall { seats:Vec::with_capacity(players), guilds:Vec::new(), requests:Vec::new(), last:r.word()?, seed:r.word()? };
+    for _ in 0..players {
+        hall.seats.push(Seat { guild:r.word()?, role:r.byte()? as u32, joined:r.long()?, active:r.long()?,
+            given:r.long()?, peaks:[r.long()?, r.long()?, r.long()?, r.long()?] });
+    }
+    for _ in 0..r.byte()? { hall.guilds.push(read_guild(&mut r)?); }
+    for _ in 0..r.short()? {
+        let guild = r.word()?;
+        let (player, state) = (r.byte()? as u32, r.byte()? as u32);
+        hall.requests.push(Request { guild, player, created:r.long()?, state });
+    }
+    let s = Stored { place, marks, hall };
+    if !r.rest.is_empty() || !valid(&s, group.created, now) { return Err(BAD_SAVE); }
+    Ok(s)
+}
+
+fn distinct<T: Ord>(list: impl IntoIterator<Item = T>) -> bool {
+    let mut seen = BTreeSet::new();
+    list.into_iter().all(|x| seen.insert(x))
+}
+
+/// Whether the rules could have led to this state at this time.
+pub fn valid(s: &Stored, created: u64, now: u64) -> bool {
+    let h = &s.hall;
+    let players = h.seats.len() as u32;
+    let past = |at: u64| created <= at && at <= now;
+    s.place.revision != 0
+        && s.marks.iter().all(|&m| m <= s.place.through) && distinct(s.marks.iter().filter(|m| **m != 0))
+        && h.seats.iter().all(|seat| {
+            seat.peaks[0] <= TOP as u64 && seat.peaks[3] <= players as u64 && if seat.guild == 0 {
+                (seat.role, seat.joined, seat.active, seat.given) == (0, 0, 0, 0)
+            } else {
+                (1..=3).contains(&seat.role) && h.guild(seat.guild).is_some() && past(seat.joined) && past(seat.active)
+            }
+        })
+        && h.guilds.windows(2).all(|pair| pair[0].id < pair[1].id)
+        && h.guilds.iter().all(|g| g.id != 0 && g.id <= h.last && sound(h, g, created, now))
+        && distinct(h.guilds.iter().map(|g| g.name.to_lowercase()))
+        && distinct(h.guilds.iter().map(|g| g.tag.to_lowercase()))
+        && distinct(h.requests.iter().map(|r| (r.guild, r.player)))
+        && h.requests.iter().all(|r| {
+            h.guild(r.guild).is_some() && (1..=players).contains(&r.player) && r.state <= guildhall::REFUSED && past(r.created)
+        })
+}
+
+fn sound(h: &Hall, g: &Guild, created: u64, now: u64) -> bool {
+    if g.level == 0 || g.level > TOP { return false; }
+    if g.level < TOP && g.xp >= guildworks::threshold(g.level) as u64 { return false; }
+    let players = h.seats.len() as u32;
+    let past = |at: u64| created <= at && at <= now;
+    let led = (1..).zip(&h.seats).all(|(player, seat): (u32, &Seat)| {
+        seat.guild != g.id || seat.role != guilds::LEADER || player == g.leader
+    });
+    led && h.seat(g.leader).guild == g.id && h.members(g.id) <= guilds::room(g.level)
+        && written(&g.name, 3, 32) && written(&g.tag, 2, 4) && g.tag.to_uppercase() == g.tag && written(&g.text, 0, 200)
+        && past(g.founded) && g.mode <= guilds::CLOSED && g.minimum <= 100 && g.tax <= 20
+        && g.path <= 3 && (g.path == 0 || g.level >= 10)
+        // Only contracts fill a treasury beyond its limit.
+        && g.treasury <= guildworks::vault(g.level).saturating_add(g.finished.saturating_mul(15_000))
+        && g.renown <= g.finished.saturating_mul(200)
+        && g.upgrades.iter().all(|&(tier, until)| {
+            if tier == 0 { until == 0 } else {
+                [1, 10, 25].contains(&tier) && tier <= g.level && created < until && until <= now.saturating_add(UPGRADE)
+            }
+        })
+        && drawn(g, now) && constructed(g, players, created, now)
+        && g.log.len() <= LINES && g.log.iter().all(|l| l.kind != 0 && l.who <= players && past(l.at))
+}
+
+fn drawn(g: &Guild, now: u64) -> bool {
+    if g.week == 0 { return g.contracts.is_empty() && g.finished == 0; }
+    let done = g.contracts.iter().filter(|c| c.done).count() as u64;
+    g.week == quests::week(g.week) && g.week <= now && g.contracts.len() == 3 && done <= g.finished
+        && distinct(g.contracts.iter().filter(|c| !c.done).map(|c| c.offer.kind))
+        && g.contracts.iter().all(|c| {
+            let o = &c.offer;
+            o.kind < 8 && [1, 11, 26].iter().any(|&level| guildworks::goal(o.kind, level) == o.target)
+                && (500..=2_000).contains(&o.xp) && (5_000..=15_000).contains(&o.treasury)
+                && (o.renown == 0 || (50..=200).contains(&o.renown)) && c.done == (c.count >= o.target)
+        })
+}
+
+// A guild has one project at a time, so their order is that of their starts.
+fn constructed(g: &Guild, players: u32, created: u64, now: u64) -> bool {
+    let mut keys = Vec::new();
+    let mut last = created;
+    for b in &g.built {
+        if b.key >= 10 || keys.contains(&b.key) || !guildworks::unlocked(&keys, b.key)
+            || b.started < last || b.completed < b.started || b.completed > now { return false; }
+        last = b.completed;
+        keys.push(b.key);
+    }
+    let Some(p) = &g.project else { return true };
+    let sum = |part: &dyn Fn(&Share) -> u32| p.shares.iter().map(|s| part(s) as u64).sum::<u64>();
+    let turns = sum(&|s| s.turns);
+    p.key < 10 && !keys.contains(&p.key) && guildworks::unlocked(&keys, p.key) && last <= p.started && p.started <= now
+        && p.turns <= guildworks::effort(p.key)
+        // Only the War Room takes turns from the treasury.
+        && (turns == p.turns as u64 || (p.key == 1 && turns < p.turns as u64))
+        && (0..7).all(|m| p.goods[m] <= guildworks::need(p.key, m as u32) && sum(&|s| s.goods[m]) == p.goods[m] as u64)
+        && (p.turns < guildworks::effort(p.key) || (0..7).any(|m| p.goods[m] < guildworks::need(p.key, m as u32)))
+        && distinct(p.shares.iter().map(|s| s.player))
+        && p.shares.iter().all(|s| {
+            (1..=players).contains(&s.player) && s.turns <= 50_000 && s.goods.iter().all(|&n| n <= 200)
+                && (s.turns != 0 || s.goods != [0; 7])
+        })
+}
