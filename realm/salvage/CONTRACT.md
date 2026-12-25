@@ -61,11 +61,11 @@ The original can also search for a part of a name. Leave that out. The two lists
 
 ## What a save keeps
 
-Keep the last 100 records. The oldest goes first. If a save would grow beyond its 65,536 bytes, the list gives way before anything else. First the game does exactly what it did without the list, which is to give up sites and places that time has emptied. Then as many of the newest records stay as fit into the rest. So the list can never be the reason for refusing an action, and it can't displace anything else.
+Keep the last 100 records. The oldest goes first. If a save would grow beyond its 65,536 bytes, first give up the sites and places that time has emptied, as before. If that is not enough, the oldest fights go until the save fits. Nothing that a player can still use is ever given up. So the list can never be the reason for refusing an action.
 
 Save the number of salvage orders and of salvaged pieces with the list. A character without a fight and without a salvage since the update keeps the old bytes. The first of either starts the new part of the save. The last fight of an older save stays on its own page and does not enter the list.
 
-A record that no fight could have written makes the save invalid: an unknown opponent, a room that its site does not have, experience or loot without a victory, lost gold with one, more than 100 rounds, or a time in the future or out of order. The counts have to agree with each other and with the number of accepted actions.
+A record that no fight could have written makes the save invalid: an unknown opponent, a room that its site does not have, experience or loot without a victory, lost gold with one, more than 100 rounds, or times out of order. A fight in the future means that the clock was set back and stops the start with `CLOCK_RANGE`. The counts have to agree with each other and with the number of accepted actions.
 
 ## Achievements
 
@@ -74,17 +74,56 @@ Two achievements count salvaged pieces: [Scrapper](https://github.com/Clar17y/Po
 ## What a player sees
 
 - **Salvage** lists the spare weapons and armor in the backpack and the stash with rarity, durability, price in turns and what comes back. Choose up to fifty and salvage them together. "Select all" chooses the first fifty. Outside a town the page says where to go. Pieces without a recipe are listed as not salvageable. The original refuses them only after the click.
-- **A single piece** also has the order on its own card in a town. It asks for confirmation from the rarity on that the player chose in the settings, like discarding and selling. A batch asks nothing, as in the original.
+- **A single piece** also has the order on its own card in a town. It asks for confirmation from the rarity on that the player chose in the settings, like discarding and selling. The rarity of a piece counts, also if nobody has worn it yet.
+- **A group of up to fifty** has its own button and shows what all of its pieces cost together. It asks once if one of its pieces has the chosen rarity. The original asks only for a single piece.
 - **Repair all** appears on the equipment page when something worn is damaged, with the total price. It lists each piece, its price and whether it is broken, warns that maxima drop and that a piece can be lost, and then asks.
 - **Earlier fights** shows the list, the filters and the pages. Each record opens in place.
 
-This edition has no scripts, so the total price of a selection appears only after the order. The page shows every single price.
+This edition has no scripts, so the price of a selection appears only after the order. The page shows every single price and the price of the whole group.
 
 ## Outside this increment
 
-A fight that stays open inside a site and an expedition of a guild do not exist here yet. The part of the game that adds one of them must refuse salvage while it lasts, before all other rules, with `ENCOUNTER_SITE_LOCKED` or `EXPEDITION_LOCKED`. Repairs stay possible there, as in the original. So far only the two shields of Vex are soulbound. Expeditions and seasons will add more.
+A fight that stays open inside a site and an expedition of a guild do not exist here yet. The part of the game that adds one of them must refuse salvage while it lasts, one piece as well as a batch and before all other rules, first with `ENCOUNTER_SITE_LOCKED` and then with `EXPEDITION_LOCKED`. Repairs stay possible there, as in the original. So far only the two shields of Vex are soulbound. Expeditions and seasons will add more.
 
-Leave out the guild tax on the price of a salvage, the check for an active season and the limit of twenty requests a minute. They belong to guilds and seasons or need an online service. Leave out the button that copies a fight as text, because it needs a script.
+The original adds the guild tax to the price of a salvage, once for the whole order. Guilds do not exist here yet, so whoever adds them has to charge it for both orders. Leave out the check for an active season and the limit of twenty requests a minute. They belong to seasons or need an online service.
+
+## Added on 25 December
+
+A comparison of both games found gaps that players notice every day. These rules close five of them. They change no rule above.
+
+### See what changes before you wear something
+
+Next to the button that wears a spare piece, show how it differs from the piece in the same place. Compare [eleven values](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Equipment.tsx#L89-L101) in this order: attack, armor, magic defense, health, dodge, accuracy, magic power, ranged power, luck, critical chance and critical damage. Each value of a piece is the one of its kind plus its own bonuses. An empty place counts as zero. List only the values that differ. Wear makes no difference, so a broken piece counts as if it were repaired. If nothing differs, say so. The original says nothing then. It also shows critical values as fractions of one, and this edition shows whole percent.
+
+### Sell many things at once
+
+An order names one to fifty stacks or pieces from the backpack and works [only in a town](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/inventory.ts#L337-L359). Outside, refuse with `NOT_IN_TOWN`. [Leave out without a message](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/sellService.ts#L58-L90) whatever is not there, is worn, lies in the stash, is soulbound or has no price. A stack goes as a whole. Naming it twice counts once. Pieces that are alike in everything share one number, as in a salvage. Each of the others brings what it would bring alone. If nothing is left, say so and save nothing. If the gold would exceed 2,147,483,647, refuse the whole order with `GOLD_LIMIT`. The original does not know this limit.
+
+The original also offers this mode in the stash. But its server leaves out every stashed item, so that order sells nothing for 0 gold. Keep the rule, but do not offer a button that does nothing.
+
+The group on the page shows what all of its goods bring together. It asks once if one of its pieces has the rarity from the settings. Stacks have no rarity and never ask, as before.
+
+### Drink every health potion
+
+Outside a fight, [use](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/consumableService.ts) not only the Minor Health Potion, but also the Health Potion for 150 and the Greater Health Potion for 400. The potion may lie in the backpack or in the stash, and the character may be anywhere. It costs no turns. Health rises by the amount of the potion, but not over the maximum, and the clock of natural recovery starts again. One potion is used up.
+
+Refuse in this order: `NOT_FOUND`, `INVALID_ITEM_TYPE` for anything that is no potion, `COMBAT_ONLY` for all other potions, `IS_RECOVERING` after a knockout and `FULL_HP`. The original also knows `NO_EFFECT`, but every potion here has an effect.
+
+Every potion says [what it does](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Crafting.tsx#L98-L154), in the workshop, in the backpack and in the stash.
+
+### Recent activity, a fight as text and the search in the stash
+
+- **Recent activity** on the first page lists up to one hundred messages of the last actions with their time, the newest first. The original keeps them [in the open browser window](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/hooks/useActivityLog.ts) and loses them when it is loaded again. Here the running program keeps them for each character and loses them when it stops. They are never saved.
+- **A fight as text.** The original has a [button](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/common/CopyButton.tsx) that copies a fight. That needs a script. Show the [same text](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/combatShare.ts#L77-L125) in a field that the player can mark and copy, for the last fight against one opponent. The original has another text for rooms of a site. Leave that out.
+- **Find something in the stash.** The original has a field for a part of the name. In the group game such a form would put the private form token into the address. Offer the letters of the alphabet as links instead. A letter shows the things in the stash with a word that starts with it. Only what is shown can be marked, as in the original.
+
+### Pictures
+
+Show the pictures of the original behind the equipment, the backpack, the forge and the eight crafts.
+
+### Evidence for these additions
+
+Run the original functions for the eleven differences, the sale of many things, the use of a potion, the texts of the effects and the text of a fight, and compare them with the native ones. Prove the difference, the sum of a sale and the dose of a potion. Plant faults for each of them. Play all of it over HTTP with repeated forms, refusals and a restart.
 
 ## Evidence
 
