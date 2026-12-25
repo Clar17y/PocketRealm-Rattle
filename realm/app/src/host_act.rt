@@ -20,6 +20,44 @@ pub enum Deed {
     Champion(u32),
     Zones,
     Teleport(u32),
+    /// The number of the entry that is taken back.
+    Undo(u64),
+    Ban,
+    Unban,
+    Pause,
+    Resume,
+}
+
+impl Deed {
+    /// Whether it changes the save of a character.
+    pub fn personal(self) -> bool { !matches!(self, Deed::Ban | Deed::Unban) && !self.shared() }
+
+    /// Whether it is about the whole group and not about one member.
+    pub fn shared(self) -> bool { matches!(self, Deed::Pause | Deed::Resume) }
+
+    /// Whether every number is inside the limits of the original.
+    pub fn valid(self) -> bool {
+        let (kind, n) = match self {
+            Deed::Turns(n) => (operations::TURNS, n),
+            Deed::Level(n) => (operations::LEVEL, n),
+            Deed::Champion(n) => (operations::DAYS, n),
+            Deed::Item(_, n) => (operations::QUANTITY, n),
+            Deed::Experience(n) => return n > 0,
+            Deed::Skills(levels) => return levels != [0; 15] && levels.iter().all(|&n| n <= 100),
+            _ => return true,
+        };
+        operations::admits(kind, n as u64)
+    }
+
+    /// Whether the game has what it names.
+    pub fn known(self) -> bool {
+        match self {
+            Deed::Item(key, _) => grantable(key),
+            Deed::Teleport(zone) => zone < atlas::ZONE_COUNT,
+            Deed::Undo(serial) => serial > 0,
+            _ => true,
+        }
+    }
 }
 
 const PROGRESS: u32 = 1_000_000_000;
@@ -86,7 +124,6 @@ fn skills(g: &mut Game, levels: &[u8; 15], created: u64, now: u64) -> Outcome<u3
 
 // The original asks for no free space, and equipment comes as single pieces.
 fn give(g: &mut Game, key: u32, quantity: u32) -> Outcome<()> {
-    if !grantable(key) { return Err("NOT_FOUND"); }
     // The forest's own equipment is counted with the first journey there.
     if (19..=38).contains(&key) && !explored(g) { return Err("NO_JOURNEY"); }
     if goods::world_key(key) { world::open(g)?; }
@@ -127,7 +164,6 @@ fn arrival(from: atlas::Position, zone: u32) -> Outcome<atlas::Position> {
 fn teleport(g: &mut Game, zone: u32) -> Outcome<u32> {
     if g.hero.recovery != 0 { return Err("IS_RECOVERING"); }
     let from = world::position(g);
-    if zone >= atlas::ZONE_COUNT { return Err("NOT_FOUND"); }
     if zone == from.zone { return Err("ALREADY_IN_ZONE"); }
     if !atlas::known(from.known, zone) { return Err("ZONE_NOT_DISCOVERED"); }
     let to = arrival(from, zone)?;
@@ -144,6 +180,8 @@ fn teleport(g: &mut Game, zone: u32) -> Outcome<u32> {
 /// before.
 pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
     let created = g.origin.as_ref().ok_or("NOT_FOUND")?.created;
+    if !deed.valid() { return Err("INVALID_FORM"); }
+    if !deed.known() { return Err("NOT_FOUND"); }
     match deed {
         Deed::Turns(amount) => {
             // The bank holds less than the largest request.
@@ -152,7 +190,7 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
             Ok(added)
         }
         Deed::Level(level) => {
-            if level < 1 || level > 100 { return Err("INVALID_FORM"); }
+            if level > 100 { return Err("INVALID_FORM"); }
             let current = field::level(g.field.character_xp);
             g.field.attributes = operations::balance(current, level, g.field.attributes).ok_or("POINTS_SPENT")?;
             g.field.character_xp = progression::threshold(level);
@@ -167,15 +205,8 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
             g.field.character_xp = total;
             Ok(level)
         }
-        Deed::Skills(levels) => {
-            if levels == [0; 15] { return Err("INVALID_FORM"); }
-            skills(g, &levels, created, now)
-        }
-        Deed::Item(key, quantity) => {
-            if !operations::admits(operations::QUANTITY, quantity as u64) { return Err("INVALID_FORM"); }
-            give(g, key, quantity)?;
-            Ok(quantity)
-        }
+        Deed::Skills(levels) => skills(g, &levels, created, now),
+        Deed::Item(key, quantity) => give(g, key, quantity).map(|_| quantity),
         Deed::Champion(days) => {
             g.hero.champion_until = extended(g.hero.champion_until, now, days as u64)?;
             honors::support(g, now);
@@ -183,6 +214,8 @@ pub fn apply(g: &mut Game, deed: Deed, now: u64) -> Outcome<u32> {
         }
         Deed::Zones => discover(g),
         Deed::Teleport(zone) => teleport(g, zone),
+        // These change more than one character, or none.
+        Deed::Undo(_) | Deed::Ban | Deed::Unban | Deed::Pause | Deed::Resume => Err("INVALID_STATE"),
     }
 }
 
@@ -235,7 +268,7 @@ pub mod tests {
         let (full, added) = done(&g, Deed::Turns(1_000_000), NOW);
         assert_eq!((added as u64, full.view(NOW).unwrap().turns), (held.cap - held.turns, held.cap));
         assert_eq!(done(&full, Deed::Turns(1), NOW).1, 0);
-        assert_eq!(refused(&g, Deed::Turns(0), NOW), "INVALID_TURNS");
+        for n in [0, 1_000_001] { assert_eq!(refused(&g, Deed::Turns(n), NOW), "INVALID_FORM"); }
         // Champion time raises the cap and the rate from the next look on.
         let (paid, _) = done(&full, Deed::Champion(30), NOW);
         let (more, added) = done(&paid, Deed::Turns(1_000_000), NOW);
@@ -262,7 +295,7 @@ pub mod tests {
         let (top, level) = done(&more, Deed::Experience(PROGRESS - more.field.character_xp), NOW);
         assert_eq!((level, top.field.attributes), (100, points + 99));
         for amount in [1, u32::MAX] { assert_eq!(refused(&top, Deed::Experience(amount), NOW), "PROGRESS_LIMIT"); }
-        assert_eq!(refused(&g, Deed::Experience(0), NOW), "PROGRESS_LIMIT");
+        assert_eq!(refused(&g, Deed::Experience(0), NOW), "INVALID_FORM");
     }
 
     #[test]

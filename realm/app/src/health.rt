@@ -1,0 +1,52 @@
+//! Three texts for whoever watches the server. They say nothing about players
+//! or files and need no session.
+use std::time::{Duration, Instant};
+
+// Several questions within this time share one look at the files.
+const SHARED: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct Health { last: Option<(Instant, bool)> }
+
+impl Health {
+    /// The answer to one of the three addresses. `files` says whether the save
+    /// folder is still as this process left it. The sessions live in memory,
+    /// and a process that stops answers nobody.
+    pub fn answer(&mut self, target: &str, files: impl FnOnce() -> bool) -> Option<(u16, &'static str)> {
+        if target == "/health/live" { return Some((200, r#"{"status":"ok"}"#)); }
+        if target != "/health" && target != "/health/ready" { return None; }
+        let fine = match self.last {
+            Some((at, fine)) if at.elapsed() < SHARED => fine,
+            _ => {
+                let fine = files();
+                self.last = Some((Instant::now(), fine));
+                fine
+            }
+        };
+        let ready = operations::ready(false, fine, true) == 0;
+        Some(match (target, ready) {
+            (_, true) => (200, r#"{"status":"ok"}"#),
+            ("/health", false) => (200, r#"{"status":"degraded"}"#),
+            _ => (503, r#"{"status":"error"}"#),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_probe_sees_a_changed_folder_and_shares_one_look() {
+        for (fine, whole, ready) in [(true, (200, r#"{"status":"ok"}"#), (200, r#"{"status":"ok"}"#)),
+            (false, (200, r#"{"status":"degraded"}"#), (503, r#"{"status":"error"}"#))] {
+            let mut health = Health::default();
+            assert_eq!(health.answer("/health/live", || panic!("live touches nothing")), Some((200, r#"{"status":"ok"}"#)));
+            assert_eq!(health.answer("/health", || fine), Some(whole));
+            assert_eq!(health.answer("/health/ready", || !fine), Some(ready));
+            health.last = Some((Instant::now() - SHARED, fine));
+            assert_eq!(health.answer("/health/ready", || true), Some((200, r#"{"status":"ok"}"#)));
+        }
+        for other in ["/healthy", "/health/", "/health/live/", "/", "/health/other"] { assert_eq!(Health::default().answer(other, || true), None); }
+    }
+}

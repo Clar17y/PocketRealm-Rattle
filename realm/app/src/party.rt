@@ -1,15 +1,18 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
+use crate::{account_page, art, casino_log, casino_page, characters, friend_page, host, page, settings, state, world, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
 use crate::calendar::{self, Calendar};
 use crate::casino_store::{self, Hall};
 use crate::circle::{Circle, member_key};
+use crate::health::Health;
+use crate::host::Office;
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::reader::Form;
+use crate::session::BANNED;
 use crate::sign_in::{Answer, Desk};
 use crate::state::Outcome;
 use localhttp::{receive_party, redirect_party, reply, reply_party};
@@ -18,16 +21,19 @@ use std::net::TcpStream;
 use worldevents::{Facts, World};
 
 pub struct Party {
-    group: Circle,
-    desk: Desk,
-    mailbox: Mailbox,
-    bosses: Ledger,
-    calendar: Calendar,
+    pub group: Circle,
+    pub desk: Desk,
+    pub mailbox: Mailbox,
+    pub bosses: Ledger,
+    pub calendar: Calendar,
     casino: casino_store::Ledger,
-    // A command must build on the exact campaign last admitted. Reading
-    // a different file with the same revision is not a fresh submission.
-    admitted: Vec<Vec<u8>>,
-    standings: Vec<Summary>,
+    /// The bans, pauses and changes by the host.
+    pub office: Office,
+    /// A command must build on the exact campaign last admitted. Reading
+    /// a different file with the same revision is not a fresh submission.
+    pub admitted: Vec<Vec<u8>>,
+    pub standings: Vec<Summary>,
+    health: Health,
 }
 
 // Only server-generated tags are rewritten. All player text has already
@@ -74,7 +80,7 @@ fn denied(stream: &mut TcpStream, why: &str) {
 
 // A conflicting snapshot or an uncertain write needs a restart from disk,
 // never a retry with what this process still remembers.
-fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
+pub fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
     let _ = reply(stream, status, TEXT, safe.as_bytes());
@@ -82,17 +88,20 @@ fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
 }
 
 // What a shared decision reads and writes.
-fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, calendar: &Calendar, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
+pub fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, calendar: &Calendar, members: &'a mut Vec<Vec<u8>>) -> Files<'a> {
     Files { store, group, mail:mailbox.stable(group), events:calendar.stable().map(|b| b.to_vec()), land:calendar.land, members }
 }
 
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
+        let mut office = Office::open(store, &group, now)?;
         let (mut bosses, decision) = Ledger::open(store, &group, now)?;
         let (mut calendar, found) = Calendar::open(store, &group, now)?;
-        if decision.is_some() && found.is_some() { return Err("SAVE_CONFLICT"); }
-        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some() || found.is_some())?;
+        // Nobody starts a decision before the last one is finished.
+        let open = office.state.pending.is_some() as u32 + decision.is_some() as u32 + found.is_some() as u32;
+        if open > 1 { return Err("SAVE_CONFLICT"); }
+        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, open > 0)?;
         let desk = Desk::open(store, &group)?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
@@ -106,8 +115,12 @@ impl Party {
             calendar.resume(&mut files, &bosses, d)?;
             games[i] = state::Game::decode(&admitted[i], now)?;
         }
+        if let Some((actor, g)) = office.resume(&mut files(store, &group, &mailbox, &calendar, &mut admitted), &bosses)? {
+            games[actor as usize - 1] = g;
+        }
+        office.check(&games)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, desk, mailbox, bosses, calendar, casino, admitted, standings };
+        let mut party = Party { group, desk, mailbox, bosses, calendar, casino, office, admitted, standings, health:Health::default() };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -121,6 +134,7 @@ impl Party {
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
         self.casino.seen = self.casino.seen.max(now);
+        if self.office.paused() { return Ok(()); }
         // Fights and positions change below or after this, so the checks that
         // were due before come first. The original looks for an event last.
         self.advance(store, now - 1)?;
@@ -328,10 +342,23 @@ impl Party {
         html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
 
+    // Whether every file of the group is as this process last wrote it.
+    fn intact(&self, store: &Store) -> bool {
+        let same = |i: usize, bytes: &[u8]| store.read_character(&member_key(i as u32 + 1)).is_ok_and(|file| file.as_deref() == Some(bytes));
+        store.read().is_ok_and(|file| file == Some(self.group.encode(false)))
+            && self.admitted.iter().enumerate().all(|(i, bytes)| same(i, bytes))
+            && store.read_mail().is_ok_and(|file| file == self.mailbox.stable(&self.group))
+            && self.bosses.intact(store).is_ok() && self.calendar.intact(store).is_ok()
+            && self.casino.intact(store).is_ok() && self.office.intact(store).is_ok()
+    }
+
     /// The pages in front of the game. Only they work without a session.
     fn enter(&mut self, save: &Store, stream: &mut TcpStream, door: Door, form: Option<&str>,
         time: u64, now: u64) -> Outcome<()> {
         let answer = match form {
+            Some(_) if door != Door::SignIn && self.office.paused() => {
+                Answer::Page(423, account_page::door(door, "The host has paused the game. Try again when it continues.", true, ""))
+            }
             None => Answer::Page(200, account_page::door(door, "", false, "")),
             Some(body) => match self.desk.door(save, &self.group, door, body, now) {
                 Ok(answer) => answer,
@@ -342,6 +369,11 @@ impl Party {
             Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
             Answer::Admit(actor, password) => (actor, password),
         };
+        // Only somebody with the right password or invitation gets this far.
+        if self.office.banned(actor) {
+            let _ = reply(stream, 403, HTML, account_page::door(door, BANNED, true, "").as_bytes());
+            return Ok(());
+        }
         // A campaign that does not open must not use up the invitation.
         if self.member(save, actor, "/", None, time, now).is_err() {
             let html = account_page::door(door, "This game could not be opened. Nothing has changed.", true, "");
@@ -381,8 +413,18 @@ impl Party {
             let _ = redirect_party(stream, &home, &self.desk.sessions.world, None);
             return Ok(());
         }
+        if !req.post && req.target.starts_with("/health") {
+            let mut health = std::mem::take(&mut self.health);
+            let answer = health.answer(&req.target, || self.intact(save));
+            self.health = health;
+            if let Some((status, body)) = answer {
+                let _ = reply(stream, status, JSON, body.as_bytes());
+                return Ok(());
+            }
+        }
         let time = state::now(clock)?;
         let now = self.desk.sessions.now()?;
+        if host::owns(&req.target) { return self.host(save, stream, &req, received.host.as_deref(), time, now); }
         if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
             return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), time, now);
         }
@@ -427,7 +469,7 @@ impl Party {
             Some(body)
         } else { None };
 
-        let result = if Desk::owns(path) {
+        let result = if fields.is_some() && self.office.paused() { Err("GAME_PAUSED") } else if Desk::owns(path) {
             match self.desk.account(save, &self.group, caller, path, fields, now) {
                 Ok(None) => {
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);

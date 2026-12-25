@@ -183,6 +183,9 @@ impl Sessions {
 
     pub fn leave_host(&mut self) { self.host.session = None; }
 
+    #[cfg(test)]
+    pub fn host_code(&self) -> String { self.host.code.clone() }
+
     /// Count one attempt. False means that it must be refused unseen.
     pub fn attempt(&mut self, actor: Option<u32>, kind: Try, now: u64) -> Outcome<bool> {
         let guard = match actor {

@@ -1,0 +1,588 @@
+//! The desk of the host. A decision about a character is stored before that
+//! file changes and moves into the log afterwards, so an interruption can only
+//! finish it. Bans and pauses live in the desk's own file.
+use crate::bosses::{Files, Ledger};
+use crate::characters::published;
+use crate::circle::{Circle, member_key};
+use crate::host_act::Deed;
+use crate::host_page::{self, View};
+use crate::host_store::{self, Decision, Entry, State};
+use crate::party::{self, Party};
+use crate::rankings::Summary;
+use crate::reader::{Form, decoded};
+use crate::state::{Action, Game, Outcome, Receipt};
+use crate::{HTML, Server, host_items};
+use localhttp::{Request, redirect_host, reply};
+use localsave::{Shared, Store};
+use std::net::TcpStream;
+
+/// The browser sends the host's session only to this address and below it.
+pub const DESK: &str = "/host";
+
+pub fn owns(target: &str) -> bool { target.strip_prefix(DESK).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) }
+
+pub struct Office {
+    pub state: State,
+    // The file on disk. None until the host decides something.
+    raw: Option<Vec<u8>>,
+}
+
+// A character after a decision, the same as bytes, and what came of it.
+struct Made { game: Game, bytes: Vec<u8>, effect: u32 }
+
+impl Office {
+    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<Self> {
+        let raw = store.read_shared(Shared::Operations)?;
+        let state = match &raw {
+            Some(bytes) => State::decode(group, bytes, now)?,
+            None => State::new(group),
+        };
+        Ok(Self { state, raw })
+    }
+
+    /// Whether nothing else has replaced the file.
+    pub fn intact(&self, store: &Store) -> Outcome<()> {
+        if store.read_shared(Shared::Operations).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
+        Ok(())
+    }
+
+    pub fn paused(&self) -> bool { self.state.paused.is_some() }
+
+    pub fn banned(&self, actor: u32) -> bool {
+        self.state.seats.get(actor as usize - 1).is_some_and(|seat| seat.banned.is_some())
+    }
+
+    /// Champion time comes from this desk alone.
+    pub fn check(&self, games: &[Game]) -> Outcome<()> {
+        let same = self.state.seats.iter().zip(games).all(|(seat, g)| seat.champion == g.hero.champion_until);
+        if same { Ok(()) } else { Err("SAVE_CONFLICT") }
+    }
+
+    fn publish(&mut self, files: &Files, bosses: &Ledger, next: State) -> Outcome<()> {
+        let bytes = next.encode(files.group);
+        published(files.store.commit_party(Shared::Operations, self.raw.as_deref(), &bytes, &files.group.encode(false),
+            &[(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, bosses.stable()), (Shared::Events, files.events.as_deref())],
+            files.members.as_slice()))?;
+        self.raw = Some(bytes);
+        self.state = next;
+        Ok(())
+    }
+
+    // The same file, moment and deed always give the same character.
+    fn made(&self, group: &Circle, e: &Entry, before: &[u8]) -> Outcome<Made> {
+        let g = Game::decode(before, e.at)?;
+        group.check_member(e.target, &g)?;
+        let (game, effect) = if let Deed::Undo(serial) = e.deed {
+            (self.earlier(group, serial, e, &g, before)?, 0)
+        } else {
+            let (next, Receipt::Host(effect)) = g.change(g.version, Action::Host(e.deed), e.at)? else { return Err("INVALID_STATE") };
+            (next, effect)
+        };
+        let bytes = game.encode();
+        // The save keeps the reasons for everything a character owns. A change
+        // that they contradict is refused before anything is written.
+        let read = Game::decode(&bytes, e.at).map_err(|_| "CHANGE_REFUSED")?;
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN || group.check_member(e.target, &read).is_err() { return Err("CHANGE_REFUSED"); }
+        Ok(Made { game, bytes, effect })
+    }
+
+    // The character before the latest change, unless something happened since.
+    fn earlier(&self, group: &Circle, serial: u64, e: &Entry, g: &Game, bytes: &[u8]) -> Outcome<Game> {
+        let (number, last) = self.state.last.as_ref().ok_or("NOTHING_TO_TAKE_BACK")?;
+        if *number != serial || last.entry.target != e.target { return Err("NOTHING_TO_TAKE_BACK"); }
+        if self.made(group, &last.entry, &last.before)?.bytes != bytes { return Err("PLAYED_SINCE"); }
+        let mut earlier = Game::decode(&last.before, e.at)?;
+        // Every page that was opened in between is out of date.
+        earlier.version = g.version.checked_add(1).ok_or("REVISION_LIMIT")?;
+        Ok(earlier)
+    }
+
+    /// Change one character.
+    pub fn change(&mut self, files: &mut Files, bosses: &Ledger, mut entry: Entry) -> Outcome<Game> {
+        if entry.at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let before = files.members.get(entry.target as usize - 1).ok_or("NOT_FOUND")?.clone();
+        let made = self.made(files.group, &entry, &before)?;
+        entry.effect = made.effect;
+        let d = Decision { entry, before };
+        let mut next = self.state.clone();
+        next.updated = d.entry.at;
+        next.pending = Some(d.clone());
+        self.publish(files, bosses, next)?;
+        self.finish(files, bosses, d, made)
+    }
+
+    fn finish(&mut self, files: &mut Files, bosses: &Ledger, d: Decision, made: Made) -> Outcome<Game> {
+        let i = d.entry.target as usize - 1;
+        if files.members[i] != made.bytes {
+            published(files.store.commit_character(&member_key(d.entry.target), Some(&files.members[i]), &made.bytes))?;
+            files.members[i] = made.bytes;
+        }
+        let mut next = self.state.clone();
+        next.pending = None;
+        next.seats[i].champion = made.game.hero.champion_until;
+        next.record(d.entry.clone());
+        next.last = if matches!(d.entry.deed, Deed::Undo(_)) { None } else { Some((next.written, d)) };
+        self.publish(files, bosses, next)?;
+        Ok(made.game)
+    }
+
+    /// Finish what was interrupted. The character must be exactly as before or
+    /// after the decision.
+    pub fn resume(&mut self, files: &mut Files, bosses: &Ledger) -> Outcome<Option<(u32, Game)>> {
+        let Some(d) = self.state.pending.clone() else { return Ok(None) };
+        let made = self.made(files.group, &d.entry, &d.before)?;
+        let now = &files.members[d.entry.target as usize - 1];
+        if made.effect != d.entry.effect || operations::resume(*now == d.before, *now == made.bytes) == 2 { return Err("SAVE_CONFLICT"); }
+        let target = d.entry.target;
+        self.finish(files, bosses, d, made).map(|g| Some((target, g)))
+    }
+
+    /// Ban, pause or end one of both. One write holds the rule and its entry.
+    pub fn rule(&mut self, files: &Files, bosses: &Ledger, entry: Entry) -> Outcome<()> {
+        if entry.at < self.state.updated { return Err("CLOCK_RANGE"); }
+        let mut next = self.state.clone();
+        let mut seat = (entry.target as usize).checked_sub(1).and_then(|i| next.seats.get_mut(i));
+        let changed = match (entry.deed, &mut seat) {
+            (Deed::Ban, Some(seat)) => seat.banned.is_none() && { seat.banned = Some((entry.at, entry.reason.clone())); true },
+            (Deed::Unban, Some(seat)) => seat.banned.take().is_some(),
+            (Deed::Pause, None) => next.paused.is_none() && { next.paused = Some(entry.at); true },
+            (Deed::Resume, None) => next.paused.take().is_some(),
+            _ => return Err("INVALID_STATE"),
+        };
+        if !changed { return Err("NOTHING_TO_CHANGE"); }
+        next.record(entry);
+        self.publish(files, bosses, next)
+    }
+}
+
+fn level(form: &mut Form, i: usize) -> Outcome<u8> {
+    let text = form.value(&format!("s{}=", i))?;
+    if text.is_empty() { return Ok(0); }
+    text.parse().ok().filter(|n| (1..=100).contains(n) && !text.starts_with(['0', '+'])).ok_or("INVALID_FORM")
+}
+
+// The fields of each form, in the order of its page.
+fn deed(action: &str, form: &mut Form) -> Outcome<Deed> {
+    Ok(match action {
+        "turns" => Deed::Turns(form.word("amount=")?),
+        "experience" => Deed::Experience(form.word("amount=")?),
+        "level" => Deed::Level(form.word("level=")?),
+        "skills" => {
+            let mut levels = [0; 15];
+            for (i, n) in levels.iter_mut().enumerate() { *n = level(form, i)?; }
+            Deed::Skills(levels)
+        }
+        "item" => {
+            let (row, rarity) = (form.word("item=")?, form.word("rarity=")?);
+            Deed::Item(host_items::key(row, rarity).ok_or("NOT_FOUND")?, form.word("quantity=")?)
+        }
+        "champion" => Deed::Champion(form.word("days=")?),
+        "zones" => Deed::Zones,
+        "teleport" => Deed::Teleport(form.word("zone=")?),
+        "undo" => Deed::Undo(form.word("entry=")? as u64),
+        "ban" => Deed::Ban,
+        "unban" => Deed::Unban,
+        "pause" => Deed::Pause,
+        "continue" => Deed::Resume,
+        _ => return Err("NOT_FOUND"),
+    })
+}
+
+impl Party {
+    fn view(&self, time: u64, now: u64) -> Outcome<View<'_>> {
+        Ok(View {
+            group:&self.group, state:&self.office.state, players:&self.standings, online:self.desk.sessions.online(now),
+            csrf:self.desk.sessions.host_token()?, now:time,
+        })
+    }
+
+    fn enrolled(&self, name: &str) -> Outcome<u32> {
+        self.group.members.iter().position(|m| m == name).map(|i| i as u32 + 1).ok_or("NOT_FOUND")
+    }
+
+    // A character that the clock has not reached yet can still be banned.
+    fn about(&self, actor: u32, search: Option<(&str, &str)>, notice: &str, time: u64, now: u64) -> Outcome<String> {
+        let g = Game::decode(&self.admitted[actor as usize - 1], time).ok();
+        host_page::member(&self.view(time, now)?, actor, g.as_ref(), search, notice)
+    }
+
+    fn look(&self, save: &Store, path: &str, time: u64, now: u64) -> Outcome<String> {
+        self.office.intact(save)?;
+        if path.is_empty() { return Ok(host_page::overview(&self.view(time, now)?, "")); }
+        if let Some(name) = path.strip_prefix("/member/") { return self.about(self.enrolled(name)?, None, "", time, now); }
+        let page = path.strip_prefix("/log").ok_or("NOT_FOUND")?;
+        host_page::log(&self.view(time, now)?, page)
+    }
+
+    fn decide(&mut self, save: &Store, path: &str, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
+        let action = path.strip_prefix("/do/").ok_or("NOT_FOUND")?;
+        let deed = deed(action, form)?;
+        let name = if deed.shared() { "" } else { form.value("player=")? };
+        let reason = decoded(form.value("reason=")?)?.trim().to_string();
+        form.end()?;
+        if !deed.valid() || !host_store::reason(&reason) { return Err("INVALID_FORM"); }
+        if !deed.known() { return Err("NOT_FOUND"); }
+        let target = if deed.shared() { 0 } else { self.enrolled(name)? };
+        if matches!(deed, Deed::Teleport(_)) && self.bosses.state.open().is_some_and(|f| f.place(target).is_some()) {
+            return Err("SIGNED_UP");
+        }
+        let entry = Entry { at:time, target, deed, effect:0, reason };
+        let mut files = party::files(save, &self.group, &self.mailbox, &self.calendar, &mut self.admitted);
+        if deed.personal() {
+            let g = self.office.change(&mut files, &self.bosses, entry)?;
+            self.standings[target as usize - 1] = Summary::from_game(&g);
+        } else {
+            self.office.rule(&files, &self.bosses, entry)?;
+            if deed == Deed::Ban { self.desk.sessions.banned(target)?; }
+            if deed == Deed::Resume { self.jobs(save, time)?; }
+        }
+        let notice = self.office.state.log.back().map(host_page::words).unwrap_or_default();
+        if target == 0 { return Ok(host_page::overview(&self.view(time, now)?, &notice)); }
+        self.about(target, None, &notice, time, now)
+    }
+
+    // The original reads this list for every search too. Nothing changes.
+    fn search(&self, form: &mut Form, time: u64, now: u64) -> Outcome<String> {
+        let actor = self.enrolled(form.value("player=")?)?;
+        let (text, kind) = (decoded(form.value("name=")?)?, form.value("kind=")?);
+        form.end()?;
+        if text.chars().count() > 50 || !(kind.is_empty() || host_items::KINDS.contains(&kind)) { return Err("INVALID_FORM"); }
+        self.about(actor, Some((text.trim(), kind)), "", time, now)
+    }
+
+    /// Answer an address of the desk. Without the session that the code of the
+    /// host opened, the answer depends neither on the address nor on the form.
+    pub fn host(&mut self, save: &Store, stream: &mut TcpStream, req: &Request, cookie: Option<&str>, time: u64, now: u64) -> Outcome<()> {
+        let sessions = &mut self.desk.sessions;
+        let hosting = sessions.hosting(cookie, now);
+        if !hosting && req.target == DESK {
+            let mut answer = (200, host_page::door(""));
+            if req.post {
+                let world = sessions.world.clone();
+                if let Some(cookie) = sessions.open_host(req.body.strip_prefix("code=").unwrap_or(""), now)? {
+                    if redirect_host(stream, DESK, &world, Some(cookie)).is_err() { sessions.leave_host(); }
+                    return Ok(());
+                }
+                answer = (403, host_page::door("That code is not valid."));
+            }
+            let _ = reply(stream, answer.0, HTML, answer.1.as_bytes());
+            return Ok(());
+        }
+        let body = if req.post { sessions.host_submitted(&req.body) } else { Some("") }.map(str::to_string);
+        let mut form = Form::new(body.as_deref().unwrap_or(""));
+        let path = req.target.strip_prefix(DESK).unwrap_or("");
+        let decides = req.post && !matches!(path, "/items" | "/leave");
+        let fresh = !decides || form.value("rev=") == Ok(self.office.state.written.to_string().as_str());
+        let result = match operations::gate(hosting, body.is_some(), fresh) {
+            0 if req.post && path == "/leave" => {
+                let _ = redirect_host(stream, DESK, &sessions.world, Some(""));
+                sessions.leave_host();
+                return Ok(());
+            }
+            0 => self.jobs(save, time).and_then(|_| {
+                if decides { self.decide(save, path, &mut form, time, now) }
+                else if req.post { self.search(&mut form, time, now) }
+                else { self.look(save, path, time, now) }
+            }),
+            2 => Err("STALE_FORM"),
+            _ => Err("HOST_REQUIRED"),
+        };
+        let (status, html) = match result {
+            Ok(html) => (200, html),
+            Err("HOST_REQUIRED") => (403, host_page::refusal()),
+            Err(code) => {
+                let status = Server::status(code);
+                if status == 500 || matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") { return party::stop(stream, code); }
+                (status, host_page::error(code))
+            }
+        };
+        let _ = reply(stream, status, HTML, html.as_bytes());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log::tests::act;
+    use crate::bosses::tests::{Camp, hunters};
+
+    // One group in a real directory with its desk.
+    struct Table { camp: Camp, office: Office, bosses: Ledger }
+
+    impl Table {
+        fn new(label: &str, group: &Circle, members: &[Vec<u8>], now: u64) -> Self {
+            let camp = Camp::new(label, group, members);
+            let bosses = Ledger::open(&camp.store, group, now).unwrap().0;
+            let office = Office::open(&camp.store, group, now).unwrap();
+            Self { camp, office, bosses }
+        }
+
+        fn change(&mut self, e: Entry) -> Outcome<Game> { self.office.change(&mut self.camp.files(), &self.bosses, e) }
+
+        fn rule(&mut self, e: Entry) -> Outcome<()> { self.office.rule(&self.camp.files(), &self.bosses, e) }
+
+        fn write(&mut self, actor: u32, bytes: Vec<u8>) {
+            let file = &mut self.camp.members[actor as usize - 1];
+            assert_eq!(self.camp.store.commit_character(&member_key(actor), Some(&file[..]), &bytes), Ok(true));
+            *file = bytes;
+        }
+
+        fn files(&self) -> Vec<Option<Vec<u8>>> {
+            let mut all = vec![self.camp.store.read_shared(Shared::Operations).unwrap()];
+            all.extend((1..=3).map(|actor| self.camp.store.read_character(&member_key(actor)).unwrap()));
+            all
+        }
+
+        // Start again from what is on the disk.
+        fn restart(&mut self, now: u64) -> Outcome<Option<(u32, Game)>> {
+            self.office = Office::open(&self.camp.store, &self.camp.group, now)?;
+            self.office.resume(&mut self.camp.files(), &self.bosses)
+        }
+    }
+
+    fn entry(target: u32, deed: Deed, at: u64) -> Entry { Entry { at, target, deed, effect:0, reason:"Lost to a bug".to_string() } }
+
+    fn all() -> [Deed; 8] {
+        let mut levels = [0; 15];
+        levels[4] = 60;
+        [Deed::Turns(50), Deed::Level(40), Deed::Experience(1_000), Deed::Skills(levels), Deed::Item(10, 3), Deed::Champion(30), Deed::Zones, Deed::Teleport(0)]
+    }
+
+    #[test]
+    fn a_stop_after_any_file_ends_like_no_stop() {
+        let (group, members, at) = hunters();
+        for deed in all() {
+            let mut calm = Table::new("calm", &group, &members, at);
+            let before = calm.files();
+            let g = calm.change(entry(2, deed, at)).unwrap();
+            let end = calm.files();
+            // Nobody else's file changed, and the entry tells what happened.
+            assert!(end[2] != before[2] && end[1] == before[1] && end[3] == before[3]);
+            assert_eq!((end[2].as_ref(), calm.office.state.written, calm.office.state.log.len()), (Some(&g.encode()), 1, 1));
+            let d = calm.office.state.last.clone().unwrap().1;
+            assert_eq!((d.entry.deed, &d.before), (deed, &members[1]));
+            assert!(calm.restart(at).unwrap().is_none());
+            calm.camp.close();
+
+            for stop in 1..=2 {
+                let mut cut = Table::new("cut", &group, &members, at);
+                let mut next = cut.office.state.clone();
+                next.updated = at;
+                next.pending = Some(d.clone());
+                cut.office.publish(&cut.camp.files(), &cut.bosses, next).unwrap();
+                if stop == 2 { cut.write(2, g.encode()); }
+                assert!(matches!(cut.restart(at - 1), Err("CLOCK_RANGE")));
+                let (actor, resumed) = cut.restart(at + 86_400_000).unwrap().unwrap();
+                assert_eq!((actor, resumed.encode()), (2, g.encode()), "{:?}", deed);
+                assert_eq!(cut.files(), end, "{:?} {}", deed, stop);
+                assert!(cut.restart(at).unwrap().is_none());
+                cut.camp.close();
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_neither_before_nor_after_stops_the_game() {
+        let (group, members, at) = hunters();
+        let mut t = Table::new("third", &group, &members, at);
+        let g = t.change(entry(1, Deed::Level(40), at)).unwrap();
+        let mut next = t.office.state.clone();
+        let (_, d) = next.last.take().unwrap();
+        next.pending = Some(d.clone());
+        t.office.publish(&t.camp.files(), &t.bosses, next.clone()).unwrap();
+        let other = act(&g, Action::Track, at).encode();
+        t.write(1, other);
+        let files = t.files();
+        assert!(matches!(t.restart(at), Err("SAVE_CONFLICT")));
+        assert_eq!(t.files(), files);
+        // The entry must tell the truth about the change.
+        t.write(1, g.encode());
+        next.pending = Some(Decision { entry:Entry { effect:d.entry.effect + 1, ..d.entry.clone() }, before:d.before.clone() });
+        t.office.publish(&t.camp.files(), &t.bosses, next).unwrap();
+        assert!(matches!(t.restart(at), Err("SAVE_CONFLICT")));
+        // A file that somebody else replaced is noticed before the next change.
+        let mut t2 = Table::new("replaced", &group, &members, at);
+        t2.rule(entry(1, Deed::Ban, at)).unwrap();
+        assert!(t2.office.intact(&t2.camp.store).is_ok());
+        let path = format!("{}/operations.save", t2.camp.dir);
+        let raw = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(t2.office.intact(&t2.camp.store).is_err());
+        assert!(t2.rule(entry(1, Deed::Unban, at)).is_err() && t2.change(entry(1, Deed::Turns(1), at)).is_err());
+        assert!(!raw.is_empty() && t2.camp.store.read_shared(Shared::Operations).unwrap().is_none());
+        t.camp.close();
+        t2.camp.close();
+    }
+
+    #[test]
+    fn a_refused_change_leaves_no_trace() {
+        let (group, members, at) = hunters();
+        let mut t = Table::new("refused", &group, &members, at);
+        let before = t.files();
+        for (target, deed, code) in [(1, Deed::Turns(0), "INVALID_FORM"), (1, Deed::Item(0, 1), "NOT_FOUND"), (4, Deed::Turns(1), "NOT_FOUND"),
+            (2, Deed::Undo(1), "NOTHING_TO_TAKE_BACK"), (3, Deed::Experience(u32::MAX), "PROGRESS_LIMIT"), (1, Deed::Ban, "INVALID_STATE"),
+            (1, Deed::Pause, "INVALID_STATE")] {
+            assert_eq!(t.change(entry(target, deed, at)).err(), Some(code), "{:?}", deed);
+        }
+        for (target, deed) in [(0, Deed::Ban), (4, Deed::Ban), (1, Deed::Pause), (1, Deed::Resume), (1, Deed::Turns(1))] {
+            assert_eq!(t.rule(entry(target, deed, at)), Err("INVALID_STATE"), "{:?}", deed);
+        }
+        for (target, deed) in [(1, Deed::Unban), (0, Deed::Resume)] { assert_eq!(t.rule(entry(target, deed, at)), Err("NOTHING_TO_CHANGE")); }
+        assert_eq!((t.files(), t.office.state.written), (before, 0));
+        t.rule(entry(0, Deed::Pause, at)).unwrap();
+        // The clock of the desk never runs back.
+        assert_eq!(t.rule(entry(1, Deed::Ban, at - 1)), Err("CLOCK_RANGE"));
+        assert_eq!(t.change(entry(1, Deed::Turns(1), at - 1)).err(), Some("CLOCK_RANGE"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn the_last_change_can_be_taken_back_until_the_member_plays() {
+        let (group, members, at) = hunters();
+        for deed in all() {
+            let mut t = Table::new("back", &group, &members, at);
+            let old = Game::decode(&members[0], at).unwrap();
+            let changed = t.change(entry(1, deed, at)).unwrap();
+            for (target, serial) in [(2, 1), (1, 2)] {
+                assert_eq!(t.change(entry(target, Deed::Undo(serial), at + 5)).err(), Some("NOTHING_TO_TAKE_BACK"));
+            }
+            let g = t.change(entry(1, Deed::Undo(1), at + 5)).unwrap();
+            assert_eq!(g.version, changed.version + 1);
+            let same = Game { version:old.version, ..g.clone() };
+            assert_eq!(same.encode(), members[0], "{:?}", deed);
+            assert_eq!(t.office.state.seats[0].champion, 0);
+            assert_eq!(t.change(entry(1, Deed::Undo(2), at + 5)).err(), Some("NOTHING_TO_TAKE_BACK"));
+            t.camp.close();
+        }
+        // An interrupted one ends as well.
+        let mut t = Table::new("back", &group, &members, at);
+        t.change(entry(1, Deed::Champion(9), at)).unwrap();
+        let before = t.camp.members[0].clone();
+        let mut next = t.office.state.clone();
+        next.pending = Some(Decision { entry:entry(1, Deed::Undo(1), at), before });
+        t.office.publish(&t.camp.files(), &t.bosses, next).unwrap();
+        assert_eq!(t.restart(at).unwrap().unwrap().1.hero.champion_until, 0);
+        assert_eq!((t.office.state.written, t.office.state.last.is_none(), t.office.state.seats[0].champion), (2, true, 0));
+        // Whoever plays on keeps what they got.
+        let g = t.change(entry(1, Deed::Turns(5), at)).unwrap();
+        t.write(1, act(&g, Action::Track, at).encode());
+        assert_eq!(t.change(entry(1, Deed::Undo(3), at)).err(), Some("PLAYED_SINCE"));
+        t.camp.close();
+    }
+
+    #[test]
+    fn champion_time_belongs_to_the_desk() {
+        let (group, members, at) = hunters();
+        let mut t = Table::new("champion", &group, &members, at);
+        let games = |t: &Table| t.camp.members.iter().map(|bytes| Game::decode(bytes, at).unwrap()).collect::<Vec<_>>();
+        assert!(t.office.check(&games(&t)).is_ok());
+        t.change(entry(2, Deed::Champion(30), at)).unwrap();
+        assert!(t.office.check(&games(&t)).is_ok());
+        // A character file from another place, or one without its desk.
+        t.write(2, members[1].clone());
+        assert_eq!(t.office.check(&games(&t)), Err("SAVE_CONFLICT"));
+        t.camp.close();
+    }
+
+    // The code of the host opened this desk.
+    fn opened(camp: &Camp, at: u64) -> Party {
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let code = p.desk.sessions.host_code();
+        assert!(p.desk.sessions.open_host(&code, 0).unwrap().is_some());
+        p
+    }
+
+    fn post(p: &mut Party, camp: &Camp, action: &str, body: &str, at: u64) -> Outcome<String> {
+        p.decide(&camp.store, &format!("/do/{}", action), &mut Form::new(body), at, 0)
+    }
+
+    #[test]
+    fn every_form_of_the_desk_does_what_it_says() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("forms", &group, &members);
+        let mut p = opened(&camp, at);
+        assert!(p.look(&camp.store, "", at, 0).unwrap().contains("You have not changed anything yet."));
+        let mut skills: String = (0..15).map(|i| format!("s{}={}&", i, if i == 2 { "44" } else { "" })).collect();
+        skills.push_str("player=Briar&reason=");
+        for (action, body, words) in [
+            ("turns", "amount=20&player=Briar&reason=", "20 turns given"),
+            ("experience", "amount=100&player=Briar&reason=", "100 experience given"),
+            ("level", "level=30&player=Briar&reason=", "Level set to 30"),
+            ("skills", skills.as_str(), "Skills set: Magic 44"),
+            ("item", "item=19&rarity=5&quantity=2&player=Briar&reason=", "2 × "),
+            ("champion", "days=1&player=Briar&reason=", "1 day of Champion time given"),
+            ("zones", "player=Briar&reason=", "All zones discovered"),
+            ("teleport", "zone=0&player=Briar&reason=", "Moved from Deep Forest to Millbrook"),
+            ("undo", "entry=8&player=Briar&reason=%3Cb%3Ewrong%3C%2Fb%3E", "Entry 8 taken back"),
+            ("ban", "player=Briar&reason=", "Banned"),
+            ("unban", "player=Briar&reason=", "No longer banned"),
+        ] {
+            let html = post(&mut p, &camp, action, body, at).unwrap_or_else(|code| panic!("{} {}", action, code));
+            assert!(html.contains(words) && html.contains("<h1>Briar</h1>") && html.contains(r#"role="status""#), "{} {}", action, html);
+            assert_eq!(camp.store.read_character("P02").unwrap().as_ref(), Some(&p.admitted[1]));
+        }
+        let log = p.look(&camp.store, "/log", at, 0).unwrap();
+        assert!(log.contains("&lt;b&gt;wrong&lt;/b&gt;") && !log.contains("<b>wrong") && log.contains("11 in all"));
+        for (action, body, code) in [
+            ("turns", "amount=0&player=Briar&reason=", "INVALID_FORM"), ("turns", "amount=1&player=Rowan&reason=", "NOT_FOUND"),
+            ("turns", "amount=01&player=Briar&reason=", "INVALID_FORM"), ("turns", "amount=1&player=briar&reason=", "NOT_FOUND"),
+            ("turns", "player=Briar&amount=1&reason=", "INVALID_FORM"), ("turns", "amount=1&player=Briar&reason=&x=1", "INVALID_FORM"),
+            ("level", "level=101&player=Briar&reason=", "INVALID_FORM"), ("item", "item=19&rarity=6&quantity=1&player=Briar&reason=", "NOT_FOUND"),
+            ("item", "item=20&rarity=1&quantity=1&player=Briar&reason=", "NOT_FOUND"), ("teleport", "zone=11&player=Briar&reason=", "NOT_FOUND"),
+            ("skills", "s0=1&player=Briar&reason=", "INVALID_FORM"), ("undo", "entry=0&player=Briar&reason=", "INVALID_FORM"),
+            ("nothing", "player=Briar&reason=", "NOT_FOUND"), ("", "", "NOT_FOUND"), ("pause", "player=Briar&reason=", "INVALID_FORM"),
+        ] {
+            assert_eq!(post(&mut p, &camp, action, body, at).err(), Some(code), "{} {}", action, body);
+        }
+        let long = format!("amount=1&player=Briar&reason={}", "a".repeat(501));
+        assert_eq!(post(&mut p, &camp, "turns", &long, at).err(), Some("INVALID_FORM"));
+        assert_eq!(p.office.state.written, 11);
+
+        // A restart reads the same desk, and the standings follow each change.
+        let again = opened(&camp, at);
+        assert!(again.office.state == p.office.state && again.standings[1].level == p.standings[1].level && p.standings[1].level == 30);
+        for path in ["/log/2", "/log/0", "/log/01", "/logs", "/member/Rowan", "/member/", "/x", "/"] {
+            assert_eq!(p.look(&camp.store, path, at, 0).err(), Some("NOT_FOUND"), "{}", path);
+        }
+        let search = |body: &str| p.search(&mut Form::new(body), at, 0);
+        let html = search("player=Hazel&name=copper&kind=Resource").unwrap();
+        assert!(html.contains("Item (2)") && html.contains("Copper Ingot · Resource · T1") && html.contains("<details open>"));
+        assert!(search("player=Hazel&name=zzz&kind=").unwrap().contains("No item has that in its name."));
+        for body in ["player=Hazel&name=&kind=Shield", "player=Hazel&name=a", "player=Rowan&name=&kind="] { assert!(search(body).is_err(), "{}", body); }
+        camp.close();
+    }
+
+    #[test]
+    fn a_ban_ends_every_session_and_a_pause_stops_all_play() {
+        let (group, members, at) = hunters();
+        let camp = Camp::new("closed", &group, &members);
+        let mut p = opened(&camp, at);
+        let (one, two) = (p.desk.sessions.open(1, 0).unwrap(), p.desk.sessions.open(2, 0).unwrap());
+        let cookies = [one, two].map(|caller| p.desk.sessions.cookie(caller).unwrap().to_string());
+        post(&mut p, &camp, "ban", "player=Briar&reason=Rude", at).unwrap();
+        assert!(p.office.banned(2) && !p.office.banned(1) && !p.office.banned(3));
+        assert_eq!(p.desk.sessions.caller(Some(&cookies[1]), 1), Err(crate::session::BANNED));
+        assert!(p.desk.sessions.caller(Some(&cookies[0]), 1).is_ok());
+        assert_eq!(post(&mut p, &camp, "ban", "player=Briar&reason=", at).err(), Some("NOTHING_TO_CHANGE"));
+        // The reason stays with the host.
+        assert!(p.look(&camp.store, "/member/Briar", at, 0).unwrap().contains("Rude"));
+        for path in ["/", "/friends", "/friends/players/1", "/mail"] {
+            if let Ok(html) = p.member(&camp.store, 1, path, None, at, 0) { assert!(!html.contains("Rude"), "{}", path); }
+        }
+
+        // While the game is paused, no job of the group runs.
+        post(&mut p, &camp, "pause", "reason=", at).unwrap();
+        assert!(p.office.paused() && p.look(&camp.store, "", at, 0).unwrap().contains("Paused just now"));
+        let files = |camp: &Camp| (camp.store.read_encounter().unwrap(), camp.store.read_shared(Shared::Events).unwrap());
+        let before = files(&camp);
+        let later = at + 9 * 3_600_000;
+        p.jobs(&camp.store, later).unwrap();
+        assert_eq!(files(&camp), before);
+        let mut again = opened(&camp, later);
+        assert!(again.office.paused() && files(&camp) == before);
+        post(&mut again, &camp, "continue", "reason=", later).unwrap();
+        assert!(!again.office.paused() && files(&camp) != before);
+        camp.close();
+    }
+}

@@ -8,7 +8,12 @@ mod circle;
 mod badge_events;
 mod badge_page;
 mod honors;
+mod health;
+mod host;
 mod host_act;
+mod host_items;
+mod host_page;
+mod host_store;
 mod attribute_awards;
 mod boss_guide;
 mod boss_log;
@@ -100,6 +105,7 @@ struct Server {
     clock: Option<u64>,
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
+    health: health::Health,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -236,7 +242,9 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" => 403,
+            "SIGN_IN_REQUIRED" | "HOST_REQUIRED" => 403,
+            "GAME_PAUSED" => 423,
+            "PLAYED_SINCE" | "NOTHING_TO_TAKE_BACK" | "NOTHING_TO_CHANGE" | "SIGNED_UP" => 409,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
@@ -301,6 +309,12 @@ impl Server {
                 return Ok(());
             }
         };
+        // Every other request reads the saves again as well.
+        let save = &self.save;
+        if let Some((status, body)) = self.health.answer(&req.target, || save.read().is_ok() && save.characters().is_ok()).filter(|_| !req.post) {
+            let _ = reply(stream, status, JSON, body.as_bytes());
+            return Ok(());
+        }
         let (name, path) = match characters::split(&req.target) {
             Ok(scope) => scope,
             Err(_) => {
@@ -363,7 +377,7 @@ fn run() -> Outcome<()> {
     let mode = if shared {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), health:health::Health::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;
