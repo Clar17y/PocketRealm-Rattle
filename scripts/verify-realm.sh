@@ -129,10 +129,10 @@ check_probe forge forge_replay
 check_campaign forge forge_restart
 node realm/checks/quest_data.mjs
 check_probe quests quest_replay quest_calendar
-check_campaign quests quest_restart
+check_campaign quests
 node realm/checks/token_data.mjs
 check_probe tokens token_replay
-check_campaign tokens token_restart
+check_campaign tokens
 check_probe friends friend_replay
 check_campaign friends friend_restart
 node realm/checks/badge_data.mjs
@@ -146,7 +146,9 @@ check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay
-check_campaign casino casino_restart
+# The casino added two kinds of quests to the daily pool, so later boards differ from
+# the ones that the quests and the token shop were released with.
+check_campaign casino casino_restart quest_restart token_restart
 check_probe encounters encounter_replay
 compare_probe encounters bossloot bossloot_replay
 check_campaign encounters boss_restart boss_stress

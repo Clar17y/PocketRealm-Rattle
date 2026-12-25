@@ -120,6 +120,7 @@ impl Party {
     /// Everything the clock has made due, before anybody sees or changes
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        self.casino.seen = self.casino.seen.max(now);
         // Fights and positions change below or after this, so the checks that
         // were due before come first. The original looks for an event last.
         self.advance(store, now - 1)?;
@@ -157,12 +158,16 @@ impl Party {
     }
 
     // Each player's own file is enough to pay a finished casino round, so an
-    // interruption between two players leaves nothing half done.
+    // interruption between two players leaves nothing half done. A payment that
+    // is not possible now waits and holds up nobody else.
     fn payments(&mut self, store: &Store, now: u64) -> Outcome<()> {
         for (i, (raw, player)) in self.admitted.iter_mut().zip(self.standings.iter_mut()).enumerate() {
             if !player.chips.due(now) { continue; }
-            let Some((g, bytes)) = casino_log::settled(&state::Game::decode(raw, now)?, now) else { continue };
-            state::Game::decode(&bytes, now).map_err(|_| "INVALID_STATE")?;
+            // A clock that was set back can be behind this player's last action.
+            let Ok(saved) = state::Game::decode(raw, now) else { continue };
+            let Some((g, bytes)) = casino_log::settled(&saved, now) else { continue };
+            // Never publish a file that the next start would refuse.
+            if state::Game::decode(&bytes, now).is_err() { continue; }
             characters::published(store.commit_character(&member_key(i as u32 + 1), Some(raw.as_slice()), &bytes))?;
             *raw = bytes;
             *player = Summary::from_game(&g);
@@ -176,7 +181,8 @@ impl Party {
         let crowd = self.group.members.iter().zip(&self.standings).enumerate()
             .filter(|(i, (_, player))| *i as u32 + 1 != actor && table.number != 0 && player.chips.round == table.number)
             .map(|(_, (name, player))| (name.clone(), player.chips.bets.clone())).collect();
-        Hall { table, crowd }
+        let paid = self.standings.iter().any(|player| player.chips.round == table.number && player.chips.paid());
+        Hall { table, crowd, seen:self.casino.seen, paid }
     }
 
     pub fn announce(&self) -> Outcome<()> { self.desk.announce(&self.group) }
@@ -274,7 +280,7 @@ impl Party {
                 self.refresh(&changes);
                 return Ok(html);
             }
-            let plan = Server::plan(&g, path, form, time, Some((self.bosses.next_mark(), &hall)))?;
+            let plan = Server::plan(&g, path, form, time, &hall, Some(self.bosses.next_mark()))?;
             if plan.next.events.world != g.events.world {
                 // This journey found an event, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
@@ -304,7 +310,7 @@ impl Party {
                 }
                 plan.keep(&mut g, save, Some((&key, &raw)))?
             }
-        } else { Server::read(&g, path, time)? };
+        } else { Server::read(&g, path, time, time)? };
         if g.version != before {
             self.admitted[slot] = g.encode();
             self.standings[slot] = Summary::from_game(&g);
@@ -554,5 +560,135 @@ mod tests {
             assert_eq!(later.events == w.events, home != 0);
             camp.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod casino_tests {
+    use super::*;
+    use crate::playbook::Edit;
+    use crate::state::{Action, Game};
+    use rotations::Slot;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const NAMES: [&str; 2] = ["Alder", "Briar"];
+    const CLOSED: Option<&str> = Some("BETTING_CLOSED");
+
+    // Two members in town with gold, and the program that they play in.
+    struct Folder { dir: String, store: Store, party: Party }
+
+    impl Folder {
+        fn new(test: &str) -> Self {
+            let dir = format!("/tmp/pocketrealm-party-{}-{}", test, std::process::id());
+            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let store = Store::open_party(&dir).unwrap();
+            let party = Party::new(&store, &dir, &NAMES.map(String::from), NOW).unwrap();
+            let mut f = Self { dir, store, party };
+            for actor in [1, 2] {
+                f.play(actor, "/play/travel", "destination=0", NOW).unwrap();
+                f.play(actor, "/play/casino-exchange", "turns=13000", NOW).unwrap();
+            }
+            f
+        }
+
+        fn restart(&mut self, at: u64) {
+            self.party = Party::new(&self.store, &self.dir, &NAMES.map(String::from), at).unwrap();
+        }
+
+        // Only the clock of a later request can read every save of these tests.
+        fn game(&self, actor: u32) -> Game { Game::decode(&self.party.admitted[actor as usize - 1], NOW + 86_400_000).unwrap() }
+
+        fn form(&mut self, actor: u32, path: &str, rev: u32, values: &str, at: u64) -> Outcome<String> {
+            let form = format!("player={}&rev={}&{}", NAMES[actor as usize - 1], rev, values);
+            self.party.member(&self.store, actor, path, Some(form.trim_end_matches('&')), at, at)
+        }
+
+        fn play(&mut self, actor: u32, path: &str, values: &str, at: u64) -> Outcome<String> {
+            let rev = self.game(actor).version;
+            self.form(actor, path, rev, values, at)
+        }
+
+        fn bet(&mut self, actor: u32, place: u32, at: u64) -> Outcome<String> {
+            self.play(actor, "/play/casino-bet", &format!("place={}&amount=1000", place), at)
+        }
+
+        fn see(&mut self, actor: u32, at: u64) -> String {
+            self.party.member(&self.store, actor, "/casino", None, at, at).unwrap()
+        }
+
+        // Supplied progress, read by the next start.
+        fn supply(&mut self, actor: u32, at: u64, edit: impl Fn(&mut Game)) {
+            let mut g = self.game(actor);
+            edit(&mut g);
+            let old = &self.party.admitted[actor as usize - 1];
+            assert!(self.store.commit_character(&member_key(actor), Some(old), &g.encode()).unwrap());
+            self.restart(at);
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.dir); }
+    }
+
+    fn number(html: &str) -> Option<u32> {
+        html.split_once("data-number=\"").map(|(_, rest)| rest.split_once('"').unwrap().0.parse().unwrap())
+    }
+
+    #[test]
+    fn a_clock_that_moves_back_never_opens_a_round_again() {
+        let mut f = Folder::new("clock");
+        f.bet(1, 37, NOW).unwrap();
+        let n = number(&f.see(2, NOW + 61_000)).unwrap();
+        for restarted in [false, true] {
+            if restarted { f.restart(NOW + 45_000); }
+            for at in [45_000, 0, 64_999] { assert_eq!(f.bet(2, n, NOW + at).err(), CLOSED); }
+            assert_eq!(number(&f.see(2, NOW + 45_000)), Some(n));
+        }
+        // A look ahead ends no round that begins later. It stays before the
+        // land's first events, because their start holds a clock that is set back.
+        f.see(1, NOW + 240_000);
+        f.bet(2, 5, NOW + 70_000).unwrap();
+        let html = f.see(1, NOW + 70_000);
+        assert!(html.contains(r#"data-phase="1""#) && number(&html).is_none());
+        f.bet(1, 5, NOW + 119_999).unwrap();
+        assert_eq!(f.bet(1, 5, NOW + 120_000).err(), CLOSED);
+        // Betting was closed before, even if nobody has seen a number.
+        assert_eq!(f.bet(1, 5, NOW + 119_000).err(), CLOSED);
+    }
+
+    #[test]
+    fn a_save_that_cannot_be_read_now_stops_nobody_else() {
+        let mut f = Folder::new("limit");
+        // One of them wins, and the full purse has no room for it.
+        for place in [37, 38, 0] { f.bet(1, place, NOW).unwrap(); }
+        f.supply(1, NOW, |g| g.field.gold = 2_147_483_647);
+        f.play(1, "/play/quest-open", "", NOW + 70_000).unwrap();
+        assert!(f.see(1, NOW + 70_000).contains("until they fit below 2,147,483,647 gold"));
+        // Now the clock moves back behind that action.
+        assert_eq!(f.party.jobs(&f.store, NOW + 62_000), Ok(()));
+        f.play(2, "/play/casino-exchange", "turns=1", NOW + 62_000).unwrap();
+        assert!(f.play(1, "/play/quest-reroll", "quest=1", NOW + 62_000).is_err());
+        f.play(1, "/play/quest-reroll", "quest=1", NOW + 80_000).unwrap();
+        assert_eq!(f.game(1).casino.bets.len(), 3);
+    }
+
+    #[test]
+    fn a_letter_from_a_full_save_names_the_reason() {
+        let mut f = Folder::new("letter");
+        f.form(1, "/play/friend-send", 0, "target=2", NOW).unwrap();
+        f.form(2, "/play/friend-accept", 1, "target=1", NOW).unwrap();
+        for place in [37, 38, 0].into_iter().cycle().take(12) { f.bet(1, place, NOW).unwrap(); }
+        f.supply(1, NOW, |g| {
+            let slot = Slot { normal:2, condition:3, resource:0, threshold:0, effect:"x".to_string(), then:1 };
+            *g = g.change(g.version, Action::Template(Edit::New("Long".to_string(), slot)), NOW).unwrap().0;
+            let room = localsave::MAX_PAYLOAD_LEN - g.encode().len();
+            g.templates.items[0].slots[0].effect.push_str(&"x".repeat(room / 2));
+        });
+        let html = f.see(1, NOW + 61_000);
+        assert!(html.contains("your save file is full") && number(&html).is_some());
+        assert_eq!(f.form(1, "/play/mail-send", 0, "to=2&subject=Hi&body=Hi", NOW + 61_000).err(), Some("CAMPAIGN_LIMIT"));
+        assert_eq!(f.game(1).casino.bets.len(), 12);
     }
 }

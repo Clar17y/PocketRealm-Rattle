@@ -578,7 +578,7 @@ impl Game {
     pub fn open(save: &Store, time: u64, profile: &str) -> Outcome<Game> {
         if let Some(bytes) = save.read()? {
             let original = Game::decode(&bytes, time)?;
-            if original.origin.is_some() { return Err(BAD_SAVE); }
+            if original.origin.is_some() || !crate::characters::alone(&original) { return Err(BAD_SAVE); }
             return Ok(original);
         }
         let game = Game::initial(time, profile)?;
@@ -658,10 +658,11 @@ impl Game {
         }
     }
 
-    /// A finished casino round is paid before anything else happens.
+    /// A finished casino round is paid before anything else happens. While its
+    /// payment has no room, everything that still fits stays possible.
     pub fn change(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
-        match crate::casino_log::paid(self, time) {
-            Some(paid) => paid.act(submitted, action, time),
+        match crate::casino_log::settled(self, time) {
+            Some((paid, _)) => paid.act(submitted, action, time),
             None => self.act(submitted, action, time),
         }
     }

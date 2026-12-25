@@ -2,7 +2,7 @@
 //! in. That copy is enough to pay the round, so the payment is one write to
 //! this file and can neither get lost nor happen twice.
 use crate::cargo;
-use crate::casino_store::Table;
+use crate::casino_store::{Hall, Table};
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
 use casino::{BETS, Bet, PAST, Past};
 use std::fmt::Write;
@@ -11,6 +11,10 @@ const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
 /// Milliseconds from the start of a round until the wheel stops.
 const SPIN: u32 = 60_000;
+/// The file adds this to the word of a round, which then always has ten digits.
+/// If a small word made a save shorter, a full save would accept a bet or not
+/// depending on the number to come.
+const WIDE: u64 = 1 << 32;
 
 #[derive(Clone)]
 pub struct Log {
@@ -40,7 +44,7 @@ pub struct Log {
 /// the round that the bet may open. No form can.
 #[derive(Clone)]
 pub struct Seat {
-    pub table: Table,
+    pub hall: Hall,
     pub word: u32,
     pub shared: bool,
 }
@@ -56,6 +60,9 @@ pub struct Chips {
 
 impl Chips {
     pub fn due(&self, now: u64) -> bool { self.due.is_some_and(|at| at <= now) }
+
+    /// Whether the player's file shows that the wheel has stopped in that round.
+    pub fn paid(&self) -> bool { self.round != 0 && self.due.is_none() }
 }
 
 impl Log {
@@ -70,6 +77,19 @@ impl Log {
     /// Stakes of the bets that are still in play.
     pub fn staked(&self) -> u64 { self.bets.iter().map(|b| b.1 as u64).sum() }
 
+    /// When the wheel stops in the last round.
+    pub fn stopped(&self) -> u64 { self.begun + SPIN as u64 }
+
+    /// Whether the last round is paid and returned something.
+    pub fn won(&self) -> bool {
+        self.bets.is_empty() && self.past.iter().any(|p| p.0 == self.round && casino::pays((p.2, p.3), p.1) != 0)
+    }
+
+    /// Profit and stakes in the rankings.
+    pub fn standing(&self) -> Option<(u64, u64)> {
+        casino::standing(self.placed, self.bets.len() as u32, self.wagered, self.staked(), self.paid)
+    }
+
     /// The own table of a solo character.
     pub fn table(&self) -> Table {
         Table { number:self.round, started:self.begun, word:self.word, results:self.results.clone().unwrap_or_default() }
@@ -83,7 +103,7 @@ impl Log {
 
     pub fn chips(&self) -> Chips {
         if !self.bets.is_empty() {
-            return Chips { round:self.round, bets:self.bets.clone(), due:Some(self.begun + SPIN as u64) };
+            return Chips { round:self.round, bets:self.bets.clone(), due:Some(self.stopped()) };
         }
         let bets = self.past.iter().take_while(|p| p.0 == self.round).map(|p| (p.2, p.3)).collect::<Vec<Bet>>();
         Chips { round:self.round, bets:bets.into_iter().rev().collect(), due:None }
@@ -92,7 +112,7 @@ impl Log {
     pub fn encode(&self, text: &mut String) {
         if self.changes() == 0 { return; }
         let _ = write!(text, "PR32 {} {} {} {} {} {} {} {} {} {}", self.exchanges, self.exchanged, self.placed,
-            self.wagered, self.paid, self.peak, self.round, self.begun, self.word, self.bets.len());
+            self.wagered, self.paid, self.peak, self.round, self.begun, WIDE + self.word as u64, self.bets.len());
         for (place, amount) in &self.bets { let _ = write!(text, " {} {}", place, amount); }
         let _ = write!(text, " {}", self.past.len());
         for (round, n, place, amount) in &self.past { let _ = write!(text, " {} {} {} {}", round, n, place, amount); }
@@ -113,7 +133,7 @@ impl Log {
         log.peak = as_u32(long()?)?;
         log.round = as_u32(long()?)?;
         log.begun = long()?;
-        log.word = as_u32(long()?)?;
+        log.word = as_u32(long()?.checked_sub(WIDE).ok_or(BAD_SAVE)?)?;
         let count = long()?;
         if count > BETS as u64 { return Err(BAD_SAVE); }
         for _ in 0..count { log.bets.push((as_u32(long()?)?, as_u32(long()?)?)); }
@@ -178,8 +198,7 @@ fn refusal(reason: u32) -> &'static str {
         1..=10 => "INVALID_BET",
         11 => "BETTING_CLOSED",
         12 => "NOT_ENOUGH_GOLD",
-        13 => "BET_LIMIT",
-        _ => "PAYMENT_WAITING",
+        _ => "BET_LIMIT",
     }
 }
 
@@ -203,14 +222,18 @@ pub fn exchange(g: &mut Game, turns: u64, amount: u32, now: u64) -> Outcome<()> 
 }
 
 /// Take the stake and keep the bet together with its round. The original
-/// checks the amount first, then the town and then the place.
+/// checks for a positive amount first, then the town and then everything else.
 pub fn bet(g: &mut Game, bet: Bet, seat: &Seat, now: u64) -> Outcome<()> {
-    if matches!(casino::reason(bet), 1 | 2) { return Err("INVALID_BET"); }
+    if bet.1 == 0 { return Err("INVALID_BET"); }
     if !cargo::in_town(g) { return Err("NOT_IN_TOWN"); }
-    let t = &seat.table;
+    let t = &seat.hall.table;
     let c = &g.casino;
     let held = if c.bets.is_empty() { 0 } else { c.round };
-    let a = casino::admit(t.number, t.elapsed(now)?, held, c.bets.len() as u32, g.field.gold, bet);
+    let a = casino::admit(t.number, seat.hall.elapsed(now)?, held, c.bets.len() as u32, g.field.gold, bet);
+    if a.reason == 14 {
+        // The page names the same three reasons. The clock was set back, the save is full, or the purse is.
+        return Err(if c.stopped() > now { "BETTING_CLOSED" } else if paid(g, now).is_some() { "CAMPAIGN_LIMIT" } else { "PAYMENT_WAITING" });
+    }
     if a.reason != 0 { return Err(refusal(a.reason)); }
     let next = if a.fresh { t.next(seat.word, now)? } else { t.clone() };
     if next.number != a.round { return Err("INVALID_STATE"); }
@@ -241,6 +264,7 @@ pub fn paid(g: &Game, now: u64) -> Option<Game> {
     c.paid += s.payout as u64;
     c.past = casino::archive(c.round, s.number, &c.bets, &c.past);
     c.bets.clear();
+    crate::honors::pay(&mut next, s.payout);
     Some(next)
 }
 
@@ -262,10 +286,10 @@ pub mod tests {
     use super::*;
     use crate::boss_log::tests::{crowd, hunter};
     use crate::casino_page;
-    use crate::casino_store::Hall;
     use crate::playbook::Edit;
     use crate::state::Action;
     use rotations::Slot;
+    use std::os::unix::fs::DirBuilderExt;
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -280,7 +304,16 @@ pub mod tests {
     }
 
     fn alone(g: &Game, bet: Bet, word: u32) -> Action {
-        Action::Bet(bet, Some(Seat { table:g.casino.table(), word, shared:false }))
+        Action::Bet(bet, Some(Seat { hall:Hall::alone(g, 0), word, shared:false }))
+    }
+
+    // What a browser gets for the casino's address.
+    fn page(g: &Game, at: u64) -> String { crate::Server::read(g, "/casino", at, at).unwrap() }
+
+    // The length of the save after a submitted bet, with fresh chance for every attempt.
+    fn planned(g: &Game) -> Outcome<usize> {
+        let form = format!("player=Hazel&rev={}&place=5&amount=10", g.version);
+        crate::Server::plan(g, "/play/casino-bet", &form, NOW, &Hall::alone(g, NOW), None).map(|p| p.bytes.len())
     }
 
     // A new character starts outside. The first way to town is free.
@@ -291,9 +324,10 @@ pub mod tests {
     #[test]
     fn an_exchange_turns_saved_turns_into_gold_at_the_original_rate() {
         let away = Game::create(NOW, "Hazel").unwrap();
-        for action in [Action::Exchange(1), alone(&away, (0, 1), 7)] {
+        for action in [Action::Exchange(1), alone(&away, (0, 1), 7), alone(&away, (0, 1001), 7), alone(&away, (129, 1), 7)] {
             assert_eq!(away.change(away.version, action, NOW).err(), Some("NOT_IN_TOWN"));
         }
+        assert_eq!(away.change(away.version, alone(&away, (0, 0), 7), NOW).err(), Some("INVALID_BET"));
         let g = arrived("Hazel");
         let (had, gold) = (g.view(NOW).unwrap().turns, g.field.gold);
         assert!(!g.encode().starts_with(b"PR32 "));
@@ -369,15 +403,61 @@ pub mod tests {
             let [a, b] = [0, 1].map(|i| {
                 let g = &games[i];
                 let refused = g.change(g.version, alone(g, (5, 10), 1), at).err();
-                (casino_page::render(g, &Hall::alone(g), at, None).unwrap(), refused, g.casino.fits(&g.casino.table()))
+                (casino_page::render(g, &Hall::alone(g, at), at, None).unwrap(), refused, g.casino.fits(&g.casino.table()))
             });
             assert!(a == b);
         }
         let [a, b] = [0, 1].map(|i| {
             let g = paid(&games[i], NOW + 60_000).unwrap();
-            casino_page::render(&g, &Hall::alone(&g), NOW + 60_000, None).unwrap()
+            casino_page::render(&g, &Hall::alone(&g, NOW), NOW + 60_000, None).unwrap()
         });
         assert!(a != b);
+    }
+
+    // Otherwise a player could fill the save and repeat a refused bet until the word is short.
+    #[test]
+    fn neither_a_length_nor_a_full_save_depends_on_the_word() {
+        let slot = |condition, threshold, effect: &str| Slot { normal:2, condition, resource:0, threshold, effect:effect.to_string(), then:1 };
+        let g = act(&rich("Hazel"), Action::Template(Edit::New("Long".to_string(), slot(3, 0, "x"))), NOW);
+        let mut g = act(&g, Action::Template(Edit::Add(1, slot(1, 5, ""))), NOW);
+        let grown = |g: &Game, word| g.change(g.version, alone(g, (5, 10), word), NOW).unwrap().0.encode().len();
+        for word in [0, 9, 99_999_999, 999_999_999, 1_000_000_000] { assert_eq!(grown(&g, word), grown(&g, u32::MAX)); }
+        // Leave room for exactly this bet. A letter takes two bytes, another digit takes one.
+        let room = localsave::MAX_PAYLOAD_LEN - grown(&g, u32::MAX);
+        let slots = &mut g.templates.items[0].slots;
+        slots[0].effect.push_str(&"x".repeat(room / 2));
+        slots[1].threshold = if room % 2 == 0 { 5 } else { 50 };
+        for _ in 0..60 { assert_eq!(planned(&g), Ok(localsave::MAX_PAYLOAD_LEN)); }
+        g.templates.items[0].slots[1].threshold = if room % 2 == 0 { 50 } else { 100 };
+        for _ in 0..60 { assert_eq!(planned(&g), Err("CAMPAIGN_LIMIT")); }
+    }
+
+    #[test]
+    fn an_unnamed_save_without_its_own_table_is_refused() {
+        let dir = format!("/tmp/pocketrealm-own-table-{}", std::process::id());
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let store = localsave::Store::open(&dir).unwrap();
+        let first = Game::open(&store, NOW, "fallen").unwrap();
+        let g = act(&first, Action::Exchange(500), NOW);
+        let mut g = act(&g, alone(&g, (37, 10), 7), NOW);
+        let good = g.encode();
+        assert!(store.commit(Some(&first.encode()), &good).unwrap());
+        assert_eq!(Game::open(&store, NOW, "fallen").unwrap().encode(), good);
+        // The running game does not open the round again when its clock moves back.
+        let mut watch = crate::casino_store::Watch::default();
+        let mut visit = |form: Option<&str>, at| crate::Server::play(&mut g.clone(), &store, None,
+            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch);
+        assert!(visit(None, NOW + 61_000).unwrap().contains("data-number"));
+        let html = visit(None, NOW + 45_000).unwrap();
+        assert!(html.contains("data-number") && html.contains("The clock of the game was set back"));
+        let form = format!("rev={}&place=5&amount=10", g.version);
+        for at in [45_000, 59_999] { assert_eq!(visit(Some(&form), NOW + at).err(), Some("BETTING_CLOSED")); }
+        assert_eq!(store.read().unwrap().unwrap(), good);
+        g.casino.results = None;
+        assert!(store.commit(Some(&good), &g.encode()).unwrap());
+        assert!(Game::open(&store, NOW, "fallen").is_err());
+        drop(store);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // The file has room for the open round, but not for its longer lines in the history.
@@ -407,13 +487,79 @@ pub mod tests {
             assert_eq!(Game::decode(&raw, at).unwrap().encode(), raw);
             let due = paid(&g, at).unwrap();
             assert!(raw.len() <= localsave::MAX_PAYLOAD_LEN && due.encode().len() > localsave::MAX_PAYLOAD_LEN);
-            assert!(casino_page::render(&g, &Hall::alone(&g), at, None).unwrap().contains("your save file is full"));
-            let Some((next, bytes)) = settled(&g, at) else { assert!(!fits); continue };
+            assert!(casino_page::render(&g, &Hall::alone(&g, at), at, None).unwrap().contains("your save file is full"));
+            assert_eq!(page(&g, at).contains("your save file is full"), !fits);
+            let Some((next, bytes)) = settled(&g, at) else {
+                // Whatever fits without the payment can still be done, except another bet.
+                assert!(!fits);
+                assert_eq!(g.change(g.version, alone(&g, (0, 1), 7), at + 5_000).err(), Some("CAMPAIGN_LIMIT"));
+                let (next, _) = g.change(g.version, Action::Template(Edit::Rename(1, "L".to_string())), at).unwrap();
+                assert!(next.encode().len() < raw.len() && next.casino.bets.len() == BETS);
+                continue;
+            };
             assert!(fits && next.world.as_ref().unwrap().sites.is_empty());
             assert_eq!((next.version, next.field.gold, next.casino.bets.len(), next.casino.past.len()), (g.version, due.field.gold, 0, BETS));
             assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
             assert!(settled(&next, at).is_none());
         }
+    }
+
+    // Twelve bets of 1,000 gold on the number to come.
+    fn jackpot(g: &Game, at: u64) -> Game {
+        let mut g = g.clone();
+        for _ in 0..BETS { g = act(&g, alone(&g, (lands(7), 1000), 7), at); }
+        g
+    }
+
+    #[test]
+    fn a_payment_unlocks_goals_for_gold_without_a_revision() {
+        let g = arrived("Hazel");
+        let turns = g.view(NOW).unwrap().turns as u32;
+        let mut g = act(&g, Action::Exchange(turns), NOW);
+        for i in 0..2 { g = jackpot(&g, NOW + i * 65_000); }
+        // Tracking begins between the last bet and its payment, which passes 100,000 and 1,000,000 gold.
+        let (last, stop) = (NOW + 130_000, NOW + 190_000);
+        let tracked = act(&jackpot(&g, last), Action::Track, last + 1);
+        let done = paid(&tracked, stop).unwrap();
+        let unlocked = |g: &Game| [121, 129, 130].map(|id| g.badges.as_ref().unwrap().book.at[id]);
+        assert_eq!((done.version, unlocked(&tracked), unlocked(&done)), (tracked.version, [0; 3], [0, stop, stop]));
+        let raw = done.encode();
+        assert_eq!(Game::decode(&raw, stop).unwrap().encode(), raw);
+        assert!(matches!(Game::decode(&raw, stop - 1), Err("CLOCK_RANGE")));
+        for (id, at) in [(130, stop - 1), (128, stop), (121, stop)] {
+            let mut bad = done.clone();
+            bad.badges.as_mut().unwrap().book.at[id] = at;
+            assert!(Game::decode(&bad.encode(), stop).is_err(), "{}", id);
+        }
+        let titles = crate::honors::paid(&done);
+        assert!(titles.len() == 2 && crate::honors::paid(&tracked).is_empty());
+        let html = casino_page::render(&done, &Hall::alone(&done, stop), stop, None).unwrap();
+        assert!(html.contains(&format!("Achievement unlocked · <a href=\"/achievements/casino\">{}</a>", titles.join(" · "))));
+        // The very next action can claim it, once.
+        let claimed = act(&done, Action::Reward(130), stop);
+        assert_eq!(claimed.hero.earned, done.hero.earned + 3);
+        assert!(claimed.change(claimed.version, Action::Reward(130), stop).is_err());
+        act(&claimed, Action::Title(130), stop);
+        // A loss checks nothing, whatever the purse holds. The next exchange does.
+        let quiet = act(&g, Action::Track, last);
+        let lost = paid(&act(&quiet, alone(&quiet, (1, 10), 7), last), stop).unwrap();
+        assert!(lost.field.gold > 100_000 && crate::honors::paid(&lost).is_empty());
+        assert_eq!(unlocked(&lost), [last, 0, 0]);
+        assert_eq!(unlocked(&act(&lost, Action::Exchange(1), stop + 1)), [last, stop + 1, 0]);
+    }
+
+    #[test]
+    fn casino_quests_count_accepted_bets_and_nothing_else() {
+        let row = |g: &Game, kind| g.quests.unwrap().rows.iter().find(|r| r.kind == kind).copied();
+        let g = (0..500).map(|i| act(&rich(&format!("Hazel{}", i)), Action::QuestOpen, NOW))
+            .find(|g| row(g, 9).is_some() && row(g, 10).is_some()).unwrap();
+        let progress = |g: &Game| [9, 10].map(|kind| row(g, kind).unwrap().progress);
+        let one = act(&g, alone(&g, (5, 30), 7), NOW);
+        let two = act(&one, alone(&one, (6, 1), 7), NOW);
+        assert_eq!([progress(&g), progress(&one), progress(&two)], [[0, 0], [30, 1], [31, 2]]);
+        assert!(two.change(two.version, alone(&two, (129, 1), 7), NOW).is_err());
+        assert_eq!(progress(&act(&two, Action::Exchange(9), NOW)), [31, 2]);
+        assert_eq!(progress(&act(&two, Action::Exchange(9), NOW + 60_000)), [31, 2]);
     }
 
     #[test]
@@ -440,7 +586,7 @@ pub mod tests {
         let two = act(&one, alone(&one, (40, 20), 9), NOW + 65_000);
         let text = String::from_utf8(two.encode()).unwrap();
         // One paid bet, one in play and one earlier number.
-        let start = format!("PR32 1 5000 2 30 0 {} 2 {} 9 1 40 20 1 1 0 5 10 2 0 ", g.field.gold, NOW + 65_000);
+        let start = format!("PR32 1 5000 2 30 0 {} 2 {} 4294967305 1 40 20 1 1 0 5 10 2 0 ", g.field.gold, NOW + 65_000);
         assert!(text.starts_with(&start));
         let words: Vec<&str> = start.trim_end().split(' ').collect();
         let changed = |i: usize, value: &str| {
@@ -451,7 +597,7 @@ pub mod tests {
         // The way to town had a revision too, so there is room for a second exchange.
         for value in ["1", "2"] { assert!(!changed(1, value)); }
         for (i, values) in [(1, &["0", "3"][..]), (2, &["0", "95041"]), (3, &["1", "3", "4000000000"]), (4, &["29", "31"]),
-            (5, &["1"]), (6, &["0", "2147483648"]), (7, &["0", "1", "3"]), (8, &["0", "1"]), (9, &["4294967296", "x"]),
+            (5, &["1"]), (6, &["0", "2147483648"]), (7, &["0", "1", "3"]), (8, &["0", "1"]), (9, &["9", "4294967295", "8589934592", "x"]),
             (10, &["0", "2", "13"]), (11, &["129"]), (12, &["0", "1001"]), (13, &["0", "2", "51"]), (14, &["0", "2"]),
             (15, &["1", "37"]), (16, &["0", "129"]), (17, &["9", "11"]), (18, &["1", "3", "202"]), (19, &["1", "37"])] {
             for value in values { assert!(changed(i, value), "{} {}", i, value); }
