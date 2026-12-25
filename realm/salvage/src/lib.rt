@@ -139,13 +139,12 @@ pub fn batch(facility: bool, offers: &[Offer]) -> Result<(u32, u64), &'static st
 /// All pieces of one material among the materials of a batch.
 #[total]
 pub fn gathered(key: u32, materials: &[(u32, u32)]) -> u64
-    requires size { length materials.now ≤ 150 }
-    ensures exact { result ≡ specs.gathered key materials.now }
-    ensures bound { result ≤ 4294967295 * length materials.now }
+    ensures exact { length materials.now ≤ 150 → result ≡ specs.gathered key materials.now }
+    ensures bound { length materials.now ≤ 150 → result ≤ 4294967295 * length materials.now }
 {
     match materials {
         [] => 0,
-        [m, rest @ ..] => (if m.0 == key { m.1 as u64 } else { 0 }) + gathered(key, rest),
+        [m, rest @ ..] => gathered(key, rest).saturating_add(if m.0 == key { m.1 as u64 } else { 0 }),
     }
 }
 
@@ -159,13 +158,12 @@ pub fn damaged(w: Worn) -> bool
 /// Turns for everything damaged.
 #[total]
 pub fn repairs(worn: &[Worn]) -> u64
-    requires size { length worn.now ≤ 12 }
-    ensures exact { result ≡ specs.repairs worn.now }
-    ensures bound { result ≤ 4294967295 * length worn.now }
+    ensures exact { length worn.now ≤ 12 → result ≡ specs.repairs worn.now }
+    ensures bound { length worn.now ≤ 12 → result ≤ 4294967295 * length worn.now }
 {
     match worn {
         [] => 0,
-        [w, rest @ ..] => (if damaged(*w) { w.0 as u64 } else { 0 }) + repairs(rest),
+        [w, rest @ ..] => repairs(rest).saturating_add(if damaged(*w) { w.0 as u64 } else { 0 }),
     }
 }
 
@@ -234,6 +232,10 @@ pub fn sound(source: u32, outcome: u32, rounds: u32, xp: u32, lost: u32, loot: u
 fn fitting(places: u32, room: u32, sizes: &[u32]) -> u32
     ensures exact { result ≡ specs.kept places room sizes.now }
     ensures bound { (result ≤ places) × (result ≤ length sizes.now) }
+    ensures fits { specs.total (take result sizes.now) ≤ room }
+    ensures full {
+        (result < places) × (result < length sizes.now) → room < specs.total (take (1 + result) sizes.now)
+    }
 {
     match sizes {
         [] => 0,
@@ -248,6 +250,10 @@ fn fitting(places: u32, room: u32, sizes: &[u32]) -> u32
 pub fn kept(room: u32, sizes: &[u32]) -> u32
     ensures exact { result ≡ specs.kept 100 room sizes.now }
     ensures bound { (result ≤ 100) × (result ≤ length sizes.now) }
+    ensures fits { specs.total (take result sizes.now) ≤ room }
+    ensures full {
+        (result < 100) × (result < length sizes.now) → room < specs.total (take (1 + result) sizes.now)
+    }
 {
     fitting(100, room, sizes)
 }
@@ -277,8 +283,7 @@ fn before(best: bool, a: Row, b: Row) -> bool
 
 /// How many rows stand before this one, by experience or by time.
 #[total]
-pub fn ahead(best: bool, rows: &[Row], row: Row) -> u32
-    requires size { length rows.now ≤ 100 }
+pub fn ahead(best: bool, rows: &[Row], row: Row) -> usize
     ensures exact { result ≡ specs.ahead best rows.now row }
     ensures bound { result ≤ length rows.now }
 {
@@ -290,17 +295,17 @@ pub fn ahead(best: bool, rows: &[Row], row: Row) -> u32
 
 /// The page of a row with this many rows before it.
 #[total]
-pub fn page(place: u32) -> u32
+pub fn page(place: usize) -> usize
     ensures exact { result ≡ specs.page place }
 {
     1 + place / 8
 }
 
+/// The number of pages. An empty list has one, too.
 #[total]
-pub fn pages(count: u32) -> u32
-    requires size { count ≤ 100 }
+pub fn pages(count: usize) -> usize
     ensures exact { result ≡ specs.pages count }
     ensures last { 0 < count → result ≡ specs.page (count - 1) }
 {
-    ((count + 7) / 8).max(1)
+    if count == 0 { 1 } else { page(count - 1) }
 }
