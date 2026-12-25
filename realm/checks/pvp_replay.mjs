@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
 import {reference,source_sha256} from './pvp-reference.mjs';
+import {TROPHIES,fixture as trader,world} from './vex-reference.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = lines => Buffer.from(lines.join('\n')+'\n');
@@ -34,7 +35,7 @@ async function corpus(game) {
   const ref = await reference(game);
   const {kit,actions,templates,person,group,poolBits} = ref;
   const inputs = [], outputs = [], marks = {};
-  const count = {fights:0,rounds:0,draws:0,used:0,victories:0,defeats:0,limitDraws:0,knockoutDraws:0,
+  const count = {fights:0,traded:0,rounds:0,draws:0,used:0,victories:0,defeats:0,limitDraws:0,knockoutDraws:0,
     attackerFirst:0,defenderFirst:0,critical:0,magic:0,leech:0,exhausted:0,pinned:0,avoidedCounter:0,
     avoidedWard:0,limited:0,immune:0,refreshed:0,revived:0,swallowed:0,survivedZero:0,paidLate:0,lowPools:0,unlockedOnly:0,settled:0,
     unfinishedCredit:0,clamped:0,challenges:0,admitted:0,scouts:0,spars:0,ladders:0,widened:0,
@@ -49,6 +50,20 @@ async function corpus(game) {
   const kits = [bare,old,await kit([3,7,13,24,27,36]),await kit([41]),await kit([42]),await kit([43]),
     await kit([33,14,28,34,8,16,17,18,5,26]),await kit([30,24,28,36,3,7,15,23,5,19]),
     await kit([32,24,28,36,3,7,15,9]),await kit([4,1,2,3],[4]),await kit([42,14],[42]),await kit([43,24],[43,24])];
+  // Goods from Vex. His original purchase sets the stone, and a piece whose
+  // stone works is recorded 130 above its own number.
+  const vex = await trader(game), stones = {};
+  for (const kind of range(33,36)) {
+    const offer = kind < 35 ? 4 : 5, target = vex.piece(kind,{bonusStats:null});
+    const store = world(9999,[target,...vex.trophies(TROPHIES[offer%2],[9,0,0])]);
+    assert.ok((await vex.buy(store,vex.keys[offer],target.id)).result);
+    stones[kind] = store.items.find(p => p.id === target.id).bonusStats;
+  }
+  const trades = [];
+  for (const kinds of [[33,34,137],[35,36,138],[33,36,138,8,16,17,18,5]]) {
+    const gear = await kit(kinds,[],stones);
+    trades.push({...gear,codes:gear.worn.map(kind => stones[kind] ? kind+130 : kind)});
+  }
   // Vitality, Strength, Dexterity, Intelligence, Luck, Evasion.
   const profiles = [[104,0,0,0,0,0],[0,0,0,0,0,104],[5,99,0,0,0,0],[5,0,99,0,0,0],[5,0,0,99,0,0],
     [17,21,12,14,19,20],[20,0,0,0,84,0],[40,0,0,0,0,40],[60,20,0,0,0,24]];
@@ -174,6 +189,14 @@ async function corpus(game) {
       await fight(a,b,word());
       await fight(b,a,word());
     }
+  }
+  // Goods from Vex against each other and against everything else.
+  for (const [i,gear] of trades.entries()) for (const [j,other] of [...trades,...kits].entries()) {
+    const a = person({gear,profile:profiles[(i+j)%profiles.length],levels:cap,rotation:mixed[(3*i+j)%mixed.length]});
+    const b = person({gear:other,profile:profiles[(2*i+j)%profiles.length],levels:cap,rotation:mixed[(i+2*j)%mixed.length]});
+    await fight(a,b,word());
+    await fight(b,a,word());
+    count.traded += 2;
   }
   // Fractional pools decide conditions at every percentage.
   for (const pool of [0,1,2]) for (const pct of [1,5,10,20,25,35,50,65,75,80,99,100]) {
@@ -351,7 +374,7 @@ async function corpus(game) {
     add(['SCOUT',...[site,away,down,a.town,!unknown,turns].map(Number)],[refusal]);
     count.scouts++;
   }
-  for (const [i,gear] of kits.entries()) for (const [j,rotation] of mixed.entries()) {
+  for (const [i,gear] of [...kits,...trades].entries()) for (const [j,rotation] of mixed.entries()) {
     const target = person({gear,profile:profiles[(i+j)%profiles.length],levels:i%2 ? cap : veteran,rotation,
       stamina:1,mana:0,hp:1,recovering:true,town:false});
     const {result,crash} = await group({now,members:[strong,target]}).scout(1,2);
@@ -509,8 +532,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,expected,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'01299a50c118da80dbe56ebe8852a83a1755840dcc67c348d458d81c07ce393f');
-  assert.equal(hashes.output_sha256,'990d0177c12d6a8b21347826893e1e31608ec0208e13724e64a381e11f76eabe');
+  assert.equal(hashes.input_sha256,'14966ab9954942ab233562538e12a3f3a52e818182f5b10baa08167bfb05077b');
+  assert.equal(hashes.output_sha256,'d9473a1a7ebdb489d13bf9eed30c71ac8574274f3f4779d58f060815dad98660');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{
       env:{},input:requests,timeout:120000,maxBuffer:expected.length+65536,

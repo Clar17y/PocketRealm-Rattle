@@ -203,7 +203,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   }
 
   // Preserve the physical hand even when it contributes no equipment stats.
-  async function kit(kinds,broken = []) {
+  // A stone or a roll adds bonuses to the piece with this number.
+  async function kit(kinds,broken = [],bonuses = {}) {
     const worn = Array(12).fill(0), pieces = [];
     let mask = 0;
     for (const kind of kinds) {
@@ -215,7 +216,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     for (const [index,kind] of worn.entries()) {
       if (!kind) continue;
       const working = !broken.includes(kind);
-      pieces.push([kind,1,Number(working),...statNames.map(() => 0)]);
+      pieces.push([kind,1,Number(working),...statNames.map(name => bonuses[kind]?.[name] ?? 0)]);
       if (!working || kind <= 4) worn[index] = 0;
       if (working && kind <= 4) mask |= 1 << (kind-1);
     }

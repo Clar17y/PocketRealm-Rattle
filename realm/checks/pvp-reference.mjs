@@ -325,7 +325,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       ...rest,...learned,
       attributes:{vitality,strength,dexterity,intelligence,luck,evasion},
       template:(rotation.length ? rotation : [[0]]).map(slotData),
-      words:[...profile,...levels,gear.mask,gear.main,...gear.worn,...learned.book,rotation.length,...rotation.flat()]};
+      // The game records some working pieces with a code of their own.
+      words:[...profile,...levels,gear.mask,gear.main,...gear.codes ?? gear.worn,...learned.book,rotation.length,...rotation.flat()]};
   }
 
   // A group at one moment. Members are numbered from one. A match only needs
