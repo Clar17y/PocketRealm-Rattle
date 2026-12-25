@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "guildhall",
+    deps = [
+        "//realm/guilds:guilds",
+        "//realm/guildworks:guildworks",
+        "//realm/quests:quests",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "guildhall_test",
+    size = "small",
+    crate = ":guildhall",
+)

@@ -3,6 +3,7 @@
 //! keeps the decision with every file it read, so a restart can only finish it.
 use crate::bosses::Change;
 use crate::circle::{Circle, member_key};
+use crate::guild::Guilds;
 use crate::raid_hall::{self, Errand, Halls};
 use crate::raid_log::Effect;
 use crate::raid_store::{Bonus, Bout, Command, Decision, END, Kit, Mate, Run, State, Try};
@@ -32,6 +33,7 @@ pub struct Files<'a> {
     pub bosses: Option<&'a [u8]>,
     pub events: Option<&'a [u8]>,
     pub members: &'a mut Vec<Vec<u8>>,
+    pub guilds: &'a mut Guilds,
 }
 
 /// Everything a decision does, before any of it is written.
@@ -421,7 +423,8 @@ impl Ledger {
     fn publish(&mut self, files: &Files, bytes: Vec<u8>) -> Outcome<()> {
         let keys: Vec<String> = (1..=files.members.len() as u32).map(member_key).collect();
         let members: Vec<(&str, &[u8])> = keys.iter().zip(files.members.iter()).map(|(k, b)| (k.as_str(), b.as_slice())).collect();
-        let others = [(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, files.bosses), (Shared::Events, files.events)];
+        let others = [(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, files.bosses), (Shared::Events, files.events),
+            (Shared::Guilds, files.guilds.raw())];
         characters::published(files.store.commit_shared(Shared::Expeditions, self.raw.as_deref(), &bytes,
             &files.group.encode(false), &others, &members))?;
         self.raw = Some(bytes);
@@ -660,7 +663,8 @@ pub mod tests {
     }
 
     fn files(camp: &mut Camp) -> Files<'_> {
-        Files { store:&camp.store, group:&camp.group, mail:None, bosses:None, events:None, members:&mut camp.members }
+        Files { store:&camp.store, group:&camp.group, mail:None, bosses:None, events:None, members:&mut camp.members,
+            guilds:&mut camp.guilds }
     }
 
     fn start(camp: &mut Camp, now: u64) -> Outcome<Ledger> {

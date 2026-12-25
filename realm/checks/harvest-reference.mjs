@@ -117,9 +117,9 @@ const {calculateNodeDecay, mineResourceNode, calculateGemCritChance, xpForLevel,
     mineSchema:{parse:x => x}, checkActivityLockout:noop, assertNotRecovering:noop,
     getSkillLevel:(_,skill) => { assert.equal(skill, current.skill); return current.level; },
     getActiveEventsForZone:() => [], getActiveWorldWideEvents:() => [], computeEventSummaries:() => [],
-    computeZoneModifiers:() => ({resourceYieldMultiplier:current.event}), getPlayerGuildModifiers:() => ({gatheringYield:0}),
+    computeZoneModifiers:() => ({resourceYieldMultiplier:current.event}), getPlayerGuildModifiers:() => ({gatheringYield:current.harvest}),
     getBuffValue:() => 0, getHasActivePremiumEntitlement:() => current.champion,
-    getPlayerTaxRateTx:() => ({taxRate:0}), spendPlayerTurnsTx:(_tx,_id,spent) => ({spent}),
+    getPlayerTaxRateTx:() => ({taxRate:current.tax}), spendPlayerTurnsTx:(_tx,_id,spent) => ({spent}),
     applyGuildTaxTx:noop, addStackableItemTx:(_tx,_id,itemId) => ({itemId,created:true}),
     grantSkillXp:noop, trackProgress:noop, getEquipmentStats:() => ({luck:current.luck})},
   'calculateNodeDecay, mineResourceNode, calculateGemCritChance, xpForLevel, levelFromXp');
@@ -143,7 +143,7 @@ export function available(...args) {
   const d = deposit(...args);
   return typeof d === 'string' ? d : [d.decay.effectiveCapacity];
 }
-export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed, luck=0, event=1) {
+export async function gather(id, remaining, decayed, at, time, zone, offer, level, champion, seed, luck=0, event=1, tax=0, harvest=0) {
   const d = deposit(id, remaining, decayed, at, time);
   if (typeof d === 'string') return d;
   const n = d.row.resourceNode;
@@ -152,7 +152,7 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
     if (offer > 95040) return 'INVALID_TURNS';
   }
   now = time;
-  current = {level, champion:!!champion, skill:n.skillRequired, luck, event};
+  current = {level, champion:!!champion, skill:n.skillRequired, luck, event, tax, harvest};
   let saved;
   prisma.player = {findUnique:() => ({currentZoneId:zones[zone]?.id})};
   prisma.playerResourceNode = {
@@ -174,6 +174,8 @@ export async function gather(id, remaining, decayed, at, time, zone, offer, leve
   } catch (e) {
     if (!(e instanceof AppError)) throw e;
     assert.equal(used, 0);
+    // The original says this without a tax too, if an event raises the cost.
+    if (tax && e.message === 'Not enough turns after guild tax') return 'TAXED_OFFER';
     return e.code;
   }
 }

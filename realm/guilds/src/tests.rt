@@ -1,0 +1,122 @@
+#![dialect(Rust)]
+
+use super::{
+    CLOSED, LEADER, MEMBER, OFFICER, OPEN, PRICE, REQUEST, answering, closing, demoting, founding,
+    handing, handover, joining, leaving, promoting, removing, requesting, room, settling,
+};
+
+#[test]
+fn room_grows_with_every_second_level() {
+    for (level, members) in [(1, 10), (2, 11), (3, 11), (10, 15), (25, 22), (1000, 510)] {
+        assert_eq!(room(level), members);
+    }
+}
+
+#[test]
+fn founding_names_the_first_failed_check() {
+    assert_eq!(founding(3, 2, 0, 20, false, false, PRICE), 0);
+    assert_eq!(founding(32, 4, 200, 100, false, false, u64::MAX), 0);
+    // Every later check also fails, so the number shows the order.
+    assert_eq!(founding(2, 1, 201, 19, true, true, 0), 1);
+    assert_eq!(founding(33, 1, 201, 19, true, true, 0), 1);
+    assert_eq!(founding(3, 1, 201, 19, true, true, 0), 2);
+    assert_eq!(founding(3, 5, 201, 19, true, true, 0), 2);
+    assert_eq!(founding(3, 2, 201, 19, true, true, 0), 3);
+    assert_eq!(founding(3, 2, 200, 19, true, true, 0), 4);
+    assert_eq!(founding(3, 2, 200, 20, true, true, 0), 5);
+    assert_eq!(founding(3, 2, 200, 20, false, true, 0), 6);
+    assert_eq!(founding(3, 2, 200, 20, false, false, PRICE - 1), 7);
+}
+
+#[test]
+fn both_ways_in_check_in_their_own_order() {
+    assert_eq!(joining(false, true, 10, OPEN, 0, 9, 10), 0);
+    assert_eq!(joining(false, true, 100, OPEN, 100, 0, 10), 0);
+    assert_eq!(joining(true, false, 9, CLOSED, 100, 10, 10), 5);
+    assert_eq!(joining(false, false, 9, CLOSED, 100, 10, 10), 8);
+    assert_eq!(joining(false, true, 9, CLOSED, 100, 10, 10), 4);
+    assert_eq!(joining(false, true, 10, CLOSED, 100, 10, 10), 9);
+    assert_eq!(joining(false, true, 10, REQUEST, 100, 10, 10), 9);
+    assert_eq!(joining(false, true, 10, OPEN, 11, 10, 10), 10);
+    assert_eq!(joining(false, true, 11, OPEN, 11, 10, 10), 11);
+
+    assert_eq!(requesting(false, 10, true, REQUEST, 9, 10, 10, false), 0);
+    assert_eq!(requesting(true, 9, false, OPEN, 10, 10, 11, true), 5);
+    assert_eq!(requesting(false, 9, false, OPEN, 10, 10, 11, true), 4);
+    assert_eq!(requesting(false, 10, false, OPEN, 10, 10, 11, true), 8);
+    assert_eq!(requesting(false, 10, true, OPEN, 10, 10, 11, true), 12);
+    assert_eq!(requesting(false, 10, true, CLOSED, 10, 10, 11, true), 12);
+    assert_eq!(requesting(false, 10, true, REQUEST, 10, 10, 11, true), 11);
+    assert_eq!(requesting(false, 10, true, REQUEST, 9, 10, 11, true), 10);
+    assert_eq!(requesting(false, 11, true, REQUEST, 9, 10, 11, true), 13);
+}
+
+#[test]
+fn answers_need_an_officer_and_an_open_request() {
+    assert_eq!(answering(0, false, true, 10, 10, true), 14);
+    assert_eq!(answering(MEMBER, false, true, 10, 10, true), 16);
+    for role in [OFFICER, LEADER] {
+        assert_eq!(answering(role, false, true, 10, 10, true), 17);
+        assert_eq!(answering(role, true, true, 10, 10, true), 11);
+        assert_eq!(answering(role, true, true, 9, 10, true), 18);
+        assert_eq!(answering(role, true, true, 9, 10, false), 0);
+        // Declining never looks at room or another membership.
+        assert_eq!(answering(role, true, false, 10, 10, true), 0);
+    }
+}
+
+#[test]
+fn every_pair_of_roles() {
+    // Requester across, target down: none, member, officer, leader.
+    let removed = [[14, 16, 0, 0], [14, 16, 0, 0], [14, 16, 23, 0], [14, 16, 22, 22]];
+    for target in 0..4u32 {
+        for role in 0..4u32 {
+            let expected = removed[target as usize][role as usize];
+            assert_eq!(removing(false, role, true, target), expected);
+            assert_eq!(removing(true, role, true, target), 20);
+            let right = if role == 0 { 14 } else if role < LEADER { 15 } else { 0 };
+            let up = if right != 0 { right } else if target == MEMBER { 0 } else { 24 };
+            let down = if right != 0 { right } else if target == OFFICER { 0 } else { 25 };
+            assert_eq!(promoting(role, true, target), up);
+            assert_eq!(demoting(role, true, target), down);
+        }
+    }
+    for (role, code) in [(0, 14), (MEMBER, 15), (OFFICER, 15), (LEADER, 21)] {
+        assert_eq!(promoting(role, false, MEMBER), code);
+        assert_eq!(demoting(role, false, OFFICER), code);
+        assert_eq!(handing(role, false), code);
+    }
+    assert_eq!(removing(false, OFFICER, false, LEADER), 21);
+    assert_eq!(handing(LEADER, true), 0);
+    assert_eq!(handover(false), (OFFICER, LEADER));
+    assert_eq!(handover(true), (OFFICER, OFFICER));
+}
+
+#[test]
+fn only_the_recorded_leader_must_stay() {
+    assert_eq!(leaving(0, true), 14);
+    assert_eq!(leaving(0, false), 14);
+    for role in [MEMBER, OFFICER, LEADER] {
+        assert_eq!(leaving(role, true), 19);
+        assert_eq!(leaving(role, false), 0);
+    }
+}
+
+#[test]
+fn settings_and_disbanding() {
+    assert_eq!(settling(0, false, 21, 201), 14);
+    assert_eq!(settling(MEMBER, false, 21, 201), 16);
+    for role in [OFFICER, LEADER] {
+        assert_eq!(settling(role, false, 21, 201), 26);
+        assert_eq!(settling(role, true, 21, 201), 27);
+        assert_eq!(settling(role, true, 20, 201), 3);
+        assert_eq!(settling(role, true, 20, 200), 0);
+        assert_eq!(settling(role, true, 0, 0), 0);
+    }
+    for (role, code) in [(0, 14), (MEMBER, 15), (OFFICER, 15)] {
+        assert_eq!(closing(role, true), code);
+        assert_eq!(closing(role, false), code);
+    }
+    assert_eq!(closing(LEADER, false), 26);
+    assert_eq!(closing(LEADER, true), 0);
+}

@@ -147,7 +147,7 @@ pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt, now: u64) -> O
     if before.version == after.version || before.badges.is_none() { return Ok(()); }
     crate::deliveries::settle(after, receipt, now);
     let mut r = after.badges.take().ok_or("INVALID_STATE")?;
-    let mask = badge_events::record(&mut r.counters, before, after, receipt)?;
+    let mask = badge_events::record(&mut r.counters, before, after, receipt)? | badge_events::guild(before, after);
     if mask != 0 {
         let values = badge_events::project(after, &r.counters);
         badges::check(&mut r.book, &values, mask, now);

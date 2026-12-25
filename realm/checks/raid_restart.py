@@ -96,7 +96,7 @@ def outsiders(app):
         for path in ("/expeditions/1/1", "/expeditions/history/0", "/expeditions/0", "/expeditions/shop/1"):
             deny(client.request(path))
         for path, form, status, code in (
-            (LAUNCH, dict(rev=0, tier=1, confirm=1), 403, "NOT_IN_GUILD"),
+            (LAUNCH, dict(rev=0, tier=1, confirm=1), 400, "NOT_IN_GUILD"),
             (LAUNCH, dict(rev=0, tier=1), 400, "CONFIRMATION_REQUIRED"),
             (LAUNCH, dict(tier=1, confirm=1), 400, "INVALID_FORM"),
             (JOIN, dict(rev=0, run=1), 404, "NOT_FOUND"),
