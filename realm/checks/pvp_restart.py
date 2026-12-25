@@ -531,13 +531,15 @@ def two_decisions(app):
 
 def replaced_files(app, state, older, at):
     """An older file put back while the game runs stops it. Nothing is written over it."""
-    # Events begin after five minutes of a running clock, so this land is supplied, and so is a round of the
-    # casino that nobody bet on. The boss comes by itself.
-    state = state | {EVENTS: events_file([NOW, 7, 0]), CASINO: tabled(1, NOW, 5, [])}
+    # Events begin after five minutes of a running clock, so this land is supplied. So are a round of the casino
+    # that nobody bet on and the gold for a letter. The boss comes by itself.
+    outer, base = player(state[MEMBERS[0]])
+    state = state | {EVENTS: events_file([NOW, 7, 0]), CASINO: tabled(1, NOW, 5, []), MEMBERS[0]: outer + patch(base, {21: 25})}
     older = older | {EVENTS: events_file([NOW, 7, 0])}
     fight = lambda a: (PLAY + "fight", a.form(2))
     # A letter does not touch the Arena. Even so it is not written beside a file that somebody replaced.
-    letter = lambda a: ("/play/mail-send", a.client.fields(0, to=2, subject="Hello", body="Hello"))
+    draft = lambda a: int(re.search(r'mail-send">.*?name="rev" value="(\d+)"', a.get("/mail/write/2"), re.S)[1])
+    letter = lambda a: ("/play/mail-send", a.client.fields(draft(a), to=2, subject="Hello", body="Hello"))
     cases = [(fight, key) for key in (ARENA, *MEMBERS[:2], MAIL, BOSSES, EVENTS, CASINO, ACCOUNTS)] + [(letter, ARENA)]
     for act, key in cases:
         with root(state) as save, server(app, save, at) as live:

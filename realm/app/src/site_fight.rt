@@ -163,14 +163,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         let used = used.min(cargo::carried(g, key));
         if used != 0 { cargo::consume(g, key, used)?; }
     }
-    // The wear rules take 500 hits at once. A long fight by hand can have more,
-    // and every hit costs the same.
-    let (mut dealt, mut taken) = (f.player_hits, f.mob_hits);
-    while dealt != 0 || taken != 0 {
-        let (weapon, armour) = (dealt.min(500), taken.min(500));
-        attire::wear(&mut g.gear, &mut g.rack, weapon, armour, false)?;
-        (dealt, taken) = (dealt - weapon, taken - armour);
-    }
+    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
     let zero: MaybeNan<f64> = FloatCast::cast(0u32);
     world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
     g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;

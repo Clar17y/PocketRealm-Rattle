@@ -4,9 +4,6 @@ use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
 use crate::{attire, honors, quest_events, world};
 use std::fmt::Write;
 
-// No single wear calculation covers more hits. Each hit costs the same.
-const HITS: u32 = 500;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Log {
     /// The shared decision that last changed this character. Zero until then.
@@ -72,16 +69,7 @@ impl Log {
     }
 }
 
-fn wear(g: &mut Game, s: &Share) -> Outcome<()> {
-    let (mut dealt, mut taken) = (s.dealt, s.taken);
-    while dealt != 0 || taken != 0 {
-        let (a, b) = (dealt.min(HITS), taken.min(HITS));
-        attire::wear(&mut g.gear, &mut g.rack, a, b, false)?;
-        dealt -= a;
-        taken -= b;
-    }
-    Ok(())
-}
+fn wear(g: &mut Game, s: &Share) -> Outcome<()> { attire::wear(&mut g.gear, &mut g.rack, s.dealt, s.taken, false) }
 
 /// The member who acts. This goes through the same path as every own action.
 pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<Option<Share>> {
