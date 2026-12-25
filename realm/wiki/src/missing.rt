@@ -23,6 +23,44 @@ pub mod salvage {
     }
 }
 
+/// EXPLORATION_TRACKING_CONSTANTS and RESOURCE_PROSPECTING_CONSTANTS in
+/// gameConstants.ts and the services behind them. A focus is 0 for none, 1 to
+/// 19 for a family and 32 to 56 for a resource.
+pub mod journeys {
+    use crate::paper::{F, fp};
+    pub const NOTICE: &str = "\n! You cannot choose what to look for in this version yet.";
+
+    pub struct Chances {
+        pub encounters: F,
+        pub sites: F,
+        pub places: F,
+    }
+
+    fn frac(above: u32, below: u32) -> F { fp(above) / fp(below) }
+    pub fn tracks(focus: u32) -> bool { focus > 0 && focus < 20 }
+    pub fn seeks(focus: u32) -> bool { focus > 31 && focus < 57 }
+
+    /// The factor for sites comes on top of the one for encounters.
+    pub fn chances(focus: u32) -> Chances {
+        Chances {
+            encounters: if tracks(focus) { frac(3, 4) } else { fp(1) },
+            sites: if seeks(focus) { frac(1, 3) } else { fp(1) },
+            places: if seeks(focus) { fp(3) } else { fp(1) },
+        }
+    }
+
+    pub fn pull(tracked: bool, own: bool, weight: F) -> F {
+        if !tracked { return weight; }
+        if own { weight * fp(4) } else { weight * frac(7, 20) }
+    }
+
+    pub fn share(count: u32, level: u32, required: u32) -> F {
+        if count < 2 { return fp(1); }
+        let (first, full) = if count == 2 { (frac(13, 20), frac(17, 20)) } else { (frac(1, 2), frac(4, 5)) };
+        first + (full - first) * frac(level.saturating_sub(required), 10).min(fp(1))
+    }
+}
+
 /// EXPEDITION_CONSTANTS in gameConstants.ts and the services behind it.
 pub mod raids {
     pub const NOTICE: &str = "\n! There are no guilds and no expeditions in this version yet.";

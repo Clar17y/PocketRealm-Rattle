@@ -12,6 +12,13 @@ const plain = html => html.replace(/<[^>]*>/g, '').replace(/&(lt|gt|quot|#39|amp
   (_, name) => ({lt:'<', gt:'>', quot:'"', '#39':"'", amp:'&'})[name]);
 export const numbers = text => (text.match(number) ?? []).map(t => t.toLowerCase());
 
+/// Every number in the text of a page and where it stands.
+export function tokens(body) {
+  const start = Math.max(body.indexOf('<article'), 0);
+  return [...body.slice(start).matchAll(/>([^<]+)</g)].flatMap(t =>
+    [...t[1].matchAll(number)].map(m => ({at:start + t.index + 1 + m.index, word:m[0]})));
+}
+
 /// Lines with numbers and tables, in the order of the page.
 export function blocks(body) {
   const start = body.indexOf('<article');

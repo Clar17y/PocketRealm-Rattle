@@ -10,7 +10,7 @@ import {revision} from '../../inventory/pinned.mjs';
 const folders = ['packages/shared/src', 'packages/game-engine/src', 'packages/database/prisma',
   'apps/api/src', 'apps/web/src/components', 'apps/web/src/app/wiki'];
 // Digest of the list of all files below these folders with their Git object names.
-const expected = '';
+const expected = 'd630fe92b400c0800caf93a03cb927d583afcb76732ce6b5582d44fd28ba03e2';
 const mark = 'pinned:/';
 
 export function original(game) {
@@ -18,7 +18,7 @@ export function original(game) {
   const tree = git(['ls-tree', '-r', revision, ...folders]).toString().trim().split('\n')
     .filter(l => /\.tsx?$/.test(l) && !/\.test\.tsx?$/.test(l));
   const digest = createHash('sha256').update(tree.join('\n')).digest('hex');
-  if (expected) assert.equal(digest, expected);
+  assert.equal(digest, expected);
   const paths = tree.map(l => l.split('\t')[1]);
   const all = git(['cat-file', '--batch'], paths.map(p => revision + ':' + p + '\n').join(''));
   const text = new Map();

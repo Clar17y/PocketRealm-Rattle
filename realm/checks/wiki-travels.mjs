@@ -1,6 +1,6 @@
 // What the pages about exploration have to say. See wiki-reference.mjs.
 import assert from 'node:assert/strict';
-import {line, n, pct, shares, signed, table, word, x} from './wiki-reference.mjs';
+import {drawing, line, n, pct, shares, signed, table, word, x} from './wiki-reference.mjs';
 
 const services = 'apps/api/src/services/', seeds = 'packages/database/prisma/';
 const capital = name => name[0].toUpperCase() + name.slice(1);
@@ -10,9 +10,10 @@ const only = values => { const found = new Set(values); assert.equal(found.size,
 export async function travels(o) {
   const {c, e, fact, part, text} = o;
   const {EXPLORATION_CONSTANTS:X, ZONE_EXPLORATION_CONSTANTS:Z, ENCOUNTER_SITE_ROLE_CONSTANTS:R, TIER_BLEED_CONSTANTS:B, ROOM_CONSTANTS:M,
-    ENCOUNTER_SITE_CONSTANTS:S, WORLD_EVENT_CONSTANTS:W, PREMIUM_CONSTANTS:P, COMBAT_CONSTANTS:C} = c;
-  const [{getAllMobFamilies, getAllMobFamilyMembers}, {getAllMobTemplates}, {IDS}, roles] = await Promise.all([seeds + 'seed-data/families.ts',
-    seeds + 'seed-data/mobs.ts', seeds + 'seed-data/ids.ts', services + 'encounterSiteMobRoleService.ts'].map(o.open));
+    ENCOUNTER_SITE_CONSTANTS:S, WORLD_EVENT_CONSTANTS:W, PREMIUM_CONSTANTS:P, COMBAT_CONSTANTS:C, EXPLORATION_TRACKING_CONSTANTS:T,
+    RESOURCE_PROSPECTING_CONSTANTS:Q} = c;
+  const [{getAllMobFamilies, getAllMobFamilyMembers}, {getAllMobTemplates}, {getAllResourceNodes}, {IDS}, roles] = await Promise.all(
+    ['families', 'mobs', 'resources', 'ids'].map(f => o.open(seeds + 'seed-data/' + f + '.ts')).concat(o.open(services + 'encounterSiteMobRoleService.ts')));
   const leaves = 1 / X.ENCOUNTER_SITE_DECAY_RATE_PER_HOUR;
   const most = M.ROOMS_LARGE.max;
   const chest = rooms => capital(e.getChestRarityForRoomCount(rooms));
@@ -125,12 +126,32 @@ export async function travels(o) {
   const strongest = effect => Math.max(...c.WORLD_EVENT_TEMPLATES.filter(t => t.effectType === effect).map(t => t.effectValue));
   const events = (name, key) => [name, '−' + pct(strongest(key + '_down')), '+' + pct(strongest(key + '_up'))];
   const travel = X.TRAVEL_AMBUSH_CHANCE_PER_TURN;
+
+  // One turn of the engine for each kind of discovery, with and without a focus.
+  const rate = (type, options) => shares(roll => drawing(Array(5).fill(roll), () => e.simulateExploration(1, null, options)).some(d => d.type === type)).get(true);
+  const kept = options => ['ambush', 'encounter_site', 'resource_node'].map(type => pct(rate(type, options) / rate(type, {}), 1));
+  const route = services + 'exploration/startRouteService.ts';
+  assert.match(text.get(route), /spawnRateMultiplier \*= EXPLORATION_TRACKING_CONSTANTS\.RESULT_RATE_MULTIPLIER;/);
+  assert.match(text.get(route), /\? RESOURCE_PROSPECTING_CONSTANTS\.ENCOUNTER_SITE_RATE_MULTIPLIER\s+: 1,\s+resourceNodeRateMultiplier: prospectingResourceNodeId\s+\? RESOURCE_PROSPECTING_CONSTANTS\.RESOURCE_NODE_RATE_MULTIPLIER/);
+  const pull = part(services + 'explorationTrackingService.ts', 'applyTrackedFamilyWeightBias', {EXPLORATION_TRACKING_CONSTANTS:T})(
+    [{mobFamilyId:'a', weight:1}, {mobFamilyId:'b', weight:1}], 'a', 'weight').map(f => f.weight);
+  const bias = part(services + 'resourceProspectingService.ts', 'calculateProspectingTargetShare', {RESOURCE_PROSPECTING_CONSTANTS:Q});
+  const holds = (nodeCount, above) => pct(bias({nodeCount, skillLevel:1 + above, levelRequired:1}), 1);
+  const nodes = Object.values(Object.groupBy(getAllResourceNodes(), n => n.zoneId)).map(z => z.length);
+  assert.deepEqual([...new Set(nodes)].sort(), [2, 3]);
+  const enough = Q.TARGET_BIAS_LEVELS_TO_CAP;
+  assert.equal(holds(3, enough), holds(3, 100));
   const chances = [
     line('An exploration takes', least, longest),
     table(['Discovery', 'Chance for each turn', 'On average in 1,000 turns'], found.map(([name, p]) => [name, pct(p, 3), 1000 * p])),
     line('chance of at least one', 1, 1),
     table(['Turns', ...found.map(f => f[0])], [least, 250, 500, 1000, longest].map(t => [t, ...found.map(([, p]) => pct(e.cumulativeProbability(p, t), 1))])),
-    line('For a Champion hidden caches', fact(services + 'exploration/startRouteService.ts', /EXPLORATION_CONSTANTS\.HIDDEN_CACHE_CHANCE \* PREMIUM_CONSTANTS\.(\w+)/) === 'BONUS_MULTIPLIER' && P.BONUS_MULTIPLIER),
+    line('For a Champion hidden caches', fact(route, /EXPLORATION_CONSTANTS\.HIDDEN_CACHE_CHANCE \* PREMIUM_CONSTANTS\.(\w+)/) === 'BONUS_MULTIPLIER' && P.BONUS_MULTIPLIER),
+    table(['You look for', 'Ambushes', 'Encounter sites', 'Resource nodes'], [['A family', ...kept({spawnRateMultiplier:T.RESULT_RATE_MULTIPLIER})],
+      ['A resource', ...kept({encounterSiteRateMultiplier:Q.ENCOUNTER_SITE_RATE_MULTIPLIER, resourceNodeRateMultiplier:Q.RESOURCE_NODE_RATE_MULTIPLIER})]]),
+    line('You can choose a family', ...pull),
+    table(['Levels above the one you need', '3 resources in the zone', '2 resources in the zone'], [0, 5, enough].map(above =>
+      [above === enough ? enough + ' or more' : above, holds(3, above), holds(2, above)])),
     line('An event lasts', only([W.RESOURCE_EVENT_DURATION_HOURS, W.MOB_EVENT_DURATION_HOURS]), W.WORLD_WIDE_EVENT_DURATION_HOURS, W.MAX_ACTIVE_EVENTS),
     table(['What', 'Less', 'More'], [events('Damage of opponents', 'damage'), events('HP of opponents', 'hp'),
       events('Ambushes and encounter sites', 'spawn_rate'), events('What a resource gives', 'yield')]),
@@ -170,6 +191,7 @@ export async function travels(o) {
   const base = {prisma:{zone:listen('zone'), zoneConnection:listen('path')}, IDS, ZONE_FLAVOR_TEXT:{}, Prisma:{}, warnUnmatched() {}, console:{log() {}}, randomUUID:() => ''};
   await part(seeds + 'seed.ts', 'seedZones', base)();
   await part(seeds + 'seed.ts', 'seedZoneConnections', base)();
+  o.zones = rows.zone;
   const wild = rows.zone.filter(z => z.zoneType === 'wild');
   for (const z of wild) assert.deepEqual(z.explorationTiers, Z.DEFAULT_TIERS);
   const start = rows.zone.filter(z => z.isStarter);

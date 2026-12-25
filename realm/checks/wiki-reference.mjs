@@ -364,7 +364,11 @@ export async function reference(game) {
       ...await o.open(constants + 'bossTemplateDefinitions.ts')};
     o.e = await o.open('packages/game-engine/src/index.ts');
     const pages = {'':[], ...fights(o), ...progress(o), ...pools(o), ...await goods(o), ...await travels(o), ...await battles(o)};
-    return {digest:o.digest, pages:new Map(Object.entries(pages))};
+    const {wikiNavigation} = await o.open('packages/shared/src/wiki/wikiNavigation.ts');
+    const address = link => link.replace('/wiki/', '');
+    const navigation = wikiNavigation.map(s => ({name:s.label, pages:s.items.map(({label, href}) => ({name:label, address:address(href),
+      related:[...o.fact('apps/web/src/app' + href + '/page.tsx', /(?:const \w*[rR]elated\w* = |related=\{)\[([^\]]*)\]/).matchAll(/href: '([^']+)'/g)].map(m => address(m[1]))}))}));
+    return {digest:o.digest, navigation, pages:new Map(Object.entries(pages))};
   } finally {
     o.close();
   }

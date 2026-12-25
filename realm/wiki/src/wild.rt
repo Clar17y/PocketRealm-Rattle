@@ -2,6 +2,7 @@
 //! asked from the kernels that roll an exploration, a trip, a site or a chest.
 use crate::combat::step;
 use crate::goods::{NOW, RANKS};
+use crate::missing::journeys;
 use crate::missing::siteplay::{self, data};
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 
@@ -67,6 +68,17 @@ pub fn probability_page() -> String {
         ("What a [resource](crafting/gathering) gives", 9)] {
         changes.push_str(&format!("\n| {} | −{}% | +{}%", name, strongest(more + 1), strongest(more)));
     }
+    let mut aims = String::new();
+    for (name, focus) in [("A family", 1), ("A resource", 32)] {
+        let f = journeys::chances(focus);
+        aims.push_str(&format!("\n| {} | {} | {} | {}", name, percent(f.encounters, 1), percent(f.encounters * f.sites, 1), percent(f.places, 1)));
+    }
+    let own = |count, above| percent(journeys::share(count, 1 + above, 1), 1);
+    let mut holds = String::new();
+    for above in [0u32, 5, 10] {
+        holds.push_str(&format!("\n| {} | {} | {}", if own(3, above) == own(3, 100) { format!("{} or more", above) } else { above.to_string() },
+            own(3, above), own(2, above)));
+    }
     let travel = share(exploration::travel);
     let mut roads = String::new();
     for turns in [50u32, 150, 300, 600] {
@@ -85,6 +97,14 @@ An ambush that you lose ends the exploration. You keep what you found before, an
 = What changes the chances
 - For a Champion hidden caches are {} times as likely. Nothing else changes.
 - World events can bring more or fewer ambushes and encounter sites.
+- You can look for something, see below.
+= Looking for something{}
+Before an exploration you can choose one family of opponents or one resource of the zone, but not both. This is what remains of the chances above:
+| You look for | Ambushes | Encounter sites | Resource nodes{}
+Everything else stays as it is, and the road does not change either.
+- You can choose a family as soon as you have defeated one of its members in this zone. When the game rolls whom you meet, it counts {} times as much as usual and every other family {} times. The choice can also change the [tier](exploration/mob-tiers).
+- You can choose a resource even if your skill is still too low for it. So often a resource node that you find then holds it:
+| Levels above the one you need | 3 resources in the zone | 2 resources in the zone{}
 = World events
 An event lasts {} hours in one zone or {} hours everywhere. Up to {} run at the same time. Alone you start them once and for all on the page World Events. In a private group they begin by themselves. This is what the strongest ones change:
 | What | Less | More{}
@@ -94,7 +114,8 @@ Many events concern only one family or one resource. When an event of the zone m
 A trip through the wilderness has a chance of its own. Every turn that you pay for it can bring an ambush, with a chance of {}. A free way back and a trip that starts in a town are safe.
 | Turns of the trip | At least one ambush{}",
         &[whole(shortest() as u64), whole(longest() as u64), rates, table,
-          decimal(land::champion_cache() / c.cache), whole(worldevents::lifetime(0) / HOUR),
+          decimal(land::champion_cache() / c.cache), journeys::NOTICE.to_string(), aims,
+          decimal(journeys::pull(true, true, fp(1))), decimal(journeys::pull(true, false, fp(1))), holds, whole(worldevents::lifetime(0) / HOUR),
           whole(worldevents::lifetime(worldevents::COUNT) / HOUR), whole(running() as u64), changes, percent(travel, 2), roads])
 }
 
@@ -221,6 +242,8 @@ Every opponent of a zone belongs to one of {} tiers. How much of the zone you ha
 | Tier | Open from{}
 = You choose
 Before an exploration you choose one of the open tiers. Only the highest one adds to your [progress](exploration/zones). The lower ones still bring discoveries.
+= Looking for a family{}
+If you [look for a family](exploration/probability), your tier is only the highest one allowed. You then explore the highest tier up to it in which the family lives. When that is not your highest open tier, your progress pauses. When the family lives in none of these tiers, you explore as if you had not chosen it.
 = Neighbours
 The opponents of ambushes and [encounter sites](exploration/encounter-sites) do not always come from the tier that you chose:
 | Tier | Chance{}
@@ -229,7 +252,7 @@ Below the first tier the one that you chose counts instead. Above your highest o
 - For a hunt you choose the opponent yourself, from any tier of the zone.
 - On the road all open tiers are possible, and the opponents of the highest one count {} times.",
         &[whole((1..100u32).map(|t| land::unlocked(1, atlas::turns_to_explore(1) / 100 * t)).max().unwrap_or(0) as u64),
-          open, shift, decimal(double)])
+          open, journeys::NOTICE.to_string(), shift, decimal(double)])
 }
 
 /// The smallest and the biggest layout of a size.

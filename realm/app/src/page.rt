@@ -78,6 +78,7 @@ pub fn characters(names: &[String]) -> String {
     out.push_str(r#"<div class="directory">
 <section class="panel profile"><h2>New adventurer</h2>
 <p>Start at Forest Edge with a Wayfinder Buckler and five attribute points. Each character has a separate save.</p>
+<p>The <a href="/wiki">Game Wiki</a> explains all rules.</p>
 <form method="post" action="/play/create">
 <label for="name">Character name</label>
 <input type="text" id="name" name="name" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_]{3,32}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-help">

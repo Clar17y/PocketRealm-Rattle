@@ -75,8 +75,8 @@ autocomplete="username" autocapitalize="none" spellcheck="false"></label>"#, kin
     };
     let _ = write!(out, "\n<button>{}</button></form><p class=\"doors\">", button);
     out.push_str(match kind {
-        Door::SignIn => r#"<a href="/forgot-password">Forgot password?</a> <a href="/register">New here? Create an account</a>"#,
-        Door::Register => r#"<a href="/">Already playing? Log in</a>"#,
+        Door::SignIn => r#"<a href="/forgot-password">Forgot password?</a> <a href="/register">New here? Create an account</a> <a href="/wiki">Game Wiki</a>"#,
+        Door::Register => r#"<a href="/">Already playing? Log in</a> <a href="/wiki">Game Wiki</a>"#,
         Door::Forgot => r#"<a href="/reset-password">I have a code</a> <a href="/">Back to login</a>"#,
         Door::Reset => r#"<a href="/forgot-password">Ask for a code</a> <a href="/">Back to login</a>"#,
     });
