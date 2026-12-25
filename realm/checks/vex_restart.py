@@ -751,12 +751,15 @@ def hunted(t):
         pages(t, damage)
         for i in range(3):
             t.look(i)
+    # One hunter found enough for a shield. Another makes the first shield stronger.
     with t.at(now + MINUTE):
-        buckler = t.members[0].pieces[0]
-        t.trade(0, 2, buckler.id)
+        t.wear(0, t.trade(0, 0))
+        buckler = t.members[1].pieces[0]
+        t.trade(1, 2, buckler.id)
         require((buckler.current, buckler.maximum, buckler.worn) == (4800, 48, True), "a stronger buckler")
     with t.at(now + 2*MINUTE):
-        t.look(0)
+        for i in range(3):
+            t.look(i)
     return t.files()
 
 
