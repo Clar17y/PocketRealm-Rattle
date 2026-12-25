@@ -43,6 +43,8 @@ TROPHIES = (BASE + 281, BASE + 282)
 MINUTE = 60_000
 SHIELDS = BUCKLER, WAYFARER, SPIRITBOUND = 136, 137, 138
 BLADE, ROBES, GAUNTLETS = 33, 36, 16
+# The toughest monster at Forest Edge.
+BOAR = 10
 TABS = {"": "", "/gear": "item", "/upgrades": "upgrade", "/tempering": "service", "/stones": "boss_stone"}
 STONE = {4: "Fangstone · +2 attack · +2 accuracy · +1 armor · +3 health",
          5: "Spiritstone · +3 magic power · +2 accuracy · +2 magic defense · +4 health"}
@@ -472,10 +474,10 @@ def counter(app, source, report):
             pages(t, damage)
         rich = alder.encode()
         # The game has written everything but this seed.
-        alder.base[WORDS["seed"]] = fighting(source, alder, 11)
+        alder.base[WORDS["seed"]] = fighting(source, alder, BOAR)
         t.path(0).write_bytes(alder.encode())
         with t.at(NOW + 2*MINUTE):
-            battle(t, 0, 11)
+            battle(t, 0, BOAR)
         with t.at(NOW + 3*MINUTE):
             home(t, robes, spare, shield)
         for raw in damaged(rich, shield.id):
@@ -599,7 +601,8 @@ def battle(t, i, mob):
     m.parts = after
     m.base = after["PR5"]
     verify(t.save, t.files())
-    log = t.read(i, reply=reply)
+    # The encounter page itself is the receipt.
+    log = unescape(t.client(i).page(reply).html)
     shown = re.findall(r"<summary>Round \d+.*?(\d+) HP · (\d+) HP", log, re.S)
     require([(int(a), int(b)) for a, b in shown] == [(row[2], row[3]) for row in fight["rounds"]], "every round")
     t.report["fights"] += 1
