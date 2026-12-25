@@ -14,7 +14,8 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 
 - **Register.** Enter the name from the invitation, the invitation code and a password twice. The host has already chosen the name under the original rule of 3 to 32 ASCII letters, digits or underscores. The code replaces the email address as proof of who is asking. It works once. A member with an account gets no further invitations, and an invitation alone no longer opens the game.
 - **Sign in** with the exact name and the password, in more than one browser at a time, and sign out.
-- **See their sessions**, with the time since each sign-in and last use, and end one or all of the others.
+- **See their sessions**, with the time since each sign-in and last use, and end one or all of the others. The page tells an ended browser why: the session ran out, a ninth sign-in replaced it, another browser ended it, the password changed or the game restarted.
+- **Come back** through the printed address. A browser that is still signed in goes straight to its character. Any other gets the sign-in page.
 - **Change the password** by entering the current one. All sessions end, including this one.
 - **Get back in** after forgetting it. The page gives the same answer for every name. If the name has an account, a recovery code appears on the host's private terminal, and the host decides whether to pass it on.
 - **Change settings** that have an effect in this edition.
@@ -35,7 +36,7 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 
 **Recovery code.** It is valid for one hour, including the last millisecond, and only once. A new code replaces the previous one. A refused password does not use it up. Success stores the new password and ends every session of the account.
 
-**Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time.
+**Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time. Friends shows a member as online if one of their browsers asked for a page in the last five minutes. The original looks for an open connection instead.
 
 **Settings.** The original accepts these values. A character without changes uses the defaults and keeps its save file as it is.
 
@@ -45,7 +46,7 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 | Quick-Rest Heal Target | 25, 50, 75 or 100% | 100% | Sizes the rest button |
 | Default to Max Quantity | on or off | off | Fills in the largest batch for stackable recipes |
 | Low HP Warning | on or off | on | Asks before a fight or journey below 25% health |
-| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold |
+| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold. Goods without a rarity always ask, because their form also takes a quantity |
 | Forge Destruction Confirmation | Off, or Common to Legendary | Rare | Asks before the Forge risks gear of this rarity or better |
 | Combat Log Speed, Exploration Playback Speed | 100 to 1,000 ms in steps of 100 | 800 ms | None, results appear at once |
 | Auto-Skip Known Combat | on or off | off | None, there is no playback to skip |
@@ -61,6 +62,8 @@ The original also lets a player make the current town their home. Here every arr
 
 - Every visitor reaches the game through the same local address, so attempts are counted for each member name instead of each address. Names outside the group share one set of windows. Anyone who can open the page and knows a name can keep that member from signing in, as in the original with an email address. Open sessions keep working.
 - A locked account refuses before looking at the password. The original looks first and says "locked" only for the right password, which tells a guesser that the guess was right.
+- The answers are the same for every name, but the limits are not. A lock, or the shared windows of unknown names, can show that a name belongs to the group. The original keeps that from strangers.
+- After a sign-in the game answers with a redirect, so a reload never sends the password again. The printed address redirects too. It leads to a path that changes with every start and that anybody who can open the game can see. Only the random cookie identifies a member.
 - A wrong current password counts towards the lock. The original does not limit it.
 - Sessions, recovery codes and attempt counts live only in memory. A restart keeps the accounts and signs everyone out. The original keeps sessions for 30 days after their last renewal and defines the 24-hour limit without using it.
 - One cookie replaces the original's pair of access and refresh tokens. An ended session stops at once instead of within 15 minutes.
