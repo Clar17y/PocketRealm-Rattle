@@ -8,6 +8,7 @@ use crate::post_store::Mailbox;
 use crate::pvp_log::{self, Effect, Share};
 use crate::pvp_page::{self, Shown};
 use crate::pvp_store::{ATTACKER, Command, DEFENDER, Decision, Match, Notice, Report, State};
+use crate::rankings::Summary;
 use crate::reader::Form;
 use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32};
 use crate::{characters, discipline, gear, rack, world};
@@ -97,9 +98,8 @@ fn refusal(state: &State, group: &Circle, what: Command, mine: &Game, theirs: Op
             _ => "INSUFFICIENT_TURNS",
         },
         Command::Spar(..) => {
-            let between = |kind: u32, from: u32, to: u32| group.rows.iter().any(|e| e.kind == kind && e.from == from && e.to == to);
-            let friends = between(friends::ACCEPTED, a, b) || between(friends::ACCEPTED, b, a);
-            match pvp::sparring(friends, down, between(friends::BLOCKED, b, a), turns) {
+            let blocked = group.rows.iter().any(|e| e.kind == friends::BLOCKED && e.from == b && e.to == a);
+            match pvp::sparring(group.befriended(a, b), down, blocked, turns) {
                 0 => return Ok(()),
                 1 => "NOT_FOUND",
                 2 => "IS_RECOVERING",
@@ -336,24 +336,24 @@ impl Ledger {
         Ok(())
     }
 
-    pub fn page(&self, group: &Circle, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64) -> Outcome<String> {
-        Self::view(&self.state, group, actor, g, levels, path, now, Shown::Nothing)
+    pub fn page(&self, group: &Circle, actor: u32, g: &Game, all: &[Summary], path: &str, now: u64) -> Outcome<String> {
+        Self::view(&self.state, group, actor, g, all, path, now, Shown::Nothing)
     }
 
-    fn view(state: &State, group: &Circle, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64, shown: Shown) -> Outcome<String> {
-        let html = pvp_page::render(group, state, actor, g, levels, path, now, shown)?;
+    fn view(state: &State, group: &Circle, actor: u32, g: &Game, all: &[Summary], path: &str, now: u64, shown: Shown) -> Outcome<String> {
+        let html = pvp_page::render(group, state, actor, g, all, path, now, shown)?;
         Ok(characters::scoped(html, Some(group.name(actor)?)))
     }
 
     /// One submitted form. The page is ready before anything is written.
-    pub fn submit(&mut self, files: &mut Files, actor: u32, g: &Game, levels: &[u32], path: &str, request: &str,
+    pub fn submit(&mut self, files: &mut Files, actor: u32, g: &Game, all: &[Summary], path: &str, request: &str,
         now: u64) -> Outcome<(String, Vec<Change>)> {
         let mut form = Form::new(characters::submitted(Some(files.group.name(actor)?), request)?);
         let rev = form.word("rev=")?;
         if now < self.state.updated { return Err("CLOCK_RANGE"); }
         if path == "/play/arena-read" || path == "/play/arena-dismiss" {
             form.end()?;
-            return self.tidy(files, actor, g, levels, path == "/play/arena-read", rev, now).map(|html| (html, Vec::new()));
+            return self.tidy(files, actor, g, all, path == "/play/arena-read", rev, now).map(|html| (html, Vec::new()));
         }
         let target = form.word("target=")?;
         form.end()?;
@@ -373,13 +373,13 @@ impl Ledger {
         let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
         let s = settle(&self.state, files.group, &d)?;
         let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
-        let html = Self::view(&s.next, files.group, actor, &after.game, levels, &page, now, shown)?;
+        let html = Self::view(&s.next, files.group, actor, &after.game, all, &page, now, shown)?;
         Ok((html, self.commit(files, &d, s)?))
     }
 
     // Alerts and an own friendly fight can be put away for free. Repeating
     // that changes nothing.
-    fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, levels: &[u32], alerts: bool, upto: u32, now: u64) -> Outcome<String> {
+    fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, all: &[Summary], alerts: bool, upto: u32, now: u64) -> Outcome<String> {
         let mut next = self.state.clone();
         let mut changed = false;
         if alerts {
@@ -400,7 +400,7 @@ impl Ledger {
             next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
             next.updated = now;
         }
-        let html = Self::view(&next, files.group, actor, g, levels, if alerts { "/arena/alerts" } else { "/arena" }, now, Shown::Nothing)?;
+        let html = Self::view(&next, files.group, actor, g, all, if alerts { "/arena/alerts" } else { "/arena" }, now, Shown::Nothing)?;
         if changed {
             let bytes = admitted(files.group, &next, None)?;
             self.publish(files, &[], bytes)?;
@@ -481,11 +481,14 @@ mod tests {
             Ok(ledger)
         }
 
+        // What the running game keeps of everybody.
+        fn all(&self, at: u64) -> Vec<Summary> { (1..=3).map(|actor| Summary::from_game(&self.game(actor, at))).collect() }
+
         fn send(&mut self, ledger: &mut Ledger, actor: u32, path: &str, form: &str, at: u64) -> Outcome<String> {
             let g = self.game(actor, at);
-            let levels: Vec<u32> = (1..=3).map(|a| level(&self.game(a, at))).collect();
+            let all = self.all(at);
             let request = format!("player={}&{}", NAMES[actor as usize - 1], form);
-            ledger.submit(&mut self.files(), actor, &g, &levels, path, &request, at).map(|(html, _)| html)
+            ledger.submit(&mut self.files(), actor, &g, &all, path, &request, at).map(|(html, _)| html)
         }
 
         fn act(&mut self, ledger: &mut Ledger, actor: u32, what: &str, target: u32, at: u64) -> Outcome<String> {
@@ -682,12 +685,12 @@ mod tests {
         assert_eq!(camp.disk(), disk);
         // The defender finds it and may strike back for half the price.
         assert_eq!((ledger.state.alerts(2).len(), ledger.state.alerts(1).len()), (1, 0));
-        let levels = [12, 12, 12];
+        let all = camp.all(at);
         let g = camp.game(2, at);
-        let alerts = ledger.page(&group, 2, &g, &levels, "/arena/alerts", at).unwrap();
+        let alerts = ledger.page(&group, 2, &g, &all, "/arena/alerts", at).unwrap();
         assert!(alerts.contains("Attacked by Hazel") && alerts.contains("/c/Briar/arena/fight/1"));
-        assert!(ledger.page(&group, 2, &g, &levels, "/arena/fight/1", at).unwrap().contains("Arena Replay"));
-        assert!(matches!(ledger.page(&group, 3, &camp.game(3, at), &levels, "/arena/fight/1", at), Err("FORBIDDEN")));
+        assert!(ledger.page(&group, 2, &g, &all, "/arena/fight/1", at).unwrap().contains("Arena Replay"));
+        assert!(matches!(ledger.page(&group, 3, &camp.game(3, at), &all, "/arena/fight/1", at), Err("FORBIDDEN")));
         let rich = turns_of(&camp, 2, at);
         camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
         assert_eq!(rich - turns_of(&camp, 2, at), 250);
@@ -821,10 +824,10 @@ mod tests {
         let r = ledger.state.notices[0].report;
         assert_eq!((r.level, r.slots, r.kinds), (12, 0, [0, 0, 0]));
         assert!(r.power > 0 && r.mine > 0 && r.stamina >= 100 && r.mana >= 50);
-        let page = ledger.page(&group, 1, &camp.game(1, at), &[12, 12, 12], "/arena/alerts", at).unwrap();
+        let page = ledger.page(&group, 1, &camp.game(1, at), &camp.all(at), "/arena/alerts", at).unwrap();
         assert!(page.contains("Cedar is sizing you up in the arena!"));
         // The other side sees no report and nobody sees a seed.
-        let ladder = ledger.page(&group, 1, &camp.game(1, at), &[12, 12, 12], "/arena", at).unwrap();
+        let ladder = ledger.page(&group, 1, &camp.game(1, at), &camp.all(at), "/arena", at).unwrap();
         assert!(!ladder.contains("Style: ") && !ladder.contains(&ledger.state.seed.to_string()));
         camp.check(&ledger, at);
         camp.close();

@@ -1,9 +1,14 @@
 //! Private party pages. Character and session scoping happen after rendering.
 use crate::circle::Circle;
 use crate::page::{self, escape_html, gear_form};
-use crate::state::Outcome;
+use crate::post_page::age;
+use crate::state::{Game, Outcome};
+use crate::{api, gear};
 use friends::{ACCEPTED, BLOCKED, PENDING};
 use std::fmt::Write;
+
+// Head to charm, in the order of the original. It leaves out the backpack.
+const PLACES: [u32; 11] = [3, 10, 4, 7, 8, 5, 6, 1, 2, 9, 11];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum List { Friends, Incoming, Outgoing, Blocked }
@@ -12,6 +17,7 @@ struct Contact<'a> {
     player: u32,
     name: &'a str,
     relation: u32,
+    created: u64,
     list: List,
 }
 
@@ -28,7 +34,7 @@ fn contacts<'a>(group: &'a Circle, actor: u32, online: &[bool]) -> Outcome<Vec<C
             _ => return Err("INVALID_STATE"),
         };
         let player = if sent { row.to } else { row.from };
-        entries.push(Contact { player, name: group.name(player)?, relation: row.id, list });
+        entries.push(Contact { player, name: group.name(player)?, relation: row.id, created: row.created, list });
     }
     // Even the order of requests and blocks must not disclose presence.
     entries.sort_by_key(|c| {
@@ -74,6 +80,37 @@ fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
     confirm_block(out, rev, c.player, c.name);
 }
 
+fn links(out: &mut String, c: &Contact<'_>) {
+    let name = escape_html(c.name);
+    let _ = write!(out, r#"<a href="/mail/write/{}" aria-label="Write mail to {}">Write mail</a>
+<a href="/arena/spar/{}" aria-label="Spar with {}">Spar</a>"#, c.player, name, c.player, name);
+}
+
+/// What a friend may know of this character. The names of worn pieces are all
+/// that leaves another member's campaign here.
+pub fn profile(group: &Circle, actor: u32, friend: u32, online: &[bool], g: &Game) -> Outcome<String> {
+    let entries = contacts(group, actor, online)?;
+    let c = entries.iter().find(|c| c.player == friend && c.list == List::Friends).ok_or("NOT_FOUND")?;
+    let mut out = page::start("Friends", "/friends");
+    let _ = write!(out, r#"<div class="friends-page"><div class="row tools"><h1>{}</h1><a href="/friends">Back to Friends</a></div>
+<section class="panel friend-profile"><p>Level {} · <span{}</span></p><h2>Equipment</h2><dl>"#, escape_html(c.name),
+        field::level(g.field.character_xp), if online[friend as usize - 1] { " class=\"online\">Online" } else { ">Offline" });
+    let items = gear::list(g);
+    for place in PLACES {
+        let _ = write!(out, "<div><dt>{}</dt>", page::slot_name(place));
+        let worn = items.iter().find(|item| item.worn && wardrobe::slot(item.kind) == place);
+        if let Some((item, piece)) = worn.and_then(|item| wardrobe::piece(item.kind).map(|piece| (item, piece))) {
+            let _ = write!(out, "<dd>{} {}</dd></div>", page::grade(item.rarity), escape_html(piece.name));
+        } else { out.push_str("<dd>Empty</dd></div>"); }
+    }
+    out.push_str(r#"</dl><div class="friend-row">"#);
+    links(&mut out, c);
+    actions(&mut out, group, c, 0);
+    out.push_str("</div></section></div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
 fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
     entries: &[Contact<'_>], player: u32, counts: (u32, u32)) -> Outcome<()> {
     if player == 0 || !friends::visible(&group.rows, actor, player) {
@@ -104,7 +141,7 @@ fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
 }
 
 pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
-    search: Option<u32>, message: &str) -> Outcome<String> {
+    search: Option<u32>, now: u64, message: &str) -> Outcome<String> {
     group.name(actor)?;
     if levels.len() != group.members.len() || online.len() != group.members.len() {
         return Err("INVALID_STATE");
@@ -158,9 +195,11 @@ maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="
             }
             out.push_str("</h3>");
             if list == List::Friends {
-                let _ = write!(out, r#"<a class="write-mail" href="/mail/write/{}" aria-label="Write mail to {}">Write mail</a>"#,
-                    c.player, escape_html(c.name));
-                let _ = write!(out, r#"<a class="spar" href="/arena/spar/{}" aria-label="Spar with {}">Spar</a>"#, c.player, escape_html(c.name));
+                let _ = write!(out, r#"<a href="/friends/{}" aria-label="Profile of {}">Profile</a>
+"#, c.player, escape_html(c.name));
+                links(&mut out, c);
+            } else if list != List::Blocked {
+                let _ = write!(out, r#"<p><time datetime="{}">{}</time></p>"#, api::iso(c.created), age(now, c.created));
             }
             actions(&mut out, group, c, mine);
             out.push_str("</article>");
@@ -174,7 +213,8 @@ maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="
 
 #[cfg(test)]
 mod tests {
-    use super::{Circle, render, ACCEPTED, BLOCKED, PENDING};
+    use super::{Circle, profile, render, ACCEPTED, BLOCKED, PENDING};
+    use crate::state::{Action, Game};
     use friends::Edge;
 
     const NOW: u64 = 1_700_000_000_000;
@@ -185,7 +225,7 @@ mod tests {
 
     fn view(group: &Circle, actor: u32, search: Option<u32>) -> String {
         let n = group.members.len();
-        render(group, actor, &vec![1; n], &vec![false; n], search, "").unwrap()
+        render(group, actor, &vec![1; n], &vec![false; n], search, NOW, "").unwrap()
     }
 
     fn offers(html: &str, action: &str, rev: u32, target: u32, label: &str) -> bool {
@@ -214,9 +254,9 @@ mod tests {
         assert!(hit.contains("Oak <span>Level 1") && !hit.contains("Fir") && !hit.contains("Offline"));
         assert!(offers(&hit, "send", 0, 3, "Send request"));
         assert!(offers(&hit, "block", 0, 3, "Confirm block"));
-        assert!(render(&group, 0, &[1; 3], &[false; 3], None, "").is_err());
-        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(3), "").is_err());
-        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(4), "").is_err());
+        assert!(render(&group, 0, &[1; 3], &[false; 3], None, NOW, "").is_err());
+        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(3), NOW, "").is_err());
+        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(4), NOW, "").is_err());
     }
 
     #[test]
@@ -256,7 +296,7 @@ mod tests {
             edge(15, 5, 1, PENDING), edge(16, 1, 6, PENDING), edge(17, 7, 8, ACCEPTED),
         ]);
         let levels = [1, 2, 3, 4, 5, 6, 7, 8];
-        let show = |online: &[bool]| render(&group, 1, &levels, online, None, "Done <&>").unwrap();
+        let show = |online: &[bool]| render(&group, 1, &levels, online, None, NOW + 7_200_000, "Done <&>").unwrap();
         let html = show(&[false, false, true, false, true, true, false, true]);
         assert!(html == show(&[true, false, true, true, false, false, true, false]));
         assert!(!html.contains("Birch") && !html.contains("Pine"));
@@ -269,11 +309,43 @@ mod tests {
         assert!(html.contains(r#"href="/mail/write/3" aria-label="Write mail to Yew""#));
         assert_eq!(html.matches("/arena/spar/").count(), 2);
         assert!(html.contains(r#"href="/arena/spar/2" aria-label="Spar with Elm""#));
+        assert_eq!(html.matches(r#"<a href="/friends/"#).count(), 2);
+        assert!(html.contains(r#"<a href="/friends/3" aria-label="Profile of Yew">Profile</a>"#));
+        // Three requests are pending, and only they have an age.
+        assert_eq!(html.matches(">2h ago</time>").count(), 3);
+        assert_eq!(html.matches("<time").count(), 3);
         assert!(html.contains("Beech <span>Level 4") && html.contains("Cedar <span>Level 6"));
         assert!(offers(&html, "block", 25, 3, "Confirm block"));
         assert!(offers(&html, "remove", 25, 12, "Confirm removal"));
         assert_eq!(html.matches(r#"<details class="abandon"><summary"#).count(), 7);
         assert!(html.contains(r#"aria-label="Remove Yew""#) && html.contains(r#"aria-label="Block Yew""#));
+    }
+
+    #[test]
+    fn a_profile_opens_for_friends_and_names_only_worn_pieces() {
+        let mut group = Circle::fixture(&["Ash", "Elm", "Yew", "Oak"], 9, vec![edge(3, 2, 1, ACCEPTED), edge(9, 1, 3, PENDING)]);
+        let start = Game::create(NOW, "Elm").unwrap();
+        let open = |group: &Circle, actor, friend, g: &Game| profile(group, actor, friend, &[true, false, true, true], g);
+        let page = open(&group, 1, 2, &start).unwrap();
+        assert!(page.contains("<h1>Elm</h1>") && page.contains("Level 1 · <span>Offline</span>") && !page.contains("Backpack"));
+        // Everybody starts with one worn shield.
+        let mut from = 0;
+        for place in ["Head", "Neck", "Chest", "Gloves", "Belt", "Legs", "Boots", "Main hand", "Off hand", "Ring", "Charm"] {
+            let piece = if place == "Off hand" { "Common Wayfinder Buckler" } else { "Empty" };
+            from += page[from..].find(&format!("<dt>{}</dt><dd>{}</dd>", place, piece)).unwrap() + 1;
+        }
+        assert_eq!(page.matches("<dt>").count(), 11);
+        assert!(!page.contains(&start.rack.items[0].id.to_string()) && !page.contains("Durability"));
+        assert!(offers(&page, "remove", 9, 3, "Confirm removal") && offers(&page, "block", 9, 2, "Confirm block"));
+        assert!(page.contains(r#"href="/mail/write/2""#) && page.contains(r#"href="/arena/spar/2""#));
+        let bare = start.change(start.version, Action::Remove(102), NOW).unwrap().0;
+        assert_eq!(open(&group, 1, 2, &bare).unwrap().matches("<dd>Empty</dd>").count(), 11);
+        assert!(open(&group, 2, 1, &bare).unwrap().contains("Online"));
+        // Not for oneself, after a request, for a stranger, for nobody or behind a block.
+        for friend in [1, 3, 4, 5, 0] { assert!(matches!(open(&group, 1, friend, &start), Err("NOT_FOUND"))); }
+        assert!(matches!(open(&group, 3, 1, &start), Err("NOT_FOUND")));
+        group.rows[0] = edge(3, 1, 2, BLOCKED);
+        assert!(open(&group, 1, 2, &start).is_err() && open(&group, 2, 1, &start).is_err());
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::api;
 use crate::circle::Circle;
 use crate::page::{self, amount, escape_html, gear_form};
 use crate::pvp_store::{ATTACKER, DEFENDER, Match, Notice, State};
+use crate::rankings::Summary;
 use crate::state::{Game, Outcome, number};
 use crate::world;
 use pvp::{Event, Fight, Kind};
@@ -70,18 +71,18 @@ fn signed(gain: u32, loss: u32) -> String {
 
 /// Everybody from level 10, best rating first. Ties go by the later member,
 /// as in the rankings.
-fn listed(state: &State, levels: &[u32]) -> Vec<(u32, u32)> {
-    let mut rows: Vec<(u32, u32)> = state.members.iter().zip(levels).enumerate()
-        .filter(|(_, (_, level))| **level >= pvp::LEVEL)
+fn listed(state: &State, all: &[Summary]) -> Vec<(u32, u32)> {
+    let mut rows: Vec<(u32, u32)> = state.members.iter().zip(all).enumerate()
+        .filter(|(_, (_, player))| player.level >= pvp::LEVEL)
         .map(|(i, (m, _))| (m.standing.rating, i as u32 + 1)).collect();
     rows.sort_unstable_by(|a, b| b.cmp(a));
     rows
 }
 
 /// The members this one can pick, best first.
-pub fn opponents(state: &State, levels: &[u32], actor: u32, now: u64) -> Outcome<Vec<u32>> {
+pub fn opponents(state: &State, all: &[Summary], actor: u32, now: u64) -> Outcome<Vec<u32>> {
     let own = state.standing(actor)?.rating;
-    let mut rows = listed(state, levels);
+    let mut rows = listed(state, all);
     rows.retain(|&(_, id)| id != actor && !state.waits(actor, id, now));
     let ratings: Vec<u32> = rows.iter().map(|r| r.0).collect();
     let steps = pvp::widening(own, &ratings);
@@ -122,14 +123,22 @@ struct View<'a> {
     state: &'a State,
     actor: u32,
     g: &'a Game,
-    levels: &'a [u32],
+    all: &'a [Summary],
     now: u64,
 }
 
 impl View<'_> {
     fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
 
-    fn level(&self) -> u32 { self.levels.get(self.actor as usize - 1).copied().unwrap_or(1) }
+    fn level(&self) -> u32 { self.all.get(self.actor as usize - 1).map_or(1, |player| player.level) }
+
+    // The active title stands before the rest of the line, as in Rankings.
+    fn title(&self, id: u32) -> String {
+        match self.all.get(id as usize - 1) {
+            Some(player) if !player.title.is_empty() => format!("<bdi>{}</bdi> · ", escape_html(player.title)),
+            _ => String::new(),
+        }
+    }
 
     fn rating(&self, out: &mut String) -> Outcome<()> {
         let level = self.level();
@@ -180,14 +189,14 @@ impl View<'_> {
         if !atlas::town(world::zone(self.g)) {
             out.push_str(r#"<p>You must be in a town to scout or fight. <a href="/map">Open the map</a></p>"#);
         }
-        let rows = opponents(self.state, self.levels, self.actor, self.now)?;
+        let rows = opponents(self.state, self.all, self.actor, self.now)?;
         if rows.is_empty() {
             out.push_str("<p>No opponents in your rating bracket. Keep playing to attract challengers!</p>");
         }
         out.push_str("<ul>");
         for id in rows {
-            let _ = write!(out, r#"<li class="arena-row"><div><h3>{}</h3><p>Rating: {} | Lv.{}</p>"#, self.name(id)?,
-                self.state.standing(id)?.rating, self.levels[id as usize - 1]);
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>{}</h3><p>{}Rating: {} | Lv.{}</p>"#, self.name(id)?,
+                self.title(id), self.state.standing(id)?.rating, self.all[id as usize - 1].level);
             if let Some(n) = self.state.notices.iter().rev().find(|n| n.from == self.actor && n.to == id) { self.report(out, n); }
             out.push_str(r#"</div><div class="arena-actions">"#);
             self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, turns);
@@ -270,9 +279,9 @@ impl View<'_> {
 
     fn rankings(&self, out: &mut String) -> Outcome<()> {
         out.push_str(r#"<section class="panel"><h2>Rankings</h2><ol class="arena-ranks">"#);
-        for (i, (rating, id)) in listed(self.state, self.levels).into_iter().enumerate() {
-            let _ = write!(out, r#"<li class="arena-row"><div><h3>#{} {}{}</h3><p>Level {}</p></div><strong>{}</strong></li>"#,
-                i + 1, self.name(id)?, if id == self.actor { " <small>You</small>" } else { "" }, self.levels[id as usize - 1], rating);
+        for (i, (rating, id)) in listed(self.state, self.all).into_iter().enumerate() {
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>#{} {}{}</h3><p>{}Level {}</p></div><strong>{}</strong></li>"#, i + 1, self.name(id)?,
+                if id == self.actor { " <small>You</small>" } else { "" }, self.title(id), self.all[id as usize - 1].level, rating);
         }
         out.push_str(r#"</ol><a href="/leaderboard">View All Leaderboards →</a></section>"#);
         Ok(())
@@ -310,8 +319,7 @@ impl View<'_> {
     }
 
     fn spar(&self, out: &mut String, friend: u32) -> Outcome<()> {
-        let between = |kind: u32, from: u32, to: u32| self.group.rows.iter().any(|e| e.kind == kind && e.from == from && e.to == to);
-        if !between(friends::ACCEPTED, self.actor, friend) && !between(friends::ACCEPTED, friend, self.actor) { return Err("NOT_FOUND"); }
+        if !self.group.befriended(self.actor, friend) { return Err("NOT_FOUND"); }
         let name = self.name(friend)?;
         let turns = self.g.view(self.now)?.turns;
         if let Some(m) = self.state.spars.iter().find(|m| m.actors == [self.actor, friend]) {
@@ -365,18 +373,18 @@ fn entry(out: &mut String, e: &Event) {
     if e.exhausted { out.push_str(" (Exhausted → Defend)"); }
 }
 
-pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64,
+pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, all: &[Summary], path: &str, now: u64,
     shown: Shown) -> Outcome<String> {
     let owner = group.name(actor)?;
-    if levels.len() != group.members.len() || !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    if all.len() != group.members.len() || !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
     let route = route(path)?;
-    let v = View { group, state, actor, g, levels, now };
+    let v = View { group, state, actor, g, all, now };
     let mut out = page::start("Arena", "/arena");
     out.push_str(r#"<div class="boss-page arena-page"><div class="row tools">"#);
     v.tabs(&mut out, route);
     out.push_str(r#"<a href="/">Back to game</a></div>"#);
     if let Route::Spar(friend) = route { v.spar(&mut out, friend)?; } else {
-        out.push_str("<h1>Arena</h1>");
+        out.push_str(r#"<div class="scene landscape hunt" style="--place:url(/arena.webp)"><h1>Arena</h1></div>"#);
         match shown {
             Shown::Result => if let Some(m) = state.matches.last() { v.result(&mut out, m)?; },
             Shown::Report(target) => {
@@ -407,8 +415,18 @@ mod tests {
 
     fn group() -> Circle { Circle::fixture(&["Hazel", "Briar", "Cedar"], 0, Vec::new()) }
 
+    // What the group knows of members with these levels.
+    fn people(levels: &[u32]) -> Vec<Summary> {
+        let unknown = Game::create(group().created, "Hazel").unwrap();
+        levels.iter().map(|&level| {
+            let mut player = Summary::from_game(&unknown);
+            player.level = level;
+            player
+        }).collect()
+    }
+
     fn show(g: &Game, state: &State, levels: &[u32], path: &str, at: u64) -> Outcome<String> {
-        render(&group(), state, 1, g, levels, path, at, Shown::Nothing)
+        render(&group(), state, 1, g, &people(levels), path, at, Shown::Nothing)
     }
 
     #[test]
@@ -465,10 +483,18 @@ mod tests {
         struck.strike(1, 2, at);
         let hidden = show(&g, &struck, &[12, 12, 12], "/arena", at).unwrap();
         assert!(!hidden.contains("<h3>Briar</h3>") && hidden.contains("<h3>Cedar</h3>"));
-        assert_eq!(opponents(&struck, &[12, 12, 12], 1, at + 6 * 3_600_000 - 1).unwrap(), vec![3]);
-        assert_eq!(opponents(&struck, &[12, 12, 12], 1, at + 6 * 3_600_000).unwrap(), vec![3, 2]);
+        let mut all = people(&[12, 12, 12]);
+        assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000 - 1).unwrap(), vec![3]);
+        assert_eq!(opponents(&struck, &all, 1, at + 6 * 3_600_000).unwrap(), vec![3, 2]);
+        // Only a member with an active title shows one.
+        all[1].title = "Hero \"<&>";
+        for (path, line) in [("/arena", "Rating: 1000 | Lv.12"), ("/arena/rankings", "Level 12")] {
+            let page = render(&group, &state, 1, &g, &all, path, at, Shown::Nothing).unwrap();
+            let named = format!("<p><bdi>{}</bdi> · {}</p>", escape_html(all[1].title), line);
+            assert!(page.contains(&named) && page.contains(&format!("<p>{}</p>", line)) && page.matches("<bdi>").count() == 1);
+        }
         // Nobody else can stand in for the member, and strangers have no spar.
-        assert!(render(&group, &state, 2, &g, &[12, 12, 12], "/arena", at, Shown::Nothing).is_err());
+        assert!(render(&group, &state, 2, &g, &all, "/arena", at, Shown::Nothing).is_err());
         for path in ["/arena/spar/2", "/arena/fight/1", "/arena/history/2"] {
             assert!(matches!(show(&g, &state, &[12, 12, 12], path, at), Err("NOT_FOUND")));
         }

@@ -26,7 +26,8 @@ pub fn age(now: u64, at: u64) -> String {
     if minutes == 0 { "Just now".to_string() }
     else if minutes < 60 { format!("{}m ago", minutes) }
     else if minutes < 1440 { format!("{}h ago", minutes / 60) }
-    else { format!("{}d ago", minutes / 1440) }
+    else if minutes < 10_080 { format!("{}d ago", minutes / 1440) }
+    else { format!("{}w ago", minutes / 10_080) }
 }
 
 fn timestamp(at: u64) -> String {
@@ -228,6 +229,16 @@ mod tests {
 
     fn send(post: &mut BoxState, subject: &str, body: &str) {
         post.send(3, 1, 2, true, false, PRICE, NOW, subject.to_string(), body.to_string()).unwrap();
+    }
+
+    #[test]
+    fn ages_change_their_unit_where_the_original_does() {
+        for (seconds, words) in [(0, "Just now"), (59, "Just now"), (60, "1m ago"), (3_599, "59m ago"), (3_600, "1h ago"),
+            (86_399, "23h ago"), (86_400, "1d ago"), (604_799, "6d ago"), (604_800, "1w ago"), (2_592_000, "4w ago")] {
+            assert_eq!(age(NOW + seconds * 1000 + 999, NOW), words);
+        }
+        // A clock that was set back makes nothing older.
+        assert_eq!(age(NOW, NOW + 1), "Just now");
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 The Arena opens to every member of a private party at character level 10. Your opponent can be offline. A solo game has no Arena.
 
-1. Go to a town and open **Arena**. The ladder lists the members near your rating, best first. Everybody starts at 1000.
+1. Go to a town and open **Arena**. The ladder lists the members near your rating with their titles, best first. Everybody starts at 1000.
 2. **Scout** costs 100 turns. It shows the opponent's style, armor, total power beside yours, the size of the saved rotation, stamina and mana. The other player learns that you looked. Your last report stays on the ladder with its date.
 3. **Fight** costs 500 turns. You bring your current health, stamina and mana. The defender is always at full strength and uses the equipment and rotation of that moment. After 100 rounds the fight is a draw.
 4. The result shows the replay and your new rating. The defender finds an alert beside **Arena** and the same replay in **History**, also after a restart.
@@ -32,7 +32,7 @@ The game refuses an attack before it costs anything: outside a town, below level
 
 ## Backups
 
-The first scouting or fight creates `arena.save` in the party directory. Back up the whole stopped directory, including that file, `realm.save`, `mail.save` and every member file. They belong together, and the game refuses to start if one of them was put back alone. If the game stopped during a fight, start the same version once more before you update. It finishes that fight and charges it once. Older versions can't open a party that has used the Arena.
+The first scouting or fight creates `arena.save` in the party directory. Back up the whole stopped directory. Its files belong together. The game refuses to start if `arena.save` or the save of a fighter was put back alone. If the game stopped during a fight, start the same version once more before you update. It finishes that fight and charges it once. Older versions can't open a party that has used the Arena.
 
 ## Reproduce the study
 

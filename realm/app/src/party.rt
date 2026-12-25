@@ -124,8 +124,6 @@ impl Party {
         Ok(party)
     }
 
-    fn levels(&self) -> Vec<u32> { self.standings.iter().map(|player| player.level).collect() }
-
     fn refresh(&mut self, changes: &[Change]) {
         for c in changes { self.standings[c.actor as usize - 1] = Summary::from_game(&c.game); }
     }
@@ -233,8 +231,23 @@ impl Party {
                 self.group.change(save, actor, rev, op, target, time)?;
                 notice = receipt;
             }
+        } else if let Some(friend) = path.strip_prefix("/friends/") {
+            return self.profile(save, actor, friend, time, now);
         } else if path != "/friends" { return Err("NOT_FOUND"); }
-        let html = friend_page::render(&self.group, actor, &self.levels(), &self.desk.sessions.online(now), result, notice)?;
+        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
+        let html = friend_page::render(&self.group, actor, &levels, &self.desk.sessions.online(now), result, time, notice)?;
+        Ok(characters::scoped(html, Some(self.group.name(actor)?)))
+    }
+
+    // Whoever is no friend gets the same refusal, before any file is read.
+    fn profile(&self, save: &Store, actor: u32, friend: &str, time: u64, now: u64) -> Outcome<String> {
+        let friend = state::number(friend).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        if !self.group.befriended(actor, friend) { return Err("NOT_FOUND"); }
+        let expected = &self.admitted[friend as usize - 1];
+        let raw = save.read_character(&member_key(friend)).map_err(|_| "SAVE_CONFLICT")?;
+        if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
+        let g = state::Game::decode(expected, time)?;
+        let html = friend_page::profile(&self.group, actor, friend, &self.desk.sessions.online(now), &g)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
@@ -251,7 +264,7 @@ impl Party {
             }
             return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
         }
-        if path == "/friends" || path.starts_with("/play/friend-") {
+        if path == "/friends" || path.starts_with("/friends/") || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
         }
         let name = self.group.name(actor)?;
@@ -272,11 +285,10 @@ impl Party {
         if bout || path == "/arena" || path.starts_with("/arena/") {
             if fields.is_some() != bout { return Err("NOT_FOUND"); }
             self.arena.intact(save)?;
-            let levels = self.levels();
-            let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &levels, path, time); };
+            let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &self.standings, path, time); };
             let mut open = pvp_ledger::Files { store:save, group:&self.group, mailbox:&mut self.mailbox, bosses:self.bosses.stable(),
                 events:self.calendar.stable(), members:&mut self.admitted };
-            let (html, changes) = self.arena.submit(&mut open, actor, &g, &levels, path, form, time)?;
+            let (html, changes) = self.arena.submit(&mut open, actor, &g, &self.standings, path, form, time)?;
             self.refresh(&changes);
             return Ok(html);
         }
@@ -562,6 +574,30 @@ mod tests {
         // The finder's report shows that there were events.
         std::fs::remove_file(format!("{}/events.save", camp.dir)).unwrap();
         assert!(matches!(Party::new(&camp.store, &camp.dir, &[], at + 5 * HOUR + 1), Err("SAVE_CONFLICT")));
+        camp.close();
+    }
+
+    #[test]
+    fn a_profile_shows_what_the_friends_own_file_holds() {
+        let (alone, members, at) = hunters();
+        let friends = Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:alone.created, accepted:alone.created };
+        let group = Circle::fixture(&["Hazel", "Briar", "Cedar"], 2, vec![friends]);
+        let camp = Camp::new("profile", &group, &members);
+        let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+        let open = |p: &mut Party, actor: u32, path: &str| p.member(&camp.store, actor, path, None, at, 0);
+        let line = "<dt>Off hand</dt><dd>Common Wayfinder Buckler</dd>";
+        let html = open(&mut p, 1, "/friends/2").unwrap();
+        assert!(html.contains(line) && html.contains("<h1>Briar</h1>") && html.contains(r#"href="/c/Hazel/friends""#));
+        send(&mut p, &camp, 2, "/play/unequip", "&slot=102", at).unwrap();
+        assert!(!open(&mut p, 1, "/friends/2").unwrap().contains(line));
+        // Only the exact number of a friend opens one.
+        for path in ["/friends/1", "/friends/3", "/friends/4", "/friends/0", "/friends/02", "/friends/", "/friends/2/", "/friends/4294967298"] {
+            assert!(matches!(open(&mut p, 1, path), Err("NOT_FOUND")), "{}", path);
+        }
+        assert!(matches!(open(&mut p, 3, "/friends/2"), Err("NOT_FOUND")));
+        // A file that something else has replaced is not shown.
+        assert_eq!(camp.store.commit_character(&member_key(2), Some(&p.admitted[1]), &members[1]), Ok(true));
+        assert!(matches!(open(&mut p, 1, "/friends/2"), Err("SAVE_CONFLICT")));
         camp.close();
     }
 

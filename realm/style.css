@@ -782,7 +782,11 @@ footer span {color:var(--accent); margin:0 7px}
 }
 
 /* Private mail */
-.friends-page .write-mail,.friends-page .spar {padding:10px 0; font-weight:600}
+.friends-page .friend-row>a {padding:10px 0; font-weight:600}
+.friend-profile dl {margin:0 0 14px}
+.friend-profile dl div {display:flex; justify-content:space-between; gap:4px 16px; padding:8px 0; border-top:1px solid var(--edge)}
+.friend-profile dt {color:var(--muted)}
+.friend-profile dd {margin:0; text-align:right}
 .mail-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .mail-page .tools span,.mail-page .mail-row p {font-size:.94rem; color:var(--muted)}
 .mail-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem; margin-bottom:12px}
