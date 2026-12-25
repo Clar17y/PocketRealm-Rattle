@@ -22,6 +22,13 @@ pattern="[0-9a-f]{64}" autocomplete="one-time-code" aria-describedby="invite-hel
     out
 }
 
+/// The printed address. A browser sends the cookie of a member only below the
+/// address of the world, so a member who comes back here needs the way there.
+pub fn front(world: &str) -> String {
+    login("").replace("<form ", &format!(r#"<p>Already playing in this browser? <a href="/w/{}/">Open your game</a>.</p>
+<form "#, world))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum List { Friends, Incoming, Outgoing, Blocked }
 
@@ -141,7 +148,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <p id="search-help">Enter part of a name to see the first match. Capitalization doesn’t matter.</p>
 <form method="post" action="/play/friend-search">
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
-maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="search-help"></label>
+maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
     if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");
@@ -220,6 +227,8 @@ mod tests {
         for absent in ["<nav", "/characters", "/play/", "role=\"alert\"", "value="] {
             assert!(!html.contains(absent));
         }
+        let front = super::front("0123456789abcdef");
+        assert_eq!(front.replace("<p>Already playing in this browser? <a href=\"/w/0123456789abcdef/\">Open your game</a>.</p>\n", ""), html);
         assert!(login("<expired> & retry").contains(r#"role="alert">&lt;expired&gt; &amp; retry</p>"#));
     }
 

@@ -240,7 +240,7 @@ impl Server {
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,
             "MAX_RARITY" | "MIN_RARITY_REQUIRED" | "FORGE_INVALID_SACRIFICE" |
             "INVALID_STACK" | "FORGE_LEVEL_TOO_LOW" | "BACKPACK_FULL" => 400,
-            "INVALID_NAME" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
+            "INVALID_NAME" | "INVALID_SEARCH" | "WRONG_CHARACTER" | "TUTORIAL_COMPLETE" | "INVALID_STEP" |
             "INVALID_STYLE" | "ALREADY_CLAIMED" | "INVALID_POINTS" | "INVALID_ATTRIBUTE" | "INSUFFICIENT_ATTRIBUTE_POINTS" |
             "INVENTORY_FULL" | "OVER_ENCUMBERED" | "ALREADY_STASHED" | "NOT_STASHED" | "ITEM_IN_STASH" |
             "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
@@ -314,7 +314,7 @@ impl Server {
             Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
             Err(code) => {
                 let status = Self::status(code);
-                let body = characters::scoped(page::error(if status == 500 { "SAVE_FAILURE" } else { code }), name);
+                let body = characters::scoped(page::error(if status == 500 { "SAVE_FAILURE" } else { code }, path), name);
                 let _ = reply(stream, status, HTML, body.as_bytes());
                 // A failed directory sync can leave a new visible revision.
                 // Stop here and reload from disk on restart.

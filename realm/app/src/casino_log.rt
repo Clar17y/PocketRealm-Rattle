@@ -244,12 +244,28 @@ pub fn paid(g: &Game, now: u64) -> Option<Game> {
     Some(next)
 }
 
+/// The paid character and its save file, for a payment without an action of the
+/// player. A full file first gives up what time has emptied. If the payment
+/// still does not fit, it waits.
+pub fn settled(g: &Game, now: u64) -> Option<(Game, Vec<u8>)> {
+    let mut next = paid(g, now)?;
+    let mut bytes = next.encode();
+    if bytes.len() > localsave::MAX_PAYLOAD_LEN {
+        crate::world::clear(&mut next, now);
+        bytes = next.encode();
+    }
+    if bytes.len() > localsave::MAX_PAYLOAD_LEN { None } else { Some((next, bytes)) }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::boss_log::tests::{crowd, hunter};
     use crate::casino_page;
     use crate::casino_store::Hall;
+    use crate::playbook::Edit;
     use crate::state::Action;
+    use rotations::Slot;
 
     const NOW: u64 = 1_700_000_000_000;
 
@@ -362,6 +378,42 @@ pub mod tests {
             casino_page::render(&g, &Hall::alone(&g), NOW + 60_000, None).unwrap()
         });
         assert!(a != b);
+    }
+
+    // The file has room for the open round, but not for its longer lines in the history.
+    #[test]
+    fn a_payment_makes_room_in_a_full_save_or_waits() {
+        let (scout, found) = hunter("Hazel", NOW);
+        let text = Slot { normal:2, condition:3, resource:0, threshold:0, effect:"x".to_string(), then:1 };
+        for (wait, fits) in [(100 * 3_600_000, true), (0, false)] {
+            // Supplied sites, the exploration that found them and the way back to town.
+            let mut g = act(&crowd(&scout, 3, 0, found, found), Action::Explore(100, 1), found);
+            let mut at = found;
+            while !cargo::in_town(&g) {
+                at += 60_000;
+                let action = if g.hero.recovery != 0 { Action::Rest(3, 0) } else { Action::Travel(crate::world::position(&g).zone - 1) };
+                g = act(&g, action, at);
+            }
+            g = act(&g, Action::Template(Edit::New("Long".to_string(), text.clone())), at);
+            g = act(&g, Action::Exchange(500), at);
+            at += wait;
+            for _ in 0..BETS { g = act(&g, alone(&g, (37, 10), 7), at); }
+            at += 60_000;
+            // Without a wait, only sites with opponents are left.
+            if !fits { crate::world::clear(&mut g, at); }
+            let room = localsave::MAX_PAYLOAD_LEN - g.encode().len();
+            g.templates.items[0].slots[0].effect.push_str(&"x".repeat(room / 2));
+            let raw = g.encode();
+            assert_eq!(Game::decode(&raw, at).unwrap().encode(), raw);
+            let due = paid(&g, at).unwrap();
+            assert!(raw.len() <= localsave::MAX_PAYLOAD_LEN && due.encode().len() > localsave::MAX_PAYLOAD_LEN);
+            assert!(casino_page::render(&g, &Hall::alone(&g), at, None).unwrap().contains("your save file is full"));
+            let Some((next, bytes)) = settled(&g, at) else { assert!(!fits); continue };
+            assert!(fits && next.world.as_ref().unwrap().sites.is_empty());
+            assert_eq!((next.version, next.field.gold, next.casino.bets.len(), next.casino.past.len()), (g.version, due.field.gold, 0, BETS));
+            assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
+            assert!(settled(&next, at).is_none());
+        }
     }
 
     #[test]

@@ -208,6 +208,94 @@ pub mod tests {
         panic!("stuck in zone {} with exits {} after {} turns", here.zone, here.known, world::progress(&g, 1));
     }
 
+    fn spot(w: &mut world::World, time: u64) {
+        w.spots.push(world::Spot { id:w.next_id, resource:3, at:time, node:field::Node { remaining:20, decayed:0 } });
+        w.next_id += 1;
+    }
+
+    // Supplied discoveries in Deep Forest: `old` sites and one spot from `at`, `fresh` sites and one spot from `later`.
+    pub fn crowd(g: &Game, old: u32, fresh: u32, at: u64, later: u64) -> Game {
+        let mut g = g.clone();
+        let w = g.world.as_mut().unwrap();
+        spot(w, at);
+        for i in 0..old + fresh {
+            let site = places::discover(2, 1, i).unwrap();
+            w.sites.push(world::Found { id:w.next_id, zone:2, at:if i < old { at } else { later },
+                family:site.family, size:site.size, slots:site.slots, status:sitegate::fresh() });
+            w.next_id += 1;
+        }
+        spot(w, later);
+        g
+    }
+
+    // The sites in Forest Edge were found on the way.
+    #[test]
+    fn a_full_save_gives_up_only_what_time_has_emptied() {
+        let (g, at) = hunter("Hazel", NOW);
+        let later = at + 100 * 3_600_000;
+        let found = |old: u32, fresh: u32| crowd(&g, old, fresh, at, later);
+        // Empty spots in Forest Edge and elsewhere, and whether the new one is still there.
+        let spots = |g: &Game| {
+            let near = &g.journey.as_ref().unwrap().nodes;
+            let far = &g.world.as_ref().unwrap().spots;
+            (near.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
+                far.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
+                far.iter().any(|s| s.at == later && s.node.remaining == 20))
+        };
+        let count = |g: &Game| {
+            let old = g.world.as_ref().unwrap().sites.iter().filter(|s| s.at == at).count();
+            (old, g.world.as_ref().unwrap().sites.len() - old, g.journey.as_ref().unwrap().sites.len())
+        };
+        let near = count(&g).2;
+        assert!(near > 0);
+        // With room to spare, an empty site stays until somebody gives it up.
+        let small = act(&found(100, 0), Action::Explore(100, 1), later);
+        assert_eq!((count(&small).0, count(&small).2), (100, near));
+        assert!(spots(&small).0 > 0 && spots(&small).1 == 1 && spots(&small).2);
+        let full = found(1000, 300);
+        assert!(full.encode().len() > localsave::MAX_PAYLOAD_LEN);
+        let next = act(&full, Action::Explore(100, 1), later);
+        let (old, fresh, here) = count(&next);
+        assert!(old == 0 && fresh >= 300 && here == 0, "{old} {fresh} {here}");
+        assert_eq!(spots(&next), (0, 0, true));
+        // Opponents who are still there are never lost. The save is refused.
+        let (next, _) = found(0, 1300).change(g.version, Action::Explore(100, 1), later).unwrap();
+        assert!(next.encode().len() > localsave::MAX_PAYLOAD_LEN && count(&next).1 >= 1300);
+    }
+
+    // One room was won, the other opponents have left since, and the last room log still names the site.
+    #[test]
+    fn a_full_save_gives_up_half_cleared_sites() {
+        let (g, at) = hunter("Hazel", NOW);
+        let later = at + 100 * 3_600_000;
+        // These steps are too long to be saved, so nothing decodes them.
+        let step = |g: &Game, action: Action| g.change(g.version, action, at).unwrap().0;
+        // The supplied sites are dated no later than this exploration of Deep Forest.
+        let there = step(&crowd(&g, 1300, 0, at, at), Action::Explore(100, 1));
+        let here = step(&there, Action::Travel(1));
+        assert!(here.encode().len() > localsave::MAX_PAYLOAD_LEN);
+        let far = there.world.as_ref().unwrap().sites.iter().find_map(|s| {
+            let (next, _) = there.change(there.version, Action::WorldRoom(s.id), at).ok()?;
+            let half = next.world.as_ref()?.sites.iter().any(|x| x.id == s.id && x.status.killed != 0);
+            if half && next.hero.recovery == 0 { Some((next, s.id)) } else { None }
+        }).unwrap();
+        let near = here.journey.as_ref().unwrap().sites.iter().find_map(|s| {
+            let (next, _) = here.change(here.version, Action::Room(s.id), at).ok()?;
+            let half = next.journey.as_ref()?.sites.iter().any(|x| x.id == s.id && x.status.killed != 0);
+            if half && next.hero.recovery == 0 { Some((next, s.id)) } else { None }
+        }).unwrap();
+        for (g, abroad, id) in [(far.0, true, far.1), (near.0, false, near.1)] {
+            let next = act(&g, Action::Explore(100, 1), later);
+            let (listed, named) = if abroad {
+                (next.world.as_ref().unwrap().sites.iter().any(|s| s.id == id), next.ruins.as_ref().unwrap().last.id)
+            } else {
+                (next.journey.as_ref().unwrap().sites.iter().any(|s| s.id == id),
+                    next.room.as_ref().unwrap().last.as_ref().unwrap().id)
+            };
+            assert!(!listed && named == id && next.encode().len() < localsave::MAX_PAYLOAD_LEN, "{abroad} {listed} {named} {id}");
+        }
+    }
+
     fn boss(g: &Game, mark: u32, effect: Effect, at: u64) -> (Game, Note) {
         let next = act(g, Action::Boss(mark, effect.clone()), at);
         match g.change(g.version, Action::Boss(mark, effect), at) {
