@@ -15,9 +15,9 @@ States are upcoming, active, ended and archived. Check in the order given and re
 - **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
 - **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
 - **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
-- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. From this moment the seasonal rankings are final.
+- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
 - **Evaluate rewards.** `SEASON_NOT_ENDED` unless ended. May be repeated.
-- **Merge.** `SEASON_NOT_ENDED` unless ended. Archives the season only when every seasonal character has been merged.
+- **Merge.** `SEASON_NOT_ENDED` unless ended. The original answers this one refusal with an error that has no code. Archives the season only when every seasonal character has been merged.
 
 ## Joining, switching and the freeze
 
@@ -52,18 +52,21 @@ Tiers need 1 ≤ first ≤ last. The original has no screen or route that create
 
 Merge handles one seasonal character after another, in roster order. For each one it stores an archive and changes the permanent character:
 
-- Gold is added.
+- Gold is added. A sum above 2,147,483,647 does not fit the original's column and fails the merge of this member.
 - Experience of each skill is added when above zero and the level follows from the new total.
 - Character experience is added when above zero. The level follows from the new total. Each level gained gives one attribute point. A level never falls.
+- No character of this game holds more than 1,000,000,000 experience in one skill or as a character. A larger sum fails the merge of this member. The original has no such bound. Play cannot come near it in either game.
 - Achievements the permanent character lacks are added with their date and claim state. For one both have, an earlier seasonal date replaces the date, and only then a claimed seasonal reward also marks it claimed.
 - Crowns move to the permanent character and keep the realm they were won in.
-- Bestiary kills are added per enemy and prefix. The earlier first meeting wins.
-- Recipes and discovered zones the permanent character lacks are added.
-- Items of the permanent realm go to storage. Items made in the season are removed. In the original only the starter off-hand is of the permanent realm, so it alone crosses.
+- Bestiary kills are added per enemy and prefix, up to the same column limit as gold. The original also keeps the earlier date of a first meeting. This game stores none.
+- Recipes the permanent character lacks are added.
+- The starter off-hand, if the seasonal character still has it, goes to storage. Everything else found or made in the season is removed. In the original the off-hand is the one item of the permanent realm that every seasonal character has.
+- Discovered zones do not cross. The original has code for it that never applies, because a seasonal character only meets the season's copies of the zones.
+- Nothing else crosses: quests, tokens, talents, attributes, active effects, fight templates, statistics and casino history end with the season.
 
 The archive keeps name, level, experience, attributes, skills, six statistics, fight templates, final board positions and the merge log. The member's active character becomes the permanent one. The seasonal character is gone afterwards.
 
-A member without a permanent character, or whose merged character would not fit its file, is reported as an error. The others are still merged. The season stays ended until a later run merges everyone. Then seasonal guilds are removed and the season is archived.
+A member without a permanent character, whose sum exceeds a limit, or whose merged character would not fit its file, is reported as an error and keeps both characters unchanged. The others are still merged. The season stays ended until a later run merges everyone. Then seasonal guilds are removed and the season is archived.
 
 ## Interruptions
 
@@ -86,6 +89,12 @@ No dates that start or end a season by themselves, no constant overrides or feat
 5. A tie can be cut: six equal best gains give five gold crowns and the sixth member nothing. Kept.
 6. Character Level and Total XP crown the same gains. Kept.
 7. Seasonal boards are refreshed only while the season is active, so the original's final boards can be up to 15 minutes old. Adapted: final at the moment of ending.
+8. The merge of a season that has not ended fails with an error without a code, so its route answers 500. Adapted: `SEASON_NOT_ENDED`, as for the evaluation.
+9. Gold and kills are 32-bit columns, experience is not. The merge adds experience in binary64 numbers, which round above 2^53. Only the administrator route that grants experience without a maximum can reach such a number. Adapted: refused above 1,000,000,000.
+10. A season copies every recipe and every enemy. Drops and scrolls choose from both copies of a recipe in either realm, but only the original copy crosses, so about half of the recipes learned in a season are lost by chance. An advanced item from a chest is chosen the same way, and one of the original copy goes to storage. This game has one copy of each: all recipes cross and no found item does.
+11. For the same reason the original's bestiary shows a merged enemy twice, once per copy. Here the kills are one number.
+12. Zone discoveries never cross, see above. Kept.
+13. Friends, blocks and letters belong to the account in the original, not to a character.
 
 ## Evidence
 
