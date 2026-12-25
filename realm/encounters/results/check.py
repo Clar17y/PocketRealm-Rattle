@@ -63,6 +63,7 @@ def verify_build(build, verify_sources=False):
     recorded.verify_build(build, verify_sources, SOURCE_COUNT, SOURCES, PROBES, GAMES, separate=True)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "world boss contract")
+        exact(build["verification"]["binary_sha256"], build["binary_sha256"], "program of the full verification")
 
 
 # Fingerprints of whole results, independent of the capture hashes in the build record.

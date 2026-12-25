@@ -28,7 +28,7 @@ Keep the game running for rounds to start on time. If it was stopped when a roun
 
 A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one.
 
-Rounds and sign-ups also stop while the computer's clock is behind the time of the last saved change, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
+Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
 
 ## Backups
 
