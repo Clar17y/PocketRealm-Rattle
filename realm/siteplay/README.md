@@ -26,7 +26,7 @@ Clear a room to earn experience and move on to the next one. The last room opens
 
 | End | Automatic | By hand |
 | --- | --- | --- |
-| You lose | Defeated enemies stay down | Every enemy is back |
+| You lose | Defeated enemies stay down | The enemies you beat in this fight are back |
 | You and the last enemy fall together | Victory with no health left | Reward and knockout |
 | Nobody wins | Defeat after 100 rounds | Defeat after 1,000 rounds |
 

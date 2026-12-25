@@ -164,7 +164,7 @@ def by_hand(binary, assets):
         report = fight(player, target=2)
         result = re.search(r"<h1>([^<]*)</h1>", report)[1]
         results[result] = results.get(result, 0) + 1
-        check("no reward", "No XP this attempt. Every enemy of the room is back" in report, True)
+        check("no reward", "No XP this attempt. Everyone you fought here is back" in report, True)
         with player.serve():
             sites = player.get("/sites").html
             check("escaped or sent home", 'id="site-4"' in sites, result.startswith("Defeated"))

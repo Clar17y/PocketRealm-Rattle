@@ -207,7 +207,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
 <p>{} · {} round{} · Spent {} turns</p>"#, atlas::name(room.zone), result, room.id, room.room, room.total,
         if room.by_hand { "Fought by hand" } else { "Automatic battle" }, f.rounds, plural(f.rounds), if end.short { 0 } else { price });
     if end.short {
-        let _ = write!(out, r#"<p class="notice">The fight was over, but you no longer had the {} turns for this room. It is lost without a cost or a reward, and every enemy is back.</p>"#, price);
+        let _ = write!(out, r#"<p class="notice">The fight was over, but you no longer had the {} turns for this room. It is lost without a cost or a reward, and the enemies you beat in it are back.</p>"#, price);
     } else if f.outcome != 2 {
         hunt_rewards(out, &end.paid, end.paid.iter().map(|&n| progression::compute_character(n)).sum());
         if end.fresh == 0 { out.push_str("<br>The enemies had already left the site, so there is no reward."); }
@@ -232,7 +232,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         } else { let _ = write!(out, "<p><b>You escaped with {} HP.</b></p>", l.hp); }
         let _ = write!(out, "<p>Lost {} gold · {} gold remaining.</p>", amount(l.lost as u64), amount(l.remaining as u64));
         if f.outcome == 2 {
-            out.push_str(if room.by_hand { "<p>No XP this attempt. Every enemy of the room is back at full HP. Retrying charges the turn cost again.</p>" }
+            out.push_str(if room.by_hand { "<p>No XP this attempt. Everyone you fought here is back at full HP. Retrying charges the turn cost again.</p>" }
                 else { "<p>No XP this attempt. Defeated foes stay down. Survivors return at full HP. Retrying charges the turn cost again.</p>" });
         }
     }

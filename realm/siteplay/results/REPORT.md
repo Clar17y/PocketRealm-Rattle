@@ -52,7 +52,7 @@ In the middle of a second room the campaign damages the save. It cuts the new re
 ## Surprises in the original, kept
 
 - A potion that cannot help is replaced by the step's other action. The round then pays twice and regenerates twice. If the replacement is Defend, it does not protect.
-- Losing an automatic room keeps the enemies already beaten. Losing by hand brings all of them back.
+- Losing an automatic room keeps the enemies already beaten. Losing by hand brings back the ones beaten in that fight.
 - The last enemy and the player can fall in the same round. By hand that pays the reward and also counts as a knockout. An automatic room is a plain victory.
 - A shortage of turns is noticed only when a fight by hand ends.
 - Resolving automatically or abandoning in the middle of a losing fight is a free way out.

@@ -419,7 +419,6 @@ mod tests {
         assert!(won > 0);
     }
 
-    // Whoever removes a site, the save stays readable and the player is free.
     // One number of the last report at a time, against the rest of the save.
     fn contradict(g: &Game, at: u64) {
         for k in 0..10 {
@@ -443,6 +442,7 @@ mod tests {
         }
     }
 
+    // Whoever removes a site, the save stays readable and the player is free.
     fn vanish(g: &Game, forest: bool, id: u32, at: u64) {
         let mut g = g.clone();
         remove(&mut g, forest, id);
@@ -503,7 +503,7 @@ mod tests {
             g.hero.hp_at = at;
             g
         };
-        let mut opened = [0; 5];
+        let (mut opened, mut thinned) = ([0; 5], 0);
         for (n, id) in ids.into_iter().enumerate() {
             // Two enemies leave every eight hours, so that the others can be beaten.
             let mut at = start + 28_800_000;
@@ -536,6 +536,12 @@ mod tests {
                     break;
                 }
                 assert_eq!(now != before, r.end.fresh != 0);
+                if by_hand && !won {
+                    // Only this fight is undone. Whoever fell in an earlier automatic one stays down.
+                    assert_eq!((now, r.end.fresh), (before, 0));
+                    thinned += before.is_some_and(|s| s.killed != 0) as u32;
+                    assert!(render(&g, "/room-log", at, None).unwrap().contains("Everyone you fought here is back"));
+                }
                 if let Some(s) = g.sites.as_ref().unwrap().sites.iter().find(|s| s.id == id) {
                     assert_eq!((Some(s.before), Some(s.now), s.by_hand), (older, now, hands));
                 }
@@ -544,7 +550,7 @@ mod tests {
                 at += 28_800_000;
             }
         }
-        assert!(opened[0] > 0 && opened[1] > 0, "{opened:?}");
+        assert!(opened[0] > 0 && opened[1] > 0 && thinned > 0, "{opened:?} {thinned}");
     }
 
     #[test]
