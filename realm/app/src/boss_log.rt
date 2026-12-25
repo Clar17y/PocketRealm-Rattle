@@ -209,8 +209,8 @@ pub mod tests {
         panic!("stuck in zone {} with exits {} after {} turns", here.zone, here.known, world::progress(&g, 1));
     }
 
-    fn spot(w: &mut world::World, time: u64) {
-        w.spots.push(world::Spot { id:w.next_id, resource:3, at:time, node:field::Node { remaining:20, decayed:0 } });
+    fn spot(w: &mut world::World, resource: u32, units: u32, time: u64) {
+        w.spots.push(world::Spot { id:w.next_id, resource, at:time, node:field::Node { remaining:units, decayed:0 } });
         w.next_id += 1;
     }
 
@@ -218,14 +218,14 @@ pub mod tests {
     pub fn crowd(g: &Game, old: u32, fresh: u32, at: u64, later: u64) -> Game {
         let mut g = g.clone();
         let w = g.world.as_mut().unwrap();
-        spot(w, at);
+        spot(w, 3, 20, at);
         for i in 0..old + fresh {
             let site = places::discover(2, 1, i).unwrap();
             w.sites.push(world::Found { id:w.next_id, zone:2, at:if i < old { at } else { later },
                 family:site.family, size:site.size, slots:site.slots, status:sitegate::fresh() });
             w.next_id += 1;
         }
-        spot(w, later);
+        spot(w, 3, 20, later);
         g
     }
 
@@ -240,7 +240,7 @@ pub mod tests {
             let near = &g.journey.as_ref().unwrap().nodes;
             let far = &g.world.as_ref().unwrap().spots;
             (near.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
-                far.iter().filter(|s| field::available_one(s.node, s.at, later) == Ok(0)).count(),
+                far.iter().filter(|s| harvest::available(s.resource, s.node, s.at, later) == Ok(0)).count(),
                 far.iter().any(|s| s.at == later && s.node.remaining == 20))
         };
         let count = |g: &Game| {
@@ -262,6 +262,41 @@ pub mod tests {
         // Opponents who are still there are never lost. The save is refused.
         let (next, _) = found(0, 1300).change(g.version, Action::Explore(100, 1), later).unwrap();
         assert!(next.encode().len() > localsave::MAX_PAYLOAD_LEN && count(&next).1 >= 1300);
+    }
+
+    // Spots outside Forest Edge hold up to 200 units and lose 65 in 100 hours.
+    #[test]
+    fn a_full_save_gives_up_rich_spots_only_when_they_are_empty() {
+        const HOUR: u64 = 3_600_000;
+        let (mut g, at) = hunter("Hazel", NOW);
+        // Everything beyond Deep Forest is known. The paths from Forest Edge stay as they are.
+        let p = &mut g.world.as_mut().unwrap().pos;
+        p.known |= atlas::ALL_KNOWN & !(atlas::bit(3) | atlas::bit(5));
+        let later = at + 308 * HOUR;
+        // Resource, units and the hours after which the last one is gone.
+        let sizes = [(3, 81, 125), (3, 100, 154), (9, 120, 185), (16, 150, 231), (22, 200, 308)];
+        // `empty` spots of each size that have just lost their last unit, `rich` ones that still hold it.
+        let found = |empty: u32, rich: u32| {
+            let mut g = g.clone();
+            let w = g.world.as_mut().unwrap();
+            for &(resource, units, hours) in sizes.iter().rev() {
+                for _ in 0..empty { spot(w, resource, units, later - hours * HOUR); }
+                for _ in 0..rich { spot(w, resource, units, later - (hours - 1) * HOUR); }
+            }
+            g
+        };
+        let left = |g: &Game| {
+            let spots = &g.world.as_ref().unwrap().spots;
+            let units: Vec<u32> = spots.iter().map(|s| harvest::available(s.resource, s.node, s.at, later).unwrap()).collect();
+            (units.iter().filter(|&&n| n == 0).count(), units.iter().filter(|&&n| n == 1).count(), units.len())
+        };
+        let full = found(500, 20);
+        assert!(left(&full) == (2500, 100, 2600) && full.encode().len() > localsave::MAX_PAYLOAD_LEN);
+        let next = act(&full, Action::Explore(100, 1), later);
+        assert!(left(&next).0 == 0 && left(&next).1 == 100 && next.encode().len() < localsave::MAX_PAYLOAD_LEN);
+        // What can still be gathered is never lost. The save is refused.
+        let next = found(0, 520).change(g.version, Action::Explore(100, 1), later).unwrap().0;
+        assert!(left(&next).1 == 2600 && next.encode().len() > localsave::MAX_PAYLOAD_LEN);
     }
 
     // One room was won, the other opponents have left since, and the last room log still names the site.
