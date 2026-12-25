@@ -26,7 +26,7 @@ The stronger shield, together with a stone in the staff and one in the robes, ra
 
 Each sum is the best for its own stat, so no single set of equipment reaches all of them.
 
-Fourteen older comparisons that use these libraries gave the same recorded results again. So did the one for boss rounds, after we moved one refused amount of health above the new limit. Recovery has no such comparison. Its unit tests check the new limit, and the older private campaigns gave the same results. Only the checksum of [one path](arrival_compare.json) changed, because its pages now show Vex's card.
+Fourteen older comparisons that use these libraries gave the same recorded results again. The comparisons for [recovery](reward_replay.json) and [boss rounds](bossfight_replay.json) used to end at 128 and 1,028. Here they go up to the new limits and still agree with the original. Only the checksum of [one path](arrival_compare.json) changed, because its pages now show Vex's card.
 
 ## One count of victories
 
@@ -46,6 +46,8 @@ The original has a second list of a boss's moves, on the page of the ordinary mo
 | [Boss pages and ranking](vex_replay.json) | 18 pages, 14 moves of the bosses and 90 rankings |
 | [Worn equipment](vex_outfit.json) | 825 totals with 366 stones, 318 shields and 463 broken pieces |
 | [Forge](vex_forge.json) | 8 upgrades, 26 rerolls and 4 refusals with both shields |
+| [Health and recovery](reward_replay.json) | 1,267 states of a character, with up to 137 health from equipment |
+| [Boss rounds](bossfight_replay.json) | 189 rounds with 4,042 turns of members, who have up to 1,037 health |
 | [Private games](vex_restart.json) | 12 trades, 17 refusals for 12 reasons, 2 hunts, 88 starts and 160 pages |
 | [Earned trophies](vex_restart.json) | One boss that fell after 31 rounds and left 11 trophies with 3 hunters |
 | [Damaged records](vex_restart.json) | 42 altered saves, all refused at the start |

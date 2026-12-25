@@ -69,7 +69,7 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "encounter_replay": "87c7ea86a4c5cf0ab7dfd7129d2352d97008b3e5567c1a45893e737e2404afb9",
-    "bossfight_replay": "875b06c8181147695f07325866537821afe5a4b84be372e533c17c5cb7777d5c",
+    "bossfight_replay": "ebe8c5792a4a0192af2327815cccce8390b167f47007e14d5e5830eb7d0951cf",
     "bossloot_replay": "0d48d9f6e4305ca996a03d83fd4a7b8f1657dba7df110691cae40da8496a102e",
     "arrival_compare": "ecb46eef67e3745b20f3d124697dc605b37d1a958ed6d120cc4449c3e1a38d2f",
     "boss_restart": "956f6fb55321d22554e9c481adbca7d94239783e9c0133e2fa96e514dded3c05",
