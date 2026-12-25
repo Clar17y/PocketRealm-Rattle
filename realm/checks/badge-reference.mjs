@@ -9,7 +9,7 @@ import {compileFunction} from 'node:vm';
 import {errors, revision, shared} from '../../inventory/pinned.mjs';
 
 assert.equal(revision, '49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31');
-const files = {
+export const files = {
   shared,
   prefixes:['packages/shared/src/constants/mobPrefixes.ts',
     'e8d55dad51a14b3577a654e8da71b47ff6f03674362b2cb59f39a935f81a10d4'],

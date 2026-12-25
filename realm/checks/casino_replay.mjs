@@ -8,8 +8,8 @@ import {casino,source_sha256} from './casino-reference.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const encode = lines => Buffer.from(lines.join('\n')+'\n');
-const range = (from,to) => Array.from({length:Math.max(0,to-from+1)},(_,i) => from+i);
-const sum = list => list.reduce((a,b) => a+b,0);
+export const range = (from,to) => Array.from({length:Math.max(0,to-from+1)},(_,i) => from+i);
+export const sum = list => list.reduce((a,b) => a+b,0);
 const SPAN = 2**32, INTEGER = 2_147_483_647, ROUNDS = 230;
 const phases = ['idle','betting','spinning','result'];
 
@@ -342,7 +342,8 @@ function compare(inputs,expected,actual) {
     ', received '+(actual[offset] ?? 'EOF'));
 }
 
-function controls(inputs,outputs,expected,marks) {
+// Alter one reply at a time. The comparison has to stop at exactly that line.
+export function tamper(inputs,outputs,expected) {
   const labels = [];
   const check = bytes => compare(inputs,expected,bytes);
   check(encode(outputs));
@@ -357,8 +358,21 @@ function controls(inputs,outputs,expected,marks) {
     assert.notEqual(String(fields[field]),old,name);
     reject(name,index,encode(outputs.with(index,fields.join('\t'))));
   }
+  const replace = (name,index,reply) => reject(name,index,encode(outputs.with(index,reply)));
+  function endings() {
+    replace('extraField',0,outputs[0]+'\t');
+    replace('crlf',0,outputs[0]+'\r');
+    reject('omittedFinalLine',outputs.length-1,encode(outputs.slice(0,-1)));
+    reject('missingLF',outputs.length-1,expected.subarray(0,-1));
+    reject('extraLine',outputs.length,encode([...outputs,'']));
+    return labels;
+  }
+  return {change,replace,endings};
+}
+
+function controls({change,replace,endings},marks) {
   change('squareNotPaid',marks.square,1,0);
-  reject('earlyResult',marks.silent,encode(outputs.with(marks.silent,'OK\t17')));
+  replace('earlyResult',marks.silent,'OK\t17');
   change('freeBet',marks[0],2,gold => gold+1);
   change('closedBetAccepted',marks[11],1,0);
   change('thirteenthBet',marks[13],1,0);
@@ -373,24 +387,18 @@ function controls(inputs,outputs,expected,marks) {
   change('ownTotals',marks.totals,1,n => n+1);
   change('hotOrder',marks.heat,6,n => n+1);
   change('bar',marks.heat,8,n => n+1);
-  change('extraField',0,5,'0\t');
-  change('crlf',0,5,'0\r');
-  reject('omittedFinalLine',outputs.length-1,encode(outputs.slice(0,-1)));
-  reject('missingLF',outputs.length-1,expected.subarray(0,-1));
-  reject('extraLine',outputs.length,encode([...outputs,'']));
-  return labels;
+  return endings();
 }
 
-async function replay() {
+export async function replay({corpus,controls,source_sha256,input_sha256,output_sha256,observed,supplied}) {
   const [probe,...rest] = process.argv.slice(2);
-  if (!probe || rest.length) throw Error('Usage: node realm/checks/casino_replay.mjs PROBE|--reference-only');
+  if (!probe || rest.length) throw Error('Expected a probe or --reference-only');
   const {inputs,outputs,marks,coverage} = await corpus(), compared = probe !== '--reference-only';
   const requests = encode(inputs), expected = encode(outputs);
-  const negativeControls = controls(inputs,outputs,expected,marks);
+  const negativeControls = controls(tamper(inputs,outputs,expected),marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before the native probe runs.
-  assert.equal(hashes.input_sha256,'772b4747f329449a906f82f653a8ab0c0565cc375dff9cb441b2e0e182eff01b');
-  assert.equal(hashes.output_sha256,'c6d9d7d92f4c4ee3b81cf8a47fe707299c082c35d1abb2082d8cc73305eb7695');
+  assert.deepEqual(hashes,{source_sha256,input_sha256,output_sha256});
   if (compared) {
     const result = spawnSync(probe,[],{env:{},input:requests,timeout:90_000,maxBuffer:expected.length+65_536});
     if (result.error) throw result.error;
@@ -398,11 +406,15 @@ async function replay() {
     assert.equal(result.stderr.length,0,'Unexpected probe diagnostics');
     compare(inputs,expected,result.stdout);
   }
-  console.log(JSON.stringify({revision,compared,rows:inputs.length,...coverage,negativeControls,...hashes,
+  console.log(JSON.stringify({revision,compared,rows:inputs.length,...coverage,negativeControls,...hashes,observed,supplied}));
+}
+
+if (import.meta.main) {
+  await replay({corpus,controls,source_sha256,
+    input_sha256:'772b4747f329449a906f82f653a8ab0c0565cc375dff9cb441b2e0e182eff01b',
+    output_sha256:'c6d9d7d92f4c4ee3b81cf8a47fe707299c082c35d1abb2082d8cc73305eb7695',
     observed:'Pinned casino routes, round service, turn bank, bet validation and payment, the browser list of own '+
       'bets, and the screen expressions for hot and cold numbers.',
     supplied:'In-memory tables with a 32-bit gold column, expiring Redis keys, one browser, the clock and the '+
-      'draws. Payments that the original never makes come from its multipliers.'}));
+      'draws. Payments that the original never makes come from its multipliers.'});
 }
-
-if (import.meta.main) await replay();

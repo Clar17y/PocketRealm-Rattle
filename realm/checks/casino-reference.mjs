@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {database, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
+import {database as common, errors, pinned, revision, shared, stub} from '../../inventory/pinned.mjs';
 import {constants, engine, typesSource} from '../../roulette/game.mjs';
 
 const root = new URL('../../game/', import.meta.url), game = fileURLToPath(root);
-const files = {
+// A copy of its own, so that another reference can fill the common one.
+const database = common+'//casino';
+export const files = {
   shared, types:typesSource,
   roulette:['packages/game-engine/src/casino/roulette.ts',
     '455d916857d1d07cebf245becfa83475e5776ea0dea6cf0a9bd29d48c448b7d4'],
@@ -33,8 +35,8 @@ const files = {
 };
 export const source_sha256 = createHash('sha256').update(JSON.stringify(files)).digest('hex');
 
-const exportsFrom = (...names) => stub(names.map(name =>
-  'export * from '+JSON.stringify(new URL(files[name][0], root).href)+';').join(''));
+export const exportsFrom = (...sources) => stub(sources.map(([path]) =>
+  'export * from '+JSON.stringify(new URL(path, root).href)+';').join(''));
 
 // The few zod checks that these two routes and the round records use.
 const zod = stub(`
@@ -102,10 +104,10 @@ const cache = stub(`
 // One room, and one browser that runs its hook with the parts of React it uses.
 const socket = stub(`
   const listeners = [], events = [];
-  export const getIo = () => ({to(room) {
-    if (room !== 'chat:casino') throw Error('Unexpected room');
-    return {emit:(...event) => events.push(event)};
-  }});
+  // Whatever is meant for one player only.
+  export const notices = [];
+  export const getIo = () => ({to:room => ({emit:(...event) =>
+    room === 'chat:casino' ? events.push(event) : notices.push([room,...event])})});
   export const getSocket = () => ({on:(name,f) => listeners.push([name,f]), off() {}});
   export function deliver() {
     const sent = events.splice(0);
@@ -194,11 +196,12 @@ function tables() {
   return {client,row,open(value) { db = value; },get db() { return db; }};
 }
 
-export async function casino() {
+// More originals can run on the same tables, in place of the stand-ins for them.
+export async function casino({files:more = {},names:other = {}} = {}) {
   process.env.GIT_NO_LAZY_FETCH = '1';
   process.env.GIT_ALLOW_PROTOCOL = 'none';
   const names = {
-    '@pocketrealm/database':database, '@pocketrealm/shared':exportsFrom('shared','types'), zod, express:local,
+    '@pocketrealm/database':database, '@pocketrealm/shared':exportsFrom(files.shared,files.types), zod, express:local,
     react:socket, '@/lib/socket':socket, '../socket':socket, '../redis':cache, '../logger':local,
     '../middleware/errorHandler':errors, '../middleware/errorHandler.js':errors,
     '../utils/validateEnum':'choice', '../utils/jsonColumnSchemas':local, './turnBankService':'bank',
@@ -213,10 +216,10 @@ export async function casino() {
   names['@pocketrealm/game-engine'] = stub([local,...['roulette','turns'].map(name =>
     new URL(files[name][0],root).href)].map((url,i) =>
     (i ? 'export * from ' : 'export {calculateFleeResult} from ')+JSON.stringify(url)+';').join(''));
-  const source = pinned(game,files,names);
-  const [{casinoRouter},service,{useCasinoSocket},texts,{prisma},{calls,routes,limits},{memory},{deliver,mount}] =
-    await Promise.all([source.urls.route,source.urls.service,source.urls.hook,source.urls.texts,
-      database,local,cache,socket].map(url => import(url)));
+  const source = pinned(game,{...files,...more},{...names,...other});
+  const [{casinoRouter},service,{useCasinoSocket},texts,{prisma},{calls,routes,limits},{memory},
+    {deliver,mount,notices},...added] = await Promise.all([source.urls.route,source.urls.service,source.urls.hook,
+    source.urls.texts,database,local,cache,socket,...Object.keys(more).map(name => source.urls[name])].map(url => import(url)));
   source.close();
   assert.ok(casinoRouter);
   assert.deepEqual(limits,[['casino',60_000,30]]);
@@ -245,7 +248,7 @@ export async function casino() {
     } finally {
       [globalThis.Date,Math.random,globalThis.setTimeout] = saved;
     }
-    return {...answer,events:deliver()};
+    return {...answer,events:deliver(),notices:notices.splice(0)};
   }
 
   // The component's own expressions, cut from its source that pinned() checked.
@@ -264,6 +267,7 @@ export async function casino() {
   const width = new Function('stat','CASINO_CONSTANTS','return `'+cut('${Math.min(100,','`,\n')+'`');
 
   return {
+    prisma, added:Object.fromEntries(Object.keys(more).map((name,i) => [name,added[i]])),
     constants:constants.CASINO_CONSTANTS, engine, texts, draws, calls,
     get db() { return store.db; },
     player:id => store.row('players',id),
