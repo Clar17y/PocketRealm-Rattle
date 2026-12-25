@@ -24,13 +24,19 @@ The number comes from the original formula. The original draws from JavaScript's
 
 ## Evidence
 
-| Check | Coverage |
+| Recorded check | Coverage |
 |---|---|
 | [Comparison with the original](casino_replay.json) | 33,175 replies, 129 places, 23,865 payments, 231 paid rounds and 21 altered replies that were refused |
-| [Played rounds](casino_restart.json) | All 129 buttons paid as their text says, 222 compared replies, 24 altered folders, 4 interrupted payments, 1 interrupted opening, 1 lost reply, 1 race and 1 round on the real clock |
-| [Deliberate faults](../../checks/controls.py) | 29 of 29 refused, each in the function and for the rule it breaks |
+| [Every button](casino_restart.json) | 129 places played over HTTP, with payment, history and balance as the button says |
+| [Before the wheel stops](casino_restart.json) | 222 replies compared between two games with different numbers |
+| [Interrupted saves](casino_restart.json) | 4 states of the payments and 1 of an opened round, 1 lost reply and 1 race |
+| [Damaged files](casino_restart.json) | 24 altered folders, all refused |
+| [Real clock](casino_restart.json) | 1 round that is paid without a request |
+| [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
-The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment and both histories. They do not cover request handling, pages or files. For 14 of the 29 faults the checker names the broken rule but prints no counterexample.
+The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment and both histories. They do not cover request handling, pages or files. All 29 new deliberate faults were refused, 15 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each fault failed in its own function. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and all 116 altered copies were refused.
+
+Rounds and saves are synthetic. The [benchmark](../../checks/casino_bench.py) for groups of 2, 8 and 32 players is ready, but its timings have not been recorded.
 
 ## What a player would notice
 
