@@ -57,3 +57,12 @@ Fights, journeys and rooms that a save keeps are checked by replaying them. Each
 ## Evidence
 
 Compare the [formal rules](specs/Lib.antt) with the implementation and the original services. Run the original scheduler once a minute over long simulated periods with the same draws, positions and bosses, and compare every event with its template, zone, target, start and end. Compare the limits, the discoveries, every factor for every template and target, the changed enemies in all three orders, the encounter weights, the gathering plans, the badges and the shown time. Cover the exact end, the thirtieth minute, a second in the same zone, four active events, a full catch-up after months, any split of the same time, an unstarted character, a group's own start, a refused form, a restart, a clock that is set back, damaged records and interrupted group writes. Use deliberate faults and a preserving control. Report what stays unproved and every difference that a player would notice. Chat announcements, push messages and admin tools are separate work.
+
+## Additions
+
+**25 December 2026**
+
+- This version has no guided first exploration yet. It comes with the tutorial in a later release. That journey then reads no events when it starts, so its chances and enemies stay as they are without any.
+- A journey can find an event up to a minute after the last check. A character or a party is refused until the clock has reached both. Otherwise a clock that was set back a little could put a second find before the first, and no later start would accept that order.
+- The report of a journey between two zones names the events of the zone where it began if there was an ambush. A quiet journey names none.
+- A party is refused if its shared record is missing while the file of a member still shows an event.
