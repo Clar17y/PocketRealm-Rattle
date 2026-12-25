@@ -326,7 +326,8 @@ class Table:
         """An ordinary action of another feature. Everything outside the named sections must be as forecast."""
         client, m = self.client(i), self.members[i]
         m.project()
-        html = client.request(path, client.fields(client.rev, **fields))
+        reply = client.request(path, client.fields(client.rev, **fields))
+        expect(reply, 200)
         after = split(self.path(i).read_bytes())
         old = {tag: value for tag, value in m.parts.items() if tag not in touched}
         require({tag: value for tag, value in after.items() if tag not in touched} == old, "sections of other features")
@@ -336,7 +337,7 @@ class Table:
         m.parts.update({tag: value for tag, value in after.items() if tag in touched})
         m.base = m.parts["PR5"]
         verify(self.save, self.files())
-        return self.read(i, reply=html)
+        return self.read(i, reply=reply)
 
     def trade(self, i, offer, item=0, refused=None, **more):
         """Send the form of one offer. The original decides what happens."""
@@ -584,7 +585,8 @@ def battle(t, i, mob):
     for p, current in zip(worn, fight["wear"]):
         p.current = current
     rows = {tuple(p.row()) for p in m.pieces if not p.copies}
-    html = client.request("/play/fight", client.fields(client.rev, mob=mob))
+    reply = client.request("/play/fight", client.fields(client.rev, mob=mob))
+    expect(reply, 200)
     after = split(t.path(i).read_bytes())
     at, found = 2, set()
     for _ in range(after["PR12"][1]):
@@ -597,7 +599,7 @@ def battle(t, i, mob):
     m.parts = after
     m.base = after["PR5"]
     verify(t.save, t.files())
-    log = t.read(i, reply=html)
+    log = t.read(i, reply=reply)
     shown = re.findall(r"<summary>Round \d+.*?(\d+) HP · (\d+) HP", log, re.S)
     require([(int(a), int(b)) for a, b in shown] == [(row[2], row[3]) for row in fight["rounds"]], "every round")
     t.report["fights"] += 1

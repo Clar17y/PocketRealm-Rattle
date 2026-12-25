@@ -38,8 +38,10 @@ function left(rows, name) {
 }
 
 async function kit(pieces) {
-  const base = await arena.kit(pieces.map(p => p.kind), pieces.filter(p => !p.current).map(p => p.kind));
-  const rows = pieces.map(p => [p.kind, p.rarity, +(p.current > 0),
+  const slot = p => worn.slots.indexOf(v.gear(p.kind).slot);
+  const order = pieces.toSorted((a, b) => slot(a) - slot(b));
+  const base = await arena.kit(order.map(p => p.kind), order.filter(p => !p.current).map(p => p.kind));
+  const rows = order.map(p => [p.kind, p.rarity, +(p.current > 0),
     ...worn.statNames.map(k => Math.round((p.bonus?.[k] ?? 0) * (k.startsWith('crit') ? 100 : 1)))]);
   const {totals} = await worn.stats(0, 0, rows);
   return {...base, equipment: {...base.equipment, ...totals}};
