@@ -30,6 +30,7 @@ The number comes from the original formula. The original draws from JavaScript's
 | [Every button](casino_restart.json) | 129 places played over HTTP, with payment, history and balance as the button says |
 | [Before the wheel stops](casino_restart.json) | 222 replies compared between two games with different numbers |
 | [Interrupted saves](casino_restart.json) | 4 states of the payments and 1 of an opened round, 1 lost reply and 1 race |
+| [No room](casino_restart.json) | 1 full save file, whose payment waits until there is room |
 | [Damaged files](casino_restart.json) | 24 altered folders, all refused |
 | [Real clock](casino_restart.json) | 1 round that is paid without a request |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |

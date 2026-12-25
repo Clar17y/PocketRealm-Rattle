@@ -70,7 +70,7 @@ def verify_build(build, verify_sources=False):
 EXPECTED = {
     "casino_replay": "f29066e7b67587359fc6b255c9bc0a1bbcf55d75b78677f2c3be31d0110c643c",
     "arrival_compare": "ff168579e591c7541ff2ab266de6a4502e0365299438b7780fae6667f4e0e65c",
-    "casino_restart": "8ae323dd3014d835cae0e20ff51f05b6126de0daa908cfa30f523084f292e10c",
+    "casino_restart": "ffb60cf363ca49ef42b6c09a7646acbfeafe7c90b1655e59aefe6021678dd0b5",
 }
 
 
@@ -98,6 +98,7 @@ def coverage_table():
         f"| [Interrupted saves](casino_restart.json) | {played['interruptedPayments']} states of the payments and "
         f"{played['interruptedOpenings']} of an opened round, {played['lostReplies']} lost reply and "
         f"{played['races']} race |",
+        f"| [No room](casino_restart.json) | {played['fullSaves']} full save file, whose payment waits until there is room |",
         f"| [Damaged files](casino_restart.json) | {played['damaged']} altered folders, all refused |",
         f"| [Real clock](casino_restart.json) | {played['liveRounds']} round that is paid without a request |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "

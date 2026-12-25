@@ -15,6 +15,7 @@ from time import monotonic, sleep, time
 from unittest.mock import patch as replaced
 
 import friend_restart as party
+import rotations_restart as rotations
 from build_restart import player
 from compare import canonical, instance, request
 from friend_restart import A, B, C, NAMES, PARTY, expect, fixture, require
@@ -408,6 +409,41 @@ def damaged(app, state):
     return len(bad)
 
 
+def crowded(app):
+    """One member's file has no room for the payment. It waits, the others are paid, and room brings it."""
+    word, limit = 3_000_000_000, 65_536
+
+    def seated(name, bets, before=b""):
+        r, rest = record(party.campaign(name))
+        outer, base = player(rest)
+        staked = sum(amount for _, amount in bets)
+        r |= dict(exchanges=1, exchanged=2_000, placed=len(bets), wagered=staked, peak=2_000, round=1, begun=NOW, word=word, bets=bets)
+        return recorded(r, before + outer + patch(base, {0: 10+len(bets), 17: 0, 18: 1, GOLD: 2_000-staked}))
+
+    def stuffed(size):
+        # Two action templates. Each character of their texts takes two bytes.
+        texts = ["x" * ((size+i)//12) for i in range(12)]
+        rows = [rotations.record(1 + i//6, "Long", *(rotations.slot(2, 3, effect=x, then=1) for x in texts[i:i+6])) for i in (0, 6)]
+        return seated(A, [(RED, 10)]*12, rotations.library(3, 2, *rows))
+
+    full = stuffed(31_000 + (limit - len(stuffed(31_000)))//2)
+    paid = settled(full)
+    require(len(full) <= limit < len(paid), "no room for the payment")
+    state = {"realm.save": party.world(), TABLE: tabled(1, NOW, word, []),
+             ALDER: full, BRIAR: seated(B, [(RED, 10)]), CEDAR: party.campaign(C)}
+    with root(state) as save, clock(NOW+65_000):
+        with writes(save, BRIAR), party.server(app, save, ("party",)) as live:
+            require(files(save)[BRIAR] == settled(state[BRIAR]), "the others are paid")
+            a = live.login(A, 22)
+            require("your save file is full" in see(a), "the reason")
+            denied(a, 400, "CAMPAIGN_LIMIT", BET, place=RED, amount=10)
+        with writes(save, ALDER), party.server(app, save, ("party",)) as live:
+            a = live.login(A, 22)
+            expect(a.request("/play/template-delete", a.fields(22, id=1)), 200)
+            after, before = files(save)[ALDER], record(paid)[0]
+            require(purse(after) == purse(paid) and record(after)[0] == before and not before["bets"], "paid once there is room")
+
+
 def alone(app):
     """A solo character has its own table and pays with the next action."""
     with fixture() as save:
@@ -479,10 +515,11 @@ def run(app):
     interrupted(app)
     retries(app)
     count = damaged(app, second)
+    crowded(app)
     alone(app)
     unattended(app)
     return dict(comparedReplies=compared, damaged=count, interruptedPayments=4, interruptedOpenings=1, lostReplies=1,
-                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won)
+                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=1)
 
 
 if __name__ == "__main__":
