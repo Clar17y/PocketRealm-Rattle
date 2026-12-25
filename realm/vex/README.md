@@ -2,7 +2,7 @@
 
 [Fight world bosses](../encounters/README.md) · [Manage equipment](../outfit/README.md) · [Visit the Forge](../forge/README.md) · [Rankings](../standings/README.md) · [Rules](CONTRACT.md) · [Evidence](results/REPORT.md)
 
-A defeated world boss leaves trophies with everyone who fought it. The Alpha Wolf leaves two to four **Alpha Wolf Fangs**, the Ancient Spirit two to four **Spirit Essences**. Open **Vex's Camp** from the town, the wilderness or the World Bosses page. He trades everywhere, even while you recover, and a trade costs no turns.
+A defeated world boss leaves trophies with everyone who fought it. The Alpha Wolf leaves two to four **Alpha Wolf Fangs**, the Ancient Spirit two to four **Spirit Essences**. **Vex's Camp** is on the page of your current place, in town and in the wilderness, and below the latest boss under **Bosses**. He trades everywhere, even while you recover, and a trade costs no turns.
 
 | Offer | Price | What you get |
 |---|---|---|
@@ -33,7 +33,7 @@ Open **Hunt → World Bosses**. One victory shows a boss's health for each parti
 
 ## Saves and reproduction
 
-World bosses need a private party, so a single campaign can look at the offers but never pay for them. The first trade adds a `PR30` record to that character. Characters who never trade keep their files unchanged. Stop the game and copy the entire save directory before switching versions. An older executable cannot read the new record.
+World bosses need a private party, so a single campaign can look at the offers but never pay for them. The first trade adds a `PR30` record to that character. Characters who never trade keep their files unchanged. If the game stops during a trade, you have paid and own the goods, or nothing has happened. Stop the game and copy the entire save directory before switching versions. An older executable cannot read the new record.
 
 For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-source).
 
@@ -41,7 +41,10 @@ For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-s
 node realm/checks/vex_replay.mjs --reference-only
 node realm/checks/vex_outfit.mjs --reference-only
 node realm/checks/vex_forge.mjs --reference-only
+python3 -B -m unittest discover -s realm/vex/results
 bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/vex/results/check.py --timings ordered/realm/vex
 ```
 
 To play only the trades over loopback HTTP, use the directory printed by the [build script](../../scripts/build-realm.sh) for `GAME`.
