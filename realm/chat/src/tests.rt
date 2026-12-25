@@ -21,6 +21,13 @@ fn refuse(room: &mut Room, result: Result<bool, &'static str>, before: &Room, co
     assert_eq!(*room, *before);
 }
 
+/// What a member did in a zone.
+fn deed(event: u32, actor: u32) -> Deed {
+    Deed { event, actor, subject:7, rarity:if event < 2 { 3 } else { 0 }, craft:if event == CRAFT { 4 } else { 0 }, place:0 }
+}
+
+fn fallen(actor: u32, place: u32) -> Deed { Deed { event:BOSS, actor, subject:9, rarity:0, craft:0, place } }
+
 #[test]
 fn access_follows_zone_and_guild() {
     assert!(access(WORLD, 0, 5, 0) && access(CASINO, 0, 5, 0));
@@ -62,8 +69,9 @@ fn filters_and_retention() {
         assert_eq!(shown(filter, ACTIVITY, false), filter == 0 || filter == 3);
         assert!(!shown(filter, ACTIVITY, true));
     }
-    assert!(keep(PLAYER, 49, true) && !keep(PLAYER, 50, false));
-    assert!(keep(ACTIVITY, 49, false) && !keep(ACTIVITY, 0, true) && !keep(ACTIVITY, 50, false));
+    assert!(keep(PLAYER, 49, 999, true) && !keep(PLAYER, 50, 0, false) && !keep(SYSTEM, 50, 0, false));
+    assert!(keep(ACTIVITY, 49, 200, false) && keep(ACTIVITY, 50, 199, false) && !keep(ACTIVITY, 50, 200, false));
+    assert!(!keep(ACTIVITY, 0, 0, true));
     assert!(unread(ZONE, ACTIVITY, 2, 1) && !unread(WORLD, ACTIVITY, 2, 1));
     assert!(unread(WORLD, SYSTEM, 2, 1) && !unread(WORLD, PLAYER, 1, 1));
     assert_eq!((badge(0), badge(99), badge(100), badge(u32::MAX)), (0, 99, 100, 100));
@@ -201,19 +209,19 @@ fn history_holds_fifty_and_drops_what_no_filter_returns() {
 #[test]
 fn activity_waits_expires_and_stays_out_of_unread_world() {
     let mut room = Room::new(2, T);
-    assert_eq!(room.activity(1, 0, ZONE, 2, T, String::from("found")), Ok(true));
+    assert_eq!(room.activity(deed(LOOT, 1), ZONE, 2, T), Ok(true));
     let before = room.clone();
-    assert_eq!(room.activity(1, 0, ZONE, 2, T + 60_000, String::from("found")), Ok(false));
+    assert_eq!(room.activity(deed(LOOT, 1), ZONE, 2, T + 60_000), Ok(false));
     assert_eq!(room, before);
-    assert_eq!(room.activity(1, 1, ZONE, 2, T + 60_000, String::from("crafted")), Ok(true));
-    assert_eq!(room.activity(2, 0, ZONE, 2, T + 60_000, String::from("found")), Ok(true));
-    assert_eq!(room.activity(1, 0, ZONE, 2, T + 60_001, String::from("found")), Ok(true));
-    // A boss defeat has no actor and no wait.
-    assert_eq!(room.activity(0, 4, WORLD, 0, T + 60_001, String::from("boss")), Ok(true));
-    assert_eq!(room.activity(0, 4, ZONE, 2, T + 60_001, String::from("boss")), Ok(true));
-    assert_eq!(room.activity(0, 4, WORLD, 0, T + 60_001, String::from("boss")), Ok(true));
-    assert_eq!(room.activity(1, 4, WORLD, 0, T + 60_001, String::from("x")), Err("INVALID_STATE"));
-    assert_eq!(room.activity(3, 0, WORLD, 0, T + 60_001, String::from("x")), Err("NOT_FOUND"));
+    assert_eq!(room.activity(deed(CRAFT, 1), ZONE, 2, T + 60_000), Ok(true));
+    assert_eq!(room.activity(deed(LOOT, 2), ZONE, 2, T + 60_000), Ok(true));
+    assert_eq!(room.activity(deed(LOOT, 1), ZONE, 2, T + 60_001), Ok(true));
+    // A boss defeat waits for nothing, whoever felled it.
+    assert_eq!(room.activity(fallen(1, 2), WORLD, 0, T + 60_001), Ok(true));
+    assert_eq!(room.activity(fallen(1, 0), ZONE, 2, T + 60_001), Ok(true));
+    assert_eq!(room.activity(fallen(0, 2), WORLD, 0, T + 60_001), Ok(true));
+    assert_eq!(room.activity(deed(LOOT, 3), ZONE, 1, T + 60_001), Err("NOT_FOUND"));
+    assert_eq!(room.activity(fallen(3, 0), ZONE, 1, T + 60_001), Err("NOT_FOUND"));
     assert!(room.valid(2, T, T + 60_001));
     assert_eq!((room.unread(WORLD, 0, 0), room.unread(ZONE, 2, 0)), (0, 5));
     assert_eq!(room.shelf(T + 60_001), vec![5, 7]);
@@ -231,8 +239,122 @@ fn activity_waits_expires_and_stays_out_of_unread_world() {
 #[test]
 fn the_shelf_shows_the_newest_three() {
     let mut room = Room::new(2, T);
-    for i in 0..5 { assert_eq!(room.activity(0, 4, WORLD, 0, T + i, String::from("boss")), Ok(true)); }
+    for i in 0..5 { assert_eq!(room.activity(fallen(0, 1), WORLD, 0, T + i), Ok(true)); }
     assert_eq!(room.shelf(T + 4), vec![3, 4, 5]);
+}
+
+#[test]
+fn facts_fit_their_event_and_channel() {
+    let mut room = Room::new(2, T);
+    let before = room.clone();
+    let made = deed(CRAFT, 1);
+    for (wrong, channel, scope) in [
+        (Deed { event:5, ..fallen(1, 0) }, ZONE, 1), (Deed { event:u32::MAX, ..fallen(1, 0) }, ZONE, 1),
+        (made, WORLD, 0), (made, CASINO, 0), (made, GUILD, 1), (made, ZONE, 0), (made, ZONE, 12),
+        (Deed { actor:0, ..made }, ZONE, 1), (Deed { rarity:2, ..made }, ZONE, 1), (Deed { rarity:6, ..made }, ZONE, 1),
+        (Deed { craft:9, ..made }, ZONE, 1), (Deed { place:1, ..made }, ZONE, 1),
+        (Deed { craft:1, ..deed(LOOT, 1) }, ZONE, 1), (Deed { rarity:0, ..deed(LOOT, 1) }, ZONE, 1),
+        (Deed { rarity:3, ..deed(DISCOVERY, 1) }, ZONE, 1), (Deed { craft:1, ..deed(ACHIEVEMENT, 1) }, ZONE, 1),
+        (fallen(1, 0), WORLD, 0), (fallen(1, 12), WORLD, 0), (fallen(1, 1), ZONE, 1), (fallen(1, 1), CASINO, 0),
+        (Deed { rarity:3, ..fallen(1, 1) }, WORLD, 0), (Deed { craft:1, ..fallen(1, 1) }, WORLD, 0),
+    ] {
+        assert_eq!(room.activity(wrong, channel, scope, T), Err("INVALID_STATE"), "{wrong:?} {channel} {scope}");
+    }
+    assert_eq!(room, before);
+}
+
+#[test]
+fn each_role_hears_only_what_concerns_it() {
+    for craft in 0..12 {
+        let role = [SMITH, HERBALIST, ARTISAN, ARTISAN, SMITH, SMITH, ARTISAN, ARTISAN, JEWELLER, 0, 0, 0][craft as usize];
+        for other in 0..9 {
+            assert_eq!(concerns(other, CRAFT, craft, true), other == role && role != 0);
+            assert!(!concerns(other, CRAFT, craft, false));
+        }
+    }
+    for role in 0..9 {
+        for own in [false, true] {
+            assert_eq!(concerns(role, LOOT, 0, own), own && role == STOREKEEPER);
+            assert_eq!(concerns(role, DISCOVERY, 0, own), role == CAPTAIN);
+            assert_eq!(concerns(role, BOSS, 0, own), role == CAPTAIN);
+            assert_eq!(concerns(role, ACHIEVEMENT, 0, own), role == BOARD);
+            assert!(!concerns(role, 5, 4, own));
+        }
+    }
+    assert_eq!((mention(0, false, true), mention(0, true, true), mention(0, false, false)), (1, 0, 0));
+    assert_eq!((mention(199, false, true), mention(200, false, true), mention(u32::MAX, true, false)), (1, 2, 2));
+}
+
+#[test]
+fn a_remark_comes_once_newest_first_until_it_expires() {
+    let mut room = Room::new(2, T);
+    assert_eq!(room.react(CAPTAIN, 1, &[], T), None);
+    assert_eq!(room.activity(deed(DISCOVERY, 2), ZONE, 4, T), Ok(true));
+    assert_eq!(room.activity(deed(CRAFT, 1), ZONE, 1, T + 1), Ok(true));
+    assert_eq!(room.activity(fallen(2, 4), WORLD, 0, T + 2), Ok(true));
+    assert_eq!(room.activity(fallen(2, 0), ZONE, 4, T + 2), Ok(true));
+    assert_eq!(say(&mut room, 2, WORLD, 0, T + 2, "hello"), Ok(true));
+    // Both halves of the defeat, then the older discovery, then silence.
+    assert_eq!(room.react(CAPTAIN, 1, &[], T + 2), Some(4));
+    assert_eq!(room.react(CAPTAIN, 1, &[4], T + 2), Some(3));
+    assert_eq!(room.react(CAPTAIN, 1, &[4, 3], T + 2), Some(1));
+    assert_eq!(room.react(CAPTAIN, 1, &[1, 3, 4], T + 2), None);
+    // A craft is only remarked on to the one who did it.
+    assert_eq!((room.react(SMITH, 1, &[], T + 2), room.react(SMITH, 2, &[], T + 2)), (Some(2), None));
+    assert_eq!((room.react(ARTISAN, 1, &[], T + 2), room.react(0, 1, &[], T + 2)), (None, None));
+    assert_eq!(room.react(CAPTAIN, 1, &[4, 3], T + DAYS), Some(1));
+    assert_eq!(room.react(CAPTAIN, 1, &[4, 3], T + DAYS + 1), None);
+    assert_eq!(room.react(CAPTAIN, 1, &[4], T + DAYS + 2), Some(3));
+    assert_eq!(room.react(CAPTAIN, 1, &[], T + DAYS + 3), None);
+}
+
+#[test]
+fn the_townspeople_look_through_two_hundred_activities() {
+    let mut room = Room::new(2, T);
+    assert_eq!(room.activity(deed(CRAFT, 1), ZONE, 1, T), Ok(true));
+    for i in 0..199 {
+        assert_eq!(room.activity(fallen(0, 0), ZONE, 1 + i % 2, T), Ok(true));
+    }
+    // One craft and 199 defeats: the craft is the last that anybody sees,
+    // although its own channel shows only fifty.
+    assert_eq!((room.messages.len(), room.history(ZONE, 1, 3, T)[0]), (200, 102));
+    assert_eq!(room.react(SMITH, 1, &[], T), Some(1));
+    assert!(room.valid(2, T, T));
+    let full = room.clone();
+    assert_eq!(room.activity(fallen(0, 0), ZONE, 3, T), Ok(true));
+    assert_eq!((room.messages.len(), room.react(SMITH, 1, &[], T)), (200, None));
+    assert!(room.get(1).is_none() && room.valid(2, T, T));
+    // In a quiet zone it stays for the zone, but nobody gets that far.
+    let mut quiet = full.clone();
+    quiet.messages[0].scope = 5;
+    assert_eq!(quiet.activity(fallen(0, 0), ZONE, 3, T), Ok(true));
+    assert_eq!((quiet.history(ZONE, 5, 3, T), quiet.react(SMITH, 1, &[], T)), (vec![1], None));
+    // A record that kept more than anybody can see is damaged.
+    let mut more = room.clone();
+    more.messages.insert(0, full.messages[0].clone());
+    assert!(!more.valid(2, T, T));
+}
+
+#[test]
+fn a_channel_has_one_pin() {
+    let mut pins = Pins::new();
+    let pin = |pins: &mut Pins, channel, scope, text: &str| pins.set(channel, scope, String::from(text), String::from("Host"));
+    assert_eq!(pin(&mut pins, WORLD, 0, "first"), Ok(()));
+    assert_eq!(pin(&mut pins, ZONE, 3, "zone"), Ok(()));
+    assert_eq!(pin(&mut pins, WORLD, 0, "second"), Ok(()));
+    assert_eq!(pins.get(WORLD, 0).map(|p| (p.text.as_str(), p.by.as_str())), Some(("second", "Host")));
+    assert!(pins.get(ZONE, 4).is_none() && pins.get(CASINO, 0).is_none());
+    let before = pins.clone();
+    for (channel, scope) in [(WORLD, 1), (ZONE, 0), (ZONE, 12), (GUILD, 0), (4, 0)] {
+        assert_eq!(pin(&mut pins, channel, scope, "x"), Err("NOT_FOUND"));
+    }
+    for bad in [String::new(), String::from("a\u{1}"), "x".repeat(201)] {
+        assert_eq!(pin(&mut pins, WORLD, 0, &bad), Err("INVALID_STATE"));
+    }
+    assert_eq!(pins, before);
+    pins.clear(WORLD, 0);
+    pins.clear(CASINO, 0);
+    assert!(pins.get(WORLD, 0).is_none() && pins.get(ZONE, 3).is_some());
 }
 
 #[test]
@@ -252,7 +374,7 @@ fn a_dissolved_guild_leaves_no_messages() {
 fn damaged_records_are_refused() {
     let mut room = Room::new(2, T);
     assert_eq!(say(&mut room, 1, WORLD, 0, T + 1, "a"), Ok(true));
-    assert_eq!(room.activity(2, 3, ZONE, 1, T + 2, String::from("b")), Ok(true));
+    assert_eq!(room.activity(deed(ACHIEVEMENT, 2), ZONE, 1, T + 2), Ok(true));
     assert_eq!(room.notice(ZONE, 11, T + 3, String::from("c")), Ok(3));
     assert!(room.valid(2, T, T + 3));
     assert!(!room.valid(3, T, T + 3) && !room.valid(2, T + 2, T + 3) && !room.valid(2, T, T + 2));
@@ -272,19 +394,22 @@ fn damaged_records_are_refused() {
     edit(&|r| r.messages[2].id = 4);
     edit(&|r| r.messages[0].at = T + 3);
     edit(&|r| r.messages[0].at = T - 1);
-    edit(&|r| r.messages[0].kind = 3);
-    edit(&|r| r.messages[0].kind = SYSTEM);
-    edit(&|r| r.messages[0].sender = 0);
-    edit(&|r| r.messages[0].sender = 2);
-    edit(&|r| r.messages[0].sender = 3);
-    edit(&|r| r.messages[1].sender = 2);
+    edit(&|r| r.messages[0].body = Body::System(String::from("a")));
+    for sender in [0, 2, 3] { edit(&|r| r.messages[0].body = Body::Player(sender, String::from("a"))); }
+    for text in ["", "\u{1}"] { edit(&|r| r.messages[0].body = Body::Player(1, String::from(text))); }
+    edit(&|r| r.messages[0].body = Body::Player(1, "x".repeat(201)));
+    edit(&|r| r.messages[0].body = Body::Activity(deed(ACHIEVEMENT, 2)));
+    edit(&|r| r.messages[2].body = Body::System(String::new()));
+    // Facts of another member, another event, or none.
+    for wrong in [deed(ACHIEVEMENT, 1), deed(ACHIEVEMENT, 3), deed(ACHIEVEMENT, 0), deed(DISCOVERY, 2), Deed { place:1, ..deed(ACHIEVEMENT, 2) },
+                  Deed { rarity:3, ..deed(ACHIEVEMENT, 2) }, fallen(3, 0), fallen(0, 1)] {
+        edit(&|r| r.messages[1].body = Body::Activity(wrong));
+    }
     edit(&|r| r.messages[0].scope = 1);
     edit(&|r| r.messages[0].channel = 4);
+    edit(&|r| r.messages[1].channel = CASINO);
     edit(&|r| r.messages[2].scope = 12);
     edit(&|r| r.messages[2].scope = 0);
-    edit(&|r| r.messages[0].text = String::new());
-    edit(&|r| r.messages[0].text = String::from("\u{1}"));
-    edit(&|r| r.messages[0].text = "x".repeat(201));
     edit(&|r| r.members[0].sent = 0);
     edit(&|r| r.members[0].sent = 4);
     edit(&|r| r.members[0].last = 0);
@@ -334,6 +459,6 @@ fn the_last_revision_and_moment() {
     assert_eq!(room.notice(WORLD, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
     assert_eq!(room.send(1, 0, WORLD, 0, 1, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
     assert_eq!(room.dissolve(1, LAST), Err("REVISION_LIMIT"));
-    assert_eq!(room.activity(0, 4, WORLD, 0, LAST, String::from("n")), Err("REVISION_LIMIT"));
+    assert_eq!(room.activity(fallen(0, 1), WORLD, 0, LAST), Err("REVISION_LIMIT"));
     assert_eq!(room, before);
 }

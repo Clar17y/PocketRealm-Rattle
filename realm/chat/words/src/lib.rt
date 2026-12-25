@@ -3,6 +3,8 @@
 //! The texts of chat: what a member typed, made fit to store, and the
 //! sentences the game writes itself. Nothing here decides anything.
 
+use chat::Deed;
+
 /// What ECMAScript's `trim` removes.
 fn space(c: char) -> bool {
     matches!(c, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
@@ -35,17 +37,12 @@ pub fn cut(text: &str) -> String {
     out
 }
 
-fn capital(word: &str) -> String {
-    let mut letters = word.chars();
-    match letters.next() {
-        Some(first) => first.to_uppercase().chain(letters).collect(),
-        None => String::new(),
-    }
-}
-
-fn phrase(subject: &str, rarity: Option<&str>) -> String {
+/// The item with its rarity.
+fn phrase(subject: &str, rarity: u32) -> String {
     match rarity {
-        Some(r) if !r.is_empty() => format!("{} {}", capital(r), subject),
+        3 => format!("Rare {}", subject),
+        4 => format!("Epic {}", subject),
+        5 => format!("Legendary {}", subject),
         _ => subject.to_string(),
     }
 }
@@ -55,32 +52,87 @@ fn article(noun: &str) -> String {
     format!("{} {}", if vowel { "an" } else { "a" }, noun)
 }
 
-pub const LOOT: u32 = 0;
-pub const CRAFT: u32 = 1;
-pub const DISCOVERY: u32 = 2;
-pub const ACHIEVEMENT: u32 = 3;
-pub const BOSS: u32 = 4;
+/// The sentence of an activity. `place` is only read for a boss.
+pub fn activity(deed: &Deed, actor: &str, subject: &str, place: &str) -> String {
+    let what = phrase(subject, deed.rarity);
+    cut(&match deed.event {
+        chat::LOOT => format!("{} found {}.", actor, article(&what)),
+        chat::CRAFT => format!("{} crafted {}.", actor, article(&what)),
+        chat::DISCOVERY => format!("{} discovered a passage to the {}.", actor, subject),
+        chat::ACHIEVEMENT => format!("{} earned the achievement {}.", actor, subject),
+        _ if deed.place != 0 => format!("{} in {} has been defeated. {} dealt the final blow.", subject, place, actor),
+        _ => format!("{} has been defeated. {} dealt the final blow.", subject, actor),
+    })
+}
 
-/// The sentence of an activity, before it is cut. `place` is the zone of a
-/// boss defeat told to the whole world.
-pub fn activity(event: u32, actor: Option<&str>, subject: Option<&str>, rarity: Option<&str>, place: Option<&str>) -> String {
-    let who = actor.unwrap_or("Someone");
-    let what = subject.unwrap_or("something noteworthy");
-    match event {
-        LOOT => format!("{} found {}.", who, article(&phrase(what, rarity))),
-        CRAFT => format!("{} crafted {}.", who, article(&phrase(what, rarity))),
-        DISCOVERY => format!("{} discovered a passage to the {}.", who, what),
-        ACHIEVEMENT => format!("{} earned the achievement {}.", who, what),
-        _ => {
-            let fallen = match place {
-                Some(zone) if !zone.is_empty() => format!("{} in {}", what, zone),
-                _ => what.to_string(),
-            };
-            match actor {
-                Some(killer) if !killer.is_empty() => format!("{} has been defeated. {} dealt the final blow.", fallen, killer),
-                _ => format!("{} has been defeated.", fallen),
-            }
-        }
+/// A townsperson who reacts to activity. The original's key tells apart the
+/// pages on which one person stands.
+pub struct Person {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub role: u32,
+}
+
+const fn person(key: &'static str, name: &'static str, role: u32) -> Person { Person { key, name, role } }
+
+/// Those of the nine crafts in the game's order, first in Millbrook, then in
+/// Thornwall. After them the forges, the store, the guard and the quest board.
+pub const PEOPLE: [Person; 23] = [
+    person("kessa-refining", "Kessa Ironweld", chat::SMITH),
+    person("millbrook-herbalist", "Vesper Tain", chat::HERBALIST),
+    person("millbrook-artisan-tanning", "Nella Sable", chat::ARTISAN),
+    person("millbrook-artisan-weaving", "Nella Sable", chat::ARTISAN),
+    person("kessa-weaponsmithing", "Kessa Ironweld", chat::SMITH),
+    person("kessa-armorsmithing", "Kessa Ironweld", chat::SMITH),
+    person("millbrook-artisan-leatherworking", "Nella Sable", chat::ARTISAN),
+    person("millbrook-artisan-tailoring", "Nella Sable", chat::ARTISAN),
+    person("millbrook-jeweller", "Orin Facet", chat::JEWELLER),
+    person("thornwall-refining", "Dorren Ashforge", chat::SMITH),
+    person("thornwall-herbalist", "Callum Dross", chat::HERBALIST),
+    person("thornwall-artisan-tanning", "Sera Voss", chat::ARTISAN),
+    person("thornwall-artisan-weaving", "Sera Voss", chat::ARTISAN),
+    person("thornwall-weaponsmithing", "Dorren Ashforge", chat::SMITH),
+    person("thornwall-armorsmithing", "Dorren Ashforge", chat::SMITH),
+    person("thornwall-artisan-leatherworking", "Sera Voss", chat::ARTISAN),
+    person("thornwall-artisan-tailoring", "Sera Voss", chat::ARTISAN),
+    person("thornwall-jeweller", "Maren Glint", chat::JEWELLER),
+    person("millbrook-blacksmith", "Kessa Ironweld", chat::SMITH),
+    person("thornwall-blacksmith", "Dorren Ashforge", chat::SMITH),
+    person("millbrook-general-store", "Bram Holloway", chat::STOREKEEPER),
+    person("town-guard", "Captain Fen Darrow", chat::CAPTAIN),
+    person("millbrook-quest-board", "Aldric Voss", chat::BOARD),
+];
+
+/// Where a player meets one of them.
+#[derive(Clone, Copy)]
+pub enum Place { Craft(u32), Forge, Pack, Map, Quests }
+
+/// Their number in the list above. Outside Thornwall the crafts belong to
+/// Millbrook's people, in the wilds as well.
+pub fn keeper(place: Place, town: bool, thornwall: bool) -> Option<usize> {
+    match place {
+        Place::Craft(craft) if craft < 9 => Some(craft as usize + if thornwall { 9 } else { 0 }),
+        Place::Craft(_) => None,
+        Place::Forge => Some(if thornwall { 19 } else { 18 }),
+        Place::Pack => town.then_some(20),
+        // The guard of Thornwall never reacts.
+        Place::Map => (town && !thornwall).then_some(21),
+        Place::Quests => Some(22),
+    }
+}
+
+/// What somebody of this role says about an activity that concerns them.
+pub fn remark(role: u32, deed: &Deed, actor: &str, subject: &str) -> String {
+    let what = phrase(subject, deed.rarity);
+    match role {
+        chat::SMITH => format!("{}, was it? Good. Means somebody was listening at the anvil.", what),
+        chat::ARTISAN => format!("{}. Clean work gets noticed faster than loud work.", what),
+        chat::JEWELLER => format!("{}. Good stones deserve careful hands, and careful hands deserve witnesses.", what),
+        chat::HERBALIST => format!("{}. Label it cleanly and keep the stopper tight. Good remedies deserve both.", what),
+        chat::STOREKEEPER => format!("{} from the wilds? Put it somewhere dry before it becomes my problem.", what),
+        chat::CAPTAIN if deed.event == chat::BOSS => format!("{} falling will make tonight's watch easier. For once.", subject),
+        chat::CAPTAIN => format!("A new path to {} means new patrol routes. Naturally.", subject),
+        _ => format!("{} earned {}? Good. I will update the ledger.", actor, subject),
     }
 }
 
@@ -99,6 +151,22 @@ pub fn wiped(boss: &str, zone: &str) -> [String; 2] {
     [format!("The raid against {} in {} has been wiped!", boss, zone),
         format!("The raid against {} has been wiped! The boss is weakened...", boss)]
 }
+
+/// A zone event that started by itself. If a traveller found it, only the
+/// first notice is told.
+pub fn started(title: &str, about: &str, zone: &str) -> [String; 2] {
+    [format!("New event in {}: {} — {}", zone, title, about), format!("New event: {} — {}", title, about)]
+}
+
+/// An event for the whole world.
+pub fn everywhere(title: &str, about: &str) -> String { format!("World event: {} — {}", title, about) }
+
+/// An event for the whole world has no second notice.
+pub fn ended(title: &str, zone: Option<&str>) -> [String; 2] {
+    [format!("Event ended: {} in {}", title, zone.unwrap_or("the world")), format!("Event ended: {}", title)]
+}
+
+pub fn crowned(count: u32) -> String { format!("Weekly crowns awarded! {} crowns earned this week.", count) }
 
 /// Only the zone hears of an ordinary round.
 pub fn round(number: u32, damage: u64, boss: &str, percent: i64) -> String {
@@ -127,16 +195,37 @@ mod tests {
         assert_eq!(cut("short"), "short");
     }
 
+    fn deed(event: u32, rarity: u32, place: u32) -> Deed { Deed { event, actor:1, subject:1, rarity, craft:0, place } }
+
     #[test]
     fn sentences() {
-        assert_eq!(activity(LOOT, Some("Ann"), Some("Axe"), Some("epic"), None), "Ann found an Epic Axe.");
-        assert_eq!(activity(CRAFT, Some("Ann"), Some("Ring"), Some("rare"), None), "Ann crafted a Rare Ring.");
-        assert_eq!(activity(LOOT, None, None, None, None), "Someone found a something noteworthy.");
-        assert_eq!(activity(DISCOVERY, Some("Ann"), Some("Deep Mines"), None, None), "Ann discovered a passage to the Deep Mines.");
-        assert_eq!(activity(ACHIEVEMENT, Some("Ann"), Some("First Blood"), None, None), "Ann earned the achievement First Blood.");
-        assert_eq!(activity(BOSS, Some("Ann"), Some("Warg"), None, Some("Forest")), "Warg in Forest has been defeated. Ann dealt the final blow.");
-        assert_eq!(activity(BOSS, None, Some("Warg"), None, None), "Warg has been defeated.");
+        assert_eq!(activity(&deed(chat::LOOT, 4, 0), "Ann", "Axe", ""), "Ann found an Epic Axe.");
+        assert_eq!(activity(&deed(chat::CRAFT, 3, 0), "Ann", "Ring", ""), "Ann crafted a Rare Ring.");
+        assert_eq!(activity(&deed(chat::DISCOVERY, 0, 0), "Ann", "Deep Mines", ""), "Ann discovered a passage to the Deep Mines.");
+        assert_eq!(activity(&deed(chat::ACHIEVEMENT, 0, 0), "Ann", "First Blood", ""), "Ann earned the achievement First Blood.");
+        assert_eq!(activity(&deed(chat::BOSS, 0, 2), "Ann", "Warg", "Forest"), "Warg in Forest has been defeated. Ann dealt the final blow.");
+        assert_eq!(activity(&deed(chat::BOSS, 0, 0), "unknown", "Warg", "Forest"), "Warg has been defeated. unknown dealt the final blow.");
+        assert_eq!(activity(&deed(chat::ACHIEVEMENT, 0, 0), "Ann", &"x".repeat(300), "").len(), 200);
         assert_eq!(appeared("Warg", "Forest")[1], "A boss has appeared: Warg! Sign up for the raid!");
         assert_eq!(round(2, 150, "Warg", 40), "Boss round 2: 150 damage dealt to Warg (40% HP remaining)");
+        assert_eq!(ended("Fog", None), ["Event ended: Fog in the world".to_string(), "Event ended: Fog".to_string()]);
+        assert_eq!(started("Fog", "It is dark.", "Forest")[0], "New event in Forest: Fog — It is dark.");
+    }
+
+    #[test]
+    fn everybody_stands_where_the_table_says() {
+        let who = |place, town, thornwall| keeper(place, town, thornwall).map(|i| PEOPLE[i].key);
+        assert_eq!(who(Place::Craft(4), true, false), Some("kessa-weaponsmithing"));
+        assert_eq!(who(Place::Craft(8), true, true), Some("thornwall-jeweller"));
+        assert_eq!((who(Place::Craft(0), false, false), who(Place::Craft(9), true, true)), (Some("kessa-refining"), None));
+        assert_eq!((who(Place::Forge, false, false), who(Place::Forge, true, true)), (Some("millbrook-blacksmith"), Some("thornwall-blacksmith")));
+        assert_eq!((who(Place::Pack, true, true), who(Place::Pack, false, false)), (Some("millbrook-general-store"), None));
+        assert_eq!((who(Place::Map, true, false), who(Place::Map, true, true), who(Place::Map, false, false)), (Some("town-guard"), None, None));
+        assert_eq!(who(Place::Quests, false, false), Some("millbrook-quest-board"));
+        for (i, p) in PEOPLE.iter().enumerate() {
+            assert!(p.role != 0 && PEOPLE.iter().skip(i + 1).all(|q| q.key != p.key));
+        }
+        assert_eq!(remark(chat::SMITH, &deed(chat::CRAFT, 5, 0), "Ann", "Axe"), "Legendary Axe, was it? Good. Means somebody was listening at the anvil.");
+        assert_eq!(remark(chat::BOARD, &deed(chat::ACHIEVEMENT, 0, 0), "Ann", "First Blood"), "Ann earned First Blood? Good. I will update the ledger.");
     }
 }

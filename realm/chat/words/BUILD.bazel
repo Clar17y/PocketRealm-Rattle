@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "chatwords",
-    deps = ["@rattle//library/std"],
+    deps = ["//realm/chat:chat", "@rattle//library/std"],
 )
 
 rattle_test(
