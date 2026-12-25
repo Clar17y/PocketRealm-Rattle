@@ -76,9 +76,11 @@ On the Explore page, step 6 offers only the fixed 100 turns, without a choice of
 
 The original explains some features once: the Forge, the town stash, loot overflow, the skill tree, combat templates and the XP rate. Ten more pages use the same component. The [seen mark is kept by the browser](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/common/FeatureTutorial.tsx), not by the player: all characters used in one browser share it and the server never learns it.
 
-Keep that. A hint appears on its page until the player presses "Got it". This stores a mark in a cookie of this browser. No campaign or shared file changes. Reading a page never sets the mark. No hint appears while the guide is active or a loot choice is open. The XP rate hint also needs a skill whose current rate is rounded below 100%.
+Keep that. A hint appears on its page until the player presses "Got it". This stores a mark in a cookie of this browser. No campaign or shared file changes. Reading a page never sets the mark. No hint appears while the guide is active. The XP rate hint can appear on every page. It names the skill with the lowest current rate and needs a rate that is rounded below 100%.
 
-Offer every hint whose page exists natively. Areas that arrive later, such as guilds or the casino, add theirs to the same list.
+Loot that waits for a choice hides the hints in the original. The hint about loot overflow is part of that choice, so [its own switch](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/page.tsx#L320-L364) hides it too and no player ever sees it. The native game shows this one hint next to the pending loot in Storage, where the original meant it to be. The others wait until the loot is claimed, discarded or expired.
+
+Offer every hint whose page exists natively, with the original's text. A sentence about something the native page does not have is left out or names the native way. Areas that arrive later, such as guilds or the casino, add theirs to the same list.
 
 ## What stays out
 
