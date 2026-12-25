@@ -29,7 +29,7 @@ If the browser loses a reply, open the casino again and look at **My Bets** befo
 
 You can hold at most 2,147,483,647 gold. If your winnings do not fit, they wait until you spend enough, and you cannot bet before that. If your save file is full, the game first drops sites that every opponent has left. If that is not enough, your winnings wait as well. The casino page then says so, and abandoning some sites makes room.
 
-Leave the computer's clock alone while you play. After it has been set back, a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. If the clock is even behind the start of the last round, the casino refuses its page, bets and exchanges, and the game cannot be started again before the clock has passed that moment. The world bosses and events of a group keep times of their own. While the clock is behind one of them, the game may refuse its pages or not start at all. Correct the clock and start it again.
+Leave the computer's clock alone while you play. After it has been set back, a finished round stays closed, and an open payment waits until the clock reaches the end of that round again. If the clock is even behind the start of the last round, the casino is closed, a character with a bet in that round cannot play at all, and a group that was stopped cannot start again. This ends when the clock reaches that moment. The world bosses and events of a group keep times of their own. While the clock is behind one of them, the game may refuse its pages or not start at all. Correct the clock and start it again.
 
 ## Backups and privacy
 
