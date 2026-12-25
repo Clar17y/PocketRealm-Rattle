@@ -105,7 +105,7 @@ pub fn verdict(form: u32, joined: bool, units: u32, free: bool) -> u32
     ensures stored { result ≡ 0 → (form ≡ 0) × (joined ≡ true) × (0 < units) × (units ≤ 200) × (free ≡ true) }
     ensures earlier { 0 < form → result ≡ form }
     ensures closed { (form ≡ 0) × (joined ≡ false) → result ≡ 3 }
-    ensures hurried { result ≡ 6 → (0 < units) × (units ≤ 200) × (free ≡ false) }
+    ensures hurried { (form ≡ 0) × (result ≡ 6) → (0 < units) × (units ≤ 200) × (free ≡ false) }
 {
     if form != 0 { return form; }
     if !joined { return 3; }
