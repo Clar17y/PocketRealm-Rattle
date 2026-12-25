@@ -418,7 +418,7 @@ mod tests {
 
     #[test]
     fn a_site_can_mix_older_rooms_with_rooms_by_hand() {
-        let (camp, start, ids) = camped();
+        let (base, start, ids) = camped();
         let rested = |g: &Game, at: u64| {
             let mut g = g.clone();
             g.hero.hp = g.view(at).unwrap().max_hp;
@@ -426,16 +426,19 @@ mod tests {
             g
         };
         let mut opened = [0; 5];
-        for id in ids {
+        for (n, id) in ids.into_iter().enumerate() {
+            let mut g = rested(&base, start);
             // Before any template and this record, a room is an older room.
-            let mut g = act(&rested(&camp, start), Action::WorldRoom(id), start);
-            assert!(g.sites.is_none() && g.ruins.as_ref().unwrap().last.id == id);
+            if n % 3 != 0 {
+                g = act(&g, Action::WorldRoom(id), start);
+                assert!(g.sites.is_none() && g.ruins.as_ref().unwrap().last.id == id);
+            }
             let older = status(&g, false, id);
             let (mut hands, mut at) = (0, start);
             for k in 0..4 {
                 let before = status(&g, false, id);
                 if before.is_none() || g.hero.recovery != 0 { break; }
-                let by_hand = k == 0 || id % 2 == 0;
+                let by_hand = k == 0 || n % 2 == 0;
                 if by_hand {
                     let begun = act(&rested(&g, at), Action::SiteStart(false, id), at);
                     vanish(&begun, false, id, at);
@@ -458,7 +461,7 @@ mod tests {
                 vanish(&g, false, id, at);
             }
         }
-        assert!(opened.iter().filter(|&&n| n != 0).count() > 1, "{opened:?}");
+        assert!(opened[0] > 0 && opened[1] > 0, "{opened:?}");
     }
 
     #[test]
