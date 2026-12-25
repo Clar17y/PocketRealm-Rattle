@@ -62,6 +62,22 @@ Casino Profit and Total Wagered come last in the list of rankings. Only bets of 
 
 For evidence, run the original achievement, statistics and ranking services on the same accepted and refused requests. Cover each goal one below and at its number, several goals in one check, totals from before the addition, a payment that returned nothing, profits on both sides of zero, ties, open bets and players without a paid bet. The quest rules for all fifteen types are [already compared](../quests/CONTRACT.md). Plant faults in what each step checks, in who is ranked and in the sign of a profit. In the application unlock goals with exchanges, bets and an unattended payment, claim their points and titles, play both quests, and continue saves and quest boards from before the addition.
 
+## Stakes, chips and numbers on the board
+
+Added on 25 December 2026. The [original board](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/casino/RouletteBoardCard.tsx#L89-L269) has buttons for 10, 50 and 100 gold, shows placed gold as chips and lights up the numbers that a bet covers. The local page has only a field for the amount and lists of bets. Add all three without a script, and the original picture of the casino.
+
+An original button fills in its amount, or the whole balance if that is smaller. A page without scripts cannot fill in a field. Here such a button places a bet of that amount at once and says so. Show each amount once, so that somebody with 30 gold gets buttons for 10 and 30. The form of such a button also contains the field beside it, and only the button counts. The bet follows every rule above. Place the button for the typed amount first, because that is the one a browser presses when somebody hits Enter in the field.
+
+[Chips](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/casino/ChipStackIndicator.tsx) are gold for the player's own bets and silver for those of everybody else. Show one for each bet on a place, the player's own first, three at most, and from four bets on also their number. Pairs and squares of four have no button on the board. Lay their chips on the line or corner that the numbers share. Keep all chips until the next round can start. The original draws no chip on zero, although it accepts bets there. Draw it.
+
+Light up the numbers of red, black, odd, even, a dozen or a column while the pointer is on its button, or else while it is [chosen](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Casino.tsx#L80-L84). The buttons for two and four numbers already name theirs. While the result is on display, mark its number on the board. The original leaves out zero. Mark it as well.
+
+Chips depend only on the bets, and the lights only on the pointer and the choice. Before the wheel stops, the page stays the same for every possible number.
+
+The original lays a [picture](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/assets.ts#L71-L99) of the casino behind the whole screen. Show it as the head of the page, like those of the training grounds and the workshop.
+
+For evidence, evaluate the rules of the style sheet for all twelve buttons and compare the numbers that they light up with the sets of the original code. In the application, bet with each button, with less gold than it says and with another amount in the field beside it. Count the chips of two players on a number, zero, a pair, a square and a color, below, at and above three, in every phase and after the next round has begun. Repeat the search for the hidden number on the new page.
+
 ## Outside this increment
 
 Leave out live updates, the portrait of the casino's owner, the casino chat room with the dealer's messages, the limit of 30 requests a minute, the check for an active season, weekly crowns and public leaderboards. They belong to chat, accounts and seasons or need an online service. There are no bot players at the table.
