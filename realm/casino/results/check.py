@@ -69,8 +69,8 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "casino_replay": "f29066e7b67587359fc6b255c9bc0a1bbcf55d75b78677f2c3be31d0110c643c",
-    "arrival_compare": "ff168579e591c7541ff2ab266de6a4502e0365299438b7780fae6667f4e0e65c",
-    "casino_restart": "ffb60cf363ca49ef42b6c09a7646acbfeafe7c90b1655e59aefe6021678dd0b5",
+    "arrival_compare": "ecb46eef67e3745b20f3d124697dc605b37d1a958ed6d120cc4449c3e1a38d2f",
+    "casino_restart": "5e68e69c5889925b726584fb8d094abb4c0a095685eb35cf3e0bdf7562fbea6a",
 }
 
 
@@ -98,7 +98,8 @@ def coverage_table():
         f"| [Interrupted saves](casino_restart.json) | {played['interruptedPayments']} states of the payments and "
         f"{played['interruptedOpenings']} of an opened round, {played['lostReplies']} lost reply and "
         f"{played['races']} race |",
-        f"| [No room](casino_restart.json) | {played['fullSaves']} full save file, whose payment waits until there is room |",
+        f"| [Full save files](casino_restart.json) | {played['fullSaves']} files without room for the payment. One drops its "
+        "empty sites, the other waits for room |",
         f"| [Damaged files](casino_restart.json) | {played['damaged']} altered folders, all refused |",
         f"| [Real clock](casino_restart.json) | {played['liveRounds']} round that is paid without a request |",
         f"| [Earlier character path](arrival_compare.json) | {arrival['games']} games, {arrival['restarts']} restarts "

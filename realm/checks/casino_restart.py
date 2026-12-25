@@ -409,6 +409,42 @@ def damaged(app, state):
     return len(bad)
 
 
+def emptied(app):
+    """A full file gives up the sites that every opponent has left, so its round is paid at once."""
+    limit, later = 65_536, NOW + 100*3_600_000
+    with fixture() as save:
+        with party.server(app, save) as live:
+            a = live.login(A)
+            expect(a.request("/play/explore", a.fields(a.rev, turns=100, tier=1)), 200)
+            a.rev += 1
+            require('name="site"' in expect(a.request("/sites"), 200).decode(), "found a site")
+        with clock(later), party.server(app, save, ("party",)) as live:
+            a, b = live.login(A, a.rev), live.login(B)
+            for client in (a, b):
+                expect(client.request(TRAVEL, client.fields(client.rev, destination=0)), 200)
+                client.rev += 1
+                exchange(client, 2_000)
+            text = rotations.slot(2, 3, effect="x", then=1)
+            expect(a.request("/play/template-new", a.fields(a.rev, name="Long", **text)), 200)
+            a.rev += 1
+            for _ in range(12):
+                bet(a, RED, 10)
+            bet(b, RED, 10)
+        state = files(save)
+        head, tail = state[ALDER].split(b" 2 3 0 0 78 1 ")
+        full = head + b" 2 3 0 0 78" + b"78" * ((limit-len(state[ALDER]))//2) + b" 1 " + tail
+        paid = settled(full)
+        require(len(full) <= limit < len(paid), "no room for the payment")
+        save.with_name(ALDER).write_bytes(full)
+        with writes(save, ALDER, BRIAR), clock(later+65_000), party.server(app, save, ("party",)) as live:
+            after = files(save)
+            require(after[BRIAR] == settled(state[BRIAR]), "the others are paid")
+            (mine, rest), (due, other) = record(after[ALDER]), record(paid)
+            require(mine == due and purse(rest) == purse(other), "paid at once")
+            require(player(rest)[0] == player(other)[0] and len(after[ALDER]) <= limit, "only the journal is shorter")
+            require("save file is full" not in see(live.login(A, a.rev)), "nothing waits")
+
+
 def crowded(app):
     """One member's file has no room for the payment. It waits, the others are paid, and room brings it."""
     word, limit = 3_000_000_000, 65_536
@@ -515,11 +551,12 @@ def run(app):
     interrupted(app)
     retries(app)
     count = damaged(app, second)
+    emptied(app)
     crowded(app)
     alone(app)
     unattended(app)
     return dict(comparedReplies=compared, damaged=count, interruptedPayments=4, interruptedOpenings=1, lostReplies=1,
-                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=1)
+                races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=2)
 
 
 if __name__ == "__main__":

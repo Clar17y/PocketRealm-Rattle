@@ -30,7 +30,7 @@ The number comes from the original formula. The original draws from JavaScript's
 | [Every button](casino_restart.json) | 129 places played over HTTP, with payment, history and balance as the button says |
 | [Before the wheel stops](casino_restart.json) | 222 replies compared between two games with different numbers |
 | [Interrupted saves](casino_restart.json) | 4 states of the payments and 1 of an opened round, 1 lost reply and 1 race |
-| [No room](casino_restart.json) | 1 full save file, whose payment waits until there is room |
+| [Full save files](casino_restart.json) | 2 files without room for the payment. One drops its empty sites, the other waits for room |
 | [Damaged files](casino_restart.json) | 24 altered folders, all refused |
 | [Real clock](casino_restart.json) | 1 round that is paid without a request |
 | [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
@@ -41,4 +41,4 @@ Rounds and saves are synthetic. The [benchmark](../../checks/casino_bench.py) fo
 
 ## What a player would notice
 
-The first accepted bet starts a round. In the original any look at the table does. The page reloads itself when the round reaches its next step instead of every three seconds. The board also offers the 60 pairs, which the original accepts but does not show. A payment waits if it would exceed the gold limit or does not fit into a full save file. Achievements, quests and rankings do not use the casino yet.
+The first accepted bet starts a round. In the original any look at the table does. The page reloads itself when the round reaches its next step instead of every three seconds. The board also offers the 60 pairs, which the original accepts but does not show. A payment waits if it would exceed the gold limit or if a full save file has no empty sites to drop. Achievements, quests and rankings do not use the casino yet.
