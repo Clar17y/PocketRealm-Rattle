@@ -334,6 +334,36 @@ mod tests {
         assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
     }
 
+    // The first solo games have no name, no weapon levels and no achievements.
+    #[test]
+    fn a_character_from_the_first_versions_can_fight_by_hand() {
+        let mut won = 0;
+        for seed in 0..8 {
+            let first = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+            let mut g = act(&first, Action::Travel(1), NOW);
+            g.field.seed = seed;
+            let mut at = NOW;
+            while g.journey.as_ref().is_none_or(|j| j.sites.is_empty()) || g.hero.recovery != 0 || g.field.zone != 1 {
+                at += 3_600_000;
+                assert!(at < NOW + 360_000_000);
+                let action = if g.hero.recovery != 0 { Action::Rest(3, 0) }
+                    else if g.field.zone == 0 { Action::Travel(1) } else { Action::Explore(500, 1) };
+                g = act(&g, action, at);
+            }
+            assert!(g.origin.is_none() && g.practice.is_none() && g.sites.is_none());
+            g.hunt.as_mut().unwrap().melee.xp = progression::threshold(60);
+            g.hero.melee = 60;
+            let id = g.journey.as_ref().unwrap().sites[0].id;
+            let begun = act(&g, Action::SiteStart(true, id), at);
+            assert!(begun.encode().starts_with(b"PR35 0 0 1 "));
+            vanish(&begun, true, id, at);
+            let (_, g, at) = finish(begun, at);
+            won += (last(&g).end.fresh != 0) as u32;
+            vanish(&g, true, id, at);
+        }
+        assert!(won > 0);
+    }
+
     // Whoever removes a site, the save stays readable and the player is free.
     fn vanish(g: &Game, forest: bool, id: u32, at: u64) {
         let mut g = g.clone();

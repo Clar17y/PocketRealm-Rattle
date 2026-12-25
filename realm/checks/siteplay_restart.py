@@ -70,7 +70,7 @@ class Player:
 def create(player, gathers):
     ok(request(player.port, "/play/create", dict(name=NAME)))
     for _ in range(gathers):
-        form = player.form(player.get("/"), "/play/gather", node=0, turns=10)
+        form = player.form(player.get("/"), "/play/gather", node=0, turns=30)
         ok(player.post("/play/gather", form))
 
 
