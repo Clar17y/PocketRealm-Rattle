@@ -76,7 +76,7 @@ Chips depend only on the bets, and the lights only on the pointer and the choice
 
 The original lays a [picture](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/assets.ts#L71-L99) of the casino behind the whole screen. Show it as the head of the page, like those of the training grounds and the workshop.
 
-For evidence, evaluate the rules of the style sheet for all twelve buttons and compare the numbers that they light up with the sets of the original code. In the application, bet with each button, with less gold than it says and with another amount in the field beside it. Count the chips of two players on a number, zero, a pair, a square and a color, below, at and above three, in every phase and after the next round has begun. Repeat the search for the hidden number on the new page.
+For evidence, evaluate the rules of the style sheet for all ten buttons and compare the numbers that they light up with the sets of the original code. In the application, bet with each button, with less gold than it says and with another amount in the field beside it. Count the chips of two players on a number, zero, a pair, a square and a color, below, at and above three, in every phase and after the next round has begun. Repeat the search for the hidden number on the new page.
 
 ## Outside this increment
 
