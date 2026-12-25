@@ -18,7 +18,7 @@ The game has no list of single actions to click, and neither does the original. 
 
 You pay 50 turns for each enemy when the fight ends. If you have fewer turns by then, the fight is lost without a cost or a reward. **Abandon site** ends a fight for free and removes the site.
 
-During a fight you cannot travel, hunt, explore, gather, craft, forge or train. You can still rest, change equipment, edit templates and read your mail. The fight keeps the equipment, health and potions it started with, so changes count from the next room. Turns spent on rest during a fight are wasted, because its result replaces your health, stamina and mana. It brings potions only if the template that is active at the start uses one.
+During a fight you cannot travel, hunt, explore, gather, craft, forge or train, and you cannot scout or attack anybody in the [Arena](../pvp/README.md). Others can still attack you, which leaves your room as it is. You can still rest, change equipment, edit templates and read your mail. The fight keeps the equipment, health and potions it started with, so changes count from the next room. Turns spent on rest during a fight are wasted, because its result replaces your health, stamina and mana. It brings potions only if the template that is active at the start uses one.
 
 ## Results
 

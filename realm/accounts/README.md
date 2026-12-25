@@ -33,7 +33,7 @@ If you see a session that isn't yours, change your password. Ending the session 
 2. The host sees a line such as `Recovery Alder` with a code in the terminal of the game. Ask for it in person, so that the host knows who is asking. If no line appears, the terminal may be paused. The host presses **Ctrl+Q** in it, and you ask again. A game that has lost its terminal keeps running, but the host has to restart it to see new codes.
 3. Enter the code and a new password within an hour. The code works once, and a newer one replaces it.
 
-A name can ask for three codes in an hour. If somebody else has used them up, the last code in the terminal still works.
+A name can ask for three codes in an hour, and requests while the terminal is paused count too. If somebody else has used them up, the last code in the terminal still works. If there is none, wait until an hour after the first request. The host can also restart the game, which signs everybody out.
 
 ## Settings
 
@@ -45,7 +45,7 @@ A name can ask for three codes in an hour. If somebody else has used them up, th
 | Quick-Rest Heal Target | The share of missing health that the **Rest** button at your location restores. Stamina and mana always refill |
 | Default to Max Quantity | Potions and materials start with the largest batch you can make |
 | Low HP Warning | One more question before a fight or journey below a quarter of your health |
-| Confirm Before Discard / Sell | Gear below this rarity goes with one click. Everything else asks first |
+| Confirm Before Discard / Sell | Gear below this rarity goes with one click, and with **Off** all gear does. Discarding other goods always asks first, selling them never does |
 | Forge Destruction Confirmation | Gear below this rarity goes into the Forge with one click |
 
 At first, Common gear is discarded and sold without a question, and the Forge asks from Rare upwards. Choose **Common** to be asked every time.

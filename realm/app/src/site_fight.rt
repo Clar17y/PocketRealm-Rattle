@@ -24,9 +24,8 @@ pub fn locked(g: &Game, now: u64) -> bool {
 
 pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
-    // Every activity that the original refuses during a site fight. Two more join this list
-    // with their areas: scouting and attacking in the arena (a friendly spar stays free) and
-    // both kinds of salvage.
+    // Every activity that the original refuses during a site fight. The Arena asks for the same
+    // lock among its own checks. Both kinds of salvage join this list with their area.
     locked(g, now) && match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::TrainOn(..) | Action::Craft(..) | Action::Forge(..) => true,
@@ -161,14 +160,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
         let used = used.min(cargo::carried(g, key));
         if used != 0 { cargo::consume(g, key, used)?; }
     }
-    // The wear rules take 500 hits at once. A long fight by hand can have more,
-    // and every hit costs the same.
-    let (mut dealt, mut taken) = (f.player_hits, f.mob_hits);
-    while dealt != 0 || taken != 0 {
-        let (weapon, armour) = (dealt.min(500), taken.min(500));
-        attire::wear(&mut g.gear, &mut g.rack, weapon, armour, false)?;
-        (dealt, taken) = (dealt - weapon, taken - armour);
-    }
+    attire::wear(&mut g.gear, &mut g.rack, f.player_hits, f.mob_hits, false)?;
     let zero: MaybeNan<f64> = FloatCast::cast(0u32);
     world::pools(&mut g.hero, now, f.hp, FloatCast::cast(f.stamina.max(zero)), FloatCast::cast(f.mana.max(zero)));
     g.hero.cleared_at_zero = f.outcome == 1 && f.hp == 0;

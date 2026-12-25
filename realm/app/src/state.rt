@@ -73,6 +73,7 @@ pub struct Game {
     pub deliveries: crate::deliveries::Ledger,
     pub posted: u32,
     pub bosses: crate::boss_log::Log,
+    pub pvp: crate::pvp_log::Log,
     pub events: crate::event_log::Diary,
     pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
@@ -131,7 +132,48 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), trades:crate::trades::Ledger::new(), events:crate::event_log::Diary::new(), casino:crate::casino_log::Log::new(), settings:crate::settings::Settings::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None, sites:None, training:None })
+        // One field per line, here and in `decode`, so that areas can be joined without a conflict.
+        Ok(Game {
+            version:0,
+            hero,
+            stats:attributes::starter(),
+            last:None,
+            field:field::new_field(now),
+            legacy:false,
+            shop:None,
+            production:crate::production::Ledger::empty(),
+            hunt:None,
+            journey:None,
+            room:None,
+            gear:None,
+            rack:rack::empty(),
+            practice:None,
+            origin:None,
+            talents:talents::EMPTY,
+            templates:crate::playbook::Library::new(),
+            direct:crate::direct::History::new(),
+            patrol:crate::patrol::History::new(),
+            forge:crate::forge_store::Ledger::new(),
+            quests:None,
+            purchases:tokens::EMPTY,
+            badges:None,
+            paid:crate::attribute_awards::Paid::new(),
+            deliveries:crate::deliveries::Ledger::new(),
+            posted:0,
+            bosses:crate::boss_log::Log::new(),
+            pvp:crate::pvp_log::Log::new(),
+            trades:crate::trades::Ledger::new(),
+            events:crate::event_log::Diary::new(),
+            casino:crate::casino_log::Log::new(),
+            settings:crate::settings::Settings::new(),
+            quest_actions:0,
+            quest_prefix:false,
+            bag:cargo::Bag::empty(),
+            world:None,
+            ruins:None,
+            sites:None,
+            training:None,
+        })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -186,6 +228,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         self.casino.encode(text);
+        self.pvp.encode(text);
         self.trades.encode(&self.deliveries.shields, text);
         crate::event_log::encode(self, text);
         self.bosses.encode(text);
@@ -272,6 +315,11 @@ impl Game {
             tag = fields.next();
             log
         } else { crate::casino_log::Log::new() };
+        let pvp = if tag == Some("PR31") {
+            let log = crate::pvp_log::Log::decode(&mut fields)?;
+            tag = fields.next();
+            log
+        } else { crate::pvp_log::Log::new() };
         let (trades, shields) = if tag == Some("PR30") {
             let record = crate::trades::Ledger::decode(&mut fields)?;
             tag = fields.next();
@@ -568,16 +616,67 @@ impl Game {
         let created_count = templates.next - 1;
         let crafted = (first_craft != 0) as u64;
         let trips = patrol.rows.iter().flatten().count() as u64;
-        if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
-            + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
-            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() + trades.changes()
-            + events.own().is_some() as u64 + casino.changes() + settings.changes()
-            + sites.as_ref().map_or(0, |s| s.changes()) + training.is_some() as u64 > x[0]
-            || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
+        let changes = (created_count as u64)
+            + (named as u64)
+            + direct.count()
+            + crafted
+            + trips
+            + crate::scrolls::changes(&purchases, forge.changed)?
+            + quest_actions as u64
+            + badges.as_ref().map_or(0, |r| r.changes(named))
+            + bosses.changes()
+            + trades.changes()
+            + events.own().is_some() as u64
+            + casino.changes()
+            + settings.changes()
+            + pvp.count as u64
+            + sites.as_ref().map_or(0, |s| s.changes())
+            + training.is_some() as u64;
+        if changes > x[0]
+            || (pvp.mark != 0 && !named) || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, events, trades, casino, settings, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
-            journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins, sites, training};
+        let mut game = Game {
+            production,
+            patrol,
+            forge,
+            quests,
+            purchases,
+            badges,
+            paid,
+            deliveries,
+            posted,
+            bosses,
+            pvp,
+            events,
+            trades,
+            casino,
+            settings,
+            quest_prefix,
+            quest_actions,
+            version:as_u32(x[0])?,
+            hero,
+            stats,
+            last,
+            legacy,
+            field,
+            shop,
+            hunt,
+            journey,
+            room,
+            gear,
+            rack,
+            practice,
+            origin,
+            talents,
+            templates,
+            direct,
+            bag,
+            world,
+            ruins,
+            sites,
+            training,
+        };
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
@@ -798,6 +897,10 @@ impl Game {
             Action::Boss(mark, effect) => {
                 let note = crate::boss_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Boss(note)));
+            }
+            Action::Arena(mark, effect) => {
+                let share = crate::pvp_log::apply(&mut next, mark, effect, time)?;
+                return Ok((next, Receipt::Arena(share)));
             }
             Action::Exchange(turns) => {
                 crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
@@ -1050,6 +1153,7 @@ pub enum Action {
     Settings([u32; 6]),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
+    Arena(u32, crate::pvp_log::Effect),
     Exchange(u32),
     Bet(casino::Bet, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
@@ -1112,6 +1216,8 @@ pub enum Receipt {
     Site(bool),
     Posted,
     Boss(crate::boss_log::Note),
+    /// What a challenge meant for this character, nothing for other actions.
+    Arena(Option<crate::pvp_log::Share>),
     EventsStarted,
     Exchanged(u32),
     Bet(casino::Bet),

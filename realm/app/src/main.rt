@@ -26,11 +26,16 @@ mod party;
 mod post;
 mod post_store;
 mod post_page;
+mod pvp_ledger;
+mod pvp_log;
+mod pvp_page;
+mod pvp_store;
 mod rankings;
 mod rank_page;
 mod reader;
 mod session;
 mod settings;
+mod shared_files;
 mod sign_in;
 mod origin;
 mod study;
@@ -207,7 +212,7 @@ impl Server {
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
-            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some(&receipt))?
+            casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some((game, &receipt)))?
         } else { page::render(&next, target, time, Some(receipt))? };
         let page = characters::scoped(honors::notify(game, &next, view), name);
         Ok(Plan { next, bytes, page, unchanged, scouted, opened })
@@ -243,8 +248,9 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" => 403,
+            "SIGN_IN_REQUIRED" | "FORBIDDEN" => 403,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
+            "SELF_CHALLENGE" | "ARENA_LOCKED" | "ON_COOLDOWN" | "TARGET_INSUFFICIENT_LEVEL" | "OUT_OF_BRACKET" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
             "INSUFFICIENT_TOKENS" | "WEEKLY_LIMIT_REACHED" | "LIFETIME_LIMIT_REACHED" | "BUFF_ALREADY_ACTIVE" => 400,

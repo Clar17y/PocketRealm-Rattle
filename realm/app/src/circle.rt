@@ -163,6 +163,11 @@ impl Circle {
         self.members.get(index).map(|s| s.as_str()).ok_or("NOT_FOUND")
     }
 
+    /// Whether these two are friends, whoever asked first.
+    pub fn befriended(&self, a: u32, b: u32) -> bool {
+        self.rows.iter().any(|e| e.kind == friends::ACCEPTED && (e.from == a && e.to == b || e.from == b && e.to == a))
+    }
+
     pub fn search(&self, actor: u32, query: &str) -> Option<u32> {
         let needle = query.to_ascii_lowercase();
         self.members.iter().enumerate().find_map(|(i, name)| {
