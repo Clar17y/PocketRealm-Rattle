@@ -1,7 +1,7 @@
 //! Rarity, finds, the forge, wear, prices and storage. Then crafting and
 //! gathering. Every number is asked from the kernels that settle these things.
 use crate::combat::{bonus_range, step};
-use crate::missing;
+use crate::missing::salvage;
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 
 pub const RANKS: [&str; 5] = ["Common", "Uncommon", "Rare", "Epic", "Legendary"];
@@ -11,7 +11,7 @@ const SLOTS: [&str; 12] = ["Main hand", "Off hand", "Head", "Chest", "Legs", "Bo
 const VALUES: [&str; 13] = ["", "Attack", "Magic power", "Ranged power", "Armour", "HP", "Dodge", "Accuracy",
     "Luck", "Magic Defence", "Critical chance", "Critical damage", "Inventory slots"];
 /// Any time that the kernels accept, 1 January 2000.
-const NOW: u64 = 946_684_800_000;
+pub const NOW: u64 = 946_684_800_000;
 
 /// What a bonus of an item can raise. A weapon has one kind of power.
 fn choices(slot: u32, attack: u32, magic: u32, ranged: u32) -> String {
@@ -333,14 +333,13 @@ A Champion gathers {} times the amount and has {} times the chance of a gem, wit
 }
 
 pub fn salvage_page() -> String {
-    let (share, turns, batch) = missing::SALVAGE;
-    let free = step(|n| if rarity::discounted(turns, n, 0) == 0 { 1 } else { 0 });
-    fill("! You cannot salvage equipment in this version yet. These are the rules of the original game.
-= What you get back
-Salvage breaks a piece of equipment that has a recipe into materials. Each material of the recipe comes back:
+    let free = step(|n| if rarity::discounted(salvage::TURNS, n, 0) == 0 { 1 } else { 0 });
+    fill("= What you get back{}
+In a town you can break a weapon or another piece of equipment into materials, if there is a recipe for it. Pieces that you wear and soulbound pieces are safe. Each material of the recipe comes back:
 > amount = amount in the recipe × {}%, rounded down
 If nothing would come back, you get 1 of the material that the recipe needs most.
 = Price
-Each piece costs {} turns. Crafting skill above the recipe makes it cheaper as in the [forge](items/forge), and free from {} levels on. Up to {} pieces go in one batch.",
-        &[whole(share as u64), whole(turns as u64), whole(free as u64), whole(batch as u64)])
+Each piece costs {} turns. If you know its recipe, levels above the recipe make it cheaper as in the [forge](items/forge), and free from {} levels on. Up to {} pieces go in one batch.",
+        &[salvage::NOTICE.to_string(), whole(salvage::RETURNED as u64), whole(salvage::TURNS as u64), whole(free as u64),
+          whole(salvage::BATCH as u64)])
 }

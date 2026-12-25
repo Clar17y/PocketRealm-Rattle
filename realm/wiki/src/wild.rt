@@ -1,0 +1,380 @@
+//! Exploring, the way to other zones and encounter sites. Every number is
+//! asked from the kernels that roll an exploration, a trip, a site or a chest.
+use crate::combat::step;
+use crate::goods::{NOW, RANKS};
+use crate::missing::siteplay::{self, data};
+use crate::paper::{F, decimal, fill, fp, percent, whole};
+
+const HOUR: u64 = 3_600_000;
+const SIZES: [&str; 3] = ["Small", "Medium", "Large"];
+
+/// A draw below every other draw above it, and the highest one.
+fn ends() -> (F, F) { (wilds::draw(0), wilds::draw(u32::MAX)) }
+
+/// How many of all possible draws a chance accepts. It accepts the low ones.
+fn share(hit: impl Fn(F) -> u32) -> F {
+    let (mut low, mut high) = (0u64, 1u64 << 32);
+    while low < high {
+        let middle = (low + high) / 2;
+        if hit(wilds::draw(middle as u32)) == 1 { low = middle + 1; } else { high = middle; }
+    }
+    let accepted: F = core::num::casts::FloatCast::cast(low);
+    accepted / fp(65_536) / fp(65_536)
+}
+
+fn range(low: u32, high: u32) -> String {
+    if low == high { whole(low as u64) } else { format!("{}–{}", whole(low as u64), whole(high as u64)) }
+}
+
+/// The chances of one turn far away from any event.
+fn chances() -> exploration::Rates {
+    exploration::rates(1, fp(1), fp(1), fp(1), 0, fp(0), fp(0), fp(0))
+}
+
+fn event() -> F {
+    let never = ends().1;
+    share(|d| exploration::step(fp(0), fp(0), fp(0), fp(0), fp(0), 0, 1, never, never, never, never, d, never).event)
+}
+
+/// At least one hit in some turns.
+fn within(turns: u32, chance: F) -> F {
+    let v = exploration::preview(turns, chance);
+    let power = exploration::native_power(f64::from_bits(v.base.to_bits()), f64::from_bits(v.exponent.to_bits()));
+    exploration::probability(v.kind, power)
+}
+
+fn shortest() -> u32 { (1..10_001).find(|&n| exploration::validate(n, 1) == 0).unwrap_or(0) }
+fn longest() -> u32 { (1..10_001).rev().find(|&n| exploration::validate(n, 1) == 0).unwrap_or(0) }
+
+pub fn probability_page() -> String {
+    let c = chances();
+    let found = [("Ambush", c.ambush), ("Encounter site", c.site), ("Resource node", c.resource),
+        ("Hidden cache", c.cache), ("World event", event())];
+    let mut rates = String::new();
+    for (name, chance) in found {
+        rates.push_str(&format!("\n| {} | {} | {}", name, percent(chance, 3), decimal(fp(1000) * chance)));
+    }
+    let mut table = String::new();
+    for turns in [shortest(), 250, 500, 1000, longest()] {
+        table.push_str(&format!("\n| {}", whole(turns as u64)));
+        for (_, chance) in found { table.push_str(&format!(" | {}", percent(within(turns, chance), 1))); }
+    }
+    let travel = share(exploration::travel);
+    let mut roads = String::new();
+    for turns in [50u32, 150, 300, 600] {
+        roads.push_str(&format!("\n| {} | {}", turns, percent(within(turns, travel), 1)));
+    }
+    fill("= Each turn
+An exploration takes {} to {} turns. Every turn rolls for each of these discoveries:
+| Discovery | Chance for each turn | On average in 1,000 turns{}
+The rolls do not depend on each other. One turn can bring several discoveries, and a long exploration can bring many of the same kind. Only a world event and the [path to another zone](exploration/zones) come at most once in each exploration.
+= Longer explorations
+> chance of at least one = 1 − (1 − p)ⁿ
+p is the chance for each turn and n the number of turns.
+| Turns | Ambush | Encounter site | Resource node | Hidden cache | World event{}
+= Losing on the way
+An ambush that you lose ends the exploration. You keep what you found before, and the turns that were left come back.
+= What changes the chances
+- For a Champion hidden caches are {} times as likely. Nothing else changes.
+- Some world events bring more or fewer ambushes and encounter sites to their zone.
+= On the road
+A trip through the wilderness has a chance of its own. Every turn that you pay for it can bring an ambush, with a chance of {}. A free way back and a trip that starts in a town are safe.
+| Turns of the trip | At least one ambush{}",
+        &[whole(shortest() as u64), whole(longest() as u64), rates, table,
+          decimal(land::champion_cache() / c.cache), percent(travel, 2), roads])
+}
+
+/// Lowest and highest value of the zones of every difficulty.
+fn by_difficulty(value: impl Fn(u32) -> u32) -> Vec<(u32, u32)> {
+    (1..6u32).map(|level| {
+        let wild = (0..atlas::ZONE_COUNT).filter(|&z| !atlas::town(z) && atlas::difficulty(z) == level);
+        wild.fold((u32::MAX, 0), |(low, high), z| (low.min(value(z)), high.max(value(z))))
+    }).collect()
+}
+
+/// How much more likely a path is at some progress.
+fn path_factor(explored: u32) -> F {
+    let base = atlas::base_chance(1);
+    exploration::rates(1, fp(1), fp(1), fp(1), 0, fp(0), base, fp(explored)).exit / base
+}
+
+pub fn zones_page() -> String {
+    let (mut near, mut far) = (100, 0);
+    for from in 0..atlas::ZONE_COUNT {
+        for to in 0..atlas::ZONE_COUNT {
+            let gate = atlas::threshold(from, to).unwrap_or(0);
+            if gate > 0 {
+                near = near.min(gate);
+                far = far.max(gate);
+            }
+        }
+    }
+    let mut growth = String::new();
+    for explored in [50u32, 60, 70, 80, 90, 99] {
+        growth.push_str(&format!("\n| {}% | {}×", explored, decimal(path_factor(explored))));
+    }
+    let bases: Vec<F> = (0..atlas::ZONE_COUNT).map(atlas::base_chance).filter(|&c| fp(0) < c).collect();
+    let most = bases.iter().fold(fp(0), |a, &b| a.max(b));
+    let least = bases.iter().fold(fp(1), |a, &b| a.min(b));
+    let late = step(|p| if path_factor(p) == fp(1) { 0 } else { 1 }).saturating_sub(1);
+    let mut levels = String::new();
+    for (i, (price, turns)) in by_difficulty(atlas::cost).iter().zip(by_difficulty(atlas::turns_to_explore)).enumerate() {
+        levels.push_str(&format!("\n| {} | {} | {}", i + 1, range(price.0, price.1), range(turns.0, turns.1)));
+    }
+    let towns = (0..atlas::ZONE_COUNT).filter(|&z| atlas::town(z)).count();
+    fill("= The world
+There are {} zones, {} of them towns. At the start you know {}. Towns are safe and have nothing to explore.
+= Progress
+Every turn of an exploration on your highest [tier](exploration/mob-tiers) counts for the zone. The harder a zone, the longer it takes:
+| Difficulty | Travel price in turns | Turns to explore it completely{}
+= Finding paths
+A path to a new zone can show itself only when you have explored enough of the zone before it. This takes {}% to {}%, depending on the path. From then on every turn has a small chance, at first between {} and {}. It grows when you know more than {}% of the zone:
+> chance = first chance × (1 + {} × part²)
+> part = (explored − {}%) ÷ {}%
+| Explored | Factor{}
+When a zone is explored completely, you learn all its paths at once. A town shows all paths that begin there.
+= Travel
+- The way back to the zone that you just left is free.
+- From a town you pay the price of the zone you go to.
+- From everywhere else you pay the price of the zone you leave, and its opponents can [ambush](exploration/probability) you.
+When you lose such a fight, you stay in the zone where the trip began. If you are knocked out, you wake up in the town that you visited last. The turns that were left come back.
+= Discoveries do not wait
+- An [encounter site](exploration/encounter-sites) loses one opponent every {} hours.
+- A [resource node](crafting/gathering) loses {} units an hour, counted in whole units.",
+        &[whole(atlas::ZONE_COUNT as u64), whole(towns as u64), whole(atlas::start().known.count_ones() as u64), levels,
+          whole(near as u64), whole(far as u64), percent(least, 5), percent(most, 5), whole(late as u64),
+          decimal(path_factor(100) - fp(1)), whole(late as u64), whole((100 - late) as u64), growth,
+          whole(weathering() as u64), decimal(node_loss())])
+}
+
+/// Units that a big node loses in a hundred hours.
+fn node_loss() -> F {
+    let mut best = (0, 0);
+    for id in 0..roster::RESOURCE_COUNT {
+        if let Some(row) = roster::resource(id) {
+            if row.max_capacity > best.1 { best = (id, row.max_capacity); }
+        }
+    }
+    let node = field::Node { remaining: best.1, decayed: 0 };
+    let left = harvest::available(best.0, node, NOW, NOW + 100 * HOUR).unwrap_or(best.1);
+    fp(best.1.saturating_sub(left)) / fp(100)
+}
+
+/// A site with some opponents in its only room.
+fn room_of(count: usize, hours: u32) -> Option<sitegate::Plan> {
+    let slots = vec![dens::Slot { mob: 0, role: 0, prefix: 0, room: 1 }; count];
+    sitegate::world_plan(&slots, sitegate::fresh(), NOW, NOW + hours as u64 * HOUR).ok()
+}
+
+/// Hours until the first opponent leaves.
+fn weathering() -> u32 { step(|h| room_of(4, h).map_or(0, |p| p.decayed)) }
+
+/// The part of the open first tier, the second and so on.
+fn tier_start(tier: u32) -> u32 {
+    let full = atlas::turns_to_explore(1);
+    (0..101u32).find(|&p| land::unlocked(1, full / 100 * p) >= tier).unwrap_or(0)
+}
+
+pub fn tiers_page() -> String {
+    let mut open = String::new();
+    for tier in 1..5u32 { open.push_str(&format!("\n| {} | {}%", tier, tier_start(tier))); }
+    // Far from both ends of the tiers, so that nothing is cut off.
+    let mut hits = [0u32; 5];
+    for i in 0..1000u32 {
+        let tier = spawns::displace(1000, 0, 2000, (fp(i) + fp(1) / fp(2)) / fp(1000)).tier;
+        if let Some(n) = hits.get_mut((tier + 2).saturating_sub(1000) as usize) { *n += 1; }
+    }
+    let mut shift = String::new();
+    for (name, n) in ["Two below", "One below", "The one you chose", "One above", "Two above"].iter().zip(hits) {
+        shift.push_str(&format!("\n| {} | {}", name, percent(fp(n) / fp(1000), 1)));
+    }
+    let double = spawns::weight(4, 4, 1, fp(1)) / spawns::weight(3, 4, 1, fp(1));
+    fill("= Tiers open one by one
+Every opponent of a zone belongs to one of {} tiers. How much of the zone you have explored decides which tiers are open:
+| Tier | Open from{}
+= You choose
+Before an exploration you choose one of the open tiers. Only the highest one adds to your [progress](exploration/zones). The lower ones still bring discoveries.
+= Neighbours
+The opponents of ambushes and [encounter sites](exploration/encounter-sites) do not always come from the tier that you chose:
+| Tier | Chance{}
+Below the first tier the one that you chose counts instead. Above your highest open tier the highest one counts.
+= Other fights
+- For a hunt you choose the opponent yourself, from any tier of the zone.
+- On the road all open tiers are possible, and the opponents of the highest one count {} times.",
+        &[whole((1..100u32).map(|t| land::unlocked(1, atlas::turns_to_explore(1) / 100 * t)).max().unwrap_or(0) as u64),
+          open, shift, decimal(double)])
+}
+
+/// The smallest and the biggest layout of a size.
+fn layouts(size: u32) -> (roles::Layout, roles::Layout) {
+    let (l, h) = ends();
+    (roles::layout(size.min(2), l, l, l, l, l), roles::layout(size.min(2), h, h, h, h, h))
+}
+
+pub fn rooms_page() -> String {
+    let mut sizes = String::new();
+    for (i, name) in SIZES.iter().enumerate() {
+        let (small, big) = layouts(i as u32);
+        sizes.push_str(&format!("\n| {} | {} | {} | {}", name, range(small.rooms, big.rooms), range(small.a, big.a),
+            range(small.total, big.total)));
+    }
+    let mut chests = String::new();
+    for rooms in 1..layouts(2).1.rooms + 1 {
+        chests.push_str(&format!("\n| {} | {}", rooms, chest_name(rooms)));
+    }
+    fill("= Sizes
+A site has one of three sizes. Not every family builds every size in every zone. Those that it builds are equally likely.
+| Size | Rooms | Opponents in each room | Opponents together{}
+= Who is inside
+First a family of the zone is rolled, some more often than others. Then every opponent is rolled for itself: its [tier](exploration/mob-tiers), its kind, its [prefix](combat/mob-prefixes) and whether it is an [elite](exploration/mob-roles). From {} rooms on, the last one can hold a mini-boss.
+= What waits at the end
+The number of rooms decides about the chest:
+| Rooms | Chest{}
+[Encounter Sites](exploration/encounter-sites) shows what is in it and what makes it better.",
+        &[sizes, whole(promoted_from() as u64), chests])
+}
+
+fn chest(rooms: u32) -> chests::Lookup { chests::lookup(0, rooms, fp(0), fp(1)) }
+fn chest_name(rooms: u32) -> &'static str { RANKS.get(chest(rooms).tier as usize).copied().unwrap_or("") }
+
+/// The reward of a small chest after some rooms fought at once.
+fn reward(bonus: u32, elites: u32, bosses: u32) -> chests::Reward {
+    let (low, high) = ends();
+    chests::rewards(1, bonus.min(1), elites.min(1000), bosses.min(1000), 1, 1, 0, 0, low, high, high, high)
+}
+
+fn promoted_from() -> u32 {
+    (1..5u32).find(|&rooms| roles::plan(rooms.min(4), 4, 4, 0, 0, 0, fp(1)).active == 1).unwrap_or(0)
+}
+
+/// Improvements of the chest for one elite or one mini-boss.
+fn bonus(elites: u32, bosses: u32) -> (F, u32) {
+    let plain = reward(0, 0, 0);
+    let many = reward(0, elites * 1000, bosses * 1000);
+    let more = fp(many.reported.saturating_sub(plain.reported)) / fp(plain.reported.max(1)) / fp(1000);
+    (more, reward(0, elites, bosses).signature.saturating_sub(plain.signature))
+}
+
+pub fn sites_page() -> String {
+    let price = room_of(1, 0).map_or(0, |p| p.price);
+    let kept = step(|hours| if siteplay::expired(NOW, NOW + hours as u64 * HOUR) { 1 } else { 0 }).saturating_sub(1);
+    let mut chests = String::new();
+    for rooms in 1..layouts(2).1.rooms + 1 {
+        let c = chest(rooms);
+        chests.push_str(&format!("\n| {} | {} | {} | {} | {}", rooms, chest_name(rooms), range(c.low, c.high),
+            percent(c.recipe, 1), percent(c.advanced, 1)));
+    }
+    let (plain, quick) = (reward(0, 0, 0), reward(1, 0, 0));
+    let (elite, boss) = (bonus(1, 0), bonus(0, 1));
+    let half = shares::split(300, 0, &[1, 0, 0], &[0, 1, 0]).map_or(fp(0), |xp| fp(xp[1]) / fp(xp[0].max(1)));
+    fill("= Finding one
+Every turn of an [exploration](exploration/probability) can find a site. It belongs to you alone and stays in its zone until you clear it, abandon it or nobody is left in it. One family lives there, in one or more [rooms](exploration/rooms). You fight one room after the other.
+= Price
+> price = living opponents in the room × {} turns
+= Opponents leave
+Every {} hours one living opponent leaves, from the first room to the last. A site that everybody has left is gone, and so is its chest.
+= Two ways to fight
+: At once
+Your template plays the room to its end, for at most {} rounds. You pay first. Opponents that fell stay down, even when you lose. Only this way makes the chest better.
+: By hand{}
+Every click plays the next action of your template. Before each round you can choose another opponent and another template. You pay at the end, so keep enough turns for it. When you lose, all opponents of the room stand up again.
+While such a fight is open in your zone, you can rest and change your equipment, but you cannot explore, hunt, travel, gather, craft, forge, train or fight elsewhere. A fight without a new round for {} hours is gone. You can abandon a site at any time.
+= Fighting a group
+- An attack that misses jumps to the next living opponent, until it hits one or nobody is left.
+- [Effects](combat/buffs-debuffs) add up without a limit, on both sides.
+- The opponents never land a [critical hit](combat/critical-hits).
+- Your HP, stamina and mana stay as they are when a room ends.
+= Experience
+It comes when a room is cleared, for the opponents that fell in this fight. The skills that you used share it. For each skill its damage counts, and {} of the stamina and mana that its actions cost.
+= The chest
+The last room opens the chest. More rooms make a better one:
+| Rooms | Chest | Rolls for materials | Recipe | Equipment{}
+Each roll brings one find from the list of the family, mostly materials and sometimes a potion. {} more roll always brings the special material of the family. Some families have nothing else in a common chest. The recipe is one that you do not know yet. The equipment is common, and it only comes when the chest had no new recipe.
+| What you did | Rolls for materials | Rolls for the special material | Recipe and equipment
+| Fought every room at once | +{} | – | +{}
+| Defeated an elite | +{} | +{} | –
+| Defeated a mini-boss | +{} | +{} | –
+If you fought only some rooms at once, you get the same part of the first bonus. The number of rolls is rounded up. The rolls for elites and mini-bosses never bring potions.",
+        &[whole(price as u64), whole(weathering() as u64), whole(siteplay::AUTOMATIC_ROUNDS as u64),
+          siteplay::NOTICE.to_string(), whole(kept as u64), percent(half, 0), chests, whole(plain.signature as u64),
+          percent(quick.factor - plain.factor, 0), percent(quick.recipe / plain.recipe - fp(1), 0),
+          percent(elite.0, 0), whole(elite.1 as u64), percent(boss.0, 0), whole(boss.1 as u64)])
+}
+
+/// Values of an opponent with a thousand of everything, by role.
+fn scaled(role: u32) -> [u32; 7] {
+    let Some(m) = roster::mob(0) else { return [0; 7] };
+    let plain = roster::Mob { hp: 1000, accuracy: 1000, defence: 1000, magic_defence: 1000, evasion: 1000,
+        low: 1000, high: 1000, xp: 1000, ..m };
+    let s = arena::opponent(&plain, 0, role);
+    [s.hp, s.high, s.accuracy, s.defence, s.magic_defence, s.evasion, s.xp]
+}
+
+fn effect(kind: u32, mini: bool) -> String {
+    let Some(e) = data::aftermath(kind, mini) else { return String::new() };
+    let value = if e.gain > 0 { format!("+{} for ", e.gain) }
+        else if e.loss > 0 { format!("−{} for ", e.loss) }
+        else if e.damage > 0 { format!("{} HP for ", e.damage) }
+        else { String::new() };
+    format!("{}{} rounds", value, e.left)
+}
+
+fn blow(kind: u32, role: u32) -> String {
+    let (power, share) = siteplay::force(kind, role);
+    format!("{}×", decimal(fp(power) / fp(100) * (fp(share) / fp(100))))
+}
+
+pub fn roles_page() -> String {
+    let (base, elite, boss) = (scaled(0), scaled(1), scaled(2));
+    let mut values = String::new();
+    for (i, name) in ["HP", "Damage", "Accuracy", "Defence", "Magic Defence", "Evasion", "Experience"].iter().enumerate() {
+        values.push_str(&format!("\n| {} | {}× | {}×", name, decimal(fp(elite[i]) / fp(base[i].max(1))), decimal(fp(boss[i]) / fp(base[i].max(1)))));
+    }
+    let guaranteed = roles::plan(4, 8, 4, 0, 0, 0, fp(1)).total;
+    let phases = ["Attack", "Preparation", "Special blow", "Finishing blow"];
+    let phase = |role: u32, round: u32| phases.get(siteplay::phase(role, round) as usize).copied().unwrap_or("");
+    let mut rounds = String::new();
+    for round in 1..6u32 { rounds.push_str(&format!("\n| {} | {} | {}", round, phase(1, round), phase(2, round))); }
+    let about = [(data::ENRAGE, "Its attack"), (data::FRENZY, "Its attack"), (data::ROOT, "You can only defend"),
+        (data::SMOKE, "Your accuracy"), (data::WITHER, "Your Defence"), (data::WEAKEN, "Your attack")];
+    let mut before = String::new();
+    for (kind, what) in about {
+        before.push_str(&format!("\n| {} | {} | {} | {}", data::name(kind, false, false), what, effect(kind, false), effect(kind, true)));
+    }
+    let mut blows = String::new();
+    for kind in [data::VENOM, data::MAUL, data::CRUSH, data::LANCE, data::DRAIN] {
+        blows.push_str(&format!("\n| {} | {} | {} | {}", data::name(kind, false, false),
+            if siteplay::casts(kind) { "Magic" } else { "Physical" }, blow(kind, 1), blow(kind, 2)));
+    }
+    let (first, second) = (bonus(1, 0), bonus(0, 1));
+    fill("= Where they appear
+- An opponent that ambushes you is an elite with a chance of {}, in the wilderness and on the road.
+- In an [encounter site](exploration/encounter-sites) each opponent is an elite with a chance of {}.
+- In sites with {} or more rooms, elites gather in the last room. At least one is always there. A site with four rooms has at least {}. A mini-boss leads the last room with a chance of {}.
+- For a hunt you only meet ordinary opponents.
+= Their values
+The factors come after the [prefix](combat/mob-prefixes) and after world events:
+| Value | Elite | Mini-boss{}
+= Their moves in a site
+Outside of sites an elite only attacks. In a site it repeats four rounds and a mini-boss five:
+| Round | Elite | Mini-boss{}
+A mini-boss shows its finishing blow one round before. Special and finishing blows always hit.
+: Preparations
+The family decides which one an opponent uses.
+| Name | Changes | Elite | Mini-boss{}
+Root, Smoke Bomb, Wither and Weaken also take 1 HP.
+: Blows
+| Name | Kind | Elite | Mini-boss{}
+| Finishing blow | Like its attack | – | {}
+Venom Strike poisons you: {} from an elite, {} from a mini-boss. Draining Strike heals the opponent by {} of the damage. [Counter and Ward](combat/defensive-mechanics) stop all of these moves as well.
+= What they bring
+- More experience, as the first table says.
+- A better chest: an elite adds {} rolls for materials and {} for the special material, a mini-boss {} and {}.
+- More [wear](items/durability) outside of sites.
+The Bestiary counts them with the rest of their kind.",
+        &[percent(share(|d| roles::elite(0, d)), 1), percent(share(|d| roles::elite(1, d)), 1), whole(promoted_from() as u64),
+          whole(guaranteed as u64), percent(share(|d| roles::plan(3, 4, 4, 0, 0, 0, d).mini), 1), values, rounds, before, blows,
+          blow(data::FINISH, 2), effect(data::VENOM, false), effect(data::VENOM, true),
+          percent(fp(siteplay::leech(0, 1000, 1000)) / fp(1000), 0),
+          percent(first.0, 0), whole(first.1 as u64), percent(second.0, 0), whole(second.1 as u64)])
+}
