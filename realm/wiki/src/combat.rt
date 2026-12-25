@@ -1,0 +1,423 @@
+//! Fights against one opponent. Every number is read from the kernels that
+//! resolve a hunt, an ambush or a site room.
+use crate::paper::{F, decimal, fill, fp, percent, whole};
+use rotations::{Action, COUNT, action};
+use tactics::Effect;
+
+/// Styles in the order of the kernels: melee, ranged, magic.
+const STYLES: [(&str, &str); 3] = [("Melee", "Strength"), ("Ranged", "Dexterity"), ("Magic", "Intelligence")];
+/// Prefixes in the order of the kernel. Their numbers come from there.
+const PREFIXES: [(&str, &str); 11] = [
+    ("No prefix", ""),
+    ("Weak", "Underfed and fragile, but still dangerous in numbers."),
+    ("Frail", "Brittle and clumsy, with poor defences and dodging."),
+    ("Tough", "Hardened hide and resilience make it harder to bring down."),
+    ("Gigantic", "Massive and relentless, though too large to evade well."),
+    ("Swift", "Fast and elusive, trading resilience for mobility."),
+    ("Ferocious", "Aggressive and vicious, hitting far above its base threat."),
+    ("Shaman", "Mystic variant that channels periodic spell bursts."),
+    ("Venomous", "Carries toxic attacks that strike on a repeating cadence."),
+    ("Ancient", "A rare elder specimen with power in every stat."),
+    ("Spectral", "Ghostlike and hard to hit, casting rapidly from round 2."),
+];
+
+/// A fighter with one style in use. The other two skills play no part.
+pub fn hero(style: u32, level: u32, power: u32, attribute: u32, aim: u32, evasion: u32) -> damage::Player {
+    let (s, l) = (style.min(2), level.min(1000));
+    let (p, a) = (power.min(1000), attribute.min(1000));
+    damage::player(s, s, l, l, l, p, p, p, a, a, a, aim.min(1000),
+        1, 1, 0, 0, 0, evasion.min(1000), fp(0), fp(0))
+}
+
+/// The first number that changes the result shows the divisor of a rule.
+pub fn step(rule: impl Fn(u32) -> u32) -> u32 {
+    let start = rule(0);
+    for n in 1..1001u32 {
+        if rule(n) != start { return n; }
+    }
+    0
+}
+
+/// Share of a hit that a defence value takes away.
+pub fn reduction(defence: u32) -> F {
+    damage::strike(1, 1, 0, 0, 0, fp(defence), fp(0), fp(0), fp(0), fp(0), fp(0), fp(1)).reduction
+}
+
+pub fn halving() -> u32 {
+    for n in 1..1001u32 {
+        if fp(1) / fp(2) <= reduction(n) { return n; }
+    }
+    0
+}
+
+fn times(hundredths: u32) -> String { format!("{}×", decimal(fp(hundredths) / fp(100))) }
+
+fn talents_range() -> (u32, u32) {
+    let (mut low, mut high) = (u32::MAX, 0);
+    for i in 0..COUNT {
+        let Some(a) = action(i) else { continue };
+        if a.unlock == talents::COUNT || a.category != "offensive" { continue; }
+        let power = tactics::rule(i).power;
+        low = low.min(power);
+        high = high.max(power);
+    }
+    (low, high)
+}
+
+pub fn damage_page() -> String {
+    let mut styles = String::new();
+    for (i, (style, attribute)) in STYLES.iter().enumerate() {
+        let i = i as u32;
+        let gain = hero(i, 1, 0, 1, 0, 0).attack.saturating_sub(hero(i, 1, 0, 0, 0, 0).attack);
+        styles.push_str(&format!("| {} | {} | {}\n", style, attribute, gain));
+    }
+    let base = hero(0, 0, 0, 0, 0, 0);
+    let (low, high) = talents_range();
+    let mut ranges = String::new();
+    for total in [10u32, 25, 50, 100, 200] {
+        let p = hero(0, total, 0, 0, 0, 0);
+        ranges.push_str(&format!("| {} | {}–{}\n", total, p.low, p.high));
+    }
+    let half = halving();
+    let mut curve = String::new();
+    for d in [half / 4, half / 2, half, half * 2, half * 4] {
+        curve.push_str(&format!("| {} | {}\n", d, percent(reduction(d), 0)));
+    }
+    let floor = damage::strike(1, 1, 0, 0, 0, fp(1_000_000), fp(0), fp(0), fp(0), fp(0), fp(0), fp(1)).damage;
+    fill("= Total attack
+> total attack = skill level + weapon power + attribute
+The attribute depends on the style of the attack:
+| Style | Attribute | Attack per point
+{}
+= Damage range
+> lowest = {} + total attack ÷ {}, rounded down
+> highest = {} + total attack ÷ {}, rounded down
+The roll is a whole number in this range, each as likely as the next.
+| Total attack | Range
+{}
+= Action
+The action scales the roll. Light Attack uses {}, Normal Attack {}, Heavy Attack {}, and talents range from {} to {}. [Combat Actions](combat/actions) lists them all.
+> scaled damage = roll × action, rounded down
+= Defence
+Physical attacks meet Defence, magic attacks meet Magic Defence. Every point helps a little less than the one before.
+> reduction = defence ÷ (defence + {})
+| Defence | Reduction
+{}
+The same rule holds in hunts, ambushes, encounter sites and boss fights.
+= Final damage
+> damage = scaled damage × (1 − reduction), rounded down, at least {}
+A [critical hit](combat/critical-hits) raises the scaled damage before the defence lowers it.
+= Who strikes first
+Both sides roll a twenty-sided die once before the first round. You add 1 for every {} points of Evasion and win a tie. The order stays the same for the whole fight.",
+        &[styles.trim_end().to_string(),
+          whole(base.low as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).low) as u64),
+          whole(base.high as u64), whole(step(|n| hero(0, n, 0, 0, 0, 0).high) as u64),
+          ranges.trim_end().to_string(),
+          times(tactics::rule(0).power), times(tactics::rule(1).power), times(tactics::rule(2).power), times(low), times(high),
+          whole(half as u64), curve.trim_end().to_string(), whole(floor as u64),
+          whole(step(|n| hero(0, 0, 0, 0, 0, n).speed) as u64)])
+}
+
+fn bits(n: u32) -> u64 { power::key_bits(fp(n)) }
+
+/// Curves in the order of the kernel: PvP, open world, expedition, boss.
+pub fn curve(mode: u32, hit: u32, avoid: u32) -> F { curves::chance(mode, bits(hit), bits(avoid)).value }
+
+/// One face in twenty always hits and one always misses. The curve decides
+/// the other eighteen.
+pub fn overall(chance: F) -> F { fp(1) / fp(20) + chance * fp(18) / fp(20) }
+
+const MODES: [(u32, &str); 4] = [(1, "Hunts, ambushes and sites"), (3, "World bosses"), (0, "PvP"), (2, "Expeditions")];
+
+pub fn hit_page() -> String {
+    let mut styles = String::new();
+    for (i, (style, attribute)) in STYLES.iter().enumerate() {
+        let i = i as u32;
+        let gain = hero(i, 1, 0, 1, 0, 0).accuracy.saturating_sub(hero(i, 1, 0, 0, 0, 0).accuracy);
+        styles.push_str(&format!("| {} | {} | {}\n", style, attribute, gain));
+    }
+    let mut modes = String::new();
+    for (mode, name) in MODES {
+        let (low, high) = (curve(mode, 1, 1_000_000), curve(mode, 1_000_000, 0));
+        let p = accuracy::prepare(mode, fp(1), fp(0));
+        modes.push_str(&format!("| {} | {} | {} | {} | {} | {}–{}\n", name, percent(low, 0), percent(high, 0),
+            decimal(p.ratio), decimal(p.exponent), percent(overall(low), 1), percent(overall(high), 1)));
+    }
+    let mut table = String::new();
+    for avoid in [0u32, 10, 25, 50, 100] {
+        table.push_str(&format!("| {}", avoid));
+        for hit in [10u32, 25, 50, 100] { table.push_str(&format!(" | {}", percent(overall(curve(1, hit, avoid)), 0))); }
+        table.push('\n');
+    }
+    fill("= The roll
+An attack first rolls a twenty-sided die. A 1 always misses and a 20 always hits. For every other face the curve below decides.
+> curve = 1 ÷ (1 + ((avoid score + bias) ÷ hit score) ^ exponent)
+> chance = the curve, kept between the lowest and the highest chance of the fight
+= Hit score
+> hit score = skill level ÷ {}, rounded down + accuracy of your equipment + attribute + accuracy of the action
+| Style | Attribute | Accuracy per point
+{}
+The hit score counts as at least 1.
+= Avoid score
+> avoid score = dodge of your equipment + Evasion
+An opponent uses its own evasion. The avoid score counts as at least 0.
+= Curves
+| Fight | Lowest | Highest | Bias | Exponent | With the die
+{}
+The last column is your real chance: the die decides one attack in ten on its own.
+= Hunting in numbers
+Your real chance against an avoid score, for four hit scores:
+| Avoid score | Hit 10 | Hit 25 | Hit 50 | Hit 100
+{}",
+        &[whole(step(|n| hero(0, n, 0, 0, 0, 0).accuracy) as u64), styles.trim_end().to_string(),
+          modes.trim_end().to_string(), table.trim_end().to_string()])
+}
+
+/// The first whole percentage that is no critical hit any more.
+fn critical_chance() -> F { fp(step(|n| damage::compute_critical(fp(0), fp(n) / fp(100)))) / fp(100) }
+
+fn critical_multiplier() -> F {
+    damage::strike(1, 1, 0, 0, 0, fp(0), fp(0), fp(0), fp(0), fp(0), fp(0), fp(0)).multiplier
+}
+
+/// Lowest and highest roll of a bonus stat. The last draw is just below one.
+pub fn bonus_range(key: u32, base: u32) -> (F, F) {
+    (bonuses::amount(key, base, 0, fp(0)), bonuses::amount(key, base, 1, fp(1)))
+}
+
+pub fn crit_page() -> String {
+    let (chance, damage) = (bonus_range(10, 0), bonus_range(11, 0));
+    let sample = |critical: u32| damage::strike(100, 100, 0, 0, 0, fp(100), fp(0), fp(0), fp(0), fp(0), fp(0), fp(1 - critical.min(1))).damage;
+    fill("= Chance
+> chance = {} + critical chance of your equipment, between 0% and 100%
+Every attack that hits rolls once. Monsters roll too, without any bonus. World bosses never land a critical hit, and neither does damage over time.
+= Multiplier
+> multiplier = {} + critical damage of your equipment
+> critical damage = scaled damage × multiplier, rounded down
+The defence lowers the result afterwards. A hit of 100 against {} defence deals {}, a critical hit deals {}.
+= Equipment
+Main hand weapons, gloves, rings and charms can carry these [bonus stats](items/rarity):
+| Stat | Lowest | Highest
+| Critical chance | +{} | +{}
+| Critical damage | +{} | +{}
+Bonuses of several pieces add up.",
+        &[percent(critical_chance(), 0), decimal(critical_multiplier()), whole(100),
+          whole(sample(0) as u64), whole(sample(1) as u64),
+          percent(chance.0, 0), percent(chance.1, 0), percent(damage.0, 0), percent(damage.1, 0)])
+}
+
+fn signed(n: i32) -> String {
+    if n < 0 { format!("−{}", n.unsigned_abs()) } else { format!("+{}", n) }
+}
+
+fn rounds(n: u32) -> String { format!("{} round{}", n, if n == 1 { "" } else { "s" }) }
+
+fn change(e: &Effect) -> String {
+    let stat = match e.stat {
+        "attack" | "attackPercent" => "Attack",
+        "accuracy" => "Accuracy",
+        "defence" => "Defence",
+        "magicDefence" => "Magic Defence",
+        "evasion" => "Evasion",
+        "pinned" => return "Can only defend".to_string(),
+        _ => "",
+    };
+    if e.modifier == 0 { return String::new(); }
+    format!("{} {}{}", stat, signed(e.modifier), if e.stat == "attackPercent" { "%" } else { "" })
+}
+
+fn over_time(e: &Effect) -> String {
+    if e.heal > 0 { return format!("Heals {} HP each round", e.heal); }
+    if e.flat == 0 && e.percent == 0 { return String::new(); }
+    let share = if e.percent == 0 { String::new() } else { format!(" + {}% of the hit", e.percent) };
+    format!("{}{} {} damage each round", e.flat, share, if e.physical { "physical" } else { "magic" })
+}
+
+fn describe(e: &Effect) -> String {
+    let (a, b) = (change(e), over_time(e));
+    let both = if a.is_empty() || b.is_empty() { "" } else { ", " };
+    format!("{}: {}{}{} for {}", e.name, a, both, b, rounds(e.duration))
+}
+
+/// Damage that Defend lets through, out of a hundred.
+fn guarded() -> u32 { wilds::guarded(100) }
+
+fn special(id: u32, a: &Action) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    match a.id {
+        "defend" => parts.push(format!("{}% less damage", 100u32.saturating_sub(guarded()))),
+        "counter" => parts.push("Avoids a physical attack".to_string()),
+        "ward" => parts.push("Resists a magic attack".to_string()),
+        "taunt" => parts.push("Draws a boss".to_string()),
+        "heal_ally" => parts.push("On an ally in a boss fight".to_string()),
+        "snipers_mark" => parts.push("Never misses".to_string()),
+        _ => {}
+    }
+    let r = tactics::rule(id);
+    if r.accuracy > 0 { parts.push(format!("+{} accuracy", r.accuracy)); }
+    if r.magic { parts.push("Magic damage".to_string()); }
+    if r.pierce > 0 { parts.push(format!("Ignores {}% of defence", r.pierce)); }
+    if r.leech > 0 { parts.push(format!("Heals {}% of the damage", r.leech)); }
+    if r.heal > 0 { parts.push(format!("Heals {}% of maximum HP", r.heal)); }
+    if let Some(e) = tactics::effect(id) {
+        parts.push(describe(&e));
+        if e.always && e.debuff && a.category == "offensive" { parts.push("Works even on a miss".to_string()); }
+    }
+    if a.channeling { parts.push("Channeling".to_string()); }
+    if parts.is_empty() { "–".to_string() } else { parts.join(". ") }
+}
+
+fn cost(a: &Action) -> String {
+    match (a.stamina, a.mana) {
+        (0, 0) => "Free".to_string(),
+        (s, 0) => format!("{} stamina", s),
+        (0, m) => format!("{} mana", m),
+        (s, m) => format!("{} stamina, {} mana", s, m),
+    }
+}
+
+/// The always available actions, or those of one talent tree.
+fn actions_of(tree: Option<u32>) -> String {
+    let mut rows = String::from("| Action | Damage | Cost | Special | Description");
+    for i in 0..COUNT {
+        let Some(a) = action(i) else { continue };
+        if talents::node(a.unlock).map(|n| n.tree) != tree { continue; }
+        let power = if a.category == "offensive" { times(tactics::rule(i).power) } else { "–".to_string() };
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {}", a.name, power, cost(&a), special(i, &a), a.description));
+    }
+    rows
+}
+
+pub fn actions_page() -> String {
+    fill("= Always available
+{}
+These actions use the weapon you hold: its style decides the skill, the attribute and whether the damage is physical or magic.
+= Melee talents
+{}
+= Ranged talents
+{}
+= Magic talents
+{}
+= Survival talents
+{}
+Survival talents use the weapon you hold. The talents of the other trees use their own skill and attribute with any weapon.
+= Good to know
+- Potions leave you with [Potion Sickness](combat/buffs-debuffs) for {}.
+- Who hits a channeling opponent deals {} the damage.
+- Execute promises more damage against wounded targets. The original game has no such rule, so it always deals {} here too.
+- Actions that hit all enemies have one target in a hunt. Taunt, Heal Ally and Rally help others only in [boss fights](bosses/encounters).",
+        &[actions_of(None), actions_of(Some(0)), actions_of(Some(1)), actions_of(Some(2)), actions_of(Some(3)),
+          rounds(tactics::SICKNESS), format!("{}×", decimal(channeled())), times(tactics::rule(20).power)])
+}
+
+/// What an attack gains against a channeling opponent.
+fn channeled() -> F { actions::interact(1, 0, 0, 0, 1, fp(0)).multiplier }
+
+fn effects(debuff: bool) -> String {
+    let mut rows = String::from("| Action | Effect | Change | Each round | Duration");
+    for i in 0..COUNT {
+        let (Some(a), Some(e)) = (action(i), tactics::effect(i)) else { continue };
+        if e.debuff != debuff { continue; }
+        let dash = |s: String| if s.is_empty() { "–".to_string() } else { s };
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {}", a.name, e.name, dash(change(&e)), dash(over_time(&e)), rounds(e.duration)));
+    }
+    rows
+}
+
+pub fn effects_page() -> String {
+    fill("= How effects work
+- A buff works on you, a debuff on your opponent.
+- The round of the action counts as the first. An effect of 3 rounds ends after two more.
+- The same effect never stacks. Using it again starts its duration anew.
+- You can have {} buffs. While you do, a further buff has no effect. It does not replace an older one.
+- Debuffs have no limit.
+= Damage over time
+The amount is fixed when the action hits:
+> each round = base + damage of the hit × share, rounded down
+It strikes at the end of every round, the first time in the round of the hit, after both sides have acted. The defence of the target lowers it like [any other damage](combat/damage): Defence for physical damage, Magic Defence for magic damage. It always deals at least 1.
+= Healing over time
+It works the same way and no defence lowers it.
+= Potion Sickness
+A potion of any kind leaves you sick for {}, counting the round in which you drink. You cannot drink another until it ends. It does not count as a buff.
+= Pinned
+A pinned opponent can only defend in the next round. Afterwards it is immune for {}.
+= Buffs
+{}
+= Debuffs
+{}
+In [boss fights](bosses/encounters) every effect ends with its round.",
+        &[whole(tactics::BUFF_LIMIT as u64), rounds(tactics::SICKNESS), rounds(tactics::IMMUNITY), effects(false), effects(true)])
+}
+
+pub fn defence_page() -> String {
+    let taken = guarded();
+    let less = 100u32.saturating_sub(taken);
+    let price = |id: u32| action(id).map_or(String::new(), |a| cost(&a));
+    let mut channels = String::new();
+    for i in 0..COUNT {
+        let Some(a) = action(i) else { continue };
+        if a.channeling { channels.push_str(&format!("{}- {}", if channels.is_empty() { "" } else { "\n" }, a.name)); }
+    }
+    fill("= Defend
+Defend is free and lowers every hit you take in the round.
+> damage taken = damage × {}, rounded down, at least 1
+You also defend when you cannot pay for the actions of your template.
+= Counter
+Costs {}. A physical attack misses you completely. Against a magic attack it is wasted.
+= Ward
+Costs {}. A magic attack misses you completely. Against a physical attack it is wasted.
+= Which one helps
+| Opponent uses | Defend | Counter | Ward
+| Physical attack | {}% less damage | Avoided | Full damage
+| Magic attack | {}% less damage | Full damage | Avoided
+| Buff or healing | No use | No use | No use
+Neither Counter nor Ward stops damage over time that already works on you.
+= Channeling
+These actions leave you open in their round:
+{}
+A hit on a channeling target is worth more:
+> scaled damage = roll × action × {}, rounded down
+A critical hit and the defence follow afterwards. A monster is open in the round in which it casts a spell without damage.",
+        &[decimal(fp(taken) / fp(100)), price(4), price(5), whole(less as u64), whole(less as u64),
+          channels, decimal(channeled())])
+}
+
+/// Hits of ten thousand evenly spread draws for each prefix.
+fn prefix_chances() -> [u32; 11] {
+    let mut hits = [0u32; 11];
+    for i in 0..10_000u32 {
+        hits[prefixes::roll((fp(i) + fp(1) / fp(2)) / fp(10_000)).min(10) as usize] += 1;
+    }
+    hits
+}
+
+pub fn prefix_page() -> String {
+    let chances = prefix_chances();
+    let mut rows = String::new();
+    let mut about = String::new();
+    let mut spells = String::new();
+    for k in 0..11u32 {
+        let (name, text) = PREFIXES[k as usize];
+        let s = prefixes::apply(k, 100, 100, 100, 100, 100, 100, 100, 100, 0);
+        let share = |n: u32| times(n);
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {} | {} | {} | {} | {} | {}", name,
+            percent(fp(chances[k as usize]) / fp(10_000), 1), share(s.hp), share(s.accuracy), share(s.defence),
+            share(s.magic_defence), share(s.evasion), share(s.low), share(s.xp), format!("{}×", decimal(s.drop_rate))));
+        if !text.is_empty() { about.push_str(&format!("{}- {}: {}", if about.is_empty() { "" } else { "\n" }, name, text)); }
+        let c = prefixes::schedule(k);
+        if c.first > 0 {
+            let cast = match k { 7 => "Shamanic Bolt", 8 => "Venom Spit", _ => "Spectral Burst" };
+            spells.push_str(&format!("\n| {} | {} | {} | {}", name, cast, c.first, c.gap));
+        }
+    }
+    fill("= Chances and changes
+Each opponent of a hunt or an ambush and each one in a site draws its prefix at random. The table shows the chance and what the prefix does to the base values. Results are rounded down.
+| Prefix | Chance | HP | Accuracy | Defence | Magic Defence | Evasion | Damage | XP | Drop chance{}
+World bosses never have a prefix.
+= What they are like
+{}
+= Spells
+| Prefix | Spell | First round | Then every (rounds){}
+In these rounds the opponent casts instead of its normal attack. The spell does the damage of a normal attack, but as magic damage: Magic Defence and Ward help against it, Counter does not. All its other attacks stay physical, even those of a Shaman or a Spectral opponent.",
+        &[rows, about, spells])
+}

@@ -1,0 +1,35 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "wiki",
+    # The lists of pages and names are constants that hold tuples.
+    const_eval = True,
+    deps = [
+        "//accuracy:accuracy",
+        "//actions:actions",
+        "//bonuses:bonuses",
+        "//curves:curves",
+        "//damage:damage",
+        "//escape:escape",
+        "//power:power",
+        "//prefixes:prefixes",
+        "//progression:progression",
+        "//realm/arrival:arrival",
+        "//realm/rest:camp",
+        "//realm/rotations:rotations",
+        "//realm/tactics:tactics",
+        "//realm/talents:talents",
+        "//realm/wilds:wilds",
+        "//regen:regen",
+        "//resources:resources",
+        "//windows:windows",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "wiki_test",
+    size = "small",
+    const_eval = True,
+    crate = ":wiki",
+)

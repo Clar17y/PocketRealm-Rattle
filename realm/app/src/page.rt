@@ -31,7 +31,7 @@ pub fn start(title: &str, tab: &str) -> String {
 }
 
 pub fn finish(out: &mut String) {
-    out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
+    out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game · <a href="/wiki">Wiki</a></footer></body></html>"#);
 }
 
 pub const COMBAT: [&str; 3] = ["Melee", "Ranged", "Magic"];
@@ -3278,12 +3278,15 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
         "mail" => ("/mail", "Mail"),
         "boss" => ("/bosses", "Bosses"),
         "create" => ("/characters", "Characters"),
+        _ if path.starts_with("/wiki/") => ("/wiki", "the wiki"),
         _ => ("/", "location"),
     }
 }
 
 pub fn error(code: &str, path: &str) -> String {
-    let mut out = start("Action unavailable", "");
+    // A reader of the wiki may have no character, so the game's pages stay out.
+    let wiki = path.starts_with("/wiki/");
+    let mut out = start("Action unavailable", if wiki { "/characters" } else { "" });
     let reason = match code {
         "INVALID_NAME" => r#"Use 3–32 letters (A–Z, a–z), numbers or underscores. <a href="/characters">Choose a name</a>."#,
         "NAME_TAKEN" => r#"That name is in use. <a href="/characters">Open the character or choose a different name</a>."#,
@@ -3387,7 +3390,7 @@ pub fn error(code: &str, path: &str) -> String {
     let (page, title) = offered_on(path);
     let _ = write!(out, r#"<section class="panel content"><h1>Action unavailable</h1><p>{}</p>
 <a class="primary" href="{}">Back to {}</a>"#, reason, page, title);
-    if page != "/" { out.push_str(r#" <a href="/">Current location</a>"#); }
+    if page != "/" && !wiki { out.push_str(r#" <a href="/">Current location</a>"#); }
     let _ = write!(out, "<p>Code: <small>{}</small></p></section>", escape_html(code));
     finish(&mut out);
     out

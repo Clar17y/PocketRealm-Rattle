@@ -1,0 +1,18 @@
+#![dialect(Rust)]
+use super::{PAGES, SECTIONS, address, read};
+
+#[test]
+fn every_page_opens() {
+    assert!(read("/wiki").is_some());
+    for i in 0..PAGES.len() {
+        let path = format!("/wiki/{}", address(i).unwrap());
+        let page = read(&path).unwrap();
+        assert_eq!(page.title, PAGES[i].2);
+        assert!(!page.body.contains('?'), "{} has a value too many or too few", path);
+        println!("{}", page.body);
+    }
+    for path in ["/wiki/", "/wiki/combat", "/wiki/combat/", "/wiki/combat/none", "/wiki//combat/damage", "/Wiki", "/wiki/combat/damage/"] {
+        assert!(read(path).is_none(), "{}", path);
+    }
+    assert_eq!(SECTIONS.len(), 8);
+}

@@ -57,6 +57,7 @@ mod ruins;
 mod journal_store;
 mod page;
 mod state;
+mod wiki_page;
 
 use localhttp::{receive, reply};
 use localsave::Store;
@@ -258,6 +259,12 @@ impl Server {
                 return Ok(());
             }
         };
+        if !req.post {
+            if let Some((status, html)) = wiki_page::answer(&req.target, "/characters") {
+                let _ = reply(stream, status, HTML, html.as_bytes());
+                return Ok(());
+            }
+        }
         let (name, path) = match characters::split(&req.target) {
             Ok(scope) => scope,
             Err(_) => {

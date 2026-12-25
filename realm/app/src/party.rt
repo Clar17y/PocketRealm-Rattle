@@ -235,6 +235,12 @@ impl Party {
             let _ = reply(stream, 200, crate::HTML, friend_page::front(&self.sessions.world).as_bytes());
             return Ok(());
         }
+        if !req.post {
+            if let Some((status, html)) = crate::wiki_page::answer(&req.target, "/") {
+                let _ = reply(stream, status, crate::HTML, html.as_bytes());
+                return Ok(());
+            }
+        }
         let time = state::now(clock)?;
         let now = self.sessions.now()?;
         let joining = req.post && req.target == "/join";

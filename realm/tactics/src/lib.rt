@@ -13,7 +13,7 @@ mod data;
 #[cfg(test)]
 mod tests;
 
-pub use data::{effect, rule};
+pub use data::{BUFF_LIMIT, IMMUNITY, SICKNESS, effect, rule};
 
 type F = MaybeNan<f64>;
 const DEFEND: u32 = 3;
