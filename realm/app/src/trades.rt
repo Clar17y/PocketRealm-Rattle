@@ -364,6 +364,11 @@ pub mod tests {
         assert!(full.change(full.version, Action::Trade(2, buckler), at).is_ok());
         let (own, t) = trade(&g, 0, 0, at);
         assert_eq!(own.change(g.version, Action::Trade(0, 0), at).err(), Some("STALE_FORM"));
+        // Vex asks nobody to recover first.
+        let mut down = g.clone();
+        down.hero.hp = 0;
+        down.hero.recovery = 125;
+        assert!(down.change(down.version, Action::Trade(2, buckler), at).is_ok_and(|(next, _)| next.hero.recovery == 125));
         let stowed = act(&own, Action::Move(true, t.after.id + 18, 1), at);
         refused(&stowed, 1, t.after.id, at, "ITEM_STASHED");
         assert!(targets(&stowed, 1).unwrap().is_empty());

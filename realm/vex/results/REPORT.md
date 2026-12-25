@@ -53,7 +53,7 @@ The [reference](../../checks/vex-reference.mjs) runs the pinned original service
 
 The [HTTP driver](../../checks/vex_restart.py) asks the original what each trade does and compares the page and the complete save file after it. One member takes every offer, with a restart in between. The driver also sends stale, repeated and damaged forms, another member's form, two copies of one form at the same moment and a form whose sender does not wait for the answer. The character then hunts with the blade and its stone, the stronger shield and tempered gauntlets. The original fights the same rounds with the same health and wear, and repairs the blade and the gauntlets to the same durability for the same turns. A single campaign can open the page but cannot pay.
 
-Only the second game earned its trophies, and only from the Alpha Wolf. The Spirit Essences, the four boss recipes and the crafts were always supplied. We did not stop the game in the middle of a trade. A trade replaces one character file in one step, like every other action of one character, and has no recovery of its own. Nobody has opened these pages in a browser yet.
+Only the second game earned its trophies, and only from the Alpha Wolf. The Spirit Essences, the four boss recipes and the crafts were always supplied. We did not stop the game in the middle of a trade. A trade replaces one character file in one step, like every other action of one character, and has no recovery of its own. The stand-in for the original's database cannot roll back, so a trade that fails halfway there was not compared either. Nobody has opened these pages in a browser yet.
 
 ## Proof coverage
 
