@@ -152,7 +152,9 @@ impl Circle {
 
     pub fn check_member(&self, actor: u32, game: &Game) -> Outcome<()> {
         let name = self.name(actor)?;
-        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == self.created) { return Err(BAD_SAVE); }
+        // A member lives in the party's land and has no events alone.
+        if !game.origin.as_ref().is_some_and(|o| o.name == name && o.created == self.created)
+            || game.events.own().is_some() { return Err(BAD_SAVE); }
         Ok(())
     }
 

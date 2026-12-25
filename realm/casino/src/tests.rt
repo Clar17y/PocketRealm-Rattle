@@ -39,6 +39,18 @@ fn one_clock_drives_every_phase() {
 }
 
 #[test]
+fn a_clock_that_is_set_back_opens_nothing_again() {
+    for t in [0, 49_999, 50_000, 64_999, 65_000, LAST] { assert_eq!(reached(t, 0, false), t); }
+    assert_eq!([(45_000, 61_000, false), (45_000, 0, true), (62_000, 61_000, true)].map(|(t, s, p)| reached(t, s, p)), [61_000, 60_000, 62_000]);
+    // However far the game has looked, only the clock starts the next round.
+    assert_eq!([64_999, 65_000].map(|t| reached(t, LAST, true)), [64_999, 65_000]);
+    for (seen, paid) in [(50_000, false), (0, true), (LAST, false)] {
+        assert_eq!(admit(4, reached(45_000, seen, paid), 0, 0, 15, (17, 10)).reason, 11);
+    }
+    assert_eq!(admit(4, reached(45_000, 49_999, false), 0, 0, 15, (17, 10)).reason, 0);
+}
+
+#[test]
 fn every_place_on_the_board_is_a_different_bet() {
     for (id, place) in [
         (0, (0, 0, 0, 0, 0)), (36, (0, 36, 0, 0, 0)), (37, (2, 0, 0, 0, 0)), (40, (5, 0, 0, 0, 0)),
@@ -158,6 +170,35 @@ fn both_histories_keep_the_newest_entries_first() {
     assert_eq!((past[0].0, past[47].0, past[48].0), (4, 1, 0));
     assert_eq!(totals(&past), (1_800_000, 50_000));
     assert_eq!(totals(&[(1, 5, 5, 10), (1, 5, 6, 10), (1, 99, 5, 10)]), (360, 30));
+}
+
+#[test]
+fn every_step_checks_its_own_achievements() {
+    let checked = |event, payout| (0..60).filter(|&m| checks(event, payout, m)).collect::<Vec<u32>>();
+    assert_eq!(checked(EXCHANGE, 0), [24, 27]);
+    assert_eq!(checked(BET, 0), [25, 26]);
+    assert_eq!(checked(PAYMENT, 1), [24]);
+    assert_eq!(checked(PAYMENT, 0), []);
+    assert_eq!(checked(3, 1), []);
+}
+
+#[test]
+fn only_finished_bets_are_ranked() {
+    let player = |placed, open, wagered, staked, paid|
+        standing(placed, open, wagered, staked, paid).map(|(score, stakes)| (signed(score), stakes));
+    assert_eq!(player(0, 0, 0, 0, 0), None);
+    assert_eq!(player(3, 3, 60, 60, 0), None);
+    assert_eq!(player(4, 3, 61, 60, 0), Some(((true, 1), 1)));
+    assert_eq!(player(4, 0, 100, 0, 100), Some(((false, 0), 100)));
+    assert_eq!(player(4, 1, 1_100, 1_000, 3_600), Some(((false, 3_500), 100)));
+    // The most that a player can lose and win.
+    let most = 1_000 * LAST as u64;
+    assert_eq!(player(LAST, 0, most, 0, 0), Some(((true, most), most)));
+    assert_eq!(player(LAST, 0, most, 0, 36 * most), Some(((false, 35 * most), most)));
+    // Losses rank below nothing, and the larger profit ranks higher.
+    let order = [(5, 0), (4, 0), (4, 3), (0, 3), (0, 4)].map(|(won, lost)| standing(9, 0, lost, 0, won).unwrap().0);
+    assert!(order.windows(2).all(|w| w[0] > w[1]));
+    assert_eq!([0, u64::MAX].map(signed), [(true, 1 << 63), (false, (1 << 63) - 1)]);
 }
 
 #[test]

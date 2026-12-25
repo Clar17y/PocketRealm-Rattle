@@ -117,25 +117,28 @@ async function allocations(f, record, grants, earned) {
   return profiles;
 }
 
+// The most health that equipment can add, with everything Vex sells.
+const most = 137;
+
 function health(f, record, limit) {
   function test(...args) {
     record(['LIFE',...args], f.life(...args));
   }
   for (let vitality = 0; vitality <= limit; vitality++) {
     const tick = Math.ceil(1000 / f.regen(vitality));
-    const geared = f.maximum(vitality,128);
+    const geared = f.maximum(vitality,most);
     for (const elapsed of [tick-1,tick,tick+1]) test(vitality,0,1,elapsed,0);
     // Lose the full bonus while at the old cap, both in and out of recovery.
     for (const recovering of [0,1]) {
       test(vitality,0,geared,0,recovering);
-      test(vitality,128,0,31536000999,recovering);
+      test(vitality,most,0,31536000999,recovering);
     }
   }
-  for (let bonus = 0; bonus <= 128; bonus++) {
+  for (let bonus = 0; bonus <= most; bonus++) {
     test(limit,bonus,f.maximum(limit,bonus)-1,1000,0);
   }
-  for (const recovering of [0,1]) test(limit,128,37,60001,recovering);
-  assert.deepEqual([f.maximum(limit,0),f.maximum(limit,128)], [900,1028]);
+  for (const recovering of [0,1]) test(limit,most,37,60001,recovering);
+  assert.deepEqual([f.maximum(limit,0),f.maximum(limit,most)], [900,1037]);
 }
 
 async function luckCases(f, record, limit) {
@@ -250,10 +253,10 @@ async function replay() {
   assert.deepEqual(hashes, {
     badge_sha256:'984d7be06af297932380ae87a153e421ff29dd9bbb97786abfd941a72195c571',
     stats_sha256:'af6b20279f8afc2bfee403e61cb12f99abb8c51bfa45ab2a141359899f229f1d',
-    input_sha256:'4a24fd896b3509282d2d4f85152b576337df7b3d73850a5c93fb14477eef4445',
-    output_sha256:'fd1c053dc8ed3a158ad44ad1b31f4132b1c16b3a7f06f4ab8307210c4ef53210',
+    input_sha256:'9de396cd96b9edaee1180dc9f6d90a6bbf8f1dad7c88a04837559df96fcc5d66',
+    output_sha256:'1c77b84c4b909c64f0ed08c38eebe3336ed6bb582943584451e4274cceea26a8',
     negativeControls:41,
-    wrong_sha256:'419d8084faf8f66b7cbfcd86cfe071e9214170cef5f74d5b0a7fdd40f09283b0',
+    wrong_sha256:'30e2b47394eff536f03207e2f6b47a3c01d486003ecbada7c5b6a64cc0d147c0',
   });
   if (positionals.length) {
     compare(rows,execFileSync(positionals[0],[],{

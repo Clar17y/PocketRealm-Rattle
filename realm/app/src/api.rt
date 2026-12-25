@@ -200,6 +200,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item"])?;
             Ok((a[0], Action::BuyScroll(a[1])))
         }
+        "/play/events-start" => Ok((fields(text, &["rev"])?[0], Action::EventsStart)),
         "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),
         "/play/quest-claim" | "/play/quest-reroll" | "/play/quest-bonus" => {
             let a = fields(text, &["rev", "quest"])?;
@@ -213,6 +214,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/forge-upgrade" | "/play/forge-reroll" => {
             let a = fields(text, &["rev", "item", "sacrifice"])?;
             Ok((a[0], Action::Forge(path == "/play/forge-reroll", a[1], a[2])))
+        }
+        "/play/trade" => {
+            let a = fields(text, &["rev", "offer", "item"])?;
+            Ok((a[0], Action::Trade(a[1], a[2])))
         }
         "/play/craft" => {
             let a = fields(text, &["rev", "recipe", "quantity"])?;
