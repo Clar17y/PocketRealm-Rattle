@@ -910,3 +910,26 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .heat {display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:8px 24px}
 .casino-page .heat li {display:flex; align-items:center; gap:10px; padding:3px 0}
 .casino-page progress {flex:1; min-width:0; height:8px; accent-color:var(--accent)}
+
+/* Chat, and what the townspeople say */
+.chat {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere}
+.chat h1 {margin-bottom:12px}
+.chat .badge-filters {grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); margin:0 0 16px}
+.chat .badge-filters a:first-child {grid-column:auto}
+.chat .badge-filters a:not([aria-current]) span {color:var(--accent)}
+.chat form {margin:0}
+.chat form label {margin:0}
+.chat form+p {font-size:.94rem; color:var(--muted)}
+.chat h2 {margin:22px 0 0; font-size:1.1rem}
+.chat .pin {margin:0 0 16px; padding:0 14px; background:var(--panel); border:1px solid var(--edge); border-radius:8px}
+.chat .pin summary {padding:10px 0; cursor:pointer; color:var(--accent); font-weight:600}
+.chat .pin p {margin:0 0 12px}
+.messages {list-style:none; margin:14px 0; padding:0; line-height:1.45}
+.messages li {padding:8px 0; border-top:1px solid var(--edge)}
+.messages time {margin-right:4px; color:var(--muted); font-size:.86rem; font-variant-numeric:tabular-nums}
+.messages strong {color:#a5c8f0}
+.messages .own strong {color:var(--accent)}
+.messages em {color:var(--muted); font-style:normal; font-size:.9rem}
+.messages .system {color:var(--muted); font-style:italic}
+.remark {margin:0 0 18px; padding:12px 16px; border-left:3px solid var(--accent); border-radius:0 8px 8px 0; background:var(--surface); overflow-wrap:anywhere}
+.remark strong {margin-right:6px; color:#ffe3a1}

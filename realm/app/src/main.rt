@@ -21,6 +21,10 @@ mod deliveries;
 mod event_log;
 mod event_page;
 mod calendar;
+mod chat_news;
+mod chat_page;
+mod chat_store;
+mod chatroom;
 mod friend_page;
 mod party;
 mod post;
@@ -34,6 +38,7 @@ mod settings;
 mod sign_in;
 mod origin;
 mod study;
+mod townsfolk;
 mod trades;
 mod vex_page;
 mod terminal;
@@ -76,6 +81,7 @@ use casino_store::{Hall, Table, Watch};
 use localhttp::{receive, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
+use townsfolk::Solo;
 use std::env;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
@@ -99,6 +105,8 @@ struct Server {
     clock: Option<u64>,
     // The casino rounds of solo characters. A party keeps its own.
     watch: Watch,
+    // What the townspeople know of solo characters, for the same reason.
+    folk: Solo,
 }
 
 /// A submitted form with its result and page. Nothing is written yet.
@@ -112,6 +120,8 @@ struct Plan {
     scouted: Option<(u32, u32)>,
     // The casino round that this bet opens. A party shares it.
     opened: Option<Table>,
+    // What others in this zone may hear of, see chat_news::feat.
+    feat: Option<(u32, chat::Deed)>,
 }
 
 impl Plan {
@@ -195,14 +205,16 @@ impl Server {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
+        let feat = chat_news::feat(game, &next, &receipt);
         let mut opened = None;
         let view = if target == "/casino" {
             if next.casino.round > hall.table.number { opened = Some(hall.table.next(next.casino.word, time)?); }
             let fresh = opened.clone().map(Hall::new);
             casino_page::render(&next, fresh.as_ref().unwrap_or(hall), time, Some(&receipt))?
         } else { page::render(&next, target, time, Some(receipt))? };
-        let page = characters::scoped(honors::notify(game, &next, view), name);
-        Ok(Plan { next, bytes, page, unchanged, scouted, opened })
+        let fresh = honors::fresh(&honors::unlocked(game), &honors::unlocked(&next));
+        let page = characters::scoped(honors::notify(&fresh, view), name);
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened, feat })
     }
 
     fn game_path(path: &str) -> bool {
@@ -210,11 +222,16 @@ impl Server {
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch) -> Outcome<String> {
-        let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let Some(fields) = form else { return Self::read(game, path, time, seen) };
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, folk: &mut Solo) -> Outcome<String> {
+        let name = prior.map_or("", |p| p.0);
+        let seen = watch.look(name, game.casino.begun, time);
+        let Some(fields) = form else { return Ok(folk.speak(name, game, path, time, Self::read(game, path, time, seen)?)) };
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
-        Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
+        let plan = Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?;
+        let (before, feat) = (honors::unlocked(game), plan.feat);
+        let html = plan.keep(game, save, prior)?;
+        folk.witness(name, &before, game, feat, time);
+        Ok(html)
     }
 
     fn read(saved: &Game, path: &str, time: u64, seen: u64) -> Outcome<String> {
@@ -235,7 +252,9 @@ impl Server {
     fn status(code: &str) -> u16 {
         match code {
             "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
-            "SIGN_IN_REQUIRED" => 403,
+            "SIGN_IN_REQUIRED" | "FORBIDDEN" | "NOT_IN_CHANNEL" => 403,
+            "EMPTY_MESSAGE" | "MESSAGE_TOO_LONG" => 400,
+            "RATE_LIMITED" => 429,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
             "MAX_PENDING" | "MAX_FRIENDS" | "TARGET_MAX_FRIENDS" => 400,
@@ -317,9 +336,9 @@ impl Server {
             let form = if req.post { Some(req.body.as_str()) } else { None };
             if let Some(player) = name {
                 characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch)
+                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut self.folk)
                 })
-            } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch) }
+            } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut self.folk) }
         } else {
             Self::asset(&self.assets, &req.target, stream);
             return Ok(());
@@ -362,7 +381,7 @@ fn run() -> Outcome<()> {
     let mode = if shared {
         Mode::Shared(party::Party::new(&save, &args[1], &args[6..], now)?)
     } else { Mode::Solo(Game::open(&save, now, profile)?) };
-    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default() };
+    let mut server = Server { mode, save, assets, clock:fixed, watch:Watch::default(), folk:Solo::default() };
     // Unlike println!, this gives a reason instead of a panic.
     let mut terminal = io::stdout();
     writeln!(terminal, "http://127.0.0.1:{}/", bound).and_then(|_| terminal.flush()).map_err(|_| "CANNOT_PRINT_ADDRESS")?;

@@ -1,0 +1,114 @@
+//! What the townspeople say about recent achievements. They remember only as
+//! long as the program runs whom they have told what.
+use crate::chat_news;
+use crate::honors::{self, Unlocked};
+use crate::page::escape_html;
+use crate::settings::NPC_DIALOGUE;
+use crate::state::{Game, number};
+use crate::{cargo, world};
+use chat::{ACHIEVEMENT, Body, Deed, Room, ZONE};
+use chatwords::{PEOPLE, Person, Place};
+
+/// A remark stays this long.
+const PATIENCE: u64 = 10_000;
+// Every page where somebody stands continues with this.
+const LAYOUT: &str = r#"<div class="layout">"#;
+
+#[derive(Clone, Default)]
+struct Talk {
+    // Every activity that this person has mentioned and that still exists.
+    said: Vec<u32>,
+    // The latest of them, and since when it is said.
+    now: Option<(u32, u64)>,
+}
+
+/// What the townspeople have told one player.
+#[derive(Clone)]
+pub struct Memory(Vec<Talk>);
+
+impl Memory {
+    pub fn new() -> Self { Self(vec![Talk::default(); PEOPLE.len()]) }
+
+    // What this person says to the player now. Who comes back within ten
+    // seconds hears it again, and nobody hears it later.
+    fn hear(&mut self, room: &Room, who: usize, actor: u32, now: u64) -> Option<u32> {
+        let role = PEOPLE.get(who)?.role;
+        let talk = self.0.get_mut(who)?;
+        if let Some((id, since)) = talk.now {
+            if now.checked_sub(since).is_some_and(|past| past < PATIENCE) && room.get(id).is_some() { return Some(id); }
+        }
+        let oldest = room.messages.first().map_or(0, |m| m.id);
+        talk.said.retain(|&id| id >= oldest);
+        let id = room.react(role, actor, &talk.said, now)?;
+        talk.said.push(id);
+        talk.now = Some((id, now));
+        Some(id)
+    }
+}
+
+/// Who stands on this page while the character is where it is.
+fn host(g: &Game, path: &str) -> Option<usize> {
+    let place = match path {
+        // The first workshop refines.
+        "/workshop" => Place::Craft(0),
+        "/inventory" => Place::Pack,
+        "/map" => Place::Map,
+        "/quests" => Place::Quests,
+        _ if crate::smithy::path(path) => Place::Forge,
+        _ => Place::Craft(number(path.strip_prefix("/recipes/")?)?.try_into().ok()?),
+    };
+    chatwords::keeper(place, cargo::in_town(g), world::zone(g) == atlas::THORNWALL)
+}
+
+/// The page with the remark of whoever stands there. `names` are the players'.
+pub fn speak(memory: &mut Memory, room: &Room, names: &[String], actor: u32, g: &Game, path: &str, now: u64, html: String) -> String {
+    if g.settings.get(NPC_DIALOGUE) == 0 { return html; }
+    let Some(who) = host(g, path) else { return html };
+    let said = memory.hear(room, who, actor, now).and_then(|id| room.get(id)).and_then(|m| match &m.body {
+        Body::Activity(d) => Some((d, chat_news::subject(d, m.scope)?.0)),
+        _ => None,
+    });
+    let Some((d, subject)) = said else { return html };
+    let Person { name, role, .. } = &PEOPLE[who];
+    let actor = d.actor.checked_sub(1).and_then(|i| names.get(i as usize)).map_or("", |s| s.as_str());
+    let remark = format!(r#"<p class="remark"><strong>{}</strong> <bdi>“{}”</bdi></p>{}"#,
+        escape_html(name), escape_html(&chatwords::remark(*role, d, actor, subject)), LAYOUT);
+    html.replacen(LAYOUT, &remark, 1)
+}
+
+/// A character without company. Nobody else hears of its deeds, and nothing
+/// of them is saved.
+struct Loner {
+    name: String,
+    room: Room,
+    memory: Memory,
+}
+
+/// The townspeople of all solo characters.
+#[derive(Default)]
+pub struct Solo(Vec<Loner>);
+
+impl Solo {
+    fn of(&mut self, name: &str, now: u64) -> &mut Loner {
+        let i = self.0.iter().position(|l| l.name == name).unwrap_or(self.0.len());
+        if i == self.0.len() { self.0.push(Loner { name:name.to_string(), room:Room::new(1, now), memory:Memory::new() }); }
+        &mut self.0[i]
+    }
+
+    /// What this character has just achieved. The rules drop what is too much.
+    pub fn witness(&mut self, name: &str, before: &Unlocked, g: &Game, feat: Option<(u32, Deed)>, now: u64) {
+        let here = chat_news::scope(world::zone(g));
+        let fresh = honors::fresh(before, &honors::unlocked(g)).into_iter()
+            .map(|subject| (here, Deed { event:ACHIEVEMENT, actor:0, subject, rarity:0, craft:0, place:0 }));
+        let room = &mut self.of(name, now).room;
+        for (scope, deed) in feat.into_iter().chain(fresh) {
+            let _ = room.activity(Deed { actor:1, ..deed }, ZONE, scope, now);
+        }
+    }
+
+    pub fn speak(&mut self, name: &str, g: &Game, path: &str, now: u64, html: String) -> String {
+        let you = if name.is_empty() { "You" } else { name };
+        let l = self.of(name, now);
+        speak(&mut l.memory, &l.room, &[you.to_string()], 1, g, path, now, html)
+    }
+}

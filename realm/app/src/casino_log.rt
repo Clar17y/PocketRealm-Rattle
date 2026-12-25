@@ -444,9 +444,9 @@ pub mod tests {
         assert!(store.commit(Some(&first.encode()), &good).unwrap());
         assert_eq!(Game::open(&store, NOW, "fallen").unwrap().encode(), good);
         // The running game does not open the round again when its clock moves back.
-        let mut watch = crate::casino_store::Watch::default();
+        let (mut watch, mut folk) = (crate::casino_store::Watch::default(), crate::townsfolk::Solo::default());
         let mut visit = |form: Option<&str>, at| crate::Server::play(&mut g.clone(), &store, None,
-            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch);
+            if form.is_some() { "/play/casino-bet" } else { "/casino" }, form, at, &mut watch, &mut folk);
         assert!(visit(None, NOW + 61_000).unwrap().contains("data-number"));
         let html = visit(None, NOW + 45_000).unwrap();
         assert!(html.contains("data-number") && html.contains("The clock of the game was set back"));

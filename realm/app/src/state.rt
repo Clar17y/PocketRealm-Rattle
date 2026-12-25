@@ -986,7 +986,7 @@ impl Game {
 
 #[derive(Clone)]
 pub enum Action {
-    Settings([u32; 6]),
+    Settings([u32; 7]),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
     Exchange(u32),

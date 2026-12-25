@@ -213,15 +213,21 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     Ok(())
 }
 
+/// Which achievements somebody has, by their place in the catalogue.
+pub type Unlocked = [bool; COUNT as usize];
+
+pub fn unlocked(g: &Game) -> Unlocked {
+    g.badges.as_ref().map_or([false; COUNT as usize], |r| r.book.at.map(|at| at != 0))
+}
+
 // Compare ownership, not timestamps. Several actions can share a tick.
-pub fn notify(before: &Game, after: &Game, html: String) -> String {
-    let Some(r) = &after.badges else { return html };
-    let mut names = Vec::new();
-    for (i, &at) in r.book.at.iter().enumerate() {
-        if at != 0 && !before.badges.as_ref().is_some_and(|a| a.book.at[i] != 0) {
-            if let Some(d) = badges::definition(i as u32) { names.push(crate::page::escape_html(d.title)); }
-        }
-    }
+pub fn fresh(before: &Unlocked, after: &Unlocked) -> Vec<u32> {
+    (0..COUNT).filter(|&id| after[id as usize] && !before[id as usize]).collect()
+}
+
+pub fn notify(fresh: &[u32], html: String) -> String {
+    let names: Vec<String> = fresh.iter().filter_map(|&id| badges::definition(id))
+        .map(|d| crate::page::escape_html(d.title)).collect();
     if names.is_empty() { return html; }
     let main = r#"<main class="wrap">"#;
     html.replacen(main, &format!(r#"{}<div class="notice" role="status">Achievement unlocked · <a href="/achievements">{}</a></div>"#,

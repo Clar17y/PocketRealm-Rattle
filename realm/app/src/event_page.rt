@@ -16,10 +16,19 @@ fn of_resources(template: u32) -> bool { worldevents::effect(template).0 > 6 }
 fn everywhere(template: u32) -> bool { worldevents::lifetime(template) == 14_400_000 }
 
 // Its title or description, with the name of its target.
-fn told(text: &str, (template, target): Mark) -> String {
+fn named(text: &str, (template, target): Mark) -> String {
     let name = if of_resources(template) { roster::item(target).map(|t| t.name) }
         else { roster::family(target).map(|f| f.name) };
-    escape_html(&text.replace("{target}", name.unwrap_or("")))
+    text.replace("{target}", name.unwrap_or(""))
+}
+
+fn told(text: &str, m: Mark) -> String { escape_html(&named(text, m)) }
+
+/// Its title and description for the chat, which escapes every text itself.
+pub fn spoken(e: &Event) -> (String, String) {
+    let (title, about) = worldevents::text(e.template);
+    let m = (e.template, e.target);
+    (named(title, m), named(about, m))
 }
 
 fn title(m: Mark) -> String { told(worldevents::text(m.0).0, m) }

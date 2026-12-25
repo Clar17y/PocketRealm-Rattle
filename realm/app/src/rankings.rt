@@ -3,7 +3,7 @@
 use crate::boss_store::Standing;
 use crate::circle::{Circle, member_key};
 use crate::state::{Game, Outcome};
-use crate::{characters, rank_page, study};
+use crate::{characters, honors, rank_page, study};
 use localsave::Store;
 
 pub struct Summary {
@@ -16,8 +16,9 @@ pub struct Summary {
     pub casino: Option<(u64, u64)>,
     pub title: &'static str,
     pub chips: crate::casino_log::Chips,
-    /// Where the character stands. Only the land's events ask for it.
+    /// Where the character stands. The land's events and the chat ask for it.
     pub zone: u32,
+    pub unlocked: honors::Unlocked,
 }
 
 impl Summary {
@@ -32,7 +33,8 @@ impl Summary {
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
         Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0,
-            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game) }
+            casino:game.casino.standing(), title, chips:game.casino.chips(), zone:crate::world::zone(game),
+            unlocked:honors::unlocked(game) }
     }
 }
 
