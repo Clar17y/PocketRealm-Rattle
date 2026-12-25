@@ -283,11 +283,16 @@ impl View<'_> {
             let _ = write!(out, r#"<li class="arena-row"><div><h3>#{} {}{}</h3><p>{}Level {}</p></div><strong>{}</strong></li>"#, i + 1, self.name(id)?,
                 if id == self.actor { " <small>You</small>" } else { "" }, self.title(id), self.all[id as usize - 1].level, rating);
         }
-        out.push_str(r#"</ol><a href="/leaderboard">View All Leaderboards →</a></section>"#);
+        out.push_str(r#"</ol><a href="/leaderboard/pvp_rating/party/top">View All Leaderboards →</a></section>"#);
         Ok(())
     }
 
     fn verdict(&self, m: &Match) -> &'static str { ["Draw!", "Victory!", "Defeat!"][self.outcome(m) as usize] }
+
+    // The original says this about every draw, also after a double knockout.
+    fn limit(&self, m: &Match, dash: &str) -> String {
+        if m.outcome == pvp::DRAW { format!(" {} {} rounds, no winner", dash, pvp::PATIENCE) } else { String::new() }
+    }
 
     // The panel right after an own challenge.
     fn result(&self, out: &mut String, m: &Match) -> Outcome<()> {
@@ -295,7 +300,7 @@ impl View<'_> {
         let (clean, _, _) = m.retreat(&f).map_err(|_| "INVALID_STATE")?;
         let _ = write!(out, r#"<section class="panel arena-result" role="status"><h2>{}</h2><p>{} vs {}{}</p><p>Rating: {}</p>"#,
             self.verdict(m), self.name(m.actors[ATTACKER])?, self.name(m.actors[DEFENDER])?,
-            if m.outcome == pvp::DRAW { " — 100 rounds, no winner" } else { "" }, self.change(m));
+            self.limit(m, "—"), self.change(m));
         match clean {
             Some(true) => out.push_str("<p>You escape relatively unscathed.</p>"),
             Some(false) => out.push_str("<p>You limp away wounded.</p>"),
@@ -324,7 +329,7 @@ impl View<'_> {
         let turns = self.g.view(self.now)?.turns;
         if let Some(m) = self.state.spars.iter().find(|m| m.actors == [self.actor, friend]) {
             let _ = write!(out, r#"<section class="panel arena-result" role="status"><h1>Friendly Spar</h1><h2>{}</h2><p>{} vs {}{}</p>"#,
-                self.verdict(m), self.name(self.actor)?, name, if m.outcome == pvp::DRAW { " -- 100 rounds, no winner" } else { "" });
+                self.verdict(m), self.name(self.actor)?, name, self.limit(m, "--"));
             self.log(out, m, &m.replay().map_err(|_| "INVALID_STATE")?)?;
             let _ = write!(out, r#"<form method="post" action="/play/arena-dismiss"><input type="hidden" name="rev" value="{}"><button>Dismiss</button></form></section>"#, m.id);
         }

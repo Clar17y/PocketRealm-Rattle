@@ -2,6 +2,7 @@
 //! private party. Never trust a request to supply a player, score or rank.
 use crate::boss_store::Standing;
 use crate::circle::{Circle, member_key};
+use crate::pvp_store::State;
 use crate::state::{Game, Outcome};
 use crate::{characters, rank_page, study};
 use localsave::Store;
@@ -36,10 +37,17 @@ impl Summary {
     }
 }
 
-/// Boss damage is in the party's record of its fights. A round can add to it
-/// without a change to anyone's campaign.
+/// The scores of one member that only the party's shared records hold.
+#[derive(Clone, Copy)]
+pub struct Feats {
+    /// A round can add to it without a change to anyone's campaign.
+    pub damage: u64,
+    /// The four boards of the Arena.
+    pub arena: Option<[u32; 4]>,
+}
+
 pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
-    all: &[Summary], bosses: &[Standing], path: &str) -> Outcome<String> {
+    all: &[Summary], bosses: &[Standing], arena: &State, path: &str) -> Outcome<String> {
     let name = group.name(actor)?;
     if admitted.len() != group.members.len() || all.len() != admitted.len()
         || store.read().map_err(|_| "SAVE_CONFLICT")?.as_deref() != Some(group.encode(false).as_slice()) {
@@ -50,8 +58,10 @@ pub fn page(store: &Store, group: &Circle, actor: u32, admitted: &[Vec<u8>],
         let raw = store.read_character(&member_key(i as u32 + 1)).map_err(|_| "SAVE_CONFLICT")?;
         if raw.as_ref() != Some(expected) { return Err("SAVE_CONFLICT"); }
     }
-    let damage: Vec<u64> = bosses.iter().map(|member| member.damage).collect();
-    let html = rank_page::render(group, actor, all, &damage, path)?;
+    let feats = (1..).zip(bosses.iter().zip(all))
+        .map(|(id, (boss, player))| Ok(Feats { damage:boss.damage, arena:arena.scores(id, player.level)? }))
+        .collect::<Outcome<Vec<Feats>>>()?;
+    let html = rank_page::render(group, actor, all, &feats, path)?;
     Ok(characters::scoped(html, Some(name)))
 }
 

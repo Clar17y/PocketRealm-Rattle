@@ -300,6 +300,13 @@ impl State {
         self.members.get(i).map(|m| &m.standing).ok_or("NOT_FOUND")
     }
 
+    /// Rating, wins, best rating and current streak, as the original ranks
+    /// them. Whoever cannot compete yet has no place on these boards.
+    pub fn scores(&self, actor: u32, level: u32) -> Outcome<Option<[u32; 4]>> {
+        let s = self.standing(actor)?;
+        Ok((level >= pvp::LEVEL).then_some([s.rating, s.wins, s.best_rating, s.streak]))
+    }
+
     /// Both files must agree on what the Arena did to a character.
     pub fn knows(&self, actor: u32, g: &Game) -> bool {
         let Some(m) = actor.checked_sub(1).and_then(|i| self.members.get(i as usize)) else { return false };

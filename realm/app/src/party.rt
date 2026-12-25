@@ -44,9 +44,18 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, ale
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
     let alerts = if alerts == 0 { String::new() } else { format!(" ({})", alerts) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}arena">Arena{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a><a href="{}settings">Settings</a>
-<form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, alerts, prefix, prefix, boss, prefix, prefix, name, name);
+    let links = [
+        ("friends", "Friends", ""),
+        ("mail", "Mail", badge.as_str()),
+        ("arena", "Arena", alerts.as_str()),
+        ("leaderboard", "Rankings", ""),
+        ("bosses", "Bosses", boss.as_str()),
+        ("settings", "Settings", ""),
+    ];
+    let mut bar = r#"<div class="row player">"#.to_string();
+    for (page, label, count) in links { bar.push_str(&format!(r#"<a href="{}{}">{}{}</a>"#, prefix, page, label, count)); }
+    bar.push_str(&format!(r#"
+<form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#, prefix, name, name));
     let switch = format!(r#"<a href="{}settings">Settings</a><a href="/characters">Characters</a>"#, prefix);
     let html = &html.replace(settings::TITLE, &format!("{}{}", settings::TITLE, account_page::tabs(&prefix, false)));
     let mut out = if html.contains(&switch) {
@@ -260,8 +269,9 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
-            for kind in [Shared::Encounters, Shared::Mail] { self.shared.intact(save, kind)?; }
-            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
+            for kind in [Shared::Encounters, Shared::Arena, Shared::Mail] { self.shared.intact(save, kind)?; }
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members,
+                &self.arena.state, path);
         }
         if path == "/friends" || path.starts_with("/friends/") || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
