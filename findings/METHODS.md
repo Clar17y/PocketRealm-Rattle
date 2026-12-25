@@ -40,6 +40,8 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **A missing direction.** Exploring after a hunt was tested, hunting after a journey was not. [Exploration](../realm/trail/results/REPORT.md).
 - **The same item listed twice.** An upgraded piece also stayed in the grouped counts on the page. [Forge](../realm/forge/results/REPORT.md).
 - **A session that another member can take.** Browsers send a cookie to every port of the same address. [Friends](../realm/friends/results/REPORT.md).
+- **A link to a row that did not exist.** After a protected failure the receipt pointed at a numbered item that the page had grouped under another number. [Token shop](../realm/tokens/results/REPORT.md).
+- **A list nobody checks.** Which action checks which achievement was copied from the original routes by hand and compared again in review. No program checks it. [Achievements](../realm/badges/results/REPORT.md).
 - **A wrong count in a report.** [Equipment](../realm/outfit/results/REPORT.md).
 
 ## Play in a browser
@@ -62,6 +64,7 @@ The [test](test_figures.py) now repeats the comparison of test counts and progra
 | [First campaign](../realm/results/REPORT.md), [First trip](../realm/field/results/REPORT.md), [Workshop](../realm/workshop/results/REPORT.md), [Hunts](../realm/wilds/results/REPORT.md), [Exploration](../realm/trail/results/REPORT.md), [Rooms](../realm/rooms/results/REPORT.md), [Gear in combat](../realm/kit/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md), [Map](../realm/atlas/results/REPORT.md) | Duration of the full verification script, from 103 to 1,131 seconds | None. Later releases record it |
 | [Templates](../realm/rotations/results/REPORT.md), [Tactics](../realm/tactics/results/REPORT.md) | Time and memory of the release rebuild | None |
 | Several of the same early reports | Elapsed times of the automated workers | None |
+| [Achievements](../realm/badges/results/REPORT.md) | 56 altered diagnostics refused | A log that is not checked in, as the report says |
 | [Friends](../realm/friends/results/REPORT.md) | Two access checks by hand over 39 pages and 93 forms | None, as the report says |
 | [Achievements](../realm/badges/results/REPORT.md), [Attribute awards](../realm/rewards/results/REPORT.md), [Family rewards](../realm/gifts/results/REPORT.md), [Rankings](../realm/standings/results/REPORT.md) | The browser session, and in one case two sweeps of page reads | None, as each report says |
 

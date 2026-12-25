@@ -37,6 +37,11 @@ Each row is a behaviour of the pinned original that the authors of a report call
 | 27 | A refused gather on a decayed deposit can still delete its database row. | [`gatheringRouteService.ts L262–L267`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/gatheringRouteService.ts#L262-L267) | **Changes.** A refused action changes nothing | [report](../realm/field/results/REPORT.md) |
 | 28 | The schema allows several injury rows for one player, zone and species. | [`schema.prisma`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/schema.prisma) | **Adapts.** One injury per species | [report](../realm/wilds/results/REPORT.md) |
 | 29 | A starter weapon is called a one-time gift. The route only tests whether the player owns one now, so discarding or destroying it reopens the choice. It checks neither the tutorial step nor backpack space. | [`player.ts L284–L331`](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/player.ts#L284-L331) | Keeps | [report](../realm/styles/results/REPORT.md) |
+| 30 | A refused quest replacement still consumes two random draws. | Described in the report. No line confirmed here | **Changes.** A refused request leaves the random sequence as it was | [report](../realm/quests/results/REPORT.md) |
+| 31 | A talent reset bought with tokens costs 40 tokens even when no point was spent. | Described in the report. No line confirmed here | Keeps, and adds a warning | [report](../realm/tokens/results/REPORT.md) |
+| 32 | A 1,000-turn achievement award is cut at the bank limit. With a full bank the claim pays nothing and is still used up. | Described in the report. No line confirmed here | Keeps, and shows the available room first | [report](../realm/badges/results/REPORT.md) |
+| 33 | An achievement without a payable reward can be marked as claimed. | Described in the report. No line confirmed here | **Changes.** Refuses to mark an undelivered reward as collected | [report](../realm/badges/results/REPORT.md) |
+| 34 | Level and zone achievements are checked only after certain actions, so a goal that is already met can stay locked. | Described in the report. No line confirmed here | Keeps. The local switch for tracking adds cases where a goal stays locked | [report](../realm/badges/results/REPORT.md) |
 
 ## Found in the earlier engine studies
 
@@ -44,11 +49,11 @@ These rules belong to areas that the playable game does not include yet, or to s
 
 | # | Behaviour of the original | Evidence |
 |---:|---|---|
-| 30 | A read one millisecond in the future can yield −2 turns for a paying account. | [report](../accrual/results/REPORT.md) |
-| 31 | A change of account tier can make a refund reduce the stored turns. | [report](../bank/results/REPORT.md) |
-| 32 | Rounding can charge 16 turns for a 15-turn rest. | [report](../resources/results/REPORT.md) |
-| 33 | The wheel stores a bet of 12.9 and reads it as 12. A refused bet can settle the previous round. | [report](../roulette/results/REPORT.md) |
-| 34 | After an unavailable potion, Heal Ally can heal its own caster and apply the resource change twice. | [report](../support/results/REPORT.md) |
-| 35 | A fighter can pay for an action that never executes. | [report](../duel/results/REPORT.md) |
+| 35 | A read one millisecond in the future can yield −2 turns for a paying account. | [report](../accrual/results/REPORT.md) |
+| 36 | A change of account tier can make a refund reduce the stored turns. | [report](../bank/results/REPORT.md) |
+| 37 | Rounding can charge 16 turns for a 15-turn rest. | [report](../resources/results/REPORT.md) |
+| 38 | The wheel stores a bet of 12.9 and reads it as 12. A refused bet can settle the previous round. | [report](../roulette/results/REPORT.md) |
+| 39 | After an unavailable potion, Heal Ally can heal its own caster and apply the resource change twice. | [report](../support/results/REPORT.md) |
+| 40 | A fighter can pay for an action that never executes. | [report](../duel/results/REPORT.md) |
 
 The [root index](../README.md) lists one such observation for every engine study.

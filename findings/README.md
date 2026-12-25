@@ -61,7 +61,7 @@ Three observations follow from the cases.
 
 ## 3. Bugs and surprises in the original game
 
-[Appendix B](ORIGINAL.md) lists 35 findings with their sources. The port keeps the original behaviour in all but a few cases, and says so. Examples:
+[Appendix B](ORIGINAL.md) lists 40 findings with their sources. The port keeps the original behaviour in all but a few cases, and says so. Examples:
 
 | Finding in the original | Port |
 |---|---|
