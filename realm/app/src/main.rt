@@ -1,6 +1,8 @@
 //! PocketRealm local application. Rattle owns the listener and all game state.
 #![dialect(Rust)]
 
+mod account_page;
+mod account_store;
 mod api;
 mod circle;
 mod badge_events;
@@ -21,6 +23,8 @@ mod rankings;
 mod rank_page;
 mod reader;
 mod session;
+mod settings;
+mod sign_in;
 mod origin;
 mod study;
 mod production;
@@ -121,6 +125,7 @@ impl Server {
             }
         }
         let target = match &action {
+            Action::Settings(_) => "/settings",
             Action::Talent(index) => page::talent_path(*index),
             Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
@@ -177,7 +182,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/settings")
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,

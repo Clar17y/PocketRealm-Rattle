@@ -129,6 +129,16 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             if a[3] > 1 { return Err("INVALID_FORM"); }
             Ok((a[0], Action::Discard(a[1], a[2], a[3] != 0)))
         }
+        "/play/settings" => {
+            let mut form = crate::reader::Form::new(text);
+            let version = form.word("rev=")?;
+            let mut values = [0; 6];
+            for ((_, name), value) in crate::settings::OFFERED.into_iter().zip(&mut values) {
+                *value = form.word(&format!("{}=", name))?;
+            }
+            form.end()?;
+            Ok((version, Action::Settings(values)))
+        }
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))

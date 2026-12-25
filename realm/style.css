@@ -725,13 +725,25 @@ footer span {color:var(--accent); margin:0 7px}
   nav a:nth-last-child(-n+2) {grid-column:span 2}
 }
 
-/* Private invitation and Friends pages */
+/* Sign-in, settings and Friends pages */
 .party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
 .party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
 .party-join label,.friends-page label {margin:0}
 .party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
-.party-join #invite-help {font-size:.9rem; margin:6px 0 14px}
+.party-join label+p,.settings label+p {font-size:.9rem; margin:6px 0 14px}
+.party-join .doors {display:flex; flex-wrap:wrap; gap:4px 20px; margin:14px 0 0}
+.party-join .doors a {padding:10px 0}
 .party-join button {width:100%; margin-right:0}
+.settings {max-width:42rem; margin-inline:auto; overflow-wrap:anywhere}
+.settings form {margin-bottom:14px}
+.settings .badge-filters {grid-template-columns:1fr 1fr; margin-bottom:18px}
+.settings .badge-filters a:first-child {grid-column:auto}
+.sessions {list-style:none; padding:0}
+.sessions li {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:12px 0; border-top:1px solid var(--edge)}
+.sessions li span {flex:1 1 14rem; color:var(--muted); font-size:.94rem}
+.sessions form {margin:0}
+.quick-rest {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin:0 0 14px}
+.quick-rest span {color:var(--muted); font-size:.94rem}
 .friends-page {max-width:52rem; font-variant-numeric:tabular-nums}
 .friends-page .tools span,.friends-page h3 span {color:var(--muted); font:normal .94rem system-ui,sans-serif}
 .friends-page .panel {padding:clamp(16px,3vw,24px); margin-bottom:16px; scroll-margin-top:12px}

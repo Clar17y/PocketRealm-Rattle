@@ -1,22 +1,21 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{account_page, art, characters, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
+use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
-use crate::session::Sessions;
+use crate::sign_in::{Answer, Desk};
 use crate::state::{Outcome, as_u32, number};
-use localhttp::{receive_party, reply, reply_party};
+use localhttp::{receive_party, redirect_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
 
-const DENIED: &str = "SIGN_IN_REQUIRED";
-
 pub struct Party {
     group: Circle,
-    sessions: Sessions,
+    desk: Desk,
     mailbox: Mailbox,
     bosses: Ledger,
     // A command must build on the exact campaign last admitted. Reading
@@ -34,12 +33,13 @@ fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, bos
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a><a href="{}settings">Settings</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, boss, prefix, name, name);
-    let switch = r#"<a href="/characters">Characters</a>"#;
-    let mut out = if html.contains(switch) {
-        html.replace(switch, &bar)
+        prefix, prefix, badge, prefix, prefix, boss, prefix, prefix, name, name);
+    let switch = format!(r#"<a href="{}settings">Settings</a><a href="/characters">Characters</a>"#, prefix);
+    let html = &html.replace(settings::TITLE, &format!("{}{}", settings::TITLE, account_page::tabs(&prefix, false)));
+    let mut out = if html.contains(&switch) {
+        html.replace(&switch, &bar)
     } else {
         html.replace(r#"<main class="wrap">"#, &format!(r#"<main class="wrap">{}"#, bar))
     };
@@ -66,9 +66,17 @@ fn numeric(value: &str) -> Outcome<u32> {
     as_u32(number(value).ok_or("INVALID_FORM")?).map_err(|_| "INVALID_FORM")
 }
 
-fn denied(stream: &mut TcpStream) {
-    let body = friend_page::login("Use a fresh invitation for this game.");
-    let _ = reply(stream, 403, crate::HTML, body.as_bytes());
+fn denied(stream: &mut TcpStream, why: &str) {
+    let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
+}
+
+// A conflicting snapshot, an uncertain write or an unavailable terminal needs
+// a restart from disk, never a retry with what this process still remembers.
+fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
+    let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
+    let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };
+    let _ = reply(stream, status, TEXT, safe.as_bytes());
+    Err(code)
 }
 
 // What a shared decision about a boss reads and writes.
@@ -81,12 +89,12 @@ impl Party {
         let group = Circle::open(store, directory, names, now)?;
         let (mut bosses, decision) = Ledger::open(store, &group, now)?;
         let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some())?;
-        let sessions = Sessions::new(group.members.len())?;
+        let desk = Desk::open(store, &group)?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
         let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, desk, mailbox, bosses, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -106,12 +114,7 @@ impl Party {
         Ok(())
     }
 
-    pub fn announce(&self) -> Outcome<()> {
-        for (i, name) in self.group.members.iter().enumerate() {
-            self.sessions.announce(i as u32 + 1, name)?;
-        }
-        Ok(())
-    }
+    pub fn announce(&self) -> Outcome<()> { self.desk.announce(&self.group) }
 
     fn friends(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
         time: u64, now: u64) -> Outcome<String> {
@@ -145,7 +148,7 @@ impl Party {
             }
         } else if path != "/friends" { return Err("NOT_FOUND"); }
         let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
-        let html = friend_page::render(&self.group, actor, &levels, &self.sessions.online(now), result, notice)?;
+        let html = friend_page::render(&self.group, actor, &levels, &self.desk.sessions.online(now), result, notice)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
@@ -216,9 +219,42 @@ impl Party {
         html.replace(page::SIGHTING, &format!(r#"<a href="/c/{}/bosses/{}">Everyone can fight it</a>"#, owner, f.id))
     }
 
+    /// The pages in front of the game. Only they work without a session.
+    fn enter(&mut self, save: &Store, stream: &mut TcpStream, door: Door, form: Option<&str>,
+        time: u64, now: u64) -> Outcome<()> {
+        let answer = match form {
+            None => Answer::Page(200, account_page::door(door, "", false, "")),
+            Some(body) => match self.desk.door(save, &self.group, door, body, now) {
+                Ok(answer) => answer,
+                Err(code) => return stop(stream, code),
+            },
+        };
+        let (actor, password) = match answer {
+            Answer::Page(status, html) => { let _ = reply(stream, status, HTML, html.as_bytes()); return Ok(()); }
+            Answer::Admit(actor, password) => (actor, password),
+        };
+        // A campaign that does not open must not use up the invitation.
+        if self.member(save, actor, "/", None, time, now).is_err() {
+            let html = account_page::door(door, "This game could not be opened. Nothing has changed.", true, "");
+            let _ = reply(stream, 503, HTML, html.as_bytes());
+            return Ok(());
+        }
+        let caller = match self.desk.enter(save, &self.group, actor, password.as_deref(), now) {
+            Ok(caller) => caller,
+            Err(code) => return stop(stream, code),
+        };
+        // A redirect keeps the password out of a reloaded page.
+        let sessions = &self.desk.sessions;
+        let page = format!("/w/{}/c/{}/", sessions.world, self.group.name(actor)?);
+        if redirect_party(stream, &page, &sessions.world, Some(sessions.cookie(caller)?)).is_err() {
+            self.desk.sessions.logout(caller)?;
+        }
+        Ok(())
+    }
+
     pub fn serve(&mut self, save: &Store, assets: &str, clock: Option<u64>,
         stream: &mut TcpStream, port: u16) -> Outcome<()> {
-        let received = match receive_party(stream, port, &self.sessions.world) {
+        let received = match receive_party(stream, port, &self.desk.sessions.world) {
             Ok(value) => value,
             Err(status) => {
                 let _ = reply(stream, status, TEXT, b"Request refused");
@@ -230,84 +266,85 @@ impl Party {
             Server::asset(assets, &req.target, stream);
             return Ok(());
         }
+        let home = format!("/w/{}/", self.desk.sessions.world);
         if !req.post && req.target == "/" {
-            let _ = reply(stream, 200, crate::HTML, friend_page::login("").as_bytes());
+            // The browser sends the session only below this address.
+            let _ = redirect_party(stream, &home, &self.desk.sessions.world, None);
             return Ok(());
         }
         let time = state::now(clock)?;
-        let now = self.sessions.now()?;
-        let joining = req.post && req.target == "/join";
-        let (actor, path, fields) = if joining {
-            let actor = match self.sessions.invitee(&req.body) {
-                Ok(actor) => actor,
-                Err(DENIED) => { denied(stream); return Ok(()); }
-                Err(e) => return Err(e),
-            };
-            (actor, "/", None)
-        } else {
-            let Ok(actor) = self.sessions.actor(received.session.as_deref(), now) else {
-                denied(stream); return Ok(());
-            };
-            let owner = self.group.name(actor)?;
-            let base = format!("/w/{}/c/{}", self.sessions.world, owner);
-            let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
-                denied(stream); return Ok(());
-            };
-            let fields = if req.post {
-                let Ok(body) = self.sessions.submitted(actor, &req.body, now) else {
-                    denied(stream); return Ok(());
-                };
-                if path == "/logout" {
-                    if body.strip_prefix("player=") != Some(owner) { denied(stream); return Ok(()); }
-                    self.sessions.logout(actor)?;
-                    let html = friend_page::login("Signed out.");
-                    let _ = reply_party(stream, 200, html.as_bytes(), &self.sessions.world, Some(""));
-                    return Ok(());
-                }
-                Some(body)
-            } else { None };
-            (actor, path, fields)
-        };
-
-        let result = self.member(save, actor, path, fields, time, now);
-        let name = self.group.name(actor)?;
-        if joining {
-            if result.is_err() {
-                let form = friend_page::login("This campaign could not be opened. Your invitation is still valid.");
-                let _ = reply(stream, 503, crate::HTML, form.as_bytes());
+        let now = self.desk.sessions.now()?;
+        if let Some(door) = Door::ALL.into_iter().find(|door| req.target == door.path()) {
+            return self.enter(save, stream, door, req.post.then_some(req.body.as_str()), time, now);
+        }
+        let caller = match self.desk.sessions.caller(received.session.as_deref(), now) {
+            Ok(caller) => caller,
+            Err("") if !req.post && req.target == home => {
+                let _ = reply(stream, 200, HTML, account_page::door(Door::SignIn, "", false, "").as_bytes());
                 return Ok(());
             }
-            // All game data has been admitted and the page rendered. A failed
-            // open must leave the previous session and invitation untouched.
-            self.sessions.admit(&req.body, now)?;
-            self.sessions.announce(actor, name)?;
+            Err("") if req.target.starts_with("/w/") && !req.target.starts_with(&home) => {
+                denied(stream, "The game has restarted. Sign in again.");
+                return Ok(());
+            }
+            Err(why) => { denied(stream, if why.is_empty() { "Sign in to continue." } else { why }); return Ok(()); }
+        };
+        let actor = caller.actor;
+        let owner = self.group.name(actor)?;
+        let base = format!("{}c/{}", home, owner);
+        if !req.post && req.target == home {
+            let _ = redirect_party(stream, &format!("{}/", base), &self.desk.sessions.world, None);
+            return Ok(());
         }
+        let Some(path) = req.target.strip_prefix(base.as_str()).filter(|s| s.starts_with('/')) else {
+            denied(stream, "That page belongs to another member.");
+            return Ok(());
+        };
+        let fields = if req.post {
+            let Ok(body) = self.desk.sessions.submitted(caller, &req.body) else {
+                denied(stream, "This form belongs to another session. Sign in again.");
+                return Ok(());
+            };
+            if path == "/logout" {
+                if body.strip_prefix("player=") != Some(owner) {
+                    denied(stream, "This form belongs to another member.");
+                    return Ok(());
+                }
+                self.desk.sessions.logout(caller)?;
+                let html = account_page::door(Door::SignIn, "Signed out.", false, "");
+                let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                return Ok(());
+            }
+            Some(body)
+        } else { None };
+
+        let result = if Desk::owns(path) {
+            match self.desk.account(save, &self.group, caller, path, fields, now) {
+                Ok(None) => {
+                    let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);
+                    let _ = reply_party(stream, 200, html.as_bytes(), &self.desk.sessions.world, Some(""));
+                    return Ok(());
+                }
+                Ok(Some((status, html))) => Ok((status, characters::scoped(html, Some(owner)))),
+                Err(code) => Err(code),
+            }
+        } else { self.member(save, actor, path, fields, time, now).map(|html| (200, html)) };
+        let name = self.group.name(actor)?;
         let (status, html) = match result {
-            Ok(body) if !joining && !req.post && path.starts_with("/api/") => {
+            Ok((_, body)) if !req.post && path.starts_with("/api/") => {
                 let _ = reply(stream, 200, JSON, body.as_bytes());
                 return Ok(());
             }
-            Ok(body) => (200, body),
+            Ok(page) => page,
             Err(code) => {
-                // A conflicting world snapshot, uncertain write or unavailable
-                // operator channel requires recovery from disk, never a retry
-                // using this process's cached relationship state.
-                let stop = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
-                let status = if stop { 503 } else { Server::status(code) };
-                if stop || status == 500 {
-                    let safe = if stop { code } else { "SAVE_FAILURE" };
-                    let _ = reply(stream, status, TEXT, safe.as_bytes());
-                    return Err(code);
-                }
+                let status = Server::status(code);
+                if status == 500 || matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED") { return stop(stream, code); }
                 (status, characters::scoped(page::error(code), Some(name)))
             }
         };
-        let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,
+        let body = member_page(&html, &self.desk.sessions.world, name, self.desk.sessions.csrf(caller)?,
             self.mailbox.post.unread(actor), self.bosses.state.open());
-        let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
-        if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
-            self.sessions.logout(actor)?;
-        }
+        let _ = reply_party(stream, status, body.as_bytes(), &self.desk.sessions.world, None);
         Ok(())
     }
 }
