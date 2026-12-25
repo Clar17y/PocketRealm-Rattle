@@ -143,6 +143,14 @@ class Casino(unittest.TestCase):
             changed += [dict(verification=dict(full, **{key: full[key]+1})) for key in full]
             changed += [dict(successful_builds=[dict(builds[0], wall_s=1.6), builds[1]]),
                         dict(successful_builds=[builds[0], dict(builds[1], revision="3"*40)])]
+            # Both builds can also be of one revision.
+            same = [builds[0], dict(builds[1], revision=builds[0]["revision"])]
+            single = dict(self.build, successful_builds=same)
+            told = lines + check.statements() + check.figures(single)
+            observe(told, single)
+            for other in (builds, [dict(build, revision="3"*40) for build in same]):
+                with self.assertRaisesRegex(ValueError, "stale figure"):
+                    observe(told, dict(single, successful_builds=other))
             for change in changed:
                 with self.subTest(keys=list(change)), self.assertRaisesRegex(ValueError, "stale figure"):
                     observe(lines + sentences, self.build | change)

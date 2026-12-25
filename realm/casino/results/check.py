@@ -124,7 +124,8 @@ def statements():
     rules, goals, played = (read(name, HERE) for name in (*PROBES, "casino_restart"))
     return [f"**All {played['comparedReplies']} replies were the same in both games**",
             f"The game refused {played['damaged']} altered folders",
-            f"All {goals['rows']:,} replies agree",
+            f"All {goals['rows']:,} replies agree. In {goals['exactBoards']} of them the sums are too large",
+            f"The original never pays {rules['lostStakes']} of the bets in the first comparison",
             f"exchanges turns on {played['exchangeDays']} days",
             f"happened {rules['lateBets']} times in the comparison"]
 
@@ -132,12 +133,14 @@ def statements():
 def figures(build):
     """The numbers of the build record that the report states in a sentence."""
     trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
+    link = lambda name, run: f"[{name}](https://github.com/Clar17y/PocketRealm-Rattle/tree/{run['revision']})"
+    same = trial["revision"] == final["revision"]
+    second = "A second build of the same revision" if same else f"Building the {link('measured revision', final)}"
     return [
         f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
+        f"Building the {link('measured revision' if same else 'game', trial)} and its tests took {trial['wall_s']:,.2f} seconds with the "
         f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
+        f"{second} took {final['wall_s']:,.2f} seconds",
         f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
         f"including {build['app_tests']} application tests.",
         f"the {build['binary_bytes']:,}-byte binary",

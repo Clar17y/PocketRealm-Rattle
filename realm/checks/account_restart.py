@@ -139,7 +139,7 @@ def registration(app):
             good = file.read_bytes()
             file.write_bytes(b"invalid")
             with party.guard(save):
-                told(live.register(B, live.codes[B]), 503, "This game could not be opened. Nothing has changed.")
+                told(live.register(B, live.codes[B]), 503, "This game could not be opened.")
                 require(not stored(save), "refused account")
             file.write_bytes(good)
             b = live.login(B)

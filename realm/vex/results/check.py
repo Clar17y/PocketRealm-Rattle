@@ -94,7 +94,8 @@ def evidence(name, data):
 
 
 def coverage_table():
-    rules, worn, forge, health, rounds, played = (read(name, HERE) for name in EXPECTED)
+    rules, worn, forge, health, rounds, played = (read(name, HERE) for name in (
+        "vex_replay", "vex_outfit", "vex_forge", "reward_replay", "bossfight_replay", "vex_restart"))
     kinds, effects, pieces, attempts = rules["counts"], rules["effects"], worn["counts"], forge["counts"]
     wolf, spirit = played["bosses"]
     return [
