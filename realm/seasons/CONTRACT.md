@@ -4,19 +4,15 @@ Port the season life cycle ([lifecycle](https://github.com/Clar17y/PocketRealm/b
 
 ## What a season is here
 
-A season is a second realm, as in the original. Every member keeps the permanent character. While a season is active a member may create one fresh seasonal character and switch between the two. The seasonal realm has the same roster and its own characters, rankings, fights, casino table, world events and other shared state. It lives in a private folder of its own inside the folder of the group. The built-in world stands in for the content the original clones per season.
+A season is a second realm, as in the original. Every member keeps the permanent character. While a season is active a member may create one fresh seasonal character and switch between the two. The seasonal realm has the same roster and its own characters, rankings, mail, fights and other shared state. The built-in world stands in for the content the original clones per season.
 
-Friends, blocks and letters belong to the member and not to a character, as in the original. Both characters see the same ones, and everyone appears with the character that is active now. In the original the active character pays the postage. Here a letter is one decision over files of the permanent realm, so the permanent character pays, and the page says so.
-
-A member always signs in with the name of the permanent character.
-
-The host runs the life cycle on one local page. A code that the program prints when it starts opens it. The original leaves every step to an administrator and never acts on the stored start and end times. They are shown only. Full operator screens belong to another area. Each step is one function of this area.
+The host runs the life cycle through local operator actions. The original leaves every step to an administrator and never acts on the stored start and end times. They are shown only. The operator screens belong to another area. Each step is one function of this area.
 
 ## Life cycle
 
 States are upcoming, active, ended and archived. Check in the order given and refuse with the first code that applies. A refused step changes nothing.
 
-- **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist. A group can hold 64 seasons over its life. The original has no such bound.
+- **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
 - **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
 - **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
 - **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. The seasonal rankings of this moment are stored as the final ones. A boss fight that has begun is still fought to its end and pays its rewards to the frozen characters, as in the original, but no longer counts for the rankings.
@@ -25,7 +21,7 @@ States are upcoming, active, ended and archived. Check in the order given and re
 
 ## Joining, switching and the freeze
 
-Joining needs a name of 3 to 32 letters, digits or underscores. Refuse with `NO_ACTIVE_SEASON`, then `SEASON_CHARACTER_EXISTS`, then `USERNAME_TAKEN` when another character of that season has the name. A name used in the permanent realm is free in a season. The new character starts exactly as a new permanent one does, records achievements from its first moment and becomes the member's active character. Joining and switching end every session of the member and open a new one in the browser that asked, as in the original.
+Joining needs a name of 3 to 32 letters, digits or underscores. Refuse with `NO_ACTIVE_SEASON`, then `SEASON_CHARACTER_EXISTS`, then `USERNAME_TAKEN` when another character of that season has the name. A name used in the permanent realm is free in a season. The new character starts exactly as a new permanent one does and becomes the member's active character.
 
 Switching to a seasonal character whose season is not active is refused with `SEASON_CHARACTER_UNPLAYABLE`. Switching to the permanent character is always allowed.
 
@@ -48,9 +44,9 @@ The weekly view of a board shows the gains since the snapshot. Crown counts appe
 
 ## Rewards and hall of fame
 
-A reward tier names a category, a first and a last place and what it gives: a title text, achievements, items. Evaluation walks the tiers by category, then first place. It takes the final seasonal board positions of the tier, without shared places. It writes one hall of fame row per season, category and place with the character name and score, replacing an older row. It gives each named achievement to the member's permanent character unless that character already has it. The reward of such an achievement still has to be claimed.
+A reward tier names a category, a first and a last place and what it gives: a title text, achievements, items. Evaluation walks the tiers by category, then first place. It takes the final seasonal board positions of the tier, without shared places. It writes one hall of fame row per season, category and place with the character name and score, replacing an older row. It gives each named achievement and item to the member's permanent character unless that character already has it. Items arrive soulbound in storage. A member without a permanent character still gets the row.
 
-Tiers need 1 ≤ first ≤ last. The original has no screen or route that creates a tier. Here the host adds up to 50 tiers to an upcoming season, each with a title text of up to 64 characters and up to 8 achievements. The original can also name items. They are left out here, because no list of reward items exists and nothing in the game could name one.
+Tiers need 1 ≤ first ≤ last. The original has no screen or route that creates a tier. Here the host adds tiers to an upcoming season.
 
 ## Merge
 
@@ -64,27 +60,21 @@ Merge handles one seasonal character after another, in roster order. For each on
 - Crowns move to the permanent character and keep the realm they were won in.
 - Bestiary kills are added per enemy and prefix, up to the same column limit as gold. The original also keeps the earlier date of a first meeting. This game stores none.
 - Recipes the permanent character lacks are added.
-- The starter off-hand, if the seasonal character still has it, goes to storage with its condition and its Forge upgrades. What Vex did to it stays behind. Everything else found or made in the season is removed. In the original the off-hand is the one item of the permanent realm that every seasonal character has.
+- The starter off-hand, if the seasonal character still has it, goes to storage. Everything else found or made in the season is removed. In the original the off-hand is the one item of the permanent realm that every seasonal character has.
 - Discovered zones do not cross. The original has code for it that never applies, because a seasonal character only meets the season's copies of the zones.
 - Nothing else crosses: quests, tokens, talents, attributes, active effects, fight templates, statistics and casino history end with the season.
-- A permanent character that does not record achievements yet starts to when a season brings the first one. In the original every character always records them.
 
-The archive shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. The member's active character becomes the permanent one. The seasonal character cannot be played again. Whatever its old fights still pay after the merge does not cross.
+The archive keeps name, level, experience, attributes, skills, six statistics, fight templates, final board positions and the merge log. The member's active character becomes the permanent one. The seasonal character is gone afterwards.
 
 A member without a permanent character, whose sum exceeds a limit, or whose merged character would not fit its file, is reported as an error and keeps both characters unchanged. The others are still merged. The season stays ended until a later run merges everyone. Then seasonal guilds are removed and the season is archived.
 
 ## Interruptions
 
-All season records live in one file of the group, `seasons.save`. A life cycle step, a weekly run and an evaluation each replace it once. Four steps also change other files. Each is a row of single-file writes in a fixed order, and what a write adds is recorded in the same file as the addition. So every step can be repeated from what the files say, and a repeated step adds nothing twice.
+All season records live in one file of the group, `seasons.save`. Life cycle steps, weekly runs, evaluation of the hall of fame and the archive rows change only this file, each in one write.
 
-- **Prepare.** Create the folder and the birth file of every seat, then store that the season is prepared. A stop before the last write leaves the season not prepared. The next attempt continues with the folder that is there.
-- **Join.** Store name, time and the active character, then replace the birth file of this seat by the new character. After a stop the game finishes the second write before anything else.
-- **Crowns and rewards.** Store the crowns or the evaluation, then give each permanent or seasonal character its counts and achievements. A character that has them already is left alone. A character whose file is full or whose clock lies ahead gets them at a later attempt.
-- **Merge.** For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge.
+Merging one member changes two files. First the season file stores one pending decision: the member, the time, the complete previous bytes of the permanent character and the complete bytes of the frozen seasonal character. The merged character is a pure function of this decision. After a stop the game finishes the decision before anything else: if the permanent file still equals the previous bytes it is replaced, if it equals the merged bytes it is left, anything else stops with `SAVE_CONFLICT`. Then the season file gets the archive row and loses the decision in one write. The seasonal file is never written. It is ignored once the archive row exists. So a stop after any file loses nothing and adds nothing twice. Giving a reward achievement or item to a permanent character uses the same decision with one file.
 
-Every write compares the file with the bytes the game last saw. If anything else changed a file, the game stops with `SAVE_CONFLICT` and reads everything again at the next start.
-
-The season file holds at most 64 seasons. Each has at most 64 seats, final scores and archive rows, 50 tiers and, until it is archived, one snapshot and the crown counts of every member. The largest file stays below 8,000,000 bytes.
+At most one decision is pending in the whole folder. The season file is at most 2 × 65,536 bytes of decision plus its records: at most 16 seasons that are not archived, 64 archive rows and 64 hall of fame rows per category for each of the last 8 seasons, 5 crowns per category, realm and week for the last 520 weeks, one snapshot per realm.
 
 ## Outside this contract
 
@@ -104,9 +94,44 @@ No dates that start or end a season by themselves, no constant overrides or feat
 10. A season copies every recipe and every enemy. Drops and scrolls choose from both copies of a recipe in either realm, but only the original copy crosses, so about half of the recipes learned in a season are lost by chance. An advanced item from a chest is chosen the same way, and one of the original copy goes to storage. This game has one copy of each: all recipes cross and no found item does.
 11. For the same reason the original's bestiary shows a merged enemy twice, once per copy. Here the kills are one number.
 12. Zone discoveries never cross, see above. Kept.
-13. Friends, blocks and letters belong to the account in the original, not to a character. A search by name also finds characters that are not active, and a request to one of them reaches the account. Kept: the search looks at every name of a member and shows the active one.
-14. The original keeps no more than one seasonal character per account and season, but an account may still have an unmerged character of an ended season and join the next one. Kept.
+13. Friends, blocks and letters belong to the account in the original, not to a character.
 
 ## Evidence
 
 Run the pinned TypeScript for crown winners, the week and window arithmetic, the schedule, collector order with names in dictionary order, page windows, tier positions and the merge sums, and compare normal, limit and refused cases with the kernel. Prove every rule above that is a decision or a formula. Change each important rule once and show that a named clause refuses it. In the game: a group plays through create, prepare, activate, join, play, end, evaluate and merge over HTTP, with a stop after each file of a merge and of a weekly run, a restart in a later week, a missed month, repeated evaluation, a member without a permanent character, a full file, damaged and oversized season files, stale forms and a frozen character.
+
+## Changes of 25 December 2026: the application part
+
+The text above was agreed before the rules were connected to the game. It stays as it was. Where this section says something else, this section applies.
+
+**Where a season lives.** The seasonal realm has a private folder of its own inside the folder of the group, with its own characters, fights, casino table and world events. A group can hold 64 seasons over its life. The original has no such bound.
+
+**Friends and letters.** The seasonal realm has no mail of its own. Friends, blocks and letters belong to the member and not to a character, as in finding 13. Both characters see the same ones, and everyone appears with the character that is active now. In the original the active character pays the postage. Here a letter is one decision over files of the permanent realm, so the permanent character pays, and the page says so.
+
+**Signing in.** A member always signs in with the name of the permanent character. Joining and switching end every session of the member and open a new one in the browser that asked, as in the original.
+
+**The new character.** A seasonal character records achievements from its first moment. A permanent character that does not record them yet starts to when a season brings the first one. In the original every character always records them.
+
+**Host steps.** Every step of the life cycle is one public function. Until the operator screens exist, the program also runs one step from the command line while the game is not running.
+
+**Reward tiers.** The host adds up to 50 tiers to an upcoming season, each with a title text of up to 64 characters and up to 8 achievements. Items are left out, because no list of reward items exists and nothing in the game could name one. The reward of an achievement that a tier gives still has to be claimed.
+
+**The off-hand.** It goes to storage with its condition and its Forge upgrades. What Vex did to it stays behind.
+
+**The archive.** It shows name, level, experience and final board positions. The folder of the season stays as it was at the merge and holds everything else: attributes, skills, statistics, fight templates. Whatever old fights of the seasonal character still pay after its merge does not cross.
+
+**Interruptions.** This replaces the section of that name. There is no pending decision and no copy of a character in the season file. All season records live in `seasons.save`. A life cycle step, a weekly run and an evaluation each replace it once. Four steps also change other files. Each is a row of single-file writes in a fixed order, and what a write adds is recorded in the same file as the addition. So every step can be repeated from what the files say, and a repeated step adds nothing twice.
+
+- *Prepare.* Create the folder and the birth file of every seat, then store that the season is prepared. A stop before the last write leaves the season not prepared. The next attempt continues with the folder that is there.
+- *Join.* Store name, time and the active character, then replace the birth file of this seat by the new character. After a stop the game finishes the second write before anything else.
+- *Crowns and rewards.* Store the crowns or the evaluation, then give each character its counts and achievements. A character that has them already is left alone. A character whose file is full or whose clock lies ahead gets them at a later attempt.
+- *Merge.* For each member replace the permanent character by the merged one, which also records the number of the season. Then store the archive row, move the crowns and make the permanent character active, in one write. After a stop the game finds the number of the season in the permanent character and writes the row that is missing. The seasonal file is never written by a merge.
+
+Every write compares the file with the bytes the game last saw. If anything else changed a file, the game stops with `SAVE_CONFLICT` and reads everything again at the next start.
+
+The season file holds at most 64 seasons. Each has at most 64 seats, final scores and archive rows, 50 tiers and, until it is archived, one snapshot and the crown counts of every member. Crowns are counts per member, category and place, not one row per week.
+
+**More findings about the original.**
+
+14. A search for a player also finds characters that are not active, and a request to one of them reaches the account. Kept: the search looks at every name of a member and shows the active one.
+15. An account may still have an unmerged character of an ended season and join the next one. Kept.
