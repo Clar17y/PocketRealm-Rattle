@@ -704,7 +704,7 @@ fn repair_option(out: &mut String, g: &Game, v: &View, piece: Item) {
         out.push_str("<p>Full durability</p>");
         return;
     }
-    let cost = crate::gear::price(g, piece.kind, piece.current == 0);
+    let cost = crate::gear::repair_cost(g, piece.kind, piece.current == 0);
     if v.turns < cost as u64 {
         let _ = write!(out, r#"<p>Repair costs {} turns. Need {} more. <a href="/equipment">Check turns</a></p>"#,
             cost, cost as u64 - v.turns);
