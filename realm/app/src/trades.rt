@@ -476,6 +476,11 @@ pub mod tests {
         let (g, _) = trade(&g, 4, blade.id, at);
         let (g, t) = trade(&g, 0, 0, at);
         let g = act(&act(&g, Action::Equip(blade.id), at), Action::Equip(t.after.id), at);
+        // A world boss meets the same equipment as an ordinary monster.
+        let fighter = bossfight::fighter(&g.stats, g.hero.melee, gear::mask(&g), &rack::worn(&g),
+            crate::discipline::form(&g), Vec::new()).unwrap();
+        assert_eq!(fighter.stats.cap, 100 + 5 * g.stats.vitality + g.hero.health_bonus);
+        assert!(g.hero.health_bonus >= vex::stone(blade.kind).health + 8);
         let mut g = walk(&g, 1, &mut at);
         at += 3_600_000;
         g = act(&g, Action::Fight(1), at);
