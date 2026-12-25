@@ -8,40 +8,37 @@ synthetic, in private directories.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from http.client import HTTPException
 from random import Random
 import re
-from threading import Timer
 from time import perf_counter
 
 import friend_restart as party
 from friend_restart import expect, guard, require
+from boss_stress import dying
 from build_restart import player
+from hunt_restart import patch
 from guild_restart import (BRIAR, ENTRIES, HALL, contents, decode_hall, facts, fields, group, hall, look, main, play,
                            root)
 
 NAMES = (*party.NAMES, "Dogwood", "Elder", "Fern", "Gorse", "Hazel")
 FILES = [f"member-P{i+1:02}.save" for i in range(len(NAMES))]
-LEADER, OFFICER = 0, 1  # The leader promotes and demotes the second member. Everybody else travels.
-# One action of 30 turns. With a tax of 10% it costs 34, and 3 of them reach the treasury.
-TRIP, PRICE, TAX = dict(node=0, turns=60), 34, 3
+LEADER, OFFICER = 0, 1  # The leader promotes and demotes the second member. Everybody else crafts.
+# Six ingots take 12 ores and 30 turns. With a tax of 10% they cost 34, and 3 of them reach the treasury.
+BATCH, PRICE, TAX = dict(recipe=0, quantity=6), 34, 3
+ORES = 10_000
 STORMS, PRESSES = 24, 6
 # So many games have to die between the two files, and some before and after them.
 CAUGHT, TRIES = 6, 500
 
 
-@contextmanager
-def dying(proc, delay):
-    """Kill this game after a delay, whatever it is doing, or let it live."""
-    if delay is None:
-        yield
-        return
-    killer = Timer(delay, proc.kill)
-    killer.start()
-    yield
-    killer.join()
-    proc.wait(timeout=5)
+def crowd():
+    """A guild of everybody, all of them in town with more ore than they can use."""
+    records = group(hall(names=NAMES), names=NAMES)
+    for file in FILES:
+        outer, base = player(records[file])
+        records[file] = outer + patch(base, {17: 0, 18: 1, 42: ORES})
+    return records
 
 
 def tidy(save):
@@ -56,18 +53,19 @@ def revisions(records):
     return [int(player(records[file])[1].split()[1]) for file in FILES]
 
 
-def trips(records):
-    """How often everybody has paid, by their own files."""
+def batches(records):
+    """How often everybody has crafted and paid, by their own files."""
     words = [player(records[file])[1].split() for file in FILES]
     count = [int(w[1]) - 2 for w in words]
-    require([int(w[2]) for w in words] == [64_800 - PRICE*n for n in count], "paid once for each trip")
+    require([(int(w[2]), int(w[43])) for w in words] == [(64_800 - PRICE*n, ORES - 12*n) for n in count],
+            "paid once for each batch")
     return count
 
 
 def audit(save, clients):
     """Everybody sees the guild that all these files make together."""
     records = contents(save)
-    count = trips(records)
+    count = batches(records)
     for client in clients:
         rows = re.findall(r"<h3>(\w+) <span>[^/]*</span></h3><p>Level 20 · Contributed ([\d,]+) turns", look(client, "/guild/members").html)
         require({name: int(n.replace(",", "")) for name, n in rows} == {name: TAX*n for name, n in zip(NAMES, count)}, "own parts")
@@ -84,13 +82,13 @@ def attempt(client, path, form, killed=True):
         return None
 
 
-def travel(client, killed):
-    """The same trip pressed in two tabs, again and again. Returns how many of them certainly happened."""
+def craft(client, killed):
+    """The same batch pressed in two tabs, again and again. Returns how many of them certainly happened."""
     done = 0
     with ThreadPoolExecutor(2) as pool:
         for _ in range(PRESSES):
-            form = client.fields(client.rev, **TRIP)
-            replies = [r for r in pool.map(lambda _: attempt(client, "/play/gather", form, killed), range(2)) if r]
+            form = client.fields(client.rev, **BATCH)
+            replies = [r for r in pool.map(lambda _: attempt(client, "/play/craft", form, killed), range(2)) if r]
             codes = sorted(reply[0] for reply in replies)
             require(codes in ([200, 409], [200], [409], []), "one of both counts")
             # Whoever is told that the page is old learns that the other press has counted.
@@ -135,7 +133,7 @@ def watch(client, killed):
 
 def siege(app, rng):
     """Storms of requests from everybody, most of them on a game that dies."""
-    with root(group(hall(names=NAMES), names=NAMES)) as save:
+    with root(crowd()) as save:
         before, role, span = [0]*len(NAMES), 1, 0
         # The first storm only shows how long one takes.
         for last in [True] + [False]*STORMS + [True]:
@@ -147,13 +145,13 @@ def siege(app, rng):
                 with dying(live.proc, None if last else rng.random() * span), ThreadPoolExecutor(len(NAMES)) as pool:
                     leading = pool.submit(lead, clients[LEADER], role, not last)
                     watching = pool.submit(watch, clients[OFFICER], not last)
-                    done = [0, 0, *pool.map(lambda client: travel(client, not last), clients[2:])]
+                    done = [0, 0, *pool.map(lambda client: craft(client, not last), clients[2:])]
                     answered = leading.result()
                     watching.result()
                 span = span or perf_counter() - began
             tidy(save)
             records = contents(save)
-            count, now = trips(records), decode_hall(records[HALL])["seats"][OFFICER][1]
+            count, now = batches(records), decode_hall(records[HALL])["seats"][OFFICER][1]
             require(all(old+n <= new <= old+n+(not last) for old, n, new in zip(before, done, count)), "an answer is a promise")
             require(answered == now or not last, "the last role")
             before, role = count, now
@@ -164,11 +162,11 @@ def siege(app, rng):
 
 def cut(app, rng):
     """A campaign that has no room for one more act writes the guild file first. Kill the game around both writes."""
-    with root(group(hall(names=NAMES), names=NAMES)) as save:
+    with root(crowd()) as save:
         with party.server(app, save, ("party",), NAMES) as live:
             client = live.login(NAMES[1], 2)
             for _ in range(ENTRIES):
-                require(play(client, "gather", **TRIP) == PRICE, "one trip")
+                require(play(client, "craft", **BATCH) == PRICE, "one batch")
         full = contents(save)
     # The kill times close in on the moment between both files, however short it is on this disk.
     seen, span = Counter(), .01
@@ -178,7 +176,7 @@ def cut(app, rng):
             with party.server(app, save, ("party",), NAMES) as live:
                 client = live.login(NAMES[1], ENTRIES+2)
                 with dying(live.proc, span * rng.uniform(.5, 1.5)):
-                    reply = attempt(client, "/play/gather", client.fields(client.rev, **TRIP))
+                    reply = attempt(client, "/play/craft", client.fields(client.rev, **BATCH))
             tidy(save)
             records = contents(save)
             kind = "after" if records[BRIAR] != full[BRIAR] else "between" if records[HALL] != full[HALL] else "before"

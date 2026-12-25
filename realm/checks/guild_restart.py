@@ -135,14 +135,15 @@ def group(state=None, levels=None, names=NAMES):
 
 @contextmanager
 def root(records):
+    """A private folder with these files. Everybody has an account already, so that signing in is quick."""
     with fixture() as save:
-        for name, raw in records.items():
+        for name, raw in ({"accounts.save": party.enrolled(records[GROUP])} | records).items():
             save.with_name(name).write_bytes(raw)
         yield save
 
 
 def contents(save):
-    return {path.name: info[2] for path, info in party.snapshot(save).items()}
+    return {path.name: info[2] for path, info in party.saves(save).items()}
 
 
 @contextmanager
