@@ -868,15 +868,15 @@ mod tests {
         for (i, &kind) in Shared::ALL.iter().enumerate() {
             assert!(snapshots_match(&party.read_shared(kind).unwrap(), Some(&[i as u8 + 1])));
         }
-        let path = format!("{}/arena.save", dir);
-        assert_eq!(fs::read(&path).unwrap(), vec![3u8]);
+        assert_eq!(fs::read(format!("{}/arena.save", dir)).ok(), party.read_shared(Shared::Arena).unwrap());
         drop(party);
-        // A solo game never opens a folder with a shared file.
-        for name in ["realm.save", "mail.save", "encounters.save"] {
-            fs::remove_file(format!("{}/{}", dir, name)).unwrap();
+        fs::remove_file(format!("{}/realm.save", dir)).unwrap();
+        // A solo game opens the folder only after the last shared file is gone.
+        for kind in Shared::ALL {
+            assert!(Store::open(&dir).is_err());
+            fs::remove_file(format!("{}/{}", dir, kind.file().0)).unwrap();
         }
-        assert!(Store::open(&dir).is_err());
-        fs::remove_file(&path).unwrap();
+        assert!(Store::open(&dir).is_ok());
         fs::remove_dir(&dir).unwrap();
     }
 
