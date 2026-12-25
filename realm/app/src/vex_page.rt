@@ -1,0 +1,201 @@
+//! Vex's camp. He trades everywhere, also with someone who is recovering.
+use crate::gear::Item;
+use crate::page::{self, amount, escape_html};
+use crate::state::{Game, Outcome};
+use crate::trades::{self, Trade};
+use crate::goods;
+use std::fmt::Write;
+use vex::{COUNT, Offer, offer};
+
+const ABOUT: &str = "A travelling collector trades world boss trophies for rare gear, tempering, and boss stones.";
+
+struct Tab { path: &'static str, label: &'static str, category: &'static str }
+
+const TABS: [Tab; 5] = [
+    Tab { path:"/vex", label:"All", category:"" },
+    Tab { path:"/vex/gear", label:"Gear", category:"item" },
+    Tab { path:"/vex/upgrades", label:"Upgrades", category:"upgrade" },
+    Tab { path:"/vex/tempering", label:"Tempering", category:"service" },
+    Tab { path:"/vex/stones", label:"Boss Stones", category:"boss_stone" },
+];
+
+pub fn path(path: &str) -> bool { TABS.iter().any(|tab| tab.path == path) }
+
+fn icon(id: u32) -> &'static str {
+    let shield = match id { 0 => vex::WAYFARER, 1 => vex::SPIRITBOUND, _ => return goods::icon(trades::trophy(id)) };
+    wardrobe::piece(shield).map_or("", |p| p.icon)
+}
+
+/// The way to his camp, for a list of choices.
+pub fn camp(out: &mut String) {
+    let _ = write!(out, r#"<a class="wide" href="/vex"><img alt="" src="/{}.webp">
+<div><h2>Vex’s Camp</h2><p>{}</p></div><strong>›</strong></a>"#, icon(0), ABOUT);
+}
+
+fn name(piece: Item) -> String {
+    escape_html(wardrobe::piece(piece.kind).map_or("Gear", |p| p.name))
+}
+
+fn choice(out: &mut String, g: &Game, id: u32, piece: Item) {
+    let done = g.trades.taken(id, piece.id);
+    let _ = write!(out, r#"<option value="{}"{}>"#, piece.id, if done { " disabled" } else { "" });
+    // Unworn copies of a world drop have no number yet.
+    if goods::extra(piece.id) { let _ = write!(out, "{} {}", page::grade(piece.rarity), name(piece)); }
+    else { out.push_str(&page::piece_label(piece)); }
+    if piece.worn { out.push_str(" · Equipped"); }
+    let _ = write!(out, " · {}.{:02}/{} durability", piece.current / 100, piece.current % 100, piece.maximum);
+    if done { out.push_str(" · already applied"); }
+    out.push_str("</option>");
+}
+
+fn card(out: &mut String, g: &Game, id: u32, o: &Offer, free: u32) -> Outcome<()> {
+    let trophy = trades::trophy(id);
+    let (needed, held) = (vex::trophies(id), trades::owned(g, trophy));
+    let targets = trades::targets(g, id)?;
+    let fresh = targets.iter().filter(|p| !g.trades.taken(id, p.id)).count() as u32;
+    let label = TABS.iter().find(|tab| tab.category == o.category).map_or("", |tab| tab.label);
+    let _ = write!(out, r#"<article class="piece" id="offer-{}"><div class="drop"><img alt="" src="/{}.webp">
+<div><small>{}</small><h3>{}</h3></div></div><p>{}</p>
+<p><b>{} gold</b><br><b{}>{}: {} / {}</b></p>
+<p><b>What you get</b><br>{}</p><p class="bonuses">"#, id, icon(id), label, o.name, escape_html(o.description),
+        amount(vex::gold(id) as u64), if held < needed { r#" class="wear-alert""# } else { "" },
+        goods::label(trophy), amount(held as u64), needed, escape_html(o.summary));
+    for line in o.details.iter().filter(|line| !line.is_empty()) { let _ = write!(out, "<span>{}</span> ", line); }
+    out.push_str("</p>");
+    let missing;
+    let reason = match vex::blocked(id, g.field.gold, held, targets.len() as u32, fresh) {
+        0 if g.version == u32::MAX => "This save has reached its limit for changes.",
+        0 => "",
+        1 => "Not enough gold",
+        2 => { missing = format!("Not enough {}", goods::label(trophy)); missing.as_str() }
+        3 => "No eligible target item",
+        _ => "No eligible target item without this augment",
+    };
+    if !reason.is_empty() { let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, reason); }
+    else if id == 0 && free == 0 {
+        out.push_str(r#"<p class="wear-alert">Your backpack is full. <a href="/storage">Make space</a> before trading.</p>"#);
+    }
+    let off = if reason.is_empty() { "" } else { " disabled" };
+    let _ = write!(out, r#"<form method="post" action="/play/trade">
+<input type="hidden" name="rev" value="{}"><input type="hidden" name="offer" value="{}">"#, g.version, id);
+    if targets.is_empty() { out.push_str(r#"<input type="hidden" name="item" value="0">"#); }
+    else {
+        let _ = write!(out, r#"<label>Target item for {}<select name="item" required{}><option value="">Choose an item</option>"#, o.name, off);
+        for &piece in &targets { choice(out, g, id, piece); }
+        out.push_str("</select></label>");
+    }
+    let _ = write!(out, r#"<button aria-label="Trade {}"{}>Trade</button></form></article>"#, o.name, off);
+    Ok(())
+}
+
+/// Vex himself never mentions a full backpack before the trade. The page does.
+pub fn render(out: &mut String, g: &Game, path: &str, free: u32) -> Outcome<()> {
+    let category = TABS.iter().find(|tab| tab.path == path).ok_or("NOT_FOUND")?.category;
+    let _ = write!(out, r#"<section class="forge vex"><h1>Vex, Collector of Trophies</h1><p>{}</p>
+<p><q>Boss trophies, broken relics, strange stones. Lay them out. I will tell you which ones still have a use.</q></p>
+<div class="row tools"><b>Gold: {}</b><a href="/equipment">Equipment</a><a href="/storage">Storage ›</a></div>
+<nav aria-label="Vex exchange categories">"#, ABOUT, amount(g.field.gold as u64));
+    for tab in &TABS {
+        let current = if tab.path == path { r#" aria-current="page""# } else { "" };
+        let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, tab.path, current, tab.label);
+    }
+    out.push_str(r#"</nav><div class="pieces">"#);
+    for id in 0..COUNT {
+        let o = offer(id).ok_or("INVALID_STATE")?;
+        if category.is_empty() || category == o.category { card(out, g, id, &o, free)?; }
+    }
+    out.push_str("</div></section>");
+    Ok(())
+}
+
+pub fn receipt(trade: Trade) -> String {
+    let id = trade.offer;
+    let link = format!(r#"<a href="/equipment#gear-{}">{}</a>"#, trade.after.id, name(trade.after));
+    let done = match id {
+        0 | 1 => format!("Created {}", link),
+        2 | 3 => format!("{} tempered", link),
+        _ => format!("{} applied to {}", offer(id).map_or("", |o| o.name), link),
+    };
+    format!("{} · Spent {} gold and {} × {} · <q>There. The trophy remembers the fight, and now your gear does too.</q>",
+        done, amount(vex::gold(id) as u64), vex::trophies(id), goods::label(trades::trophy(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Action, Receipt};
+    use crate::trades::tests::trader;
+
+    const REASON: &str = r#"<p class="wear-alert">"#;
+
+    fn cards(html: &str) -> Vec<&str> {
+        html.split(r#"<article class="piece" id="offer-"#).skip(1).map(|part| part.split("</article>").next().unwrap()).collect()
+    }
+
+    #[test]
+    fn everyone_sees_six_offers_and_nobody_can_pay_without_trophies() {
+        let g = Game::create(1_700_000_000_000, "Hazel").unwrap();
+        let show = |path| page::render(&g, path, 1_700_000_000_000, None).unwrap();
+        let html = show("/vex");
+        let all = cards(&html);
+        assert_eq!(all.len(), 6);
+        for (i, (name, price, trophy)) in [("Wayfarer Aegis", "750", "Alpha Wolf Fang: 0 / 4"),
+            ("Spiritbound Aegis", "2,500", "Spirit Essence: 0 / 6"), ("Vex Temper", "1,000", "Alpha Wolf Fang: 0 / 2"),
+            ("Vex Temper", "3,000", "Spirit Essence: 0 / 2"), ("Fangstone", "1,500", "Alpha Wolf Fang: 0 / 3"),
+            ("Spiritstone", "3,500", "Spirit Essence: 0 / 3")].into_iter().enumerate() {
+            assert!(all[i].starts_with(&i.to_string()) && all[i].contains(&format!("<h3>{}</h3>", name)));
+            assert!(all[i].contains(&format!("<b>{} gold</b>", price)) && all[i].contains(&format!("{}</b>", trophy)));
+            assert!(all[i].contains(&format!("{}Not enough gold</p>", REASON)) && all[i].contains(" disabled>Trade</button>"));
+        }
+        for (path, wanted) in [("/vex/gear", vec!["0"]), ("/vex/upgrades", vec!["1"]),
+            ("/vex/tempering", vec!["2", "3"]), ("/vex/stones", vec!["4", "5"])] {
+            let html = show(path);
+            assert_eq!(cards(&html).iter().map(|card| &card[..1]).collect::<Vec<&str>>(), wanted);
+            assert_eq!(html.matches(r#" aria-current="page""#).count(), 2);
+            assert!(html.contains(&format!(r#"<a href="{}" aria-current="page">"#, path)));
+        }
+        assert_eq!(page::render(&g, "/vex/other", 1_700_000_000_000, None).err(), Some("NOT_FOUND"));
+        // The camp is on the way from everywhere, so also from the wilderness.
+        assert!(show("/").contains(r#"<a class="wide" href="/vex">"#) && show("/catalog").contains(r#"<a href="/vex">Trade with Vex</a>"#));
+    }
+
+    #[test]
+    fn each_card_names_one_problem_and_keeps_finished_pieces_in_its_list() {
+        let (mut g, at) = trader([1, 1]);
+        g.field.gold = 2999;
+        // Whatever the caches held, only the first shield can be tempered.
+        g.journey.as_mut().unwrap().gear = [0; 20];
+        let html = page::render(&g, "/vex", at, None).unwrap();
+        let all = cards(&html);
+        for (i, reason) in [(1, "Not enough Spirit Essence"), (3, "Not enough gold"), (4, "No eligible target item"), (5, "Not enough gold")] {
+            assert!(all[i].contains(&format!("{}{}</p>", REASON, reason)) && all[i].contains("disabled>Trade"), "offer {i}");
+        }
+        for i in [0, 2] { assert!(!all[i].contains(REASON) && all[i].contains(r#"">Trade</button>"#), "offer {i}"); }
+        let buckler = g.rack.items[0].id;
+        assert!(all[2].contains(&format!(r#"<option value="{}">Common "#, buckler)) && all[2].contains(" · Equipped · "));
+        assert!(all[0].contains(r#"name="item" value="0""#) && !all[0].contains("<select"));
+        let (next, receipt) = g.change(g.version, Action::Trade(2, buckler), at).unwrap();
+        assert!(matches!(receipt, Receipt::Traded(_)));
+        let done = page::render(&next, "/vex", at, Some(receipt)).unwrap();
+        assert!(done.contains(" tempered · Spent 1,000 gold and 2 × Alpha Wolf Fang · <q>There."));
+        let card = cards(&done)[2];
+        assert!(card.contains(&format!("{}No eligible target item without this augment</p>", REASON)));
+        assert!(card.contains(&format!(r#"<option value="{}" disabled>"#, buckler)) && card.contains(" · already applied</option>"));
+    }
+
+    #[test]
+    fn a_full_backpack_is_only_a_hint_and_a_working_stone_shows_its_stats() {
+        let (mut g, at) = trader([1, 1]);
+        crate::cargo::credit(&mut g, goods::piece(36, 2), 1).unwrap();
+        let piece = trades::targets(&g, 5).unwrap()[0].id;
+        let (own, receipt) = g.change(g.version, Action::Trade(5, piece), at).unwrap();
+        let Receipt::Traded(trade) = receipt else { panic!("no trade") };
+        assert!(self::receipt(trade).starts_with(r#"Spiritstone applied to <a href="/equipment#gear-"#));
+        let gear = page::render(&own, "/equipment", at, None).unwrap();
+        assert!(gear.contains("Spiritstone · +3 magic power · +2 accuracy · +2 magic defense · +4 health</span>"));
+        let free = crate::cargo::capacity(&g, at).available as usize;
+        for row in g.production.stock.iter_mut().filter(|row| row.carried == 0).take(free) { row.carried = 1; }
+        let html = page::render(&g, "/vex/gear", at, None).unwrap();
+        assert!(html.contains("Your backpack is full.") && html.contains(r#"">Trade</button>"#));
+    }
+}

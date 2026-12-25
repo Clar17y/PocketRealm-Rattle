@@ -8,8 +8,7 @@ use Rattle.smith.specs as S
 use Rattle.wilds.specs as W
 
 abbrev pub eligible : ℕ → Bool
-eligible id = cond (ltb id 1) false (cond (ltb id 137) true
-    (cond (ltb id 139) false (ltb id 144)))
+eligible id = cond (ltb id 1) false (ltb id 144)
 
 abbrev pub same : Bool → ℕ → ℕ → ℕ → ℕ → Bool
 same reroll id slot other position = cond reroll (eqb id other)

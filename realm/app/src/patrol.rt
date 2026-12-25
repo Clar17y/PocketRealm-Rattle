@@ -2,6 +2,7 @@
 //! carry over between battles. The journal owns the rest of the departure.
 use crate::{attire, cargo, direct, discipline, hunt, world};
 use crate::state::{Game, Outcome};
+use crate::event_log::{CALM, Marks};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 
@@ -63,6 +64,8 @@ pub fn deplete(stock: &mut [u32;14], consumed: [u32;14]) -> Option<()> {
 
 pub struct Party {
     pub hp: u32,
+    /// What enemies on this trip get from world events. Nothing on the road.
+    pub marks: Marks,
     stamina: MaybeNan<f64>,
     mana: MaybeNan<f64>,
     level: u32,
@@ -87,7 +90,7 @@ impl Party {
                 stock:remaining, slots:active.slots.clone(), fights:Vec::new(),
             });
         }
-        Ok(Self { hp:v.hp, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
+        Ok(Self { hp:v.hp, marks:CALM, stamina:FloatCast::cast(v.stamina), mana:FloatCast::cast(v.mana),
             level:g.hero.melee, record, remaining, awards:cargo::Awards::new(g, now) })
     }
 
@@ -96,14 +99,14 @@ impl Party {
         mob: u32, prefix: u32, elite: u32, seed: u32,
     ) -> Outcome<(wilds::Fight, [u32;3])> {
         let (fight, stamina, mana, grants) = if let Some(r) = &mut self.record {
-            let (b, energy, magic) = tactics::ambush(stats, self.hp, self.stamina, self.mana,
-                self.level, mask, worn, form, mob, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
+            let (b, energy, magic) = tactics::ambush_changed(stats, self.hp, self.stamina, self.mana,
+                self.level, mask, worn, form, self.marks.creature(mob)?, prefix, elite, seed, &r.slots, &r.book, &self.remaining)?;
             let raw = shares(self.level, form, mask, worn, &b)?;
             deplete(&mut self.remaining, b.consumed).ok_or("INVALID_STATE")?;
             r.fights.push(Leg { seed, paid:[0;3] });
             (b.fight, energy, magic, raw)
         } else {
-            let (f, energy, magic) = attire::ambush(stats, mob, prefix, elite, self.hp,
+            let (f, energy, magic) = attire::ambush(stats, self.marks, mob, prefix, elite, self.hp,
                 self.stamina, self.mana, self.level, seed, mask, worn, form)?;
             let mut raw = [0;3];
             if f.outcome == 1 {

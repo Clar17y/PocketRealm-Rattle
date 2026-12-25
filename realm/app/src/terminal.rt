@@ -1,0 +1,52 @@
+//! Lines for whoever runs the game, while people play. Nobody may have to wait
+//! for the terminal.
+use crate::state::Outcome;
+use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::os::linux;
+
+const UNAVAILABLE: &str = "OPERATOR_UNAVAILABLE";
+const WRITABLE: u8 = 4;
+
+/// Write one line if the output takes it at once. A terminal that is paused
+/// with Ctrl+S or full counts as closed, because a write would stop the game
+/// for everybody until it continues.
+pub fn tell(out: &mut (impl Write + AsRawFd), mut line: String) -> Outcome<()> {
+    let [a, b, c, d] = out.as_raw_fd().to_le_bytes();
+    let mut entry = [a, b, c, d, WRITABLE, 0, 0, 0];
+    // An error or a hang-up sets other bits of the answer.
+    if linux::poll(&mut entry, 1, 0) != 1 || entry[6] != WRITABLE { return Err(UNAVAILABLE); }
+    // A ready pipe or terminal window has room for 256 bytes. No line is that long.
+    line.push('\n');
+    out.write_all(line.as_bytes()).and_then(|_| out.flush()).map_err(|_| UNAVAILABLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, pipe};
+
+    // With a plain write this test would never end.
+    #[test]
+    fn a_full_or_closed_output_refuses_whole_lines_and_never_waits() {
+        let (mut reader, mut writer) = pipe().unwrap();
+        let mut sent = String::new();
+        let mut count = 0;
+        while tell(&mut writer, format!("line {}", count)).is_ok() {
+            sent.push_str(&format!("line {}\n", count));
+            count += 1;
+        }
+        assert!(count > 100);
+        assert_eq!(tell(&mut writer, "lost".to_string()), Err(UNAVAILABLE));
+        let mut seen = vec![0; sent.len()];
+        reader.read_exact(&mut seen).unwrap();
+        assert!(seen == sent.as_bytes());
+        // Nothing of the refused lines was kept for later.
+        assert_eq!(tell(&mut writer, "again".to_string()), Ok(()));
+        let mut last = [0; 6];
+        reader.read_exact(&mut last).unwrap();
+        assert_eq!(&last, b"again\n");
+        drop(reader);
+        assert_eq!(tell(&mut writer, "closed".to_string()), Err(UNAVAILABLE));
+    }
+}

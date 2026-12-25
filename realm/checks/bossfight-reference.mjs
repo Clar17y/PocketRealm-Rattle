@@ -41,7 +41,7 @@ const moves = ['boss_physical_attack', 'boss_magic_attack', 'boss_enrage', 'boss
   'boss_arcane_storm', 'boss_heal_self'];
 const bosses = new Set([14, 26]);
 const maxAttributes = 160;
-const maxHpInput = 1028;
+const maxHpInput = 1037;
 const sum = xs => xs.reduce((a, b) => a + b, 0);
 const isInt = x => Number.isSafeInteger(x);
 

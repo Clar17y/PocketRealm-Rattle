@@ -76,8 +76,8 @@ impl Record {
     }
 
     pub fn replay(&self, b: &Log) -> Outcome<tactics::Battle> {
-        tactics::hunt(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.mob, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock)
+        tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &self.slots, &self.book, &self.stock)
     }
 
     // Earlier efficiency windows may have expired. Bound each actual payment
@@ -145,6 +145,7 @@ pub fn resolve(
         stats:g.stats, worn:rack::worn(g), form:discipline::form(g), mask:gear::mask(g),
         at:now, mob, prefix, hp:v.hp, stamina:v.stamina, mana:v.mana,
         level:g.hero.melee, enemy, seed, gold:g.field.gold, skill_xp:0, character_xp:0,
+        marks:g.events.here(world::zone(g))?,
     };
     let mut record = None;
     let mut grants = [0;3];

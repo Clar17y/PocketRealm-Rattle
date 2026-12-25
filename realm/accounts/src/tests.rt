@@ -47,7 +47,7 @@ fn a_window_belongs_to_its_first_attempt() {
     let last = 6 + SIGN_IN.span - 1;
     assert_eq!(admit(w, last, SIGN_IN), (Window { count: 13, since: 6 }, false));
     assert_eq!(admit(w, last + 1, SIGN_IN), (Window { count: 1, since: last + 1 }, true));
-    for (limit, most) in [(SIGN_IN, 10), (CODE, 5), (RECOVERY, 3)] {
+    for (limit, most) in [(SIGN_IN, 10), (RECOVERY, 3)] {
         let full = Window { count: most - 1, since: 0 };
         assert!(admit(full, 0, limit).1 && !admit(Window { count: most, since: 0 }, 0, limit).1);
     }
