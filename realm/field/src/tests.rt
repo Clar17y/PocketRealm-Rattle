@@ -1,9 +1,10 @@
 #![dialect(Rust)]
 
 use super::{
-    Change, Field, Node, Skill, available, available_one, gather, gather_one, level, new_field, sell,
-    travel, validate,
+    Change, Field, Node, Skill, available, available_one, gather, gather_one, gather_one_under, gather_under, level,
+    new_field, sell, travel, validate,
 };
+use core::num::MaybeNan;
 
 const NOW: u64 = 1_700_000_000_000;
 const WINDOW: u64 = 43_200_000;
@@ -475,4 +476,20 @@ fn respawn_clears_the_free_route_without_refilling_depleted_nodes() {
     assert_eq!(back.field.nodes, town.nodes);
     assert_eq!(back.field.discovered_at, NOW);
     assert_eq!(travel(&back.field, NOW + 2_000, 0, false).unwrap().spent, 0);
+}
+
+#[test]
+fn an_event_pays_beyond_the_deposit_or_raises_the_price() {
+    let mut f = forest();
+    f.nodes[1] = Node { remaining: 2, decayed: 0 };
+    let usual = gather(&f, NOW, 1, 60, false, false).unwrap();
+    let more = gather_under(&f, NOW, 1, 60, false, false, 0, MaybeNan::new(1.5)).unwrap();
+    assert_eq!((usual.yielded, more.yielded, more.actions, more.spent), (2, 3, 2, 60));
+    assert_eq!((more.field.stock[1], more.field.nodes[1].remaining), (f.stock[1] + 3, 0));
+    assert_eq!((more.skill_xp, more.gems, more.field.seed), (usual.skill_xp, usual.gems, usual.field.seed));
+    let node = Node { remaining: 30, decayed: 0 };
+    let one = |offer| gather_one_under(&f, NOW, 2, node, NOW, offer, false, false, 0, MaybeNan::new(0.75));
+    assert_eq!(one(39).err(), Some("INSUFFICIENT_TURNS"));
+    let (change, left) = one(90).unwrap();
+    assert_eq!((change.actions, change.spent, change.yielded, left.remaining), (2, 80, 2, 28));
 }

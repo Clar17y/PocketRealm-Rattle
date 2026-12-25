@@ -1,52 +1,73 @@
 # The right password no longer tells a guesser that it is right
 
-After five wrong passwords the original locks an account for the rest of 15 minutes. Whoever keeps guessing gets "Invalid credentials" for every wrong password. Only the right one is answered with "Account temporarily locked". The lock keeps the guesser out and confirms the password at the same time. In 400 generated sign-in histories, 3,957 wrong guesses fell into a lock and got the answer that gives this away. The private game checks the lock first and answers every password in the same way.
+This is a draft. It describes a local build that has not been released or measured.
 
-[Guide](../README.md) · [Rules](../CONTRACT.md) · [Rule library](../src/lib.rt) · [Hash functions](../../digest/src/lib.rt) · [Sessions](../../app/src/session.rt) · [Account file](../../app/src/account_store.rt)
+After five wrong passwords the original locks an account until 15 minutes after the first of them. Whoever keeps guessing gets "Invalid credentials" for every wrong password. Only the right one is answered with "Account temporarily locked". The lock keeps the guesser out and confirms the password at the same time. In 400 generated sign-in histories, 3,957 wrong guesses fell into a lock and got the answer that gives this away. The private game looks at the lock first and answers every password in the same way.
 
-*Draft. The study of a finished release is still missing.*
+[Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · [Rule library](../src/lib.rt) · [Hash functions](../../digest/src/lib.rt) · [Sign-in](../../app/src/sign_in.rt) · [Sessions](../../app/src/session.rt) · [Account file](../../app/src/account_store.rt)
 
-## What is proved
+## Another way to store a password
 
-The kernel decides whether a password is acceptable, whether an attempt still fits into its window, when an account is locked, whether a recovery code opens it, when a session ends, which settings are valid and how many turns the rest button offers. For each of these functions the compiler has checked a proof that the result follows the written rule for every input.
+The original stores passwords with bcrypt at cost 10. The pinned Rattle library has neither bcrypt nor another function that is made for passwords. We therefore added SHA-256, HMAC and PBKDF2, proved them against their formal rules, and give every new password its own random salt and 1,000,000 rounds. The two methods have nothing in common, so passwords of the original game can't be taken over.
 
-SHA-256, HMAC and PBKDF2 are proved against rules built on the round and schedule definitions of the pinned logic. The proof covers the returned bytes. It says nothing about the time a comparison or a hash takes, and it doesn't show that PBKDF2 is hard to guess. That is an assumption about SHA-256, as everywhere.
+`accounts.save` holds the salt, the number of rounds and the result for each member. The password itself is never written, and neither are invitations, recovery codes and cookies. Sessions exist only in memory. A new password counts once it is on disk.
 
-Whether the application calls these rules in the right place is not proved. The tests below observe it.
+## Differences on purpose
 
-To see whether the written rules are strict enough, we changed 35 single places in the program, 25 in the account rules and 10 in the hash functions. The compiler refused every one at the rule we had named for it. The functions for padding, long keys and repetition have proofs written by hand. A change there breaks the text of the proof first, so we don't count it, and rely on the comparison with OpenSSL.
+- The name and an invitation from the host replace the email address. The game sends no email. A recovery code appears on the host's terminal, and the host passes it on. The [contract](../CONTRACT.md#email-for-a-later-deployment) keeps the original's email rules for a later deployment.
+- A restart signs everybody out and forgets locks, attempts and codes. The original keeps sessions for 30 days after their last renewal.
+- A session ends after 24 hours without use. The original defines this limit and never applies it.
+- A member can have eight sessions, sees them in a list and can end each one. The original has no such limit and no such list.
+- An ended session stops at once. In the original an access token stays valid for up to 15 minutes after signing out or changing the password.
+- A wrong current password counts toward the lock. The original doesn't limit it.
+- Attempts are counted for each name, because everybody comes from the same local address. Anyone who can open the page and knows a name can lock that member out of signing in, as in the original with an email address. Open sessions go on.
+- Six of the twenty original settings have an effect here. The save format has room for all of them.
 
-## What was compared
+## Proof coverage
+
+The compiler checks the [named rules](../specs/Lib.antt) for every input. They decide whether a password is acceptable, whether an attempt still fits into its window, when an account is locked, whether a recovery code still works, when a session ends, which settings are valid and how many turns the rest button offers. SHA-256, HMAC and PBKDF2 are proved against [rules](../../digest/specs/Lib.antt) that use the round and schedule definitions of the pinned logic.
+
+The proof covers the returned bytes. It says nothing about the time that a comparison takes, and it doesn't show that PBKDF2 is hard to guess. That the application applies these rules in the right place is not proved either. It rests on the tests below, like saving, restarting and the pages.
+
+All 35 new deliberate faults were refused, 20 of them with a printed counterexample. For the other 15 the checker names the broken rule. The functions for padding, long keys and repeated rounds have proofs written by hand. A change there breaks the text of the proof first, so we don't count such faults and rely on the comparison with OpenSSL.
+
+## How we tested this
 
 | Recorded check | Coverage |
 |---|---|
-| [Passwords](account_replay.json) | 5,928, among them all 838 common ones in several spellings and every length limit |
+| [Passwords](account_replay.json) | 5,928, among them all 838 common ones in several spellings and both limits of the length |
 | [Attempt windows](account_replay.json) | 180 sequences, 60 of them through the original's own counter |
 | [Sign-ins](account_replay.json) | 400 histories of 30 attempts and all 8 combinations of account, lock and password |
 | [Recovery codes](account_replay.json) | 200 histories through the original's token code, with the last valid millisecond |
-| [Settings](account_replay.json) | 6,168 values through the original's settings route and its database defaults |
-| [Quick rest](account_replay.json) | 61,591 calls of the original's button |
-| [Hash functions](../../digest/results/digest_replay.json) | 2,327 rows against OpenSSL, 6 published vectors and one password with a million rounds |
-| [Private game over HTTP](account_restart.json) | Registration, guessing, sessions, a changed password, recovery, a closed terminal, damaged files, crashes while writing, settings and casino payments after everyone signed out |
-| [Older character path](arrival_compare.json) | 2 games and 4 restarts with the new pages |
+| [Sessions](account_replay.json) | 144 ages and pauses on both sides of the two limits |
+| [Settings](account_replay.json) | 6,168 values through the original's settings route, and its database defaults |
+| [Warnings](account_replay.json) | All 30 pairs of rarity and threshold, and 5,950 pairs of current and maximum health up to 1,037 |
+| [Quick rest](account_replay.json) | 74,471 calls of the original's button |
+| [Hash functions](digest_replay.json) | 2,327 rows against OpenSSL, among them 6 published vectors and one password with a million rounds |
+| [Private games](account_restart.json) | At least 209 replies and 263 copies of save files searched for every password, code and cookie |
+| [Damaged files](account_restart.json) | 12 altered account files, all refused |
+| [Interrupted writes](account_restart.json) | 2 moments, before and after the new account file replaced the old one |
+| [Earlier character path](arrival_compare.json) | 2 games, 4 restarts and 16 saved snapshots |
 
-The [comparison](../../checks/account_replay.mjs) runs the [pinned services](../../checks/account-reference.mjs) on data held in memory. No database, Redis or bcrypt ran. The limiter package of the original is not available here, so the plain window that its options describe is our model. A small stand-in replaces zod. The original's own version of zod gives the same rows.
+The [account rules](../../checks/account_replay.mjs) are compared with the [original's own code](../../checks/account-reference.mjs) on data in memory. No database, Redis or bcrypt ran. The original's package for limiting requests was not available, so a plain window with the original's options stands in for it. The comparisons also refused 14 altered answers to the account rules and 5 to the hash functions.
+
+In the [private games](../../checks/account_restart.py) three players register, guess, sign in with up to nine browsers, change and recover passwords and restart the real server. In one game the terminal disappears, and the older recovery code still works. In another the casino's wheel stops after the last session has ended, and both bets are settled within ten seconds. We also killed the game while it replaced the account file. The account then opened with either the old or the new password. All passwords and codes are random and belong to games that are deleted after the test. These tests stop the game, not the computer. We did not test a power failure.
 
 ## What a slow hash costs
 
-A new password gets 1,000,000 rounds. In the finished application one sign-in used 0.76 to 1.03 seconds of processor time on the development PC while many other programs were running, and the answer took 1.5 to 5.5 seconds. An idle PC should answer sooner, but we have not timed the finished application on one. The game serves one request at a time, so everybody waits for a sign-in. A name takes at most five wrong passwords in 15 minutes, and all unknown names together ten. In a group of three that is 25 calculations. In a group of 64 somebody who tries every name could keep the game busy for about a third of the time.
+The game answers one request at a time, so everybody waits while a password is checked. A name takes at most five wrong passwords in 15 minutes, and all names outside the group together take ten. If everybody has an account, guessing can cause 25 slow calculations in a group of three and 330 in a group of 64. The [benchmark](../../checks/account_bench.py) for signing in and for an ordinary page is ready, but its timings have not been recorded.
 
-## Findings in the original
+## What else we found in the original
 
-- The lock confirms a right guess, as described above.
-- The 24-hour limit for unused sessions and the clean-up of old tokens are defined but never used.
-- Changing the password or the address has no limit on wrong passwords, and the reset form has no limiter at all.
-- Signing in with an unknown address skips the slow password check, so the answer comes sooner.
+- The page for a forgotten password doesn't tell whether an address is known. Registration does, because it refuses an address that is taken.
+- Signing in with an unknown address skips the slow password check, so the answer comes sooner. Here an unknown name costs the same calculation.
+- Changing the password or the address has no limit on wrong passwords, and the reset form has no limit at all.
 - Addresses are compared exactly at sign-in, but in lower case for the reset limit.
-- The quick rest target applies to health only. Rounding can ask for ten turns more than needed.
+- The clean-up of old tokens is defined but never used.
+- The quick rest target applies to health only, and rounding can ask for ten turns more than needed. We kept both.
 
-These are readings of the pinned source, confirmed by the comparison only where a table row above covers them.
+These are readings of the pinned source. The table above lists what we also ran.
 
 ## Limits
 
-Everything runs on one computer over an unencrypted local connection. The host can read and replace every file. Sessions, locks and codes are forgotten at a restart, so somebody who can restart the game can also reset the limits. A stolen `accounts.save` lets its finder try passwords at their own speed, and only the slow hash and a good password stand against that. PBKDF2 needs little memory, so special hardware can test many passwords at once.
+Everything runs on one computer over an unencrypted local connection. The host can read and replace every file, and whoever can restart the game can also reset the limits. A stolen `accounts.save` lets its finder try passwords at their own speed. Only the slow hash and a good password stand against that, and PBKDF2 needs so little memory that special hardware can test many passwords at once. The password rule is the original's, a length and a list of common passwords. A hundred times the letter a passes.

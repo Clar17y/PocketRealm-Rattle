@@ -16,6 +16,13 @@ exchange turns gold amount = cond (eqb amount 0) 1 (cond (ltb turns amount) 2
 abbrev pub phase : ℕ → ℕ
 phase elapsed = cond (ltb elapsed 50000) 1 (cond (ltb elapsed 60000) 2 (cond (ltb elapsed 65000) 3 0))
 
+-- A clock can be set back. `seen` is the furthest that the running game has
+-- looked, and a paid round has stopped for good. Only the clock itself starts
+-- the next round.
+abbrev pub reached : ℕ → ℕ → Bool → ℕ
+reached elapsed seen paid = cond (ltb elapsed 65000)
+    (max (max elapsed (min 64999 seen)) (cond paid 60000 0)) elapsed
+
 -- A roulette kind and its numbers.
 abbrev pub Spot : Type 0
 Spot = ℕ × ℕ × ℕ × ℕ × ℕ
@@ -148,3 +155,16 @@ agrees held begun word number started current results =
 -- Hundredths of a percent. Twice the expected share fills the bar.
 abbrev pub bar : ℕ → ℕ
 bar count = min 10000 (count * 925)
+
+-- Addition of 25 December 2026. The achievement totals are 24 highest balance,
+-- 25 bets, 26 gold wagered and 27 turns exchanged. An exchange is event 0, a
+-- bet 1 and the payment of a finished round 2.
+abbrev pub checks : ℕ → ℕ → ℕ → Bool
+checks event payout metric =
+    cond (eqb event 0) (cond (eqb metric 24) true (eqb metric 27))
+    (cond (eqb event 1) (cond (eqb metric 25) true (eqb metric 26))
+    (cond (eqb event 2) (cond (eqb payout 0) false (eqb metric 24)) false))
+
+-- No profit at all is ranked as 2^63, so that a loss is a whole number too.
+abbrev pub profit : ℕ → ℕ → ℕ
+profit paid staked = 9223372036854775808 + paid - staked

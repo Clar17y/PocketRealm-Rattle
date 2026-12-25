@@ -189,7 +189,7 @@ export async function fixture({game = fileURLToPath(new URL('../../game/',import
     return {
       words:[...common.COMMON_PASSWORDS],names,ranks,
       threshold:constants.HP_CONSTANTS.LOW_HP_WARNING_THRESHOLD,
-      limits:{'sign-in':limiter('/login'),code:limiter('/register')},
+      limits:{'sign-in':limiter('/login')},registrations:limiter('/register'),
       resetHasNoLimiter:routes.find(([,path]) => path === '/reset-password').length === 3,
       password(value) {
         const {valid,reason} = passwords.validatePassword(value);

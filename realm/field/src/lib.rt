@@ -315,11 +315,21 @@ pub fn gather(
 pub fn gather_with_luck(
     f: &Field, now: u64, index: u32, offer: u32, champion: bool, recovering: bool, luck: u32,
 ) -> Result<Change, &'static str> {
+    gather_under(f, now, index, offer, champion, recovering, luck, fp(1))
+}
+
+/// A zone event above one raises the yield, even beyond what the node holds.
+/// One below makes every action cost more.
+#[total]
+pub fn gather_under(
+    f: &Field, now: u64, index: u32, offer: u32, champion: bool, recovering: bool, luck: u32,
+    event: MaybeNan<f64>,
+) -> Result<Change, &'static str> {
     let target = checked_decay(f, now)?;
     if recovering { return Err("IS_RECOVERING"); }
     if index >= 3 { return Err("INVALID_NODE"); }
     let i = index as usize;
-    let (mut change, updated) = gather_batch(f, now, i, f.nodes[i], target, offer, champion, luck)?;
+    let (mut change, updated) = gather_batch(f, now, i, f.nodes[i], target, offer, champion, luck, event)?;
     change.field.nodes[i] = updated;
     validate(&change.field, now)?;
     Ok(change)
@@ -338,11 +348,20 @@ pub fn gather_one(
 pub fn gather_one_with_luck(
     f: &Field, now: u64, index: u32, node: Node, at: u64, offer: u32, champion: bool, recovering: bool, luck: u32,
 ) -> Result<(Change, Node), &'static str> {
+    gather_one_under(f, now, index, node, at, offer, champion, recovering, luck, fp(1))
+}
+
+/// As [`gather_under`], for one deposit.
+#[total]
+pub fn gather_one_under(
+    f: &Field, now: u64, index: u32, node: Node, at: u64, offer: u32, champion: bool, recovering: bool, luck: u32,
+    event: MaybeNan<f64>,
+) -> Result<(Change, Node), &'static str> {
     validate(f, now)?;
     let target = checked_one(node, at, now)?;
     if recovering { return Err("IS_RECOVERING"); }
     if index >= 3 { return Err("INVALID_NODE"); }
-    let (change, updated) = gather_batch(f, now, index as usize, node, target, offer, champion, luck)?;
+    let (change, updated) = gather_batch(f, now, index as usize, node, target, offer, champion, luck, event)?;
     validate(&change.field, now)?;
     validate_node(&updated, target)?;
     Ok((change, updated))
@@ -351,6 +370,7 @@ pub fn gather_one_with_luck(
 #[total]
 fn gather_batch(
     f: &Field, now: u64, i: usize, node: Node, target: u32, offer: u32, champion: bool, luck: u32,
+    event: MaybeNan<f64>,
 ) -> Result<(Change, Node), &'static str>
     requires slot { i < 3 }
 {
@@ -366,8 +386,9 @@ fn gather_batch(
     let before = level(skill.xp);
     let base = fp(1) + fp(before - 1) * (fp(1) / fp(10));
     let units = if champion { base * (fp(11) / fp(10)) } else { base };
-    let plan = events::gather(offer, remaining, units, fp(1));
-    if plan.actions == 0 || plan.actions > CAPACITY || plan.spent > (offer as u64) {
+    let plan = events::gather(offer, remaining, units, event);
+    if plan.actions == 0 { return Err("INSUFFICIENT_TURNS"); }
+    if plan.actions > CAPACITY || plan.spent > (offer as u64) {
         return Err("INVALID_STATE");
     }
     let chance = rolls::gem(before, 1, luck, if champion { 1 } else { 0 });

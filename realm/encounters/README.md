@@ -28,7 +28,7 @@ Keep the game running for rounds to start on time. If it was stopped when a roun
 
 A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one.
 
-Rounds and sign-ups also wait if the computer's clock is set back, until it has caught up. Don't stop the game in that time, because it can't start again before then.
+Rounds and sign-ups also stop while the computer's clock is behind the last saved change to the fight or to one of its players, for example after it was set back. They go on when the clock reaches that time again. Don't stop the game before then, because it can't start again until it does.
 
 ## Backups
 
@@ -36,7 +36,7 @@ After the first boss, back up the entire stopped party directory. It then also h
 
 ## Reproduce the study
 
-Check the recordings with Python 3.11 or later. The option `--verify-sources` works while the program's inputs match the measured revision. Omit it if any have changed.
+Check the recordings with Python 3.11 or later. The option `--verify-sources` works while the program's inputs match the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/119d6f4473732625a657a7c8537f5fbcdf2e7d3f). Omit it if any have changed.
 
 ```sh
 python3 -B realm/encounters/results/check.py --verify-sources

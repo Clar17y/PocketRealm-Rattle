@@ -1,7 +1,7 @@
 //! One independent TSV request and response per line. Text arrives in hex.
 #![dialect(Rust)]
 
-use accounts::{CODE, Limit, Need, RECOVERY, SETTINGS, SIGN_IN, Ticket, Window};
+use accounts::{Limit, Need, RECOVERY, SETTINGS, SIGN_IN, Ticket, Window};
 use std::io::{self, BufWriter, Write};
 
 type Outcome<T> = Result<T, &'static str>;
@@ -33,7 +33,6 @@ fn bytes(raw: &str) -> Outcome<Vec<u8>> {
 fn limit(raw: &str) -> Outcome<Limit> {
     match raw {
         "sign-in" => Ok(SIGN_IN),
-        "code" => Ok(CODE),
         "recovery" => Ok(RECOVERY),
         _ => Err("INVALID_FORM"),
     }
@@ -83,8 +82,8 @@ fn command(line: &str) -> Outcome<Vec<u64>> {
             }
             out
         }
-        ("ENTRY", [account, locked, matching]) =>
-            vec![accounts::entry(flag(account)?, flag(locked)?, flag(matching)?) as u64],
+        ("ENTRY", [member, locked, matching]) =>
+            vec![accounts::entry(flag(member)?, flag(locked)?, flag(matching)?) as u64],
         ("REDEEM", [issued, pairs @ ..]) if pairs.len() % 2 == 0 => {
             let mut ticket = Ticket { unused: true, issued: number(issued)? };
             let mut out = Vec::new();

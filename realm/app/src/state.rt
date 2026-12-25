@@ -72,6 +72,8 @@ pub struct Game {
     pub deliveries: crate::deliveries::Ledger,
     pub posted: u32,
     pub bosses: crate::boss_log::Log,
+    pub events: crate::event_log::Diary,
+    pub trades: crate::trades::Ledger,
     pub casino: crate::casino_log::Log,
     pub settings: crate::settings::Settings,
     pub quest_actions: u32,
@@ -110,7 +112,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:false,
+            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -126,7 +128,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), casino:crate::casino_log::Log::new(), settings:crate::settings::Settings::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), trades:crate::trades::Ledger::new(), events:crate::event_log::Diary::new(), casino:crate::casino_log::Log::new(), settings:crate::settings::Settings::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -168,6 +170,8 @@ impl Game {
         let mut text = String::new();
         self.settings.encode(&mut text);
         self.casino.encode(&mut text);
+        self.trades.encode(&self.deliveries.shields, &mut text);
+        crate::event_log::encode(self, &mut text);
         self.bosses.encode(&mut text);
         if self.posted != 0 { let _ = write!(text, "PR27 {} ", self.posted); }
         self.deliveries.encode(&mut text);
@@ -244,6 +248,16 @@ impl Game {
             tag = fields.next();
             log
         } else { crate::casino_log::Log::new() };
+        let (trades, shields) = if tag == Some("PR30") {
+            let record = crate::trades::Ledger::decode(&mut fields)?;
+            tag = fields.next();
+            record
+        } else { (crate::trades::Ledger::new(), crate::deliveries::Shields::new()) };
+        let (events, marks, found) = if tag == Some("PR29") {
+            let data = crate::event_log::decode(&mut fields, time)?;
+            tag = fields.next();
+            data
+        } else { (crate::event_log::Diary::new(), [crate::event_log::CALM; 7], [crate::event_log::NOTED; 2]) };
         let bosses = if tag == Some("PR28") {
             let log = crate::boss_log::Log::decode(&mut fields)?;
             tag = fields.next();
@@ -255,12 +269,13 @@ impl Game {
             tag = fields.next();
             id
         } else { 0 };
-        let deliveries = if tag == Some("PR26") {
+        let mut deliveries = if tag == Some("PR26") {
             let list = crate::deliveries::Ledger::decode(&mut fields)?;
             tag = fields.next();
             if !matches!(tag, Some("PR24") | Some("PR25")) { return Err(BAD_SAVE); }
             list
         } else { crate::deliveries::Ledger::new() };
+        deliveries.shields = shields;
         let paid = if tag == Some("PR25") {
             let awards = crate::attribute_awards::Paid::decode(&mut fields)?;
             tag = fields.next();
@@ -358,13 +373,15 @@ impl Game {
         } else { profile::Profiles::starter(named) };
         profiles.worn = worn;
         profiles.forms = forms;
+        profiles.marks = marks;
+        profiles.found = found;
         // A family reward can issue the first serial before a trip to the
         // wider map. rack::validate checks every such serial's source.
         if rack.next > 1 && practice.is_none() && !deliveries.any()
             && !matches!(tag, Some("PR9") | Some("PR10")) { return Err(BAD_SAVE); }
         let stats = profiles.current;
         let (ruins, changes) = if tag == Some("PR10") {
-            let (log, changes) = ruins::History::decode(&mut fields, time, profiles.past[profile::WORLD_ROOM], profiles.worn[profile::WORLD_ROOM], profiles.forms[profile::WORLD_ROOM])?;
+            let (log, changes) = ruins::History::decode(&mut fields, time, profiles.past[profile::WORLD_ROOM], profiles.worn[profile::WORLD_ROOM], profiles.forms[profile::WORLD_ROOM], marks[profile::WORLD_ROOM])?;
             tag = fields.next();
             if tag != Some("PR9") { return Err(BAD_SAVE); }
             (Some(log), changes)
@@ -401,7 +418,7 @@ impl Game {
             *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:named,
+            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named,
             vitality:stats.vitality, earned:paid.through(u64::MAX),
             ranged:practice.map(|p| field::level(p.ranged.xp)).unwrap_or(1),
             magic:practice.map(|p| field::level(p.magic.xp)).unwrap_or(1),
@@ -471,7 +488,7 @@ impl Game {
         };
         let hunt = if size == hunt::WORDS {
             Some(Hunt::decode(&x, time, explored, masks[0], profiles.past[profile::HUNT],
-                profiles.worn[profile::HUNT], profiles.forms[profile::HUNT], direct.forest.as_ref())?)
+                profiles.worn[profile::HUNT], profiles.forms[profile::HUNT], direct.forest.as_ref(), marks[profile::HUNT])?)
         } else {
             if field.previous == field::NO_RETURN { return Err(BAD_SAVE); }
             None
@@ -483,15 +500,15 @@ impl Game {
             if words[1] != 0 {
                 for n in &mut words[2..] { *n = word(fields.next())?; }
             }
-            Some(site::Rooms::decode(&words, time, masks[1], profiles.past[profile::ROOM], profiles.worn[profile::ROOM], profiles.forms[profile::ROOM])?)
+            Some(site::Rooms::decode(&words, time, masks[1], profiles.past[profile::ROOM], profiles.worn[profile::ROOM], profiles.forms[profile::ROOM], marks[profile::ROOM])?)
         } else { None };
         let journey = if explored {
             let mut tail = Vec::new();
             for word in fields { tail.push(number(word).ok_or(BAD_SAVE)?); }
             let j = journal_store::decode(&tail, time, played, masks[2], bag.has_history(), profiles.past[profile::JOURNEY], profiles.worn[profile::JOURNEY], profiles.forms[profile::JOURNEY], opening, created,
-                patrol.rows[crate::patrol::FOREST].is_some())?;
+                patrol.rows[crate::patrol::FOREST].is_some(), marks[profile::JOURNEY], found[0])?;
             if let Some(q) = &gear {
-                gear::validate(q, &j.gear, hero.melee)?;
+                gear::validate(q, &j.gear, hero.melee, &trades)?;
                 let used = masks[0] | masks[1] | masks[2];
                 for i in 0..4 {
                     if used & (1 << i) == 0 { continue; }
@@ -523,17 +540,20 @@ impl Game {
         let trips = patrol.rows.iter().flatten().count() as u64;
         if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
             + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
-            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() + casino.changes() + settings.changes() > x[0]
+            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() + trades.changes()
+            + events.own().is_some() as u64 + casino.changes() + settings.changes() > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, casino, settings, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, events, trades, casino, settings, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
         }
         crate::boss_log::validate(&game)?;
+        crate::event_log::validate(&game)?;
         rack::validate(&game)?;
+        crate::trades::validate(&game, time)?;
         crate::forge_store::validate(&game)?;
         crate::origin::validate(&game)?;
         profile::validate(&game)?;
@@ -558,7 +578,7 @@ impl Game {
     pub fn open(save: &Store, time: u64, profile: &str) -> Outcome<Game> {
         if let Some(bytes) = save.read()? {
             let original = Game::decode(&bytes, time)?;
-            if original.origin.is_some() { return Err(BAD_SAVE); }
+            if original.origin.is_some() || !crate::characters::alone(&original) { return Err(BAD_SAVE); }
             return Ok(original);
         }
         let game = Game::initial(time, profile)?;
@@ -638,10 +658,11 @@ impl Game {
         }
     }
 
-    /// A finished casino round is paid before anything else happens.
+    /// A finished casino round is paid before anything else happens. While its
+    /// payment has no room, everything that still fits stays possible.
     pub fn change(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
-        match crate::casino_log::paid(self, time) {
-            Some(paid) => paid.act(submitted, action, time),
+        match crate::casino_log::settled(self, time) {
+            Some((paid, _)) => paid.act(submitted, action, time),
             None => self.act(submitted, action, time),
         }
     }
@@ -650,7 +671,8 @@ impl Game {
         let (code, version) = revision::advance(self.version, submitted, 1);
         if code == 1 { return Err("STALE_FORM"); }
         if code != 0 { return Err("REVISION_LIMIT"); }
-        let bounded = self.projected(time)?;
+        let mut bounded = self.projected(time)?;
+        crate::event_log::settle(&mut bounded, time)?;
         let claim = matches!(&action, Action::Claim(..));
         let (mut next, receipt) = bounded.plan(version, action, time)?;
         if next.version != self.version { cargo::settle(self, &mut next, claim, time); }
@@ -694,7 +716,9 @@ impl Game {
         if next.hero.hp != 0 || next.hero.recovery != 0 { next.hero.cleared_at_zero = false; }
         if next.gear.is_some() { site::open_rooms(&mut next); }
         world::sync(&mut next);
+        crate::trades::settle(&mut next, time);
         attire::update(&mut next)?;
+        crate::event_log::keep(&mut next);
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }
         crate::honors::settle(self, &mut next, &receipt, time)?;
@@ -898,6 +922,10 @@ impl Game {
                 let receipt = crate::honors::apply(&mut next, action, time)?;
                 return Ok((next, receipt));
             }
+            Action::EventsStart => {
+                let receipt = crate::event_log::start(&mut next, time)?;
+                return Ok((next, receipt));
+            }
             Action::BuyScroll(id) => {
                 let receipt = crate::scrolls::apply(&mut next, time, id)?;
                 return Ok((next, receipt));
@@ -909,6 +937,10 @@ impl Game {
             Action::Forge(reroll, target, sacrifice) => {
                 let result = crate::smithy::apply(&mut next, time, reroll, target, sacrifice)?;
                 return Ok((next, Receipt::Forged(result)));
+            }
+            Action::Trade(offer, item) => {
+                let trade = crate::trades::apply(&mut next, offer, item, time)?;
+                return Ok((next, Receipt::Traded(trade)));
             }
             Action::Craft(recipe, qty) => {
                 let receipt = crate::production::craft(&mut next, time, recipe, qty)?;
@@ -933,7 +965,9 @@ impl Game {
             }
             Action::Gather(i, offer) => {
                 let champion = next.hero.champion_until > time;
-                field::gather_with_luck(&next.field, time, i, offer, champion, recovering, attire::luck(&next)?)?
+                let item = roster::resource(i).ok_or("INVALID_NODE")?.item;
+                let event = next.events.here(1)?.harvest(item);
+                field::gather_under(&next.field, time, i, offer, champion, recovering, attire::luck(&next)?, event)?
             }
             Action::Sell(item, count) => field::sell(&next.field, time, item, count)?,
         };
@@ -962,11 +996,13 @@ pub enum Action {
     Title(u32),
     Reward(u32),
     BuyScroll(u32),
+    EventsStart,
     QuestOpen,
     QuestClaim(u32),
     QuestReroll(u32),
     QuestBonus(u32),
     Forge(bool, u32, u32),
+    Trade(u32, u32),
     Template(crate::playbook::Edit),
     Talent(u32),
     Respec,
@@ -1006,12 +1042,14 @@ pub enum Receipt {
     Settings,
     Posted,
     Boss(crate::boss_log::Note),
+    EventsStarted,
     Exchanged(u32),
     Bet(casino::Bet),
     Achievement(Action, u32),
     Purchase(crate::scrolls::Purchase),
     Quest(Action, u32),
     Forged(crate::smithy::ResultRow),
+    Traded(crate::trades::Trade),
     Template(u32, bool),
     Talent(u32),
     Respec(u32),

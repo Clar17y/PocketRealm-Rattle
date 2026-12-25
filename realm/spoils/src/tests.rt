@@ -11,13 +11,13 @@ fn only_the_zero_sentinel_or_a_live_injury_is_valid() {
     assert_eq!(validate(&EMPTY, NOW), Ok(()));
     assert_eq!(validate(&saved(1, 2, FIRST), FIRST), Ok(()));
     assert_eq!(validate(&saved(99, 100, NOW), NOW), Ok(()));
-    assert_eq!(validate(&saved(159, 160, NOW), NOW), Ok(()));
+    assert_eq!(validate(&saved(281, 282, NOW), NOW), Ok(()));
     for record in [
         Injury { hp: 0, maximum: 0, at: NOW },
         Injury { hp: 0, maximum: 12, at: NOW },
         Injury { hp: 12, maximum: 12, at: NOW },
         Injury { hp: 13, maximum: 12, at: NOW },
-        Injury { hp: 1, maximum: 161, at: NOW },
+        Injury { hp: 1, maximum: 283, at: NOW },
     ] {
         assert_eq!(validate(&record, NOW), Err("INVALID_STATE"));
         assert_eq!(encounter(record, NOW, 42), Err("INVALID_STATE"));

@@ -1,0 +1,177 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Option use get_or
+from RattleIeee.Arithmetic use add, mul, div
+from RattleIeee.Float use Float, binary64
+use Rattle.events.specs as E
+
+-- Templates keep their place in the original list. The first fifteen belong to
+-- one zone, the next 43 name one family or resource and the last ten draw it.
+-- Effects are numbered in pairs, up before down: damage 1 and 2, health 3 and
+-- 4, enemies 5 and 6, drops 7 and 8, yield 9 and 10.
+abbrev pub effects : List ℕ
+effects = [
+    9, 10, 7, 8, 9, 10, 1, 2, 3, 4, 5, 6, 1, 5, 4,
+    3, 5, 5, 1, 5, 1, 1, 5, 4, 1, 4, 5, 3, 5, 4, 3, 5, 1, 1,
+    9, 7, 9, 9, 9, 7, 9, 9, 10, 9, 9, 7, 9, 9, 9, 9, 10, 7, 9, 9, 7, 7, 9, 9,
+    1, 2, 3, 4, 5, 6, 9, 10, 7, 8 ]
+
+abbrev pub percents : List ℕ
+percents = [
+    25, 25, 30, 25, 50, 30, 25, 25, 30, 20, 50, 30, 40, 75, 30,
+    35, 50, 50, 30, 60, 35, 30, 60, 30, 35, 25, 75, 25, 50, 35, 30, 75, 40, 35,
+    35, 35, 30, 30, 35, 35, 45, 35, 30, 30, 35, 30, 40, 30, 50, 40, 25, 35, 30, 35, 40, 30, 30, 35,
+    30, 25, 30, 25, 50, 30, 35, 30, 30, 25 ]
+
+abbrev pub effect : ℕ → ℕ
+effect template = get_or (get_elem? effects template) 0
+
+abbrev pub percent : ℕ → ℕ
+percent template = get_or (get_elem? percents template) 0
+
+-- 0 concerns everything in its area, 1 an enemy family, 2 a resource.
+abbrev pub aim : ℕ → ℕ
+aim template =
+    cond (ltb template 15) (cond (ltb template 4) 0 (cond (ltb template 6) 2 (cond (ltb template 12) 0 1)))
+        (cond (ltb template 68) (cond (ltb (effect template) 7) 1 2) 0)
+
+-- A zone event lasts six hours, one that is everywhere four.
+abbrev pub lifetime : ℕ → ℕ
+lifetime template = cond (ltb template 15) 21600000 14400000
+
+abbrev pub left : ℕ → ℕ → ℕ → ℕ
+left template start now = lifetime template - (now - start)
+
+abbrev pub over : ℕ → ℕ → ℕ → Bool
+over template start now = eqb (left template start now) 0
+
+abbrev pub hours : ℕ → ℕ
+hours milliseconds = milliseconds / 3600000
+
+abbrev pub minutes : ℕ → ℕ
+minutes milliseconds = milliseconds % 3600000 / 60000
+
+-- The latest start of an event or boss, even of one that is over, holds the
+-- clock back. The thirtieth minute still counts.
+abbrev pub latest : ℕ → List ℕ → ℕ
+latest seen [] = seen
+latest seen (start ∷ rest) = max start (latest seen rest)
+
+abbrev pub resting : ℕ → ℕ → Bool
+resting last now = cond (ltb (last + 1800000) now) false true
+
+-- Nothing happens at a time before something that the record already tells.
+abbrev pub reached : ℕ → ℕ → Bool
+reached last now = cond (ltb now last) false true
+
+-- Zone and template of each of the four places in the record. The zone of a
+-- free place is `nowhere`, zone zero is everywhere.
+abbrev pub Place : Type 0
+Place = ℕ × ℕ
+
+abbrev pub nowhere : ℕ
+nowhere = 4294967295
+
+abbrev pub crowd : ℕ → List Place → ℕ
+crowd _ [] = 0
+crowd zone (e ∷ rest) = cond (eqb zone e.0) 1 0 + crowd zone rest
+
+abbrev pub repeated : ℕ → ℕ → List Place → Bool
+repeated _ _ [] = false
+repeated zone kind (e ∷ rest) =
+    cond (eqb zone e.0) (cond (eqb kind (effect e.1)) true (repeated zone kind rest))
+        (repeated zone kind rest)
+
+-- 1 the zone is full, 2 no place is free, 3 the zone has this effect. An open
+-- boss fight takes room in its zone and counts there as raised damage.
+abbrev pub admission : ℕ → ℕ → ℕ → List Place → ℕ
+admission zone kind boss events =
+    let guest = eqb zone boss in
+    cond (ltb (cond guest 1 0 + crowd zone events) 2)
+        (cond (eqb (crowd nowhere events) 0) 2
+            (cond (cond guest (eqb kind 1) false) 3 (cond (repeated zone kind events) 3 0))) 1
+
+-- Raised damage is effect 1, so the zone may not have it when a boss comes.
+abbrev pub hosts : ℕ → List Place → Bool
+hosts zone events = cond (ltb (crowd zone events) 2) (cond (repeated zone 1 events) false true) false
+
+-- The limits for an event that joins these, apart from bosses.
+abbrev pub room : ℕ → ℕ → List Place → Bool
+room zone template events = cond (eqb zone 0) (eqb (crowd 0 events) 0)
+    (eqb (admission zone (effect template) 0 events) 0)
+
+-- Only the clock brings events with a target or everywhere.
+abbrev pub timed : ℕ → ℕ → Bool
+timed zone template = cond (eqb zone 0) true (cond (eqb (aim template) 0) false true)
+
+-- The clock adds an event at one of its minutes after a rest. A journey may
+-- add one at any time before the next check.
+abbrev pub placed : ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+placed zone template start last checked = cond (timed zone template)
+    (cond (ltb checked start) false
+        (cond (eqb ((checked - start) % 60000) 0) (cond (resting last start) false true) false))
+    (cond (ltb start last) false (ltb (start - checked) 60000))
+
+-- The ten zone templates without a target, in the order a journey counts them.
+abbrev pub found : ℕ → ℕ
+found code = cond (ltb code 4) code (cond (ltb code 10) (code + 2) 68)
+
+-- A random word below 2^31 is a draw below one half.
+abbrev pub everywhere : ℕ → Bool
+everywhere word = ltb word 2147483648
+
+-- Template and target of an event that acts on a zone. The subject is an enemy
+-- family (kind 1), a resource (kind 2) or nothing in particular (kind 0).
+abbrev pub Mark : Type 0
+Mark = ℕ × ℕ
+
+abbrev pub concerns : Mark → ℕ → ℕ → Bool
+concerns m kind id =
+    cond (eqb (aim m.0) 0) true (cond (eqb (aim m.0) kind) (eqb m.1 id) false)
+
+-- A page names events about enemies with enemies, the others with resources.
+abbrev pub shown : Mark → ℕ → ℕ → Bool
+shown m kind id = cond (concerns m kind id) (cond (ltb (effect m.0) 7) (eqb kind 1) (eqb kind 2)) false
+
+abbrev pub factor : ℕ → Mark → ℕ → ℕ → Float
+factor channel m kind id = E.accumulate channel (E.fp 1)
+    [ cond (concerns m kind id) (effect m.0 * 1001 + percent m.0) 0 ]
+
+-- Events of the zone come before the one that is everywhere.
+abbrev pub product : ℕ → Float → List Mark → ℕ → ℕ → Float
+product _ state [] _ _ = state
+product channel state (m ∷ rest) kind id =
+    product channel (mul binary64 state (factor channel m kind id)) rest kind id
+
+-- Events about a single family change its number separately.
+abbrev pub kin : Float → List Mark → ℕ → Float
+kin state [] _ = state
+kin state (m ∷ rest) family =
+    kin (cond (eqb (aim m.0) 1) (mul binary64 state (factor 2 m 1 family)) state) rest family
+
+-- Health is channel 1 and damage 0. Without either factor nothing is rounded.
+abbrev pub changed : List Mark → ℕ → ℕ → ℕ → ℕ
+changed marks family channel value =
+    let health = product 1 (E.fp 1) marks 1 family in
+    let damage = product 0 (E.fp 1) marks 1 family in
+    E.apply (E.identity health damage) value (cond (eqb channel 1) health damage)
+
+-- Discovery weight and own factor of each family in a zone. The original adds
+-- up from left to right before it divides.
+abbrev pub Family : Type 0
+Family = ℕ × Float
+
+abbrev pub scaled : Float → Float → List Family → Float
+scaled _ total [] = total
+scaled general total (row ∷ rest) =
+    scaled general (add binary64 total (mul binary64 (mul binary64 (E.fp row.0) row.1) general)) rest
+
+abbrev pub plain : Float → List Family → Float
+plain total [] = total
+plain total (row ∷ rest) = plain (add binary64 total (E.fp row.0)) rest
+
+abbrev pub rate : Float → List Family → Float
+rate general rows = div binary64 (scaled general (E.fp 0) rows) (plain (E.fp 0) rows)

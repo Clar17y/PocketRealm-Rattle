@@ -27,15 +27,14 @@ impl Table {
 
     pub fn elapsed(&self, now: u64) -> Outcome<u32> { casino::elapsed(self.started, now).ok_or("CLOCK_RANGE") }
 
-    /// The number of this round, once the wheel has stopped.
-    pub fn result(&self, now: u64) -> Outcome<Option<u32>> {
-        let elapsed = self.elapsed(now)?;
-        Ok(if self.number == 0 { None } else { casino::reveal(elapsed, self.word) })
+    /// The number of this round, once it has come far enough.
+    pub fn result(&self, elapsed: u32) -> Option<u32> {
+        if self.number == 0 { None } else { casino::reveal(elapsed, self.word) }
     }
 
     /// The round that a bet opens at this moment.
     pub fn next(&self, word: u32, now: u64) -> Outcome<Self> {
-        let results = match self.result(now)? {
+        let results = match self.result(self.elapsed(now)?) {
             Some(n) => casino::remember(n, &self.results),
             None if self.number == 0 => Vec::new(),
             None => return Err("INVALID_STATE"),
@@ -69,6 +68,8 @@ pub struct Ledger {
     pub table: Table,
     // None until the first bet.
     raw: Option<Vec<u8>>,
+    // The latest time at which this process has looked at the round.
+    pub seen: u64,
 }
 
 impl Ledger {
@@ -80,7 +81,7 @@ impl Ledger {
             None => Table::new(),
         };
         if games.iter().any(|g| !g.casino.fits(&table)) { return Err("SAVE_CONFLICT"); }
-        Ok(Self { table, raw })
+        Ok(Self { table, raw, seen:now })
     }
 
     /// Whether nothing else has replaced the table.
@@ -98,6 +99,7 @@ impl Ledger {
         characters::published(store.commit_shared(Shared::Casino, self.raw.as_deref(), &bytes,
             &group.encode(false), others, &[member]))?;
         self.raw = Some(bytes);
+        self.seen = next.started;
         self.table = next;
         Ok(())
     }
@@ -109,10 +111,41 @@ pub struct Hall {
     pub table: Table,
     /// The other members' bets in this round.
     pub crowd: Vec<(String, Vec<Bet>)>,
+    /// The latest time at which the running game has looked at this round.
+    pub seen: u64,
+    /// Whether any save shows that the wheel has stopped.
+    pub paid: bool,
 }
 
 impl Hall {
-    pub fn alone(g: &Game) -> Self { Self { table:g.casino.table(), crowd:Vec::new() } }
+    /// A round that nobody has looked at yet.
+    pub fn new(table: Table) -> Self { Self { seen:table.started, table, crowd:Vec::new(), paid:false } }
+
+    /// The own table of a solo character.
+    pub fn alone(g: &Game, seen: u64) -> Self { Self { seen, paid:g.casino.chips().paid(), ..Self::new(g.casino.table()) } }
+
+    /// How far the round has come. A clock that was set back opens nothing again.
+    pub fn elapsed(&self, now: u64) -> Outcome<u32> {
+        let seen = casino::elapsed(self.table.started, self.seen).unwrap_or(0);
+        Ok(casino::reached(self.table.elapsed(now)?, seen, self.paid))
+    }
+}
+
+/// The latest time at which this process has looked at the last round of each
+/// solo character.
+#[derive(Default)]
+pub struct Watch(Vec<(String, u64, u64)>);
+
+impl Watch {
+    pub fn look(&mut self, name: &str, begun: u64, now: u64) -> u64 {
+        let i = self.0.iter().position(|w| w.0 == name).unwrap_or(self.0.len());
+        if i == self.0.len() { self.0.push((name.to_string(), begun, now)); }
+        let w = &mut self.0[i];
+        // Nobody has looked at a new round before.
+        w.2 = if w.1 == begun { w.2.max(now) } else { now };
+        w.1 = begun;
+        w.2
+    }
 }
 
 #[cfg(test)]
@@ -160,14 +193,30 @@ mod tests {
     #[test]
     fn no_round_begins_before_the_last_number_is_known() {
         let first = Table::new().next(0xffff_ffff, NOW).unwrap();
-        for wait in [0, 59_999] {
-            assert_eq!(first.result(NOW + wait), Ok(None));
-            assert_eq!(first.next(1, NOW + wait), Err("INVALID_STATE"));
+        for wait in [0u32, 59_999] {
+            assert_eq!(first.result(wait), None);
+            assert_eq!(first.next(1, NOW + wait as u64), Err("INVALID_STATE"));
         }
-        assert_eq!(first.result(NOW + 60_000), Ok(Some(36)));
+        assert_eq!(first.result(60_000), Some(36));
         assert_eq!(first.next(1, NOW + 65_000).unwrap().results, [36]);
-        assert_eq!(first.result(NOW - 1), Err("CLOCK_RANGE"));
-        assert_eq!(Table::new().result(NOW), Ok(None));
+        assert_eq!(first.elapsed(NOW - 1), Err("CLOCK_RANGE"));
+        assert_eq!(Table::new().result(u32::MAX), None);
+    }
+
+    #[test]
+    fn a_look_belongs_to_one_round_of_one_character() {
+        let mut watch = Watch::default();
+        assert_eq!(watch.look("Hazel", NOW, NOW + 61_000), NOW + 61_000);
+        assert_eq!(watch.look("Briar", NOW, NOW + 45_000), NOW + 45_000);
+        assert_eq!(watch.look("Hazel", NOW, NOW + 45_000), NOW + 61_000);
+        assert_eq!(watch.look("Hazel", NOW + 50_000, NOW + 50_000), NOW + 50_000);
+        let table = Table::new().next(7, NOW).unwrap();
+        let hall = |seen, paid| Hall { seen, paid, ..Hall::new(table.clone()) };
+        let come = |hall: Hall| hall.elapsed(NOW + 45_000);
+        assert_eq!([come(hall(NOW + 61_000, false)), come(hall(NOW, true)), come(Hall::new(table.clone()))], [Ok(61_000), Ok(60_000), Ok(45_000)]);
+        assert_eq!(hall(NOW + 61_000, true).elapsed(NOW - 1), Err("CLOCK_RANGE"));
+        // Before the first bet there is no round that could be over.
+        assert_eq!(Hall::new(Table::new()).elapsed(NOW), Ok(u32::MAX));
     }
 
     #[test]
