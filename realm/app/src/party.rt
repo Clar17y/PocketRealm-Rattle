@@ -69,8 +69,8 @@ fn denied(stream: &mut TcpStream, why: &str) {
     let _ = reply(stream, 403, HTML, account_page::door(Door::SignIn, why, true, "").as_bytes());
 }
 
-// A conflicting snapshot, an uncertain write or an unavailable terminal needs
-// a restart from disk, never a retry with what this process still remembers.
+// A conflicting snapshot or an uncertain write needs a restart from disk,
+// never a retry with what this process still remembers.
 fn stop(stream: &mut TcpStream, code: &'static str) -> Outcome<()> {
     let known = matches!(code, "SAVE_CONFLICT" | "SAVE_UNCONFIRMED");
     let (status, safe) = if known { (503, code) } else { (500, "SAVE_FAILURE") };

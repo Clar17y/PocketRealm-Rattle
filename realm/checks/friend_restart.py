@@ -33,8 +33,6 @@ NAMES = A, B, C = ("Alder", "Briar", "Cedar")
 PARTY = ("party", *NAMES)
 FRIEND = "/play/friend-"
 HEX = r"[0-9a-f]{64}"
-# The group keeps its creation time, also where a test moves the clock.
-ACCOUNTS = b"PRA1" + pack("<Q", NOW)
 
 
 def require(condition, label):
@@ -97,12 +95,12 @@ def member(save, name, names=NAMES):
     return save.with_name(f"member-P{names.index(name)+1:02}.save")
 
 
-def accounts(data):
-    """The password record of every member with an account, from the exact file."""
-    if data is None:
-        return {}
-    head = len(ACCOUNTS)
-    require(data.startswith(ACCOUNTS) and len(data) > head, "account file header")
+def accounts(data, group):
+    """The password record of every member with an account, from the exact file of this group."""
+    # Both files hold the time at which the group began.
+    start = b"PRA1" + group[5:13]
+    head = len(start)
+    require(data.startswith(start) and len(data) > head, "account file header")
     count, rest, found = data[head], data[head+1:], {}
     for _ in range(count):
         size = rest[0] + 1
@@ -118,7 +116,7 @@ def accounts(data):
 
 def passwords(files, save):
     entry = files.pop(save.with_name("accounts.save"), None)
-    return accounts(entry and entry[2])
+    return accounts(entry[2], files[save][2]) if entry else {}
 
 
 def saves(save):

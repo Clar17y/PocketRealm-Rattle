@@ -166,10 +166,13 @@ impl Sessions {
     }
 
     /// A new code on the operator's terminal. The older one stops working.
+    /// Anybody can ask for this, so a closed terminal must not end the game.
+    /// Then nothing changes, because nobody has seen the new code.
     pub fn recover(&mut self, actor: u32, name: &str, now: u64) -> Outcome<()> {
         let code = code()?;
-        Self::tell("Recovery", name, &code)?;
-        self.member_mut(actor)?.recovery = Some((code, Ticket { unused:true, issued:now }));
+        if Self::tell("Recovery", name, &code).is_ok() {
+            self.member_mut(actor)?.recovery = Some((code, Ticket { unused:true, issued:now }));
+        }
         Ok(())
     }
 

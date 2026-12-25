@@ -116,7 +116,7 @@ def clock(value):
 
 def entries(save):
     # A start may bring a world boss, depending on its clock. That changes no character.
-    return {path.name: info for path, info in party.snapshot(save).items() if path.name != "encounters.save"}
+    return {path.name: info for path, info in party.saves(save).items() if path.name != "encounters.save"}
 
 
 @contextmanager

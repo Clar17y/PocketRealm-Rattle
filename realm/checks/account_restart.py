@@ -13,8 +13,9 @@ from secrets import token_hex
 from struct import unpack
 import sys
 from tempfile import TemporaryFile
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
+import casino_restart as casino
 import friend_restart as party
 from arrival_restart import Page
 from compare import canonical
@@ -40,6 +41,8 @@ LOCK = "Account temporarily locked, try again later"
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
 CHANGED = "Your password changed. Sign in again."
+RESET = "Password reset successfully. Please log in with your new password."
+UPDATED = "Password updated. Please log in again."
 DEFAULTS = dict(explore=100, rest=100, batch=0, health=1, confirm=2, forge=3)
 
 # Everything that must never appear in a reply or a file, and every reply.
@@ -72,7 +75,7 @@ def fresh():
 
 def stored(save):
     file = save.with_name("accounts.save")
-    return party.accounts(file.read_bytes() if file.exists() else None)
+    return party.accounts(file.read_bytes(), save.read_bytes()) if file.exists() else {}
 
 
 def opens(record, password):
@@ -249,7 +252,7 @@ def change(app):
                 other.page(other.request("/"))
             reply = a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
                               timeout=party.SLOW)
-            told(reply, 200, "Password updated. Please log in again.", "status")
+            told(reply, 200, UPDATED, "status")
             require(session(reply[1], clear=True)[0] == live.scope, "cleared cookie")
             after = stored(save)
             require(opens(after[A], new) and after[B] == before[B] and after[A][4:20] != before[A][4:20], "new hash")
@@ -261,11 +264,23 @@ def change(app):
             a, odd = play(live, A, new), " +&=%ü€\U0001f511\\\"<" + token_hex(4)
             secrets.add(odd)
             told(a.request("/play/password", dict(csrf=a.csrf, current=new, password=odd, confirm=odd), timeout=party.SLOW),
-                 200, "Password updated. Please log in again.", "status")
+                 200, UPDATED, "status")
             require(opens(stored(save)[A], odd), "exact characters")
             play(live, A, odd)
         with server(app, save, ("party",)) as live:
             play(live, A, odd)
+
+
+def forgot(live, name, status=200):
+    """The page after asking for a code, without the name in it."""
+    return expect(live.submit("/forgot-password", name=name), status).decode().replace(f'value="{name}"', "")
+
+
+def issued(live):
+    code = re.fullmatch(f"Recovery {A} ({HEX})", line(live.proc.stdout))
+    require(code and code[1] not in secrets, "code on the host's terminal")
+    secrets.add(code[1])
+    return code[1]
 
 
 def recovery(app):
@@ -278,31 +293,22 @@ def recovery(app):
             secrets.update(live.seen)
             a, b = live.login(A), live.login(B)
 
-            def forgot(name, status=200):
-                return expect(live.submit("/forgot-password", name=name), status).decode()
-
-            def issued():
-                code = re.fullmatch(f"Recovery {A} ({HEX})", line(live.proc.stdout))
-                require(code and code[1] not in secrets, "code on the host's terminal")
-                secrets.add(code[1])
-                return code[1]
-
             def reset(code, password, confirm=None):
                 return live.submit("/reset-password", name=A, code=code, password=password, confirm=confirm or password)
 
             new = fresh()
             with party.guard(save):
                 # The next line on the terminal belongs to A, so nothing else was issued.
-                pages = {forgot(name).replace(f'value="{name}"', "") for name in ("Nobody", C, A)}
+                pages = {forgot(live, name) for name in ("Nobody", C, A)}
                 require(len(pages) == 1, "one answer")
-                first = issued()
-                forgot(A)
-                second = issued()
+                first = issued(live)
+                forgot(live, A)
+                second = issued(live)
                 told(reset(first, new), 400, NO_CODE)
                 told(reset(second, "short"), 400, SHORT)
                 told(reset(second, new, new+"x"), 400, MISMATCH)
                 a.page(a.request("/"))
-            told(reset(second, new), 200, "Password reset successfully. Please log in with your new password.", "status")
+            told(reset(second, new), 200, RESET, "status")
             require(opens(stored(save)[A], new), "reset hash")
             told(a.request("/"), 403, CHANGED)
             b.page(b.request("/"))
@@ -311,9 +317,50 @@ def recovery(app):
                 told(reset(second, fresh()), 429, "Too many password reset requests, please try again later")
                 told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
                 play(live, A, new)
-                forgot(A)
-                issued()
+                forgot(live, A)
+                issued(live)
                 told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+
+
+def unseen(app):
+    """The game outlives its terminal. A code that nobody saw changes nothing, not even the older code."""
+    with fixture() as save, server(app, save) as live:
+        secrets.update(live.seen)
+        a = live.login(A)
+        page, code = forgot(live, A), issued(live)
+        live.proc.stdout.close()
+        with party.guard(save):
+            require(forgot(live, A) == page == forgot(live, "Nobody"), "one answer")
+            a.page(a.request("/"))
+        new = fresh()
+        told(live.submit("/reset-password", name=A, code=code, password=new, confirm=new), 200, RESET, "status")
+        play(live, A, new)
+
+
+def absent(app):
+    """Nobody has to be signed in when the wheel stops. Two players win or lose after every session has ended."""
+    with fixture() as save, casino.clock("live"), server(app, save) as live:
+        secrets.update(live.seen)
+        a, b, c = casino.begin(live)
+        casino.bet(a, casino.RED, 100)
+        casino.bet(b, casino.BLACK, 100)
+        for client in (a, c):
+            expect(client.request("/logout", client.fields()), 200)
+        new = fresh()
+        told(b.request("/play/password", dict(csrf=b.csrf, current=party.PASSWORD, password=new, confirm=new),
+                       timeout=party.SLOW), 200, UPDATED, "status")
+        for client in (a, b, c):
+            expect(client.request("/"), 403)
+        state = casino.files(save)
+        stop = casino.record(state[casino.ALDER])[0]["begun"] + 60_000
+        require(time()*1000 < stop, "sessions ended before the payment")
+        paid = state | {name: casino.settled(state[name]) for name in (casino.ALDER, casino.BRIAR)}
+        while casino.files(save) != paid:
+            require(time()*1000 < stop + 10_000, "payment without a session")
+            sleep(.2)
+        require(time()*1000 >= stop, "not before the wheel stopped")
+        live.login(A, a.rev)
+        play(live, B, new)
 
 
 def storage(app):
@@ -472,10 +519,12 @@ def run(binary, assets):
         sessions(app)
         change(app)
         recovery(app)
+        unseen(app)
         damaged = storage(app)
         settings(app)
         counts = dict(replies=len(replies), saves=len(files))
-        # How many tries both moments take is up to chance, so their replies are not counted.
+        # How often these two look at the files is up to chance, so nothing after this is counted.
+        absent(app)
         moments = crashes(app)
         party.ERRORS.seek(0)
         searched = silent(files, party.ERRORS.read())

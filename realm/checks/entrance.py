@@ -1,6 +1,7 @@
 """Sign-in side of an imitated private game, for the tests of the group workloads."""
 from email.message import Message
 from secrets import token_hex
+from struct import pack
 
 import friend_restart as party
 from friend_restart import PASSWORD, require
@@ -26,7 +27,7 @@ class Entrance:
 
     def register(self, name):
         self.registered = {*self.registered, name}
-        raw = party.ACCOUNTS + bytes([len(self.names)])
+        raw = b"PRA1" + pack("<QB", party.NOW, len(self.names))
         for member in self.names:
             raw += bytes([len(member)]) + member.encode("ascii")
             raw += b"\1" + bytes(52) if member in self.registered else b"\0"

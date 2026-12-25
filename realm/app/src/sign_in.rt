@@ -113,7 +113,8 @@ impl Desk {
                 if let Some(actor) = actor.filter(|&actor| self.accounts.exists(actor)) {
                     self.sessions.recover(actor, group.name(actor)?, now)?;
                 }
-                let message = "If that name has an account, the host now has a recovery code for it.";
+                // The same words for every name, and still true without a terminal.
+                let message = "If that name has an account, a recovery code should now be on the host's terminal.";
                 Ok(Answer::Page(200, account_page::door(Door::Reset, message, false, &f.name)))
             }
             Door::Reset => match actor.filter(|_| self.sessions.recoverable(actor, &f.code, now)) {
