@@ -163,8 +163,11 @@ class Member:
         self.parts["PR9"] = old[:14] + [len(stacks), *sum(map(list, sorted(stacks)), [])] + old[end:]
         before, rows, orders = self.workshop()
         rows = {name: row for name, row in (rows | dict(zip(TROPHIES, self.stock))).items() if any(row)}
-        if rows or "PR18" in self.parts:
+        # A character without trades, goods and orders has no such section.
+        if rows or before != [0] or orders != [0]:
             self.parts["PR18"] = [*before, len(rows), *sum(([name, *rows[name]] for name in sorted(rows)), []), *orders]
+        else:
+            self.parts.pop("PR18", None)
         if self.first:
             self.parts["PR19"] = [self.first]
         marks = [(p.id, p.tempered + 2*p.stone) for p in numbered if p.tempered or p.stone]

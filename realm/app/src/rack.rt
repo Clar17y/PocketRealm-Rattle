@@ -26,6 +26,9 @@ pub fn gift(kind: u32) -> bool { gifts::award(kind) != badges::NONE }
 /// Family awards and Vex's shields. A character gets each with its own serial.
 pub fn delivered(kind: u32) -> bool { gift(kind) || vex::soulbound(kind) }
 
+/// Everything else is a kit piece or a counted world drop.
+pub fn numbered(id: u32) -> bool { id > BASE }
+
 pub fn serial(id: u32) -> u32 { id.saturating_sub(BASE) / STRIDE + 1 }
 
 fn number_of(serial: u32, kind: u32, rarity: u32) -> u32 { BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity }
@@ -143,7 +146,7 @@ impl Rack {
         let mut free = self.next - first;
         if !craft && self.first_craft >= first { free -= 1; }
         for item in &self.items {
-            if item.id <= BASE { return false; }
+            if !numbered(item.id) { return false; }
             let serial = serial(item.id);
             if serial >= first && (craft || serial != self.first_craft) {
                 free = free.saturating_sub(1);

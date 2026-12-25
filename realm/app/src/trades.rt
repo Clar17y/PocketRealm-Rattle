@@ -150,16 +150,16 @@ pub fn owned(g: &Game, key: u32) -> u32 {
     })
 }
 
-/// The pieces this offer works on, also those it has already worked on. Copies
-/// that nothing tells apart are listed once.
+/// The pieces this offer works on, also those it has already worked on. Kit
+/// pieces and world drops are only counted, so equal copies are listed once.
 pub fn targets(g: &Game, offer: u32) -> Outcome<Vec<Item>> {
     let mut list: Vec<Item> = Vec::new();
     for choice in smithy::choices(g)? {
         let p = choice.piece;
         if choice.stored || !vex::fits(offer, p.kind) { continue; }
-        let same = |q: &Item| !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
-            && (q.kind, q.rarity, q.code, q.maximum, q.current) == (p.kind, p.rarity, p.code, p.maximum, p.current);
-        if !list.iter().any(same) { list.push(p); }
+        let same = |q: &Item| !rack::numbered(q.id) && !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
+            && (q.kind, q.rarity, q.maximum, q.current) == (p.kind, p.rarity, p.maximum, p.current);
+        if rack::numbered(p.id) || !list.iter().any(same) { list.push(p); }
     }
     Ok(list)
 }
@@ -373,6 +373,10 @@ pub mod tests {
         for _ in 0..3 { cargo::credit(&mut g, key, 1).unwrap(); }
         // The copies are one choice, and wearing them needs level 16.
         assert_eq!(targets(&g, 3).unwrap().len(), 1);
+        // Two equal crafts have numbers, so they are two choices.
+        let mut twins = g.clone();
+        for _ in 0..2 { rack::crafted(&mut twins.rack, smith::roll(ROBES, 45, 16, 0, false, 7).unwrap()).unwrap(); }
+        assert_eq!(targets(&twins, 3).unwrap().len(), 3);
         let (g, t) = trade(&g, 3, key, at);
         let id = t.after.id;
         assert_eq!(condition(&t.after), (ROBES, 3, 0, 16_800, 168, false));
