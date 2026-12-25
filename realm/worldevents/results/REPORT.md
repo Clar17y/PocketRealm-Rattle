@@ -71,9 +71,9 @@ All 34 new deliberate faults were refused, 13 of them with a printed counterexam
 
 Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the casino and the trophy exchange.
 
-Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all four comparisons and game runs above.
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/078a20c834fbecd4ee990aec7f3e1f1d50b0c900) and its tests took 296.51 seconds with the existing compiler and cache and reached 11,089,692 KiB. No other build ran at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/5532619652eabd4b50cf123b57d611c8b01245af) took 7.78 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all four comparisons and game runs above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 4 at once. They finished in 2,634.65 seconds. Added together, the parts ran for 10,470.69 seconds. The largest process reached 2,558,284 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -81,17 +81,17 @@ These figures leave out the time spent on investigation, test fixtures, review a
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| World Events page, nothing missed (ms) | 100 | 0.3730 | 0.5354 | 0.3762 | 0.5086 |
-| World Events page, 30 days missed (ms) | 100 | 1.7166 | 1.9397 | 1.7081 | 2.0471 |
-| World Events page, 365 days missed (ms) | 100 | 16.8521 | 18.1193 | 17.3993 | 21.6782 |
-| Next action, nothing missed (ms) | 20 | 3.8073 | 5.4456 | 3.5876 | 6.3235 |
-| Next action, 30 days missed (ms) | 20 | 5.1450 | 5.5692 | 4.9384 | 6.1950 |
-| Next action, 365 days missed (ms) | 20 | 21.4477 | 30.8519 | 27.3022 | 31.8687 |
-| Start of a party's game, nothing missed (ms) | 20 | 2.1986 | 2.4113 | 2.2123 | 2.5533 |
-| Start of a party's game, 30 days missed (ms) | 20 | 6.5614 | 7.1172 | 6.2767 | 6.8032 |
-| Start of a party's game, 365 days missed (ms) | 20 | 22.4382 | 25.3261 | 21.9666 | 24.7402 |
-| Journey that finds an event (ms) | 20 | 8.4117 | 8.5820 | 8.4361 | 8.6477 |
-| Same journey without room for one (ms) | 20 | 3.2501 | 3.3650 | 3.2715 | 3.3796 |
+| World Events page, nothing missed (ms) | 100 | 0.3595 | 0.4680 | 0.3565 | 0.4823 |
+| World Events page, 30 days missed (ms) | 100 | 1.7295 | 1.9264 | 1.7217 | 1.9873 |
+| World Events page, 365 days missed (ms) | 100 | 16.5616 | 18.4045 | 16.4902 | 17.8356 |
+| Next action, nothing missed (ms) | 20 | 3.6613 | 6.3026 | 3.2398 | 3.8631 |
+| Next action, 30 days missed (ms) | 20 | 5.0069 | 5.2805 | 5.0804 | 5.3058 |
+| Next action, 365 days missed (ms) | 20 | 24.2140 | 28.6671 | 20.7204 | 21.3265 |
+| Start of a party's game, nothing missed (ms) | 20 | 2.1972 | 2.6504 | 2.1619 | 2.3474 |
+| Start of a party's game, 30 days missed (ms) | 20 | 6.1437 | 7.5057 | 6.2575 | 6.4557 |
+| Start of a party's game, 365 days missed (ms) | 20 | 21.7295 | 23.5668 | 21.7317 | 23.0949 |
+| Journey that finds an event (ms) | 20 | 8.3900 | 13.3180 | 8.4184 | 8.6916 |
+| Same journey without room for one (ms) | 20 | 3.3457 | 5.3529 | 3.2211 | 3.3787 |
 
 A character who plays alone returns to a land with four events after 0, 30 or 365 days, and a party of three returns to a land of its own. Nothing is saved while they are away, and reading a page saves nothing for the character either, so every page works out the missed minutes again. In each of the 20 repeats the character opens **World Events** five times and then spends five attribute points. That action also stores the events. A party's game stores them when it starts. This is measured from launching the program until it has printed its address and been stopped again. The last two rows compare one journey of a party member in a zone with room for an event and in a full one. With a find the game also replaces the file that the party shares. These are local requests, one after another. They say nothing about a public server.
 

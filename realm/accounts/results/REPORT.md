@@ -75,9 +75,9 @@ These are readings of the pinned source. The table above lists what we also ran.
 
 Four areas were released together. They share one program, one build and one full check. The other three areas are the casino, the trophy exchange and the zone events.
 
-Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all three comparisons and game runs above.
+Building the [game](https://github.com/Clar17y/PocketRealm-Rattle/tree/078a20c834fbecd4ee990aec7f3e1f1d50b0c900) and its tests took 296.51 seconds with the existing compiler and cache and reached 11,089,692 KiB. No other build ran at that time. Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/5532619652eabd4b50cf123b57d611c8b01245af) took 7.78 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all three comparisons and game runs above.
 
-We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 4 at once. They finished in 2,634.65 seconds. Added together, the parts ran for 10,470.69 seconds. The largest process reached 2,558,284 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 4 and the cost of each part come from logs that we do not publish.
 
 These figures leave out the time spent on investigation, test fixtures, review and repairs.
 
@@ -85,11 +85,11 @@ These figures leave out the time spent on investigation, test fixtures, review a
 
 | Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
 |---|---:|---:|---:|---:|---:|
-| Create an account (ms) | 20 | 362.8129 | 386.9808 | 371.3555 | 387.1364 |
-| Sign in (ms) | 20 | 357.7264 | 363.8764 | 362.1374 | 375.5809 |
-| Wrong password (ms) | 20 | 359.7421 | 373.2185 | 367.9575 | 376.4778 |
-| Unknown name (ms) | 20 | 357.5613 | 372.4790 | 360.8853 | 382.6709 |
-| Page of a signed-in player (ms) | 200 | 0.3902 | 0.4924 | 0.3927 | 0.5031 |
+| Create an account (ms) | 20 | 358.9412 | 371.7014 | 357.7536 | 364.3735 |
+| Sign in (ms) | 20 | 356.2158 | 370.3175 | 353.1617 | 359.5722 |
+| Wrong password (ms) | 20 | 352.3443 | 363.6542 | 353.3543 | 362.4498 |
+| Unknown name (ms) | 20 | 352.2494 | 377.3559 | 354.4817 | 368.4760 |
+| Page of a signed-in player (ms) | 200 | 0.3799 | 0.5134 | 0.3727 | 0.4710 |
 
 In each run, five new groups of four members create their accounts. For each member somebody also tries an unknown name and a wrong password. Then the member signs in and opens the first page of the game ten times. These are local requests, one after another. They say nothing about a public server.
 
