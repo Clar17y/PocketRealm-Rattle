@@ -263,6 +263,7 @@ fn retire(rows: &mut [Message], kind: u32, channel: u32, scope: u32, now: u64) -
     retired
 }
 
+#[derive(Drop)]
 struct Tally {
     kind: u32,
     channel: u32,
