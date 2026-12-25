@@ -104,20 +104,13 @@ impl Shields {
     }
 
     pub fn validate(&self, g: &Game, born: u64, now: u64) -> Outcome<()> {
-        let mut events = g.paid.chronology();
-        for d in &g.deliveries.rows {
-            events.push((d.rev, d.at));
-            if d.removed != 0 { events.push((d.removed, d.until)); }
-        }
+        let events = g.deliveries.changes(g);
         for d in &self.rows {
             // The first serial is the shield every character starts with.
             if d.serial == 1 || d.serial >= g.rack.next || d.serial == g.rack.first_craft || d.at < born
                 || g.deliveries.rows.iter().any(|r| r.serial == d.serial) { return Err(BAD_SAVE); }
             let expected = if d.removed == 0 { Some(d.kind()) } else { None };
             if g.rack.holding(d.serial).map(|item| item.kind) != expected { return Err(BAD_SAVE); }
-            events.push((d.rev, d.at));
-            if d.raised != 0 { events.push((d.raised, d.raised_at)); }
-            if d.removed != 0 { events.push((d.removed, d.until)); }
         }
         if events.iter().any(|e| e.1 > now) { return Err("CLOCK_RANGE"); }
         ordered(events, g.version, now)
@@ -145,6 +138,23 @@ impl Ledger {
     pub fn new() -> Self { Self { rows: Vec::new(), shields: Shields::new() } }
     pub fn any(&self) -> bool { self.len() != 0 }
     pub fn len(&self) -> u32 { (self.rows.len() + self.shields.rows.len()) as u32 }
+
+    // Every paid reward, delivery, upgrade and loss with its revision. One
+    // action can take several pieces, such as both shields of a failed
+    // upgrade. They go together, so that is one change.
+    fn changes(&self, g: &Game) -> Vec<(u32, u64)> {
+        let mut list: Vec<(u32, u64)> = self.rows.iter().map(|d| (d.removed, d.until))
+            .chain(self.shields.rows.iter().map(|d| (d.removed, d.until))).filter(|e| e.0 != 0).collect();
+        list.sort_unstable();
+        list.dedup();
+        list.extend(g.paid.chronology());
+        list.extend(self.rows.iter().map(|d| (d.rev, d.at)));
+        for d in &self.shields.rows {
+            list.push((d.rev, d.at));
+            if d.raised != 0 { list.push((d.raised, d.raised_at)); }
+        }
+        list
+    }
 
     // Every serial that was handed over, and the revision that ended it.
     fn serials(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
@@ -219,7 +229,6 @@ impl Ledger {
         }
         if self.rows.len() != needed { return Err(BAD_SAVE); }
         if self.rows.is_empty() { return Ok(()); }
-        let mut events = g.paid.chronology();
         for d in &self.rows {
             let i = d.id as usize;
             if d.serial >= g.rack.next || d.serial == g.rack.first_craft
@@ -227,8 +236,6 @@ impl Ledger {
                 || book.at[i] == 0 || book.at[i] > d.at || d.rev as u64 <= first as u64 + 1 {
                 return Err(BAD_SAVE);
             }
-            events.push((d.rev, d.at));
-            if d.removed != 0 { events.push((d.removed, d.until)); }
             let item = d.item();
             // The validated rack is strictly ordered by serial. Ignore the
             // suffix for lookup so even a different item cannot reuse it.
@@ -237,7 +244,7 @@ impl Ledger {
             let expected = if d.removed == 0 { Some(item) } else { None };
             if actual != expected || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
         }
-        ordered(events, g.version, updated)
+        ordered(self.changes(g), g.version, updated)
     }
 }
 
@@ -260,9 +267,9 @@ pub fn deliver(q: &mut rack::Rack, list: &mut Ledger, id: u32, kind: u32,
 
 pub fn settle(g: &mut Game, receipt: &Receipt, at: u64) {
     if !matches!(receipt, Receipt::Discarded(_, _) | Receipt::Repaired(_, _, 0)) { return; }
-    let removed = g.deliveries.rows.iter().find(|d| d.removed == 0 &&
-        g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial);
-    if let Some(serial) = removed { g.deliveries.retire(serial, g.version, at); }
+    let lost: Vec<u32> = g.deliveries.rows.iter().filter(|d| d.removed == 0 &&
+        g.rack.items.binary_search_by_key(&d.item(), |v| v.id).is_err()).map(|d| d.serial).collect();
+    for serial in lost { g.deliveries.retire(serial, g.version, at); }
 }
 
 #[cfg(test)]
@@ -352,5 +359,26 @@ mod tests {
         assert!(matches!(g.change(g.version, Action::Discard(key, 1, false), NOW + 3), Err("NOT_FOUND")));
         let (gone, _) = change(&g, Action::Discard(key, 1, true), NOW + 3);
         lost(&gone, id, NOW + 3);
+    }
+
+    // No action can take two rewards yet, so their loss is supplied here.
+    #[test]
+    fn everything_one_action_takes_goes_at_one_revision() {
+        let (mut g, first) = gloves();
+        g.version += 1;
+        let second = deliver(&mut g.rack, &mut g.deliveries, 57, gifts::kind(57), g.version, NOW + 1).unwrap();
+        g.rack.items.retain(|v| v.id != first && v.id != second);
+        g.version += 1;
+        settle(&mut g, &Receipt::Discarded(first, 1), NOW + 2);
+        assert_eq!(g.deliveries.retired(1), 2);
+        let sound = |g: &Game| ordered(g.deliveries.changes(g), g.version, NOW + 2).is_ok();
+        assert!(sound(&g));
+        // One moment for each revision, and nothing else at that revision.
+        for (removed, until) in [(g.version, NOW + 1), (g.version - 1, NOW + 1), (g.version - 1, NOW + 2)] {
+            let mut bad = g.clone();
+            bad.deliveries.rows[0].removed = removed;
+            bad.deliveries.rows[0].until = until;
+            assert!(!sound(&bad), "{removed} {until}");
+        }
     }
 }
