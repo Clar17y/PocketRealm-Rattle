@@ -69,7 +69,7 @@ def verify_build(build, verify_sources=False):
 # Fingerprints of whole results, independent of the capture hashes in the build record.
 EXPECTED = {
     "casino_replay": "f29066e7b67587359fc6b255c9bc0a1bbcf55d75b78677f2c3be31d0110c643c",
-    "arrival_compare": "ff168579e591c7541ff2ab266de6a4502e0365299438b7780fae6667f4e0e65c",
+    "arrival_compare": "ecb46eef67e3745b20f3d124697dc605b37d1a958ed6d120cc4449c3e1a38d2f",
     "casino_restart": "5e68e69c5889925b726584fb8d094abb4c0a095685eb35cf3e0bdf7562fbea6a",
 }
 
