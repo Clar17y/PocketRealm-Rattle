@@ -7,6 +7,7 @@ from the pinned original. Every later deed is also done by a twin that skipped
 the rest of the guide. Both saves must then be the same except for the step.
 """
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 from hashlib import sha256
@@ -16,13 +17,15 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from threading import Barrier
+from time import sleep
 
 import friend_restart as party
 import patrol_restart as patrol
 from arrival_restart import BUCKLER, CREATE, FIRST, ROOT as ROOT_SAVE, SECOND, Page, scoped, sibling, unread, untouched
 from artisan_restart import PIN, birth
 from build_restart import player
-from compare import ROOT, canonical, check, request
+from compare import ROOT, canonical, check, instance, request
 from gear_restart import EQUIP, FIGHT, REMOVE
 from hunt_compare import compare_bytes
 from hunt_restart import patch
@@ -575,7 +578,6 @@ def replay(binary, assets, start, steps, name, counts):
                 counts["accepted"] += 1
         with resume(binary, assets, save, NOW) as port:
             who = Player(port, save, name, counts)
-            who.port = port
             t = post.trip
             page = who.look("/journey")
             check("receipt", f'{t["spent"]} turns spent of 100 offered' in page.html, True)
@@ -585,6 +587,47 @@ def replay(binary, assets, start, steps, name, counts):
             counts["STALE_FORM"] += 1
             counts["guided"] += 1
             counts[("wins", "defeats", "wounded", "escapes")[t["fights"][0]["result"]-1]] += 1
+
+
+def interrupted(binary, assets, start, post, counts):
+    """The guided exploration happens once and completely, or not at all."""
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        target = sibling(save, FIRST)
+        target.write_bytes(start)
+        with resume(binary, assets, save, NOW) as port:
+            gate = Barrier(2, timeout=5)
+
+            def send(_):
+                gate.wait()
+                return request(port, post.path, post.form)
+
+            with ThreadPoolExecutor(2) as browsers:
+                winner, loser = sorted(browsers.map(send, range(2)))
+            scoped(winner, FIRST, post.form["rev"]+1)
+            error(loser, 409, "STALE_FORM")
+            compare_bytes(target.read_bytes(), post.raw)
+    # The server dies at different moments of the same action.
+    for wait in range(10):
+        with fixture(ROOT_SAVE) as save:
+            target = sibling(save, FIRST)
+            target.write_bytes(start)
+            with instance(binary, assets, save.parent, NOW) as (port, proc):
+                frame(port, post.path, post.form, abandon=True)
+                sleep(wait/500)
+                proc.kill()
+                proc.wait(timeout=3)
+            done = target.read_bytes() == post.raw
+            if not done:
+                compare_bytes(target.read_bytes(), start)
+            with resume(binary, assets, save, NOW) as port:
+                reply = request(port, post.path, post.form)
+                if done:
+                    error(reply, 409, "STALE_FORM")
+                else:
+                    scoped(reply, FIRST, post.form["rev"]+1)
+                compare_bytes(target.read_bytes(), post.raw)
+            counts["killed"] += 1
+    counts["simultaneous"] += 1
 
 
 def undisturbed(binary, assets, games, sword, counts):
@@ -713,6 +756,8 @@ def cookie(reply):
 class Browser:
     """A browser that keeps the number of the explained features."""
 
+    html = ""
+
     def __init__(self, port, save, name, seen=None):
         self.port, self.save, self.name, self.seen = port, save, name, seen
         self.rev = base_fields(sibling(save, name).read_bytes())[0]
@@ -727,7 +772,7 @@ class Browser:
         return reply
 
     def titles(self, path):
-        html = unescape(party.expect(self.send(path), 200).decode())
+        html = self.html = unescape(party.expect(self.send(path), 200).decode())
         page = scoped((200, html.encode()), self.name, self.rev)
         prefix = f"/c/{self.name}{HINT}{path}"
         forms = [int(fields[2]["value"]) for action, fields in page.forms if action == prefix]
@@ -789,6 +834,78 @@ def explained(binary, assets, town, field, counts):
                 check("no old news", (hazel.seen, hazel.titles("/")), (SEEN, {}))
 
 
+def loot(binary, assets, start, counts):
+    """Loot that waits for a choice hides every other explanation until it is gone."""
+    head, base = player(start)
+    pack = packed(initial(), next_id=2, sessions=[(1, NOW, [(34, 1), (34, 1)])]).split(b"PR5 ")[0]
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        sibling(save, FIRST).write_bytes(head + pack + base)
+        for later, titles in ((0, {2: "Loot Overflow"}), (600_000, {1: "Town Stash"})):
+            with resume(binary, assets, save, NOW+later) as port, untouched(save):
+                for path, (number, title) in MARKS.items():
+                    expected = titles if path == "/storage" else {number: title} if later else {}
+                    check("explanation of " + path, Browser(port, save, FIRST).titles(path), expected)
+                check("news", list(Browser(port, save, FIRST).titles("/")), [NEWS] if later else [])
+    counts["hints"] += 1
+
+
+def slowed(binary, assets, start, cases, counts):
+    """Every page names the skill whose rate the original would name."""
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        for i, case in enumerate(cases):
+            rows = {row["kind"].capitalize(): row for row in case["rows"]}
+            sibling(save, f"Slow_{i:02}").write_bytes(trained(start, f"Slow_{i:02}", rows))
+        with resume(binary, assets, save, NOW) as port, untouched(save):
+            for i, case in enumerate(cases):
+                who = Browser(port, save, f"Slow_{i:02}", SEEN)
+                title = {5: "XP Rate"} if case["skillName"] else {}
+                text = f"Your {case['skillName'].capitalize()} XP Rate dropped to {case['rate']}%."
+                for path in ("/", "/rest", "/skills", "/inventory"):
+                    check("slow skill", (who.titles(path), text in who.html), (title, bool(title)))
+                check("next to another explanation", who.titles("/map"), title | {11: "Zone Map"})
+                if title:
+                    party.expect(who.confirm("/rest", 5), 200)
+                    check("explained once", (who.titles("/rest"), who.titles("/map")), ({}, {11: "Zone Map"}))
+                    counts["slow"] += 1
+
+
+# What blocks an exploration, its refusal, what the guide says and what helps.
+BLOCKED = {
+    "Fallen": ({5: 0, 11: 100, 17: 0, 18: 2}, "IS_RECOVERING", "You were knocked out.",
+               [(RECOVER, {}), (TRAVEL, dict(destination=1))]),
+    "Away": ({17: 0, 18: 2}, "WRONG_ZONE", "Leave town first.", [(TRAVEL, dict(destination=1))]),
+    "Tired": ({1: 99}, "INSUFFICIENT_TURNS", "You need 100 turns for this.", []),
+}
+
+
+def blocked(binary, assets, six, counts):
+    """The ordinary refusals come first. The guided exploration waits until their reason is gone."""
+    head, base = player(six)
+    form = dict(tier=1, turns=2500)
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        for name, (fields, *_) in BLOCKED.items():
+            sibling(save, name).write_bytes(renamed(head + patch(base, fields), name))
+        free = advanced(head + patch(base, {1: 99}), SKIPPED)
+        sibling(save, "Free").write_bytes(renamed(free, "Free"))
+        for later in (0, 1000):
+            with resume(binary, assets, save, NOW+later) as port:
+                for name, (_, code, advice, helps) in BLOCKED.items():
+                    who = Player(port, save, name, counts)
+                    if not later:
+                        advised(who, advice)
+                        who.refuse(code, EXPLORE, **form)
+                        for path, fields in helps:
+                            who.do(path, **fields)
+                            check("still waiting", told(who.raw), (EXPLORING, 0))
+                    if bool(later) != bool(helps):
+                        who.do(EXPLORE, **form)
+                        check("guided at last", told(who.raw), (EXPLORING+1, 1))
+                        counts["blocked"] += 1
+                if later:
+                    # The bank now holds 100 turns. That is enough for the guide only.
+                    Player(port, save, "Free", counts).refuse("INSUFFICIENT_TURNS", EXPLORE, **form)
+
+
 def damaged(binary, assets, kept, counts):
     """A record that no play of this game leaves is refused, and the other characters still open."""
     six, seven, eight = kept[EXPLORING], kept[EXPLORING+1], kept[EXPLORING+2]
@@ -844,6 +961,8 @@ def fought_with(raw, **changes):
 
 WORK = ("Mining", "Woodcutting", "Foraging", "Refining", "Alchemy")
 COMBAT = ("Melee", "Ranged", "Magic")
+# The first of four base fields. Ranged and Magic have their own record.
+FIELDS = dict(Mining=30, Woodcutting=34, Foraging=38, Refining=55, Alchemy=59, Melee=63)
 ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ skill points?( · Maximum level reached)?</p>"
                  r'<p>(?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
 
@@ -859,25 +978,26 @@ def batches(rows, size):
         yield group + group[:1]*(size-len(group))
 
 
+def trained(raw, name, rows):
+    """The same save under another name and with these rows of the original as its skills."""
+    head, base = player(raw)
+    fields = {skill: (r["xp"], r["window"], NOW, r["level"]-1) for skill, r in rows.items()}
+    check("one practice record", head.count(practice()), 1)
+    styles = {key.lower(): fields.pop(key) for key in ("Ranged", "Magic") if key in fields}
+    values = {FIELDS[skill]+i: n for skill, row in fields.items() for i, n in enumerate(row)}
+    return renamed(head.replace(practice(), practice(**styles)) + patch(base, values), name)
+
+
 def rates(binary, assets, start, rows, counts):
     """Every level bound and every whole percent, five trades and three combat skills at a time."""
     work = list(batches([r for r in rows if r["kind"] == "mining"], len(WORK)))
     combat = list(batches([r for r in rows if r["kind"] == "melee"], len(COMBAT)))
-    head, base = player(start)
-    fields = lambda r: (r["xp"], r["window"], NOW, r["level"]-1)
     with fixture(ROOT_SAVE) as save, preserved(save):
         groups = {}
         for i in range(max(len(work), len(combat))):
-            five, three = work[i % len(work)], combat[i % len(combat)]
-            values = {}
-            for at, row in zip((30, 34, 38, 55, 59, 63), (*five, three[0])):
-                values.update(zip(range(at, at+4), fields(row)))
-            old = practice()
-            check("one practice record", head.count(old), 1)
             name = f"Skill_{i:03}"
-            raw = head.replace(old, practice(fields(three[1]), fields(three[2]))) + patch(base, values)
-            sibling(save, name).write_bytes(renamed(raw, name))
-            groups[name] = dict(zip((*WORK, *COMBAT), (*five, *three)))
+            groups[name] = dict(zip((*WORK, *COMBAT), (*work[i % len(work)], *combat[i % len(combat)])))
+            sibling(save, name).write_bytes(trained(start, name, groups[name]))
         with resume(binary, assets, save, NOW) as port, untouched(save):
             for name, expected in groups.items():
                 html = ok(request(port, f"/c/{name}/skills"))
@@ -969,6 +1089,7 @@ def run(binary, assets):
         replay(binary, assets, game.ready, game.steps[-1:], FIRST, counts)
     for game in others:
         replay(binary, assets, game.before, game.steps, FIRST, counts)
+    interrupted(binary, assets, pupil.ready, pupil.steps[-1], counts)
     setbacks(binary, assets, kept, counts)
     skips(binary, assets, kept, counts)
     finish(binary, assets, kept[DONE], texts, counts)
@@ -976,6 +1097,9 @@ def run(binary, assets):
     together(binary, assets, pupil, kept[DONE], texts, counts)
     field = advanced(kept[EXPLORING], SKIPPED)
     explained(binary, assets, advanced(kept[DONE], SKIPPED), field, counts)
+    loot(binary, assets, advanced(kept[DONE], SKIPPED), counts)
+    slowed(binary, assets, field, pages["slow"], counts)
+    blocked(binary, assets, kept[EXPLORING], counts)
     damaged(binary, assets, kept, counts)
     rates(binary, assets, field, pages["skills"], counts)
     passes(binary, assets, field, pages["passes"], counts)

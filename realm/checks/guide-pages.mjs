@@ -32,7 +32,7 @@ const href = name => JSON.stringify(pathToFileURL(resolve(game,files[name][0])).
 const {urls, close} = pinned(game,files,{'./gameConstants':'shared',
   '@pocketrealm/shared':stub(`export * from ${href('shared')}; export * from ${href('types')};
     export const SkillType = undefined, SkillXpResult = undefined;`)});
-const [talents,actions,xp,stamina,mana] = await Promise.all(['talents','actions','xp','stamina','mana']
+const [types,talents,actions,xp,stamina,mana] = await Promise.all(['types','talents','actions','xp','stamina','mana']
   .map(name => import(urls[name]))).finally(close);
 
 // The components need a browser, so take only the statements that calculate.
@@ -67,6 +67,13 @@ const preview = compileFunction('"use strict";'+stripTypeScriptTypes(text)+`retu
   labels:[sustainLabel(cycleCost.stamina,staminaPerCycle,staminaState.current,'Stamina'),
     sustainLabel(cycleCost.mana,manaPerCycle,manaState.current,'Mana')]};`,scope);
 
+const play = source(web+'app/game/page.tsx',
+  'cd32ca16fca04a0590cf8fe296328c44634e4ed05cf65a43a930ed2c3e8558fe');
+const begin = play.indexOf('let lowest = '), end = play.indexOf('return lowest;',begin);
+assert.ok(begin > 0 && end > begin);
+const lowest = compileFunction('"use strict";'+stripTypeScriptTypes(play.slice(begin,end))+'return lowest;',
+  ['skills','calculateEfficiency','SKILL_META']);
+
 // The native order of the actions: the free ones, then those of the talent trees.
 const ids = [...actions.ALWAYS_AVAILABLE_ACTION_IDS,
   ...talents.getAllTalentNodes().flatMap(node => node.unlocksAction ?? [])];
@@ -77,6 +84,10 @@ function skill(kind,total,window) {
   const level = xp.levelFromXp(total);
   return {kind,xp:total,window,level,next:level < 100 ? xp.xpForLevel(level+1) : null,
     rate:Math.round(xp.calculateEfficiency(window,kind)*100)};
+}
+// All trades share one limit, and so do the three combat skills.
+for (const kind of types.ALL_SKILLS) {
+  assert.equal(xp.getWindowCap(kind),xp.getWindowCap(types.COMBAT_SKILLS.includes(kind) ? 'melee' : 'mining'));
 }
 const skills = [];
 for (const kind of ['mining','melee']) {
@@ -93,6 +104,17 @@ for (const kind of ['mining','melee']) {
   }
   skills.push(skill(kind,cap+1,cap+1));
 }
+// The hint about the XP rate names one skill. Each number is the used share of its limit.
+const slow = [{},{melee:.01},{mining:.56},{woodcutting:.56,foraging:.56},{alchemy:.7,refining:.7,mining:.6},
+  {magic:.7,ranged:.7,mining:.7},{melee:.6,mining:.8},{melee:.8,mining:.6}].map(shares => {
+  const rows = Object.entries(shares).map(([kind,share]) => {
+    const cap = xp.getWindowCap(kind);
+    return skill(kind,cap,Math.round(cap*share));
+  });
+  const all = types.ALL_SKILLS.map(skillType => (
+    {skillType,dailyXpGained:rows.find(r => r.kind === skillType)?.window ?? 0}));
+  return {rows,...lowest(all,xp.calculateEfficiency,{})};
+});
 
 function pass(slots,pools,levels = [1,1,1]) {
   const [melee,ranged,magic] = levels;
@@ -109,4 +131,4 @@ for (let size = 1; size <= 15; size++) slots.push(Array.from({length:size},(_,i)
 const passes = slots.map((s,i) => pass(s,i%4 === 3 ? [i%104,i%54] : [100,50]));
 const lessons = Array.from({length:13},(_,step) => lesson(step));
 assert.ok(lessons.every(Array.isArray) && lesson(13) === null);
-console.log(JSON.stringify({revision,lessons,skills,passes}));
+console.log(JSON.stringify({revision,lessons,skills,slow,passes}));
