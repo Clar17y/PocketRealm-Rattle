@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{advance, ambush, node, roll, travel, travel_mob, unlocked};
+use super::{advance, ambush, ambush_under, node, roll, roll_under, travel, travel_mob, unlocked};
 
 #[test]
 fn progress_uses_departure_tier_and_inclusive_spend() {
@@ -105,4 +105,47 @@ fn two_and_three_resource_pools_with_inclusive_capacity() {
     assert_eq!(node(10, 4_150_723_358).unwrap(), (22, 40, 0));
     assert_eq!(node(10, 2_480_864_133).unwrap(), (22, 200, u32::MAX));
     assert_eq!(node(10, 1_800).unwrap(), (24, 127, 2_342_235_514));
+}
+
+#[test]
+fn forest_edge_rolls_as_in_its_own_kernel() {
+    for seed in 0..60 {
+        for (progress, exits) in [(0, 0), (7_499, 0), (12_000, 1), (18_000, 2), (22_500, 3), (30_000, 3)] {
+            let known = 3 | (exits << 2);
+            assert_eq!(roll(1, progress, known, seed % 2 == 0, 250, seed),
+                trail::roll(progress, exits, seed % 2 == 0, 250, seed));
+            for tier in 1..=trail::unlocked(progress) {
+                assert_eq!(ambush(1, progress, tier, seed), trail::ambush(progress, tier, seed));
+            }
+        }
+    }
+}
+
+// 6 raises damage, 10 brings half as many again, 11 fewer by 30 percent, and
+// 26 adds 75 percent to the spiders of every zone.
+#[test]
+fn events_change_how_often_and_which_enemies_come() {
+    let count = |marks: &[(u32, u32)]| {
+        let mut ambushes = 0;
+        let mut others = 0;
+        for seed in 0..40 {
+            for flags in roll_under(marks, 1, 0, 3, false, 2_500, seed * 7_919).unwrap().masks {
+                ambushes += flags & 1;
+                others += (flags >> 2) & 3;
+            }
+        }
+        (ambushes, others)
+    };
+    let (usual, others) = count(&[]);
+    assert_eq!(count(&[(6, 0)]), (usual, others));
+    assert!(count(&[(10, 0)]).0 > usual + usual / 3);
+    assert!(count(&[(11, 0)]).0 < usual - usual / 5);
+
+    let spiders = |marks: &[(u32, u32)]| (0..4_000).filter(|&seed| {
+        let (mob, ..) = ambush_under(marks, 1, 22_500, 4, seed * 104_729).unwrap();
+        roster::mob(mob).unwrap().family == 1
+    }).count();
+    let usual = spiders(&[]);
+    assert_eq!((spiders(&[(10, 0)]), spiders(&[(6, 0), (31, 0)]) < usual), (usual, true));
+    assert!(spiders(&[(26, 1)]) > usual);
 }

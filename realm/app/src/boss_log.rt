@@ -104,11 +104,12 @@ fn recipe_bit(code: u32) -> u64 { 1u64 << (code - 1) }
 
 pub fn validate(g: &Game) -> Outcome<()> {
     let log = &g.bosses;
-    if log.mark == 0 { return Ok(()); }
+    if log.mark == 0 && !g.trades.any() { return Ok(()); }
     if g.origin.is_none() || g.world.is_none() || (log.down && g.hero.recovery == 0) { return Err(BAD_SAVE); }
-    for (i, &key) in TROPHIES.iter().enumerate() {
-        let row = &g.production.stock[production::index(key).ok_or(BAD_SAVE)?];
-        if row.carried as u64 + row.stored as u64 > log.wins[i] as u64 * 4 { return Err(BAD_SAVE); }
+    let (_, fangs, essences) = vex::paid(&g.trades.bought);
+    for (i, paid) in [fangs, essences].into_iter().enumerate() {
+        let row = &g.production.stock[production::index(TROPHIES[i]).ok_or(BAD_SAVE)?];
+        if !vex::earned(row.carried as u64 + row.stored as u64 + paid, log.wins[i]) { return Err(BAD_SAVE); }
     }
     Ok(())
 }

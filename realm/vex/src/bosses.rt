@@ -1,0 +1,26 @@
+//! The moves of the two world bosses. What a player may see is in lib.rt.
+pub const ROUNDS: u32 = 4;
+
+/// One line of a boss's rotation. Telegraphed moves are announced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub name: &'static str,
+    pub area: bool,
+    pub telegraphed: bool,
+}
+
+/// The move of a round, counted from one, for Alpha Wolf (0) or Ancient Spirit (1).
+#[total]
+pub fn action(boss: u32, round: u32) -> Option<Action> {
+    let (name, area, telegraphed) = match (boss, round) {
+        (0, 1) | (0, 2) => ("Attack", false, false),
+        (0, 3) => ("Enrage", false, false),
+        (0, 4) => ("Attack", true, false),
+        (1, 1) => ("Magic Attack", false, false),
+        (1, 2) => ("Weaken", true, false),
+        (1, 3) => ("Arcane Storm", true, true),
+        (1, 4) => ("Heal", false, false),
+        _ => return None,
+    };
+    Some(Action { name, area, telegraphed })
+}

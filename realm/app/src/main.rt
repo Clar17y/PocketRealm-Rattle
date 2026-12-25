@@ -9,6 +9,7 @@ mod badge_events;
 mod badge_page;
 mod honors;
 mod attribute_awards;
+mod boss_guide;
 mod boss_log;
 mod boss_page;
 mod boss_store;
@@ -17,6 +18,9 @@ mod casino_log;
 mod casino_page;
 mod casino_store;
 mod deliveries;
+mod event_log;
+mod event_page;
+mod calendar;
 mod friend_page;
 mod party;
 mod post;
@@ -30,6 +34,9 @@ mod settings;
 mod sign_in;
 mod origin;
 mod study;
+mod trades;
+mod vex_page;
+mod terminal;
 mod production;
 mod production_page;
 mod forge_store;
@@ -101,7 +108,7 @@ struct Plan {
     page: String,
     // A repair of nothing is shown and not saved.
     unchanged: bool,
-    // The offer and tier of a journey on which a shared boss could appear.
+    // The offer and tier of a journey that could change what a party shares.
     scouted: Option<(u32, u32)>,
     // The casino round that this bet opens. A party shares it.
     opened: Option<Table>,
@@ -127,10 +134,8 @@ impl Server {
         let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
         let mut scouted = None;
         if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
-            if world::zone(game) >= 2 {
-                scouted = Some((*offer, *tier));
-                action = Action::Scout(*offer, *tier, mark);
-            }
+            scouted = Some((*offer, *tier));
+            action = world::scouting(game, *offer, *tier, mark);
         }
         if let Action::Bet(bet, None) = action {
             action = Action::Bet(bet, Some(casino_log::Seat { hall:hall.clone(), word:session::word()?, shared:mark.is_some() }));
@@ -158,7 +163,9 @@ impl Server {
             Action::QuestOpen | Action::QuestClaim(_) | Action::QuestReroll(_) | Action::QuestBonus(_) => "/quests",
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(_) => "/quest-shop",
+            Action::EventsStart => "/events",
             Action::Forge(..) => "/forge",
+            Action::Trade(..) => "/vex",
             _ => "/",
         };
         let (next, receipt) = game.change(version, action, time)?;
@@ -199,7 +206,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/casino" | "/settings")
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -216,7 +223,12 @@ impl Server {
         let game = paid.as_ref().map_or(saved, |(g, _)| g);
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        let html = if path == "/casino" { casino_page::render(game, &Hall::alone(game, seen), time, None)? } else { page::render(game, path, time, None)? };
+        let html = match path {
+            "/casino" => casino_page::render(game, &Hall::alone(game, seen), time, None)?,
+            // Nobody survives a round alone. A party passes its own record.
+            boss_guide::PATH => boss_guide::render(game, [0; 2]),
+            _ => page::render(game, path, time, None)?,
+        };
         Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
@@ -234,7 +246,9 @@ impl Server {
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
-            "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
+            "INVALID_EXCHANGE" | "TARGET_REQUIRED" | "ITEM_STASHED" | "INVALID_TARGET" |
+            "AUGMENT_ALREADY_APPLIED" | "ITEM_SOULBOUND" => 400,
+            "EVENTS_ALREADY_STARTED" | "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
             "ALREADY_TRACKING" | "NO_REWARD" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |
             "INCOMPLETE_DAILIES" | "NO_ALTERNATIVES" | "NO_REROLLS" => 400,

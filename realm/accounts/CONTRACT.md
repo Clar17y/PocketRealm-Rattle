@@ -6,9 +6,9 @@ Port the account pages and the player settings of the original to the private gr
 
 The original uses bcrypt with cost 10. The pinned Rattle library supplies secure random numbers, but no password hash and no SHA-2 that a program can call. This feature therefore adds one crate, `realm/digest`, with three published functions: SHA-256 (FIPS 180-4), HMAC-SHA-256 (RFC 2104) and PBKDF2-HMAC-SHA-256 (RFC 8018). Its formal rules reuse the SHA-256 round and schedule definitions that the pinned logic already contains. The crate must agree with the published test vectors and with Node's `crypto` for many lengths around every block limit before the game uses it.
 
-Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. A new password uses 1,000,000 rounds. In the finished application one sign-in then took 0.76 to 1.03 seconds of processor time on the development PC, measured while many other programs were running. The number is stored with each password, so a later change leaves older passwords valid. A stored number outside 1 to 20,000,000 refuses the file, so a changed file can't stall the game.
+Every password gets its own random 16-byte salt from the operating system. The account file holds the salt, the number of rounds and the 32-byte result, never the password itself. A new password uses 1,000,000 rounds. In the finished application one sign-in then took 0.76 to 1.03 seconds of processor time on the development PC, measured while many other programs were running. The number is stored with each password, so a later change leaves older passwords valid. A stored number outside 1 to 1,000,000 refuses the file, so a changed file can't make a sign-in slower than a new password does.
 
-PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below keep a guesser from using up that time.
+PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of the original game cannot be imported. Unlike bcrypt, which ignores everything after 72 bytes, PBKDF2 uses the whole password. The game answers one request at a time, so everybody waits while a password is checked. The limits below bound this time. In each window of 15 minutes, strangers can cause five calculations for each name of the group and ten for all other names together.
 
 ## What a member can do
 
@@ -20,7 +20,7 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 - **Get back in** after forgetting it. The page gives the same answer for every name. If the name has an account, a recovery code appears on the host's private terminal, and the host decides whether to pass it on.
 - **Change settings** that have an effect in this edition.
 
-**Without a terminal** the running game goes on. A new code that cannot be shown never becomes valid, and an older one stays as it was. The page answers as always, because any other answer would tell whether the name has an account. A start is stricter. A game that cannot show its address and its invitations does not open.
+**The running game never waits for its terminal.** If the output is closed, full or paused with Ctrl+S, the game goes on without the line. A new code that cannot be shown at once never becomes valid, not even when the terminal continues, and an older one stays as it was. The page answers as always, because any other answer would tell whether the name has an account. Notes about a waiting world boss are dropped in the same way. A start is stricter. A game that cannot show its address and its invitations does not open. Closing the window of the terminal ends the game, like any other program that runs in it. Everything saved is there after the next start.
 
 **Nobody has to be signed in** for what the clock does. Rounds of a world boss and payments of the casino happen on time after the last session has ended, and letters stay where they are.
 
@@ -51,19 +51,24 @@ The original stores `player` or `admin` with each account. Its source contains n
 
 **Password.** Count UTF-16 units, as the original does. Fewer than 10 is too short and more than 100 is too long. Otherwise refuse a password that matches one of the original's 838 common passwords after lower-casing. Check in that order and use the messages of the original password check.
 
-**Attempts.** Count all attempts, including successful ones. A window starts with its first attempt and later attempts never extend it.
+**Attempts.** Count all attempts, including successful ones, for each name. A window starts with its first attempt and later attempts never extend it.
 
 | Attempt | Allowed | Window |
 |---|---|---|
-| Sign in or confirm the current password | 10 | 15 minutes |
-| Use an invitation or recovery code | 5 | 15 minutes |
+| Sign in | 10 | 15 minutes |
 | Ask for a recovery code | 3 | 1 hour |
 
-**Lock.** Five wrong passwords lock the account until 15 minutes after the first of them. A correct password clears the count before that. Recovery does not lift a lock.
+Invitations and recovery codes have no such limit. Each is a random number of 256 bits, which nobody can guess, and a limit would let strangers keep the right code out. A wrong code costs a short comparison. The slow calculation follows only after the right code and an acceptable password.
 
-**Recovery code.** It is valid for one hour, including the last millisecond, and only once. A new code replaces the previous one. A refused password does not use it up. Success stores the new password and ends every session of the account.
+**Lock.** Five wrong passwords lock signing in with a name until 15 minutes after the first of them. That goes for every name of the group, also without an account. A correct password clears the count before that. Wrong current passwords in an open session have their own count and their own lock with the same numbers. They close only the change of the password.
+
+**New password.** It works at once, whether it comes with an invitation, with a recovery code or in an open session. It ends every session of the account and an unused recovery code, and it clears the attempts and both locks of that name. Only the limit on asking for a code goes on.
+
+**Recovery code.** It is valid for one hour, including the last millisecond, and only once. A new code replaces the previous one. A refused password does not use it up.
 
 **Session.** It ends 24 hours after its last use or 30 days after sign-in, whichever comes first. Every sign-in gets a new random cookie and form token. An account can have eight sessions. One more ends the session that has been unused for the longest time. Friends shows a member as online if one of their browsers asked for a page in the last five minutes. The original looks for an open connection instead.
+
+**Clock.** All these times stand still while the computer sleeps. A session, a lock or a code can therefore last longer than the clock on the wall says.
 
 **Settings.** The original accepts these values. A character without changes uses the defaults and keeps its save file as it is.
 
@@ -87,11 +92,12 @@ The original also lets a player make the current town their home. Here every arr
 
 ## Adaptations
 
-- Every visitor reaches the game through the same local address, so attempts are counted for each member name instead of each address. Names outside the group share one set of windows. Anyone who can open the page and knows a name can keep that member from signing in, as in the original with an email address. Open sessions keep working.
+- Every visitor reaches the game through the same local address, so attempts are counted for each member name instead of each address. Names outside the group share one set of windows. Anyone who can open the page and knows a name can keep that member from signing in, as in the original with an email address. Open sessions keep working, and the right invitation or recovery code always gets through. The original also allows only five registrations in 15 minutes from each network address.
 - A locked account refuses before looking at the password. The original looks first and says "locked" only for the right password, which tells a guesser that the guess was right.
 - The answers are the same for every name, but the limits are not. A lock, or the shared windows of unknown names, can show that a name belongs to the group. The original keeps that from strangers.
 - After a sign-in the game answers with a redirect, so a reload never sends the password again. The printed address redirects too. It leads to a path that changes with every start and that anybody who can open the game can see. Only the random cookie identifies a member.
-- A wrong current password counts towards the lock. The original does not limit it.
+- Five wrong current passwords close the change of the password until 15 minutes after the first of them. The original does not limit them.
+- A new password lifts a lock and ends an unused recovery code. In the original both stay. The right new password is then refused until the lock ends, and an old reset link can still replace it, even after the address has changed.
 - Sessions, recovery codes and attempt counts live only in memory. A restart keeps the accounts and signs everyone out. The original keeps sessions for 30 days after their last renewal and defines the 24-hour limit without using it.
 - One cookie replaces the original's pair of access and refresh tokens. An ended session stops at once instead of within 15 minutes.
 - Secrets are compared without an early exit. The proof covers the answer and not the time a processor needs.
@@ -103,6 +109,7 @@ Nothing here sends email, so registration has no address, verification or reward
 - The address must match the pattern of zod 3.25.76 and be unique. Signing in uses the address exactly as stored.
 - A verification link is valid for 24 hours, and a new one replaces the old. The first verification grants 3 days of Champion on top of any remaining time. A signed-in player can ask for the message again 3 times an hour.
 - Changing the address needs the password, marks the new address as unverified and sends a new link.
+- Each network address can register five times in 15 minutes.
 - A reset link is valid for one hour and goes only to a verified address, at most 3 times an hour for each address and 5 times an hour for each network address. The page never says whether an address is known.
 
 ## Not included
@@ -112,3 +119,16 @@ No public registration, email, social sign-in, second factor, administrator page
 ## Evidence
 
 Prove the SHA-256 steps, and prove the password order, attempt windows, lock, recovery code, session limits, setting ranges, confirmations and quick rest for all inputs. Check the hash functions against the FIPS and RFC vectors and against Node. Compare them with the pinned original on both sides of each limit, on every common password in several spellings and on whole sequences of attempts. Add faults that break one rule each. In the running game, show registration, several sessions, ending them, a changed password, recovery, a restart, damaged and foreign account files, interrupted writes, stale and repeated forms, and requests for another member's account. Search every page, error, log and save for the secrets used. Keep proved decisions, comparisons and observed behaviour apart in the report.
+
+## Corrections of 25 December 2026
+
+A security review and a play test of the finished feature showed that some of these rules were wrong. The text above is the corrected one. These statements stood here before:
+
+- *Use an invitation or recovery code five times in 15 minutes.* The game refused before it looked at the code. After five wrong codes from anybody who knew the name, the right one was refused too.
+- *A wrong current password counts towards the lock.* It shared the count of the sign-in page. By guessing there, a stranger could also keep a signed-in member from changing the password.
+- *Five wrong passwords lock the account.* A name without an account never locked, although each guess cost the same calculation.
+- *Recovery does not lift a lock.* The page asked for the new password and then refused it. This is what the original does.
+- Nothing said that an unused recovery code survives a change of the password. It did, and it could replace the new password.
+- *Without a terminal the running game goes on.* That held only for a closed output. A terminal paused with Ctrl+S stopped the game for everybody. Closing the window has always ended it.
+- *A stored number of up to 20,000,000 rounds can't stall the game.* By the measurement above, one sign-in would then have taken 15 to 21 seconds.
+- The limits of a session were given without saying that their clock stops while the computer sleeps.

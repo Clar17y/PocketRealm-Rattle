@@ -13,7 +13,7 @@ fn label(choice: &Choice) -> String {
     format!("{} {} · Copy #{}", grade(piece.rarity), escape_html(name), choice.key)
 }
 
-fn item(out: &mut String, choice: &Choice) -> Outcome<()> {
+fn item(out: &mut String, g: &Game, choice: &Choice) -> Outcome<()> {
     let piece = choice.piece;
     let p = wardrobe::piece(piece.kind).ok_or("INVALID_STATE")?;
     let slot = wardrobe::slot(piece.kind);
@@ -25,7 +25,7 @@ fn item(out: &mut String, choice: &Choice) -> Outcome<()> {
 <div><small>{} · {}</small><h3>{}</h3></div></div>
 <p>{}</p>"#, escape_html(p.icon), if slot == 1 { "Weapon" } else { "Armor" },
         page::slot_name(slot), label(choice), place);
-    page::gear_details(out, piece, p);
+    page::gear_details(out, g, piece, p);
     Ok(())
 }
 
@@ -33,7 +33,7 @@ fn selected(out: &mut String, g: &Game, target: &Choice, inputs: &smithy::Inputs
     let kind = target.piece.kind;
     out.push_str(r##"<div class="row tools"><h2>Selected item</h2><a href="#targets">Change item ↓</a></div>
 <article class="piece selected">"##);
-    item(out, target)?;
+    item(out, g, target)?;
     let stock = page::catalog_stock(g);
     let held = stock.get(kind as usize).ok_or("INVALID_STATE")?;
     let _ = write!(out, r#"<p><a href="/catalog#template-{}">Gear details</a> · "#, kind);
@@ -113,6 +113,9 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
     if !reroll && inputs.buff != 0 {
         warning.push_str(" Forge Luck doubles the chance up to 100% and uses one charge on every attempt.");
     }
+    if reroll && g.trades.stoned(target.key) {
+        warning.push_str(" The boss stone’s bonuses are lost too, and Vex sets no second stone.");
+    }
     let _ = write!(out, r#"<p class="wear-alert">{}</p>"#, warning);
     if reroll {
         let _ = write!(out, "<p>Sacrifice another copy of {} at the same rarity.</p>",
@@ -131,7 +134,7 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
         if !found { out.push_str(r#"<div class="pieces">"#); }
         found = true;
         out.push_str(r#"<article class="piece">"#);
-        item(out, other)?;
+        item(out, g, other)?;
         if enabled && cost <= v.turns { confirm(out, g, target, other, reroll, terms, &warning); }
         out.push_str("</article>");
     }
@@ -184,7 +187,7 @@ pub fn render(out: &mut String, g: &Game, v: &View, path: &str, _time: u64) -> O
         out.push_str(r#"<p>Up to two identical pristine copies are shown per group. Each choice represents one item.</p><div class="pieces">"#);
         for choice in &choices {
             out.push_str(r#"<article class="piece">"#);
-            item(out, choice)?;
+            item(out, g, choice)?;
             if choice.piece.worn {
                 let _ = write!(out, r#"<p><a href="/equipment#gear-{}">Remove in Equipment</a> to use this item.</p>"#, choice.piece.id);
             } else if Some(choice.key) == key {

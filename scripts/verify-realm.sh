@@ -22,7 +22,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test \
     //realm/shares:shares_test //realm/tactics:tactics_test //realm/artisan:artisan_test //realm/smith:smith_test //realm/forge:forge_test //realm/quests:quests_test //realm/tokens:tokens_test //realm/friends:friends_test //realm/badges:badges_test //realm/rewards:rewards_test //realm/gifts:gifts_test //realm/mail:mail_test //realm/standings:standings_test //realm/casino:casino_test \
     //damage:damage_test //realm/encounters:encounters_test //realm/bossfight:bossfight_test //realm/bossloot:bossloot_test \
-    //realm/digest:digest_test //realm/accounts:accounts_test
+    //realm/digest:digest_test //realm/accounts:accounts_test //realm/vex:vex_test //realm/worldevents:worldevents_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -33,8 +33,8 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe \
     //realm/shares/probe:probe //realm/tactics/probe:probe //realm/artisan/probe:probe //realm/smith/probe:probe //realm/forge/probe:probe //realm/quests/probe:probe //realm/tokens/probe:probe //realm/friends/probe:probe //realm/badges/probe:probe //realm/rewards/probe:probe //realm/gifts/probe:probe //realm/mail/probe:probe //realm/standings/probe:probe //realm/casino/probe:probe \
     //realm/encounters/probe:probe //realm/bossfight/probe:probe //realm/bossloot/probe:probe \
-    //realm/digest/probe:probe //realm/accounts/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,casino,encounters,bossfight,bossloot,digest,accounts}/probe/probe; do
+    //realm/digest/probe:probe //realm/accounts/probe:probe //realm/vex/probe:probe //realm/worldevents/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,casino,encounters,bossfight,bossloot,digest,accounts,vex,worldevents}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
@@ -129,16 +129,15 @@ check_probe forge forge_replay
 check_campaign forge forge_restart
 node realm/checks/quest_data.mjs
 check_probe quests quest_replay quest_calendar
-check_campaign quests quest_restart
+check_campaign quests
 node realm/checks/token_data.mjs
 check_probe tokens token_replay
-check_campaign tokens token_restart
+check_campaign tokens
 check_probe friends friend_replay
 check_campaign friends friend_restart
 node realm/checks/badge_data.mjs
 check_probe badges badge_replay
 check_campaign badges badge_restart
-check_probe rewards reward_replay
 check_campaign rewards reward_restart
 check_probe gifts gift_replay
 check_campaign gifts gift_restart
@@ -147,13 +146,26 @@ check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
 check_campaign standings rank_restart
 check_probe casino casino_replay
-check_campaign casino casino_restart
+# The casino added two kinds of quests to the daily pool, so later boards differ from
+# the ones that the quests and the token shop were released with.
+check_campaign casino casino_restart quest_restart token_restart
 check_probe encounters encounter_replay
-for area in bossfight bossloot; do
-    compare_probe encounters "$area" "${area}_replay"
-done
-check_probe digest digest_replay
+compare_probe encounters bossloot bossloot_replay
+check_campaign encounters boss_restart boss_stress
+compare_probe accounts digest digest_replay
 check_probe accounts account_replay
-check_campaign accounts arrival_compare account_restart
+check_campaign accounts account_restart
+check_probe vex vex_replay vex_outfit
+compare_probe vex forge vex_forge
+# These two cover the health that Vex's goods add since their first release.
+compare_probe vex rewards reward_replay
+compare_probe vex bossfight bossfight_replay
+check_campaign vex vex_restart
+node realm/checks/event_data.mjs
+check_probe worldevents event_replay event_effects
+for report in arrival_compare event_restart; do
+    python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
+    cmp "realm/worldevents/results/$report.json" "$out/$report.json"
+done
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'

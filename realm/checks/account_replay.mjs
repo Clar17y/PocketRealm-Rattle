@@ -14,6 +14,8 @@ const encode = lines => Buffer.from(lines.join('\n')+'\n');
 const hex = text => Buffer.from(text).toString('hex');
 const [OPENED,REFUSED,COUNTED,LOCKED] = [0,1,2,3];
 const minute = 60000;
+// Base health and at most 137 from equipment with the goods of Vex. With 160 points in Vitality that is 1,037.
+const health = vitality => 100+5*vitality+137;
 
 // A small fixed generator, so that both streams can be frozen.
 function draws(seed) {
@@ -54,6 +56,8 @@ export async function corpus(options) {
     }
     marks.short = inputs.findIndex(r => r === 'PASSWORD\t'+hex('a'.repeat(8)+'x'));
 
+    // The game has no limit on codes. The original limits registrations by address.
+    assert.deepEqual([f.registrations.windowMs,f.registrations.max],[15*minute,5]);
     // The original supplies the options of its limiter. This is the plain
     // fixed window that they describe: it starts with its first request.
     const next = draws(36);
@@ -169,7 +173,7 @@ export async function corpus(options) {
       for (let item = 1; item < 6; item++) add('rarities',['ASKS',threshold,item],f.asks(threshold,item));
     }
     // The expression of the combat screen with the pinned threshold.
-    for (let max = 1; max <= 1028; max++) {
+    for (let max = 1; max <= health(160); max++) {
       for (const hp of new Set([0,Math.floor(max/4)-1,Math.floor(max/4),Math.ceil(max/4),Math.ceil(max/4)+1,max])) {
         if (hp >= 0 && hp <= max) add('health',['HURT',hp,max],hp/max < f.threshold);
       }
@@ -182,14 +186,14 @@ export async function corpus(options) {
     }
     for (const percent of [25,50,75,100]) {
       for (let vitality = 0; vitality <= 160; vitality++) {
-        for (let missing = 1+vitality % 7; missing <= 100+5*vitality; missing += 7) {
+        for (let missing = health(vitality); missing > 0; missing -= 7) {
           await rest(percent,[vitality,missing],[1,0],[1,0],95042);
         }
       }
       for (let i = 0; i < 4000; i++) {
         const [a,b,c] = [160,99,99].map(most => Math.floor(next()*(most+1)));
         const some = most => next() < 0.3 ? 0 : 1+Math.floor(next()*most);
-        await rest(percent,[a,some(100+5*a)],[b+1,some(400)],[c+1,some(400)],[1,9,10,11,95042][i % 5]);
+        await rest(percent,[a,some(health(a))],[b+1,some(400)],[c+1,some(400)],[1,9,10,11,95042][i % 5]);
       }
     }
 
@@ -267,8 +271,8 @@ async function replay() {
   const negativeControls = controls(inputs,outputs,marks);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
   // Freeze both streams before invoking the independent probe.
-  assert.equal(hashes.input_sha256,'a9a7a0104fa88a8b6ab04c734029fee662ed9ee8b1d04af7ef4ce3432a056bad');
-  assert.equal(hashes.output_sha256,'8b4473006d3abc07e026be6d2f5ebaa73172c350705e3d6acd9dca832e903a40');
+  assert.equal(hashes.input_sha256,'140fb5e61a73095cbef81b780606e7f51ad212ece7ea83d0ab6b62e46bf3f913');
+  assert.equal(hashes.output_sha256,'e4b87a58629a833abbb69c172da43cd4c562cb6628d8467c1723ba7603488275');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{
       env:{},input:requests,timeout:90000,maxBuffer:expected.length+65536,
