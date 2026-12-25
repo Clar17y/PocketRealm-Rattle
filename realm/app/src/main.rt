@@ -7,6 +7,7 @@ mod badge_events;
 mod badge_page;
 mod honors;
 mod attribute_awards;
+mod boss_guide;
 mod boss_log;
 mod boss_page;
 mod boss_store;
@@ -23,6 +24,8 @@ mod reader;
 mod session;
 mod origin;
 mod study;
+mod trades;
+mod vex_page;
 mod production;
 mod production_page;
 mod forge_store;
@@ -142,6 +145,7 @@ impl Server {
             Action::Track | Action::Title(_) | Action::Reward(_) => "/achievements",
             Action::BuyScroll(_) => "/quest-shop",
             Action::Forge(..) => "/forge",
+            Action::Trade(..) => "/vex",
             _ => "/",
         };
         let (next, receipt) = game.change(version, action, time)?;
@@ -177,7 +181,7 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -190,7 +194,10 @@ impl Server {
     fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        // Nobody survives a round alone. A party passes its own record.
+        let html = if path == boss_guide::PATH { boss_guide::render(game, [0; 2]) }
+            else { page::render(game, path, time, None)? };
+        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
     fn status(code: &str) -> u16 {
@@ -207,6 +214,8 @@ impl Server {
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
+            "INVALID_EXCHANGE" | "TARGET_REQUIRED" | "ITEM_STASHED" | "INVALID_TARGET" |
+            "AUGMENT_ALREADY_APPLIED" | "ITEM_SOULBOUND" => 400,
             "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |
             "ALREADY_TRACKING" | "NO_REWARD" => 400,
             "QUEST_ALREADY_OPEN" | "QUEST_NOT_STARTED" | "QUEST_NOT_ACTIVE" | "QUEST_NOT_CLAIMABLE" |

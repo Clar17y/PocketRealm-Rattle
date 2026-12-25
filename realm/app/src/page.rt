@@ -311,7 +311,9 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
 <a class="wide" href="/inventory"><img alt="" src="/inventory.webp"><div><h2>Market &amp; storage</h2><p>Sell goods or move supplies to your stash.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
-<p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
+<p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a>"#, label, hint);
+    crate::vex_page::camp(out);
+    out.push_str("</div></section>");
 }
 
 fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity) -> Outcome<()> {
@@ -328,9 +330,11 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
 <a href="/hunt"><img alt="" src="/{}.webp">
 <div><h2>Hunt</h2><p>Choose a creature to fight for 50 turns. Earn {} XP and bring home loot.</p></div><strong>›</strong></a>
 <a class="wide" href="/sites"><img alt="" src="/sword.webp">
-<div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a></div>"#,
+<div><h2>Discovered sites</h2><p>Fight one room at a time. Clear a site to open its chest.</p></div><strong>›</strong></a>"#,
         percent(zone, progress), land::unlocked(zone, progress), first.icon,
         if g.templates.current().is_empty() { current_attack(g, false).skill } else { "combat" });
+    crate::vex_page::camp(out);
+    out.push_str("</div>");
     paths(out, g, v, space.blocked != 0, false);
     let _ = write!(out, r#"<div class="panel ledger" id="gather"><small>Gathering · {} turns available</small>
 <p>Each action costs 30 turns. Set a spending limit. Gathering stops when the node runs out. Resources decay over time.</p>"#, amount(v.turns));
@@ -819,7 +823,21 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
     gear_form(out, g.version, "/play/equip", "item", key, &label);
 }
 
-pub fn gear_details(out: &mut String, piece: Item, p: relics::Piece) {
+// A stone adds to the rolls, and a broken piece loses both.
+fn stone_stats(out: &mut String, g: &Game, piece: Item) {
+    if !g.trades.stoned(piece.id) { return; }
+    let s = vex::stone(piece.kind);
+    let name = (0..vex::COUNT).filter(|&id| id > 3 && vex::fits(id, piece.kind))
+        .find_map(vex::offer).map_or("", |o| o.name);
+    let _ = write!(out, r#"<span class="rolls">{}"#, name);
+    for (value, label) in [(s.attack, "attack"), (s.magic_power, "magic power"), (s.accuracy, "accuracy"),
+        (s.armour, "armor"), (s.magic_defence, "magic defense"), (s.health, "health")] {
+        if value > 0 { let _ = write!(out, " · +{} {}", value, label); }
+    }
+    out.push_str("</span>");
+}
+
+pub fn gear_details(out: &mut String, g: &Game, piece: Item, p: relics::Piece) {
     let _ = write!(out, "<p>Requires {} {}<br>", requirement(piece.kind), p.required);
     if piece.maximum == 0 { out.push_str("No durability</p>"); }
     else {
@@ -830,6 +848,7 @@ pub fn gear_details(out: &mut String, piece: Item, p: relics::Piece) {
     }
     if piece.maximum > 0 { template_stats(out, p, piece.current == 0); }
     roll_stats(out, piece);
+    stone_stats(out, g, piece);
 }
 
 fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
@@ -848,7 +867,7 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
     if piece.copies > 1 {
         let _ = write!(out, "<p>{} pristine copies · Actions apply to #{} only.</p>", amount(piece.copies as u64), piece.id);
     }
-    gear_details(out, piece, p);
+    gear_details(out, g, piece, p);
     if g.version != u32::MAX {
         if g.hero.recovery != 0 {
             out.push_str(r#"<p><a href="/rest">Recover at camp</a> to change equipment.</p>"#);
@@ -859,7 +878,8 @@ fn gear_card(out: &mut String, g: &Game, v: &View, piece: Item, previous: u32) {
             equip_option(out, g, p, piece.id, previous);
         }
         repair_option(out, g, v, piece);
-        if !stored { sale_option(out, g, piece.id, price, piece.worn); }
+        if vex::soulbound(piece.kind) { out.push_str("<p>Soulbound · Cannot be sold.</p>"); }
+        else if !stored { sale_option(out, g, piece.id, price, piece.worn); }
     }
     out.push_str("</article>");
 }
@@ -1078,7 +1098,7 @@ fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, r
     let book = match &g.badges { Some(r) => &r.book, None => &badges::EMPTY };
     let claimed = prize.is_some() && book.claimed[award as usize];
     let status = if held.count > 0 { "owned" } else if grant || claimed { "grant" }
-        else if available || styles::starter(kind) || recipe.is_some() || prize.is_some() { "find" } else { "unavailable" };
+        else if available || styles::starter(kind) || recipe.is_some() || prize.is_some() || vex::soulbound(kind) { "find" } else { "unavailable" };
     let _ = write!(out, r#"<article id="template-{}" class="{}"><img loading="lazy" alt="" src="/{}.webp">
 <div><small>Tier {} · No. {}</small><h3>{}</h3><p>"#,
         kind, status, escape_html(p.icon), p.tier, kind, escape_html(p.name));
@@ -1088,6 +1108,8 @@ fn catalog_entry(out: &mut String, g: &Game, p: relics::Piece, held: Holdings, r
         out.push_str("Unowned · Can drop");
     } else if styles::starter(kind) {
         out.push_str(r#"Unowned · <a href="/weapons">Starter weapon</a>"#);
+    } else if vex::soulbound(kind) {
+        out.push_str(r#"Unowned · <a href="/vex">Trade with Vex</a>"#);
     } else if grant || claimed {
         out.push_str("No longer owned");
     } else if recipe.is_some() || prize.is_some() {
@@ -1951,8 +1973,8 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     let zone = world::zone(g);
     out.push_str("<section>");
     scene(out, zone, &format!("{} · 50 turns per fight", here(g)), "Hunt", true);
-    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="/encounter">Last encounter ›</a></div>"#,
-        here(g));
+    let _ = write!(out, r#"<div class="row tools"><a href="/">‹ {}</a><a href="/equipment">Equipment</a><a href="/templates">Preview templates</a><a href="{}">World Bosses</a><a href="/encounter">Last encounter ›</a></div>"#,
+        here(g), crate::boss_guide::PATH);
     out.push_str(r#"<div class="rotations hunt-plan"><div class="panel rotation-active">"#);
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
@@ -1998,6 +2020,9 @@ Defeat costs gold and can send you back to {}.</p>"#,
 <button aria-label="Fight {} for 50 turns">Fight<span>50 turns</span></button></form>"#, g.version, mob, name);
         }
         sightings(out, g, mob);
+        if crate::boss_log::index(mob).is_some() {
+            let _ = write!(out, r#"<p><a href="{}">Boss rotation ›</a></p>"#, crate::boss_guide::PATH);
+        }
         out.push_str("</article>");
     }
     out.push_str("</div></section>");
@@ -3017,6 +3042,7 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
         Receipt::Forged(row) => forge_page::receipt(row, v),
+        Receipt::Traded(trade) => crate::vex_page::receipt(trade),
         Receipt::Template(_, true) => "Template deleted".to_string(),
         Receipt::Template(id, false) => {
             let Some(item) = g.templates.get(id) else { return };
@@ -3144,6 +3170,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let title = match path {
         _ if badge_page::path(path) => "Achievements",
         _ if smithy::path(path) => "Forge",
+        _ if crate::vex_page::path(path) => "Vex",
         _ if recipe_path(path) => "Workshop recipes",
         _ if template_path(path) => "Combat templates",
         _ if tree.is_some() => "Talents",
@@ -3165,7 +3192,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/character" => "/skills",
         "/travel-log" => "/map",
         "/equipment" | "/weapons" | "/catalog" | "/storage" => "/inventory", "/room-log" => "/sites", "/encounter" => "/hunt",
-        "/explore" | "/journey" => "/", _ => path,
+        "/explore" | "/journey" => "/",
+        _ if crate::vex_page::path(path) => "/", _ => path,
     };
     let mut out = start(title, tab);
     player_bar(&mut out, g, path);
@@ -3209,6 +3237,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/storage" => storage(&mut out, g, &v, time, used, &space, pending),
         "/workshop" => workshop_page(&mut out, g, &v, &shop, time, &space),
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
+        _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
         "/skills" => skills(&mut out, g),
         _ if badge_page::path(path) => badge_page::render(&mut out, g, &v, path)?,
@@ -3260,7 +3289,7 @@ pub fn error(code: &str) -> String {
         "INVALID_LETTER" => r#"Write a subject of up to 100 characters and a message of up to 1,000. <a href="/mail/compose">Return to Compose</a>."#,
         "SELF_MAIL" => r#"You cannot send mail to yourself. <a href="/mail/compose">Choose a friend</a>."#,
         "NOT_FRIENDS" => r#"You can only send mail to a current friend. <a href="/friends">Check your friends</a>."#,
-        "INSUFFICIENT_GOLD" => r#"You need 25 gold to send a letter. <a href="/mail">Return to Mail</a>."#,
+        "INSUFFICIENT_GOLD" => r#"You don’t have enough gold. A letter in <a href="/mail">Mail</a> costs 25, and <a href="/vex">Vex</a> lists his prices."#,
         "INSUFFICIENT_TOKENS" => r#"You need more quest tokens. <a href="/quests">Claim rewards</a> before returning to the <a href="/quest-shop">token shop</a>."#,
         "WEEKLY_LIMIT_REACHED" => r#"You reached this scroll’s weekly limit. The <a href="/quest-shop">token shop</a> resets purchase counts Monday at 00:00 UTC."#,
         "LIFETIME_LIMIT_REACHED" => r#"This character has bought the maximum number of these scrolls. <a href="/quest-shop">View other scrolls</a>."#,
@@ -3316,7 +3345,13 @@ pub fn error(code: &str) -> String {
         "FORGE_INVALID_SACRIFICE" => r#"Choose a different unequipped item of the same rarity at the <a href="/forge">Forge</a>. Match weapon or armor for upgrades and the exact template for rerolls."#,
         "FORGE_LEVEL_TOO_LOW" => r#"Use the forge in <a href="/map">Thornwall</a> for recipes above level 20."#,
         "RECIPE_NOT_UNLOCKED" => r#"This advanced recipe has not been learned. <a href="/recipes">Browse recipes</a>."#,
-        "INSUFFICIENT_ITEMS" => "Gather more materials or choose a smaller batch.",
+        "INSUFFICIENT_ITEMS" => r#"Gather more materials or choose a smaller batch. World bosses leave the trophies that <a href="/vex">Vex</a> takes."#,
+        "INVALID_EXCHANGE" => r#"Choose one of the trades <a href="/vex">Vex</a> offers."#,
+        "TARGET_REQUIRED" => r#"Choose an item for this trade at <a href="/vex">Vex</a>."#,
+        "ITEM_STASHED" => r#"<a href="/storage#stash">Withdraw this item</a> before Vex can work on it."#,
+        "INVALID_TARGET" => r#"This trade does not work on that item. <a href="/vex">Choose another one</a>."#,
+        "AUGMENT_ALREADY_APPLIED" => r#"Vex tempers an item once and sets one boss stone in it. <a href="/vex">Choose another item</a>."#,
+        "ITEM_SOULBOUND" => "Soulbound items cannot be sold.",
         "INVALID_ITEM_TYPE" => "Only health potions can be used from your pack. The Forge accepts weapons and armor.",
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
         "FULL_HP" => "Your health is already full.",

@@ -28,9 +28,9 @@ ROOT = "/leaderboard"
 SKILLS = ("melee ranged magic mining foraging woodcutting refining tanning weaving "
           "weaponsmithing armorsmithing leatherworking tailoring alchemy").split()
 SLUGS = ["character_level", "character_xp", "total_skill_level",
-         *("skill_" + s for s in SKILLS), "total_kills"]
+         *("skill_" + s for s in SKILLS), "total_kills", "boss_damage"]
 LABELS = ["Character Level", "Total XP", "Total Skill Level",
-          *(s.capitalize() for s in SKILLS), "Total Kills"]
+          *(s.capitalize() for s in SKILLS), "Total Kills", "Boss Damage"]
 LEVEL, XP, SUM, KILLS = 0, 1, 2, 17
 A, B, C = 1, 2, 3
 LARGE = tuple(f"Ember_{i:02}" for i in range(26, 0, -1))

@@ -6,9 +6,10 @@ use crate::state::Outcome;
 use standings::{Board, Score};
 use std::fmt::Write;
 
-// Indices match the campaign projection and standings::score.
+// The first 18 indices match the campaign projection and standings::score.
 const KILLS: usize = 17;
-const METRICS: [(&str, &str); 18] = [
+const DAMAGE: usize = 18;
+const METRICS: [(&str, &str); 19] = [
     ("character_level", "Character Level"), ("character_xp", "Total XP"),
     ("total_skill_level", "Total Skill Level"),
     ("skill_melee", "Melee"), ("skill_ranged", "Ranged"), ("skill_magic", "Magic"),
@@ -16,7 +17,7 @@ const METRICS: [(&str, &str); 18] = [
     ("skill_refining", "Refining"), ("skill_tanning", "Tanning"), ("skill_weaving", "Weaving"),
     ("skill_weaponsmithing", "Weaponsmithing"), ("skill_armorsmithing", "Armorsmithing"),
     ("skill_leatherworking", "Leatherworking"), ("skill_tailoring", "Tailoring"),
-    ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"),
+    ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"), ("boss_damage", "Boss Damage"),
 ];
 
 fn route(path: &str) -> Outcome<(usize, &str, &str)> {
@@ -30,14 +31,15 @@ fn route(path: &str) -> Outcome<(usize, &str, &str)> {
     Ok((metric, scope, window))
 }
 
-fn board(group: &Circle, actor: u32, all: &[Summary], metric: usize, friends_only: bool, around: bool) -> Outcome<Board> {
-    if all.len() != group.members.len() || !(2..=64).contains(&all.len()) { return Err("INVALID_STATE"); }
+fn board(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], metric: usize, friends_only: bool, around: bool) -> Outcome<Board> {
+    if all.len() != group.members.len() || damage.len() != all.len() || !(2..=64).contains(&all.len()) { return Err("INVALID_STATE"); }
     let mut scores = Vec::with_capacity(all.len());
     for (i, player) in all.iter().enumerate() {
-        scores.push(Score {
-            id: i as u32 + 1, score: player.scores[metric],
-            friend: false, blocked: false, recorded: metric != KILLS || player.recorded,
-        });
+        let (score, recorded) = match metric {
+            DAMAGE => (damage[i], player.fought),
+            _ => (player.scores[metric], metric != KILLS || player.recorded),
+        };
+        scores.push(Score { id: i as u32 + 1, score, friend: false, blocked: false, recorded });
     }
     // Either endpoint of a block is excluded, including when both have blocked.
     for edge in &group.rows {
@@ -63,7 +65,7 @@ fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
     let (slug, label) = METRICS[metric];
     let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
 <nav aria-label="Ranking category">"#, label);
-    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, KILLS + 1)] {
+    for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, METRICS.len())] {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];
@@ -96,15 +98,20 @@ fn open_board(out: &mut String, board: &Board, metric: usize) {
         if !board.rows.iter().any(|row| row.id == me.id) { out.push_str(" · Outside the top 25"); }
         out.push_str("</p>");
     } else {
-        out.push_str("<p><strong>Unranked</strong> · Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.</p>");
-        if board.count == 0 { out.push_str("<p>No players in this view have a bestiary entry yet.</p>"); }
+        let (way, nobody) = if metric == DAMAGE {
+            ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet.")
+        } else {
+            ("Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.", "No players in this view have a bestiary entry yet.")
+        };
+        let _ = write!(out, "<p><strong>Unranked</strong> · {}</p>", way);
+        if board.count == 0 { let _ = write!(out, "<p>{}</p>", nobody); }
         else { out.push_str("<p>Showing the top ranked players.</p>"); }
     }
 }
 
-pub fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
+pub fn render(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path: &str) -> Outcome<String> {
     let (metric, scope, window) = route(path)?;
-    let board = board(group, actor, all, metric, scope == "friends", window == "me")?;
+    let board = board(group, actor, all, damage, metric, scope == "friends", window == "me")?;
     let mut out = page::start("Rankings", "/leaderboard");
     out.push_str(r#"<div class="rank-page"><h1>Rankings</h1>
 <p>Scores reflect current local saves. There are no weekly or seasonal resets.</p>"#);
@@ -140,9 +147,14 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], recorded: false, title: "" });
+            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, title: "" });
         }
         (group, all)
+    }
+
+    // Only the last test looks at boss damage.
+    fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
+        super::render(group, actor, all, &vec![0; all.len()], path)
     }
 
     #[test]
@@ -253,5 +265,29 @@ mod tests {
         }
         assert_eq!(render(&group, 1, &all[..1], "/leaderboard"), Err("INVALID_STATE"));
         assert_eq!(render(&group, 3, &all, "/leaderboard"), Err("INVALID_STATE"));
+    }
+
+    #[test]
+    fn boss_damage_comes_from_the_shared_record_and_needs_a_paid_place() {
+        let (group, mut all) = players(3);
+        let path = "/leaderboard/boss_damage/party/me";
+        let show = |all: &[Summary], actor| super::render(&group, actor, all, &[50, 0, 900], path).unwrap();
+        let empty = show(&all, 1);
+        assert!(empty.contains(r#"data-total="0" data-rank="0" data-score="0""#) && !empty.contains("<article"));
+        assert!(empty.contains("No players in this view have joined a world boss fight yet.") && !empty.contains("bestiary"));
+        all[0].fought = true;
+        all[1].fought = true;
+        // A place that never dealt damage still counts, and only fighters do.
+        let beaten = show(&all, 2);
+        assert!(beaten.contains(r#"data-total="2" data-rank="2" data-score="0""#) && !beaten.contains("900"));
+        assert!(show(&all, 3).contains("<strong>Unranked</strong> · Pay for a place in a world boss fight."));
+        all[2].fought = true;
+        let first = show(&all, 3);
+        assert!(first.contains(r#"data-total="3" data-rank="1" data-score="900""#));
+        assert!(first.contains(&format!(r#"<a href="{}" aria-current="page">Boss Damage</a>"#, path)));
+        // Two hits in the same round can add up to more than an ordinary score.
+        let large = super::render(&group, 1, &all, &[u64::MAX, 0, 900], path).unwrap();
+        assert!(large.contains("18,446,744,073,709,551,615"));
+        assert_eq!(super::render(&group, 1, &all, &[50, 0], path), Err("INVALID_STATE"));
     }
 }

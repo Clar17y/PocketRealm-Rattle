@@ -160,7 +160,7 @@ impl Party {
             if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
                 return Err("SAVE_CONFLICT");
             }
-            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, path);
+            return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
         }
         if path == "/friends" || path.starts_with("/play/friend-") {
             return self.friends(save, actor, path, fields, time, now);
@@ -175,6 +175,12 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
             return self.bosses.page(&self.group, actor, &g, path, time);
+        }
+        if path == crate::boss_guide::PATH {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            self.bosses.intact(save)?;
+            let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
+            return Ok(characters::scoped(html, Some(name)));
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");

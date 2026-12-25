@@ -1,7 +1,9 @@
 //! PR26 binds each claimed family achievement to its original rack serial.
 //! Discard and destructive repair leave a tombstone. The retained reports
-//! name templates and millisecond times, not the issuing revision.
+//! name templates and millisecond times, not the issuing revision. The shields
+//! from Vex are deliveries too, but PR30 writes them.
 use crate::gear::Item;
+use crate::rack;
 use crate::state::{BAD_SAVE, Game, Outcome, Receipt, as_u32, number};
 use std::fmt::Write;
 
@@ -19,35 +21,157 @@ impl Delivery {
     fn item(&self) -> u32 { gifts::issue(self.id, gifts::kind(self.id), self.serial, true, false) }
 }
 
+/// A shield that Vex made. His upgrade changes the kind and keeps the serial.
+/// It is part of PR30, next to the trade that paid for it.
+#[derive(Clone, Copy)]
+struct Shield {
+    serial: u32,
+    rev: u32,
+    at: u64,
+    raised: u32,
+    raised_at: u64,
+    removed: u32,
+    until: u64,
+}
+
+impl Shield {
+    fn kind(&self) -> u32 { if self.raised == 0 { vex::WAYFARER } else { vex::SPIRITBOUND } }
+
+    fn active(&self, kind: u32, at: u64) -> bool {
+        let (from, to) = match kind {
+            vex::WAYFARER if self.raised == 0 => (self.at, self.until),
+            vex::WAYFARER => (self.at, self.raised_at),
+            vex::SPIRITBOUND if self.raised != 0 => (self.raised_at, self.until),
+            _ => return false,
+        };
+        from <= at && (to == 0 || at <= to)
+    }
+}
+
+#[derive(Clone)]
+pub struct Shields {
+    rows: Vec<Shield>,
+}
+
+impl Shields {
+    pub fn new() -> Self { Self { rows: Vec::new() } }
+
+    pub fn issue(&mut self, id: u32, rev: u32, at: u64) {
+        self.rows.push(Shield { serial:rack::serial(id), rev, at, raised:0, raised_at:0, removed:0, until:0 });
+    }
+
+    pub fn raise(&mut self, id: u32, rev: u32, at: u64) {
+        if let Some(d) = self.rows.iter_mut().find(|d| d.serial == rack::serial(id)) {
+            d.raised = rev;
+            d.raised_at = at;
+        }
+    }
+
+    /// How many are gone or have lost any roll to an upgrade.
+    pub fn reworked(&self) -> usize { self.rows.iter().filter(|d| d.removed != 0 || d.raised != 0).count() }
+
+    /// The Forge can consume a shield too, so look at the rack itself.
+    pub fn settle(&mut self, rack: &rack::Rack, rev: u32, at: u64) {
+        for d in self.rows.iter_mut().filter(|d| d.removed == 0 && rack.holding(d.serial).is_none()) {
+            d.removed = rev;
+            d.until = at;
+        }
+    }
+
+    pub fn encode(&self, text: &mut String) {
+        for d in &self.rows {
+            let _ = write!(text, " {} {} {} {} {} {} {}", d.serial, d.rev, d.at, d.raised, d.raised_at, d.removed, d.until);
+        }
+    }
+
+    /// Each purchase made one shield, and each upgrade raised another one.
+    pub fn decode(word: &mut impl FnMut() -> Outcome<u64>, made: u32, raised: u32) -> Outcome<Self> {
+        let mut out = Self::new();
+        let mut prior = (0, 0, 0);
+        for _ in 0..made {
+            let d = Shield { serial:as_u32(word()?)?, rev:as_u32(word()?)?, at:word()?, raised:as_u32(word()?)?,
+                raised_at:word()?, removed:as_u32(word()?)?, until:word()? };
+            let last = if d.raised == 0 { (d.rev, d.at) } else { (d.raised, d.raised_at) };
+            if d.serial <= prior.0 || d.rev <= prior.1 || d.at < prior.2
+                || (d.raised == 0) != (d.raised_at == 0) || (d.removed == 0) != (d.until == 0)
+                || (d.raised != 0 && (d.raised <= d.rev || d.raised_at < d.at))
+                || (d.removed != 0 && (d.removed <= last.0 || d.until < last.1)) { return Err(BAD_SAVE); }
+            prior = (d.serial, d.rev, d.at);
+            out.rows.push(d);
+        }
+        if out.rows.iter().filter(|d| d.raised != 0).count() != raised as usize { return Err(BAD_SAVE); }
+        Ok(out)
+    }
+
+    pub fn validate(&self, g: &Game, born: u64, now: u64) -> Outcome<()> {
+        let mut events = g.paid.chronology();
+        for d in &g.deliveries.rows {
+            events.push((d.rev, d.at));
+            if d.removed != 0 { events.push((d.removed, d.until)); }
+        }
+        for d in &self.rows {
+            // The first serial is the shield every character starts with.
+            if d.serial == 1 || d.serial >= g.rack.next || d.serial == g.rack.first_craft || d.at < born
+                || g.deliveries.rows.iter().any(|r| r.serial == d.serial) { return Err(BAD_SAVE); }
+            let expected = if d.removed == 0 { Some(d.kind()) } else { None };
+            if g.rack.holding(d.serial).map(|item| item.kind) != expected { return Err(BAD_SAVE); }
+            events.push((d.rev, d.at));
+            if d.raised != 0 { events.push((d.raised, d.raised_at)); }
+            if d.removed != 0 { events.push((d.removed, d.until)); }
+        }
+        if events.iter().any(|e| e.1 > now) { return Err("CLOCK_RANGE"); }
+        ordered(events, g.version, now)
+    }
+}
+
+// Each change had its own revision, and a later one was never made earlier.
+fn ordered(mut events: Vec<(u32, u64)>, version: u32, latest: u64) -> Outcome<()> {
+    events.sort_by_key(|e| e.0);
+    let mut last = (0, 0);
+    for (rev, at) in events {
+        if rev <= last.0 || rev > version || at < last.1 || at > latest { return Err(BAD_SAVE); }
+        last = (rev, at);
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct Ledger {
     rows: Vec<Delivery>,
+    pub shields: Shields,
 }
 
 impl Ledger {
-    pub fn new() -> Self { Self { rows: Vec::new() } }
-    pub fn any(&self) -> bool { !self.rows.is_empty() }
-    pub fn len(&self) -> u32 { self.rows.len() as u32 }
+    pub fn new() -> Self { Self { rows: Vec::new(), shields: Shields::new() } }
+    pub fn any(&self) -> bool { self.len() != 0 }
+    pub fn len(&self) -> u32 { (self.rows.len() + self.shields.rows.len()) as u32 }
+
+    // Every serial that was handed over, and the revision that ended it.
+    fn serials(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.rows.iter().map(|d| (d.serial, d.removed)).chain(self.shields.rows.iter().map(|d| (d.serial, d.removed)))
+    }
 
     pub fn since(&self, first: u32) -> u32 {
-        self.rows.iter().filter(|d| d.serial >= first).count() as u32
+        self.serials().filter(|s| s.0 >= first).count() as u32
     }
 
     pub fn retired(&self, first: u32) -> u32 {
-        self.rows.iter().filter(|d| d.serial >= first && d.removed != 0).count() as u32
+        self.serials().filter(|s| s.0 >= first && s.1 != 0).count() as u32
     }
 
     pub fn reserved(&self, serial: u32) -> bool {
-        self.rows.iter().any(|d| d.serial == serial)
+        self.serials().any(|s| s.0 == serial)
     }
 
     pub fn owns(&self, kind: u32, serial: u32) -> bool {
         self.rows.iter().any(|d| d.serial == serial && d.removed == 0 && gifts::kind(d.id) == kind)
+            || self.shields.rows.iter().any(|d| d.serial == serial && d.removed == 0 && d.kind() == kind)
     }
 
     pub fn active(&self, kind: u32, at: u64) -> bool {
         self.rows.iter().any(|d| gifts::kind(d.id) == kind && gifts::active(d.id, d.at, at)
             && (d.until == 0 || at <= d.until))
+            || self.shields.rows.iter().any(|d| d.active(kind, at))
     }
 
     pub fn record(&mut self, id: u32, serial: u32, rev: u32, at: u64) {
@@ -62,7 +186,7 @@ impl Ledger {
     }
 
     pub fn encode(&self, text: &mut String) {
-        if !self.any() { return; }
+        if self.rows.is_empty() { return; }
         let _ = write!(text, "PR26 {} ", self.rows.len());
         for d in &self.rows {
             let _ = write!(text, "{} {} {} {} {} {} ", d.id, d.serial, d.rev, d.at, d.removed, d.until);
@@ -94,7 +218,7 @@ impl Ledger {
             if claimed && gifts::kind(i as u32) != 0 { needed += 1; }
         }
         if self.rows.len() != needed { return Err(BAD_SAVE); }
-        if !self.any() { return Ok(()); }
+        if self.rows.is_empty() { return Ok(()); }
         let mut events = g.paid.chronology();
         for d in &self.rows {
             let i = d.id as usize;
@@ -113,21 +237,15 @@ impl Ledger {
             let expected = if d.removed == 0 { Some(item) } else { None };
             if actual != expected || g.forge.get(item).is_some() { return Err(BAD_SAVE); }
         }
-        events.sort_by_key(|e| e.0);
-        let mut last = (0, 0);
-        for (rev, at) in events {
-            if rev <= last.0 || rev > g.version || at < last.1 || at > updated { return Err(BAD_SAVE); }
-            last = (rev, at);
-        }
-        Ok(())
+        ordered(events, g.version, updated)
     }
 }
 
 // badges::claim has already checked ownership and marked the issue on a
 // private candidate. The original creates one item even with no free slot.
-pub fn deliver(q: &mut crate::rack::Rack, list: &mut Ledger, id: u32, kind: u32,
+pub fn deliver(q: &mut rack::Rack, list: &mut Ledger, id: u32, kind: u32,
     revision: u32, at: u64) -> Outcome<u32> {
-    crate::rack::admit_batch(q, 1)?;
+    rack::admit_batch(q, 1)?;
     let serial = q.next;
     let number = gifts::issue(id, kind, serial, true, false);
     if number == 0 || list.rows.iter().any(|r| r.id == id) { return Err("INVALID_STATE"); }

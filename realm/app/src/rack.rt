@@ -23,10 +23,17 @@ pub fn empty() -> Rack {
 
 pub fn gift(kind: u32) -> bool { gifts::award(kind) != badges::NONE }
 
+/// Family awards and Vex's shields. A character gets each with its own serial.
+pub fn delivered(kind: u32) -> bool { gift(kind) || vex::soulbound(kind) }
+
+pub fn serial(id: u32) -> u32 { id.saturating_sub(BASE) / STRIDE + 1 }
+
+fn number_of(serial: u32, kind: u32, rarity: u32) -> u32 { BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity }
+
 fn plain(id: u32, kind: u32, rarity: u32) -> bool {
     (5..=relics::PIECE_COUNT).contains(&kind) || (styles::starter(kind) && rarity == 1)
         || (kind == arrival::BUCKLER && rarity == 1 && id == BASE + 676)
-        || (gift(kind) && rarity == 5)
+        || (gift(kind) && rarity == 5) || (kind == vex::WAYFARER && rarity == 1) || kind == vex::SPIRITBOUND
 }
 
 // The suffix still names a sold item. It does not establish ownership
@@ -46,18 +53,20 @@ fn checked_serial(item: &Item, next: u32, first: u32) -> Outcome<u32> {
     if identity(item.id) != Some((item.kind, item.rarity)) || item.copies != 1 {
         return Err(BAD_SAVE);
     }
-    let serial = (item.id - BASE) / STRIDE + 1;
+    let serial = serial(item.id);
     let piece = wardrobe::piece(item.kind).ok_or(BAD_SAVE)?;
+    // Only validate knows whether Vex has tempered this piece.
+    let highest = vex::temper(item.kind, piece.durability).unwrap_or(piece.durability);
     if serial >= next || next > LIMIT || first >= next
         || item.maximum > 290 || item.current > item.maximum * 100
     { return Err(BAD_SAVE); }
     if item.code == 0 {
-        if serial == first || item.maximum == 0 || item.maximum > piece.durability
+        if serial == first || item.maximum == 0 || item.maximum > highest
             || !plain(item.id, item.kind, item.rarity)
         { return Err(BAD_SAVE); }
     } else {
         let d = smith::decode(item.code).ok_or(BAD_SAVE)?;
-        if gift(item.kind) || first == 0 || serial < first || d.kind != item.kind || d.rarity != item.rarity
+        if delivered(item.kind) || first == 0 || serial < first || d.kind != item.kind || d.rarity != item.rarity
             || (piece.durability == 0) != (item.maximum == 0)
             || item.maximum * 100 > piece.durability * 145
         { return Err(BAD_SAVE); }
@@ -113,7 +122,9 @@ pub fn worn(g: &Game) -> [u32; 12] {
     let mut active = [0; 12];
     for (i, slot) in equipped(g).iter().enumerate() {
         if let Some(item) = slot {
-            if item.current != 0 { active[i] = if item.code == 0 { item.kind } else { item.code }; }
+            if item.current == 0 { continue; }
+            let code = if item.code == 0 { item.kind } else { item.code };
+            active[i] = if g.trades.stoned(item.id) { vex::set(code) } else { code };
         }
     }
     active
@@ -132,8 +143,8 @@ impl Rack {
         let mut free = self.next - first;
         if !craft && self.first_craft >= first { free -= 1; }
         for item in &self.items {
-            let Some(offset) = item.id.checked_sub(BASE) else { return false };
-            let serial = offset / STRIDE + 1;
+            if item.id <= BASE { return false; }
+            let serial = serial(item.id);
             if serial >= first && (craft || serial != self.first_craft) {
                 free = free.saturating_sub(1);
             }
@@ -158,6 +169,11 @@ impl Rack {
             if item.code != 0 { rolls.retain(|&code| code != item.code && code != item.kind); }
         }
         rolls.len() <= retired as usize
+    }
+
+    /// The piece with this serial, whatever it has become.
+    pub fn holding(&self, number: u32) -> Option<&Item> {
+        self.items.binary_search_by_key(&number, |item| serial(item.id)).ok().map(|i| &self.items[i])
     }
 
     pub fn position(&self, id: u32) -> Outcome<usize> {
@@ -251,19 +267,19 @@ pub fn validate(g: &Game) -> Outcome<()> {
         if g.origin.is_some() && serial == 1 && item.kind != arrival::BUCKLER { return Err(BAD_SAVE); }
         if serial <= last { return Err(BAD_SAVE); }
         last = serial;
-        if gift(item.kind) {
+        let full = wardrobe::piece(item.kind).ok_or(BAD_SAVE)?.durability;
+        let ordinary = if item.code == 0 { full } else { trained(g, item.kind, u64::MAX)? };
+        if item.maximum > g.trades.limit(item.id, item.kind, ordinary) { return Err(BAD_SAVE); }
+        // Wear or a reduced maximum proves that its owner could once use it.
+        let fresh = !item.worn && item.current == item.maximum * 100 && item.maximum >= full;
+        if delivered(item.kind) {
             if !g.deliveries.owns(item.kind, serial) { return Err(BAD_SAVE); }
-            // A fresh delivery can precede training. Wear or a reduced
-            // maximum proves the owner has already used the piece.
-            if !item.worn && item.maximum == 200 && item.current == 20_000 { continue; }
+            // A fresh delivery can precede training.
+            if fresh { continue; }
         } else if g.deliveries.reserved(serial) {
             return Err(BAD_SAVE);
         } else if item.code != 0 {
-            if item.maximum > trained(g, item.kind, u64::MAX)? { return Err(BAD_SAVE); }
-            // Wear and repair both imply the piece was once eligible.
-            if !item.worn && item.current == item.maximum * 100
-                && item.maximum >= wardrobe::piece(item.kind).ok_or(BAD_SAVE)?.durability
-            { continue; }
+            if fresh { continue; }
         } else if item.kind == arrival::BUCKLER {
             if g.origin.is_none() || serial != 1 { return Err(BAD_SAVE); }
         } else if styles::starter(item.kind) {
@@ -271,15 +287,13 @@ pub fn validate(g: &Game) -> Outcome<()> {
             training = true;
         } else {
             if g.world.is_none() { return Err(BAD_SAVE); }
-            // Forging can be the first activation, before the equip gate.
-            if !item.worn && g.forge.get(item.id).is_some()
-                && item.maximum == wardrobe::piece(item.kind).ok_or(BAD_SAVE)?.durability
-                && item.current == item.maximum * 100 { continue; }
+            // The Forge or Vex can be the first activation, before the equip gate.
+            if fresh && (g.forge.get(item.id).is_some() || g.trades.marked(item.id)) { continue; }
         }
         // Activated drops have already passed the equip gate at least once.
         // A new craft can be carried or stowed long before it can be worn.
         let slot = wardrobe::slot(item.kind);
-        outfit::eligible(item.kind, slot, levels(g), true, 1).map_err(|_| BAD_SAVE)?;
+        outfit::eligible(vex::worn_as(item.kind), slot, levels(g), true, 1).map_err(|_| BAD_SAVE)?;
         if item.worn {
             let taken = &mut occupied[(slot - 1) as usize];
             if *taken { return Err(BAD_SAVE); }
@@ -339,7 +353,7 @@ fn create(rack: &mut Rack, kind: u32, rarity: u32, maximum: u32, code: u32) -> O
     admit_batch(rack, 1)?;
     let serial = rack.next;
     let first = if code != 0 && rack.first_craft == 0 { serial } else { rack.first_craft };
-    let id = BASE + (serial - 1) * STRIDE + (kind - 1) * 5 + rarity;
+    let id = number_of(serial, kind, rarity);
     let item = Item { id, kind, code, rarity, current:maximum*100, maximum, worn:false, copies:1 };
     checked_serial(&item, serial + 1, first).map_err(|_| "INVALID_STATE")?;
     rack.items.push(item);
@@ -363,6 +377,21 @@ pub fn buckler(g: &mut Game) -> Outcome<()> {
     create(&mut g.rack, shield.id, 1, shield.durability, 0)?;
     g.rack.items[0].worn = true;
     Ok(())
+}
+
+pub fn shield(q: &mut Rack) -> Outcome<u32> {
+    create(q, vex::WAYFARER, 1, wardrobe::piece(vex::WAYFARER).ok_or("INVALID_STATE")?.durability, 0)
+}
+
+/// Vex's upgrade keeps the serial, the rarity and the place on the body.
+pub fn raise(q: &mut Rack, id: u32, rarity: u32) -> Outcome<u32> {
+    let i = q.position(id)?;
+    let maximum = wardrobe::piece(vex::SPIRITBOUND).ok_or("INVALID_STATE")?.durability;
+    let item = Item { id:number_of(serial(id), vex::SPIRITBOUND, rarity), kind:vex::SPIRITBOUND, rarity,
+        current:maximum * 100, maximum, ..q.items[i] };
+    checked_serial(&item, q.next, q.first_craft).map_err(|_| "INVALID_STATE")?;
+    q.items[i] = item;
+    Ok(item.id)
 }
 
 pub fn grant(g: &mut Game, kind: u32, rarity: u32) -> Outcome<u32> {
@@ -400,11 +429,8 @@ pub fn degrade(q: &mut Rack, player_hits: u32, mob_hits: u32, enhanced: bool) ->
     for item in &mut q.items {
         if !item.worn || item.current == 0 { continue; }
         let hits = if wardrobe::skill(item.kind) == 0 { mob_hits } else { player_hits };
-        item.current = if item.code == 0 {
-            upkeep::wear(item.current, item.maximum, hits, enhanced).remaining
-        } else {
-            upkeep::crafted_wear(item.current, item.maximum, hits, enhanced).remaining
-        };
+        // The wider limit covers tempered pieces too and changes nothing below it.
+        item.current = upkeep::crafted_wear(item.current, item.maximum, hits, enhanced).remaining;
     }
     Ok(())
 }

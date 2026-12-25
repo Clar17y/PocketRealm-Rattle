@@ -413,6 +413,11 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
         Route::Fight(id, page) => show(&mut out, state.fight(id).ok_or("NOT_FOUND")?, page)?,
         Route::History(page) => history(&mut out, state, actor, page)?,
     }
+    if let Route::Latest = route {
+        out.push_str(r#"<div class="choices">"#);
+        crate::vex_page::camp(&mut out);
+        out.push_str("</div>");
+    }
     out.push_str("</div>");
     page::finish(&mut out);
     Ok(out)
