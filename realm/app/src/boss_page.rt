@@ -130,13 +130,13 @@ struct View<'a> {
 impl View<'_> {
     fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
 
-    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, held: bool) -> Outcome<()> {
+    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, delay: Option<&str>) -> Outcome<()> {
         let (icon, title) = boss(self.f)?;
         let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1><p>{}</p></div></div>"#,
             icon, title, atlas::name(self.f.zone));
         // Later pages only hold older rounds.
         if page == 1 {
-            self.status(out, now, held);
+            self.status(out, now, delay);
             if self.f.beaten() { self.victory(out)?; } else {
                 if self.inside { self.threat(out)?; }
                 self.signup(out, g, now)?;
@@ -145,7 +145,7 @@ impl View<'_> {
         self.rounds(out, page)
     }
 
-    fn status(&self, out: &mut String, now: u64, held: bool) {
+    fn status(&self, out: &mut String, now: u64, delay: Option<&str>) {
         let f = self.f;
         let (hp, cap) = (f.hp(), f.cap());
         // The colour follows the exact share and not the rounded one.
@@ -161,8 +161,11 @@ impl View<'_> {
                 out.push_str("<p>The boss has no health left. It falls when somebody is still standing after a round.</p>");
             }
             let next = f.deadline();
-            if held {
-                out.push_str(r#"<p class="wear-alert">The next round is delayed. A fighter’s save file may be full. The game tries again every minute. Abandoning old <a href="/sites">sites</a> makes room.</p>"#);
+            if let Some(code) = delay {
+                out.push_str(r#"<p class="wear-alert">The next round is delayed. The game tries again every minute."#);
+                out.push_str(if code == "CAMPAIGN_LIMIT" {
+                    r#" A fighter’s save file is full. Abandoning old <a href="/sites">sites</a> makes room.</p>"#
+                } else { " Whoever runs the game can see the reason in its terminal.</p>" });
             } else if now < next {
                 let at = api::iso(next);
                 let minutes = (next - now).div_ceil(60_000);
@@ -371,10 +374,10 @@ fn history(out: &mut String, state: &State, actor: u32, page: u32) -> Outcome<()
     Ok(())
 }
 
-/// The notice is plain text. Held means that a round is due but could not be
-/// saved yet.
+/// The notice is plain text. A delay says why a round that is due could not
+/// be saved yet.
 pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, now: u64,
-    notice: Option<&str>, held: bool) -> Outcome<String> {
+    notice: Option<&str>, delay: Option<&str>) -> Outcome<String> {
     let owner = group.name(actor)?;
     if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
     let route = route(path)?;
@@ -394,7 +397,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
         let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(text));
     }
     let show = |out: &mut String, f: &Fight, page: u32|
-        View { group, actor, f, inside:took_part(f, actor) }.show(out, g, page, now, held);
+        View { group, actor, f, inside:took_part(f, actor) }.show(out, g, page, now, delay);
     match route {
         Route::Latest => match state.fights.last() {
             Some(f) => show(&mut out, f, 1)?,
@@ -444,7 +447,7 @@ mod tests {
     }
 
     fn show(s: &State, actor: u32, path: &str, now: u64) -> Outcome<String> {
-        let html = render(&group(), s, actor, &game(NAMES[actor as usize - 1]), path, now, None, false)?;
+        let html = render(&group(), s, actor, &game(NAMES[actor as usize - 1]), path, now, None, None)?;
         sound(&html);
         Ok(html)
     }
@@ -495,7 +498,7 @@ mod tests {
             assert_eq!(show(&s, 1, path, NOW), Err("NOT_FOUND"), "{path}");
         }
         for actor in [0, 2, 4] {
-            assert_eq!(render(&group(), &s, actor, &game("Hazel"), "/bosses", NOW, None, false), Err("NOT_FOUND"));
+            assert_eq!(render(&group(), &s, actor, &game("Hazel"), "/bosses", NOW, None, None), Err("NOT_FOUND"));
         }
     }
 
@@ -523,8 +526,11 @@ mod tests {
         pay(&mut s, 2, true, 0);
         let due = show(&s, 1, "/bosses", NOW + 15 * MINUTE).unwrap();
         assert!(due.contains("Round 0 — In Progress") && due.contains("is due now"));
-        let held = render(&group(), &s, 1, &game("Hazel"), "/bosses", NOW + 15 * MINUTE, None, true).unwrap();
-        assert!(held.contains("The next round is delayed. A fighter’s save file may be full.") && !held.contains("is due now"));
+        for (code, text) in [("CAMPAIGN_LIMIT", "A fighter’s save file is full."), ("CLOCK_RANGE", "can see the reason")] {
+            let html = render(&group(), &s, 1, &game("Hazel"), "/bosses", NOW + 15 * MINUTE, None, Some(code)).unwrap();
+            assert!(html.contains("The next round is delayed.") && html.contains(text) && !html.contains("is due now"), "{code}");
+            assert_eq!(html.contains("is full"), code == "CAMPAIGN_LIMIT");
+        }
     }
 
     #[test]
@@ -716,7 +722,7 @@ mod tests {
         let mut s = State::new(&group);
         s.begin(14, 2, 0, at);
         let show = |s: &State, g: &Game| {
-            let html = render(&group, s, 1, g, "/bosses", at, None, false).unwrap();
+            let html = render(&group, s, 1, g, "/bosses", at, None, None).unwrap();
             sound(&html);
             assert_eq!((html.matches("<form").count(), html.matches("<input").count()), (1, 4));
             html
@@ -766,20 +772,20 @@ mod tests {
             (&s, &full, "This save has reached its limit for changes."),
             (&s, &away, "You must be in the boss zone to sign up. The boss is in Deep Forest and you are in Forest Edge."),
             (&paid, &hurt, "You must recover before you can change that."), (&paid, &away, "You must be in the boss zone to change that.")] {
-            let html = render(&group, s, 1, g, "/bosses", at, None, false).unwrap();
+            let html = render(&group, s, 1, g, "/bosses", at, None, None).unwrap();
             sound(&html);
             assert!(html.contains(text) && !html.contains("<form"), "{text}");
             assert_eq!(html.contains("You are signed up for round 1."), s.fights[0].place(1).is_some());
         }
         // Neither turns nor room for another change are needed to keep a place.
-        for g in [&poor, &full] { assert!(render(&group, &paid, 1, g, "/bosses", at, None, false).unwrap().contains("Save choice (free)")); }
+        for g in [&poor, &full] { assert!(render(&group, &paid, 1, g, "/bosses", at, None, None).unwrap().contains("Save choice (free)")); }
     }
 
     #[test]
     fn names_and_notices_are_text() {
         let group = Circle::fixture(&["Hazel", "<u>&\"'"], 0, Vec::new());
         let page = |s: &State| {
-            let html = render(&group, s, 1, &game("Hazel"), "/bosses", NOW, Some("Done <&>"), false).unwrap();
+            let html = render(&group, s, 1, &game("Hazel"), "/bosses", NOW, Some("Done <&>"), None).unwrap();
             sound(&html);
             assert!(html.contains(r#"<p class="notice" role="status">Done &lt;&amp;&gt;</p>"#) && !html.contains("<u>"));
             html.matches("&lt;u&gt;&amp;&quot;&#39;").count()

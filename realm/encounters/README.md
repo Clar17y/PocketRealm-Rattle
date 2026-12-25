@@ -28,6 +28,8 @@ Keep the game running for rounds to start on time. If it was stopped when a roun
 
 A round also waits while a fighter's save file has no room for its result. The game says so on the page and tries again every minute. It makes room by itself where it can, and abandoning old [sites](../rooms/README.md) helps too. If only the automatic sign-up does not fit, the round goes ahead and that player is left out of the next one.
 
+Rounds and sign-ups also wait if the computer's clock is set back, until it has caught up. Don't stop the game in that time, because it can't start again before then.
+
 ## Backups
 
 After the first boss, back up the entire stopped party directory. It then also holds `encounters.save` with the shared fights. Older versions of the game can't open a character who has found a boss or signed up for one. If the game stopped during a round, start the same version once more before you update, so it can finish the round. Never remove `encounters.save` to get past a refusal at startup. The game keeps the last 100 fights with up to 1,000 rounds of each. What each player did is kept for the latest rounds, up to 16,384 entries with one for each player and round.
