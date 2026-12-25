@@ -120,8 +120,8 @@ def coverage_table():
         f"{played['fights']} hunts, {played['starts']} starts and {played['pages']} pages |",
         f"| [Earned trophies](vex_restart.json) | {sum(wolf['trophies'])} fangs after {wolf['rounds']} rounds and "
         f"{sum(spirit['trophies'])} essences after {spirit['rounds']} rounds, each for {len(wolf['trophies'])} hunters |",
-        f"| [Interrupted trade](vex_restart.json) | At least {played['kills']} kills beside an unfinished save file, "
-        "with others before and after the trade |",
+        f"| [Interrupted trade](vex_restart.json) | At least {played['kills']} kills while the new save file was being "
+        "written, and others before and after the trade |",
         f"| [Damaged records](vex_restart.json) | {played['damaged']} altered saves, all refused at the start |",
     ]
 

@@ -761,7 +761,7 @@ def killed(app, source, report):
             unfinished = list(t.save.parent.glob(".realm.save.tmp.*"))
             done = t.path(0).read_bytes() == trader.encode()
             require(done or not reply, "an answer is a promise")
-            require(len(unfinished) <= (not done), "one unfinished file beside the old one")
+            require(len(unfinished) <= (not done), "at most one new file beside the old one")
             aim.saw("after" if done else "between" if unfinished else "before")
             # The same form pays now, unless it has paid already.
             with party.server(app, t.save, ("party",), t.names) as live:
