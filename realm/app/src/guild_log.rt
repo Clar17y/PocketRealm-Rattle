@@ -179,9 +179,9 @@ impl Log {
     pub fn tax(&self) -> u32 { self.boon().tax }
 
     /// Acts that had a revision of their own. Work belongs to another action,
-    /// and the shop counts a reroll.
+    /// the shop counts a reroll, and an expedition counts its decisions.
     pub fn changes(&self) -> u64 {
-        self.journal.entries.iter().filter(|e| !matches!(e.act, Act::Work(_) | Act::Reroll { .. })).count() as u64
+        self.journal.entries.iter().filter(|e| matches!(e.act, Act::Found { .. } | Act::Turns { .. } | Act::Goods { .. })).count() as u64
     }
 
     fn seen(&mut self, hall: &Hall, actor: u32) {
@@ -221,36 +221,42 @@ fn achieved(before: &Game, next: &Game, receipt: &Receipt, work: &mut Work) -> O
     Ok(())
 }
 
+/// Carry out acts of this campaign, in this order, each as one entry. Entries
+/// that the guild file already has go away. A decision about something else,
+/// such as an expedition, can enter several acts at once. An error leaves the
+/// campaign as it was, and after `FULL` the guild file has to be written first.
+pub fn enter(g: &mut Game, acts: &[Act], now: u64) -> Outcome<()> {
+    let tie = g.guild.tie.clone().ok_or("INVALID_STATE")?;
+    let (actor, place) = (tie.actor, tie.present.place);
+    let (mut present, mut journal) = (tie.present, g.guild.journal.with(place, None));
+    for act in acts {
+        if !journal.open(place) { return Err(FULL); }
+        if !act.paid() || present.hall.verdict(actor, PASSED, now, act) != 0 { return Err("INVALID_STATE"); }
+        let serial = present.last.checked_add(1).ok_or("REVISION_LIMIT")?;
+        let mut hall = present.hall.clone();
+        hall.apply(actor, now, act);
+        present = Rc::new(Present { hall, last:serial, place });
+        journal = journal.with(place, Some(Entry { serial, at:now, act:act.clone() }));
+    }
+    g.guild.journal = journal;
+    g.guild.seen(&present.hall, actor);
+    g.guild.tie = Some(Tie::new(actor, present, now));
+    Ok(())
+}
+
 /// Turn what this action did for the guild into one entry of the same save.
-/// Entries that the guild file already has go away.
 pub fn settle(before: &Game, next: &mut Game, receipt: &Receipt, now: u64) -> Outcome<()> {
     let mut work = std::mem::take(&mut next.guild.work);
     let mut act = next.guild.act.take();
-    let Some(tie) = next.guild.tie.clone() else {
+    let Some(seated) = next.guild.tie.as_ref().map(|tie| tie.present.hall.seat(tie.actor).guild != 0) else {
         return if act.is_some() { Err("INVALID_STATE") } else { Ok(()) };
     };
     if next.version == before.version { return Ok(()); }
-    let (actor, old) = (tie.actor, tie.present);
-    if act.is_none() && old.hall.seat(actor).guild != 0 {
+    if act.is_none() && seated {
         achieved(before, next, receipt, &mut work)?;
         if work != Work::default() { act = Some(Act::Work(work)); }
     }
-    let Some(act) = act else {
-        next.guild.journal = before.guild.journal.with(old.place, None);
-        next.guild.seen(&old.hall, actor);
-        return Ok(());
-    };
-    if !before.guild.journal.open(old.place) { return Err(FULL); }
-    if old.hall.verdict(actor, PASSED, now, &act) != 0 {
-        return Err("INVALID_STATE");
-    }
-    let mut hall = old.hall.clone();
-    hall.apply(actor, now, &act);
-    let last = old.last.checked_add(1).ok_or("REVISION_LIMIT")?;
-    next.guild.journal = before.guild.journal.with(old.place, Some(Entry { serial:last, at:now, act }));
-    next.guild.seen(&hall, actor);
-    next.guild.tie = Some(Tie::new(actor, Rc::new(Present { hall, last, place:old.place }), now));
-    Ok(())
+    enter(next, act.as_slice(), now)
 }
 
 /// What the rules ask about this character.
@@ -362,7 +368,7 @@ fn read_act(fields: &mut Split<'_, char>) -> Outcome<Act> {
         }
         Act::Reroll { contract } => *contract < 3,
         Act::Charge { amount } => *amount != 0,
-        Act::Teach { xp } => *xp != 0,
+        Act::Teach { xp } => (1..=guildhall::LESSON).contains(xp),
         Act::Note { kind, .. } => *kind >= guildhall::EXPEDITION,
         _ => false,
     };
@@ -424,8 +430,10 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if !g.guild.any() && rolls == 0 && crate::profile::boons(g).iter().all(|b| *b == Boon::NONE) { return Ok(()); }
     // Only a member of a group can have been in a guild.
     let Some(o) = &g.origin else { return Err(BAD_SAVE) };
-    if g.guild.journal.entries.len() as u64 > g.version as u64
-        || g.guild.journal.entries.iter().any(|e| e.at < o.created || e.at > now) { return Err(BAD_SAVE); }
+    let entries = &g.guild.journal.entries;
+    let raid = |act: &Act| matches!(act, Act::Charge { .. } | Act::Teach { .. } | Act::Note { .. });
+    if entries.iter().filter(|e| !raid(&e.act)).count() as u64 > g.version as u64
+        || entries.iter().any(|e| e.at < o.created || e.at > now) { return Err(BAD_SAVE); }
     Ok(())
 }
 

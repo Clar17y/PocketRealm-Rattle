@@ -135,6 +135,21 @@ fn an_applicant_who_joined_elsewhere_closes_the_request() {
 }
 
 #[test]
+fn an_expedition_leaves_the_level_to_the_next_award() {
+    let mut h = group();
+    for _ in 0..4 { assert_eq!(act(&mut h, 3, MONDAY, Act::Teach { xp: LESSON }), 0); }
+    let g = h.guild(1).unwrap();
+    assert_eq!((g.level, g.xp, g.log.len()), (2, 400, 5));
+    act(&mut h, 1, MONDAY, Act::Work(Work { wins: 1, ..Work::default() }));
+    let g = h.guild(1).unwrap();
+    assert_eq!((g.level, g.xp, g.log.len()), (3, 401 - guildworks::threshold(2) as u64, 6));
+    assert_eq!(h.seat(2).peaks[0], 3);
+    // Nobody pays or teaches for a guild that is not theirs, and the treasury never owes.
+    assert_eq!(act(&mut h, 4, MONDAY, Act::Teach { xp: 1 }), 14);
+    assert_eq!(act(&mut h, 1, MONDAY, Act::Charge { amount: 1 }), POOR);
+}
+
+#[test]
 fn the_log_forgets_its_oldest_lines() {
     let mut h = group();
     for i in 0..600 { act(&mut h, 1, MONDAY + i, Act::Note { kind: EXPEDITION, facts: [i as u32, 0, 0, 0] }); }

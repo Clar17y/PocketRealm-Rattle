@@ -152,6 +152,9 @@ async function corpus(f, record) {
       case 'ENDOW': return outcome(() => projects.contributeTurns(me, id, project(a[0]), a[1], {source:'guild'}));
       case 'CHOOSE': return outcome(() => paths.selectSpecialization(me, id, pathKeys[a[0]]));
       case 'CHANGE': return outcome(() => paths.respecSpecialization(me, id, pathKeys[a[0]]));
+      // An expedition of this guild. Its own rules are not part of this comparison.
+      case 'CHARGE': return !mine ? 14 : outcome(() => f.expedition.launch(row(id), f.expedition.costs.indexOf(a[0]) + 1));
+      case 'TEACH': return !mine ? 14 : outcome(() => assert.equal(f.expedition.lessons[Number(a[0] === 100)](id), a[0]));
     }
   }
 
@@ -181,6 +184,7 @@ async function corpus(f, record) {
       if (roll < 1 || !numbers.length) return ['FOUND', [pick(names), pick(tags), pick(texts)]];
       return [pick(['JOIN', 'ASK']), [any()]];
     }
+    if (often(0.08)) return often(0.85) ? ['TEACH', [pick([25, 25, 100])]] : ['CHARGE', [pick(f.expedition.costs)]];
     const roll = upTo(99);
     if (roll < 34) {
       const big = often(0.3) ? 40 : 1;
@@ -240,6 +244,8 @@ async function corpus(f, record) {
       record(i, [level, turns, now, verb, ...fields], code, ...shown(now));
       const name = verb + (code ? ' refused' : '');
       totals[name] = (totals[name] ?? 0) + 1;
+      // Experience of an expedition that waits for the next other award.
+      if (db.rows('guild').some(g => g.xp >= guilds.calculateXpForLevel(g.level))) totals.waiting = (totals.waiting ?? 0) + 1;
     }
     for (const [name, rows] of [['levels', db.rows('guild').map(g => g.level)], ['projects', db.rows('guildProject')
       .filter(p => p.status === 'completed').map(() => 1)]]) totals[name] = Math.max(totals[name] ?? 0, name === 'levels' ? Math.max(0, ...rows) : rows.length);
@@ -267,8 +273,8 @@ await replay({
       alter('otherSentence', /joined the guild/, 'left the guild'),
     ];
   },
-  frozen:['fd6c1ba8669abeaf595ab12e56344a9c758790dd6d0aacf9036205f518f874dd',
-    'bf48b5a64116665ef6b0d347f2d7842c296e7dd71568278c7d0e9647ac12442d'],
+  frozen:['73f12536527619117a92bdd85736f45ea9b7ec0c74af2458d48d69495be9d3e7',
+    '016017fffd909b3a04c22782fba4d5978015371b9b96cb755bb9f8fd12a5fba6'],
   observed:'Pinned guild services, one act after another, with every table after each act.',
   supplied:'In-memory tables with the original defaults, the clock, draws of the native generator, the turn bank, materials and the caches.',
 });

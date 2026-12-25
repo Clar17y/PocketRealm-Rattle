@@ -33,6 +33,8 @@ const parts = {
   craft:[service('crafting/craftRouteService'), '47cfe749203abaa8ce4b6452e4aa60fea7da4384dd7c30c17eee71a39f6c05f5'],
   gather:[service('gatheringRouteService'), 'ae6d3b595659f734318fc3d4af3b4bb275a18afa32261fa58bab176c1e95383a'],
   shop:[service('questShopService'), 'dd2fc370bc65d8ab59e6eaea1adf6307bbba9f1d0c4c97bddbf3caaf10746363'],
+  launch:[service('expeditionService'), '9836e954a29f25a3655c77dd288d07e99bd385e0262b903a27e3c501cd7f202b'],
+  room:[service('expeditionTransitionService'), '450d432e045d4abb51ba9020f1543c70870be9054e2d0053db640fff12fd6ef7'],
 };
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const source_sha256 = hash(JSON.stringify([files, parts]));
@@ -52,7 +54,7 @@ const refusals = [
   [23, 'Officers cannot kick other officers'], [24, 'Can only promote members to officer'],
   [25, 'Can only demote officers to member'], [26, 'Not your guild'], [27, 'Tax rate must be 0-20%'],
   [31, 'Unknown upgrade type'], [32, 'Invalid upgrade tier'], [33, 'Not in this guild'],
-  [34, /^Guild level \d+ required for this tier$/], [35, 'Insufficient treasury funds'],
+  [34, /^Guild level \d+ required for this tier$/], [35, 'Insufficient treasury funds'], [35, 'Insufficient guild treasury'],
   [36, 'An upgrade of this type is already active'], [41, 'Unknown project key'],
   [42, 'Guild already has an active project'], [43, 'This project has already been completed'],
   [44, 'Prerequisites not met'], [45, 'Project not found or not active'],
@@ -154,7 +156,8 @@ export function memory() {
   function apply(row, change) {
     for (const [key, value] of Object.entries(change)) {
       assert.ok(key in row, key);
-      if (value?.increment !== undefined) row[key] += value.increment;
+      // Experience is a BigInt column, and the client accepts a number for it.
+      if (value?.increment !== undefined) row[key] += typeof row[key] === 'bigint' ? BigInt(value.increment) : value.increment;
       else if (value?.decrement !== undefined) row[key] -= value.decrement;
       else if (value !== undefined) row[key] = value;
     }
@@ -238,6 +241,23 @@ function applied(game, constants) {
   };
 }
 
+/// What an expedition does to its guild: the launch pays, a room and the end
+/// bring experience.
+function expedition(game, {EXPEDITION_CONSTANTS}, AppError, db) {
+  const price = excerpt(game, parts.launch, ['EXPEDITION_CONSTANTS', 'AppError', 'guild', 'tier'],
+    'const treasuryCost =', "'INSUFFICIENT_TREASURY');\n  }", 'treasuryCost');
+  const pay = excerpt(game, parts.launch, ['tx', 'guildId', 'treasuryCost'],
+    'tx.guild.update({\n      where: { id: guildId },\n      data: { treasuryTurns:', '});', 'null');
+  const [room, end] = ['GUILD_XP_PER_ROOM', 'GUILD_XP_COMPLETION_BONUS'].map(name => excerpt(game, parts.room,
+    ['prisma', 'expedition', 'EXPEDITION_CONSTANTS'], 'prisma.guild.update({\n    where: { id: expedition.guildId },\n' +
+    '    data: { xp: { increment: EXPEDITION_CONSTANTS.' + name, '});', 'EXPEDITION_CONSTANTS.' + name));
+  return {
+    launch:(guild, tier) => pay(db, guild.id, price(EXPEDITION_CONSTANTS, AppError, guild, tier)),
+    costs:EXPEDITION_CONSTANTS.TREASURY_COST_BY_TIER,
+    lessons:[room, end].map(run => guildId => run(db, {guildId}, EXPEDITION_CONSTANTS)),
+  };
+}
+
 export async function fixture(game = fileURLToPath(new URL('../../game/', import.meta.url))) {
   process.env.GIT_NO_LAZY_FETCH = '1';
   process.env.GIT_ALLOW_PROTOCOL = 'none';
@@ -306,7 +326,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
       AppError, values.GUILD_CONTRACT_DEFINITIONS, values.GUILD_CONTRACT_CONSTANTS, dates.getLevelBracket,
       random.randomIntInclusive);
     return {db, clock, chance, outcome, guilds, members, tax, upgrades, contracts, projects, paths, xp, reroll,
-      applied:applied(game, values), scroll:(await import(scrolls)).scroll, constants:values,
+      applied:applied(game, values), expedition:expedition(game, values, AppError, db), scroll:(await import(scrolls)).scroll, constants:values,
       achieved:(await import(achievements)).calls,
       close:() => { globalThis.Date = Real; Math.random = random01; }};
   } finally {

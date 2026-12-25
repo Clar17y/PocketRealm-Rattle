@@ -86,7 +86,8 @@ impl Party {
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
-        let mut guilds = Guilds::open(store, &group, &games, decision.as_ref(), now)?;
+        let before = decision.as_ref().map_or(&[][..], |d| &d.before);
+        let mut guilds = Guilds::open(store, &group, &games, before, now)?;
         let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted, &mut guilds), &games, decision)?;
         let standings = games.iter().map(Summary::from_game).collect();
         let mut party = Party { group, sessions, mailbox, bosses, guilds, admitted, standings };

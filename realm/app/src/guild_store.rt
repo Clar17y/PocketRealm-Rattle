@@ -189,7 +189,7 @@ pub fn valid(s: &Stored, created: u64, now: u64) -> bool {
             }
         })
         && h.guilds.windows(2).all(|pair| pair[0].id < pair[1].id)
-        && h.guilds.iter().all(|g| g.id != 0 && g.id <= h.last && sound(h, g, created, now))
+        && h.guilds.iter().all(|g| g.id != 0 && g.id <= h.last && sound(h, g, s.place.through, created, now))
         && distinct(h.guilds.iter().map(|g| g.name.to_lowercase()))
         && distinct(h.guilds.iter().map(|g| g.tag.to_lowercase()))
         && distinct(h.requests.iter().map(|r| (r.guild, r.player)))
@@ -198,9 +198,12 @@ pub fn valid(s: &Stored, created: u64, now: u64) -> bool {
         })
 }
 
-fn sound(h: &Hall, g: &Guild, created: u64, now: u64) -> bool {
+fn sound(h: &Hall, g: &Guild, through: u32, created: u64, now: u64) -> bool {
     if g.level == 0 || g.level > TOP { return false; }
-    if g.level < TOP && g.xp >= guildworks::threshold(g.level) as u64 { return false; }
+    // Only expeditions leave experience for the next award to count, and each
+    // time is an act of its own.
+    let waiting = through as u64 * guildhall::LESSON as u64;
+    if g.level < TOP && g.xp >= guildworks::threshold(g.level) as u64 + waiting { return false; }
     let players = h.seats.len() as u32;
     let past = |at: u64| created <= at && at <= now;
     let led = (1..).zip(&h.seats).all(|(player, seat): (u32, &Seat)| {

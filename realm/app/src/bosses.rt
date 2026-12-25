@@ -493,7 +493,7 @@ mod tests {
             }
             // `start` reads the guilds again, with these campaigns.
             let fresh: Vec<Game> = group.members.iter().map(|name| Game::create(group.created, name).unwrap()).collect();
-            let guilds = Guilds::open(&store, group, &fresh, None, group.created).unwrap();
+            let guilds = Guilds::open(&store, group, &fresh, &[], group.created).unwrap();
             if let Some(bytes) = hall {
                 assert_eq!(store.commit_shared(Shared::Guilds, None, bytes, &group.encode(false), &[], &[]), Ok(true));
             }
@@ -528,7 +528,8 @@ mod tests {
         fn start(&mut self, now: u64) -> Outcome<Ledger> {
             let (mut ledger, decision) = Ledger::open(&self.store, &self.group, now)?;
             let games: Vec<Game> = (1..=self.members.len() as u32).map(|actor| self.game(actor, now)).collect();
-            self.guilds = Guilds::open(&self.store, &self.group, &games, decision.as_ref(), now)?;
+            let before = decision.as_ref().map_or(&[][..], |d| &d.before);
+            self.guilds = Guilds::open(&self.store, &self.group, &games, before, now)?;
             ledger.resume(&mut self.files(), &games, decision)?;
             Ok(ledger)
         }

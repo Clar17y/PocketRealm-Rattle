@@ -67,6 +67,8 @@ pub const CHOSEN: u32 = 19;
 pub const CHANGED: u32 = 20;
 /// Lines from here on belong to guild expeditions.
 pub const EXPEDITION: u32 = 32;
+/// The most experience that one act of an expedition brings.
+pub const LESSON: u32 = 100;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Contract {
@@ -192,6 +194,7 @@ pub enum Act {
     Reroll { contract: u32 },
     // For guild expeditions: the treasury pays, the guild learns, the log grows.
     Charge { amount: u32 },
+    /// The level stays as it is until the next other award, as in the original.
     Teach { xp: u32 },
     Note { kind: u32, facts: [u32; 4] },
     // Guild property only.
@@ -456,7 +459,7 @@ impl Hall {
             Act::Goods { material, amount, .. } => self.give(player, at, *amount, Some(*material)),
             Act::Reroll { contract } => self.reroll(id, at, *contract),
             Act::Charge { amount } => self.pay(id, *amount as u64),
-            Act::Teach { xp } => self.award(id, *xp, at),
+            Act::Teach { xp } => if let Some(g) = self.change(id) { g.xp = g.xp.saturating_add(*xp as u64); },
             Act::Note { kind, facts } => self.log(id, line(*kind, player, *facts)),
             Act::Join { guild } => self.admit(player, *guild, at, JOINED),
             Act::Ask { guild } => {

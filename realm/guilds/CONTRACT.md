@@ -8,7 +8,7 @@ The rules come from seven services: [guilds and experience](https://github.com/C
 
 A character of level 20 who has no guild pays 50,000 turns, free of tax, and becomes the leader of a new guild. Trim the name, tag and description. The name has 3 to 32 UTF-16 units, the tag 2 to 4 in capitals and the optional description at most 200. Check them in that order, then the level, an existing membership, the name and tag, and last the turns. A name equal to another guild's name, or a tag equal to another tag, is taken regardless of case. A name may equal another guild's tag.
 
-A guild starts at level 1 without experience, renown or treasury. It accepts requests, asks for no minimum level and takes 5% tax. It has room for ten members and one more for every two levels. Its treasury holds 200,000 turns and 15,000 more per level. Level L needs `floor(100 × L^1.8)` experience for the next level, repeated while enough is left, without an upper level in the original.
+A guild starts at level 1 without experience, renown or treasury. It accepts requests, asks for no minimum level and takes 5% tax. It has room for ten members and one more for every two levels. Its treasury holds 200,000 turns and 15,000 more per level. Level L needs `floor(100 × L^1.8)` experience for the next level, repeated while enough is left, without an upper level in the original. Experience from a guild expedition is only added. It raises the level with the guild's next other award.
 
 ## 2. Membership and roles
 
@@ -90,7 +90,7 @@ Each campaign keeps its own file. One more file holds all guilds of the group: s
 - What spends or earns something of the character replaces only that campaign: founding, taxed actions, victories, crafts, gathering, contributions and the reroll. The same commit adds a short entry with what the guild receives, its time and the next serial number of the group.
 - The present guild is the guild file plus all entries with a higher serial, applied in serial order by the same verified function. The game keeps it in memory and rebuilds it at start. Every page, check and bonus reads this present state.
 - The next guild decision stores this state and the last serial it contains. A campaign drops stored entries with its next own commit. Only when a campaign holds 32 entries that are not stored yet, the guild file is written once before the action. This changes nothing visible.
-- A world boss round changes several campaigns and the boss file in one recoverable decision of its own. Each guild that took part receives its entry in the campaign of one of its participants. The decision keeps the serial numbers, so that finishing it after an interruption adds every entry once. The guild file is not written then. Guild expeditions follow the same rule.
+- A world boss round changes several campaigns and the boss file in one recoverable decision of its own. Each guild that took part receives its entry in the campaign of one of its participants. The decision keeps the serial numbers, so that finishing it after an interruption adds every entry once. The guild file is not written then. Guild expeditions follow the same rule. One such decision may enter several acts of one campaign, all of them or none.
 
 The guild file never waits for a second write. The whole group folder holds at most one unfinished decision, and a start that finds two refuses.
 

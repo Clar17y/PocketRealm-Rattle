@@ -50,6 +50,8 @@ fn act(verb: &str, a: &[&str]) -> Answer<Act> {
         "ENDOW" => Act::Endow { project: n(0)?, amount: n(1)? },
         "CHOOSE" => Act::Choose { path: n(0)? },
         "CHANGE" => Act::Change { path: n(0)? },
+        "CHARGE" => Act::Charge { amount: n(0)? },
+        "TEACH" => Act::Teach { xp: n(0)? },
         _ => return Err(BAD),
     })
 }

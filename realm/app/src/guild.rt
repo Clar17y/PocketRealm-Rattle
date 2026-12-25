@@ -2,7 +2,6 @@
 //! file plus every later act in the members' campaigns, in serial order. Only
 //! a decision about guild property writes the file, or a campaign without room
 //! for one more act.
-use crate::boss_store::Decision;
 use crate::circle::{Circle, member_key};
 use crate::guild_log::{Present, Tie};
 use crate::state::{BAD_SAVE, Game, Outcome};
@@ -38,16 +37,17 @@ pub struct Decided {
 }
 
 impl Guilds {
-    /// An unfinished decision about a boss counts from before it, because it
+    /// `before` holds campaigns by member as they were before an unfinished
+    /// decision about something else. The guilds count from there, because it
     /// is about to be finished. Files that disagree are refused, not repaired.
-    pub fn open(store: &Store, group: &Circle, games: &[Game], decision: Option<&Decision>, now: u64) -> Outcome<Self> {
+    pub fn open(store: &Store, group: &Circle, games: &[Game], before: &[(u32, Vec<u8>)], now: u64) -> Outcome<Self> {
         let raw = store.read_shared(Shared::Guilds)?;
         let stored = match &raw {
             Some(bytes) => guild_store::decode(group, bytes, now)?,
             None => Stored::new(group.members.len() as u32, wilds::next(!group.created as u32)),
         };
         let mut logs: Vec<_> = games.iter().map(|g| g.guild.clone()).collect();
-        for (actor, bytes) in decision.iter().flat_map(|d| &d.before) {
+        for (actor, bytes) in before {
             *logs.get_mut(*actor as usize - 1).ok_or(BAD_SAVE)? = Game::decode(bytes, now)?.guild;
         }
         let rows: Vec<&Journal> = logs.iter().map(|log| &log.journal).collect();
@@ -79,10 +79,13 @@ impl Guilds {
 
     pub fn tie(&self, actor: u32, at: u64) -> Tie { Tie::new(actor, self.present.clone(), at) }
 
-    /// Follow a campaign that was just written.
+    /// Follow a campaign that was just written. Those of one decision may come
+    /// in any order.
     pub fn follow(&mut self, actor: u32, g: &Game) {
         self.journals[actor as usize - 1] = g.guild.journal.clone();
-        if let Some(tie) = &g.guild.tie { self.present = tie.present.clone(); }
+        if let Some(tie) = &g.guild.tie {
+            if tie.present.last > self.present.last { self.present = tie.present.clone(); }
+        }
     }
 
     /// The guild file with this state, or an error if the next start would
@@ -120,6 +123,7 @@ impl Guilds {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::guild_log::{FULL, enter};
     use crate::state::{Action, Receipt};
     use guildhall::{Act, Built, UPGRADE};
     use guilds::{MEMBER, OFFICER, OPEN};
@@ -166,7 +170,7 @@ pub mod tests {
                 assert_eq!(store.commit_character(&member_key(i as u32 + 1), None, bytes), Ok(true));
             }
             let games: Vec<Game> = members.iter().map(|b| Game::decode(b, now).unwrap()).collect();
-            let guilds = Guilds::open(&store, &group, &games, None, now).unwrap();
+            let guilds = Guilds::open(&store, &group, &games, &[], now).unwrap();
             Self { dir, store, group, members, guilds, now }
         }
 
@@ -184,20 +188,24 @@ pub mod tests {
         pub fn act(&mut self, actor: u32, action: Action) -> Outcome<Receipt> {
             let g = self.game(actor);
             let (next, receipt) = match g.change(g.version, action.clone(), self.now) {
-                Err(crate::guild_log::FULL) => {
+                Err(FULL) => {
                     let d = self.guilds.prepare(&self.group, self.guilds.present.hall.clone(), self.now)?;
                     self.write(d);
                     self.game(actor).change(g.version, action, self.now)?
                 }
                 result => result?,
             };
+            self.keep(actor, &next);
+            Ok(receipt)
+        }
+
+        fn keep(&mut self, actor: u32, next: &Game) {
             let bytes = next.encode();
             assert_eq!(Game::decode(&bytes, self.now).unwrap().encode(), bytes);
             let i = actor as usize - 1;
             assert_eq!(self.store.commit_character(&member_key(actor), Some(&self.members[i]), &bytes), Ok(true));
             self.members[i] = bytes;
-            self.guilds.follow(actor, &next);
-            Ok(receipt)
+            self.guilds.follow(actor, next);
         }
 
         fn write(&mut self, d: Decided) {
@@ -241,7 +249,7 @@ pub mod tests {
         /// What a start finds with these files.
         pub fn reopen(&self) -> Outcome<Guilds> {
             let games: Vec<Game> = self.members.iter().map(|b| Game::decode(b, self.now)).collect::<Outcome<_>>()?;
-            Guilds::open(&self.store, &self.group, &games, None, self.now)
+            Guilds::open(&self.store, &self.group, &games, &[], self.now)
         }
 
         /// Everybody in one guild that takes this part of the turns.
@@ -351,6 +359,55 @@ pub mod tests {
         assert_eq!(camp.game(1).guild.peaks, [0; 4]);
         camp.act(1, Action::Gather(0, 30)).unwrap();
         assert_eq!(camp.game(1).guild.peaks, [2, 0, 0, 3]);
+        camp.close();
+    }
+
+    #[test]
+    fn a_decision_enters_several_acts_in_order() {
+        let mut camp = Camp::new("errands");
+        camp.guild(0);
+        camp.supply(|hall| hall.guilds[0].treasury = 50_000);
+        let file = camp.guilds.raw().unwrap().to_vec();
+        let note = Act::Note { kind:guildhall::EXPEDITION, facts:[1, 0, 0, 0] };
+        let mut errands = vec![Act::Charge { amount:50_000 }];
+        errands.extend(vec![Act::Teach { xp:100 }; 4]);
+        errands.push(note.clone());
+        // Two campaigns in one decision. The second one starts from the first.
+        let trip = |g: Game| g.change(g.version, Action::Gather(0, 30), camp.now).unwrap().0;
+        let mut first = trip(camp.game(2));
+        enter(&mut first, &errands, camp.now).unwrap();
+        let mut second = camp.game(3);
+        second.guild.tie = Some(Tie::new(3, first.guild.tie.as_ref().unwrap().present.clone(), camp.now));
+        let second = trip(second);
+        // One revision brings more acts than this campaign has revisions.
+        assert_eq!((first.version, first.guild.journal.entries.len(), second.guild.journal.entries[0].serial), (3, 7, 9));
+        camp.keep(3, &second);
+        camp.keep(2, &first);
+        let g = &camp.guilds.present.hall.guilds[0];
+        assert_eq!((camp.guilds.present.last, g.treasury, g.level, g.xp), (9, 0, 2, 400));
+        assert!(camp.guilds.raw() == Some(file.as_slice()) && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
+        // The guild file stores experience that waits for the next award, here for a new member.
+        assert_eq!((camp.decide(2, Act::Leave), camp.guilds.present.hall.guilds[0].level), (0, 2));
+        assert!(camp.reopen().is_ok());
+        assert_eq!(camp.decide(2, Act::Join { guild:1 }), 0);
+        let need = |level: u32| guildworks::threshold(level) as u64;
+        let mut hall = camp.guilds.present.hall.clone();
+        assert_eq!((hall.guilds[0].level, hall.guilds[0].xp), (3, 450 - need(2)));
+        // More than all acts so far can have brought is damage.
+        hall.guilds[0].xp = need(3) + 900;
+        assert!(camp.guilds.prepare(&camp.group, hall.clone(), camp.now).is_err());
+        hall.guilds[0].xp -= 1;
+        assert!(camp.guilds.prepare(&camp.group, hall, camp.now).is_ok());
+        // An error enters nothing.
+        let mut g = camp.game(2);
+        let before = g.guild.journal.clone();
+        for (acts, code) in [(vec![note.clone(), Act::Charge { amount:1 }], "INVALID_STATE"),
+                             (vec![note.clone(), Act::Leave], "INVALID_STATE"), (vec![note.clone(); 33], FULL)] {
+            assert_eq!(enter(&mut g, &acts, camp.now), Err(code));
+            assert!(g.guild.journal == before && g.guild.tie.as_ref().unwrap().present.last == 9);
+        }
+        enter(&mut g, &vec![note.clone(); 32], camp.now).unwrap();
+        assert_eq!(enter(&mut g, &[note], camp.now), Err(FULL));
         camp.close();
     }
 
