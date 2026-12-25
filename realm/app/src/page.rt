@@ -5401,13 +5401,18 @@ mod tests {
         assert_eq!(count(&choose(&town, [100, 100, 0, 1, 0, 3]).0), (0, 3, 1, 3));
         // Pristine world gear has no ID yet, but it follows its rarity as well.
         let mut fresh = town.clone();
-        for rarity in [1, 2, 5] {
+        for rarity in 1..=5 {
             let key = goods::piece(29, rarity);
             assert_eq!(goods::rarity(key), Some(rarity));
-            *fresh.world.as_mut().unwrap().goods.balances(key).unwrap().0 = 1;
+            let (carried, stored) = fresh.world.as_mut().unwrap().goods.balances(key).unwrap();
+            *carried = 1;
+            *stored = 1;
         }
-        for (threshold, expected) in [(0, (0, 6, 1, 6)), (1, (6, 6, 7, 0)), (2, (4, 6, 5, 2)), (5, (2, 6, 3, 4))] {
-            assert_eq!(count(&choose(&fresh, [100, 100, 0, 1, threshold, 3]).0), expected);
+        for threshold in 0..=5 {
+            let asked = |gear: &[u32]| gear.iter().filter(|&&rarity| threshold > 0 && rarity >= threshold).count();
+            let (used, new) = (asked(&[1, 2, 5]), asked(&[1, 2, 3, 4, 5]));
+            let discards = 1 + used + 2 * new;
+            assert_eq!(count(&choose(&fresh, [100, 100, 0, 1, threshold, 3]).0), (used + new, 8, discards, 14 - discards));
         }
         for key in [0, 1, 18, goods::BASE, goods::piece(5, 1) - 1, goods::piece(36, 5) + 1, artisan::EXTRA, u32::MAX] {
             assert_eq!(goods::rarity(key), None);
