@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     CSP_HEADER, MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADERS, PartyRequest, Request, Timed, read_request,
-    receive_from, redirect_party_to, reply_party_to, reply_to,
+    receive_from, redirect_host_to, redirect_party_to, reply_party_to, reply_to,
 };
 
 struct ChunkedReader<'a> {
@@ -604,6 +604,7 @@ fn reply_emits_required_headers_statuses_and_rejects_unsafe_inputs() {
         "text/css; charset=utf-8",
         "application/json",
         "application/json; charset=utf-8",
+        "application/x-ndjson; charset=utf-8",
         "image/png",
         "image/svg+xml",
         "image/svg+xml; charset=utf-8",
@@ -781,12 +782,15 @@ fn party_cookie_does_not_relax_transport_checks() {
 }
 
 #[test]
-fn only_private_mail_has_room_for_a_full_unicode_form() {
+fn only_forms_with_long_texts_have_room_for_a_full_unicode_form() {
     let request = |path: &str, size: usize, cookie: bool| {
         let header = if cookie { format!("Cookie: pr_session_{}={}\r\n", WORLD, SESSION) } else { String::new() };
-        format!("POST {} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n{}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{}",
-            path, header, size, "a".repeat(size))
+        post_with(path, &header, size)
     };
+    let path = format!("/w/{}/c/Briar/play/report-send", WORLD);
+    assert_eq!(party(request(&path, 106_496, true).as_bytes()).unwrap().request.body.len(), 106_496);
+    assert_eq!(party(request(&path, 106_497, true).as_bytes()).err(), Some(413));
+    assert_eq!(party(request(&path, 4097, false).as_bytes()).err(), Some(413));
     let path = format!("/w/{}/c/Briar/play/mail-send", WORLD);
     let maximum = request(&path, 12288, true);
     assert_eq!(party(maximum.as_bytes()).unwrap().request.body.len(), 12288);
@@ -799,6 +803,66 @@ fn only_private_mail_has_room_for_a_full_unicode_form() {
     ] {
         assert_eq!(party(request(&invalid, 4097, true).as_bytes()).err(), Some(413));
     }
+}
+
+fn post_with(path: &str, headers: &str, size: usize) -> String {
+    format!("POST {} HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n{}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{}",
+        path, headers, size, "a".repeat(size))
+}
+
+#[test]
+fn the_host_and_a_member_have_separate_cookies() {
+    let code = SESSION.replace('0', "f");
+    let member = format!("pr_session_{}={}", WORLD, SESSION);
+    let host = format!("pr_host_{}={}", WORLD, code);
+    for (cookie, session, desk) in [
+        (member.clone(), Some(SESSION), None),
+        (host.clone(), None, Some(code.as_str())),
+        (format!("{}; {}", host, member), Some(SESSION), Some(code.as_str())),
+        (format!("pr_host_{}={}", "0".repeat(32), code), None, None),
+        (format!("PR_HOST_{}={}", WORLD, code), None, None),
+    ] {
+        let got = party(get_with(&format!("Cookie: {}\r\n", cookie)).as_bytes()).unwrap();
+        assert_eq!((got.session.as_deref(), got.host.as_deref()), (session, desk));
+    }
+    for cookie in [format!("{}; {}", host, host), host[..host.len() - 1].to_string(), format!("pr_host_{}=", WORLD)] {
+        assert_eq!(party(get_with(&format!("Cookie: {}\r\n", cookie)).as_bytes()).err(), Some(400));
+    }
+    // Long notes of the host need the host's cookie and an address of the desk.
+    let (as_member, as_host) = (format!("Cookie: {}\r\n", member), format!("Cookie: {}\r\n", host));
+    assert_eq!(party(post_with("/host/do/triage", &as_host, 20_480).as_bytes()).unwrap().request.body.len(), 20_480);
+    for (path, cookie, size) in [
+        ("/host/do/triage", as_host.as_str(), 20_481), ("/host/do/triage", as_member.as_str(), 4097),
+        ("/host/do/triage", "", 4097), ("/host", as_host.as_str(), 4097), ("/hosted/x", as_host.as_str(), 4097),
+    ] {
+        assert_eq!(party(post_with(path, cookie, size).as_bytes()).err(), Some(413), "{}", path);
+    }
+}
+
+#[test]
+fn the_cookie_of_the_host_goes_only_to_the_desk() {
+    for (target, value, age) in [("/host", SESSION, 2_592_000), ("/host/log", "", 0)] {
+        let mut out = Vec::new();
+        redirect_host_to(&mut out, target, WORLD, Some(value)).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.starts_with("HTTP/1.1 303 See Other\r\n"));
+        assert!(text.contains(&format!("\r\nLocation: {}\r\n", target)));
+        assert!(text.contains(&format!(
+            "\r\nSet-Cookie: pr_host_{}={}; Path=/host; HttpOnly; SameSite=Strict; Max-Age={}\r\n", WORLD, value, age)));
+    }
+    let mut out = Vec::new();
+    redirect_host_to(&mut out, "/host", WORLD, None).unwrap();
+    assert!(!String::from_utf8(out).unwrap().contains("Set-Cookie"));
+    let page = format!("/w/{}/c/Briar/", WORLD);
+    for target in ["/", "/hosted", "//host/", "http://127.0.0.1:8080/host", "/host/ x", "/host/x\r\nA: b", page.as_str()] {
+        let mut out = Vec::new();
+        assert!(redirect_host_to(&mut out, target, WORLD, Some(SESSION)).is_err(), "{:?}", target);
+        assert!(out.is_empty());
+    }
+    let mut out = Vec::new();
+    assert!(redirect_host_to(&mut out, "/host", WORLD, Some("short")).is_err());
+    assert!(redirect_host_to(&mut out, "/host", "other", Some(SESSION)).is_err());
+    assert!(out.is_empty());
 }
 
 #[test]

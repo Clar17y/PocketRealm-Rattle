@@ -4,7 +4,8 @@
 //!
 //! Stores opaque snapshots (`1..=65536` bytes) in `realm.save` and independent
 //! character or party member files. Parties may also have larger snapshots in
-//! `mail.save` and `encounters.save`, and a small one in `casino.save`.
+//! `mail.save`, `encounters.save` and `operations.save`, and small ones in
+//! `casino.save` and `accounts.save`.
 //! A Linux exclusive `flock` protects the existing private directory for the
 //! lifetime of [`Store`].
 
@@ -30,14 +31,18 @@ pub const MAX_CASINO_LEN: usize = 1_024;
 // 64 members × (a name of 32 bytes, its length, a flag and 52 bytes for the
 // password hash) plus the header.
 pub const MAX_ACCOUNT_LEN: usize = 8_192;
+// The log of the host, the reports of the members and one decision with the
+// characters it changes.
+pub const MAX_OPERATIONS_LEN: usize = 4_194_304;
 
 /// The optional files that all members of a private group share. A new kind
 /// needs a variant, its name and limit, and a place in `ALL`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shared { Mail, Encounters, Casino, Accounts }
+pub enum Shared { Mail, Encounters, Casino, Accounts, Operations }
 
 impl Shared {
-    pub const ALL: [Shared; 4] = [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts];
+    pub const ALL: [Shared; 5] =
+        [Shared::Mail, Shared::Encounters, Shared::Casino, Shared::Accounts, Shared::Operations];
 
     fn file(self) -> (&'static str, usize) {
         match self {
@@ -45,6 +50,7 @@ impl Shared {
             Shared::Encounters => ("encounters.save", MAX_ENCOUNTER_LEN),
             Shared::Casino => ("casino.save", MAX_CASINO_LEN),
             Shared::Accounts => ("accounts.save", MAX_ACCOUNT_LEN),
+            Shared::Operations => ("operations.save", MAX_OPERATIONS_LEN),
         }
     }
 }
@@ -476,8 +482,8 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store, snapshots_match, valid_name,
-        validate_file_len, validate_payload,
+        MAX_ACCOUNT_LEN, MAX_CASINO_LEN, MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_OPERATIONS_LEN, MAX_PAYLOAD_LEN, Shared,
+        Store, snapshots_match, valid_name, validate_file_len, validate_payload,
     };
     use std::fs;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, symlink};
@@ -503,8 +509,9 @@ mod tests {
         assert_eq!(MAX_PAYLOAD_LEN, 65_536);
         assert_eq!(MAX_MAIL_LEN, 34_000_000);
         assert_eq!(MAX_ENCOUNTER_LEN, 16_777_216);
+        assert_eq!(MAX_OPERATIONS_LEN, 4_194_304);
         let buf = vec![0xABu8; MAX_MAIL_LEN + 1];
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_OPERATIONS_LEN] {
             assert!(validate_payload(&[], limit).is_err());
             assert!(validate_payload(&[1], limit).is_ok());
             assert!(validate_payload(&buf[..limit], limit).is_ok());
@@ -514,7 +521,7 @@ mod tests {
 
     #[test]
     fn file_len_bounds() {
-        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN] {
+        for limit in [MAX_PAYLOAD_LEN, MAX_MAIL_LEN, MAX_ENCOUNTER_LEN, MAX_CASINO_LEN, MAX_OPERATIONS_LEN] {
             assert!(validate_file_len(0, limit).is_err());
             assert_eq!(validate_file_len(1, limit), Ok(1));
             assert_eq!(validate_file_len(limit as u64, limit), Ok(limit));
@@ -743,6 +750,37 @@ mod tests {
         for name in ["realm.save", "accounts.save"] {
             fs::remove_file(format!("{}/{}", dir, name)).unwrap();
         }
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_desk_of_the_host_is_a_file_of_a_group_and_checks_what_it_depends_on() {
+        let dir = encounter_dir("operations");
+        {
+            let party = Store::open_party(&dir).unwrap();
+            assert_eq!(party.commit(None, b"g"), Ok(true));
+            assert_eq!(party.commit_character("P01", None, b"a"), Ok(true));
+            assert_eq!(party.commit_mail(None, b"m", b"g", None), Ok(true));
+            let save = |old: Option<&[u8]>, next: &[u8], mail: Option<&[u8]>, member: &[u8]| {
+                party.commit_shared(Shared::Operations, old, next, b"g",
+                    &[(Shared::Mail, mail), (Shared::Encounters, None)], &[("P01", member)])
+            };
+            assert_eq!(save(None, b"1", None, b"a"), Ok(false));
+            assert_eq!(save(None, b"1", Some(b"m"), b"b"), Ok(false));
+            assert_eq!(party.read_shared(Shared::Operations), Ok(None));
+            assert_eq!(save(None, b"1", Some(b"m"), b"a"), Ok(true));
+            assert_eq!(save(Some(b"1"), &vec![7; MAX_OPERATIONS_LEN], Some(b"m"), b"a"), Ok(true));
+            assert!(save(Some(b"1"), &vec![7; MAX_OPERATIONS_LEN + 1], Some(b"m"), b"a").is_err());
+            assert_eq!(party.read_shared(Shared::Operations).unwrap().map(|b| b.len()), Some(MAX_OPERATIONS_LEN));
+            let path = format!("{}/operations.save", dir);
+            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o077, 0);
+        }
+        // A game with single characters must not open such a folder.
+        fs::remove_file(format!("{}/member-P01.save", dir)).unwrap();
+        fs::remove_file(format!("{}/mail.save", dir)).unwrap();
+        assert!(Store::open(&dir).is_err());
+        for name in ["realm.save", "operations.save"] { fs::remove_file(format!("{}/{}", dir, name)).unwrap(); }
+        assert!(Store::open(&dir).is_ok());
         fs::remove_dir(&dir).unwrap();
     }
 
