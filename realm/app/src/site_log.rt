@@ -239,7 +239,9 @@ impl Entry {
     fn checked(&self, g: &Game) -> Outcome<Fight> {
         let named = g.origin.is_some();
         let now = rack::levels(g);
-        if self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
+        let numbered = if self.forest() { g.journey.as_ref().map(|j| j.next_id) } else { g.world.as_ref().map(|w| w.next_id) };
+        if numbered.is_none_or(|next| self.id >= next)
+            || self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
             || values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now)
             || !attributes::extended(&self.stats, named, g.paid.through(self.at)) { return Err(BAD_SAVE); }
         if self.mask != 0 { world_store::snapshot(g, self.at, self.level, self.mask)?; }
@@ -405,19 +407,28 @@ fn finished(g: &mut Game, log: &Log, r: &Report) -> Outcome<()> {
     let f = room.checked(g)?;
     let kept = siteplay::kept(f.outcome, room.by_hand, fallen(&f));
     let shares = room.shares(&f, e.fresh).map_err(|_| BAD_SAVE)?;
+    let won = e.fresh != 0 && f.outcome != 2;
+    let limit = outfit::rewarded_maximum(&room.stats, room.mask, &room.worn);
     if f.outcome == 0 || e.at < room.at || (!room.by_hand && (e.short || e.at != room.at)) || e.fresh & !kept != 0
-        || (e.short && e.fresh != 0) || (e.complete && (e.fresh == 0 || f.outcome == 2))
+        || (e.short && e.fresh != 0) || (e.complete && !won) || (won && room.room == room.total && !e.complete)
+        // Only a fight by hand leaves time to change between its start and its end.
+        || ((e.short || !room.by_hand) && (e.evasion, e.limit) != (room.stats.evasion, limit))
+        || e.evasion < room.stats.evasion || e.evasion > g.stats.evasion
+        || (e.fresh == 0 && (e.bonus, e.elites, e.minis) != (0, 0, 0))
+        || e.bonus < (won && !room.by_hand) as u32 || e.bonus > room.room - (won && room.by_hand) as u32
         || e.paid.iter().zip(shares).any(|(&paid, most)| paid > most)
-        || e.gold > 2_147_483_647 || e.bonus > room.total { return Err(BAD_SAVE); }
+        || e.gold > 2_147_483_647 { return Err(BAD_SAVE); }
     let taught = recipe_bit(r.chest(&f).map_err(|_| BAD_SAVE)?.map_or(0, |c| c.recipe));
     if e.known & taught != 0 || log.recipes & taught != taught || log.recipes & !(e.known | taught) != 0
         || e.known & !crate::ruins::learned(g) != 0 { return Err(BAD_SAVE); }
     let Some(p) = place(g, room.forest(), room.id) else { return Ok(()) };
-    // The enemies it defeated stay down for as long as the site is listed.
+    // The site still looks as this room left it. Another one would have replaced the report.
+    if e.fresh != 0 && ((e.elites, e.minis) != sitegate::defeated_roles(p.slots, p.status.killed)
+        || e.bonus != siteplay::bonus(p.status.automatic, log.by_hand(room.forest(), room.id))) { return Err(BAD_SAVE); }
     for (i, &(position, foe)) in room.foes.iter().enumerate() {
         if e.fresh >> i & 1 != 0
             && (p.slots.get(position as usize) != Some(&foe) || p.status.killed >> position & 1 == 0) { return Err(BAD_SAVE); }
     }
-    if e.complete || p.zone != room.zone { return Err(BAD_SAVE); }
+    if e.complete || p.zone != room.zone || p.slots.last().map(|s| s.room) != Some(room.total) { return Err(BAD_SAVE); }
     Ok(())
 }

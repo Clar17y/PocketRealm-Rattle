@@ -23,6 +23,9 @@ pub fn locked(g: &Game, now: u64) -> bool {
 
 pub fn refuses(g: &Game, action: &Action, now: u64) -> bool {
     let other = |forest: bool, id: u32| current(g, now).is_some_and(|o| (o.room.forest(), o.room.id) != (forest, id));
+    // Every activity that the original refuses during a site fight. Two more join this list
+    // with their areas: scouting and attacking in the arena (a friendly spar stays free) and
+    // both kinds of salvage.
     locked(g, now) && match action {
         Action::Travel(_) | Action::Explore(..) | Action::Scout(..) | Action::Fight(_) | Action::Gather(..)
         | Action::WorldGather(..) | Action::Train(..) | Action::Craft(..) | Action::Forge(..) => true,
@@ -417,6 +420,29 @@ mod tests {
     }
 
     // Whoever removes a site, the save stays readable and the player is free.
+    // One number of the last report at a time, against the rest of the save.
+    fn contradict(g: &Game, at: u64) {
+        for k in 0..10 {
+            let mut g = g.clone();
+            let earned = g.stats.evasion;
+            let log = g.sites.as_mut().unwrap();
+            let r = log.last.as_mut().unwrap();
+            match k {
+                0 => r.end.bonus += 1,
+                1 => r.end.elites += 1,
+                2 => r.end.minis += 1,
+                3 => r.end.evasion = earned + 1,
+                4 => r.end.complete = !r.end.complete,
+                5 => r.room.total = r.room.total % 4 + 1,
+                6 => r.room.id = 60_000,
+                7 => r.end.paid = [1_000_000; 3],
+                8 => r.end.fresh ^= 1,
+                _ => r.end.at = r.room.at - 1,
+            }
+            assert_eq!(Game::decode(&g.encode(), at).err(), Some("INVALID_SAVE"), "{k}");
+        }
+    }
+
     fn vanish(g: &Game, forest: bool, id: u32, at: u64) {
         let mut g = g.clone();
         remove(&mut g, forest, id);
@@ -513,6 +539,7 @@ mod tests {
                 if let Some(s) = g.sites.as_ref().unwrap().sites.iter().find(|s| s.id == id) {
                     assert_eq!((Some(s.before), Some(s.now), s.by_hand), (older, now, hands));
                 }
+                if r.end.fresh != 0 { contradict(&g, at); }
                 vanish(&g, false, id, at);
                 at += 28_800_000;
             }
