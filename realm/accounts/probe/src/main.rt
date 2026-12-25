@@ -1,0 +1,124 @@
+//! One independent TSV request and response per line. Text arrives in hex.
+#![dialect(Rust)]
+
+use accounts::{Limit, Need, RECOVERY, SETTINGS, SIGN_IN, Ticket, Window};
+use std::io::{self, BufWriter, Write};
+
+type Outcome<T> = Result<T, &'static str>;
+
+fn number(raw: &str) -> Outcome<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("INVALID_FORM"); }
+    raw.parse().map_err(|_| "INVALID_FORM")
+}
+
+fn word(raw: &str) -> Outcome<u32> {
+    u32::try_from(number(raw)?).map_err(|_| "INVALID_FORM")
+}
+
+fn flag(raw: &str) -> Outcome<bool> {
+    match raw {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn bytes(raw: &str) -> Outcome<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return Err("INVALID_FORM"); }
+    (0..raw.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| "INVALID_FORM"))
+        .collect()
+}
+
+fn limit(raw: &str) -> Outcome<Limit> {
+    match raw {
+        "sign-in" => Ok(SIGN_IN),
+        "recovery" => Ok(RECOVERY),
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+// Rates come from the resource kernel that the game already uses.
+fn need(kind: u32, level: &str, missing: &str) -> Outcome<Need> {
+    let level = word(level)?;
+    if kind > 2 || level > 160 || (kind > 0 && level > 100) { return Err("INVALID_FORM"); }
+    Ok(Need { missing: word(missing)?, rate: resources::read_at_level(kind, level, 0, 0, 0, 0).per_turn })
+}
+
+fn command(line: &str) -> Outcome<Vec<u64>> {
+    let mut fields = line.split('\t');
+    let verb = fields.next().unwrap_or("");
+    let rest: Vec<&str> = fields.collect();
+    Ok(match (verb, rest.as_slice()) {
+        ("PASSWORD", [text]) => {
+            let text = String::from_utf8(bytes(text)?).map_err(|_| "INVALID_FORM")?;
+            vec![accounts::password(&text) as u64]
+        }
+        // Each time is one attempt against the same window.
+        ("ATTEMPTS", [kind, times @ ..]) => {
+            let limit = limit(kind)?;
+            let mut window = Window::default();
+            let mut out = Vec::new();
+            for at in times {
+                let (next, open) = accounts::admit(window, number(at)?, limit);
+                window = next;
+                out.push(open as u64);
+            }
+            out
+        }
+        // Pairs of a time and whether the password was right.
+        ("LOGIN", pairs) if pairs.len() % 2 == 0 => {
+            let mut failures = Window::default();
+            let mut out = Vec::new();
+            for pair in pairs.chunks_exact(2) {
+                let at = number(pair[0])?;
+                let code = accounts::entry(true, accounts::locked(failures, at), flag(pair[1])?);
+                match code {
+                    accounts::OPENED => failures = Window::default(),
+                    accounts::COUNTED => failures = accounts::fail(failures, at),
+                    _ => (),
+                }
+                out.push(code as u64);
+            }
+            out
+        }
+        ("ENTRY", [member, locked, matching]) =>
+            vec![accounts::entry(flag(member)?, flag(locked)?, flag(matching)?) as u64],
+        ("REDEEM", [issued, pairs @ ..]) if pairs.len() % 2 == 0 => {
+            let mut ticket = Ticket { unused: true, issued: number(issued)? };
+            let mut out = Vec::new();
+            for pair in pairs.chunks_exact(2) {
+                let (next, accepted) = accounts::redeem(ticket, flag(pair[1])?, number(pair[0])?);
+                ticket = next;
+                out.push(accepted as u64);
+            }
+            out
+        }
+        ("SESSION", [issued, used, now]) =>
+            vec![accounts::active(number(issued)?, number(used)?, number(now)?) as u64],
+        ("SETTING", [id, value]) => vec![accounts::allowed(word(id)?, word(value)?) as u64],
+        ("DEFAULTS", []) => (1..=SETTINGS).map(|id| accounts::initial(id) as u64).collect(),
+        ("ASKS", [threshold, rarity]) => vec![accounts::asks(word(threshold)?, word(rarity)?) as u64],
+        ("HURT", [hp, maximum]) => vec![accounts::hurt(word(hp)?, word(maximum)?) as u64],
+        ("REST", [percent, vitality, hp, evasion, stamina, magic, mana, turns]) => vec![accounts::quick_rest(
+            word(percent)?, need(0, vitality, hp)?, need(1, evasion, stamina)?, need(2, magic, mana)?, number(turns)?)],
+        ("SAME", [a, b]) => vec![accounts::same(&bytes(a)?, &bytes(b)?) as u64],
+        _ => return Err("INVALID_FORM"),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(values) => {
+                write!(out, "OK")?;
+                for value in values { write!(out, "\t{}", value)?; }
+                writeln!(out)?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

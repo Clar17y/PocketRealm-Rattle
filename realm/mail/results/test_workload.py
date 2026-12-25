@@ -20,6 +20,7 @@ with patch("subprocess.Popen", side_effect=AssertionError("offline import")):
     from realm.mail.results import check
 import mail_bench as bench
 import mail_restart as restart
+from entrance import Entrance
 from friend_restart import Client, NAMES, require
 
 party = bench.party
@@ -91,8 +92,10 @@ def page(client, step):
     return html
 
 
-class Offline:
+class Offline(Entrance):
     """Substitute the process, transport, clock and files. Keep the actual harness clients."""
+    save, names = SAVE, NAMES
+
     def __init__(self, plan, fault=None):
         self.plan, self.fault = plan, fault
         self.clock = self.calls = self.launches = 0
@@ -118,17 +121,13 @@ class Offline:
         if self.launches == 1 or self.fault != "old scope":
             self.scope = f"/w/{token_hex(16)}/"
         self.clients = {}
-        self.codes = {name: token_hex(32) for name in NAMES}
         self.port = 12000 + self.launches
-        lines = [f"http://127.0.0.1:{self.port}/"]
-        lines.extend(f"Invite {n} {v}" for n, v in self.codes.items())
-        lines.extend(f"Invite {n} {token_hex(32)}" for n in NAMES[:2])
+        lines = [f"http://127.0.0.1:{self.port}/", *self.invite()]
         self.clock += 10
         yield SimpleNamespace(pid=123, stdout=iter(lines))
 
-    def join(self, fields):
-        name = NAMES[len(self.clients)]
-        require(fields == dict(code=self.codes[name]), "client invitation")
+    def admit(self, name):
+        require(name == NAMES[len(self.clients)], "login order")
         client = owner(name, self.scope, 2 if self.launches == 1 else 12)
         if self.fault == "shared token" and self.clients:
             client.csrf = self.clients[NAMES[0]].csrf
@@ -137,19 +136,12 @@ class Offline:
         elif self.fault == "old token" and not self.clients:
             client.csrf = self.old_token
         self.clients[name] = client
-        response = reply(navigation(client) + f"<span>Save {client.rev}</span>")
-        response[1]["Set-Cookie"] = f"{client.cookie}; Path={self.scope}; SameSite=Strict; Max-Age=3600; HttpOnly"
-        self.clock += 1
-        return response
+        return client, navigation(client) + f"<span>Save {client.rev}</span>"
 
-    def frame(self, port, path, fields=None, *, cookie=None):
+    def frame(self, port, path, fields=None, *, cookie=None, timeout=None):
         require(port == self.port, "current server")
-        if path == "/":
-            self.clock += 5
-            return reply('<form method="post" action="/join"><input name="code"></form>')
-        if path == "/join":
-            require(cookie is None, "fresh login")
-            return self.join(fields)
+        if opened := self.door(path, fields, cookie):
+            return opened
 
         recovery, cycles, _ = self.plan
         index = self.calls

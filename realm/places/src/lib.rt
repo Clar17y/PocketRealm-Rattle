@@ -1,10 +1,11 @@
 //! Resolve a single special discovery after the exploration tape. The caller
 //! supplies the selected unlocked tier, or availability of the global boss
-//! slot. No tracking, spawn modifiers, persistence or event effects.
+//! slot. No tracking or persistence.
 
 use core::num::casts::FloatCast;
 use dens::Slot;
 use wilds::{draw, next, roll};
+use worldevents::Mark;
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +31,7 @@ fn eligible(zone: u32, family: u32, tier: u32) -> bool {
 
 // Filter before summing weights. Leaving even a zero-weight row at the
 // front changes the original picker's answer at a draw of exactly zero.
-fn family(zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'static str> {
+fn family(marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'static str> {
     let (start, end) = roster::site_range(zone);
     if start == end { return Err("INVALID_ZONE"); }
     let mut choices = Vec::with_capacity(3);
@@ -39,7 +40,9 @@ fn family(zone: u32, tier: u32, seed: u32) -> Result<(roster::Site, u32), &'stat
         let row = roster::site(id).ok_or("INVALID_SITE")?;
         if eligible(zone, row.family, tier) {
             choices.push(row);
-            weights.push(FloatCast::cast(row.weight));
+            let (own, general) = worldevents::swarm(marks, row.family);
+            let weight: spawns::F = FloatCast::cast(row.weight);
+            weights.push(weight * own * general);
         }
     }
     if choices.len() == 0 { return Err("NO_FAMILY"); }
@@ -148,8 +151,14 @@ fn room(index: u32, a: u32, b: u32, c: u32) -> u32
 }
 
 pub fn discover(zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
+    discover_under(&[], zone, tier, seed)
+}
+
+/// Zone events change which family is likely. The enemies stay as they are,
+/// because the events of the day of a fight apply to it.
+pub fn discover_under(marks: &[Mark], zone: u32, tier: u32, seed: u32) -> Result<Site, &'static str> {
     if tier == 0 || tier > 4 { return Err("INVALID_TIER"); }
-    let (row, family_word) = family(zone, tier, seed)?;
+    let (row, family_word) = family(marks, zone, tier, seed)?;
     let mut pool = Vec::with_capacity(4);
     let (start, end) = roster::mob_range(zone);
     for id in start..end {

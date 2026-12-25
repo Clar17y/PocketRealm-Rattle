@@ -224,10 +224,11 @@ const QUESTS: usize = 9;
 const TRAINING: usize = 10;
 const ZONES: usize = 11;
 const SITES: usize = 12;
+const CASINO: usize = 13;
 
 // A place in this list is a bit of the browser's mark. Only add at the end.
 // Where the page here differs from the original, the text says what is here.
-const HINTS: [(&str, &str); 13] = [
+const HINTS: [(&str, &str); 14] = [
     ("The Forge", "<p>The Forge lets you <b>upgrade</b> item rarity or <b>reroll</b> bonus stats. Both require a sacrificial item of the same rarity.</p>
 <p><b>Upgrade</b> attempts to raise your item one rarity tier. Success adds a new bonus stat, but failure destroys the item.</p>
 <p><b>Reroll</b> re-randomises all bonus stats on an Uncommon+ item. The item is never destroyed.</p>
@@ -267,6 +268,9 @@ const HINTS: [(&str, &str); 13] = [
 <p><b>Splash Cascade</b><br>When your attack misses, it bounces to other enemies in the room. Each bounce re-rolls hit chance against a new target.</p>
 <p><b>Mob Decay</b><br>Encounter site mobs decay over time.</p>
 <p><b>Chest Reward</b><br>Clearing all rooms unlocks a chest with materials and a chance at a recipe. More rooms cleared automatically = better bonus rolls.</p>"),
+    ("Casino", "<p><b>Gold Exchange</b><br>Convert your turns into gold at a 1:1 rate. Gold is used to place bets.</p>
+<p><b>Roulette</b><br>Pick a number, colour, or group and place your bet before the timer runs out. The first bet starts a round and the wheel stops after 60 seconds.</p>
+<p><b>Payouts</b><br>A straight number returns 36 times the bet, a corner (4 numbers) 9 times, a column or dozen 3 times, and colour, odd or even twice the bet.</p>"),
 ];
 
 // The skill with the lowest experience rate below 100%, in the original's
@@ -297,7 +301,7 @@ fn due(g: &Game, path: &str, time: u64) -> u32 {
     }
     let own = match path {
         "/storage" => STASH, "/hunt" => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
-        "/training" => TRAINING, "/map" => ZONES, "/sites" => SITES,
+        "/training" => TRAINING, "/map" => ZONES, "/sites" => SITES, "/casino" if in_town(g) => CASINO,
         _ if smithy::path(path) => FORGE,
         _ if badge_page::path(path) => BADGES,
         _ if page::template_path(path) => TEMPLATES,
@@ -350,7 +354,7 @@ mod tests {
     const PAGES: [&str; 14] = ["/", "/map", "/hunt", "/sites", "/inventory", "/workshop", "/skills", "/rest", "/training",
         "/log", "/explore", "/quests", "/achievements", "/recipes/0"];
 
-    fn shown(g: &Game, path: &str, at: u64) -> String { render(g, path, at, None).unwrap() }
+    fn shown(g: &Game, path: &str, at: u64) -> String { frame(render(g, path, at, None).unwrap(), bar(g), path, None) }
 
     // Steps offered on a page, and the label and place of its marked tab.
     fn offers(page: &str) -> (Vec<u32>, String) {
@@ -436,7 +440,7 @@ mod tests {
         near = act(&pupil(near, NOW), Action::Tutorial(6), NOW);
         assert!(bar(&near).is_some());
         let page = shown(&near, "/explore", NOW);
-        assert!(!page.contains("<select") && page.contains(r#"name="tier" value="1"><input type="hidden" name="turns" value="100"><button>Spend 100 turns exploring"#));
+        assert!(!page.contains("<select") && page.contains(r#"name="tier" value="1"><input type="hidden" name="turns" value="100"><button aria-label="Spend 100 turns exploring">"#));
     }
 
     #[test]
@@ -516,10 +520,15 @@ mod tests {
             assert!(hints(page.clone(), &g, path, NOW, !(1 << id)).contains("New here?"));
             assert!(hints(page.clone(), &g, path, NOW, 1 << id) == page);
         }
-        for path in ["/", "/rest", "/inventory", "/skills", "/character", "/workshop", "/journey"] {
+        for path in ["/", "/rest", "/inventory", "/skills", "/character", "/workshop", "/journey", "/events"] {
             let page = shown(&g, path, NOW);
             assert!(hints(page.clone(), &g, path, NOW, 0) == page);
         }
+        // Outside a town the casino has nothing to explain.
+        let page = String::from(super::MAIN);
+        assert!(hints(page.clone(), &g, "/casino", NOW, 0) == page);
+        let town = act(&g, Action::Travel(0), NOW);
+        assert!(hints(page, &town, "/casino", NOW, 0).contains(r#"<h2>Casino</h2>"#));
     }
 
     #[test]
@@ -575,11 +584,11 @@ mod tests {
         for (name, path, form, code) in [
             (None, "/play/hint/equipment", None, "NOT_FOUND"), (None, "/play/hint/api/v1/hp", form, "NOT_FOUND"),
             (None, "/play/hint/play/equip", form, "NOT_FOUND"), (None, "/play/hint/mail", form, "NOT_FOUND"),
-            (None, "/play/hint/map", Some("rev=3&hint=13"), "INVALID_FORM"), (None, "/play/hint/map", Some("rev=3"), "INVALID_FORM"),
+            (None, "/play/hint/map", Some("rev=3&hint=14"), "INVALID_FORM"), (None, "/play/hint/map", Some("rev=3"), "INVALID_FORM"),
             (None, "/play/hint/map", Some("rev=3&hint=1&hint=2"), "INVALID_FORM"), (Some("Ash"), "/play/hint/map", form, "WRONG_CHARACTER"),
             (Some("Ash"), "/play/hint/map", Some("player=Elm&rev=3&hint=1"), "WRONG_CHARACTER")] {
             assert!(confirm(name, path, form, &mut seen) == Err(code), "{path}");
         }
-        assert!(seen == 289 && HINTS.len() == 13);
+        assert!(seen == 289 && HINTS.len() == 14);
     }
 }

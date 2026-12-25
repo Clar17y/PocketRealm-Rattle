@@ -2,6 +2,7 @@
 //! owns every twentieth ID. Individually numbered pieces live in rack.
 use crate::state::{Game, Outcome, Receipt, BAD_SAVE};
 use crate::{forge_store::Ledger, goods, rack};
+use crate::trades::Ledger as Trades;
 
 pub const LEGACY_MAX: u32 = 20 * field::MAX_STOCK;
 
@@ -87,14 +88,16 @@ impl Equipment {
     }
 }
 
-pub fn validate(q: &Equipment, stock: &[u32; 20], melee: u32) -> Outcome<()> {
+pub fn validate(q: &Equipment, stock: &[u32; 20], melee: u32, trades: &Trades) -> Outcome<()> {
     if stock.iter().any(|n| *n > field::MAX_STOCK) { return Err(BAD_SAVE); }
     let mut previous = 0;
     for e in &q.edits {
         if e.id <= previous || !granted(stock, e.id) { return Err(BAD_SAVE); }
         let full = pristine(e.id);
         // Only (0, 0) denotes removal. Zero current alone means broken.
-        if e.maximum > full.maximum || e.current > 100 * e.maximum || e.current == full.current {
+        // A tempered piece can be repaired down to where it started.
+        let same = e.current == full.current && e.maximum == full.maximum && !trades.marked(e.id);
+        if e.maximum > trades.limit(e.id, slot(e.id) as u32 + 1, full.maximum) || e.current > 100 * e.maximum || same {
             return Err(BAD_SAVE);
         }
         previous = e.id;
@@ -282,9 +285,26 @@ pub fn remove(g: &mut Game, kind: u32) -> Outcome<Receipt> {
     Ok(Receipt::Removed(kind))
 }
 
+// A workshop or Vex can raise the maximum above the template's own.
+fn raised(item: &Item) -> bool {
+    item.code != 0 || wardrobe::piece(item.kind).is_some_and(|p| item.maximum > p.durability)
+}
+
+/// A new maximum, filled up.
+pub fn restore(g: &mut Game, id: u32, maximum: u32) -> Outcome<()> {
+    if id > LEGACY_MAX {
+        let i = g.rack.position(id)?;
+        g.rack.items[i].maximum = maximum;
+        g.rack.items[i].current = maximum * 100;
+    } else {
+        g.gear.get_or_insert_with(empty).record(Condition { id, current: maximum * 100, maximum });
+    }
+    Ok(())
+}
+
 pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let item = lookup(g, id)?;
-    let limit = if item.code == 0 { 200 } else { 290 };
+    let limit = if raised(&item) { 290 } else { 200 };
     if item.maximum > limit || item.current > 100 * item.maximum {
         return Err("INVALID_STATE");
     }
@@ -295,22 +315,19 @@ pub fn repair(g: &mut Game, id: u32, now: u64) -> Outcome<Receipt> {
     let cost = upkeep::cost(item.kind, item.current == 0);
     let paid = camp::charge(&g.hero, now, cost)?;
     let seed = wilds::next(g.field.seed);
-    let maximum = if item.code == 0 { upkeep::repair(item.maximum, item.rarity, seed) }
-        else { upkeep::crafted_repair(item.maximum, item.rarity, seed) };
-    if id > LEGACY_MAX {
-        let i = g.rack.position(id)?;
-        if maximum == 0 {
+    let maximum = if raised(&item) { upkeep::crafted_repair(item.maximum, item.rarity, seed) }
+        else { upkeep::repair(item.maximum, item.rarity, seed) };
+    if maximum != 0 {
+        restore(g, id, maximum)?;
+    } else {
+        if id > LEGACY_MAX {
+            let i = g.rack.position(id)?;
             g.rack.items.remove(i);
         } else {
-            g.rack.items[i].maximum = maximum;
-            g.rack.items[i].current = maximum * 100;
+            let q = g.gear.get_or_insert_with(empty);
+            q.record(Condition { id, current: 0, maximum: 0 });
+            if item.worn { q.slots[slot(id)] = 0; }
         }
-    } else {
-        let q = g.gear.get_or_insert_with(empty);
-        q.record(Condition { id, current: maximum * 100, maximum });
-        if maximum == 0 && item.worn { q.slots[slot(id)] = 0; }
-    }
-    if maximum == 0 {
         g.bag.unstore(id);
         g.forge.remove(id);
     }
@@ -332,11 +349,13 @@ pub fn discard(g: &mut Game, id: u32) -> Outcome<()> {
     Ok(())
 }
 
+/// Zero for anything that nobody buys.
 pub fn price(item: &Item) -> u32 {
-    if item.code == 0 {
-        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
-    } else {
+    if vex::soulbound(item.kind) { return 0; }
+    if raised(item) {
         upkeep::crafted_price(item.kind, item.rarity, item.current, item.maximum)
+    } else {
+        upkeep::price(item.kind, item.rarity, item.current, item.maximum)
     }
 }
 
@@ -349,6 +368,7 @@ pub fn sell(g: &mut Game, id: u32) -> Outcome<Receipt> {
         let item = lookup(g, id)?;
         if item.worn { return Err("ITEM_EQUIPPED"); }
         if g.bag.stowed(id) { return Err("ITEM_IN_STASH"); }
+        if vex::soulbound(item.kind) { return Err("ITEM_SOULBOUND"); }
         price(&item)
     };
     if earned == 0 { return Err("NOT_SELLABLE"); }
@@ -365,7 +385,8 @@ pub fn degrade(q: &mut Equipment, player_hits: u32, mob_hits: u32, enhanced: boo
         let hits = if i == 3 { player_hits } else { mob_hits };
         if id == 0 || hits == 0 { continue; }
         let mut e = q.condition(id);
-        let wear = kit::wear(e.current, e.maximum, hits, enhanced);
+        // The mace starts at the kit's limit of 90, and Vex can temper it.
+        let wear = upkeep::wear(e.current, e.maximum, hits, enhanced);
         if wear.remaining != e.current {
             e.current = wear.remaining;
             q.record(e);
@@ -377,6 +398,7 @@ pub fn degrade(q: &mut Equipment, player_hits: u32, mob_hits: u32, enhanced: boo
 #[cfg(test)]
 mod tests {
     use super::{Condition, empty, granted, pristine, rows, validate, degrade};
+    use crate::trades::Ledger as Trades;
 
     #[test]
     fn sparse_grants_and_displacement() {
@@ -390,7 +412,7 @@ mod tests {
         q.record(Condition { id: 41, current: 0, maximum: 60 });
         q.record(Condition { id: 1, current: 0, maximum: 0 });
         q.slots[0] = 21;
-        assert!(validate(&q, &stock, 1).is_ok());
+        assert!(validate(&q, &stock, 1, &Trades::new()).is_ok());
         let items = rows(&q, &stock, &[], &super::Ledger::new());
         assert_eq!(items.len(), 4);
         assert!(items[0].worn && items[0].id == 21);
@@ -408,10 +430,10 @@ mod tests {
         let mut q = empty();
         let stock = [1; 20];
         q.slots = [1, 6, 11, 16];
-        assert!(validate(&q, &stock, 7).is_err());
-        assert!(validate(&q, &stock, 8).is_ok());
+        assert!(validate(&q, &stock, 7, &Trades::new()).is_err());
+        assert!(validate(&q, &stock, 8, &Trades::new()).is_ok());
         q.slots[1] = 1;
-        assert!(validate(&q, &stock, 8).is_err());
+        assert!(validate(&q, &stock, 8, &Trades::new()).is_err());
         q.slots[1] = 6;
         for edit in [
             pristine(1),
@@ -422,15 +444,15 @@ mod tests {
             Condition { id: 0, current: 0, maximum: 0 },
         ] {
             q.edits.push(edit);
-            assert!(validate(&q, &stock, 8).is_err());
+            assert!(validate(&q, &stock, 8, &Trades::new()).is_err());
             q.edits.pop();
         }
         q.record(Condition { id: 6, current: 5900, maximum: 59 });
-        assert!(validate(&q, &stock, 8).is_ok());
+        assert!(validate(&q, &stock, 8, &Trades::new()).is_ok());
         q.edits.push(q.edits[0]);
-        assert!(validate(&q, &stock, 8).is_err());
+        assert!(validate(&q, &stock, 8, &Trades::new()).is_err());
         q.edits[1].id = 1;
-        assert!(validate(&q, &stock, 8).is_err());
+        assert!(validate(&q, &stock, 8, &Trades::new()).is_err());
     }
 
     #[test]
@@ -451,6 +473,6 @@ mod tests {
         assert_eq!(q.condition(6).current, 551);
         assert_eq!(q.slots[3], 16);
         assert_eq!(q.edits.len(), 4);
-        assert!(validate(&q, &[1; 20], 8).is_ok());
+        assert!(validate(&q, &[1; 20], 8, &Trades::new()).is_ok());
     }
 }

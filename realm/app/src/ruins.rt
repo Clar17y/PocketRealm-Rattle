@@ -1,6 +1,7 @@
 //! Automatic combat for a site on the wider map. A room is charged and
 //! resolved as one action. Kills and time operate on discovery positions.
 use crate::state::{as_u32, number, Game, Outcome, BAD_SAVE};
+use crate::event_log::Marks;
 use crate::world::{self, Found, World};
 use crate::{cargo, gear, goods, hunt, site, world_store};
 use std::fmt::Write;
@@ -38,6 +39,7 @@ pub struct Attempt {
     pub known: u64,
     pub skill_xp: u32,
     pub character_xp: u32,
+    pub marks: Marks,
 }
 
 pub fn learned(g: &Game) -> u64 {
@@ -53,7 +55,7 @@ fn unlock(known: u64, code: u32) -> u64 {
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
         crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level,
-            self.seed, &self.party, self.mask, &self.worn, self.form).map_err(|_| "INVALID_STATE")
+            self.seed, &self.party, self.mask, &self.worn, self.form, self.marks).map_err(|_| "INVALID_STATE")
     }
 
     pub fn chest(&self, f: &chamber::Battle) -> Outcome<vault::Chest> {
@@ -86,7 +88,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         total:den.slots.last().ok_or("INVALID_STATE")?.room,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee, mask:gear::mask(g),
         seed:g.field.seed, gold:g.field.gold, party:Vec::new(), complete:0, automatic:0,
-        elites:0, minis:0, known:learned(g), skill_xp:0, character_xp:0,
+        elites:0, minis:0, known:learned(g), skill_xp:0, character_xp:0, marks:g.events.here(den.zone)?,
     };
     for &pos in plan.positions.iter().take(plan.count as usize) {
         b.party.push(den.slots[pos as usize]);
@@ -148,8 +150,8 @@ impl History {
             b.minis, b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form)
-        -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
+    pub fn decode(fields: &mut std::str::Split<'_, char>, now: u64, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form,
+        marks: Marks) -> Outcome<(Self, Vec<(u32, sitegate::Status)>)> {
         let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
         let latest = word()?;
         let recipes = word()?;
@@ -174,7 +176,7 @@ impl History {
             stamina:as_u32(word()?)?, mana:as_u32(word()?)?, level:as_u32(word()?)?,
             mask:as_u32(word()?)?, seed:as_u32(word()?)?, gold:as_u32(word()?)?,
             party:Vec::new(), complete:0, automatic:0, elites:0, minis:0,
-            known:0, skill_xp:0, character_xp:0,
+            known:0, skill_xp:0, character_xp:0, marks,
         };
         let count = as_u32(word()?)?;
         if b.zone <= 1 || b.room == 0 || b.room > b.total || b.total > 4

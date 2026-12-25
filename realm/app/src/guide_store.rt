@@ -86,7 +86,8 @@ pub fn special(g: &Game) -> bool {
     step(g).is_some_and(tutorial::guided)
 }
 
-/// One ambush halfway and nothing else.
+/// One ambush halfway and nothing else. World events change none of it, so
+/// the report names none.
 pub fn route() -> Vec<u32> {
     let mut masks = vec![0; tutorial::AMBUSH as usize];
     if let Some(last) = masks.last_mut() { *last = 1; }
@@ -106,7 +107,7 @@ fn local(t: &Report) -> bool {
     let Some((first, rest)) = t.events.split_first() else { return false };
     let [mob, prefix, elite, result, _, _] = first.data;
     (first.kind, first.turn) == (1, tutorial::AMBUSH) && (mob, prefix, elite, 0) == enemy(1, 0)
-        && paid(t.offered, t.spent, result == 1)
+        && !t.marks.any() && paid(t.offered, t.spent, result == 1)
         && rest.len() <= 1 && rest.iter().all(|e| e.kind == 5 && e.data[1] == 1)
 }
 
@@ -115,7 +116,7 @@ fn distant(t: &Trip) -> bool {
     let Event::Combat(turn, mob, prefix, elite, result, _, _) = *first else { return false };
     let full = atlas::turns_to_explore(t.from);
     turn == tutorial::AMBUSH && (mob, prefix, elite, 0) == enemy(t.from, 0)
-        && paid(t.offered, t.spent, result == 1) && rest.len() <= 1
+        && !t.marks.any() && paid(t.offered, t.spent, result == 1) && rest.len() <= 1
         && rest.iter().all(|e| matches!(e, Event::Exit(at, _) if *at == t.offered)
             && t.before < full && t.after == full)
 }
@@ -140,6 +141,7 @@ pub fn validate(g: &Game) -> Outcome<()> {
 pub mod tests {
     use super::{special, step};
     use crate::boss_log::tests::{act, hunter};
+    use crate::event_log::{self, tests::under, Marks};
     use crate::playbook::Edit;
     use crate::state::{Action, Game, Receipt, BAD_SAVE};
     use crate::world::{self, Event};
@@ -332,6 +334,33 @@ pub mod tests {
             g = act(&g, Action::Rest(0, 100), at);
         }
         panic!("never won");
+    }
+
+    #[test]
+    fn world_events_do_not_change_the_guided_exploration() {
+        let (far, at) = hunter("Hazel", NOW);
+        for g in [Game::create(NOW, "Rowan_01").unwrap(), far] {
+            let g = act(&pupil(g, at), Action::Tutorial(6), at);
+            let calm = act(&g, Action::Explore(100, 1), at);
+            // Both events make every creature of the region stronger.
+            let stormy = act(&under(&g, &[(6, 0), (8, 0)], at), Action::Explore(100, 1), at);
+            let mut record = String::new();
+            event_log::encode(&stormy, &mut record);
+            assert!(record.starts_with("PR29 1 ") && record.ends_with(" 0 0 0 0 0 0 0 0 0 "));
+            let text = |g: &Game| String::from_utf8(g.encode()).unwrap();
+            assert_eq!(text(&stormy).replacen(&record, "", 1), text(&calm));
+            // This event changes no fight, but a guided report never names one.
+            let marked = |g: &Game| {
+                let mut g = g.clone();
+                let marks = Marks::new(&[(0, 0)]).unwrap();
+                if world::zone(&g) == 2 { g.world.as_mut().unwrap().journey.as_mut().unwrap().marks = marks; }
+                else { g.journey.as_mut().unwrap().last.marks = marks; }
+                g.events.kept = true;
+                Game::decode(&g.encode(), at).map(|_| ())
+            };
+            assert!(marked(&stormy) == Err(BAD_SAVE));
+            assert!(marked(&act(&act(&g, Action::Tutorial(14), at), Action::Explore(100, 1), at)) == Ok(()));
+        }
     }
 
     #[test]

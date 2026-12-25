@@ -4,38 +4,19 @@
 use crate::circle::{Circle, member_key};
 use crate::characters::published;
 use crate::post_store::{Draft, Mailbox};
-use crate::reader::Form;
+use crate::reader::{Form, decoded};
 use crate::state::{Action, BAD_SAVE, Game, Outcome};
 use crate::{characters, post_page};
 use localsave::Store;
 
 const FAILED: &str = "SAVE_UNCONFIRMED";
 const CONFLICT: &str = "SAVE_CONFLICT";
-const INVALID: &str = "INVALID_FORM";
 const UNUSABLE: &str = "INVALID_LETTER";
-
-fn digit(b: u8) -> Outcome<u8> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        _ => Err(INVALID),
-    }
-}
 
 // Split fields before decoding. An encoded & or = belongs to the letter.
 // Browsers count a line break once against the limit but submit it as CR LF.
 fn text(raw: &str, limit: usize) -> Outcome<String> {
-    let mut data = Vec::with_capacity(raw.len());
-    let mut bytes = raw.bytes();
-    while let Some(b) = bytes.next() {
-        data.push(match b {
-            b'+' => b' ',
-            b'%' => digit(bytes.next().ok_or(INVALID)?)? * 16 + digit(bytes.next().ok_or(INVALID)?)?,
-            _ => b,
-        });
-    }
-    let input = String::from_utf8(data).map_err(|_| INVALID)?.replace("\r\n", "\n").replace('\r', "\n");
+    let input = decoded(raw)?.replace("\r\n", "\n").replace('\r', "\n");
     let space = |c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
     let trimmed = input.trim_matches(space);
     if trimmed.encode_utf16().count() > limit { return Err(UNUSABLE); }
@@ -197,6 +178,6 @@ mod tests {
         assert_eq!(text(&format!("{}z", typed), 1000), Err(UNUSABLE));
         assert_eq!(text("a%0D%0Ab%0Dc%0Ad%0D%0D%0Ae", 10), Ok("a\nb\nc\nd\n\ne".to_string()));
         for blank in ["", "+%0D%0A%09", "%00%0D%0A%7F"] { assert_eq!(text(blank, 9), Err(UNUSABLE)); }
-        for broken in ["%", "%0", "%0G", "%FF"] { assert_eq!(text(broken, 9), Err(INVALID)); }
+        for broken in ["%", "%0", "%0G", "%FF"] { assert_eq!(text(broken, 9), Err("INVALID_FORM")); }
     }
 }

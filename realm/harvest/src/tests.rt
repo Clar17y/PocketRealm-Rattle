@@ -1,6 +1,7 @@
 #![dialect(Rust)]
 
-use super::{Yield, available, drops, gather, sale};
+use super::{Yield, available, drops, gather, gather_under, sale};
+use core::num::MaybeNan;
 use field::Node;
 
 const AT: u64 = 1_700_000_000_000;
@@ -113,4 +114,22 @@ fn all_normal_rows_are_priced_and_consume_one_plus_success_draws() {
     assert_eq!(rows, 318);
     assert_eq!((sale(0), sale(11), sale(72), sale(87)), (1, 2, 10, 5));
     assert_eq!((sale(88), sale(u32::MAX)), (0, 0));
+}
+
+#[test]
+fn an_event_pays_beyond_the_deposit_or_raises_the_price() {
+    let row = roster::resource(3).unwrap();
+    let rich = row.min_capacity;
+    let gather = |remaining, offer, event| {
+        gather_under(3, row.zone, Node { remaining, decayed: 0 }, AT, AT, offer, row.level, false, 7, 0, MaybeNan::new(event))
+    };
+    let usual = gather(2, 90, 1.0).unwrap();
+    assert_eq!((usual.actions, usual.spent, usual.quantity), (2, 60, 2));
+    let more = gather(2, 90, 1.5).unwrap();
+    assert_eq!((more.actions, more.spent, more.quantity, more.node.remaining), (2, 60, 3, 0));
+    assert_eq!((more.raw_xp, more.gems, more.seed), (usual.raw_xp, usual.gems, usual.seed));
+    let less = gather(rich, 90, 0.75).unwrap();
+    assert_eq!((less.actions, less.spent, less.quantity), (2, 80, 2));
+    assert_eq!(gather(rich, 39, 0.75), Err("INSUFFICIENT_TURNS"));
+    assert_eq!(gather(rich, 40, 0.75).unwrap().actions, 1);
 }
