@@ -7,7 +7,7 @@ use crate::page::{self, amount, escape_html, pager};
 use crate::raid_hall;
 use crate::raid_store::{Bout, Run, State};
 use crate::state::{Game, Outcome};
-use crate::{api, direct, goods};
+use crate::{api, art, direct, goods};
 use raidfight::{ANNOUNCED, ATTACK, BLOCKED, CURED, DODGED, ENEMY_WOUND, EVERYONE, FELLED, HELP, Line, MOVE, PINNED,
     POTION, STANCE, STRUCK, TIRED, WARNING, WOUND};
 use guildhall::Hall;
@@ -96,6 +96,9 @@ fn action(id: u32) -> &'static str { rotations::action(id).map_or("", |a| a.name
 fn deed(id: u32) -> &'static str { if id == PINNED { "Pinned" } else { raidfight::deed(id).map_or("", |d| d.name) } }
 
 fn creature(theme: u32, id: u32) -> &'static str { raidfight::enemy(theme, id).map_or("", |e| e.name) }
+
+// The room of the final boss.
+const LAST: u32 = 4;
 
 fn kind(code: u32) -> &'static str {
     ["Trash", "Elite", "Mini-Boss", "Event", "Final Boss"].get(code as usize).copied().unwrap_or("Unknown")
@@ -190,6 +193,10 @@ fn button(out: &mut String, verb: &str, fields: &[(&str, u32)], confirm: &str, l
     let _ = write!(out, "<button>{}</button></form>", label);
 }
 
+fn attempts_so_far(out: &mut String, run: &Run) {
+    if run.step.wipes > 0 { let _ = write!(out, "<p>Attempt {}/3</p>", run.step.wipes + 1); }
+}
+
 fn attempt(run: &Run, number: u32) -> Option<Attempt<'_>> {
     let at = number.checked_sub(1)? as usize;
     if let Some(t) = run.tries.get(at) { return Some(Attempt { number, room:t.room, sides:t.sides.clone(), bouts:&t.bouts }); }
@@ -271,18 +278,16 @@ impl Scene<'_> {
         out.push_str(r#"<p><a href="/expeditions">Refresh</a></p>"#);
     }
 
-    fn heading(&self, out: &mut String, run: &Run, title: &str) {
-        let _ = write!(out, r#"<section class="panel"><h1>{}</h1>"#, title);
-        if run.step.wipes > 0 { let _ = write!(out, "<p>Attempt {}/3</p>", run.step.wipes + 1); }
-    }
-
-    fn gathering(&self, out: &mut String, run: &Run) -> Outcome<()> {
-        self.heading(out, run, &format!("Tier {} Expedition — Recruiting", run.tier));
+    // Returns whether the viewer can still sign up.
+    fn gathering(&self, out: &mut String, run: &Run) -> Outcome<bool> {
+        let _ = write!(out, r#"<section class="panel"><h1>Tier {} Expedition — Recruiting</h1>"#, run.tier);
+        attempts_so_far(out, run);
         let count = run.party.len();
         let _ = write!(out, "<p>{}</p><p>Participants {} / {} · Rooms: {}</p>", raidfight::theme(run.theme), count, LEAST,
             expedition::layout(run.tier - 1).size);
         self.next(out, run, "Starts");
-        match registration(Some(run), true, self.actor, self.g, self.now)? {
+        let code = registration(Some(run), true, self.actor, self.g, self.now)?;
+        match code {
             0 => self.order(out, run, "join", "", &format!("Sign Up ({} turns)", raids::TURNS)),
             12 => { let _ = write!(out, "<p>Level {} Required</p>", raids::least_level(run.tier)); }
             13 => out.push_str("<p><strong>Signed Up</strong></p>"),
@@ -299,14 +304,15 @@ impl Scene<'_> {
             out.push_str("</ul>");
         }
         out.push_str("</section>");
-        Ok(())
+        Ok(code == 0)
     }
 
     fn fighting(&self, out: &mut String, run: &Run) -> Outcome<()> {
-        self.heading(out, run, raidfight::theme(run.theme));
         let (frames, _) = run.rooms();
-        let _ = write!(out, "<p>Room {} / {} · {}</p>", run.step.room + 1, frames.len(),
-            kind(frames.get(run.step.room as usize).map_or(5, |f| f.0)));
+        let room = frames.get(run.step.room as usize).map_or(5, |f| f.0);
+        let _ = write!(out, r#"<div class="scene landscape" style="--place:url(/{}.webp)"><div><small>Room {} / {} · {}</small><h1>{}</h1></div></div>
+<section class="panel">"#, art::dungeon(run.theme, room == LAST), run.step.room + 1, frames.len(), kind(room), raidfight::theme(run.theme));
+        attempts_so_far(out, run);
         let foes = standing(run);
         let _ = write!(out, "<p>Mobs Remaining: {} · Round: {}</p>", foes.len(), run.round);
         self.next(out, run, "Next Round");
@@ -333,7 +339,9 @@ impl Scene<'_> {
         out.push_str(r#"<section class="panel"><h2>Enemies</h2><ul>"#);
         for &(id, hp) in foes {
             let mine = me.is_some_and(|m| m.target == id);
-            let _ = write!(out, "<li><strong>{}</strong>{}", creature(run.theme, id), if mine { " · YOUR TARGET" } else { "" });
+            out.push_str("<li>");
+            if let Some(key) = art::foe(run.theme, id) { let _ = write!(out, r#"<img alt="" src="/{}.webp">"#, key); }
+            let _ = write!(out, "<strong>{}</strong>{}", creature(run.theme, id), if mine { " · YOUR TARGET" } else { "" });
             let aimed = run.party.iter().filter(|m| m.target == id).count();
             if aimed > 0 { let _ = write!(out, " · {} targeting", aimed); }
             if let Some(f) = run.foes.iter().find(|f| f.id == id) { effects(out, &f.active); }
@@ -413,15 +421,18 @@ impl Scene<'_> {
         out.push_str("</div></section>");
     }
 
-    fn active(&self, out: &mut String) -> Outcome<()> {
-        let Some(run) = self.state.open(self.guild()) else { self.idle(out); return Ok(()) };
+    // Returns after how many seconds the page should load again. Whoever can
+    // still sign up is not interrupted.
+    fn active(&self, out: &mut String) -> Outcome<Option<u64>> {
+        let Some(run) = self.state.open(self.guild()) else { self.idle(out); return Ok(None) };
         let number = run.tries.len() as u32 + 1;
-        if run.step.status == RECRUITING { self.gathering(out, run)?; } else {
+        let choosing = run.step.status == RECRUITING && self.gathering(out, run)?;
+        if run.step.status != RECRUITING {
             self.fighting(out, run)?;
             if let Some(a) = attempt(run, number) { self.attempt(out, run, &a, 1)?; }
         }
         self.attempts(out, run, number);
-        Ok(())
+        Ok(if choosing { None } else { Some(page::pause(run.step.next, self.now, 30)) })
     }
 
     fn summary(&self, out: &mut String, run: &Run) {
@@ -487,11 +498,12 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
     }
     out.push_str(r#"</nav><a href="/guild">Guild</a><a href="/">Back to game</a></div>"#);
     if !notice.is_empty() { let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice)); }
+    let mut again = None;
     match route {
         Route::Shop => s.shop(&mut out),
         Route::Active | Route::History(_) if guild == 0 => out.push_str(
             r#"<section class="panel"><h1>Expeditions</h1><p>Join a guild to take part in its expeditions.</p></section>"#),
-        Route::Active => s.active(&mut out)?,
+        Route::Active => again = s.active(&mut out)?,
         Route::History(page) => s.history(&mut out, page)?,
         Route::Attempt(id, number, page) => {
             let run = s.state.run(id).filter(|r| guild != 0 && r.guild == guild).ok_or("NOT_FOUND")?;
@@ -505,6 +517,8 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
     }
     out.push_str("</div>");
     page::finish(&mut out);
+    // Only the answer to a form has a notice.
+    if let Some(seconds) = again { page::again(&mut out, seconds, path, !notice.is_empty()); }
     Ok(out)
 }
 

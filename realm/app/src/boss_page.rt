@@ -130,7 +130,9 @@ struct View<'a> {
 impl View<'_> {
     fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
 
-    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, delay: Option<&str>) -> Outcome<()> {
+    // Returns after how many seconds the page should load again.
+    fn show(&self, out: &mut String, g: &Game, page: u32, now: u64, delay: Option<&str>) -> Outcome<Option<u64>> {
+        let mut again = None;
         let (icon, title) = boss(self.f)?;
         let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1><p>{}</p></div></div>"#,
             icon, title, atlas::name(self.f.zone));
@@ -139,10 +141,12 @@ impl View<'_> {
             self.status(out, now, delay);
             if self.f.beaten() { self.victory(out)?; } else {
                 if self.inside { self.threat(out)?; }
-                self.signup(out, g, now)?;
+                // Whoever can still sign up is not interrupted.
+                if !self.signup(out, g, now)? && !self.f.queue.is_empty() { again = Some(page::pause(self.f.deadline(), now, 60)); }
             }
         }
-        self.rounds(out, page)
+        self.rounds(out, page)?;
+        Ok(again)
     }
 
     fn status(&self, out: &mut String, now: u64, delay: Option<&str>) {
@@ -219,8 +223,10 @@ impl View<'_> {
         Ok(())
     }
 
-    fn signup(&self, out: &mut String, g: &Game, now: u64) -> Outcome<()> {
+    // Returns whether the viewer can still sign up.
+    fn signup(&self, out: &mut String, g: &Game, now: u64) -> Outcome<bool> {
         let f = self.f;
+        let mut open = false;
         let place = f.place(self.actor);
         let code = bosses::registration(f, self.actor, g, now)?;
         out.push_str(r#"<section class="panel"><h2>Sign up for next round</h2>"#);
@@ -240,6 +246,7 @@ impl View<'_> {
         } else if place.is_none() && g.version == u32::MAX {
             out.push_str("<p>This save has reached its limit for changes.</p>");
         } else {
+            open = place.is_none();
             match g.templates.get(g.templates.active) {
                 Some(t) => {
                     let _ = write!(out, "<p>Active: <strong>{}</strong> ({} slot{})", escape_html(&t.name),
@@ -260,7 +267,7 @@ impl View<'_> {
 <button>{}</button></form>"#, boss_log::PLACE, f.round + 1, f.id, row, if row == 2 { " checked" } else { "" }, label);
         }
         out.push_str("</section>");
-        Ok(())
+        Ok(open)
     }
 
     fn victory(&self, out: &mut String) -> Outcome<()> {
@@ -398,13 +405,14 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
     }
     let show = |out: &mut String, f: &Fight, page: u32|
         View { group, actor, f, inside:took_part(f, actor) }.show(out, g, page, now, delay);
+    let mut again = None;
     match route {
         Route::Latest => match state.fights.last() {
-            Some(f) => show(&mut out, f, 1)?,
+            Some(f) => again = show(&mut out, f, 1)?,
             None => out.push_str(r#"<section class="panel"><h1>World bosses</h1><p>No world boss has appeared yet.</p>
 <p>About every twelve hours one can appear on its own in Deep Forest, Ancient Grove or Whispering Plains. Exploring there can also reveal one.</p></section>"#),
         },
-        Route::Fight(id, page) => show(&mut out, state.fight(id).ok_or("NOT_FOUND")?, page)?,
+        Route::Fight(id, page) => again = show(&mut out, state.fight(id).ok_or("NOT_FOUND")?, page)?,
         Route::History(page) => history(&mut out, state, actor, page)?,
     }
     if let Route::Latest = route {
@@ -414,6 +422,7 @@ pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, path: &str, n
     }
     out.push_str("</div>");
     page::finish(&mut out);
+    if let Some(seconds) = again { page::again(&mut out, seconds, path, notice.is_some()); }
     Ok(out)
 }
 
@@ -784,6 +793,40 @@ mod tests {
         }
         // Neither turns nor room for another change are needed to keep a place.
         for g in [&poor, &full] { assert!(render(&group, &paid, 1, g, "/bosses", at, None, None).unwrap().contains("Save choice (free)")); }
+    }
+
+    // Only the minute of the original or the coming round makes the page load again.
+    #[test]
+    fn the_page_loads_again_while_a_round_is_on_its_way() {
+        let group = group();
+        let (g, at) = hunter("Hazel", NOW);
+        let away = game("Hazel");
+        let mut s = State::new(&group);
+        s.begin(14, 2, 0, at);
+        let due = s.fights[0].deadline();
+        let page = |s: &State, g: &Game, path: &str, now: u64, notice: Option<&str>| render(&group, s, 1, g, path, now, notice, None).unwrap();
+        let again = |s: &State, g: &Game, now: u64| {
+            let html = page(s, g, "/bosses", now, None);
+            html.split_once(r#"<meta http-equiv="refresh" content=""#).map(|(_, rest)| rest.split_once(r#""></head>"#).unwrap().0.to_string())
+        };
+        // Nothing happens before somebody signs up.
+        for g in [&g, &away] { assert_eq!(again(&s, g, at), None); }
+        pay(&mut s, 2, true, 0);
+        // Hazel can still choose. From another zone there is nothing to choose.
+        assert_eq!((again(&s, &g, at), again(&s, &away, at)), (None, Some("60".to_string())));
+        pay(&mut s, 1, false, 0);
+        for (left, seconds) in [(due - at, 60), (59_001, 60), (59_000, 60), (58_000, 59), (57_999, 59), (1_001, 3), (1_000, 2), (1, 2), (0, 60)] {
+            assert_eq!(again(&s, &g, due - left), Some(seconds.to_string()), "{left}");
+        }
+        assert_eq!(again(&s, &g, due + MINUTE), Some("60".to_string()));
+        // The answer to a form names the page that it shows.
+        assert!(page(&s, &g, "/bosses/1", at, Some("Signed up")).contains(r#"content="60;url=../bosses/1"></head>"#));
+        for path in ["/bosses/1", "/bosses/1/1"] { assert!(page(&s, &g, path, at, None).contains(r#"content="60"></head>"#)); }
+        for _ in 0..11 { play(&mut s, 200, vec![row(1, 10, 30)]); }
+        pay(&mut s, 1, false, 0);
+        for path in ["/bosses/1/2", "/bosses/history"] { assert!(!page(&s, &g, path, at, None).contains("http-equiv"), "{path}"); }
+        play(&mut s, 0, vec![row(1, 10, 30)]);
+        assert_eq!(again(&s, &g, at), None);
     }
 
     #[test]

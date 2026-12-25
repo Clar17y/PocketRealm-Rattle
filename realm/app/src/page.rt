@@ -37,6 +37,19 @@ pub fn finish(out: &mut String) {
     out.push_str(r#"</main><footer class="wrap">PocketRealm <span>✦</span> Rattle edition · Local game</footer></body></html>"#);
 }
 
+/// Whole seconds until a page should load again: a second after the next step,
+/// but never later than `most`. A step that is late has no known time.
+pub fn pause(next: u64, now: u64, most: u64) -> u64 {
+    if next > now { ((next - now).div_ceil(1000) + 1).min(most) } else { most }
+}
+
+/// Let the browser load this page again without a script. The answer to a form
+/// has an address one level deeper than the page it shows.
+pub fn again(out: &mut String, seconds: u64, path: &str, form: bool) {
+    let address = if form { format!(";url=..{}", path) } else { String::new() };
+    *out = out.replacen("</head>", &format!(r#"<meta http-equiv="refresh" content="{}{}"></head>"#, seconds, address), 1);
+}
+
 pub const COMBAT: [&str; 3] = ["Melee", "Ranged", "Magic"];
 
 /// Links to the neighbours of one page of a longer list.

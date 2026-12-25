@@ -174,6 +174,7 @@ for report in arrival_compare event_restart; do
 done
 check_probe raids raid_replay
 node realm/checks/raidfight_data.mjs
+node realm/checks/raid_art.mjs
 compare_probe raids raidfight raidfight_replay
 check_campaign raids raid_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
