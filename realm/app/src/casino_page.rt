@@ -184,6 +184,8 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
             let staked: u64 = mine.bets.iter().map(|b| b.1 as u64).sum();
             if won != 0 { let _ = write!(out, "<p><strong>{}You staked {} and get {} gold.</strong></p>", if won >= BIG { "Big win! " } else { "" }, amount(staked), amount(won)); }
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
+            let goals = crate::honors::paid(g);
+            if !goals.is_empty() { let _ = write!(out, r#"<p>Achievement unlocked · <a href="/achievements/casino">{}</a></p>"#, goals.join(" · ")); }
         }
     }
     // A finished round is paid before the page is made, unless there is no room for it.

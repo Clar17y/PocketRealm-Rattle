@@ -70,6 +70,19 @@ impl Log {
     /// Stakes of the bets that are still in play.
     pub fn staked(&self) -> u64 { self.bets.iter().map(|b| b.1 as u64).sum() }
 
+    /// When the wheel stops in the last round.
+    pub fn stopped(&self) -> u64 { self.begun + SPIN as u64 }
+
+    /// Whether the last round is paid and returned something.
+    pub fn won(&self) -> bool {
+        self.bets.is_empty() && self.past.iter().any(|p| p.0 == self.round && casino::pays((p.2, p.3), p.1) != 0)
+    }
+
+    /// Profit and stakes in the rankings.
+    pub fn standing(&self) -> Option<(u64, u64)> {
+        casino::standing(self.placed, self.bets.len() as u32, self.wagered, self.staked(), self.paid)
+    }
+
     /// The own table of a solo character.
     pub fn table(&self) -> Table {
         Table { number:self.round, started:self.begun, word:self.word, results:self.results.clone().unwrap_or_default() }
@@ -83,7 +96,7 @@ impl Log {
 
     pub fn chips(&self) -> Chips {
         if !self.bets.is_empty() {
-            return Chips { round:self.round, bets:self.bets.clone(), due:Some(self.begun + SPIN as u64) };
+            return Chips { round:self.round, bets:self.bets.clone(), due:Some(self.stopped()) };
         }
         let bets = self.past.iter().take_while(|p| p.0 == self.round).map(|p| (p.2, p.3)).collect::<Vec<Bet>>();
         Chips { round:self.round, bets:bets.into_iter().rev().collect(), due:None }
@@ -241,6 +254,7 @@ pub fn paid(g: &Game, now: u64) -> Option<Game> {
     c.paid += s.payout as u64;
     c.past = casino::archive(c.round, s.number, &c.bets, &c.past);
     c.bets.clear();
+    crate::honors::pay(&mut next, s.payout);
     Some(next)
 }
 
@@ -414,6 +428,64 @@ pub mod tests {
             assert_eq!(Game::decode(&bytes, at).unwrap().encode(), bytes);
             assert!(settled(&next, at).is_none());
         }
+    }
+
+    // Twelve bets of 1,000 gold on the number to come.
+    fn jackpot(g: &Game, at: u64) -> Game {
+        let mut g = g.clone();
+        for _ in 0..BETS { g = act(&g, alone(&g, (lands(7), 1000), 7), at); }
+        g
+    }
+
+    #[test]
+    fn a_payment_unlocks_goals_for_gold_without_a_revision() {
+        let g = arrived("Hazel");
+        let turns = g.view(NOW).unwrap().turns as u32;
+        let mut g = act(&g, Action::Exchange(turns), NOW);
+        for i in 0..2 { g = jackpot(&g, NOW + i * 65_000); }
+        // Tracking begins between the last bet and its payment, which passes 100,000 and 1,000,000 gold.
+        let (last, stop) = (NOW + 130_000, NOW + 190_000);
+        let tracked = act(&jackpot(&g, last), Action::Track, last + 1);
+        let done = paid(&tracked, stop).unwrap();
+        let unlocked = |g: &Game| [121, 129, 130].map(|id| g.badges.as_ref().unwrap().book.at[id]);
+        assert_eq!((done.version, unlocked(&tracked), unlocked(&done)), (tracked.version, [0; 3], [0, stop, stop]));
+        let raw = done.encode();
+        assert_eq!(Game::decode(&raw, stop).unwrap().encode(), raw);
+        assert!(matches!(Game::decode(&raw, stop - 1), Err("CLOCK_RANGE")));
+        for (id, at) in [(130, stop - 1), (128, stop), (121, stop)] {
+            let mut bad = done.clone();
+            bad.badges.as_mut().unwrap().book.at[id] = at;
+            assert!(Game::decode(&bad.encode(), stop).is_err(), "{}", id);
+        }
+        let titles = crate::honors::paid(&done);
+        assert!(titles.len() == 2 && crate::honors::paid(&tracked).is_empty());
+        let html = casino_page::render(&done, &Hall::alone(&done), stop, None).unwrap();
+        assert!(html.contains(&format!("Achievement unlocked · <a href=\"/achievements/casino\">{}</a>", titles.join(" · "))));
+        // The very next action can claim it, once.
+        let claimed = act(&done, Action::Reward(130), stop);
+        assert_eq!(claimed.hero.earned, done.hero.earned + 3);
+        assert!(claimed.change(claimed.version, Action::Reward(130), stop).is_err());
+        act(&claimed, Action::Title(130), stop);
+        // A loss checks nothing, whatever the purse holds. The next exchange does.
+        let quiet = act(&g, Action::Track, last);
+        let lost = paid(&act(&quiet, alone(&quiet, (1, 10), 7), last), stop).unwrap();
+        assert!(lost.field.gold > 100_000 && crate::honors::paid(&lost).is_empty());
+        assert_eq!(unlocked(&lost), [last, 0, 0]);
+        assert_eq!(unlocked(&act(&lost, Action::Exchange(1), stop + 1)), [last, stop + 1, 0]);
+    }
+
+    #[test]
+    fn casino_quests_count_accepted_bets_and_nothing_else() {
+        let row = |g: &Game, kind| g.quests.unwrap().rows.iter().find(|r| r.kind == kind).copied();
+        let g = (0..500).map(|i| act(&rich(&format!("Hazel{}", i)), Action::QuestOpen, NOW))
+            .find(|g| row(g, 9).is_some() && row(g, 10).is_some()).unwrap();
+        let progress = |g: &Game| [9, 10].map(|kind| row(g, kind).unwrap().progress);
+        let one = act(&g, alone(&g, (5, 30), 7), NOW);
+        let two = act(&one, alone(&one, (6, 1), 7), NOW);
+        assert_eq!([progress(&g), progress(&one), progress(&two)], [[0, 0], [30, 1], [31, 2]]);
+        assert!(two.change(two.version, alone(&two, (129, 1), 7), NOW).is_err());
+        assert_eq!(progress(&act(&two, Action::Exchange(9), NOW)), [31, 2]);
+        assert_eq!(progress(&act(&two, Action::Exchange(9), NOW + 60_000)), [31, 2]);
     }
 
     #[test]

@@ -12,6 +12,13 @@ pub const RESULTS: usize = 200;
 pub const PAST: usize = 50;
 const LIMIT: u32 = 2_147_483_647;
 
+/// What can check an achievement.
+pub const EXCHANGE: u32 = 0;
+pub const BET: u32 = 1;
+pub const PAYMENT: u32 = 2;
+/// The place of a profit of zero in the rankings.
+const EVEN: u64 = 9_223_372_036_854_775_808;
+
 /// Place and amount.
 pub type Bet = (u32, u32);
 /// Round, number, place and amount.
@@ -293,6 +300,47 @@ pub fn totals(past: &[Past]) -> (u64, u64)
         staked += p.3 as u64;
     }
     (returned, staked)
+}
+
+/// Whether an event checks the achievements that need this total.
+#[total]
+pub fn checks(event: u32, payout: u32, metric: u32) -> bool
+    ensures exact { result ≡ specs.checks event payout metric }
+    ensures exchange { event ≡ 0 → (result ≡ true ↔ ((metric ≡ 24) ⊎ (metric ≡ 27))) }
+    ensures bet { event ≡ 1 → (result ≡ true ↔ ((metric ≡ 25) ⊎ (metric ≡ 26))) }
+    ensures lost { event ≡ 2 → payout ≡ 0 → result ≡ false }
+{
+    match event {
+        EXCHANGE => metric == 24 || metric == 27,
+        BET => metric == 25 || metric == 26,
+        PAYMENT => payout != 0 && metric == 24,
+        _ => false,
+    }
+}
+
+/// A player's profit and stakes in the rankings, where only finished bets
+/// count. None without one.
+#[total]
+pub fn standing(placed: u32, playing: u32, wagered: u64, staked: u64, paid: u64) -> Option<(u64, u64)>
+    ensures unranked { placed ≤ playing → result ≡ None }
+    ensures exact {
+        playing < placed → staked ≤ wagered → wagered ≤ 9223372036854775808 → paid < 9223372036854775808
+            → result ≡ Some (specs.profit paid (wagered - staked), wagered - staked)
+    }
+{
+    if placed <= playing { return None; }
+    let finished = wagered.saturating_sub(staked);
+    Some((EVEN.saturating_add(paid).saturating_sub(finished), finished))
+}
+
+/// The profit behind its place in the ranking. True is a loss.
+#[total]
+pub fn signed(score: u64) -> (bool, u64)
+    ensures loss { result.0 ≡ true ↔ score < 9223372036854775808 }
+    ensures won { 9223372036854775808 ≤ score → score ≡ 9223372036854775808 + result.1 }
+    ensures lost { score < 9223372036854775808 → score + result.1 ≡ 9223372036854775808 }
+{
+    if score < EVEN { (true, EVEN - score) } else { (false, score - EVEN) }
 }
 
 #[total]
