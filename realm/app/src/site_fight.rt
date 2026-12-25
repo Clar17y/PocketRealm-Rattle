@@ -359,8 +359,9 @@ mod tests {
         (g.field.character_xp, g.field.attributes) = (1_000_000, points);
         let mut g = act(&g, Action::Allocate(0, points), at);
         let (armour, potion) = (goods::piece(7, 1), direct::potion_key(3));
-        cargo::credit(&mut g, armour, 1).unwrap();
+        for _ in 0..2 { cargo::credit(&mut g, armour, 1).unwrap(); }
         cargo::credit(&mut g, potion, 60).unwrap();
+        let mut g = act(&g, Action::Equip(armour), at);
         // Four of five enemies have left by then. The last one lands more than 500 hits.
         let at = at + 4 * 14_400_000;
         let five = |id: &&u32| place(&mut g.clone(), false, **id).unwrap().slots.iter().filter(|s| s.room == 1).count() == 5;
@@ -368,9 +369,14 @@ mod tests {
         let brought = rack::worn(&g);
         let wait = rotations::Slot { condition:1, threshold:50, then:6, ..plain(3) };
         let g = act(&act(&g, Action::Template(Edit::New("Wait".to_string(), wait)), at), Action::SiteStart(false, id), at);
-        let g = act(&act(&g, Action::Equip(armour), at), Action::Discard(potion, 59, false), at);
+        // Everything it brought is thrown away, and a second piece is put on.
+        let mut g = act(&act(&g, Action::Equip(armour), at), Action::Discard(potion, 59, false), at);
+        for old in g.rack.items.clone().iter().filter(|i| i.kind != 7 || !i.worn) {
+            if old.worn { g = act(&g, Action::Remove(100 + wardrobe::slot(old.kind)), at); }
+            g = act(&g, Action::Discard(old.id + 18, 1, false), at);
+        }
         let mut g = act(&g, Action::SiteRound(0), at);
-        assert!(rack::worn(&g) != brought);
+        assert!(rack::worn(&g) != brought && g.rack.items.len() == 1);
         // Most rounds are supplied. Each of them was a change of its own.
         g.sites.as_mut().unwrap().open.as_mut().unwrap().room.rounds.resize(998, (0, 0));
         g.version += 997;
@@ -378,10 +384,7 @@ mod tests {
         let f = last(&g).room.fight().unwrap();
         assert_eq!((f.rounds, f.outcome, last(&g).room.worn), (1_000, 2, brought));
         assert!(f.foes.len() == 1 && f.mob_hits > 500 && f.consumed[3] > 1 && cargo::carried(&g, potion) == 0);
-        for (old, new) in before.rack.items.iter().zip(&g.rack.items) {
-            assert_eq!(old.current - new.current, if old.worn { 3 * f.mob_hits } else { 0 });
-        }
-        assert_eq!(g.rack.items.iter().filter(|item| item.worn).count(), 2);
+        assert_eq!(before.rack.items[0].current - g.rack.items[0].current, 3 * f.mob_hits);
     }
 
     #[test]
