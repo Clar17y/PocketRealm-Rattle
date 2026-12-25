@@ -69,8 +69,14 @@ class Report(unittest.TestCase):
             "turnbridge/results/REPORT.md": ["0.449 ms with the original calculator and 29.910 ms"],
             "proofbatch/README.md": ["from 368 to 133 seconds"],
             "realm/PROGRESS.md": ["20 of the 27 areas"],
-            "README.md": ["all 278 method and path pairs", "recorded bootstrap took 3 h 24 min"],
+            "README.md": [
+                "all 278 method and path pairs",
+                "recorded bootstrap took 3 h 24 min",
+                "changed 24 hit chances",
+            ],
             "boss/results/REPORT.md": ["183"],
+            "realm/rooms/results/REPORT.md": ["exposed 207 differences"],
+            "realm/vault/results/REPORT.md": ["64 KiB"],
         }
         for name, phrases in cited.items():
             text = (figures.ROOT / name).read_text(encoding="utf-8")
