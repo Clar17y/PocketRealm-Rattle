@@ -145,6 +145,7 @@ check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
 check_campaign standings arrival_compare rank_restart
 check_probe casino casino_replay
+check_campaign casino casino_restart
 check_probe encounters encounter_replay
 for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
