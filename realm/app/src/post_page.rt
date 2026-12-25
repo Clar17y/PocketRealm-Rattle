@@ -130,8 +130,12 @@ impl Mail<'_> {
     fn compose(&self, out: &mut String, g: &Game, to: u32, subject: &str) -> Outcome<()> {
         let friends = self.friends();
         if to != 0 && !friends.contains(&to) { return Err("NOT_FRIENDS"); }
-        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. You have {} gold.</p>"#,
-            PRICE, g.field.gold);
+        let payer = match (self.group.seat(self.actor), self.group.members.get(self.actor as usize - 1)) {
+            (Some(_), Some(name)) => format!("Your Preseason character {} pays and has", escape_html(name)),
+            _ => "You have".to_string(),
+        };
+        let _ = write!(out, r#"<h2>Compose</h2><p>Sending costs <strong>{} gold</strong>. {} {} gold.</p>"#,
+            PRICE, payer, g.field.gold);
         if friends.is_empty() {
             out.push_str(r#"<p>You can only send mail to accepted friends. <a href="/friends">Find a friend</a> to get started.</p>"#);
             return Ok(());
@@ -159,9 +163,11 @@ impl Mail<'_> {
     }
 }
 
+/// Everybody has the name of the character that they play. `g` is the
+/// permanent character, which pays.
 pub fn render(group: &Circle, post: &BoxState, actor: u32, g: &Game, path: &str, now: u64, notice: &str) -> Outcome<String> {
-    let owner = group.name(actor)?;
-    if !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    group.name(actor)?;
+    if g.origin.as_ref().map(|o| &o.name) != group.members.get(actor as usize - 1) { return Err("NOT_FOUND"); }
     let (view, n) = route(path)?;
     let mail = Mail { group, post, actor, now };
     let (inbox, incoming) = post.page(actor, false, if view == "inbox" { n } else { 1 });

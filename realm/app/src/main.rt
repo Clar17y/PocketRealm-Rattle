@@ -29,6 +29,7 @@ mod post_page;
 mod rankings;
 mod rank_page;
 mod reader;
+mod season_store;
 mod session;
 mod settings;
 mod sign_in;
@@ -265,6 +266,12 @@ impl Server {
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
             "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
+            "NO_ACTIVE_SEASON" | "SEASON_NOT_UPCOMING" | "SEASON_NOT_BOOTSTRAPPED" | "SEASON_NOT_ACTIVE" |
+            "SEASON_NOT_ENDED" | "SEASON_CHARACTER_UNPLAYABLE" | "INVALID_SEASON" | "INVALID_REWARD" |
+            "SEASON_LIMIT" | "REWARD_LIMIT" => 400,
+            "ACTIVE_SEASON_EXISTS" | "SEASON_ALREADY_BOOTSTRAPPED" | "SEASON_CHARACTER_EXISTS" | "USERNAME_TAKEN" => 409,
+            "SEASON_ENDED" => 403,
+            "SEASON_STATE_UNAVAILABLE" => 503,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
             "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |

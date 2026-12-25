@@ -92,12 +92,12 @@ impl Mailbox {
         // Check every other member before completing an interrupted send.
         // The sender may already have the new marker and is compared in full.
         let mut admitted = vec![Vec::new(); group.members.len()];
-        for (i, name) in group.members.iter().enumerate() {
+        for (i, place) in admitted.iter_mut().enumerate() {
             let id = i as u32 + 1;
             if pending.as_ref().is_some_and(|d| d.actor == id) { continue; }
-            let (g, bytes) = characters::open_as(store, &member_key(id), name, now)?;
+            let (g, bytes) = characters::open_as(store, &member_key(id), group.name(id)?, now)?;
             value.check_member(group, id, &g)?;
-            admitted[i] = bytes;
+            *place = bytes;
         }
         if let Some(d) = pending {
             let paid = value.prepare(group, &d).map_err(|_| BAD_SAVE)?;
@@ -108,11 +108,13 @@ impl Mailbox {
         Ok((value, admitted))
     }
 
-    pub fn visit(&mut self, store: &Store, group: &Circle, actor: u32, g: &mut Game, raw: Vec<u8>,
+    /// `view` has the names that everybody shows now.
+    pub fn visit(&mut self, store: &Store, group: &Circle, view: &Circle, actor: u32, g: &mut Game, raw: Vec<u8>,
         path: &str, fields: Option<&str>, now: u64) -> Outcome<String> {
-        let name = group.name(actor)?;
+        let name = view.name(actor)?;
+        group.check_member(actor, g)?;
         let page = |mail: &Mailbox, game: &Game, route: &str, notice: &str| {
-            post_page::render(group, &mail.post, actor, game, route, now, notice)
+            post_page::render(view, &mail.post, actor, game, route, now, notice)
                 .map(|html| characters::scoped(html, Some(name)))
         };
         let Some(request) = fields else { return page(self, g, path, ""); };

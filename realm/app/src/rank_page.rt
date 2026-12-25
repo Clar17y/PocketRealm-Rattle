@@ -2,16 +2,17 @@
 use crate::circle::Circle;
 use crate::page::{self, amount, escape_html};
 use crate::rankings::Summary;
+use crate::realms::Choice;
 use crate::state::Outcome;
 use standings::{Board, Score};
 use std::fmt::Write;
 
 // The first 18 indices match the campaign projection and standings::score.
-const KILLS: usize = 17;
-const DAMAGE: usize = 18;
-const PROFIT: usize = 19;
-const WAGERED: usize = 20;
-const METRICS: [(&str, &str); 21] = [
+pub const KILLS: usize = 17;
+pub const DAMAGE: usize = 18;
+pub const PROFIT: usize = 19;
+pub const WAGERED: usize = 20;
+pub const METRICS: [(&str, &str); 21] = [
     ("character_level", "Character Level"), ("character_xp", "Total XP"),
     ("total_skill_level", "Total Skill Level"),
     ("skill_melee", "Melee"), ("skill_ranged", "Ranged"), ("skill_magic", "Magic"),
@@ -22,6 +23,12 @@ const METRICS: [(&str, &str); 21] = [
     ("skill_alchemy", "Alchemy"), ("total_kills", "Total Kills"), ("boss_damage", "Boss Damage"),
     ("casino_profit", "Casino Profit"), ("casino_wagered", "Total Wagered"),
 ];
+
+/// A path without a realm means the one of the character that the member plays.
+pub fn realm(path: &str) -> Outcome<(&str, Option<u32>)> {
+    let Some((rest, number)) = path.rsplit_once("/realm/") else { return Ok((path, None)) };
+    Ok((rest, Some(crate::state::number(number).and_then(|n| u32::try_from(n).ok()).ok_or("NOT_FOUND")?)))
+}
 
 fn route(path: &str) -> Outcome<(usize, &str, &str)> {
     if path == "/leaderboard" { return Ok((0, "party", "top")); }
@@ -38,13 +45,9 @@ fn board(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], metric: us
     if all.len() != group.members.len() || damage.len() != all.len() || !(2..=64).contains(&all.len()) { return Err("INVALID_STATE"); }
     let mut scores = Vec::with_capacity(all.len());
     for (i, player) in all.iter().enumerate() {
-        let (score, recorded) = match metric {
-            DAMAGE => (damage[i], player.fought),
-            PROFIT => (player.casino.map_or(0, |c| c.0), player.casino.is_some()),
-            WAGERED => (player.casino.map_or(0, |c| c.1), player.casino.is_some()),
-            _ => (player.scores[metric], metric != KILLS || player.recorded),
-        };
-        scores.push(Score { id: i as u32 + 1, score, friend: false, blocked: false, recorded });
+        let id = i as u32 + 1;
+        let score = player.score(metric, damage[i]).filter(|_| group.present(id));
+        scores.push(Score { id, score: score.unwrap_or(0), friend: false, blocked: false, recorded: score.is_some() });
     }
     // Either endpoint of a block is excluded, including when both have blocked.
     for edge in &group.rows {
@@ -68,35 +71,44 @@ fn signed(metric: usize, score: u64) -> (&'static str, u64) {
     (if loss { "-" } else { "" }, size)
 }
 
-fn link(out: &mut String, slug: &str, scope: &str, window: &str, selected: bool, label: &str) {
+fn link(out: &mut String, slug: &str, scope: &str, window: &str, tail: &str, selected: bool, label: &str) {
     let here = if selected { r#" aria-current="page""# } else { "" };
-    let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}"{}>{}</a>"#, slug, scope, window, here, label);
+    let _ = write!(out, r#"<a href="/leaderboard/{}/{}/{}{}"{}>{}</a>"#, slug, scope, window, tail, here, label);
 }
 
-fn controls(out: &mut String, metric: usize, scope: &str, window: &str) {
+fn controls(out: &mut String, metric: usize, scope: &str, window: &str, choice: &Choice) {
     let (slug, label) = METRICS[metric];
+    // The links keep a realm that the member chose.
+    let tail = &if choice.realms.len() > 1 { format!("/realm/{}", choice.shown) } else { String::new() };
+    if choice.realms.len() > 1 {
+        out.push_str(r#"<div class="rank-filters"><nav aria-label="Realm">"#);
+        for (number, name) in &choice.realms {
+            link(out, slug, scope, window, &format!("/realm/{}", number), *number == choice.shown, &escape_html(name));
+        }
+        out.push_str("</nav></div>");
+    }
     let _ = write!(out, r#"<details><summary>Category · <strong>{}</strong></summary>
 <nav aria-label="Ranking category">"#, label);
     for (group, start, end) in [("Progression", 0, 3), ("Skills", 3, KILLS), ("Combat", KILLS, PROFIT), ("Casino", PROFIT, METRICS.len())] {
         let _ = write!(out, "<div><small>{}</small>", group);
         for i in start..end {
             let (key, name) = METRICS[i];
-            link(out, key, scope, window, i == metric, name);
+            link(out, key, scope, window, tail, i == metric, name);
         }
         out.push_str("</div>");
     }
     out.push_str(r#"</nav></details><div class="rank-filters"><nav aria-label="Compare with">"#);
     for (key, name) in [("party", "Party"), ("friends", "Friends")] {
-        link(out, slug, key, window, key == scope, name);
+        link(out, slug, key, window, tail, key == scope, name);
     }
     out.push_str(r#"</nav><nav aria-label="Positions">"#);
     for (key, name) in [("top", "Top 25"), ("me", "View my rank")] {
-        link(out, slug, scope, key, key == window, name);
+        link(out, slug, scope, key, tail, key == window, name);
     }
     out.push_str("</nav></div>");
 }
 
-fn open_board(out: &mut String, board: &Board, metric: usize) {
+fn open_board(out: &mut String, board: &Board, metric: usize, present: bool) {
     let (rank, (sign, score)) = match board.mine {
         Some(me) => (me.rank, signed(metric, me.score)),
         None => (0, ("", 0)),
@@ -111,6 +123,7 @@ fn open_board(out: &mut String, board: &Board, metric: usize) {
         out.push_str("</p>");
     } else {
         let (way, nobody) = match metric {
+            _ if !present => (r#"You have no character in this realm. <a href="/seasons">See the season</a>."#, "Nobody in this view has joined yet."),
             DAMAGE => ("Pay for a place in a world boss fight. Even zero damage counts.", "No players in this view have joined a world boss fight yet."),
             PROFIT | WAGERED => ("Place a bet in the casino. It counts once the wheel has stopped.", "No players in this view have a finished bet yet."),
             _ => ("Start a direct encounter to add a bestiary entry. Even an entry with zero kills counts.", "No players in this view have a bestiary entry yet."),
@@ -121,14 +134,15 @@ fn open_board(out: &mut String, board: &Board, metric: usize) {
     }
 }
 
-pub fn render(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path: &str) -> Outcome<String> {
+/// The board of one realm. `path` has no realm in it.
+pub fn render(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path: &str, choice: &Choice) -> Outcome<String> {
     let (metric, scope, window) = route(path)?;
     let board = board(group, actor, all, damage, metric, scope == "friends", window == "me")?;
     let mut out = page::start("Rankings", "/leaderboard");
     out.push_str(r#"<div class="rank-page"><h1>Rankings</h1>
-<p>Scores reflect current local saves. There are no weekly or seasonal resets.</p>"#);
-    controls(&mut out, metric, scope, window);
-    open_board(&mut out, &board, metric);
+<p>Scores reflect current local saves. Each realm has boards of its own.</p>"#);
+    controls(&mut out, metric, scope, window, choice);
+    open_board(&mut out, &board, metric, group.present(actor));
     for row in &board.rows {
         let name = group.name(row.id).map_err(|_| "INVALID_STATE")?;
         let player = &all[row.id as usize - 1];
@@ -153,6 +167,7 @@ pub fn render(group: &Circle, actor: u32, all: &[Summary], damage: &[u64], path:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::circle::Seat;
     use friends::{ACCEPTED, BLOCKED, Edge, PENDING};
 
     fn players(n: usize) -> (Circle, Vec<Summary>) {
@@ -160,15 +175,17 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, casino: None, title: "",
+            all.push(Summary { level: 7, scores: [7; 18], skills: [7; 15], recorded: false, fought: false, casino: None, title: "",
                 chips: crate::casino_log::Log::new().chips(), zone: 0 });
         }
         (group, all)
     }
 
+    fn alone() -> Choice { Choice { realms: vec![(0, "Preseason".to_string())], shown: 0 } }
+
     // Only the last test looks at boss damage.
     fn render(group: &Circle, actor: u32, all: &[Summary], path: &str) -> Outcome<String> {
-        super::render(group, actor, all, &vec![0; all.len()], path)
+        super::render(group, actor, all, &vec![0; all.len()], path, &alone())
     }
 
     #[test]
@@ -308,7 +325,7 @@ mod tests {
     fn boss_damage_comes_from_the_shared_record_and_needs_a_paid_place() {
         let (group, mut all) = players(3);
         let path = "/leaderboard/boss_damage/party/me";
-        let show = |all: &[Summary], actor| super::render(&group, actor, all, &[50, 0, 900], path).unwrap();
+        let show = |all: &[Summary], actor| super::render(&group, actor, all, &[50, 0, 900], path, &alone()).unwrap();
         let empty = show(&all, 1);
         assert!(empty.contains(r#"data-total="0" data-rank="0" data-score="0""#) && !empty.contains("<article"));
         assert!(empty.contains("No players in this view have joined a world boss fight yet.") && !empty.contains("bestiary"));
@@ -323,8 +340,29 @@ mod tests {
         assert!(first.contains(r#"data-total="3" data-rank="1" data-score="900""#));
         assert!(first.contains(&format!(r#"<a href="{}" aria-current="page">Boss Damage</a>"#, path)));
         // Two hits in the same round can add up to more than an ordinary score.
-        let large = super::render(&group, 1, &all, &[u64::MAX, 0, 900], path).unwrap();
+        let large = super::render(&group, 1, &all, &[u64::MAX, 0, 900], path, &alone()).unwrap();
         assert!(large.contains("18,446,744,073,709,551,615"));
-        assert_eq!(super::render(&group, 1, &all, &[50, 0], path), Err("INVALID_STATE"));
+        assert_eq!(super::render(&group, 1, &all, &[50, 0], path, &alone()), Err("INVALID_STATE"));
+    }
+
+    #[test]
+    fn a_season_ranks_its_own_characters_and_keeps_the_choice() {
+        let (mut group, all) = players(3);
+        let choice = Choice { realms: vec![(0, "Preseason".to_string()), (2, "Winter <&>".to_string())], shown: 2 };
+        assert_eq!(realm("/leaderboard/skill_magic/friends/me/realm/2"), Ok(("/leaderboard/skill_magic/friends/me", Some(2))));
+        assert_eq!(realm("/leaderboard"), Ok(("/leaderboard", None)));
+        for bad in ["/leaderboard/realm/", "/leaderboard/realm/-1", "/leaderboard/realm/4294967296"] { assert_eq!(realm(bad), Err("NOT_FOUND")); }
+        group.season = 2;
+        group.seats = vec![Some(Seat { name: "Moss".to_string(), since: 9 }), None, Some(Seat { name: "Ivy".to_string(), since: 9 })];
+        let show = |actor| super::render(&group, actor, &all, &[0; 3], "/leaderboard/skill_magic/friends/me", &choice).unwrap();
+        let party = super::render(&group, 1, &all, &[0; 3], "/leaderboard/skill_magic/party/me", &choice).unwrap();
+        assert!(party.contains(r#"data-total="2" data-rank="2""#) && party.contains("Moss") && party.contains("Ivy"));
+        assert!(!party.contains(&group.members[1]));
+        assert!(party.contains(r#"<a href="/leaderboard/skill_magic/party/me/realm/2" aria-current="page">Winter &lt;&amp;&gt;</a>"#));
+        assert!(party.contains(r#"<a href="/leaderboard/skill_magic/party/me/realm/0">Preseason</a>"#));
+        assert!(party.contains(r#"href="/leaderboard/total_kills/party/me/realm/2""#) && party.contains(r#"href="/leaderboard/skill_magic/friends/me/realm/2""#));
+        assert!(show(2).contains("You have no character in this realm.") && show(2).contains(r#"data-total="0""#));
+        // Without a season there is nothing to choose.
+        assert!(!render(&group, 1, &all, "/leaderboard").unwrap().contains("realm/"));
     }
 }

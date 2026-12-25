@@ -1,5 +1,5 @@
 //! Private party pages. Character and session scoping happen after rendering.
-use crate::circle::Circle;
+use crate::circle::{Circle, Face};
 use crate::page::{self, escape_html, gear_form};
 use crate::state::Outcome;
 use friends::{ACCEPTED, BLOCKED, PENDING};
@@ -74,15 +74,16 @@ fn actions(out: &mut String, group: &Circle, c: &Contact<'_>, mine: u32) {
     confirm_block(out, rev, c.player, c.name);
 }
 
-fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
-    entries: &[Contact<'_>], player: u32, counts: (u32, u32)) -> Outcome<()> {
-    if player == 0 || !friends::visible(&group.rows, actor, player) {
+// The found character can be one that its member does not play now.
+fn search_result(out: &mut String, group: &Circle, actor: u32,
+    entries: &[Contact<'_>], found: Option<&Face>, counts: (u32, u32)) -> Outcome<()> {
+    let Some(face) = found.filter(|face| friends::visible(&group.rows, actor, face.member)) else {
         out.push_str("<p>No matching player.</p>");
         return Ok(());
-    }
-    let name = group.name(player)?;
-    let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#,
-        escape_html(name), levels[player as usize - 1]);
+    };
+    let (player, name) = (face.member, face.name.as_str());
+    group.name(player)?;
+    let _ = write!(out, r#"<div class="friend-row"><h3>{} <span>Level {}</span></h3>"#, escape_html(name), face.level);
     if let Some(c) = entries.iter().find(|c| c.player == player) {
         let state = match c.list {
             List::Friends => "Already friends",
@@ -104,7 +105,7 @@ fn search_result(out: &mut String, group: &Circle, actor: u32, levels: &[u32],
 }
 
 pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
-    search: Option<u32>, message: &str) -> Outcome<String> {
+    search: Option<Option<&Face>>, message: &str) -> Outcome<String> {
     group.name(actor)?;
     if levels.len() != group.members.len() || online.len() != group.members.len() {
         return Err("INVALID_STATE");
@@ -126,7 +127,7 @@ pub fn render(group: &Circle, actor: u32, levels: &[u32], online: &[bool],
 <input type="hidden" name="rev" value="{}"><label>Player name<input type="search" name="query" required
 maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="search-help"></label>
 <button>Search</button></form>"#, group.revision);
-    if let Some(player) = search { search_result(&mut out, group, actor, levels, &entries, player, (pending, mine))?; }
+    if let Some(found) = search { search_result(&mut out, group, actor, &entries, found, (pending, mine))?; }
     out.push_str("</section><div class=\"friend-links\">");
 
     let lists = [
@@ -173,7 +174,7 @@ maxlength="32" pattern=" *[A-Za-z0-9_]+ *" autocomplete="off" aria-describedby="
 
 #[cfg(test)]
 mod tests {
-    use super::{Circle, render, ACCEPTED, BLOCKED, PENDING};
+    use super::{Circle, Face, render, ACCEPTED, BLOCKED, PENDING};
     use friends::Edge;
 
     const NOW: u64 = 1_700_000_000_000;
@@ -184,7 +185,12 @@ mod tests {
 
     fn view(group: &Circle, actor: u32, search: Option<u32>) -> String {
         let n = group.members.len();
-        render(group, actor, &vec![1; n], &vec![false; n], search, "").unwrap()
+        let found = search.filter(|id| *id != 0).map(|id| face(group, id));
+        render(group, actor, &vec![1; n], &vec![false; n], search.map(|_| found.as_ref()), "").unwrap()
+    }
+
+    fn face(group: &Circle, member: u32) -> Face {
+        Face { member, name:group.name(member).unwrap_or("Nobody").to_string(), level:1 }
     }
 
     fn offers(html: &str, action: &str, rev: u32, target: u32, label: &str) -> bool {
@@ -214,8 +220,12 @@ mod tests {
         assert!(offers(&hit, "send", 0, 3, "Send request"));
         assert!(offers(&hit, "block", 0, 3, "Confirm block"));
         assert!(render(&group, 0, &[1; 3], &[false; 3], None, "").is_err());
-        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(3), "").is_err());
-        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(4), "").is_err());
+        assert!(render(&group, 1, &[1; 2], &[false; 3], Some(Some(&face(&group, 3))), "").is_err());
+        assert!(render(&group, 1, &[1; 3], &[false; 3], Some(Some(&face(&group, 4))), "").is_err());
+        // The search shows the character that it found, even if its member plays another one now.
+        let found = Face { member:3, name:"Moss".to_string(), level:9 };
+        let html = render(&group, 1, &[1; 3], &[false; 3], Some(Some(&found)), "").unwrap();
+        assert!(html.contains("Moss <span>Level 9") && !html.contains("Oak") && offers(&html, "send", 0, 3, "Send request"));
     }
 
     #[test]
