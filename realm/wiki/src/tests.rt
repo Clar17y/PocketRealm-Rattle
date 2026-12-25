@@ -128,7 +128,7 @@ fn some_families_hide_only_their_special_material() {
             if site.min_size > 0 { continue; }
             let mut found: Vec<u32> = Vec::new();
             for seed in 0..200u32 {
-                let chest = vault::open(zone, site.family, 1, 0, 0, 0, u64::MAX, seed * 7919).unwrap();
+                let chest = vault::open(zone, site.family, 1, 0, 0, 0, 0, seed * 7919).unwrap();
                 for (item, _) in chest.stacks { if !found.contains(&item) { found.push(item); } }
             }
             if found.len() == 1 { alone += 1; } else { mixed += 1; }

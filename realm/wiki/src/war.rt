@@ -137,7 +137,7 @@ fn rooms(tier: u32) -> Vec<(u32, u32)> {
 
 /// The first share of HP, counted down in percent, at which the final boss changes.
 fn phase(after: u32) -> u32 {
-    (0..101u32).rev().find(|&hp| expedition::phase(hp, 100, after.min(3).max(1), 0) > after).unwrap_or(0)
+    (0..101u32).rev().find(|&hp| expedition::phase(hp.min(100), 100, after.min(3).max(1), 0) > after).unwrap_or(0)
 }
 
 pub fn expeditions_page() -> String {

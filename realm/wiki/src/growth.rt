@@ -51,7 +51,7 @@ Each skill has its own window of {} hours. The first gain after its end starts t
 | Skills | Limit of a window | Two windows a day{}
 Only the experience after efficiency counts towards the limit.
 = After a fight
-The skills that you used in a fight share its experience. For each skill its damage counts, and {} of the stamina and mana that its actions cost. A talent counts for the skill of its tree, everything else for the skill of your weapon.",
+The skills that you used in a fight share its experience. For each skill its damage counts, and {} of the stamina and mana that its actions cost. A Melee, Ranged or Magic talent counts for the skill of its tree, everything else for the skill of your weapon.",
         &[rows, whole((24 / windows::per_day()) as u64), caps, percent(half(), 0)])
 }
 

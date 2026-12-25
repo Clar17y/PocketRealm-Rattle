@@ -236,16 +236,17 @@ fn change(e: &Effect) -> String {
 }
 
 fn over_time(e: &Effect) -> String {
-    if e.heal > 0 { return format!("Heals {} HP each round", e.heal); }
+    if e.heal > 0 { return format!("Heals {} HP", e.heal); }
     if e.flat == 0 && e.percent == 0 { return String::new(); }
     let share = if e.percent == 0 { String::new() } else { format!(" + {}% of the hit", e.percent) };
-    format!("{}{} {} damage each round", e.flat, share, if e.physical { "physical" } else { "magic" })
+    format!("{} {} damage{}", e.flat, if e.physical { "physical" } else { "magic" }, share)
 }
 
 fn describe(e: &Effect) -> String {
     let (a, b) = (change(e), over_time(e));
     let both = if a.is_empty() || b.is_empty() { "" } else { ", " };
-    format!("{}: {}{}{} for {}", e.name, a, both, b, rounds(e.duration))
+    let each = if b.is_empty() { "" } else { " each round" };
+    format!("{}: {}{}{}{} for {}", e.name, a, both, b, each, rounds(e.duration))
 }
 
 /// Damage that Defend lets through, out of a hundred.
