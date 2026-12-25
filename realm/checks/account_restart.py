@@ -33,6 +33,7 @@ LONG = "Password must be at most 100 characters"
 COMMON = "That password is too common — please choose something less guessable"
 MISMATCH = "Passwords do not match."
 WRONG = "Invalid credentials"
+FORM = "Fill in every field and try again."
 LOCK = "Account temporarily locked, try again later"
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
@@ -158,6 +159,14 @@ def guessing(app):
             secrets.update(live.seen)
             a, b = live.login(A), live.login(B)
             with party.guard(save):
+                # None of these reaches the password, so none of them uses up an attempt.
+                form = dict(name=A, password=party.PASSWORD)
+                for origin in (None, "null", "http://127.0.0.1"):
+                    for path in DOORS:
+                        expect(party.frame(live.port, path, form, origin=origin), 403)
+                for bad in ({}, dict(name=A), dict(password=party.PASSWORD, name=A), dict(form, code="x"),
+                            [*form.items(), *form.items()]):
+                    told(party.frame(live.port, "/login", bad), 400, FORM)
                 unknown = told(live.submit("/login", name="Nobody", password=fresh()), 401, WRONG)
                 missing = told(live.submit("/login", name=C, password=fresh()), 401, WRONG)
                 wrong = told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
