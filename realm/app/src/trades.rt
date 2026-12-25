@@ -522,6 +522,20 @@ pub mod tests {
     }
 
     #[test]
+    fn only_a_trade_explains_the_last_nine_points_of_health() {
+        let (g, _, at) = smith(5);
+        let (own, _) = trade(&g, 0, 0, at);
+        assert!(g.hero.crafted_gear && !g.hero.traded_gear && own.hero.traded_gear);
+        for (g, most) in [(&g, 128), (&own, 137)] {
+            for extra in [128, 129, 137, 138] {
+                let mut g = g.clone();
+                g.hero.hp = 100 + 5 * g.stats.vitality + extra;
+                assert_eq!(Game::decode(&g.encode(), at).is_ok(), extra <= most, "{extra} of {most}");
+            }
+        }
+    }
+
+    #[test]
     fn a_tempered_kit_piece_wears_and_is_repaired_above_its_old_maximum() {
         let (mut g, mut at) = trader([1, 0]);
         g.journey.as_mut().unwrap().gear[15] = 2;

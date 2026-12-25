@@ -111,7 +111,7 @@ fn kernel_stamp(start: u64, time: u64) -> Outcome<u64> {
 impl Game {
     fn initial(now: u64, profile: &str) -> Outcome<Game> {
         let mut hero = Player {
-            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:false,
+            vitality:5, earned:0, melee: 1, ranged:1, magic:1, cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:false,
             turns: 86_400, carry: 0, turn_at: now, champion_until: 0,
             hp: 35, hp_at: now, stamina: 18, stamina_at: now,
             mana: 5, mana_at: now, recovery: 0,
@@ -409,7 +409,7 @@ impl Game {
             *v = word(fields.next())?;
         }
         let mut hero = Player {
-            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, original_start:named,
+            cleared_at_zero:false, health_bonus:0, expanded_gear:false, crafted_gear:false, traded_gear:false, original_start:named,
             vitality:stats.vitality, earned:paid.through(u64::MAX),
             ranged:practice.map(|p| field::level(p.ranged.xp)).unwrap_or(1),
             magic:practice.map(|p| field::level(p.magic.xp)).unwrap_or(1),
