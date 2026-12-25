@@ -135,3 +135,235 @@ pub fn validate(g: &Game) -> Outcome<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+pub mod tests {
+    use super::{special, step};
+    use crate::boss_log::tests::{act, hunter};
+    use crate::playbook::Edit;
+    use crate::state::{Action, Game, Receipt, BAD_SAVE};
+    use crate::world::{self, Event};
+    use rotations::plain;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const HOUR: u64 = 3_600_000;
+
+    // Follows the older steps and spends all attribute points.
+    pub fn pupil(mut g: Game, at: u64) -> Game {
+        for action in [Action::Tutorial(1), Action::Starter(0), Action::Tutorial(2)] { g = act(&g, action, at); }
+        let (weapon, points) = (crate::discipline::owned(&g).unwrap(), g.field.attributes);
+        for action in [Action::Equip(weapon), Action::Tutorial(3), Action::Talent(0), Action::Tutorial(4),
+            Action::Template(Edit::New("First".to_string(), plain(1))), Action::Tutorial(5), Action::Allocate(0, points)] {
+            g = act(&g, action, at);
+            assert!(g.guide.is_none() && !g.encode().starts_with(b"PR50 "));
+        }
+        g
+    }
+
+    // Without the guide a page has only its own forms.
+    pub fn skipped(mut g: Game) -> Game {
+        if let Some(o) = &mut g.origin { o.tutorial = arrival::SKIPPED; }
+        g
+    }
+
+    fn refused(g: &Game, action: Action, at: u64) -> &'static str {
+        match g.change(g.version, action, at) { Ok(_) => "accepted", Err(code) => code }
+    }
+
+    fn prefix(g: &Game) -> String {
+        String::from_utf8(g.encode()).unwrap().split(' ').take(3).collect::<Vec<_>>().join(" ")
+    }
+
+    // Repeats an action that luck can spoil, with time to recover in between.
+    fn until(g: Game, at: &mut u64, wanted: u32, action: impl Fn(&Game) -> Action) -> Game {
+        let mut g = g;
+        for _ in 0..60 {
+            if step(&g) == Some(wanted) { return g; }
+            *at += HOUR;
+            let next = if g.hero.recovery != 0 { Action::Rest(3, 0) } else { action(&g) };
+            let before = step(&g).unwrap();
+            g = act(&g, next, *at);
+            let now = step(&g).unwrap();
+            assert!(now == before || now == before + 1);
+        }
+        panic!("stuck at step {} instead of {}", step(&g).unwrap(), wanted)
+    }
+
+    #[test]
+    fn the_record_begins_with_the_sixth_step() {
+        let ready = pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW);
+        assert_eq!(step(&ready), Some(5));
+        let g = act(&ready, Action::Tutorial(6), NOW);
+        let mut same = ready.clone();
+        same.version = g.version;
+        let mut bytes = b"PR50 6 0 ".to_vec();
+        bytes.extend(same.encode());
+        assert_eq!(g.encode(), bytes);
+        assert!(special(&g) && !special(&ready));
+        // One point left refuses the step and nothing is written.
+        let fresh = Game::create(NOW, "Rowan_01").unwrap();
+        let mut early = fresh.clone();
+        if let Some(o) = &mut early.origin { o.tutorial = 5; }
+        assert_eq!(refused(&early, Action::Tutorial(6), NOW), "INVALID_STEP");
+        let unnamed = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        assert!(step(&unnamed).is_none() && refused(&unnamed, Action::Tutorial(1), NOW) == "NOT_FOUND");
+    }
+
+    #[test]
+    fn every_later_step_follows_from_its_own_deed() {
+        let mut at = NOW;
+        let mut g = act(&act(&pupil(Game::create(at, "Rowan_01").unwrap(), at), Action::Track, at), Action::Tutorial(6), at);
+        // Ordinary refusals come first, and other actions do not count.
+        for (offer, tier, code) in [(99, 1, "INVALID_TURNS"), (2501, 1, "INVALID_TURNS"), (100, 0, "INVALID_TIER"), (100, 2, "INVALID_TIER")] {
+            assert_eq!(refused(&g, Action::Explore(offer, tier), at), code);
+        }
+        g = act(&g, Action::Gather(0, 30), at);
+        assert_eq!(prefix(&g), "PR50 6 0");
+        let (word, turns) = (g.field.seed, g.view(at).unwrap().turns);
+        let walked = act(&g, Action::Explore(2_500, 1), at);
+        let last = &walked.journey.as_ref().unwrap().last;
+        let e = &last.events[0];
+        assert_eq!((e.kind, e.turn, e.data[0], e.data[1], e.data[2]), (1, 50, 1, 0, 0));
+        let won = e.data[3] == 1;
+        assert_eq!((last.offered, last.spent), (100, if won { 100 } else { 50 }));
+        assert_eq!(turns - walked.view(at).unwrap().turns, last.spent as u64);
+        // Only the fight itself used the random state.
+        assert!(walked.field.seed != word);
+        assert_eq!(prefix(&walked), "PR50 7 1");
+        g = walked;
+        // No form can claim a deed, at any step.
+        let claims = |g: &Game, at: u64| for n in 0..13 {
+            assert_eq!(refused(g, Action::Tutorial(n), at), "INVALID_STEP");
+        };
+        claims(&g, at);
+        // The mouse of the first day stays for hours, and luck may need more.
+        g = until(g, &mut at, 8, |g| if world::zone(g) == 0 { Action::Travel(1) } else {
+            let j = g.journey.as_ref().unwrap();
+            j.sites.iter().find(|s| s.status.killed.count_ones() < s.site.count)
+                .map_or(Action::Explore(500, 1), |s| Action::Room(s.id))
+        });
+        claims(&g, at);
+        assert_eq!(refused(&g, Action::Tutorial(13), at), "INVALID_STEP");
+        g = until(g, &mut at, 9, |g| if world::zone(g) == 1 { Action::Gather(1, 300) } else { Action::Travel(1) });
+        claims(&g, at);
+        g = until(g, &mut at, 10, |g| Action::Travel(if world::zone(g) == 1 { 0 } else { 1 }));
+        assert_eq!(world::zone(&g), 0);
+        claims(&g, at);
+        // The deposit may have decayed on the way here, so the logs are supplied.
+        g.field.stock[1] = 6;
+        for wanted in [11, 12] {
+            g = until(g, &mut at, wanted, |_| Action::Craft(1, 1));
+            claims(&g, at);
+        }
+        let medal = |g: &Game| g.badges.as_ref().map(|b| b.book.at[50]);
+        assert_eq!(medal(&g), Some(0));
+        // Nothing but the player's own confirmation finishes the guide.
+        g = act(&g, Action::Craft(1, 1), at);
+        assert_eq!(step(&g), Some(12));
+        let (done, receipt) = g.change(g.version, Action::Tutorial(13), at).unwrap();
+        assert!(matches!(receipt, Receipt::Tutorial(13)));
+        assert_eq!((step(&done), medal(&done)), (Some(13), Some(at)));
+        let skipped = act(&g, Action::Tutorial(14), at);
+        assert_eq!((step(&skipped), medal(&skipped)), (Some(14), Some(0)));
+        for (g, first) in [(&done, "INVALID_STEP"), (&skipped, "TUTORIAL_COMPLETE")] {
+            assert_eq!(refused(g, Action::Tutorial(14), at), "TUTORIAL_COMPLETE");
+            assert_eq!(refused(g, Action::Tutorial(0), at), first);
+            for n in 1..13 { assert_eq!(refused(g, Action::Tutorial(n), at), "INVALID_STEP"); }
+        }
+    }
+
+    #[test]
+    fn skipping_works_at_every_step_and_stays_in_its_record() {
+        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        let ready = pupil(g.clone(), NOW);
+        for n in 0..6 {
+            if let Some(o) = &mut g.origin { o.tutorial = n; }
+            let (skipped, receipt) = g.change(g.version, Action::Tutorial(14), NOW).unwrap();
+            assert!(matches!(receipt, Receipt::Tutorial(14)));
+            assert!(skipped.guide.is_none() && step(&skipped) == Some(14));
+        }
+        let first = act(&ready, Action::Tutorial(6), NOW);
+        assert_eq!(prefix(&act(&first, Action::Tutorial(14), NOW)), "PR50 14 0");
+        let walked = act(&first, Action::Explore(100, 1), NOW);
+        let skipped = act(&walked, Action::Tutorial(14), NOW);
+        assert_eq!(prefix(&skipped), "PR50 14 1");
+        // The report of the guided exploration is gone after the next one.
+        let mut at = NOW;
+        let mut g = skipped;
+        while g.journey.as_ref().unwrap().last.at == NOW {
+            at += HOUR;
+            g = act(&g, if g.hero.recovery != 0 { Action::Rest(3, 0) }
+                else if world::zone(&g) == 0 { Action::Travel(1) } else { Action::Explore(100, 1) }, at);
+        }
+        assert_eq!(prefix(&g), "PR50 14 0");
+    }
+
+    #[test]
+    fn a_distant_region_sends_its_first_enemy_at_every_tier() {
+        let (g, mut at) = hunter("Hazel", NOW);
+        let mut g = act(&pupil(g, at), Action::Tutorial(6), at);
+        let full = atlas::turns_to_explore(2);
+        for tier in 1..=4 {
+            g.world.as_mut().unwrap().progress[2] = full / 4 * (tier - 1);
+            let word = g.field.seed;
+            let next = act(&g, Action::Explore(700, tier), at);
+            let trip = next.world.as_ref().unwrap().journey.as_ref().unwrap();
+            let Event::Combat(turn, mob, variant, role, won, _, _) = trip.events[0] else { panic!("no fight") };
+            assert_eq!((turn, mob, variant, role, trip.events.len()), (50, roster::mob_range(2).0, 0, 0, 1));
+            assert_eq!((trip.offered, trip.spent), (100, if won == 1 { 100 } else { 50 }));
+            assert!(next.field.seed != word && prefix(&next) == "PR50 7 2");
+            // Without the mark an enemy that weak would not belong to tier 4.
+            let bytes = next.encode();
+            let plain = [b"PR50 7 0 ", &bytes[9..]].concat();
+            if tier == 4 { assert!(matches!(Game::decode(&plain, at), Err(e) if e == BAD_SAVE)); }
+        }
+        // The last turns of a region still open its remaining exits.
+        g.world.as_mut().unwrap().progress[2] = full - 100;
+        for _ in 0..40 {
+            at += HOUR;
+            if g.hero.recovery != 0 || world::zone(&g) != 2 { break; }
+            let next = act(&g, Action::Explore(100, 4), at);
+            let trip = next.world.as_ref().unwrap().journey.as_ref().unwrap();
+            if trip.spent == 100 {
+                assert_eq!((trip.after, trip.events.len()), (full, 2));
+                assert!(matches!(trip.events[1], Event::Exit(100, _)));
+                return;
+            }
+            g = act(&g, Action::Rest(0, 100), at);
+        }
+        panic!("never won");
+    }
+
+    #[test]
+    fn records_that_nothing_proves_are_refused() {
+        let first = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
+        let walked = act(&first, Action::Explore(100, 1), NOW);
+        let swap = |g: &Game, record: &str| {
+            let bytes = g.encode();
+            Game::decode(&[record.as_bytes(), &bytes[8..]].concat(), NOW).map(|_| ())
+        };
+        assert!(prefix(&first) == "PR50 6 0" && prefix(&walked) == "PR50 7 1");
+        for record in ["PR50 6 0", "PR50 14 0"] { assert!(swap(&first, record).is_ok()); }
+        for record in ["PR50 7 1", "PR50 14 1"] { assert!(swap(&walked, record).is_ok()); }
+        // Not a step of this record, a mark without its report, a step nobody
+        // has earned, or numbers that this game never writes.
+        for record in ["PR50 5 0", "PR50 15 0", "PR50 6 1", "PR50 7 0", "PR50 14 1", "PR50 13 0", "PR50 06 0", "PR50 6 00", "PR50 6 x", "PR50 6"] {
+            assert!(swap(&first, record) == Err(BAD_SAVE), "{record}");
+        }
+        for record in ["PR50 6 1", "PR50 7 2", "PR50 7 3", "PR50 8 1", "PR50 13 1", "PR50 14 2"] {
+            assert!(swap(&walked, record) == Err(BAD_SAVE), "{record}");
+        }
+        // The older record must have stopped at step 5, and there must be one.
+        let mut early = first.clone();
+        if let Some(o) = &mut early.origin { o.tutorial = 4; }
+        assert!(matches!(Game::decode(&early.encode(), NOW), Err(e) if e == BAD_SAVE));
+        early.origin = None;
+        assert!(Game::decode(&early.encode(), NOW).is_err());
+        // The order of the records is fixed.
+        let track = act(&first, Action::Track, NOW).encode();
+        let text = String::from_utf8(track).unwrap();
+        let (record, rest) = text.split_at(9);
+        let (tag, tail) = rest.split_once(' ').unwrap();
+        assert!(Game::decode(format!("{tag} {record}{tail}").as_bytes(), NOW).is_err());
+    }
+}

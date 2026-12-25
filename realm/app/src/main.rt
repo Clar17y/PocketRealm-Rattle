@@ -22,6 +22,7 @@ mod rank_page;
 mod reader;
 mod session;
 mod origin;
+mod guide_page;
 mod guide_store;
 mod study;
 mod production;
@@ -59,7 +60,7 @@ mod journal_store;
 mod page;
 mod state;
 
-use localhttp::{receive, reply};
+use localhttp::{receive, reply, reply_hints};
 use localsave::Store;
 use state::{Action, Game, Outcome};
 use std::env;
@@ -168,7 +169,7 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.guide.is_some() || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
@@ -182,16 +183,17 @@ impl Server {
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64) -> Outcome<String> {
-        let Some(fields) = form else { return Self::read(game, path, time) };
+        path: &str, form: Option<&str>, time: u64, seen: u32) -> Outcome<String> {
+        let Some(fields) = form else { return Self::read(game, path, time, seen) };
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
         Self::plan(game, path, fields, time, None)?.keep(game, save, prior)
     }
 
-    fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
+    fn read(game: &Game, path: &str, time: u64, seen: u32) -> Outcome<String> {
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        let html = guide_page::hints(page::render(game, path, time, None)?, game, path, time, seen);
+        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
     fn status(code: &str) -> u16 {
@@ -268,22 +270,27 @@ impl Server {
         };
         let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
+        let mut seen = req.hints;
         let result = if name.is_none() && path == "/characters" && !req.post {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)
         } else if req.post || api_read || Self::game_path(path) {
             let form = if req.post { Some(req.body.as_str()) } else { None };
-            if let Some(player) = name {
-                characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                    Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time)
-                })
-            } else { Self::play(game, &self.save, None, path, form, time) }
+            match guide_page::confirm(name, path, form, &mut seen) {
+                Ok((path, form)) => if let Some(player) = name {
+                    characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, seen)
+                    })
+                } else { Self::play(game, &self.save, None, path, form, time, seen) },
+                Err(code) => Err(code),
+            }
         } else {
             Self::asset(&self.assets, &req.target, stream);
             return Ok(());
         };
         match result {
+            Ok(body) if seen != req.hints => { let _ = reply_hints(stream, body.as_bytes(), seen); }
             Ok(body) => { let _ = reply(stream, 200, if api_read { JSON } else { HTML }, body.as_bytes()); }
             Err(code) => {
                 let status = Self::status(code);

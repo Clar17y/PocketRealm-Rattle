@@ -322,6 +322,20 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
   background:var(--panel); color:var(--accent); box-shadow:none; border-color:#886b41;
 }
 .guide-actions form:last-child button:hover {color:#ffeab5; border-color:var(--accent)}
+.guide-bar {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 18px;
+  margin-bottom:14px; padding:10px 16px; border:1px solid #917140; border-radius:10px; background:#392c19;
+}
+.guide-bar p {flex:1 1 18rem; margin:4px 0; color:var(--ink); font-size:.95rem}
+.guide-bar p a {white-space:nowrap}
+.guide-bar .guide-actions,.guide-bar .guide-finish {margin:0}
+.guide-bar button {margin:0; padding:8px 14px}
+.guide-finish {margin-top:12px}
+.feature {margin-top:0}
+.feature ul {margin:8px 0; padding-left:1.2rem; color:var(--muted); font-size:.95rem}
+nav a.guide-next {color:#ffe3a1; border-color:#ffe3a1}
+nav a.guide-next::before {content:"✦"; display:block; height:0; font-size:.7rem; line-height:0; text-align:center}
+.spoken {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap}
 .equipment {font-variant-numeric:tabular-nums}
 .equipment>h2 {margin:24px 0 14px; color:#ffe3a1; scroll-margin-top:16px}
 .loadout {padding:18px; background:linear-gradient(115deg,#30291c,var(--surface))}

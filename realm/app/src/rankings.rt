@@ -2,6 +2,7 @@
 //! private party. Never trust a request to supply a player, score or rank.
 use crate::circle::{Circle, member_key};
 use crate::state::{Game, Outcome};
+use crate::guide_page::{self, Bar};
 use crate::{characters, rank_page, study};
 use localsave::Store;
 
@@ -10,6 +11,7 @@ pub struct Summary {
     pub scores: [u64;18],
     pub recorded: bool,
     pub title: &'static str,
+    pub guide: Option<Bar>,
 }
 
 impl Summary {
@@ -23,7 +25,7 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), title }
+        Self { level, scores, recorded:bestiary.is_some(), title, guide:guide_page::bar(game) }
     }
 }
 

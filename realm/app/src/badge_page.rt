@@ -100,6 +100,10 @@ fn titles(out: &mut String, book: &Book, rev: u32, entries: &[Entry]) {
     out.push_str("</details>");
 }
 
+pub fn start_form(out: &mut String, rev: u32) {
+    let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, rev);
+}
+
 fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     out.push_str(r#"<section class="badges"><div class="panel profile"><h1>Achievements</h1>"#);
     if g.version == u32::MAX {
@@ -117,7 +121,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>
 <p>Saved kills, levels and exploration can count toward future unlocks. Missing history cannot be restored. Crafts, gathers and turns spent count from activation.</p>"#);
         if g.version < u32::MAX {
-            let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, g.version);
+            start_form(out, g.version);
         }
     }
     out.push_str(r#"<details><summary>How tracking and rewards work</summary>
@@ -154,7 +158,7 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         3 => "Crafts", 4 => "Rare crafts", 5 => "Epic crafts", 6 => "Forge upgrades",
         7 => "Character level", 8 => "Highest skill level", 9 => "Gathering actions",
         10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
-        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated", 36..=54 => "Family kills", _ => "Progress",
+        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated", 28 => "Guide finished", 36..=54 => "Family kills", _ => "Progress",
     }
 }
 
@@ -225,6 +229,7 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
             0..=13 | 36..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
+            28 => out.push_str("<p>Follow the guide of a new character to its end. Skipping it does not count.</p>"),
             _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
             _ => out.push_str("<p>Unavailable in the local game</p>"),
         }
@@ -294,12 +299,13 @@ pub fn render(out: &mut String, g: &Game, v: &camp::View, path: &str) -> Outcome
 mod tests {
     use super::{path, Action, Game, CATEGORIES};
     use crate::{api, characters, honors, page};
+    use crate::guide_store::tests::skipped;
     use crate::state::Receipt;
 
     const NOW: u64 = 1_700_000_000_000;
 
     fn tracked() -> Game {
-        let mut g = Game::create(NOW, "Rowan_01").unwrap();
+        let mut g = skipped(Game::create(NOW, "Rowan_01").unwrap());
         g.badges = Some(honors::Record::new(&g, NOW));
         g
     }

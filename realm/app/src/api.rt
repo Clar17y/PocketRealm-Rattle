@@ -71,7 +71,7 @@ pub fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
 
 // The native forms contain only named, unsigned integer controls. Accept each
 // field exactly once and never treat a missing control as a zero balance.
-fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
+pub fn fields(text: &str, required: &[&str]) -> Outcome<Vec<u32>> {
     let mut values = vec![None; required.len()];
     for field in text.split('&') {
         let (name, value) = field.split_once('=').ok_or("INVALID_FORM")?;

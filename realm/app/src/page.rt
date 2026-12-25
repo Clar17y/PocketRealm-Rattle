@@ -3,7 +3,7 @@
 use crate::badge_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, guide_page, guide_store, patrol, patrol_log, production, production_page, rack, ruins, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -308,7 +308,7 @@ fn world_map(out: &mut String, g: &Game, v: &View, blocked: bool) {
     out.push_str("</section></section>");
 }
 
-fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
+fn town(out: &mut String, game: &Game, v: &View, time: u64, blocked: bool) -> Outcome<()> {
     let (label, hint) = if game.hero.recovery > 0 {
         ("Recover", "Spend recovery turns to get back on your feet.")
     } else {
@@ -317,6 +317,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     out.push_str(r#"<section class="town">"#);
     scene(out, world::zone(game), "Safe zone", here(game), false);
     welcome(out, game, "/");
+    guide_page::section(out, game, v, time)?;
     paths(out, game, v, blocked, false);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions from your supplies.</p></div><strong>›</strong></a>
@@ -324,6 +325,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
 <p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
+    Ok(())
 }
 
 fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity) -> Outcome<()> {
@@ -333,6 +335,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     out.push_str("<section>");
     scene(out, zone, &format!("Wilderness · Difficulty {}", atlas::difficulty(zone)), here(g), false);
     welcome(out, g, "/");
+    guide_page::section(out, g, v, time)?;
     let first = roster::mob(roster::mob_range(zone).0).ok_or("INVALID_ZONE")?;
     let _ = write!(out, r#"<div class="row tools"><b>{} explored · Tier {}</b><a href="/#gather">Gather ↓</a><a href="/map">Map ›</a></div>
 <div class="choices"><a href="/explore"><img alt="" src="/explore.webp">
@@ -585,33 +588,28 @@ fn starter_link(out: &mut String, g: &Game) {
 
 fn welcome(out: &mut String, g: &Game, path: &str) {
     if g.version == u32::MAX { return; }
-    if let Some(origin) = &g.origin {
-        match origin.tutorial {
-            1 | 2 => return guide(out, g, path, origin.tutorial),
-            0 | 3 | 4 | 5 if path == "/" => guide(out, g, path, origin.tutorial),
-            _ => {}
-        }
+    match guide_page::current(g) {
+        Some(step @ (1 | 2)) => return guide(out, g, path, step),
+        Some(step @ (0 | 3 | 4 | 5)) if path == "/" => guide(out, g, path, step),
+        _ => {}
     }
     if path != "/weapons" { starter_link(out, g); }
 }
 
 fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
-    let mut advance = false;
+    let advance = guide_page::ready(g, step);
     out.push_str(r#"<section class="panel guide"><small>First steps</small>"#);
     match step {
         0 => {
             out.push_str(r#"<h2>Welcome, Adventurer!</h2>
 <p>Your turn bank starts full at 64,800 turns. Spend them to explore, fight, gather and craft. You earn one turn per second until the bank fills again.</p>
 <p>Learn how to choose and equip a weapon, or explore on your own.</p>"#);
-            advance = true;
         }
         1 | 2 => {
             if let Some(id) = discipline::owned(g) {
-                let worn = g.rack.items.iter().any(|p| p.id == id && p.worn);
-                if step == 1 || worn {
+                if advance {
                     let title = if step == 1 { "Weapon chosen" } else { "Weapon equipped" };
                     let _ = write!(out, r#"<h2>{}</h2><p><a href="/equipment#gear-{}">{}</a></p>"#, title, id, gear_label(g, id));
-                    advance = true;
                 } else if g.hero.recovery != 0 {
                     out.push_str(r#"<h2>Equip your weapon</h2><p><a href="/rest">Recover at camp</a> before equipping your weapon.</p>"#);
                 } else {
@@ -629,7 +627,6 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             }
         }
         3 => {
-            advance = g.talents != talents::EMPTY;
             if advance {
                 out.push_str(r#"<h2>Talent learned</h2><p>Review your <a href="/talents">talents</a> or continue to build a combat template.</p>"#);
             } else {
@@ -642,7 +639,6 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
             }
         }
         4 => {
-            advance = !g.templates.items.is_empty();
             if advance {
                 out.push_str(r#"<h2>Template saved</h2><p>Try its choices in <a href="/templates">Combat templates</a> or continue to your attributes.</p>"#);
             } else {
@@ -650,15 +646,16 @@ fn guide(out: &mut String, g: &Game, path: &str, step: u32) {
 <p>Open <a href="/templates">Combat templates</a>, name your rotation and choose its first action. Your first template becomes active for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. You can change the order and add conditions later.</p>"#);
             }
         }
-        _ => out.push_str(r#"<h2>Attribute points</h2>
-<p>Open <a href="/character">Character</a> to spend your attribute points. For now you can skip the guide to keep exploring on your own.</p>"#),
+        _ => {
+            let Some(lesson) = tutorial::lesson(step) else { return };
+            let _ = write!(out, "<h2>{}</h2><p>{}</p>", escape_html(lesson.title), escape_html(lesson.body));
+            if !advance {
+                out.push_str(r#"<p>Open <a href="/character">Character</a> and spend all your points to continue.</p>"#);
+            }
+        }
     }
-    out.push_str(r#"<div class="guide-actions">"#);
-    if advance {
-        gear_form(out, g.version, "/play/tutorial", "step", step + 1, if step == 0 { "Start guide" } else { "Continue" });
-    }
-    gear_form(out, g.version, "/play/tutorial", "step", 14, "Skip");
-    out.push_str("</div></section>");
+    guide_page::actions(out, step, g.version, advance);
+    out.push_str("</section>");
 }
 
 fn weapons(out: &mut String, g: &Game, space: &Capacity) {
@@ -1815,11 +1812,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
     }
     talent_reset(out, g, v.turns, used);
     out.push_str("</div>");
-    if let Some(origin) = &g.origin {
-        if g.version < u32::MAX && matches!(origin.tutorial, 3 | 4) {
-            guide(out, g, TREES[tree].0, origin.tutorial);
-        }
-    }
+    if let Some(step @ (3 | 4)) = guide_page::current(g) { guide(out, g, TREES[tree].0, step); }
     out.push_str(r#"<div class="trees" id="trees" role="navigation" aria-label="Talent trees">"#);
     for (i, &(path, name, icon)) in TREES.iter().enumerate() {
         let current = if i == tree { " aria-current=\"page\"" } else { "" };
@@ -2244,9 +2237,13 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
     } else {
         let _ = write!(out, "<p>Only Tier {} advances exploration. Lower tiers still offer discoveries.</p>", highest);
     }
-    let _ = write!(out, r#"<b>{} / {} HP · {} turns available</b> · <a href="/rest">Visit camp</a>
-<p>Offer 100–2,500 turns up front. An ambush can cost you gold or knock you out. If you escape or fall, the journey ends and unused turns are refunded.</p>"#,
-        v.hp, v.max_hp, amount(v.turns));
+    let guided = guide_store::special(g);
+    let _ = write!(out, r#"<b>{} / {} HP · {} turns available</b> · <a href="/rest">Visit camp</a><p>{}</p>"#, v.hp, v.max_hp, amount(v.turns),
+        if guided {
+            "Your first exploration costs 100 turns. A weak creature waits halfway. If you escape or fall, the journey ends and 50 turns are refunded."
+        } else {
+            "Offer 100–2,500 turns up front. An ambush can cost you gold or knock you out. If you escape or fall, the journey ends and unused turns are refunded."
+        });
     ambush_preview(out, g, "Ambushes");
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
@@ -2261,7 +2258,11 @@ fn explore(out: &mut String, g: &Game, v: &View, time: u64, blocked: bool) -> Ou
     } else {
         ""
     };
-    if locked.is_empty() {
+    if locked.is_empty() && guided {
+        let _ = write!(out, r#"<form method="post" action="/play/explore"><input type="hidden" name="rev" value="{}">
+<input type="hidden" name="tier" value="{}"><input type="hidden" name="turns" value="100"><button>Spend 100 turns exploring</button></form>"#,
+            g.version, highest);
+    } else if locked.is_empty() {
         let _ = write!(out, r#"<form method="post" action="/play/explore">
 <input type="hidden" name="rev" value="{}"><label>Tier<select name="tier">"#, g.version);
         for tier in 1..=highest {
@@ -3042,7 +3043,8 @@ fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
             format!("{} · {} step{} · No turns spent", escape_html(&item.name),
                 item.slots.len(), if item.slots.len() == 1 { "" } else { "s" })
         }
-        Receipt::Tutorial(14) => "Guide skipped".to_string(),
+        Receipt::Tutorial(arrival::SKIPPED) => "Guide skipped".to_string(),
+        Receipt::Tutorial(arrival::FINISHED) => "Guide finished".to_string(),
         Receipt::Tutorial(_) => return,
         Receipt::Talent(index) => {
             let Some(n) = talents::node(index) else { return };
@@ -3194,10 +3196,8 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     let blocked = space.blocked != 0;
     let pending = g.bag.pending.iter().filter(|s| pack::active(s.at, time)).count();
     if let Some(r) = receipt { notice(&mut out, r, g, &v); }
-    if template_path(path) && g.version < u32::MAX {
-        if let Some(o) = g.origin.as_ref().filter(|o| o.tutorial == 4 || o.tutorial == 5) {
-            guide(&mut out, g, path, o.tutorial);
-        }
+    if template_path(path) {
+        if let Some(step @ (4 | 5)) = guide_page::current(g) { guide(&mut out, g, path, step); }
     }
     if blocked || pending != 0 {
         out.push_str(r#"<div class="notice pack-alert">"#);
@@ -3214,7 +3214,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/" => {
-            if in_town(g) { town(&mut out, g, &v, blocked); } else { wilderness(&mut out, g, &v, time, &space)?; }
+            if in_town(g) { town(&mut out, g, &v, time, blocked)?; } else { wilderness(&mut out, g, &v, time, &space)?; }
         }
         "/map" => world_map(&mut out, g, &v, blocked),
         // Historical replay needs the original discovery and XP window dates.
@@ -3248,7 +3248,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     stats(&mut out, g, &v, path);
     out.push_str("</div>");
     finish(&mut out);
-    Ok(out)
+    Ok(guide_page::frame(out, guide_page::bar(g), path, None))
 }
 
 // The page that offers an action, for a look at what is possible now.

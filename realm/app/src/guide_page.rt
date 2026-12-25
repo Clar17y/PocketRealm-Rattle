@@ -1,0 +1,585 @@
+//! The guide and the hints as pages show them. Nothing here is saved. The
+//! original's words come from the tutorial crate, the hints from its web client.
+use crate::cargo::{self, in_town};
+use crate::page::{self, escape_html, gear_form};
+use crate::state::{Game, Outcome};
+use crate::{badge_page, characters, discipline, guide_store, production, production_page, smithy, world};
+use camp::View;
+use std::fmt::Write;
+
+const MAIN: &str = r#"<main class="wrap">"#;
+const BAR: &str = r#"<section class="guide-bar" aria-label="Guide">"#;
+const FORM: &str = "/play/tutorial";
+const HINT: &str = "/play/hint";
+const WINDOW: u64 = 43_200_000;
+
+/// What the banner of one character needs, also on pages without a campaign.
+#[derive(Clone, Copy)]
+pub struct Bar {
+    step: u32,
+    rev: u32,
+    ready: bool,
+}
+
+/// The active step of a character that can still change.
+pub fn current(g: &Game) -> Option<u32> {
+    guide_store::step(g).filter(|&s| tutorial::active(s) && g.version < u32::MAX)
+}
+
+// An older campaign has no record of the later steps. If it has played on,
+// its guide stays where it was and never follows the player around.
+fn played(g: &Game) -> bool {
+    g.guide.is_none() && (g.field.character_xp != 0 || g.ruins.is_some()
+        || g.journey.as_ref().is_some_and(|j| j.last.at != 0)
+        || g.hunt.as_ref().is_some_and(|h| h.last.at != 0)
+        || g.room.as_ref().is_some_and(|r| r.last.is_some())
+        || g.world.as_ref().is_some_and(|w| w.trip.is_some() || w.journey.is_some() || w.hunt.is_some()))
+}
+
+/// Whether a form can move the guide on. The last step first explains what
+/// a character without tracked achievements would lose.
+pub fn ready(g: &Game, step: u32) -> bool {
+    match step {
+        0 => true,
+        1 => discipline::owned(g).is_some(),
+        2 => discipline::owned(g).is_some_and(|id| g.rack.items.iter().any(|p| p.id == id && p.worn)),
+        3 => g.talents != talents::EMPTY,
+        4 => !g.templates.items.is_empty(),
+        5 => g.field.attributes == 0,
+        tutorial::DONE => g.badges.is_some(),
+        _ => false,
+    }
+}
+
+pub fn bar(g: &Game) -> Option<Bar> {
+    let step = current(g).filter(|_| !played(g))?;
+    Some(Bar { step, rev:g.version, ready:ready(g, step) })
+}
+
+/// Everybody can finish, so the last step has nothing left to skip.
+pub fn actions(out: &mut String, step: u32, rev: u32, ready: bool) {
+    let last = step == tutorial::DONE;
+    out.push_str(if last { r#"<div class="guide-finish">"# } else { r#"<div class="guide-actions">"# });
+    if ready {
+        let label = if step == 0 { "Start guide" } else if last { "Finish guide" } else { "Continue" };
+        gear_form(out, rev, FORM, "step", step + 1, label);
+    }
+    if !last { gear_form(out, rev, FORM, "step", arrival::SKIPPED, "Skip"); }
+    out.push_str("</div>");
+}
+
+// Page and label of the step, then the tab that the original highlights.
+fn place(step: u32) -> Option<(&'static str, &'static str, &'static str, &'static str)> {
+    Some(match (step, tutorial::lesson(step)?.page) {
+        (1, _) => ("/weapons", "Kessa Ironweld", "", ""),
+        (tutorial::DONE, _) => ("/", "Finish the guide", "", ""),
+        (_, "inventory") => ("/equipment", "Equipment", "/inventory", "Inventory"),
+        (_, "talentTree") => ("/talents", "Talents", "/skills", "Skills"),
+        (_, "templates") => ("/templates", "Combat templates", "/skills", "Skills"),
+        (_, "home") => ("/character", "Character", "/skills", "Skills"),
+        (_, "explore") => ("/explore", "Explore", "/", "Location"),
+        (_, "combat") => ("/sites", "Sites", "/sites", "Sites"),
+        (_, "gathering") => ("/#gather", "Gathering", "/", "Location"),
+        (_, "zones") => ("/map", "World map", "/map", "Map"),
+        (_, "crafting") => ("/workshop", "Workshop", "/workshop", "Workshop"),
+        _ => return None,
+    })
+}
+
+/// Adds the banner and marks the next tab. A page that the party shares gives
+/// the `name` its links already lead to. It has no forms of the campaign, so
+/// its banner only links to the guide.
+pub fn frame(html: String, bar: Option<Bar>, path: &str, name: Option<&str>) -> String {
+    let Some(b) = bar.filter(|_| !html.contains(BAR)) else { return html };
+    let Some(lesson) = tutorial::lesson(b.step) else { return html };
+    let next = place(b.step);
+    let finish = b.ready && b.step == tutorial::DONE;
+    let mut top = format!("{}<p>{}", BAR, escape_html(lesson.banner));
+    let link = if name.is_some() { Some(("/", "Open guide")) }
+        else { next.map(|p| (p.0, p.1)).filter(|p| p.0 != path && !finish) };
+    if let Some((to, label)) = link { let _ = write!(top, r#" <a href="{}">{} ›</a>"#, to, label); }
+    top.push_str("</p>");
+    // The guide's own section already holds these forms.
+    if name.is_none() && !html.contains(r#"action="/play/tutorial""#) && (finish || b.step != tutorial::DONE) {
+        actions(&mut top, b.step, b.rev, b.ready);
+    }
+    top.push_str("</section>");
+    let html = html.replacen(MAIN, &format!("{}{}", MAIN, characters::scoped(top, name)), 1);
+    let Some((_, _, tab, label)) = next.filter(|p| !p.2.is_empty()) else { return html };
+    let Some((head, rest)) = html.split_once("</nav>") else { return html };
+    let link = format!(r#"href="{}{}""#, name.map_or(String::new(), |n| format!("/c/{}", n)), tab);
+    let text = format!(">{}</a>", label);
+    let mut out = String::with_capacity(html.len() + 80);
+    for (i, part) in head.split("<a ").enumerate() {
+        if i > 0 { out.push_str("<a "); }
+        if part.starts_with(&link) && part.contains(&text) {
+            out.push_str(r#"class="guide-next" "#);
+            out.push_str(&part.replacen(&text, &format!(r#">{}<span class="spoken"> · Next step</span></a>"#, label), 1));
+        } else { out.push_str(part); }
+    }
+    out.push_str("</nav>");
+    out.push_str(rest);
+    out
+}
+
+fn site_open(g: &Game, time: u64) -> Outcome<bool> {
+    let zone = world::zone(g);
+    if zone == atlas::FOREST_EDGE {
+        for den in g.journey.iter().flat_map(|j| j.sites.iter()) {
+            if sitegate::plan(&den.site, den.status, den.at, time)?.count > 0 { return Ok(true); }
+        }
+    } else if let Some(w) = &g.world {
+        for den in w.sites.iter().filter(|s| s.zone == zone) {
+            if sitegate::world_plan(&den.slots, den.status, den.at, time)?.count > 0 { return Ok(true); }
+        }
+    }
+    Ok(false)
+}
+
+fn deposit_open(g: &Game, time: u64) -> Outcome<bool> {
+    let zone = world::zone(g);
+    let skilled = |id: u32| roster::resource(id).is_some_and(|r| r.zone == zone
+        && field::level(g.field.skills[r.skill as usize].xp) >= r.level);
+    if zone == atlas::FOREST_EDGE {
+        for node in 0..2 {
+            if skilled(node) && field::available(&g.field, time, node)? > 0 { return Ok(true); }
+        }
+        for spot in g.journey.iter().flat_map(|j| j.nodes.iter()) {
+            if skilled(spot.kind) && field::available_one(spot.node, spot.at, time)? > 0 { return Ok(true); }
+        }
+    } else if let Some(w) = &g.world {
+        for spot in &w.spots {
+            if skilled(spot.resource) && harvest::available(spot.resource, spot.node, spot.at, time)? > 0 { return Ok(true); }
+        }
+    }
+    Ok(false)
+}
+
+// What stops every recipe, or nothing if one can be made now.
+fn bench(g: &Game, v: &View, time: u64) -> Option<&'static str> {
+    let limit = production::budget(time, v, &cargo::capacity(g, time));
+    let mut why = "INSUFFICIENT_ITEMS";
+    for id in 0..artisan::COUNT {
+        match production::preview(g, limit, id, 1) {
+            Ok(_) => return None,
+            Err(code) if matches!(code, "INSUFFICIENT_TURNS" | "BACKPACK_FULL" | "OVER_ENCUMBERED") => why = code,
+            Err(_) => {}
+        }
+    }
+    Some(why)
+}
+
+fn advice(g: &Game, v: &View, time: u64, step: u32) -> Outcome<String> {
+    let town = in_town(g);
+    let text = match step {
+        tutorial::DONE if g.badges.is_some() => "Finishing the guide earns you the title The Graduate.",
+        tutorial::DONE => "Finishing earns the title The Graduate, but this character does not track achievements. Start tracking first, because you can only finish once.",
+        _ if g.hero.recovery != 0 => r#"You were knocked out. <a href="/rest">Recover at camp</a> first."#,
+        6..=8 if town => r#"Leave town first. Open the <a href="/map">World map</a> and choose a wild place."#,
+        6 | 7 if v.hp == 0 => r#"<a href="/rest">Rest at camp</a> to restore your health first."#,
+        6 if v.turns < tutorial::cost(true, 0) as u64 => "You need 100 turns for this. You earn one turn per second.",
+        6 => r#"Open <a href="/explore">Explore</a>. Your first exploration costs exactly 100 turns."#,
+        7 if !site_open(g, time)? => r#"No site is left here. <a href="/explore">Explore</a> to find another one."#,
+        7 => r#"Open <a href="/sites">Sites</a> and clear every room of one site. For now, site rooms use Light Attack. Your <a href="/templates">template</a> under Skills works in hunts and ambushes."#,
+        8 if !deposit_open(g, time)? => r#"You cannot gather anything here right now. <a href="/explore">Explore</a> to find another deposit."#,
+        8 if world::zone(g) == atlas::FOREST_EDGE => r#"Choose a deposit under <a href="/#gather">Gathering</a>. Four Oak Logs are enough for both crafting lessons."#,
+        8 => r#"Choose a deposit under <a href="/#gather">Gathering</a>."#,
+        9 if town => return Ok(format!(r#"You are already in {}. The step counts a journey that ends in a town. Open the <a href="/map">World map</a>, step outside and come back."#, page::here(g))),
+        9 => r#"Open the <a href="/map">World map</a> and follow a path to a town."#,
+        _ if !town => r#"You can only craft in a town. Open the <a href="/map">World map</a>."#,
+        _ => match bench(g, v, time) {
+            Some("INSUFFICIENT_TURNS") => "You need more turns to craft. You earn one turn per second.",
+            Some("BACKPACK_FULL" | "OVER_ENCUMBERED") => r#"Your backpack is full. Make room in <a href="/storage">Storage</a> first."#,
+            Some(_) => r#"You have no materials for a recipe. Gather two Oak Logs at Forest Edge for an Oak Plank. Open the <a href="/map">World map</a>."#,
+            None if step == 10 => r#"Open the <a href="/workshop">Workshop</a>."#,
+            None => r#"Open the <a href="/workshop">Workshop</a> or look through <a href="/recipes">all recipes</a>. Any recipe counts."#,
+        },
+    };
+    Ok(text.to_string())
+}
+
+/// The original's dialog on the Location page, with the way to its goal.
+/// Earlier steps keep their own sections.
+pub fn section(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
+    let Some(step) = current(g).filter(|&s| s >= tutorial::EXPLORE) else { return Ok(()) };
+    let lesson = tutorial::lesson(step).ok_or("INVALID_STATE")?;
+    let _ = write!(out, r#"<section class="panel guide"><small>First steps</small><h2>{}</h2><p>{}</p><p>{}</p>"#,
+        escape_html(lesson.title), escape_html(lesson.body), advice(g, v, time, step)?);
+    if step == tutorial::DONE && g.badges.is_none() { badge_page::start_form(out, g.version); }
+    actions(out, step, g.version, step == tutorial::DONE);
+    out.push_str("</section>");
+    Ok(())
+}
+
+const FORGE: usize = 0;
+const STASH: usize = 1;
+const OVERFLOW: usize = 2;
+const TREE: usize = 3;
+const TEMPLATES: usize = 4;
+const RATE: usize = 5;
+const BADGES: usize = 6;
+const BESTIARY: usize = 7;
+const GEAR: usize = 8;
+const QUESTS: usize = 9;
+const TRAINING: usize = 10;
+const ZONES: usize = 11;
+const SITES: usize = 12;
+
+// A place in this list is a bit of the browser's mark. Only add at the end.
+// Where the page here differs from the original, the text says what is here.
+const HINTS: [(&str, &str); 13] = [
+    ("The Forge", "<p>The Forge lets you <b>upgrade</b> item rarity or <b>reroll</b> bonus stats. Both require a sacrificial item of the same rarity.</p>
+<p><b>Upgrade</b> attempts to raise your item one rarity tier. Success adds a new bonus stat, but failure destroys the item.</p>
+<p><b>Reroll</b> re-randomises all bonus stats on an Uncommon+ item. The item is never destroyed.</p>
+<p><b>Skill discount:</b> If you’ve learned the crafting recipe for an item, forge upgrade costs are reduced by 20% for each crafting level above the recipe requirement. At 5+ levels above, it’s free!</p>"),
+    ("Town Stash", "<p>The <b>Stash</b> lets you store items safely while you adventure. Stashed items don’t count toward your backpack capacity.</p>
+<p>You can deposit and withdraw items from any town. Use it to keep valuable gear, materials, and potions safe.</p>"),
+    ("Loot Overflow", "<p>Your backpack is full! You can only carry a limited number of items. Select which loot to keep. <b>Unclaimed items will be lost</b>.</p>
+<p>You have <b>10 minutes</b> to claim your loot before it expires. Free up space first, then come back to claim.</p>
+<p>Equip a better <b>backpack</b> to increase your carrying capacity, or <b>stash</b> items in town to free up space.</p>"),
+    ("Skill Tree", "<p>You earn <b>skill points</b> every time one of your skills levels up. Spend them here to unlock powerful combat abilities.</p>
+<p>Each tree has 5 tiers of nodes: <b>Melee</b>, <b>Ranged</b>, <b>Magic</b>, and <b>General</b>. Higher tiers require investing points in earlier tiers first.</p>
+<p>Nodes that <b>unlock an action</b> let you add that ability to your combat template.</p>
+<p><b>Respec</b> resets all allocations for 50,000 turns. Choose wisely!</p>"),
+    ("Combat Templates", "<p>Templates define your <b>action rotation</b>, the sequence of abilities your character uses each combat round, repeating when it reaches the end.</p>
+<p><b>Basic actions</b> like Light Attack, Defend, and Counter are always available. Unlock more powerful abilities in the <b>Skill Tree</b>.</p>
+<p>Each action costs <b>stamina</b> or <b>mana</b>. If you can’t afford your next action, you’ll automatically Defend instead. The preview shows how sustainable your rotation is.</p>
+<p><b>Tip:</b> Mix offensive and defensive actions. A rotation of all heavy attacks will exhaust you fast!</p>"),
+    ("XP Rate", "<ul><li>Uses a 12-hour rolling window per skill</li><li>Train other skills meanwhile</li><li>You still earn XP, just less</li></ul>"),
+    ("Achievements", "<p>Earn achievements by reaching milestones in combat, crafting, gathering, exploration, and more. Some grant rewards like turns, attribute points, or gear.</p>
+<p>Many achievements form <b>chains</b> with multiple tiers. Complete one tier to unlock the next.</p>
+<p><b>Titles:</b> Some achievements unlock titles you can equip. Set your active title from any completed achievement that offers one.</p>"),
+    ("Bestiary", "<p>The Bestiary tracks every monster of your region. Each entry shows its base stats and what you have met so far.</p>
+<p><b>Prefixes</b> are variant modifiers that make mobs stronger with unique abilities.</p>"),
+    ("Equipment", "<p>Equip gear across <b>11 slots</b>: head, neck, chest, gloves, belt, legs, boots, main hand, off hand, ring, and charm. A backpack has a slot of its own.</p>
+<p>Equipment has <b>durability</b> that degrades per hit. Weapons lose durability when you attack; armour loses durability when you take hits. Broken gear gives no bonuses.</p>
+<p><b>Tip:</b> Repair your gear after long sessions to keep it in shape. Craft or find a backpack to increase carrying capacity.</p>"),
+    ("Quests &amp; Shop", "<p>You receive <b>three daily quests</b> and <b>one weekly quest</b>, randomly assigned from categories like combat, exploration, crafting, and gathering.</p>
+<p>Complete quests to earn <b>Quest Tokens</b>. Finish all three dailies for a bonus payout. Don’t like a quest? Use your free daily reroll.</p>
+<p>Spend tokens in the <b>Token shop</b> on a talent reset, forge scrolls and prestige titles.</p>"),
+    ("Training Grounds", "<p><b>Practice Fights</b><br>Fight a training opponent with no turn cost, no HP loss, and no rewards. Great for trying out actions.</p>
+<p><b>Cooldown</b><br>There is a short cooldown between fights to prevent spam.</p>"),
+    ("Zone Map", "<p>The world is made up of connected zones. <b>Travel</b> between them by spending turns.</p>
+<p><b>Wild zones</b> have monsters and resources. <b>Town zones</b> offer crafting, the forge, stash, and shops.</p>
+<p>Explore deeper into a zone to unlock higher-tier mobs and discover connections to new areas.</p>
+<p><b>Tip:</b> Retracing your last route is free.</p>"),
+    ("Encounter Sites", "<p><b>Multi-Room Combat</b><br>Encounter sites are multi-room dungeons. Clear each room to advance. Your HP, stamina, and mana carry between rooms but regenerate naturally while you’re between fights.</p>
+<p><b>Splash Cascade</b><br>When your attack misses, it bounces to other enemies in the room. Each bounce re-rolls hit chance against a new target.</p>
+<p><b>Mob Decay</b><br>Encounter site mobs decay over time.</p>
+<p><b>Chest Reward</b><br>Clearing all rooms unlocks a chest with materials and a chance at a recipe. More rooms cleared automatically = better bonus rolls.</p>"),
+];
+
+// The skill with the lowest experience rate below 100%, in the original's
+// order. A window that is over counts as empty.
+fn slowest(g: &Game, time: u64) -> Option<(&'static str, u64)> {
+    let trade = |i: u32| (production_page::TRADES[i as usize].1, production::skill(g, i), 10_000);
+    let [mining, woodcutting, foraging] = g.field.skills;
+    let mut rows = Vec::new();
+    if let Some(h) = &g.hunt { rows.push(("Melee", h.melee, 7_000)); }
+    if let Some(p) = &g.practice { rows.extend([("Ranged", p.ranged, 7_000), ("Magic", p.magic, 7_000)]); }
+    rows.extend([("Mining", mining, 10_000), ("Foraging", foraging, 10_000), ("Woodcutting", woodcutting, 10_000)]);
+    rows.extend([0, 2, 3, 4, 5, 6, 7, 1, 8].map(trade));
+    let mut lowest = None;
+    for (name, s, cap) in rows {
+        let used = if time.saturating_sub(s.reset_at) >= WINDOW { 0 } else { s.window };
+        let rate = f64::from_bits(progression::compute_efficiency(used, cap).to_bits());
+        let rate = (rate * 100.0).round() as u64;
+        if rate < lowest.map_or(100, |(_, n)| n) { lowest = Some((name, rate)); }
+    }
+    lowest
+}
+
+// The bits of the hints for this page. Waiting loot hides all others.
+fn due(g: &Game, path: &str, time: u64) -> u32 {
+    if guide_store::step(g).is_some_and(tutorial::active) { return 0; }
+    if g.bag.pending.iter().any(|s| pack::active(s.at, time)) {
+        return if path == "/storage" { 1 << OVERFLOW } else { 0 };
+    }
+    let own = match path {
+        "/storage" => STASH, "/hunt" => BESTIARY, "/equipment" => GEAR, "/quests" | "/quest-shop" => QUESTS,
+        "/training" => TRAINING, "/map" => ZONES, "/sites" => SITES,
+        _ if smithy::path(path) => FORGE,
+        _ if badge_page::path(path) => BADGES,
+        _ if page::template_path(path) => TEMPLATES,
+        _ if page::talent_tree(path).is_some() => TREE,
+        _ => return 1 << RATE,
+    };
+    1 << own | 1 << RATE
+}
+
+/// Adds what this browser has not confirmed yet.
+pub fn hints(html: String, g: &Game, path: &str, time: u64, seen: u32) -> String {
+    let mut top = String::new();
+    let due = due(g, path, time) & !seen;
+    for (id, (title, text)) in HINTS.iter().enumerate() {
+        if due & 1 << id == 0 { continue; }
+        let mut intro = String::new();
+        if id == RATE {
+            let Some((skill, rate)) = slowest(g, time) else { continue };
+            intro = format!("<p>Your {} XP Rate dropped to {}%. As you train a skill, you earn XP slightly slower.</p>", skill, rate);
+        }
+        let _ = write!(top, r#"<section class="panel guide feature"><small>New here?</small><h2>{}</h2>{}{}"#, title, intro, text);
+        gear_form(&mut top, g.version, &format!("{}{}", HINT, path), "hint", id as u32, "Got it");
+        top.push_str("</section>");
+    }
+    if top.is_empty() { html } else { html.replacen(MAIN, &format!("{}{}", MAIN, top), 1) }
+}
+
+/// "Got it" adds its bit to what this browser has seen and asks for the same
+/// page again. It changes no campaign, so an old revision does no harm.
+pub fn confirm<'a>(name: Option<&str>, path: &'a str, form: Option<&'a str>, seen: &mut u32)
+    -> Outcome<(&'a str, Option<&'a str>)> {
+    let Some(page) = path.strip_prefix(HINT).filter(|p| p.starts_with('/')) else { return Ok((path, form)) };
+    let Some(body) = form.filter(|_| crate::Server::game_path(page)) else { return Err("NOT_FOUND") };
+    let values = crate::api::fields(characters::submitted(name, body)?, &["rev", "hint"])?;
+    if values[1] >= HINTS.len() as u32 { return Err("INVALID_FORM"); }
+    *seen |= 1 << values[1];
+    Ok((page, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bar, confirm, frame, hints, HINTS, RATE};
+    use crate::boss_log::tests::{act, hunter};
+    use crate::guide_store::tests::pupil;
+    use crate::page::render;
+    use crate::state::{Action, Game};
+    use crate::world;
+
+    const NOW: u64 = 1_700_000_000_000;
+    const PAGES: [&str; 14] = ["/", "/map", "/hunt", "/sites", "/inventory", "/workshop", "/skills", "/rest", "/training",
+        "/log", "/explore", "/quests", "/achievements", "/recipes/0"];
+
+    fn shown(g: &Game, path: &str, at: u64) -> String { render(g, path, at, None).unwrap() }
+
+    // Steps offered on a page, and the label and place of its marked tab.
+    fn offers(page: &str) -> (Vec<u32>, String) {
+        let steps = page.split(r#"action="/play/tutorial""#).skip(1)
+            .map(|p| p.split_once(r#"name="step" value=""#).unwrap().1.split_once('"').unwrap().0.parse().unwrap()).collect();
+        let tab = page.split_once(r#"<a class="guide-next" "#).map_or(String::new(), |(_, p)| {
+            assert!(!p.contains("guide-next") && p.contains(r#"<span class="spoken"> · Next step</span></a>"#));
+            p.split_once('<').unwrap().0.to_string()
+        });
+        (steps, tab)
+    }
+
+    fn at_step(g: &Game, step: u32) -> Game {
+        let mut g = g.clone();
+        if let Some(r) = &mut g.guide { r.step = step; }
+        g
+    }
+
+    #[test]
+    fn a_new_character_sees_the_banner_everywhere() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        for path in PAGES {
+            let page = shown(&g, path, NOW);
+            assert_eq!(page.matches(r#"class="guide-bar""#).count(), 1);
+            assert!(page.contains("Welcome! You have 64,800 turns to spend."));
+            assert_eq!(offers(&page), (vec![1, 14], String::new()));
+            assert!(hints(page.clone(), &g, path, NOW, 0) == page);
+        }
+        let skipped = act(&g, Action::Tutorial(14), NOW);
+        let unnamed = Game::decode(b"PR1 7 113 0 1700000000000 0 125 1700000000000 103 1700000000000 53 1700000000000 0 0 0 0 0 0\n", NOW).unwrap();
+        for g in [skipped, unnamed] {
+            for path in PAGES {
+                let page = shown(&g, path, NOW);
+                assert!(!page.contains("guide-bar") && !page.contains("guide-next") && !page.contains("First steps"));
+            }
+        }
+    }
+
+    #[test]
+    fn each_step_marks_its_tab_and_leads_to_its_page() {
+        let ready = pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW);
+        let six = act(&ready, Action::Tutorial(6), NOW);
+        for (step, tab, link) in [
+            (1, "", "/weapons"), (2, r#"href="/inventory">Inventory"#, "/equipment"), (3, r#"href="/skills">Skills"#, "/talents"),
+            (4, r#"href="/skills">Skills"#, "/templates"), (5, r#"href="/skills">Skills"#, "/character"),
+            (6, r#"href="/">Location"#, "/explore"), (7, r#"href="/sites">Sites"#, "/sites"), (8, r#"href="/">Location"#, "/#gather"),
+            (9, r#"href="/map">Map"#, "/map"), (10, r#"href="/workshop">Workshop"#, "/workshop"),
+            (11, r#"href="/workshop">Workshop"#, "/workshop"), (12, "", "/")] {
+            let mut g = if step < 6 { ready.clone() } else { at_step(&six, step) };
+            if step < 6 { if let Some(o) = &mut g.origin { o.tutorial = step; } }
+            let page = shown(&g, "/rest", NOW);
+            let (_, banner) = page.split_once(r#"class="guide-bar""#).unwrap();
+            let (banner, _) = banner.split_once("</section>").unwrap();
+            assert!(banner.contains(&crate::page::escape_html(tutorial::lesson(step).unwrap().banner)), "{step}");
+            assert!(banner.contains(&format!(r#"<a href="{}">"#, link)), "{step}");
+            // Everything is prepared for steps 1 to 5. Later ones need a deed.
+            let steps = if step < 6 { vec![step + 1, 14] } else if step < 12 { vec![14] } else { vec![] };
+            assert_eq!(offers(&page), (steps, tab.to_string()));
+            // The page of the step needs no link to itself.
+            if step != 12 && link != "/#gather" {
+                let own = shown(&g, link, NOW);
+                let (_, banner) = own.split_once(r#"class="guide-bar""#).unwrap();
+                assert!(!banner.split_once("</section>").unwrap().0.contains("<a "), "{step}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_campaign_that_played_on_keeps_a_quiet_guide() {
+        let (old, at) = hunter("Hazel", NOW);
+        let mut near = act(&Game::create(NOW, "Rowan_01").unwrap(), Action::Gather(0, 30), NOW);
+        assert!(near.field.character_xp != 0);
+        for g in [&old, &near] {
+            assert!(bar(g).is_none());
+            for path in PAGES {
+                let page = shown(g, path, at);
+                assert!(!page.contains("guide-bar") && !page.contains("guide-next"));
+                assert_eq!(offers(&page).0, if path == "/" { vec![1, 14] } else { vec![] });
+            }
+        }
+        // Exploring stays free until the player confirms the sixth step.
+        assert!(shown(&old, "/explore", at).contains(r#"name="turns" min="100""#));
+        near = act(&pupil(near, NOW), Action::Tutorial(6), NOW);
+        assert!(bar(&near).is_some());
+        let page = shown(&near, "/explore", NOW);
+        assert!(!page.contains("<select") && page.contains(r#"name="tier" value="1"><input type="hidden" name="turns" value="100"><button>Spend 100 turns exploring"#));
+    }
+
+    #[test]
+    fn the_location_page_names_what_is_missing() {
+        let g = act(&pupil(Game::create(NOW, "Rowan_01").unwrap(), NOW), Action::Tutorial(6), NOW);
+        let home = |g: &Game| {
+            let page = shown(g, "/", NOW);
+            let (_, part) = page.split_once("<small>First steps</small>").unwrap();
+            part.split_once("</section>").unwrap().0.to_string()
+        };
+        let town = act(&at_step(&g, 6), Action::Travel(0), NOW);
+        for (step, wild, inside) in [(6, "costs exactly 100 turns", "Leave town first"), (7, "clear every room", "Leave town first"),
+            (8, "Four Oak Logs", "Leave town first"), (9, "follow a path to a town", "You are already in Millbrook"),
+            (10, "only craft in a town", "no materials for a recipe"), (11, "only craft in a town", "no materials for a recipe")] {
+            for (g, text) in [(&g, wild), (&town, inside)] {
+                let part = home(&at_step(g, step));
+                assert!(part.contains(text), "{step} {part}");
+                assert!(part.contains(tutorial::lesson(step).unwrap().title) && offers(&part).0 == vec![14]);
+            }
+        }
+        let mut poor = g.clone();
+        poor.hero.turns = 99;
+        assert!(home(&poor).contains("You need 100 turns"));
+        poor.hero.hp = 0;
+        poor.hero.cleared_at_zero = true;
+        assert!(home(&poor).contains(r#"<a href="/rest">Rest at camp</a>"#));
+        poor.hero.cleared_at_zero = false;
+        poor.hero.recovery = 125;
+        for step in 6..12 { assert!(home(&at_step(&poor, step)).contains(r#"<a href="/rest">Recover at camp</a>"#)); }
+        let mut empty = g.clone();
+        if let Some(j) = &mut empty.journey { j.sites.clear(); }
+        for node in &mut empty.field.nodes { node.remaining = 0; }
+        for (step, text) in [(7, "No site is left here"), (8, "cannot gather anything here")] {
+            assert!(home(&at_step(&empty, step)).contains(text));
+        }
+        let mut rich = town.clone();
+        rich.field.stock[1] = 2;
+        for step in [10, 11] { assert!(home(&at_step(&rich, step)).contains(r#"Open the <a href="/workshop">Workshop</a>"#)); }
+        // The title needs tracked achievements, so the choice comes first.
+        let last = at_step(&g, 12);
+        assert!(home(&last).contains("/play/achievement-start") && offers(&home(&last)).0 == vec![13]);
+        assert_eq!(offers(&shown(&last, "/rest", NOW)).0, vec![]);
+        let tracked = act(&g, Action::Track, NOW);
+        let last = at_step(&tracked, 12);
+        assert!(!home(&last).contains("/play/achievement-start") && offers(&home(&last)).0 == vec![13]);
+        assert_eq!(offers(&shown(&last, "/rest", NOW)).0, vec![13]);
+    }
+
+    #[test]
+    fn shared_pages_only_link_to_the_guide() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let plain = crate::characters::scoped(crate::page::start("Mail", "/mail"), Some("Rowan_01"));
+        let page = frame(plain.clone(), bar(&g), "/mail", Some("Rowan_01"));
+        assert!(page.contains(r#"64,800 turns to spend. Let’s learn the basics. <a href="/c/Rowan_01/">Open guide ›</a></p></section>"#));
+        assert!(!page.contains("<form") && !page.contains("guide-next"));
+        let mut two = g.clone();
+        if let Some(o) = &mut two.origin { o.tutorial = 2; }
+        let page = frame(plain.clone(), bar(&two), "/mail", Some("Rowan_01"));
+        assert!(page.contains(r#"<a class="guide-next" href="/c/Rowan_01/inventory">Inventory<span"#));
+        assert!(frame(page.clone(), bar(&two), "/mail", Some("Rowan_01")) == page);
+        assert!(frame(plain.clone(), None, "/mail", Some("Rowan_01")) == plain);
+    }
+
+    #[test]
+    fn a_hint_shows_until_this_browser_has_seen_it() {
+        let g = act(&Game::create(NOW, "Rowan_01").unwrap(), Action::Tutorial(14), NOW);
+        let titles = ["The Forge", "Town Stash", "", "Skill Tree", "Combat Templates", "", "Achievements", "Bestiary",
+            "Equipment", "Quests &amp; Shop", "Training Grounds", "Zone Map", "Encounter Sites"];
+        for (id, path) in [(0, "/forge"), (1, "/storage"), (3, "/talents/magic"), (4, "/templates"), (6, "/achievements"), (7, "/hunt"),
+            (8, "/equipment"), (9, "/quests"), (9, "/quest-shop"), (10, "/training"), (11, "/map"), (12, "/sites")] {
+            let page = shown(&g, path, NOW);
+            let first = hints(page.clone(), &g, path, NOW, 0);
+            assert_eq!(first.matches("New here?").count(), 1);
+            assert!(first.contains(&format!("<h2>{}</h2>", titles[id])), "{path}");
+            assert!(first.contains(&format!(r#"action="/play/hint{}">"#, path)));
+            assert!(first.contains(&format!(r#"name="hint" value="{}""#, id)));
+            assert!(hints(page.clone(), &g, path, NOW, !(1 << id)).contains("New here?"));
+            assert!(hints(page.clone(), &g, path, NOW, 1 << id) == page);
+        }
+        for path in ["/", "/rest", "/inventory", "/skills", "/character", "/workshop", "/journey"] {
+            let page = shown(&g, path, NOW);
+            assert!(hints(page.clone(), &g, path, NOW, 0) == page);
+        }
+    }
+
+    #[test]
+    fn the_rate_hint_names_the_slowest_skill() {
+        let mut g = act(&Game::create(NOW, "Rowan_01").unwrap(), Action::Tutorial(14), NOW);
+        let text = |g: &Game, at: u64| {
+            let page = hints(String::from(super::MAIN), g, "/rest", at, 0);
+            page.split_once("Your ").map_or(String::new(), |(_, p)| p.split_once(". As you").unwrap().0.to_string())
+        };
+        assert_eq!(text(&g, NOW), "");
+        // 700 of 10,000 still rounds to a full rate, 708 does not.
+        for (window, rate) in [(700, ""), (708, "Mining XP Rate dropped to 99%"), (5_000, "Mining XP Rate dropped to 75%"),
+            (10_000, "Mining XP Rate dropped to 0%"), (12_000, "Mining XP Rate dropped to 0%")] {
+            g.field.skills[0].window = window;
+            assert_eq!(text(&g, NOW), rate);
+        }
+        // The first of equal skills counts, and an old window is empty.
+        g.field.skills[0].window = 5_000;
+        g.field.skills[1].window = 5_000;
+        assert_eq!(text(&g, NOW), "Mining XP Rate dropped to 75%");
+        g.field.skills[2].window = 5_001;
+        assert_eq!(text(&g, NOW), "Mining XP Rate dropped to 75%");
+        g.field.skills[2].window = 6_000;
+        assert_eq!(text(&g, NOW), "Foraging XP Rate dropped to 64%");
+        assert_eq!(text(&g, NOW + super::WINDOW - 1), "Foraging XP Rate dropped to 64%");
+        assert_eq!(text(&g, NOW + super::WINDOW), "");
+        assert!(hints(String::from(super::MAIN), &g, "/rest", NOW, 1 << RATE) == super::MAIN);
+    }
+
+    #[test]
+    fn waiting_loot_hides_every_other_hint() {
+        let (g, at) = hunter("Hazel", NOW);
+        let mut g = act(&g, Action::Tutorial(14), at);
+        g.bag.pending.push(crate::cargo::Session { id:1, at, items:vec![crate::cargo::Drop { code:1, quantity:2 }] });
+        let storage = hints(shown(&g, "/storage", at), &g, "/storage", at, 0);
+        assert!(storage.contains("<h2>Loot Overflow</h2>") && storage.matches("New here?").count() == 1);
+        for path in ["/", "/forge", "/hunt"] {
+            let page = shown(&g, path, at);
+            assert!(hints(page.clone(), &g, path, at, 0) == page);
+        }
+        assert!(hints(shown(&g, "/storage", at), &g, "/storage", at + 600_000, 0).contains("<h2>Town Stash</h2>"));
+        assert_eq!(world::zone(&g), 2);
+    }
+
+    #[test]
+    fn only_a_proper_form_confirms_a_hint() {
+        let mut seen = 1;
+        let form = Some("rev=3&hint=8");
+        assert!(confirm(None, "/play/hint/equipment", form, &mut seen) == Ok(("/equipment", None)) && seen == 257);
+        assert!(confirm(None, "/play/hint/equipment", form, &mut seen) == Ok(("/equipment", None)) && seen == 257);
+        assert!(confirm(None, "/play/equip", form, &mut seen) == Ok(("/play/equip", form)));
+        assert!(confirm(Some("Ash"), "/play/hint/", Some("player=Ash&rev=1&hint=5"), &mut seen) == Ok(("/", None)) && seen == 289);
+        for (name, path, form, code) in [
+            (None, "/play/hint/equipment", None, "NOT_FOUND"), (None, "/play/hint/api/v1/hp", form, "NOT_FOUND"),
+            (None, "/play/hint/play/equip", form, "NOT_FOUND"), (None, "/play/hint/mail", form, "NOT_FOUND"),
+            (None, "/play/hint/map", Some("rev=3&hint=13"), "INVALID_FORM"), (None, "/play/hint/map", Some("rev=3"), "INVALID_FORM"),
+            (None, "/play/hint/map", Some("rev=3&hint=1&hint=2"), "INVALID_FORM"), (Some("Ash"), "/play/hint/map", form, "WRONG_CHARACTER"),
+            (Some("Ash"), "/play/hint/map", Some("player=Elm&rev=3&hint=1"), "WRONG_CHARACTER")] {
+            assert!(confirm(name, path, form, &mut seen) == Err(code), "{path}");
+        }
+        assert!(seen == 289 && HINTS.len() == 13);
+    }
+}

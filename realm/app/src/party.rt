@@ -1,6 +1,6 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, characters, friend_page, guide_page, page, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
@@ -9,7 +9,7 @@ use crate::rankings::Summary;
 use crate::reader::Form;
 use crate::session::Sessions;
 use crate::state::Outcome;
-use localhttp::{receive_party, reply, reply_party};
+use localhttp::{receive_party, reply, reply_hints, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
 
@@ -150,7 +150,7 @@ impl Party {
     }
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
-        time: u64, now: u64) -> Outcome<String> {
+        time: u64, now: u64, seen: u32) -> Outcome<String> {
         self.jobs(save, time)?;
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -199,7 +199,7 @@ impl Party {
                 g = plan.next;
                 plan.page
             } else { plan.keep(&mut g, save, Some((&key, &raw)))? }
-        } else { Server::read(&g, path, time)? };
+        } else { Server::read(&g, path, time, seen)? };
         if g.version != before {
             self.admitted[slot] = g.encode();
             self.standings[slot] = Summary::from_game(&g);
@@ -271,7 +271,11 @@ impl Party {
             (actor, path, fields)
         };
 
-        let result = self.member(save, actor, path, fields, time, now);
+        let mut seen = req.hints;
+        let result = match guide_page::confirm(Some(self.group.name(actor)?), path, fields, &mut seen) {
+            Ok((path, fields)) => self.member(save, actor, path, fields, time, now, seen),
+            Err(code) => Err(code),
+        };
         let name = self.group.name(actor)?;
         if joining {
             if result.is_err() {
@@ -289,7 +293,7 @@ impl Party {
                 let _ = reply(stream, 200, JSON, body.as_bytes());
                 return Ok(());
             }
-            Ok(body) => (200, body),
+            Ok(body) => (200, guide_page::frame(body, self.standings[actor as usize - 1].guide, path, Some(name))),
             Err(code) => {
                 // A conflicting world snapshot, uncertain write or unavailable
                 // operator channel requires recovery from disk, never a retry
@@ -306,6 +310,10 @@ impl Party {
         };
         let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,
             self.mailbox.post.unread(actor), self.bosses.state.open());
+        if seen != req.hints && status == 200 {
+            let _ = reply_hints(stream, body.as_bytes(), seen);
+            return Ok(());
+        }
         let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
         if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
             self.sessions.logout(actor)?;
