@@ -38,6 +38,10 @@ One row per `build.json`, ordered by the cumulative number of native tests. Test
 | [mail](../realm/mail/results/REPORT.md) | 678 | 234 | 16 | 16 | 809 | 2,623 | 665 | 6.8 | 1,604 | 346 | 0.33 | 8.32 | 3,212 |
 | [standings](../realm/standings/results/REPORT.md) | 690 | 241 | 16 | 10 | 824 | 2,648 | 726 | 7.0 | 1,674 | 362 | 0.87 | 0.94 | 2,872 |
 | [encounters](../realm/encounters/results/REPORT.md) | 752 | 273 | 50 | 25 | 864 | 2,682 | 1,221 | 7.7 | 3,660 | 412 | 0.45 | 10.93 | – |
+| [accounts](../realm/accounts/results/REPORT.md) | 916 | 355 | 35 | 20 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.38 | 358.94 | – |
+| [casino](../realm/casino/results/REPORT.md) | 916 | 355 | 40 | 26 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.47 | 6.45 | – |
+| [vex](../realm/vex/results/REPORT.md) | 916 | 355 | 40 | 35 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.34 | 3.33 | – |
+| [worldevents](../realm/worldevents/results/REPORT.md) | 916 | 355 | 34 | 13 | 966 | 3,073 | 297 | 10.6 | 2,635 | 559 | 0.36 | 24.21 | – |
 
 ## Game packages under `realm/`
 
@@ -57,7 +61,7 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 | `realm/casino` | 83 | 33 | 469 | 170 | 83 | 251 |
 | `realm/coffer` | 38 | 12 | 255 | 40 | 16 | 170 |
 | `realm/dens` | 21 | 8 | 168 | 7 | 12 | 108 |
-| `realm/digest` | 28 | 24 | 353 | 100 | 346 | 53 |
+| `realm/digest` | 28 | 24 | 342 | 100 | 346 | 53 |
 | `realm/encounters` | 15 | 11 | 108 | 56 | 1 | 128 |
 | `realm/field` | 14 | 29 | 439 | 8 | 12 | 497 |
 | `realm/finds` | 21 | 10 | 176 | 8 | 14 | 125 |
@@ -108,7 +112,7 @@ A clause is one `ensures` statement outside of tests. Lines are physical lines. 
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
-| `realm/app` | 0 | 0 | 20,615 | 0 | 12 | 11,222 |
+| `realm/app` | 0 | 0 | 20,651 | 0 | 12 | 11,583 |
 
 ## Engine studies at the repository root
 

@@ -56,8 +56,8 @@ class Report(unittest.TestCase):
     def test_every_release_has_a_row(self):
         records = list(figures.ROOT.glob("realm/*/results/build.json"))
         self.assertEqual(len(self.data["rows"]), len(records) + 1)
-        tests = [row["native_tests"] for row in self.data["rows"]]
-        self.assertEqual(len(set(tests)), len(tests), "two releases share a test count, so their order is unknown")
+        tests = {row["native_tests"] for row in self.data["rows"]}
+        self.assertEqual(self.data["releases"], len(tests), "two releases share a test count, so their order is unknown")
 
     def test_every_number_in_the_pages_names_its_record(self):
         for page in PAGES:

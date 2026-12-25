@@ -141,7 +141,8 @@ def count(value) -> int | None:
     return value
 
 
-STARTS = {"idle_start", "round"}  # launches of the program, not requests to a running one
+STARTS = {"idle_start", "start", "round", "payment"}  # launches of the program, not requests to a running one
+SIZES = ("fighters", "players", "members", "days")
 
 
 def samples(record: dict) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
@@ -153,10 +154,15 @@ def samples(record: dict) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
             for name, value in sample.items():
                 if name != "cycle" and isinstance(value, (int, float)):
                     requests.setdefault(name, []).append(value)
-    for size in record.get("sizes", []):
-        for name, values in size["samples_ns"].items():
-            group = starts if name in STARTS else requests
-            group[f"{name}, {size['fighters']} fighters"] = values
+    groups = [("", record)]
+    if isinstance(record.get("journeys"), dict):
+        groups.append(("", record["journeys"]))
+    for size in record.get("sizes", []) + record.get("away", []):
+        unit = next(u for u in SIZES if u in size)
+        groups.append((f", {size[unit]} {unit}", size))
+    for label, group in groups:
+        for name, values in group.get("samples_ns", {}).items():
+            (starts if name in STARTS else requests)[name + label] = values
     # A field that never reaches a microsecond is a label such as a node number, not a duration.
     return {name: values for name, values in requests.items() if max(values) >= 1000}, starts
 
@@ -330,7 +336,8 @@ def compute() -> dict:
     fast = [r["fastest_ms"] for r in rows if "fastest_ms" in r]
     measured_peaks = [r for r in rows if r.get("server_peak_kib")]
     return {
-        "releases": len(rows),
+        # Areas released together share one executable.
+        "releases": len({(r["native_tests"], r["binary_bytes"]) for r in rows}),
         "native_tests_first": first["native_tests"],
         "native_tests_last": last["native_tests"],
         "app_tests_last": last["app_tests"],
