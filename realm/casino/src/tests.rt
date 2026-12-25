@@ -39,6 +39,18 @@ fn one_clock_drives_every_phase() {
 }
 
 #[test]
+fn a_clock_that_is_set_back_opens_nothing_again() {
+    for t in [0, 49_999, 50_000, 64_999, 65_000, LAST] { assert_eq!(reached(t, 0, false), t); }
+    assert_eq!([(45_000, 61_000, false), (45_000, 0, true), (62_000, 61_000, true)].map(|(t, s, p)| reached(t, s, p)), [61_000, 60_000, 62_000]);
+    // However far the game has looked, only the clock starts the next round.
+    assert_eq!([64_999, 65_000].map(|t| reached(t, LAST, true)), [64_999, 65_000]);
+    for (seen, paid) in [(50_000, false), (0, true), (LAST, false)] {
+        assert_eq!(admit(4, reached(45_000, seen, paid), 0, 0, 15, (17, 10)).reason, 11);
+    }
+    assert_eq!(admit(4, reached(45_000, 49_999, false), 0, 0, 15, (17, 10)).reason, 0);
+}
+
+#[test]
 fn every_place_on_the_board_is_a_different_bet() {
     for (id, place) in [
         (0, (0, 0, 0, 0, 0)), (36, (0, 36, 0, 0, 0)), (37, (2, 0, 0, 0, 0)), (40, (5, 0, 0, 0, 0)),

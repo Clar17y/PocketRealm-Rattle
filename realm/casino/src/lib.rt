@@ -90,6 +90,23 @@ pub fn phase(elapsed: u32) -> u32
     if elapsed < 50_000 { 1 } else if elapsed < 60_000 { 2 } else if elapsed < 65_000 { 3 } else { 0 }
 }
 
+/// How far a round has come for bets and pages, even if the clock was set back.
+/// `seen` is the furthest that the running game has looked, and a paid round has
+/// stopped for good. Only the clock itself starts the next one.
+#[total]
+pub fn reached(elapsed: u32, seen: u32, paid: bool) -> u32
+    ensures exact { result ≡ specs.reached elapsed seen paid }
+    ensures forward { elapsed ≤ result }
+    ensures kept { elapsed < 65000 → min 64999 seen ≤ result }
+    ensures stopped { paid ≡ true → 60000 ≤ result }
+    ensures later { 65000 ≤ result → 65000 ≤ elapsed }
+{
+    if elapsed >= 65_000 { return elapsed; }
+    let last: u32 = 64_999;
+    let least: u32 = if paid { 60_000 } else { 0 };
+    elapsed.max(last.min(seen)).max(least)
+}
+
 #[total]
 fn corner(k: u32) -> u32
     requires size { k ≤ 23 }
