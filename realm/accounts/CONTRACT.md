@@ -132,3 +132,7 @@ A security review and a play test of the finished feature showed that some of th
 - *Without a terminal the running game goes on.* That held only for a closed output. A terminal paused with Ctrl+S stopped the game for everybody. Closing the window has always ended it.
 - *A stored number of up to 20,000,000 rounds can't stall the game.* By the measurement above, one sign-in would then have taken 15 to 21 seconds.
 - The limits of a session were given without saying that their clock stops while the computer sleeps.
+
+## Addition of 25 December 2026
+
+The table of settings says that NPC Dialogue has no effect here. With the [chat](../chat/CONTRACT.md) it has one: it turns off what the townspeople say. So the settings page offers it as a seventh control, on by default. The rules and the save format stay as they are.
