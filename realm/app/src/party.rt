@@ -416,4 +416,27 @@ mod tests {
         assert!(Party::new(&camp.store, &camp.dir, &[], at + 4 * HOUR).is_err());
         camp.close();
     }
+
+    #[test]
+    fn a_boss_and_the_events_know_of_each_other() {
+        let (group, members, mut at) = hunters();
+        let search = Camp::new("lair", &group, &members);
+        let zone = loop {
+            at += 60_000;
+            if let Some(Job::Spawn(_, zone, _)) = Ledger::open(&search.store, &group, at).unwrap().0.due(at) { break zone; }
+        };
+        search.close();
+        for (events, home) in [(&[(6, 0), (8, 0)][..], 0), (&[(8, 0)][..], zone)] {
+            let mut camp = Camp::new("lair", &group, &members);
+            let ledger = Ledger::open(&camp.store, &group, at).unwrap().0;
+            let w = land(events, zone, at);
+            Calendar::open(&camp.store, &group, at).unwrap().0.keep(&camp.files(), &ledger, w).unwrap();
+            // Two events leave no room in the zone where the boss would appear.
+            assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().bosses.zone(), home);
+            // A boss that has just appeared holds back the next event.
+            let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * 60_000).unwrap().calendar.land.unwrap();
+            assert_eq!(later.events == w.events, home != 0);
+            camp.close();
+        }
+    }
 }
