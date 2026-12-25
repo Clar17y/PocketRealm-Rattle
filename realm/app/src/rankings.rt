@@ -10,6 +10,7 @@ pub struct Summary {
     pub scores: [u64;18],
     pub recorded: bool,
     pub title: &'static str,
+    pub chips: crate::casino_log::Chips,
 }
 
 impl Summary {
@@ -23,7 +24,7 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), title }
+        Self { level, scores, recorded:bestiary.is_some(), title, chips:game.casino.chips() }
     }
 }
 

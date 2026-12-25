@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{discover, event, family, member};
+use super::{boss, discover, event, family, member};
 use dens::Slot;
 
 const ZONES: [u32; 9] = [1, 2, 3, 4, 5, 6, 8, 9, 10];
@@ -18,6 +18,14 @@ fn reject_invalid_requests_and_empty_pools() {
     }
     assert!(matches!(family(9, 0, 0), Err("NO_FAMILY")));
     assert_eq!(member(&[], 1, 0, 0), Err("NO_MEMBER"));
+}
+
+#[test]
+fn a_boss_lives_only_with_its_own_family() {
+    for zone in 0..12 {
+        let expected = match zone { 2 | 6 => Some(14), 4 => Some(26), _ => None };
+        assert_eq!(boss(zone), expected);
+    }
 }
 
 #[test]

@@ -1,0 +1,101 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use casino::{Bet, Past};
+use std::io::{self, BufWriter, Write};
+
+const INVALID: &str = "INVALID_FORM";
+
+fn narrow(value: u64) -> Result<u32, &'static str> {
+    u32::try_from(value).map_err(|_| INVALID)
+}
+
+fn bets(fields: &[u64]) -> Result<Vec<Bet>, &'static str> {
+    if fields.len() % 2 != 0 { return Err(INVALID); }
+    fields.chunks_exact(2).map(|b| Ok((narrow(b[0])?, narrow(b[1])?))).collect()
+}
+
+fn past(fields: &[u64]) -> Result<Vec<Past>, &'static str> {
+    if fields.len() % 4 != 0 { return Err(INVALID); }
+    fields.chunks_exact(4)
+        .map(|p| Ok((narrow(p[0])?, narrow(p[1])?, narrow(p[2])?, narrow(p[3])?))).collect()
+}
+
+fn command(line: &str) -> Result<Vec<u64>, &'static str> {
+    let mut parts = line.split('\t');
+    let verb = parts.next().ok_or(INVALID)?;
+    let mut fields: Vec<u64> = Vec::new();
+    for part in parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) { return Err(INVALID); }
+        fields.push(part.parse().map_err(|_| INVALID)?);
+    }
+    Ok(match (verb, fields.as_slice()) {
+        ("SPOT", &[id]) => {
+            let (kind, a, b, c, d) = casino::spot(narrow(id)?);
+            [kind, a, b, c, d].map(u64::from).to_vec()
+        }
+        ("EXCHANGE", &[turns, gold, peak, amount]) => {
+            let e = casino::exchange(turns, narrow(gold)?, narrow(peak)?, narrow(amount)?);
+            [e.reason, e.gold, e.peak].map(u64::from).to_vec()
+        }
+        ("PHASE", &[started, now]) => {
+            let elapsed = casino::elapsed(started, now).ok_or("CLOCK")?;
+            [elapsed, casino::phase(elapsed)].map(u64::from).to_vec()
+        }
+        ("ADMIT", &[number, elapsed, held, count, gold, place, amount]) => {
+            let a = casino::admit(narrow(number)?, narrow(elapsed)?, narrow(held)?, narrow(count)?,
+                narrow(gold)?, (narrow(place)?, narrow(amount)?));
+            [a.reason, a.gold, a.round, a.fresh as u32].map(u64::from).to_vec()
+        }
+        ("REVEAL", &[elapsed, word]) => {
+            casino::reveal(narrow(elapsed)?, narrow(word)?).into_iter().map(u64::from).collect()
+        }
+        ("PAYS", &[place, amount, n]) => {
+            vec![casino::pays((narrow(place)?, narrow(amount)?), narrow(n)?) as u64]
+        }
+        ("SETTLE", [elapsed, word, gold, peak, rest @ ..]) => {
+            let s = casino::settle(narrow(*elapsed)?, narrow(*word)?, narrow(*gold)?, narrow(*peak)?,
+                &bets(rest)?);
+            [s.state, s.number, s.payout, s.gold, s.peak].map(u64::from).to_vec()
+        }
+        ("REMEMBER", [n, rest @ ..]) => {
+            let results = rest.iter().map(|&r| narrow(r)).collect::<Result<Vec<_>, _>>()?;
+            casino::remember(narrow(*n)?, &results).into_iter().map(u64::from).collect()
+        }
+        ("ARCHIVE", [round, n, count, rest @ ..]) if rest.len() as u64 / 2 >= *count => {
+            let (new, old) = rest.split_at(2 * *count as usize);
+            casino::archive(narrow(*round)?, narrow(*n)?, &bets(new)?, &past(old)?).into_iter()
+                .flat_map(|(r, n, place, gold)| [r, n, place, gold].map(u64::from)).collect()
+        }
+        ("TOTALS", rest) => {
+            let (returned, staked) = casino::totals(&past(rest)?);
+            vec![returned, staked]
+        }
+        ("HEAT", rest) => {
+            let results = rest.iter().map(|&r| narrow(r)).collect::<Result<Vec<_>, _>>()?;
+            let mut counts = [0u32; 37];
+            for (n, count) in counts.iter_mut().enumerate() { *count = casino::tally(n as u32, &results); }
+            (0..37).flat_map(|n| {
+                let count = counts[n as usize];
+                [count, casino::rank(false, n, &counts), casino::rank(true, n, &counts), casino::bar(count)]
+                    .map(u64::from)
+            }).collect()
+        }
+        _ => return Err(INVALID),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(fields) => {
+                out.write_all(b"OK")?;
+                for field in fields { write!(out, "\t{}", field)?; }
+                out.write_all(b"\n")?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+    }
+    out.flush()
+}

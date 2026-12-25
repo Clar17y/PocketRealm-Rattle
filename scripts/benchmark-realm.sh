@@ -49,3 +49,4 @@ measure_campaign rewards rewards_bench
 measure_campaign gifts gifts_bench
 measure_campaign mail mail_bench
 measure_campaign standings standings_bench
+measure_campaign casino casino_bench

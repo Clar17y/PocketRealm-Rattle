@@ -1,0 +1,157 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Blocks
+mod Vectors
+
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian
+use Rattle.digest.crate.needs as needs
+from Rattle.digest.crate.proofs.Blocks use
+    digest_next, eight, found, hmac_blocks, key_hashed, key_same, length-masked, mixed_words, next_block, padded
+from Rattle.digest.specs use
+    absorb, block_key, chain, compress, hmac, initial, masked, mixed, padding, resumed, to_bytes, to_words
+from native.List use length, replicate, take
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, append-nil, append_assoc, length-masked)
+
+pub absorb-loop-rest-preserved {𝓁} : needs.absorb-loop-rest-preserved-goal {𝓁}
+absorb-loop-rest-preserved known =
+    let step = next_block known.loop-rest.state known.loop-rest.rest.now
+      (omega only (known.loop-rest-test.is, known.len.ensures.value)) in
+    let state = known.compress-state.ensures.exact
+      ∙ ap (λ words. compress known.loop-rest.state words)
+          (known.words.ensures.exact ∙ ap to_words known.split_at-block.ensures.front) in
+    ap₂ (λ state rest. absorb (length rest / 64) state rest) state known.split_at-block.ensures.rest
+      ∙ sym step ∙ known.loop-rest.invariant
+
+pub resume-returns-clause-exact {𝓁} : needs.resume-returns-clause-exact-goal {𝓁}
+resume-returns-clause-exact known =
+    let message = known.args.message.now in
+    let size = known.args.before + length message in
+    let one = message ++ [ 128 ] in
+    let until = length message + 1 + (119 - size % 64) % 64 in
+    let len : known.len-2.result ≡ length message = known.len-2.ensures.value in
+    let sum : known.size.result ≡ size = grind only (known.size.is, known.len.ensures.value) in
+    let first : known.borrow-extend_from_slice.new ≡ message =
+      grind only (with_elements, known.extend_from_slice.ensures.value, known.new-whole.ensures.value) in
+    let second : known.borrow-push.new ≡ one =
+      known.push.ensures.value ∙ ap (λ bytes. bytes ++ [ 128 ]) first in
+    let third : known.borrow-resize_with_copies.new
+        ≡ take until one ++ replicate (until - length one) 0 =
+      grind only (known.resize_with_copies.ensures.value, second, len, sum) in
+    let fourth : known.borrow-extend_from_slice-2.new
+        ≡ (take until one ++ replicate (until - length one) 0) ++ big_endian 8 (8 * size) =
+      grind only
+        (with_elements, known.extend_from_slice-2.ensures.value, known.to_be_bytes.ensures.value, third,
+          sum) in
+    let whole : known.deref.result.now ≡ message ++ padding size =
+      known.deref.ensures.value ∙ fourth ∙ padded message size in
+    known.absorb.ensures.exact
+      ∙ ap (λ bytes. absorb (length bytes / 64) known.args.state bytes) whole
+
+pub resume_digest-returns-clause-exact {𝓁} : needs.resume_digest-returns-clause-exact-goal {𝓁}
+resume_digest-returns-clause-exact known =
+    let digest = known.args.digest in
+    let listed : digest
+        ≡ [ known.element-digest.value, known.element-digest-2.value, known.element-digest-3.value,
+          known.element-digest-4.value, known.element-digest-5.value, known.element-digest-6.value,
+          known.element-digest-7.value, known.element-digest-8.value ] =
+      eight digest known.ranges.digest-length
+        ∙ (λ i. [ found digest 0 _ known.element-digest.is i, found digest 1 _ known.element-digest-2.is i,
+            found digest 2 _ known.element-digest-3.is i, found digest 3 _ known.element-digest-4.is i,
+            found digest 4 _ known.element-digest-5.is i, found digest 5 _ known.element-digest-6.is i,
+            found digest 6 _ known.element-digest-7.is i, found digest 7 _ known.element-digest-8.is i ]) in
+    known.compress.ensures.exact
+      ∙ sym
+          (digest_next known.args.state _ _ _ _ _ _ _ _ known.ranges-a.a known.ranges-b.b
+            known.ranges-c.c known.ranges-d.d known.ranges-e.e known.ranges-f.f known.ranges-g.g
+            known.ranges-h.h)
+      ∙ ap (λ digest. resumed known.args.state 64 (to_bytes digest)) (sym listed)
+
+pub key_block-returns-clause-exact {𝓁} : needs.key_block-returns-clause-exact-goal {𝓁}
+key_block-returns-clause-exact known =
+    known.resize_with_copies.ensures.value
+      ∙ (elim known.if-len-gt64.branch [
+          | inl way ↦
+            let same : known.if-len-gt64.block ≡ way.sha256.result =
+              grind only
+                (with_elements, way.block-is, way.extend_from_slice.ensures.value,
+                  known.new-block.ensures.value) in
+            key_hashed known.args.secret.now known.if-len-gt64.block
+              (grind only (way.if-len-gt64.is, known.len.ensures.value))
+              (ap length same ∙ way.sha256.range-length) (same ∙ way.sha256.ensures.exact)
+          | inr way ↦
+            key_same known.args.secret.now known.if-len-gt64.block
+              (grind only (way.if-len-gt64.is, known.len.ensures.value))
+              (grind only
+                (with_elements, way.block-is, way.extend_from_slice-else-len-gt64.ensures.value,
+                  known.new-block.ensures.value))
+        ])
+
+pub key-returns-clause-inner {𝓁} : needs.key-returns-clause-inner-goal {𝓁}
+key-returns-clause-inner known =
+    let bytes : known.deref-2.result.now ≡ masked 54 (block_key known.args.secret.now) =
+      known.deref-2.ensures.value ∙ known.masked.ensures.exact
+        ∙ ap (masked 54) (known.deref.ensures.value ∙ known.key_block-block.ensures.exact) in
+    known.compress.ensures.exact
+      ∙ ap (λ words. compress initial words) (known.words.ensures.exact ∙ ap to_words bytes)
+
+pub key-returns-clause-outer {𝓁} : needs.key-returns-clause-outer-goal {𝓁}
+key-returns-clause-outer known =
+    let bytes : known.deref-4.result.now ≡ masked 92 (block_key known.args.secret.now) =
+      known.deref-4.ensures.value ∙ known.masked-2.ensures.exact
+        ∙ ap (masked 92) (known.deref-3.ensures.value ∙ known.key_block-block.ensures.exact) in
+    known.compress-2.ensures.exact
+      ∙ ap (λ words. compress initial words) (known.words-2.ensures.exact ∙ ap to_words bytes)
+
+pub hmac-returns-clause-exact {𝓁} : needs.hmac-returns-clause-exact-goal {𝓁}
+hmac-returns-clause-exact known =
+    let message = known.args.message.now in
+    known.bytes.ensures.exact ∙ ap to_bytes known.mac.ensures.exact
+      ∙ ap₂ (λ outer inner. to_bytes (resumed outer 64 (to_bytes (resumed inner 64 message))))
+          known.key.ensures.outer known.key.ensures.inner
+      ∙ sym (hmac_blocks known.args.secret.now message known.key.ensures.size)
+
+pub pbkdf2-loop-more-init {𝓁} : needs.pbkdf2-loop-more-init-goal {𝓁}
+pbkdf2-loop-more-init known =
+    let password = known.args.password.now in
+    let start = known.args.salt.now ++ [ 0, 0, 0, 1 ] in
+    let begins : known.deref.result.now ≡ start =
+      grind only
+        (with_elements, known.deref.ensures.value, known.extend_from_slice-2.ensures.value,
+          known.extend_from_slice.ensures.value, known.new-start.ensures.value) in
+    let first : to_bytes known.mac-last.result ≡ hmac password start =
+      ap to_bytes known.mac-last.ensures.exact
+        ∙ ap (λ message. to_bytes
+              (resumed known.key-key.result.outer 64
+                (to_bytes (resumed known.key-key.result.inner 64 message)))) begins
+        ∙ ap₂ (λ outer inner. to_bytes (resumed outer 64 (to_bytes (resumed inner 64 start))))
+            known.key-key.ensures.outer known.key-key.ensures.inner
+        ∙ sym (hmac_blocks password start known.key-key.ensures.size) in
+    ap₂ (λ more digest. chain more password digest digest) known.more.is first
+
+pub pbkdf2-loop-more-preserved {𝓁} : needs.pbkdf2-loop-more-preserved-goal {𝓁}
+pbkdf2-loop-more-preserved known =
+    let password = known.args.password.now in
+    let last = to_bytes known.loop-more.last in
+    let sum = known.loop-more.sum in
+    let next : to_bytes known.resume_digest-last.result ≡ hmac password last =
+      ap to_bytes
+          (known.resume_digest-last.ensures.exact
+            ∙ ap (λ digest. resumed known.key-key.result.outer 64 (to_bytes digest))
+                known.resume_digest.ensures.exact)
+        ∙ ap₂ (λ outer inner. to_bytes (resumed outer 64 (to_bytes (resumed inner 64 last))))
+            known.key-key.ensures.outer known.key-key.ensures.inner
+        ∙ sym (hmac_blocks password last known.key-key.ensures.size) in
+    let mixes : to_bytes known.mix-sum.result ≡ mixed (to_bytes sum) (hmac password last) =
+      ap to_bytes known.mix-sum.ensures.exact
+        ∙ sym (mixed_words sum known.resume_digest-last.result) ∙ ap (mixed (to_bytes sum)) next in
+    let count : known.loop-more.more ≡ suc known.more-2.result =
+      omega only (known.more-2.is, known.loop-more-test.is) in
+    ap₂ (chain known.more-2.result password) next mixes
+      ∙ sym (ap (λ more. chain more password last (to_bytes sum)) count) ∙ known.loop-more.invariant

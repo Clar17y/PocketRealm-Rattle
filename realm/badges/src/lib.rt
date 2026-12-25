@@ -256,13 +256,15 @@ pub fn prestige(b: &mut Book, product: u32, now: u64) -> Result<u32, &'static st
     Ok(id)
 }
 
+/// Metric 17 counts beaten world bosses.
 #[total]
 fn local(metric: u32) -> bool
     ensures exact { result ≡ specs.localMetric metric }
-    ensures unavailable { (14 ≤ metric) × (metric < 36) → result ≡ false }
+    ensures before_bosses { (14 < metric) × (metric < 17) → result ≡ false }
+    ensures after_bosses { (17 < metric) × (metric < 36) → result ≡ false }
     ensures in_range { result ≡ true → metric < 55 }
 {
-    metric < 14 || (metric >= 36 && metric < 55)
+    metric < 15 || metric == 17 || (metric >= 36 && metric < 55)
 }
 
 /// A displayed counter can reach a threshold before its first subscription.
