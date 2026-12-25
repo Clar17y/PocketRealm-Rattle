@@ -867,7 +867,7 @@ impl Game {
                 return Ok((next, Receipt::Training));
             }
             Action::Settings(values) => {
-                next.settings = self.settings.change(values)?;
+                next.settings = next.settings.change(values)?;
                 return Ok((next, Receipt::Settings));
             }
             Action::Track | Action::Title(_) | Action::Reward(_) => {

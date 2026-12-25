@@ -473,7 +473,7 @@ fn create_temp_file(dir_path: &Path, seq: &mut u64) -> Result<(PathBuf, File), &
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_ACCOUNT_LEN, MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Store, snapshots_match, valid_name,
+        MAX_ACCOUNT_LEN, MAX_ENCOUNTER_LEN, MAX_MAIL_LEN, MAX_PAYLOAD_LEN, Shared, Store, snapshots_match, valid_name,
         validate_file_len, validate_payload,
     };
     use std::fs;
