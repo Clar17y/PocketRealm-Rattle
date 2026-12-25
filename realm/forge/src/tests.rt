@@ -15,7 +15,9 @@ fn match_checks_type_or_template_independently_of_action_limits() {
     assert!(!matches(true, 136, 2, 136, 1));
     assert!(matches(true, 136, 2, 136, 2));
     assert!(matches(true, 37, 1, 37, 1));
-    for id in [0, 137, 138, 144, 162, 163, 256, u32::MAX] {
+    assert!(matches(false, 137, 1, 138, 1) && matches(false, 136, 4, 138, 4));
+    assert!(matches(true, 138, 2, 138, 2) && !matches(true, 137, 2, 138, 2));
+    for id in [0, 144, 162, 163, 256, u32::MAX] {
         assert!(!matches(false, id, 1, 2, 1));
         assert!(!matches(true, id, 2, id, 2));
         assert!(!matches(false, 2, 1, id, 1));
@@ -75,10 +77,11 @@ fn legacy_boundary_and_malformed_codes() {
     assert!(!forged(0xf025));
     // No pick, unknown digit, excess count, internal gaps, rank six, leading gap.
     for code in [0xd025, 0x0012_d025, 0x001a_d025, 0xf0a5_db25, 0x98f1_e225,
-        0xd785_e725, 0xe1bc_e125, 0x0001_d000, 0x0001_d089, 0xffff_ef25] {
+        0xd785_e725, 0xe1bc_e125, 0x0001_d000, 0x0001_d090, 0xffff_ef25] {
         assert!(forged(code));
         assert_eq!(decode(code), None);
     }
+    assert_eq!(decode(0x0001_d089).map(|d| (d.kind, d.rarity)), Some((137, 2)));
     for (kind, rank, code) in [(37, 2, 37), (38, 2, 0xbb25), (37, 3, 0xbb25),
         (37, 2, 0xd025), (38, 2, 0x0001_d025), (37, 3, 0x0001_d025)] {
         assert!(apply(true, kind, rank, code, 0, 0, 0, false, 0, false, 0).is_err());
@@ -115,7 +118,6 @@ fn exact_pool_order_ranges_and_radix_boundaries() {
     // Every positive digit for every obtainable kind, with replacement.
     let mut total = 0;
     for kind in 1..=143 {
-        if kind == 137 || kind == 138 { continue; }
         let mut count = 0;
         for i in 1..25u32 {
             let code = i * 65536 + 0xd000 + kind;
@@ -130,7 +132,7 @@ fn exact_pool_order_ranges_and_radix_boundaries() {
         assert!(count > 0);
         total += count;
     }
-    assert_eq!(total, 1609);
+    assert_eq!(total, 1624);
 }
 
 #[test]

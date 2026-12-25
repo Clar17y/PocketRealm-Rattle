@@ -1,0 +1,727 @@
+//! Ordinary world events: which run, when they end and what they change. The
+//! caller gives the time, the zones where characters stand and the boss fights,
+//! and it stores the record.
+
+mod data;
+pub use data::{COUNT, label, text};
+
+use core::num::MaybeNan;
+use core::num::casts::FloatCast;
+use data::numbers;
+use wilds::{draw, next, roll};
+
+ghost { from std.List use map };
+ghost { use Rattle.events.specs as E };
+
+#[cfg(test)]
+mod tests;
+
+type F = MaybeNan<f64>;
+
+const MINUTE: u64 = 60_000;
+/// The zone of a free place in the record.
+const NOWHERE: u32 = 4_294_967_295;
+// Where the original looks for a zone, in its order.
+const WILD: [u32; 9] = [1, 3, 2, 4, 5, 6, 9, 8, 10];
+// The first template that is everywhere.
+const WIDE: u32 = 15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub template: u32,
+    /// Zero for an event that is everywhere.
+    pub zone: u32,
+    /// A roster family or item, or zero without a target.
+    pub target: u32,
+    pub start: u64,
+}
+
+/// A free place. Its event ended long ago.
+pub const NONE: Event = Event { template: COUNT, zone: NOWHERE, target: 0, start: 0 };
+
+/// What the clock reads from the rest of the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    /// The [`bit`]s of all zones where a character stands.
+    pub zones: u32,
+    /// The zone of the open boss fight, or zero.
+    pub boss: u32,
+    /// When the latest boss appeared, or zero.
+    pub seen: u64,
+}
+
+/// The effect of a template by the number that [`label`] knows, and its
+/// percentage. Odd effects raise, even ones lower.
+#[total]
+pub fn effect(template: u32) -> (u32, u32)
+    ensures kind { result.0 ≡ specs.effect template }
+    ensures percent { result.1 ≡ specs.percent template }
+{
+    let (effect, percent, _, _, _) = numbers(template);
+    (effect, percent)
+}
+
+#[total]
+pub fn lifetime(template: u32) -> u64
+    ensures exact { result ≡ specs.lifetime template }
+{
+    if template < WIDE { 21_600_000 } else { 14_400_000 }
+}
+
+/// Milliseconds until the event is over.
+#[total]
+pub fn left(e: Event, now: u64) -> u64
+    ensures exact { result ≡ specs.left e.template e.start now }
+{
+    lifetime(e.template).saturating_sub(now.saturating_sub(e.start))
+}
+
+#[total]
+pub fn over(e: Event, now: u64) -> bool
+    ensures exact { result ≡ specs.over e.template e.start now }
+{
+    left(e, now) == 0
+}
+
+/// The template of an event that a journey finds, from its code there.
+#[total]
+pub fn found(code: u32) -> u32
+    ensures exact { result ≡ specs.found code }
+{
+    if code < 4 { code } else if code < 10 { code + 2 } else { COUNT }
+}
+
+// The first draw of the clock.
+#[total]
+fn everywhere(word: u32) -> bool
+    ensures exact { result ≡ specs.everywhere word }
+{
+    word < 2_147_483_648
+}
+
+/// Whole hours and minutes, as a page shows them.
+#[total]
+pub fn clock(milliseconds: u64) -> (u64, u64)
+    ensures hours { result.0 ≡ specs.hours milliseconds }
+    ensures minutes { result.1 ≡ specs.minutes milliseconds }
+    ensures bound { result.1 < 60 }
+{
+    (milliseconds / 3_600_000, milliseconds % 3_600_000 / MINUTE)
+}
+
+#[total]
+fn latest(seen: u64, events: &[Event]) -> u64
+    ensures exact { result ≡ specs.latest seen (map (λ e. e.start) events.now) }
+{
+    match events {
+        [] => seen,
+        [e, rest @ ..] => e.start.max(latest(seen, rest)),
+    }
+}
+
+#[total]
+fn resting(last: u64, now: u64) -> bool
+    ensures exact { result ≡ specs.resting last now }
+{
+    now.saturating_sub(last) <= 1_800_000
+}
+
+#[total]
+fn crowd(zone: u32, events: &[Event]) -> u32
+    requires size { length events.now ≤ 4 }
+    ensures exact { result ≡ specs.crowd zone (map (λ e. (e.zone, e.template)) events.now) }
+    ensures bound { result ≤ length events.now }
+{
+    match events {
+        [] => 0,
+        [e, rest @ ..] => {
+            let others = crowd(zone, rest);
+            if e.zone == zone { 1 + others } else { others }
+        }
+    }
+}
+
+#[total]
+fn repeated(zone: u32, kind: u32, events: &[Event]) -> bool
+    ensures exact { result ≡ specs.repeated zone kind (map (λ e. (e.zone, e.template)) events.now) }
+{
+    match events {
+        [] => false,
+        [e, rest @ ..] => {
+            let later = repeated(zone, kind, rest);
+            (e.zone == zone && numbers(e.template).0 == kind) || later
+        }
+    }
+}
+
+/// Zero if a zone can take another event with this effect.
+#[total]
+fn admission(zone: u32, kind: u32, boss: u32, events: &[Event; 4]) -> u32
+    ensures exact {
+        result ≡ specs.admission zone kind boss (map (λ e. (e.zone, e.template)) events.now)
+    }
+{
+    let guest = zone == boss;
+    if crowd(zone, events) + (guest as u32) >= 2 {
+        1
+    } else if crowd(NOWHERE, events) == 0 {
+        2
+    } else if (guest && kind == 1) || repeated(zone, kind, events) {
+        3
+    } else {
+        0
+    }
+}
+
+#[total]
+fn vacant(zone: u32, boss: u32, events: &[Event; 4]) -> bool
+    ensures exact {
+        result ≡ true ↔ ((zone ≢ boss)
+            × (specs.crowd zone (map (λ e. (e.zone, e.template)) events.now) ≡ 0))
+    }
+{
+    zone != boss && crowd(zone, events) == 0
+}
+
+#[total]
+fn vacancies(boss: u32, events: &[Event; 4]) -> u32
+    ensures bound { result ≤ 9 }
+{
+    let mut count = 0;
+    for &zone in &WILD {
+        if vacant(zone, boss, events) { count += 1; }
+    }
+    count
+}
+
+// Zero if there are not that many. Three events and a boss leave five.
+#[total]
+fn vacancy(index: u32, boss: u32, events: &[Event; 4]) -> u32
+    ensures empty {
+        0 < result → specs.crowd result (map (λ e. (e.zone, e.template)) events.now) ≡ 0
+    }
+    ensures apart { 0 < result → result ≢ boss }
+{
+    let mut before = index;
+    for &zone in &WILD {
+        if vacant(zone, boss, events) {
+            if before == 0 { return zone; }
+            before -= 1;
+        }
+    }
+    0
+}
+
+#[total]
+fn lives(zone: u32, family: u32) -> bool {
+    let (start, end) = roster::site_range(zone);
+    for id in start..end {
+        if let Some(row) = roster::site(id) {
+            if row.family == family { return true; }
+        }
+    }
+    false
+}
+
+#[total]
+fn grows(zone: u32, item: u32) -> bool {
+    let (start, end) = roster::resource_range(zone);
+    for id in start..end {
+        if let Some(row) = roster::resource(id) {
+            if row.item == item { return true; }
+        }
+    }
+    false
+}
+
+/// The part of [`Facts::zones`] for a character in this zone. Towns have none.
+#[total]
+pub fn bit(zone: u32) -> u32
+    ensures unknown { 32 ≤ zone → result ≡ 0 }
+{
+    let (start, end) = roster::site_range(zone);
+    if start < end && zone < 32 { 1 << zone } else { 0 }
+}
+
+// Whether a family (aim 1) or a resource (aim 2) exists in one of these zones.
+#[total]
+fn near(zones: u32, aim: u32, target: u32) -> bool {
+    for zone in 0..32 {
+        if (zones >> zone) & 1 == 1
+            && (if aim == 1 { lives(zone, target) } else { grows(zone, target) }) { return true; }
+    }
+    false
+}
+
+// A template with a fixed target needs a character near it, unless all of them
+// are in town.
+#[total]
+fn possible(zones: u32, template: u32) -> bool
+    ensures town { zones ≡ 0 → result ≡ true }
+{
+    let (_, _, _, aim, fixed) = numbers(template);
+    match fixed {
+        Some(target) => zones == 0 || near(zones, aim, target),
+        None => true,
+    }
+}
+
+// Weigh the possible templates in their order. A second pass finds the one
+// that the original's picker takes.
+#[total]
+fn choose(first: u32, end: u32, zones: u32, word: u32) -> u32
+    requires some { first < end }
+    ensures range { (first ≤ result) × (result < end) }
+{
+    let mut weights: [F; 64] = [draw(0); 64];
+    let mut count = 0usize;
+    for template in first..end {
+        if possible(zones, template) && count < 64 {
+            weights[count] = FloatCast::cast(numbers(template).2);
+            count += 1;
+        }
+    }
+    let (used, _) = weights.split_at(count);
+    let mut place = spawns::pick(used, draw(word)).index;
+    for template in first..end {
+        if possible(zones, template) {
+            if place <= 1 { return template; }
+            place -= 1;
+        }
+    }
+    first
+}
+
+// One of the families or kinds of resource in a zone, or in all of them.
+#[total]
+fn drawn(zone: u32, aim: u32, word: u32) -> u32 {
+    if aim == 1 {
+        let (start, end) = if zone == 0 { (0, roster::SITE_COUNT) } else { roster::site_range(zone) };
+        let id = start + roll(0, end.saturating_sub(start).saturating_sub(1), word);
+        return match roster::site(id) { Some(row) => row.family, None => 0 };
+    }
+    let (start, end) = if zone == 0 { (0, roster::RESOURCE_COUNT) } else { roster::resource_range(zone) };
+    let mut items = [0u32; 25];
+    let mut count = 0usize;
+    for id in start..end {
+        if let Some(row) = roster::resource(id) {
+            // Two zones have Tin Ore.
+            if count < 25 && !items.contains(&row.item) {
+                items[count] = row.item;
+                count += 1;
+            }
+        }
+    }
+    let index = roll(0, (count as u32).saturating_sub(1), word) as usize;
+    if index < 25 { items[index] } else { 0 }
+}
+
+// Draw a template and its target. Zone zero is everywhere.
+#[total]
+fn begin(zone: u32, zones: u32, now: u64, seed: u32) -> (Event, u32)
+    ensures zone { result.0.zone ≡ zone }
+    ensures start { result.0.start ≡ now }
+    ensures wide { zone ≡ 0 → (15 ≤ result.0.template) × (result.0.template < 68) }
+    ensures local { 0 < zone → result.0.template < 15 }
+{
+    let word = next(seed);
+    let template = if zone == 0 { choose(WIDE, COUNT, zones, word) } else { choose(0, WIDE, 0, word) };
+    let (_, _, _, aim, fixed) = numbers(template);
+    if let Some(target) = fixed { return (Event { template, zone, target, start: now }, word); }
+    if aim == 0 { return (Event { template, zone, target: 0, start: now }, word); }
+    let last = next(word);
+    (Event { template, zone, target: drawn(zone, aim, last), start: now }, last)
+}
+
+/// What the clock brings when nothing holds it back, or [`NONE`], and the last
+/// word drawn.
+#[total]
+fn attempt(facts: Facts, events: &[Event; 4], now: u64, seed: u32) -> (Event, u32)
+    ensures alone {
+        result.0.zone < specs.nowhere
+            → specs.crowd result.0.zone (map (λ e. (e.zone, e.template)) events.now) ≡ 0
+    }
+    ensures apart { (0 < result.0.zone) × (result.0.zone < specs.nowhere) → result.0.zone ≢ facts.boss }
+    ensures begun { result.0.zone < specs.nowhere → result.0.start ≡ now }
+    ensures area {
+        result.0.zone < specs.nowhere
+            → (result.0.zone ≡ 0 → 15 ≤ result.0.template) × (0 < result.0.zone → result.0.template < 15)
+    }
+{
+    let coin = next(seed);
+    if everywhere(coin) {
+        if crowd(0, events) > 0 { return (NONE, coin); }
+        return begin(0, facts.zones, now, coin);
+    }
+    let word = next(coin);
+    let count = vacancies(facts.boss, events);
+    let zone = vacancy(roll(0, count.saturating_sub(1), word), facts.boss, events);
+    if zone == 0 { return (NONE, word); }
+    begin(zone, 0, now, word)
+}
+
+// What is still active, without gaps.
+#[total]
+fn current(events: &[Event; 4], now: u64) -> [Event; 4] {
+    let mut kept = [NONE; 4];
+    let mut count = 0usize;
+    for &e in events {
+        if count < 4 && !over(e, now) {
+            kept[count] = e;
+            count += 1;
+        }
+    }
+    kept
+}
+
+#[total]
+fn add(events: [Event; 4], e: Event) -> [Event; 4] {
+    let mut all = events;
+    let free = crowd(NOWHERE, &events);
+    if free > 0 { all[(4 - free) as usize] = e; }
+    all
+}
+
+/// The whole record. Events come first, oldest before newest, then free places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct World {
+    /// The last check of the clock. The next one is a minute later.
+    pub checked: u64,
+    /// The last random word drawn.
+    pub seed: u32,
+    pub events: [Event; 4],
+}
+
+// One run of the original scheduler, apart from bosses.
+#[total]
+fn check(w: World, facts: Facts, now: u64) -> World
+    ensures time { result.checked ≡ now }
+    ensures held {
+        specs.resting (specs.latest facts.seen (map (λ e. e.start) w.events)) now ≡ true
+            → (result.seed ≡ w.seed) × (result.events ≡ w.events)
+    }
+{
+    if resting(latest(facts.seen, &w.events), now) {
+        return World { checked: now, seed: w.seed, events: w.events };
+    }
+    let events = current(&w.events, now);
+    if crowd(NOWHERE, &events) == 0 { return World { checked: now, seed: w.seed, events }; }
+    let (e, seed) = attempt(facts, &events, now, w.seed);
+    World { checked: now, seed, events: if e.zone == NOWHERE { events } else { add(events, e) } }
+}
+
+/// Start the clock. Its first check runs at once.
+#[total]
+pub fn open(seed: u32, facts: Facts, now: u64) -> World
+    ensures time { result.checked ≡ now }
+{
+    check(World { checked: now, seed, events: [NONE; 4] }, facts, now)
+}
+
+/// Run every check up to this time, in order. The facts must have held since
+/// the last one. It does not matter how the time is cut into calls.
+#[total]
+pub fn settle(w: World, facts: Facts, now: u64) -> World
+    ensures early { now < w.checked + 60000 → (result.checked ≡ w.checked) × (result.seed ≡ w.seed) }
+    ensures late { w.checked ≤ now → (result.checked ≤ now) × (now < result.checked + 60000) }
+    ensures grid { result.checked % 60000 ≡ w.checked % 60000 }
+{
+    let mut state = w;
+    while now.saturating_sub(state.checked) >= MINUTE {
+        let at = state.checked + MINUTE;
+        state = check(state, facts, at);
+    }
+    active(state, now)
+}
+
+// A find neither moves the minutes of the clock nor draws from its stream.
+#[total]
+fn joined(w: World, e: Event) -> World
+    ensures minutes { result.checked ≡ w.checked }
+    ensures stream { result.seed ≡ w.seed }
+{
+    World { checked: w.checked, seed: w.seed, events: add(w.events, e) }
+}
+
+/// Whether the clock has reached everything in the record. A journey can have
+/// found an event after the last check.
+#[total]
+pub fn reached(w: &World, now: u64) -> bool
+    ensures exact {
+        result ≡ specs.reached (specs.latest w.now.checked (map (λ e. e.start) w.now.events)) now
+    }
+{
+    latest(w.checked, &w.events) <= now
+}
+
+/// A journey finds the event with this code at the time to which the record is
+/// settled. None if the limits refuse it, or if the clock was set back.
+#[total]
+pub fn discover(w: World, zone: u32, code: u32, boss: u32, now: u64) -> Option<World>
+    ensures unknown { 10 ≤ code → result ≡ None }
+    ensures limited {
+        0 < specs.admission zone (specs.effect (specs.found code)) boss
+                (map (λ e. (e.zone, e.template)) w.events)
+            → result ≡ None
+    }
+    ensures ordered {
+        specs.reached (specs.latest w.checked (map (λ e. e.start) w.events)) now ≡ false
+            → result ≡ None
+    }
+{
+    let template = found(code);
+    if bit(zone) == 0 || template >= WIDE || !reached(&w, now)
+        || admission(zone, numbers(template).0, boss, &w.events) > 0 {
+        None
+    } else {
+        Some(joined(w, Event { template, zone, target: 0, start: now }))
+    }
+}
+
+/// The record without the events that are over. No check runs.
+#[total]
+pub fn active(w: World, now: u64) -> World
+    ensures minutes { result.checked ≡ w.checked }
+    ensures stream { result.seed ≡ w.seed }
+{
+    World { checked: w.checked, seed: w.seed, events: current(&w.events, now) }
+}
+
+/// Whether the clock can bring a boss to this zone when these are the events.
+/// A boss that a journey meets does not ask.
+#[total]
+pub fn hosts(w: &World, zone: u32) -> bool
+    ensures exact { result ≡ specs.hosts zone (map (λ e. (e.zone, e.template)) w.now.events) }
+{
+    crowd(zone, &w.events) < 2 && !repeated(zone, 1, &w.events)
+}
+
+// The limits, for an event that joins these. Bosses are not known here.
+#[total]
+fn room(e: Event, events: &[Event; 4]) -> bool
+    ensures exact {
+        result ≡ specs.room e.zone e.template (map (λ e. (e.zone, e.template)) events.now)
+    }
+{
+    if e.zone == 0 { crowd(0, events) == 0 } else { admission(e.zone, numbers(e.template).0, 0, events) == 0 }
+}
+
+// Whether the event has a possible zone and target.
+#[total]
+fn fits(e: Event) -> bool
+    ensures known { result ≡ true → e.template < 68 }
+{
+    if e.template >= COUNT || (e.zone == 0) != (e.template >= WIDE) { return false; }
+    let zones = if e.zone == 0 { u32::MAX } else { bit(e.zone) };
+    let (_, _, _, aim, fixed) = numbers(e.template);
+    if let Some(target) = fixed { return e.target == target; }
+    if aim == 0 { zones != 0 && e.target == 0 } else { near(zones, aim, e.target) }
+}
+
+// No journey finds an event with a target or one that is everywhere.
+#[total]
+fn timed(e: Event) -> bool
+    ensures exact { result ≡ specs.timed e.zone e.template }
+{
+    e.zone == 0 || numbers(e.template).3 != 0
+}
+
+// Whether the clock or a journey can have added the event after one that
+// started at this moment. A journey may have come after the last check.
+#[total]
+fn placed(e: Event, last: u64, checked: u64) -> bool
+    ensures exact { result ≡ specs.placed e.zone e.template e.start last checked }
+{
+    if timed(e) {
+        e.start <= checked && checked.saturating_sub(e.start) % MINUTE == 0 && !resting(last, e.start)
+    } else {
+        e.start >= last && e.start.saturating_sub(checked) < MINUTE
+    }
+}
+
+/// Whether the clock and journeys can have left this record at some moment up
+/// to now, wherever the characters were.
+#[total]
+pub fn valid(w: &World, now: u64) -> bool
+    ensures time { result ≡ true → (946684800000 ≤ w.now.checked) × (w.now.checked ≤ now) }
+{
+    if w.checked < 946_684_800_000 || w.checked > now { return false; }
+    let mut before = [NONE; 4];
+    let mut last = 0;
+    let mut full = true;
+    for &e in &w.events {
+        if e.zone == NOWHERE {
+            full = false;
+        } else {
+            if !full || !fits(e) || !room(e, &before) || !placed(e, last, w.checked)
+                || e.start > now || over(e, w.checked) { return false; }
+            before = add(before, e);
+            last = e.start;
+        }
+    }
+    true
+}
+
+/// Template and target of an event that acts on a zone.
+pub type Mark = (u32, u32);
+
+/// The subject of [`shown`] is an enemy family.
+pub const ENEMY: u32 = 1;
+/// The subject of [`shown`] is a resource.
+pub const RESOURCE: u32 = 2;
+
+/// What acts on a zone at the time to which the record is settled. Its own
+/// events come from the newest on, before the one that is everywhere. Towns
+/// have no enemies or resources.
+pub fn here(w: &World, zone: u32) -> Vec<Mark> {
+    let mut marks = Vec::new();
+    if bit(zone) == 0 { return marks; }
+    for place in [zone, 0] {
+        for e in w.events.iter().rev() {
+            if e.zone == place { marks.push((e.template, e.target)); }
+        }
+    }
+    marks
+}
+
+/// Whether these events can act on a zone together, in this order.
+#[total]
+pub fn coherent(marks: &[Mark], zone: u32) -> bool {
+    let mut before = [NONE; 4];
+    for &(template, target) in marks {
+        let e = Event { template, zone: if template < WIDE { zone } else { 0 }, target, start: 0 };
+        // One that is everywhere comes last.
+        if !fits(e) || !room(e, &before) || crowd(0, &before) != 0 { return false; }
+        before = add(before, e);
+    }
+    true
+}
+
+#[total]
+fn concerns(m: Mark, kind: u32, id: u32) -> bool
+    ensures exact { result ≡ specs.concerns m kind id }
+{
+    let aim = numbers(m.0).3;
+    aim == 0 || (aim == kind && m.1 == id)
+}
+
+/// Whether a page names the event next to this enemy family or resource.
+#[total]
+pub fn shown(m: Mark, kind: u32, id: u32) -> bool
+    ensures exact { result ≡ specs.shown m kind id }
+{
+    let about = if numbers(m.0).0 < 7 { ENEMY } else { RESOURCE };
+    concerns(m, kind, id) && kind == about
+}
+
+#[total]
+fn fp(n: u32) -> F
+    ensures exact { result ≡ E.fp n }
+{
+    FloatCast::cast(n)
+}
+
+// What one event does to one of the channels of the events kernel.
+#[total]
+fn factor(channel: u32, m: Mark, kind: u32, id: u32) -> F
+    requires known { channel ≤ 4 }
+    ensures exact { result ≡ specs.factor channel m kind id }
+{
+    let (effect, percent, _, _, _) = numbers(m.0);
+    let code = if concerns(m, kind, id) { effect * 1001 + percent } else { 0 };
+    events::fold(channel, &[code])
+}
+
+#[total]
+fn product(channel: u32, marks: &[Mark], kind: u32, id: u32) -> F
+    requires known { channel ≤ 4 }
+    ensures exact { result ≡ specs.product channel (E.fp 1) marks.now kind id }
+{
+    let mut state = fp(1);
+    for &m in marks { state = state * factor(channel, m, kind, id); }
+    state
+}
+
+#[total]
+fn kin(marks: &[Mark], family: u32) -> F
+    ensures exact { result ≡ specs.kin (E.fp 1) marks.now family }
+{
+    let mut state = fp(1);
+    for &m in marks {
+        if numbers(m.0).3 == 1 { state = state * factor(2, m, ENEMY, family); }
+    }
+    state
+}
+
+/// The factors for the health and the damage of an enemy.
+#[total]
+pub fn strength(marks: &[Mark], family: u32) -> (F, F)
+    ensures health { result.0 ≡ specs.product 1 (E.fp 1) marks.now 1 family }
+    ensures damage { result.1 ≡ specs.product 0 (E.fp 1) marks.now 1 family }
+{
+    (product(1, marks, ENEMY, family), product(0, marks, ENEMY, family))
+}
+
+/// The enemy that these events make of an ordinary one. Its prefix and role
+/// come afterwards, except in a room.
+#[total]
+pub fn changed(m: roster::Mob, marks: &[Mark]) -> roster::Mob
+    ensures health { result.hp ≡ specs.changed marks.now m.family 1 m.hp }
+    ensures low { result.low ≡ specs.changed marks.now m.family 0 m.low }
+    ensures high { result.high ≡ specs.changed marks.now m.family 0 m.high }
+{
+    let (health, damage) = strength(marks, m.family);
+    let e = events::mob(m.hp, m.low, m.high, health, damage);
+    roster::Mob { hp: e.hp, low: e.low, high: e.high, ..m }
+}
+
+/// The factors for the number of enemies, first for this family alone and
+/// then for all. The original multiplies them in a different order for an
+/// ambush and for an encounter site.
+#[total]
+pub fn swarm(marks: &[Mark], family: u32) -> (F, F)
+    ensures own { result.0 ≡ specs.kin (E.fp 1) marks.now family }
+    ensures general { result.1 ≡ specs.product 2 (E.fp 1) marks.now 0 0 }
+{
+    (kin(marks, family), product(2, marks, 0, 0))
+}
+
+/// The factor for the yield of a resource.
+#[total]
+pub fn harvest(marks: &[Mark], item: u32) -> F
+    ensures exact { result ≡ specs.product 4 (E.fp 1) marks.now 2 item }
+{
+    product(4, marks, RESOURCE, item)
+}
+
+#[total]
+fn mean(general: F, rows: &[(u32, F)]) -> F
+    ensures exact { result ≡ specs.rate general rows.now }
+{
+    let mut scaled = fp(0);
+    let mut plain = fp(0);
+    for &(weight, own) in rows {
+        scaled = scaled + fp(weight) * own * general;
+        plain = plain + fp(weight);
+    }
+    scaled / plain
+}
+
+/// How much more often a journey in this zone meets an ambush or a site.
+#[total]
+pub fn rate(marks: &[Mark], zone: u32) -> F {
+    let (start, end) = roster::site_range(zone);
+    if start == end { return fp(1); }
+    let mut rows = [(0, fp(1)); 27];
+    let mut count = 0usize;
+    for id in start..end {
+        if let Some(row) = roster::site(id) {
+            if count < 27 {
+                rows[count] = (row.weight, kin(marks, row.family));
+                count += 1;
+            }
+        }
+    }
+    let (used, _) = rows.split_at(count);
+    mean(product(2, marks, 0, 0), used)
+}

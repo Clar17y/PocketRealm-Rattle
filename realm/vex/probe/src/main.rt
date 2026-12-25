@@ -1,0 +1,98 @@
+//! One independent decimal TSV request and response per line.
+#![dialect(Rust)]
+
+use artisan::Stack;
+use attributes::Stats;
+use standings::Score;
+use std::io::{self, BufWriter, Write};
+
+fn moves(boss: u32, rounds: &[u32]) -> Result<String, &'static str> {
+    let mut text = String::new();
+    for &round in rounds {
+        let a = vex::action(boss, round).ok_or("NOT_FOUND")?;
+        text += &format!("\t{}\t{}\t{}\t{}", round, a.name, a.area as u32, a.telegraphed as u32);
+    }
+    Ok(text)
+}
+
+// A hidden value is a dash.
+fn page(boss: u32, wins: u32) -> Result<String, &'static str> {
+    let id = match boss { 0 => 14, 1 => 26, _ => return Err("NOT_FOUND") };
+    let mob = roster::mob(id).ok_or("NOT_FOUND")?;
+    let p = vex::page(wins);
+    let show = |open: bool, value: u32| if open { value.to_string() } else { "-".to_string() };
+    let rounds: Vec<u32> = if p.rotation { (1..=vex::ROUNDS).collect() } else { Vec::new() };
+    Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}", mob.name, wins, show(p.health, mob.boss_hp),
+        show(p.stats, mob.accuracy), show(p.stats, mob.defence), p.progress, p.before_stats,
+        p.before_rotation, moves(boss, &rounds)?))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let (op, text) = line.split_once('\t').ok_or("INVALID_FORM")?;
+    let fields: Vec<u32> = text.split('\t')
+        .map(|f| f.parse().map_err(|_| "INVALID_FORM"))
+        .collect::<Result<_, _>>()?;
+    match (op, fields.as_slice()) {
+        ("OFFER", &[i]) => {
+            let o = vex::offer(i).ok_or("INVALID_EXCHANGE")?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", o.key, o.name, o.category, o.description,
+                o.summary, o.details.join("|"), vex::gold(i), vex::trophies(i), vex::trophy(i)))
+        }
+        ("FITS", &[offer, kind]) => Ok(format!("OK\t{}", vex::fits(offer, kind) as u32)),
+        ("LIST", &[offer, purse, held, suitable, fresh]) =>
+            Ok(format!("OK\t{}", vex::blocked(offer, purse, held, suitable, fresh))),
+        // The chosen piece is given by its template and its marks.
+        ("BUY", &[offer, free, choice, kind, tempered, stone, purse, carried, stored, older]) => {
+            let applied = vex::taken(offer, tempered == 1, stone);
+            let (left, s) = vex::buy(offer, free, choice, vex::fits(offer, kind), applied, purse,
+                Stack { carried, stored, older })?;
+            Ok(format!("OK\t{}\t{}\t{}\t{}", left, s.carried, s.stored, s.older))
+        }
+        ("TEMPER", &[kind, maximum]) =>
+            Ok(format!("OK\t{}", vex::temper(kind, maximum).ok_or("INVALID_TARGET")?)),
+        ("STONE", &[kind]) => {
+            let s = vex::stone(kind);
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}",
+                s.attack, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health))
+        }
+        ("FORGE", &[reroll, stone]) => Ok(format!("OK\t{}", vex::reworked(reroll == 1, stone))),
+        ("WEAR", &[vitality, kit, ref codes @ ..]) => {
+            let worn: [u32;12] = codes.try_into().map_err(|_| "INVALID_FORM")?;
+            let (s, hand) = outfit::working(kit, &worn)?;
+            let hero = Stats { vitality, strength:0, dexterity:0, intelligence:0, luck:0, evasion:0 };
+            Ok(format!("OK\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                s.attack, s.ranged_power, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health,
+                s.dodge, s.luck, s.inventory_slots, s.crit_chance.to_bits(), s.crit_damage.to_bits(), hand,
+                outfit::rewarded_maximum(&hero, kit, &worn)))
+        }
+        ("PAGE", &[boss, wins]) => page(boss, wins),
+        ("MOVES", &[boss, survived]) => {
+            let seen: Vec<u32> = (1..=vex::ROUNDS).filter(|&r| vex::shown(r, survived)).collect();
+            Ok(format!("OK\t{}\t{}{}", vex::ROUNDS, survived, moves(boss, &seen)?))
+        }
+        ("RANK", &[actor, around, players, ref rest @ ..]) => {
+            if rest.len() != 3 * players as usize { return Err("INVALID_FORM"); }
+            let scores: Vec<_> = rest.chunks_exact(3).map(|r| Score {
+                id: r[0], score: r[1] as u64, friend: false, blocked: false, recorded: r[2] == 1,
+            }).collect();
+            let board = standings::rank(players, actor, false, around == 1, &scores)?;
+            let (place, value) = board.mine.map_or((0, 0), |m| (m.rank, m.score));
+            let mut text = format!("OK\t{}\t{}\t{}", board.count, place, value);
+            for r in &board.rows { text += &format!("\t{}\t{}\t{}", r.rank, r.id, r.score); }
+            Ok(text)
+        }
+        _ => Err("INVALID_FORM"),
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

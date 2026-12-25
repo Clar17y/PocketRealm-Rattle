@@ -8,6 +8,8 @@ ghost { use Rattle.damage.specs as D };
 mod tests;
 #[cfg(test)]
 mod award_tests;
+#[cfg(test)]
+mod vex_tests;
 
 /// Additional historical inputs. Melee and active gear remain in the
 /// earlier fields. Nonzero broken identifies an inactive main hand.
@@ -44,12 +46,13 @@ pub fn levels(melee: u32, form: Form) -> Levels {
     Levels { character:100, melee, ranged:form.ranged, magic:form.magic }
 }
 
-// Earlier histories cannot contain a family award, working or broken.
+// Earlier histories cannot contain a family award, working or broken, or
+// anything from Vex.
 #[total]
 fn legacy(worn: &[u32;12], main: u32) -> Result<(), &'static str> {
     if main == 148 { return Err("INVALID_SLOT"); }
     for &code in worn {
-        if matches!(code, 144..=162) { return Err("INVALID_SLOT"); }
+        if outfit::later(code) { return Err("INVALID_SLOT"); }
     }
     Ok(())
 }
@@ -60,7 +63,8 @@ pub fn hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str>
     award_hand(mask, worn, form)
 }
 
-/// The caller checks award provenance for both working and broken gear.
+/// The caller checks where awards and goods from Vex came from, for both
+/// working and broken gear.
 #[total]
 pub fn award_hand(mask: u32, worn: &[u32;12], form: Form) -> Result<u32, &'static str> {
     resolve(outfit::working(mask, worn)?.1, form.broken)
@@ -167,7 +171,7 @@ fn prepare_with(
     }
     // The Crystal Core Charm adds five to the previous maximum of 249.
     let armour_limit = if worn[10] == 154 { 254 } else { 249 };
-    if g.health > 128 || g.armour > armour_limit || g.attack > 200 || g.accuracy > 200
+    if g.health > outfit::MAX_HEALTH || g.armour > armour_limit || g.attack > 200 || g.accuracy > 200
         || g.magic_defence > 200 || g.dodge > 200 || g.magic_power > 200
         || g.ranged_power > 200 || g.luck > 200 || g.inventory_slots > 200 {
         return Err("invalid equipment");

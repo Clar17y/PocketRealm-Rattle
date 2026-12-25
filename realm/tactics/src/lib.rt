@@ -765,8 +765,20 @@ pub fn hunt(
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
     enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
 ) -> Result<Battle, &'static str> {
+    let m = roster::mob(mob).ok_or("invalid encounter")?;
     let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
-        mob, prefix, 0, enemy, seed, slots, book, stock)?;
+        m, prefix, 0, enemy, frontier::usual(mob), seed, slots, book, stock)?;
+    Ok(battle)
+}
+
+/// As [`hunt`], against an enemy that zone events have changed.
+pub fn hunt_changed(
+    s: &attributes::Stats, hp: u32, stamina: u32, mana: u32, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
+    enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+) -> Result<Battle, &'static str> {
+    let (battle, _, _) = simulate(s, hp, fp(stamina), fp(mana), melee, mask, worn, form,
+        m, prefix, 0, enemy, frontier::TOUGHEST, seed, slots, book, stock)?;
     Ok(battle)
 }
 
@@ -777,24 +789,32 @@ pub fn ambush(
     mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
     elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
 ) -> Result<(Battle, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
+    let m = roster::mob(mob).ok_or("invalid encounter")?;
+    ambush_changed(s, hp, stamina, mana, melee, mask, worn, form, m, prefix, elite, seed, slots, book, stock)
+}
+
+/// As [`ambush`], against an enemy that zone events have changed.
+pub fn ambush_changed(
+    s: &attributes::Stats, hp: u32, stamina: MaybeNan<f64>, mana: MaybeNan<f64>, melee: u32,
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
+    elite: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+) -> Result<(Battle, MaybeNan<f64>, MaybeNan<f64>), &'static str> {
     simulate(s, hp, stamina, mana, melee, mask, worn, form,
-        mob, prefix, elite, 0, seed, slots, book, stock)
+        m, prefix, elite, 0, 0, seed, slots, book, stock)
 }
 
 fn simulate(
     s: &attributes::Stats, hp: u32, stamina: F, mana: F, melee: u32,
-    mask: u32, worn: &[u32; 12], form: styles::Form, mob: u32, prefix: u32,
-    elite: u32, enemy: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
+    mask: u32, worn: &[u32; 12], form: styles::Form, m: roster::Mob, prefix: u32,
+    elite: u32, enemy: u32, toughest: u32, seed: u32, slots: &[Slot], book: &talents::Book, stock: &[u32; 14],
 ) -> Result<(Battle, F, F), &'static str> {
     if prefix > 10 || elite > 1 { return Err("invalid encounter"); }
-    let m = roster::mob(mob).ok_or("invalid encounter")?;
     let hero = styles::rewarded(s, hp, melee, mask, worn, form, false)?;
     let gear = outfit::awarded(mask, worn)?;
     if melee > 100 || form.ranged > 100 || form.magic > 100 { return Err("invalid combat stats"); }
     let energy = resources::read_pool(1, melee, form.ranged, 1, 0, 0, 0, 0);
     let magic = resources::read_pool(2, form.magic, 0, 0, 0, 0, 0, 0);
-    let limit = if mob <= 10 { 160 } else { 448 };
-    if enemy > limit || valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
+    if enemy > toughest || valid_pool(mana, magic.maximum) == 0 { return Err("invalid combat stats"); }
     if valid_pool(stamina, energy.maximum) == 0 { return Err("invalid stamina"); }
     for slot in slots {
         if !rotations::valid(slot) { return Err("INVALID_SLOT"); }
@@ -815,7 +835,7 @@ fn simulate(
         hp: hero.cap, enemy: f.hp, stamina: energy.maximum, mana: magic.maximum,
         energy_regen: energy.combat, magic_regen: magic.combat,
     };
-    let rotation = pattern(mob, prefix);
+    let rotation = pattern(m.id, prefix);
     let a = next(seed);
     let b = next(a);
     let first = flag(roll(1, 20, a).saturating_add(hero.speed) >= roll(1, 20, b));
