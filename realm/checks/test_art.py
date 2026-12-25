@@ -61,7 +61,8 @@ class ArtTests(unittest.TestCase):
         keys = re.findall(r'=> \("[^"]+", "[^"]+", "([a-z0-9_]+)", [0-9]+, [0-9]+, "', data)
         self.assertEqual(len(keys), 141)
         self.assertFalse(set(keys) - assets.ALL_IMAGES.keys())
-        self.assertEqual(len(assets.ALL_IMAGES), 491)
+        # Pictures of later screens do not count here. Each screen tests its own.
+        self.assertEqual(len(assets._with_materials(assets.GEAR_IMAGES, data)), 458)
         self.assertEqual(assets.ALL_IMAGES["greater_mana_potion"], assets.IMAGES["greater_mana_potion"])
         for key in ("../bad", "town", "oak/log", "broken.png"):
             with self.subTest(key=key), self.assertRaises(ValueError):
@@ -87,6 +88,9 @@ class ArtTests(unittest.TestCase):
                 assets._with_expeditions(before, data.replace(old, new))
         with self.assertRaises(ValueError):
             assets._with_expeditions({**before, "webweaver": "items/item_webweaver"}, data)
+    def test_arena_picture(self):
+        self.assertEqual(assets.ALL_IMAGES["arena"], "screens/screen_arena")
+        self.assertEqual(ART.count('if matches!(key, "arena") { return true; }'), 1)
 
     def test_aliases_and_family_fallbacks(self):
         images = assets.IMAGES

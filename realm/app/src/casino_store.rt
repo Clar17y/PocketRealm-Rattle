@@ -1,9 +1,9 @@
 //! The table that a private group shares. Its file holds the round and the
 //! last two hundred numbers. Bets and gold stay in each player's own file, so
 //! a round is paid without it.
-use crate::characters;
 use crate::circle::Circle;
 use crate::reader::Reader;
+use crate::shared_files::SharedFiles;
 use crate::state::{BAD_SAVE, Game, Outcome};
 use casino::Bet;
 use localsave::{Shared, Store};
@@ -63,42 +63,32 @@ impl Table {
     }
 }
 
-/// The table in memory and on disk.
+/// The table in memory.
 pub struct Ledger {
     pub table: Table,
-    // None until the first bet.
-    raw: Option<Vec<u8>>,
     // The latest time at which this process has looked at the round.
     pub seen: u64,
 }
 
 impl Ledger {
     /// Every character's copy of its last round must be one of this table.
-    pub fn open(store: &Store, group: &Circle, games: &[Game], now: u64) -> Outcome<Self> {
-        let raw = store.read_shared(Shared::Casino)?;
-        let table = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, games: &[Game], now: u64) -> Outcome<Self> {
+        // There is no file until the first bet.
+        let table = match shared.get(Shared::Casino) {
             Some(bytes) => Table::decode(group, bytes, now)?,
             None => Table::new(),
         };
         if games.iter().any(|g| !g.casino.fits(&table)) { return Err("SAVE_CONFLICT"); }
-        Ok(Self { table, raw, seen:now })
-    }
-
-    /// Whether nothing else has replaced the table.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Casino).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        Ok(Self { table, seen:now })
     }
 
     /// Save the round before the bet that opens it. If the bet never follows,
     /// the round stays without bets and costs nobody anything.
-    pub fn publish(&mut self, store: &Store, group: &Circle, others: &[(Shared, Option<&[u8]>)],
-        member: (&str, &[u8]), next: Table) -> Outcome<()> {
+    pub fn publish(&mut self, store: &Store, group: &Circle, shared: &mut SharedFiles,
+        member: (u32, &[u8]), next: Table) -> Outcome<()> {
         let bytes = next.encode(group);
         if Table::decode(group, &bytes, next.started)? != next { return Err("INVALID_STATE"); }
-        characters::published(store.commit_shared(Shared::Casino, self.raw.as_deref(), &bytes,
-            &group.encode(false), others, &[member]))?;
-        self.raw = Some(bytes);
+        shared.publish(store, group, Shared::Casino, bytes, &[member])?;
         self.seen = next.started;
         self.table = next;
         Ok(())
@@ -151,6 +141,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared_files::tests::seen;
     use std::fs;
     use std::os::unix::fs::DirBuilderExt;
 
@@ -228,16 +219,16 @@ mod tests {
         let raw = Game::create(NOW, "Hazel").unwrap().encode();
         assert!(store.commit(None, &group.encode(false)).unwrap());
         assert!(store.commit_character("P01", None, &raw).unwrap());
-        let mut a = Ledger::open(&store, &group, &[], NOW).unwrap();
-        let mut b = Ledger::open(&store, &group, &[], NOW).unwrap();
-        let none = [(Shared::Mail, None), (Shared::Encounters, None)];
+        let (mut one, mut two) = (seen(&store), seen(&store));
+        let mut a = Ledger::open(&one, &group, &[], NOW).unwrap();
+        let mut b = Ledger::open(&two, &group, &[], NOW).unwrap();
         let first = Table::new().next(7, NOW).unwrap();
-        assert_eq!(a.publish(&store, &group, &none, ("P01", b"else"), first.clone()), Err("SAVE_CONFLICT"));
-        assert_eq!(a.publish(&store, &group, &[(Shared::Mail, Some(b"letter"))], ("P01", &raw), first.clone()), Err("SAVE_CONFLICT"));
-        a.publish(&store, &group, &none, ("P01", &raw), first.clone()).unwrap();
-        assert_eq!(b.publish(&store, &group, &none, ("P01", &raw), first.clone()), Err("SAVE_CONFLICT"));
-        assert_eq!((a.intact(&store), b.intact(&store)), (Ok(()), Err("SAVE_CONFLICT")));
-        assert_eq!(Ledger::open(&store, &group, &[], NOW).unwrap().table, first);
+        assert_eq!(a.publish(&store, &group, &mut one, (1, b"else"), first.clone()), Err("SAVE_CONFLICT"));
+        assert_eq!(a.table, Table::new());
+        a.publish(&store, &group, &mut one, (1, &raw), first.clone()).unwrap();
+        assert_eq!(b.publish(&store, &group, &mut two, (1, &raw), first.clone()), Err("SAVE_CONFLICT"));
+        assert_eq!((&a.table, &b.table), (&first, &Table::new()));
+        assert_eq!(Ledger::open(&seen(&store), &group, &[], NOW).unwrap().table, first);
         drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }

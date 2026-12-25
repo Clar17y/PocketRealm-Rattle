@@ -24,7 +24,9 @@ Use a trusted directory on a local Linux filesystem. The program holds an exclus
 
 ### Play with friends
 
-For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person turns an individual invitation into [an account with a password](accounts/README.md) and uses a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts. Accepted friends can [write to each other](mail/README.md) for 25 gold a letter. The [recovery checks](mail/results/REPORT.md) reopen saves prepared to look as if the game stopped between the payment and the delivery. Everyone in the group can [compare ranks](standings/README.md) and [fight the same world boss](encounters/README.md). Its rounds start on time even if nobody is online, as long as the game is running.
+For [separate player sessions and shared friendships](friends/README.md), start **a different private game** from the same build. Use a fresh directory such as `./play --party "$HOME/.local/share/pocketrealm-friends" 0 Alder Briar`. Keep the operator terminal private. Each person turns an individual invitation into [an account with a password](accounts/README.md) and uses a separate browser profile. The [isolation and restart checks](friends/results/REPORT.md) describe the limits of local accounts. Accepted friends can [write to each other](mail/README.md) for 25 gold a letter. The [recovery checks](mail/results/REPORT.md) reopen saves prepared to look as if the game stopped between the payment and the delivery. Everyone in the group can [compare ranks](standings/README.md) and [fight the same world boss](encounters/README.md). Its rounds start on time even if nobody is online, as long as the game is running. From level 10, members can [attack each other in the Arena](pvp/README.md), also those who are away. In the original [a won attack ends in an error](pvp/results/REPORT.md).
+
+Take the trophies of a boss to [Vex](vex/README.md). He makes a shield from them, tempers a piece of equipment or sets a stone in it, and [a reroll at the Forge wipes that stone for good](vex/results/REPORT.md). In a town the whole group can bet at [one roulette table](casino/README.md), where [no page gives the number away](casino/results/REPORT.md) before the wheel stops.
 
 ## First visit
 
@@ -46,7 +48,7 @@ Open **Sites** in any wilderness to fight one room at a time. Each living oppone
 
 Open **Skills → Talents** to [spend your first five talent points](talents/README.md) and see the requirements for later choices. [The service comparison](talents/results/REPORT.md) covers all 68 talents and the 50,000-turn reset.
 
-Open **Hunt → Preview templates** to [build and rearrange a rotation](rotations/README.md). Check [how conditions, locked choices and exhaustion interact](rotations/results/REPORT.md). The preview is free. [Fight a direct hunt](tactics/README.md) to use that rotation and see [which skills earn XP](tactics/results/REPORT.md). Your rotation also runs in [exploration and travel ambushes](ambushes/README.md). See [why a fractional point can change the next fight](ambushes/results/REPORT.md). Site rooms still use automatic combat.
+Open **Hunt → Preview templates** to [build and rearrange a rotation](rotations/README.md). Check [how conditions, locked choices and exhaustion interact](rotations/results/REPORT.md). The preview is free. [Fight a direct hunt](tactics/README.md) to use that rotation and see [which skills earn XP](tactics/results/REPORT.md). Your rotation also runs in [exploration and travel ambushes](ambushes/README.md). See [why a fractional point can change the next fight](ambushes/results/REPORT.md). [Fight site rooms](siteplay/README.md) with it at once or one round at a time.
 
 Choose **Skills → Character** to [spend earned points](attributes/README.md). See how the [same fight changes with Strength and Evasion](attributes/results/REPORT.md) and why your older logs stay the same.
 
@@ -62,7 +64,9 @@ Enable [achievement tracking](badges/README.md) from character creation or start
 
 [Open the quest board](quests/README.md) before you begin an adventure. It offers three daily objectives and one weekly. Claim completed rewards before their [UTC deadlines](quests/results/REPORT.md). [Spend tokens](tokens/README.md) on a talent reset or Forge scrolls. Check [when each charge is used](tokens/results/REPORT.md).
 
-[World events](worldevents/README.md) change enemies, encounters or gathering in one zone or everywhere for a few hours, also while the game is closed. Look at them before you spend turns. [Drop events do nothing](worldevents/results/REPORT.md), as in the original.
+[World events](worldevents/README.md) change enemies, encounters or gathering in one zone or everywhere for a few hours, also while the game is closed. A private group shares them. Look at them before you spend turns. [Drop events do nothing](worldevents/results/REPORT.md), as in the original.
+
+The **Casino** in either town also has a table for a character who plays alone. It takes turns for gold and never gives them back. Under **Settings → Game** you choose [when the game asks first](accounts/README.md#settings), for example before it discards an item, and how much health a quick rest restores.
 
 The [renderer](app/src/page.rt), [HTTP reader](http/src/lib.rt), [turn and pool code](rest/src/lib.rt), [training simulator](training/src/lib.rt), [revision rule](gate/src/lib.rt) and [storage](save/src/lib.rt) all compile with Rattle. The game serves HTML and CSS with images from the original MIT-licensed PocketRealm checkout. The bundle contains those license terms and the Rattle notices. Five local read endpoints return turn, HP, character, resource and training cooldown data. Writes use local revision-bearing forms. The pinned production routes, accounts, services and database remain unchanged.
 

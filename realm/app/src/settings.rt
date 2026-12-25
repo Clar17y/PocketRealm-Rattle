@@ -71,7 +71,8 @@ impl Settings {
     }
 }
 
-/// Whether this gear is rare enough to ask first. Other goods always ask.
+/// Whether this gear is rare enough to ask first. Goods without a rarity
+/// always ask, but only when they are discarded.
 pub fn asks(g: &Game, rarity: Option<u32>) -> bool {
     rarity.is_none_or(|rarity| accounts::asks(g.settings.get(CONFIRM_RARITY), rarity))
 }

@@ -1,20 +1,20 @@
 //! The party's guild expeditions. A sign-up, a round or an end can change
 //! several characters. Until all their files are written, the shared record
 //! keeps the decision with every file it read, so a restart can only finish it.
-use crate::bosses::Change;
+use crate::bosses::{Change, Files};
 use crate::circle::{Circle, member_key};
-use crate::guild::{Around, Guilds};
 use crate::guild_log::{self, Present, Tie};
 use crate::raid_hall;
 use crate::raid_log::Effect;
 use crate::raid_store::{Bonus, Bout, Command, Decision, END, Kit, Mate, Run, State, Try};
 use crate::reader::Form;
+use crate::shared_files::{SharedFiles, everyone};
 use crate::state::{Action, BAD_SAVE, Game, Outcome};
 use crate::{cargo, characters, direct, discipline, gear, rack, raid_page};
 use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 use guildhall::{Act, Hall};
-use localsave::{Shared, Store};
+use localsave::Shared;
 use raidfight::{Member, NOBODY, OUTCOME};
 use raids::{COMPLETED, FAILED, RECRUITING, RUNNING, Step};
 use rooms::Frame;
@@ -25,28 +25,6 @@ const MINUTE: u64 = 60_000;
 const WINDOW: u64 = 600_000;
 /// The clock starts an expedition with this many. An officer needs only one.
 pub const LEAST: u32 = 5;
-
-/// Every file of the party as last read or written. A change builds on exactly
-/// these bytes, or the game stops.
-pub struct Files<'a> {
-    pub store: &'a Store,
-    pub group: &'a Circle,
-    /// The other shared files. None has an open decision.
-    pub mail: Option<Vec<u8>>,
-    pub bosses: Option<&'a [u8]>,
-    pub events: Option<&'a [u8]>,
-    pub members: &'a mut Vec<Vec<u8>>,
-    pub guilds: &'a mut Guilds,
-}
-
-impl Files<'_> {
-    // Write the guild file, so that every campaign has room for more acts.
-    fn make_room(&mut self, raids: Option<&[u8]>, now: u64) -> Outcome<()> {
-        let around = Around { store:self.store, group:self.group, mail:self.mail.as_deref(), encounters:self.bosses,
-            events:self.events, raids, members:self.members.as_slice() };
-        self.guilds.make_room(&around, now)
-    }
-}
 
 /// Everything a decision does, before any of it is written.
 pub struct Settled {
@@ -355,11 +333,9 @@ pub enum Job {
     Forget(u32),
 }
 
-/// The shared record in memory and on disk.
+/// The shared record in memory.
 pub struct Ledger {
     pub state: State,
-    // None until the first launch.
-    raw: Option<Vec<u8>>,
     // Expeditions whose step does not fit into somebody's file, and until when
     // they wait. Nobody else has to.
     held: Vec<(u32, u64)>,
@@ -372,17 +348,21 @@ fn admitted(group: &Circle, state: &State, d: Option<&Decision>) -> Outcome<Vec<
     Ok(bytes)
 }
 
+fn publish(files: &mut Files, bytes: Vec<u8>) -> Outcome<()> {
+    files.shared.publish(files.store, files.group, Shared::Expeditions, bytes, &everyone(files.members))
+}
+
 /// The place in an expedition that a form was made for: attempt, room and round.
 pub fn position(run: &Run) -> u32 { run.step.wipes << 29 | run.step.room << 26 | run.round }
 
 impl Ledger {
-    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
-        let raw = store.read_shared(Shared::Expeditions)?;
-        let (state, decision) = match &raw {
+    pub fn open(shared: &SharedFiles, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
+        // There is no file until the first launch.
+        let (state, decision) = match shared.get(Shared::Expeditions) {
             Some(bytes) => State::decode(group, bytes, now)?,
             None => (State::new(group), None),
         };
-        Ok((Self { state, raw, held:Vec::new() }, decision))
+        Ok((Self { state, held:Vec::new() }, decision))
     }
 
     /// Check every character against the record, then finish what was
@@ -410,15 +390,6 @@ impl Ledger {
         self.finish(files, s, last)
     }
 
-    /// The record that another shared decision may rely on.
-    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
-
-    /// Whether nothing else has replaced the record.
-    pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Expeditions).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
-    }
-
     fn prepare(&self, files: &mut Files, what: Command, at: u64) -> Outcome<(Decision, Settled)> {
         if at < self.state.updated { return Err("CLOCK_RANGE"); }
         let carrier = carrier(&self.state, &files.guilds.present.hall, what);
@@ -427,7 +398,7 @@ impl Ledger {
         let d = Decision { at, what, carrier, before };
         let s = match settle(&self.state, files.group, &files.guilds.present, &d) {
             Err(guild_log::FULL) => {
-                files.make_room(self.stable(), at)?;
+                files.guilds.make_room(files.store, files.group, files.shared, files.members, at)?;
                 settle(&self.state, files.group, &files.guilds.present, &d)?
             }
             result => result?,
@@ -441,7 +412,7 @@ impl Ledger {
         let last = admitted(files.group, &s.next, None)?;
         if !s.changes.is_empty() {
             let first = admitted(files.group, &self.state, Some(d))?;
-            self.publish(files, first)?;
+            publish(files, first)?;
         }
         self.finish(files, s, last)
     }
@@ -454,18 +425,9 @@ impl Ledger {
             characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
             files.members[i] = c.bytes.clone();
         }
-        self.publish(files, last)?;
+        publish(files, last)?;
         self.state = s.next;
         Ok(s.changes)
-    }
-
-    fn publish(&mut self, files: &Files, bytes: Vec<u8>) -> Outcome<()> {
-        characters::published(files.store.commit_party(Shared::Expeditions, self.raw.as_deref(), &bytes, &files.group.encode(false),
-            &[(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, files.bosses), (Shared::Events, files.events),
-                (Shared::Guilds, files.guilds.raw())],
-            files.members.as_slice()))?;
-        self.raw = Some(bytes);
-        Ok(())
     }
 
     // A change of the record alone.
@@ -605,7 +567,7 @@ impl Ledger {
 
     fn replace(&mut self, files: &mut Files, next: State) -> Outcome<()> {
         let last = admitted(files.group, &next, None)?;
-        self.publish(files, last)?;
+        publish(files, last)?;
         self.state = next;
         Ok(())
     }
@@ -670,8 +632,10 @@ pub mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
     use crate::bosses::tests::Camp;
+    use crate::guild::Guilds;
     use crate::guild_log::{DAMAGE, DEFENCE};
     use crate::playbook::Edit;
+    use crate::shared_files::tests::seen;
     use crate::{guild_store, world};
     use guildhall::ledger::{Place, Stored};
     use guildhall::{Guild, PASSED, UPGRADE};
@@ -711,24 +675,20 @@ pub mod tests {
         (act(&g, Action::Template(Edit::Add(1, rotations::plain(6))), at), at)
     }
 
-    fn files(camp: &mut Camp) -> Files<'_> {
-        Files { store:&camp.store, group:&camp.group, mail:None, bosses:None, events:None, members:&mut camp.members,
-            guilds:&mut camp.guilds }
-    }
-
     fn start(camp: &mut Camp, now: u64) -> Outcome<Ledger> {
-        let (mut ledger, decision) = Ledger::open(&camp.store, &camp.group, now)?;
+        camp.shared = seen(&camp.store);
+        let (mut ledger, decision) = Ledger::open(&camp.shared, &camp.group, now)?;
         let games: Vec<Game> = (1..=camp.members.len() as u32).map(|actor| camp.game(actor, now)).collect();
         let before: Vec<_> = decision.iter().flat_map(|d| d.before.clone()).collect();
-        camp.guilds = Guilds::open(&camp.store, &camp.group, &games, &before, now)?;
-        ledger.resume(&mut files(camp), &games, decision)?;
+        camp.guilds = Guilds::open(&camp.shared, &camp.group, &games, &before, now)?;
+        ledger.resume(&mut camp.files(), &games, decision)?;
         Ok(ledger)
     }
 
     // Every file must hold what the game believes.
     fn check(camp: &Camp, ledger: &Ledger) {
-        assert_eq!(camp.store.read_shared(Shared::Expeditions).unwrap(), ledger.raw);
-        assert_eq!(ledger.raw.as_ref().unwrap(), &ledger.state.encode(&camp.group, None));
+        assert_eq!(camp.shared.intact(&camp.store, Shared::Expeditions), Ok(()));
+        assert_eq!(camp.shared.get(Shared::Expeditions), Some(ledger.state.encode(&camp.group, None).as_slice()));
         for (i, bytes) in camp.members.iter().enumerate() {
             assert_eq!(camp.store.read_character(&member_key(i as u32 + 1)).unwrap().as_ref(), Some(bytes));
         }
@@ -755,7 +715,9 @@ pub mod tests {
             assert!(camp.guilds.present.hall == s.guilds.hall && camp.guilds.present.last == s.guilds.last);
             check(&camp, &ledger);
             // A second start finds nothing to finish.
-            assert!(start(&mut camp, d.at + 1).unwrap().raw == ledger.raw);
+            let last = camp.shared.get(Shared::Expeditions).map(|bytes| bytes.to_vec());
+            start(&mut camp, d.at + 1).unwrap();
+            assert!(camp.shared.get(Shared::Expeditions) == last.as_deref());
             camp.close();
         }
         // An ordinary action after the interruption is not part of the
@@ -800,11 +762,13 @@ pub mod tests {
             let members: Vec<Vec<u8>> = games.iter().map(|g| g.encode()).collect();
             let mut camp = Camp::with(label, &group, &members, Some(&guilds(&group, at)));
             let ledger = start(&mut camp, at).unwrap();
-            assert!(ledger.raw.is_none());
+            assert!(camp.shared.get(Shared::Expeditions).is_none());
             Self { label:label.to_string(), camp, ledger, at, stopped:None }
         }
 
         fn run(&self, id: u32) -> &Run { self.ledger.state.run(id).unwrap() }
+
+        fn file(&self) -> Option<Vec<u8>> { self.camp.shared.get(Shared::Expeditions).map(|bytes| bytes.to_vec()) }
 
         fn hall(&self) -> Hall { self.camp.guilds.present.hall.clone() }
 
@@ -815,9 +779,8 @@ pub mod tests {
             let mut hall = self.hall();
             change(&mut hall);
             let d = self.camp.guilds.prepare(&self.camp.group, hall, self.at).unwrap();
-            let around = Around { store:&self.camp.store, group:&self.camp.group, mail:None, encounters:None, events:None,
-                raids:self.ledger.stable(), members:&self.camp.members };
-            self.camp.guilds.commit(&around, d).unwrap();
+            let camp = &mut self.camp;
+            camp.guilds.commit(&camp.store, &camp.group, &mut camp.shared, &camp.members, d).unwrap();
         }
 
         fn decree(&mut self, actor: u32, act: Act) {
@@ -832,15 +795,15 @@ pub mod tests {
         // The first of each kind can meet every interruption.
         fn take(&mut self, what: Command) -> Vec<(u32, u32, u32)> {
             let seen = self.guild().log.len();
-            let (d, s) = self.ledger.prepare(&mut files(&mut self.camp), what, self.at).unwrap();
+            let (d, s) = self.ledger.prepare(&mut self.camp.files(), what, self.at).unwrap();
             let verb = format!("{:?}", what).split('(').next().unwrap().to_string();
             let kind = (verb, s.next.runs.last().unwrap().step.status, s.changes.len());
             let fresh = self.stopped.as_ref().is_some_and(|all| !all.contains(&kind));
             if fresh && !s.changes.is_empty() {
                 self.stopped.as_mut().unwrap().push(kind);
-                interrupt(&self.label, &self.ledger.state, &self.camp.group, &self.camp.members, self.camp.guilds.raw(), &d, &s);
+                interrupt(&self.label, &self.ledger.state, &self.camp.group, &self.camp.members, self.camp.hall().as_deref(), &d, &s);
             }
-            self.ledger.commit(&mut files(&mut self.camp), &d, s).unwrap();
+            self.ledger.commit(&mut self.camp.files(), &d, s).unwrap();
             check(&self.camp, &self.ledger);
             self.guild().log[seen..].iter().map(|l| (l.kind, l.facts[0], l.facts[1])).collect()
         }
@@ -904,7 +867,7 @@ pub mod tests {
         fn send(&mut self, actor: u32, verb: &str, body: &str) -> Outcome<String> {
             let g = self.camp.game(actor, self.at);
             let path = format!("/play/expedition-{}", verb);
-            let (html, _) = self.ledger.submit(&mut files(&mut self.camp), actor, &g, &path, body, self.at)?;
+            let (html, _) = self.ledger.submit(&mut self.camp.files(), actor, &g, &path, body, self.at)?;
             check(&self.camp, &self.ledger);
             Ok(html)
         }
@@ -976,7 +939,7 @@ pub mod tests {
         // Joining, starting, clearing and completing were all interrupted.
         assert!(t.stopped.as_ref().unwrap().len() >= 6, "{:?}", t.stopped);
         assert_eq!(t.due(t.at + 30 * DAY), None);
-        assert!(t.ledger.prepare(&mut files(&mut t.camp), Command::Round(id), t.at).is_err());
+        assert!(t.ledger.prepare(&mut t.camp.files(), Command::Round(id), t.at).is_err());
         t.camp.close();
     }
 
@@ -1165,12 +1128,12 @@ pub mod tests {
         t.camp.put(5, g.encode());
         for _ in 0..200 {
             t.at = t.at.max(t.run(id).step.next);
-            let before = (t.ledger.raw.clone(), t.camp.members.clone());
+            let before = (t.file(), t.camp.members.clone());
             let job = t.due(t.at).unwrap();
-            let changes = t.ledger.run(&mut files(&mut t.camp), job, t.at).unwrap();
+            let changes = t.ledger.run(&mut t.camp.files(), job, t.at).unwrap();
             check(&t.camp, &t.ledger);
             if t.ledger.held.is_empty() { continue; }
-            assert!(changes.is_empty() && before == (t.ledger.raw.clone(), t.camp.members.clone()));
+            assert!(changes.is_empty() && before == (t.file(), t.camp.members.clone()));
             assert_eq!((t.due(t.at + MINUTE - 1), t.due(t.at + MINUTE)), (None, Some(job)));
             assert!(t.page(1, "/expeditions").unwrap().contains("The next step is delayed"));
             t.camp.close();
@@ -1190,7 +1153,7 @@ pub mod tests {
         assert!(!t.ledger.engaged(&t.hall(), 4));
         assert_eq!(t.submit(1, "round", "rev=0&run=1"), Err("NOT_FOUND"));
         assert_eq!(t.due(t.at), Some(Job::Forget(GUILD)));
-        assert!(t.ledger.run(&mut files(&mut t.camp), Job::Forget(GUILD), t.at).unwrap().is_empty());
+        assert!(t.ledger.run(&mut t.camp.files(), Job::Forget(GUILD), t.at).unwrap().is_empty());
         check(&t.camp, &t.ledger);
         assert!(t.ledger.state.runs.is_empty());
         assert_eq!(t.due(t.at), None);
@@ -1308,15 +1271,15 @@ pub mod tests {
         for _ in 0..12 {
             for recall in [false, true] {
                 let what = if recall { Command::Abandon(t.ledger.state.latest(GUILD)) } else { Command::Launch(1, 1) };
-                let (hall, file) = (t.hall(), t.camp.guilds.raw().unwrap().to_vec());
-                let (d, s) = t.ledger.prepare(&mut files(&mut t.camp), what, t.at).unwrap();
-                if t.camp.guilds.raw() != Some(file.as_slice()) {
+                let (hall, file) = (t.hall(), t.camp.hall());
+                let (d, s) = t.ledger.prepare(&mut t.camp.files(), what, t.at).unwrap();
+                if t.camp.hall() != file {
                     // Nobody sees that, and an interruption loses nothing.
                     written += 1;
                     assert!(t.hall() == hall);
-                    interrupt("room", &t.ledger.state, &t.camp.group, &t.camp.members, t.camp.guilds.raw(), &d, &s);
+                    interrupt("room", &t.ledger.state, &t.camp.group, &t.camp.members, t.camp.hall().as_deref(), &d, &s);
                 }
-                t.ledger.commit(&mut files(&mut t.camp), &d, s).unwrap();
+                t.ledger.commit(&mut t.camp.files(), &d, s).unwrap();
                 check(&t.camp, &t.ledger);
             }
             t.at += DAY;
@@ -1332,8 +1295,8 @@ pub mod tests {
         let mut state = t.ledger.state.clone();
         state.runs[0].guild = 2;
         let bytes = state.encode(&t.camp.group, None);
-        assert_eq!(t.camp.store.commit_party(Shared::Expeditions, t.ledger.stable(), &bytes, &t.camp.group.encode(false), &[],
-            &t.camp.members), Ok(true));
+        assert_eq!(t.camp.store.commit_party(Shared::Expeditions, t.camp.shared.get(Shared::Expeditions), &bytes,
+            &t.camp.group.encode(false), &[], &t.camp.members), Ok(true));
         assert_eq!(start(&mut t.camp, t.at).err(), Some("SAVE_CONFLICT"));
         t.camp.close();
     }
@@ -1342,9 +1305,9 @@ pub mod tests {
     fn a_folder_with_two_unfinished_decisions_is_refused() {
         for others in 0..4 {
             let mut t = Trip::new("two", 40);
-            let (d, _) = t.ledger.prepare(&mut files(&mut t.camp), Command::Launch(1, 1), t.at).unwrap();
+            let (d, _) = t.ledger.prepare(&mut t.camp.files(), Command::Launch(1, 1), t.at).unwrap();
             let bytes = t.ledger.state.encode(&t.camp.group, Some(&d));
-            t.ledger.publish(&files(&mut t.camp), bytes).unwrap();
+            publish(&mut t.camp.files(), bytes).unwrap();
             let mine = t.camp.members[0].clone();
             let boss = crate::boss_store::Decision { at:t.at, what:crate::boss_store::Command::Find(1, 100, 1),
                 before:vec![(1, mine.clone())] };
