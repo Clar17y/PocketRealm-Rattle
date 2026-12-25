@@ -26,7 +26,7 @@ const COOKIE_SECONDS: usize = 30 * 24 * 3600;
 const HINTS: &str = "pr_hints=";
 const HINT_DAYS: u32 = 400;
 
-const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const CSP_HEADER: &[u8] = b"default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {

@@ -3,7 +3,7 @@
 use crate::cargo::{self, in_town};
 use crate::page::{self, escape_html, gear_form};
 use crate::state::{Game, Outcome};
-use crate::{badge_page, characters, discipline, guide_store, production, production_page, smithy, world};
+use crate::{badge_page, characters, discipline, guide_store, news, production, production_page, smithy, world};
 use camp::View;
 use std::fmt::Write;
 
@@ -12,6 +12,9 @@ const BAR: &str = r#"<section class="guide-bar" aria-label="Guide">"#;
 const FORM: &str = "/play/tutorial";
 const HINT: &str = "/play/hint";
 const WINDOW: u64 = 43_200_000;
+/// Experience in one window after which a skill earns nothing more.
+pub const COMBAT: u32 = 7_000;
+pub const WORK: u32 = 10_000;
 
 /// What the banner of one character needs, also on pages without a campaign.
 #[derive(Clone, Copy)]
@@ -273,24 +276,34 @@ const HINTS: [(&str, &str); 14] = [
 <p><b>Payouts</b><br>A straight number returns 36 times the bet, a corner (4 numbers) 9 times, a column or dozen 3 times, and colour, odd or even twice the bet.</p>"),
 ];
 
-// The skill with the lowest experience rate below 100%, in the original's
-// order. A window that is over counts as empty.
+/// The share of its experience that a skill still earns, in whole percent. A
+/// window that is over counts as empty.
+pub fn rate(s: field::Skill, limit: u32, time: u64) -> u64 {
+    let used = if time.saturating_sub(s.reset_at) >= WINDOW { 0 } else { s.window };
+    let share = f64::from_bits(progression::compute_efficiency(used, limit).to_bits());
+    (share * 100.0).round() as u64
+}
+
+// The first skill with the lowest rate below 100%, in the original's order.
 fn slowest(g: &Game, time: u64) -> Option<(&'static str, u64)> {
-    let trade = |i: u32| (production_page::TRADES[i as usize].1, production::skill(g, i), 10_000);
+    let trade = |i: u32| (production_page::TRADES[i as usize].1, production::skill(g, i), WORK);
     let [mining, woodcutting, foraging] = g.field.skills;
     let mut rows = Vec::new();
-    if let Some(h) = &g.hunt { rows.push(("Melee", h.melee, 7_000)); }
-    if let Some(p) = &g.practice { rows.extend([("Ranged", p.ranged, 7_000), ("Magic", p.magic, 7_000)]); }
-    rows.extend([("Mining", mining, 10_000), ("Foraging", foraging, 10_000), ("Woodcutting", woodcutting, 10_000)]);
+    if let Some(h) = &g.hunt { rows.push(("Melee", h.melee, COMBAT)); }
+    if let Some(p) = &g.practice { rows.extend([("Ranged", p.ranged, COMBAT), ("Magic", p.magic, COMBAT)]); }
+    rows.extend([("Mining", mining, WORK), ("Foraging", foraging, WORK), ("Woodcutting", woodcutting, WORK)]);
     rows.extend([0, 2, 3, 4, 5, 6, 7, 1, 8].map(trade));
     let mut lowest = None;
-    for (name, s, cap) in rows {
-        let used = if time.saturating_sub(s.reset_at) >= WINDOW { 0 } else { s.window };
-        let rate = f64::from_bits(progression::compute_efficiency(used, cap).to_bits());
-        let rate = (rate * 100.0).round() as u64;
+    for (name, s, limit) in rows {
+        let rate = rate(s, limit, time);
         if rate < lowest.map_or(100, |(_, n)| n) { lowest = Some((name, rate)); }
     }
     lowest
+}
+
+fn got_it(out: &mut String, g: &Game, path: &str, id: u32) {
+    gear_form(out, g.version, &format!("{}{}", HINT, path), "hint", id, "Got it");
+    out.push_str("</section>");
 }
 
 // The bits of the hints for this page. Waiting loot hides all others.
@@ -311,10 +324,23 @@ fn due(g: &Game, path: &str, time: u64) -> u32 {
     1 << own | 1 << RATE
 }
 
+/// The first action of a new character. Its player never sees older news.
+pub fn begin(g: &Game, seen: &mut u32) {
+    if guide_store::step(g) == Some(0) && !played(g) { *seen = news::confirm(*seen); }
+}
+
 /// Adds what this browser has not confirmed yet.
 pub fn hints(html: String, g: &Game, path: &str, time: u64, seen: u32) -> String {
     let mut top = String::new();
-    let due = due(g, path, time) & !seen;
+    let mut due = due(g, path, time);
+    // The original's window with the news covers its hints.
+    if path == "/" && due != 0 && news::unseen(seen) {
+        top.push_str(r#"<section class="panel guide feature">"#);
+        news::newest(&mut top);
+        got_it(&mut top, g, path, news::MARK);
+        due = 0;
+    }
+    due &= !seen;
     for (id, (title, text)) in HINTS.iter().enumerate() {
         if due & 1 << id == 0 { continue; }
         let mut intro = String::new();
@@ -323,8 +349,7 @@ pub fn hints(html: String, g: &Game, path: &str, time: u64, seen: u32) -> String
             intro = format!("<p>Your {} XP Rate dropped to {}%. As you train a skill, you earn XP slightly slower.</p>", skill, rate);
         }
         let _ = write!(top, r#"<section class="panel guide feature"><small>New here?</small><h2>{}</h2>{}{}"#, title, intro, text);
-        gear_form(&mut top, g.version, &format!("{}{}", HINT, path), "hint", id as u32, "Got it");
-        top.push_str("</section>");
+        got_it(&mut top, g, path, id as u32);
     }
     if top.is_empty() { html } else { html.replacen(MAIN, &format!("{}{}", MAIN, top), 1) }
 }
@@ -336,14 +361,17 @@ pub fn confirm<'a>(name: Option<&str>, path: &'a str, form: Option<&'a str>, see
     let Some(page) = path.strip_prefix(HINT).filter(|p| p.starts_with('/')) else { return Ok((path, form)) };
     let Some(body) = form.filter(|_| crate::Server::game_path(page)) else { return Err("NOT_FOUND") };
     let values = crate::api::fields(characters::submitted(name, body)?, &["rev", "hint"])?;
-    if values[1] >= HINTS.len() as u32 { return Err("INVALID_FORM"); }
-    *seen |= 1 << values[1];
+    match values[1] {
+        news::MARK => *seen = news::confirm(*seen),
+        id if (id as usize) < HINTS.len() => *seen |= 1 << id,
+        _ => return Err("INVALID_FORM"),
+    }
     Ok((page, None))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bar, confirm, frame, hints, HINTS, RATE};
+    use super::{bar, begin, confirm, frame, hints, HINTS, RATE};
     use crate::boss_log::tests::{act, hunter};
     use crate::guide_store::tests::pupil;
     use crate::page::render;
@@ -520,7 +548,7 @@ mod tests {
             assert!(hints(page.clone(), &g, path, NOW, !(1 << id)).contains("New here?"));
             assert!(hints(page.clone(), &g, path, NOW, 1 << id) == page);
         }
-        for path in ["/", "/rest", "/inventory", "/skills", "/character", "/workshop", "/journey", "/events"] {
+        for path in ["/rest", "/inventory", "/skills", "/character", "/workshop", "/journey", "/events", "/whats-new"] {
             let page = shown(&g, path, NOW);
             assert!(hints(page.clone(), &g, path, NOW, 0) == page);
         }
@@ -529,6 +557,41 @@ mod tests {
         assert!(hints(page.clone(), &g, "/casino", NOW, 0) == page);
         let town = act(&g, Action::Travel(0), NOW);
         assert!(hints(page, &town, "/casino", NOW, 0).contains(r#"<h2>Casino</h2>"#));
+    }
+
+    #[test]
+    fn the_newest_change_shows_until_this_browser_has_seen_it() {
+        let mut g = act(&Game::create(NOW, "Rowan_01").unwrap(), Action::Tutorial(14), NOW);
+        g.field.skills[0].window = 5_000;
+        let page = shown(&g, "/", NOW);
+        let news = hints(page.clone(), &g, "/", NOW, 0);
+        assert!(news.contains("<small>What’s New</small>") && news.contains(r#"action="/play/hint/">"#));
+        assert!(news.contains(r#"name="hint" value="24""#) && news.contains(r#"<a href="/whats-new">Everything that changed ›</a>"#));
+        assert!(news.matches("Got it").count() == 1 && !news.contains("New here?"));
+        // Then the hint that it covered has its turn.
+        let mut seen = 0;
+        assert!(confirm(None, "/play/hint/", Some("rev=1&hint=24"), &mut seen) == Ok(("/", None)));
+        let hint = hints(page.clone(), &g, "/", NOW, seen);
+        assert!(hint.contains("Mining XP Rate dropped to 75%") && !hint.contains("What’s New</small>"));
+        assert!(hints(page.clone(), &g, "/", NOW, seen | 1 << RATE) == page);
+        // Other pages only link to the list, which needs no confirmation.
+        assert!(!hints(shown(&g, "/map", NOW), &g, "/map", NOW, 0).contains("What’s New"));
+        let list = shown(&g, "/whats-new", NOW);
+        assert!(list.contains("<h1>What’s New</h1>") && list.contains("<h2>World events</h2>") && !list.contains("Got it"));
+    }
+
+    #[test]
+    fn a_new_player_never_sees_old_news() {
+        let new = Game::create(NOW, "Rowan_01").unwrap();
+        let mut seen = 5;
+        begin(&new, &mut seen);
+        assert!(!crate::news::unseen(seen) && seen & 0xff_ffff == 5);
+        let mut later = 5;
+        begin(&act(&new, Action::Tutorial(1), NOW), &mut later);
+        begin(&act(&new, Action::Tutorial(14), NOW), &mut later);
+        // A campaign that has played on is no new player.
+        begin(&hunter("Hazel", NOW).0, &mut later);
+        assert_eq!(later, 5);
     }
 
     #[test]
@@ -585,6 +648,7 @@ mod tests {
             (None, "/play/hint/equipment", None, "NOT_FOUND"), (None, "/play/hint/api/v1/hp", form, "NOT_FOUND"),
             (None, "/play/hint/play/equip", form, "NOT_FOUND"), (None, "/play/hint/mail", form, "NOT_FOUND"),
             (None, "/play/hint/map", Some("rev=3&hint=14"), "INVALID_FORM"), (None, "/play/hint/map", Some("rev=3"), "INVALID_FORM"),
+            (None, "/play/hint/", Some("rev=3&hint=25"), "INVALID_FORM"), (None, "/play/hint/", Some("rev=3&hint=4294967295"), "INVALID_FORM"),
             (None, "/play/hint/map", Some("rev=3&hint=1&hint=2"), "INVALID_FORM"), (Some("Ash"), "/play/hint/map", form, "WRONG_CHARACTER"),
             (Some("Ash"), "/play/hint/map", Some("player=Elm&rev=3&hint=1"), "WRONG_CHARACTER")] {
             assert!(confirm(name, path, form, &mut seen) == Err(code), "{path}");

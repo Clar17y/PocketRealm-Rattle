@@ -227,7 +227,7 @@ impl Party {
     }
 
     fn member(&mut self, save: &Store, actor: u32, path: &str, fields: Option<&str>,
-        time: u64, now: u64, hints: u32) -> Outcome<String> {
+        time: u64, now: u64, hints: &mut u32) -> Outcome<String> {
         self.jobs(save, time)?;
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -250,6 +250,7 @@ impl Party {
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
+        if fields.is_some() { guide_page::begin(&g, hints); }
         if path == "/events" { self.calendar.intact(save)?; }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
@@ -260,12 +261,12 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
             let html = crate::boss_guide::render(&g, self.bosses.state.members[slot].seen);
-            return Ok(Server::finish(html, &g, path, time, hints));
+            return Ok(Server::finish(html, &g, path, time, *hints));
         }
         if path == "/casino" {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.casino.intact(save)?;
-            return Ok(Server::finish(casino_page::render(&g, &self.hall(actor), time, None)?, &g, path, time, hints));
+            return Ok(Server::finish(casino_page::render(&g, &self.hall(actor), time, None)?, &g, path, time, *hints));
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
@@ -310,7 +311,7 @@ impl Party {
                 }
                 plan.keep(&mut g, save, Some((&key, &raw)))?
             }
-        } else { Server::read(&g, path, time, time, hints)? };
+        } else { Server::read(&g, path, time, time, *hints)? };
         if g.version != before {
             self.admitted[slot] = g.encode();
             self.standings[slot] = Summary::from_game(&g);
@@ -343,7 +344,7 @@ impl Party {
             Answer::Admit(actor, password) => (actor, password),
         };
         // A campaign that does not open must not use up the invitation.
-        if self.member(save, actor, "/", None, time, now, 0).is_err() {
+        if self.member(save, actor, "/", None, time, now, &mut 0).is_err() {
             let html = account_page::door(door, "This game could not be opened. Nothing has changed.", true, "");
             let _ = reply(stream, 503, HTML, html.as_bytes());
             return Ok(());
@@ -371,7 +372,7 @@ impl Party {
             }
         };
         let req = received.request;
-        if !req.post && (req.target == "/style.css" || art::allowed(&req.target)) {
+        if !req.post && art::media(&req.target).is_some() {
             Server::asset(assets, &req.target, stream);
             return Ok(());
         }
@@ -440,7 +441,7 @@ impl Party {
             }
         } else {
             guide_page::confirm(Some(owner), path, fields, &mut hints)
-                .and_then(|(page, fields)| self.member(save, actor, page, fields, time, now, hints)).map(|html| (200, html))
+                .and_then(|(page, fields)| self.member(save, actor, page, fields, time, now, &mut hints)).map(|html| (200, html))
         };
         let name = self.group.name(actor)?;
         let (status, html) = match result {
@@ -477,7 +478,7 @@ mod tests {
     fn send(p: &mut Party, camp: &Camp, actor: u32, path: &str, more: &str, at: u64) -> Outcome<String> {
         let rev = state::Game::decode(&p.admitted[actor as usize - 1], at)?.version;
         let form = format!("player={}&rev={}{}", p.group.name(actor)?, rev, more);
-        p.member(&camp.store, actor, path, Some(&form), at, 0, 0)
+        p.member(&camp.store, actor, path, Some(&form), at, 0, &mut 0)
     }
 
     #[test]
@@ -494,7 +495,7 @@ mod tests {
         let camp = Camp::new("land", &group, &members);
         let mut p = Party::new(&camp.store, &camp.dir, &[], start).unwrap();
         for now in [start, at - 1] {
-            let html = p.member(&camp.store, 1, "/events", None, now, 0, 0).unwrap();
+            let html = p.member(&camp.store, 1, "/events", None, now, 0, &mut 0).unwrap();
             assert!(html.contains("land is still quiet") && !html.contains("events-start"));
             assert!(matches!(send(&mut p, &camp, 2, "/play/events-start", "", now), Err("NOT_FOUND")));
             assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), None);
@@ -508,15 +509,15 @@ mod tests {
         assert_eq!(p.calendar.land, Party::new(&camp.store, &camp.dir, &[], at).unwrap().calendar.land);
         // Checks without a draw do not hold a clock that is set back.
         p.jobs(&camp.store, at + 20 * MINUTE).unwrap();
-        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, 0, 0).is_ok());
-        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0, 0), Err("CLOCK_RANGE")));
+        assert!(p.member(&camp.store, 1, "/events", None, at + MINUTE, 0, &mut 0).is_ok());
+        assert!(matches!(p.member(&camp.store, 1, "/events", None, at - 1, 0, &mut 0), Err("CLOCK_RANGE")));
 
         // One member finds an event in an empty land, and the others see it.
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, quiet).unwrap();
         let html = send(&mut p, &camp, 1, "/play/explore", "&turns=2500&tier=1", at).unwrap();
         assert!(html.contains("You triggered a world event") && p.calendar.land == Some(after));
-        assert!(p.member(&camp.store, 3, "/events", None, at, 0, 0).unwrap().contains("Active in Deep Forest"));
+        assert!(p.member(&camp.store, 3, "/events", None, at, 0, &mut 0).unwrap().contains("Active in Deep Forest"));
         assert_eq!(camp.store.read_character("P01").unwrap().as_ref(), Some(&p.admitted[0]));
 
         // The find may come after the last check. If the clock is set back to
@@ -524,10 +525,10 @@ mod tests {
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, World { checked:at - 30_000, ..after }).unwrap();
         let kept = camp.store.read_shared(Shared::Events).unwrap();
-        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0, 0), Err("CLOCK_RANGE")));
+        assert!(matches!(p.member(&camp.store, 2, "/", None, at - 1, 0, &mut 0), Err("CLOCK_RANGE")));
         assert!(matches!(send(&mut p, &camp, 2, "/play/explore", "&turns=2500&tier=1", at - 1), Err("CLOCK_RANGE")));
         assert!(matches!(Calendar::open(&camp.store, &p.group, at - 1), Err("CLOCK_RANGE")));
-        assert!(p.member(&camp.store, 2, "/", None, at, 0, 0).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
+        assert!(p.member(&camp.store, 2, "/", None, at, 0, &mut 0).is_ok() && Calendar::open(&camp.store, &p.group, at).is_ok());
         assert_eq!(camp.store.read_shared(Shared::Events).unwrap(), kept);
         let shared = files(&camp.store, &p.group, &p.mailbox, &p.calendar, &mut p.admitted);
         p.calendar.keep(&shared, &p.bosses, after).unwrap();
@@ -607,7 +608,7 @@ mod casino_tests {
 
         fn form(&mut self, actor: u32, path: &str, rev: u32, values: &str, at: u64) -> Outcome<String> {
             let form = format!("player={}&rev={}&{}", NAMES[actor as usize - 1], rev, values);
-            self.party.member(&self.store, actor, path, Some(form.trim_end_matches('&')), at, at, 0)
+            self.party.member(&self.store, actor, path, Some(form.trim_end_matches('&')), at, at, &mut 0)
         }
 
         fn play(&mut self, actor: u32, path: &str, values: &str, at: u64) -> Outcome<String> {
@@ -620,7 +621,7 @@ mod casino_tests {
         }
 
         fn see(&mut self, actor: u32, at: u64) -> String {
-            self.party.member(&self.store, actor, "/casino", None, at, at, 0).unwrap()
+            self.party.member(&self.store, actor, "/casino", None, at, at, &mut 0).unwrap()
         }
 
         // Supplied progress, read by the next start.

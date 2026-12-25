@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, guide_page, guide_store, patrol, patrol_log, production, production_page, rack, ruins, settings, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, guide_page, guide_store, news, patrol, patrol_log, production, production_page, rack, ruins, settings, smithy, templates_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -14,11 +14,11 @@ use std::fmt::Write;
 use worldevents::{ENEMY, RESOURCE};
 
 pub fn start(title: &str, tab: &str) -> String {
-    let mut out = format!(r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+    let mut out = format!(r##"<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{} · PocketRealm</title><link rel="stylesheet" href="/style.css">
-<link rel="icon" href="/sword.webp"></head><body><header><div class="wrap top">
-<a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>"#, title);
+<link rel="icon" href="/sword.webp"><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#0c0a08"></head><body><header><div class="wrap top">
+<a class="wordmark" href="/"><img src="/sword.webp" alt="">Pocket<span>Realm</span></a>"##, title);
     if tab == "/characters" {
         out.push_str(r#"</div></header><main class="wrap">"#);
         return out;
@@ -99,6 +99,10 @@ pub fn characters(names: &[String]) -> String {
 
 const BUCKLER: u32 = arrival::BUCKLER;
 
+fn waiting(count: usize) -> String {
+    if count == 0 { String::new() } else { format!(" ({})", count) }
+}
+
 pub fn player_bar(out: &mut String, g: &Game, path: &str) {
     let show_board = matches!(path, "/" | "/character") || (g.quests.is_some() && path != "/quests");
     if let Some(origin) = &g.origin {
@@ -111,12 +115,17 @@ pub fn player_bar(out: &mut String, g: &Game, path: &str) {
     }
     if let Some(record) = &g.badges { badge_page::active_title(out, &record.book); }
     if matches!(path, "/" | "/character") || (g.badges.is_some() && !badge_page::path(path)) {
-        out.push_str(r#"<a href="/achievements">Achievements</a>"#);
+        let rewards = g.badges.as_ref().map_or(0, |r| badge_page::unclaimed(&r.book));
+        let _ = write!(out, r#"<a href="/achievements">Achievements{}</a>"#, waiting(rewards));
     }
-    if show_board { out.push_str(r#"<a href="/quests">Quest board</a>"#); }
+    if show_board {
+        let done = g.quests.as_ref().map_or(0, |b| b.rows.iter().filter(|r| r.completed != 0 && r.claimed == 0).count());
+        let _ = write!(out, r#"<a href="/quests">Quest board{}</a>"#, waiting(done));
+    }
     if (g.origin.is_some() && matches!(path, "/" | "/character")) || (g.events.world.is_some() && path != "/events") {
         out.push_str(r#"<a href="/events">World Events</a>"#);
     }
+    if matches!(path, "/" | "/character") { let _ = write!(out, r#"<a href="{}">What’s New</a>"#, news::PATH); }
     out.push_str(r#"<a href="/settings">Settings</a><a href="/characters">Characters</a></div>"#);
 }
 
@@ -1727,22 +1736,24 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     Ok(())
 }
 
-fn skills(out: &mut String, g: &Game) {
+fn skills(out: &mut String, g: &Game, time: u64) {
     let f = &g.field;
-    let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><h1>Skills</h1>"#, field::level(f.character_xp));
+    let _ = write!(out, r#"<section class="panel content ledger"><small>Adventurer · Level {}</small><div class="row"><h1>Skills</h1><b>Total level {}</b></div>"#,
+        field::level(f.character_xp), crate::study::levels(g).iter().sum::<u32>());
     character_progress(out, g);
-    out.push_str(r#"<p>All four trees share your 5 starting talent points. Each skill level gained adds one more. Learning talents leaves each skill’s own points untouched.</p>
+    out.push_str(r#"<p>The XP rate of a skill falls while you train it within 12 hours. Take a break or train another skill.</p>
+<p>All four trees share your 5 starting talent points. Each skill level gained adds one more. Learning talents leaves each skill’s own points untouched.</p>
 <p><a href="/character">Character attributes ›</a></p>"#);
     for index in 0..3 {
         let s = f.skills[index as usize];
         let (icon, name) = skill(index);
-        skill_row(out, icon, name, field::level(s.xp), s.xp, s.points);
+        skill_row(out, icon, name, field::level(s.xp), s, guide_page::rate(s, guide_page::WORK, time));
     }
     out.push_str(r#"<h2>Processing &amp; crafting</h2><p><a href="/recipes">Browse all recipes</a> · <a href="/equipment">Manage equipment</a></p>"#);
     for (index, (path, name)) in production_page::TRADES.iter().enumerate() {
         let s = production::skill(g, index as u32);
         let _ = write!(out, r#"<a class="trade" href="{}">"#, path);
-        skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s.xp, s.points);
+        skill_row(out, artisan::skill(index as u32), name, field::level(s.xp), s, guide_page::rate(s, guide_page::WORK, time));
         out.push_str("</a>");
     }
     out.push_str(r#"<h2>Combat skills</h2><p>Weapons set the skill for weapon attacks. In hunts and ambushes, your <a href="/templates">active template</a> can earn XP for multiple skills based on damage and resource costs. Each skill has its own XP and points.</p>"#);
@@ -1752,20 +1763,33 @@ fn skills(out: &mut String, g: &Game) {
     preview(out, g, weapon_label, false);
     preview(out, g, "Automatic rooms", true);
     for (icon, name, level, skill) in [
-        ("sword", "Melee", g.hero.melee, g.hunt.as_ref().map(|h| &h.melee)),
-        ("oak_shortbow", "Ranged", g.hero.ranged, g.practice.as_ref().map(|p| &p.ranged)),
-        ("oak_staff", "Magic", g.hero.magic, g.practice.as_ref().map(|p| &p.magic)),
+        ("sword", "Melee", g.hero.melee, g.hunt.as_ref().map(|h| h.melee)),
+        ("oak_shortbow", "Ranged", g.hero.ranged, g.practice.as_ref().map(|p| p.ranged)),
+        ("oak_staff", "Magic", g.hero.magic, g.practice.as_ref().map(|p| p.magic)),
     ] {
-        let (xp, points) = skill.map(|s| (s.xp, s.points)).unwrap_or((0, 0));
-        skill_row(out, icon, name, level, xp, points);
+        let s = skill.unwrap_or(field::Skill { xp:0, window:0, reset_at:time, points:0 });
+        skill_row(out, icon, name, level, s, guide_page::rate(s, guide_page::COMBAT, time));
     }
     out.push_str("</section>");
 }
 
-fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, xp: u32, points: u32) {
-    let _ = write!(out, r#"<div class="entry"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
-<p>{} XP · {} skill point{}{}</p></div></div>"#, icon, name, level, amount(xp as u64), amount(points as u64),
-        if points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" });
+// The bar shows all experience against the next level, as in the original.
+fn skill_row(out: &mut String, icon: &str, name: &str, level: u32, s: field::Skill, rate: u64) {
+    let xp = s.xp as u64;
+    let _ = write!(out, r#"<div class="entry skill"><img alt="" src="/{}.webp"><div><h2>{} · Level {}</h2>
+<p>{} XP · {} skill point{}{}</p>"#, icon, name, level, amount(xp), amount(s.points as u64),
+        if s.points == 1 { "" } else { "s" }, if level == 100 { " · Maximum level reached" } else { "" });
+    out.push_str("<p>");
+    if level < 100 {
+        let next = progression::threshold(level + 1) as u64;
+        let _ = write!(out, r#"Level {} at {} XP · {} XP to go · "#, level + 1, amount(next), amount(next.saturating_sub(xp)));
+    }
+    let mood = if rate >= 70 { "good" } else if rate >= 40 { "fair" } else { "poor" };
+    let _ = write!(out, r#"<b class="{}">XP rate {}%</b></p>"#, mood, rate);
+    if level < 100 {
+        let _ = write!(out, r#"<div class="track"><i style="width:{}%"></i></div>"#, (xp * 100 / progression::threshold(level + 1) as u64).min(100));
+    }
+    out.push_str("</div></div>");
 }
 
 const TREES: [(&str, &str, &str); 4] = [
@@ -3250,6 +3274,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/weapons" => "Starter weapons",
         "/quests" => "Quest board",
         "/settings" => "Settings",
+        news::PATH => "What’s New",
         "/quest-shop" => "Token shop",
         "/events" => "World Events",
         "/character" => "Character",
@@ -3297,6 +3322,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     out.push_str(r#"<div class="layout">"#);
     match path {
         "/settings" => settings::page(&mut out, g),
+        news::PATH => news::render(&mut out),
         "/" => {
             if in_town(g) { town(&mut out, g, &v, time, blocked)?; } else { wilderness(&mut out, g, &v, time, &space)?; }
         }
@@ -3314,7 +3340,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         _ if smithy::path(path) => forge_page::render(&mut out, g, &v, path, time)?,
         _ if crate::vex_page::path(path) => crate::vex_page::render(&mut out, g, path, space.available)?,
         _ if recipe_path(path) => production_page::render(&mut out, g, &v, path, time, &space)?,
-        "/skills" => skills(&mut out, g),
+        "/skills" => skills(&mut out, g, time),
         _ if badge_page::path(path) => badge_page::render(&mut out, g, &v, path)?,
         "/quests" => crate::quest_page::render(&mut out, g, time),
         "/quest-shop" => crate::scroll_page::render(&mut out, g)?,
@@ -5238,6 +5264,53 @@ mod tests {
         assert!(skills.contains("Level 2 at 80 XP") && skills.contains(r#"href="/character""#));
         assert!(render(&g, "/", NOW, None).unwrap().contains("Character · Level 1"));
         assert!(render(&g, "/equipment", NOW, None).unwrap().contains(r#"href="/character">Character</a>"#));
+    }
+
+    #[test]
+    fn each_skill_shows_its_next_level_and_rate() {
+        let mut g = legacy();
+        let row = |g: &Game, name: &str, at: u64| {
+            let page = render(g, "/skills", at, None).unwrap();
+            let (_, row) = page.split_once(&format!("<h2>{} · Level ", name)).unwrap();
+            row.split_once("</div></div>").unwrap().0.to_string()
+        };
+        for (xp, text, width) in [(0, "Level 2 at 80 XP · 80 XP to go", 0), (79, "Level 2 at 80 XP · 1 XP to go", 98),
+            (80, "Level 3 at 270 XP · 190 XP to go", 29), (999_999, "Level 100 at 1,000,000 XP · 1 XP to go", 99)] {
+            g.field.skills[0] = field::Skill { xp, window:0, reset_at:NOW, points:0 };
+            let row = row(&g, "Mining", NOW);
+            assert!(row.contains(text) && row.contains(&format!("width:{}%", width)), "{row}");
+        }
+        g.field.skills[0].xp = 1_000_000;
+        let last = row(&g, "Mining", NOW);
+        assert!(last.contains("Maximum level reached</p>\n") || last.contains("Maximum level reached</p>"));
+        assert!(!last.contains("to go") && !last.contains("track") && last.contains("XP rate 100%"));
+        for (window, text) in [(0, r#""good">XP rate 100%"#), (5_477, r#""good">XP rate 70%"#), (5_600, r#""fair">XP rate 69%"#),
+            (7_750, r#""fair">XP rate 40%"#), (7_900, r#""poor">XP rate 38%"#), (10_000, r#""poor">XP rate 0%"#), (90_000, r#""poor">XP rate 0%"#)] {
+            g.field.skills[0].window = window;
+            assert!(row(&g, "Mining", NOW).contains(text), "{window}");
+            assert!(row(&g, "Mining", NOW + 43_199_999).contains(text));
+            assert!(row(&g, "Mining", NOW + 43_200_000).contains("XP rate 100%"));
+        }
+        let total = render(&g, "/skills", NOW, None).unwrap();
+        assert!(total.contains(&format!("<b>Total level {}</b>", crate::study::levels(&g).iter().sum::<u32>())));
+    }
+
+    #[test]
+    fn the_menu_counts_waiting_rewards() {
+        let g = Game::create(NOW, "Rowan_01").unwrap();
+        let home = |g: &Game| render(g, "/", NOW, None).unwrap();
+        let plain = home(&g);
+        assert!(plain.contains(r#"<a href="/achievements">Achievements</a><a href="/quests">Quest board</a>"#));
+        assert!(plain.contains(r#"<a href="/whats-new">What’s New</a><a href="/settings">Settings</a><a href="/characters">Characters</a>"#));
+        let mut g = g.change(g.version, Action::Track, NOW).unwrap().0;
+        let book = &mut g.badges.as_mut().unwrap().book;
+        let rewarded: Vec<usize> = (0..badges::COUNT).filter(|&id| badges::definition(id)
+            .is_some_and(|d| badges::has_reward(&badges::visible(d, true)))).map(|id| id as usize).collect();
+        let title = (0..badges::COUNT as usize).find(|id| !rewarded.contains(id)).unwrap();
+        for id in 0..badges::COUNT as usize { (book.at[id], book.claimed[id]) = (0, false); }
+        (book.at[rewarded[0]], book.at[rewarded[1]], book.at[rewarded[2]], book.at[title]) = (NOW, NOW, NOW, NOW);
+        book.claimed[rewarded[2]] = true;
+        assert!(home(&g).contains(">Achievements (2)</a>"));
     }
 
     #[test]

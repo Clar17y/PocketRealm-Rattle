@@ -114,14 +114,20 @@ def _with_materials(images, data):
 ALL_IMAGES = _with_materials(GEAR_IMAGES, (ROOT / "realm/artisan/src/data.rt").read_text(encoding="utf-8"))
 
 
+# The two sizes that a browser asks for before it installs the game as an app.
+ICONS = {f"icon-{size}.png": f"apps/web/public/icons/icon-{size}.png" for size in (192, 512)}
+
+
 def stage(game, destination):
     paths = {name + ".webp": "apps/web/public/assets/" + path + ".webp"
              for name, path in ALL_IMAGES.items()}
+    paths.update(ICONS)
     paths["LICENSE"] = "LICENSE"
     specs = [f"{REVISION}:{path}" for path in paths.values()]
     blobs = _blobs(game, specs, {REVISION: _regular_files(game, REVISION)})
     data = dict(zip(paths, blobs, strict=True))
-    data["style.css"] = (ROOT / "realm/style.css").read_bytes()
+    for name in ("style.css", "manifest.json"):
+        data[name] = (ROOT / "realm" / name).read_bytes()
     destination.mkdir(parents=True, exist_ok=True)
     for name, content in data.items():
         path = destination / name
@@ -129,7 +135,7 @@ def stage(game, destination):
             continue
         with path.open("xb") as handle:
             handle.write(content)
-    print(f"Prepared {len(ALL_IMAGES)} game images, style sheet and original license")
+    print(f"Prepared {len(ALL_IMAGES) + len(ICONS)} game images, style sheet, app manifest and original license")
 
 
 if __name__ == "__main__":

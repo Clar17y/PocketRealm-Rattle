@@ -100,6 +100,12 @@ fn titles(out: &mut String, book: &Book, rev: u32, entries: &[Entry]) {
     out.push_str("</details>");
 }
 
+/// Unlocked achievements whose reward still waits.
+pub fn unclaimed(book: &Book) -> usize {
+    (0..badges::COUNT).filter(|&id| book.at[id as usize] != 0 && !book.claimed[id as usize]
+        && badges::definition(id).is_some_and(|d| badges::has_reward(&badges::visible(d, true)))).count()
+}
+
 pub fn start_form(out: &mut String, rev: u32) {
     let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, rev);
 }
@@ -112,10 +118,9 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
     if let Some(record) = &g.badges {
         let book = &record.book;
         let earned = entries.iter().filter(|e| e.owned).count();
-        let pending = entries.iter().filter(|e| e.priority() == 0).count();
         let _ = write!(out, r#"<div class="row"><b>{} / {} unlocked</b><span>{} unclaimed</span></div>
 <progress aria-label="Achievements unlocked" value="{}" max="{}"></progress>"#,
-            earned, badges::COUNT, pending, earned, badges::COUNT);
+            earned, badges::COUNT, unclaimed(book), earned, badges::COUNT);
         titles(out, book, g.version, entries);
     } else {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>

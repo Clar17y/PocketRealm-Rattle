@@ -35,6 +35,7 @@ mod sign_in;
 mod origin;
 mod guide_page;
 mod guide_store;
+mod news;
 mod study;
 mod trades;
 mod vex_page;
@@ -216,13 +217,14 @@ impl Server {
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | boss_guide::PATH)
+        badge_page::path(path) || smithy::path(path) || vex_page::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/events" | "/casino" | "/settings" | news::PATH | boss_guide::PATH)
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
-        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, hints: u32) -> Outcome<String> {
+        path: &str, form: Option<&str>, time: u64, watch: &mut Watch, hints: &mut u32) -> Outcome<String> {
         let seen = watch.look(prior.map_or("", |p| p.0), game.casino.begun, time);
-        let Some(fields) = form else { return Self::read(game, path, time, seen, hints) };
+        let Some(fields) = form else { return Self::read(game, path, time, seen, *hints) };
+        guide_page::begin(game, hints);
         if game.origin.is_some() != prior.is_some() { return Err("INVALID_STATE"); }
         Self::plan(game, path, fields, time, &Hall::alone(game, seen), None)?.keep(game, save, prior)
     }
@@ -287,10 +289,9 @@ impl Server {
 
     fn asset(assets: &str, path: &str, stream: &mut TcpStream) {
         // Match the complete local path before touching the filesystem.
-        let media = match path {
-            "/style.css" => "text/css; charset=utf-8",
-            _ if art::allowed(path) => "image/webp",
-            _ => { let _ = reply(stream, 404, TEXT, b"Not found"); return; }
+        let Some(media) = art::media(path) else {
+            let _ = reply(stream, 404, TEXT, b"Not found");
+            return;
         };
         match fs::read(format!("{}{}", assets, path)) {
             Ok(bytes) => { let _ = reply(stream, 200, media, &bytes); }
@@ -329,9 +330,9 @@ impl Server {
             match guide_page::confirm(name, path, form, &mut hints) {
                 Ok((path, form)) => if let Some(player) = name {
                     characters::open(&self.save, player, time).and_then(|(mut g, bytes)| {
-                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, hints)
+                        Self::play(&mut g, &self.save, Some((player, &bytes)), path, form, time, &mut self.watch, &mut hints)
                     })
-                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, hints) },
+                } else { Self::play(game, &self.save, None, path, form, time, &mut self.watch, &mut hints) },
                 Err(code) => Err(code),
             }
         } else {
