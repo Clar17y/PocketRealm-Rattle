@@ -1,12 +1,12 @@
 # A room fight that can stop after any round
 
-Draft. It covers the rules, the comparison with the original and the saved format. The section on played campaigns lists only what has run.
-
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Rules](../src/lib.rt) · [One round](../src/round.rt) · [Saved record](../../app/src/site_log.rt) · [Actions](../../app/src/site_fight.rt)
 
 ## The save holds decisions, not results
 
-The original keeps a fight by hand in Redis: health, pools, effects, enemies and logs after every round. The native save keeps what the character brought into the room and, for each round, the template step and the chosen target. Loading the game plays these decisions again with the same random words. A changed number in the save therefore changes the fight or is refused. It cannot leave a state that no fight could reach.
+The original keeps a fight by hand in Redis: health, pools, effects, enemies and logs after every round. The native save keeps what the character brought into the room and, for each round, the template step and the chosen target. Loading the game plays these decisions again with the same random words, so no saved result can disagree with its fight.
+
+A damaged save is refused wherever a number contradicts the rest: the enemies of the room, the state of the site, the size of the chest bonus, the experience, the times and the number of revisions. Some numbers have nothing to contradict them, such as the health, the potions and the targets a fight began with. Changing one of those describes another fight that was possible, and the game opens it. Once a site is gone, its last report can only be checked against itself.
 
 The random words of a fight by hand are set aside when it starts. Other actions in between, such as a new quest, draw from later words. Abandoning a fight does not bring the same luck back.
 
@@ -26,16 +26,28 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 
 | Recorded check | Coverage |
 |---|---|
-| [Requests](siteplay_replay.json) | 8,515, of which the native side refused the 12 that it should |
+| [Requests](siteplay_replay.json) | 8,515, and 12 malformed ones that the native rules refuse |
 | Rounds | 37,676, each with action, target, hits, damage, effects, potions, exact pools and draws |
 | Enemies | 3,531 combinations of creature, trait and role |
 | Actions and enemy moves | all 50 actions, 53 enemy move labels, every condition met and unmet |
 | Settled rooms | 4,151, with 65 in which enemies left during the fight |
-| Changed copies | 20 altered results, all noticed by the comparison itself |
+| Altered copies | 20, all noticed by the comparison itself |
+| [Played over HTTP](siteplay_restart.json) | 15 fights by hand with 108 rounds, each round in a new process, and 525 starts of the game in all |
+| Damaged saves | 1,119 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
 
 Automatic rooms without a template also agree with the older native room rules.
 
 The exact clauses cover the refusal order, price, lock, expiry, slot choice, target choice, hit chance, damage steps, defence, life leech, costs, refill, wear, the enemy pattern, the end of a room and the reserved words. How these steps are put together into a round, the potion table and the names of effects are established by the comparison and tests, not by proof.
+
+All 30 deliberate faults in the rules were refused, each for the rule named beforehand, and 16 of them with a counterexample from the solver. A rewrite with the same meaning passed.
+
+## Played over HTTP
+
+The [campaign](../../checks/siteplay_restart.py) uses the forms a browser would send. Every round by hand runs in a new process, and page, file and turns have to agree before and after. Every third answer is lost on the way, and each round's old form is sent a second time. In 24 trials the process is killed during a round, and the file holds either the old or the new state.
+
+Sites with two rooms are played by hand, automatically and in both mixtures. Only the automatic rooms count for the chest. A save from before this version with one of two rooms cleared opens unchanged and goes on with its second room.
+
+In the middle of a second room the campaign damages the save. It cuts the new record at each number and writes up to six wrong values in its place.
 
 ## Surprises in the original, kept
 
