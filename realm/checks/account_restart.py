@@ -14,7 +14,7 @@ import re
 from secrets import token_hex
 import select
 import signal
-from struct import unpack
+from struct import pack, unpack
 import subprocess
 import sys
 from tempfile import TemporaryFile
@@ -484,9 +484,9 @@ def storage(app):
         good = file.read_bytes()
         require(file.stat().st_mode & 0o777 == 0o600, "private file")
         damage = [good[:-1], good+b"\0", b"", good[:12]]
-        # Magic, creation time, count, name, flag, rounds of zero and of too many.
+        # Magic, creation time, count, name, flag, no rounds and one too many.
         for at, raw in ((3, b"2"), (4, bytes([good[4] ^ 1])), (12, b"\2"), (14, b"a"), (19, b"\2"), (19, b"\0"),
-                        (20, b"\0"*4), (23, b"\xff")):
+                        (20, b"\0"*4), (20, pack("<I", ROUNDS+1))):
             damage.append(good[:at] + raw + good[at+len(raw):])
         for raw in damage:
             require(raw != good, "different file")
