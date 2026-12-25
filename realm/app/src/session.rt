@@ -1,119 +1,314 @@
-//! Opaque, in-memory invitations and one session per local account. The
-//! campaign clock and the game generator are deliberately independent.
+//! Sign-ins, one-use codes and attempt counts of a private group. They live
+//! only in memory. The clock counts milliseconds since the start and is
+//! independent of the campaign clock.
+use crate::account_store::random;
 use crate::state::Outcome;
-use std::fs::File;
+use crate::terminal;
+use accounts::{Limit, Ticket, Window};
 use std::fmt::Write as _;
-use std::io::{self, Read, Write};
+use std::io;
 use std::time::Instant;
 
-const LIFETIME: u64 = 3600;
 const DENIED: &str = "SIGN_IN_REQUIRED";
+const SESSIONS: usize = 8;
+// Enough to tell each browser of a small group why it was signed out.
+const ENDED: usize = 64;
+const PRESENT: u64 = 300_000;
 
-fn random(size: usize) -> Outcome<String> {
-    let mut bytes = [0u8; 32];
-    let active = bytes.get_mut(..size).ok_or("INVALID_STATE")?;
-    File::open("/dev/urandom").and_then(|mut source| source.read_exact(active))
-        .map_err(|_| "RANDOM_SOURCE_UNAVAILABLE")?;
-    let mut value = String::with_capacity(2 * size);
-    for &b in active.iter() { let _ = write!(&mut value, "{:02x}", b); }
-    Ok(value)
+pub const EXPIRED: &str = "Your session ended. Sign in again.";
+pub const REPLACED: &str = "You signed in somewhere else, which ended this session.";
+pub const CLOSED: &str = "You ended this session from another one.";
+pub const CHANGED: &str = "Your password changed. Sign in again.";
+const UNKNOWN: &str = "Sign in to continue.";
+
+fn hex(bytes: &[u8]) -> String {
+    let mut value = String::with_capacity(2 * bytes.len());
+    for &b in bytes { let _ = write!(&mut value, "{:02x}", b); }
+    value
 }
 
+fn code() -> Outcome<String> { Ok(hex(&random::<32>()?)) }
+
+fn same(a: &str, b: &str) -> bool { accounts::same(a.as_bytes(), b.as_bytes()) }
+
+/// Fresh chance for one casino round. Unlike the game generator, no earlier
+/// result says anything about it.
+pub fn word() -> Outcome<u32> { Ok(u32::from_le_bytes(random()?)) }
+
 struct Session {
+    id: u32,
     cookie: String,
     csrf: String,
     issued: u64,
+    used: u64,
 }
 
-impl Session {
-    fn current(&self, now: u64) -> bool {
-        now >= self.issued && now - self.issued < LIFETIME
+/// Attempts are counted for each member and once for all other names.
+#[derive(Default)]
+struct Guard {
+    sign_in: Window,
+    recovery: Window,
+    // Wrong passwords at the door and in an open session.
+    door: Window,
+    inside: Window,
+}
+
+impl Guard {
+    fn failures(&mut self, place: Place) -> &mut Window {
+        match place {
+            Place::Door => &mut self.door,
+            Place::Inside => &mut self.inside,
+        }
     }
 }
 
-struct Place {
-    invite: String,
-    session: Option<Session>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Try { SignIn, Recovery }
+
+/// Where a password is entered. Everybody reaches the door, so guesses there
+/// must not keep a signed-in member from a new password.
+#[derive(Clone, Copy)]
+pub enum Place { Door, Inside }
+
+struct Member {
+    invite: Option<String>,
+    recovery: Option<(String, Ticket)>,
+    // In order of last use, so the first is the one to end.
+    sessions: Vec<Session>,
+    // Counted for each member, so a number tells nothing about the others.
+    last: u32,
+    guard: Guard,
+}
+
+/// One signed-in browser.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Caller {
+    pub actor: u32,
+    pub session: u32,
+}
+
+/// What a member may see about their own sessions. The cookie is not part of it.
+pub struct Row {
+    pub id: u32,
+    pub issued: u64,
+    pub used: u64,
 }
 
 pub struct Sessions {
     start: Instant,
     pub world: String,
-    players: Vec<Place>,
+    members: Vec<Member>,
+    others: Guard,
+    ended: Vec<(String, &'static str)>,
 }
 
 impl Sessions {
-    pub fn new(count: usize) -> Outcome<Self> {
-        let mut players = Vec::new();
-        for _ in 0..count { players.push(Place { invite:random(32)?, session:None }); }
+    pub fn new(registered: &[bool]) -> Outcome<Self> {
+        let mut members = Vec::new();
+        for &known in registered {
+            let invite = if known { None } else { Some(code()?) };
+            members.push(Member { invite, recovery:None, sessions:Vec::new(), last:0, guard:Guard::default() });
+        }
         Ok(Self {
             start:Instant::try_now().map_err(|_| "CLOCK_RANGE")?,
-            world:random(16)?, players,
+            world:hex(&random::<16>()?), members, others:Guard::default(), ended:Vec::new(),
         })
     }
 
     pub fn now(&self) -> Outcome<u64> {
         let moment = Instant::try_now().map_err(|_| "CLOCK_RANGE")?;
-        Ok(moment.checked_duration_since(self.start).ok_or("CLOCK_RANGE")?.as_secs())
+        let past = moment.checked_duration_since(self.start).ok_or("CLOCK_RANGE")?;
+        u64::try_from(past.as_millis()).map_err(|_| "CLOCK_RANGE")
     }
 
-    // This is the private local operator's invitation channel. Never use it
-    // for the session cookie, form token, or a value sent by a client.
+    fn member(&self, actor: u32) -> Outcome<&Member> {
+        self.members.get(actor.checked_sub(1).ok_or(DENIED)? as usize).ok_or(DENIED)
+    }
+
+    fn member_mut(&mut self, actor: u32) -> Outcome<&mut Member> {
+        self.members.get_mut(actor.checked_sub(1).ok_or(DENIED)? as usize).ok_or(DENIED)
+    }
+
+    // This is the private local operator's channel. Never use it for a
+    // session cookie, a form token or a value sent by a client.
+    fn tell(kind: &str, name: &str, code: &str) -> Outcome<()> {
+        terminal::tell(&mut io::stdout(), format!("{} {} {}", kind, name, code))
+    }
+
     pub fn announce(&self, actor: u32, name: &str) -> Outcome<()> {
-        let member = self.players.get(actor.checked_sub(1).ok_or(DENIED)? as usize).ok_or(DENIED)?;
-        let mut out = io::stdout();
-        writeln!(out, "Invite {} {}", name, member.invite).and_then(|_| out.flush())
-            .map_err(|_| "OPERATOR_UNAVAILABLE")
+        self.member(actor)?.invite.as_ref().map_or(Ok(()), |code| Self::tell("Invite", name, code))
     }
 
-    pub fn invitee(&self, body: &str) -> Outcome<u32> {
-        let value = body.strip_prefix("code=").ok_or(DENIED)?;
-        if value.len() != 64 { return Err(DENIED); }
-        let i = self.players.iter().position(|p| p.invite == value).ok_or(DENIED)?;
-        Ok(i as u32 + 1)
+    /// Count one attempt. False means that it must be refused unseen.
+    pub fn attempt(&mut self, actor: Option<u32>, kind: Try, now: u64) -> Outcome<bool> {
+        let guard = match actor {
+            Some(actor) => &mut self.member_mut(actor)?.guard,
+            None => &mut self.others,
+        };
+        let (window, limit): (&mut Window, Limit) = match kind {
+            Try::SignIn => (&mut guard.sign_in, accounts::SIGN_IN),
+            Try::Recovery => (&mut guard.recovery, accounts::RECOVERY),
+        };
+        let (next, allowed) = accounts::admit(*window, now, limit);
+        *window = next;
+        Ok(allowed)
     }
 
-    pub fn admit(&mut self, body: &str, now: u64) -> Outcome<u32> {
-        let i = (self.invitee(body)? - 1) as usize;
-        let session = Session { cookie:random(32)?, csrf:random(32)?, issued:now };
-        self.players[i] = Place { invite:random(32)?, session:Some(session) };
-        Ok(i as u32 + 1)
+    pub fn locked(&mut self, actor: Option<u32>, place: Place, now: u64) -> bool {
+        let Some(actor) = actor else { return false };
+        self.member_mut(actor).is_ok_and(|m| accounts::locked(*m.guard.failures(place), now))
     }
 
-    fn current(&self, actor: u32, now: u64) -> Outcome<&Session> {
-        self.players.get(actor.checked_sub(1).ok_or(DENIED)? as usize)
-            .and_then(|p| p.session.as_ref()).filter(|s| s.current(now)).ok_or(DENIED)
+    pub fn failed(&mut self, actor: u32, place: Place, now: u64) -> Outcome<()> {
+        let failures = self.member_mut(actor)?.guard.failures(place);
+        *failures = accounts::fail(*failures, now);
+        Ok(())
     }
 
-    pub fn actor(&self, cookie: Option<&str>, now: u64) -> Outcome<u32> {
-        let value = cookie.ok_or(DENIED)?;
-        self.players.iter().position(|p| p.session.as_ref().is_some_and(|s| {
-            s.current(now) && s.cookie == value
-        })).map(|i| i as u32 + 1).ok_or(DENIED)
+    /// The right password at the door. It says nothing about guesses inside.
+    pub fn proved(&mut self, actor: u32) -> Outcome<()> {
+        self.member_mut(actor)?.guard.door = Window::default();
+        Ok(())
     }
 
-    pub fn online(&self, now: u64) -> Vec<bool> {
-        self.players.iter().map(|p| p.session.as_ref().is_some_and(|s| s.current(now))).collect()
+    pub fn invited(&self, actor: Option<u32>, code: &str) -> bool {
+        actor.and_then(|actor| self.member(actor).ok()).and_then(|m| m.invite.as_ref())
+            .is_some_and(|invite| same(invite, code))
     }
 
-    pub fn cookie(&self, actor: u32, now: u64) -> Outcome<&str> {
-        Ok(&self.current(actor, now)?.cookie)
+    /// A new code on the operator's terminal. The older one stops working.
+    /// Anybody can ask for this, so a closed or paused terminal must not stop
+    /// the game. Then nothing changes, because nobody has seen the new code.
+    pub fn recover(&mut self, actor: u32, name: &str, now: u64) -> Outcome<()> {
+        let code = code()?;
+        if Self::tell("Recovery", name, &code).is_ok() {
+            self.member_mut(actor)?.recovery = Some((code, Ticket { unused:true, issued:now }));
+        }
+        Ok(())
     }
 
-    pub fn csrf(&self, actor: u32, now: u64) -> Outcome<&str> {
-        Ok(&self.current(actor, now)?.csrf)
+    /// Whether the code opens this account now. It stays usable until `redeem`.
+    pub fn recoverable(&self, actor: Option<u32>, code: &str, now: u64) -> bool {
+        actor.and_then(|actor| self.member(actor).ok()).and_then(|m| m.recovery.as_ref())
+            .is_some_and(|(value, ticket)| accounts::redeem(*ticket, same(value, code), now).1)
     }
 
-    pub fn submitted<'a>(&self, actor: u32, body: &'a str, now: u64) -> Outcome<&'a str> {
+    pub fn redeem(&mut self, actor: u32, code: &str, now: u64) -> Outcome<bool> {
+        let Some((value, ticket)) = &mut self.member_mut(actor)?.recovery else { return Ok(false) };
+        let (next, opened) = accounts::redeem(*ticket, same(value, code), now);
+        *ticket = next;
+        Ok(opened)
+    }
+
+    fn remember(&mut self, cookies: Vec<String>, why: &'static str) {
+        for cookie in cookies {
+            if self.ended.len() >= ENDED { self.ended.remove(0); }
+            self.ended.push((cookie, why));
+        }
+    }
+
+    // Every request starts here, so no later step meets an old session.
+    fn sweep(&mut self, now: u64) {
+        let mut old = Vec::new();
+        for member in &mut self.members {
+            let mut i = 0;
+            while i < member.sessions.len() {
+                let s = &member.sessions[i];
+                if accounts::active(s.issued, s.used, now) { i += 1; } else { old.push(member.sessions.remove(i).cookie); }
+            }
+        }
+        self.remember(old, EXPIRED);
+    }
+
+    pub fn open(&mut self, actor: u32, now: u64) -> Outcome<Caller> {
+        self.sweep(now);
+        let (cookie, csrf) = (code()?, code()?);
+        let member = self.member_mut(actor)?;
+        let id = member.last.checked_add(1).ok_or("INVALID_STATE")?;
+        member.last = id;
+        let session = Session { id, cookie, csrf, issued:now, used:now };
+        let old = if member.sessions.len() >= SESSIONS { vec![member.sessions.remove(0).cookie] } else { Vec::new() };
+        member.sessions.push(session);
+        self.remember(old, REPLACED);
+        Ok(Caller { actor, session:id })
+    }
+
+    /// The signed-in member, or what to tell this browser.
+    pub fn caller(&mut self, cookie: Option<&str>, now: u64) -> Result<Caller, &'static str> {
+        let Some(cookie) = cookie else { return Err("") };
+        self.sweep(now);
+        for (i, member) in self.members.iter_mut().enumerate() {
+            if let Some(at) = member.sessions.iter().position(|s| same(&s.cookie, cookie)) {
+                let mut session = member.sessions.remove(at);
+                session.used = now;
+                let caller = Caller { actor:i as u32 + 1, session:session.id };
+                member.sessions.push(session);
+                return Ok(caller);
+            }
+        }
+        Err(self.ended.iter().find(|(old, _)| same(old, cookie)).map_or(UNKNOWN, |&(_, why)| why))
+    }
+
+    fn session(&self, caller: Caller) -> Outcome<&Session> {
+        self.member(caller.actor)?.sessions.iter().find(|s| s.id == caller.session).ok_or(DENIED)
+    }
+
+    pub fn cookie(&self, caller: Caller) -> Outcome<&str> { Ok(&self.session(caller)?.cookie) }
+
+    pub fn csrf(&self, caller: Caller) -> Outcome<&str> { Ok(&self.session(caller)?.csrf) }
+
+    pub fn submitted<'a>(&self, caller: Caller, body: &'a str) -> Outcome<&'a str> {
         let (first, fields) = body.split_once('&').ok_or(DENIED)?;
-        if first.strip_prefix("csrf=") != Some(self.csrf(actor, now)?)
+        if !first.strip_prefix("csrf=").is_some_and(|token| self.csrf(caller).is_ok_and(|csrf| same(csrf, token)))
             || fields.split('&').any(|pair| pair.starts_with("csrf=")) { return Err(DENIED); }
         Ok(fields)
     }
 
-    pub fn logout(&mut self, actor: u32) -> Outcome<()> {
-        let slot = self.players.get_mut(actor.checked_sub(1).ok_or(DENIED)? as usize).ok_or(DENIED)?;
-        slot.session = None;
+    pub fn online(&self, now: u64) -> Vec<bool> {
+        let present = |s: &Session| now.checked_sub(s.used).is_some_and(|idle| idle < PRESENT);
+        self.members.iter().map(|m| m.sessions.iter().any(present)).collect()
+    }
+
+    /// Latest use first, which is this browser.
+    pub fn list(&self, actor: u32) -> Outcome<Vec<Row>> {
+        Ok(self.member(actor)?.sessions.iter().rev().map(|s| Row { id:s.id, issued:s.issued, used:s.used }).collect())
+    }
+
+    /// End the member's sessions that match, and tell their browsers why.
+    fn end(&mut self, actor: u32, why: &'static str, matching: impl Fn(&Session) -> bool) -> Outcome<u32> {
+        let member = self.member_mut(actor)?;
+        let mut old = Vec::new();
+        let mut i = 0;
+        while i < member.sessions.len() {
+            if matching(&member.sessions[i]) { old.push(member.sessions.remove(i).cookie); } else { i += 1; }
+        }
+        let count = old.len() as u32;
+        self.remember(old, why);
+        Ok(count)
+    }
+
+    pub fn end_other(&mut self, caller: Caller, id: u32) -> Outcome<bool> {
+        Ok(id != caller.session && self.end(caller.actor, CLOSED, |s| s.id == id)? == 1)
+    }
+
+    pub fn end_others(&mut self, caller: Caller) -> Outcome<u32> {
+        self.end(caller.actor, CLOSED, |s| s.id != caller.session)
+    }
+
+    /// This member has a new password. It works at once, whatever anybody has
+    /// guessed before, and no older session or code outlives it. Only the
+    /// limit on asking for codes goes on.
+    pub fn renewed(&mut self, actor: u32) -> Outcome<()> {
+        let member = self.member_mut(actor)?;
+        member.invite = None;
+        member.recovery = None;
+        member.guard = Guard { recovery:member.guard.recovery, ..Guard::default() };
+        self.end(actor, CHANGED, |_| true).map(|_| ())
+    }
+
+    pub fn logout(&mut self, caller: Caller) -> Outcome<()> {
+        let member = self.member_mut(caller.actor)?;
+        member.sessions.retain(|s| s.id != caller.session);
         Ok(())
     }
 }
@@ -122,33 +317,152 @@ impl Sessions {
 mod tests {
     use super::*;
 
+    const HOUR: u64 = 3_600_000;
+    const DAY: u64 = 24 * HOUR;
+
+    fn signed_in(s: &mut Sessions, actor: u32, now: u64) -> (Caller, String) {
+        let caller = s.open(actor, now).unwrap();
+        let cookie = s.cookie(caller).unwrap().to_string();
+        (caller, cookie)
+    }
+
     #[test]
-    fn independent_clients_rotate_and_expire_even_with_a_fixed_campaign_clock() {
-        let mut s = Sessions::new(2).unwrap();
-        let one = format!("code={}", s.players[0].invite);
-        let two = format!("code={}", s.players[1].invite);
-        assert_eq!(s.admit(&one, 9), Ok(1));
-        assert_eq!(s.admit(&one, 9), Err(DENIED));
-        let first = s.cookie(1, 9).unwrap().to_string();
-        let body = format!("csrf={}&player=Alder&rev=1", s.csrf(1, 9).unwrap());
-        assert!(!body.contains(first.as_str()));
-        assert_eq!(s.actor(Some(&first), 8), Err(DENIED));
-        assert_eq!(s.actor(Some(&first), 3608), Ok(1));
-        assert_eq!(s.actor(Some(&first), 3609), Err(DENIED));
-        assert_eq!(s.admit(&two, 11), Ok(2));
-        let second = s.cookie(2, 11).unwrap().to_string();
-        assert!(s.submitted(1, &body, 12).is_ok());
-        assert!(s.submitted(1, &format!("{}&csrf=x", body), 12).is_err());
-        assert!(s.submitted(2, &body, 12).is_err());
-        let next = format!("code={}", s.players[0].invite);
-        assert_eq!(s.admit(&next, 13), Ok(1));
-        assert!(s.submitted(1, &body, 13).is_err());
-        assert_eq!(s.actor(Some(&first), 13), Err(DENIED));
-        s.logout(1).unwrap();
-        assert_eq!(s.online(13), vec![false,true]);
-        assert_eq!(s.actor(Some(&second), 13), Ok(2));
-        assert_eq!(s.actor(Some(&second), 3611), Err(DENIED));
-        let other = Sessions::new(2).unwrap();
-        assert!(other.actor(Some(&second), 17).is_err());
+    fn invitations_belong_to_one_name_and_only_to_members_without_an_account() {
+        let mut s = Sessions::new(&[false, true, false]).unwrap();
+        let first = s.members[0].invite.clone().unwrap();
+        let third = s.members[2].invite.clone().unwrap();
+        assert!(first != third && first.len() == 64 && s.members[1].invite.is_none());
+        assert!(s.invited(Some(1), &first) && s.invited(Some(3), &third));
+        for (actor, code) in [(Some(1), third.as_str()), (Some(2), &first), (None, &first), (Some(1), ""),
+                              (Some(1), &first[..63]), (Some(0), &first), (Some(4), &first)] {
+            assert!(!s.invited(actor, code));
+        }
+        s.renewed(1).unwrap();
+        assert!(!s.invited(Some(1), &first) && s.invited(Some(3), &third));
+    }
+
+    #[test]
+    fn sessions_are_independent_and_say_why_they_ended() {
+        let mut s = Sessions::new(&[true, true]).unwrap();
+        assert_eq!(s.caller(None, 0), Err(""));
+        assert_eq!(s.caller(Some("0"), 0), Err(UNKNOWN));
+        let (one, cookie_one) = signed_in(&mut s, 1, 0);
+        let (two, cookie_two) = signed_in(&mut s, 1, 5);
+        let (other, cookie_other) = signed_in(&mut s, 2, 6);
+        assert!(cookie_one != cookie_two && one.session != two.session && other.session == 1);
+        assert_eq!(s.caller(Some(&cookie_one), 7), Ok(one));
+        assert_eq!(s.caller(Some(&cookie_two), 8), Ok(two));
+        assert_eq!(s.caller(Some(&cookie_other), 9), Ok(other));
+        // A form belongs to the browser that got the page, not to the member.
+        let body = format!("csrf={}&player=Alder", s.csrf(one).unwrap());
+        assert_eq!(s.submitted(one, &body), Ok("player=Alder"));
+        assert!(s.submitted(two, &body).is_err() && s.submitted(other, &body).is_err());
+        assert!(s.submitted(one, &format!("{}&csrf=x", body)).is_err());
+        assert!(!body.contains(&cookie_one));
+        assert_eq!(s.list(1).unwrap().iter().map(|r| r.id).collect::<Vec<_>>(), vec![two.session, one.session]);
+        // Nobody can end the own session here or one of another member.
+        assert_eq!(s.end_other(one, one.session), Ok(false));
+        assert_eq!(s.end_other(one, other.session), Ok(false));
+        assert_eq!(s.end_other(one, two.session), Ok(true));
+        assert_eq!(s.caller(Some(&cookie_two), 10), Err(CLOSED));
+        assert_eq!(s.caller(Some(&cookie_one), 10), Ok(one));
+        s.logout(one).unwrap();
+        assert_eq!(s.caller(Some(&cookie_one), 11), Err(UNKNOWN));
+        let (_, cookie) = signed_in(&mut s, 2, 12);
+        s.renewed(2).unwrap();
+        assert_eq!(s.caller(Some(&cookie), 13), Err(CHANGED));
+        assert_eq!(s.caller(Some(&cookie_other), 13), Err(CHANGED));
+        let mut fresh = Sessions::new(&[true, true]).unwrap();
+        assert_eq!(fresh.caller(Some(&cookie), 13), Err(UNKNOWN));
+    }
+
+    #[test]
+    fn unused_and_old_sessions_end_and_the_ninth_replaces_the_stalest() {
+        let mut s = Sessions::new(&[true]).unwrap();
+        let (one, idle) = signed_in(&mut s, 1, 0);
+        assert_eq!(s.caller(Some(&idle), DAY - 1), Ok(one));
+        assert_eq!(s.caller(Some(&idle), 2 * DAY - 2), Ok(one));
+        assert_eq!(s.caller(Some(&idle), 3 * DAY - 2), Err(EXPIRED));
+        let (two, busy) = signed_in(&mut s, 1, 0);
+        for hours in (0..720).step_by(23) { assert_eq!(s.caller(Some(&busy), hours * HOUR), Ok(two)); }
+        assert_eq!(s.caller(Some(&busy), 30 * DAY - 1), Ok(two));
+        assert_eq!(s.caller(Some(&busy), 30 * DAY), Err(EXPIRED));
+        let start = 40 * DAY;
+        let all: Vec<_> = (0..8).map(|i| signed_in(&mut s, 1, start + i)).collect();
+        assert_eq!(s.caller(Some(&all[0].1), start + 9), Ok(all[0].0));
+        let (_, ninth) = signed_in(&mut s, 1, start + 10);
+        assert_eq!(s.caller(Some(&all[1].1), start + 11), Err(REPLACED));
+        assert_eq!(s.caller(Some(&all[0].1), start + 11), Ok(all[0].0));
+        assert!(s.caller(Some(&ninth), start + 11).is_ok());
+        assert_eq!(s.list(1).unwrap().len(), 8);
+        assert_eq!(s.end_others(all[0].0), Ok(7));
+        assert_eq!(s.online(start + 11), vec![true]);
+        assert_eq!(s.online(start + 11 + PRESENT), vec![false]);
+    }
+
+    #[test]
+    fn attempts_and_locks_belong_to_one_name_and_place() {
+        let mut s = Sessions::new(&[true, true]).unwrap();
+        for i in 0..10 { assert_eq!(s.attempt(Some(1), Try::SignIn, i), Ok(true)); }
+        assert_eq!(s.attempt(Some(1), Try::SignIn, 10), Ok(false));
+        assert_eq!(s.attempt(Some(2), Try::SignIn, 10), Ok(true));
+        assert_eq!(s.attempt(None, Try::SignIn, 10), Ok(true));
+        for _ in 0..3 { assert_eq!(s.attempt(None, Try::Recovery, 10), Ok(true)); }
+        assert_eq!(s.attempt(None, Try::Recovery, 10), Ok(false));
+        assert_eq!(s.attempt(Some(1), Try::SignIn, 900_000), Ok(true));
+        assert!(s.attempt(Some(3), Try::SignIn, 0).is_err());
+        for (place, other) in [(Place::Door, Place::Inside), (Place::Inside, Place::Door)] {
+            let mut s = Sessions::new(&[true, true]).unwrap();
+            for i in 0..4 { s.failed(1, place, i).unwrap(); }
+            assert!(!s.locked(Some(1), place, 4));
+            s.failed(1, place, 4).unwrap();
+            assert!(s.locked(Some(1), place, 5) && !s.locked(Some(1), other, 5) && !s.locked(Some(1), place, 900_000));
+            assert!(!s.locked(Some(2), place, 5) && !s.locked(None, place, 5) && !s.locked(Some(3), place, 5));
+            s.proved(1).unwrap();
+            assert_eq!(s.locked(Some(1), place, 5), matches!(place, Place::Inside));
+        }
+    }
+
+    #[test]
+    fn a_recovery_code_works_once_and_a_newer_one_replaces_it() {
+        let mut s = Sessions::new(&[true, true]).unwrap();
+        assert!(!s.recoverable(Some(1), "", 0));
+        s.recover(1, "Alder", 0).unwrap();
+        let old = s.members[0].recovery.as_ref().unwrap().0.clone();
+        assert!(s.recoverable(Some(1), &old, HOUR) && !s.recoverable(Some(1), &old, HOUR + 1));
+        assert!(!s.recoverable(Some(2), &old, 1) && !s.recoverable(None, &old, 1));
+        s.recover(1, "Alder", 5).unwrap();
+        let new = s.members[0].recovery.as_ref().unwrap().0.clone();
+        assert!(old != new && !s.recoverable(Some(1), &old, 6));
+        assert_eq!(s.redeem(1, &old, 6), Ok(false));
+        assert_eq!(s.redeem(1, &new, 6), Ok(true));
+        assert_eq!(s.redeem(1, &new, 7), Ok(false));
+        assert_eq!(s.redeem(2, &new, 7), Ok(false));
+    }
+
+    #[test]
+    fn a_new_password_ends_everything_older_for_one_member() {
+        let mut s = Sessions::new(&[false, false]).unwrap();
+        let invites: Vec<String> = s.members.iter().map(|m| m.invite.clone().unwrap()).collect();
+        let mut cookies = Vec::new();
+        for actor in [1, 2] {
+            s.recover(actor, "Alder", 0).unwrap();
+            cookies.push(signed_in(&mut s, actor, 0).1);
+            for i in 0..10 { s.attempt(Some(actor), Try::SignIn, i).unwrap(); }
+            for i in 0..3 { s.attempt(Some(actor), Try::Recovery, i).unwrap(); }
+            for i in 0..5 { for place in [Place::Door, Place::Inside] { s.failed(actor, place, i).unwrap(); } }
+        }
+        let codes: Vec<String> = s.members.iter().map(|m| m.recovery.as_ref().unwrap().0.clone()).collect();
+        s.renewed(1).unwrap();
+        for (i, old) in [(0, false), (1, true)] {
+            let actor = Some(i as u32 + 1);
+            assert_eq!((s.invited(actor, &invites[i]), s.recoverable(actor, &codes[i], 9)), (old, old));
+            assert_eq!((s.locked(actor, Place::Door, 9), s.locked(actor, Place::Inside, 9)), (old, old));
+            assert_eq!(s.caller(Some(&cookies[i]), 9).is_ok(), old);
+            assert_eq!(s.attempt(actor, Try::SignIn, 10), Ok(!old));
+            assert_eq!(s.attempt(actor, Try::Recovery, 10), Ok(false));
+        }
+        assert_eq!(s.redeem(1, &codes[0], 9), Ok(false));
+        assert_eq!(s.caller(Some(&cookies[0]), 9), Err(CHANGED));
     }
 }

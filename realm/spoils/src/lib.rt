@@ -39,7 +39,8 @@ pub fn saved(hp: u32, maximum: u32, now: u64) -> Injury
 #[total]
 pub fn validate(s: &Injury, now: u64) -> Result<(), &'static str> {
     if s.hp == 0 && s.maximum == 0 && s.at == 0 { return Ok(()); }
-    if s.hp == 0 || s.hp >= s.maximum || s.maximum > 160 { return Err("INVALID_STATE"); }
+    // Two events, the strongest prefix and an elite role make 282 of 50.
+    if s.hp == 0 || s.hp >= s.maximum || s.maximum > 282 { return Err("INVALID_STATE"); }
     if s.at < 946_684_800_000 || s.at > now { return Err("CLOCK_RANGE"); }
     Ok(())
 }

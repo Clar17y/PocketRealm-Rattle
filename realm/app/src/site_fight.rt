@@ -200,9 +200,10 @@ mod tests {
 
     const NOW: u64 = 1_700_000_000_000;
 
-    // A new character stands in Forest Edge, next to its first nest.
+    // A new character stands in Forest Edge, next to its first nest. The
+    // quests of this one ask for fifteen victories.
     fn edge(seed: u32) -> Game {
-        let mut g = act(&Game::create(NOW, "Ash").unwrap(), Action::Gather(0, 30), NOW);
+        let mut g = act(&Game::create(NOW, "Holly").unwrap(), Action::Gather(0, 30), NOW);
         g.field.seed = seed;
         g
     }
@@ -235,7 +236,6 @@ mod tests {
             // The first nest holds one mouse. Only the wounded lose to it.
             let mut g = edge(seed);
             if seed % 3 != 0 { g.hero.hp = 1 + seed % 5; }
-            // This character's quests ask for fifteen victories.
             let g = act(&act(&g, Action::QuestOpen, NOW), Action::SiteStart(true, 3), NOW);
             assert_eq!(g.field.seed, siteplay::reserve(seed));
             assert!(g.encode().starts_with(b"PR35 0 0 1 "));
@@ -246,7 +246,7 @@ mod tests {
             let price = 50 * r.room.foes.len() as u64;
             assert_eq!(before.view(at).unwrap().turns - g.view(at).unwrap().turns, price);
             assert_eq!(g.field.seed, siteplay::reserve(seed));
-            let quest = g.quests.as_ref().unwrap().rows.iter().find(|r| r.target == 15).unwrap();
+            let quest = g.quests.as_ref().unwrap().rows.iter().find(|r| r.kind == 0).unwrap();
             assert_eq!(quest.progress, (f.outcome != 2) as u32);
             if f.outcome == 2 {
                 assert_eq!((status(&g, true, 3), r.end.fresh, r.end.paid), (Some(sitegate::fresh()), 0, [0; 3]));
@@ -258,6 +258,20 @@ mod tests {
             assert!(matches!(g.change(g.version, Action::SiteRound(0), at), Err("NO_COMBAT_SESSION")));
         }
         assert!(seen[1] > 0 && seen[2] > 0, "{seen:?}");
+    }
+
+    #[test]
+    fn changed_settings_stay_in_front_of_a_fight() {
+        let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        let g = act(&g, Action::Settings([2500, 25, 1, 0, 0, 5]), NOW);
+        let text = String::from_utf8(g.encode()).unwrap();
+        assert!(text.starts_with("PR36 6 ") && text.split_once(" PR").unwrap().1.starts_with("35 0 0 1 "));
+        let (_, done, at) = finish(g, NOW);
+        assert_eq!(done.settings.changes(), 1);
+        // Nothing but this order is a save.
+        let (settings, rest) = text.split_once(" PR35 ").unwrap();
+        let (fight, older) = rest.split_once(" PR").unwrap();
+        assert!(Game::decode(format!("PR35 {} {} PR{}", fight, settings, older).as_bytes(), at).is_err());
     }
 
     #[test]

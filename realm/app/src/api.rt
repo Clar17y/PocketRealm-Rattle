@@ -129,6 +129,25 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             if a[3] > 1 { return Err("INVALID_FORM"); }
             Ok((a[0], Action::Discard(a[1], a[2], a[3] != 0)))
         }
+        "/play/settings" => {
+            let mut form = crate::reader::Form::new(text);
+            let version = form.word("rev=")?;
+            let mut values = [0; 6];
+            for ((_, name), value) in crate::settings::OFFERED.into_iter().zip(&mut values) {
+                *value = form.word(&format!("{}=", name))?;
+            }
+            form.end()?;
+            Ok((version, Action::Settings(values)))
+        }
+        "/play/casino-exchange" => {
+            let a = fields(text, &["rev", "turns"])?;
+            Ok((a[0], Action::Exchange(a[1])))
+        }
+        // The server adds the table.
+        "/play/casino-bet" => {
+            let a = fields(text, &["rev", "place", "amount"])?;
+            Ok((a[0], Action::Bet((a[1], a[2]), None)))
+        }
         "/play/use-stored" => {
             let a = fields(text, &["rev"])?;
             Ok((a[0], Action::DrinkStored))
@@ -194,6 +213,7 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "item"])?;
             Ok((a[0], Action::BuyScroll(a[1])))
         }
+        "/play/events-start" => Ok((fields(text, &["rev"])?[0], Action::EventsStart)),
         "/play/quest-open" => Ok((fields(text, &["rev"])?[0], Action::QuestOpen)),
         "/play/quest-claim" | "/play/quest-reroll" | "/play/quest-bonus" => {
             let a = fields(text, &["rev", "quest"])?;
@@ -207,6 +227,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
         "/play/forge-upgrade" | "/play/forge-reroll" => {
             let a = fields(text, &["rev", "item", "sacrifice"])?;
             Ok((a[0], Action::Forge(path == "/play/forge-reroll", a[1], a[2])))
+        }
+        "/play/trade" => {
+            let a = fields(text, &["rev", "offer", "item"])?;
+            Ok((a[0], Action::Trade(a[1], a[2])))
         }
         "/play/craft" => {
             let a = fields(text, &["rev", "recipe", "quantity"])?;

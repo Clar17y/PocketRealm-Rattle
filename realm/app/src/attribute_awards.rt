@@ -66,8 +66,9 @@ impl Paid {
         if required != self.rows.len() || g.hero.earned != self.through(updated) { return Err(BAD_SAVE); }
         for p in &self.rows {
             let i = p.id as usize;
+            let unlocked = first as u64 + !crate::badge_events::by_payment(p.id) as u64;
             if !book.claimed[i] || book.at[i] == 0 || book.at[i] > p.at || p.at > updated
-                || p.rev > g.version || p.rev as u64 <= first as u64 + 1 {
+                || p.rev > g.version || p.rev as u64 <= unlocked {
                 return Err(BAD_SAVE);
             }
         }

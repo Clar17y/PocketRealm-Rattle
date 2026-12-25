@@ -4,7 +4,8 @@ use crate::page::{abandon, amount, escape_html, hunt_rewards, potion_label, poti
 use crate::site_log::{self, Entry, Report};
 use crate::state::{Game, Outcome};
 use crate::templates_page::{self, action_label};
-use crate::{site_fight, world};
+use crate::{settings, site_fight, world};
+use camp::View;
 use core::num::casts::FloatCast;
 use core::num::MaybeNan;
 use siteplay::{Fight, Foe, Row};
@@ -266,8 +267,10 @@ pub fn banner(out: &mut String, g: &Game, now: u64) {
 }
 
 /// The second way into a room, next to the automatic fight.
-pub fn offer(out: &mut String, g: &Game, forest: bool, id: u32, room: u32) {
+pub fn offer(out: &mut String, g: &Game, v: &View, forest: bool, id: u32, room: u32) {
     let _ = write!(out, r#"<form method="post" action="/play/site-start"><input type="hidden" name="rev" value="{}">
 <input type="hidden" name="map" value="{}"><input type="hidden" name="site" value="{}">
-<button aria-label="Fight room {} at site #{} by hand">Fight room {} by hand</button></form>"#, g.version, !forest as u32, id, room, id, room);
+"#, g.version, !forest as u32, id);
+    settings::start_button(out, g, v, &format!("Fight room {} at site #{} by hand", room, id), &format!("Fight room {} by hand", room));
+    out.push_str("</form>");
 }

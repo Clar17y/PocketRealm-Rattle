@@ -1,0 +1,125 @@
+#![dialect(Rust)]
+
+use forge::Details;
+use super::{MAX_HEALTH, Stats, awarded, bonuses, equipped, expanded_maximum, later, maximum, rewarded_maximum, working};
+
+const PLAIN: [(u32, u32); 4] = [(0, 0); 4];
+
+fn at(kind: u32) -> usize {
+    (wardrobe::slot(kind) - 1) as usize
+}
+
+// A forged code with the first bonuses that this template can have.
+fn forged(kind: u32, count: u32) -> u32 {
+    let mut picks = PLAIN;
+    for n in 1..=count {
+        picks[(n - 1) as usize] = forge::decode(n * 65536 + 0xd000 + kind).unwrap().picks[0];
+    }
+    forge::encode(Details { kind, rarity:count + 1, picks }).unwrap()
+}
+
+fn alone(code: u32) -> [u32;12] {
+    let mut worn = [0;12];
+    worn[at(vex::split(code).0 % 256)] = code;
+    worn
+}
+
+#[test]
+fn shields_give_their_listed_stats_in_the_off_hand_only() {
+    for (kind, stats) in [(137, [10, 4, 0, 8]), (138, [14, 5, 8, 12])] {
+        let (s, hand) = working(0, &alone(kind)).unwrap();
+        assert_eq!(([s.accuracy, s.armour, s.magic_defence, s.health], hand), (stats, 0));
+        assert_eq!((s.attack, s.magic_power, s.ranged_power, s.dodge, s.luck), (0, 0, 0, 0, 0));
+        for i in 0..12 {
+            let mut worn = [0;12];
+            worn[i] = kind;
+            assert_eq!(awarded(0, &worn).is_ok(), i == 1);
+        }
+        // The Forge can add bonuses to a shield like to any other piece.
+        let armour = forge::encode(Details { kind, rarity:2, picks:[(4, 1), (0, 0), (0, 0), (0, 0)] }).unwrap();
+        assert_eq!(awarded(0, &alone(armour)).unwrap().armour, stats[1] + 1);
+    }
+}
+
+#[test]
+fn a_stone_adds_to_plain_and_forged_pieces_and_keeps_the_weapon() {
+    for (kind, hand) in [(33, 33), (34, 0), (35, 35), (36, 0)] {
+        for code in [kind, forged(kind, 1), forged(kind, 4)] {
+            let (bare, before) = working(0, &alone(code)).unwrap();
+            let (s, after) = working(0, &alone(vex::set(code))).unwrap();
+            let add = vex::stone(kind);
+            assert_eq!((before, after), (hand, hand));
+            assert_eq!([s.attack, s.magic_power, s.accuracy, s.armour, s.magic_defence, s.health],
+                [bare.attack + add.attack, bare.magic_power + add.magic_power, bare.accuracy + add.accuracy,
+                 bare.armour + add.armour, bare.magic_defence + add.magic_defence, bare.health + add.health]);
+            assert_eq!((s.ranged_power, s.dodge, s.luck, s.inventory_slots),
+                (bare.ranged_power, bare.dodge, bare.luck, bare.inventory_slots));
+            assert_eq!((s.crit_chance.to_bits(), s.crit_damage.to_bits()),
+                (bare.crit_chance.to_bits(), bare.crit_damage.to_bits()));
+        }
+    }
+}
+
+#[test]
+fn earlier_histories_contain_nothing_from_vex() {
+    for code in [137, 138, forged(137, 1), forged(138, 4), 163, 164, 165, 166, vex::set(forged(33, 2)), vex::set(forged(36, 3))] {
+        let worn = alone(code);
+        assert!(later(code) && awarded(0, &worn).is_ok(), "{code}");
+        assert!(equipped(0, &worn).is_err() && bonuses(0, &worn).is_err());
+        assert_eq!(maximum(&attributes::starter(), 0, &worn), 0);
+        assert!(expanded_maximum(&attributes::starter(), 0, &worn) > 0);
+    }
+    for code in [0, 1, 33, 36, 136, 143, forged(33, 1), forged(136, 1)] { assert!(!later(code), "{code}"); }
+    for code in 144..=162 { assert!(later(code)); }
+}
+
+#[test]
+fn a_stone_never_turns_a_wrong_code_into_a_piece() {
+    // An unknown pick, the wrong place and an occupied place.
+    for kind in 163..=166 {
+        let mut worn = alone(kind);
+        assert!(awarded(0, &worn).is_ok());
+        worn[at(kind - 130)] = 0x00ff_ff00 | kind;
+        assert!(awarded(0, &worn).is_err());
+        let mut worn = [0;12];
+        worn[1] = kind;
+        assert!(awarded(0, &worn).is_err());
+    }
+    assert!(awarded(8, &alone(163)).is_err());
+}
+
+// The best health of every slot, over all templates, picks and stones.
+#[test]
+fn the_healthiest_equipment_reaches_the_limit_exactly() {
+    let mut worn = [0;12];
+    let mut best = [0;12];
+    for kind in 5..=162 {
+        if wardrobe::slot(kind) == 12 { continue; }
+        let mut codes = vec![kind];
+        for n in 1..=50 {
+            for rarity in 2..=5u32 {
+                let mut picks = PLAIN;
+                for pick in &mut picks[..(rarity - 1) as usize] { *pick = (5, n); }
+                codes.extend(forge::encode(Details { kind, rarity, picks }));
+            }
+        }
+        for code in codes.clone() { codes.push(vex::set(code)); }
+        for code in codes {
+            // Templates that are only crafted have no plain code.
+            let Ok(Stats { health, .. }) = awarded(0, &alone(code)) else { continue };
+            if health > best[at(kind)] {
+                best[at(kind)] = health;
+                worn[at(kind)] = code;
+            }
+        }
+    }
+    // The third kit piece adds the last two points. No other piece in its slot gives health.
+    let kit = 1 << 2;
+    assert_eq!((best[at(3)], wardrobe::piece(3).unwrap().health), (0, 2));
+    assert_eq!(best.iter().sum::<u32>() + 2, MAX_HEALTH);
+    assert_eq!(awarded(kit, &worn).unwrap().health, 137);
+    assert_eq!((worn[0] % 256, worn[1] % 256, worn[3] % 256), (165, 138, 166));
+    let hero = attributes::Stats { vitality:160, ..attributes::starter() };
+    assert_eq!(rewarded_maximum(&hero, kit, &worn), 1037);
+    assert_eq!(expanded_maximum(&attributes::Stats { vitality:104, ..hero }, kit, &worn), 757);
+}

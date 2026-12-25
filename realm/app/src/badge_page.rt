@@ -115,7 +115,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
         titles(out, book, g.version, entries);
     } else {
         out.push_str(r#"<p><b>Tracking is off.</b> You’re previewing the catalogue for this character.</p>
-<p>Saved kills, levels and exploration can count toward future unlocks. Missing history cannot be restored. Crafts, gathers and turns spent count from activation.</p>"#);
+<p>Saved kills, levels, exploration and casino play can count toward future unlocks. Missing history cannot be restored. Crafts, gathers and turns spent count from activation.</p>"#);
         if g.version < u32::MAX {
             let _ = write!(out, r#"<form method="post" action="/play/achievement-start"><input type="hidden" name="rev" value="{}"><button>Start tracking achievements</button></form>"#, g.version);
         }
@@ -124,7 +124,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
 <p>Two kinds of goal are checked only when something changes. Thorough, Surveyor and World Walker wait for an expedition to complete a zone. Rising Star, Veteran and Legend wait for a hunt win, gathering or crafting to raise your level. Once every zone is complete or you are level 100, any still locked stay locked.</p>
 <p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
-<p>World bosses appear only in private groups. Some milestones need features unavailable here, including duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
+<p>World bosses appear only in private groups. Some milestones need features unavailable here, including duels, guilds, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
     let _ = write!(out, r#"<a href="/achievements"{}>All</a>"#, current);
@@ -154,7 +154,9 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         3 => "Crafts", 4 => "Rare crafts", 5 => "Epic crafts", 6 => "Forge upgrades",
         7 => "Character level", 8 => "Highest skill level", 9 => "Gathering actions",
         10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
-        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated", 36..=54 => "Family kills", _ => "Progress",
+        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated",
+        24 => "Most gold held", 25 => "Bets placed", 26 => "Gold wagered", 27 => "Turns exchanged",
+        36..=54 => "Family kills", _ => "Progress",
     }
 }
 
@@ -222,9 +224,10 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
     }
     if !e.owned {
         match d.metric {
-            0..=13 | 36..=54 => {}
+            0..=13 | 25..=27 | 36..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
+            24 => out.push_str("<p>Only the gold you hold after an exchange or a win at the casino counts.</p>"),
             _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
             _ => out.push_str("<p>Unavailable in the local game</p>"),
         }
@@ -313,7 +316,7 @@ mod tests {
     fn errors_return_to_the_same_character() {
         for code in ["TRACKING_REQUIRED", "ALREADY_TRACKING", "NO_TITLE_REWARD", "NOT_UNLOCKED",
                      "ALREADY_CLAIMED", "NO_REWARD"] {
-            let html = characters::scoped(page::error(code), Some("Rowan_01"));
+            let html = characters::scoped(page::error(code, "/"), Some("Rowan_01"));
             assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/achievements""#));
         }
     }

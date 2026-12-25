@@ -5,11 +5,18 @@ use core::num::MaybeNan;
 use core::num::casts::FloatCast;
 
 ghost { use Rattle.inventory.specs as I };
+ghost { use Rattle.vex.specs as Vex };
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod award_tests;
+#[cfg(test)]
+mod vex_tests;
+
+/// The most health that equipment can add: the best craft in every slot, the
+/// Spiritbound Aegis and a Spiritstone in both the staff and the robes.
+pub const MAX_HEALTH: u32 = 137;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Levels {
@@ -266,15 +273,28 @@ pub fn bonuses(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     equipped(mask, extra)
 }
 
+/// Family awards and goods from Vex, which only later histories can contain.
+#[total]
+pub fn later(code: u32) -> bool
+    ensures awards { (144 ≤ code) × (code ≤ 162) → result ≡ true }
+    ensures shields { Vex.soulbound (code % 256) ≡ true → result ≡ true }
+    ensures stones { Vex.stoned code ≡ true → result ≡ true }
+    ensures earlier {
+        (code < 144) × (Vex.soulbound (code % 256) ≡ false) × (Vex.stoned code ≡ false) → result ≡ false
+    }
+{
+    matches!(code, 144..=162) || vex::soulbound(code % 256) || vex::split(code).1
+}
+
 #[total]
 pub fn equipped(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
-    for &kind in extra {
-        if matches!(kind, 144..=162) { return Err("INVALID_SLOT"); }
+    for &code in extra {
+        if later(code) { return Err("INVALID_SLOT"); }
     }
     awarded(mask, extra)
 }
 
-/// After the caller has established the ownership of any family rewards.
+/// After the caller has established where family rewards and goods from Vex came from.
 #[total]
 pub fn awarded(mask: u32, extra: &[u32;12]) -> Result<Stats, &'static str> {
     Ok(working(mask, extra)?.0)
@@ -307,6 +327,38 @@ fn rolled(details: forge::Details) -> (Bonus, F, F) {
     (b, chance, damage)
 }
 
+/// A boss stone adds to whatever the Forge left on the piece.
+#[total]
+fn with_stone(b: Bonus, s: vex::Stone) -> Bonus
+    ensures weapon {
+        (b.attack ≤ 1000) × (b.magic_power ≤ 1000) × (b.accuracy ≤ 1000)
+            × (s.attack ≤ 1000) × (s.magic_power ≤ 1000) × (s.accuracy ≤ 1000)
+            → (result.attack ≡ b.attack + s.attack) × (result.magic_power ≡ b.magic_power + s.magic_power)
+                × (result.accuracy ≡ b.accuracy + s.accuracy)
+    }
+    ensures protection {
+        (b.armour ≤ 1000) × (b.magic_defence ≤ 1000) × (b.health ≤ 1000)
+            × (s.armour ≤ 1000) × (s.magic_defence ≤ 1000) × (s.health ≤ 1000)
+            → (result.armour ≡ b.armour + s.armour) × (result.magic_defence ≡ b.magic_defence + s.magic_defence)
+                × (result.health ≡ b.health + s.health)
+    }
+    ensures kept {
+        (result.ranged_power ≡ b.ranged_power) × (result.dodge ≡ b.dodge) × (result.luck ≡ b.luck)
+            × (result.crit_chance_percent ≡ b.crit_chance_percent)
+            × (result.crit_damage_percent ≡ b.crit_damage_percent) × (result.inventory_slots ≡ b.inventory_slots)
+    }
+{
+    Bonus {
+        attack: b.attack.saturating_add(s.attack),
+        magic_power: b.magic_power.saturating_add(s.magic_power),
+        accuracy: b.accuracy.saturating_add(s.accuracy),
+        armour: b.armour.saturating_add(s.armour),
+        magic_defence: b.magic_defence.saturating_add(s.magic_defence),
+        health: b.health.saturating_add(s.health),
+        ..b
+    }
+}
+
 /// Resolve the working stats and plain main-hand kind together. The saved
 /// code retains the original picks even after the owned item disappears.
 #[total]
@@ -322,13 +374,13 @@ pub fn working(mask: u32, extra: &[u32;12]) -> Result<(Stats, u32), &'static str
         slots[(at-1) as usize] = Some(Item { kind, rarity:1, working:true, bonus:no_bonus() });
     }
     for i in 0..12 {
-        let code = extra[i];
+        let (code, stone) = vex::split(extra[i]);
         if code == 0 { continue; }
         if slots[i].is_some() { return Err("INVALID_SLOT"); }
         // Family awards are plain legendary templates with no instance rolls.
         // Both packed formats exclude these kinds.
         let award = matches!(code, 144..=162);
-        if matches!(code, 5..=36 | 41..=43 | 136) || award {
+        if matches!(code, 5..=36 | 41..=43 | 136..=138) || award {
             let rarity = if award { 5 } else { 1 };
             slots[i] = Some(Item { kind:code, rarity, working:true, bonus:no_bonus() });
         } else {
@@ -339,6 +391,9 @@ pub fn working(mask: u32, extra: &[u32;12]) -> Result<(Stats, u32), &'static str
             let (bonus, chance, damage) = if working { rolled(d) } else { (no_bonus(), fp(0), fp(0)) };
             fractions[i] = (chance, damage);
             slots[i] = Some(Item { kind:d.kind, rarity:d.rarity, working, bonus });
+        }
+        if stone {
+            slots[i] = slots[i].map(|item| Item { bonus:with_stone(item.bonus, vex::stone(item.kind)), ..item });
         }
     }
     let hand = if let Some(item) = slots[0] { item.kind } else { 0 };
@@ -375,10 +430,10 @@ pub fn maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
 #[total]
 pub fn expanded_health(vitality: u32, bonus: u32) -> u32
     requires vitality_range { vitality ≤ 160 }
-    requires gear { bonus ≤ 128 }
+    requires gear { bonus ≤ 137 }
     ensures exact { result ≡ 100 + 5 * vitality + bonus }
-    ensures bound { vitality ≤ 104 → (100 ≤ result) × (result ≤ 748) }
-    ensures ceiling { (100 ≤ result) × (result ≤ 1028) }
+    ensures bound { vitality ≤ 104 → (100 ≤ result) × (result ≤ 757) }
+    ensures ceiling { (100 ≤ result) × (result ≤ 1037) }
 {
     100 + vitality * 5 + bonus
 }
@@ -386,7 +441,7 @@ pub fn expanded_health(vitality: u32, bonus: u32) -> u32
 /// Like maximum, but accepts crafted history and its wider health range.
 #[total]
 pub fn expanded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
-    ensures bound { result ≤ 748 }
+    ensures bound { result ≤ 757 }
 {
     if !attributes::valid_build(s) { return 0; }
     equipped_health(s.vitality, mask, extra)
@@ -395,8 +450,8 @@ pub fn expanded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u
 /// The caller checks the actual earned budget before using this wider range.
 #[total]
 pub fn rewarded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u32
-    ensures bound { result ≤ 1028 }
-    ensures legacy { s.now.vitality ≤ 104 → result ≤ 748 }
+    ensures bound { result ≤ 1037 }
+    ensures legacy { s.now.vitality ≤ 104 → result ≤ 757 }
     ensures overspent {
         160 < s.now.vitality + s.now.strength + s.now.dexterity
             + s.now.intelligence + s.now.luck + s.now.evasion → result ≡ 0
@@ -409,11 +464,11 @@ pub fn rewarded_maximum(s: &attributes::Stats, mask: u32, extra: &[u32;12]) -> u
 #[total]
 fn equipped_health(vitality: u32, mask: u32, extra: &[u32;12]) -> u32
     requires vitality_range { vitality ≤ 160 }
-    ensures bound { result ≤ 1028 }
-    ensures legacy { vitality ≤ 104 → result ≤ 748 }
+    ensures bound { result ≤ 1037 }
+    ensures legacy { vitality ≤ 104 → result ≤ 757 }
 {
     let Ok(b) = awarded(mask, extra) else { return 0 };
-    if b.health > 128 { return 0; }
+    if b.health > MAX_HEALTH { return 0; }
     expanded_health(vitality, b.health)
 }
 

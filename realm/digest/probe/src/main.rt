@@ -1,0 +1,59 @@
+//! One independent TSV request and response per line. Bytes travel in hex.
+#![dialect(Rust)]
+
+use std::io::{self, BufWriter, Write};
+
+type Outcome<T> = Result<T, &'static str>;
+
+const INVALID: &str = "INVALID_FORM";
+const LIMIT: usize = 1 << 19;
+
+fn bytes(raw: &str) -> Outcome<Vec<u8>> {
+    if raw.len() % 2 != 0 || !raw.is_ascii() { return Err(INVALID); }
+    (0..raw.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| INVALID))
+        .collect()
+}
+
+fn count(raw: &str) -> Outcome<u32> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err(INVALID); }
+    raw.parse().map_err(|_| INVALID)
+}
+
+fn command(line: &str) -> Outcome<[u8; 32]> {
+    let fields: Vec<&str> = line.split('\t').collect();
+    let (verb, rest) = fields.split_first().ok_or(INVALID)?;
+    let first = bytes(rest.first().ok_or(INVALID)?)?;
+    let second = match rest.get(1) {
+        Some(raw) => bytes(raw)?,
+        None => Vec::new(),
+    };
+    let (first, second) = (first.as_slice(), second.as_slice());
+    if first.len() > LIMIT || second.len() > LIMIT { return Err(INVALID); }
+    Ok(match (*verb, rest.len()) {
+        ("SHA256", 1) => digest::sha256(first),
+        ("HMAC", 2) => digest::hmac(first, second),
+        ("PBKDF2", 3) => {
+            let rounds = count(rest[2])?;
+            if rounds == 0 { return Err(INVALID); }
+            digest::pbkdf2(first, second, rounds)
+        }
+        _ => return Err(INVALID),
+    })
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match command(&line?) {
+            Ok(digest) => {
+                write!(out, "OK\t")?;
+                for byte in digest { write!(out, "{:02x}", byte)?; }
+                writeln!(out)?;
+            }
+            Err(code) => writeln!(out, "ERR\t{}", code)?,
+        }
+        out.flush()?;
+    }
+    Ok(())
+}

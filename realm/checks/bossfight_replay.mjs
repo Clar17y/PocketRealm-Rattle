@@ -354,10 +354,10 @@ const negHeal = record({boss: ALPHA, hp: 500, cap: 500, round: 3, members: [
   member(bare, starter, mid, slots(3), {hp: 300}),
   member(staff, starter, mid, slots(36), {hp: 400, mana: 100}),
   member(staff, starter, mid, slots(45), {hp: 350, mana: 100}),
-  member(bare, starter, mid, slots(3), {hp: 1028}),
+  member(bare, starter, mid, slots(3), {hp: 1037}),
 ]});
 assert.deepEqual(negHeal.members.map(m => m.healing), [-175, 0, -275, -225, 0]);
-assert.deepEqual(negHeal.members.map(m => m.hp), [500, 125, 125, 125, 1028]);
+assert.deepEqual(negHeal.members.map(m => m.hp), [500, 125, 125, 125, 1037]);
 assert.deepEqual(negHeal.members.map(m => m.threat), [-87.5, 0, -137.5, -112.5, 0]);
 
 // 8. Stacked Rally + Fortify + Enhanced Fortitude against physical AoE and Arcane Storm.
@@ -489,7 +489,7 @@ const refusalRequests = [
   [ALPHA, 300, 300, 1, 1, 65, ...Array(65).fill(memberTail).flat()].join('\t'),
   withField(0, 0), withField(0, 107),
   [ALPHA, 0, 0, 1, 1, 1, ...memberTail].join('\t'), withField(1, 301),
-  withField(3, 0), withField(33, 0), withField(29, 1029),
+  withField(3, 0), withField(33, 0), withField(29, 1038),
   withField(30, poolBits(NaN)), withField(31, poolBits(NaN)),
   withField(30, poolBits(Infinity)), withField(31, poolBits(-Infinity)),
   withField(30, poolBits(-1)), withField(31, poolBits(-0.5)),

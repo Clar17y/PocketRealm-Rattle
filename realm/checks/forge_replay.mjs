@@ -9,13 +9,13 @@ import {fixture, source_sha256} from './forge-reference.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const stream = (rows, key) => Buffer.from(rows.map(row => row[key]).join('\n') + '\n');
-function bits(value) {
+export function bits(value) {
   const bytes = Buffer.alloc(8);
   bytes.writeDoubleLE(value);
   return bytes.readBigUInt64LE();
 }
 
-function seedFor(word) {
+export function seedFor(word) {
   const seed = Math.imul(word - 1013904223, 4276115653) >>> 0;
   assert.equal((Math.imul(seed, 1664525) + 1013904223) >>> 0, word);
   return seed;
@@ -52,8 +52,10 @@ async function admission(apply) {
   return 2 * (refusals.length + 3);
 }
 
-export async function corpus(game) {
-  const {gear, roll, apply, matches, decode} = await fixture(game);
+// With shields, only the cases of each kind and only for Vex's two shields.
+export async function corpus(game, shields = false) {
+  const {gear: all, roll, apply, matches, decode} = await fixture(game, shields);
+  const gear = shields ? new Map([137,138].map(kind => [kind, all.get(kind)])) : all;
   const rows = [], observations = createHash('sha256');
   const counts = {upgrade: 0, protected: 0, destroyed: 0, reroll: 0, refused: 0, match: 0};
   let free = 0, exact = 0, nonRounded = 0, pairs = 0, threePick = 0, high = 0;
@@ -108,7 +110,7 @@ export async function corpus(game) {
           assert.equal(fresh.picks.length, rarity);
         }
       }
-      const sameType = [...gear.values()].find(t =>
+      const sameType = [...all.values()].find(t =>
         t.kind !== kind && t.template.itemType === template.itemType).kind;
       const otherType = template.itemType === 'weapon' ? 1 : 37;
       for (const [other, tier, valid] of [[kind,3,true], [sameType,3,!reroll], [otherType,3,false], [kind,4,false]]) {
@@ -162,6 +164,14 @@ export async function corpus(game) {
       seed = result.next;
     }
     assert.equal(missing.size, 0, template.id + ' ' + [...missing]);
+  }
+  if (shields) {
+    for (const kind of gear.keys()) for (const protection of [false,true]) {
+      const item = await send({kind, rarity: 3, protection, seed: seedFor(0xffffffff)});
+      assert.equal(item.status, protection ? 2 : 3);
+    }
+    assert.equal(new Set(rows.map(r => r.input)).size, rows.length);
+    return {rows, summary: {kinds: gear.size, pairs, counts, high, source_sha256}};
   }
   assert.deepEqual([gear.size, slots.size, threePick], [141,12,137]);
 
@@ -235,28 +245,39 @@ export async function corpus(game) {
   return {rows, summary};
 }
 
-async function replay() {
+// Also used by the later comparisons with Vex's goods.
+export async function replay(name, corpus, modeled, frozen) {
   const {values, positionals} = parseArgs({allowPositionals: true,
     options: {game: {type: 'string'}, 'reference-only': {type: 'boolean'}}});
   const referenceOnly = values['reference-only'] ?? false;
   if (positionals.length !== (referenceOnly ? 0 : 1) || positionals[0] === '') {
-    throw Error('Usage: node realm/checks/forge_replay.mjs BINARY|--reference-only [--game PATH]');
+    throw Error('Usage: node realm/checks/' + name + '.mjs BINARY|--reference-only [--game PATH]');
   }
   const {rows, summary} = await corpus(values.game);
   const input = stream(rows, 'input'), expected = stream(rows, 'expected');
   const input_sha256 = hash(input), output_sha256 = hash(expected);
   // Pin the catalogue, full-precision service totals, and both byte streams
   // (including the last newline) before running a candidate.
-  assert.equal(summary.gear_sha256, '50dda2edef64d720ac01927a0141a553d39673033a7591b7d0265f22156aa6fb');
-  assert.equal(summary.observations_sha256, 'ca5673dabbc7dbf29ab6ea4634db1357baa3730a3a265dae31b56a5fad4d4be4');
-  assert.equal(input_sha256, 'fec616b3630c191e31972ff4feb7da205d06ca3d20cc68ed8e5d4a3b4b25c5bd');
-  assert.equal(output_sha256, 'c3f5fd122cbbf48eaa3d66bfad3e12afa39d63e7a43cef54c959f38a87701796');
+  for (const [key, value] of Object.entries(frozen)) {
+    assert.equal({...summary, input_sha256, output_sha256}[key], value, key);
+  }
   if (!referenceOnly) {
     const actual = execFileSync(positionals[0], [], {input, env: {}, timeout: 90000, maxBuffer: 8 * 1024 ** 2});
     compare(rows, actual);
+    // A comparison that accepts a wrong or missing byte proves nothing.
+    const wrong = Buffer.from(actual);
+    wrong[wrong.length - 2] ^= 1;
+    for (const bad of [wrong, actual.subarray(0, -1)]) assert.throws(() => compare(rows, bad), /Probe mismatch/);
   }
   console.log(JSON.stringify({revision, referenceOnly, rows: rows.length, ...summary, input_sha256,
-    output_sha256, modeled: 'Synthetic items, luck, skill, buffs, bank and transaction. Local LCG and codes. No HTTP, DB, tax or locks.'}));
+    output_sha256, modeled}));
 }
 
-if (import.meta.main) await replay();
+export const MODELED = 'Synthetic items, luck, skill, buffs, bank and transaction. Local LCG and codes. No HTTP, DB, tax or locks.';
+
+if (import.meta.main) await replay('forge_replay', corpus, MODELED, {
+  gear_sha256: '50dda2edef64d720ac01927a0141a553d39673033a7591b7d0265f22156aa6fb',
+  observations_sha256: 'ca5673dabbc7dbf29ab6ea4634db1357baa3730a3a265dae31b56a5fad4d4be4',
+  input_sha256: 'fec616b3630c191e31972ff4feb7da205d06ca3d20cc68ed8e5d4a3b4b25c5bd',
+  output_sha256: 'c3f5fd122cbbf48eaa3d66bfad3e12afa39d63e7a43cef54c959f38a87701796',
+});

@@ -1,0 +1,170 @@
+from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from native.List use length, take, get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use get_or
+use Rattle.roulette.specs as R
+use Rattle.wilds.specs as W
+
+-- One turn buys one gold. 1 no whole amount, 2 too few turns, 3 over the gold limit.
+abbrev pub exchange : ℕ → ℕ → ℕ → ℕ
+exchange turns gold amount = cond (eqb amount 0) 1 (cond (ltb turns amount) 2
+    (cond (ltb 2147483647 (gold + amount)) 3 0))
+
+-- Milliseconds since the round began. 1 betting, 2 spinning, 3 result on display, 0 idle.
+abbrev pub phase : ℕ → ℕ
+phase elapsed = cond (ltb elapsed 50000) 1 (cond (ltb elapsed 60000) 2 (cond (ltb elapsed 65000) 3 0))
+
+-- A clock can be set back. `seen` is the furthest that the running game has
+-- looked, and a paid round has stopped for good. Only the clock itself starts
+-- the next round.
+abbrev pub reached : ℕ → ℕ → Bool → ℕ
+reached elapsed seen paid = cond (ltb elapsed 65000)
+    (max (max elapsed (min 64999 seen)) (cond paid 60000 0)) elapsed
+
+-- A roulette kind and its numbers.
+abbrev pub Spot : Type 0
+Spot = ℕ × ℕ × ℕ × ℕ × ℕ
+
+-- Rows hold three numbers. Two of them start a pair or a square.
+abbrev pub corner : ℕ → ℕ
+corner k = 3 * (k / 2) + 1 + k % 2
+
+abbrev pub spot : ℕ → Spot
+spot s =
+    cond (ltb s 37) (0, s, 0, 0, 0)
+    (cond (ltb s 41) (s - 35, 0, 0, 0, 0)
+    (cond (ltb s 44) (6, s - 40, 0, 0, 0)
+    (cond (ltb s 47) (7, s - 43, 0, 0, 0)
+    (cond (ltb s 69) (let a = corner (s - 47) in (8, a, a + 1, a + 3, a + 4))
+    (cond (ltb s 72) (1, 0, s - 68, 0, 0)
+    (cond (ltb s 96) (let a = corner (s - 72) in (1, a, a + 1, 0, 0))
+    (cond (ltb s 129) (1, s - 95, s - 92, 0, 0) (9, 0, 0, 0, 0))))))))
+
+-- Place and amount.
+abbrev pub Bet : Type 0
+Bet = ℕ × ℕ
+
+abbrev pub reason : Bet → ℕ
+reason bet =
+    let s = spot bet.0 in
+    R.reason bet.1 1 (R.value s.0 1 s.1 s.2 s.3 s.4)
+
+-- The last round number stays closed for good, so a number never repeats.
+abbrev pub opens : ℕ → ℕ → Bool
+opens number elapsed = cond (eqb number 0) true
+    (cond (ltb elapsed 65000) false (ltb number 4294967295))
+
+-- Bets of a finished round that still have to be paid.
+abbrev pub waits : ℕ → ℕ → ℕ → Bool
+waits number elapsed held = cond (eqb held 0) false
+    (cond (eqb held number) (cond (ltb elapsed 60000) false true) true)
+
+-- 14 means that an earlier payment is waiting. The others are the roulette reasons.
+abbrev pub admit : ℕ → ℕ → ℕ → ℕ → ℕ → Bet → ℕ
+admit number elapsed held count gold bet =
+    cond (waits number elapsed held) 14
+        (R.gate (reason bet) (cond (opens number elapsed) 0 elapsed) gold bet.1
+            (cond (eqb held 0) 0 count))
+
+abbrev pub spin : ℕ → ℕ
+spin word = min 36 (R.spin (W.draw word))
+
+-- A number that is not on the wheel pays nothing.
+abbrev pub pays : Bet → ℕ → ℕ
+pays bet n =
+    let s = spot bet.0 in
+    cond (ltb 36 n) 0
+        (R.gross s.0 bet.1 (R.win (reason bet) (R.includes s.0 s.1 s.2 s.3 s.4 n)))
+
+abbrev pub winnings : List Bet → ℕ → ℕ
+winnings [] _ = 0
+winnings (bet ∷ rest) n = pays bet n + winnings rest n
+
+-- 0 the wheel still turns, 1 paid, 2 no room for the whole payment.
+abbrev pub settled : ℕ → ℕ → ℕ → ℕ
+settled elapsed gold payout = cond (ltb elapsed 60000) 0
+    (cond (ltb 2147483647 (gold + payout)) 2 1)
+
+-- Both histories keep the newest entry first.
+abbrev pub remember : ℕ → List ℕ → List ℕ
+remember n results = n ∷ take 199 results
+
+-- Round, number, place and amount.
+abbrev pub Past : Type 0
+Past = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub newest : ℕ → ℕ → List Bet → List Past
+newest _ _ [] = []
+newest round n (bet ∷ rest) = newest round n rest ++ (round, n, bet.0, bet.1) ∷ []
+
+-- A round has at most twelve bets of one player, so new ones always fit in the fifty.
+abbrev pub archive : ℕ → ℕ → List Bet → List Past → List Past
+archive round n bets past = newest round n bets ++ take (50 - length bets) past
+
+abbrev pub returned : List Past → ℕ
+returned [] = 0
+returned (p ∷ rest) = pays (p.2, p.3) p.1 + returned rest
+
+abbrev pub staked : List Past → ℕ
+staked [] = 0
+staked (p ∷ rest) = p.3 + staked rest
+
+abbrev pub tally : ℕ → List ℕ → ℕ
+tally _ [] = 0
+tally n (r ∷ rest) = cond (eqb r n) 1 0 + tally n rest
+
+-- Number and count. A tie goes to the smaller number in both lists.
+abbrev pub before : Bool → ℕ × ℕ → ℕ × ℕ → Bool
+before cold a b = cond (eqb a.1 b.1) (ltb a.0 b.0)
+    (cond cold (ltb a.1 b.1) (ltb b.1 a.1))
+
+-- How many of the numbers from m on, except zero, are listed before b.
+abbrev pub ahead : Bool → ℕ × ℕ → ℕ → List ℕ → ℕ
+ahead _ _ _ [] = 0
+ahead cold b m (count ∷ rest) =
+    cond (eqb m 0) 0 (cond (before cold (m, count) b) 1 0) + ahead cold b (m + 1) rest
+
+-- The counts of all numbers start with that of zero. The first place is 0.
+abbrev pub rank : Bool → ℕ → List ℕ → ℕ
+rank cold n counts = ahead cold (n, get_or (get_elem? counts n) 0) 0 counts
+
+abbrev pub onWheel : List ℕ → Bool
+onWheel [] = true
+onWheel (n ∷ rest) = cond (ltb 36 n) false (onWheel rest)
+
+-- One number for each earlier round, up to two hundred.
+abbrev pub history : ℕ → List ℕ → Bool
+history number results = cond (eqb (length results) (min 200 (number - 1))) (onWheel results) false
+
+-- Whether n stands k places down the list, if the list reaches that far.
+abbrev pub stands : ℕ → ℕ → List ℕ → Bool
+stands _ _ [] = true
+stands k n (r ∷ rest) = cond (eqb k 0) (eqb r n) (stands (k - 1) n rest)
+
+-- A player's copy is the table's round, or an earlier one that began in time
+-- and gave the number in the table's history.
+abbrev pub agrees : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ → Bool
+agrees held begun word number started current results =
+    cond (ltb number held) false
+    (cond (eqb held number) (cond (eqb begun started) (eqb word current) false)
+        (cond (ltb (started - begun) (65000 * (number - held))) false
+            (stands (number - held - 1) (spin word) results)))
+
+-- Hundredths of a percent. Twice the expected share fills the bar.
+abbrev pub bar : ℕ → ℕ
+bar count = min 10000 (count * 925)
+
+-- Addition of 25 December 2026. The achievement totals are 24 highest balance,
+-- 25 bets, 26 gold wagered and 27 turns exchanged. An exchange is event 0, a
+-- bet 1 and the payment of a finished round 2.
+abbrev pub checks : ℕ → ℕ → ℕ → Bool
+checks event payout metric =
+    cond (eqb event 0) (cond (eqb metric 24) true (eqb metric 27))
+    (cond (eqb event 1) (cond (eqb metric 25) true (eqb metric 26))
+    (cond (eqb event 2) (cond (eqb payout 0) false (eqb metric 24)) false))
+
+-- No profit at all is ranked as 2^63, so that a loss is a whole number too.
+abbrev pub profit : ℕ → ℕ → ℕ
+profit paid staked = 9223372036854775808 + paid - staked

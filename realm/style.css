@@ -172,6 +172,9 @@ a.pin:hover {border-color:#fff0b6; color:#fff0b6; box-shadow:0 0 0 2px var(--acc
 .production input[type=number] {max-width:100%; font-size:1rem}
 .production button {flex:auto; margin-right:0}
 .production .back {display:inline-block; padding:14px 0}
+.event {display:inline-block; padding:3px 8px; font:700 .72rem system-ui,sans-serif; border:1px solid; border-radius:1rem; vertical-align:middle; white-space:nowrap}
+.event.good {color:#a9d57f; background:#4caf5026}
+.event.bad {color:#ff9d8a; background:#f4433626}
 .balance {color:#ffe3a1; font-size:1.2rem; font-weight:700; gap:8px}
 .balance img {width:36px}
 .stats {font-variant-numeric:tabular-nums; background:linear-gradient(#27231d,#1d1a16)}
@@ -244,6 +247,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .bestiary button span {display:block; font-size:.76rem; font-weight:500; margin-top:2px}
 .bestiary article>p,.bestiary details {grid-column:1/-1; border-top:1px solid var(--edge); margin:0; padding-top:9px}
 .bestiary summary {cursor:pointer; color:var(--accent); margin:0; padding:3px 0}
+.bestiary .unknown {grid-template-columns:62px minmax(0,1fr); border-style:dashed; background:none; color:var(--muted)}
+.bestiary .unknown strong {text-align:center}
 .opponent,.drop,.continue {display:flex; align-items:center; gap:16px}
 .opponent {margin:14px 0; background:linear-gradient(105deg,#303520,#1b1915); border:1px solid var(--edge); border-radius:8px; padding:14px}
 .opponent img {width:clamp(68px,10vw,112px)}
@@ -301,7 +306,7 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .directory input {font-size:1rem; border-color:#93764a}
 .directory #name-help {margin:8px 0 16px; font-size:.88rem}
 .directory .tracking {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:10px; cursor:pointer}
-.tracking input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
+.tracking input[type=checkbox],.boss-page input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
 .directory button {width:100%; margin-right:0}
 .directory ul {list-style:none; padding:0; margin:0}
 .directory li+li {margin-top:8px}
@@ -733,13 +738,25 @@ footer span {color:var(--accent); margin:0 7px}
   nav a:nth-last-child(-n+2) {grid-column:span 2}
 }
 
-/* Private invitation and Friends pages */
+/* Sign-in, settings and Friends pages */
 .party-join,.friends-page {margin-inline:auto; overflow-wrap:anywhere}
 .party-join {max-width:29rem; background:linear-gradient(145deg,#312819,var(--surface) 55%)}
 .party-join label,.friends-page label {margin:0}
 .party-join input,.friends-page input {font-size:1rem; border-color:#93764a}
-.party-join #invite-help {font-size:.9rem; margin:6px 0 14px}
+.party-join label+p,.settings label+p {font-size:.9rem; margin:6px 0 14px}
+.party-join .doors {display:flex; flex-wrap:wrap; gap:4px 20px; margin:14px 0 0}
+.party-join .doors a {padding:10px 0}
 .party-join button {width:100%; margin-right:0}
+.settings {max-width:42rem; margin-inline:auto; overflow-wrap:anywhere}
+.settings form {margin-bottom:14px}
+.settings .badge-filters {grid-template-columns:1fr 1fr; margin-bottom:18px}
+.settings .badge-filters a:first-child {grid-column:auto}
+.sessions {list-style:none; padding:0}
+.sessions li {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; padding:12px 0; border-top:1px solid var(--edge)}
+.sessions li span {flex:1 1 14rem; color:var(--muted); font-size:.94rem}
+.sessions form {margin:0}
+.quick-rest {display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; margin:0 0 14px}
+.quick-rest span {color:var(--muted); font-size:.94rem}
 .friends-page {max-width:52rem; font-variant-numeric:tabular-nums}
 .friends-page .tools span,.friends-page h3 span {color:var(--muted); font:normal .94rem system-ui,sans-serif}
 .friends-page .panel {padding:clamp(16px,3vw,24px); margin-bottom:16px; scroll-margin-top:12px}
@@ -798,7 +815,7 @@ footer span {color:var(--accent); margin:0 7px}
 .mail-page textarea,.mail-page select,.mail-page input {min-width:0; border:1px solid #93764a; font-weight:400}
 .mail-page textarea:focus-visible {outline:3px solid #ffda84; outline-offset:4px}
 .mail-page button {padding:11px 16px; margin:0 0 3px; min-height:44px; max-width:100%}
-.mail-page button:disabled {cursor:default; background:#433b30; color:var(--muted); border-color:#665642; box-shadow:none}
+.mail-page button:disabled,.vex button:disabled {cursor:default; background:#433b30; color:var(--muted); border-color:#665642; box-shadow:none}
 @media(max-width:560px) {
   .mail-page .mail-row>div {flex-basis:100%}
   .mail-page .mail-row>form {flex:auto}
@@ -842,8 +859,8 @@ footer span {color:var(--accent); margin:0 7px}
 
 /* World bosses */
 .boss-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
-.boss-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem}
-.boss-page nav a {height:auto; font-size:.96rem}
+.boss-page nav,.vex nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem}
+.boss-page nav a,.vex nav a {height:auto; font-size:.96rem}
 .boss-page .row {gap:4px 14px}
 .boss-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
 .boss-page .panel p {margin:10px 0}
@@ -863,4 +880,41 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .drop b {color:#d6d6e2}
 .boss-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
 .boss-page label {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:8px; font-size:1rem; cursor:pointer}
-.boss-page input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
+
+/* Casino */
+.casino-page {max-width:52rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+.casino-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
+.casino-page .row {gap:8px 14px; align-items:end}
+.casino-page>.row {align-items:baseline; margin-bottom:12px}
+.casino-page small {font-size:.84rem; letter-spacing:0; text-transform:none; color:var(--muted)}
+.casino-page button:disabled {opacity:.45; cursor:not-allowed}
+.casino-page fieldset {border:0; margin:0; padding:8px 0}
+.casino-page legend {padding:0 0 6px}
+.casino-page fieldset:disabled {opacity:.45}
+.casino-page .board {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px}
+.casino-page .even {grid-template-columns:repeat(4,minmax(0,1fr))}
+.casino-page .spots {grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr))}
+.casino-page .board .wide {grid-column:1/-1}
+.casino-page .board label {position:relative; display:block; margin:0; cursor:pointer}
+.casino-page .board input {position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer}
+.casino-page .board:disabled input {cursor:not-allowed}
+.casino-page .board span {display:grid; place-items:center; min-height:40px; border:1px solid var(--edge); border-radius:6px; background:#2b2620; color:var(--ink); font-weight:600}
+.casino-page .red span,.casino-page li.red,.casino-page b.red {background:#9d2b25; color:#fff}
+.casino-page .black span,.casino-page li.black,.casino-page b.black {background:#16130f; color:#fff}
+.casino-page .green span,.casino-page li.green,.casino-page b.green {background:#1d6b3c; color:#fff}
+.casino-page .board input:checked+span {outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board input:focus-visible+span {outline:3px solid #fff; outline-offset:1px}
+.casino-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
+.casino-page .landed {width:fit-content; padding:8px 18px; border-radius:8px; font-size:1.5rem; font-weight:700; color:#fff}
+.casino-page .landed.red {background:#9d2b25}
+.casino-page .landed.black {background:#16130f; outline:1px solid var(--edge)}
+.casino-page .landed.green {background:#1d6b3c}
+.casino-page ul,.casino-page ol {margin:0; padding:0; list-style:none}
+.casino-page ul li {padding:7px 0; font-size:.94rem; color:var(--muted)}
+.casino-page ul li+li {border-top:1px solid var(--edge)}
+.casino-page ul strong {color:var(--ink)}
+.casino-page .spins {display:flex; flex-wrap:wrap; gap:5px}
+.casino-page .spins li,.casino-page .heat b {display:grid; place-items:center; width:2.2rem; height:2rem; border-radius:6px; font-weight:700}
+.casino-page .heat {display:grid; grid-template-columns:repeat(auto-fit,minmax(13rem,1fr)); gap:8px 24px}
+.casino-page .heat li {display:flex; align-items:center; gap:10px; padding:3px 0}
+.casino-page progress {flex:1; min-width:0; height:8px; accent-color:var(--accent)}
