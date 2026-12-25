@@ -22,14 +22,14 @@ import subprocess
 import sys
 from threading import Barrier
 from time import monotonic, sleep
-from unittest.mock import patch as replaced
 
 from artisan_restart import PIN, ledger
 from compare import ROOT, canonical, check, request
 import arrival_restart as named
+from boss_restart import clock, root
 import friend_restart as party
 from friend_restart import NOW, expect, guard, require
-from mail_restart import root, verify
+from mail_restart import verify
 from outfit_restart import key, rack, tracked
 from styles_restart import starter
 from upgrade import resume
@@ -265,12 +265,6 @@ def shared(members, damage):
     out.append(pack("<BIIQ", 0, 1 + max(m.mark for m in members), 1, NOW))
     out += [pack("<IIIQ", m.mark, 0, 0, dealt or 0) for m, dealt in zip(members, damage)]
     return b"".join(out) + pack("<B", 1) + pack("<IIBBBQ", 1, 0, 14, 2, 0, NOW) + pack("<BB", 0, 0)
-
-
-@contextmanager
-def clock(now):
-    with replaced.object(party, "NOW", now):
-        yield
 
 
 class Table:
@@ -752,7 +746,7 @@ def evening(app, source, report):
 
 def follow(t):
     """Take over what the boss fights did. The checks of that feature forecast it."""
-    files = {path.name: raw for path, (_, _, raw) in party.snapshot(t.save).items()}
+    files = {path.name: raw for path, (_, _, raw) in party.saves(t.save).items()}
     for i, m in enumerate(t.members):
         m.parts = split(files[f"member-P{i+1:02}.save"])
         m.base = m.parts["PR5"]
