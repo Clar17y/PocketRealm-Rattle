@@ -40,7 +40,7 @@ One row per `build.json`, ordered by the cumulative number of native tests. Test
 
 ## Game packages under `realm/`
 
-A clause is one named `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement in non-test source. Lines are physical lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -86,7 +86,7 @@ A clause is one named `ensures` statement in non-test source. Lines are physical
 | `realm/talents` | 15 | 14 | 291 | 18 | 1 | 193 |
 | `realm/tokens` | 27 | 17 | 281 | 31 | 1 | 215 |
 | `realm/trail` | 14 | 9 | 187 | 15 | 1 | 135 |
-| `realm/training` | 1 | 0 | 166 | 0 | 1 | 238 |
+| `realm/training` | 4 | 0 | 166 | 0 | 1 | 238 |
 | `realm/upkeep` | 45 | 11 | 170 | 19 | 1 | 162 |
 | `realm/vault` | 23 | 10 | 806 | 18 | 1 | 180 |
 | `realm/wardrobe` | 11 | 4 | 394 | 0 | 1 | 86 |
@@ -95,7 +95,7 @@ A clause is one named `ensures` statement in non-test source. Lines are physical
 
 ## The application
 
-A clause is one named `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement in non-test source. Lines are physical lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -103,7 +103,7 @@ A clause is one named `ensures` statement in non-test source. Lines are physical
 
 ## Engine studies at the repository root
 
-A clause is one named `ensures` statement in non-test source. Lines are physical lines.
+A clause is one `ensures` statement in non-test source. Lines are physical lines.
 
 | Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |
 |---|---:|---:|---:|---:|---:|---:|
@@ -127,14 +127,14 @@ A clause is one named `ensures` statement in non-test source. Lines are physical
 | `events` | 40 | 17 | 294 | 73 | 25 | 317 |
 | `expedition` | 49 | 14 | 321 | 65 | 1 | 448 |
 | `exploration` | 60 | 21 | 351 | 80 | 1 | 717 |
-| `healing` | 9 | 6 | 113 | 63 | 13 | 267 |
+| `healing` | 10 | 6 | 113 | 63 | 13 | 267 |
 | `inventory` | 14 | 2 | 95 | 42 | 20 | 168 |
 | `numerals` | 47 | 19 | 434 | 130 | 27 | 403 |
 | `participants` | 19 | 10 | 204 | 97 | 12 | 438 |
-| `power` | 1 | 17 | 464 | 395 | 83 | 106 |
+| `power` | 17 | 17 | 464 | 395 | 83 | 106 |
 | `prefixes` | 74 | 23 | 536 | 126 | 25 | 430 |
 | `progression` | 31 | 14 | 271 | 57 | 30 | 570 |
-| `raid` | 21 | 15 | 290 | 72 | 1 | 312 |
+| `raid` | 35 | 15 | 290 | 72 | 1 | 312 |
 | `raidround` | 67 | 24 | 614 | 219 | 40 | 404 |
 | `rarity` | 65 | 24 | 468 | 98 | 1 | 625 |
 | `regen` | 4 | 2 | 40 | 21 | 1 | 27 |
@@ -145,7 +145,7 @@ A clause is one named `ensures` statement in non-test source. Lines are physical
 | `roster` | 18 | 7 | 170 | 65 | 43 | 422 |
 | `rotation` | 27 | 18 | 305 | 133 | 33 | 186 |
 | `roulette` | 49 | 17 | 393 | 88 | 10 | 490 |
-| `sales` | 24 | 11 | 229 | 46 | 11 | 333 |
+| `sales` | 30 | 11 | 229 | 46 | 11 | 333 |
 | `spawns` | 28 | 15 | 223 | 81 | 40 | 363 |
 | `spellbook` | 18 | 9 | 199 | 76 | 240 | 588 |
 | `support` | 32 | 12 | 231 | 53 | 18 | 313 |

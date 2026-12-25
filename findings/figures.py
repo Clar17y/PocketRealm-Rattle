@@ -21,9 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FIGURES = HERE / "figures.json"
 AREAS = HERE / "AREAS.md"
-CLAUSE = re.compile(r"^\s*ensures\s+[\w-]+\s*\{", re.M)
+CLAUSE = re.compile(r"^\s*ensures\b", re.M)
 TOTAL = re.compile(r"^\s*#\[total\]", re.M)
-RUST = "#![dialect(Rust)]"
 
 
 def lines(path: Path) -> int:
@@ -42,7 +41,6 @@ def crate(folder: Path) -> dict:
         "path": folder.relative_to(ROOT).as_posix(),
         "clauses": sum(len(CLAUSE.findall(t)) for t in text),
         "total_functions": sum(len(TOTAL.findall(t)) for t in text),
-        "rust_dialect_files": sum(RUST in t for t in text),
         "files": len(code),
         "code_lines": sum(lines(p) for p in code),
         "test_lines": tree_lines(folder / "src", "tests.rt"),
@@ -133,7 +131,6 @@ def compute() -> dict:
     groups, rows = crates(), releases()
     first, last = rows[0], rows[-1]
     game, app, engine = groups["game"], groups["application"], groups["engine"]
-    proved = [c for c in game if c["clauses"]]
     bare = [c for c in game if not c["clauses"]]
     with_faults = [r for r in rows if r["faults"] is not None]
     checked = [r for r in rows if r["check_wall_s"]]
@@ -142,8 +139,6 @@ def compute() -> dict:
     fast = [r["fastest_ms"] for r in rows if "fastest_ms" in r]
     return {
         "releases": len(rows),
-        "first_area": first["area"],
-        "last_area": last["area"],
         "native_tests_first": first["native_tests"],
         "native_tests_last": last["native_tests"],
         "app_tests_last": last["app_tests"],
@@ -155,29 +150,22 @@ def compute() -> dict:
         "faults_added": sum(r["faults"] for r in with_faults),
         "witnesses_added": sum(r["witnesses"] or 0 for r in with_faults),
         "faults_refused_last": last["check_faults_refused"],
-        "check_first_area": checked[0]["area"],
         "check_minutes_first": round(checked[0]["check_wall_s"] / 60),
-        "check_faults_first": checked[0]["check_faults_refused"],
         "check_minutes_longest": round(unsplit["check_wall_s"] / 60),
-        "check_longest_area": unsplit["area"],
         "check_minutes_last": round(last["check_wall_s"] / 60),
         "check_summed_minutes_last": round(last["check_summed_s"] / 60),
         "build_s_first": round(first["longest_build_s"]),
         "build_s_last": round(last["longest_build_s"]),
         "sources_first": first["sources"],
         "build_s_longest": round(max(r["longest_build_s"] for r in rows)),
-        "build_s_longest_area": max(rows, key=lambda r: r["longest_build_s"])["area"],
         "build_peak_gib_first": round(first["build_peak_kib"] / 2**20, 1),
         "build_peak_gib_max": round(max(r["build_peak_kib"] for r in rows) / 2**20, 1),
-        "slowest_request_ms_low": min(slow),
         "slowest_request_ms_high": round(max(slow), 1),
-        "slowest_request_area": max(rows, key=lambda r: r.get("slowest_ms", 0))["area"],
         "slowest_request_ms_median": round(statistics.median(slow), 1),
         "fastest_request_ms_low": round(min(fast), 2),
         "server_peak_kib_first": first.get("server_peak_kib"),
         "server_peak_kib_last": last.get("server_peak_kib"),
         "game_crates": len(game),
-        "game_crates_with_clauses": len(proved),
         "game_crates_without_clauses": sorted(c["path"] for c in bare),
         "game_clauses": total(game, "clauses"),
         "game_total_functions": total(game, "total_functions"),
@@ -189,7 +177,6 @@ def compute() -> dict:
         "app_code_lines": total(app, "code_lines"),
         "app_clauses": total(app, "clauses"),
         "app_proof_lines": total(app, "proof_lines"),
-        "app_rust_dialect_files": total(app, "rust_dialect_files"),
         "largest_app_file_lines": max(lines(p) for p in (ROOT / "realm" / "app" / "src").glob("*.rt")),
         "engine_crates": len(engine),
         "engine_clauses": total(engine, "clauses"),
@@ -249,7 +236,7 @@ def areas_page(data: dict) -> str:
             "",
             f"## {title}",
             "",
-            "A clause is one named `ensures` statement in non-test source. Lines are physical lines.",
+            "A clause is one `ensures` statement in non-test source. Lines are physical lines.",
             "",
             "| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |",
             "|---|---:|---:|---:|---:|---:|---:|",
