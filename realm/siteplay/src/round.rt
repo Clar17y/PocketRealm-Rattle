@@ -158,12 +158,12 @@ pub fn hero(
     Ok(Hero { stats, stamina: energy.maximum, mana: magic.maximum, energy: energy.combat, magic: magic.combat })
 }
 
-fn enlist(place: &Place, zone: u32, family: u32) -> Result<Foe, &'static str> {
+fn enlist(events: &[worldevents::Mark], place: &Place, zone: u32, family: u32) -> Result<Foe, &'static str> {
     let m = roster::mob(place.mob).ok_or("invalid room occupant")?;
     if place.prefix > 10 || place.role > 2 || m.zone != zone || m.family != family {
         return Err("invalid room occupant");
     }
-    let s = arena::opponent(&m, place.prefix, place.role);
+    let s = arena::opponent_under(events, &m, place.prefix, place.role);
     let magic = s.magic != 0;
     let (setup, special) = data::moves(place.mob, family, place.prefix, place.role, magic);
     Ok(Foe {
@@ -173,9 +173,11 @@ fn enlist(place: &Place, zone: u32, family: u32) -> Result<Foe, &'static str> {
     })
 }
 
-/// The living enemies of one room in combat order.
+/// The living enemies of one room in combat order, under the world events of
+/// this moment. A fight keeps them until it ends.
 pub fn open(
-    hero: Hero, party: &[Place], stamina: u32, mana: u32, stock: &[u32; 14], seed: u32, by_hand: bool,
+    hero: Hero, events: &[worldevents::Mark], party: &[Place], stamina: u32, mana: u32, stock: &[u32; 14],
+    seed: u32, by_hand: bool,
 ) -> Result<Fight, &'static str> {
     if party.len() > 5 { return Err("invalid room size"); }
     if stamina > hero.stamina { return Err("invalid stamina"); }
@@ -183,7 +185,7 @@ pub fn open(
     let first = party.first().ok_or("invalid room size")?;
     let m = roster::mob(first.mob).ok_or("invalid room occupant")?;
     let mut foes = Vec::new();
-    for place in party { foes.push(enlist(place, m.zone, m.family)?); }
+    for place in party { foes.push(enlist(events, place, m.zone, m.family)?); }
     Ok(Fight {
         by_hand, stock: *stock, rounds: 0, outcome: 0,
         hp: hero.stats.hp, stamina: fp(stamina), mana: fp(mana), effects: Vec::new(), hero, foes, seed,

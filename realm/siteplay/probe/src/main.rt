@@ -2,9 +2,10 @@
 //! F plays a fight. Six attributes, three combat levels, basic gear mask,
 //! physical main hand, twelve other pieces, HP, stamina, mana, fourteen potion
 //! stacks, the word before the first draw, one for a manual fight, the enemies
-//! as code, prefix and role, the templates and finally the rounds as template
-//! and target. An automatic fight has one template and no rounds. A slot is
-//! normal, condition, pool, threshold, then and effect with a dash for none.
+//! as code, prefix and role, the world events as template and target, the
+//! templates and finally the rounds as template and target. An automatic fight
+//! has one template and no rounds. A slot is normal, condition, pool,
+//! threshold, then and effect with a dash for none.
 //! S settles, A admits, L locks, N names a move and R reserves words.
 #![dialect(Rust)]
 
@@ -82,6 +83,8 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
     for _ in 0..word(fields)? {
         party.push(dens::Slot { mob: word(fields)?, prefix: word(fields)?, role: word(fields)?, room: 1 });
     }
+    let mut events = Vec::new();
+    for _ in 0..word(fields)? { events.push((word(fields)?, word(fields)?)); }
     let mut templates = Vec::new();
     for _ in 0..word(fields)? { templates.push(template(fields)?); }
     let mut choices = Vec::new();
@@ -91,7 +94,7 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
     // The first template is the one active at the start.
     if !templates.first().is_some_and(|slots| siteplay::carries(slots)) { stock = [0; 14]; }
     let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
-    let mut f = siteplay::open(hero, &party, stamina, mana, &stock, seed, by_hand)?;
+    let mut f = siteplay::open(hero, &events, &party, stamina, mana, &stock, seed, by_hand)?;
     let caps: Vec<String> = f.foes.iter().map(|m| format!("\t{}\t{}\t{}", m.cap, m.xp, m.magic as u32)).collect();
     let mut rows = String::new();
     if by_hand {
@@ -110,7 +113,7 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
             show(&mut rows, &f, f.log.last().unwrap());
         }
         let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
-        let mut whole = siteplay::open(hero, &party, stamina, mana, &stock, seed, false)?;
+        let mut whole = siteplay::open(hero, &events, &party, stamina, mana, &stock, seed, false)?;
         siteplay::resolve(&mut whole, slots)?;
         if (whole.rounds, whole.seed, whole.hp, whole.outcome) != (f.rounds, f.seed, f.hp, f.outcome) {
             return Err("resolve differs");
@@ -119,7 +122,7 @@ fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
         if slots.is_empty() {
             let p = styles::rewarded(&stats, hp, melee, mask, &worn, form, true)?;
             let levels = outfit::Levels { character: 1, melee, ranged, magic };
-            let old = arena::rewarded(p, stamina, mana, levels, seed, &party)?;
+            let old = arena::rewarded_under(&events, p, stamina, mana, levels, seed, &party)?;
             if (old.rounds, old.seed, old.hp, old.cleared == 1, old.player_hits, old.mob_hits)
                 != (f.rounds, f.seed, f.hp, f.outcome == 1, f.player_hits, f.mob_hits) {
                 return Err("arena differs");

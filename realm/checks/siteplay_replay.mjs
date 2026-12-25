@@ -12,7 +12,7 @@ const {values, positionals} = parseArgs({allowPositionals:true, options:{
 const compared = !values['reference-only'];
 assert.equal(positionals.length,Number(compared),
   'usage: node realm/checks/siteplay_replay.mjs [--game PATH] (--reference-only | PROBE)');
-const {play, start, lock, kit, mobs, groups, actions, names, load} = await reference(values.game);
+const {play, start, lock, kit, mobs, groups, actions, names, load, events, kindOf} = await reference(values.game);
 const {random, floor} = Math;
 
 const requests = [], answers = [], counts = {}, executed = new Set(), moves = new Map(), drunk = Array(14).fill(0);
@@ -237,7 +237,30 @@ for (const [mob,group] of groups.entries()) {
 }
 assert.equal(variants.size,107*11*3);
 
-// 4. Potions: sickness, empty stacks, full pools, every substitute and cleansing.
+// 4. World events. They change health and damage after the prefix and before the role.
+let forgotten = null;
+for (const [mob,group] of groups.entries()) for (let n=0; n<6; n++) {
+  const [own,wide] = events(mob), peers = groups.flatMap((g,i) => g === group ? [i] : []);
+  const marks = n%3 === 2 ? [] : [one(own)], second = one(own);
+  if (n%3 === 1 && kindOf(second) !== kindOf(marks[0])) marks.push(second);
+  if (n%3 === 2 || pick(2)) marks.push(one(wide));
+  const manual = n%2 === 0, args = {gear:hands[(mob+n)%hands.length], profile:profiles[(mob+3*n)%profiles.length], manual,
+    party:[[mob,pick(11),floor(n/2)],...Array.from({length:pick(4)},() => [one(peers),pick(3) ? 0 : pick(11),pick(3)])],
+    templates:n%4 ? [anyTemplate()] : [[]], stock:full, limit:12, events:marks};
+  const r = await run(args), {mobHpMultiplier:health, mobDamageMultiplier:damage} = r.modifiers;
+  bump('underEvents');
+  if (marks.length > 2) bump('threeEvents');
+  bump(health > 1 ? 'eventHealthier' : health < 1 ? 'eventFrailer' : 'eventSameHealth');
+  bump(damage > 1 ? 'eventHarder' : damage < 1 ? 'eventSofter' : 'eventSameDamage');
+  if (health === 1 && damage === 1) bump('eventForOthers');
+  if (!forgotten && damage > 1) {
+    const {reply} = await play({...base, ...args, events:[], seed:Number(r.request.split('\t')[41])});
+    if (reply !== r.reply) forgotten = {row:requests.lastIndexOf(r.request), reply};
+  }
+}
+assert.ok(forgotten);
+
+// 5. Potions: sickness, empty stacks, full pools, every substitute and cleansing.
 const spider = groups.flatMap((g,i) => g === groups[code('Venomous Spider')] ? [i] : []);
 for (let n=0; n<240; n++) {
   const drink = potions[n%6], other = n%5 ? pick(50) : one(potions);
@@ -247,19 +270,19 @@ for (let n=0; n<240; n++) {
     templates:[[above(1,1,drink,other),above(0,pick(100),other,drink),effect(4,'Venom-Touched',id('use_cleanse_potion'),drink)]]});
 }
 
-// 5. No template plays Light Attack. The probe also asks the older room kernel.
+// 6. No template plays Light Attack. The probe also asks the older room kernel.
 for (let n=0; n<90; n++) {
   await run({gear:hands[n%hands.length], profile:profiles[n%profiles.length], manual:n%3 === 0, limit:30,
     party:room(clans[n%clans.length],1+n%5)});
   bump('withoutTemplate');
 }
 
-// 6. Both round limits and the exact pools of a long fight.
+// 7. Both round limits and the exact pools of a long fight.
 const long = {profile:tank, gear:wolf, levels:[100,100,100], party:[[code('Forest Rat'),0,0]], templates:[always(defend)]};
 await run({...long, manual:false});
 await run({...long, limit:140});
 
-// 7. The last enemy and the player fall in the same round. Only an effect tick can do that.
+// 8. The last enemy and the player fall in the same round. Only an effect tick can do that.
 for (const manual of [true,false]) {
   let found = 0;
   for (let n=0; n<4000 && found<6; n++) {
@@ -274,7 +297,7 @@ for (const manual of [true,false]) {
   assert.ok(found,'No simultaneous end for '+(manual ? 'manual' : 'automatic'));
 }
 
-// 8. Decay between the first and the last round, a thinner bag and chest rooms.
+// 9. Decay between the first and the last round, a thinner bag and chest rooms.
 for (let n=0; n<120; n++) {
   const size = 1+n%5, spent = 4*pick(size+2);
   await run({gear:wolf, profile:strong, party:room(clans[n%clans.length],size), later:n%4, end:spent,
@@ -308,7 +331,7 @@ for (const manual of [true,false]) {
   assert.deepEqual([hand.asked.flee.mobLevel,hand.asked.flee.evasionLevel],[1,0]);
 }
 
-// 9. Every combination of refusals, the lock, the lifetime, names and the stream.
+// 10. Every combination of refusals, the lock, the lifetime, names and the stream.
 for (let n=0; n<32; n++) {
   const [recovering,heavy,dead,away,gone] = [16,8,4,2,1].map(bit => Boolean(n & bit));
   const party = [[0,0,0],[0,0,1]];
@@ -354,6 +377,7 @@ for (const name of ['cleared','defeated','bothFell','unfinished','automaticLimit
   'struck','knockedOut','actedAfterKnockout','leech','finisher','announced','mobTick','mobTickLethal','playerTick',
   'playerTickLethal','stackedOnPlayer','stackedOnEnemy','fractionalStamina','fractionalMana','healed',
   'chest','nothingLeftToWin','decayedDuringFight',
+  'threeEvents','eventHealthier','eventFrailer','eventHarder','eventSofter','eventForOthers',
   ...[1,2,3,4,5,6,7,8].flatMap(k => ['condition'+k+'met','condition'+k+'unmet'])]) {
   assert.ok(counts[name] > 0,'Missing coverage for '+name);
 }
@@ -418,6 +442,8 @@ for (const at of [1,2,6,9,12,26,28,31,32,33,34,35,36,37,38,39,first.length-1]) {
   wrong(first.with(at,'999').join('\t')+rest,/^Error: row 1 /);
 }
 wrong(output + refused.map(() => 'OK\n').join(''),/must be refused/);
+// The same fight without its events.
+wrong(right.split('\n').with(forgotten.row,forgotten.reply).join('\n'),new RegExp('^Error: row '+(forgotten.row+1)+' '));
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 console.log(JSON.stringify({revision, compared, requests:requests.length, refused:refused.length, controls,

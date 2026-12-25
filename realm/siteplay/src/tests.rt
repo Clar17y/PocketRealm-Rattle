@@ -16,7 +16,7 @@ fn someone(vitality: u32, hp: u32) -> Hero {
 fn fight(party: &[Place], stock: [u32; 14], by_hand: bool) -> Fight {
     let h = someone(104, 600);
     let (stamina, mana) = (h.stamina, h.mana);
-    open(h, party, stamina, mana, &stock, 7, by_hand).unwrap()
+    open(h, &[], party, stamina, mana, &stock, 7, by_hand).unwrap()
 }
 
 fn when(condition: u32, resource: u32, threshold: u32, then: u32, normal: u32) -> Slot {
@@ -65,7 +65,7 @@ fn settlement_rules_hold_at_the_extremes() {
 
 #[test]
 fn a_fight_refuses_impossible_starts() {
-    let start = |party: &[Place], stamina, mana| open(someone(5, 9), party, stamina, mana, &[0; 14], 0, true).err();
+    let start = |party: &[Place], stamina, mana| open(someone(5, 9), &[], party, stamina, mana, &[0; 14], 0, true).err();
     assert_eq!(start(&[RAT; 5], 0, 0), None);
     assert_eq!(start(&[], 0, 0), Some("invalid room size"));
     assert_eq!(start(&[RAT; 6], 0, 0), Some("invalid room size"));
@@ -74,6 +74,26 @@ fn a_fight_refuses_impossible_starts() {
     for wrong in [Place { prefix: 11, ..RAT }, Place { role: 3, ..RAT }, Place { mob: 14, ..RAT }, Place { mob: 999, ..RAT }] {
         assert_eq!(start(&[RAT, wrong], 0, 0), Some("invalid room occupant"));
     }
+}
+
+#[test]
+fn world_events_change_the_enemies_for_the_whole_fight() {
+    let family = roster::mob(RAT.mob).unwrap().family;
+    let meet = |events: &[(u32, u32)]| {
+        let h = someone(104, 600);
+        let (stamina, mana) = (h.stamina, h.mana);
+        let mut f = open(h, events, &[Place { role: 1, ..RAT }], stamina, mana, &[0; 14], 7, true).unwrap();
+        for _ in 0..12 { round(&mut f, &plain(3), 0).unwrap(); }
+        let hurt = |rows: &[Row]| -> u32 { rows.iter().flat_map(|r| &r.replies).map(|r| r.damage).sum() };
+        (f.foes[0].cap, f.foes[0].xp, hurt(&f.log[..6]), hurt(&f.log[6..]))
+    };
+    let usual = meet(&[]);
+    // More enemies, a better harvest and the trouble of another family.
+    assert_eq!(meet(&[(10, 0), (60, family + 1), (0, 0)]), usual);
+    let (cap, xp, early, late) = meet(&[(8, 0), (12, family), (58, family)]);
+    assert!(cap > usual.0 && xp == usual.1 && early > usual.2 && late > usual.3);
+    let (cap, xp, early, late) = meet(&[(14, family), (7, 0)]);
+    assert!(cap < usual.0 && xp == usual.1 && early < usual.2 && late < usual.3);
 }
 
 #[test]
@@ -133,7 +153,7 @@ fn sickness_and_empty_stacks_stop_the_next_potion() {
 fn a_replaced_potion_pays_and_recovers_twice() {
     let h = someone(104, 600);
     let mana = h.mana;
-    let mut f = open(h, &[RAT], 50, mana, &[0; 14], 7, true).unwrap();
+    let mut f = open(h, &[], &[RAT], 50, mana, &[0; 14], 7, true).unwrap();
     round(&mut f, &when(2, 0, 1, 6, 0), 0).unwrap();
     assert_eq!((f.log[0].intended, f.log[0].action, f.log[0].reason), (6, 0, REPLACED));
     let energy = resources::read_pool(1, 97, 97, 1, 0, 0, 0, 0).combat;

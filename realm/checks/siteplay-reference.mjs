@@ -1,10 +1,12 @@
 // Node 24. The original site services with the raid engine and the player
 // preparation behind them. The database, the session store, the clock and the
 // services of the settlement are stubs that record what they were asked for.
+// The original event service turns the supplied world events into factors.
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {errors, pinned, shared, stub} from '../../inventory/pinned.mjs';
+import {fixture as eventService} from './event-reference.mjs';
 import {names, poolBits, reference as hunts} from './tactics-reference.mjs';
 import {services} from './styles-gear.mjs';
 
@@ -157,8 +159,9 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       db.asked.flee = ask;
       return {outcome:'escaped', remainingHp:1, goldLost:0, recoveryCost:null};
     };
-    export const getActiveEventsForZone = () => [], getActiveWorldWideEvents = () => [];
-    export const computeZoneModifiers = () => ({mobDamageMultiplier:1, mobHpMultiplier:1});
+    export const getActiveEventsForZone = async zone => { db.eventZone = zone; return []; };
+    export const getActiveWorldWideEvents = async () => [];
+    export const computeZoneModifiers = (zone,world,{mobFamilyId}) => db.modifiers(mobFamilyId);
     const chain = () => z;
     export const z = {object:chain, enum:chain, string:chain, uuid:chain, number:chain, int:chain, min:chain,
       max:chain, optional:chain, nullable:chain, default:chain, coerce:{number:chain}};
@@ -228,6 +231,18 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   const {AppError} = await import(errors);
   const members = load.getAllMobFamilyMembers(), clans = load.getAllMobFamilies();
   const family = mobs.map(m => clans.find(f => f.id === members.find(x => x.mobTemplateId === m.id).mobFamilyId));
+  const kin = family.map(f => clans.indexOf(f)), {templates:happenings, names:called, under} = await eventService(game);
+  assert.deepEqual(clans.map(f => f.name),clans.map((_,i) => called.family(i)));
+
+  // Every event that can change the enemies of this creature's zone, first
+  // those of the zone and then those everywhere, as [template, target].
+  function events(mob) {
+    const near = new Set(mobs.flatMap((m,i) => m.zoneId === mobs[mob].zoneId ? [kin[i]] : []));
+    const possible = (scope,families) => happenings.flatMap((t,i) => t.scope !== scope || t.type === 'resource' ? []
+      : t.targeting === 'zone' ? [[i,0]] : families.flatMap(k => !t.fixedTarget || t.fixedTarget === clans[k].name ? [[i,k]] : []));
+    return [possible('zone',[...near]),possible('world',clans.map((_,i) => i))];
+  }
+  const kindOf = ([i]) => happenings[i].effectType;
   const groups = mobs.map((m,i) => m.zoneId + '/' + family[i].id);
   const drinks = names.map(name => load.getAllItemTemplates().find(t => t.name === name && t.itemType === 'consumable'));
   const ids = actions.map(a => a.id);
@@ -269,7 +284,7 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   // Party is the first room in slot order, as [mob, prefix, role]. Later rooms
   // hold ordinary copies of its first enemy.
   function stage({gear, profile, levels, hp, stamina, mana, stock = Array(14).fill(0), party, later = 0,
-    strategy = [], turns = 10_000, recovering = false, heavy = false, away = false, seed = 0}) {
+    strategy = [], turns = 10_000, recovering = false, heavy = false, away = false, seed = 0, events:marks = []}) {
     const [vitality,strength,dexterity,intelligence,luck,evasion] = profile;
     const [melee,ranged,magic] = levels;
     const cap = load.calculateMaxHp({vitalityLevel:vitality, equipmentHealthBonus:gear.equipment.health});
@@ -290,7 +305,9 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     const slots = [...party.map(triple => [...triple,1]), ...Array.from({length:later},(_,i) => [code,0,0,i+2])]
       .map(([mob,prefix,role,room],slot) => ({slot, mobTemplateId:mobs[mob].id, prefix:prefixes[prefix],
         role:roles[role], room, status:'alive'}));
+    const known = under(marks);
     Object.assign(db,{hp, cap, endCap:null, turns, recovering, heavy, bag, log:null, ttl:null, sessions:new Map(),
+      modifiers:id => known.enemy(clans.findIndex(f => f.id === id)), eventZone:null,
       choices:[], seen:[], asked:{quests:[]}, cursor:seed,
       player:{currentZoneId:away ? 'elsewhere' : mobs[code].zoneId, activeEncounterSiteId:null, gold:0},
       site:{id:'site', playerId:'player', zoneId:mobs[code].zoneId, mobFamilyId:family[code].id, name:'Site',
@@ -384,7 +401,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
   async function play({manual = true, templates = [[]], next = () => [0], limit = Infinity, hours = 0, end = hours,
     before, ...args}) {
     const start = stage(args);
-    const {gear, profile, levels, party, seed = 0, stock = Array(14).fill(0)} = args;
+    const {gear, profile, levels, party, seed = 0, stock = Array(14).fill(0), events:marks = []} = args;
+    const {modifiers} = db;
     state.template = template(templates[0]);
     const first = structuredClone(db.site.mobs.mobs), choices = [], contributions = load.createEncounterSiteXpContributions();
     let outcome = 0, error = null, reply = null, counted = 0;
@@ -399,6 +417,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     if (manual) {
       const opened = await at(START+hours*HOUR, () => load.startManualEncounterRoom('player','site','Player'));
       assert.deepEqual([opened.roundNumber,opened.playerHp],[0,start.hp]);
+      // Nobody asks for events again, whatever happens to them.
+      db.modifiers = () => { throw Error('Events belong to the start'); };
       while (!outcome && !error && db.seen.length < limit) {
         const n = db.seen.length, view = db.seen.at(-1);
         const [index,target] = next(n+1,view);
@@ -431,6 +451,8 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
       if (!error) outcome = db.seen.at(-1).result.roomCleared ? 1 : 2;
     }
     assert.ok(db.seen.every(s => s.rest[0] === undefined && s.rest[1] === 'pve_open_world'));
+    assert.equal(db.eventZone,mobs[party[0][0]].zoneId);
+    db.modifiers = modifiers;
     const order = db.seen[0].before.mobs.map(m => m.id), slotOf = id => load.parseEncounterMobSlot(id);
     const {mobXpByEncounterMobId:xp} = await load.loadRoomMobsAsRaidState(order.map(id => first[slotOf(id)]),
       mobs[party[0][0]].zoneId,family[party[0][0]].id,family[party[0][0]].name);
@@ -445,11 +467,12 @@ export async function reference(game = fileURLToPath(new URL('../../game/',impor
     const seat = target => target === undefined ? 0 : order.indexOf('encounter-mob-'+target)+1 || 9;
     const request = ['F', ...profile, ...levels, gear.mask, gear.main, ...gear.worn, start.hp, start.stamina, start.mana,
       ...stock, seed, Number(manual), order.length, ...order.flatMap(id => party[slotOf(id)]),
+      marks.length, ...marks.flat(),
       templates.length, ...templates.flatMap(slots => [slots.length,...slots.flat()]),
       choices.length, ...choices.flatMap(([index,target]) => [index,seat(target)])].join('\t');
     return {request, reply:['OK',...words].join('\t'), outcome, error, choices, order, lineup, contributions, consumed,
       first, answer:reply, start, seen:db.seen, asked:db.asked, log:db.log, site:db.site, bag:db.bag, turns:db.turns,
-      session:db.sessions.size, player:db.player, slotOf, hits:[hits,wounds]};
+      session:db.sessions.size, player:db.player, slotOf, hits:[hits,wounds], modifiers:modifiers(family[party[0][0]].id)};
   }
-  return {play, start, lock, kit, mobs, groups, prefixes, actions, names, load, drinks};
+  return {play, start, lock, kit, mobs, groups, prefixes, actions, names, load, drinks, events, kindOf};
 }
