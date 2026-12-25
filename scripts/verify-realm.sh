@@ -22,7 +22,7 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/wardrobe:wardrobe_test //realm/outfit:outfit_test //realm/upkeep:upkeep_test //realm/styles:styles_test //realm/arrival:arrival_test //realm/talents:talents_test //realm/rotations:rotations_test \
     //realm/shares:shares_test //realm/tactics:tactics_test //realm/artisan:artisan_test //realm/smith:smith_test //realm/forge:forge_test //realm/quests:quests_test //realm/tokens:tokens_test //realm/friends:friends_test //realm/badges:badges_test //realm/rewards:rewards_test //realm/gifts:gifts_test //realm/mail:mail_test //realm/standings:standings_test //realm/casino:casino_test \
     //damage:damage_test //realm/encounters:encounters_test //realm/bossfight:bossfight_test //realm/bossloot:bossloot_test \
-    //realm/digest:digest_test //realm/accounts:accounts_test //realm/vex:vex_test //realm/worldevents:worldevents_test
+    //realm/digest:digest_test //realm/accounts:accounts_test //realm/vex:vex_test //realm/worldevents:worldevents_test //realm/salvage:salvage_test
 "${bazel_cmd[@]}" build --remote_download_regex='.*[.]verdict([.]axioms)?$' \
     //realm/save/probe:probe //realm/training/probe:probe //realm/wilds/probe:probe //realm/trail/probe:probe //realm/rooms/probe:probe \
     //realm/kit/probe:probe //realm/pack/probe:probe \
@@ -33,8 +33,8 @@ bundle=$(sed -n 's/^Playable directory //p' "$out/build.log")
     //realm/outfit/probe:probe //realm/upkeep/probe:probe //realm/arrival/probe:probe //realm/talents/probe:probe //realm/rotations/probe:probe \
     //realm/shares/probe:probe //realm/tactics/probe:probe //realm/artisan/probe:probe //realm/smith/probe:probe //realm/forge/probe:probe //realm/quests/probe:probe //realm/tokens/probe:probe //realm/friends/probe:probe //realm/badges/probe:probe //realm/rewards/probe:probe //realm/gifts/probe:probe //realm/mail/probe:probe //realm/standings/probe:probe //realm/casino/probe:probe \
     //realm/encounters/probe:probe //realm/bossfight/probe:probe //realm/bossloot/probe:probe \
-    //realm/digest/probe:probe //realm/accounts/probe:probe //realm/vex/probe:probe //realm/worldevents/probe:probe
-for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,casino,encounters,bossfight,bossloot,digest,accounts,vex,worldevents}/probe/probe; do
+    //realm/digest/probe:probe //realm/accounts/probe:probe //realm/vex/probe:probe //realm/worldevents/probe:probe //realm/salvage/probe:probe
+for worker in bazel-bin/realm/{save,training,wilds,trail,rooms,kit,pack,atlas,land,frontier,harvest,places,relics,arena,vault,sitegate,attributes,duels,formation,fortune,outfit,upkeep,arrival,talents,rotations,shares,tactics,artisan,smith,forge,quests,tokens,friends,badges,rewards,gifts,mail,standings,casino,encounters,bossfight,bossloot,digest,accounts,vex,worldevents,salvage}/probe/probe; do
     cmp "$worker" "$worker.verdict"
     [[ ! -e $worker.verdict.axioms && ! -L $worker.verdict.axioms ]] || fail 'Unexpected probe axioms.'
 done
