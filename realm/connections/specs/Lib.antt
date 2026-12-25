@@ -1,0 +1,32 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌
+from native.Bool use eqb
+from native.List use get_elem?
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use Option, Some, None
+
+-- Milliseconds that a connection may still keep the program waiting. Turn zero
+-- waits for its client. Every other turn waits for the program.
+abbrev pub left : (since turn now : ℕ) → ℕ
+left since turn now = cond (eqb turn 0) (3000 - (now - since)) 0
+
+-- Linux takes a larger number of milliseconds for no limit at all.
+abbrev pub pause : List (ℕ × ℕ) → (now until : ℕ) → ℕ
+pause [] now until = min (until - now) 2147483647
+pause (seat ∷ rest) now until = min (left seat.0 seat.1 now) (pause rest now until)
+
+-- What orders the connections that wait for their client, or for the game.
+abbrev pub key : (waiting : Bool) → (since turn : ℕ) → Option ℕ
+key true since turn = cond (eqb turn 0) (Some since) None
+key false since turn = cond (eqb turn 0) None (Some turn)
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (bytes ∷ rest) = bytes + total rest
+
+-- A blank line, which ends a head: CR LF CR LF.
+abbrev pub Blank : List ℕ → ℕ → Type 0
+Blank bytes i =
+    (get_elem? bytes i ≡ Some 13) × (get_elem? bytes (i + 1) ≡ Some 10)
+      × (get_elem? bytes (i + 2) ≡ Some 13) × (get_elem? bytes (i + 3) ≡ Some 10)
