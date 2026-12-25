@@ -3,6 +3,10 @@
 //! as other activities. Individual skills and attributes are untouched.
 use crate::state::{Game, Outcome, Receipt};
 
+/// The fifteen skills in the order of [`levels`].
+pub const NAMES: [&str; 15] = ["Melee", "Ranged", "Magic", "Mining", "Foraging", "Woodcutting", "Refining", "Tanning",
+    "Weaving", "Weaponsmithing", "Armorsmithing", "Leatherworking", "Tailoring", "Alchemy", "Jewelcrafting"];
+
 pub fn levels(g: &Game) -> [u32;15] {
     levels_at(g, u64::MAX)
 }

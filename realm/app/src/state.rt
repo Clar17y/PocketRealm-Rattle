@@ -760,6 +760,11 @@ impl Game {
                 let note = crate::boss_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Boss(note)));
             }
+            // So does the desk of the host.
+            Action::Host(deed) => {
+                let note = crate::host_act::apply(&mut next, deed, time)?;
+                return Ok((next, Receipt::Host(note)));
+            }
             Action::Exchange(turns) => {
                 crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
                 return Ok((next, Receipt::Exchanged(turns)));
@@ -989,6 +994,7 @@ pub enum Action {
     Settings([u32; 6]),
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
+    Host(crate::host_act::Deed),
     Exchange(u32),
     Bet(casino::Bet, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
@@ -1042,6 +1048,7 @@ pub enum Receipt {
     Settings,
     Posted,
     Boss(crate::boss_log::Note),
+    Host(u32),
     EventsStarted,
     Exchanged(u32),
     Bet(casino::Bet),

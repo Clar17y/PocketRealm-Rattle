@@ -76,7 +76,8 @@ pub fn admits(kind: u32, value: u64) -> bool
     within(low, high, value)
 }
 
-/// Attribute points of a level set by the host. Lowering takes none back.
+/// Attribute points gained with a level set by an administrator. In the
+/// original lowering takes none back, see [`balance`] for this game.
 #[total]
 pub fn points(current: u32, level: u32) -> u32
     ensures exact { result ≡ specs.points current level }
@@ -84,6 +85,26 @@ pub fn points(current: u32, level: u32) -> u32
     ensures raised { current ≤ level → current + result ≡ level }
 {
     level.saturating_sub(current)
+}
+
+/// Unspent attribute points after the host set a level. A save holds exactly
+/// the points of its level, so a lower one takes back the points of the lost
+/// levels. Nothing when they are spent, or when the sum has no room.
+#[total]
+pub fn balance(current: u32, level: u32, unspent: u32) -> Option<u32>
+    ensures raised {
+        (current ≤ level) × (unspent + (level - current) ≤ 4294967295) → result ≡ Some (unspent + (level - current))
+    }
+    ensures lowered { (level < current) × (current - level ≤ unspent) → result ≡ Some (unspent - (current - level)) }
+    ensures spent { (level < current) × (unspent < current - level) → result ≡ None }
+{
+    if level < current {
+        let lost = current - level;
+        if unspent < lost { None } else { Some(unspent - lost) }
+    } else {
+        let gained = level - current;
+        if gained > u32::MAX - unspent { None } else { Some(unspent + gained) }
+    }
 }
 
 /// Experience after a grant, or nothing when the save cannot hold it.

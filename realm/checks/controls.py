@@ -817,6 +817,8 @@ WORLD_CONTROLS = {
         "grant-nothing": ("within", "low <= value && ", "", "exact inside"),
         "take-points-back": ("points", "level.saturating_sub(current)", "current.saturating_sub(level)",
                              "exact lowered raised"),
+        "keep-points-of-lost-levels": ("balance", "Some(unspent - lost)", "Some(unspent)", "lowered"),
+        "lower-with-spent-points": ("balance", "if unspent < lost { None }", "if unspent < lost { Some(0) }", "spent"),
         "champion-at-the-end": ("champion", "until > now", "until >= now", "exact last never"),
         "lose-remaining-days": ("extended", "if until > now { until } else { now }", "now", "exact later"),
         "short-day": ("extended", "days * DAY", "days * (DAY - 1)", "exact"),

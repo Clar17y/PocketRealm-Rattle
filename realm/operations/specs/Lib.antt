@@ -9,7 +9,8 @@ allowed host token fresh = cond host (cond token fresh false) false
 abbrev pub within : ℕ → ℕ → ℕ → Bool
 within low high value = cond (ltb value low) false (cond (ltb high value) false true)
 
--- Natural subtraction clamps at zero: a lowered level takes nothing back.
+-- Natural subtraction clamps at zero: in the original a lowered level takes
+-- nothing back.
 abbrev pub points : ℕ → ℕ → ℕ
 points current level = level - current
 
