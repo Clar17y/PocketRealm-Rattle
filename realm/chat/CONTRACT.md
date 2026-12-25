@@ -139,3 +139,48 @@ Prove the [formal rules](specs/Lib.antt) for every decision: access, the order o
 **A closed channel has its own code.** The text above refuses to show a closed channel with `FORBIDDEN`. The arena uses this code for something else, and each code has one sentence. So chat answers `CHANNEL_CLOSED`. Nothing else changes.
 
 **Two realms.** A season is a second realm with zones and guilds of its own. In the original World and Casino belong to both realms, each zone and each guild to one. The file has no mark for the realm. Each realm keeps a `chat.save` in its own folder, so the folder says whose zone or guild is meant. World and Casino are only in the file of the permanent realm, and a seasonal character reads and writes them there. A member with two characters appears as the one that is active now, as on the pages for friends and mail. The original stores the name with each message. The area of the seasons connects the two files. Until then there is one realm and one file.
+
+## The ordinary lines of the townspeople, added on 25 December 2026
+
+The text above leaves out what the townspeople say without a special reason. This section adds it. It replaces the first point under "What stays out" and the half sentence in "The townspeople" that says the same. Everything else above stays as it is.
+
+Port the [lines](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/npcDialogue.ts), their [occasions](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/hooks/useNpcDialogue.ts), the [choice of the next line](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/lib/npcLineRotation.ts), the [banner](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/common/NpcDialogueBanner.tsx) and the stranger after a [journey](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Exploration.tsx).
+
+### Who speaks where
+
+| Who | Page | Answers when the player |
+|---|---|---|
+| the people of the nine crafts | the page of their craft | has made something |
+| Kessa Ironweld, in Thornwall Dorren Ashforge | the forge | has tried an upgrade or a new roll |
+| Bram Holloway | the pack, in a town | has sold something |
+| Aldric Voss | the quest page | has exchanged a quest, or has taken a reward |
+| Silas Vane | the casino, in a town | has won or lost |
+| Vex | the trophy exchange | has traded |
+| Captain Fen Darrow, in Thornwall Sergeant Hale | the map, in a town | |
+| Rowan Delk | every wild place, where the gathering spots are listed | |
+| Gavrik Stoneshoulder | the guild pages, once they exist | |
+| a stranger | the report of a new journey, one time in twenty | |
+
+As for the remarks above, Millbrook's people also stand on the craft pages and at the forge while the player is in the wilds. Each person has lines of their own for each page. Rowan has three sets, because the original has a page for each kind of gathering. Here one page lists all spots of a place. He talks about what was gathered last, and before that about the first resource of the place.
+
+The original's dealer answers each time the wheel stops. He is pleased with a win. Otherwise he consoles whoever has lost any bet since opening the game, even after a round without them. Here he does so while a lost bet is among the player's last 50.
+
+### What they say and when
+
+There are five occasions: greeting, idle talk, two kinds of answer and farewell. The original changes the line with timers in the browser. A page without scripts shows the line that would stand there at the moment it is made.
+
+A visit starts when a player opens a page where somebody stands. It ends when they open another page of the game, meet somebody else on the same page, or have not looked for two minutes. The first ten seconds belong to the greeting. Then comes idle talk with another line every 20 seconds, and one minute after the start the farewell. An answer is heard for ten seconds after the deed, then idle talk again. The latest of these moments decides. So an answer after the farewell leads back to idle talk, and a farewell can interrupt an answer. Within one moment the same line stands on the page however often it is loaded.
+
+A new line is one of this person's lines for this occasion that the player has not heard yet, each with the same chance. Once all were heard, all can come again. The original draws with `Math.random`. Here the millisecond of the look decides, so a test with a fixed clock sees the same page twice. What a player has heard is forgotten when the program ends. In the original it is forgotten with the browser tab.
+
+A remark about an achievement goes first, for ten seconds. It is only looked for when a visit starts, as in the original.
+
+The original's speech bubble is closed until a click and then stays open for the tab. Here it stands open. The setting "NPC Dialogue" silences everybody but the stranger, because the original's stranger does not look at it. A game for one player has the same people.
+
+### What nobody can hear in the original
+
+The original has 35 sets with 1,228 lines. No page uses four of the sets: Maren Ashwick of the tavern, Lira Caravel, Rowan as a general guide and Vex as a travelling merchant. Other lines are for an occasion that never comes up on that person's page. Together these are 236 lines. 32 more are greetings that depend on the place where the player spent most turns. The original looks for words such as "deep-forest" in the number of that place. The number is random, so no word is ever found. All these lines stay out. The 992 lines of 31 sets and 17 people that a player can hear are complete and unchanged.
+
+### Evidence for this section
+
+Compare every line and every name with the pinned game. Run its hook with a small stand-in for React and a clock of its own, and compare the occasion at each moment, also around every limit and with several answers. Run its choice of lines with fixed numbers instead of `Math.random`. Prove the rules for the end of a visit, the occasion and the choice, change each on purpose and show which clause refuses it. In the running game visit each person alone and in a group, wait through a visit, trade with somebody who answers, travel, turn the setting off and restart.
