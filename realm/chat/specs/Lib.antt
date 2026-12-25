@@ -29,9 +29,9 @@ form rev count same =
 -- 0 store, 1 already stored, 2 STALE_FORM, 3 NOT_IN_CHANNEL,
 -- 4 EMPTY_MESSAGE, 5 MESSAGE_TOO_LONG, 6 RATE_LIMITED.
 abbrev pub verdict : ℕ → Bool → ℕ → Bool → ℕ
-verdict form open units free =
+verdict form joined units free =
     cond (eqb form 0)
-        (cond open
+        (cond joined
             (cond (eqb units 0) 4 (cond (ltb 200 units) 5 (cond free 0 6))) 3)
         form
 
