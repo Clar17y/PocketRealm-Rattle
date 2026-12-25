@@ -42,5 +42,8 @@ For fresh comparisons, follow the [Linux setup](../../README.md#reproduce-from-s
 node realm/checks/event_data.mjs
 node realm/checks/event_replay.mjs --reference-only
 node realm/checks/event_effects.mjs --reference-only
+python3 -B -m unittest discover -s realm/worldevents/results
 bash scripts/verify-realm.sh
+bash scripts/benchmark-realm.sh
+python3 -B realm/worldevents/results/check.py --timings ordered/realm/worldevents
 ```

@@ -163,9 +163,6 @@ compare_probe vex bossfight bossfight_replay
 check_campaign vex vex_restart
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-for report in arrival_compare event_restart; do
-    python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
-    cmp "realm/worldevents/results/$report.json" "$out/$report.json"
-done
+check_campaign worldevents arrival_compare event_restart
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'
