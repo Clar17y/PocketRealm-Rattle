@@ -1,0 +1,92 @@
+# Run a season, weekly crowns and a hall of fame in a private group
+
+Port the season life cycle ([lifecycle](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonLifecycleService.ts), [bootstrap](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonBootstrapService.ts), [rewards](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonRewardService.ts), [merge](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/seasonMergeService.ts), [guard](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/middleware/seasonGuard.ts), [public routes](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/seasons.ts), [joining and switching](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/authRouteService.ts)), weekly crowns ([awards](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/crownService.ts), [collectors](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/crownLeaderboardService.ts), [constants](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/gameConstants.ts)) and the weekly job ([job](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/jobs/weeklyLeaderboardJob.ts), [schedule](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/jobs/weeklyLeaderboardSchedule.ts), [weekly deltas](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/leaderboardService.ts)) to the private local game. Members of one group of 2 to 64 can race fresh characters through a season, keep what the original keeps when it ends, and win crowns every week in both realms.
+
+## What a season is here
+
+A season is a second realm, as in the original. Every member keeps the permanent character. While a season is active a member may create one fresh seasonal character and switch between the two. The seasonal realm has the same roster and its own characters, rankings, mail, fights and other shared state. The built-in world stands in for the content the original clones per season.
+
+The host runs the life cycle through local operator actions. The original leaves every step to an administrator and never acts on the stored start and end times. They are shown only. The operator screens belong to another area. Each step is one function of this area.
+
+## Life cycle
+
+States are upcoming, active, ended and archived. Check in the order given and refuse with the first code that applies. A refused step changes nothing.
+
+- **Create.** Name of 1 to 64 characters, start and end time. The new season is upcoming and not prepared. Several upcoming seasons may exist.
+- **Prepare** (bootstrap). `SEASON_NOT_UPCOMING` unless upcoming, then `SEASON_ALREADY_BOOTSTRAPPED` if prepared. Creates the empty seasonal realm.
+- **Activate.** `SEASON_NOT_UPCOMING`, then `SEASON_NOT_BOOTSTRAPPED`, then `ACTIVE_SEASON_EXISTS` if another season is active. An ended season that still waits for its merge does not block a new one.
+- **End.** `SEASON_NOT_ACTIVE` unless active. Cancels active world events of the seasonal realm in the same step. From this moment the seasonal rankings are final.
+- **Evaluate rewards.** `SEASON_NOT_ENDED` unless ended. May be repeated.
+- **Merge.** `SEASON_NOT_ENDED` unless ended. Archives the season only when every seasonal character has been merged.
+
+## Joining, switching and the freeze
+
+Joining needs a name of 3 to 32 letters, digits or underscores. Refuse with `NO_ACTIVE_SEASON`, then `SEASON_CHARACTER_EXISTS`, then `USERNAME_TAKEN` when another character of that season has the name. A name used in the permanent realm is free in a season. The new character starts exactly as a new permanent one does and becomes the member's active character.
+
+Switching to a seasonal character whose season is not active is refused with `SEASON_CHARACTER_UNPLAYABLE`. Switching to the permanent character is always allowed.
+
+Every action of a seasonal character that the original guards is refused with `SEASON_ENDED` once the season has ended, and with `SEASON_STATE_UNAVAILABLE` when the season is neither active nor ended. Reading stays possible. The permanent character is never frozen. The original keeps season states in a cache for up to 60 seconds. Here the stored state decides at once.
+
+## Weekly crowns
+
+A week starts on Monday 00:00 UTC. The job for a week runs once. It first computes the weekly gains, awards crowns for them, then takes the new starting snapshot of every category in the permanent realm and in each active season.
+
+- **Gain.** A member has a gain in a category only with a row on the current board and a value in the snapshot. Gain is current minus snapshot. Fourteen skill boards, Character Level and Total Skill Level compare experience. All other boards compare the board score. So Character Level and Total XP always crown the same members. Gains below 1 do not count.
+- **Winners.** Order by gain, largest first. Equal gains share a place. The next different gain takes the place after all members before it. Stop at place 4 and stop after five crowns in one category, also in the middle of a tie. Among equal gains the larger member key comes first, as on the boards. Places are gold, silver and bronze.
+- **Categories.** The 25 crown categories and 7 groups of the original, in its order. A category whose area is not in the game yet has no rows and awards nothing.
+- **Record.** A crown names member, category, realm, place and the Monday of the week before the run. A second crown for the same member, category, week and realm is never stored and never counted. No snapshot means no crowns. A snapshot older than 14 days is ignored.
+- **Announcement.** When at least one crown was stored: "Weekly crowns awarded! N crowns earned this week."
+- **Achievements.** Crowns count per group towards the 21 crown achievements of the original at 1, 3 and 10 crowns.
+
+The original runs the job only between 00:00 and 00:02 UTC on a Monday and loses the week when the server is off. A local game is usually off then. Here the job runs at the first moment the game is running in a week whose job has not run, at start or from the job hook. The week number, the crowns and the new snapshot are stored in one write, so a week is paid once however often the game restarts. Missed weeks are not paid one by one. The one late run pays the gains since the last snapshot and names the week before the run, as the original does after one missed week.
+
+The weekly view of a board shows the gains since the snapshot. Crown counts appear beside names on crown boards. Crown Collectors ranks characters by crowns, then gold, silver and bronze counts, then name in the original's dictionary order. It shows the three strongest groups by count, then group name. The page holds 25 rows and centres on the viewer on request, twelve rows before when both ends allow.
+
+## Rewards and hall of fame
+
+A reward tier names a category, a first and a last place and what it gives: a title text, achievements, items. Evaluation walks the tiers by category, then first place. It takes the final seasonal board positions of the tier, without shared places. It writes one hall of fame row per season, category and place with the character name and score, replacing an older row. It gives each named achievement and item to the member's permanent character unless that character already has it. Items arrive soulbound in storage. A member without a permanent character still gets the row.
+
+Tiers need 1 ≤ first ≤ last. The original has no screen or route that creates a tier. Here the host adds tiers to an upcoming season.
+
+## Merge
+
+Merge handles one seasonal character after another, in roster order. For each one it stores an archive and changes the permanent character:
+
+- Gold is added.
+- Experience of each skill is added when above zero and the level follows from the new total.
+- Character experience is added when above zero. The level follows from the new total. Each level gained gives one attribute point. A level never falls.
+- Achievements the permanent character lacks are added with their date and claim state. For one both have, the earlier date wins and a claimed reward stays claimed.
+- Crowns move to the permanent character and keep the realm they were won in.
+- Bestiary kills are added per enemy and prefix. The earlier first meeting wins.
+- Recipes and discovered zones the permanent character lacks are added.
+- Items of the permanent realm go to storage. Items made in the season are removed. In the original only the starter off-hand is of the permanent realm, so it alone crosses.
+
+The archive keeps name, level, experience, attributes, skills, six statistics, fight templates, final board positions and the merge log. The member's active character becomes the permanent one. The seasonal character is gone afterwards.
+
+A member without a permanent character, or whose merged character would not fit its file, is reported as an error. The others are still merged. The season stays ended until a later run merges everyone. Then seasonal guilds are removed and the season is archived.
+
+## Interruptions
+
+All season records live in one file of the group, `seasons.save`. Life cycle steps, weekly runs, evaluation of the hall of fame and the archive rows change only this file, each in one write.
+
+Merging one member changes two files. First the season file stores one pending decision: the member, the time, the complete previous bytes of the permanent character and the complete bytes of the frozen seasonal character. The merged character is a pure function of this decision. After a stop the game finishes the decision before anything else: if the permanent file still equals the previous bytes it is replaced, if it equals the merged bytes it is left, anything else stops with `SAVE_CONFLICT`. Then the season file gets the archive row and loses the decision in one write. The seasonal file is never written. It is ignored once the archive row exists. So a stop after any file loses nothing and adds nothing twice. Giving a reward achievement or item to a permanent character uses the same decision with one file.
+
+At most one decision is pending in the whole folder. The season file is at most 2 × 65,536 bytes of decision plus its records: at most 16 seasons that are not archived, 64 archive rows and 64 hall of fame rows per category for each of the last 8 seasons, 5 crowns per category, realm and week for the last 520 weeks, one snapshot per realm.
+
+## Outside this contract
+
+No dates that start or end a season by themselves, no constant overrides or feature lists per season (the original stores and never reads them), no bots, no public pages for visitors without a seat in the group, no Redis keys, locks or caches, no 500-row scan limit (a group has at most 64 rows).
+
+## Findings about the original, kept unless stated
+
+1. No route creates reward tiers. Adapted: the host adds them.
+2. Evaluation records earned rewards in the archive row, which does not exist before the merge. After the merge the season is archived and evaluation is refused. So no archive ever lists rewards. Kept. The hall of fame shows them.
+3. The weekly job is lost when the server is off during two minutes of the week. Adapted as described.
+4. A late run labels its crowns with the week before the run, not the week of the snapshot. Kept.
+5. A tie can be cut: six equal best gains give five gold crowns and the sixth member nothing. Kept.
+6. Character Level and Total XP crown the same gains. Kept.
+7. Seasonal boards are refreshed only while the season is active, so the original's final boards can be up to 15 minutes old. Adapted: final at the moment of ending.
+
+## Evidence
+
+Run the pinned TypeScript for crown winners, the week and window arithmetic, the schedule, collector order with names in dictionary order, page windows, tier positions and the merge sums, and compare normal, limit and refused cases with the kernel. Prove every rule above that is a decision or a formula. Change each important rule once and show that a named clause refuses it. In the game: a group plays through create, prepare, activate, join, play, end, evaluate and merge over HTTP, with a stop after each file of a merge and of a weekly run, a restart in a later week, a missed month, repeated evaluation, a member without a permanent character, a full file, damaged and oversized season files, stale forms and a frozen character.

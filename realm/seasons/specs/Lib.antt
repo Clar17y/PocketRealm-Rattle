@@ -1,0 +1,93 @@
+from Prim.Native.Nat use ℕ, min, ◌+◌, ◌-◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+
+-- States: 0 upcoming, 1 active, 2 ended, 3 archived.
+-- Every decision returns 0 for accepted or the position of its refusal.
+
+-- 1 SEASON_NOT_UPCOMING, 2 SEASON_ALREADY_BOOTSTRAPPED
+abbrev pub prepare : ℕ → Bool → ℕ
+prepare status prepared = cond (eqb status 0) (cond prepared 2 0) 1
+
+-- 1 SEASON_NOT_UPCOMING, 2 SEASON_NOT_BOOTSTRAPPED, 3 ACTIVE_SEASON_EXISTS
+abbrev pub activate : ℕ → Bool → Bool → ℕ
+activate status prepared other =
+    cond (eqb status 0) (cond prepared (cond other 3 0) 2) 1
+
+-- 1 SEASON_NOT_ACTIVE
+abbrev pub finish : ℕ → ℕ
+finish status = cond (eqb status 1) 0 1
+
+-- 1 SEASON_NOT_ENDED, for evaluation and merge
+abbrev pub settle : ℕ → ℕ
+settle status = cond (eqb status 2) 0 1
+
+-- 1 NO_ACTIVE_SEASON, 2 SEASON_CHARACTER_EXISTS, 3 USERNAME_TAKEN
+abbrev pub join : Bool → Bool → Bool → ℕ
+join active has taken = cond active (cond has 2 (cond taken 3 0)) 1
+
+-- 1 SEASON_STATE_UNAVAILABLE, 2 SEASON_ENDED. Permanent characters pass.
+abbrev pub guard : Bool → ℕ → ℕ
+guard seasonal status =
+    cond seasonal (cond (eqb status 1) 0 (cond (eqb status 2) 2 1)) 0
+
+-- 1 SEASON_CHARACTER_UNPLAYABLE
+abbrev pub switch : Bool → ℕ → ℕ
+switch seasonal status = cond seasonal (cond (eqb status 1) 0 1) 0
+
+-- Groups in the original's order: 0 pvp, 1 combat, 2 skills, 3 crafting,
+-- 4 gathering, 5 progression, 6 casino, 7 none. Categories 0 to 24.
+abbrev pub group : ℕ → ℕ
+group c = cond (ltb c 4) 0 (cond (ltb c 6) 1 (cond (ltb c 10) 2 (cond (ltb c 18) 3
+    (cond (ltb c 20) 4 (cond (ltb c 23) 5 (cond (ltb c 25) 6 7))))))
+
+-- Skill boards 6 to 19, Character Level 20 and Total Skill Level 22
+-- compare experience. Total XP 21 is its own score.
+abbrev pub by-xp : ℕ → Bool
+by-xp c = cond (ltb c 6) false (cond (ltb c 21) true (eqb c 22))
+
+-- Natural subtraction: a loss is a gain of zero and wins nothing.
+abbrev pub gain : Bool → Bool → ℕ → ℕ → ℕ
+gain row snapshot current start = cond row (cond snapshot (current - start) 0) 0
+
+-- Places for gains of at least 1 in decreasing order. The arguments are
+-- the crowns given so far, the place and the gain of the one before.
+abbrev pub places : List ℕ → ℕ → ℕ → ℕ → List ℕ
+places [] _ _ _ = []
+places (g ∷ rest) given place last =
+    cond (ltb given 5)
+        (cond (eqb g last) (place ∷ places rest (given + 1) place g)
+            (cond (ltb given 3) ((given + 1) ∷ places rest (given + 1) (given + 1) g) []))
+        []
+
+-- A snapshot counts for fourteen days after it was taken.
+abbrev pub fresh : ℕ → ℕ → Bool
+fresh now taken = ltb now (taken + 1209600000)
+
+-- Weeks are Monday day numbers. The job runs when its week is not done.
+abbrev pub due : ℕ → ℕ → Bool
+due done monday = ltb done monday
+
+-- Medal order of two collectors: 0 first ahead, 1 second ahead, 2 the name decides.
+abbrev pub tier : ℕ → ℕ → ℕ → ℕ
+tier a b otherwise = cond (ltb b a) 0 (cond (ltb a b) 1 otherwise)
+
+abbrev pub medals : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+medals t1 g1 s1 b1 t2 g2 s2 b2 = tier t1 t2 (tier g1 g2 (tier s1 s2 (tier b1 b2 2)))
+
+-- First row of a page: zero-based position, half a page, page size.
+abbrev pub skip : ℕ → ℕ → ℕ → ℕ → Bool → ℕ
+skip count index half size around = cond around (min (index - half) (count - size)) 0
+
+-- Rows a reward tier takes from a board of count rows.
+abbrev pub taken : ℕ → ℕ → ℕ → ℕ
+taken count first last = min last count - (first - 1)
+
+-- Attribute points for levels gained. A level never falls.
+abbrev pub points : ℕ → ℕ → ℕ
+points level reached = reached - level
+
+-- Finishing a pending merge: 0 replace, 1 already replaced, 2 SAVE_CONFLICT.
+abbrev pub resume : Bool → Bool → ℕ
+resume before after = cond before 0 (cond after 1 2)
