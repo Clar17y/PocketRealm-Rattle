@@ -521,7 +521,7 @@ mod tests {
         let mut tired = camp.game(3);
         (tired.hero.hp, tired.hero.hp_at) = (1, camp.now);
         let (rested, _) = tired.change(tired.version, Action::Rest(0, 21), camp.now).unwrap();
-        assert_eq!(tired.hero.turns - rested.hero.turns, 20);
+        assert_eq!(tired.view(camp.now).unwrap().turns - rested.view(camp.now).unwrap().turns, 20);
         assert!(matches!(tired.change(tired.version, Action::Rest(0, 1), camp.now), Err("INVALID_TURNS")));
         camp.supply(|hall| hall.guilds[0].tax = 20);
         // The same journey with the best training brings more experience.

@@ -127,11 +127,13 @@ pub mod tests {
 
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
 
-    // The experience and the turns are supplied.
+    // The experience and the turns are supplied. A first save would have to
+    // be an exact birth.
     fn veteran(mut g: Game) -> Game {
+        g.version = g.version.max(2);
         g.field.character_xp = progression::threshold(20);
         g.field.attributes = rewards::entitled(20, g.hero.earned) - attributes::allocated(&g.stats) as u32;
-        g.hero.turns = 95_000;
+        g.hero.turns = 64_800;
         g
     }
 
@@ -242,9 +244,9 @@ pub mod tests {
         pub fn guild(&mut self, tax: u32) {
             let act = Act::Found { name:"Iron Oath".to_string(), tag:"IO".to_string(), text:"For the realm".to_string() };
             assert!(matches!(self.act(1, Action::Guild(act, 0)), Ok(Receipt::Guild(_, 50_000))));
-            for actor in [2, 3] { assert_eq!(self.decide(actor, Act::Join { guild:1 }), 0); }
             let settings = Act::Settle { guild:1, mode:OPEN, minimum:0, tax, text:"For the realm".to_string() };
             assert_eq!(self.decide(1, settings), 0);
+            for actor in [2, 3] { assert_eq!(self.decide(actor, Act::Join { guild:1 }), 0); }
         }
 
         pub fn close(self) { fs::remove_dir_all(self.dir).unwrap(); }
@@ -339,8 +341,57 @@ pub mod tests {
         assert_eq!(camp.decide(1, Act::Close { guild:1 }), 0);
         assert!(camp.guilds.present.hall.guilds.is_empty());
         assert!(camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
-        // The founder still has the achievements of that guild.
-        assert_eq!(camp.game(1).guild.peaks, [1, 0, camp.game(1).guild.peaks[2], 3]);
+        // The founder's next own action still brings the achievements of that
+        // guild. Each new member had brought it half of the first level.
+        assert_eq!(camp.game(1).guild.peaks, [0; 4]);
+        camp.act(1, Action::Gather(0, 30)).unwrap();
+        assert_eq!(camp.game(1).guild.peaks, [2, 0, 0, 3]);
+        camp.close();
+    }
+
+    // The board of a week, with tokens that nobody could collect so fast.
+    fn funded(g: Game, start: u64, tokens: u32) -> Game {
+        let (mut g, _) = g.change(g.version, Action::QuestOpen, start).unwrap();
+        for day in 1..=7 { g = g.projected(start + day * 86_400_000).unwrap(); }
+        let board = g.quests.as_mut().unwrap();
+        (board.tokens, board.past) = (tokens, tokens);
+        let awards = tokens.div_ceil(7);
+        g.quest_actions += awards;
+        g.version += awards;
+        g
+    }
+
+    #[test]
+    fn tokens_and_materials_leave_only_the_campaign_that_gives_them() {
+        let group = Circle::fixture(&NAMES, 0, Vec::new());
+        let start = group.created;
+        let mut games: Vec<Game> = NAMES.iter().map(|name| veteran(Game::create(start, name).unwrap())).collect();
+        games[0] = funded(games[0].clone(), start, 45);
+        let mut camp = Camp::of("payments", group, games, start + 7 * 86_400_000);
+        camp.guild(10);
+        assert_eq!((camp.decide(1, Act::Draw), camp.decide(1, Act::Start { project:0 })), (0, 0));
+        let (file, others) = (camp.guilds.raw().unwrap().to_vec(), camp.members[1..].to_vec());
+        let old = camp.guilds.present.hall.guilds[0].contracts.clone();
+        assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:1 }, 0)), Ok(Receipt::Guild(_, 20))));
+        assert_eq!(crate::scrolls::balance(&camp.game(1)), 25);
+        let new = camp.guilds.present.hall.guilds[0].contracts.clone();
+        assert!(new.len() == 3 && new[..2] == [old[0], old[2]] && new[2].offer.renown == 0);
+        assert!(old.iter().all(|c| c.offer.kind != new[2].offer.kind));
+        // One in a week, although there are enough tokens for a second one.
+        assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:0 }, 0)), Err("WEEKLY_LIMIT_REACHED")));
+        assert!(camp.guilds.raw().unwrap() == file && camp.members[1..] == others);
+
+        camp.act(2, Action::Gather(0, 100)).unwrap();
+        let owned = |camp: &Camp| crate::production::stack(&camp.game(2), 1).carried;
+        let ore = owned(&camp);
+        assert!(ore > 1);
+        let give = |amount: u32| Action::Guild(Act::Goods { project:0, material:0, amount }, 1);
+        assert!(matches!(camp.act(2, give(ore + 1)), Err("INSUFFICIENT_ITEMS")));
+        assert!(matches!(camp.act(2, give(ore)), Ok(Receipt::Guild(_, paid)) if paid == ore));
+        assert_eq!(owned(&camp), 0);
+        let project = |camp: &Camp| camp.guilds.present.hall.guilds[0].project.clone().unwrap();
+        assert_eq!((project(&camp).goods[0], project(&camp).share(2).unwrap().goods[0]), (ore, ore));
+        assert!(camp.guilds.raw().unwrap() == file && camp.reopen().unwrap().present.hall == camp.guilds.present.hall);
         camp.close();
     }
 

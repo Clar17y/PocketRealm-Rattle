@@ -863,6 +863,7 @@ mod tests {
     use super::*;
     use crate::guild::tests::Camp;
     use crate::state::Action;
+    use guildhall::Project;
 
     const PAGES: [&str; 8] = ["/guild", "/guild/members", "/guild/upgrades", "/guild/contracts", "/guild/projects",
         "/guild/specialization", "/guild/log", "/guild/settings"];
@@ -945,9 +946,9 @@ mod tests {
         let list = show(&camp, 2, "/guild").unwrap();
         assert!(list.contains("[DW&amp;] Dawn &lt;b&gt; Guard") && list.contains("One two &quot;") && list.contains("1/10 members"));
         assert_eq!(forms(&list, &[]), [("/play/guild-create".to_string(), format!("rev={}&name=&tag=&text=", camp.game(2).version)),
-            ("/play/guild-join".to_string(), format!("rev={}&guild=1", camp.guilds.revision()))]);
-        // A guild that asks for requests, or takes nobody.
-        for (mode, label) in [(REQUEST, "Request</button>"), (CLOSED, "<p>Closed</p>")] {
+            ("/play/guild-request".to_string(), format!("rev={}&guild=1", camp.guilds.revision()))]);
+        // A guild that takes everybody, or nobody.
+        for (mode, label) in [(OPEN, "Join</button>"), (CLOSED, "<p>Closed</p>")] {
             camp.supply(|hall| hall.guilds[0].mode = mode);
             assert!(show(&camp, 2, "/guild").unwrap().contains(label));
         }
@@ -1000,7 +1001,15 @@ mod tests {
         let mut worked = std::collections::BTreeSet::new();
         for stage in 0..4 {
             match stage {
-                1 => camp.supply(|hall| hall.guilds[0].mode = REQUEST),
+                1 => {
+                    let started = camp.now;
+                    camp.supply(|hall| {
+                        let g = &mut hall.guilds[0];
+                        g.mode = REQUEST;
+                        g.treasury = guildworks::vault(1);
+                        g.project = Some(Project { key:WAR_ROOM, started, turns:0, goods:[0; 7], shares:Vec::new() });
+                    });
+                }
                 2 => camp.raise(0),
                 3 => camp.supply(|hall| {
                     let g = &mut hall.guilds[0];

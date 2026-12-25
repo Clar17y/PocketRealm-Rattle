@@ -155,6 +155,8 @@ impl Party {
     // What a member does also counts for its guild. A campaign without room for
     // that has the guild file written first, which nobody sees.
     fn plan(&mut self, save: &Store, actor: u32, g: &mut state::Game, path: &str, form: &str, time: u64) -> Outcome<Plan> {
+        // Its tax and bonuses come from that file.
+        self.guilds.intact(save)?;
         for _ in 0..2 {
             g.guild.tie = Some(self.guilds.tie(actor, time));
             match Server::plan(g, path, form, time, Some(self.bosses.next_mark())) {
