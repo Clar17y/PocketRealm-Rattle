@@ -19,8 +19,8 @@ from urllib.parse import urlencode
 import friend_restart as party
 from friend_restart import NOW, expect, guard, require
 from lifecycle import FORM
-from mail_restart import root, verify
-from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, start
+from mail_restart import verify
+from boss_restart import GUARD, JOIN, RESUME, clock, place, playing, root, start
 from boss_saves import (BOSS_FILE, FIRST_WAIT, MINUTE, PEOPLE, Original, Party, deadline, decode, fought, hunter, main,
                         member_file, remembered)
 

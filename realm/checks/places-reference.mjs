@@ -98,7 +98,7 @@ assert.deepEqual(wild, [1,2,3,4,5,6,8,9,10]);
 const all = getAllMobTemplates();
 const mobs = all.filter(m => !m.isExpeditionMob);
 const members = getAllMobFamilyMembers();
-const families = getAllMobFamilies();
+export const families = getAllMobFamilies();
 const links = getAllZoneMobFamilies().map(row => ({
   ...row, mobFamily:{
     ...families.find(f => f.id === row.mobFamilyId),
@@ -142,7 +142,7 @@ export function eligible(zone, tier) {
 }
 
 // Keep the stream installed across the asynchronous boss-count and cache reads.
-async function outcome(type, index, tier, available, seed) {
+async function outcome(type, index, tier, available, seed, events) {
   const zone = zones[index];
   Object.assign(state, {active:available ? 0 : 1, mob:null, query:null, lookup:false});
   const original = Math.random;
@@ -157,7 +157,7 @@ async function outcome(type, index, tier, available, seed) {
       zone, zoneId:zone.id, zoneFamilies:links.filter(l => l.zoneId === zone.id),
       selectedTier:tier, zoneTiers:zone.explorationTiers, explorationProgress:{percent:100},
       spawnMods:{global:1, byFamily:new Map()}, combatPrep:{resources:{}, potionPool:[]},
-      hpState:{}, undiscoveredNeighbors:[], cachedZoneEvents:[], cachedWorldEvents:[],
+      hpState:{}, undiscoveredNeighbors:[], cachedZoneEvents:[], cachedWorldEvents:[], ...events,
     }, [{turnOccurred:1, type}]);
     assert.equal(result.events.length, 1);
     assert.equal(result.events[0].type, type);
@@ -167,8 +167,8 @@ async function outcome(type, index, tier, available, seed) {
   }
 }
 
-export async function discover(zone, tier, start) {
-  const {result, seed, draws} = await outcome('encounter_site', zone, tier, false, start);
+export async function discover(zone, tier, start, events) {
+  const {result, seed, draws} = await outcome('encounter_site', zone, tier, false, start, events);
   assert.equal(result.pendingSites.length, 1);
   const row = result.pendingSites[0];
   const family = families.findIndex(f => f.id === row.mobFamilyId);

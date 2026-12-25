@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import friend_restart as party
 from friend_restart import NOW, expect, guard, named, require
-from mail_restart import Letter, mailbox, root, verify
+from mail_restart import Letter, mailbox, root as folder, verify
 from rotations_restart import library, record, slot
 from boss_saves import (BOSS_FILE, COOLDOWN, MINUTE, PEOPLE, ROUNDS, TURNS, Original, Party, Save, beaten, deadline,
                         decode, encode, fought, hunter, main, member_file, remembered)
@@ -220,6 +220,15 @@ class Game:
 def clock(now):
     with patch.object(party, "NOW", now):
         yield
+
+
+@contextmanager
+def root(files):
+    """A folder in which every member already has an account. A round does not wait for a slow sign-in."""
+    group = files.get("realm.save", b"")
+    known = {"accounts.save": party.enrolled(group)} if group.startswith(b"PRF1") else {}
+    with folder(files | known) as save:
+        yield save
 
 
 @contextmanager
@@ -605,7 +614,7 @@ WRONG = {
     "mark": 1 << 31, "wolf seen": 0, "lifetime damage": 0, "fights": 0, "fight": 0, "round": 999, "boss": 26, "zone": 1,
     "finder": 200, "start": NOW-1, "resolved at": 0, "boss health": 1 << 31, "dealt": 1 << 31, "damage taken": 1 << 31,
     "taken": 1 << 31, "alive": 250, "dead": 250, "turns": 250, "turn actor": 0, "turn flags": 16, "action": 50,
-    "damage": 1 << 30, "healing": 1 << 30, "absorbed": 1 << 30, "escape": 3, "carried health": 1029, "carried turn": 0,
+    "damage": 1 << 30, "healing": 1 << 30, "absorbed": 1 << 30, "escape": 3, "carried health": 1038, "carried turn": 0,
     "carried stamina": -1.0, "carried mana": 1000.5, "carried threat": 1 << 33, "contributors": 250, "contributor": 0,
     "items": 250, "item": (88, 1), "trophies": 5, "skill": 3, "level": 101, "recipe": 1, "places": 250, "place": 0, "auto": 2,
     "decided at": 0, "command": 9, "file size": 0, "file before": b"PR5",

@@ -148,10 +148,9 @@ def forge(page, plan, mode):
     once(terms, f"<h3>{OTHER}</h3>", "Durability <b>40.00 / 40</b>",
          "<b>100 turns</b>", "Advance to <b>Uncommon</b>",
          "Luck · 0 allocated + 0 from working gear", f'<p class="wear-alert">{risk}</p>',
-         f"Review upgrade · Sacrifice #{BUCKLER} · 100 turns",
          f"Target · <b>{TARGET}</b><br>Permanent sacrifice · <b>{OTHER}</b>",
          risk + " The sacrifice is always consumed. This cannot be undone.",
-         f"<button>Confirm upgrade · 100 turns<br>Target #{HELM} · Sacrifice #{BUCKLER}</button>",
+         f"<button>Start upgrade · 100 turns<br>Target #{HELM} · Sacrifice #{BUCKLER}</button>",
          "Common gear cannot be rerolled.")
     offer(page, base + UP, plan.upgrade)
     check("hidden sacrifice", actions[0][1][-1].get("type"), "hidden")

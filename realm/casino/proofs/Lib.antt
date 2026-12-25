@@ -1,0 +1,37 @@
+from Prim.Native.Nat use ℕ, zero, suc, min, ◌+◌, ◌≤◌, ◌<◌
+use Rattle.casino.specs as S
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from native.List use length, take
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, refl, ◌≡◌
+
+-- Cutting a list no later than its own end makes no difference.
+pub take_capped : {A : Type 0} (k count : ℕ) (xs : List A)
+    → k ≡ min (length xs) count → take k xs ≡ take count xs
+take_capped zero zero _ _ = refl
+take_capped zero (suc _) [] _ = refl
+take_capped zero (suc _) (_ ∷ _) is = absurd (omega only is)
+take_capped (suc _) zero _ is = absurd (omega only is)
+take_capped (suc _) (suc _) [] _ = refl
+take_capped (suc k) (suc count) (x ∷ xs) is = ap (x ∷◌) (take_capped k count xs (omega only is))
+
+pub append_assoc : {A : Type 0} (a b c : List A) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+append_assoc [] _ _ = refl
+append_assoc (x ∷ a) b c = ap (x ∷◌) (append_assoc a b c)
+
+pub append_nothing : {A : Type 0} (a : List A) → a ++ [] ≡ a
+append_nothing [] = refl
+append_nothing (x ∷ a) = ap (x ∷◌) (append_nothing a)
+
+-- A larger profit has the larger number in the ranking, and equal profits tie.
+pub profit_order : (paid staked paid' staked' : ℕ) → staked ≤ 9223372036854775808
+    → staked' ≤ 9223372036854775808 → paid + staked' < paid' + staked
+    → S.profit paid staked < S.profit paid' staked'
+profit_order _ _ _ _ a b more = omega only (a, b, more)
+
+pub profit_tie : (paid staked paid' staked' : ℕ) → staked ≤ 9223372036854775808
+    → staked' ≤ 9223372036854775808 → paid + staked' ≡ paid' + staked
+    → S.profit paid staked ≡ S.profit paid' staked'
+profit_tie _ _ _ _ a b same = omega only (a, b, same)
+
+pub ruleset default_tactic = (with_elements, take_capped, append_assoc, append_nothing)

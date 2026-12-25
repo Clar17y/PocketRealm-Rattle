@@ -21,7 +21,7 @@ fn route(path: &str) -> Outcome<(&str, u32)> {
     Ok((view, n as u32))
 }
 
-fn age(now: u64, at: u64) -> String {
+pub fn age(now: u64, at: u64) -> String {
     let minutes = now.saturating_sub(at) / 60_000;
     if minutes == 0 { "Just now".to_string() }
     else if minutes < 60 { format!("{}m ago", minutes) }

@@ -83,7 +83,7 @@ def response(name, mode):
             html += (f'<h3>{helm}</h3><b>100 turns</b>Advance to <b>Uncommon</b><p class="wear-alert">{risk}</p>'
                      f'<h3>{buckler}</h3><p>Target · <b>{helm}</b><br>Permanent sacrifice · <b>{buckler}</b></p>'
                      f'<p>{risk} The sacrifice is always consumed. This cannot be undone.</p>')
-            html += form("forge-upgrade", "Confirm upgrade · 100 turns<br>Target #1000001271 · Sacrifice #1000000676",
+            html += form("forge-upgrade", "Start upgrade · 100 turns<br>Target #1000001271 · Sacrifice #1000000676",
                          item=1000001271, sacrifice=1000000676)
         html += '<h2 id="targets">Choose equipment</h2>'
         if uses == 3:
