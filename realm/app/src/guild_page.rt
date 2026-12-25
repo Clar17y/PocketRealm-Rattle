@@ -6,7 +6,7 @@ use crate::guild_log::{Present, units};
 use crate::page::{self, amount, escape_html, gear_form};
 use crate::reader::{Form, decoded};
 use crate::state::{Game, Outcome, Receipt, as_u32, number};
-use crate::production;
+use crate::{production, raid_hall};
 use guildhall::{Act, Facts, Guild, Hall, PENDING, Seat, UPGRADE, words};
 use guilds::{CLOSED, LEADER, MEMBER, OFFICER, OPEN, REQUEST};
 use std::fmt::Write;
@@ -501,6 +501,7 @@ impl Screen<'_> {
             ("/guild", "Overview", tab == Tab::Overview), ("/guild/members", "Members", tab == Tab::Members),
             ("/guild/upgrades", "Upgrades", tab == Tab::Upgrades), ("/guild/contracts", "Contracts", tab == Tab::Contracts),
             ("/guild/projects", "Projects", tab == Tab::Projects),
+            ("/expeditions", "Expeditions", false), ("/expeditions/shop", "Expedition Shop", false),
             ("/guild/specialization", "Specialization", tab == Tab::Specialization),
             ("/guild/log", "Log", matches!(tab, Tab::Log(_))), ("/guild/settings", "Settings", tab == Tab::Settings),
         ] {
@@ -803,7 +804,7 @@ impl Screen<'_> {
         if own.log.is_empty() { out.push_str("<p>No activity yet.</p>"); }
         for line in own.log.iter().rev().skip((page - 1) * SIZE).take(SIZE) {
             let who = if line.who == 0 { String::new() } else { self.v.group.name(line.who)?.to_string() };
-            let Some(text) = words::sentence(line, &who) else { continue };
+            let Some(text) = words::sentence(line, &who).or_else(|| raid_hall::sentence(line.kind, line.facts)) else { continue };
             let at = iso(line.at);
             let _ = write!(out, r#"<div class="friend-row"><p>{}</p><small><time datetime="{}">{} {} UTC</time></small></div>"#,
                 escape_html(&text), at, &at[..10], &at[11..16]);

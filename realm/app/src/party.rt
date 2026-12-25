@@ -10,7 +10,6 @@ use crate::casino_store::{self, Hall};
 use crate::circle::{Circle, member_key};
 use crate::guild::{Around, Guilds};
 use crate::post_store::Mailbox;
-use crate::raid_hall::Halls;
 use crate::rankings::Summary;
 use crate::reader::Form;
 use crate::sign_in::{Answer, Desk};
@@ -29,8 +28,6 @@ pub struct Party {
     calendar: Calendar,
     casino: casino_store::Ledger,
     raids: expeditions::Ledger,
-    // Nobody is in a guild yet, so nobody can launch.
-    halls: Halls,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -133,7 +130,7 @@ impl Party {
             games[i] = state::Game::decode(&admitted[i], now)?;
         }
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, desk, mailbox, bosses, guilds, calendar, casino, raids, halls:Halls::default(), admitted, standings };
+        let mut party = Party { group, desk, mailbox, bosses, guilds, calendar, casino, raids, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -159,9 +156,9 @@ impl Party {
             let changes = self.bosses.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
-        while let Some(job) = self.raids.due(&self.halls, now) {
+        while let Some(job) = self.raids.due(&self.guilds.present.hall, now) {
             let mut files = supplies(store, &self.group, &self.mailbox, &self.bosses, &self.calendar, &mut self.admitted, &mut self.guilds);
-            let changes = self.raids.run(&mut files, &self.halls, job, now)?;
+            let changes = self.raids.run(&mut files, job, now)?;
             self.refresh(&changes);
         }
         let first = self.calendar.opening(&self.group, self.facts(), now);
@@ -320,7 +317,8 @@ impl Party {
         if path == "/expeditions" || path.starts_with("/expeditions/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.raids.intact(save)?;
-            return self.raids.page(&self.group, &self.halls, actor, &g, path, time);
+            self.guilds.intact(save)?;
+            return self.raids.page(&self.group, &self.guilds.present.hall, actor, &g, path, time);
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
@@ -332,11 +330,11 @@ impl Party {
         } else if let Some(form) = fields {
             if path.starts_with("/play/expedition-") {
                 let mut files = supplies(save, &self.group, &self.mailbox, &self.bosses, &self.calendar, &mut self.admitted, &mut self.guilds);
-                let (html, changes) = self.raids.submit(&mut files, &self.halls, actor, &g, path, form, time)?;
+                let (html, changes) = self.raids.submit(&mut files, actor, &g, path, form, time)?;
                 self.refresh(&changes);
                 return Ok(html);
             }
-            if expeditions::locked(path) && self.raids.engaged(&self.halls, actor) { return Err("EXPEDITION_LOCKED"); }
+            if expeditions::locked(path) && self.raids.engaged(&self.guilds.present.hall, actor) { return Err("EXPEDITION_LOCKED"); }
             if path == "/play/boss-join" {
                 let mut files = files(save, &self.group, &self.mailbox, &self.calendar, &self.raids, &mut self.admitted, &mut self.guilds);
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;

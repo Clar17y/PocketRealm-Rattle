@@ -4,12 +4,13 @@ use crate::boss_page::{points, positive, window};
 use crate::circle::Circle;
 use crate::expeditions::{LEAST, position, registration, standing};
 use crate::page::{self, amount, escape_html, pager};
-use crate::raid_hall::{Halls, Seat};
+use crate::raid_hall;
 use crate::raid_store::{Bout, Run, State};
 use crate::state::{Game, Outcome};
 use crate::{api, direct, goods};
 use raidfight::{ANNOUNCED, ATTACK, BLOCKED, CURED, DODGED, ENEMY_WOUND, EVERYONE, FELLED, HELP, Line, MOVE, PINNED,
     POTION, STANCE, STRUCK, TIRED, WARNING, WOUND};
+use guildhall::Hall;
 use raids::{COMPLETED, RECRUITING};
 use std::fmt::Write;
 
@@ -26,7 +27,7 @@ enum Route {
 pub struct Scene<'a> {
     pub group: &'a Circle,
     pub state: &'a State,
-    pub halls: &'a Halls,
+    pub hall: &'a Hall,
     pub actor: u32,
     pub g: &'a Game,
     pub now: u64,
@@ -199,11 +200,13 @@ fn attempt(run: &Run, number: u32) -> Option<Attempt<'_>> {
 impl Scene<'_> {
     fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
 
-    fn seat(&self) -> Seat { self.halls.seat(self.actor) }
+    fn guild(&self) -> u32 { self.hall.seat(self.actor).guild }
+
+    fn officer(&self) -> bool { raid_hall::officer(self.hall, self.actor) }
 
     // Why the guild cannot launch this tier now, for its officers.
     fn obstacle(&self, tier: u32, ended: u64) -> Option<String> {
-        let treasury = self.halls.treasury(self.seat().guild).unwrap_or(0);
+        let treasury = self.hall.own(self.actor).map_or(0, |guild| guild.treasury);
         let lock = self.g.raids.lock(tier);
         if raids::themes(tier) == 0 { return Some("Coming Soon".to_string()); }
         if field::level(self.g.field.character_xp) < raids::least_level(tier) {
@@ -219,12 +222,11 @@ impl Scene<'_> {
 
     fn idle(&self, out: &mut String) {
         out.push_str(r#"<section class="panel"><h1>Expeditions</h1><p>Embark on multi-room dungeon raids with your guild. Each launch selects a random dungeon theme with unique enemies and bosses. Clear rooms, defeat bosses, and earn expedition tokens for powerful gear.</p></section>"#);
-        let seat = self.seat();
-        if !seat.officer {
+        if !self.officer() {
             out.push_str(r#"<section class="panel"><p>Only officers and the guild leader can launch expeditions.</p></section>"#);
             return;
         }
-        let ended = self.state.past(seat.guild).next().map_or(0, |r| r.ended);
+        let ended = self.state.past(self.guild()).next().map_or(0, |r| r.ended);
         for tier in 1..=3 {
             let _ = write!(out, r#"<section class="panel"><h2>Tier {} Expedition</h2>"#, tier);
             let themes = raids::themes(tier);
@@ -236,7 +238,7 @@ impl Scene<'_> {
                 raids::least_level(tier), amount(raids::cost(tier) as u64), LEAST, expedition::layout(tier - 1).size);
             match self.obstacle(tier, ended) {
                 Some(text) => { let _ = write!(out, "<p>{}</p>", text); }
-                None => button(out, "launch", &[("rev", self.state.latest(seat.guild)), ("tier", tier)],
+                None => button(out, "launch", &[("rev", self.state.latest(self.guild())), ("tier", tier)],
                     "Launch this expedition? Treasury will be deducted immediately.", "Launch"),
             }
             out.push_str("</section>");
@@ -253,7 +255,7 @@ impl Scene<'_> {
     }
 
     fn recall(&self, out: &mut String, run: &Run) {
-        if self.seat().officer {
+        if self.officer() {
             self.order(out, run, "abandon", "Abandon this expedition? This will end the expedition and trigger a cooldown.", "Abandon");
         }
     }
@@ -287,7 +289,7 @@ impl Scene<'_> {
             14 => out.push_str(r#"<p>You must recover before you can sign up. <a href="/rest">Visit camp</a></p>"#),
             _ => { let _ = write!(out, "<p>Signing up costs {} turns. You have {}.</p>", raids::TURNS, amount(self.g.view(self.now)?.turns)); }
         }
-        if self.seat().officer && count > 0 {
+        if self.officer() && count > 0 {
             self.order(out, run, "start", "Force start the expedition now? The signup window will end immediately.", "Force Start");
         }
         self.recall(out, run);
@@ -308,7 +310,7 @@ impl Scene<'_> {
         let foes = standing(run);
         let _ = write!(out, "<p>Mobs Remaining: {} · Round: {}</p>", foes.len(), run.round);
         self.next(out, run, "Next Round");
-        if self.seat().officer {
+        if self.officer() {
             if run.round == 0 {
                 self.order(out, run, "sweep", "Auto-resolve this room? Templates are locked and all rounds resolve instantly.", "Auto-Resolve");
             }
@@ -412,7 +414,7 @@ impl Scene<'_> {
     }
 
     fn active(&self, out: &mut String) -> Outcome<()> {
-        let Some(run) = self.state.open(self.seat().guild) else { self.idle(out); return Ok(()) };
+        let Some(run) = self.state.open(self.guild()) else { self.idle(out); return Ok(()) };
         let number = run.tries.len() as u32 + 1;
         if run.step.status == RECRUITING { self.gathering(out, run)?; } else {
             self.fighting(out, run)?;
@@ -432,7 +434,7 @@ impl Scene<'_> {
     }
 
     fn history(&self, out: &mut String, page: u32) -> Outcome<()> {
-        let past: Vec<&Run> = self.state.past(self.seat().guild).collect();
+        let past: Vec<&Run> = self.state.past(self.guild()).collect();
         let (from, to, pages) = window(past.len(), page)?;
         out.push_str(r#"<section class="panel"><h1>Expedition History</h1>"#);
         if past.is_empty() { out.push_str("<p>No expedition history yet.</p>"); }
@@ -476,14 +478,14 @@ pub fn render(s: &Scene, path: &str, notice: &str) -> Outcome<String> {
     let owner = s.group.name(s.actor)?;
     if !s.g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
     let route = route(path)?;
-    let guild = s.seat().guild;
+    let guild = s.guild();
     let mut out = page::start("Expeditions", "/expeditions");
     out.push_str(r#"<div class="boss-page raid-page"><div class="row tools"><nav aria-label="Expeditions">"#);
     for (target, label) in [("/expeditions", "Active"), ("/expeditions/history", "History"), ("/expeditions/shop", "Expedition Shop")] {
         let here = if path == target { r#" aria-current="page""# } else { "" };
         let _ = write!(out, r#"<a href="{}"{}>{}</a>"#, target, here, label);
     }
-    out.push_str(r#"</nav><a href="/">Back to game</a></div>"#);
+    out.push_str(r#"</nav><a href="/guild">Guild</a><a href="/">Back to game</a></div>"#);
     if !notice.is_empty() { let _ = write!(out, r#"<p class="notice" role="status">{}</p>"#, escape_html(notice)); }
     match route {
         Route::Shop => s.shop(&mut out),
