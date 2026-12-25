@@ -9,6 +9,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **A fault that passed all 28<!--=regen_tests--> original tests.** A wrong waiting time in turn regeneration failed its proof. [Regeneration](../regen/README.md).
 - **What proofs did not see.** A proved potion rule failed 183<!--=potion_rounds--> rounds against the game. A proved power function changed 24<!--=hit_chances--> hit chances. A first test accepted the wrong sign of zero. [Boss rounds](../boss/results/REPORT.md), [Hit probabilities](../accuracy/results/REPORT.md), [Curves](../curves/results/REPORT.md).
 - **A proved rule that the game does not use.** The price of a sign-up for a boss round is proved, but the game charges it through the function that all actions share. Only tests check the amount. [World bosses](../realm/encounters/results/REPORT.md).
+- **Proved parts, unproved whole.** For an upgrade at the Forge the conditions, the price, the chances and the order of the random draws are proved. The upgrade as a whole is only tested, and so is writing a piece to the save and reading it back. [Forge](../realm/forge/results/REPORT.md).
 
 ## Comparison with the original
 
@@ -17,6 +18,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **A grant that was not a grant.** The comparison counted listed gloves as owned. One item more than the bag has slots exposed the error in the comparison itself. [Storage](../realm/pack/results/REPORT.md).
 - **Recovery checked too late.** After a knockout the native game checked the location before recovery, although the knockout itself can move the player home. [Sites](../realm/vault/results/REPORT.md).
 - **Errors in the comparison itself.** One first version kept an exhausted deposit visible. Another sorted results back and hid a difference. [First trip](../realm/field/results/REPORT.md), [Rooms](../realm/rooms/results/REPORT.md).
+- **Wrong expectations in the tests.** One test expected the damage of a broken bow from a working one. Another still expected the old number of unavailable items after the page had been corrected. [Talents](../realm/talents/results/REPORT.md), [Family rewards](../realm/gifts/results/REPORT.md).
 
 ## Deliberate faults
 
