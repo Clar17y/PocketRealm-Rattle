@@ -696,7 +696,7 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",
+            no_example = {"form-claims-deed", "keep-attribute-points", "late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",
                           "one-can-land", "twenty-can-miss", "wrong-hit-curve", "reuse-check-word", "useless-defend",
                           "ignore-worn-armour", "free-actions", "overfull-pool", "reward-lost-health",
                           "full-absorb-credit", "cheap-survival", "divide-by-negative", "whole-share-each", "lower-floor",
