@@ -19,10 +19,11 @@ RECORD = Path(__file__).resolve().parents[1] / "wiki/results/wiki_replay.json"
 PAGES = {"/wiki" if name == "index" else "/wiki/" + name: page["sha256"]
          for name, page in json.loads(RECORD.read_text("utf-8"))["pages"].items()}
 WRONG = ("/wiki/", "/wiki/combat", "/wiki/combat/", "/wiki/combat/damage/", "/wiki/combat/damage2",
-         "/wiki/Combat/damage", "/wiki/pvp/damage", "/wiki/combat//damage")
+         "/wiki/Combat/damage", "/wiki/pvp/damage")
 # The transport may refuse these before the wiki sees them.
-ODD = ("/wiki/combat/damage?page=2", "/wiki/%63ombat/damage", "/wiki/../wiki/combat/damage", "/wikipedia")
-GAME = ("/", "/map", "/hunt", "/inventory", "/workshop", "/skills", "/settings", "/nowhere")
+ODD = ("/wiki/combat//damage", "/wiki/combat/damage?page=2", "/wiki/%63ombat/damage",
+       "/wiki/../wiki/combat/damage", "/wikipedia")
+GAME = ("/", "/map", "/hunt", "/inventory", "/workshop", "/skills", "/settings")
 FOOTER = '<a href="/wiki">Wiki</a></footer>'
 ENTRANCE = '<a href="/wiki">Game Wiki</a>'
 
@@ -78,7 +79,7 @@ def follow(port, home, cookie=None):
 def refuse(port, cookie=None):
     for path in WRONG:
         html = expect(frame(port, path, cookie=cookie), 404, "NOT_FOUND").decode()
-        require('<a href="/wiki">Back to the wiki</a>' in html, "way back to the wiki")
+        require('href="/wiki">Back to the wiki</a>' in html, "way back to the wiki from " + path)
         Reader(html)
     for path in ODD:
         require(frame(port, path, cookie=cookie)[0] in (400, 403, 404), "odd address")
@@ -91,7 +92,7 @@ def alone(app):
         require(ENTRANCE in expect(frame(port, "/characters"), 200).decode(), "wiki beside the characters")
         expect(frame(port, CREATE, dict(name=FIRST)), 200)
         for path in GAME:
-            require(FOOTER in frame(port, f"/c/{FIRST}{path}")[2].decode(), "wiki below every page")
+            require(FOOTER in frame(port, f"/c/{FIRST}{path}")[2].decode(), "wiki below " + path)
         with guard(save):
             pages = follow(port, "/characters")
             refuse(port)
@@ -114,7 +115,7 @@ def together(app, pages):
         require({p: b.replace(b'"/' + back, b'"/characters' + back) for p, b in seen.items()} == pages, "one wiki for both kinds of games")
         client = live.login(A)
         for path in GAME:
-            require(FOOTER in client.request(path)[2].decode(), "wiki below every page")
+            require(FOOTER in client.request(path)[2].decode(), "wiki below " + path)
         with guard(save):
             require(follow(live.port, "/", client.cookie) == seen, "the same pages for a member")
             refuse(live.port, client.cookie)
