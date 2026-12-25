@@ -76,7 +76,9 @@ In World the activity is not part of the stream. The newest three that are not e
 | An event ends | "Event ended: *title* in *zone*", or "in the world" | "Event ended: *title*" |
 | The weekly rankings close with at least one crown | "Weekly crowns awarded! *n* crowns earned this week." | |
 
-This version writes the boss notices. The areas of zone events and seasons write theirs through the same call, and the sentences are ready for them.
+This version writes all of them but the last. The area of the seasons writes that one through the same call, and its sentence is ready.
+
+The zone events of a group come and go [by the clock](../worldevents/CONTRACT.md), and the game says so when its own clock notices. After a pause it says once what is different in the land: which events have ended and which new ones last. An event that came and went while the game was closed is not mentioned. An end is told only if it is later than the last change of the chat, so a restart does not repeat it. All notices of one moment are one change, in the original's order: ended events, boss rounds, a new boss, a new event. The events of a game for one player are told to nobody.
 
 ## The townspeople
 
@@ -118,7 +120,7 @@ The original pushes each message over a web socket. The local pages are made on 
 
 ## Storage
 
-Chat is one file `chat.save` in the group's folder, replaced as a whole by compare and swap. It holds the roster it belongs to, the retained messages, and for each member the count of sent messages, the time of the last accepted message of each kind and the time of the last activity of each event. So send limits and activity waits survive a restart. A group that never chatted has no file and needs no migration. A chat message changes no character file, so it needs no pending decision. The reader checks every range and relation: roster, order of numbers and times, channels that exist, kinds, senders, clean texts of legal length, facts that fit their event and name something that exists, the retention rule, counts and times not ahead of the record. Anything else is refused with `INVALID_SAVE`. Pins, unread marks and what the townspeople have mentioned are not in the file. Character saves have the reserved prefix PR37 for chat. This version stores nothing there.
+Chat is one file `chat.save` in the group's folder, replaced as a whole by compare and swap. It holds the roster it belongs to, the retained messages, and for each member the count of sent messages, the time of the last accepted message of each kind and the time of the last activity of each event. So send limits and activity waits survive a restart. A group in which nobody and nothing has written yet has no file and needs no migration. A chat message changes no character file, so it needs no pending decision. The reader checks every range and relation: roster, order of numbers and times, channels that exist, kinds, senders, clean texts of legal length, facts that fit their event and name something that exists, the retention rule, counts and times not ahead of the record. Anything else is refused with `INVALID_SAVE`. Pins, unread marks and what the townspeople have mentioned are not in the file. Character saves have the reserved prefix PR37 for chat. This version stores nothing there.
 
 ## What stays out
 
