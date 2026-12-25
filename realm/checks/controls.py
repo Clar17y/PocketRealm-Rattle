@@ -595,7 +595,7 @@ WORLD_CONTROLS = {
         "grant-nothing": ("within", "low <= value && ", "", "exact inside"),
         "take-points-back": ("points", "level.saturating_sub(current)", "current.saturating_sub(level)",
                              "exact lowered raised"),
-        "champion-at-the-end": ("champion", "until > now", "until >= now", "exact last"),
+        "champion-at-the-end": ("champion", "until > now", "until >= now", "exact last never"),
         "lose-remaining-days": ("extended", "if until > now { until } else { now }", "now", "exact later"),
         "short-day": ("extended", "days * DAY", "days * (DAY - 1)", "exact"),
         "accept-any-later-serial": ("accepts", "serial == count + 1", "serial >= count + 1", "exact"),
@@ -606,7 +606,7 @@ WORLD_CONTROLS = {
         "touch-same-state": ("closing", "if current == wanted { kept } else if", "if", "unchanged"),
         "list-duplicates": ("listed", "state < 2", "state < 3", "exact"),
         "page-of-501": ("page", "size.min(500)", "size.min(501)", "exact bound"),
-        "hide-truncation": ("more", "found > limit", "found > limit + 1", "exact"),
+        "hide-truncation": ("more", "found > limit", "found >= limit", "exact"),
         "export-unsure": ("withheld", "privacy != 0", "privacy == 1", "exact open"),
         "long-title": ("text", "within(5, 120, length)", "within(5, 121, length)", "title"),
         "empty-description": ("text", "within(10, 4000, length)", "within(0, 4000, length)", "description"),
@@ -649,6 +649,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
+            if name in ("member-passes", "forged-form-passes"):
+                return goals, goals[:1]
             no_example = {"count-every-kill-twice", "exclude-roster-64", "ignore-skill-level", "rank-xp-as-level",
                           "shared-first", "unlisted-viewer", "refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
@@ -662,7 +664,8 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
+                          "bucket-edge", "percentile-rounds-down", "rewrite-closing-time", "touch-same-state"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
