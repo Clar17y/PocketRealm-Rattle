@@ -1,8 +1,8 @@
 #![dialect(Rust)]
 
 use super::{
-    COUNT, EMPTY, END, FIRST, LUCK, PROTECTION, Stock, TALENT, available, buy, check,
-    consume, gate, product, refresh, valid,
+    COUNT, EMPTY, END, FIRST, LUCK, PROTECTION, REROLL, Stock, TALENT, available, buy, check,
+    consume, gate, product, refresh, sold, valid,
 };
 
 const MONDAY: u64 = 946_857_600_000;
@@ -35,8 +35,9 @@ fn catalogue_and_service_gates() {
             assert_eq!(check(id, p.cost, u32::MAX, 0, true), Ok(0));
             assert_eq!(check(id, p.cost, 0, 1, false), Err("LIFETIME_LIMIT_REACHED"));
         }
-        assert_eq!(available(id), matches!(id, 1 | 3 | 4 | 15));
-        if !available(id) {
+        assert_eq!(available(id), matches!(id, 1 | 3 | 4));
+        assert_eq!(sold(id), available(id) || id == REROLL);
+        if !sold(id) {
             refused(EMPTY, id, u32::MAX, "SHOP_ITEM_NOT_FOUND");
         }
     }
@@ -92,6 +93,26 @@ fn awards_rollover_and_retained_effects() {
     assert!(valid(&s, 225, FIRST, END - 1));
     assert_eq!(s.spent, 190);
     assert_eq!(s.uses, sunday.uses);
+}
+
+// A reroll leaves no charge. Its price and its weekly count stay on record.
+#[test]
+fn a_reroll_is_paid_and_counted_like_a_scroll() {
+    let mut s = EMPTY;
+    refused(s, REROLL, 19, "INSUFFICIENT_TOKENS");
+    assert_eq!(buy(&mut s, 100, FIRST, FIRST, REROLL), Ok(80));
+    assert_eq!((s.spent, s.bought[15], s.current[15], s.uses), (20, 1, 1, [0; 18]));
+    assert!(valid(&s, 20, FIRST, FIRST) && !valid(&s, 19, FIRST, FIRST));
+    refused(s, REROLL, 100, "WEEKLY_LIMIT_REACHED");
+    damaged(Stock { spent: 40, ..s });
+    damaged(Stock { bought: [0; 18], ..s });
+    assert_eq!(buy(&mut s, 100, FIRST, FIRST, PROTECTION), Ok(5));
+    refresh(&mut s, MONDAY).unwrap();
+    assert_eq!(buy(&mut s, 115, FIRST, MONDAY, REROLL), Ok(0));
+    assert_eq!((s.spent, s.bought[15], s.current[15], s.uses[4]), (115, 2, 1, 1));
+    assert!(valid(&s, 115, FIRST, MONDAY));
+    // Two rerolls need a week boundary between them.
+    assert!(!valid(&s, 115, MONDAY, MONDAY));
 }
 
 #[test]
@@ -203,7 +224,7 @@ fn invalid_ledgers_cannot_be_spent_or_repaired_by_refresh() {
         let mut bad = s;
         bad.bought[i] = u32::MAX;
         damaged(bad);
-        if !available(i as u32) {
+        if !sold(i as u32) {
             let mut bad = s;
             bad.uses[i] = 1;
             damaged(bad);

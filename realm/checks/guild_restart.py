@@ -14,6 +14,7 @@ from struct import calcsize, pack, unpack_from
 import sys
 from threading import Barrier
 from time import monotonic, sleep
+from unittest.mock import patch as replaced
 
 import friend_restart as party
 from friend_restart import A, B, C, NAMES, NOW, canonical, expect, fixture, guard, require, world
@@ -380,6 +381,47 @@ def spending(app):
                     "Specialization changed from warfare to Industry (cost: 500,000 turns)")), "history")
 
 
+def rerolls(app):
+    """A week on the quest board. Its rewards are supplied, everything else is played."""
+    later = NOW+7*86_400_000
+    with root(group(hall())) as save:
+        with party.server(app, save) as live, writes(save, ALDER):
+            play(live.login(A, 2), "quest-open")
+        with replaced.object(party, "NOW", later):
+            with party.server(app, save, ("party",)) as live, writes(save, ALDER):
+                play(live.login(A, 3), "travel", destination=0)
+            path = save.with_name(ALDER)
+            outer, base = player(path.read_bytes())
+            words = outer.split(b" ")
+            at = words.index(b"PR22")
+            for place, new in ((2, int(words[at+2])+7), (5, 45), (6, 45)):  # Paid actions, tokens, their sum.
+                words[at+place] = str(new).encode()
+            path.write_bytes(b" ".join(words) + patch(base, {0: 11}))
+            with party.server(app, save, ("party",)) as live:
+                a, b = live.login(A, 11), live.login(B, 2)
+                with writes(save, HALL):
+                    press(b, "/guild/contracts", "contracts", "This week’s contracts are on the board", guild=1)
+                before = look(a, "/guild/contracts")
+                form = fields(a, before, "reroll", contract=0)
+                with guard(save):
+                    require(not offered(b, look(b, "/guild/contracts"), "reroll"), "for officers")
+                    deny(b, "reroll", [("csrf", b.csrf), ("player", B), ("rev", 2), *form[3:]], 400, "INSUFFICIENT_TOKENS")
+                    other = [(k, (int(v)+1) % 8 if k == "kind" else v) for k, v in form]
+                    deny(a, "reroll", other, 400, "INVALID_CONTRACT")
+                with writes(save, ALDER):
+                    after = press(a, "/guild/contracts", "reroll", "Spent 20 tokens", contract=0)
+                require(before.html.count("Renown</p>") == after.html.count("Renown</p>") == 3
+                        and after.html.count("+0 Renown") == 1, "one other contract")
+                require(look(b, "/guild/contracts").html.count("+0 Renown") == 1, "the same for everybody")
+                with guard(save):
+                    rest = fields(a, look(a, "/guild/contracts"), "reroll", contract=0)
+                    deny(a, "reroll", rest, 400, "WEEKLY_LIMIT_REACHED")
+                    require("Quest tokens · 25" in a.request("/quest-shop")[2].decode(), "tokens left")
+                last = a.rev
+            with guard(save), party.server(app, save, ("party",)) as live:
+                require(look(live.login(A, last), "/guild/contracts").html.count("+0 Renown") == 1, "after a restart")
+
+
 def full_campaign(app):
     """A campaign that can hold no more acts first writes the guild file. A stop
     between both writes changes nothing that anybody sees."""
@@ -553,6 +595,7 @@ def run(binary, assets):
     founding(app)
     money(app)
     spending(app)
+    rerolls(app)
     full_campaign(app)
     races(app)
     conflicts(app)
@@ -567,7 +610,7 @@ def run(binary, assets):
                 party.refused(app, save, ("party",))
         except Exception:
             raise SystemExit(f"guild_restart damaged root {index+1}") from None
-    return dict(campaigns=5, damaged=len(bad), parted=pairs, conflicts=2, races=1, lostReplies=1,
+    return dict(campaigns=6, damaged=len(bad), parted=pairs, conflicts=2, races=1, lostReplies=1,
                 damaged_sha256=digest.hexdigest(), http=True)
 
 

@@ -265,12 +265,14 @@ impl Game {
             tag = fields.next();
             Some(record)
         } else { None };
-        let purchases = if tag == Some("PR23") {
+        let mut purchases = if tag == Some("PR23") {
             let stock = crate::scrolls::decode(&mut fields)?;
             tag = fields.next();
             if tag != Some("PR22") { return Err(BAD_SAVE); }
             stock
         } else { tokens::EMPTY };
+        let i = tokens::REROLL as usize;
+        (purchases.bought[i], purchases.current[i]) = (rerolls[0], rerolls[1]);
         let (quest_prefix, quest_actions, quests) = if tag == Some("PR22") {
             let data = crate::quest_store::decode(&mut fields)?;
             tag = fields.next();

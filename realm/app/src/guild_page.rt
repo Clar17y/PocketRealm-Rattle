@@ -167,12 +167,16 @@ pub fn text(code: &str) -> Option<&'static str> { reason(code).map(|r| r.2) }
 
 // ---------------------------------------------------------------- forms
 
-// The limit counts before the ends are cut, as in the original. A line break
-// becomes a space, as a page shows it anyway.
-fn written(raw: &str, most: u32, refused: &'static str) -> Outcome<String> {
+// A line break becomes a space, as a page shows it anyway.
+fn typed(raw: &str, most: u32, refused: &'static str) -> Outcome<String> {
     let input = decoded(raw)?.replace("\r\n", "\n");
     if units(&input) > most { return Err(refused); }
-    let line: String = input.replace(['\n', '\r', '\t'], " ").chars().filter(|c| !c.is_control()).collect();
+    Ok(input.replace(['\n', '\r', '\t'], " ").chars().filter(|c| !c.is_control()).collect())
+}
+
+// The limit counts before the ends are cut, as in the original.
+fn written(raw: &str, most: u32, refused: &'static str) -> Outcome<String> {
+    let line = typed(raw, most, refused)?;
     Ok(line.trim_matches(|c: char| c == '\u{feff}' || c.is_whitespace()).to_string())
 }
 
@@ -379,7 +383,23 @@ struct Screen<'a> {
 }
 
 pub fn render(v: &View, g: &Game, path: &str, notice: Option<&str>) -> Outcome<String> {
-    let tab = route(path)?;
+    screen(v, g, route(path)?, "", notice)
+}
+
+/// The path of the only form that changes nothing.
+pub const SEARCH: &str = "/play/guild-search";
+
+/// The guilds with this text somewhere in their name or tag.
+pub fn search(v: &View, g: &Game, body: &str) -> Outcome<String> {
+    let mut form = Form::new(body);
+    let query = typed(form.value("query=")?, 64, "INVALID_FORM")?;
+    let page = form.word("page=")?;
+    form.end()?;
+    if page == 0 { return Err("NOT_FOUND"); }
+    screen(v, g, Tab::Find(page as usize), &query, None)
+}
+
+fn screen(v: &View, g: &Game, tab: Tab, query: &str, notice: Option<&str>) -> Outcome<String> {
     let present: &Rc<Present> = &g.guild.tie.as_ref().ok_or("INVALID_STATE")?.present;
     let hall = &present.hall;
     let s = Screen { v, g, hall, seat:hall.seat(v.actor), level:field::level(g.field.character_xp) };
@@ -391,8 +411,8 @@ pub fn render(v: &View, g: &Game, path: &str, notice: Option<&str>) -> Outcome<S
     match hall.own(v.actor) {
         Some(own) => s.member(&mut out, own, tab)?,
         None => match tab {
-            Tab::Overview => s.finder(&mut out, 1)?,
-            Tab::Find(page) => s.finder(&mut out, page)?,
+            Tab::Overview => s.finder(&mut out, query, 1)?,
+            Tab::Find(page) => s.finder(&mut out, query, page)?,
             _ => return Err("NOT_IN_GUILD"),
         },
     }
@@ -406,7 +426,7 @@ impl Screen<'_> {
 
     // ------------------------------------------------ without a guild
 
-    fn finder(&self, out: &mut String, page: usize) -> Outcome<()> {
+    fn finder(&self, out: &mut String, query: &str, page: usize) -> Outcome<()> {
         out.push_str(r#"<section class="panel content"><small>Gavrik Stoneshoulder · The Guild Hall</small><h1>Guild</h1>
 <p>You are not in a guild. Join an existing guild or create your own.</p>
 <details><summary>How guilds work</summary>
@@ -425,15 +445,26 @@ impl Screen<'_> {
 <label>Description (optional)<textarea name="text" maxlength="200" rows="2" autocomplete="off"></textarea></label>
 <p>Cost: {} turns</p><button>Create Guild</button></form></details>"#, amount(guilds::PRICE as u64));
         }
-        out.push_str(r#"</section><section class="panel content"><h2>Find Guilds</h2>"#);
-        let mut list: Vec<&Guild> = self.hall.guilds.iter().collect();
+        let _ = write!(out, r#"</section><section class="panel content"><h2>Find Guilds</h2>
+<form method="post" action="{}"><label>Search by name or tag<input type="search" name="query" maxlength="64" value="{}" autocomplete="off"></label>
+<input type="hidden" name="page" value="1"><button>Search</button></form>"#, SEARCH, escape_html(query));
+        let wanted = query.to_lowercase();
+        let mut list: Vec<&Guild> = self.hall.guilds.iter()
+            .filter(|g| g.name.to_lowercase().contains(&wanted) || g.tag.to_lowercase().contains(&wanted)).collect();
         list.sort_by_key(|g| (std::cmp::Reverse(g.level), g.id));
         let pages = list.len().div_ceil(SIZE).max(1);
         if page > pages { return Err("NOT_FOUND"); }
         if list.is_empty() { out.push_str("<p>No guilds found.</p>"); }
         else if self.level < 10 { out.push_str("<p>You must reach level 10 to join or request to join a guild.</p>"); }
         for g in list.into_iter().skip((page - 1) * SIZE).take(SIZE) { self.offer(out, g); }
-        pager(out, "/guild/find", page, pages);
+        if query.is_empty() { pager(out, "/guild/find", page, pages); }
+        else {
+            for (other, label) in [(page - 1, "Prev"), (page + 1, "Next")] {
+                if !(1..=pages).contains(&other) { continue; }
+                let _ = write!(out, r#"<form method="post" action="{}"><input type="hidden" name="query" value="{}">
+<input type="hidden" name="page" value="{}"><button>{}</button></form>"#, SEARCH, escape_html(query), other, label);
+            }
+        }
         out.push_str("</section>");
         Ok(())
     }
@@ -936,7 +967,7 @@ mod tests {
             assert!(matches!(show(&camp, 1, path), Err("NOT_FOUND")));
         }
         let sent = forms(&html, &[("name", "++Dawn+%3Cb%3E+Guard+"), ("tag", "dw%26"), ("text", "One%0D%0Atwo+%22")]);
-        assert_eq!(sent.len(), 1);
+        assert_eq!((sent.len(), sent[1].0.as_str(), sent[1].1.as_str()), (2, SEARCH, "query=&page=1"));
         let g = camp.game(1);
         let order = submitted(&g, 1, &sent[0].0, &sent[0].1).unwrap();
         assert_eq!((order.revision, order.page), (g.version, "/guild"));
@@ -946,6 +977,7 @@ mod tests {
         let list = show(&camp, 2, "/guild").unwrap();
         assert!(list.contains("[DW&amp;] Dawn &lt;b&gt; Guard") && list.contains("One two &quot;") && list.contains("1/10 members"));
         assert_eq!(forms(&list, &[]), [("/play/guild-create".to_string(), format!("rev={}&name=&tag=&text=", camp.game(2).version)),
+            (SEARCH.to_string(), "query=&page=1".to_string()),
             ("/play/guild-request".to_string(), format!("rev={}&guild=1", camp.guilds.revision()))]);
         // A guild that takes everybody, or nobody.
         for (mode, label) in [(OPEN, "Join</button>"), (CLOSED, "<p>Closed</p>")] {
@@ -956,6 +988,48 @@ mod tests {
         let html = show(&camp, 2, "/guild").unwrap();
         assert!(html.contains("Min Level 21") && !html.contains("/play/guild-join") && !html.contains("/play/guild-request"));
         camp.close();
+    }
+
+    // More guilds than one page holds, in a group of 60.
+    #[test]
+    fn a_search_finds_parts_of_names_and_tags() {
+        let names: Vec<String> = (1..=60).map(|i| format!("Player{i}")).collect();
+        let list: Vec<&str> = names.iter().map(String::as_str).collect();
+        let group = Circle::fixture(&list, 0, Vec::new());
+        let now = group.created;
+        let mut hall = Hall::new(60, 7);
+        for actor in 1..=60u32 {
+            let tag = format!("T{}", actor);
+            hall.apply(actor, now, &Act::Found { name:format!("Company {} & Söhne", actor), tag, text:String::new() });
+        }
+        hall.apply(60, now, &Act::Close { guild:60 });
+        hall.guilds[41].level = 9;
+        let mut g = Game::create(now, "Player60").unwrap();
+        let present = Rc::new(Present { hall, last:0, place:guildhall::ledger::Place { revision:1, through:0 } });
+        g.guild.tie = Some(crate::guild_log::Tie::new(60, present, now));
+        let levels = [1; 60];
+        let view = View { group:&group, levels:&levels, actor:60, revision:1, now };
+        let found = |query: &str, page: u32| search(&view, &g, &format!("query={query}&page={page}"));
+        let count = |html: &str| html.matches("friend-row").count();
+        // Everything comes in two pages, the highest level first.
+        let all = render(&view, &g, "/guild", None).unwrap();
+        assert_eq!(count(&all), 50);
+        assert!(all.contains(r#"<a href="/guild/find/2">Next</a>"#));
+        assert!(all.find("Company 42 &amp;").unwrap() < all.find("Company 1 &amp;").unwrap());
+        assert_eq!(count(&render(&view, &g, "/guild/find/2", None).unwrap()), 9);
+        let part = found("COMPANY", 1).unwrap();
+        assert_eq!((count(&part), forms(&part, &[]).last().unwrap().1.as_str()), (50, "query=COMPANY&page=2"));
+        let rest = found("COMPANY", 2).unwrap();
+        assert_eq!((count(&rest), forms(&rest, &[]).last().unwrap().1.as_str()), (9, "query=COMPANY&page=1"));
+        // A tag, a sign with its own capital, and no wildcards.
+        for (query, n) in [("t42", 1), ("%26+S%C3%96", 50), ("5+%26", 6), ("_", 0), ("%25", 0), ("nobody", 0)] {
+            assert_eq!(count(&found(query, 1).unwrap()), n, "{query}");
+        }
+        assert!(found("%22%3E%3Cb%3E", 1).unwrap().contains(r#"value="&quot;&gt;&lt;b&gt;""#));
+        assert!(found(&"x".repeat(64), 1).is_ok());
+        for (query, page, code) in [(&*"x".repeat(65), 1, "INVALID_FORM"), ("%zz", 1, "INVALID_FORM"), ("a", 0, "NOT_FOUND"), ("a", 3, "NOT_FOUND")] {
+            assert!(matches!(found(query, page), Err(e) if e == code));
+        }
     }
 
     #[test]
@@ -1033,7 +1107,7 @@ mod tests {
                     let list = forms(&html, &[("amount", "2"), ("text", "New+words")]);
                     let Some((action, body)) = list.get(i) else { break };
                     // Without its guild nobody can press the rest.
-                    if ["/play/guild-disband", "/play/guild-create"].contains(&action.as_str()) { continue; }
+                    if ["/play/guild-disband", "/play/guild-create", SEARCH].contains(&action.as_str()) { continue; }
                     let g = camp.game(actor);
                     let Ok(order) = submitted(&g, actor, action, body) else { panic!("{} {}", action, body) };
                     let paid = order.act.paid();

@@ -462,10 +462,14 @@ mod tests {
     use guildhall::{Act, Hall};
     use std::fs;
     use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
     const WOLF: u32 = boss_log::BOSSES[0];
     const DAY: u64 = 86_400_000;
+
+    // Several tests stop a game in the same way at the same time.
+    static CAMPS: AtomicU32 = AtomicU32::new(0);
 
     /// A real party directory.
     struct Camp {
@@ -480,7 +484,7 @@ mod tests {
         fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self { Self::with(label, group, members, None) }
 
         fn with(label: &str, group: &Circle, members: &[Vec<u8>], hall: Option<&[u8]>) -> Self {
-            let dir = format!("/tmp/pocketrealm-bosses-{}-{}", label, std::process::id());
+            let dir = format!("/tmp/pocketrealm-bosses-{}-{}-{}", label, std::process::id(), CAMPS.fetch_add(1, Ordering::Relaxed));
             fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
             let store = Store::open_party(&dir).unwrap();
             assert_eq!(store.commit(None, &group.encode(false)), Ok(true));

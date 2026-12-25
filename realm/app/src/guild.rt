@@ -367,9 +367,13 @@ pub mod tests {
         let start = group.created;
         let mut games: Vec<Game> = NAMES.iter().map(|name| veteran(Game::create(start, name).unwrap())).collect();
         games[0] = funded(games[0].clone(), start, 45);
+        // Before the first nodes run dry.
+        games[1] = games[1].change(games[1].version, Action::Gather(0, 100), start).unwrap().0;
         let mut camp = Camp::of("payments", group, games, start + 7 * 86_400_000);
         camp.guild(10);
         assert_eq!((camp.decide(1, Act::Draw), camp.decide(1, Act::Start { project:0 })), (0, 0));
+        let shop = crate::page::render(&camp.game(1), "/quest-shop", camp.now, None).unwrap();
+        assert!(shop.contains("Quest tokens · 45 available") && shop.contains(r#"<a href="/guild/contracts">"#));
         let (file, others) = (camp.guilds.raw().unwrap().to_vec(), camp.members[1..].to_vec());
         let old = camp.guilds.present.hall.guilds[0].contracts.clone();
         assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:1 }, 0)), Ok(Receipt::Guild(_, 20))));
@@ -377,11 +381,17 @@ pub mod tests {
         let new = camp.guilds.present.hall.guilds[0].contracts.clone();
         assert!(new.len() == 3 && new[..2] == [old[0], old[2]] && new[2].offer.renown == 0);
         assert!(old.iter().all(|c| c.offer.kind != new[2].offer.kind));
+        // The save shows the price in PR23 and the count in PR33.
+        let text = String::from_utf8(camp.members[0].clone()).unwrap();
+        let paid = |tokens: u32| format!(" PR23 {} {} 0 0 0 0 0 0 0 0 0 PR22 ", quests::week(camp.now), tokens);
+        assert!(text.starts_with("PR33 ") && text.contains(&paid(20)));
+        for other in [paid(19), paid(40), " PR22 ".to_string()] {
+            assert!(Game::decode(text.replace(&paid(20), &other).as_bytes(), camp.now).is_err());
+        }
         // One in a week, although there are enough tokens for a second one.
         assert!(matches!(camp.act(1, Action::Guild(Act::Reroll { contract:0 }, 0)), Err("WEEKLY_LIMIT_REACHED")));
         assert!(camp.guilds.raw().unwrap() == file && camp.members[1..] == others);
 
-        camp.act(2, Action::Gather(0, 100)).unwrap();
         let owned = |camp: &Camp| crate::production::stack(&camp.game(2), 1).carried;
         let ore = owned(&camp);
         assert!(ore > 1);

@@ -115,6 +115,12 @@ pub fn render(out: &mut String, g: &Game) -> Outcome<()> {
 <p>Luck and Protection work together. Use up each scroll before buying another of its kind. Rerolls use neither. Every completed upgrade consumes the sacrifice.</p></div>
 <div class="scrolls">"#);
     for id in [TALENT, LUCK, PROTECTION] { card(out, g, id)?; }
+    if g.guild.tie.as_ref().is_some_and(|tie| tie.present.hall.seat(tie.actor).guild != 0) {
+        let product = tokens::product(tokens::REROLL).ok_or("INVALID_STATE")?;
+        let _ = write!(out, r#"<article class="panel"><b>{} tokens</b><h3>{}</h3>
+<p>Leaders and officers replace a contract on the <a href="/guild/contracts">contracts page of the guild</a>.</p></article>"#,
+            product.cost, escape_html(product.name));
+    }
     out.push_str("</div>");
     prestige(out, g)?;
     out.push_str("</section>");

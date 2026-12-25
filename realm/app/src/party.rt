@@ -246,7 +246,9 @@ impl Party {
         let Some(body) = fields else {
             return Ok(characters::scoped(guild_page::render(&view, &g, path, None)?, Some(name)));
         };
-        let order = guild_page::submitted(&g, actor, path, characters::submitted(Some(name), body)?)?;
+        let body = characters::submitted(Some(name), body)?;
+        if path == guild_page::SEARCH { return Ok(characters::scoped(guild_page::search(&view, &g, body)?, Some(name))); }
+        let order = guild_page::submitted(&g, actor, path, body)?;
         let key = crate::circle::member_key(actor);
         if order.act.paid() {
             if !self.guilds.fits(&[actor]) {

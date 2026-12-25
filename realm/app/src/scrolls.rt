@@ -31,7 +31,7 @@ pub fn offer(g: &Game, id: u32) -> Outcome<u32> {
         let r = g.badges.as_ref().ok_or("SHOP_ITEM_NOT_FOUND")?;
         return tokens::check(id, balance(g), 0, (crate::honors::owned(r, id) != 0) as u32, false);
     }
-    if !tokens::available(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
+    if !tokens::sold(id) { return Err("SHOP_ITEM_NOT_FOUND"); }
     let s = &g.purchases;
     let i = id as usize;
     tokens::check(id, balance(g), s.current[i], s.bought[i], s.uses[i] != 0)
@@ -106,7 +106,10 @@ pub fn changes(s: &Stock, forge_changes: u32) -> Outcome<u64> {
 pub fn validate(g: &Game) -> Outcome<()> {
     let s = &g.purchases;
     let titles = crate::honors::spent_before(g, u64::MAX);
-    if s.spent == 0 && titles == 0 { return Ok(()); }
+    if s.spent == 0 && titles == 0 {
+        // PR33 holds the rerolls, so they could stand there without a payment.
+        return if *s == tokens::EMPTY { Ok(()) } else { Err(BAD_SAVE) };
+    }
     let b = g.quests.as_ref().ok_or(BAD_SAVE)?;
     if !tokens::valid(s, b.tokens.checked_sub(titles).ok_or(BAD_SAVE)?, b.started, b.updated) {
         return Err(BAD_SAVE);

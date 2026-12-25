@@ -4,7 +4,11 @@ from std.Bool use Bool, cond, true, false
 use Rattle.quests.specs as Q
 
 abbrev pub localItem : ℕ → Bool
-localItem id = cond (eqb id 1) true (cond (eqb id 3) true (cond (eqb id 4) true (eqb id 15)))
+localItem id = cond (eqb id 1) true (cond (eqb id 3) true (eqb id 4))
+
+-- A guild sells one more product on its own page.
+abbrev pub sold : ℕ → Bool
+sold id = cond (localItem id) true (eqb id 15)
 
 -- A null limit is encoded as zero. No enabled item at the pin is free.
 abbrev pub room : ℕ → ℕ → Bool
@@ -17,8 +21,8 @@ admission balance cost weekly cap lifetime limit stacked =
     let period = cond (room weekly cap) total 3 in
     cond (eqb cost 0) 1 (cond (ltb balance cost) 2 period)
 
-abbrev pub debits : ℕ → ℕ → ℕ → ℕ
-debits talent luck protection = 40 * talent + 35 * luck + 75 * protection
+abbrev pub debits : ℕ → ℕ → ℕ → ℕ → ℕ
+debits talent luck protection reroll = 40 * talent + 35 * luck + 75 * protection + 20 * reroll
 
 -- Count Monday boundaries, even for a board opened late on Sunday.
 abbrev pub previous : ℕ → ℕ → ℕ
