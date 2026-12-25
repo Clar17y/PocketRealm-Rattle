@@ -323,6 +323,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     out.push_str(r#"<section class="town">"#);
     scene(out, world::zone(game), "Safe zone", here(game), false);
     welcome(out, game, "/");
+    event_page::boss(out, game);
     paths(out, game, v, blocked, false);
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions from your supplies.</p></div><strong>›</strong></a>
@@ -342,6 +343,7 @@ fn wilderness(out: &mut String, g: &Game, v: &View, time: u64, space: &Capacity)
     out.push_str("<section>");
     scene(out, zone, &format!("Wilderness · Difficulty {}", atlas::difficulty(zone)), here(g), false);
     welcome(out, g, "/");
+    event_page::boss(out, g);
     let first = roster::mob(roster::mob_range(zone).0).ok_or("INVALID_ZONE")?;
     let _ = write!(out, r#"<div class="row tools"><b>{} explored · Tier {}</b><a href="/#gather">Gather ↓</a><a href="/map">Map ›</a></div>
 <div class="choices"><a href="/explore"><img alt="" src="/explore.webp">

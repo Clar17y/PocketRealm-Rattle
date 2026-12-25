@@ -1,6 +1,6 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{account_page, art, casino_log, casino_page, characters, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
+use crate::{account_page, art, boss_page, casino_log, casino_page, characters, event_page, friend_page, page, settings, state, world, Server, HTML, JSON, TEXT};
 use crate::account_page::Door;
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{self, Change, Files, Job, Ledger};
@@ -250,7 +250,10 @@ impl Party {
         self.mailbox.check_member(&self.group, actor, &g).map_err(|_| "CHARACTER_UNAVAILABLE")?;
         if self.calendar.land.is_some_and(|w| !worldevents::reached(&w, time)) { return Err("CLOCK_RANGE"); }
         g.events.join(self.calendar.land, self.bosses.zone());
-        if path == "/events" { self.calendar.intact(save)?; }
+        if path == "/events" {
+            self.calendar.intact(save)?;
+            self.bosses.intact(save)?;
+        }
         if path == "/bosses" || path.starts_with("/bosses/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
@@ -316,7 +319,10 @@ impl Party {
             self.standings[slot] = Summary::from_game(&g);
         }
         if path == "/journey" || path == "/play/explore" { return Ok(self.sighting(actor, &g, response)); }
-        Ok(response)
+        match self.bosses.state.open().filter(|_| path == "/events") {
+            Some(f) => Ok(response.replace(&event_page::lair(f.zone), &boss_page::card(f, time)?)),
+            None => Ok(response),
+        }
     }
 
     // The journey page itself only knows about signs of a boss. Here they lead
@@ -554,7 +560,15 @@ mod tests {
             let w = land(events, zone, at);
             Calendar::open(&camp.store, &group, at).unwrap().0.keep(&camp.files(), &ledger, w).unwrap();
             // Two events leave no room in the zone where the boss would appear.
-            assert_eq!(Party::new(&camp.store, &camp.dir, &[], at).unwrap().bosses.zone(), home);
+            let mut p = Party::new(&camp.store, &camp.dir, &[], at).unwrap();
+            assert_eq!(p.bosses.zone(), home);
+            // The page of events shows the open fight.
+            let html = p.member(&camp.store, 1, "/events", None, at + MINUTE, 0).unwrap();
+            for part in ["Active Boss Encounters", r#"href="/c/Hazel/bosses"><h3>"#, " (Lv.", "<span>HP</span><b>100%</b>",
+                "Round 0 — Waiting", "Next round: 14m"] { assert_eq!(html.contains(part), home != 0, "{part}"); }
+            assert!(!html.contains("A world boss is in"));
+            let html = p.member(&camp.store, 1, "/", None, at + MINUTE, 0).unwrap();
+            assert_eq!(html.contains(&format!(r#"href="/c/Hazel/bosses">A world boss is in {}.<"#, atlas::name(zone))), home != 0);
             // A boss that has just appeared holds back the next event.
             let later = Party::new(&camp.store, &camp.dir, &[], at + 20 * MINUTE).unwrap().calendar.land.unwrap();
             assert_eq!(later.events == w.events, home != 0);

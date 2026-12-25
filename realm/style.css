@@ -502,6 +502,10 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .quests article,.quest-bonus {padding:16px; font-size:.93rem}
 .quests article {display:flex; flex-direction:column; min-width:0}
 .quests article:has(progress[value="0"]) strong {color:var(--muted)}
+.quests .lair {display:block; padding:16px; color:inherit; font-size:.93rem; text-decoration:none}
+.quests .lair:hover {border-color:var(--accent)}
+.quests .lair h3 {margin:0; color:#ffb598}
+.quests .lair .pool {margin:10px 0}
 .quests h3 {margin-top:8px}
 .quests article>p {margin-bottom:14px}
 .quests progress {width:100%; height:12px; margin:6px 0 4px; accent-color:var(--accent)}
@@ -865,8 +869,8 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page .panel li+li {border-top:1px solid var(--edge)}
 .boss-page li strong {color:var(--ink)}
 .boss-page .pool {margin:0}
-.boss-page .low {--bar:#e8b755}
-.boss-page .last {--bar:#ff4444}
+.boss-page .low,.lair .low {--bar:#e8b755}
+.boss-page .last,.lair .last {--bar:#ff4444}
 .boss-page .pools {display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:6px; font-size:.87rem}
 .boss-page .pools .track {height:8px; margin-top:3px}
 .boss-page .drop b {color:#d6d6e2}
