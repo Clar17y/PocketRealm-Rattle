@@ -1854,7 +1854,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
-<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a> and ambushes during exploration and travel. Automatic combat still uses Light Attack in site rooms. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during exploration and travel. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
@@ -2018,7 +2018,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
     carried_potions(out, g, uses_potions(g));
-    out.push_str(r#"<p>Your active template applies to Hunt and ambushes during exploration and travel. Site rooms still use automatic combat. Training uses its own choices.</p></div></div>"#);
+    out.push_str(r#"<p>Your active template applies to Hunt, site rooms and ambushes during exploration and travel. Training uses its own choices.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -3695,7 +3695,7 @@ mod tests {
             assert!(page.contains(r#"href="/skills" aria-current="page""#));
             assert!(!page.contains("First steps") && !page.contains("name=\"player\""));
             assert!(page.contains("Reset all talents · 50,000 turns") && !page.contains("/play/respec"));
-            assert!(page.contains("Automatic combat still uses Light Attack") && page.contains("bonuses are inactive"));
+            assert!(page.contains(r#"<a href="/sites">site rooms</a> and ambushes"#) && page.contains("bonuses are inactive"));
             assert_eq!(page.matches(format!("<h2>{} · Tier ", name).as_str()).count(), 5);
             assert_eq!(page.matches(r#"action="/play/talent""#).count(), if tree == 3 { 3 } else { 4 });
             for i in 0..talents::COUNT {
@@ -4469,7 +4469,7 @@ mod tests {
         assert!(page.contains(r#"href="/c/Rowan_01/templates/1">Flame &lt;&amp;&gt;"#));
         assert!(page.contains("Spark&lt;&amp;") && page.contains("Fire Bolt · 15 mana</strong>"));
         assert!(page.contains(r#"action="/c/Rowan_01/play/fight""#) && page.contains(r#"name="player" value="Rowan_01""#));
-        assert!(page.contains("rooms still use automatic combat") && !page.contains("You’ll use Light Attack"));
+        assert!(page.contains("applies to Hunt, site rooms and ambushes") && !page.contains("You’ll use Light Attack"));
         assert!(matches!(ready.change(2, Action::Fight(0), NOW), Err("STALE_FORM")));
         assert!(report(&ready).contains("No encounters yet"));
         let (won, _) = ready.change(ready.version, Action::Fight(0), NOW).unwrap();
