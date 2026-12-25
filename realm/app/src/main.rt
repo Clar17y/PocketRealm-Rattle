@@ -66,6 +66,9 @@ mod gear;
 mod rack;
 mod attire;
 mod journey;
+mod fighter;
+mod training;
+mod training_page;
 mod site;
 mod site_fight;
 mod site_log;
@@ -159,7 +162,7 @@ impl Server {
             Action::Abandon(_) => "/sites",
             Action::Explore(..) | Action::Scout(..) => "/journey",
             Action::Fight(_) => "/encounter",
-            Action::Train(_, _, _) => "/log",
+            Action::Train(..) | Action::TrainOn(..) => "/log",
             Action::Rest(_, _) => "/rest",
             Action::Sell(_, _) | Action::SellLoot(_, _) | Action::SellGoods(_, _) | Action::Use(_) => "/inventory",
             Action::Craft(_, _) => "/workshop",
@@ -272,6 +275,7 @@ impl Server {
             "INVALID_QUANTITY" | "PROGRESS_LIMIT" | "STOCK_LIMIT" => 400,
             "NAME_TAKEN" | "STALE_FORM" | "REVISION_LIMIT" | "SAVE_CONFLICT" | "TRAINING_COOLDOWN" => 409,
             "INVALID_FORM" | "INVALID_TURNS" | "UNKNOWN_TRAINING_CHOICE" |
+            "MOB_NOT_IN_BESTIARY" | "PREFIX_NOT_IN_BESTIARY" |
             "NO_COMBAT_SESSION" | "ENCOUNTER_SITE_LOCKED" | "NO_HP" | "IS_RECOVERING" | "NOT_RECOVERING" | "RESOURCE_FULL" |
             "INSUFFICIENT_TURNS" | "FULLY_RESTED" => 400,
             "CHARACTER_UNAVAILABLE" | "SAVE_UNCONFIRMED" | "CLOCK_RANGE" | "INVALID_STATE" => 503,

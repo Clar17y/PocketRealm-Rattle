@@ -27,6 +27,7 @@ ROUND = "/play/site-round"
 START = "/play/site-start"
 LOCKED = [("/play/travel", dict(destination=0)), ("/play/explore", dict(turns=100, tier=1)), ("/play/fight", dict(mob=0)),
           ("/play/gather", dict(node=0, turns=30)), ("/play/train", dict(mob=0, odd=1, even=1)),
+          ("/play/train-creature", dict(mob=0, prefix=0)),
           ("/play/craft", dict(recipe=1, quantity=1)), ("/play/forge-reroll", dict(item=1, sacrifice=2)),
           ("/play/room", dict(site=99)), ("/play/world-room", dict(site=99)), (START, dict(map=0, site=99))]
 

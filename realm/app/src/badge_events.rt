@@ -47,7 +47,7 @@ impl Counters {
 fn bit(key: usize) -> u64 { 1u64 << key }
 
 // Travel out of Forest Edge writes to the original eleven rows too.
-fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
+pub fn entry(g: &Game, id: usize) -> Option<&hunt::Entry> {
     if id < FOREST_MOBS { g.hunt.as_ref()?.entries.get(id) }
     else { g.world.as_ref()?.entries.get(id) }
 }

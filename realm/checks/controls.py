@@ -513,6 +513,11 @@ WORLD_CONTROLS = {
         "overfull-drink": ("drunk", "fp(amount).min(fp(cap) - left)", "fp(amount)", "exact"),
         "wear-jump-once": ("wear", "jumped { 2 }", "jumped { 1 }", "exact"),
         "weak-finisher": ("force", "(210, 190)", "(210, 150)", "finisher"),
+        "train-on-the-road": ("trainable", "if !town { 1 } else if wait != 0", "if wait != 0", "exact"),
+        "variant-before-creature": ("trainable", "!creature { 3 }\n        else if !variant { 4 }", "!variant { 4 }\n        else if !creature { 3 }", "exact"),
+        "train-unmet-variant": ("trainable", "else if !variant { 4 } ", "", "exact"),
+        "train-without-health": ("trainable", "health == 0 { 5 }", "health == 1 { 5 }", "exact"),
+        "free-last-second": ("wait", "if left % 1000 == 0 { 0 } else { 1 }", "0", "exact"),
     }),
     "bossfight": (("strike", "face == 20", "20 == face"), {
         "late-enrage": ("pattern", "if step == 2 { (2, 0, 0, 0) } else if step == 3 { (0, 100, 0, 1) }", "if step == 3 { (2, 0, 0, 0) } else if step == 2 { (0, 100, 0, 1) }", "exact"),

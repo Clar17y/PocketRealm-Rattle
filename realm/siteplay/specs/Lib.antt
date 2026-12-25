@@ -21,6 +21,20 @@ gate recovering heavy health here living =
     cond recovering 1 (cond heavy 2 (cond (eqb health 0) 3
         (cond here (cond (eqb living 0) 5 0) 4)))
 
+-- Zero admits a training fight. The refusals follow the order of the original:
+-- away from town, too soon, a creature and then a variant never met. The last
+-- one, for a character without health, is native.
+abbrev pub trainable : Bool → ℕ → Bool → Bool → ℕ → ℕ
+trainable town wait creature variant health =
+    cond town (cond (eqb wait 0) (cond creature (cond variant
+        (cond (eqb health 0) 5 0) 4) 3) 2) 1
+
+-- Whole seconds until the next training fight, one minute after the last.
+abbrev pub wait : ℕ → ℕ → ℕ
+wait last now =
+    let left = min 18446744073709551615 (last + 60000) - now in
+    left / 1000 + cond (eqb (left % 1000) 0) 0 1
+
 -- 0 goes on, 1 cleared, 2 defeated, 3 cleared and knocked out together.
 abbrev pub verdict : ℕ → ℕ → ℕ
 verdict living health =

@@ -5,7 +5,7 @@ use crate::event_log::{self, Marks, REFUSED, STARTED};
 use crate::event_page;
 use crate::cargo::{self, in_town};
 use crate::gear::Item;
-use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_page, smithy, templates_page, world};
+use crate::{art, discipline, forge_page, goods as cargo_goods, patrol, patrol_log, production, production_page, rack, ruins, settings, site_fight, site_page, smithy, templates_page, training_page, world};
 use crate::journey::{Event, Journey};
 use crate::state::{Action, Game, Outcome, Receipt};
 use camp::View;
@@ -330,7 +330,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
 <a class="wide" href="/casino"><img alt="" src="/cut_ruby.webp"><div><h2>Casino</h2><p>Trade turns for gold and bet on the wheel.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
-<p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a>"#, label, hint);
+<p>Fight creatures you know for free and test your build.</p></div><strong>›</strong></a>"#, label, hint);
     crate::vex_page::camp(out);
     out.push_str("</div></section>");
 }
@@ -949,14 +949,14 @@ fn pristine_cards(out: &mut String, g: &Game, worn: &[u32; 12], stored: bool) ->
 }
 
 // Keep the weapon and level together so replays never consult today's loadout.
-struct Attack {
-    skill: &'static str,
-    level: u32,
-    weapon: String,
+pub struct Attack {
+    pub skill: &'static str,
+    pub level: u32,
+    pub weapon: String,
     unarmed: bool,
 }
 
-fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: bool) -> Attack {
+pub fn attack(melee: u32, form: styles::Form, mask: u32, worn: &[u32; 12], room: bool) -> Attack {
     let (skill, level) = discipline::label(melee, form, mask, worn, room);
     let hand = styles::award_hand(mask, worn, form).unwrap_or(0);
     let weapon = match wardrobe::piece(hand) {
@@ -1723,7 +1723,7 @@ fn character(out: &mut String, g: &Game, v: &View, time: u64) -> Outcome<()> {
     out.push_str(r#"</div><section class="panel loadout" id="combat">
 <div class="row"><h2>Combat stats</h2><a href="/catalog">Gear catalog</a><a href="/equipment">Equipment ›</a></div>"#);
     combat_stats(out, g, v)?;
-    out.push_str(r#"<p>The training grounds use a separate fighter.</p>
+    out.push_str(r#"<p>These stats also count at the <a href="/training">training grounds</a>.</p>
 <div class="row"><h2>Health &amp; resources</h2><a href="/rest">Visit camp ›</a></div>"#);
     resource_preview(out, g, time)?;
     out.push_str("</section></section>");
@@ -1854,7 +1854,7 @@ fn talent_page(out: &mut String, g: &Game, v: &View, tree: usize) -> Outcome<()>
 <small>Skill points · All trees</small><div class="talent-balance">
 <span>{} available</span><span>{} used</span><span>{} earned</span></div>
 <p>Start with 5 points and earn one per skill level gained. Learning a talent costs no turns.</p>
-<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during exploration and travel. Training has its own choices. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
+<p>Add unlocked actions to your active template for <a href="/hunt">Hunt</a>, <a href="/sites">site rooms</a> and ambushes during exploration and travel. Try them in <a href="/training">training</a> first. Passives count toward prerequisites, but their bonuses are inactive.</p>"#,
         available, used, earned);
     if g.version == u32::MAX {
         out.push_str(r#"<p class="wear-alert">This save has reached its limit for changes.</p>"#);
@@ -2018,7 +2018,7 @@ fn hunt(out: &mut String, g: &Game, v: &View, blocked: bool) -> Outcome<()> {
     templates_page::hunt_preview(out, g, v)?;
     preview(out, g, if g.templates.current().is_empty() { "Light Attack" } else { "Weapon skill" }, false);
     carried_potions(out, g, uses_potions(g));
-    out.push_str(r#"<p>Your active template applies to Hunt, site rooms and ambushes during exploration and travel. Training uses its own choices.</p></div></div>"#);
+    out.push_str(r#"<p>Your active template applies to Hunt, training, site rooms and ambushes during exploration and travel.</p></div></div>"#);
     let locked = if g.version == u32::MAX {
         "This save has reached its limit for changes."
     } else if g.hero.recovery > 0 {
@@ -2717,9 +2717,9 @@ fn action(code: u32) -> &'static str {
     }
 }
 
-fn training(out: &mut String, g: &Game, time: u64) {
+fn training(out: &mut String, g: &Game, v: &View, time: u64) {
     let _ = write!(out, r#"<section class="panel content"><div class="arena"><small>{}</small><h1>Training grounds</h1></div>
-<p>Practice with a training fighter. Your own health, turns and inventory stay untouched.</p>"#, here(g));
+<p>Practice against foes you know. Your health, turns and inventory stay untouched.</p>"#, here(g));
     if !in_town(g) {
         out.push_str(r#"<p>Return to town to train.</p><a class="primary" href="/map">World map</a></section>"#);
         return;
@@ -2734,9 +2734,12 @@ fn training(out: &mut String, g: &Game, time: u64) {
 <a class="primary" href="/log">View last battle</a> <a href="/training">Check cooldown</a></section>"#, left);
         return;
     }
+    let own = training_page::opponents(out, g, v);
     let selected = g.last.map(|b| b.mob).unwrap_or(0);
-    let _ = write!(out, r#"<form action="/play/train" method="post"><input type="hidden" name="rev" value="{}">
-<fieldset><legend>Opponent</legend><div class="roster">"#, g.version);
+    let _ = write!(out, r#"<details class="hunt-loadout"{}><summary>Practice with a training fighter</summary>
+<p>A borrowed fighter meets one of three training opponents. Your own character takes no part.</p>
+<form action="/play/train" method="post"><input type="hidden" name="rev" value="{}">
+<fieldset><legend>Opponent</legend><div class="roster">"#, if own { "" } else { " open" }, g.version);
     for (code, icon) in [(0,"rat"), (1,"wolf"), (2,"spider")] {
         let checked = if selected == code { " checked" } else { "" };
         let _ = write!(out, r#"<label><input type="radio" name="mob" value="{}"{}><span><img alt="" src="/{}.webp">{}</span></label>"#,
@@ -2752,12 +2755,18 @@ fn training(out: &mut String, g: &Game, time: u64) {
         }
         out.push_str("</select></label>");
     }
-    out.push_str(r#"</div><button>Start training</button> <span class="hint">60s cooldown</span></form></section>"#);
+    out.push_str(r#"</div><button>Start training</button></form></details><p class="hint">60s cooldown</p></section>"#);
 }
 
 fn battle_log(out: &mut String, g: &Game) -> Outcome<()> {
     out.push_str(r#"<section class="panel content"><small>Training · Last battle</small>
 <div class="row tools"><a href="/encounter">Last hunt</a><a href="/room-log">Room log</a><a href="/journey">Last journey</a><a href="/travel-log">Travel log</a></div>"#);
+    // One minute lies between two training fights, so one of them is newer.
+    if let Some(t) = g.training.as_ref().filter(|t| g.last.is_none_or(|b| b.at < t.at)) {
+        training_page::report(out, t)?;
+        out.push_str("</section>");
+        return Ok(());
+    }
     let bout = match g.last {
         Some(b) => b,
         None => {
@@ -2936,14 +2945,8 @@ fn hunt_loadout(out: &mut String, last: &crate::hunt::Log, record: &crate::direc
         out.push_str("<h3>Potions consumed</h3>");
         potion_list(out, &battle.consumed);
     }
-    let gear = outfit::awarded(last.mask, &last.worn)?;
-    let _ = write!(out, r#"<details class="hunt-loadout"><summary>At the start of the hunt</summary>
-<p>Melee {} · Ranged {} · Magic {}<br>Gear bonuses · Melee +{} · Ranged +{} · Magic +{}<br>
-Accuracy +{} · Armor +{} · Magic defense +{} · Dodge +{} · HP +{}<br>
-Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
-        last.level, last.form.ranged, last.form.magic, gear.attack, gear.ranged_power, gear.magic_power,
-        gear.accuracy, gear.armour, gear.magic_defence, gear.dodge, gear.health,
-        f64::from_bits(gear.crit_chance.to_bits()) * 100.0, f64::from_bits(gear.crit_damage.to_bits()) * 100.0);
+    out.push_str(r#"<details class="hunt-loadout"><summary>At the start of the hunt</summary>"#);
+    bonuses(out, last.level, last.form, last.mask, &last.worn)?;
     if record.stock == [0; 14] {
         out.push_str("<p>No potions carried.</p>");
     } else {
@@ -2954,7 +2957,34 @@ Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
     Ok(())
 }
 
-fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactics::Step,
+/// Combat levels and what the equipment added to them.
+pub fn bonuses(out: &mut String, level: u32, form: styles::Form, mask: u32, worn: &[u32; 12]) -> Outcome<()> {
+    let gear = outfit::awarded(mask, worn)?;
+    let _ = write!(out, r#"
+<p>Melee {} · Ranged {} · Magic {}<br>Gear bonuses · Melee +{} · Ranged +{} · Magic +{}<br>
+Accuracy +{} · Armor +{} · Magic defense +{} · Dodge +{} · HP +{}<br>
+Critical chance +{:.0}% · Critical damage +{:.0}%</p>"#,
+        level, form.ranged, form.magic, gear.attack, gear.ranged_power, gear.magic_power,
+        gear.accuracy, gear.armour, gear.magic_defence, gear.dodge, gear.health,
+        f64::from_bits(gear.crit_chance.to_bits()) * 100.0, f64::from_bits(gear.crit_damage.to_bits()) * 100.0);
+    Ok(())
+}
+
+/// Damage dealt and taken, with what lasting effects added.
+pub fn totals(fight: &wilds::Fight, steps: &[tactics::Step]) -> (u64, u64) {
+    let (mut dealt, mut taken) = (0, 0);
+    for row in &fight.log {
+        dealt += row.player as u64;
+        taken += row.mob as u64;
+    }
+    for step in steps {
+        dealt += step.enemy_tick as u64;
+        taken += step.player_tick as u64;
+    }
+    (dealt, taken)
+}
+
+pub fn hunt_round(out: &mut String, number: usize, row: &wilds::Round, step: &tactics::Step,
               name: &str, weapon_skill: &str) {
     let choice = rotations::action(step.action);
     let interrupted = if choice.is_some() && !step.executed { " (interrupted)" } else { "" };
@@ -3031,18 +3061,7 @@ fn encounter(out: &mut String, g: &Game) -> Outcome<()> {
     let result = match fight.outcome { 1 => "Victory", 2 => "Defeat", _ => "Draw" };
     let first = if fight.first == 1 { "You" } else { name.as_str() };
     let start_hp = if last.enemy == 0 { fight.maximum } else { last.enemy };
-    let mut dealt = 0u64;
-    let mut taken = 0u64;
-    for row in fight.log.iter() {
-        dealt += row.player as u64;
-        taken += row.mob as u64;
-    }
-    if let Some(b) = &battle {
-        for step in &b.steps {
-            dealt += step.enemy_tick as u64;
-            taken += step.player_tick as u64;
-        }
-    }
+    let (dealt, taken) = totals(fight, battle.as_ref().map_or(&[], |b| &b.steps[..]));
     let _ = write!(out, r#"<div class="opponent"><img alt="" src="/{}.webp"><div><h1>{}</h1>
 <h2>{}{}</h2><p>{} · Level {}{}</p></div></div>
 <p>{} round{} · {} acted first · Spent 50 turns<br>{} damage dealt · {} damage taken</p>"#,
@@ -3330,7 +3349,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
         "/events" => event_page::render(&mut out, g, time),
         "/character" => character(&mut out, g, &v, time)?,
         "/rest" => rest(&mut out, g, &v, time)?,
-        "/training" => training(&mut out, g, time),
+        "/training" => training(&mut out, g, &v, time),
         "/log" => battle_log(&mut out, g)?,
         "/hunt" => hunt(&mut out, g, &v, blocked)?,
         "/explore" => explore(&mut out, g, &v, time, blocked)?,
@@ -3359,6 +3378,8 @@ fn offered_on(path: &str) -> (&'static str, &'static str) {
         "fight" => ("/hunt", "Hunt"),
         "explore" => ("/explore", "Explore"),
         "room" | "world" | "abandon" => ("/sites", "Sites"),
+        _ if action == "site-start" => ("/sites", "Sites"),
+        "site" => ("/site-fight", "Site fight"),
         "travel" => ("/map", "World map"),
         "rest" | "recover" => ("/rest", "Rest"),
         "train" => ("/training", "Training"),
@@ -3434,6 +3455,8 @@ pub fn error(code: &str, path: &str) -> String {
         "STALE_FORM" => "Something changed after this page was opened, so this time nothing was done. If you pressed the button twice, the first press may already have counted. Open the page again to see where things stand.",
         "TRAINING_COOLDOWN" => "Your fighter needs a moment. Check the training grounds again shortly.",
         "UNKNOWN_TRAINING_CHOICE" => "Choose an opponent and a combat action for each round.",
+        "MOB_NOT_IN_BESTIARY" => "You have not met this creature yet. Beat it in the wild first.",
+        "PREFIX_NOT_IN_BESTIARY" => "You have not met this variant yet.",
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
         "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",

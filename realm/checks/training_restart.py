@@ -1,0 +1,298 @@
+"""Training against known creatures over HTTP, between real hunts, with a restart after every fight."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+from time import sleep
+
+from arrival_restart import ROOT
+from compare import canonical, check, instance, request
+from event_restart import HOUR
+from lifecycle import NOW, fixture, frame, ok, preserved
+from site_restart import rooms
+from siteplay_restart import NAME, Player, create, enter, lost
+
+TRAIN = "/play/train-creature"
+STAND_IN = dict(mob=0, odd=1, even=1)
+MINUTE = 60_000
+COUNTS = Counter()
+TITLE = r'<div class="opponent">.*?<h1>([^<]*)</h1>'
+# A name for each number of the record before its template, in the order of training.rt.
+NAMES = ["tag", "at", "mob", "prefix", *["stat"]*6, *["worn"]*12, *["form"]*3, "mask", "level", "hp", "stamina", "mana",
+         "seed", *["talents"]*4, "steps"]
+# Nothing else in the save contradicts these. A change describes another fight that was possible.
+POSSIBLE = {"at", "mask", "hp", "stamina", "mana", "seed", "talents", "action"}
+
+
+def split(raw):
+    """The words of the training record and those of the older save behind it."""
+    words = raw.decode().split(" ")
+    check("newest record", words[0], "PR54")
+    size = len(NAMES) + 6*int(words[len(NAMES) - 1])
+    return words[:size], words[size:]
+
+
+def only_the_report(before, after):
+    """Nothing but the report, the revision and the random stream may change."""
+    record, rest = split(after)
+    old = split(before)[1] if before.startswith(b"PR54 ") else before.decode().split(" ")
+    check("same length", len(rest), len(old))
+    changed = [(a, b) for a, b in zip(old, rest) if a != b]
+    check("two other words", len(changed), 2)
+    check("one change", int(changed[0][1]), int(changed[0][0]) + 1)
+    check("the stream moved on from here", changed[1][0], record[NAMES.index("seed")])
+
+
+def cooldown(player):
+    with preserved(player.file):
+        return json.loads(ok(request(player.port, player.home + "/api/v1/training/cooldown")))["cooldownSeconds"]
+
+
+def opponents(player):
+    """Every creature on the page with the variants to choose from."""
+    found = {}
+    for card in player.get("/training").html.split("<article")[1:]:
+        mob = int(re.search(r'name="mob" value="(\d+)"', card)[1])
+        found[mob] = [0, *(int(p) for p in re.findall(r'<option value="(\d+)"', card) if p != "0")]
+    return found
+
+
+def forest(player, epoch, enough):
+    """Real hunts at the forest edge, one an hour. Returns the time at home, rested."""
+    beaten = tired = 0
+    while True:
+        epoch += HOUR
+        with player.serve(epoch):
+            page = player.get("/rest")
+            if any(path == player.home + "/play/recover" for path, _ in page.forms):
+                # Knocked out and carried home, without any health.
+                check("no health", "You have no health left." in player.get("/training").html, True)
+                check("nobody to choose", opponents(player), {})
+                rev = player.form(page, "/play/recover")
+                if beaten:
+                    player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "NO_HP")
+                    tired += 1
+                ok(player.post("/play/recover", rev))
+                continue
+            at_home = any(path == player.home + "/play/train" for path, _ in player.get("/training").forms)
+            if at_home and beaten >= enough and tired:
+                return epoch
+            page = player.get("/map")
+            if at_home or beaten >= enough and tired:
+                ok(player.post("/play/travel", player.form(page, "/play/travel", destination=int(at_home))))
+                continue
+            page = player.get("/hunt")
+            # Every creature once, then the strongest until it wins.
+            mob = min(beaten, 10)
+            report = ok(player.post("/play/fight", player.form(page, "/play/fight", mob=mob)))
+            beaten += "<h1>Victory</h1>" in report or mob == 10
+            COUNTS["hunts"] += 1
+
+
+def fight(player, epoch, mob, prefix):
+    """One training fight. Its report is the same after a restart."""
+    with player.serve(epoch):
+        form = player.form(player.get("/training"), TRAIN, mob=mob, prefix=prefix)
+        before = player.file.read_bytes()
+        if COUNTS["training"] % 3:
+            ok(player.post(TRAIN, form))
+        else:
+            lost(player, TRAIN, form)
+        only_the_report(before, player.file.read_bytes())
+        player.refuse(TRAIN, form, 409, "STALE_FORM")
+        form["rev"] = int(form["rev"]) + 1
+        player.refuse(TRAIN, form, 409, "TRAINING_COOLDOWN")
+        check("a whole minute", cooldown(player), 60)
+        report = player.get("/log").html
+        check("nothing earned", "You earned nothing and lost nothing." in report, True)
+    with player.serve(epoch + MINUTE - 1):
+        check("same report", player.get("/log").html.split("<aside")[0], report.split("<aside")[0])
+        check("last second", cooldown(player), 1)
+        check("no forms yet", opponents(player), {})
+        for action, fields in ((TRAIN, form), ("/play/train", form | STAND_IN)):
+            fields = {k: v for k, v in fields.items() if action == TRAIN or k != "prefix"}
+            player.refuse(action, fields, 409, "TRAINING_COOLDOWN")
+    COUNTS["training"] += 1
+    return re.search(TITLE, report, re.S)[1], int(re.search(r"<p>(\d+) round", report)[1])
+
+
+def known(binary, assets):
+    """A new character meets the forest, trains against all of it and hunts on."""
+    ends = Counter()
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 1)
+            rev = player.form(player.get("/"), "/play/gather")
+            rev = {k: rev[k] for k in ("player", "rev")}
+            check("away", "Return to town to train." in player.get("/training").html, True)
+            player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 403, "NOT_IN_TOWN")
+            page = player.get("/map")
+            ok(player.post("/play/travel", player.form(page, "/play/travel", destination=0)))
+            rev["rev"] = int(rev["rev"]) + 1
+            check("nobody yet", "You have not beaten a creature yet." in player.get("/training").html, True)
+            player.refuse(TRAIN, rev | dict(mob=0, prefix=0), 400, "MOB_NOT_IN_BESTIARY")
+        epoch = forest(player, NOW, 12)
+        with player.serve(epoch):
+            foes = opponents(player)
+            check("a forest to train against", (len(foes) > 5, any(len(v) > 1 for v in foes.values())), (True, True))
+            rev = player.form(player.get("/training"), TRAIN)
+            mob = next(iter(foes))
+            stranger = next(m for m in range(11, 107) if m not in foes)
+            unmet = next(p for p in range(1, 11) if p not in foes[mob])
+            player.refuse(TRAIN, rev | dict(mob=stranger, prefix=unmet), 400, "MOB_NOT_IN_BESTIARY")
+            for prefix in (unmet, 11, 4294967295):
+                player.refuse(TRAIN, rev | dict(mob=mob, prefix=prefix), 400, "PREFIX_NOT_IN_BESTIARY")
+            bare = {k: v for k, v in rev.items() if k != "prefix"}
+            for form in (bare, rev | dict(prefix=-1), rev | dict(prefix="00"), rev | dict(prefix=""), rev | dict(health=1)):
+                player.refuse(TRAIN, form, 400, "INVALID_FORM")
+        for mob, prefixes in foes.items():
+            for prefix in prefixes:
+                epoch += MINUTE
+                title, rounds = fight(player, epoch, mob, prefix)
+                ends[title] += 1
+                COUNTS["rounds"] += rounds
+        # The practice fighter shares the minute, and the newer report is shown.
+        epoch += MINUTE
+        with player.serve(epoch):
+            page = player.get("/training")
+            check("all of them again", opponents(player), foes)
+            report = ok(player.post("/play/train", player.form(page, "/play/train", **STAND_IN)))
+            check("other report", "You earned nothing" in report, False)
+            check("shared minute", cooldown(player), 60)
+        with player.serve(epoch + MINUTE):
+            check("other report stays", "You earned nothing" in player.get("/log").html, False)
+        fight(player, epoch + MINUTE, *[(m, p[-1]) for m, p in foes.items()][-1])
+        # The next journey and hunt go on as usual, and the report stays.
+        with player.serve(epoch + HOUR):
+            report = player.get("/log").html.split("<aside")[0]
+            page = player.get("/map")
+            ok(player.post("/play/travel", player.form(page, "/play/travel", destination=1)))
+            check("report on the road", player.get("/log").html.split("<aside")[0], report)
+    check("different ends", len(ends) > 1, True)
+    return dict(sorted(ends.items())), sum(map(len, foes.values())), len(foes)
+
+
+def locked(binary, assets):
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 1)
+            enter(player)
+            rev = {k: v for k, v in player.form(player.get("/site-fight"), "/play/site-round").items() if k != "target"}
+            player.refuse(TRAIN, rev | dict(mob=106, prefix=9), 400, "ENCOUNTER_SITE_LOCKED")
+
+
+def home(binary, assets, raw):
+    """A save from before this record, brought to town. It opens unchanged."""
+    with fixture(raw) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve():
+            for path in ("/", "/training", "/log", "/hunt"):
+                player.get(path)
+            check("opens unchanged", save.read_bytes(), raw)
+            ok(player.post("/play/travel", player.form(player.get("/map"), "/play/travel", destination=0)))
+            check("no new record", save.read_bytes()[:4], raw[:4])
+            check("known from its journeys", len(opponents(player)) > 3, True)
+        return save.read_bytes()
+
+
+def older(binary, assets, raw):
+    with fixture(raw) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve(NOW + HOUR):
+            mob = next(iter(opponents(player)))
+            ok(player.post(TRAIN, player.form(player.get("/training"), TRAIN, mob=mob, prefix=0)))
+            report = player.get("/log").html
+        words = save.read_bytes().split()
+        # The character had no weapon levels yet, so their record joins.
+        check("records", (words[0], b"PR12" in words, b"PR6" in words), (b"PR54", True, True))
+        with player.serve(NOW + HOUR):
+            check("report", player.get("/log").html, report)
+        return save.read_bytes()
+
+
+def damaged(binary, assets, raw):
+    """One number of the record changes at a time."""
+    counts = Counter()
+    record, rest = split(raw)
+    names = NAMES + ["action", "condition", "resource", "threshold", "effect", "then"]*int(record[len(NAMES) - 1])
+    check("every number has a name", len(names), len(record))
+    at = NOW + HOUR
+    with fixture(raw) as save:
+        player = Player(binary, assets, save, "")
+
+        def opens(words):
+            save.write_bytes(" ".join(words + rest).encode())
+            try:
+                with player.serve(at):
+                    for path in ("/", "/training", "/log"):
+                        player.get(path)
+            except AssertionError as problem:
+                if "game exited" not in str(problem):
+                    raise
+                counts["refused"] += 1
+                return False
+            counts["possible"] += 1
+            return True
+
+        for i, (name, old) in enumerate(zip(names, record)):
+            check(f"cut before {name}", opens(record[:i]), False)
+            for new in ("", "0" + old, "-1", "4294967296"):
+                check(f"{name} {old} to {new or 'nothing'}", opens([*record[:i], new, *record[i + 1:]]), False)
+            if not old.isdigit():
+                continue
+            for new in {int(old) + 1, max(int(old) - 1, 0)} - {int(old)}:
+                if opens([*record[:i], str(new), *record[i + 1:]]):
+                    check(f"{name} {old} to {new}", name in POSSIBLE, True)
+        for words in (record + record, record[:1] + record):
+            check("two records", opens(words), False)
+        check("the record itself", opens(record), True)
+    return counts
+
+
+def killed(binary, assets, raw):
+    """The process dies at any moment of a training fight. The file is old or new."""
+    seen = set()
+    epoch = NOW + 2*HOUR
+    with fixture(raw) as save:
+        player = Player(binary, assets, save, "")
+        with player.serve(epoch):
+            form = player.form(player.get("/training"), TRAIN)
+            ok(player.post(TRAIN, form))
+        after = save.read_bytes()
+        for delay in [0, .0005, .001, .002, .003, .005, .01, .05] * 3:
+            save.write_bytes(raw)
+            with instance(binary, assets, save.parent, epoch) as (port, process):
+                frame(port, TRAIN, form, abandon=True)
+                sleep(delay)
+                process.kill()
+                process.wait()
+            # A dead process can leave its unfinished copy, which nobody reads.
+            for left in save.parent.glob(".*.tmp.*"):
+                left.unlink()
+            now = save.read_bytes()
+            check("old or new", now in (raw, after), True)
+            seen.add(now == after)
+            with player.serve(epoch):
+                check("trained once or not at all", cooldown(player), 60*(now == after))
+    return sorted(seen)
+
+
+def run(binary, assets):
+    ends, variants, creatures = known(binary, assets)
+    locked(binary, assets)
+    trained = older(binary, assets, home(binary, assets, rooms(binary, assets)))
+    numbers = damaged(binary, assets, trained)
+    # How often the fight was already saved depends on the machine.
+    print("killed with the fight saved:", killed(binary, assets, trained), file=sys.stderr)
+    return dict(ends=ends, creatures=creatures, variants=variants, damaged=numbers, **COUNTS, passed=[
+        "restarts", "lost_responses", "stale_forms", "shared_minute", "refusals", "no_health", "site_fight", "nothing_else",
+        "older_save", "damage", "kill"])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: training_restart.py BINARY ASSETS")
+    print(canonical(run(*(Path(arg).resolve() for arg in sys.argv[1:]))))

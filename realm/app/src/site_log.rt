@@ -3,9 +3,9 @@
 //! site. This record replaces that state and keeps one fight in progress and
 //! the last finished room, both as inputs that are played again on load.
 use crate::event_log::Marks;
+use crate::fighter::Fighter;
 use crate::playbook::{self, field as word};
 use crate::state::{BAD_SAVE, Game, Outcome, number};
-use crate::{attire, rack, world_store};
 use rotations::Slot;
 use sitegate::Status;
 use siteplay::Fight;
@@ -51,14 +51,7 @@ pub struct Entry {
     pub family: u32,
     pub room: u32,
     pub total: u32,
-    pub stats: attributes::Stats,
-    pub worn: attire::Worn,
-    pub form: styles::Form,
-    pub mask: u32,
-    pub level: u32,
-    pub hp: u32,
-    pub stamina: u32,
-    pub mana: u32,
+    pub hero: Fighter,
     pub seed: u32,
     pub stock: [u32; 14],
     /// Position in the site and occupant, in combat order.
@@ -129,15 +122,11 @@ pub fn remove(g: &mut Game, forest: bool, id: u32) {
     }
 }
 
-fn values(s: &attributes::Stats) -> [u32; 6] {
-    [s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion]
-}
-
 fn wide(fields: &mut Split<'_, char>) -> Outcome<u64> {
     number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE)
 }
 
-fn time(fields: &mut Split<'_, char>, now: u64) -> Outcome<u64> {
+pub fn time(fields: &mut Split<'_, char>, now: u64) -> Outcome<u64> {
     let at = wide(fields)?;
     if at < FIRST { return Err(BAD_SAVE); }
     if at > now { return Err("CLOCK_RANGE"); }
@@ -159,9 +148,10 @@ impl Entry {
     }
 
     pub fn fight(&self) -> Outcome<Fight> {
-        let hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
+        let h = &self.hero;
+        let hero = siteplay::hero(&h.stats, h.hp, h.level, h.mask, &h.worn, h.form)?;
         let party: Vec<dens::Slot> = self.foes.iter().map(|f| f.1).collect();
-        let mut f = siteplay::open(hero, self.marks.all(), &party, self.stamina, self.mana, &self.stock, self.seed, self.by_hand)?;
+        let mut f = siteplay::open(hero, self.marks.all(), &party, h.stamina, h.mana, &self.stock, self.seed, self.by_hand)?;
         if !self.by_hand { siteplay::resolve(&mut f, &self.slots)?; }
         for &(step, target) in &self.rounds {
             siteplay::round(&mut f, self.slots.get(step as usize).ok_or("INVALID_SLOT")?, target)?;
@@ -177,15 +167,15 @@ impl Entry {
         let rewards: &[u32] = &rewards;
         if rewards.len() > 5 { return Err("INVALID_STATE"); }
         let xp = u32::try_from(siteplay::earned(rewards, &new)).map_err(|_| "PROGRESS_LIMIT")?;
-        let skill = styles::chosen(self.level, self.form, self.mask, &self.worn, true)?;
+        let h = &self.hero;
+        let skill = styles::chosen(h.level, h.form, h.mask, &h.worn, true)?;
         shares::split(xp, skill, &f.damage, &f.cost)
     }
 
     fn encode(&self, text: &mut String) {
         let _ = write!(text, " {} {} {} {} {} {}", self.at, self.id, self.zone, self.family, self.room, self.total);
-        for n in values(&self.stats).iter().chain(self.worn.iter()) { let _ = write!(text, " {}", n); }
-        let _ = write!(text, " {} {} {} {} {} {} {} {} {}", self.form.ranged, self.form.magic, self.form.broken,
-            self.mask, self.level, self.hp, self.stamina, self.mana, self.seed);
+        self.hero.encode(text);
+        let _ = write!(text, " {}", self.seed);
         for n in &self.stock { let _ = write!(text, " {}", n); }
         let _ = write!(text, " {}", self.foes.len());
         for (at, v) in &self.foes { let _ = write!(text, " {} {} {} {}", at, v.mob, v.role, v.prefix); }
@@ -202,19 +192,15 @@ impl Entry {
         let at = time(x, now)?;
         let (id, zone, family, room, total) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
         if id < 3 || zone == 0 || room == 0 || room > total || total > 4 { return Err(BAD_SAVE); }
-        let stats = attributes::Stats { vitality:word(x)?, strength:word(x)?, dexterity:word(x)?,
-            intelligence:word(x)?, luck:word(x)?, evasion:word(x)? };
-        let mut worn = attire::EMPTY;
-        for n in &mut worn { *n = word(x)?; }
-        let form = styles::Form { ranged:word(x)?, magic:word(x)?, broken:word(x)? };
-        let (mask, level, hp, stamina, mana, seed) = (word(x)?, word(x)?, word(x)?, word(x)?, word(x)?, word(x)?);
+        let hero = Fighter::decode(x)?;
+        let seed = word(x)?;
         let mut stock = [0; 14];
         for n in &mut stock {
             *n = word(x)?;
             if *n > field::MAX_STOCK { return Err(BAD_SAVE); }
         }
         let count = word(x)?;
-        if mask > 15 || count == 0 || count > 5 { return Err(BAD_SAVE); }
+        if count == 0 || count > 5 { return Err(BAD_SAVE); }
         let mut foes: Vec<(u32, dens::Slot)> = Vec::new();
         for _ in 0..count {
             let position = word(x)?;
@@ -236,22 +222,14 @@ impl Entry {
             if row.0 as usize >= slots.len() || row.1 > 5 { return Err(BAD_SAVE); }
             rounds.push(row);
         }
-        Ok(Entry { at, id, zone, family, room, total, stats, worn, form, mask, level, hp, stamina, mana, seed,
-            stock, foes, marks, by_hand, slots, rounds })
+        Ok(Entry { at, id, zone, family, room, total, hero, seed, stock, foes, marks, by_hand, slots, rounds })
     }
 
-    // The character only grows, so nothing it brought can exceed what it has.
     fn checked(&self, g: &Game) -> Outcome<Fight> {
-        let named = g.origin.is_some();
-        let now = rack::levels(g);
         let numbered = if self.forest() { g.journey.as_ref().map(|j| j.next_id) } else { g.world.as_ref().map(|w| w.next_id) };
         if numbered.is_none_or(|next| self.id >= next)
-            || (self.marks.any() && (!g.events.kept || !worldevents::coherent(self.marks.all(), self.zone)))
-            || self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
-            || values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now)
-            || !attributes::extended(&self.stats, named, g.paid.through(self.at)) { return Err(BAD_SAVE); }
-        if self.mask != 0 { world_store::snapshot(g, self.at, self.level, self.mask)?; }
-        attire::validate(g, self.level, self.mask, &self.worn, self.form, true, now.character, self.at)?;
+            || (self.marks.any() && (!g.events.kept || !worldevents::coherent(self.marks.all(), self.zone))) { return Err(BAD_SAVE); }
+        self.hero.check(g, self.at, true)?;
         self.fight().map_err(|_| BAD_SAVE)
     }
 }
@@ -385,7 +363,7 @@ pub fn rewind(g: &mut Game) -> Option<Log> {
 /// Runs after the older records were checked against the older state.
 pub fn restore(g: &mut Game, now: u64) -> Outcome<()> {
     let Some(mut log) = g.sites.clone() else { return Ok(()) };
-    if g.practice.is_none() || g.hunt.is_none() { return Err(BAD_SAVE); }
+    if g.hunt.is_none() { return Err(BAD_SAVE); }
     for s in &mut log.sites {
         let p = place(g, s.forest, s.id).ok_or(BAD_SAVE)?;
         s.before = *p.status;
@@ -419,12 +397,12 @@ fn finished(g: &mut Game, log: &Log, r: &Report) -> Outcome<()> {
     let kept = siteplay::kept(f.outcome, room.by_hand, fallen(&f));
     let shares = room.shares(&f, e.fresh).map_err(|_| BAD_SAVE)?;
     let won = e.fresh != 0 && f.outcome != 2;
-    let limit = outfit::rewarded_maximum(&room.stats, room.mask, &room.worn);
+    let limit = outfit::rewarded_maximum(&room.hero.stats, room.hero.mask, &room.hero.worn);
     if f.outcome == 0 || e.at < room.at || (!room.by_hand && (e.short || e.at != room.at)) || e.fresh & !kept != 0
         || (e.short && e.fresh != 0) || (e.complete && !won) || (won && room.room == room.total && !e.complete)
         // Only a fight by hand leaves time to change between its start and its end.
-        || ((e.short || !room.by_hand) && (e.evasion, e.limit) != (room.stats.evasion, limit))
-        || e.evasion < room.stats.evasion || e.evasion > g.stats.evasion
+        || ((e.short || !room.by_hand) && (e.evasion, e.limit) != (room.hero.stats.evasion, limit))
+        || e.evasion < room.hero.stats.evasion || e.evasion > g.stats.evasion
         || (e.fresh == 0 && (e.bonus, e.elites, e.minis) != (0, 0, 0))
         || e.bonus < (won && !room.by_hand) as u32 || e.bonus > room.room - (won && room.by_hand) as u32
         || e.paid.iter().zip(shares).any(|(&paid, most)| paid > most)

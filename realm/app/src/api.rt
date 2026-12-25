@@ -294,6 +294,10 @@ pub fn form(path: &str, text: &str) -> Outcome<(u32, Action)> {
             let a = fields(text, &["rev", "mob", "odd", "even"])?;
             Ok((a[0], Action::Train(a[1], a[2], a[3])))
         }
+        "/play/train-creature" => {
+            let a = fields(text, &["rev", "mob", "prefix"])?;
+            Ok((a[0], Action::TrainOn(a[1], a[2])))
+        }
         _ => Err("NOT_FOUND"),
     }
 }

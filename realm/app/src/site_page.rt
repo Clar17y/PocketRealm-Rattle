@@ -255,7 +255,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
     }
     out.push_str(r#"<a href="/inventory">Inventory</a><a href="/equipment">Equipment</a><a href="/templates">Templates</a></div>"#);
     let _ = write!(out, "<h2>Combat summary</h2><p>Hits dealt {} · Hits taken {}<br>Your HP {} → {} · Stamina {} → {} · Mana {} → {}</p>",
-        f.player_hits, f.mob_hits, room.hp, f.hp, room.stamina, whole(f.stamina), room.mana, whole(f.mana));
+        f.player_hits, f.mob_hits, room.hero.hp, f.hp, room.hero.stamina, whole(f.stamina), room.hero.mana, whole(f.mana));
     history(out, room, &f, false);
     out.push_str(r#"<a href="/sites">‹ Back to sites</a></section>"#);
     Ok(())

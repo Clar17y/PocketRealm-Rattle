@@ -244,6 +244,8 @@ legend {padding:0; margin-bottom:10px; color:var(--muted)}
 .bestiary img {width:62px; height:62px}
 .bestiary p,.bestiary summary {margin:4px 0 0; font-size:.86rem}
 .bestiary button {padding:9px 12px; margin:0 0 3px}
+.bestiary .variants {grid-column:1/-1; display:flex; align-items:center; gap:8px}
+.bestiary .variants select {flex:1; min-width:0; margin:0}
 .bestiary button span {display:block; font-size:.76rem; font-weight:500; margin-top:2px}
 .bestiary article>p,.bestiary details {grid-column:1/-1; border-top:1px solid var(--edge); margin:0; padding-top:9px}
 .bestiary summary {cursor:pointer; color:var(--accent); margin:0; padding:3px 0}
