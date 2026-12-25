@@ -34,7 +34,7 @@ Open **Map** to see places you know and the paths leading out of them. A questio
 
 Old campaigns retain their discoveries. Back up your file before upgrading. The first accepted trip beyond the old two-zone map adds a PR9 record. An older program cannot open that file. The game keeps separate zone progress, resource deposits and encounter sites, plus history for travel, hunting and exploration. It checks that each new world save reopens before publishing the write.
 
-You can discover, [fight](../vault/README.md) and abandon sites throughout the world. You can [wear and repair later equipment](../outfit/README.md) as you reach the required levels. Boss and world event discoveries are local records. There is no shared encounter or server-wide modifier. The 64 KiB campaign limit still applies.
+You can discover, [fight](../vault/README.md) and abandon sites throughout the world. You can [wear and repair later equipment](../outfit/README.md) as you reach the required levels. A discovered world event is only a record until you [start world events](../worldevents/README.md). In a solo campaign a discovered boss is only a record too. The 64 KiB campaign limit still applies.
 
 ## Reproduce
 
