@@ -12,6 +12,7 @@ import re
 from secrets import token_hex
 from struct import unpack
 import sys
+from tempfile import TemporaryFile
 from time import monotonic, sleep
 
 import friend_restart as party
@@ -367,7 +368,9 @@ def interrupted(live, save, early):
 
 
 def crashes(app):
-    """After a crash the account opens with the old or the new password, never with both or none."""
+    """After a crash the account opens with the old or the new password, never with both or none.
+
+    Return the number of moments at which the game died, before and after the exchange of the file."""
     with fixture() as save:
         with server(app, save) as live:
             secrets.update(live.seen)
@@ -397,6 +400,7 @@ def crashes(app):
             secrets.update(live.seen)
             play(live, A, current)
             live.login(B)
+        return len(seen)
 
 
 def settings(app):
@@ -438,14 +442,16 @@ def settings(app):
             require(len(birth) == len(file.read_bytes()), "only the revision differs")
 
 
-def silent(saves):
-    """No reply and no file holds a password, a code or a cookie."""
+def silent(saves, log):
+    """No reply, no file and no error holds a password, a code or a cookie."""
     needles = [s.encode() for s in secrets if len(s) >= 12]
     for status, headers, body in replies:
         head = "\n".join(f"{k}: {v}" for k, v in headers.items() if k != "Set-Cookie").encode()
         require(not any(n in body or n in head for n in needles), "private reply")
-    for raw in saves:
+    for raw in [*saves, log]:
         require(not any(n in raw for n in needles), "private save")
+    # Fixed codes and sentences. Every secret has digits.
+    require(re.fullmatch(rb"(PocketRealm stopped\. [A-Za-z_ ]+\n)+", log), "only reasons on the error output")
     return len(needles)
 
 
@@ -460,18 +466,21 @@ def run(binary, assets):
         return found
 
     party.snapshot = snapshot
-    registration(app)
-    guessing(app)
-    sessions(app)
-    change(app)
-    recovery(app)
-    damaged = storage(app)
-    settings(app)
-    counts = dict(replies=len(replies), saves=len(files))
-    # How many tries a crash at both moments takes is up to chance, so it is not counted.
-    crashes(app)
-    return dict(players=len(NAMES), damagedFiles=damaged, crashes=["before", "after"], **counts,
-                secretsSearched=silent(files) > 60)
+    with TemporaryFile() as party.ERRORS:
+        registration(app)
+        guessing(app)
+        sessions(app)
+        change(app)
+        recovery(app)
+        damaged = storage(app)
+        settings(app)
+        counts = dict(replies=len(replies), saves=len(files))
+        # How many tries both moments take is up to chance, so their replies are not counted.
+        moments = crashes(app)
+        party.ERRORS.seek(0)
+        searched = silent(files, party.ERRORS.read())
+    return dict(players=len(NAMES), damagedFiles=damaged, crashMoments=moments, **counts,
+                secretsSearched=searched > 60)
 
 
 if __name__ == "__main__":

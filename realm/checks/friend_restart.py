@@ -153,12 +153,16 @@ def guard(save, change=None, expected=None):
     require(before == after, "unrelated or refused write")
 
 
+# A driver that reads the error output puts an open file here.
+ERRORS = subprocess.DEVNULL
+
+
 @contextmanager
 def process(app, save, args):
     binary, assets = app
     proc = subprocess.Popen(
         [binary, save.parent, assets, "0", str(NOW), *args], cwd=save.parent, env={},
-        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=ERRORS,
     )
     try:
         yield proc
