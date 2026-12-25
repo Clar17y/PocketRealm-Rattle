@@ -361,6 +361,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             after.room.as_ref().and_then(|r| r.last.as_ref()).ok_or("INVALID_STATE")?;
             0
         }
+        Receipt::Site(_) => 0,
         Receipt::WorldRoom => {
             after.ruins.as_ref().ok_or("INVALID_STATE")?;
             0
@@ -397,7 +398,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
         | Receipt::Workshop(Action::Craft(..), _) | Receipt::Produced(..)) {
         mask |= bit(SKILL) | character(before, after);
     }
-    if matches!(receipt, Receipt::Encounter | Receipt::WorldHunt | Receipt::Room | Receipt::WorldRoom
+    if matches!(receipt, Receipt::Encounter | Receipt::WorldHunt | Receipt::Room | Receipt::WorldRoom | Receipt::Site(true)
         | Receipt::Explored | Receipt::WorldJourney | Receipt::WorldTravel)
         && before.hero.recovery == 0 && after.hero.recovery != 0 {
         add(&mut next, DEATHS, 1)?;
