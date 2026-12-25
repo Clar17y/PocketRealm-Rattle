@@ -239,4 +239,33 @@ mod tests {
         }
         assert!(other != 0 && refused != 0);
     }
+
+    #[test]
+    fn the_arena_joins_a_running_board() {
+        let (mut fights, mut refused) = (0, 0);
+        for i in 0..40 {
+            let g = crate::pvp_log::tests::fighter(&format!("Briar{}", i), NOW);
+            let (opened, _) = g.change(g.version, Action::QuestOpen, NOW).unwrap();
+            let scouted = opened.change(opened.version, Action::Arena(1, crate::pvp_log::Effect::Scout), NOW).unwrap().0;
+            let replaced = |g: &Game| g.change(g.version, Action::QuestReroll(1), NOW + 1).unwrap().0;
+            let (without, with) = (replaced(&opened), replaced(&scouted));
+            fights += matches!(with.quests.unwrap().rows[0].kind, 7 | 8) as u32;
+            let loads = |g: &Game, b: Board| {
+                let mut g = g.clone();
+                g.quests = Some(b);
+                Game::decode(&g.encode(), NOW + 1).is_ok()
+            };
+            // The casino may have opened before the board, before the Arena or after it.
+            for (first, later) in [(false, false), (false, true), (true, true)] {
+                let access = quest_events::access(&opened);
+                let mut b = quests::open(seed(&g), NOW, Access { casino:first, ..access }).unwrap();
+                let grown = Access { casino:later, pvp:true, ..access };
+                quests::refresh(&mut b, NOW + 1, grown).unwrap();
+                quests::reroll(&mut b, NOW + 1, grown, 1).unwrap();
+                assert!(loads(&with, b));
+                if !loads(&without, b) { refused += 1; }
+            }
+        }
+        assert!(fights != 0 && refused != 0);
+    }
 }
