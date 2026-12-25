@@ -27,7 +27,7 @@ To see whether the written rules are strict enough, we changed 35 single places 
 | [Settings](account_replay.json) | 6,168 values through the original's settings route and its database defaults |
 | [Quick rest](account_replay.json) | 61,591 calls of the original's button |
 | [Hash functions](../../digest/results/digest_replay.json) | 2,327 rows against OpenSSL, 6 published vectors and one password with a million rounds |
-| [Private game over HTTP](account_restart.json) | Registration, guessing, sessions, a changed password, recovery, damaged files, crashes while writing and settings |
+| [Private game over HTTP](account_restart.json) | Registration, guessing, sessions, a changed password, recovery, a closed terminal, damaged files, crashes while writing, settings and casino payments after everyone signed out |
 | [Older character path](arrival_compare.json) | 2 games and 4 restarts with the new pages |
 
 The [comparison](../../checks/account_replay.mjs) runs the [pinned services](../../checks/account-reference.mjs) on data held in memory. No database, Redis or bcrypt ran. The limiter package of the original is not available here, so the plain window that its options describe is our model. A small stand-in replaces zod. The original's own version of zod gives the same rows.
