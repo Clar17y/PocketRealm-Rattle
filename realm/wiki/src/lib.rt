@@ -6,7 +6,9 @@
 use std::fmt::Write;
 
 mod combat;
+mod goods;
 mod growth;
+mod missing;
 mod paper;
 
 /// Address part, name and what the section is about.
@@ -22,7 +24,7 @@ const SECTIONS: [(&str, &str, &str); 8] = [
 ];
 
 /// Section, address part, name in lists, summary, related pages.
-const PAGES: [(usize, &str, &str, &str, &str); 15] = [
+const PAGES: [(usize, &str, &str, &str, &str); 23] = [
     (0, "damage", "Damage Calculation", "Every attack goes through the same steps. Your total attack sets a damage range, the action scales the roll, and the defence of the target lowers the result.",
      "combat/hit-chance combat/critical-hits combat/actions combat/defensive-mechanics combat/buffs-debuffs combat/mob-prefixes"),
     (0, "hit-chance", "Hit Chance", "A curve compares the hit score of the attacker with the avoid score of the target. Each kind of fight has its own curve.",
@@ -35,7 +37,7 @@ const PAGES: [(usize, &str, &str, &str, &str); 15] = [
      "combat/actions combat/damage combat/defensive-mechanics combat/critical-hits combat/mob-prefixes"),
     (0, "defensive-mechanics", "Defensive Mechanics", "Defend always helps a little. Counter and Ward stop an attack completely, if you guess its kind.",
      "combat/actions combat/damage combat/hit-chance combat/buffs-debuffs combat/critical-hits"),
-    (0, "mob-prefixes", "Mob Prefixes", "Many opponents carry a prefix. It changes their values, their experience and their drops.",
+    (0, "mob-prefixes", "Mob Prefixes", "Many opponents carry a prefix. It changes their values and the experience they give.",
      "combat/damage combat/hit-chance combat/actions combat/defensive-mechanics combat/buffs-debuffs"),
     (3, "xp-leveling", "XP & Leveling", "Skills and your character rise with experience. Every level needs more than the last one.",
      "progression/efficiency progression/skill-points combat/damage"),
@@ -53,6 +55,22 @@ const PAGES: [(usize, &str, &str, &str, &str); 15] = [
      "resources/health resources/stamina combat/actions"),
     (4, "flee", "Flee Mechanics", "What happens after a lost fight: a clean escape, a wounded escape or a knockout.",
      "resources/health combat/damage exploration/mob-tiers"),
+    (5, "rarity", "Rarity System", "Equipment comes in five rarities. Each step brings one more bonus value.",
+     "items/drops items/forge crafting/crits"),
+    (5, "drops", "Drop Tables", "What opponents, hidden caches, chests and world bosses leave behind.",
+     "items/rarity exploration/mob-tiers items/forge"),
+    (5, "forge", "Forge & Upgrades", "The forge raises the rarity of an item or rolls its bonus values again.",
+     "items/rarity crafting/crits items/durability"),
+    (5, "durability", "Durability & Selling", "Equipment wears in fights. Repairs cost turns and a little of its life.",
+     "items/rarity items/inventory items/forge"),
+    (5, "inventory", "Inventory", "Your backpack, your belt and Champion decide how much you can carry.",
+     "items/rarity items/durability crafting/salvage"),
+    (6, "crits", "Crafting Crits", "Equipment that you craft can turn out better than its recipe says.",
+     "items/rarity crafting/gathering crafting/salvage"),
+    (6, "gathering", "Gathering & Gems", "Nodes give materials and sometimes a gem. A higher skill brings more of both.",
+     "crafting/crits crafting/salvage items/rarity"),
+    (6, "salvage", "Salvage", "Equipment that nobody needs can become material again.",
+     "crafting/crits crafting/gathering items/inventory"),
 ];
 
 fn article(index: usize) -> String {
@@ -72,6 +90,14 @@ fn article(index: usize) -> String {
         12 => growth::stamina_page(),
         13 => growth::mana_page(),
         14 => growth::flee_page(),
+        15 => goods::rarity_page(),
+        16 => goods::drops_page(),
+        17 => goods::forge_page(),
+        18 => goods::durability_page(),
+        19 => goods::inventory_page(),
+        20 => goods::crafts_page(),
+        21 => goods::gathering_page(),
+        22 => goods::salvage_page(),
         _ => String::new(),
     }
 }

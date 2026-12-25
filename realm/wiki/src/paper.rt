@@ -38,7 +38,7 @@ pub fn decimal(value: F) -> String {
 
 /// A share shown with at most the given number of decimals.
 pub fn percent(share: F, places: u32) -> String {
-    let unit = if places == 0 { 1 } else if places == 1 { 10 } else { 100 };
+    let unit = match places { 0 => 1, 1 => 10, 2 => 100, _ => 1000 };
     let value: F = (share * fp(100) * fp(unit)).round() / fp(unit);
     format!("{}%", decimal(value))
 }

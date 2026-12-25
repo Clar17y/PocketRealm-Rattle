@@ -88,7 +88,8 @@ A talent costs points. It can need other talents of its tree and a level of the 
 Going back costs {} turns. It returns all points of all four trees.
 = What a talent gives
 An action can be used in your [combat templates](combat/actions). You can save {} templates, or {} as a Champion.
-! Talents without an action have no effect yet. The original game describes bonuses for them but never applies them. They still count as requirements for later talents.
+! Talents without an action have no effect. The original game describes bonuses for them but never applies them. They still count as requirements for later talents.
+The descriptions below are the original's. What an action really does is on [Actions & Abilities](combat/actions).
 = Melee
 {}
 = Ranged
@@ -168,7 +169,7 @@ A [lost fight](resources/flee) does not always end that way.",
 }
 
 pub fn stamina_page() -> String {
-    fill("Stamina pays for physical [actions](combat/actions).
+    fill("What each action costs is on [Actions & Abilities](combat/actions).
 = Rules
 > average = (Melee level + Ranged level + 1) ÷ 3, rounded down
 > maximum stamina = {}
@@ -184,7 +185,7 @@ No equipment adds stamina.",
 }
 
 pub fn mana_page() -> String {
-    fill("Mana pays for magic [actions](combat/actions).
+    fill("What each action costs is on [Actions & Abilities](combat/actions).
 = Rules
 > maximum mana = {}
 > each round of a fight = {}
@@ -212,7 +213,8 @@ pub fn flee_page() -> String {
         rows.push_str(&format!("\n| {} | {} | {} | {}", name, hp, percent(fp(d.lost) / fp(1000), 0), after));
     }
     let mut table = String::new();
-    for ahead in [20u32, 10, 5, 0] { table.push_str(&format!("\n| {} above | {}", ahead, percent(chance(ahead, 0), 0))); }
+    for ahead in [20u32, 10, 5] { table.push_str(&format!("\n| {} above | {}", ahead, percent(chance(ahead, 0), 0))); }
+    table.push_str(&format!("\n| The same | {}", percent(chance(0, 0), 0)));
     for behind in [5u32, 10, 20] { table.push_str(&format!("\n| {} below | {}", behind, percent(chance(0, behind), 0))); }
     fill("You cannot run from a fight on purpose. When you lose one, the game rolls whether you still get away.
 = Chance

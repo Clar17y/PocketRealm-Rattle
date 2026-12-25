@@ -56,7 +56,13 @@ Most bonuses add {} to {} of the item's own value, and at least {}. Two kinds ha
 - [Crafting](crafting/crits) can make an item up to {}.
 - The [forge](items/forge) raises an item one step at a time, up to {}.
 - A [hidden cache](items/drops) can hold an item of any rarity. It comes without bonus values. A reroll in the forge adds them.
-- Chests hold only common equipment.",
+= Which Luck counts
+Points in the attribute Luck and Luck on equipment do not help in the same places:
+| For | Attribute | Equipment
+| Rarity from a [hidden cache](items/drops) | yes | no
+| [Critical crafts](crafting/crits) | no | yes
+| [Gems while gathering](crafting/gathering) | no | yes
+| [Forge upgrades](items/forge) | yes | yes",
         &[ranks, slots, percent(share.0 / fp(100), 0), percent(share.1 / fp(100), 0), decimal(least),
           percent(chance.0, 0), percent(chance.1, 0), percent(damage.0, 0), percent(damage.1, 0),
           RANKS[3].to_string(), RANKS[4].to_string()])
@@ -89,21 +95,18 @@ pub fn drops_page() -> String {
         odds.push_str(&format!("\n| {}", luck));
         for n in cache_odds(luck) { odds.push_str(&format!(" | {}", percent(fp(n) / fp(10_000), 1))); }
     }
-    let trophies = encounters::trophies(true, true, 0);
-    let most = encounters::trophies(true, true, 2);
+    let trophies = |draw: u32| whole(encounters::trophies(true, true, draw.min(2)) as u64);
     fill("= Opponents
 Every kind of opponent has its own list of materials, potions and gems. After a victory each entry of the list is rolled for itself, so you can find several things or nothing. The list of a {}:
 | Item | Chance | Amount{}
 Opponents never drop equipment. Neither your Luck nor a [prefix](combat/mob-prefixes) nor the level of the opponent changes these chances.
 = Hidden caches
-A cache that you find while exploring holds gems and sometimes a piece of equipment. The rarity of this piece depends on the Luck of your attributes. Luck on your equipment does not count here.
+A cache that you find while exploring holds gems and sometimes a piece of equipment. The rarity of this piece depends on your attribute Luck. Luck on equipment does not count here.
 | Luck | Common | Uncommon | Rare | Epic | Legendary{}
 = Other finds
 - The chest of an [encounter site](exploration/encounter-sites) holds materials, potions, sometimes a recipe and rarely a common piece of equipment.
-- A [world boss](bosses/encounters) leaves {} to {} trophies for everybody who took part.
-= The rule that never applies
-The original game also has a table that makes equipment from stronger monsters rarer. No monster has equipment on its list, there or here, so this table never decides anything.",
-        &[name.to_string(), sample, odds, whole(trophies as u64), whole(most as u64)])
+- A [world boss](bosses/encounters) leaves {} to {} trophies for everybody who took part.",
+        &[name.to_string(), sample, odds, trophies(0), trophies(2)])
 }
 
 fn upgrade(rank: u32, luck: u32) -> (u32, F) {
@@ -188,7 +191,7 @@ pub fn durability_page() -> String {
     let sound = (1..101u32).find(|&p| upkeep::price(kind, 5, full * p, full) == upkeep::price(kind, 5, full * 100, full)).unwrap_or(0);
     fill("= Wear
 Your weapon wears with every hit you land, everything else with every hit you take. One hit costs {} points of durability. Against opponents with a [prefix](combat/mob-prefixes) and against [elites](exploration/mob-roles) outside encounter sites it is {} times as much. Boss fights cost nothing.
-A warning appears when a piece falls to {}% of its maximum. At 0 it is broken and gives you nothing until it is repaired. During a fight its values stay as they were at the start.
+A warning appears when a piece falls to {}% of its maximum. At 0 it is broken and gives you nothing until it is repaired. During a fight, or one room of an encounter site, its values stay as they were at the start.
 = Repair
 A repair restores a piece completely, but its maximum shrinks a little every time. When the maximum reaches 0, the piece is gone.
 | Tier | Turns | Turns when broken{}
@@ -198,7 +201,7 @@ In the lists of possible losses 1 is twice as likely as every other number.
 > price = base price × factor of the rarity
 Below {}% of its maximum a piece loses value:
 > price = price × durability ÷ maximum, rounded down, at least {} gold
-Pieces that you wear or that lie in your stash cannot be sold.",
+You sell in a town. Pieces that you wear, that lie in your stash or that are soulbound cannot be sold.",
         &[decimal(hit), decimal(more), whole(warning as u64), repairs, ranks, whole(sound as u64),
           whole(upkeep::price(kind, 1, 0, full) as u64)])
 }
@@ -230,8 +233,8 @@ Finds that do not fit wait for {} minutes. Make room and pick them up in this ti
 fn craft_odds(above: u32, luck: u32, champion: bool) -> craft::Crit {
     let z = fp(0);
     let t = (z, z, z, z, z, z, z, z);
-    let factor = if champion { 0x3ff1_9999_9999_999a } else { 0x3ff0_0000_0000_0000 };
-    craft::crit(1, 1, (1, 0, 0, 0, 0, 0, 0, 0, 0, 0), above.min(100), 0, luck.min(1000), 1, factor, 0, 0, 0, t, t)
+    craft::crit(1, 1, (1, 0, 0, 0, 0, 0, 0, 0, 0, 0), above.min(100), 0, luck.min(1000), 1, smith::factor(champion),
+        0, 0, 0, t, t)
 }
 
 /// "base + levels × a + Luck × b, at most c" for one of the three chances.
@@ -288,7 +291,7 @@ fn craft_scaled() -> u32 {
 
 /// Ten actions at a fresh node of level one, without luck.
 fn harvested(above: u32, champion: bool) -> Option<harvest::Yield> {
-    harvest::gather_with_luck(0, 1, harvest::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1 + above.min(99), champion, 1, 0).ok()
+    harvest::gather_with_luck(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1 + above.min(99), champion, 1, 0).ok()
 }
 
 pub fn gathering_page() -> String {
@@ -307,13 +310,13 @@ pub fn gathering_page() -> String {
         let Some(row) = roster::resource(id) else { continue };
         if row.level <= seen { continue; }
         seen = row.level;
-        let node = harvest::Node { remaining: row.max_capacity, decayed: 0 };
+        let node = field::Node { remaining: row.max_capacity, decayed: 0 };
         let Ok(y) = harvest::gather_with_luck(id, row.zone, node, NOW, NOW, 30, row.level, false, 1, 0) else { continue };
         experience.push_str(&format!("\n| {} | {}", row.level, y.raw_xp));
     }
     fill("= One action
 A gathering action costs {} turns. You choose how many to do in a row. The node must not be above your level in the skill.
-> amount = actions × base of the node × (1 + levels above × {}), rounded down
+> amount = actions × (1 + levels above × {}), rounded down
 > chance of a gem for each action = {} + levels above × {} + Luck × {}, at most {}
 Levels above are your skill level minus the level of the node. Luck is the Luck of your equipment. The Luck of your attributes does not count here.
 | Levels above | Amount for each action | Chance of a gem{}
@@ -322,7 +325,7 @@ A node gives experience for each action, more on higher levels. [Efficiency](pro
 | Level of the node | Experience{}
 = Champion
 A Champion gathers {} times the amount and has {} times the chance of a gem, with the same limit.",
-        &[whole(cost as u64), percent(fp(unit(10).saturating_sub(unit(0))) / fp(unit(0).max(1)) / fp(10), 0),
+        &[whole(cost as u64), decimal(fp(unit(10).saturating_sub(unit(0))) / fp(unit(0).max(1)) / fp(10)),
           percent(gem(0, 0), 1), percent((gem(10, 0) - gem(0, 0)) / fp(10), 1), percent((gem(0, 10) - gem(0, 0)) / fp(10), 1),
           percent(gem(100, 1000), 0), rows, experience,
           decimal(fp(harvested(0, true).map_or(0, |y| y.quantity)) / fp(unit(0).max(1))),

@@ -400,9 +400,9 @@ pub fn prefix_page() -> String {
         let (name, text) = PREFIXES[k as usize];
         let s = prefixes::apply(k, 100, 100, 100, 100, 100, 100, 100, 100, 0);
         let share = |n: u32| times(n);
-        rows.push_str(&format!("\n| {} | {} | {} | {} | {} | {} | {} | {} | {} | {}", name,
+        rows.push_str(&format!("\n| {} | {} | {} | {} | {} | {} | {} | {} | {}", name,
             percent(fp(chances[k as usize]) / fp(10_000), 1), share(s.hp), share(s.accuracy), share(s.defence),
-            share(s.magic_defence), share(s.evasion), share(s.low), share(s.xp), format!("{}×", decimal(s.drop_rate))));
+            share(s.magic_defence), share(s.evasion), share(s.low), share(s.xp)));
         if !text.is_empty() { about.push_str(&format!("{}- {}: {}", if about.is_empty() { "" } else { "\n" }, name, text)); }
         let c = prefixes::schedule(k);
         if c.first > 0 {
@@ -412,8 +412,8 @@ pub fn prefix_page() -> String {
     }
     fill("= Chances and changes
 Each opponent of a hunt or an ambush and each one in a site draws its prefix at random. The table shows the chance and what the prefix does to the base values. Results are rounded down.
-| Prefix | Chance | HP | Accuracy | Defence | Magic Defence | Evasion | Damage | XP | Drop chance{}
-World bosses never have a prefix.
+| Prefix | Chance | HP | Accuracy | Defence | Magic Defence | Evasion | Damage | XP{}
+A prefix changes nothing about what an opponent [drops](items/drops). World bosses never have one.
 = What they are like
 {}
 = Spells
