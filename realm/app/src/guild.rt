@@ -2,7 +2,7 @@
 //! file plus every later act in the members' campaigns, in serial order. Only
 //! a decision about guild property writes the file, or a campaign without room
 //! for one more act.
-use crate::circle::{Circle, member_key};
+use crate::circle::Circle;
 use crate::guild_log::{Present, Tie};
 use crate::state::{BAD_SAVE, Game, Outcome};
 use crate::{characters, guild_store};
@@ -26,6 +26,7 @@ pub struct Around<'a> {
     pub group: &'a Circle,
     pub mail: Option<&'a [u8]>,
     pub encounters: Option<&'a [u8]>,
+    pub events: Option<&'a [u8]>,
     pub members: &'a [Vec<u8>],
 }
 
@@ -101,11 +102,9 @@ impl Guilds {
     }
 
     pub fn commit(&mut self, around: &Around, d: Decided) -> Outcome<()> {
-        let keys: Vec<String> = (1..=around.members.len() as u32).map(member_key).collect();
-        let members: Vec<(&str, &[u8])> = keys.iter().zip(around.members)
-            .map(|(key, bytes)| (key.as_str(), bytes.as_slice())).collect();
-        characters::published(around.store.commit_shared(Shared::Guilds, self.raw(), &d.bytes,
-            &around.group.encode(false), &[(Shared::Mail, around.mail), (Shared::Encounters, around.encounters)], &members))?;
+        characters::published(around.store.commit_party(Shared::Guilds, self.raw(), &d.bytes, &around.group.encode(false),
+            &[(Shared::Mail, around.mail), (Shared::Encounters, around.encounters), (Shared::Events, around.events)],
+            around.members))?;
         self.present = d.present;
         self.stored = d.stored;
         self.raw = Some(d.bytes);
@@ -123,6 +122,7 @@ impl Guilds {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::circle::member_key;
     use crate::guild_log::{FULL, enter};
     use crate::state::{Action, Receipt};
     use guildhall::{Act, Built, UPGRADE};
@@ -181,7 +181,7 @@ pub mod tests {
         }
 
         fn around(&self) -> Around<'_> {
-            Around { store:&self.store, group:&self.group, mail:None, encounters:None, members:&self.members }
+            Around { store:&self.store, group:&self.group, mail:None, encounters:None, events:None, members:&self.members }
         }
 
         /// An action of one member, written as the party writes it.
@@ -209,7 +209,7 @@ pub mod tests {
         }
 
         fn write(&mut self, d: Decided) {
-            let around = Around { store:&self.store, group:&self.group, mail:None, encounters:None, members:&self.members };
+            let around = Around { store:&self.store, group:&self.group, mail:None, encounters:None, events:None, members:&self.members };
             self.guilds.commit(&around, d).unwrap();
         }
 

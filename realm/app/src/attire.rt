@@ -3,7 +3,9 @@
 use crate::state::{Game, Outcome, BAD_SAVE};
 use crate::guild_log::Boon;
 use crate::{forge_store, gear, rack};
+use crate::event_log::{self, Marks};
 use core::num::MaybeNan;
+use core::num::casts::FloatCast;
 
 pub type Worn = [u32;12];
 pub const EMPTY: Worn = [0;12];
@@ -11,7 +13,7 @@ pub const EMPTY: Worn = [0;12];
 fn bonuses(g: &Game) -> Outcome<outfit::Stats> {
     let mask = gear::mask(g);
     let worn = rack::worn(g);
-    let stats = if g.deliveries.any() { outfit::awarded(mask, &worn) }
+    let stats = if g.deliveries.any() || g.trades.any() { outfit::awarded(mask, &worn) }
         else { outfit::equipped(mask, &worn) };
     stats.map_err(|_| BAD_SAVE)
 }
@@ -19,7 +21,9 @@ fn bonuses(g: &Game) -> Outcome<outfit::Stats> {
 pub fn update(g: &mut Game) -> Outcome<()> {
     // The wider HP allowance survives loss of the last roll or gift.
     g.hero.expanded_gear = g.rack.next > 1 || g.forge.changed != 0;
-    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any();
+    g.hero.crafted_gear = g.rack.first_craft != 0 || g.forge.changed != 0 || g.deliveries.any()
+        || g.trades.any();
+    g.hero.traded_gear = g.trades.any();
     g.hero.health_bonus = if g.hero.expanded_gear {
         bonuses(g)?.health
     } else { kit::stats(gear::mask(g)).health };
@@ -69,10 +73,14 @@ pub fn validate(
     let mut made = 0;
     for (i, &code) in worn.iter().enumerate() {
         if code == 0 { continue; }
+        let (code, stone) = vex::split(code);
         let kind = smith::kind(code);
-        outfit::eligible(kind, i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
-        if rack::gift(code) {
-            if !g.deliveries.active(code, at) { return Err(BAD_SAVE); }
+        if stone && !g.trades.sold_stone(kind) { return Err(BAD_SAVE); }
+        outfit::eligible(vex::worn_as(kind), i as u32 + 1, levels, true, 1).map_err(|_| BAD_SAVE)?;
+        // chosen has refused a forged award. A forged shield needs a Forge
+        // change like any other piece, which profile::validate counts.
+        if rack::delivered(kind) {
+            if !g.deliveries.active(kind, at) { return Err(BAD_SAVE); }
             continue;
         }
         let source = if forge::forged(code) {
@@ -107,12 +115,28 @@ pub fn luck(g: &Game) -> Outcome<u32> {
     Ok(bonuses(g)?.luck)
 }
 
-// A guild's part of the damage counts inside each strike. Only the fight with
-// a template knows that step. Without slots it is the plain fight.
+type F = MaybeNan<f64>;
+
+// The same fight with a creature that world events change or have left
+// stronger than usual.
+fn changed(
+    stats: &attributes::Stats, m: roster::Mob, prefix: u32, elite: u32, hp: u32, stamina: F, mana: F,
+    level: u32, enemy: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form,
+) -> Outcome<(wilds::Fight, F, F)> {
+    let p = styles::rewarded(stats, hp, level, mask, worn, form, false)?;
+    frontier::changed(p, m, prefix, elite, stamina, mana, styles::levels(level,form), enemy, seed)
+}
+
 pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
+    // A guild's part of the damage counts inside each strike. Only the fight
+    // with a template knows that step. Without slots it is the plain fight.
     if b.boon.fights() {
-        return Ok(tactics::hunt(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
-            b.mob, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might())?.fight);
+        return Ok(tactics::hunt_changed(&b.stats, b.hp, b.stamina, b.mana, b.level, b.mask, &b.worn, b.form,
+            b.marks.creature(b.mob)?, b.prefix, b.enemy, b.seed, &[], &talents::EMPTY, &[0;14], b.boon.might())?.fight);
+    }
+    if b.marks.any() || !event_log::ordinary(b.mob, b.enemy) {
+        return Ok(changed(&b.stats, b.marks.creature(b.mob)?, b.prefix, 0, b.hp, FloatCast::cast(b.stamina),
+            FloatCast::cast(b.mana), b.level, b.enemy, b.seed, b.mask, &b.worn, b.form)?.0);
     }
     if legacy(&b.worn, b.form) && attributes::valid(&b.stats) {
         return frontier::profiled(&b.stats, b.mob, b.prefix, b.hp, b.stamina, b.mana,
@@ -128,16 +152,17 @@ pub fn fight(b: &crate::hunt::Log) -> Outcome<wilds::Fight> {
     frontier::styled(p, b.mob, b.prefix, b.stamina, b.mana, styles::levels(b.level,b.form), b.enemy, b.seed)
 }
 
-type F = MaybeNan<f64>;
-
 pub fn ambush(
-    stats: &attributes::Stats, mob: u32, prefix: u32, elite: u32, hp: u32,
+    stats: &attributes::Stats, marks: Marks, mob: u32, prefix: u32, elite: u32, hp: u32,
     stamina: F, mana: F, level: u32, seed: u32, mask: u32, worn: &Worn, form: styles::Form, boon: &Boon,
 ) -> Outcome<(wilds::Fight, F, F)> {
     if boon.fights() {
-        let (b, stamina, mana) = tactics::ambush(stats, hp, stamina, mana, level, mask, worn, form,
-            mob, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might())?;
+        let (b, stamina, mana) = tactics::ambush_changed(stats, hp, stamina, mana, level, mask, worn, form,
+            marks.creature(mob)?, prefix, elite, seed, &[], &talents::EMPTY, &[0;14], boon.might())?;
         return Ok((b.fight, stamina, mana));
+    }
+    if marks.any() {
+        return changed(stats, marks.creature(mob)?, prefix, elite, hp, stamina, mana, level, 0, seed, mask, worn, form);
     }
     if legacy(worn, form) && attributes::valid(stats) {
         return frontier::profiled_ambush(stats, mob, prefix, elite, hp, stamina, mana, level, seed, mask);
@@ -154,11 +179,12 @@ pub fn ambush(
 
 pub fn battle(
     stats: &attributes::Stats, hp: u32, stamina: u32, mana: u32,
-    level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form, boon: &Boon,
+    level: u32, seed: u32, party: &[dens::Slot], mask: u32, worn: &Worn, form: styles::Form, marks: Marks,
+    boon: &Boon,
 ) -> Outcome<chamber::Battle> {
-    if boon.fights() {
+    if marks.any() || boon.fights() {
         let p = boon.arm(styles::rewarded(stats, hp, level, mask, worn, form, true)?);
-        return arena::rewarded(p, stamina, mana, styles::levels(level,form), seed, party);
+        return arena::rewarded_under(marks.all(), p, stamina, mana, styles::levels(level,form), seed, party);
     }
     if legacy(worn, form) && attributes::valid(stats) {
         return arena::profiled(stats, hp, stamina, mana, level, seed, party, mask);
@@ -367,16 +393,68 @@ mod tests {
                 let p = styles::rewarded(&b.stats, hp, 30, mask, &b.worn, b.form, false).unwrap();
                 assert_eq!((p.skill, p.attack, p.defence), (0, attack, defence + (mask == 8) as u32));
                 let direct = b.fight().unwrap();
-                let (surprise, _, _) = ambush(&b.stats, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
+                let (surprise, _, _) = ambush(&b.stats, event_log::CALM, 1, 0, 0, hp, F::new(100.0), F::new(50.0),
                     30, 0, mask, &b.worn, b.form, &Boon::NONE).unwrap();
                 assert_eq!(direct, surprise);
-                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, &Boon::NONE).unwrap();
+                let room = battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, event_log::CALM,
+                    &Boon::NONE).unwrap();
                 assert_eq!(room, arena::rewarded(p, 100, 50, styles::levels(30, b.form), 0, &party).unwrap());
                 let active = record.replay(&b).unwrap();
                 let (trip, _, _) = tactics::ambush(&b.stats, hp, F::new(100.0), F::new(50.0), 30,
                     mask, &b.worn, b.form, 1, 0, 0, 0, &record.slots, &record.book, &record.stock, tactics::alone()).unwrap();
                 assert_eq!(active, trip);
+                // An event about something else leaves it all as it was.
+                let quiet = Marks::new(&[(3, 0)]).unwrap();
+                let mut same = b.clone();
+                same.marks = quiet;
+                assert_eq!((same.fight().unwrap(), record.replay(&same).unwrap()), (direct, active));
+                assert_eq!(battle(&b.stats, hp, 100, 50, 30, 0, &party, mask, &b.worn, b.form, quiet, &Boon::NONE).unwrap(), room);
             }
         }
+    }
+
+    #[test]
+    fn old_gear_meets_a_changed_enemy_by_the_same_rules() {
+        let quiet = Marks::new(&[(3, 0)]).unwrap();
+        let strong = Marks::new(&[(6, 0), (8, 0)]).unwrap();
+        let (mut idle, mut stronger) = (Boon::NONE, 0);
+        idle.bonus[crate::guild_log::DAMAGE as usize].members = 1;
+        let mut keen = idle;
+        keen.bonus[crate::guild_log::DAMAGE as usize].path = 15;
+        for form in [styles::PLAIN, styles::Form { ranged:20, magic:40, ..styles::PLAIN }] {
+            for (mob, mask, enemy, seed) in [(0, 0, 0, 1), (7, 15, 20, 2), (11, 7, 0, 3), (40, 0, 9, 4)] {
+                let mut b = hunt::Hunt::new(NOW).last;
+                b.form = form;
+                (b.mask, b.mob, b.enemy, b.seed) = (mask, mob, enemy, seed);
+                (b.level, b.hp, b.stamina, b.mana) = (30, 100, 90, 40);
+                let mut other = b.clone();
+                other.marks = quiet;
+                assert_eq!(other.fight().unwrap(), b.fight().unwrap());
+                // It can return after the events with more health than any without them.
+                (other.marks, other.enemy) = (event_log::CALM, frontier::TOUGHEST);
+                assert!(other.fight().unwrap().log[0].enemy > 448);
+                let meet = |marks, boon: &Boon| ambush(&b.stats, marks, mob, 0, 1, 100, F::new(90.5), F::new(40.0), 30, seed,
+                    mask, &EMPTY, form, boon).unwrap();
+                let usual = meet(event_log::CALM, &Boon::NONE);
+                assert!(meet(quiet, &Boon::NONE) == usual);
+                assert!(meet(strong, &Boon::NONE).0.maximum > usual.0.maximum);
+                let party = [dens::Slot { mob, prefix:0, role:1, room:1 }];
+                let room = |marks, boon: &Boon| battle(&b.stats, 100, 90, 40, 30, seed, &party, mask, &EMPTY, form, marks, boon).unwrap();
+                assert_eq!(room(quiet, &Boon::NONE), room(event_log::CALM, &Boon::NONE));
+                // A guild's fights run elsewhere. Without an extra they end the same, also under events.
+                for marks in [event_log::CALM, quiet, strong] {
+                    (other.marks, other.enemy, other.boon) = (marks, enemy, Boon::NONE);
+                    let alone = other.fight().unwrap();
+                    other.boon = idle;
+                    assert_eq!(other.fight().unwrap(), alone);
+                    assert!(meet(marks, &idle) == meet(marks, &Boon::NONE));
+                    assert_eq!(room(marks, &idle), room(marks, &Boon::NONE));
+                    other.boon = keen;
+                    stronger += (other.fight().unwrap() != alone && meet(marks, &keen) != meet(marks, &idle)
+                        && room(marks, &keen) != room(marks, &idle)) as u32;
+                }
+            }
+        }
+        assert!(stronger > 12, "{stronger}");
     }
 }

@@ -5,7 +5,7 @@ use Rattle.arena.crate.given as given
 from native.List use length
 
 abbrev pub prepare-size {𝓁} : given.prepare-size-type {𝓁}
-prepare-size party _ _ _ _ _ _ = length party.now
+prepare-size _ party _ _ _ _ _ _ = length party.now
 
 abbrev pub cascade-size {𝓁} : given.cascade-size-type {𝓁}
 cascade-size _ _ foes _ _ = length foes.now

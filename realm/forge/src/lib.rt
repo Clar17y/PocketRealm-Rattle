@@ -43,7 +43,7 @@ fn eligible(kind: u32) -> bool
     ensures catalogue { result ≡ specs.eligible kind }
     ensures byte { result ≡ true → (1 ≤ kind) × (kind ≤ 143) }
 {
-    (kind >= 1 && kind <= 136) || (kind >= 139 && kind <= 143)
+    kind >= 1 && kind <= 143
 }
 
 /// Only the sacrificial match. Rarity limits on the action belong to quote.

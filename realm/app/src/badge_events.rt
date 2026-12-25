@@ -22,6 +22,10 @@ const RECIPES: usize = 14;
 const BOSSES: usize = 17;
 /// Guild level, finished contracts, turns given and member count.
 const GUILD: [usize; 4] = [21, 20, 23, 22];
+const GOLD: usize = 24;
+const BETS: usize = 25;
+const WAGERED: usize = 26;
+const EXCHANGED: usize = 27;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
@@ -146,6 +150,10 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     for (key, best) in GUILD.into_iter().zip(g.guild.peaks) { v[key] = best; }
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[GOLD] = g.casino.peak as u64;
+    v[BETS] = g.casino.placed as u64;
+    v[WAGERED] = g.casino.wagered;
+    v[EXCHANGED] = g.casino.exchanged;
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -168,6 +176,16 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
 pub fn guild(before: &Game, after: &Game) -> u64 {
     let rows = before.guild.peaks.iter().zip(&after.guild.peaks);
     GUILD.into_iter().zip(rows).filter(|(_, (old, new))| old < new).fold(0, |mask, (key, _)| mask | bit(key))
+}
+
+/// The checks after an exchange, a bet or the payment of a round.
+pub fn casino_checks(event: u32, payout: u32) -> u64 {
+    (GOLD..=EXCHANGED).filter(|&key| casino::checks(event, payout, key as u32)).map(bit).sum()
+}
+
+/// Only the payment of a round can unlock a goal without a revision.
+pub fn by_payment(id: u32) -> bool {
+    badges::definition(id).is_some_and(|d| casino::checks(casino::PAYMENT, 1, d.metric))
 }
 
 fn add(c: &mut Counters, key: usize, amount: u32) -> Outcome<()> {
@@ -377,6 +395,8 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Exchanged(_) => casino_checks(casino::EXCHANGE, 0),
+        Receipt::Bet(_) => casino_checks(casino::BET, 0),
         _ => return Ok(0),
     };
     // Gathering and crafting test xpGrant.newLevel (always positive),

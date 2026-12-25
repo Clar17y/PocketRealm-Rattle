@@ -5,7 +5,7 @@ use super::{action, armed, crafted, equipped, fp, leech, profiled, rotation, sty
 use attributes::{starter, Stats};
 use dens::Slot;
 use outfit::Levels;
-use super::rewarded;
+use super::{opponent, opponent_under, rewarded, rewarded_under};
 
 fn slot(mob: u32, prefix: u32, role: u32) -> Slot {
     Slot { mob, prefix, role, room: 1 }
@@ -381,11 +381,11 @@ fn crafted_rooms_only_extend_the_prepared_cap() {
         styled(staff(), 10, 0, levels, 0, &party).unwrap());
     // Synthetic working stats above the old equipment envelope.
     let p = damage::player(3, 2, 100, 100, 100, 0, 0, 60, 0, 0, 0, 10,
-        748, 748, 90, 50, 30, 0, fp(0), fp(0));
+        757, 757, 90, 50, 30, 0, fp(0), fp(0));
     let b = crafted(p, 301, 350, levels, 0, &party).unwrap();
-    assert_eq!((b.rounds, b.hp, b.stamina, b.mana, b.seed), (1, 748, 301, 350, 3519870697));
-    for (hp, cap, stamina, mana) in [(748,749,301,350), (748,747,301,350),
-                                    (748,748,302,350), (748,748,301,351)] {
+    assert_eq!((b.rounds, b.hp, b.stamina, b.mana, b.seed), (1, 757, 301, 350, 3519870697));
+    for (hp, cap, stamina, mana) in [(757,758,301,350), (757,756,301,350),
+                                    (757,757,302,350), (757,757,301,351)] {
         let mut p = staff();
         p.hp = hp;
         p.cap = cap;
@@ -421,13 +421,44 @@ fn rewarded_room_checks_hp_and_skill_limits_before_combat() {
     let party = [slot(1,0,0)];
     let player = |hp, cap| damage::player(3, 2, 100, 100, 100, 0, 0, 0, 0, 0, 0, 0,
         hp, cap, 0, 0, 0, 0, fp(0), fp(0));
-    let b = rewarded(player(1028, 1028), 10, 0, levels, 0, &party).unwrap();
-    assert_eq!((b.hp, b.rounds, b.seed, b.stamina, b.mana), (1028, 1, 3519870697, 23, 20));
-    assert!(rewarded(player(1, 1029), 10, 0, levels, 0, &party).is_err());
-    assert!(rewarded(player(0, 1028), 10, 0, levels, 0, &party).is_err());
-    let mut over = player(1028, 1028);
-    over.cap = 1027;
+    let b = rewarded(player(1037, 1037), 10, 0, levels, 0, &party).unwrap();
+    assert_eq!((b.hp, b.rounds, b.seed, b.stamina, b.mana), (1037, 1, 3519870697, 23, 20));
+    assert!(rewarded(player(1, 1038), 10, 0, levels, 0, &party).is_err());
+    assert!(rewarded(player(0, 1037), 10, 0, levels, 0, &party).is_err());
+    let mut over = player(1037, 1037);
+    over.cap = 1036;
     assert!(rewarded(over, 10, 0, levels, 0, &party).is_err());
     assert!(rewarded(staff(), 10, 0, Levels { magic:101, ..levels }, 0, &party).is_err());
     assert!(rewarded(staff(), 302, 0, levels, 0, &party).is_err());
+}
+
+// 8 raises health by 30 percent, 27 the health of Spirits by 25, 6 damage by 25.
+#[test]
+fn events_come_between_the_prefix_and_the_role() {
+    let strength = |s: prefixes::Stats| (s.hp, s.low, s.high);
+    let marks = [(8, 0), (6, 0), (27, 6)];
+    let mut other = 0;
+    for id in 0..roster::MOB_COUNT {
+        let m = roster::mob(id).unwrap();
+        for prefix in 0..=10 {
+            for role in 0..3 {
+                let usual = strength(opponent(&m, prefix, role));
+                assert_eq!(strength(opponent_under(&[(10, 0), (3, 0)], &m, prefix, role)), usual);
+                let foe = strength(opponent_under(&marks, &m, prefix, role));
+                assert!(foe.0 > usual.0 && foe.2 >= usual.2);
+                other += (foe != strength(opponent(&worldevents::changed(m, &marks), prefix, role))) as u32;
+            }
+        }
+    }
+    assert!(other > 0);
+}
+
+#[test]
+fn a_changed_room_is_a_different_fight() {
+    let levels = Levels { character:100, melee:100, ranged:100, magic:100 };
+    let party = [slot(1,0,0), slot(1,8,1)];
+    let run = |marks: &[(u32, u32)]| rewarded_under(marks, staff(), 100, 100, levels, 3, &party).unwrap();
+    assert_eq!(run(&[]), rewarded(staff(), 100, 100, levels, 3, &party).unwrap());
+    assert_eq!(run(&[(0, 0)]), run(&[]));
+    assert!(run(&[(8, 0)]) != run(&[]));
 }

@@ -1,0 +1,100 @@
+-- SHA-256 (FIPS 180-4), HMAC (RFC 2104) and one 32-byte block of PBKDF2
+-- (RFC 8018). The rounds and the message schedule are the definitions that
+-- the pinned logic gives to the processor's SHA-256 instructions.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from RattleDenotation.Sha256 use add32, rounds, schedule
+from native.Bool use ltb
+from native.List use drop, length, replicate, take
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub sums : List ℕ → List ℕ → List ℕ
+sums (a ∷ left) (b ∷ right) = add32 a b ∷ sums left right
+sums _ _ = []
+
+-- Section 4.2.2.
+abbrev pub constants : List ℕ
+constants = [ 0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+    0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7,
+    0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc,
+    0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351,
+    0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e,
+    0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585,
+    0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f,
+    0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+    0xc67178f2 ]
+
+-- Section 5.3.3.
+abbrev pub initial : List ℕ
+initial = [ 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+    0x5be0cd19 ]
+
+abbrev pub slid : List ℕ → List ℕ
+slid words = drop 4 words ++ schedule words
+
+-- Section 6.2.2, four rounds at a time with a window of sixteen words.
+abbrev pub steps : (table state words : List ℕ) → List ℕ
+steps (a ∷ b ∷ c ∷ d ∷ table) state words =
+    steps table (rounds state (sums [ a, b, c, d ] words)) (slid words)
+steps _ state _ = state
+
+abbrev pub compress : (state words : List ℕ) → List ℕ
+compress state words = sums state (steps constants state words)
+
+abbrev pub to_words : List ℕ → List ℕ
+to_words (a ∷ b ∷ c ∷ d ∷ rest) = of_big_endian [ a, b, c, d ] ∷ to_words rest
+to_words _ = []
+
+abbrev pub to_bytes : List ℕ → List ℕ
+to_bytes [] = []
+to_bytes (word ∷ rest) = big_endian 4 word ++ to_bytes rest
+
+-- Section 5.1.1. A one bit, zeros up to 56 bytes in the last block, then the length in bits.
+abbrev pub padding : ℕ → List ℕ
+padding size = 128 ∷ replicate ((119 - size % 64) % 64) 0 ++ big_endian 8 (8 * size)
+
+abbrev pub absorb : ℕ → (state message : List ℕ) → List ℕ
+absorb zero state _ = state
+absorb (suc blocks) state message =
+    absorb blocks (compress state (to_words (take 64 message))) (drop 64 message)
+
+-- The rest of a message whose first `before` bytes, whole blocks, led to `state`.
+abbrev pub resumed : (state : List ℕ) → (before : ℕ) → (message : List ℕ) → List ℕ
+resumed state before message =
+    let whole = message ++ padding (before + length message) in
+    absorb (length whole / 64) state whole
+
+abbrev pub sha256 : List ℕ → List ℕ
+sha256 message = to_bytes (resumed initial 0 message)
+
+abbrev pub masked : ℕ → List ℕ → List ℕ
+masked _ [] = []
+masked mask (byte ∷ rest) = bit_xor byte mask ∷ masked mask rest
+
+-- RFC 2104. A longer key is hashed first.
+abbrev pub block_key : List ℕ → List ℕ
+block_key key =
+    let short = cond (ltb 64 (length key)) (sha256 key) key in
+    short ++ replicate (64 - length short) 0
+
+abbrev pub hmac : (key message : List ℕ) → List ℕ
+hmac key message =
+    sha256 (masked 92 (block_key key) ++ sha256 (masked 54 (block_key key) ++ message))
+
+abbrev pub opened : (mask : ℕ) → (key : List ℕ) → List ℕ
+opened mask key = compress initial (to_words (masked mask (block_key key)))
+
+abbrev pub mixed : List ℕ → List ℕ → List ℕ
+mixed (a ∷ left) (b ∷ right) = bit_xor a b ∷ mixed left right
+mixed _ _ = []
+
+-- RFC 8018, section 5.2, where `last` is U_i and `sum` the exclusive or of U_1 to U_i.
+abbrev pub chain : ℕ → (key last sum : List ℕ) → List ℕ
+chain zero _ _ sum = sum
+chain (suc more) key last sum = let next = hmac key last in chain more key next (mixed sum next)
+
+abbrev pub pbkdf2 : (password salt : List ℕ) → (count : ℕ) → List ℕ
+pbkdf2 password salt count =
+    let first = hmac password (salt ++ [ 0, 0, 0, 1 ]) in chain (count - 1) password first first

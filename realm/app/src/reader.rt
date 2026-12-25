@@ -30,12 +30,16 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// One submitted value. Split the fields first, because an encoded & or =
-/// belongs to the value.
-pub fn decoded(value: &str) -> Outcome<String> {
-    let digit = |b: Option<u8>| b.and_then(|b| (b as char).to_digit(16)).map(|n| n as u8).ok_or(INVALID);
-    let mut data = Vec::with_capacity(value.len());
-    let mut bytes = value.bytes();
+/// One field as the browser encoded it, exactly as it was typed.
+pub fn decoded(raw: &str) -> Outcome<String> {
+    let digit = |byte: Option<u8>| match byte {
+        Some(b @ b'0'..=b'9') => Ok(b - b'0'),
+        Some(b @ b'A'..=b'F') => Ok(b - b'A' + 10),
+        Some(b @ b'a'..=b'f') => Ok(b - b'a' + 10),
+        _ => Err(INVALID),
+    };
+    let mut data = Vec::with_capacity(raw.len());
+    let mut bytes = raw.bytes();
     while let Some(b) = bytes.next() {
         data.push(match b {
             b'+' => b' ',
@@ -67,5 +71,18 @@ impl<'a> Form<'a> {
     pub fn end(&mut self) -> Outcome<()> {
         if self.fields.next().is_some() { return Err(INVALID); }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_decodes_to_exactly_what_was_typed() {
+        for (raw, text) in [("", ""), ("a+b", "a b"), ("a%2Bb%26c%3D%25", "a+b&c=%"), ("%C3%A9%e2%82%ac", "é€"), ("+x+", " x ")] {
+            assert_eq!(decoded(raw).as_deref(), Ok(text));
+        }
+        for raw in ["%", "%4", "%g0", "%4g", "%c3", "%ff", "a%"] { assert_eq!(decoded(raw), Err(INVALID)); }
     }
 }

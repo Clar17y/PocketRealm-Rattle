@@ -952,7 +952,8 @@ mod tests {
                 let name = refusal(code, act);
                 assert_ne!(name, "INVALID_STATE");
                 if name != "INSUFFICIENT_TURNS" { assert!(status(name).is_some() && text(name).is_some(), "{}", name); }
-                assert!(page::error(name).contains(text(name).unwrap_or("turns")));
+                let html = page::error(name, "/play/guild-join");
+                assert!(html.contains(text(name).unwrap_or("turns")) && html.contains(r#"href="/guild">Back to Guild</a>"#));
                 seen.push(name);
             }
         }

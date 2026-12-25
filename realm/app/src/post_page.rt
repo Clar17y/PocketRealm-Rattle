@@ -21,7 +21,7 @@ fn route(path: &str) -> Outcome<(&str, u32)> {
     Ok((view, n as u32))
 }
 
-fn age(now: u64, at: u64) -> String {
+pub fn age(now: u64, at: u64) -> String {
     let minutes = now.saturating_sub(at) / 60_000;
     if minutes == 0 { "Just now".to_string() }
     else if minutes < 60 { format!("{}m ago", minutes) }
@@ -105,14 +105,7 @@ impl Mail<'_> {
             delete(out, rev, id);
             out.push_str("</article>");
         }
-        let pages = total.div_ceil(20);
-        if pages > 1 {
-            out.push_str(r#"<div class="row tools">"#);
-            if page > 1 { let _ = write!(out, r#"<a href="/mail/{}/{}">Prev</a>"#, folder, page - 1); }
-            let _ = write!(out, "<span>Page {} of {}</span>", page, pages);
-            if page < pages { let _ = write!(out, r#"<a href="/mail/{}/{}">Next</a>"#, folder, page + 1); }
-            out.push_str("</div>");
-        }
+        page::pager(out, &format!("/mail/{}", folder), page, total.div_ceil(20));
         Ok(())
     }
 
