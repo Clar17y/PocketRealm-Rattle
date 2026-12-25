@@ -150,5 +150,7 @@ for area in bossfight bossloot; do
 done
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
+python3 -B realm/checks/event_restart.py "$bundle/pocketrealm" "$bundle/assets" > "$out/event_restart.json"
+cmp realm/worldevents/results/event_restart.json "$out/event_restart.json"
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'
