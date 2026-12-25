@@ -143,14 +143,16 @@ check_campaign gifts gift_restart
 check_probe mail mail_replay
 check_campaign mail mail_restart mail_stress
 check_probe standings rank_replay
-check_campaign standings arrival_compare rank_restart
+check_campaign standings rank_restart
 check_probe encounters encounter_replay
 for area in bossfight bossloot; do
     compare_probe encounters "$area" "${area}_replay"
 done
 node realm/checks/event_data.mjs
 check_probe worldevents event_replay event_effects
-python3 -B realm/checks/event_restart.py "$bundle/pocketrealm" "$bundle/assets" > "$out/event_restart.json"
-cmp realm/worldevents/results/event_restart.json "$out/event_restart.json"
+for report in arrival_compare event_restart; do
+    python3 -B "realm/checks/$report.py" "$bundle/pocketrealm" "$bundle/assets" > "$out/$report.json"
+    cmp "realm/worldevents/results/$report.json" "$out/$report.json"
+done
 python3 -B -m unittest discover -s measure -p test_mutations.py
 printf 'PASS real application, saves, service outcomes and battle replays\n'
