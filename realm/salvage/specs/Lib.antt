@@ -1,0 +1,142 @@
+from Prim.Native.Nat use ℕ, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+use Rattle.kit.specs as K
+
+-- Amounts of up to three materials. An unused place holds zero.
+abbrev pub Three : Type 0
+Three = ℕ × ℕ × ℕ
+
+-- Sixty percent, rounded down.
+abbrev pub share : ℕ → ℕ
+share amount = amount * 3 / 5
+
+-- If no share is left, every amount is at most one, so the first material
+-- that is there has the largest amount. It gives one piece back.
+abbrev pub returns : Three → Three
+returns a =
+    cond (ltb 0 (share a.0 + share a.1 + share a.2)) (share a.0, share a.1, share a.2)
+    (cond (ltb 0 a.0) (1, 0, 0) (cond (ltb 0 a.1) (0, 1, 0) (cond (ltb 0 a.2) (0, 0, 1) (0, 0, 0))))
+
+-- Natural subtraction clamps at zero, so no level can cost more than fifty turns.
+abbrev pub cost : Bool → ℕ → ℕ → ℕ
+cost known skill need = cond known (50 - 10 * (skill - need)) 50
+
+-- 0 may be salvaged, 3 no weapon or armor, 4 worn, 5 soulbound, 6 returns nothing.
+abbrev pub reason : Bool → Bool → Bool → Three → ℕ
+reason equipment worn bound pieces =
+    cond equipment (cond worn 4 (cond bound 5
+        (cond (eqb (pieces.0 + pieces.1 + pieces.2) 0) 6 0))) 3
+
+-- 1 no crafting facility, 2 no such item, otherwise the reason above.
+abbrev pub single : Bool → Bool → ℕ → ℕ
+single facility found why = cond facility (cond found why 2) 1
+
+-- Reason and turns of one chosen piece. Only those without a reason count.
+abbrev pub Offer : Type 0
+Offer = ℕ × ℕ
+
+abbrev pub taken : List Offer → ℕ
+taken [] = 0
+taken (o ∷ rest) = cond (eqb o.0 0) 1 0 + taken rest
+
+abbrev pub bill : List Offer → ℕ
+bill [] = 0
+bill (o ∷ rest) = cond (eqb o.0 0) o.1 0 + bill rest
+
+-- 7 not between one and fifty numbers, 1 no crafting facility, 8 nothing left to salvage.
+abbrev pub batch : ℕ → Bool → ℕ → ℕ
+batch chosen facility left =
+    cond (eqb chosen 0) 7 (cond (ltb 50 chosen) 7
+        (cond facility (cond (eqb left 0) 8 0) 1))
+
+-- All pieces of one material in a list of materials and amounts.
+abbrev pub gathered : ℕ → List (ℕ × ℕ) → ℕ
+gathered _ [] = 0
+gathered key (m ∷ rest) = cond (eqb m.0 key) m.1 0 + gathered key rest
+
+-- Repair turns, rarity, durability in hundredths and maximum of one worn piece.
+abbrev pub Worn : Type 0
+Worn = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub damaged : Worn → Bool
+damaged w = ltb w.2 (w.3 * 100)
+
+abbrev pub repairs : List Worn → ℕ
+repairs [] = 0
+repairs (w ∷ rest) = cond (damaged w) w.0 0 + repairs rest
+
+abbrev pub step : ℕ → ℕ
+step word = (word * 1664525 + 1013904223) % 4294967296
+
+-- The most points a repair can cost. An unknown rarity wears like a common one.
+abbrev pub wear : ℕ → ℕ
+wear rarity = cond (eqb rarity 0) 5 (cond (ltb 5 rarity) 5 (6 - rarity))
+
+-- The new maximum, which is also the new durability. Zero destroys the piece.
+abbrev pub repaired : Worn → ℕ → ℕ
+repaired w word = w.3 - K.decay (wear w.1) word
+
+-- Every damaged piece takes the next word. The others take none and stay as they are.
+abbrev pub mended : ℕ → List Worn → List ℕ
+mended _ [] = []
+mended word (w ∷ rest) = cond (damaged w)
+    (repaired w (step word) ∷ mended (step word) rest) (w.3 ∷ mended word rest)
+
+abbrev pub drawn : ℕ → List Worn → ℕ
+drawn word [] = word
+drawn word (w ∷ rest) = drawn (cond (damaged w) (step word) word) rest
+
+-- What a saved fight may claim. Sources are 1 a chosen fight, 2 an ambush while exploring,
+-- 3 an ambush on the road and 4 a room of a site. Outcomes are 1 victory, 2 defeat and
+-- 3 nobody won. Loot is the number of different finds.
+abbrev pub sound : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool
+sound source outcome rounds xp lost loot =
+    cond (eqb source 0) false (cond (ltb 4 source) false
+    (cond (eqb rounds 0) false (cond (ltb 100 rounds) false
+    (cond (eqb outcome 1) (eqb lost 0)
+    (cond (ltb 0 (xp + loot)) false
+    (cond (eqb outcome 2) true
+    (cond (eqb outcome 3)
+        (cond (eqb source 4) false (cond (eqb source 1) (eqb lost 0) true)) false)))))))
+
+abbrev pub total : List ℕ → ℕ
+total [] = 0
+total (size ∷ rest) = size + total rest
+
+-- How many records stay, the newest first: as many as there are places and as fit in the room.
+abbrev pub kept : ℕ → ℕ → List ℕ → ℕ
+kept _ _ [] = 0
+kept places room (size ∷ rest) =
+    cond (eqb places 0) 0 (cond (ltb room size) 0 (1 + kept (places - 1) (room - size) rest))
+
+-- Outcome, source, zone and opponent. In a filter zero admits everything.
+-- In a record it stands for something that a fight does not have.
+abbrev pub Facts : Type 0
+Facts = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub admits : ℕ → ℕ → Bool
+admits wanted actual = cond (eqb wanted 0) true (eqb wanted actual)
+
+abbrev pub shows : Facts → Facts → Bool
+shows f r = cond (admits f.0 r.0) (cond (admits f.1 r.1)
+    (cond (admits f.2 r.2) (admits f.3 r.3) false) false) false
+
+-- Age and experience of a record. The newest has the age zero.
+abbrev pub Row : Type 0
+Row = ℕ × ℕ
+
+abbrev pub before : Bool → Row → Row → Bool
+before best a b = cond best (cond (eqb a.1 b.1) (ltb a.0 b.0) (ltb b.1 a.1)) (ltb a.0 b.0)
+
+abbrev pub ahead : Bool → List Row → Row → ℕ
+ahead _ [] _ = 0
+ahead best (a ∷ rest) b = cond (before best a b) 1 0 + ahead best rest b
+
+-- Eight rows on a page. The page of a row depends on the rows before it.
+abbrev pub page : ℕ → ℕ
+page place = 1 + place / 8
+
+abbrev pub pages : ℕ → ℕ
+pages count = max 1 ((count + 7) / 8)
