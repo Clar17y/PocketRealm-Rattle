@@ -373,9 +373,9 @@ fn reject_corrupt_pools_encounters_slots_and_old_injuries() {
     }
     let direct = |enemy| hunt(&s, 1, 103, 53, 1, 0, &[0; 12], styles::PLAIN,
         0, 0, enemy, 1, &[plain(0)], &talents::EMPTY, &NONE);
-    let old = direct(160).unwrap();
-    assert_eq!((old.fight.maximum, old.fight.enemy), (12, 160));
-    assert!(direct(161).is_err());
+    let old = direct(787).unwrap();
+    assert_eq!((old.fight.maximum, old.fight.enemy), (12, 787));
+    assert!(direct(788).is_err());
 }
 
 #[test]

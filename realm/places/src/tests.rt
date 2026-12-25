@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use super::{boss, discover, event, family, member};
+use super::{boss, discover, discover_under, event, family, member};
 use dens::Slot;
 
 const ZONES: [u32; 9] = [1, 2, 3, 4, 5, 6, 8, 9, 10];
@@ -16,7 +16,7 @@ fn reject_invalid_requests_and_empty_pools() {
     for tier in [0, 5, u32::MAX] {
         assert_eq!(discover(2, tier, 0), Err("INVALID_TIER"));
     }
-    assert!(matches!(family(9, 0, 0), Err("NO_FAMILY")));
+    assert!(matches!(family(&[], 9, 0, 0), Err("NO_FAMILY")));
     assert_eq!(member(&[], 1, 0, 0), Err("NO_MEMBER"));
 }
 
@@ -128,5 +128,17 @@ fn boss_threshold_global_availability_and_cross_zone_family() {
             let (code, end) = finds::event(seed);
             assert_eq!(event(zone, false, seed), Ok((code - 1, end)));
         }
+    }
+}
+
+// 26 adds 75 percent to the spiders of every zone. 8 raises health.
+#[test]
+fn events_change_only_which_family_is_found() {
+    let spiders = |marks: &[(u32, u32)]| (0..4_000).filter(|&seed| {
+        discover_under(marks, 1, 2, seed * 104_729).unwrap().family == 1
+    }).count();
+    assert!(spiders(&[(26, 1)]) > spiders(&[]));
+    for seed in 0..200 {
+        assert_eq!(discover_under(&[(10, 0), (8, 0)], 5, 4, seed), discover(5, 4, seed));
     }
 }
