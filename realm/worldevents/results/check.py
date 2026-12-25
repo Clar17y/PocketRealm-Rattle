@@ -10,6 +10,7 @@ sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import event_bench as bench
 from realm.accounts.results.check import SOURCES as PRIOR
 from realm.arrival.results.check import LIBRARY
+from realm.casino.results.check import figures
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
 from realm.wilds.results.check import exact
@@ -65,8 +66,9 @@ def table(first, repeat):
 
 
 def verify_build(build, verify_sources=False):
-    # The areas released together add their files to the same record, so it may hold more than these.
-    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES, separate=True)
+    # One probe answers both comparisons. The areas released together add their files to the same record,
+    # so it may hold more than these.
+    recorded.verify_build(build, verify_sources, None, SOURCES, PROBES, GAMES)
     if "contract_commit" in build:
         exact(build["contract_commit"], CONTRACT, "world event contract")
 
@@ -127,25 +129,6 @@ def statements():
     return [f"We replayed {clock['minutes']:,} minutes this way",
             f"Both comparisons noticed all {controls} answers that we changed on purpose.",
             f"We killed the game {played['kills']} times"]
-
-
-def figures(build):
-    """The numbers of the build record that the report states in a sentence."""
-    trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
-    return [
-        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
-        f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
-        f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
-        f"including {build['app_tests']} application tests.",
-        f"the {build['binary_bytes']:,}-byte binary",
-        f"binds {build['source_count']} inputs",
-        f"into {full['parts']} parts",
-        f"They finished in {full['wall_s']:,.2f} seconds. Added together, the parts ran for {full['total_s']:,.2f} seconds. "
-        f"The largest process reached {full['peak_kib']:,} KiB. Together they rejected all {full['faults_refused']} deliberate",
-    ]
 
 
 def check_report(text, sentences):

@@ -45,7 +45,7 @@ A name can ask for three codes in an hour, and requests while the terminal is pa
 | Quick-Rest Heal Target | The share of missing health that the **Rest** button at your location restores. Stamina and mana always refill |
 | Default to Max Quantity | Potions and materials start with the largest batch you can make |
 | Low HP Warning | One more question before a fight or journey below a quarter of your health |
-| Confirm Before Discard / Sell | Gear below this rarity goes with one click. Everything else asks first |
+| Confirm Before Discard / Sell | Gear below this rarity goes with one click, and with **Off** all gear does. Discarding other goods always asks first, selling them never does |
 | Forge Destruction Confirmation | Gear below this rarity goes into the Forge with one click |
 
 At first, Common gear is discarded and sold without a question, and the Forge asks from Rare upwards. Choose **Common** to be asked every time.

@@ -1,7 +1,5 @@
 # A number that nobody can look up early
 
-This is a draft. It describes a local build that has not been released or measured.
-
 Two copies of the same group game differed only in the hidden word that decides the round, and the two words stand for different numbers. Three players opened fifteen addresses each and sent forms that the game must refuse, at four moments before the wheel stopped. **All 222 replies were the same in both games**, apart from the random parts of addresses and forms.
 
 [Player guide](../README.md) · [Contract](../CONTRACT.md) · [Native rules](../src/lib.rt) · [Character record](../../app/src/casino_log.rt) · [Shared table](../../app/src/casino_store.rt)
@@ -36,7 +34,7 @@ The casino counts toward ten achievements, two daily quests and two rankings, as
 
 The original looks at the goals for gold only after an exchange or a win. Gold from a sale or a letter does not unlock them until the next exchange or win. We kept that, and the achievement page says so. A bet counts when it is accepted, but the rankings count it only once its round is paid. Somebody without a finished bet is in neither ranking. If the clock is set back inside a finished round and an exchange then unlocks a goal, the reply names that goal but the casino page does not. The goal itself is kept.
 
-In the played games one character exchanges turns on 16 days until a million is reached and claims points and titles. Another finishes the quest Gambler. In a group, a payment unlocks a goal although nobody has asked for a page. The goals for 100,000 to 10,000,000 gold in bets were only checked in the comparison, not played.
+In the played games one character exchanges turns on 16 days until a million is reached and claims points and titles. Another finishes the quest Gambler. In a group, a payment unlocks a goal although nobody has asked for a page. In the recorded checks, the goals for 100,000 to 10,000,000 gold in bets were only compared, not played.
 
 ## How we tested this
 
@@ -59,9 +57,9 @@ The [first comparison](../../checks/casino_replay.mjs) and the [second](../../ch
 
 The proofs cover the exchange, the clock, admission, silence before the wheel stops, payment, both histories, which goals a step checks, and who is ranked with which score. They do not cover request handling, pages or files. All 40 new deliberate faults were refused, 26 of them with a printed counterexample. For the other 14 the checker names the broken rule. Each was refused in the function that it changes. The [fault checks](../../checks/controls.py) also alter each failure log in four ways, and every altered copy was refused.
 
-Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected. Another agent tried those later. Alone it staked ten million gold in 1,003 rounds on all 129 places, and every balance matched its own count. It unlocked all ten goals and finished both quests. A second game had two players at one table, one of them in a window 390 pixels wide, and both saw the same rankings.
+Agents also played an earlier build through its pages. In three groups of three they placed random bets for 293 rounds, and they stopped the game by force about 73 times. The gold in the saves agreed with their own count. They found that the page forgot a prepared bet when betting closed, which it no longer does. These games are not among the recorded checks. They ended before the goals, quests and rankings were connected. Another agent tried those later. Alone it staked ten million gold in 1,003 rounds on all 129 places, and every balance matched its own count. It unlocked all ten goals and finished both quests. A second game had two players at one table, one of them in a window 390 pixels wide, and both saw the same rankings. These later games are not among the recorded checks either.
 
-Rounds and saves in the recorded checks are synthetic. The [benchmark](../../checks/casino_bench.py) for groups of 2, 8 and 32 players is ready, but its timings have not been recorded.
+Rounds and saves in the recorded checks are synthetic. The times for groups of 2, 8 and 32 players are [below](#measured-cost).
 
 ## What a player would notice
 
@@ -83,3 +81,35 @@ Rounds and saves in the recorded checks are synthetic. The [benchmark](../../che
 - The rules in its documents speak of casino tokens. The code has none and trades turns for gold.
 - A bet reads the player's gold without locking it, so two bets at the same time might spend the same gold. We only read this in the code and did not try it.
 - It does not wait until the quest progress of a bet is saved, and it ignores errors there.
+
+## Measured cost
+
+Four areas were released together. They share one program, one build and one full check. The other three areas are the accounts, the trophy exchange and the zone events.
+
+Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all five comparisons and game runs above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/casino_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Page of a full table, 2 players (ms) | 40 | 0.5718 | 0.6879 | 0.6158 | 0.7357 |
+| Page of a full table, 8 players (ms) | 160 | 0.4963 | 0.7074 | 0.4900 | 0.6900 |
+| Page of a full table, 32 players (ms) | 640 | 0.5504 | 0.7867 | 0.5290 | 0.8033 |
+| Bet in a running round, 2 players (ms) | 40 | 3.2923 | 3.7668 | 3.4571 | 3.7489 |
+| Bet in a running round, 8 players (ms) | 160 | 3.1872 | 3.6428 | 3.4074 | 3.8771 |
+| Bet in a running round, 32 players (ms) | 640 | 3.2899 | 3.9115 | 3.4618 | 4.0305 |
+| Bet that opens a round, 2 players (ms) | 20 | 6.1151 | 6.4928 | 6.4644 | 7.9670 |
+| Bet that opens a round, 8 players (ms) | 20 | 6.0698 | 6.2076 | 6.4814 | 6.7784 |
+| Bet that opens a round, 32 players (ms) | 20 | 6.5508 | 6.9204 | 6.9536 | 9.1649 |
+| Start that pays everybody, 2 players (ms) | 20 | 6.5698 | 6.9544 | 6.7919 | 7.0939 |
+| Start that pays everybody, 8 players (ms) | 20 | 23.0046 | 23.7049 | 24.7765 | 27.9407 |
+| Start that pays everybody, 32 players (ms) | 20 | 90.7635 | 100.1077 | 96.7487 | 101.4047 |
+| Start with nothing due, 2 players (ms) | 20 | 0.9877 | 1.0904 | 0.9798 | 1.1541 |
+| Start with nothing due, 8 players (ms) | 20 | 1.4779 | 1.6144 | 1.5039 | 1.6994 |
+| Start with nothing due, 32 players (ms) | 20 | 3.4689 | 4.3218 | 3.5377 | 4.9451 |
+
+In each run, each group size starts 20 times with a full table and a long history. Every player opens the page and places the last bet that is allowed. Then the game starts after the wheel has stopped and pays everybody, and once more with nothing due. Both starts are measured from launching the program until it has printed its address and been stopped again. At last one player opens the next round. These are local requests, one after another. They say nothing about a public server.

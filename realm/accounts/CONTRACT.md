@@ -78,7 +78,7 @@ Invitations and recovery codes have no such limit. Each is a random number of 25
 | Quick-Rest Heal Target | 25, 50, 75 or 100% | 100% | Sizes the rest button |
 | Default to Max Quantity | on or off | off | Fills in the largest batch for stackable recipes |
 | Low HP Warning | on or off | on | Asks before a fight or journey below 25% health |
-| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold. Goods without a rarity always ask, because their form also takes a quantity |
+| Confirm Before Drop / Salvage / Sell | Off, or Common to Legendary | Uncommon | Asks before gear of this rarity or better is discarded or sold, also before anybody has worn it. Other goods have no rarity. Discarding them always asks, and selling them takes a quantity instead |
 | Forge Destruction Confirmation | Off, or Common to Legendary | Rare | Asks before the Forge risks gear of this rarity or better |
 | Combat Log Speed, Exploration Playback Speed | 100 to 1,000 ms in steps of 100 | 800 ms | None, results appear at once |
 | Auto-Skip Known Combat | on or off | off | None, there is no playback to skip |
@@ -133,3 +133,4 @@ A security review and a play test of the finished feature showed that some of th
 - *A stored number of up to 20,000,000 rounds can't stall the game.* By the measurement above, one sign-in would then have taken 15 to 21 seconds.
 - The limits of a session were given without saying that their clock stops while the computer sleeps.
 - *In each window of 15 minutes, strangers can cause five calculations for each name of the group.* A later review on the same day found that this left out the member's own sign-in, which allows up to nine. The rules for attempts and the lock were right and stay as they are.
+- *Goods without a rarity always ask.* That is true only when they are discarded. They have always been sold with a quantity and one click. The rule for gear was right, but the game did not follow it for gear that nobody had worn yet, and asked at every setting. The game is repaired.

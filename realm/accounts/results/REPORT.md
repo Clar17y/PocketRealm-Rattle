@@ -1,7 +1,5 @@
 # The right password no longer tells a guesser that it is right
 
-This is a draft. It describes a local build that has not been released or measured.
-
 After five wrong passwords the original locks an account until 15 minutes after the first of them. Whoever keeps guessing gets "Invalid credentials" for every wrong password. Only the right one is answered with "Account temporarily locked". The lock keeps the guesser out and confirms the password at the same time. In 400 generated sign-in histories, 3,904 wrong guesses fell into a lock and got the answer that gives this away. The private game looks at the lock first and answers every password in the same way.
 
 [Player guide](../README.md) · [Frozen rules](../CONTRACT.md) · [Rule library](../src/lib.rt) · [Hash functions](../../digest/src/lib.rt) · [Sign-in](../../app/src/sign_in.rt) · [Sessions](../../app/src/session.rt) · [Account file](../../app/src/account_store.rt)
@@ -58,7 +56,7 @@ Agents also reviewed the security of an earlier build and played through its pag
 
 ## What a slow hash costs
 
-The game answers one request at a time, so everybody waits while a password is checked. In each window of 15 minutes a name takes at most five wrong passwords, with or without an account, and all names outside the group together take ten. Strangers can therefore cause 25 slow calculations in a group of three and 330 in a group of 64. The right password clears the count of wrong ones. If a member signs in between the guesses, nine of them fit into one window. If that happens to every member, strangers can cause 37 calculations in a group of three and 586 in a group of 64. After a new password the counting starts again. A window begins with the first attempt and does not slide, so nine wrong passwords can also come close together around its end. A wrong invitation or recovery code causes none. The [benchmark](../../checks/account_bench.py) for signing in and for an ordinary page is ready, but its timings have not been recorded.
+The game answers one request at a time, so everybody waits while a password is checked. In each window of 15 minutes a name takes at most five wrong passwords, with or without an account, and all names outside the group together take ten. Strangers can therefore cause 25 slow calculations in a group of three and 330 in a group of 64. The right password clears the count of wrong ones. If a member signs in between the guesses, nine of them fit into one window. If that happens to every member, strangers can cause 37 calculations in a group of three and 586 in a group of 64. After a new password the counting starts again. A window begins with the first attempt and does not slide, so nine wrong passwords can also come close together around its end. A wrong invitation or recovery code causes none. The [table below](#measured-cost) shows how long a sign-in and an ordinary page take.
 
 ## What else we found in the original
 
@@ -72,6 +70,28 @@ The game answers one request at a time, so everybody waits while a password is c
 - The quick rest target applies to health only, and rounding can ask for ten turns more than needed. We kept both.
 
 These are readings of the pinned source. The table above lists what we also ran.
+
+## Measured cost
+
+Four areas were released together. They share one program, one build and one full check. The other three areas are the casino, the trophy exchange and the zone events.
+
+Building the [measured revision](https://github.com/Clar17y/PocketRealm-Rattle/tree/80ed18d1f6fd7140243eabeca406b9b73e2331a8) and its tests took 729.98 seconds with the existing compiler and cache and reached 10,742,664 KiB. Other builds were running on the same computer. A second build of the same revision took 22.57 seconds, mostly from the cache, and gave the same binary. All 916 tests across 59 targets passed, including 355 application tests. The [build script](../../../scripts/build-realm.sh) confirmed that the 3,147,248-byte binary is the verified one and that the compiler listed no outstanding axioms. The [manifest](build.json) binds 966 inputs and the records of all three comparisons and game runs above.
+
+We split the commands of the [full verification script](../../../scripts/verify-realm.sh) into 51 parts and ran up to 3 at once. They finished in 2,792.84 seconds. Added together, the parts ran for 8,346.27 seconds. The largest process reached 2,505,732 KiB. Together they rejected all 559 deliberate faults across the native game and repeated the checks of all earlier releases with the same executable. The comparison of the two binaries, the use of the cache, the limit of 3 and the cost of each part come from logs that we do not publish.
+
+These figures leave out the time spent on investigation, test fixtures, review and repairs.
+
+[First run](timing.json) · [Repeat](repeat.json) · [Workload](../../checks/account_bench.py) · [Recompute the tables](check.py)
+
+| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |
+|---|---:|---:|---:|---:|---:|
+| Create an account (ms) | 20 | 362.8129 | 386.9808 | 371.3555 | 387.1364 |
+| Sign in (ms) | 20 | 357.7264 | 363.8764 | 362.1374 | 375.5809 |
+| Wrong password (ms) | 20 | 359.7421 | 373.2185 | 367.9575 | 376.4778 |
+| Unknown name (ms) | 20 | 357.5613 | 372.4790 | 360.8853 | 382.6709 |
+| Page of a signed-in player (ms) | 200 | 0.3902 | 0.4924 | 0.3927 | 0.5031 |
+
+In each run, five new groups of four members create their accounts. For each member somebody also tries an unknown name and a wrong password. Then the member signs in and opens the first page of the game ten times. These are local requests, one after another. They say nothing about a public server.
 
 ## Limits
 

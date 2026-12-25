@@ -9,7 +9,7 @@ REALM = HERE.parents[1]
 sys.path[:0] = [str(REALM / "checks"), str(REALM.parent)]
 import account_bench as bench
 from realm.arrival.results.check import LIBRARY
-from realm.casino.results.check import SOURCES as CASINO
+from realm.casino.results.check import SOURCES as CASINO, figures
 from realm.encounters.results.check import SOURCES as BOSSES
 from realm.field.results.check import digest, positive, read, require
 from realm.results import recorded
@@ -17,7 +17,7 @@ from realm.wilds.results.check import exact
 
 PROBES = ("account_replay", "digest_replay")
 GAMES = ("account_restart",)
-CONTRACT = "2eaae5df29e1c04faf43ec26f9a97e1d0d4559c1"
+CONTRACT = "0aef31266c5f44cdaf67af9cda1408e2fafcd4d0"
 # Both areas are part of the measured game, in whichever order they were released.
 PRIOR = tuple(dict.fromkeys((*BOSSES, *CASINO)))
 ADDED = (
@@ -113,25 +113,6 @@ def statements():
     return [f"In {rules['signIns']} generated sign-in histories, {rules['hiddenGuesses']:,} wrong guesses fell into a lock",
             f"also refused {len(rules['negativeControls'])} altered answers to the account rules and "
             f"{len(hashes['negativeControls'])} to the hash functions"]
-
-
-def figures(build):
-    """The numbers of the build record that the report states in a sentence."""
-    trial, final, full = *build["successful_builds"][-2:], build["verification"]
-    tree = "https://github.com/Clar17y/PocketRealm-Rattle/tree/"
-    return [
-        f"All {build['added_faults']} new deliberate faults were refused, {build['added_witnesses']} of them with",
-        f"Building the [game]({tree}{trial['revision']}) and its tests took {trial['wall_s']:,.2f} seconds with the "
-        f"existing compiler and cache and reached {trial['peak_kib']:,} KiB.",
-        f"Building the [measured revision]({tree}{final['revision']}) took {final['wall_s']:,.2f} seconds",
-        f"All {build['native_tests']} tests across {build['native_targets']} targets passed, "
-        f"including {build['app_tests']} application tests.",
-        f"the {build['binary_bytes']:,}-byte binary",
-        f"binds {build['source_count']} inputs",
-        f"into {full['parts']} parts",
-        f"They finished in {full['wall_s']:,.2f} seconds. Added together, the parts ran for {full['total_s']:,.2f} seconds. "
-        f"The largest process reached {full['peak_kib']:,} KiB. Together they rejected all {full['faults_refused']} deliberate",
-    ]
 
 
 def check_report(text, sentences):

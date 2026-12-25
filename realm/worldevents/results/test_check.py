@@ -24,8 +24,8 @@ class Events(unittest.TestCase):
     def setUpClass(cls):
         for target in ("subprocess.Popen", "socket.socket"):
             cls.enterClassContext(patch(target, side_effect=AssertionError("offline reader")))
-        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "bcaa"))
-        cls.build = dict(binary_sha256="a"*64, probe_sha256={name: cls.binaries[name]*64 for name in check.PROBES},
+        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "bbaa"))
+        cls.build = dict(binary_sha256="a"*64, probe_sha256="b"*64,
                          contract_commit=check.CONTRACT,
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
                          source_count=len(check.SOURCES), binary_bytes=2345678,
@@ -55,10 +55,8 @@ class Events(unittest.TestCase):
             check.verify_build(dict(self.build, source_count=len(sources)))
             with self.assertRaisesRegex(ValueError, "inputs"):
                 check.verify_build(self.build)
-        probes = self.build["probe_sha256"]
         for change in (dict(contract_commit="f"*40), dict(source_count=887), dict(native_tests=True),
-                       dict(binary_sha256="b"*64), dict(probe_sha256="b"*64),
-                       dict(probe_sha256=dict(probes, event_effects="b"*64)), dict(probe_sha256=dict(probes, rank_replay="e"*64))):
+                       dict(binary_sha256="b"*64), dict(probe_sha256="c"*64), dict(probe_sha256=dict(event_replay="b"*64))):
             with self.subTest(keys=list(change)), self.assertRaises(ValueError):
                 check.verify_build(dict(self.build, **change))
 
