@@ -60,3 +60,5 @@ Only one game earned its trophies, and only from the Alpha Wolf. The Spirit Esse
 ## Proof coverage
 
 The named postconditions cover the offers and prices, the order of the refusals, the payment of gold and trophies, tempering, the state of a stone, the boss pages and the health limits. The list of suitable pieces, the saved record and the pages rest on the [application tests](../../app/src/trades.rt) and the comparisons above. Nothing here proves that a whole campaign is saved correctly.
+
+We put 74 deliberate faults into these rules, 31 into Vex's, 17 into the Forge's, 12 into the equipment's and 14 into those of boss rounds. The [fault runs](../../checks/controls.py) refused each one at the postcondition registered for it. For one equipment fault we first had to correct the solver evidence we expected. The solver refuses it without naming an example.
