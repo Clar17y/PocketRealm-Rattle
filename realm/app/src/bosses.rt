@@ -269,6 +269,9 @@ impl Ledger {
         self.finish(files, s, last)
     }
 
+    /// The record that another shared decision may rely on.
+    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
+
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
         if store.read_encounter().map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }

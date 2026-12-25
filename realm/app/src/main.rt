@@ -11,6 +11,9 @@ mod boss_log;
 mod boss_page;
 mod boss_store;
 mod bosses;
+mod casino_log;
+mod casino_page;
+mod casino_store;
 mod deliveries;
 mod friend_page;
 mod party;
@@ -58,6 +61,7 @@ mod journal_store;
 mod page;
 mod state;
 
+use casino_store::{Hall, Table};
 use localhttp::{receive, reply};
 use localsave::Store;
 use state::{Action, Game, Outcome};
@@ -93,6 +97,8 @@ struct Plan {
     unchanged: bool,
     // The offer and tier of a journey on which a shared boss could appear.
     scouted: Option<(u32, u32)>,
+    // The casino round that this bet opens at the shared table.
+    opened: Option<Table>,
 }
 
 impl Plan {
@@ -109,18 +115,23 @@ impl Plan {
 }
 
 impl Server {
-    /// The mark is only for a party. See [`Action::Scout`].
-    fn plan(game: &Game, path: &str, form: &str, time: u64, mark: Option<u32>) -> Outcome<Plan> {
+    /// Only a party has a mark, see [`Action::Scout`], and a shared casino table.
+    fn plan(game: &Game, path: &str, form: &str, time: u64, shared: Option<(u32, &Hall)>) -> Outcome<Plan> {
         let name = game.origin.as_ref().map(|o| o.name.as_str());
         let (version, mut action) = api::form(path, characters::submitted(name, form)?)?;
         let mut scouted = None;
-        if let (Action::Explore(offer, tier), Some(mark)) = (&action, mark) {
+        if let (Action::Explore(offer, tier), Some((mark, _))) = (&action, shared) {
             if world::zone(game) >= 2 {
                 scouted = Some((*offer, *tier));
                 action = Action::Scout(*offer, *tier, mark);
             }
         }
+        if let Action::Bet(bet, None) = action {
+            let table = shared.map_or_else(|| game.casino.table(), |(_, hall)| hall.table.clone());
+            action = Action::Bet(bet, Some(casino_log::Seat { table, word:session::word()?, shared:shared.is_some() }));
+        }
         let target = match &action {
+            Action::Exchange(_) | Action::Bet(..) => "/casino",
             Action::Talent(index) => page::talent_path(*index),
             Action::Respec => "/talents",
             Action::Allocate(..) => "/character",
@@ -167,17 +178,29 @@ impl Server {
         // across zones. Never publish a file the restart reader will refuse.
         if next.world.is_some() || next.practice.is_some() || next.stats != attributes::starter()
             || next.talents != talents::EMPTY || game.talents != talents::EMPTY || !next.templates.items.is_empty()
-            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || bytes.starts_with(b"PR18 ") {
+            || next.rack.first_craft != 0 || next.forge.changed != 0 || next.quests.is_some() || next.badges.is_some() || next.casino.changes() != 0 || bytes.starts_with(b"PR18 ") {
             Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;
         }
         let unchanged = matches!(receipt, state::Receipt::Repaired(_, 0, _));
-        let view = page::render(&next, target, time, Some(receipt))?;
+        let mut opened = None;
+        let view = if target == "/casino" {
+            let hall = match shared {
+                None => Hall::alone(&next),
+                Some((_, hall)) if next.casino.round <= hall.table.number => hall.clone(),
+                Some((_, hall)) => {
+                    let table = hall.table.next(next.casino.word, time)?;
+                    opened = Some(table.clone());
+                    Hall { table, crowd:Vec::new() }
+                }
+            };
+            casino_page::render(&next, &hall, time, Some(&receipt))?
+        } else { page::render(&next, target, time, Some(receipt))? };
         let page = characters::scoped(honors::notify(game, &next, view), name);
-        Ok(Plan { next, bytes, page, unchanged, scouted })
+        Ok(Plan { next, bytes, page, unchanged, scouted, opened })
     }
 
     fn game_path(path: &str) -> bool {
-        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop")
+        badge_page::path(path) || smithy::path(path) || page::recipe_path(path) || page::template_path(path) || page::talent_tree(path).is_some() || matches!(path, "/" | "/rest" | "/training" | "/log" | "/inventory" | "/skills" | "/workshop" | "/hunt" | "/encounter" | "/explore" | "/journey" | "/sites" | "/room-log" | "/equipment" | "/storage" | "/map" | "/travel-log" | "/character" | "/catalog" | "/weapons" | "/quests" | "/quest-shop" | "/casino")
     }
 
     fn play(game: &mut Game, save: &Store, prior: Option<(&str, &[u8])>,
@@ -187,10 +210,14 @@ impl Server {
         Self::plan(game, path, fields, time, None)?.keep(game, save, prior)
     }
 
-    fn read(game: &Game, path: &str, time: u64) -> Outcome<String> {
+    fn read(saved: &Game, path: &str, time: u64) -> Outcome<String> {
+        // Reading writes nothing, so show a casino payment that is due but not saved.
+        let paid = casino_log::paid(saved, time);
+        let game = paid.as_ref().unwrap_or(saved);
         if path.starts_with("/api/") { return api::read(game, path, time); }
         if !Self::game_path(path) { return Err("NOT_FOUND"); }
-        page::render(game, path, time, None).map(|html| characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
+        let html = if path == "/casino" { casino_page::render(game, &Hall::alone(game), time, None)? } else { page::render(game, path, time, None)? };
+        Ok(characters::scoped(html, game.origin.as_ref().map(|o| o.name.as_str())))
     }
 
     fn status(code: &str) -> u16 {
@@ -219,6 +246,7 @@ impl Server {
             "ITEM_EQUIPPED" | "INSUFFICIENT_LEVEL" | "INVALID_SLOT" | "NOT_SELLABLE" |
             "ZONE_NOT_DISCOVERED" | "NO_CONNECTION" | "TIER_LOCKED" |
             "CAMPAIGN_LIMIT" | "INVALID_TIER" | "WRONG_ZONE" | "INVALID_MOB" | "ALREADY_IN_ZONE" | "INVALID_ZONE" |
+            "INVALID_BET" | "BETTING_CLOSED" | "NOT_ENOUGH_GOLD" | "BET_LIMIT" | "PAYMENT_WAITING" |
             "GOLD_LIMIT" | "INVALID_ITEM" | "INVALID_NODE" | "NODE_DEPLETED" |
             "NO_CRAFTING_FACILITY" | "INSUFFICIENT_ITEMS" |
             "INVALID_ITEM_TYPE" | "COMBAT_ONLY" | "FULL_HP" |

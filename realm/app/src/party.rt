@@ -1,15 +1,16 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, casino_log, casino_page, characters, friend_page, page, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
-use crate::circle::Circle;
+use crate::casino_store::{self, Hall};
+use crate::circle::{Circle, member_key};
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::session::Sessions;
 use crate::state::{Outcome, as_u32, number};
 use localhttp::{receive_party, reply, reply_party};
-use localsave::Store;
+use localsave::{Shared, Store};
 use std::net::TcpStream;
 
 const DENIED: &str = "SIGN_IN_REQUIRED";
@@ -19,6 +20,7 @@ pub struct Party {
     sessions: Sessions,
     mailbox: Mailbox,
     bosses: Ledger,
+    casino: casino_store::Ledger,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -84,9 +86,10 @@ impl Party {
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
+        let casino = casino_store::Ledger::open(store, &group, &games, now)?;
         let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, sessions, mailbox, bosses, casino, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -103,7 +106,32 @@ impl Party {
             let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?;
             self.refresh(&changes);
         }
+        self.payments(store, now)
+    }
+
+    // Each player's own file is enough to pay a finished casino round, so an
+    // interruption between two players leaves nothing half done.
+    fn payments(&mut self, store: &Store, now: u64) -> Outcome<()> {
+        for (i, (raw, player)) in self.admitted.iter_mut().zip(self.standings.iter_mut()).enumerate() {
+            if !player.chips.due(now) { continue; }
+            let Some(g) = casino_log::paid(&state::Game::decode(raw, now)?, now) else { continue };
+            let bytes = g.encode();
+            if bytes.len() > localsave::MAX_PAYLOAD_LEN { continue; }
+            state::Game::decode(&bytes, now).map_err(|_| "INVALID_STATE")?;
+            characters::published(store.commit_character(&member_key(i as u32 + 1), Some(raw.as_slice()), &bytes))?;
+            *raw = bytes;
+            *player = Summary::from_game(&g);
+        }
         Ok(())
+    }
+
+    // The table and what the others bet in its round.
+    fn hall(&self, actor: u32) -> Hall {
+        let table = self.casino.table.clone();
+        let crowd = self.group.members.iter().zip(&self.standings).enumerate()
+            .filter(|(i, (_, player))| *i as u32 + 1 != actor && table.number != 0 && player.chips.round == table.number)
+            .map(|(_, (name, player))| (name.clone(), player.chips.bets.clone())).collect();
+        Hall { table, crowd }
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -166,7 +194,7 @@ impl Party {
             return self.friends(save, actor, path, fields, time, now);
         }
         let name = self.group.name(actor)?;
-        let key = crate::circle::member_key(actor);
+        let key = member_key(actor);
         let (mut g, raw) = characters::open_as(save, &key, name, time)?;
         let slot = actor as usize - 1;
         if self.admitted[slot] != raw { return Err("SAVE_CONFLICT"); }
@@ -176,19 +204,25 @@ impl Party {
             self.bosses.intact(save)?;
             return self.bosses.page(&self.group, actor, &g, path, time);
         }
+        if path == "/casino" {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            self.casino.intact(save)?;
+            return Ok(characters::scoped(casino_page::render(&g, &self.hall(actor), time, None)?, Some(name)));
+        }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
         let response = if submit || path == "/mail" || path.starts_with("/mail/") {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else if let Some(form) = fields {
+            let hall = self.hall(actor);
             let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
             if path == "/play/boss-join" {
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;
                 self.refresh(&changes);
                 return Ok(html);
             }
-            let plan = Server::plan(&g, path, form, time, Some(self.bosses.next_mark()))?;
+            let plan = Server::plan(&g, path, form, time, Some((self.bosses.next_mark(), &hall)))?;
             if plan.next.bosses.mark != g.bosses.mark {
                 // This journey met a boss, so both files belong together.
                 let (turns, tier) = plan.scouted.ok_or("INVALID_STATE")?;
@@ -197,7 +231,16 @@ impl Party {
                 self.bosses.commit(&mut files, &d, s)?;
                 g = plan.next;
                 plan.page
-            } else { plan.keep(&mut g, save, Some((&key, &raw)))? }
+            } else {
+                if path == "/play/casino-bet" { self.casino.intact(save)?; }
+                if let Some(table) = &plan.opened {
+                    // The round is saved before its first bet. Neither file
+                    // needs the other afterwards.
+                    let others = [(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, self.bosses.stable())];
+                    self.casino.publish(save, &self.group, &others, (&key, &raw), table.clone())?;
+                }
+                plan.keep(&mut g, save, Some((&key, &raw)))?
+            }
         } else { Server::read(&g, path, time)? };
         if g.version != before {
             self.admitted[slot] = g.encode();

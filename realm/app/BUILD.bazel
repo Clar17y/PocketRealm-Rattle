@@ -20,6 +20,7 @@ rattle_binary(
         "//realm/gifts:gifts",
         "//realm/mail:mail",
         "//realm/standings:standings",
+        "//realm/casino:casino",
         "//realm/encounters:encounters",
         "//realm/bossfight:bossfight",
         "//realm/bossloot:bossloot",
@@ -69,5 +70,5 @@ rattle_binary(
 rattle_test(
     name = "pocketrealm_test",
     crate = ":pocketrealm",
-    size = "small",
+    size = "medium",
 )

@@ -72,6 +72,7 @@ pub struct Game {
     pub deliveries: crate::deliveries::Ledger,
     pub posted: u32,
     pub bosses: crate::boss_log::Log,
+    pub casino: crate::casino_log::Log,
     pub quest_actions: u32,
     pub quest_prefix: bool,
     pub templates: crate::playbook::Library,
@@ -124,7 +125,7 @@ impl Game {
             "empty" => { hero.turns = 0; }
             _ => return Err("UNKNOWN_PROFILE"),
         }
-        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
+        Ok(Game { version: 0, hero, stats:attributes::starter(), last: None, field:field::new_field(now), legacy:false, shop:None, production:crate::production::Ledger::empty(), hunt:None, journey:None, room:None, gear:None, rack:rack::empty(), practice:None, origin:None, talents:talents::EMPTY, templates:crate::playbook::Library::new(), direct:crate::direct::History::new(), patrol:crate::patrol::History::new(), forge:crate::forge_store::Ledger::new(), quests:None, purchases:tokens::EMPTY, badges:None, paid:crate::attribute_awards::Paid::new(), deliveries:crate::deliveries::Ledger::new(), posted:0, bosses:crate::boss_log::Log::new(), casino:crate::casino_log::Log::new(), quest_actions:0, quest_prefix:false, bag:cargo::Bag::empty(), world:None, ruins:None })
     }
 
     pub fn create(now: u64, name: &str) -> Outcome<Game> {
@@ -164,6 +165,7 @@ impl Game {
             else if self.hunt.is_some() { "PR4" }
             else if self.shop.is_some() { "PR3" } else { "PR2" };
         let mut text = String::new();
+        self.casino.encode(&mut text);
         self.bosses.encode(&mut text);
         if self.posted != 0 { let _ = write!(text, "PR27 {} ", self.posted); }
         self.deliveries.encode(&mut text);
@@ -230,6 +232,11 @@ impl Game {
         let text = std::str::from_utf8(raw).map_err(|_| BAD_SAVE)?;
         let mut fields = text.trim_end().split(' ');
         let mut tag = fields.next();
+        let casino = if tag == Some("PR32") {
+            let log = crate::casino_log::Log::decode(&mut fields)?;
+            tag = fields.next();
+            log
+        } else { crate::casino_log::Log::new() };
         let bosses = if tag == Some("PR28") {
             let log = crate::boss_log::Log::decode(&mut fields)?;
             tag = fields.next();
@@ -509,11 +516,11 @@ impl Game {
         let trips = patrol.rows.iter().flatten().count() as u64;
         if (created_count as u64) + (named as u64) + direct.count() + crafted + trips
             + crate::scrolls::changes(&purchases, forge.changed)? + quest_actions as u64
-            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() > x[0]
+            + badges.as_ref().map_or(0, |r| r.changes(named)) + bosses.changes() + casino.changes() > x[0]
             || templates.items.iter().any(|t| t.created < created) { return Err(BAD_SAVE); }
         if production.is_some() && (shop.is_none() || x[0] == 0) { return Err(BAD_SAVE); }
         let production = production.unwrap_or_else(crate::production::Ledger::empty);
-        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
+        let mut game = Game {production, patrol, forge, quests, purchases, badges, paid, deliveries, posted, bosses, casino, quest_prefix, quest_actions, version:as_u32(x[0])?, hero, stats, last, legacy, field, shop, hunt,
             journey, room, gear, rack, practice, origin, talents, templates, direct, bag, world, ruins};
         if crate::study::record(&game) && (game.version == 0 || !talents::validate(&game.talents, &crate::study::levels(&game))) {
             return Err(BAD_SAVE);
@@ -572,6 +579,7 @@ impl Game {
                 || w.journey.as_ref().is_some_and(|b| b.at > time)
                 || w.hunt.as_ref().is_some_and(|b| b.input.at > time) { return Err("CLOCK_RANGE"); }
         }
+        if self.casino.begun > time { return Err("CLOCK_RANGE"); }
         crate::honors::check_clock(self, time)?;
         let mut copy = self.clone();
         crate::quest_store::project(&mut copy, time)?;
@@ -623,7 +631,15 @@ impl Game {
         }
     }
 
+    /// A finished casino round is paid before anything else happens.
     pub fn change(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
+        match crate::casino_log::paid(self, time) {
+            Some(paid) => paid.act(submitted, action, time),
+            None => self.act(submitted, action, time),
+        }
+    }
+
+    fn act(&self, submitted: u32, action: Action, time: u64) -> Outcome<(Game, Receipt)> {
         let (code, version) = revision::advance(self.version, submitted, 1);
         if code == 1 { return Err("STALE_FORM"); }
         if code != 0 { return Err("REVISION_LIMIT"); }
@@ -712,6 +728,14 @@ impl Game {
             Action::Boss(mark, effect) => {
                 let note = crate::boss_log::apply(&mut next, mark, effect, time)?;
                 return Ok((next, Receipt::Boss(note)));
+            }
+            Action::Exchange(turns) => {
+                crate::casino_log::exchange(&mut next, current.turns, turns, time)?;
+                return Ok((next, Receipt::Exchanged(turns)));
+            }
+            Action::Bet(bet, seat) => {
+                crate::casino_log::bet(&mut next, bet, seat.as_ref().ok_or("INVALID_STATE")?, time)?;
+                return Ok((next, Receipt::Bet(bet)));
             }
             Action::Template(edit) => {
                 let deleted = matches!(&edit, crate::playbook::Edit::Delete(_));
@@ -919,6 +943,8 @@ impl Game {
 pub enum Action {
     Post(u32),
     Boss(u32, crate::boss_log::Effect),
+    Exchange(u32),
+    Bet(casino::Bet, Option<crate::casino_log::Seat>),
     Scout(u32, u32, u32),
     Track,
     Title(u32),
@@ -967,6 +993,8 @@ pub enum Action {
 pub enum Receipt {
     Posted,
     Boss(crate::boss_log::Note),
+    Exchanged(u32),
+    Bet(casino::Bet),
     Achievement(Action, u32),
     Purchase(crate::scrolls::Purchase),
     Quest(Action, u32),

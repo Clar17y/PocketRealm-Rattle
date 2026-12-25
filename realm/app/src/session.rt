@@ -19,6 +19,15 @@ fn random(size: usize) -> Outcome<String> {
     Ok(value)
 }
 
+/// Fresh chance for one casino round. Unlike the game generator, no earlier
+/// result says anything about it.
+pub fn word() -> Outcome<u32> {
+    let mut bytes = [0u8; 4];
+    File::open("/dev/urandom").and_then(|mut source| source.read_exact(&mut bytes))
+        .map_err(|_| "RANDOM_SOURCE_UNAVAILABLE")?;
+    Ok(u32::from_le_bytes(bytes))
+}
+
 struct Session {
     cookie: String,
     csrf: String,

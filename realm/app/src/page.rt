@@ -84,7 +84,7 @@ pub fn characters(names: &[String]) -> String {
 
 const BUCKLER: u32 = arrival::BUCKLER;
 
-fn player_bar(out: &mut String, g: &Game, path: &str) {
+pub fn player_bar(out: &mut String, g: &Game, path: &str) {
     let show_board = matches!(path, "/" | "/character") || (g.quests.is_some() && path != "/quests");
     if let Some(origin) = &g.origin {
         let _ = write!(out, r#"<div class="row player"><span>Playing as <a href="/character">{}</a></span>"#,
@@ -309,6 +309,7 @@ fn town(out: &mut String, game: &Game, v: &View, blocked: bool) {
     let _ = write!(out, r#"<div class="choices"><a class="wide" href="/workshop"><img alt="" src="/refining.webp">
 <div><h2>Workshop</h2><p>Refine materials and brew potions from your supplies.</p></div><strong>›</strong></a>
 <a class="wide" href="/inventory"><img alt="" src="/inventory.webp"><div><h2>Market &amp; storage</h2><p>Sell goods or move supplies to your stash.</p></div><strong>›</strong></a>
+<a class="wide" href="/casino"><img alt="" src="/cut_ruby.webp"><div><h2>Casino</h2><p>Trade turns for gold and bet on the wheel.</p></div><strong>›</strong></a>
 <a href="/rest"><img alt="" src="/rest.webp"><div><h2>{}</h2><p>{}</p></div><strong>›</strong></a>
 <a href="/training"><img alt="" src="/attack.webp"><div><h2>Training grounds</h2>
 <p>Choose an opponent and test your combat actions.</p></div><strong>›</strong></a></div></section>"#, label, hint);
@@ -3012,7 +3013,7 @@ Your HP {} → {} · Enemy HP {} → {}<br>Stamina {} → {} · Mana {} → {}</
 fn notice(out: &mut String, receipt: Receipt, g: &Game, v: &View) {
     let message = match receipt {
         Receipt::Posted => "Mail sent".to_string(),
-        Receipt::Boss(_) => return,
+        Receipt::Boss(_) | Receipt::Exchanged(_) | Receipt::Bet(_) => return,
         Receipt::Achievement(action, credited) => badge_page::receipt(action, credited),
         Receipt::Quest(action, award) => crate::quest_page::receipt(action, award),
         Receipt::Purchase(purchase) => crate::scroll_page::receipt(purchase),
@@ -3286,7 +3287,7 @@ pub fn error(code: &str) -> String {
         "IS_RECOVERING" => "Visit camp and recover before continuing.",
         "NO_HP" => "Rest or use a health potion before starting another fight.",
         "NOT_RECOVERING" => "You are already on your feet.",
-        "NOT_IN_TOWN" => "Return to town to train, sell or move items.",
+        "NOT_IN_TOWN" => "You can only do this in town.",
         "OVER_ENCUMBERED" => PACK_LOCK,
         "INVENTORY_FULL" | "BACKPACK_FULL" => r#"You need a free backpack slot. <a href="/storage">Manage storage</a>."#,
         "ALREADY_STASHED" => r#"That item is already in your <a href="/storage#stash">stash</a>."#,
@@ -3321,7 +3322,12 @@ pub fn error(code: &str) -> String {
         "COMBAT_ONLY" => "Stamina potions can only be used in combat.",
         "FULL_HP" => "Your health is already full.",
         "STOCK_LIMIT" => "Your pack cannot hold that many items. Sell some in town first.",
-        "GOLD_LIMIT" => "That sale would exceed the gold limit.",
+        "GOLD_LIMIT" => "This would exceed the gold limit.",
+        "INVALID_BET" => r#"Choose a place on the board and bet 1 to 1,000 gold. <a href="/casino">Return to the casino</a>."#,
+        "BETTING_CLOSED" => r#"Betting is closed for this round. <a href="/casino">Look at the table</a>."#,
+        "NOT_ENOUGH_GOLD" => r#"You have less gold than this bet. <a href="/casino">Exchange turns or bet less</a>."#,
+        "BET_LIMIT" => r#"You placed all twelve bets of this round. <a href="/casino">Look at the table</a>."#,
+        "PAYMENT_WAITING" => r#"Your last winnings wait until they fit below the gold limit. Spend some gold first. <a href="/casino">Look at the table</a>."#,
         "PROGRESS_LIMIT" => "That action would exceed the progress limit for this save.",
         "INVALID_FORM" | "INVALID_TURNS" => "Check the values on the form and use whole numbers within the allowed range.",
         "INSUFFICIENT_TURNS" => "You need more turns for this action.",
