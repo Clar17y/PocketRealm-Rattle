@@ -1,4 +1,4 @@
-from Prim.Native.Nat use ℕ, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
+from Prim.Native.Nat use ℕ, zero, suc, min, max, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, true, false
 from std.List use List, [], ◌∷◌
@@ -8,8 +8,9 @@ from RattleIeee.Convert use of_int
 from RattleIeee.Float use Float, binary64
 from RattleIntegers.Integer use pos
 from Rattle.core.specs.Numbers.F64.Plain use least
-from Rattle.core.specs.Numbers.Elementary.Models.Ops use to_bits
+from Rattle.core.specs.Numbers.Elementary.Models.Ops use from_bits, to_bits
 from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+from Rattle.curves.specs use cumulative_bits
 
 abbrev pub fp : ℕ → Float
 fp n = of_int binary64 (pos n)
@@ -89,6 +90,10 @@ shown value scale = nearest (to_bits value) (cond (lt value (fp 1)) scale 1)
 abbrev pub percent : Float → ℕ
 percent chance = min (nearest (to_bits (mul binary64 chance (fp 100))) 1) 99
 
+-- The chance of at least one hidden cache on the whole journey.
+abbrev pub cache : ℕ → ℕ
+cache turns = percent (from_bits (cumulative_bits turns (frac 1 5000)))
+
 -- A gathering place. The unit is what one action costs under the events.
 abbrev pub per_action : ℕ → ℕ → ℕ → ℕ
 per_action base level required = float_as_unsigned 32
@@ -137,7 +142,7 @@ parent zone = cond (ltb zone 2) 0 (cond (ltb zone 4) 1 (cond (eqb zone 5) 3 (con
 
 -- The neighbour of a zone on the way down to another one, or 11 if that is not below it.
 abbrev pub below : ℕ → ℕ → ℕ → ℕ
-below 0 _ _ = 11
+below zero _ _ = 11
 below (suc n) from to = cond (eqb to 0) 11 (cond (eqb (parent to) from) to (below n from (parent to)))
 
 abbrev pub next : ℕ → ℕ → ℕ

@@ -37,7 +37,7 @@ The map offers every discovered zone. It takes [the shortest way](https://github
 
 [One press](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/hooks/useTravelActions.ts#L102-L251) walks the whole way. Every hop is a complete journey under the existing rules with its own fare, ambushes, refund, free return, quest and achievement progress. A free return and an arrival go on. An escape or a knockout ends the way. If a hop is refused, for example for missing turns, the way ends there, the hops before it stay and the page says why. If the first hop is refused, nothing changes at all.
 
-The original sends one request per hop from the browser. Here one form carries out all of them and writes one save. The revision still rises by one for each completed hop. An interruption leaves either all of them or none.
+The original sends one request per hop from the browser. Here the ordinary form for a journey takes any discovered zone, carries out all hops and writes one save. A neighbour is a single journey as before, with the same refusals. The revision still rises by one for each completed hop. An interruption leaves either all of them or none.
 
 The [map](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/ZoneMap.tsx#L247-L277) shows and demands only the fare of the first hop. In the original it does so even where the return is free. This port keeps the existing sign for a free return and does not lock the button for a fare that nobody has to pay.
 
@@ -53,8 +53,8 @@ A page number beyond the end shows the last page. Finds of one journey carry the
 
 - The filter by type of resource. The original compares [a lower-case word](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/gatheringRouteService.ts#L29-L86) with delivered names such as `Copper Ore`. A choice with a blank is refused and one without finds nothing. Each zone has at most one resource per skill, so zone and skill already select every type.
 - The [estimate route](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/routes/exploration/estimate.ts#L18-L71) of the server. No screen of the original asks it.
-- Guild tax and cheaper travel through guild upgrades, the lock during an expedition, the fixed ambush of the tutorial and the scrolls of the shop. They belong to other areas. All estimates take the effective turns, so a tax can be put in front of them.
-- Expedition creatures. In the original they all belong to Forest Edge and to tier 1, and a kill would make their families trackable there without any effect. This port has no such creatures yet.
+- Guild tax and cheaper travel through guild upgrades, the lock during an expedition, the guided first journey and the scrolls of the shop. They belong to other areas. All estimates take the effective turns, so a tax can be put in front of them. Every hop asks for its own fare. The guided journey [ignores a focus](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/api/src/services/exploration/startRouteService.ts#L99-L101).
+- Expedition creatures. In the original they all belong to Forest Edge and to tier 1. A victory over one offers its family for tracking there, for example Wolves, although no such creature can be met in that zone. The tracking is then dropped. This port does not count such victories here.
 - Live clocks, sliders and polling. Pages are rendered by the server and hold no scripts. A button shows the estimate for other values.
 
 ## What a save keeps
@@ -64,7 +64,7 @@ A save gets one new outermost record, `PR53`, only when there is something to sa
 - the focus and the chosen tier of the most recent journey, if that journey had an effective focus,
 - the earlier hops of the last way through several zones, at most six, each with its zones, turns, experience, won fights and loot. The last hop is the ordinary travel report.
 
-Reading refuses everything that could not have been written: a family that was never killed in that zone, a tier above the unlocked one or one that does not lead to the tier of the report, a resource of another zone, hops that do not follow each other over discovered neighbours at the time of the last trip, wrong fares, fights that were lost, out of turn, in a town or against creatures of other zones, more experience or loot than the fights give, and health that does not lead from one hop to the next. An empty record is refused too. If a save becomes too long, the earlier hops go first.
+Reading refuses everything that could not have been written: a family that was never killed in that zone, a tier above the unlocked one or one that does not lead to the tier of the report, a resource of another zone, hops that do not follow each other over discovered neighbours at the time of the last trip, wrong fares, fights that were lost, out of turn, in a town or against creatures of other zones, more experience or loot than the fights give, and health that does not lead from one hop to the next. An empty record is refused too. If a save becomes too long, emptied sites and places go first, as today, and then the earlier hops.
 
 In a party a journey that finds an event or a boss is kept with its inputs until both files are written. The focus is one of these inputs. Such a record without a focus keeps its old form.
 
