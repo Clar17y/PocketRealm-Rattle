@@ -359,7 +359,7 @@ def under_events(binary, assets):
     with fixture(ROOT) as save:
         player = Player(binary, assets, save, NAME)
         with player.serve():
-            create(player, 0)
+            create(player, 1)
         calm = player.file.read_bytes()
         for events in (b"", record):
             player.file.write_bytes(events + calm)
@@ -382,7 +382,8 @@ def under_events(binary, assets):
         for wrong in ("1 6 0 8 0", "3 6 0 8 0", "4 6 0 8 0", "2 6 1 8 0", "2 6 0 8 1", "2 8 0 8 0", "2 4 0 8 0", "2 12 18 8 0", "2 58 0 8 0",
                       "2 6 0 68 0", "02 6 0 8 0", "2 6 0 8 -1", "2 6 0 8"):
             player.file.write_bytes(begun.replace(marks, f" {wrong} 1 ".encode()))
-            refused_start(binary, assets, player.file, NOW, "INVALID_SAVE")
+            with player.serve(), preserved(player.file):
+                error(request(player.port, player.home + "/site-fight"), 503, "CHARACTER_UNAVAILABLE")
         player.file.write_bytes(begun)
 
         late = NOW + 7 * HOUR

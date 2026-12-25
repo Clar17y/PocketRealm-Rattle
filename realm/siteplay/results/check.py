@@ -17,6 +17,8 @@ def coverage_table():
         "refuse |",
         f"| Rounds | {counts['rounds']:,}, each with action, target, hits, damage, effects, potions, exact pools and draws |",
         f"| Enemies | {rules['variants']:,} combinations of creature, trait and role |",
+        f"| World events | {counts['underEvents']} rooms, {counts['underEvents'] - counts['eventForOthers']} of them with "
+        "enemies that an event changes |",
         f"| Actions and enemy moves | all {rules['actions']} actions, {rules['moves']} enemy move labels, every condition met "
         "and unmet |",
         f"| Settled rooms | {counts['settled']:,}, with {counts['decayedDuringFight']} in which enemies left during the "

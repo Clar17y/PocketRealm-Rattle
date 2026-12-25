@@ -32,6 +32,8 @@ Clear a room to earn experience and move on to the next one. The last room opens
 
 One enemy leaves a site every four hours, also during a fight. An enemy that has left the site by the end gives no reward.
 
+[World events](../worldevents/README.md) make the enemies of a room stronger or weaker. The events at the start count for the whole fight. The fight page and the report name them. An event that begins later waits for your next fight.
+
 Some talents do nothing in rooms, as in the original: Battle Cry, Berserker Rage, Elixir, Suppressed, Frozen, Sniper's Mark, Regeneration, life leech and armour piercing. The original help says that decayed rooms lose the automatic bonus. Its code never does that, so this game doesn't either.
 
 ## Saves

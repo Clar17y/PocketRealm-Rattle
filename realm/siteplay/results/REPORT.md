@@ -8,6 +8,8 @@ The original keeps a fight by hand in Redis: health, pools, effects, enemies and
 
 A damaged save is refused wherever a number contradicts the rest: the enemies of the room, the state of the site, the size of the chest bonus, the experience, the times and the number of revisions. Some numbers have nothing to contradict them, such as the health, the potions and the targets a fight began with. Changing one of those describes another fight that was possible, and the game opens it. Once a site is gone, its last report can only be checked against itself.
 
+World events are a decision of the game, so they are saved too. A fight keeps the events of its first moment, at most three, and a loaded save builds its enemies from them again. The game accepts only events that can exist together in that zone.
+
 The random words of a fight by hand are set aside when it starts. Other actions in between, such as a new quest, draw from later words. Abandoning a fight does not bring the same luck back.
 
 Everything behind the new record is a complete save in the older format, with the older state of each site. The older checks still run on it unchanged. Then the new record replaces the state of the sites it has changed.
@@ -26,14 +28,15 @@ The [comparison](../../checks/siteplay_replay.mjs) runs the pinned round resolve
 
 | Recorded check | Coverage |
 |---|---|
-| [Requests](siteplay_replay.json) | 8,515, and 12 malformed ones that the native rules refuse |
-| Rounds | 37,676, each with action, target, hits, damage, effects, potions, exact pools and draws |
+| [Requests](siteplay_replay.json) | 9,738, and 12 malformed ones that the native rules refuse |
+| Rounds | 42,877, each with action, target, hits, damage, effects, potions, exact pools and draws |
 | Enemies | 3,531 combinations of creature, trait and role |
+| World events | 642 rooms, 230 of them with enemies that an event changes |
 | Actions and enemy moves | all 50 actions, 53 enemy move labels, every condition met and unmet |
-| Settled rooms | 4,151, with 65 in which enemies left during the fight |
-| Altered copies | 20, all noticed by the comparison itself |
-| [Played over HTTP](siteplay_restart.json) | 15 fights by hand with 108 rounds, each round in a new process, and 525 starts of the game in all |
-| Damaged saves | 1,119 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
+| Settled rooms | 4,732, with 74 in which enemies left during the fight |
+| Altered copies | 21, all noticed by the comparison itself |
+| [Played over HTTP](siteplay_restart.json) | 16 fights by hand with 121 rounds, each round in a new process, and 558 starts of the game in all |
+| Damaged saves | 1,131 cut or changed saves refused, 59 changes that describe another possible fight opened and played on |
 
 Automatic rooms without a template also agree with the older native room rules.
 
@@ -46,6 +49,8 @@ All 30 deliberate faults in the rules were refused, each for the rule named befo
 The [campaign](../../checks/siteplay_restart.py) uses the forms a browser would send. Every round by hand runs in a new process, and page, file and turns have to agree before and after. Every third answer is lost on the way, and each round's old form is sent a second time. In 24 trials the process is killed during a round, and the file holds either the old or the new state.
 
 Sites with two rooms are played by hand, automatically and in both mixtures. Only the automatic rooms count for the chest. A save from before this version with one of two rooms cleared opens unchanged and goes on with its second room.
+
+A fight that starts under two world events keeps its stronger enemies after both events are over, also after a restart. Events that begin during a fight leave its enemies alone.
 
 In the middle of a second room the campaign damages the save. It cuts the new record at each number and writes up to six wrong values in its place.
 
