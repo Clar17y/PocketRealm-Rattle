@@ -419,6 +419,7 @@ def shared(app):
                 active = [tag for tag in re.findall(r"<(?:button|input|select|textarea)[^>]*>", waits.split('class="casino-page"')[1])
                           if "disabled" not in tag and 'type="hidden"' not in tag and 'type="radio"' not in tag]
                 require(not active and '<fieldset class="board">' not in waits and 'id="exchange"' not in waits, "nothing to lose while it waits")
+        return 2*len(clients)
 
     with fixture() as save:
         with party.server(app, save) as live:
@@ -426,7 +427,7 @@ def shared(app):
             html = see(a)
             numbers = {int(place): promised(text) for place, text in re.findall(r'name="place" value="(\d+)" required><span>([^<]*)</span>', html)}
             spots = {tuple(sorted(n)): place for place, n in numbers.items() if place >= CORNER}
-            look(clients, 0)
+            views = look(clients, 0)
             require(stakes(html) == [10, 50, 100], "the original amounts")
             with writes(save, TABLE, CEDAR):
                 html = accepted(c, BET, place=RED, amount=7, stake=100)
@@ -443,11 +444,12 @@ def shared(app):
                                    (b, (0, 0, RED, RED, DOZEN, COLUMN, 40, spots[17, 18], spots[1, 2, 4, 5], spots[2, 5], spots[2, 5]))):
                 for place in places:
                     bet(client, place, 1)
-            look(clients, 60)
+            views += look(clients, 60)
         # Everything stays until the next round can start.
         for moment, seconds in ((49_999, 11), (50_000, 10), (59_999, 1), (60_000, 5), (64_999, 1), (65_000, 0)):
             with clock(NOW+moment), party.server(app, save, ("party",)) as live:
-                look([live.login(name, rev) for name, rev in zip(NAMES, (15, 14, 5))], seconds)
+                views += look([live.login(name, rev) for name, rev in zip(NAMES, (15, 14, 5))], seconds)
+    return views
 
 
 def interrupted(app):
@@ -871,7 +873,7 @@ def run(app):
     compared = silence(app, state)
     second = payment(app, state)
     won = everywhere(app)
-    shared(app)
+    views = shared(app)
     interrupted(app)
     retries(app)
     count = damaged(app, second)
@@ -885,7 +887,7 @@ def run(app):
     unattended(app)
     return dict(comparedReplies=compared, damaged=count, interruptedPayments=4, interruptedOpenings=1, lostReplies=1,
                 races=1, liveRounds=1, players=len(PARTY)-1, places=129, wonBets=won, fullSaves=3,
-                attemptsAtTheLimit=attempts, clockSteps=steps, exchangeDays=days)
+                attemptsAtTheLimit=attempts, clockSteps=steps, exchangeDays=days, tableViews=views)
 
 
 if __name__ == "__main__":

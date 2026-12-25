@@ -880,7 +880,7 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .panel {padding:clamp(14px,3vw,24px); margin-bottom:16px}
 .casino-page .row {gap:8px 14px; align-items:end}
 .casino-page .row>* {margin-bottom:0}
-.casino-page .stakes {display:flex; flex-wrap:wrap; gap:8px; margin-top:12px}
+.casino-page .stakes {display:flex; flex-wrap:wrap; gap:8px}
 .casino-page small {font-size:.84rem; letter-spacing:0; text-transform:none; color:var(--muted)}
 .casino-page button:disabled {opacity:.45; cursor:not-allowed}
 .casino-page fieldset {border:0; margin:0; padding:8px 0}
@@ -898,6 +898,7 @@ footer span {color:var(--accent); margin:0 7px}
 .casino-page .black span,.casino-page li.black,.casino-page b.black {background:#16130f; color:#fff}
 .casino-page .green span,.casino-page li.green,.casino-page b.green {background:#1d6b3c; color:#fff}
 .casino-page .board input:checked+span,.casino-page .board .won span {opacity:1; outline:3px solid var(--accent); outline-offset:-1px}
+.casino-page .board .won span {animation:glow .8s ease-in-out infinite alternate}
 .casino-page .board input:focus-visible+span {outline:3px solid #fff; outline-offset:1px}
 .casino-page .inside {display:contents}
 /* The numbers of a color, half, dozen or column light up under the pointer, or else when it is chosen. */
@@ -922,6 +923,7 @@ form:not(:has(.outside>:hover)):has(.outside>[value="45"]:checked) .inside :nth-
 form:has(.outside>[value="46"]:hover) .inside :nth-child(3n) span,
 form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-child(3n) span {filter:brightness(1.45); box-shadow:inset 0 0 0 2px #e8b755b3}
 .casino-page .chips {position:absolute; z-index:1; left:80%; top:50%; translate:-50% -50%; display:grid; pointer-events:none}
+.casino-page .even .chips {left:86%}
 .casino-page .chips.above {left:50%; top:-2px}
 .casino-page .chips.beside {left:calc(100% + 2px)}
 .casino-page .chips.below {left:50%; top:calc(100% + 2px)}
@@ -941,9 +943,11 @@ form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-
 .casino-page .clock::before {counter-reset:second var(--second); content:counter(second); animation:second 65s steps(65) calc(var(--left) - 65s) both}
 .casino-page .turn,.casino-page .pay {display:grid}
 .casino-page .turn>*,.casino-page .pay>* {grid-area:1/1; min-width:0}
-.casino-page .pay {position:sticky; bottom:0; z-index:2; padding:10px 0; background:var(--surface)}
+.casino-page .pay {margin-inline:-4px; padding:10px 4px; background:var(--surface)}
+.casino-page .pay>div {display:flex; flex-wrap:wrap; align-items:end; gap:12px 20px}
+.casino-page .board:enabled~.pay {position:sticky; bottom:0; z-index:2}
 .casino-page .till {animation:leave 1ms var(--left) forwards}
-.casino-page .after {visibility:hidden; animation:come 1ms var(--left) forwards}
+.casino-page .after {visibility:hidden; align-self:center; animation:come 1ms var(--left) forwards}
 .casino-page [style] .board :is(legend,span) {animation:shut 1ms var(--left) forwards}
 @property --second {syntax:"<integer>"; inherits:false; initial-value:0}
 @keyframes second {from {--second:65} to {--second:0}}
@@ -951,7 +955,8 @@ form:not(:has(.outside>:hover)):has(.outside>[value="46"]:checked) .inside :nth-
 @keyframes come {to {visibility:visible}}
 @keyframes shut {to {opacity:.45}}
 @keyframes spin {to {rotate:1turn}}
-@media (prefers-reduced-motion:reduce) {.casino-page .spin::after {animation:none}}
+@keyframes glow {to {outline-color:#e8b75559}}
+@media (prefers-reduced-motion:reduce) {.casino-page .spin::after,.casino-page .board .won span {animation:none}}
 .casino-page ul,.casino-page ol {margin:0; padding:0; list-style:none}
 .casino-page ul li {padding:7px 0; font-size:.94rem; color:var(--muted)}
 .casino-page ul li+li {border-top:1px solid var(--edge)}

@@ -3,7 +3,8 @@ from pathlib import Path
 import re
 import unittest
 
-STYLE = (Path(__file__).resolve().parents[1] / "style.css").read_text(encoding="utf-8")
+REALM = Path(__file__).resolve().parents[1]
+STYLE = (REALM / "style.css").read_text(encoding="utf-8")
 BOARD = range(1, 37)
 # The page gives each number the class of its color. The other groups go by its position.
 GROUPS = {37: ".red", 38: ".black", 39: {n for n in BOARD if n % 2}, 40: {n for n in BOARD if n % 2 == 0},
@@ -33,6 +34,13 @@ def lit(style):
 class BoardTests(unittest.TestCase):
     def test_each_group_lights_its_own_numbers(self):
         self.assertEqual(lit(STYLE), [GROUPS, GROUPS])
+
+    def test_the_seconds_fit_the_longest_wait(self):
+        steps = re.findall(r"animation:second (\d+)s steps\((\d+)\) calc\(var\(--left\) - (\d+)s\) both", STYLE)
+        starts = re.findall(r"from \{--second:(\d+)\} to \{--second:0\}", STYLE)
+        longest = re.search(r"const NEXT: u32 = ([\d_]+)", (REALM / "app/src/casino_log.rt").read_text(encoding="utf-8"))[1]
+        self.assertEqual([*steps, *starts], [("65", "65", "65"), "65"])
+        self.assertEqual(int(longest), 65_000)
 
     def test_a_wrong_rule_is_noticed(self):
         changes = [(f'[value="{a}"]:{state}', f'[value="{b}"]:{state}') for state in ("hover", "checked") for a, b in ((37, 38), (39, 40), (41, 43), (44, 45))]

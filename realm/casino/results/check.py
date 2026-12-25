@@ -99,6 +99,8 @@ def coverage_table():
         f"and {len(goals['negativeControls'])} altered replies that were refused |",
         f"| [Every button](casino_restart.json) | {played['places']} places played over HTTP, with payment, history "
         "and balance as the button says |",
+        f"| [Chips and waiting](casino_restart.json) | {played['tableViews']} pages of three players at 8 moments, with the chips of "
+        "all saved bets and the time until the page loads again |",
         f"| [Before the wheel stops](casino_restart.json) | {played['comparedReplies']} replies compared between two "
         "games with different numbers |",
         f"| [Bets at the size limit](casino_restart.json) | {played['attemptsAtTheLimit']} refused attempts at a new round, and "
