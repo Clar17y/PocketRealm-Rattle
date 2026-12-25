@@ -396,8 +396,8 @@ WORLD_CONTROLS = {
         "narrow-low-bracket": ("lower", "own * 3 / 4", "own * 4 / 5", "exact"),
         "bracket-without-minimum": ("lower", ".min(own.saturating_sub(100))", "", "exact width"),
         "cut-high-bracket": ("upper", "own * 5 + 3", "own * 5", "exact"),
-        "exclude-high-end": ("close", "upper(own) + span < rating", "upper(own) + span <= rating", "exact"),
-        "widen-one-end": ("close", "upper(own) + span < rating", "upper(own) < rating", "exact"),
+        "exclude-high-end": ("close", "upper(own) + span < rating", "upper(own) + span <= rating", "returns-then-upper-rating-clause-exact"),
+        "widen-one-end": ("close", "upper(own) + span < rating", "upper(own) < rating", "returns-then-upper-rating-clause-exact"),
         "nine-opponents": ("reach", "< 10", "< 9", "exact"),
         "late-cooldown-end": ("waiting", "now < last", "now <= last", "exact over"),
         "cooldown-before-attack": ("waiting", "last != 0 && ", "", "exact never"),
@@ -722,7 +722,10 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
-            no_example = {"late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",
+            no_example = {"nine-opponents", "draw-as-defeat", "steep-odds", "round-loss-away", "double-factor", "knock-out-attacker",
+                          "late-clean-escape", "tenth-of-health", "defender-leads-ties", "same-initiative-word", "overdraw-any-pool",
+                          "useless-arena-defend", "monster-hit-curve", "lucky-one", "unlucky-twenty", "ticks-pierce-armour",
+                          "late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",
                           "one-can-land", "twenty-can-miss", "wrong-hit-curve", "reuse-check-word", "useless-defend",
                           "ignore-worn-armour", "free-actions", "overfull-pool", "reward-lost-health",
                           "full-absorb-credit", "cheap-survival", "divide-by-negative", "whole-share-each", "lower-floor",
