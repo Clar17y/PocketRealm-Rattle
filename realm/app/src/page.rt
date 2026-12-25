@@ -855,8 +855,7 @@ fn equip_option(out: &mut String, g: &Game, p: relics::Piece, key: u32, previous
 fn stone_stats(out: &mut String, g: &Game, piece: Item) {
     if !g.trades.stoned(piece.id) { return; }
     let s = vex::stone(piece.kind);
-    let name = (0..vex::COUNT).filter(|&id| id > 3 && vex::fits(id, piece.kind))
-        .find_map(vex::offer).map_or("", |o| o.name);
+    let name = (4..vex::COUNT).find(|&id| vex::fits(id, piece.kind)).and_then(vex::offer).map_or("", |o| o.name);
     let _ = write!(out, r#"<span class="rolls">{}"#, name);
     for (value, label) in [(s.attack, "attack"), (s.magic_power, "magic power"), (s.accuracy, "accuracy"),
         (s.armour, "armor"), (s.magic_defence, "magic defense"), (s.health, "health")] {

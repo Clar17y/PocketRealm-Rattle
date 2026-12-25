@@ -234,9 +234,7 @@ impl Party {
             self.bosses.intact(save)?;
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
-            if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
-                return Err("SAVE_CONFLICT");
-            }
+            characters::unchanged(save, Shared::Mail, self.mailbox.stable(&self.group).as_deref())?;
             return crate::rankings::page(save, &self.group, actor, &self.admitted, &self.standings, &self.bosses.state.members, path);
         }
         if path == "/friends" || path.starts_with("/play/friend-") {

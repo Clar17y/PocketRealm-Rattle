@@ -1,7 +1,8 @@
 //! The casino screen. It works without scripts, so a page that loads again
 //! forgets a choice that was not sent. It does that when the wheel stops and
 //! when the next round can start, but not while a bet can still be placed.
-use crate::{cargo, casino_log};
+use crate::cargo;
+use crate::casino_log::{self, CLOSE, NEXT, SPIN};
 use crate::casino_store::Hall;
 use crate::page::{self, amount, escape_html};
 use crate::state::{Game, Outcome, Receipt};
@@ -178,9 +179,9 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
         return Ok(out);
     }
     let (state, left) = match phase {
-        1 => (format!("{}s until the wheel stops · Betting closes in {}s", seconds(60_000 - clock), seconds(50_000 - clock)), 60_000 - clock),
-        2 => (format!("Spinning... · {}s until the wheel stops", seconds(60_000 - clock)), 60_000 - clock),
-        3 => (format!("Result · The next round can start in {}s", seconds(65_000 - clock)), 65_000 - clock),
+        1 => (format!("{}s until the wheel stops · Betting closes in {}s", seconds(SPIN - clock), seconds(CLOSE - clock)), SPIN - clock),
+        2 => (format!("Spinning... · {}s until the wheel stops", seconds(SPIN - clock)), SPIN - clock),
+        3 => (format!("Result · The next round can start in {}s", seconds(NEXT - clock)), NEXT - clock),
         _ => ("Idle · The next bet starts a round".to_string(), 0),
     };
     let _ = write!(out, r#"<section class="panel" data-round="{}" data-phase="{}"><h2>Roulette</h2><p>{}</p>"#, t.number, phase, state);
@@ -190,7 +191,7 @@ pub fn render(g: &Game, hall: &Hall, now: u64, receipt: Option<&Receipt>) -> Out
         let _ = write!(out, r#"<p class="landed {}" data-number="{}">{} {}</p>"#, color(n).to_lowercase(), n, n, color(n));
         if playing {
             let won: u64 = mine.bets.iter().map(|&b| casino::pays(b, n) as u64).sum();
-            let staked: u64 = mine.bets.iter().map(|b| b.1 as u64).sum();
+            let staked = casino_log::stakes(&mine.bets);
             if won != 0 { let _ = write!(out, "<p><strong>{}You staked {} and get {} gold.</strong></p>", if won >= BIG { "Big win! " } else { "" }, amount(staked), amount(won)); }
             else { let _ = write!(out, "<p>You staked {} gold and won nothing.</p>", amount(staked)); }
             let goals = crate::honors::paid(g);

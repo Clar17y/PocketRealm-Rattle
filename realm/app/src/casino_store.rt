@@ -86,8 +86,7 @@ impl Ledger {
 
     /// Whether nothing else has replaced the table.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
-        if store.read_shared(Shared::Casino).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
-        Ok(())
+        characters::unchanged(store, Shared::Casino, self.raw.as_deref())
     }
 
     /// Save the round before the bet that opens it. If the bet never follows,

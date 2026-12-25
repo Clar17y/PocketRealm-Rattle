@@ -9,8 +9,11 @@ use std::fmt::Write;
 
 const FIRST: u64 = 946_684_800_000;
 const END: u64 = 4_102_444_800_000;
-/// Milliseconds from the start of a round until the wheel stops.
-const SPIN: u32 = 60_000;
+// Milliseconds from the start of a round until betting closes, until the wheel
+// stops and until the next round can start.
+pub const CLOSE: u32 = 50_000;
+pub const SPIN: u32 = 60_000;
+pub const NEXT: u32 = 65_000;
 /// The file adds this to the word of a round, which then always has ten digits.
 /// If a small word made a save shorter, a full save would accept a bet or not
 /// depending on the number to come.
@@ -65,6 +68,8 @@ impl Chips {
     pub fn paid(&self) -> bool { self.round != 0 && self.due.is_none() }
 }
 
+pub fn stakes(bets: &[Bet]) -> u64 { bets.iter().map(|b| b.1 as u64).sum() }
+
 impl Log {
     pub fn new() -> Self {
         Self { exchanges:0, exchanged:0, placed:0, wagered:0, paid:0, peak:0, round:0, begun:0, word:0,
@@ -75,7 +80,7 @@ impl Log {
     pub fn changes(&self) -> u64 { self.exchanges as u64 + self.placed as u64 }
 
     /// Stakes of the bets that are still in play.
-    pub fn staked(&self) -> u64 { self.bets.iter().map(|b| b.1 as u64).sum() }
+    pub fn staked(&self) -> u64 { stakes(&self.bets) }
 
     /// When the wheel stops in the last round.
     pub fn stopped(&self) -> u64 { self.begun + SPIN as u64 }

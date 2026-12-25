@@ -204,9 +204,11 @@ pub fn validate(g: &Game, now: u64) -> Outcome<()> {
     if g.version == r.first {
         let mut expected = badges::EMPTY;
         let mut updated = r.started;
-        for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id) && g.casino.won()) {
-            updated = g.casino.stopped().max(r.started);
-            expected.at[id as usize] = updated;
+        if g.casino.won() {
+            for id in (0..COUNT).filter(|&id| r.book.at[id as usize] != 0 && badge_events::by_payment(id)) {
+                updated = g.casino.stopped().max(r.started);
+                expected.at[id as usize] = updated;
+            }
         }
         if r.updated != updated || r.book != expected || r.counters != badge_events::initial(g) { return Err(BAD_SAVE); }
     }

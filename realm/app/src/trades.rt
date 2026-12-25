@@ -4,8 +4,9 @@
 use crate::boss_log::TROPHIES;
 use crate::deliveries::Shields;
 use crate::gear::Item;
+use crate::smithy::{self, Choice};
 use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
-use crate::{cargo, gear, production, rack, smithy};
+use crate::{cargo, gear, production, rack};
 use std::fmt::Write;
 
 /// One piece that Vex tempered or set a stone in. An upgraded shield keeps it.
@@ -153,18 +154,18 @@ pub fn owned(g: &Game, key: u32) -> u32 {
     })
 }
 
-/// The pieces this offer works on, also those it has already worked on. Kit
+/// The choices this offer works on, also those it has already worked on. Kit
 /// pieces and world drops are only counted, so equal copies are listed once.
-pub fn targets(g: &Game, offer: u32) -> Outcome<Vec<Item>> {
+pub fn targets(g: &Game, choices: &[Choice], offer: u32) -> Vec<Item> {
     let mut list: Vec<Item> = Vec::new();
-    for choice in smithy::choices(g)? {
+    for choice in choices {
         let p = choice.piece;
         if choice.stored || !vex::fits(offer, p.kind) { continue; }
         let same = |q: &Item| !rack::numbered(q.id) && !p.worn && !q.worn && !g.trades.marked(p.id) && !g.trades.marked(q.id)
             && (q.kind, q.rarity, q.code, q.maximum, q.current) == (p.kind, p.rarity, p.code, p.maximum, p.current);
         if rack::numbered(p.id) || !list.iter().any(same) { list.push(p); }
     }
-    Ok(list)
+    list
 }
 
 /// The key is zero without a chosen piece. Everything here happens on a copy
@@ -267,6 +268,8 @@ pub mod tests {
         }
         panic!("lost on the way to zone {zone}");
     }
+
+    pub fn offered(g: &Game, offer: u32) -> Vec<Item> { targets(g, &smithy::choices(g).unwrap(), offer) }
 
     fn trade(g: &Game, offer: u32, key: u32, at: u64) -> (Game, Trade) {
         let next = act(g, Action::Trade(offer, key), at);
@@ -374,7 +377,7 @@ pub mod tests {
         assert!(down.change(down.version, Action::Trade(2, buckler), at).is_ok_and(|(next, _)| next.hero.recovery == 125));
         let stowed = act(&own, Action::Move(true, t.after.id + 18, 1), at);
         refused(&stowed, 1, t.after.id, at, "ITEM_STASHED");
-        assert!(targets(&stowed, 1).unwrap().is_empty());
+        assert!(offered(&stowed, 1).is_empty());
     }
 
     #[test]
@@ -383,11 +386,11 @@ pub mod tests {
         let key = goods::piece(ROBES, 3);
         for _ in 0..3 { cargo::credit(&mut g, key, 1).unwrap(); }
         // The copies are one choice, and wearing them needs level 16.
-        assert_eq!(targets(&g, 3).unwrap().len(), 1);
+        assert_eq!(offered(&g, 3).len(), 1);
         // Two equal crafts have numbers, so they are two choices.
         let mut twins = g.clone();
         for _ in 0..2 { rack::crafted(&mut twins.rack, smith::roll(ROBES, 45, 16, 0, false, 7).unwrap()).unwrap(); }
-        assert_eq!(targets(&twins, 3).unwrap().len(), 3);
+        assert_eq!(offered(&twins, 3).len(), 3);
         let (g, t) = trade(&g, 3, key, at);
         let id = t.after.id;
         assert_eq!(condition(&t.after), (ROBES, 3, 0, 16_800, 168, false));
@@ -397,7 +400,7 @@ pub mod tests {
         assert!(g.trades.stoned(id) && g.trades.taken(3, id) && g.trades.taken(5, id));
         for offer in [3, 5] {
             refused(&g, offer, id, at, "AUGMENT_ALREADY_APPLIED");
-            let list = targets(&g, offer).unwrap();
+            let list = offered(&g, offer);
             assert_eq!(list.iter().map(|p| g.trades.taken(offer, p.id)).collect::<Vec<bool>>(), [true, false]);
         }
         // Without the mark the same piece would be a drop nobody could wear.
@@ -480,7 +483,7 @@ pub mod tests {
     fn kit_pieces_forged_differently_are_two_choices() {
         let (mut g, at) = trader([1, 0]);
         g.journey.as_mut().unwrap().gear[15] = 4;
-        let listed = |g: &Game| targets(g, 2).unwrap().iter().filter(|p| p.kind == 4).count();
+        let listed = |g: &Game| offered(g, 2).iter().filter(|p| p.kind == 4).count();
         assert_eq!(listed(&g), 1);
         let forged = |g: &Game, id: u32, other: u32| -> Vec<Game> {
             seeds().map(|seed| {
@@ -541,7 +544,7 @@ pub mod tests {
         g.journey.as_mut().unwrap().gear[15] = 2;
         let (g, t) = trade(&g, 2, 16, at);
         assert_eq!(condition(&t.after), (4, 1, 0, 10_800, 108, false));
-        assert_eq!(targets(&g, 2).unwrap().iter().filter(|p| p.kind == 4).count(), 2);
+        assert_eq!(offered(&g, 2).iter().filter(|p| p.kind == 4).count(), 2);
         let mut g = walk(&act(&g, Action::Equip(16), at), 1, &mut at);
         for _ in 0..40 {
             at += 3_600_000;
