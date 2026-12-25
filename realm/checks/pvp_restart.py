@@ -26,7 +26,7 @@ from hunt_restart import patch
 from lifecycle import HERO, encode, instance, request
 from world_compare import prefix
 
-GROUP, MAIL, ARENA, BOSSES = "realm.save", "mail.save", "arena.save", "encounters.save"
+GROUP, MAIL, ARENA, BOSSES, EVENTS = "realm.save", "mail.save", "arena.save", "encounters.save", "events.save"
 MEMBERS = tuple(f"member-P{i:02}.save" for i in (1, 2, 3))
 HOUR = 3_600_000
 WEEK = 7 * 24 * HOUR
@@ -58,15 +58,21 @@ START = {GROUP: FRIENDS, **{key: trained(name) for key, name in zip(MEMBERS, NAM
 
 @contextmanager
 def root(records):
+    """A folder with these files, in which everybody already has an account."""
     with fixture() as save:
         for name, raw in records.items():
             save.with_name(name).write_bytes(raw)
+        save.with_name("accounts.save").write_bytes(party.enrolled(records[GROUP]))
         yield save
 
 
+def everything(save):
+    return {path.name: entry[2] for path, entry in party.saves(save).items()}
+
+
 def snapshot(save):
-    """Every file but the world boss, who can appear whenever the game starts."""
-    return {path.name: entry for path, entry in party.snapshot(save).items() if path.name != BOSSES}
+    """Every file but the accounts, the world bosses and the events of the land, which the clock can change at any time."""
+    return {path.name: entry for path, entry in party.saves(save).items() if path.name not in (BOSSES, EVENTS)}
 
 
 def files(save):
@@ -479,7 +485,6 @@ def two_decisions(app):
     """A paid place at a world boss and a friendly fight. A start finishes either one and refuses both together."""
     # The first boss can appear half a day after the party's birth.
     at = NOW + 13 * HOUR
-    everything = lambda save: {path.name: entry[2] for path, entry in party.snapshot(save).items()}
 
     def played(state, act):
         with root(state) as save:
@@ -512,15 +517,83 @@ def two_decisions(app):
 
 def replaced_files(app, state, older, at):
     """An older file put back while the game runs stops it. Nothing is written over it."""
-    for key in (ARENA, MEMBERS[0], MEMBERS[1]):
+    keys = ARENA, *MEMBERS[:2], MAIL, BOSSES, EVENTS
+    for key in keys:
         with root(state) as save, server(app, save, at) as live:
             a = Seat(live, save, A)
-            form = a.form(2)
-            save.with_name(key).write_bytes(older[key])
+            form, path = a.form(2), save.with_name(key)
+            # The world is older than its first boss and its first event, and the mail than its first letter.
+            require(path.exists(), "file to replace")
+            if key in older:
+                path.write_bytes(older[key])
+            else:
+                path.unlink()
+            before = party.saves(save)
+            a.post("fight", form, 503, "SAVE_CONFLICT")
+            require(live.proc.wait(timeout=5) == 1 and party.saves(save) == before, "stopped game")
+    return len(keys)
+
+
+def acquainted(app, town):
+    """The profile of a friend, the age of a request, a title on the ladder and the picture of the Arena."""
+    plain = lambda html: re.sub(r"[0-9a-f]{32,64}", "", html)
+    social = lambda seat: int(re.search(r"Social revision (\d+)", seat.get("/friends"))[1])
+    # Cedar has the experience of level 25, which earns a title.
+    outer, base = player(town[MEMBERS[2]])
+    with root(town | {MEMBERS[2]: outer + patch(base, {22: 62_500, 23: 29})}) as save:
+        with server(app, save, NOW) as live:
+            a, b, c = (Seat(live, save, name) for name in NAMES)
+            require("<bdi>" not in a.get() + a.get("/arena/rankings"), "nobody has a title")
+            for op, more in (("start", {}), ("title", dict(achievement=32))):
+                expect(c.client.request(f"/play/achievement-{op}", c.client.fields(c.rev, **more)), 200)
             with guard(save):
-                a.post("fight", form, 503, "SAVE_CONFLICT")
-                require(live.proc.wait(timeout=5) == 1, "stopped game")
-    return 3
+                for path, line in (("/arena", "Rating: 1000 | Lv.25"), ("/arena/rankings", "Level 25")):
+                    page = a.get(path)
+                    require(f"<p><bdi>Veteran</bdi> · {line}</p>" in page and page.count("<bdi>") == 1, "one title")
+                    require("url(/arena.webp)" in page, "picture on the page")
+                require("url(/arena.webp)" not in a.get("/arena/spar/2"), "no picture for a spar")
+                status, picture = request(live.port, "/arena.webp")
+                require(status == 200 and picture == (app[1] / "arena.webp").read_bytes(), "the original picture")
+                # Everybody starts with one worn shield. The eleven places stand in the order of the original.
+                page = a.get("/friends/2")
+                shield = "Common Wayfinder Buckler"
+                require(re.findall("<dt>(.*?)</dt><dd>(.*?)</dd>", page) == [
+                    (place, shield if place == "Off hand" else "Empty") for place in ("Head", "Neck", "Chest", "Gloves", "Belt",
+                     "Legs", "Boots", "Main hand", "Off hand", "Ring", "Charm")], "places")
+                require("#" not in page.split("<dl>")[1].split("</dl>")[0] and "Durability" not in page, "nothing else about it")
+                require(f"<h1>{B}</h1>" in page and "Level 12 · <span class=\"online\">Online</span>" in page, "friend")
+                require(all(a.client.base + path in page for path in ("/mail/write/2", "/arena/spar/2")), "links of a profile")
+            expect(b.client.request("/play/unequip", b.client.fields(b.rev, slot=102)), 200)
+            with guard(save):
+                require(a.get("/friends/2").count("<dd>Empty</dd>") == 11, "taken off")
+                require(a.client.base + "/friends/2" in a.get("/friends"), "link from the list")
+                # One answer for everybody who may not look, whether that member exists or not.
+                answers = {plain(seat.get(f"/friends/{number}", 404)).replace(f"/friends/{number}", "") for seat, numbers in
+                           ((a, (0, 1, 3, 4, "02", "x", 2**32 + 2)),) for number in numbers}
+                require(len(answers) == 1, "one refusal")
+                for number in (1, 2):
+                    c.get(f"/friends/{number}", 404)
+                for cookie in (None, b.client.cookie):
+                    expect(frame(live.port, a.client.base + "/friends/2", cookie=cookie), 403)
+            # Asking opens nothing on either side.
+            expect(c.client.request("/play/friend-send", c.client.fields(social(c), target=1)), 200)
+            with guard(save):
+                a.get("/friends/3", 404)
+                c.get("/friends/1", 404)
+                require(all("just now" in seat.get("/friends").lower() for seat in (a, c)), "new request")
+        ages = ((NOW + 3 * HOUR - 1, "2h ago"), (NOW + WEEK - 1, "6d ago"), (NOW + WEEK, "1w ago"))
+        for at, words in ages:
+            with server(app, save, at) as live:
+                a, c = Seat(live, save, A), Seat(live, save, C)
+                require(all(f">{words}</time>" in seat.get("/friends") for seat in (a, c)), "age of a request")
+        with server(app, save, NOW + WEEK) as live:
+            a, b = Seat(live, save, A), Seat(live, save, B)
+            require(a.get("/friends/2").count("<dd>Empty</dd>") == 11, "profile after a restart")
+            expect(b.client.request("/play/friend-block", b.client.fields(social(b), target=1)), 200)
+            with guard(save):
+                a.get("/friends/2", 404)
+                b.get("/friends/1", 404)
+    return dict(titles=1, profiles=1, ages=len(ages) + 1)
 
 
 def damaged(app, state, at):
@@ -575,13 +648,14 @@ def run(binary, assets):
     broken = damaged(app, last, NOW + 6 * HOUR)
     conflicts = replaced_files(app, last, story[1][1], NOW + 12 * HOUR)
     two_decisions(app)
+    social = acquainted(app, town)
     digest = sha256()
     for name, raw in [*sorted(last.items()), *sorted(final.items())]:
         digest.update(pack("<I", len(name)) + name.encode() + pack("<I", len(raw)) + raw)
     return dict(decisions=len(done), stops=sum(n for n, _ in totals), refusedStarts=sum(n for _, n in totals),
                 damaged=broken, conflicts=conflicts, rounds=ROUNDS, fights=len(bouts), victories=ends["Victory"], defeats=ends["Defeat"],
                 draws=ends["Draw"], cleanEscapes=ends["clean"], goals=goals, scouts=1, spars=1, races=1, lostReplies=1,
-                saves_sha256=digest.hexdigest())
+                saves_sha256=digest.hexdigest(), **social)
 
 
 if __name__ == "__main__":
