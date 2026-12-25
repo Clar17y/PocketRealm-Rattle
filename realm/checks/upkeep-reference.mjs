@@ -40,7 +40,7 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
   const factors = ['trash','elite'].map(role => resolveExplorationDurabilityMultiplier(null, role));
   assert.deepEqual(factors, [1,1.5]);
 
-  // Fights also wear down pieces that a workshop or Vex has made stronger.
+  // A workshop or Vex can make a piece stronger than its template.
   function instance(kind, current, maximum, rarity = 1, percent = 100) {
     const template = templates[kind-1];
     assert.ok(template && rarities[rarity-1]);
@@ -73,8 +73,8 @@ export async function fixture(game = fileURLToPath(new URL('../../game/', import
     return [maxDurability, repairTurnCost(tier, false), repairTurnCost(tier, true)];
   }
 
-  async function repair(kind, current, maximum, rarity, word, unpaid = false) {
-    const item = instance(kind, current, maximum, rarity);
+  async function repair(kind, current, maximum, rarity, word, unpaid = false, percent = 100) {
+    const item = instance(kind, current, maximum, rarity, percent);
     const events = [];
     const denied = Error('Turn debit refused');
     const tx = {

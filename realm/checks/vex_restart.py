@@ -473,7 +473,8 @@ def counter(app, source, report):
             t.trade(0, 5, robes.id)
             t.trade(0, 3, robes.id)
         with t.at(NOW + 2*MINUTE):
-            raced(t, 0, 2, drops.id)
+            gloves = raced(t, 0, 2, drops.id)
+            t.wear(0, gloves)
             t.trade(0, 0, refused="INSUFFICIENT_ITEMS")
             pages(t, damage)
         rich = alder.encode()
@@ -483,7 +484,7 @@ def counter(app, source, report):
         with t.at(NOW + 2*MINUTE):
             battle(t, 0, BOAR)
         with t.at(NOW + 3*MINUTE):
-            home(t, robes, spare, shield)
+            home(t, robes, spare, shield, (gloves, blade))
         for raw in damaged(rich, shield.id):
             t.path(0).write_bytes(raw)
             with clock(NOW + 3*MINUTE):
@@ -541,7 +542,7 @@ def raced(t, i, offer, item):
     m, client = t.members[i], t.client(i)
     answer = t.source.ask("buy", offer=offer, item=item, **m.world())
     form = client.fields(client.rev, offer=offer, item=item)
-    m.trade(answer, offer, item, t.now)
+    piece = m.trade(answer, offer, item, t.now)
     m.project()
     start = Barrier(2, timeout=5)
 
@@ -553,6 +554,7 @@ def raced(t, i, offer, item):
         require(sorted(clients.map(submit, range(2))) == [200, 409], "one winner")
     t.report["trades"] += 1
     t.look(i)
+    return piece
 
 
 def pages(t, damage):
@@ -580,7 +582,7 @@ def pages(t, damage):
 
 
 def battle(t, i, mob):
-    """Hunt with the blade, its stone and the shield. The original fights the same fight."""
+    """Hunt with everything that is on. The original fights the same fight."""
     m, client = t.members[i], t.client(i)
     worn = [p for p in m.pieces if p.worn]
     pools = [client.api("hp")["currentHp"], *(client.api("resources")[k]["current"] for k in ("stamina", "mana"))]
@@ -612,12 +614,20 @@ def battle(t, i, mob):
     t.report["fights"] += 1
 
 
-def home(t, robes, spare, shield):
-    """Back in town. The stash, the Forge and the bin treat the pieces as the original does."""
+def home(t, robes, spare, shield, worn):
+    """Back in town. Repairs, the stash, the Forge and the bin treat the pieces as the original does."""
     m = t.members[0]
     t.errand(0, "/play/travel", ("PR5", "PR9", "PR12"), destination=0)
     shelf = t.read(0, "/equipment")
     require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold." in shelf, "Vex's work on the equipment page")
+    for piece in worn:
+        require(piece.current < 100*piece.maximum, "wear")
+        fixed = t.source.ask("repair", piece=vars(piece), seed=m.base[WORDS["seed"]])
+        turns = t.client(0).api("turns")["currentTurns"]
+        piece.current, piece.maximum = fixed["current"], fixed["maximum"]
+        t.errand(0, "/play/repair", ("PR5",), item=piece.id)
+        require(turns - t.client(0).api("turns")["currentTurns"] == fixed["cost"], "price of a repair")
+        t.report["repairs"] += 1
     robes.stored = True
     t.errand(0, "/play/deposit", ("PR5", "PR8"), item=robes.id+18, quantity=1)
     t.trade(0, 5, robes.id, refused="ITEM_STASHED")
