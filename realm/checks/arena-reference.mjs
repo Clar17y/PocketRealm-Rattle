@@ -198,7 +198,7 @@ export async function warriors(code, modifiers) {
     ({slot:key*roles.length+rank, mobTemplateId:mob.id, prefix, role})));
   zone.modifiers = modifiers;
   const loaded = await loadRoomMobsAsRaidState(slots, mob.zoneId, mobFamilyId, null).finally(() => { zone.modifiers = neutral; });
-  return loaded.mobs.map(m => [m.maxHp, m.damageMin, m.damageMax, loaded.mobXpByEncounterMobId[m.id]]);
+  return loaded.mobs.map(m => [m.maxHp, m.stats.damageMin, m.stats.damageMax, loaded.mobXpByEncounterMobId[m.id]]);
 }
 
 // Default participant from buildParticipantForEncounterSite, without guild,

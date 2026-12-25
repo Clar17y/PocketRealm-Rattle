@@ -23,6 +23,7 @@ async function corpus() {
   const pick = list => list[choose(list.length)];
   function ask(verb, fields, expected) {
     inputs.push([verb, ...fields].join('\t'));
+    assert.ok(typeof expected === 'string' || expected.every(Number.isSafeInteger), verb);
     outputs.push(typeof expected === 'string' ? 'ERR\t'+expected : expected.join('\t'));
   }
 
@@ -44,14 +45,16 @@ async function corpus() {
     return list;
   }
   const flat = list => [list.length, ...list.flat()];
-  // The families and the creatures of the other references, by their numbers.
-  const home = (list, known) => ({spawnMods:{global:known.general, byFamily:new Map(list.map((id, i) => [id, known.own(i)]))},
+  // The families and the creatures of the other references. The original takes
+  // a family without an ID for none, so the first one must not be number 0.
+  const kin = families.map(x => x.id);
+  const home = known => ({spawnMods:{global:known.general, byFamily:new Map(kin.map((id, i) => [id, known.own(i)]))},
     cachedZoneEvents:[], cachedWorldEvents:[]});
-  const zoneFamilies = families.map((_, i) => ({mobFamilyId:i,
+  const zoneFamilies = kin.map((mobFamilyId, i) => ({mobFamilyId,
     mobFamily:{members:mobs.flatMap((m, k) => f.kin[k] === i ? [{mobTemplate:{id:m.id}}] : [])}}));
-  const mobToFamilyMap = new Map(mobs.map((m, k) => [m.id, f.kin[k]]));
-  const wilds = known => ({...home(families.map((_, i) => i), known), zoneFamilies, mobToFamilyMap,
-    computeZoneModifiers:(a, b, {mobFamilyId}) => known.enemy(mobFamilyId)});
+  const mobToFamilyMap = new Map(mobs.map((m, k) => [m.id, kin[f.kin[k]]]));
+  const wilds = known => ({...home(known), zoneFamilies, mobToFamilyMap,
+    computeZoneModifiers:(a, b, {mobFamilyId}) => known.enemy(kin.indexOf(mobFamilyId))});
 
   const about = (...types) => m => types.includes(effect(m));
   const spawning = about('spawn_rate_up', 'spawn_rate_down');
@@ -59,7 +62,8 @@ async function corpus() {
     const {turnsToExplore:full} = zones[zone];
     for (let i = 0; i < 60; i++) {
       const list = events(zone, spawning), known = f.under(list), rate = known.rate(zone);
-      const request = [zone, pick([0, full/4, full/2, full]), 3 | 1 << zone, choose(2), 100+choose(300), choose(2**32)];
+      // Every zone is known. Events never change the chance to find another.
+      const request = [zone, pick([0, full/4, full/2, full]), 2047, choose(2), 100+choose(300), choose(2**32)];
       ask('ROLL', [...request, ...flat(list)], roll(...request, rate));
       coverage.rolls++;
       coverage[rate > 1 ? 'moreEncounters' : 'fewerEncounters'] += Number(rate !== 1);
@@ -74,7 +78,7 @@ async function corpus() {
     }
     for (let i = 0; i < 150; i++) {
       const list = events(zone, spawning), tier = 1+choose(4), seed = choose(2**32);
-      const site = await discover(zone, tier, seed, home(families.map(x => x.id), f.under(list)));
+      const site = await discover(zone, tier, seed, home(f.under(list)));
       ask('SITE', [zone, tier, seed, ...flat(list)], [site.family, site.size, site.slots.length, site.seed, ...site.slots.flat()]);
       coverage.sites++;
       coverage.otherSite += Number((await discover(zone, tier, seed)).family !== site.family);
@@ -144,8 +148,8 @@ for (const [name, count] of Object.entries(coverage)) assert.ok(count > 0, name)
 const requests = encode(inputs), expected = encode(outputs);
 const negativeControls = controls(inputs, outputs, expected), compared = probe !== '--reference-only';
 // Freeze both streams before the independent probe runs.
-assert.equal(hash(requests), '4f1872230d8ab426628743e508319bcbde91cbfd7f19f326d0d941063d6ba6f6');
-assert.equal(hash(expected), '307445b2134fcd0f7a6fc227df73a7e2f84da01909086026ecdb1971b705b3f5');
+assert.equal(hash(requests), '6df37de6f69658493005062ed5becad20ae33ed23d0022ceb3b8ceea764fad0a');
+assert.equal(hash(expected), '3a0a270f5c261dc15f29eb49eda36885daf7cf29a01320e23e67a148e8a55e20');
 if (compared) {
   const result = spawnSync(probe, [], {env:{}, input:requests, timeout:90_000, maxBuffer:expected.length+65_536});
   if (result.error) throw result.error;

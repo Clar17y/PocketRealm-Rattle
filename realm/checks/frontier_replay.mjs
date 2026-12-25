@@ -158,8 +158,8 @@ export function replay(probe, focusedOnly = false) {
     reject(valid.with(i,value), 'invalid combat stats');
   }
   for (const stamina of [-0.25,NaN,Infinity,142.125]) reject(valid.with(5,stamina), 'invalid stamina');
-  reject([6,10,0,125,0,0,1,788,0,0], 'invalid combat stats');
-  reject([6,106,0,125,0,0,1,788,0,0], 'invalid combat stats');
+  reject([6,10,0,125,0,0,1,161,0,0], 'invalid combat stats');
+  reject([6,106,0,125,0,0,1,449,0,0], 'invalid combat stats');
   reject([6,4294967296,0,125,0,0,1,0,0,0], 'bad word');
   record(...valid);
   for (const [key,n] of Object.entries(counts)) assert.ok(n > 0, 'Missing ' + key);
