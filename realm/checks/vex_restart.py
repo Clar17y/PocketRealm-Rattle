@@ -339,7 +339,8 @@ class Table:
         m.parts.update({tag: value for tag, value in after.items() if tag in touched})
         m.base = m.parts["PR5"]
         verify(self.save, self.files())
-        return self.read(i, reply=reply)
+        # Some of them answer with a page of their own instead of a notice.
+        return unescape(self.client(i).page(reply).html)
 
     def trade(self, i, offer, item=0, refused=None, **more):
         """Send the form of one offer. The original decides what happens."""
@@ -611,7 +612,7 @@ def battle(t, i, mob):
 def home(t, robes, spare, shield):
     """Back in town. The stash, the Forge and the bin treat the pieces as the original does."""
     m = t.members[0]
-    t.errand(0, "/play/travel", ("PR5", "PR9"), destination=0)
+    t.errand(0, "/play/travel", ("PR5", "PR9", "PR12"), destination=0)
     shelf = t.read(0, "/equipment")
     require(STONE[4] in shelf and STONE[5] in shelf and "Soulbound · Cannot be sold." in shelf, "Vex's work on the equipment page")
     robes.stored = True
