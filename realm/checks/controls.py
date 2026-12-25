@@ -267,6 +267,8 @@ WORLD_CONTROLS = {
         "unearned-discovery": ("local", "metric < 15", "metric <= 15", "exact before_bosses"),
         "lose-boss-wins": ("local", " || metric == 17", "", "exact"),
         "accept-duel-wins": ("local", "metric == 17", "(metric == 17 || metric == 18)", "exact after_bosses"),
+        "lose-guild-contracts": ("local", "metric >= 20", "metric > 20", "exact"),
+        "accept-later-metric": ("local", "metric < 24", "metric <= 24", "exact after_guilds"),
         "omit-last-family": ("local", "metric < 55", "metric < 54", "exact"),
     }),
     "mail": (("clock", "updated <= now", "now >= updated"), {
@@ -485,6 +487,8 @@ WORLD_CONTROLS = {
         "deny-first-week": ("history", "(all - current) as u64 <= prior", "((all - current) as u64) < prior", "possible"),
         "invent-charge": ("entitled", "all > 0", "all != 1", "owned"),
         "wrong-luck-cost": ("debits", "35 * luck", "34 * luck", "prices"),
+        "forget-reroll": ("debits", " + 20 * reroll as u64", "", "prices empty"),
+        "sell-after-reroll": ("sold", "id == REROLL", "id >= REROLL", "subset index"),
         "drop-weekly-order": ("increment", "current + 1", "current", "counts earlier"),
         "debit-wrong-charge": ("charges", "let first = mask % 2", "let first = mask / 2", "returns-then-second-protection-clause-allowed allowed luck_cost"),
         "discard-protection": ("charges", "protection - second", "0", "protection_cost"),
