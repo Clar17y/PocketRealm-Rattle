@@ -68,8 +68,13 @@ function schedule(lane,seed,before) {
   return {word,turns:masks.flatMap((m,i) => m ? [i+1] : [])};
 }
 
-// A guided exploration draws nothing before its fight on turn 50, with the
-// first creature of the region.
+// The original's guided exploration meets this creature of the region.
+function weakest(zone) {
+  const local = mobs.filter(m => m.zoneId === land.zones[zone].id);
+  return mobs.indexOf(local.find(m => m.name === 'Field Mouse') ?? local[0]);
+}
+
+// It draws nothing before its fight on turn 50.
 async function trip(s,lane,tier=1,reset=false,guided=false) {
   const travel = lane === 'travel', zone = lane === 'world' ? 2 : 1;
   const before = zone === 1 ? s.forest ?? 30000 : s.progress ?? 0;
@@ -86,7 +91,7 @@ async function trip(s,lane,tier=1,reset=false,guided=false) {
   if (guided) t.maximum = maxHp;
   s.seed = tape.word;
   for (const turn of tape.turns) {
-    const [mob,prefix,elite,seed] = guided ? [mobs.findIndex(m => m.zoneId === land.zones[zone].id),0,0,s.seed] :
+    const [mob,prefix,elite,seed] = guided ? [weakest(zone),0,0,s.seed] :
       land.encounter(zone,before,travel ? null : tier,s.seed);
     const r = await ambush({gear,profile,levels,mob,prefix,elite,seed,rotation,reset,
       hp:s.hp,stamina:s.stamina,mana:s.mana,stock:s.stock});

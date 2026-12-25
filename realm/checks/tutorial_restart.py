@@ -4,7 +4,7 @@ python3 -B realm/checks/tutorial_restart.py BINARY ASSETS
 
 The guided explorations, the texts, the XP rates and the template costs come
 from the pinned original. Every later deed is also done by a twin that skipped
-the guide. Both saves must then be the same except for the guide's own record.
+the rest of the guide. Both saves must then be the same except for the step.
 """
 from collections import Counter
 from contextlib import ExitStack
@@ -131,7 +131,6 @@ class Pupil(patrol.Campaign):
 
     def play(self, trip):
         self.guide, self.report = EXPLORING+1, 1
-        self.recovery = trip["maximum"]
         super().play(trip)
 
     def encode(self):
@@ -156,8 +155,6 @@ class Pupil(patrol.Campaign):
         s.update({k: p[k] for k in ("hp", "stamina", "mana", "seed", "gold")})
         s["melee"] = dict(zip(("xp", "window", "reset_at", "points"), patrol.skill(p, 0)))
         s["journey"]["summary"]["prior_exits"] = 0
-        if s["recovery"]:
-            s["recovery"] = self.recovery
         return head + packed(s)
 
 
@@ -167,6 +164,9 @@ class Late(patrol.Campaign):
     def __init__(self, game, sword, guided=True):
         self.guide, self.report = (EXPLORING, 0) if guided else (5, None)
         super().__init__(game, sword)
+        # Whoever stands at the fifth step has saved a template.
+        first = next(i for i, step in enumerate(self.steps) if step.trip)
+        self.before, self.steps = self.steps[first-1].raw, self.steps[first:]
 
     def play(self, trip):
         if self.report is not None:
@@ -240,7 +240,8 @@ def bars(page):
 
 
 def marked(page):
-    return re.findall(r'<a class="guide-next" href="[^"]*">([^<]*)<span class="spoken"> · Next step</span></a>', page.html)
+    return re.findall(r'<a class="guide-next" href="[^"]*"(?: aria-current="page")?>([^<]*)'
+                      r'<span class="spoken"> · Next step</span></a>', page.html)
 
 
 def guided(who, texts, step, ready):
@@ -277,7 +278,8 @@ def requests(who, step, ready):
     for number in range(16):
         if ended:
             code = "TUTORIAL_COMPLETE" if number == SKIPPED or (number == 0 and step == SKIPPED) else "INVALID_STEP"
-        elif number == SKIPPED or (number == step+1 and ready):
+        elif number == SKIPPED or (number == step+1 and (ready or step in (1, 2))):
+            # Only the page asks for the weapon of the first two steps, like the original.
             continue
         else:
             code = "INVALID_STEP"
@@ -304,7 +306,7 @@ def first_day(binary, assets, pupil, texts, counts):
                 who = Player(port, save, FIRST, counts)
                 step, _ = told(who.raw)
                 path = post.path.removeprefix(who.path(""))
-                ready = path == GUIDE
+                ready = path in (GUIDE, POST+"add")  # One action already makes a template.
                 if path == EXPLORE:
                     page = who.look(EXPLORE.removeprefix("/play"))
                     check("fixed offer", [[(f["name"], f["value"], f["type"]) for f in fields[2:]]
@@ -343,12 +345,11 @@ def renamed(raw, name, old=FIRST):
 
 
 def twin(raw, name=SECOND):
-    """The same save of a character that skipped the guide on its first day."""
-    step, _ = told(raw)
-    check("own record", raw.startswith(mark(step)[:-2]), True)
-    raw = raw.split(b" ", 3)[3]
-    check("first day", raw.count(origin(FIRST, 5)), 1)
-    return raw.replace(origin(FIRST, 5), origin(name, SKIPPED))
+    """The same save of a character that skipped the guide after its guided exploration."""
+    step, report = told(raw)
+    own = mark(step, report)
+    check("own record", raw.startswith(own), True)
+    return renamed(mark(SKIPPED, report) + raw[len(own):], name)
 
 
 # Page, form and the step that follows. Other deeds between them do not count.
@@ -431,7 +432,8 @@ def advised(who, *parts):
 def setbacks(binary, assets, kept, counts):
     """Bad luck leaves the step as it is, and the guide still says how to go on."""
     seven, nine = kept[EXPLORING+1], kept[9]
-    weak = lambda raw: player(raw)[0] + patch(player(raw)[1], {5: 1})
+    # One health point and a random state that ends the next fight in a knockout.
+    weak = lambda raw: player(raw)[0] + patch(player(raw)[1], {5: 1, 20: 0})
     with fixture(ROOT_SAVE) as save, preserved(save):
         # The site is given up. Another journey finds the next one.
         Pair.write(save, seven)
@@ -600,10 +602,12 @@ def undisturbed(binary, assets, games, sword, counts):
         with resume(binary, assets, save, NOW) as port:
             for step in range(6):
                 who = Player(port, save, f"Step_{step:02}", counts)
-                quiet(who, "/explore", "/map", "/equipment", "/sites")
-                home = who.look()
-                check("no banner", bars(home), "")
-                check("quiet offer on Location", SKIPPED in who.offers(home), True)
+                quiet(who, "/explore", "/map", "/sites")
+                # Location and the pages of the step itself still offer it, as in earlier releases.
+                for path, offered in (("/", True), ("/equipment", step in (1, 2))):
+                    page = who.look(path)
+                    check("no banner", (bars(page), marked(page)), ("", []))
+                    check("quiet offer on " + path, SKIPPED in who.offers(page), offered)
             # The first campaign without a name has no guide.
             page = Page(ok(request(port, "/")))
             check("unnamed", (bars(page), page.values(GUIDE, "step")), ("", []))
@@ -628,7 +632,7 @@ def together(binary, assets, pupil, twelve, texts, counts):
     app = binary, assets
     starts = {party.A: renamed(birth(), party.A), party.B: renamed(pupil.ready, party.B),
               party.C: renamed(twelve, party.C)}
-    pages = ("/friends", "/rankings", "/mail")
+    pages = ("/friends", "/leaderboard", "/mail", "/bosses")
     with fixture(party.world()) as save:
         files = {name: party.member(save, name) for name in starts}
         for name, raw in starts.items():
@@ -736,7 +740,7 @@ class Browser:
         return self.send(HINT+path, form)
 
 
-def explained(binary, assets, town, field, texts, counts):
+def explained(binary, assets, town, field, counts):
     """Each page explains itself until this browser has confirmed it. The save never changes."""
     with fixture(ROOT_SAVE) as save, preserved(save):
         fresh = renamed(birth(), "Hazel")
@@ -783,3 +787,205 @@ def explained(binary, assets, town, field, texts, counts):
             hazel.rev += 1
             with untouched(save):
                 check("no old news", (hazel.seen, hazel.titles("/")), (SEEN, {}))
+
+
+def damaged(binary, assets, kept, counts):
+    """A record that no play of this game leaves is refused, and the other characters still open."""
+    six, seven, eight = kept[EXPLORING], kept[EXPLORING+1], kept[EXPLORING+2]
+    body = six.removeprefix(mark(6))
+    fought = seven.removeprefix(mark(7, 1))
+    cases = {
+        "early_step": mark(5)+body, "late_step": mark(15)+body, "first_step": mark(0)+body,
+        "no_fight": mark(6, 1)+body, "no_report": mark(7, 1)+body, "wrong_report": mark(7, 2)+fought,
+        "unknown_report": mark(7, 3)+fought, "still_exploring": mark(6, 1)+fought,
+        "no_room": mark(8, 1)+fought, "done_early": mark(FINISHED, 1)+fought, "skipped_other": mark(SKIPPED, 2)+fought,
+        "older_first_day": six.replace(origin(FIRST, 5), origin(FIRST, 4)),
+        "finished_first_day": six.replace(origin(FIRST, 5), origin(FIRST, FINISHED)),
+        "twice": mark(6)+six, "leading_zero": b"PR50 06 0 "+body, "short": b"PR50 6 "+body,
+        "signed": b"PR50 -6 0 "+body, "too_large": b"PR50 4294967302 0 "+body,
+        "not_outside": body.replace(b"PR15 ", mark(6)+b"PR15 ", 1),
+        "changed_amount": fought_with(seven, offered=101), "changed_turn": fought_with(seven, turn=49),
+        "changed_enemy": fought_with(seven, mob=0), "changed_charge": fought_with(seven, spent=99),
+    }
+    good = {"ready": six, "walked": seven, "cleared": eight, "skipped": mark(SKIPPED)+body,
+            "skipped_later": mark(SKIPPED, 1)+fought}
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        for name, raw in (cases | good).items():
+            sibling(save, name).write_bytes(renamed(raw, name))
+        with resume(binary, assets, save, NOW) as port, untouched(save):
+            for name in cases:
+                for path, form in (("/", None), (GUIDE, dict(player=name, rev=13, step=SKIPPED))):
+                    try:
+                        error(request(port, f"/c/{name}{path}", form), 503, "CHARACTER_UNAVAILABLE")
+                    except AssertionError as exc:
+                        raise AssertionError(f"{name}: {exc}") from exc
+                counts["CHARACTER_UNAVAILABLE"] += 2
+            for name in good:
+                Player(port, save, name, counts).look()
+    # The first campaign has no name and so no guide.
+    with fixture(mark(6)+ROOT_SAVE) as save:
+        refused_start(binary, assets, save, NOW, "INVALID_SAVE")
+    counts["INVALID_SAVE"] += 1
+
+
+def fought_with(raw, **changes):
+    """The guided report with one changed number. The rest of the save stays consistent."""
+    head, base = player(raw)
+    fields = base.split()
+    # The journey's summary follows the only site. Its first event is the fight.
+    start = fields.index(str(NOW).encode(), 280)
+    check("summary", [int(n) for n in fields[start+1:start+4]], [100, 100, 1])
+    places = dict(offered=start+1, spent=start+2, turn=start+11+12+1, mob=start+11+12+3)
+    for key, value in changes.items():
+        check("another value", fields[places[key]] != str(value).encode(), True)
+        fields[places[key]] = str(value).encode()
+    return head + b" ".join(fields) + b"\n"
+
+
+WORK = ("Mining", "Woodcutting", "Foraging", "Refining", "Alchemy")
+COMBAT = ("Melee", "Ranged", "Magic")
+ROW = re.compile(r"<h2>(\w+) · Level (\d+)</h2>\s*<p>([\d,]+) XP · \d+ skill points?( · Maximum level reached)?</p>"
+                 r'<p>(?:Level (\d+) at ([\d,]+) XP · ([\d,]+) XP to go · )?<b class="(\w+)">XP rate (\d+)%</b></p>')
+
+
+def number(text):
+    return int(text.replace(",", ""))
+
+
+def batches(rows, size):
+    """Groups of equal size. The last one repeats its first row."""
+    for i in range(0, len(rows), size):
+        group = rows[i:i+size]
+        yield group + group[:1]*(size-len(group))
+
+
+def rates(binary, assets, start, rows, counts):
+    """Every level bound and every whole percent, five trades and three combat skills at a time."""
+    work = list(batches([r for r in rows if r["kind"] == "mining"], len(WORK)))
+    combat = list(batches([r for r in rows if r["kind"] == "melee"], len(COMBAT)))
+    head, base = player(start)
+    fields = lambda r: (r["xp"], r["window"], NOW, r["level"]-1)
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        groups = {}
+        for i in range(max(len(work), len(combat))):
+            five, three = work[i % len(work)], combat[i % len(combat)]
+            values = {}
+            for at, row in zip((30, 34, 38, 55, 59, 63), (*five, three[0])):
+                values.update(zip(range(at, at+4), fields(row)))
+            old = practice()
+            check("one practice record", head.count(old), 1)
+            name = f"Skill_{i:03}"
+            raw = head.replace(old, practice(fields(three[1]), fields(three[2]))) + patch(base, values)
+            sibling(save, name).write_bytes(renamed(raw, name))
+            groups[name] = dict(zip((*WORK, *COMBAT), (*five, *three)))
+        with resume(binary, assets, save, NOW) as port, untouched(save):
+            for name, expected in groups.items():
+                html = ok(request(port, f"/c/{name}/skills"))
+                shown = {row[0]: row[1:] for row in ROW.findall(html)}
+                for skill, r in expected.items():
+                    level, xp, last, following, at, left, mood, rate = shown[skill]
+                    check(skill + " level", (int(level), number(xp), int(rate)), (r["level"], r["xp"], r["rate"]))
+                    want = (str(r["level"]+1), r["next"], r["next"]-r["xp"]) if r["next"] else ("", 0, 0)
+                    check(skill + " next level", (following, number(at or "0"), number(left or "0")), want)
+                    check(skill + " last level", bool(last), r["next"] is None)
+                    check(skill + " colour", mood, "good" if r["rate"] >= 70 else "fair" if r["rate"] >= 40 else "poor")
+                total = int(re.search(r"<b>Total level (\d+)</b>", html)[1])
+                # Seven trades that nobody has used yet stand at level one.
+                check("total level", total, sum(r["level"] for r in expected.values()) + 7)
+                counts["rates"] += len(expected)
+
+
+def passes(binary, assets, start, rows, counts):
+    """What one pass of a template costs, compared with what comes back meanwhile."""
+    head, base = player(start)
+    own = library(2, 1, record(1, "First steps", slot(34), slot(0)))
+    check("own template", head.count(own), 1)
+    line = re.compile(r"<p>(Stamina|Mana) · Costs up to ([\d,.]+), ([\d,.]+) comes back"
+                      r'(?: · <b(?: class="rotation-alert")?>([^<]*)</b>)?</p>')
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        for i, row in enumerate(rows):
+            # A second action needs a condition. It does not change the cost.
+            slots = [slot(normal) if then == 50 else slot(normal, 8, then=then) for normal, then in row["slots"]]
+            raw = head.replace(own, library(2, 1, record(1, "Pass", *slots)))
+            raw += patch(base, {7: row["pools"][0], 9: row["pools"][1]})
+            sibling(save, f"Pass_{i:03}").write_bytes(renamed(raw, f"Pass_{i:03}"))
+        with resume(binary, assets, save, NOW) as port, untouched(save):
+            for i, row in enumerate(rows):
+                html = ok(request(port, f"/c/Pass_{i:03}/templates/1"))
+                expected = []
+                for pool, cost, regained, label in zip(("Stamina", "Mana"), row["cost"], row["regained"], row["labels"]):
+                    if label is not None:
+                        check("pool", label.split(":")[0], pool)
+                        label = label.split(": ")[1]
+                        rounds = re.fullmatch(r"~([\d,]+) rounds? before exhaustion", label)
+                        # The original counts passes and calls them rounds.
+                        label = f"Runs out after about {rounds[1]} pass{'' if rounds[1] == '1' else 'es'}" if rounds else label
+                    expected.append((pool, cost, regained, label or ""))
+                check(f"pass {i}", line.findall(html), expected)
+                size = len(row["slots"])
+                check("steps", f"Cost of one pass · {size} step{'s'*(size > 1)}</h3>" in html, True)
+                counts["passes"] += 1
+
+
+def app(binary, assets, start, counts):
+    """The files that let a browser install the game, and the page with the news."""
+    with fixture(ROOT_SAVE) as save, preserved(save):
+        sibling(save, FIRST).write_bytes(start)
+        with resume(binary, assets, save, NOW) as port, untouched(save):
+            page = Page(ok(request(port, f"/c/{FIRST}/character")))
+            check("manifest link", '<link rel="manifest" href="/manifest.json">' in page.html, True)
+            check("news link", page.links.count(f"/c/{FIRST}/whats-new"), 1)
+            status, headers, body = party.frame(port, "/manifest.json")
+            manifest = json.loads(body)
+            check("manifest", (status, headers.get_content_type()), (200, "application/json"))
+            check("own address", (manifest["start_url"], manifest["display"]), ("/", "standalone"))
+            for icon in manifest["icons"]:
+                status, headers, body = party.frame(port, icon["src"])
+                check("icon", (status, headers.get_content_type(), body[:8]), (200, icon["type"], b"\x89PNG\r\n\x1a\n"))
+                size = "x".join(str(int.from_bytes(body[i:i+4], "big")) for i in (16, 20))
+                check("icon size", size, icon["sizes"])
+            page = scoped(request(port, f"/c/{FIRST}/whats-new"), FIRST, base_fields(start)[0])
+            entries = page.html.split('<section class="panel content news">')[1].split("</section>")[0]
+            check("news", entries.count("<h2>"), SEEN >> 24)
+            counts["icons"] += len(manifest["icons"])
+
+
+def run(binary, assets):
+    plans, pages = reference("tutorial-plans"), reference("guide-pages")
+    texts = [Text(*row) for row in pages["lessons"]]
+    ordinary = patrol.reference(ROOT / "game")
+    sword = ordinary["sword"]
+    games = {g["name"]: g for g in plans["games"]}
+    pupils = [Pupil(g) for name, g in games.items() if name.startswith("pupil")]
+    others = [Late(g, sword) for name, g in games.items() if not name.startswith("pupil")]
+    counts, saves = Counter(), sha256()
+
+    pupil = pupils[0]
+    kept = first_day(binary, assets, pupil, texts, counts)
+    kept |= deeds(binary, assets, kept[EXPLORING+1], texts, counts)
+    for raw in [step.raw for game in (*pupils, *others) for step in game.steps] + [kept[step] for step in sorted(kept)]:
+        saves.update(raw)
+    for game in pupils:
+        replay(binary, assets, game.ready, game.steps[-1:], FIRST, counts)
+    for game in others:
+        replay(binary, assets, game.before, game.steps, FIRST, counts)
+    setbacks(binary, assets, kept, counts)
+    skips(binary, assets, kept, counts)
+    finish(binary, assets, kept[DONE], texts, counts)
+    undisturbed(binary, assets, ordinary["games"], sword, counts)
+    together(binary, assets, pupil, kept[DONE], texts, counts)
+    field = advanced(kept[EXPLORING], SKIPPED)
+    explained(binary, assets, advanced(kept[DONE], SKIPPED), field, counts)
+    damaged(binary, assets, kept, counts)
+    rates(binary, assets, field, pages["skills"], counts)
+    passes(binary, assets, field, pages["passes"], counts)
+    app(binary, assets, field, counts)
+    check("results of the guided fight", all(counts[key] >= 3 for key in ("wins", "defeats", "wounded", "escapes")), True)
+    return dict(revision=PIN, counts=counts, saves_sha256=saves.hexdigest(),
+                reference_sha256=sha256(canonical([plans, pages]).encode()).hexdigest())
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: tutorial_restart.py BINARY ASSET_DIR")
+    print(canonical(run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())))

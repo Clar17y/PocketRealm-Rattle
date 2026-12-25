@@ -243,7 +243,7 @@ class Campaign:
         s["character_xp"] += t["character"]
         check("character level", s["character_xp"] in self.experience, True)
         if not end["hp"]:
-            s.update(recovery=125, zone=0, previous=2)
+            s.update(recovery=t.get("maximum", 125), zone=0, previous=2)
             self.position = (0, 11)
         self.player = end
         summary = dict(at=NOW, before=t["before"], offered=t["offered"], spent=t["spent"], tier=t["tier"],
