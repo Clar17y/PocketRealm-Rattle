@@ -4,16 +4,21 @@ Run with python3 -B account_restart.py BINARY ASSETS. All names are synthetic. E
 password and code is random and dies with its folder. The report holds only counts,
 and a failure names lines of this file instead of a reply.
 """
+from contextlib import contextmanager
+import fcntl
 from hashlib import pbkdf2_hmac
 from html import escape
 import os
 from pathlib import Path
 import re
 from secrets import token_hex
-from struct import unpack
+import select
+import signal
+from struct import pack, unpack
 import subprocess
 import sys
 from tempfile import TemporaryFile
+import termios
 from time import monotonic, sleep, time
 
 import casino_restart as casino
@@ -39,6 +44,7 @@ MISMATCH = "Passwords do not match."
 WRONG = "Invalid credentials"
 FORM = "Fill in every field and try again."
 LOCK = "Account temporarily locked, try again later"
+BUSY = "Too many login attempts, please try again later"
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
 CHANGED = "Your password changed. Sign in again."
@@ -58,9 +64,6 @@ def frame(*args, **options):
     replies.append(reply)
     secrets.update(re.findall(r"=(" + HEX + ")", reply[1].get("Set-Cookie", "")))
     return reply
-
-
-party.frame = frame
 
 
 def told(reply, status, message, role="alert"):
@@ -102,6 +105,18 @@ def account(client, path="/settings/account", status=200, **fields):
     return page, page.values(client.base+"/play/end-session", "session"), reply
 
 
+def wrong_codes(live, guess, message):
+    """Twenty guesses. None may cost a slow calculation or keep the right code out later."""
+    def work():
+        times = Path(f"/proc/{live.proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[11:13]
+        return sum(map(int, times)) / os.sysconf("SC_CLK_TCK")
+
+    start = work()
+    for _ in range(20):
+        told(guess(token_hex(32)), 400, message)
+    require(work() < start + 1, "processor time of wrong codes")
+
+
 def registration(app):
     with fixture() as save:
         with server(app, save) as live:
@@ -117,12 +132,11 @@ def registration(app):
                 answers = {told(live.register(name, key), 400, NO_INVITE).replace(f'value="{name}"', "")
                            for name, key in ((A, "0"*64), (B, code), ("Nobody", code))}
                 require(len(answers) == 1, "one answer")
+                wrong_codes(live, lambda key: live.register(B, key), NO_INVITE)
                 for password, message in (("short", SHORT), ("a"*101, LONG), ("PASSWORD123", COMMON)):
                     told(live.register(A, code, password), 400, message)
                 told(live.submit("/register", name=A, code=code, password=party.PASSWORD, confirm="x"*12), 400, MISMATCH)
                 require(not stored(save), "no account yet")
-            # Five requests are used up now, so A has to wait. B was asked once.
-            told(live.register(A, code), 429, "Too many registration attempts, please try again later")
             file = member(save, B)
             good = file.read_bytes()
             file.write_bytes(b"invalid")
@@ -137,6 +151,9 @@ def registration(app):
             moved = party.frame(live.port, "/")
             home = party.frame(live.port, moved[1]["Location"], cookie=b.cookie)
             require(home[0] == 303 and home[1]["Location"] == b.base+"/", "return to the game")
+            for path in (moved[1]["Location"], b.base+"/"):
+                reply = party.frame(live.port, path[:-1], cookie=b.cookie)
+                require(reply[0] == 303 and reply[1]["Location"] == path, "address without its last slash")
             first = live.scope
         with server(app, save, ("party",)) as live:
             secrets.update(live.seen)
@@ -177,26 +194,39 @@ def guessing(app):
                 missing = told(live.submit("/login", name=C, password=fresh()), 401, WRONG)
                 wrong = told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
                 require(unknown.replace("Nobody", A) == missing.replace(C, A) == wrong, "one answer")
-                for _ in range(4):
-                    told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
-                # The right password gets no other answer than a wrong one.
-                locked = {told(live.submit("/login", name=A, password=p), 423, LOCK)
-                          for p in (fresh(), party.PASSWORD)}
+                for name in (A, C):
+                    for _ in range(4):
+                        told(live.submit("/login", name=name, password=fresh()), 401, WRONG)
+                # The right password gets no other answer than a wrong one, and nor does a name without an account.
+                locked = {told(live.submit("/login", name=name, password=p), 423, LOCK).replace(name, A)
+                          for name, p in ((A, fresh()), (A, party.PASSWORD), (C, fresh()))}
                 require(len(locked) == 1, "locked answer")
                 told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
                 play(live, B)
                 a.page(a.request("/"))
-                new = fresh()
-                _, _, reply = account(a, "/play/password", 423, current=party.PASSWORD, password=new, confirm=new)
-                told(reply, 423, LOCK)
-                for _ in range(2):
+                for _ in range(3):
                     told(live.submit("/login", name=A, password=party.PASSWORD), 423, LOCK)
-                told(live.submit("/login", name=A, password=party.PASSWORD), 429,
-                     "Too many login attempts, please try again later")
-                b.page(b.request("/"))
+                told(live.submit("/login", name=A, password=party.PASSWORD), 429, BUSY)
+                # Guesses in an open session lock the change of the password and nothing else.
+                new = fresh()
+                for current, status, message in (*((fresh(), 401, "Current password is incorrect") for _ in range(5)),
+                                                 (party.PASSWORD, 423, LOCK)):
+                    _, _, reply = account(b, "/play/password", status, current=current, password=new, confirm=new)
+                    told(reply, status, message)
+                play(live, B)
+            # Nobody at the door can keep a signed-in member from a new password.
+            told(a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
+                           timeout=party.SLOW), 200, UPDATED, "status")
+            play(live, A, new)
+            # The same goes for the invitation of a locked name.
+            live.login(C)
+            play(live, C)
+            for _ in range(5):
+                told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
+            told(live.submit("/login", name=B, password=party.PASSWORD), 423, LOCK)
         # Attempts and locks live in memory, like sessions.
         with party.guard(save), server(app, save, ("party",)) as live:
-            live.login(A)
+            play(live, B)
 
 
 def sessions(app):
@@ -306,21 +336,32 @@ def recovery(app):
                 forgot(live, A)
                 second = issued(live)
                 told(reset(first, new), 400, NO_CODE)
+                wrong_codes(live, lambda key: reset(key, new), NO_CODE)
                 told(reset(second, "short"), 400, SHORT)
                 told(reset(second, new, new+"x"), 400, MISMATCH)
                 a.page(a.request("/"))
+                # Somebody has locked the name and used up its attempts. The new password works at once all the same.
+                for status, message in (*[(401, WRONG)]*5, *[(423, LOCK)]*4, (429, BUSY)):
+                    told(live.submit("/login", name=A, password=fresh()), status, message)
             told(reset(second, new), 200, RESET, "status")
             require(opens(stored(save)[A], new), "reset hash")
             told(a.request("/"), 403, CHANGED)
             b.page(b.request("/"))
             with party.guard(save):
                 told(reset(second, fresh()), 400, NO_CODE)
-                told(reset(second, fresh()), 429, "Too many password reset requests, please try again later")
                 told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
-                play(live, A, new)
+                a = play(live, A, new)
                 forgot(live, A)
-                issued(live)
+                third = issued(live)
                 told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+                told(reset(third, "short"), 400, SHORT)
+            # That code still worked. A new password ends it.
+            last = fresh()
+            told(a.request("/play/password", dict(csrf=a.csrf, current=new, password=last, confirm=last),
+                           timeout=party.SLOW), 200, UPDATED, "status")
+            with party.guard(save):
+                told(reset(third, fresh()), 400, NO_CODE)
+                play(live, A, last)
 
 
 def unseen(app):
@@ -344,6 +385,69 @@ def unseen(app):
             ended = subprocess.run([app[0], save.parent, app[1], "0", str(party.NOW), *party.PARTY], cwd=save.parent, env={},
                                    stdin=subprocess.DEVNULL, stdout=closed, stderr=subprocess.PIPE, timeout=5)
         require((ended.returncode, ended.stderr) == (1, b"PocketRealm stopped. CANNOT_PRINT_ADDRESS\n"), "reason to stop")
+
+
+@contextmanager
+def window(app, save):
+    """The game in a terminal of its own. Yield the process and the terminal's inner end."""
+    outside, inside = os.openpty()
+    mode = termios.tcgetattr(inside)
+    mode[1] &= ~termios.OPOST  # Lines end as they do in a pipe.
+    termios.tcsetattr(inside, termios.TCSANOW, mode)
+
+    def own():
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen([app[0], save.parent, app[1], "0", str(party.NOW), "party"], cwd=save.parent, env={}, stdin=inside,
+                            stdout=inside, stderr=party.ERRORS, start_new_session=True, preexec_fn=own)
+    proc.stdout = os.fdopen(outside, "rb", 0)
+    try:
+        yield proc, inside
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+        os.close(inside)
+
+
+def paused(app):
+    """Ctrl+S in the terminal holds up nobody. Closing its window ends the game like any other program."""
+    with fixture() as save:
+        with server(app, save) as live:
+            secrets.update(live.seen)
+            live.login(A)
+            live.login(B)
+        with window(app, save) as (proc, inside):
+            def key(value, writable):
+                os.write(proc.stdout.fileno(), value)
+                end = monotonic() + 5
+                while bool(select.select([], [inside], [], .05)[1]) != writable:
+                    require(monotonic() < end, "terminal key")
+
+            live = party.Server(proc, NAMES, {A, B})
+            secrets.update(live.seen)
+            live.login(A)
+            b = live.login(B)
+            page, code = forgot(live, A), issued(live)
+            key(b"\x13", False)
+            with party.guard(save):
+                require(forgot(live, A) == page == forgot(live, "Nobody"), "one answer")
+                b.page(b.request("/"))
+                # The host never saw a newer code, so this one still counts.
+                told(live.submit("/reset-password", name=A, code=code, password="short", confirm="short"), 400, SHORT)
+            key(b"\x11", True)
+            # Nothing was kept for later. The next line belongs to the next request.
+            forgot(live, A)
+            code, new = issued(live), fresh()
+            told(live.submit("/reset-password", name=A, code=code, password=new, confirm=new), 200, RESET, "status")
+            proc.stdout.close()
+            require(proc.wait(timeout=5) == -signal.SIGHUP, "closed window")
+        with server(app, save, ("party",)) as live:
+            secrets.update(live.seen)
+            require(live.registered == {A, B}, "accounts after the window closed")
+            play(live, A, new)
 
 
 def absent(app):
@@ -383,9 +487,9 @@ def storage(app):
         good = file.read_bytes()
         require(file.stat().st_mode & 0o777 == 0o600, "private file")
         damage = [good[:-1], good+b"\0", b"", good[:12]]
-        # Magic, creation time, count, name, flag, rounds of zero and of too many.
+        # Magic, creation time, count, name, flag, no rounds and one too many.
         for at, raw in ((3, b"2"), (4, bytes([good[4] ^ 1])), (12, b"\2"), (14, b"a"), (19, b"\2"), (19, b"\0"),
-                        (20, b"\0"*4), (23, b"\xff")):
+                        (20, b"\0"*4), (20, pack("<I", ROUNDS+1))):
             damage.append(good[:at] + raw + good[at+len(raw):])
         for raw in damage:
             require(raw != good, "different file")
@@ -521,7 +625,7 @@ def run(binary, assets):
         files.extend(entry[2] for entry in found.values())
         return found
 
-    party.snapshot = snapshot
+    party.frame, party.snapshot = frame, snapshot
     with TemporaryFile() as party.ERRORS:
         registration(app)
         guessing(app)
@@ -529,6 +633,7 @@ def run(binary, assets):
         change(app)
         recovery(app)
         unseen(app)
+        paused(app)
         damaged = storage(app)
         settings(app)
         counts = dict(replies=len(replies), saves=len(files))

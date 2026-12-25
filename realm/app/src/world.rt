@@ -1,8 +1,9 @@
 //! One local character. Keep exact map state independent of the old
 //! two-location field projection used for harvesting, camp and workshop.
 use crate::goods::Goods;
+use crate::event_log::{CALM, Diary, Marks, NOTED};
 use crate::patrol::{self, Party};
-use crate::state::{Game, Outcome, Receipt};
+use crate::state::{Action, Game, Outcome, Receipt};
 use crate::{cargo, gear, goods, hunt};
 
 #[derive(Clone)]
@@ -63,6 +64,9 @@ pub struct Trip {
     pub events: Vec<Event>,
     pub drops: Vec<(u32,u32)>,
     pub mask: u32,
+    pub marks: Marks,
+    /// What became of an ordinary event on the way.
+    pub found: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +122,12 @@ pub fn sighted(g: &Game) -> Option<u32> {
         }
     }
     None
+}
+
+/// The journey that this offer means where the character stands. The mark is
+/// for a boss, which cannot appear on Forest Edge. See [`Action::Scout`].
+pub fn scouting(g: &Game, offer: u32, tier: u32, mark: u32) -> Action {
+    if zone(g) >= 2 { Action::Scout(offer, tier, mark) } else { Action::Explore(offer, tier) }
 }
 
 pub fn progress(g: &Game, id: u32) -> u32 {
@@ -180,8 +190,9 @@ pub fn gather(g: &mut Game, time: u64, id: u32, offer: u32) -> Outcome<Receipt> 
     let index = resource.skill as usize;
     let skill = g.field.skills[index];
     let level = field::level(skill.xp);
-    let result = harvest::gather_with_luck(spot.resource, here, spot.node, spot.at, time, offer,
-        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?)?;
+    let event = g.events.here(here)?.harvest(resource.item);
+    let result = harvest::gather_under(spot.resource, here, spot.node, spot.at, time, offer,
+        level, g.hero.champion_until > time, g.field.seed, crate::attire::luck(g)?, event)?;
     g.hero = camp::charge(&g.hero, time, result.spent)?.player;
     // harvest::batch_xp bounds this before constructing the result.
     if result.raw_xp > 6_000 { return Err("INVALID_STATE"); }
@@ -312,7 +323,7 @@ impl Party {
         let (mob, prefix, elite, word) = if travel {
             land::travel_mob(r.from, r.before, g.field.seed)?
         } else {
-            land::ambush(r.from, r.before, r.tier, g.field.seed)?
+            land::ambush_under(self.marks.all(), r.from, r.before, r.tier, g.field.seed)?
         };
         entry(g, mob)?.seen |= 1 << prefix;
         let (f, grants) = self.fight(&r.stats, r.mask, &r.worn, r.form, mob, prefix, elite, word)
@@ -349,7 +360,7 @@ impl Trip {
         Trip {
             stats:g.stats, worn:crate::rack::worn(g), form:crate::discipline::form(g), at:time, from, to, end:to, offered, spent:offered, level:g.hero.melee, tier, before,
             after:before, revealed:0, skill_xp:0, character_xp:0, lost:0, start_hp:v.hp,
-            end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g),
+            end_hp:v.hp, events:Vec::new(), drops:Vec::new(), mask:gear::mask(g), marks:CALM, found:NOTED,
         }
     }
 
@@ -362,9 +373,9 @@ impl Trip {
         }
     }
 
-    fn outcomes(&mut self, w: &mut World, turn: u32, flags: u32, lurking: bool, seed: &mut u32) -> Outcome<()> {
+    fn outcomes(&mut self, w: &mut World, turn: u32, flags: u32, lurking: bool, seed: &mut u32, diary: &mut Diary) -> Outcome<()> {
         if flags & 2 != 0 {
-            let s = places::discover(self.from, self.tier, *seed)?;
+            let s = places::discover_under(self.marks.all(), self.from, self.tier, *seed)?;
             *seed = s.seed;
             let id = w.allocate()?;
             self.events.push(Event::Site(turn, id, s.family, s.size, s.slots.len() as u32));
@@ -389,9 +400,10 @@ impl Trip {
         }
         if flags & 32 != 0 {
             // Record what the character discovered. Only a party turns a boss
-            // into a shared fight. Other event lifetimes need a world service.
+            // into a shared fight.
             let (code, end) = places::event(self.from, lurking, *seed)?;
             *seed = end;
+            if code < finds::EVENT_COUNT { self.found = diary.find(self.from, code, self.at); }
             self.events.push(Event::Local(turn, code));
         }
         Ok(())
@@ -445,6 +457,8 @@ pub fn travel(g: &mut Game, destination: u32, now: u64) -> Outcome<()> {
             break;
         }
     }
+    // Enemies on the road show the events of the zone and ignore them.
+    if !r.events.is_empty() { r.marks = g.events.here(origin.zone)?; }
     party.finish(g, now, patrol::TRAVEL, !r.events.is_empty())?.flush(&mut g.bag, now)?;
     let w = map(g)?;
     w.pos = arrival;
@@ -463,14 +477,16 @@ pub fn explore(g: &mut Game, now: u64, offer: u32, tier: u32, lurking: bool) -> 
     if tier == 0 || tier > land::unlocked(origin.zone, progress(g, origin.zone)) { return Err("INVALID_TIER"); }
     g.hero = camp::charge(&g.hero, now, offer)?.player;
     let mut party = Party::depart(g, &v, now)?;
+    party.marks = g.events.here(origin.zone)?;
     let mut r = Trip::start(g, &v, now, origin.zone, offer, tier);
-    let tape = land::roll(r.from, r.before, origin.known, g.hero.champion_until > now, offer, g.field.seed)?;
+    r.marks = party.marks;
+    let tape = land::roll_under(r.marks.all(), r.from, r.before, origin.known, g.hero.champion_until > now, offer, g.field.seed)?;
     g.field.seed = tape.seed;
     for (i, &flags) in tape.masks.iter().enumerate() {
         if flags == 0 { continue; }
         let turn = i as u32+1;
         if flags & 1 != 0 && !party.resolve(g, &mut r, turn)? { break; }
-        r.outcomes(g.world.as_mut().ok_or("INVALID_STATE")?, turn, flags, lurking, &mut g.field.seed)?;
+        r.outcomes(g.world.as_mut().ok_or("INVALID_STATE")?, turn, flags, lurking, &mut g.field.seed, &mut g.events)?;
     }
     r.after = land::advance(r.from, r.before, r.tier, r.spent);
     let w = map(g)?;

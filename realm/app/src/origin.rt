@@ -40,7 +40,7 @@ pub fn no_journey() -> Report {
         stats:initial_stats(true), worn:[0;12], form:styles::PLAIN, mask:0, level:0,
         at:0, offered:0, spent:0, tier:0, before:0, prior_exits:0,
         skill_xp:0, character_xp:0, lost:0, start_hp:0, end_hp:0,
-        drops:[0;12], events:Vec::new(),
+        drops:[0;12], events:Vec::new(), marks:crate::event_log::CALM, found:crate::event_log::NOTED,
     }
 }
 

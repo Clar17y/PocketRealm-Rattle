@@ -9,9 +9,8 @@ use std::fs::File;
 use std::io::Read;
 
 /// Rounds for a new password. Each password keeps the number it was made with.
+/// More are refused, so a changed file cannot make a sign-in slower than this.
 const ROUNDS: u32 = 1_000_000;
-// A changed file must not be able to stall the game.
-const MOST_ROUNDS: u32 = 20_000_000;
 const MAGIC: &[u8] = b"PRA1";
 
 pub fn random<const N: usize>() -> Outcome<[u8; N]> {
@@ -82,7 +81,7 @@ impl Accounts {
                 0 => None,
                 1 => {
                     let rounds = input.word()?;
-                    if rounds == 0 || rounds > MOST_ROUNDS { return Err(BAD_SAVE); }
+                    if rounds == 0 || rounds > ROUNDS { return Err(BAD_SAVE); }
                     Some(Secret {
                         rounds,
                         salt:input.take(16)?.try_into().map_err(|_| BAD_SAVE)?,
@@ -178,9 +177,11 @@ mod tests {
             bad[at] = value;
             assert!(Accounts::decode(&group(), &bad).is_err(), "byte {}", at);
         }
-        let mut idle = raw.clone();
-        for b in &mut idle[20..24] { *b = 0; }
-        assert!(Accounts::decode(&group(), &idle).is_err());
+        for (rounds, good) in [(0, false), (1, true), (ROUNDS, true), (ROUNDS + 1, false), (u32::MAX, false)] {
+            let mut other = raw.clone();
+            other[20..24].copy_from_slice(&rounds.to_le_bytes());
+            assert_eq!(Accounts::decode(&group(), &other).is_ok(), good, "{} rounds", rounds);
+        }
         assert!(Accounts::decode(&group(), &Accounts::encode(&group(), &[None, None])).is_err());
         let other = Circle::fixture(&["Alder", "Cedar"], 0, Vec::new());
         assert!(Accounts::decode(&other, &raw).is_err());

@@ -195,14 +195,15 @@ def refused(app, save, args=PARTY):
 
 def line(pipe):
     # No buffered read-ahead across the URL and the following invitation lines.
-    end = monotonic() + 5
+    # A game that ends closes the pipe, so only a busy machine waits this long.
+    end = monotonic() + 30
     data = bytearray()
     while len(data) < 128 and select.select([pipe], [], [], max(0, end-monotonic()))[0]:
         ch = os.read(pipe.fileno(), 1)
         if ch == b"\n":
             return data.decode("ascii")
         if not ch:
-            break
+            raise AssertionError("the game ended without an operator line")
         data.extend(ch)
     raise AssertionError("missing operator line")
 

@@ -1,4 +1,5 @@
-from Prim.Native.Nat use ℕ, zero, suc, min
+from Prim.Native.Nat use ℕ, zero, suc, min, ◌+◌, ◌≤◌, ◌<◌
+use Rattle.casino.specs as S
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from native.List use length, take
 from std.List use List, [], ◌∷◌, ◌++◌
@@ -21,5 +22,16 @@ append_assoc (x ∷ a) b c = ap (x ∷◌) (append_assoc a b c)
 pub append_nothing : {A : Type 0} (a : List A) → a ++ [] ≡ a
 append_nothing [] = refl
 append_nothing (x ∷ a) = ap (x ∷◌) (append_nothing a)
+
+-- A larger profit has the larger number in the ranking, and equal profits tie.
+pub profit_order : (paid staked paid' staked' : ℕ) → staked ≤ 9223372036854775808
+    → staked' ≤ 9223372036854775808 → paid + staked' < paid' + staked
+    → S.profit paid staked < S.profit paid' staked'
+profit_order _ _ _ _ a b more = omega only (a, b, more)
+
+pub profit_tie : (paid staked paid' staked' : ℕ) → staked ≤ 9223372036854775808
+    → staked' ≤ 9223372036854775808 → paid + staked' ≡ paid' + staked
+    → S.profit paid staked ≡ S.profit paid' staked'
+profit_tie _ _ _ _ a b same = omega only (a, b, same)
 
 pub ruleset default_tactic = (with_elements, take_capped, append_assoc, append_nothing)
