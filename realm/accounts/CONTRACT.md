@@ -20,6 +20,27 @@ PBKDF2 replaces bcrypt, and the two results are unrelated. Password hashes of th
 - **Get back in** after forgetting it. The page gives the same answer for every name. If the name has an account, a recovery code appears on the host's private terminal, and the host decides whether to pass it on.
 - **Change settings** that have an effect in this edition.
 
+## Roles
+
+This edition stores no role. Two kinds of people exist.
+
+- A **member** is on the list of names that the host gives when creating the group. The invitation for that name, shown only on the host's terminal, turns it into an account. All members have the same rights. Each reaches only their own character and their own sessions.
+- The **host** starts the game, reads its terminal and owns the save directory. The host has no account, no password and no page in this feature. With a recovery code the host can take over any account, but not unnoticed, because every session of that member ends.
+
+Nobody can grant, change or withdraw a role in the game, and the list of members is fixed once the group exists. The account file has no field for a role. Whoever changes that file can replace a password but gains no other right.
+
+The application decides who is asking in one place, for every request, before any page or action of a member:
+
+1. `Sessions::caller` compares the cookie with the open sessions in memory. It returns the number of the member and of the session, or the reason for a refusal.
+2. The address must lie below `/w/WORLD/c/NAME/` with the name of exactly that member.
+3. A form must also carry the token of exactly that session, which `Sessions::submitted` checks.
+
+No name, number or field that a browser sends takes part in the first step. Without a session only the sign-in, registration and recovery pages, the style sheet and the pictures work.
+
+A feature for the host needs its own secret from the terminal, its own session and its own check on every request. It must never derive the host from a member's session, name, number or password, and a member's cookie must not open its pages.
+
+The original stores `player` or `admin` with each account. Its source contains nothing that grants `admin`, so somebody has to set it in the database. Administrator routes and the chat read the role again from the database for every request. The view of a boss fight trusts the role inside the access token, which stays valid for up to 15 minutes after a change.
+
 ## Exact rules
 
 **Password.** Count UTF-16 units, as the original does. Fewer than 10 is too short and more than 100 is too long. Otherwise refuse a password that matches one of the original's 838 common passwords after lower-casing. Check in that order and use the messages of the original password check.
@@ -80,7 +101,7 @@ Nothing here sends email, so registration has no address, verification or reward
 
 ## Not included
 
-No public registration, email, social sign-in, second factor, administrator role, account deletion, season characters, Champion purchase or archives. The group trusts its host, who owns the save directory and sees every invitation and recovery code.
+No public registration, email, social sign-in, second factor, administrator pages, account deletion, season characters, Champion purchase or archives. The group trusts its [host](#roles).
 
 ## Evidence
 
