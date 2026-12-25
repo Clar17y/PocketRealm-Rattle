@@ -1,0 +1,6 @@
+//! Numbers of parts that the native game does not have yet, from the original
+//! at 49b2bb4. Replace each with its kernel as soon as that part arrives.
+
+/// Percent returned, turns for a piece and pieces in a batch.
+/// CRAFTING_CONSTANTS in gameConstants.ts. No kernel exists yet.
+pub const SALVAGE: (u32, u32, u32) = (60, 50, 50);
