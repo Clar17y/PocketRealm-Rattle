@@ -79,5 +79,14 @@ export function original(game) {
     const values = found[0].slice(1).map(v => /^[\d_.]+$/.test(v) ? Number(v.replaceAll('_', '')) : v);
     return values.length === 1 ? values[0] : values;
   }
-  return {text, digest, fact, open:path => import(mark + path), close:() => hooks.deregister()};
+  // One function of a service on its own, with the names that it needs. The
+  // module around it needs a database.
+  function part(path, name, scope = {}) {
+    const source = plain(path);
+    const start = source.search(new RegExp('^(?:export )?(?:async )?function ' + name + '\\b', 'm'));
+    assert.ok(start >= 0, path + ' ' + name);
+    const own = source.slice(start, source.indexOf('\n}\n', start) + 2).replace(/^export /, '');
+    return new Function(...Object.keys(scope), own + '\nreturn ' + name + ';')(...Object.values(scope));
+  }
+  return {text, digest, fact, part, open:path => import(mark + path), close:() => hooks.deregister()};
 }

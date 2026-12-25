@@ -99,9 +99,15 @@ fn potions_do_nothing_and_only_protection_helps_against_a_boss() {
 #[test]
 fn threat_grows_and_is_followed_as_described() {
     let points = |action: u32, amount: u32| threat::transition(0, 0, 1, action, amount).updated as i64;
-    let end = round(ALPHA_WOLF, 3, &[member(LIGHT, 100, 0), member(LIGHT, 100, 0), member(LIGHT, 100, 0)]);
-    assert!(end.turns.iter().any(|t| t.damage > 0));
-    for t in &end.turns { assert_eq!(t.after.threat, points(1, t.damage)); }
+    let mut hits = 0;
+    for seed in 0..40u32 {
+        let end = resolve(&Boss { mob: ALPHA_WOLF, hp: 500, cap: 1000, round: 3 }, &[member(LIGHT, 100, 0)], seed).unwrap();
+        for t in &end.turns {
+            assert_eq!(t.after.threat, points(1, t.damage));
+            if t.damage > 0 { hits += 1; }
+        }
+    }
+    assert!(hits > 0);
     let end = round(ALPHA_WOLF, 3, &[member(36, 40, 0), member(36, 125, 0), member(TAUNT, 100, 8)]);
     assert!(end.turns[0].healing > 0 && end.turns[1].healing == 0);
     assert_eq!(end.turns[0].after.threat, points(2, end.turns[0].healing as u32));

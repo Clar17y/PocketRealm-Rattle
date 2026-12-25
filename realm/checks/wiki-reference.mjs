@@ -34,6 +34,27 @@ export function drawing(draws, rule) {
   try { return rule(); } finally { Math.random = random; }
 }
 
+/// How often a rule gives each result while its roll goes from zero to one.
+export function shares(rule) {
+  const found = new Map(), cells = 4096;
+  let from = 0, now = rule(0);
+  const close = at => { found.set(now, (found.get(now) ?? 0) + at - from); from = at; };
+  for (let i = 1; i <= cells; i++) {
+    const end = Math.min(i / cells, 1 - 2 ** -53);
+    while (rule(end) !== now) {
+      let low = Math.max(from, (i - 1) / cells), high = end;
+      for (let half = 0; half < 60; half++) {
+        const middle = (low + high) / 2;
+        if (rule(middle) === now) low = middle; else high = middle;
+      }
+      close(high);
+      now = rule(high);
+    }
+  }
+  close(1);
+  return found;
+}
+
 /// The first whole number for which a rule gives more than for zero.
 const step = rule => { let i = 1; while (rule(i) <= rule(0)) i++; return i; };
 
@@ -339,7 +360,8 @@ export async function reference(game) {
   try {
     const constants = 'packages/shared/src/constants/';
     o.c = {...await o.open('packages/shared/src/index.ts'), ...await o.open(constants + 'combatActionDefinitions.ts'),
-      ...await o.open(constants + 'talentTreeDefinitions.ts')};
+      ...await o.open(constants + 'talentTreeDefinitions.ts'), ...await o.open(constants + 'worldEventTemplates.ts'),
+      ...await o.open(constants + 'bossTemplateDefinitions.ts')};
     o.e = await o.open('packages/game-engine/src/index.ts');
     const pages = {'':[], ...fights(o), ...progress(o), ...pools(o), ...await goods(o), ...await travels(o), ...await battles(o)};
     return {digest:o.digest, pages:new Map(Object.entries(pages))};

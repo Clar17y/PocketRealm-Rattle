@@ -62,9 +62,10 @@ pub fn probability_page() -> String {
         for (_, chance) in found { table.push_str(&format!(" | {}", percent(within(turns, chance), 1))); }
     }
     let mut changes = String::new();
+    let strongest = |kind: u32| extreme(kind, false).max(extreme(kind, true));
     for (name, more) in [("Damage of opponents", 1), ("HP of opponents", 3), ("Ambushes and encounter sites", 5),
         ("What a [resource](crafting/gathering) gives", 9)] {
-        changes.push_str(&format!("\n| {} | −{}% | +{}%", name, extreme(more + 1), extreme(more)));
+        changes.push_str(&format!("\n| {} | −{}% | +{}%", name, strongest(more + 1), strongest(more)));
     }
     let travel = share(exploration::travel);
     let mut roads = String::new();
@@ -87,7 +88,7 @@ An ambush that you lose ends the exploration. You keep what you found before, an
 = World events
 An event lasts {} hours in one zone or {} hours everywhere. Up to {} run at the same time. Alone you start them once and for all on the page World Events. In a private group they begin by themselves. This is what the strongest ones change:
 | What | Less | More{}
-Many events concern only one family or one resource. Opponents on the road stay as they are.
+Many events concern only one family or one resource. When an event of the zone meets one that is everywhere, both changes count. Opponents on the road stay as they are.
 ! Some events promise better or worse finds. The original game never uses them, so they change nothing here either.
 = On the road
 A trip through the wilderness has a chance of its own. Every turn that you pay for it can bring an ambush, with a chance of {}. A free way back and a trip that starts in a town are safe.
@@ -97,9 +98,12 @@ A trip through the wilderness has a chance of its own. Every turn that you pay f
           whole(worldevents::lifetime(worldevents::COUNT) / HOUR), whole(running() as u64), changes, percent(travel, 2), roads])
 }
 
-/// The strongest change of one kind among all world events, in percent.
-pub fn extreme(kind: u32) -> u32 {
-    (0..worldevents::COUNT).map(worldevents::effect).filter(|e| e.0 == kind).map(|e| e.1).max().unwrap_or(0)
+/// The strongest change of one kind in percent, among the events of a zone or
+/// among those that are everywhere.
+pub fn extreme(kind: u32, wide: bool) -> u32 {
+    let lasts = worldevents::lifetime(if wide { worldevents::COUNT } else { 0 });
+    (0..worldevents::COUNT).filter(|&t| worldevents::lifetime(t) == lasts)
+        .map(worldevents::effect).filter(|e| e.0 == kind).map(|e| e.1).max().unwrap_or(0)
 }
 
 /// Places in the record of the world events.

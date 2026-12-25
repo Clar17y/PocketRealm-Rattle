@@ -69,14 +69,23 @@ Points in the attribute Luck and Luck on equipment do not help in the same place
           RANKS[3].to_string(), RANKS[4].to_string()])
 }
 
-/// Rarities of ten thousand evenly spread draws for an amount of Luck.
-fn cache_odds(luck: u32) -> [u32; 5] {
-    let mut hits = [0u32; 5];
-    for i in 0..10_000u32 {
-        let rank = fortune::rewarded(luck, i * 429_496 + 214_748);
-        if let Some(n) = hits.get_mut(rank.saturating_sub(1) as usize) { *n += 1; }
+/// Which share of all draws gives each rarity for an amount of Luck.
+fn cache_odds(luck: u32) -> [F; 5] {
+    let half = fp(65_536);
+    let mut odds = [fp(0); 5];
+    let mut before = 0u64;
+    for (i, share) in odds.iter_mut().enumerate() {
+        // A higher draw never gives a lower rarity.
+        let (mut low, mut high) = (before, 1u64 << 32);
+        while low < high {
+            let middle = (low + high) / 2;
+            if fortune::rewarded(luck, middle as u32) as usize > i + 1 { high = middle; } else { low = middle + 1; }
+        }
+        let count = low - before;
+        *share = (fp((count / 65_536) as u32) + fp((count % 65_536) as u32) / half) / half;
+        before = low;
     }
-    hits
+    odds
 }
 
 pub fn drops_page() -> String {
@@ -94,7 +103,7 @@ pub fn drops_page() -> String {
     let mut odds = String::new();
     for luck in [0u32, 10, 25, 50, 100] {
         odds.push_str(&format!("\n| {}", luck));
-        for n in cache_odds(luck) { odds.push_str(&format!(" | {}", percent(fp(n) / fp(10_000), 1))); }
+        for share in cache_odds(luck) { odds.push_str(&format!(" | {}", percent(share, 1))); }
     }
     let trophies = |draw: u32| whole(encounters::trophies(true, true, draw.min(2)) as u64);
     fill("= Opponents
@@ -205,6 +214,7 @@ A warning appears when a piece falls to {}% of its maximum. At 0 it is broken an
 = Repair
 A repair restores a piece completely, but its maximum shrinks a little every time. When the maximum reaches 0, the piece is gone.
 | Tier | Turns | Turns when broken{}
+The rarity decides how much the maximum can shrink and what the piece is worth:
 | Rarity | Maximum lost by a repair | Sale price{}
 In the lists of possible losses 1 is twice as likely as every other number.
 = Selling
@@ -304,9 +314,12 @@ fn harvested(above: u32, champion: bool) -> Option<harvest::Yield> {
     harvest::gather_with_luck(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1 + above.min(99), champion, 1, 0).ok()
 }
 
-/// Turns of an action while the worst event lasts.
-fn poorest() -> u32 {
-    let event = fp(100 - extreme(10).min(99)) / fp(100);
+/// Turns of an action while the worst event lasts, alone or together with one
+/// that is everywhere.
+fn poorest(both: bool) -> u32 {
+    let left = |percent: u32| fp(100 - percent.min(99)) / fp(100);
+    let (zone, wide) = (extreme(10, false), extreme(10, true));
+    let event = if both { left(zone) * left(wide) } else { left(zone.max(wide)) };
     harvest::gather_under(0, 1, field::Node { remaining: 80, decayed: 0 }, NOW, NOW, 300, 1, false, 1, 0, event)
         .map_or(0, |y| y.spent / y.actions.max(1))
 }
@@ -343,12 +356,12 @@ A node gives experience for each action, more on higher levels. [Efficiency](pro
 = Champion
 A Champion gathers {} times the amount and has {} times the chance of a gem, with the same limit.
 = World events
-A [world event](exploration/probability) can make a resource richer or poorer. When it is richer, you get more for the same turns. When it is poorer, the amount stays and each action costs more turns, {} at the most.",
+A [world event](exploration/probability) can make a resource richer or poorer. When it is richer, you get more for the same turns. When it is poorer, the amount stays and each action costs more turns: {} with the strongest event, {} when one of the zone and one that is everywhere hit the same resource.",
         &[whole(cost as u64), decimal(fp(unit(10).saturating_sub(unit(0))) / fp(unit(0).max(1)) / fp(10)),
           percent(gem(0, 0), 1), percent((gem(10, 0) - gem(0, 0)) / fp(10), 1), percent((gem(0, 10) - gem(0, 0)) / fp(10), 1),
           percent(gem(100, 1000), 0), rows, experience,
           decimal(fp(harvested(0, true).map_or(0, |y| y.quantity)) / fp(unit(0).max(1))),
-          decimal(rolls::gem(0, 0, 0, 1) / gem(0, 0)), whole(poorest() as u64)])
+          decimal(rolls::gem(0, 0, 0, 1) / gem(0, 0)), whole(poorest(false) as u64), whole(poorest(true) as u64)])
 }
 
 pub fn salvage_page() -> String {
