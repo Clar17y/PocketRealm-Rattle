@@ -266,7 +266,7 @@ mod tests {
     fn shop_errors_link_back_to_the_same_character() {
         for code in ["SHOP_ITEM_NOT_FOUND", "INSUFFICIENT_TOKENS", "WEEKLY_LIMIT_REACHED",
             "LIFETIME_LIMIT_REACHED", "BUFF_ALREADY_ACTIVE"] {
-            let html = characters::scoped(page::error(code), Some("Rowan_01"));
+            let html = characters::scoped(page::error(code, "/"), Some("Rowan_01"));
             assert!(html.contains(code) && html.contains(r#"href="/c/Rowan_01/quest-shop""#));
         }
     }

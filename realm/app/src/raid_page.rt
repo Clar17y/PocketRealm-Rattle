@@ -1,9 +1,9 @@
 //! What a guild member sees of the guild's expeditions. As in the original,
 //! only the guild sees them, and everyone in it sees everything.
-use crate::boss_page::{pager, points, positive, window};
+use crate::boss_page::{points, positive, window};
 use crate::circle::Circle;
 use crate::expeditions::{LEAST, position, registration, standing};
-use crate::page::{self, amount, escape_html};
+use crate::page::{self, amount, escape_html, pager};
 use crate::raid_hall::{Halls, Seat};
 use crate::raid_store::{Bout, Run, State};
 use crate::state::{Game, Outcome};

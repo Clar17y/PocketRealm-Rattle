@@ -1,5 +1,6 @@
 //! Single-room auto resolution. Work only on a revision-checked private Game.
 //! The caller renders the result and commits all or none of these changes.
+use crate::event_log::Marks;
 use crate::hunt;
 use crate::journey::Journey;
 use crate::state::{as_u32, Game, Outcome, BAD_SAVE};
@@ -38,11 +39,12 @@ pub struct Attempt {
     pub known: u32,
     pub skill_xp: u32,
     pub character_xp: u32,
+    pub marks: Marks,
 }
 
 impl Attempt {
     pub fn battle(&self) -> Outcome<chamber::Battle> {
-        crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask, &self.worn, self.form)
+        crate::attire::battle(&self.stats, self.hp, self.stamina, self.mana, self.level, self.seed, &self.party, self.mask, &self.worn, self.form, self.marks)
     }
 
     pub fn flight(&self, f: &chamber::Battle) -> escape::Defeat {
@@ -80,7 +82,7 @@ impl Rooms {
                        b.known, b.skill_xp, b.character_xp);
     }
 
-    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form) -> Outcome<Rooms> {
+    pub fn decode(x: &[u64; WORDS], now: u64, mask: u32, stats: attributes::Stats, worn: crate::attire::Worn, form: styles::Form, marks: Marks) -> Outcome<Rooms> {
         let recipes = as_u32(x[0])?;
         if recipes > 15 { return Err(BAD_SAVE); }
         if x[1] == 0 {
@@ -108,7 +110,7 @@ impl Rooms {
             stats, worn, form, mask, at:x[1], id:as_u32(x[2])?, room, total, hp:as_u32(x[5])?, stamina:as_u32(x[6])?,
             mana:as_u32(x[7])?, level:as_u32(x[8])?, seed:as_u32(x[9])?, gold:as_u32(x[10])?,
             party, complete:as_u32(x[27])?, automatic:as_u32(x[28])?, elites:as_u32(x[29])?,
-            known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?,
+            known:as_u32(x[30])?, skill_xp:as_u32(x[31])?, character_xp:as_u32(x[32])?, marks,
         };
         if (mask & 8 != 0 && b.level < 8) || b.known > 15 || b.complete > 1 || b.automatic > room
             || b.elites > if total == 1 { 4 } else { 10 }
@@ -154,8 +156,13 @@ pub fn abandon(g: &mut Game, id: u32) -> Outcome<()> {
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
     j.sites.remove(pos);
-    if g.room.is_none() { g.room = Some(Rooms { recipes:0, last:None }); }
+    open_rooms(g);
     Ok(())
+}
+
+/// A save whose sites or equipment changed keeps a record of its rooms.
+pub fn open_rooms(g: &mut Game) {
+    if g.room.is_none() { g.room = Some(Rooms { recipes:0, last:None }); }
 }
 
 pub fn flight(stats: &attributes::Stats, mask: u32, worn: &crate::attire::Worn, gold: u32, seed: u32) -> escape::Defeat {
@@ -178,6 +185,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
     let mask = crate::gear::mask(g);
     let worn = crate::rack::worn(g);
     let form = crate::discipline::form(g);
+    let marks = g.events.here(1)?;
     let mut awards = crate::cargo::Awards::new(g, now);
     let j = g.journey.as_mut().ok_or("NOT_FOUND")?;
     let pos = locate(j, id)?;
@@ -198,7 +206,7 @@ pub fn play(g: &mut Game, id: u32, now: u64) -> Outcome<()> {
         stats:g.stats, worn, form, mask, at:now, id, room:p.room, total:den.site.size + 1,
         hp:v.hp, stamina:v.stamina, mana:v.mana, level:g.hero.melee,
         seed:g.field.seed, gold:g.field.gold, party, complete:0, automatic:0,
-        elites:0, known, skill_xp:0, character_xp:0,
+        elites:0, known, skill_xp:0, character_xp:0, marks,
     };
     let f = b.battle()?;
     after_battle(&mut g.hero, &mut g.gear, &mut g.rack, &f, now)?;

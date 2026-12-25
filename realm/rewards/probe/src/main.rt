@@ -15,7 +15,7 @@ fn request(line: &str) -> Result<String, &'static str> {
         for p in &mut a {
             *p = parts.next().ok_or("MISSING")?.parse().map_err(|_| "INVALID")?;
         }
-        if parts.next().is_some() || a[0] > 160 || a[1] > 128 || a[2] > 1_000_000
+        if parts.next().is_some() || a[0] > 160 || a[1] > 137 || a[2] > 1_000_000
             || a[3] > 31_536_000_999 || a[4] > 1 { return Err("INVALID"); }
         let p = resources::read_at_level(0, a[0] as u32, a[1] as u32, a[2] as u32, a[3], a[4] as u32);
         return Ok(format!("OK\t{}\t{}\t{}\t{}\t{}", p.maximum, p.current, p.passive.to_bits(), p.recovery_cost, p.exit_hp));

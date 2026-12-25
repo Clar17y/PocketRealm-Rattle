@@ -17,6 +17,8 @@ const CACHE: u32 = 3;
 const TRAVEL: u32 = 4;
 const GATHER: u32 = 5;
 const CRAFT: u32 = 6;
+const WAGER: u32 = 9;
+const BET: u32 = 10;
 const RARE: u32 = 14;
 
 fn prefixed_kill(entry: &hunt::Entry) -> bool {
@@ -50,7 +52,8 @@ pub fn access(g: &Game) -> quests::Access {
         zones: world::position(g).known.count_ones(),
         prefixed: has_prefix_access(g),
         pvp: false,
-        casino: false,
+        // Only the bet itself needs a town.
+        casino: true,
     }
 }
 
@@ -162,6 +165,10 @@ pub fn collect(before: &Game, after: &Game, receipt: &Receipt) -> Outcome<Vec<Ev
             let rare = made.iter().filter(|item| (3..=5).contains(&item.rarity)).count();
             award(&mut out, RARE, rare as u32);
         }
+        Receipt::Bet((_, stake)) => {
+            award(&mut out, BET, 1);
+            award(&mut out, WAGER, *stake);
+        }
         _ => {}
     }
     Ok(out)
@@ -193,7 +200,7 @@ mod tests {
     #[test]
     fn access_distinguishes_direct_encounters_from_ambush_sightings_and_sites() {
         let mut g = Game::create(NOW, "Hazel").unwrap();
-        assert_eq!(access(&g), quests::Access { level:1, zones:2, prefixed:false, pvp:false, casino:false });
+        assert_eq!(access(&g), quests::Access { level:1, zones:2, prefixed:false, pvp:false, casino:true });
         let j = g.journey.as_mut().unwrap();
         j.sites[0].site.slots[0].prefix = 7;
         j.last.at = NOW;
@@ -202,7 +209,7 @@ mod tests {
         g.hunt.as_mut().unwrap().entries[0].kills[7] = 1;
         g.field.character_xp = progression::threshold(10);
         g.journey.as_mut().unwrap().exits = 1;
-        assert_eq!(access(&g), quests::Access { level:10, zones:3, prefixed:true, pvp:false, casino:false });
+        assert_eq!(access(&g), quests::Access { level:10, zones:3, prefixed:true, pvp:false, casino:true });
 
         // A non-attacking template can encounter a prefix without a kill.
         let mut ready = step(&forest(), Action::Template(Edit::New("Idle".to_string(), rotations::plain(7)))).0;

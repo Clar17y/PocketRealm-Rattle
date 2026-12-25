@@ -27,9 +27,10 @@ pub const LEAST: u32 = 5;
 pub struct Files<'a> {
     pub store: &'a Store,
     pub group: &'a Circle,
-    /// The other shared files. Neither has an open decision.
+    /// The other shared files. None has an open decision.
     pub mail: Option<Vec<u8>>,
     pub bosses: Option<&'a [u8]>,
+    pub events: Option<&'a [u8]>,
     pub members: &'a mut Vec<Vec<u8>>,
 }
 
@@ -367,6 +368,9 @@ impl Ledger {
         self.finish(files, s, last)
     }
 
+    /// The record that another shared decision may rely on.
+    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
+
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
         if store.read_shared(Shared::Expeditions).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
@@ -417,7 +421,7 @@ impl Ledger {
     fn publish(&mut self, files: &Files, bytes: Vec<u8>) -> Outcome<()> {
         let keys: Vec<String> = (1..=files.members.len() as u32).map(member_key).collect();
         let members: Vec<(&str, &[u8])> = keys.iter().zip(files.members.iter()).map(|(k, b)| (k.as_str(), b.as_slice())).collect();
-        let others = [(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, files.bosses)];
+        let others = [(Shared::Mail, files.mail.as_deref()), (Shared::Encounters, files.bosses), (Shared::Events, files.events)];
         characters::published(files.store.commit_shared(Shared::Expeditions, self.raw.as_deref(), &bytes,
             &files.group.encode(false), &others, &members))?;
         self.raw = Some(bytes);
@@ -656,7 +660,7 @@ pub mod tests {
     }
 
     fn files(camp: &mut Camp) -> Files<'_> {
-        Files { store:&camp.store, group:&camp.group, mail:None, bosses:None, members:&mut camp.members }
+        Files { store:&camp.store, group:&camp.group, mail:None, bosses:None, events:None, members:&mut camp.members }
     }
 
     fn start(camp: &mut Camp, now: u64) -> Outcome<Ledger> {
@@ -1015,8 +1019,12 @@ pub mod tests {
         for code in (1..=31).filter(|code| ![20, 22].contains(code)) {
             let reason = raids::reason(code);
             assert!((400..=404).contains(&crate::Server::status(reason)), "{reason}");
-            assert!(!crate::page::error(reason).contains("The action is unavailable"), "{reason}");
+            let html = crate::page::error(reason, "/play/expedition-round");
+            for other in ["The action is unavailable", "/vex", "quest tokens"] { assert!(!html.contains(other), "{reason}"); }
         }
+        // Other parts of the game keep their own words for the same codes.
+        assert!(crate::page::error("INVALID_TARGET", "/play/trade").contains("/vex"));
+        assert!(crate::page::error("INSUFFICIENT_TOKENS", "/play/buy-scroll").contains("quest tokens"));
     }
 
     #[test]
@@ -1103,19 +1111,23 @@ pub mod tests {
 
     #[test]
     fn a_folder_with_two_unfinished_decisions_is_refused() {
-        for both in [false, true] {
+        for others in 0..4 {
             let mut t = Trip::new("two", 40);
             let (d, _) = t.ledger.prepare(&files(&mut t.camp), &t.halls, Command::Launch(1, GUILD, 1), t.at).unwrap();
             let bytes = t.ledger.state.encode(&t.camp.group, Some(&d));
             t.ledger.publish(&files(&mut t.camp), bytes).unwrap();
-            if both {
-                let find = crate::boss_store::Decision { at:t.at, what:crate::boss_store::Command::Find(1, 100, 1),
-                    before:vec![(1, t.camp.members[0].clone())] };
-                let other = crate::boss_store::State::new(&t.camp.group).encode(&t.camp.group, Some(&find));
-                assert_eq!(t.camp.store.commit_encounter(None, &other, &t.camp.group.encode(false), None, &t.camp.members), Ok(true));
+            let mine = t.camp.members[0].clone();
+            let boss = crate::boss_store::Decision { at:t.at, what:crate::boss_store::Command::Find(1, 100, 1),
+                before:vec![(1, mine.clone())] };
+            let event = crate::calendar::Decision { actor:1, turns:100, tier:1, at:t.at, before:mine };
+            for (kind, bytes) in [
+                (Shared::Encounters, crate::boss_store::State::new(&t.camp.group).encode(&t.camp.group, Some(&boss))),
+                (Shared::Events, crate::calendar::tests::pending(&t.camp.group, &event)),
+            ].into_iter().enumerate().filter(|(i, _)| others >> i & 1 == 1).map(|(_, file)| file) {
+                assert_eq!(t.camp.store.commit_party(kind, None, &bytes, &t.camp.group.encode(false), &[], &t.camp.members), Ok(true));
             }
             let party = crate::party::Party::new(&t.camp.store, &t.camp.dir, &NAMES.map(|n| n.to_string()), t.at);
-            assert_eq!((party.is_ok(), matches!(party, Err(BAD_SAVE))), (!both, both));
+            assert_eq!(party.err(), (others != 0).then_some("SAVE_CONFLICT"), "{others}");
             t.camp.close();
         }
     }
