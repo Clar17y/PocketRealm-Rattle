@@ -158,11 +158,6 @@ impl Sessions {
             .is_some_and(|invite| same(invite, code))
     }
 
-    pub fn joined(&mut self, actor: u32) -> Outcome<()> {
-        self.member_mut(actor)?.invite = None;
-        Ok(())
-    }
-
     /// A new code on the operator's terminal. The older one stops working.
     /// Anybody can ask for this, so a closed terminal must not end the game.
     /// Then nothing changes, because nobody has seen the new code.
@@ -282,7 +277,16 @@ impl Sessions {
         self.end(caller.actor, CLOSED, |s| s.id != caller.session)
     }
 
-    pub fn end_all(&mut self, actor: u32) -> Outcome<u32> { self.end(actor, CHANGED, |_| true) }
+    /// This member has a new password. It works at once, whatever anybody has
+    /// guessed before, and no older session or code outlives it. Only the
+    /// limit on asking for codes goes on.
+    pub fn renewed(&mut self, actor: u32) -> Outcome<()> {
+        let member = self.member_mut(actor)?;
+        member.invite = None;
+        member.recovery = None;
+        member.guard = Guard { recovery:member.guard.recovery, ..Guard::default() };
+        self.end(actor, CHANGED, |_| true).map(|_| ())
+    }
 
     pub fn logout(&mut self, caller: Caller) -> Outcome<()> {
         let member = self.member_mut(caller.actor)?;
@@ -315,7 +319,7 @@ mod tests {
                               (Some(1), &first[..63]), (Some(0), &first), (Some(4), &first)] {
             assert!(!s.invited(actor, code));
         }
-        s.joined(1).unwrap();
+        s.renewed(1).unwrap();
         assert!(!s.invited(Some(1), &first) && s.invited(Some(3), &third));
     }
 
@@ -347,7 +351,7 @@ mod tests {
         s.logout(one).unwrap();
         assert_eq!(s.caller(Some(&cookie_one), 11), Err(UNKNOWN));
         let (_, cookie) = signed_in(&mut s, 2, 12);
-        assert_eq!(s.end_all(2), Ok(2));
+        s.renewed(2).unwrap();
         assert_eq!(s.caller(Some(&cookie), 13), Err(CHANGED));
         assert_eq!(s.caller(Some(&cookie_other), 13), Err(CHANGED));
         let mut fresh = Sessions::new(&[true, true]).unwrap();
@@ -414,5 +418,30 @@ mod tests {
         assert_eq!(s.redeem(1, &new, 6), Ok(true));
         assert_eq!(s.redeem(1, &new, 7), Ok(false));
         assert_eq!(s.redeem(2, &new, 7), Ok(false));
+    }
+
+    #[test]
+    fn a_new_password_ends_everything_older_for_one_member() {
+        let mut s = Sessions::new(&[false, false]).unwrap();
+        let invites: Vec<String> = s.members.iter().map(|m| m.invite.clone().unwrap()).collect();
+        let mut cookies = Vec::new();
+        for actor in [1, 2] {
+            s.recover(actor, "Alder", 0).unwrap();
+            cookies.push(signed_in(&mut s, actor, 0).1);
+            for i in 0..10 { s.attempt(Some(actor), Try::SignIn, i).unwrap(); }
+            for i in 0..3 { s.attempt(Some(actor), Try::Recovery, i).unwrap(); }
+            for i in 0..5 { s.failed(actor, i).unwrap(); }
+        }
+        let codes: Vec<String> = s.members.iter().map(|m| m.recovery.as_ref().unwrap().0.clone()).collect();
+        s.renewed(1).unwrap();
+        for (i, old) in [(0, false), (1, true)] {
+            let actor = Some(i as u32 + 1);
+            assert_eq!((s.invited(actor, &invites[i]), s.recoverable(actor, &codes[i], 9), s.locked(actor, 9)), (old, old, old));
+            assert_eq!(s.caller(Some(&cookies[i]), 9).is_ok(), old);
+            assert_eq!(s.attempt(actor, Try::SignIn, 10), Ok(!old));
+            assert_eq!(s.attempt(actor, Try::Recovery, 10), Ok(false));
+        }
+        assert_eq!(s.redeem(1, &codes[0], 9), Ok(false));
+        assert_eq!(s.caller(Some(&cookies[0]), 9), Err(CHANGED));
     }
 }

@@ -39,6 +39,7 @@ MISMATCH = "Passwords do not match."
 WRONG = "Invalid credentials"
 FORM = "Fill in every field and try again."
 LOCK = "Account temporarily locked, try again later"
+BUSY = "Too many login attempts, please try again later"
 ENDED = "You ended this session from another one."
 REPLACED = "You signed in somewhere else, which ended this session."
 CHANGED = "Your password changed. Sign in again."
@@ -318,6 +319,9 @@ def recovery(app):
                 told(reset(second, "short"), 400, SHORT)
                 told(reset(second, new, new+"x"), 400, MISMATCH)
                 a.page(a.request("/"))
+                # Somebody has locked the name and used up its attempts. The new password works at once all the same.
+                for status, message in (*[(401, WRONG)]*5, *[(423, LOCK)]*4, (429, BUSY)):
+                    told(live.submit("/login", name=A, password=fresh()), status, message)
             told(reset(second, new), 200, RESET, "status")
             require(opens(stored(save)[A], new), "reset hash")
             told(a.request("/"), 403, CHANGED)
@@ -325,10 +329,18 @@ def recovery(app):
             with party.guard(save):
                 told(reset(second, fresh()), 400, NO_CODE)
                 told(live.submit("/login", name=A, password=party.PASSWORD), 401, WRONG)
-                play(live, A, new)
+                a = play(live, A, new)
                 forgot(live, A)
-                issued(live)
+                third = issued(live)
                 told(live.submit("/forgot-password", name=A), 429, "Too many password reset requests, please try again later")
+                told(reset(third, "short"), 400, SHORT)
+            # That code still worked. A new password ends it.
+            last = fresh()
+            told(a.request("/play/password", dict(csrf=a.csrf, current=new, password=last, confirm=last),
+                           timeout=party.SLOW), 200, UPDATED, "status")
+            with party.guard(save):
+                told(reset(third, fresh()), 400, NO_CODE)
+                play(live, A, last)
 
 
 def unseen(app):

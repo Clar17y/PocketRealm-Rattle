@@ -125,8 +125,7 @@ impl Desk {
                 Some(actor) => {
                     if let Some(message) = refused(&f.password, &f.confirm) { return refuse(400, message); }
                     if !self.sessions.redeem(actor, &f.code, now)? { return Err("INVALID_STATE"); }
-                    self.accounts.set(store, group, actor, &f.password)?;
-                    self.sessions.end_all(actor)?;
+                    self.renew(store, group, actor, &f.password)?;
                     let message = "Password reset successfully. Please log in with your new password.";
                     Ok(Answer::Page(200, account_page::door(Door::SignIn, message, false, &f.name)))
                 }
@@ -134,12 +133,15 @@ impl Desk {
         }
     }
 
+    /// Every new password comes this way, whoever asked for it.
+    fn renew(&mut self, store: &Store, group: &Circle, actor: u32, password: &str) -> Outcome<()> {
+        self.accounts.set(store, group, actor, password)?;
+        self.sessions.renewed(actor)
+    }
+
     /// The campaign has opened, so the invitation can turn into an account.
     pub fn enter(&mut self, store: &Store, group: &Circle, actor: u32, password: Option<&str>, now: u64) -> Outcome<Caller> {
-        if let Some(password) = password {
-            self.accounts.set(store, group, actor, password)?;
-            self.sessions.joined(actor)?;
-        }
+        if let Some(password) = password { self.renew(store, group, actor, password)?; }
         self.sessions.open(actor, now)
     }
 
@@ -193,9 +195,7 @@ impl Desk {
             self.sessions.failed(actor, now)?;
             return Ok(Some((401, "Current password is incorrect")));
         }
-        self.sessions.proved(actor)?;
-        self.accounts.set(store, group, actor, &password)?;
-        self.sessions.end_all(actor)?;
+        self.renew(store, group, actor, &password)?;
         Ok(None)
     }
 }
