@@ -396,12 +396,10 @@ fn planned(foe: &Foe, round: u32) -> u32 {
     }
 }
 
-fn casts(foe: &Foe, kind: u32) -> bool {
-    match kind {
-        data::ATTACK | data::FINISH => foe.magic,
-        data::SMOKE | data::MAUL | data::CRUSH | data::BACKSTAB => false,
-        _ => true,
-    }
+/// Ward stops these moves and Counter the others. Only attacks and finishing
+/// blows depend on the enemy.
+pub fn casts(kind: u32) -> bool {
+    !matches!(kind, data::SMOKE | data::MAUL | data::CRUSH | data::BACKSTAB)
 }
 
 /// The stance comes from the chosen action, even when a potion then falls back.
@@ -428,7 +426,7 @@ fn answer(f: &mut Fight, row: &mut Row, shield: &Shield, round: u32) -> Vec<Acti
         if way == 3 && (kind == data::ENRAGE || kind == data::FRENZY) {
             if let Some(e) = data::aftermath(kind, mini) { foe.effects.push(e); }
         } else if way == 3 {
-            let spell = casts(foe, kind);
+            let spell = if kind == data::ATTACK || kind == data::FINISH { foe.magic } else { casts(kind) };
             if super::blocked(spell, shield.action) {
                 reply.result = 1;
             } else {
