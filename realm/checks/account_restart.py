@@ -161,6 +161,10 @@ def registration(app):
             told(party.frame(live.port, b.base+"/", cookie=b.cookie), 403, "The game has restarted. Sign in again.")
             again = live.login(B)
             require(live.scope != first and set(stored(save)) == {B}, "account after a restart")
+            # Whatever a terminal adds around a code when it is copied does not count, unlike a gap in it.
+            code = live.codes[A]
+            told(live.register(A, code[:32]+" "+code[32:]), 400, NO_INVITE)
+            live.codes[A] = f" \t{code} \r\n"
             told(again.request("/logout", again.fields()), 200, "Signed out.", "status")
             told(again.request("/"), 403, "Sign in to continue.")
             live.login(A)

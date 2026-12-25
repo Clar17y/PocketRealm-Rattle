@@ -27,7 +27,7 @@ autocomplete="new-password" aria-describedby="password-help"></label>
 <label>Confirm password<input type="password" name="confirm" required minlength="10" maxlength="100" autocomplete="new-password"></label>"#;
 
 fn code(out: &mut String, label: &str, help: &str) {
-    let _ = write!(out, r#"<label>{}<input type="password" name="code" required minlength="64" maxlength="64" pattern="[0-9a-f]{{64}}"
+    let _ = write!(out, r#"<label>{}<input type="password" name="code" required minlength="64" maxlength="80" pattern="\s*[0-9a-f]{{64}}\s*"
 autocomplete="off" aria-describedby="code-help"></label>
 <p id="code-help">{}</p>"#, label, help);
 }
@@ -148,6 +148,13 @@ mod tests {
             let odd = door(kind, "", false, r#""><script>"#);
             assert!(odd.contains(r#"value="""#) && !odd.contains("script") && !odd.contains("role="));
             assert!(door(kind, "Done", false, "").contains(r#"<p role="status">Done</p>"#));
+        }
+    }
+
+    #[test]
+    fn a_code_may_be_pasted_with_spaces_around_it() {
+        for kind in [Door::Register, Door::Reset] {
+            assert!(door(kind, "", false, "").contains(r#"maxlength="80" pattern="\s*[0-9a-f]{64}\s*""#));
         }
     }
 

@@ -50,7 +50,8 @@ struct Fields {
 fn fields(kind: Door, body: &str) -> Outcome<Fields> {
     let mut form = Form::new(body);
     let name = decoded(form.value("name=")?)?;
-    let code = if matches!(kind, Door::Register | Door::Reset) { form.value("code=")?.to_string() } else { String::new() };
+    // A code copied from a terminal often brings spaces or a line break along.
+    let code = if matches!(kind, Door::Register | Door::Reset) { decoded(form.value("code=")?)?.trim().to_string() } else { String::new() };
     let password = if kind == Door::Forgot { String::new() } else { decoded(form.value("password=")?)? };
     let confirm = if matches!(kind, Door::Register | Door::Reset) { decoded(form.value("confirm=")?)? } else { String::new() };
     form.end()?;
@@ -195,5 +196,18 @@ impl Desk {
         }
         self.renew(store, group, actor, &password)?;
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn space_around_a_code_does_not_count() {
+        for (kind, sent, code) in [(Door::Register, "+%09ab12+%0D%0A", "ab12"), (Door::Reset, "a+b", "a b")] {
+            let f = fields(kind, &format!("name=Ash&code={sent}&password=+p&confirm=p+")).unwrap();
+            assert_eq!((f.code.as_str(), f.password.as_str(), f.confirm.as_str()), (code, " p", "p "));
+        }
     }
 }
