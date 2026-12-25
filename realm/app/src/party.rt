@@ -646,8 +646,9 @@ mod casino_tests {
             for at in [45_000, 0, 64_999] { assert_eq!(f.bet(2, n, NOW + at).err(), CLOSED); }
             assert_eq!(number(&f.see(2, NOW + 45_000)), Some(n));
         }
-        // A look far ahead ends no round that begins later.
-        f.see(1, NOW + 600_000);
+        // A look ahead ends no round that begins later. It stays before the
+        // land's first events, because their start holds a clock that is set back.
+        f.see(1, NOW + 240_000);
         f.bet(2, 5, NOW + 70_000).unwrap();
         let html = f.see(1, NOW + 70_000);
         assert!(html.contains(r#"data-phase="1""#) && number(&html).is_none());
