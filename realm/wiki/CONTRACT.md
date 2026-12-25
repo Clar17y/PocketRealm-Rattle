@@ -73,4 +73,4 @@ The [search for the Discord bot](https://github.com/Clar17y/PocketRealm/blob/49b
 - A comparison evaluates the constants, formulas and functions of the pinned TypeScript, and runs its fights and services, for all 34 pages. Every table is compared cell by cell and every line of text that holds a number is compared number by number, number words included. A number without an expectation fails, and so does a changed number at any place of a page. The expected values never come from native code.
 - A driver opens all pages over loopback HTTP in solo and in party mode without a session, follows every link, asks for wrong addresses, looks for names, tokens and codes of the members, and shows that no file in the save folder changed.
 - The pages fit a screen of 360 pixels without sideways scrolling of the page. A wide table scrolls inside its own frame.
-- The size of the program and the time of a page before and after are measured and reported.
+- The report gives the size of the pages. The size of the program and the time of its build follow with the release.
