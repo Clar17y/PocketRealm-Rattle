@@ -808,7 +808,7 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "shield-in-old-fight", "weaker-temper",
+                          "shield-in-old-fight", "weaker-temper", "keep-the-gold", "keep-the-trophies", "keep-consumed-stock",
                           "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
                           "one-byte-is-enough", "astral-counts-once", "refuse-one-hundred", "free-wrong-password",
                           "share-of-mana", "rest-rounds-down",
