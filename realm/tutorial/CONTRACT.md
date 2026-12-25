@@ -99,7 +99,7 @@ The links to the achievements and to the quest board show how many rewards wait,
 
 * The newest entry appears once for each browser until the player presses "Got it". The native game shows it on the page of the current location. The mark is kept next to those of the hints.
 * It waits while the guide is active or loot waits for a choice. It hides the hint on its page meanwhile.
-* A new player never sees old news. The original marks them as seen at step 0. Here the first answer to the guide does that, because reading a page never sets a mark.
+* A new player never sees old news. The original marks them as seen at step 0. Here the first action of a new character does that, because reading a page never sets a mark.
 * The full list can be opened at any time from the page of the current location. The original's menu has a dot while news are unread. The native entry stays on the page instead.
 
 A manifest lets a browser install the game as an app. It has the [original's](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/public/manifest.json) name, description, colours, start page and its two large icons. The smaller icons are left out.

@@ -68,6 +68,8 @@ fn deed(g: &Game, receipt: &Receipt) -> u32 {
 pub fn settle(before: &Game, after: &mut Game, receipt: &Receipt) {
     if before.version == after.version { return; }
     let Some(mut r) = after.guide else { return };
+    // No accepted save has a later step than a skipped one.
+    if r.step > arrival::SKIPPED { return; }
     let lane = match receipt {
         Receipt::Explored => Some(FOREST),
         Receipt::WorldJourney => Some(WORLD),
