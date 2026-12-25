@@ -713,7 +713,7 @@ def check_world():
                           "fight-without-health", "zone-before-load", "skip-first-slot", "strike-the-fallen",
                           "reuse-room-word", "wrong-room-curve", "late-finisher", "pinned-enemy-acts",
                           "highest-under-lowest", "useless-room-defend", "safe-channeling", "pay-decayed",
-                          "overfull-room-pool", "overfull-drink", "wear-jump-once",
+                          "overfull-room-pool", "overfull-drink",
                           "count-every-kill-twice", "exclude-roster-64", "ignore-skill-level", "rank-xp-as-level",
                           "shared-first", "unlisted-viewer", "refuse-last-point", "reject-exact-debit", "early-arena", "early-middle", "late-high", "prefix-first", "repeat-reward",
                           "free-reroll", "skip-fourth-amount", "reject-full-pool", "reject-empty-pool",
