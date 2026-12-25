@@ -20,6 +20,8 @@ const TURNS: usize = 12;
 const DEATHS: usize = 13;
 const RECIPES: usize = 14;
 const BOSSES: usize = 17;
+const ARENA_WINS: usize = 18;
+const ARENA_STREAK: usize = 19;
 const FAMILY: usize = 36;
 pub const STORED: [usize; 7] = [CRAFTS, RARES, EPICS, UPGRADES, GATHERS, TURNS, DEATHS];
 
@@ -143,6 +145,8 @@ pub fn project(g: &Game, c: &Counters) -> badges::Values {
     v[SKILL] = study::levels(g).iter().copied().max().unwrap_or(1) as u64;
     v[RECIPES] = ruins::learned(g).count_ones() as u64;
     v[BOSSES] = g.bosses.wins[0] as u64 + g.bosses.wins[1] as u64;
+    v[ARENA_WINS] = g.pvp.wins as u64;
+    v[ARENA_STREAK] = g.pvp.streak as u64;
     v[ZONES] = world::position(g).known.count_ones() as u64;
     for zone in 0..atlas::ZONE_COUNT {
         let full = atlas::turns_to_explore(zone);
@@ -364,6 +368,7 @@ pub fn record(c: &mut Counters, before: &Game, after: &Game, receipt: &Receipt) 
             let species = roster::mob(*mob).ok_or("INVALID_STATE")?;
             bit(BOSSES) | bit(FAMILY + species.family as usize) | if *recipe != 0 { bit(RECIPES) } else { 0 }
         }
+        Receipt::Arena(Some(s)) if s.credited && s.won => bit(ARENA_WINS) | bit(ARENA_STREAK),
         _ => return Ok(0),
     };
     // Gathering and crafting test xpGrant.newLevel (always positive),

@@ -56,25 +56,35 @@ fn same_draws(b: &Board, expected: &Board) -> bool {
     })
 }
 
+// Whether a prefixed monster was met and whether the Arena was used.
+const FACTS: [(bool, bool); 4] = [(false, false), (true, false), (false, true), (true, true)];
+
+// Neither fact is ever undone.
+fn follows(later: (bool, bool), earlier: (bool, bool)) -> bool {
+    (later.0 || !earlier.0) && (later.1 || !earlier.1)
+}
+
 // Before the first rollover we can reproduce every assignment, even if the
-// player gained a level or encountered the first prefix between actions.
-// After rollover the old draws and unlock dates have been compacted.
+// player gained a level, encountered the first prefix or first used the Arena
+// between actions. After rollover the old draws and unlock dates have been
+// compacted.
 fn initial_draws(g: &Game, b: &Board, access: Access) -> bool {
     let Some(first) = b.rows.iter().find(|r| r.id <= 4) else { return false };
     let changed = b.rows.iter().position(|r| r.id == 5);
     let word = seed(g);
-    for initial in [false, true] {
-        if initial && !access.prefixed { continue; }
-        let start = Access { level:first.level, prefixed:initial, ..access };
+    let last = (access.prefixed, access.pvp);
+    for initial in FACTS {
+        if !follows(last, initial) { continue; }
+        let start = Access { level:first.level, prefixed:initial.0, pvp:initial.1, ..access };
         let Ok(opening) = quests::open(word, b.started, start) else { continue };
         let Some(i) = changed else {
             if same_draws(b, &opening) { return true; }
             continue;
         };
-        for later in [false, true] {
-            if (initial && !later) || (later && !access.prefixed) { continue; }
+        for later in FACTS {
+            if !follows(later, initial) || !follows(last, later) { continue; }
             let mut expected = opening;
-            let a = Access { level:b.rows[i].level, prefixed:later, ..access };
+            let a = Access { level:b.rows[i].level, prefixed:later.0, pvp:later.1, ..access };
             let id = expected.rows[i].id;
             if quests::refresh(&mut expected, b.rerolled, a).is_ok()
                 && quests::reroll(&mut expected, b.rerolled, a, id).is_ok()

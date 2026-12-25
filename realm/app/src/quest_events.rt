@@ -17,6 +17,8 @@ const CACHE: u32 = 3;
 const TRAVEL: u32 = 4;
 const GATHER: u32 = 5;
 const CRAFT: u32 = 6;
+const ARENA_WIN: u32 = 7;
+const ARENA_DAMAGE: u32 = 8;
 const RARE: u32 = 14;
 
 fn prefixed_kill(entry: &hunt::Entry) -> bool {
@@ -49,7 +51,9 @@ pub fn access(g: &Game) -> quests::Access {
         level: field::level(g.field.character_xp),
         zones: world::position(g).known.count_ones(),
         prefixed: has_prefix_access(g),
-        pvp: false,
+        // The Arena exists only in a party. Its first decision opens these
+        // assignments, so a solo game never deals one that it cannot finish.
+        pvp: g.pvp.mark != 0,
         casino: false,
     }
 }
@@ -110,6 +114,10 @@ pub fn collect(before: &Game, after: &Game, receipt: &Receipt) -> Outcome<Vec<Ev
     let mut out = Vec::new();
     if before.version == after.version { return Ok(out); }
     match receipt {
+        Receipt::Arena(Some(s)) if s.credited => {
+            award(&mut out, ARENA_WIN, s.won as u32);
+            award(&mut out, ARENA_DAMAGE, s.damage);
+        }
         Receipt::Encounter => {
             let log = &after.hunt.as_ref().ok_or("INVALID_STATE")?.last;
             if direct::validated_win(log, after.direct.forest.as_ref())? {

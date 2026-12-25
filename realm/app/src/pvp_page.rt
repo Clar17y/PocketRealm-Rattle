@@ -1,0 +1,479 @@
+//! The Arena as one member sees it, with the words of the original screen.
+//! Only the two fighters can open a fight, and nobody sees another member's
+//! rotation, belongings or saved seed.
+use crate::api;
+use crate::circle::Circle;
+use crate::page::{self, amount, escape_html, gear_form};
+use crate::pvp_store::{ATTACKER, DEFENDER, Match, Notice, State};
+use crate::state::{Game, Outcome, number};
+use crate::world;
+use pvp::{Event, Fight, Kind};
+use std::fmt::Write;
+
+const STYLES: [&str; 3] = ["melee", "ranged", "magic"];
+const ARMOUR: [&str; 4] = ["none", "light", "medium", "heavy"];
+// Fights on one page of the history.
+const SIZE: usize = 10;
+
+/// What the last form did, if this page answers one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Nothing,
+    /// The newest fight.
+    Result,
+    /// Somebody was scouted.
+    Report(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Route {
+    Ladder,
+    History(u32),
+    Alerts,
+    Rankings,
+    Fight(u32),
+    Spar(u32),
+}
+
+fn route(path: &str) -> Outcome<Route> {
+    if path == "/arena" { return Ok(Route::Ladder); }
+    let rest = path.strip_prefix("/arena/").ok_or("NOT_FOUND")?;
+    match rest {
+        "history" => return Ok(Route::History(1)),
+        "alerts" => return Ok(Route::Alerts),
+        "rankings" => return Ok(Route::Rankings),
+        _ => {}
+    }
+    let (view, n) = rest.split_once('/').ok_or("NOT_FOUND")?;
+    let n = match number(n) {
+        Some(n) if n != 0 && n <= u32::MAX as u64 => n as u32,
+        _ => return Err("NOT_FOUND"),
+    };
+    match view {
+        "history" => Ok(Route::History(n)),
+        "fight" => Ok(Route::Fight(n)),
+        "spar" => Ok(Route::Spar(n)),
+        _ => Err("NOT_FOUND"),
+    }
+}
+
+fn day(at: u64) -> String { api::iso(at)[..10].to_string() }
+
+fn moment(at: u64) -> String {
+    let text = api::iso(at);
+    format!("{} {} UTC", &text[..10], &text[11..16])
+}
+
+fn signed(gain: u32, loss: u32) -> String {
+    if loss > gain { format!("-{}", loss - gain) } else { format!("+{}", gain - loss) }
+}
+
+/// Everybody from level 10, best rating first. Ties go by the later member,
+/// as in the rankings.
+fn listed(state: &State, levels: &[u32]) -> Vec<(u32, u32)> {
+    let mut rows: Vec<(u32, u32)> = state.members.iter().zip(levels).enumerate()
+        .filter(|(_, (_, level))| **level >= pvp::LEVEL)
+        .map(|(i, (m, _))| (m.standing.rating, i as u32 + 1)).collect();
+    rows.sort_unstable_by(|a, b| b.cmp(a));
+    rows
+}
+
+/// The members this one can pick, best first.
+pub fn opponents(state: &State, levels: &[u32], actor: u32, now: u64) -> Outcome<Vec<u32>> {
+    let own = state.standing(actor)?.rating;
+    let mut rows = listed(state, levels);
+    rows.retain(|&(_, id)| id != actor && !state.waits(actor, id, now));
+    let ratings: Vec<u32> = rows.iter().map(|r| r.0).collect();
+    let steps = pvp::widening(own, &ratings);
+    Ok(rows.into_iter().filter(|r| pvp::close(own, steps, r.0)).map(|r| r.1).collect())
+}
+
+fn stat(name: &str) -> &str {
+    match name {
+        "accuracy" => "Accuracy",
+        "attack" | "attackPercent" => "Attack",
+        "defence" => "Defence",
+        "evasion" => "Evasion",
+        "magicDefence" => "Magic Defence",
+        "pinned" => "Forced to defend",
+        other => other,
+    }
+}
+
+// The words of formatCombatEffectDescription, for the effects of player actions.
+fn describe(e: &tactics::Effect) -> String {
+    let lasts = format!(" for {} round{}", e.duration, if e.duration == 1 { "" } else { "s" });
+    let shift = format!("{} {}{}{}", stat(e.stat), if e.modifier > 0 { "+" } else { "" }, e.modifier,
+        if e.stat == "attackPercent" { "%" } else { "" });
+    if e.flat > 0 || e.percent > 0 {
+        let mut parts = Vec::new();
+        if e.flat > 0 { parts.push(format!("{} damage", e.flat)); }
+        if e.percent > 0 { parts.push(format!("{}% of hit damage", e.percent)); }
+        let over = format!("{} DoT: {} per round{}", if e.physical { "Physical" } else { "Magic" }, parts.join(" + "), lasts);
+        return if e.modifier != 0 { format!("{} and {}", shift, over) } else { over };
+    }
+    if e.heal > 0 { return format!("Restores {} HP per round{}", e.heal, lasts); }
+    if e.modifier == 0 { return format!("{}{}", stat(e.stat), lasts); }
+    format!("{}{}", shift, lasts)
+}
+
+struct View<'a> {
+    group: &'a Circle,
+    state: &'a State,
+    actor: u32,
+    g: &'a Game,
+    levels: &'a [u32],
+    now: u64,
+}
+
+impl View<'_> {
+    fn name(&self, actor: u32) -> Outcome<String> { Ok(escape_html(self.group.name(actor)?)) }
+
+    fn level(&self) -> u32 { self.levels.get(self.actor as usize - 1).copied().unwrap_or(1) }
+
+    fn rating(&self, out: &mut String) -> Outcome<()> {
+        let level = self.level();
+        if level < pvp::LEVEL {
+            let _ = write!(out, r#"<section class="panel"><h2>Arena Locked</h2>
+<p>Reach character level {} to compete in the Arena.</p><p>Level {} / {}</p></section>"#, pvp::LEVEL, level, pvp::LEVEL);
+        }
+        let s = self.state.standing(self.actor)?;
+        let _ = write!(out, r#"<section class="panel"><h2>Your Rating</h2><dl class="arena-record">
+<div><dt>Rating</dt><dd>{}</dd></div><div><dt>Record</dt><dd>{} / {}"#, s.rating, s.wins, s.losses);
+        if s.draws > 0 { let _ = write!(out, " / {}", s.draws); }
+        let _ = write!(out, r#"</dd></div><div><dt>Win Streak</dt><dd>{}</dd></div><div><dt>Best Rating</dt><dd>{}</dd></div></dl></section>"#,
+            s.streak, s.best_rating);
+        Ok(())
+    }
+
+    fn tabs(&self, out: &mut String, route: Route) {
+        let alerts = self.state.alerts(self.actor).len();
+        out.push_str(r#"<nav aria-label="Arena">"#);
+        for (path, label, here) in [("/arena", "Ladder", route == Route::Ladder),
+            ("/arena/history", "History", matches!(route, Route::History(_) | Route::Fight(_))),
+            ("/arena/alerts", "Alerts", route == Route::Alerts), ("/arena/rankings", "Rankings", route == Route::Rankings)] {
+            let _ = write!(out, r#"<a href="{}"{}>{}"#, path, if here { r#" aria-current="page""# } else { "" }, label);
+            if label == "Alerts" && alerts > 0 { let _ = write!(out, " ({})", alerts); }
+            out.push_str("</a>");
+        }
+        out.push_str("</nav>");
+    }
+
+    // The original hides these forms or leaves the refusal to the server.
+    fn action(&self, out: &mut String, path: &str, target: u32, label: &str, price: u32, turns: u64) {
+        let town = atlas::town(world::zone(self.g));
+        if !town || self.level() < pvp::LEVEL || turns < price as u64 {
+            let _ = write!(out, "<button disabled>{}</button>", if town { label } else { "Town Only" });
+        } else { gear_form(out, self.g.version, path, "target", target, label); }
+    }
+
+    fn report(&self, out: &mut String, n: &Notice) {
+        let r = &n.report;
+        let _ = write!(out, r#"<p>Style: {} | Armor: {} | Power: {} (You: {})<br>Rotation: {} actions ({}A/{}D/{}S) | Stamina: {} | Mana: {}<br>Scouted {}</p>"#,
+            STYLES[r.style as usize], ARMOUR[r.armour as usize], r.power, r.mine, r.slots, r.kinds[0], r.kinds[1], r.kinds[2],
+            r.stamina, r.mana, moment(n.at));
+    }
+
+    fn ladder(&self, out: &mut String) -> Outcome<()> {
+        let turns = self.g.view(self.now)?.turns;
+        let _ = write!(out, r#"<section class="panel"><h2>Ladder</h2><p>You have {} turns.</p>"#, amount(turns));
+        if !atlas::town(world::zone(self.g)) {
+            out.push_str(r#"<p>You must be in a town to scout or fight. <a href="/map">Open the map</a></p>"#);
+        }
+        let rows = opponents(self.state, self.levels, self.actor, self.now)?;
+        if rows.is_empty() {
+            out.push_str("<p>No opponents in your rating bracket. Keep playing to attract challengers!</p>");
+        }
+        out.push_str("<ul>");
+        for id in rows {
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>{}</h3><p>Rating: {} | Lv.{}</p>"#, self.name(id)?,
+                self.state.standing(id)?.rating, self.levels[id as usize - 1]);
+            if let Some(n) = self.state.notices.iter().rev().find(|n| n.from == self.actor && n.to == id) { self.report(out, n); }
+            out.push_str(r#"</div><div class="arena-actions">"#);
+            self.action(out, "/play/arena-scout", id, &format!("Scout ({} turns)", pvp::SCOUT), pvp::SCOUT, turns);
+            let price = pvp::price(false);
+            self.action(out, "/play/arena-fight", id, &format!("Fight ({} turns)", price), price, turns);
+            out.push_str("</div></li>");
+        }
+        out.push_str("</ul></section>");
+        Ok(())
+    }
+
+    // The attacker's own change is shown in full even if the rating stopped
+    // at zero. The defender's is what really changed.
+    fn change(&self, m: &Match) -> String {
+        if m.actors[ATTACKER] == self.actor {
+            let (up, down) = m.points();
+            signed(up, down)
+        } else { signed(m.after()[DEFENDER], m.ratings[DEFENDER]) }
+    }
+
+    fn outcome(&self, m: &Match) -> u32 {
+        if m.actors[ATTACKER] == self.actor { m.outcome } else { pvp::mirrored(m.outcome) }
+    }
+
+    fn history(&self, out: &mut String, page: u32) -> Outcome<()> {
+        let mine = self.state.history(self.actor);
+        let pages = pvp::pages(mine.len() as u32);
+        if page > pages { return Err("NOT_FOUND"); }
+        out.push_str(r#"<section class="panel"><h2>History</h2>"#);
+        if mine.is_empty() { out.push_str("<p>No match history yet. Challenge someone from the ladder!</p>"); }
+        out.push_str("<ul>");
+        for m in mine.iter().skip((page as usize - 1) * SIZE).take(SIZE) {
+            let attacked = m.actors[ATTACKER] == self.actor;
+            let other = if attacked { m.actors[DEFENDER] } else { m.actors[ATTACKER] };
+            let draw = m.outcome == pvp::DRAW;
+            let style = |i: usize| pvp::fighter(&m.loadouts[i]).map(|f| STYLES[f.style as usize]).map_err(|_| "INVALID_STATE");
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>{} vs {}{}</h3><p>{} | {} vs {} | <time datetime="{}">{}</time></p></div><div><strong>{}</strong> <a href="/arena/fight/{}">View fight</a></div></li>"#,
+                ["DRAW", "WIN", "LOSS"][self.outcome(m) as usize], self.name(other)?, if m.revenge { " · Revenge" } else { "" },
+                if attacked { "Attacked" } else { "Defended" }, style(ATTACKER)?, style(DEFENDER)?, api::iso(m.at), day(m.at),
+                if draw { "—".to_string() } else { self.change(m) }, m.id);
+        }
+        out.push_str("</ul>");
+        if pages > 1 {
+            out.push_str(r#"<div class="row tools">"#);
+            if page > 1 { let _ = write!(out, r#"<a href="/arena/history/{}">Prev</a>"#, page - 1); }
+            let _ = write!(out, "<span>{} / {}</span>", page, pages);
+            if page < pages { let _ = write!(out, r#"<a href="/arena/history/{}">Next</a>"#, page + 1); }
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn alerts(&self, out: &mut String) -> Outcome<()> {
+        let fights = self.state.alerts(self.actor);
+        let scouts = self.state.lookouts(self.actor);
+        out.push_str(r#"<section class="panel"><h2>Alerts</h2>"#);
+        if fights.is_empty() { out.push_str("<p>No new attack notifications.</p>"); }
+        out.push_str("<ul>");
+        for m in fights.iter().take(pvp::NOTICES as usize) {
+            // As in the original, the sign of the change names the result.
+            let label = if m.outcome == pvp::DRAW { "DRAW" }
+                else if m.after()[DEFENDER] >= m.ratings[DEFENDER] { "DEFENDED" } else { "LOST" };
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>{} · Attacked by {}{}</h3><p><time datetime="{}">{}</time></p></div><div><strong>{}</strong> <a href="/arena/fight/{}">View fight</a></div></li>"#,
+                label, self.name(m.actors[ATTACKER])?, if m.revenge { " · Revenge" } else { "" }, api::iso(m.at), day(m.at),
+                self.change(m), m.id);
+        }
+        for n in &scouts {
+            let _ = write!(out, r#"<li><p>{} is sizing you up in the arena! · <time datetime="{}">{}</time></p></li>"#,
+                self.name(n.from)?, api::iso(n.at), day(n.at));
+        }
+        out.push_str("</ul>");
+        let newest = fights.iter().map(|m| m.id).chain(scouts.iter().map(|n| n.id)).max();
+        if let Some(id) = newest {
+            let _ = write!(out, r#"<form method="post" action="/play/arena-read"><input type="hidden" name="rev" value="{}"><button>Mark all as read</button></form>"#, id);
+        }
+        out.push_str("</section>");
+        Ok(())
+    }
+
+    fn rankings(&self, out: &mut String) -> Outcome<()> {
+        out.push_str(r#"<section class="panel"><h2>Rankings</h2><ol class="arena-ranks">"#);
+        for (i, (rating, id)) in listed(self.state, self.levels).into_iter().enumerate() {
+            let _ = write!(out, r#"<li class="arena-row"><div><h3>#{} {}{}</h3><p>Level {}</p></div><strong>{}</strong></li>"#,
+                i + 1, self.name(id)?, if id == self.actor { " <small>You</small>" } else { "" }, self.levels[id as usize - 1], rating);
+        }
+        out.push_str(r#"</ol><a href="/leaderboard">View All Leaderboards →</a></section>"#);
+        Ok(())
+    }
+
+    fn verdict(&self, m: &Match) -> &'static str { ["Draw!", "Victory!", "Defeat!"][self.outcome(m) as usize] }
+
+    // The panel right after an own challenge.
+    fn result(&self, out: &mut String, m: &Match) -> Outcome<()> {
+        let f = m.replay().map_err(|_| "INVALID_STATE")?;
+        let (clean, _, _) = m.retreat(&f).map_err(|_| "INVALID_STATE")?;
+        let _ = write!(out, r#"<section class="panel arena-result" role="status"><h2>{}</h2><p>{} vs {}{}</p><p>Rating: {}</p>"#,
+            self.verdict(m), self.name(m.actors[ATTACKER])?, self.name(m.actors[DEFENDER])?,
+            if m.outcome == pvp::DRAW { " — 100 rounds, no winner" } else { "" }, self.change(m));
+        match clean {
+            Some(true) => out.push_str("<p>You escape relatively unscathed.</p>"),
+            Some(false) => out.push_str("<p>You limp away wounded.</p>"),
+            None => {}
+        }
+        let _ = write!(out, "<p>{}Spent {} turns. You have {} HP left.</p>", if m.revenge { "Revenge · " } else { "" },
+            pvp::price(m.revenge), m.left);
+        self.log(out, m, &f)?;
+        out.push_str(r#"<a href="/arena">Dismiss</a></section>"#);
+        Ok(())
+    }
+
+    fn fight(&self, out: &mut String, id: u32) -> Outcome<()> {
+        let m = self.state.matches.iter().find(|m| m.id == id).ok_or("NOT_FOUND")?;
+        if m.side(self.actor).is_none() { return Err("FORBIDDEN"); }
+        let _ = write!(out, r#"<section class="panel"><h2>{}</h2><p>{} vs {} · {}</p>"#, self.verdict(m),
+            self.name(m.actors[ATTACKER])?, self.name(m.actors[DEFENDER])?, moment(m.at));
+        self.log(out, m, &m.replay().map_err(|_| "INVALID_STATE")?)?;
+        out.push_str(r#"<a href="/arena/history">Back to History</a></section>"#);
+        Ok(())
+    }
+
+    fn spar(&self, out: &mut String, friend: u32) -> Outcome<()> {
+        let between = |kind: u32, from: u32, to: u32| self.group.rows.iter().any(|e| e.kind == kind && e.from == from && e.to == to);
+        if !between(friends::ACCEPTED, self.actor, friend) && !between(friends::ACCEPTED, friend, self.actor) { return Err("NOT_FOUND"); }
+        let name = self.name(friend)?;
+        let turns = self.g.view(self.now)?.turns;
+        if let Some(m) = self.state.spars.iter().find(|m| m.actors == [self.actor, friend]) {
+            let _ = write!(out, r#"<section class="panel arena-result" role="status"><h1>Friendly Spar</h1><h2>{}</h2><p>{} vs {}{}</p>"#,
+                self.verdict(m), self.name(self.actor)?, name, if m.outcome == pvp::DRAW { " -- 100 rounds, no winner" } else { "" });
+            self.log(out, m, &m.replay().map_err(|_| "INVALID_STATE")?)?;
+            let _ = write!(out, r#"<form method="post" action="/play/arena-dismiss"><input type="hidden" name="rev" value="{}"><button>Dismiss</button></form></section>"#, m.id);
+        }
+        let _ = write!(out, r#"<section class="panel"><h2>Spar with {}</h2>
+<p>A friendly fight costs {} turns and nothing else. You fight with your current health, stamina and mana. {} is at full strength and gets a letter with the result.</p>"#,
+            name, pvp::SPAR, name);
+        if turns < pvp::SPAR as u64 {
+            let _ = write!(out, "<p>You have {} turns.</p><button disabled>Spar ({} turns)</button>", amount(turns), pvp::SPAR);
+        } else { gear_form(out, self.g.version, "/play/arena-spar", "target", friend, &format!("Spar ({} turns)", pvp::SPAR)); }
+        out.push_str(r#"<a href="/friends">Back to Friends</a></section>"#);
+        Ok(())
+    }
+
+    // The viewer's health comes first in every line.
+    fn log(&self, out: &mut String, m: &Match, f: &Fight) -> Outcome<()> {
+        let mine = m.side(self.actor).ok_or("FORBIDDEN")?;
+        let names = [self.name(m.actors[ATTACKER])?, self.name(m.actors[DEFENDER])?];
+        let mut caps = [0; 2];
+        for (cap, l) in caps.iter_mut().zip(&m.loadouts) { *cap = pvp::fighter(l).map_err(|_| "INVALID_STATE")?.hp; }
+        let _ = write!(out, r#"<details class="arena-log" open><summary>Arena Replay · {} round{}</summary><ol>"#,
+            f.rounds, if f.rounds == 1 { "" } else { "s" });
+        for e in f.log.iter().filter(|e| e.kind != Kind::Recovery) {
+            let _ = write!(out, "<li><b>R{}</b> <span>{}</span> ", e.round, names[e.defender as usize]);
+            entry(out, e);
+            let _ = write!(out, r#"<span class="arena-hp">{}/{} · {}/{}</span></li>"#, e.hp[mine], caps[mine], e.hp[1 - mine], caps[1 - mine]);
+        }
+        out.push_str("</ol></details>");
+        Ok(())
+    }
+}
+
+fn entry(out: &mut String, e: &Event) {
+    let effect = e.applied.as_ref().map(|a| &a.effect);
+    let label = match (e.kind, effect) {
+        (Kind::Harm | Kind::Cure, Some(effect)) => effect.name,
+        _ => rotations::action(e.action).map_or("", |a| a.name),
+    };
+    let _ = write!(out, "<em>{}</em>", escape_html(label));
+    if e.kind == Kind::Fall { return; }
+    if e.damage > 0 { let _ = write!(out, " {} dmg{}", e.damage, if e.critical { " (critical)" } else { "" }); }
+    if e.healed > 0 { let _ = write!(out, " +{} HP", e.healed); }
+    if e.damage == 0 && e.healed == 0 {
+        if let Some(effect) = effect { let _ = write!(out, " {}", escape_html(&describe(effect))); }
+        else if e.kind == Kind::Miss { out.push_str(" Miss"); }
+    }
+    if e.exhausted { out.push_str(" (Exhausted → Defend)"); }
+}
+
+pub fn render(group: &Circle, state: &State, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64,
+    shown: Shown) -> Outcome<String> {
+    let owner = group.name(actor)?;
+    if levels.len() != group.members.len() || !g.origin.as_ref().is_some_and(|o| o.name == owner) { return Err("NOT_FOUND"); }
+    let route = route(path)?;
+    let v = View { group, state, actor, g, levels, now };
+    let mut out = page::start("Arena", "/arena");
+    out.push_str(r#"<div class="boss-page arena-page"><div class="row tools">"#);
+    v.tabs(&mut out, route);
+    out.push_str(r#"<a href="/">Back to game</a></div>"#);
+    if let Route::Spar(friend) = route { v.spar(&mut out, friend)?; } else {
+        out.push_str("<h1>Arena</h1>");
+        match shown {
+            Shown::Result => if let Some(m) = state.matches.last() { v.result(&mut out, m)?; },
+            Shown::Report(target) => {
+                let _ = write!(out, r#"<p class="notice" role="status">Scouted {} · Spent {} turns</p>"#, v.name(target)?, pvp::SCOUT);
+            }
+            Shown::Nothing => {}
+        }
+        v.rating(&mut out)?;
+        match route {
+            Route::Ladder => v.ladder(&mut out)?,
+            Route::History(page) => v.history(&mut out, page)?,
+            Route::Alerts => v.alerts(&mut out)?,
+            Route::Rankings => v.rankings(&mut out)?,
+            Route::Fight(id) => v.fight(&mut out, id)?,
+            Route::Spar(_) => {}
+        }
+    }
+    out.push_str("</div>");
+    page::finish(&mut out);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pvp_log::tests::fighter;
+    use crate::state::Action;
+
+    fn group() -> Circle { Circle::fixture(&["Hazel", "Briar", "Cedar"], 0, Vec::new()) }
+
+    fn show(g: &Game, state: &State, levels: &[u32], path: &str, at: u64) -> Outcome<String> {
+        render(&group(), state, 1, g, levels, path, at, Shown::Nothing)
+    }
+
+    #[test]
+    fn only_exact_addresses_open_a_page() {
+        for (path, route_) in [("/arena", Route::Ladder), ("/arena/history", Route::History(1)), ("/arena/history/7", Route::History(7)),
+            ("/arena/alerts", Route::Alerts), ("/arena/rankings", Route::Rankings), ("/arena/fight/12", Route::Fight(12)),
+            ("/arena/spar/2", Route::Spar(2))] {
+            assert!(route(path).unwrap() == route_, "{}", path);
+        }
+        for path in ["/arena/", "/arena/ladder", "/arena/history/", "/arena/history/0", "/arena/history/01", "/arena/history/1/2",
+            "/arena/fight", "/arena/fight/-1", "/arena/fight/4294967296", "/arena/spar", "/arena/alerts/1", "/arenas"] {
+            assert!(route(path).is_err(), "{}", path);
+        }
+    }
+
+    // These sentences are in the original's own tests.
+    #[test]
+    fn effects_read_as_in_the_original() {
+        let effect = |stat: &'static str, modifier: i32, duration: u32, flat: u32, percent: u32| tactics::Effect { name:"Any", stat,
+            modifier, duration, debuff:true, always:false, flat, percent, physical:false, heal:0 };
+        for (e, words) in [
+            (effect("magicDefence", -15, 3, 0, 0), "Magic Defence -15 for 3 rounds"),
+            (effect("attackPercent", 30, 5, 0, 0), "Attack +30% for 5 rounds"),
+            (effect("attack", 0, 3, 5, 15), "Magic DoT: 5 damage + 15% of hit damage per round for 3 rounds"),
+            (effect("defence", -40, 4, 5, 0), "Defence -40 and Magic DoT: 5 damage per round for 4 rounds"),
+            (effect("pinned", 0, 1, 0, 0), "Forced to defend for 1 round"),
+        ] { assert_eq!(describe(&e), words); }
+        let healing = tactics::Effect { heal:8, ..effect("hp", 0, 4, 0, 0) };
+        assert_eq!(describe(&healing), "Restores 8 HP per round for 4 rounds");
+    }
+
+    #[test]
+    fn the_ladder_offers_only_what_the_rules_allow() {
+        let group = group();
+        let born = group.created;
+        let state = State::new(&group);
+        let wild = fighter("Hazel", born);
+        let at = born + 3_600_000;
+        let g = wild.change(wild.version, Action::Travel(0), at).unwrap().0;
+        let page = show(&g, &state, &[12, 12, 9], "/arena", at).unwrap();
+        assert!(page.contains("<h3>Briar</h3>") && !page.contains("<h3>Cedar</h3>") && !page.contains("<h3>Hazel</h3>"));
+        assert!(page.contains("Scout (100 turns)") && page.contains("Fight (500 turns)") && !page.contains("disabled"));
+        let far = show(&wild, &state, &[12, 12, 9], "/arena", at).unwrap();
+        assert!(far.contains("<button disabled>Town Only</button>") && !far.contains("/play/arena-"));
+        let young = show(&g, &state, &[9, 12, 12], "/arena", at).unwrap();
+        assert!(young.contains("Arena Locked") && young.contains("Level 9 / 10") && !young.contains("/play/arena-"));
+        let mut poor = g.clone();
+        poor.hero.turns = 499;
+        poor.hero.turn_at = at;
+        let short = show(&poor, &state, &[12, 12, 12], "/arena", at).unwrap();
+        assert!(short.contains("<button disabled>Fight (500 turns)</button>") && short.contains("/play/arena-scout"));
+        // Six hours after an attack the same opponent returns.
+        let mut struck = state.clone();
+        struck.strike(1, 2, at);
+        let hidden = show(&g, &struck, &[12, 12, 12], "/arena", at).unwrap();
+        assert!(!hidden.contains("<h3>Briar</h3>") && hidden.contains("<h3>Cedar</h3>"));
+        assert_eq!(opponents(&struck, &[12, 12, 12], 1, at + 6 * 3_600_000 - 1).unwrap(), vec![3]);
+        assert_eq!(opponents(&struck, &[12, 12, 12], 1, at + 6 * 3_600_000).unwrap(), vec![3, 2]);
+        // Nobody else can stand in for the member, and strangers have no spar.
+        assert!(render(&group, &state, 2, &g, &[12, 12, 12], "/arena", at, Shown::Nothing).is_err());
+        for path in ["/arena/spar/2", "/arena/fight/1", "/arena/history/2"] {
+            assert!(matches!(show(&g, &state, &[12, 12, 12], path, at), Err("NOT_FOUND")));
+        }
+        assert!(show(&g, &state, &[12, 12, 12], "/arena/history", at).unwrap().contains("No match history yet."));
+        assert!(show(&g, &state, &[12, 12, 12], "/arena/alerts", at).unwrap().contains("No new attack notifications."));
+        assert!(show(&g, &state, &[12, 12, 9], "/arena/rankings", at).unwrap().matches("<li").count() == 2);
+    }
+}

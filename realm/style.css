@@ -765,7 +765,7 @@ footer span {color:var(--accent); margin:0 7px}
 }
 
 /* Private mail */
-.friends-page .write-mail {padding:10px 0; font-weight:600}
+.friends-page .write-mail,.friends-page .spar {padding:10px 0; font-weight:600}
 .mail-page {max-width:46rem; margin-inline:auto; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
 .mail-page .tools span,.mail-page .mail-row p {font-size:.94rem; color:var(--muted)}
 .mail-page nav {display:flex; flex-wrap:wrap; justify-content:start; gap:0 1.25rem; margin-bottom:12px}
@@ -856,3 +856,18 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
 .boss-page label {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:8px; font-size:1rem; cursor:pointer}
 .boss-page input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
+
+/* Arena, on top of the boss styles */
+.arena-record {display:grid; grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr)); gap:10px 14px; margin:0}
+.arena-record dt {font-size:.87rem; color:var(--muted)}
+.arena-record dd {margin:0; font-weight:600}
+.arena-row {display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 14px}
+.arena-row>div:first-child {flex:1 1 15rem; min-width:0}
+.boss-page .arena-row h3 {margin:0}
+.boss-page .arena-row p {margin:4px 0}
+.arena-actions {display:flex; flex-wrap:wrap; gap:8px}
+.arena-page .arena-ranks {padding:0; list-style:none}
+.arena-page .arena-log ol {padding:0; list-style:none}
+.arena-log li {display:flex; flex-wrap:wrap; gap:2px 8px}
+.arena-log span:first-of-type {color:var(--ink)}
+.arena-hp {margin-left:auto; white-space:nowrap}

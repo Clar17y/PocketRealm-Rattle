@@ -1,13 +1,13 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, characters, friend_page, page, pvp_ledger, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
 use crate::post_store::Mailbox;
 use crate::rankings::Summary;
 use crate::session::Sessions;
-use crate::state::{Outcome, as_u32, number};
+use crate::state::{BAD_SAVE, Outcome, as_u32, number};
 use localhttp::{receive_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
@@ -19,6 +19,7 @@ pub struct Party {
     sessions: Sessions,
     mailbox: Mailbox,
     bosses: Ledger,
+    arena: pvp_ledger::Ledger,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -28,15 +29,16 @@ pub struct Party {
 // Only server-generated tags are rewritten. All player text has already
 // been escaped. The public, random path separates cookies across local
 // games on the same host. It is never an authorization credential.
-fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, boss: Option<&Fight>) -> String {
+fn member_page(html: &str, world: &str, name: &str, csrf: &str, unread: u32, alerts: usize, boss: Option<&Fight>) -> String {
     let base = format!("/w/{}/c/{}/", world, name);
     let prefix = format!("/c/{}/", name);
     let badge = if unread == 0 { String::new() }
         else if unread > 99 { " (99+)".to_string() } else { format!(" ({})", unread) };
+    let alerts = if alerts == 0 { String::new() } else { format!(" ({})", alerts) };
     let boss = boss.and_then(|f| roster::mob(f.mob)).map_or(String::new(), |m| format!(" ({})", m.name));
-    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a>
+    let bar = format!(r#"<div class="row player"><a href="{}friends">Friends</a><a href="{}mail">Mail{}</a><a href="{}arena">Arena{}</a><a href="{}leaderboard">Rankings</a><a href="{}bosses">Bosses{}</a>
 <form method="post" action="{}logout"><input type="hidden" name="player" value="{}"><button>Sign out · {}</button></form></div>"#,
-        prefix, prefix, badge, prefix, prefix, boss, prefix, name, name);
+        prefix, prefix, badge, prefix, alerts, prefix, prefix, boss, prefix, name, name);
     let switch = r#"<a href="/characters">Characters</a>"#;
     let mut out = if html.contains(switch) {
         html.replace(switch, &bar)
@@ -80,17 +82,24 @@ impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
         let (mut bosses, decision) = Ledger::open(store, &group, now)?;
-        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some())?;
+        let (mut arena, contest) = pvp_ledger::Ledger::open(store, &group, now)?;
+        // At most one shared decision can be unfinished.
+        if decision.is_some() && contest.is_some() { return Err(BAD_SAVE); }
+        let (mut mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some() || contest.is_some())?;
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
-        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let mut changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let mut open = pvp_ledger::Files { store, group:&group, mailbox:&mut mailbox, members:&mut admitted };
+        changes.extend(arena.resume(&mut open, &games, contest)?);
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, sessions, mailbox, bosses, arena, admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
     }
+
+    fn levels(&self) -> Vec<u32> { self.standings.iter().map(|player| player.level).collect() }
 
     fn refresh(&mut self, changes: &[Change]) {
         for c in changes { self.standings[c.actor as usize - 1] = Summary::from_game(&c.game); }
@@ -144,8 +153,7 @@ impl Party {
                 notice = receipt;
             }
         } else if path != "/friends" { return Err("NOT_FOUND"); }
-        let levels: Vec<u32> = self.standings.iter().map(|player| player.level).collect();
-        let html = friend_page::render(&self.group, actor, &levels, &self.sessions.online(now), result, notice)?;
+        let html = friend_page::render(&self.group, actor, &self.levels(), &self.sessions.online(now), result, notice)?;
         Ok(characters::scoped(html, Some(self.group.name(actor)?)))
     }
 
@@ -175,6 +183,18 @@ impl Party {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
             return self.bosses.page(&self.group, actor, &g, path, time);
+        }
+        let bout = path.starts_with("/play/arena-");
+        if bout || path == "/arena" || path.starts_with("/arena/") {
+            if fields.is_some() != bout { return Err("NOT_FOUND"); }
+            self.bosses.intact(save)?;
+            self.arena.intact(save)?;
+            let levels = self.levels();
+            let Some(form) = fields else { return self.arena.page(&self.group, actor, &g, &levels, path, time); };
+            let mut open = pvp_ledger::Files { store:save, group:&self.group, mailbox:&mut self.mailbox, members:&mut self.admitted };
+            let (html, changes) = self.arena.submit(&mut open, actor, &g, &levels, path, form, time)?;
+            self.refresh(&changes);
+            return Ok(html);
         }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
@@ -303,7 +323,7 @@ impl Party {
             }
         };
         let body = member_page(&html, &self.sessions.world, name, self.sessions.csrf(actor, now)?,
-            self.mailbox.post.unread(actor), self.bosses.state.open());
+            self.mailbox.post.unread(actor), self.arena.state.alerts(actor).len(), self.bosses.state.open());
         let cookie = if joining && status == 200 { Some(self.sessions.cookie(actor, now)?) } else { None };
         if reply_party(stream, status, body.as_bytes(), &self.sessions.world, cookie).is_err() && joining {
             self.sessions.logout(actor)?;

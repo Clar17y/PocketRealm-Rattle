@@ -119,7 +119,9 @@ impl Circle {
         // Never repair an active world by regenerating missing progress.
         // Only a pending birth can resume, and any existing member must
         // still be byte-identical to that character's expected birth.
-        if preparing && (store.read_mail()?.is_some() || store.read_encounter()?.is_some()) { return Err(BAD_SAVE); }
+        for kind in localsave::Shared::ALL {
+            if preparing && store.read_shared(kind)?.is_some() { return Err(BAD_SAVE); }
+        }
         let present = store.characters()?;
         let keys: Vec<String> = (1..=circle.members.len() as u32).map(member_key).collect();
         if present.iter().any(|key| !keys.contains(key)) { return Err("ROSTER_MISMATCH"); }

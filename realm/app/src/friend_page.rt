@@ -177,6 +177,7 @@ maxlength="32" pattern="[A-Za-z0-9_]+" autocomplete="off" aria-describedby="sear
             if list == List::Friends {
                 let _ = write!(out, r#"<a class="write-mail" href="/mail/write/{}" aria-label="Write mail to {}">Write mail</a>"#,
                     c.player, escape_html(c.name));
+                let _ = write!(out, r#"<a class="spar" href="/arena/spar/{}" aria-label="Spar with {}">Spar</a>"#, c.player, escape_html(c.name));
             }
             actions(&mut out, group, c, mine);
             out.push_str("</article>");
@@ -296,6 +297,8 @@ mod tests {
         assert_eq!(html.matches("/mail/write/").count(), 2);
         assert!(html.contains(r#"href="/mail/write/2" aria-label="Write mail to Elm""#));
         assert!(html.contains(r#"href="/mail/write/3" aria-label="Write mail to Yew""#));
+        assert_eq!(html.matches("/arena/spar/").count(), 2);
+        assert!(html.contains(r#"href="/arena/spar/2" aria-label="Spar with Elm""#));
         assert!(html.contains("Beech <span>Level 4") && html.contains("Cedar <span>Level 6"));
         assert!(offers(&html, "block", 25, 3, "Confirm block"));
         assert!(offers(&html, "remove", 25, 12, "Confirm removal"));

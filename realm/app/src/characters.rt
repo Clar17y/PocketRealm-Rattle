@@ -36,7 +36,7 @@ pub fn submitted<'a>(name: Option<&str>, body: &'a str) -> Outcome<&'a str> {
 
 pub fn open(save: &Store, name: &str, time: u64) -> Outcome<(Game, Vec<u8>)> {
     let pair = open_as(save, name, name, time)?;
-    if pair.0.posted != 0 || pair.0.bosses.mark != 0 { return Err(DOWN); }
+    if pair.0.posted != 0 || pair.0.bosses.mark != 0 || pair.0.pvp.mark != 0 { return Err(DOWN); }
     Ok(pair)
 }
 

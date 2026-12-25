@@ -1,0 +1,781 @@
+//! Challenges, scouting and friendly fights between two members. Each changes
+//! one or two characters, and a friendly fight also leaves a letter. Until all
+//! files are written, the shared record keeps the decision with both campaigns
+//! as they were, so a restart can only finish it.
+use crate::bosses::Change;
+use crate::circle::{Circle, member_key};
+use crate::post_store::Mailbox;
+use crate::pvp_log::{self, Effect, Share};
+use crate::pvp_page::{self, Shown};
+use crate::pvp_store::{ATTACKER, Command, DEFENDER, Decision, Match, Notice, Report, State};
+use crate::reader::Form;
+use crate::state::{Action, BAD_SAVE, Game, Outcome, as_u32};
+use crate::{characters, discipline, gear, rack, world};
+use core::num::casts::FloatCast;
+use localsave::{Shared, Store};
+use pvp::{Challenge, Loadout};
+
+/// Every file that the Arena may read or write, as last seen. A change builds
+/// on exactly these bytes, or the game stops.
+pub struct Files<'a> {
+    pub store: &'a Store,
+    pub group: &'a Circle,
+    pub mailbox: &'a mut Mailbox,
+    pub members: &'a mut Vec<Vec<u8>>,
+}
+
+/// Everything a decision does, before any of it is written.
+struct Settled {
+    next: State,
+    changes: Vec<Change>,
+    // Subject and body for the friend.
+    letter: Option<[String; 2]>,
+}
+
+fn loadout(g: &Game) -> Loadout {
+    Loadout { stats:g.stats, melee:g.hero.melee, form:discipline::form(g), mask:gear::mask(g), worn:rack::worn(g),
+        slots:g.templates.current().to_vec(), book:g.talents }
+}
+
+fn level(g: &Game) -> u32 { field::level(g.field.character_xp) }
+
+fn turns(g: &Game, at: u64) -> Outcome<u32> { Ok(as_u32(g.view(at)?.turns).unwrap_or(u32::MAX)) }
+
+fn in_town(g: &Game) -> bool { atlas::town(world::zone(g)) }
+
+// None, light, medium and heavy. A broken piece still counts.
+fn armour(g: &Game) -> u32 {
+    let class = gear::list(g).iter().filter(|i| i.worn).filter_map(|i| wardrobe::piece(i.kind))
+        .find(|p| p.slot == "chest").map_or("", |p| p.weight_class);
+    match class { "light" => 1, "medium" => 2, "heavy" => 3, _ => 0 }
+}
+
+fn power(l: &Loadout) -> Outcome<u32> {
+    let gear = outfit::awarded(l.mask, &l.worn).map_err(|_| "INVALID_STATE")?;
+    Ok(pvp::might(&gear, &l.stats, l.melee, l.form))
+}
+
+fn report(mine: &Game, theirs: &Game) -> Outcome<Report> {
+    let l = loadout(theirs);
+    let f = pvp::fighter(&l).map_err(|_| "INVALID_STATE")?;
+    Ok(Report { level:level(theirs), style:f.style, armour:armour(theirs), power:power(&l)?, mine:power(&loadout(mine))?,
+        slots:l.slots.len() as u32, kinds:pvp::breakdown(&l.slots), stamina:f.stamina, mana:f.mana })
+}
+
+// Encounter sites and expeditions have their own refusals once they exist.
+fn refusal(state: &State, group: &Circle, what: Command, mine: &Game, theirs: Option<&Game>, at: u64) -> Outcome<()> {
+    let [a, b] = what.actors();
+    let down = mine.hero.recovery != 0;
+    let turns = turns(mine, at)?;
+    let error = match what {
+        Command::Fight(..) => {
+            let own = state.standing(a)?.rating;
+            match pvp::challenge(Challenge { site:false, away:false, same:a == b, down, hp:mine.view(at)?.hp, town:in_town(mine),
+                level:level(mine), waits:state.waits(a, b, at), known:theirs.is_some(),
+                target:theirs.map_or(0, level), own, rating:state.standing(b).map_or(0, |s| s.rating),
+                revenge:state.owed(a, b, at), turns }) {
+                0 => return Ok(()),
+                3 => "SELF_CHALLENGE",
+                4 => "IS_RECOVERING",
+                5 => "NO_HP",
+                6 => "NOT_IN_TOWN",
+                7 => "ARENA_LOCKED",
+                8 => "ON_COOLDOWN",
+                9 => "NOT_FOUND",
+                10 => "TARGET_INSUFFICIENT_LEVEL",
+                11 => "OUT_OF_BRACKET",
+                _ => "INSUFFICIENT_TURNS",
+            }
+        }
+        Command::Scout(..) => match pvp::scouting(false, false, down, in_town(mine), theirs.is_some(), turns) {
+            0 => return Ok(()),
+            3 => "IS_RECOVERING",
+            4 => "NOT_IN_TOWN",
+            5 => "NOT_FOUND",
+            _ => "INSUFFICIENT_TURNS",
+        },
+        Command::Spar(..) => {
+            let between = |kind: u32, from: u32, to: u32| group.rows.iter().any(|e| e.kind == kind && e.from == from && e.to == to);
+            let friends = between(friends::ACCEPTED, a, b) || between(friends::ACCEPTED, b, a);
+            match pvp::sparring(friends, down, between(friends::BLOCKED, b, a), turns) {
+                0 => return Ok(()),
+                1 => "NOT_FOUND",
+                2 => "IS_RECOVERING",
+                3 => "BLOCKED",
+                _ => "INSUFFICIENT_TURNS",
+            }
+        }
+    };
+    Err(error)
+}
+
+struct Settling<'a> {
+    group: &'a Circle,
+    mark: u32,
+    at: u64,
+    next: State,
+    changes: Vec<Change>,
+}
+
+/// The same record, files and decision always give the same result.
+fn settle(state: &State, group: &Circle, d: &Decision) -> Outcome<Settled> {
+    let mark = state.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+    let actors = d.what.actors();
+    let mut games = Vec::with_capacity(2);
+    for (actor, bytes) in actors.iter().zip(&d.before) {
+        let g = Game::decode(bytes, d.at)?;
+        group.check_member(*actor, &g)?;
+        if !state.knows(*actor, &g) { return Err(BAD_SAVE); }
+        games.push(g);
+    }
+    let [mine, theirs] = games.as_slice() else { return Err("INVALID_STATE") };
+    refusal(state, group, d.what, mine, Some(theirs), d.at)?;
+    let mut s = Settling { group, mark, at:d.at, next:state.clone(), changes:Vec::new() };
+    s.next.revision = mark;
+    s.next.updated = d.at;
+    let mut letter = None;
+    match d.what {
+        Command::Fight(a, b) => s.fight(a, b, mine, theirs)?,
+        Command::Scout(a, b) => {
+            s.next.notices.push(Notice { id:mark, at:d.at, from:a, to:b, read:false, report:report(mine, theirs)? });
+            s.act(a, mine, Effect::Scout)?;
+        }
+        Command::Spar(a, b, _) => letter = Some(s.spar(a, b, mine, theirs)?),
+    }
+    s.next.trim();
+    Ok(Settled { next:s.next, changes:s.changes, letter })
+}
+
+impl Settling<'_> {
+    fn act(&mut self, actor: u32, g: &Game, effect: Effect) -> Outcome<()> {
+        let (game, _) = g.change(g.version, Action::Arena(self.mark, effect), self.at)?;
+        self.put(actor, game)
+    }
+
+    fn put(&mut self, actor: u32, game: Game) -> Outcome<()> {
+        let bytes = game.encode();
+        if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
+        Game::decode(&bytes, self.at).map_err(|_| "INVALID_STATE")?;
+        self.next.members[actor as usize - 1].mark = game.pvp.mark;
+        if !self.next.knows(actor, &game) { return Err("INVALID_STATE"); }
+        self.changes.push(Change { actor, bytes, game });
+        Ok(())
+    }
+
+    // Both kinds of fight start alike. The attacker brings current pools.
+    fn meet(&self, a: u32, b: u32, mine: &Game, theirs: &Game) -> Outcome<(Match, pvp::Fight)> {
+        let loadouts = [loadout(mine), loadout(theirs)];
+        let full = pvp::fighter(&loadouts[ATTACKER]).map_err(|_| "INVALID_STATE")?;
+        let v = mine.view(self.at)?;
+        let mut m = Match { id:self.mark, at:self.at, actors:[a, b], loadouts,
+            start:[v.hp.min(full.hp), v.stamina.min(full.stamina), v.mana.min(full.mana)], seed:self.next.seed,
+            outcome:0, left:0, ratings:[0, 0], level:0, revenge:false, read:true };
+        let f = m.replay().map_err(|_| "INVALID_STATE")?;
+        m.outcome = f.outcome;
+        m.left = f.hp[ATTACKER];
+        Ok((m, f))
+    }
+
+    fn fight(&mut self, a: u32, b: u32, mine: &Game, theirs: &Game) -> Outcome<()> {
+        let (mut m, f) = self.meet(a, b, mine, theirs)?;
+        let records = [*self.next.standing(a)?, *self.next.standing(b)?];
+        m.ratings = [records[ATTACKER].rating, records[DEFENDER].rating];
+        m.level = level(theirs);
+        m.revenge = self.next.owed(a, b, self.at);
+        m.read = false;
+        let (_, left, seed) = m.retreat(&f).map_err(|_| "INVALID_STATE")?;
+        m.left = left;
+        let after = m.after();
+        let mut shares = Vec::with_capacity(2);
+        for (side, actor) in [a, b].into_iter().enumerate() {
+            let outcome = if side == ATTACKER { f.outcome } else { pvp::mirrored(f.outcome) };
+            let s = pvp::enter(records[side], outcome, after[side]);
+            self.next.members[actor as usize - 1].standing = s;
+            shares.push(Share { dealt:f.hits[side], taken:f.hits[1 - side], damage:f.damage[side], won:outcome == pvp::WIN,
+                wins:s.wins, streak:s.best_streak, credited:pvp::credited(f.outcome) });
+        }
+        let price = pvp::price(m.revenge);
+        // Whatever remains is rounded down.
+        let pools: [u32; 3] = [left, FloatCast::cast(f.stamina[ATTACKER]), FloatCast::cast(f.mana[ATTACKER])];
+        self.next.seed = seed;
+        self.next.strike(a, b, self.at);
+        self.next.matches.push(m);
+        self.act(a, mine, Effect::Attack(price, pools, shares[ATTACKER]))?;
+        self.put(b, pvp_log::defend(theirs, self.mark, shares[DEFENDER], self.at)?)
+    }
+
+    // The friend's letter calls a draw a loss, as the original does.
+    fn spar(&mut self, a: u32, b: u32, mine: &Game, theirs: &Game) -> Outcome<[String; 2]> {
+        let (m, f) = self.meet(a, b, mine, theirs)?;
+        let name = self.group.name(a)?;
+        let body = if f.outcome == pvp::WIN {
+            format!("{} beat you in a friendly spar! They ended on {} HP.", name, m.left)
+        } else { format!("{} lost to you in a friendly spar! You showed them who's boss.", name) };
+        self.next.seed = f.seed;
+        self.next.spars.retain(|s| s.actors[ATTACKER] != a);
+        self.next.spars.push(m);
+        self.act(a, mine, Effect::Spar)?;
+        Ok(["Friendly Spar Result".to_string(), body])
+    }
+}
+
+// The mailbox with the friend's letter. Nothing if there is none to write, or
+// if it was already written before an interruption.
+fn posted(mailbox: &Mailbox, group: &Circle, d: &Decision, s: &Settled) -> Outcome<Option<Mailbox>> {
+    let (Command::Spar(from, to, revision), Some([subject, body])) = (d.what, &s.letter) else { return Ok(None) };
+    if mailbox.post.revision == revision {
+        let mut next = mailbox.clone();
+        next.post.inform(group.members.len() as u32, from, to, d.at, subject.clone(), body.clone())?;
+        if !next.valid(group, d.at) { return Err("INVALID_STATE"); }
+        return Ok(Some(next));
+    }
+    let same = mailbox.post.letters.last().is_some_and(|l| l.system && l.id == mailbox.post.revision
+        && revision.checked_add(1) == Some(l.id) && l.sender == from && l.recipient == to && l.at == d.at
+        && l.inbox && !l.read && l.subject == *subject && l.body == *body);
+    if same { Ok(None) } else { Err("SAVE_CONFLICT") }
+}
+
+/// The shared record in memory and on disk.
+pub struct Ledger {
+    pub state: State,
+    // None until somebody uses the Arena.
+    raw: Option<Vec<u8>>,
+}
+
+// A record that a restart would accept, as bytes. The new fight was just
+// computed, and a start checks all of them again.
+fn admitted(group: &Circle, state: &State, d: Option<&Decision>) -> Outcome<Vec<u8>> {
+    let bytes = state.encode(group, d);
+    let now = d.map_or(state.updated, |d| d.at);
+    State::decode(group, &bytes, now, false).map_err(|_| "INVALID_STATE")?;
+    Ok(bytes)
+}
+
+impl Ledger {
+    pub fn open(store: &Store, group: &Circle, now: u64) -> Outcome<(Self, Option<Decision>)> {
+        let raw = store.read_shared(Shared::Arena)?;
+        let (state, decision) = match &raw {
+            Some(bytes) => State::decode(group, bytes, now, true)?,
+            None => (State::new(group), None),
+        };
+        Ok((Self { state, raw }, decision))
+    }
+
+    /// Check every character against the record, then finish what was
+    /// interrupted. Each file must be exactly as before or after the decision.
+    pub fn resume(&mut self, files: &mut Files, games: &[Game], decision: Option<Decision>) -> Outcome<Vec<Change>> {
+        let settled = match &decision {
+            Some(d) => Some(settle(&self.state, files.group, d)?),
+            None => None,
+        };
+        for (i, g) in games.iter().enumerate() {
+            let actor = i as u32 + 1;
+            let side = decision.as_ref().and_then(|d| d.what.actors().iter().position(|&a| a == actor).map(|s| &d.before[s]));
+            let known = match side {
+                None => self.state.knows(actor, g),
+                Some(before) => files.members[i] == *before || settled.as_ref().is_some_and(|s| {
+                    s.changes.iter().any(|c| c.actor == actor && c.bytes == files.members[i])
+                }),
+            };
+            if !known { return Err("SAVE_CONFLICT"); }
+        }
+        let (Some(d), Some(s)) = (decision, settled) else { return Ok(Vec::new()) };
+        let post = posted(files.mailbox, files.group, &d, &s)?;
+        let last = admitted(files.group, &s.next, None)?;
+        self.finish(files, &d, s, post, last)
+    }
+
+    /// Whether nothing else has replaced the record.
+    pub fn intact(&self, store: &Store) -> Outcome<()> {
+        if store.read_shared(Shared::Arena).map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
+        Ok(())
+    }
+
+    /// Every new file is ready before the first is written.
+    fn commit(&mut self, files: &mut Files, d: &Decision, s: Settled) -> Outcome<Vec<Change>> {
+        let post = posted(files.mailbox, files.group, d, &s)?;
+        let last = admitted(files.group, &s.next, None)?;
+        let first = admitted(files.group, &self.state, Some(d))?;
+        self.publish(files, &d.what.actors(), first)?;
+        self.finish(files, d, s, post, last)
+    }
+
+    fn finish(&mut self, files: &mut Files, d: &Decision, s: Settled, post: Option<Mailbox>, last: Vec<u8>) -> Outcome<Vec<Change>> {
+        for c in &s.changes {
+            let i = c.actor as usize - 1;
+            if files.members[i] == c.bytes { continue; }
+            characters::published(files.store.commit_character(&member_key(c.actor), Some(&files.members[i]), &c.bytes))?;
+            files.members[i] = c.bytes.clone();
+        }
+        let actors = d.what.actors();
+        if let Some(next) = post {
+            let payer = member_key(actors[ATTACKER]);
+            let old = files.mailbox.stable(files.group);
+            characters::published(files.store.commit_mail(old.as_deref(), &next.encode(files.group, None),
+                &files.group.encode(false), Some((&payer, &files.members[actors[ATTACKER] as usize - 1]))))?;
+            *files.mailbox = next;
+        }
+        self.publish(files, &actors, last)?;
+        self.state = s.next;
+        Ok(s.changes)
+    }
+
+    fn publish(&mut self, files: &Files, actors: &[u32], bytes: Vec<u8>) -> Outcome<()> {
+        let mail = files.mailbox.stable(files.group);
+        let keys: Vec<String> = actors.iter().map(|&a| member_key(a)).collect();
+        let members: Vec<(&str, &[u8])> = keys.iter().zip(actors)
+            .map(|(key, &a)| (key.as_str(), files.members[a as usize - 1].as_slice())).collect();
+        characters::published(files.store.commit_shared(Shared::Arena, self.raw.as_deref(), &bytes, &files.group.encode(false),
+            &[(Shared::Mail, mail.as_deref())], &members))?;
+        self.raw = Some(bytes);
+        Ok(())
+    }
+
+    pub fn page(&self, group: &Circle, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64) -> Outcome<String> {
+        Self::view(&self.state, group, actor, g, levels, path, now, Shown::Nothing)
+    }
+
+    fn view(state: &State, group: &Circle, actor: u32, g: &Game, levels: &[u32], path: &str, now: u64, shown: Shown) -> Outcome<String> {
+        let html = pvp_page::render(group, state, actor, g, levels, path, now, shown)?;
+        Ok(characters::scoped(html, Some(group.name(actor)?)))
+    }
+
+    /// One submitted form. The page is ready before anything is written.
+    pub fn submit(&mut self, files: &mut Files, actor: u32, g: &Game, levels: &[u32], path: &str, request: &str,
+        now: u64) -> Outcome<(String, Vec<Change>)> {
+        let mut form = Form::new(characters::submitted(Some(files.group.name(actor)?), request)?);
+        let rev = form.word("rev=")?;
+        if now < self.state.updated { return Err("CLOCK_RANGE"); }
+        if path == "/play/arena-read" || path == "/play/arena-dismiss" {
+            form.end()?;
+            return self.tidy(files, actor, g, levels, path == "/play/arena-read", rev, now).map(|html| (html, Vec::new()));
+        }
+        let target = form.word("target=")?;
+        form.end()?;
+        // Every paid action changes the campaign, so no form can pay twice.
+        if rev != g.version { return Err("STALE_FORM"); }
+        let (what, page, shown) = match path {
+            "/play/arena-fight" => (Command::Fight(actor, target), "/arena".to_string(), Shown::Result),
+            "/play/arena-scout" => (Command::Scout(actor, target), "/arena".to_string(), Shown::Report(target)),
+            "/play/arena-spar" => (Command::Spar(actor, target, files.mailbox.post.revision),
+                format!("/arena/spar/{}", target), Shown::Result),
+            _ => return Err("NOT_FOUND"),
+        };
+        let slot = target.checked_sub(1).map(|i| i as usize);
+        let other = slot.and_then(|i| files.members.get(i)).map(|b| Game::decode(b, now)).transpose()?;
+        refusal(&self.state, files.group, what, g, other.as_ref(), now)?;
+        let theirs = slot.and_then(|i| files.members.get(i)).ok_or("NOT_FOUND")?.clone();
+        let d = Decision { at:now, what, before:[files.members[actor as usize - 1].clone(), theirs] };
+        let s = settle(&self.state, files.group, &d)?;
+        let after = s.changes.iter().find(|c| c.actor == actor).ok_or("INVALID_STATE")?;
+        let html = Self::view(&s.next, files.group, actor, &after.game, levels, &page, now, shown)?;
+        Ok((html, self.commit(files, &d, s)?))
+    }
+
+    // Alerts and an own friendly fight can be put away for free. Repeating
+    // that changes nothing.
+    fn tidy(&mut self, files: &mut Files, actor: u32, g: &Game, levels: &[u32], alerts: bool, upto: u32, now: u64) -> Outcome<String> {
+        let mut next = self.state.clone();
+        let mut changed = false;
+        if alerts {
+            for m in next.matches.iter_mut().filter(|m| m.id <= upto && !m.read && m.actors[DEFENDER] == actor) {
+                m.read = true;
+                changed = true;
+            }
+            for n in next.notices.iter_mut().filter(|n| n.id <= upto && !n.read && n.to == actor) {
+                n.read = true;
+                changed = true;
+            }
+        } else {
+            let before = next.spars.len();
+            next.spars.retain(|s| s.id != upto || s.actors[ATTACKER] != actor);
+            changed = next.spars.len() != before;
+        }
+        if changed {
+            next.revision = next.revision.checked_add(1).ok_or("REVISION_LIMIT")?;
+            next.updated = now;
+        }
+        let html = Self::view(&next, files.group, actor, g, levels, if alerts { "/arena/alerts" } else { "/arena" }, now, Shown::Nothing)?;
+        if changed {
+            let bytes = admitted(files.group, &next, None)?;
+            self.publish(files, &[], bytes)?;
+            self.state = next;
+        }
+        Ok(html)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pvp_log::tests::fighter;
+    use friends::Edge;
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+
+    const NAMES: [&str; 3] = ["Hazel", "Briar", "Cedar"];
+    const HOUR: u64 = 3_600_000;
+
+    /// A real party directory.
+    struct Camp {
+        dir: String,
+        store: Store,
+        group: Circle,
+        members: Vec<Vec<u8>>,
+        mailbox: Mailbox,
+    }
+
+    // Hazel and Briar are friends.
+    fn circle() -> Circle {
+        let at = Circle::fixture(&NAMES, 0, Vec::new()).created;
+        Circle::fixture(&NAMES, 2, vec![Edge { id:1, from:2, to:1, kind:friends::ACCEPTED, created:at, accepted:at }])
+    }
+
+    // Three trained members in the first town.
+    fn fighters(group: &Circle) -> (Vec<Vec<u8>>, u64) {
+        let at = group.created + HOUR;
+        let members = NAMES.iter().map(|name| {
+            let g = fighter(name, group.created);
+            let g = g.change(g.version, Action::Travel(0), at).unwrap().0;
+            assert!(in_town(&g) && g.hero.recovery == 0, "{} was beaten on the way", name);
+            g.encode()
+        }).collect();
+        (members, at)
+    }
+
+    impl Camp {
+        fn new(label: &str, group: &Circle, members: &[Vec<u8>], mailbox: &Mailbox, arena: Option<&[u8]>) -> Self {
+            let dir = format!("/tmp/pocketrealm-arena-{}-{}", label, std::process::id());
+            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+            let store = Store::open_party(&dir).unwrap();
+            let root = group.encode(false);
+            assert_eq!(store.commit(None, &root), Ok(true));
+            for (i, bytes) in members.iter().enumerate() {
+                assert_eq!(store.commit_character(&member_key(i as u32 + 1), None, bytes), Ok(true));
+            }
+            if let Some(bytes) = mailbox.stable(group) { assert_eq!(store.commit_mail(None, &bytes, &root, None), Ok(true)); }
+            if let Some(bytes) = arena { assert_eq!(store.commit_shared(Shared::Arena, None, bytes, &root, &[], &[]), Ok(true)); }
+            Self { dir, store, group:group.clone(), members:members.to_vec(), mailbox:mailbox.clone() }
+        }
+
+        fn files(&mut self) -> Files<'_> {
+            Files { store:&self.store, group:&self.group, mailbox:&mut self.mailbox, members:&mut self.members }
+        }
+
+        fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
+
+        fn start(&mut self, now: u64) -> Outcome<Ledger> {
+            let (mut ledger, decision) = Ledger::open(&self.store, &self.group, now)?;
+            let (mailbox, members) = Mailbox::load(&self.store, &self.group, now, decision.is_some())?;
+            self.mailbox = mailbox;
+            self.members = members;
+            let games: Vec<Game> = (1..=3).map(|actor| self.game(actor, now)).collect();
+            ledger.resume(&mut self.files(), &games, decision)?;
+            Ok(ledger)
+        }
+
+        fn send(&mut self, ledger: &mut Ledger, actor: u32, path: &str, form: &str, at: u64) -> Outcome<String> {
+            let g = self.game(actor, at);
+            let levels: Vec<u32> = (1..=3).map(|a| level(&self.game(a, at))).collect();
+            let request = format!("player={}&{}", NAMES[actor as usize - 1], form);
+            ledger.submit(&mut self.files(), actor, &g, &levels, path, &request, at).map(|(html, _)| html)
+        }
+
+        fn act(&mut self, ledger: &mut Ledger, actor: u32, what: &str, target: u32, at: u64) -> Outcome<String> {
+            let form = format!("rev={}&target={}", self.game(actor, at).version, target);
+            self.send(ledger, actor, &format!("/play/arena-{}", what), &form, at)
+        }
+
+        fn put(&mut self, actor: u32, g: &Game) {
+            let (i, bytes) = (actor as usize - 1, g.encode());
+            assert_eq!(self.store.commit_character(&member_key(actor), Some(&self.members[i]), &bytes), Ok(true));
+            self.members[i] = bytes;
+        }
+
+        // What is on disk, in a fixed order.
+        fn disk(&self) -> Vec<Option<Vec<u8>>> {
+            let mut all: Vec<Option<Vec<u8>>> = Shared::ALL.iter().map(|&kind| self.store.read_shared(kind).unwrap()).collect();
+            for actor in 1..=3 { all.push(self.store.read_character(&member_key(actor)).unwrap()); }
+            all
+        }
+
+        // Every file must hold what the game believes, and a restart must agree.
+        fn check(&mut self, ledger: &Ledger, at: u64) {
+            let disk = self.disk();
+            assert_eq!(disk[2], ledger.raw);
+            assert_eq!(disk[0], self.mailbox.stable(&self.group));
+            for i in 0..3 { assert_eq!(disk[3 + i].as_ref(), Some(&self.members[i])); }
+            let again = self.start(at).unwrap();
+            assert_eq!(again.raw, ledger.raw);
+            assert_eq!(again.state.encode(&self.group, None), ledger.state.encode(&self.group, None));
+            assert_eq!(self.disk(), disk);
+        }
+
+        fn close(self) {
+            for entry in fs::read_dir(&self.dir).unwrap() { fs::remove_file(entry.unwrap().path()).unwrap(); }
+            fs::remove_dir(&self.dir).unwrap();
+        }
+    }
+
+    fn turns_of(camp: &Camp, actor: u32, at: u64) -> u64 { camp.game(actor, at).view(at).unwrap().turns }
+
+    // Stop the game after each file in turn. The next start must reach the
+    // same files as a game that never stopped, and must refuse any other file.
+    fn interrupt(base: &Camp, state: &State, what: Command, at: u64) {
+        let group = &base.group;
+        let [a, b] = what.actors();
+        let d = Decision { at, what, before:[base.members[a as usize - 1].clone(), base.members[b as usize - 1].clone()] };
+        let s = settle(state, group, &d).unwrap();
+        let pending = state.encode(group, Some(&d));
+        let mail = posted(&base.mailbox, group, &d, &s).unwrap();
+        assert_eq!(mail.is_some(), matches!(what, Command::Spar(..)));
+        let mut done = base.members.clone();
+        for c in &s.changes { done[c.actor as usize - 1] = c.bytes.clone(); }
+        for written in 0..=s.changes.len() + mail.is_some() as usize {
+            let mut now = base.members.clone();
+            for c in s.changes.iter().take(written) { now[c.actor as usize - 1] = c.bytes.clone(); }
+            let post = mail.as_ref().filter(|_| written > s.changes.len()).unwrap_or(&base.mailbox);
+            let mut camp = Camp::new("stop", group, &now, post, Some(&pending));
+            let ledger = camp.start(at + 1).unwrap();
+            assert_eq!(camp.members, done);
+            assert_eq!(ledger.state.encode(group, None), s.next.encode(group, None));
+            assert_eq!(camp.mailbox.stable(group), mail.as_ref().unwrap_or(&base.mailbox).stable(group));
+            camp.check(&ledger, at + 1);
+            camp.close();
+        }
+        // Whatever else happened to a file, nothing is written over it.
+        let mut others: Vec<(Vec<Vec<u8>>, Mailbox)> = Vec::new();
+        for i in 0..3 {
+            let mut now = base.members.clone();
+            let mut g = base.game(i as u32 + 1, at);
+            g.pvp.mark += 90;
+            g.pvp.count += 1;
+            g.version += 1;
+            now[i] = g.encode();
+            others.push((now, base.mailbox.clone()));
+        }
+        if mail.is_some() {
+            let mut post = base.mailbox.clone();
+            post.post.inform(3, 3, a, at, "Hello".to_string(), "Another letter.".to_string()).unwrap();
+            others.push((base.members.clone(), post));
+        }
+        for (now, post) in &others {
+            let mut camp = Camp::new("other", group, now, post, Some(&pending));
+            let disk = camp.disk();
+            assert!(camp.start(at).is_err());
+            assert_eq!(camp.disk(), disk);
+            camp.close();
+        }
+        // Two unfinished decisions never happen, so neither is trusted.
+        let draft = crate::post_store::Draft { social:group.revision, actor:1, target:2, at, subject:"Hello".to_string(),
+            body:"A letter.".to_string(), before:base.members[0].clone() };
+        let mut camp = Camp::new("two", group, &base.members, &Mailbox::new(group), Some(&pending));
+        let half = Mailbox::new(group).encode(group, Some(&draft));
+        assert_eq!(camp.store.commit_mail(None, &half, &group.encode(false), None), Ok(true));
+        let disk = camp.disk();
+        assert!(camp.start(at).is_err());
+        assert_eq!(camp.disk(), disk);
+        camp.close();
+    }
+
+    #[test]
+    fn every_decision_survives_a_stop_after_each_file() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("base", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        for round in 0..2 {
+            let at = at + round * 6 * HOUR;
+            interrupt(&camp, &ledger.state, Command::Fight(1, 2), at);
+            interrupt(&camp, &ledger.state, Command::Scout(3, 1), at);
+            interrupt(&camp, &ledger.state, Command::Scout(3, 3), at);
+            interrupt(&camp, &ledger.state, Command::Spar(1, 2, camp.mailbox.post.revision), at);
+            // The second round continues a record and a mailbox in use.
+            camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
+            camp.act(&mut ledger, 2, "spar", 1, at).unwrap();
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn a_challenge_is_paid_once_and_kept_for_both() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("bout", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        assert!(ledger.raw.is_none());
+        let old = [camp.game(1, at), camp.game(2, at)];
+        let form = format!("rev={}&target=2", old[0].version);
+        let html = camp.send(&mut ledger, 1, "/play/arena-fight", &form, at).unwrap();
+        assert!(html.contains("Arena Replay") && html.contains("Spent 500 turns"));
+        assert_eq!(old[0].view(at).unwrap().turns - turns_of(&camp, 1, at), 500);
+        assert_eq!(old[1].view(at).unwrap().turns, turns_of(&camp, 2, at));
+        let m = ledger.state.matches[0].clone();
+        assert_eq!((m.id, m.actors, m.ratings, m.revenge, m.read), (1, [1, 2], [1000, 1000], false, false));
+        let [a, b] = m.after();
+        let standing = |ledger: &Ledger, actor: u32| *ledger.state.standing(actor).unwrap();
+        assert_eq!((standing(&ledger, 1).rating, standing(&ledger, 2).rating, a + b), (a, b, 2000));
+        assert_ne!(a, 1000);
+        let new = [camp.game(1, at), camp.game(2, at)];
+        for (before, after) in old.iter().zip(&new) {
+            assert_eq!((after.version, after.pvp.mark, after.pvp.count), (before.version + 1, 1, 1));
+            assert_eq!((after.field.gold, after.field.character_xp), (before.field.gold, before.field.character_xp));
+        }
+        assert_eq!((new[0].view(at).unwrap().hp, new[0].hero.recovery), (m.left, 0));
+        assert_eq!(new[1].view(at).unwrap().hp, old[1].view(at).unwrap().hp);
+        camp.check(&ledger, at);
+        // Neither the same form nor a new one pays for a second fight now.
+        let disk = camp.disk();
+        assert!(matches!(camp.send(&mut ledger, 1, "/play/arena-fight", &form, at), Err("STALE_FORM")));
+        assert!(matches!(camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR - 1), Err("ON_COOLDOWN")));
+        assert_eq!(camp.disk(), disk);
+        // The defender finds it and may strike back for half the price.
+        assert_eq!((ledger.state.alerts(2).len(), ledger.state.alerts(1).len()), (1, 0));
+        let levels = [12, 12, 12];
+        let g = camp.game(2, at);
+        let alerts = ledger.page(&group, 2, &g, &levels, "/arena/alerts", at).unwrap();
+        assert!(alerts.contains("Attacked by Hazel") && alerts.contains("/c/Briar/arena/fight/1"));
+        assert!(ledger.page(&group, 2, &g, &levels, "/arena/fight/1", at).unwrap().contains("Arena Replay"));
+        assert!(matches!(ledger.page(&group, 3, &camp.game(3, at), &levels, "/arena/fight/1", at), Err("FORBIDDEN")));
+        let rich = turns_of(&camp, 2, at);
+        camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
+        assert_eq!(rich - turns_of(&camp, 2, at), 250);
+        assert!(ledger.state.matches[1].revenge);
+        camp.check(&ledger, at);
+        // Reading is free and repeating it changes nothing.
+        let turns = turns_of(&camp, 2, at);
+        camp.send(&mut ledger, 2, "/play/arena-read", "rev=2", at).unwrap();
+        assert_eq!((ledger.state.alerts(2).len(), ledger.state.alerts(1).len(), ledger.state.revision), (0, 1, 3));
+        let raw = ledger.raw.clone();
+        camp.send(&mut ledger, 2, "/play/arena-read", "rev=2", at).unwrap();
+        assert_eq!((ledger.raw == raw, turns_of(&camp, 2, at)), (true, turns));
+        // Six hours later the first attacker may come again.
+        camp.act(&mut ledger, 1, "fight", 2, at + 6 * HOUR).unwrap();
+        camp.check(&ledger, at + 6 * HOUR);
+        camp.close();
+    }
+
+    #[test]
+    fn a_friendly_fight_costs_turns_and_sends_a_letter() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("spar", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        for round in 1..=2u32 {
+            let old = camp.members.clone();
+            let turns = turns_of(&camp, 1, at);
+            let html = camp.act(&mut ledger, 1, "spar", 2, at).unwrap();
+            assert!(html.contains("Friendly Spar") && html.contains("Arena Replay"));
+            assert_eq!(turns - turns_of(&camp, 1, at), 200);
+            // Nothing else about either fighter changes.
+            let mut g = camp.game(1, at);
+            let before = Game::decode(&old[0], at).unwrap();
+            assert_eq!(g.version, before.version + 1);
+            g.version = before.version;
+            g.hero.turns = before.hero.turns;
+            g.hero.turn_at = before.hero.turn_at;
+            g.hero.carry = before.hero.carry;
+            assert_eq!(g.encode(), old[0]);
+            assert_eq!(camp.members[1..], old[1..]);
+            assert!(ledger.state.matches.is_empty() && ledger.state.attacks.is_empty());
+            assert!(ledger.state.members.iter().all(|m| m.mark == 0 && m.standing == pvp::NEW));
+            // Only the newest one stays, the letters add up.
+            assert_eq!((ledger.state.spars.len(), ledger.state.spars[0].id), (1, round));
+            assert_eq!((camp.mailbox.post.unread(2), camp.mailbox.post.unread(1)), (round, 0));
+            let letter = camp.mailbox.post.letters.last().unwrap();
+            assert_eq!((letter.system, letter.subject.as_str()), (true, "Friendly Spar Result"));
+            let won = ledger.state.spars[0].outcome == pvp::WIN;
+            assert!(letter.body.starts_with(if won { "Hazel beat you" } else { "Hazel lost to you" }));
+            camp.check(&ledger, at);
+        }
+        let id = ledger.state.spars[0].id;
+        // Only the player who started it can put it away.
+        for (actor, left) in [(2, 1), (1, 0), (1, 0)] {
+            camp.send(&mut ledger, actor, "/play/arena-dismiss", &format!("rev={}", id), at).unwrap();
+            assert_eq!(ledger.state.spars.len(), left);
+        }
+        camp.check(&ledger, at);
+        for (actor, target) in [(1, 3), (3, 1), (1, 1), (1, 9), (1, 0)] {
+            assert!(matches!(camp.act(&mut ledger, actor, "spar", target, at), Err("NOT_FOUND")));
+        }
+        camp.close();
+    }
+
+    #[test]
+    fn every_refusal_leaves_all_files_alone() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("refuse", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let mut refused = |camp: &mut Camp, actor: u32, what: &str, target: u32, code: &str| {
+            let disk = camp.disk();
+            assert_eq!(camp.act(&mut ledger, actor, what, target, at).err(), Some(code), "{} {} {}", actor, what, target);
+            assert_eq!(camp.disk(), disk);
+        };
+        refused(&mut camp, 1, "fight", 1, "SELF_CHALLENGE");
+        refused(&mut camp, 1, "fight", 4, "NOT_FOUND");
+        refused(&mut camp, 1, "scout", 0, "NOT_FOUND");
+        refused(&mut camp, 1, "read", 2, "INVALID_FORM");
+        refused(&mut camp, 1, "win", 2, "NOT_FOUND");
+        let whole = camp.game(1, at);
+        // Too few turns for each action.
+        for (turns, what) in [(499, "fight"), (99, "scout"), (199, "spar")] {
+            let mut g = whole.clone();
+            g.hero.turns = turns;
+            g.hero.turn_at = at;
+            camp.put(1, &g);
+            refused(&mut camp, 1, what, 2, "INSUFFICIENT_TURNS");
+        }
+        // Somebody below level ten can neither fight nor be fought.
+        let mut g = whole.clone();
+        g.field.character_xp = progression::threshold(10) - 1;
+        g.field.attributes -= 3;
+        camp.put(1, &g);
+        refused(&mut camp, 1, "fight", 2, "ARENA_LOCKED");
+        refused(&mut camp, 2, "fight", 1, "TARGET_INSUFFICIENT_LEVEL");
+        // Recovering players do nothing, but others can still attack them.
+        let mut g = whole.clone();
+        g.hero.recovery = 100;
+        g.hero.hp = 0;
+        g.hero.hp_at = at;
+        camp.put(1, &g);
+        for what in ["fight", "scout", "spar"] { refused(&mut camp, 1, what, 2, "IS_RECOVERING"); }
+        camp.act(&mut ledger, 2, "fight", 1, at).unwrap();
+        camp.check(&ledger, at);
+        assert_eq!(camp.game(1, at).hero.recovery, 100);
+        // Outside the town there are only friendly fights.
+        let g = camp.game(3, at);
+        let g = g.change(g.version, Action::Travel(1), at).unwrap().0;
+        camp.put(3, &g);
+        let code = if g.hero.recovery != 0 { "IS_RECOVERING" } else { "NOT_IN_TOWN" };
+        let disk = camp.disk();
+        for what in ["fight", "scout"] { assert_eq!(camp.act(&mut ledger, 3, what, 2, at).err(), Some(code)); }
+        assert_eq!(camp.disk(), disk);
+        camp.close();
+    }
+
+    #[test]
+    fn scouting_tells_the_scout_and_warns_the_other() {
+        let group = circle();
+        let (members, at) = fighters(&group);
+        let mut camp = Camp::new("scout", &group, &members, &Mailbox::new(&group), None);
+        let mut ledger = camp.start(at).unwrap();
+        let old = camp.members.clone();
+        let turns = turns_of(&camp, 3, at);
+        let html = camp.act(&mut ledger, 3, "scout", 1, at).unwrap();
+        assert!(html.contains("Scouted Hazel") && html.contains("Style: ") && html.contains("Rotation: "));
+        assert_eq!(turns - turns_of(&camp, 3, at), 100);
+        assert_eq!(camp.members[..2], old[..2]);
+        assert_eq!((ledger.state.lookouts(1).len(), ledger.state.lookouts(3).len()), (1, 0));
+        let r = ledger.state.notices[0].report;
+        assert_eq!((r.level, r.slots, r.kinds), (12, 0, [0, 0, 0]));
+        assert!(r.power > 0 && r.mine > 0 && r.stamina >= 100 && r.mana >= 50);
+        let page = ledger.page(&group, 1, &camp.game(1, at), &[12, 12, 12], "/arena/alerts", at).unwrap();
+        assert!(page.contains("Cedar is sizing you up in the arena!"));
+        // The other side sees no report and nobody sees a seed.
+        let ladder = ledger.page(&group, 1, &camp.game(1, at), &[12, 12, 12], "/arena", at).unwrap();
+        assert!(!ladder.contains("Style: ") && !ladder.contains(&ledger.state.seed.to_string()));
+        camp.check(&ledger, at);
+        camp.close();
+    }
+}

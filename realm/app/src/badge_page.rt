@@ -124,7 +124,7 @@ fn heading(out: &mut String, g: &Game, entries: &[Entry], category: &str) {
 <p>Each chain shows an unclaimed reward first, then an incomplete tier. Open a chain to see every tier. A matching action checks progress, even if a saved total already meets the goal.</p>
 <p>Two kinds of goal are checked only when something changes. Thorough, Surveyor and World Walker wait for an expedition to complete a zone. Rising Star, Veteran and Legend wait for a hunt win, gathering or crafting to raise your level. Once every zone is complete or you are level 100, any still locked stay locked.</p>
 <p>Equip titles as soon as you unlock them. Discovering three zones earns a turn reward. Claim attribute points here and spend them on the Character page. Defeat 5,000 enemies in one family to earn its legendary item. Claim it once, even with a full bag.</p>
-<p>World bosses appear only in private groups. Some milestones need features unavailable here, including duels, guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
+<p>World bosses and the Arena are only in private groups. Some milestones need features unavailable here, including guilds, casino games, weekly crowns and linked accounts. The support title is reserved.</p></details></div>
 <div class="badge-filters" role="navigation" aria-label="Achievement categories">"#);
     let current = if category.is_empty() { r#" aria-current="page""# } else { "" };
     let _ = write!(out, r#"<a href="/achievements"{}>All</a>"#, current);
@@ -154,7 +154,8 @@ fn metric(d: &Definition, owned: bool) -> &'static str {
         3 => "Crafts", 4 => "Rare crafts", 5 => "Epic crafts", 6 => "Forge upgrades",
         7 => "Character level", 8 => "Highest skill level", 9 => "Gathering actions",
         10 => "Monster types slain", 11 => "Bestiary entries completed", 12 => "Turns spent",
-        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated", 36..=54 => "Family kills", _ => "Progress",
+        13 => "Deaths", 14 => "Recipes learned", 17 => "World bosses defeated",
+        18 => "Arena wins", 19 => "Longest Arena win streak", 36..=54 => "Family kills", _ => "Progress",
     }
 }
 
@@ -225,6 +226,7 @@ fn card(out: &mut String, g: &Game, v: &camp::View, values: &Values, e: &Entry,
             0..=13 | 36..=54 => {}
             14 => out.push_str("<p>Every recipe counts, but the tier unlocks only when a world boss teaches you one.</p>"),
             17 => out.push_str("<p>World bosses appear in private groups.</p>"),
+            18 | 19 => out.push_str("<p>The Arena is in private groups. Every win counts, but a tier unlocks only when you win a fight that somebody else started.</p>"),
             _ if matches!(e.id, 153 | 154) => out.push_str(r#"<p><a href="/quest-shop">Visit the token shop</a></p>"#),
             _ => out.push_str("<p>Unavailable in the local game</p>"),
         }

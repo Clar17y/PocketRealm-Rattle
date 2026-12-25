@@ -1,0 +1,665 @@
+//! The group's shared Arena record: ratings, fights, scouting and friendly
+//! fights. A fight keeps what both sides brought instead of its log, so the
+//! replay is computed again and must give the stored result. A pending
+//! decision adds the command and both campaigns, exactly as they were.
+use crate::circle::Circle;
+use crate::playbook;
+use crate::reader::Reader;
+use crate::state::{BAD_SAVE, Game, Outcome};
+use pvp::{FIGHTS, Fight, Loadout, NOTICES, Standing};
+
+pub const ATTACKER: usize = 0;
+pub const DEFENDER: usize = 1;
+// Every time is in this century.
+const FIRST: u64 = 946_684_800_000;
+const LAST: u64 = 4_102_444_799_999;
+
+#[derive(Clone)]
+pub struct State {
+    /// Counts every change. Zero until somebody uses the Arena.
+    pub revision: u32,
+    pub updated: u64,
+    /// The last random word drawn.
+    pub seed: u32,
+    pub members: Vec<Member>,
+    /// Attacker, defender and the time of the last attack, in that order.
+    pub attacks: Vec<(u32, u32, u64)>,
+    /// Oldest first, like the two other lists.
+    pub matches: Vec<Match>,
+    pub notices: Vec<Notice>,
+    /// At most one friendly fight for each member who started one.
+    pub spars: Vec<Match>,
+}
+
+#[derive(Clone)]
+pub struct Member {
+    /// The decision that last changed this member's character.
+    pub mark: u32,
+    pub standing: Standing,
+}
+
+/// The attacker comes first in every pair.
+#[derive(Clone)]
+pub struct Match {
+    /// The revision that decided it.
+    pub id: u32,
+    pub at: u64,
+    pub actors: [u32; 2],
+    pub loadouts: [Loadout; 2],
+    /// Health, stamina and mana that the attacker brought.
+    pub start: [u32; 3],
+    /// The word before the first draw.
+    pub seed: u32,
+    pub outcome: u32,
+    /// Health that the attacker kept.
+    pub left: u32,
+    /// The rest only matters for a challenge: both ratings before it, the
+    /// defender's character level, and whether the defender saw the alert.
+    pub ratings: [u32; 2],
+    pub level: u32,
+    pub revenge: bool,
+    pub read: bool,
+}
+
+/// One scouting, with what it told.
+#[derive(Clone)]
+pub struct Notice {
+    pub id: u32,
+    pub at: u64,
+    pub from: u32,
+    pub to: u32,
+    pub read: bool,
+    pub report: Report,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub level: u32,
+    pub style: u32,
+    /// None, light, medium and heavy, from zero.
+    pub armour: u32,
+    pub power: u32,
+    pub mine: u32,
+    pub slots: u32,
+    /// Normal actions that attack, defend and support.
+    pub kinds: [u32; 3],
+    pub stamina: u32,
+    pub mana: u32,
+}
+
+/// The first member acts on the second.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    Fight(u32, u32),
+    Scout(u32, u32),
+    /// A friendly fight also names the mailbox revision that its letter follows.
+    Spar(u32, u32, u32),
+}
+
+pub struct Decision {
+    pub at: u64,
+    pub what: Command,
+    /// Both campaigns before it, the acting member's first.
+    pub before: [Vec<u8>; 2],
+}
+
+fn words(out: &mut Vec<u8>, values: &[u32]) {
+    for v in values { out.extend_from_slice(&v.to_le_bytes()); }
+}
+
+impl Command {
+    pub fn actors(self) -> [u32; 2] {
+        match self { Command::Fight(a, b) | Command::Scout(a, b) | Command::Spar(a, b, _) => [a, b] }
+    }
+}
+
+fn pack(out: &mut Vec<u8>, l: &Loadout) {
+    let s = &l.stats;
+    for n in [s.vitality, s.strength, s.dexterity, s.intelligence, s.luck, s.evasion,
+        l.melee, l.form.ranged, l.form.magic, l.mask] { out.push(n as u8); }
+    words(out, &[l.form.broken]);
+    words(out, &l.worn);
+    words(out, &l.book);
+    // Nobody without a template has slots. They use the starter rotation.
+    let mut text = String::new();
+    if !l.slots.is_empty() { playbook::encode_slots(&mut text, &l.slots); }
+    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn unpack(input: &mut Reader) -> Outcome<Loadout> {
+    let mut n = [0u32; 10];
+    for v in &mut n { *v = input.byte()? as u32; }
+    let broken = input.word()?;
+    let mut worn = [0u32; 12];
+    for v in &mut worn { *v = input.word()?; }
+    let mut book = talents::EMPTY;
+    for v in &mut book { *v = input.word()?; }
+    let size = input.short()? as usize;
+    let text = std::str::from_utf8(input.take(size)?).map_err(|_| BAD_SAVE)?;
+    let mut slots = Vec::new();
+    if let Some(rest) = text.strip_prefix(' ') {
+        let mut fields = rest.split(' ');
+        slots = playbook::decode_slots(&mut fields)?;
+        if fields.next().is_some() { return Err(BAD_SAVE); }
+    } else if size != 0 { return Err(BAD_SAVE); }
+    let [vitality, strength, dexterity, intelligence, luck, evasion, melee, ranged, magic, mask] = n;
+    Ok(Loadout { stats:attributes::Stats { vitality, strength, dexterity, intelligence, luck, evasion },
+        melee, form:styles::Form { ranged, magic, broken }, mask, worn, slots, book })
+}
+
+impl Match {
+    /// The whole fight again, from the stored inputs.
+    pub fn replay(&self) -> Outcome<Fight> {
+        let [a, b] = &self.loadouts;
+        pvp::fight(&pvp::fighter(a)?, self.start, &pvp::fighter(b)?, self.seed)
+    }
+
+    /// Whether the attacker had to get away, and if so whether unhurt, with
+    /// the health that remains and the last word drawn.
+    pub fn retreat(&self, f: &Fight) -> Outcome<(Option<bool>, u32, u32)> {
+        if f.hp[ATTACKER] != 0 { return Ok((None, f.hp[ATTACKER], f.seed)); }
+        let word = wilds::next(f.seed);
+        let a = &self.loadouts[ATTACKER];
+        let (clean, hp) = pvp::escape(a.stats.evasion, self.level, pvp::fighter(a)?.hp, wilds::draw(word));
+        Ok((Some(clean), hp, word))
+    }
+
+    /// What the attacker's rating gains and loses, before it stops at zero.
+    pub fn points(&self) -> (u32, u32) { pvp::points(self.outcome, self.ratings[ATTACKER], self.ratings[DEFENDER]) }
+
+    /// Both ratings after this fight.
+    pub fn after(&self) -> [u32; 2] {
+        let (up, down) = self.points();
+        let (a, b) = pvp::ratings(self.ratings[ATTACKER], self.ratings[DEFENDER], up, down);
+        [a, b]
+    }
+
+    pub fn side(&self, actor: u32) -> Option<usize> { self.actors.iter().position(|&a| a == actor) }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        words(out, &[self.id]);
+        out.extend_from_slice(&self.at.to_le_bytes());
+        out.extend_from_slice(&[self.actors[0] as u8, self.actors[1] as u8, self.outcome as u8, self.level as u8,
+            self.revenge as u8 + 2 * self.read as u8]);
+        words(out, &self.start);
+        words(out, &[self.seed, self.left, self.ratings[0], self.ratings[1]]);
+        for l in &self.loadouts { pack(out, l); }
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let (id, at) = (input.word()?, input.long()?);
+        let actors = [input.byte()? as u32, input.byte()? as u32];
+        let (outcome, level, flags) = (input.byte()? as u32, input.byte()? as u32, input.byte()?);
+        let start = [input.word()?, input.word()?, input.word()?];
+        let (seed, left) = (input.word()?, input.word()?);
+        let ratings = [input.word()?, input.word()?];
+        let loadouts = [unpack(input)?, unpack(input)?];
+        Ok(Self { id, at, actors, loadouts, start, seed, outcome, left, ratings, level,
+            revenge:flags & 1 != 0, read:flags & 2 != 0 })
+    }
+
+    fn valid(&self, spar: bool, players: u32) -> bool {
+        let [a, b] = self.actors;
+        a != b && a != 0 && b != 0 && a <= players && b <= players && self.outcome <= pvp::LOSS && self.level <= 100
+            && (if spar { self.ratings == [0, 0] && self.level == 0 && !self.revenge && self.read }
+                else { self.level >= pvp::LEVEL })
+    }
+
+    // A spar leaves its fighter as it was, so nothing remains to compare.
+    fn confirmed(&self, spar: bool) -> bool {
+        let Ok(f) = self.replay() else { return false };
+        if f.outcome != self.outcome { return false; }
+        if spar { return f.hp[ATTACKER] == self.left; }
+        self.retreat(&f).is_ok_and(|(_, hp, _)| hp == self.left)
+    }
+}
+
+impl Notice {
+    fn encode(&self, out: &mut Vec<u8>) {
+        let r = &self.report;
+        words(out, &[self.id]);
+        out.extend_from_slice(&self.at.to_le_bytes());
+        out.extend_from_slice(&[self.from as u8, self.to as u8, self.read as u8, r.level as u8, r.style as u8, r.armour as u8]);
+        words(out, &[r.power, r.mine, r.slots, r.kinds[0], r.kinds[1], r.kinds[2], r.stamina, r.mana]);
+    }
+
+    fn decode(input: &mut Reader) -> Outcome<Self> {
+        let (id, at) = (input.word()?, input.long()?);
+        let (from, to, read) = (input.byte()? as u32, input.byte()? as u32, input.byte()? == 1);
+        let (level, style, armour) = (input.byte()? as u32, input.byte()? as u32, input.byte()? as u32);
+        let mut n = [0u32; 8];
+        for v in &mut n { *v = input.word()?; }
+        let [power, mine, slots, attack, defend, support, stamina, mana] = n;
+        Ok(Self { id, at, from, to, read, report:Report { level, style, armour, power, mine, slots,
+            kinds:[attack, defend, support], stamina, mana } })
+    }
+
+    fn valid(&self, players: u32) -> bool {
+        let r = &self.report;
+        self.from != 0 && self.to != 0 && self.from <= players && self.to <= players
+            && (1..=100).contains(&r.level) && r.style <= 2 && r.armour <= 3
+            && r.kinds.iter().map(|&n| n as u64).sum::<u64>() == r.slots as u64
+    }
+}
+
+// Identifiers and times only move forward.
+fn ordered(rows: impl Iterator<Item = (u32, u64)>, revision: u32, created: u64, updated: u64) -> bool {
+    let (mut id, mut at) = (0, created);
+    for (next, time) in rows {
+        if next <= id || next > revision || time < at || time > updated { return false; }
+        id = next;
+        at = time;
+    }
+    true
+}
+
+impl State {
+    pub fn new(group: &Circle) -> Self {
+        // Not the stream of the world bosses.
+        Self { revision:0, updated:group.created, seed:wilds::next(group.created as u32 ^ 0x4152_454E),
+            members:vec![Member { mark:0, standing:pvp::NEW }; group.members.len()],
+            attacks:Vec::new(), matches:Vec::new(), notices:Vec::new(), spars:Vec::new() }
+    }
+
+    fn pair(&self, from: u32, to: u32) -> Result<usize, usize> {
+        self.attacks.binary_search_by_key(&(from, to), |&(a, b, _)| (a, b))
+    }
+
+    /// When one member last attacked another, or zero.
+    pub fn attacked(&self, from: u32, to: u32) -> u64 {
+        self.pair(from, to).map_or(0, |i| self.attacks[i].2)
+    }
+
+    /// Whether this attacker must still wait before the next fight with this target.
+    pub fn waits(&self, from: u32, to: u32, now: u64) -> bool { pvp::waiting(self.attacked(from, to).min(LAST), now) }
+
+    /// Whether this attacker may take revenge on this target.
+    pub fn owed(&self, from: u32, to: u32, now: u64) -> bool { pvp::owed(self.attacked(to, from).min(LAST), now) }
+
+    pub fn strike(&mut self, from: u32, to: u32, at: u64) {
+        match self.pair(from, to) {
+            Ok(i) => self.attacks[i].2 = at,
+            Err(i) => self.attacks.insert(i, (from, to, at)),
+        }
+    }
+
+    pub fn standing(&self, actor: u32) -> Outcome<&Standing> {
+        let i = actor.checked_sub(1).ok_or("NOT_FOUND")? as usize;
+        self.members.get(i).map(|m| &m.standing).ok_or("NOT_FOUND")
+    }
+
+    /// Both files must agree on what the Arena did to a character.
+    pub fn knows(&self, actor: u32, g: &Game) -> bool {
+        let Some(m) = actor.checked_sub(1).and_then(|i| self.members.get(i as usize)) else { return false };
+        g.pvp.mark == m.mark && g.pvp.wins == m.standing.wins && g.pvp.streak == m.standing.best_streak
+    }
+
+    /// This member's fights, newest first, without those kept only for the other side.
+    pub fn history(&self, actor: u32) -> Vec<&Match> {
+        self.matches.iter().rev().filter(|m| m.side(actor).is_some()).take(FIGHTS as usize).collect()
+    }
+
+    pub fn alerts(&self, actor: u32) -> Vec<&Match> {
+        self.history(actor).into_iter().filter(|m| m.actors[DEFENDER] == actor && !m.read).collect()
+    }
+
+    pub fn lookouts(&self, actor: u32) -> Vec<&Notice> {
+        self.notices.iter().rev().filter(|n| n.to == actor && !n.read).collect()
+    }
+
+    /// Forget what is above the limits. A fight stays while either side keeps it.
+    pub fn trim(&mut self) {
+        let mut newer = vec![0u32; self.members.len() + 1];
+        let mut keep = Vec::with_capacity(self.matches.len());
+        for m in self.matches.iter().rev() {
+            keep.push(m.actors.iter().any(|&a| pvp::kept(newer[a as usize])));
+            for &a in &m.actors { newer[a as usize] += 1; }
+        }
+        self.matches.retain(|_| keep.pop() == Some(true));
+        let mut newer = vec![0u32; self.members.len() + 1];
+        let mut keep = Vec::with_capacity(self.notices.len());
+        for n in self.notices.iter().rev() {
+            keep.push(newer[n.to as usize] < NOTICES);
+            newer[n.to as usize] += 1;
+        }
+        self.notices.retain(|_| keep.pop() == Some(true));
+    }
+
+    fn valid(&self, group: &Circle, now: u64, replay: bool) -> bool {
+        let players = group.members.len() as u32;
+        // Before the first decision there is only one possible record.
+        if self.revision == 0 { return self.encode(group, None) == Self::new(group).encode(group, None); }
+        if self.updated < group.created || self.updated > now { return false; }
+        let row = |m: &Match| (m.id, m.at);
+        if !ordered(self.matches.iter().map(row), self.revision, group.created, self.updated)
+            || !ordered(self.spars.iter().map(row), self.revision, group.created, self.updated)
+            || !ordered(self.notices.iter().map(|n| (n.id, n.at)), self.revision, group.created, self.updated)
+            || !self.matches.iter().all(|m| m.valid(false, players)) || !self.spars.iter().all(|m| m.valid(true, players))
+            || !self.notices.iter().all(|n| n.valid(players)) { return false; }
+        // Every list shares the same revisions.
+        let mut ids: Vec<u32> = self.matches.iter().chain(&self.spars).map(|m| m.id)
+            .chain(self.notices.iter().map(|n| n.id)).collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|w| w[0] == w[1]) { return false; }
+        for (i, s) in self.spars.iter().enumerate() {
+            if self.spars[..i].iter().any(|o| o.actors[0] == s.actors[0]) { return false; }
+        }
+        let mut trimmed = self.clone();
+        trimmed.trim();
+        if trimmed.matches.len() != self.matches.len() || trimmed.notices.len() != self.notices.len() { return false; }
+        self.tables(players) && self.records()
+            && (!replay || (self.matches.iter().all(|m| m.confirmed(false)) && self.spars.iter().all(|m| m.confirmed(true))))
+    }
+
+    // The last attack of a pair is also its newest fight, if that is still kept.
+    fn tables(&self, players: u32) -> bool {
+        let mut last = (0, 0);
+        for &(a, b, at) in &self.attacks {
+            if (a, b) <= last || a == 0 || b == 0 || a == b || a > players || b > players
+                || at < FIRST || at > self.updated { return false; }
+            last = (a, b);
+        }
+        let mut seen: Vec<(u32, u32)> = Vec::new();
+        for m in self.matches.iter().rev() {
+            let pair = (m.actors[0], m.actors[1]);
+            let at = self.attacked(pair.0, pair.1);
+            if at < m.at || (!seen.contains(&pair) && at != m.at) { return false; }
+            // Revenge needs an earlier attack in the other direction.
+            if m.revenge && self.attacked(pair.1, pair.0) == 0 { return false; }
+            seen.push(pair);
+        }
+        true
+    }
+
+    // The kept fights must lead to the ratings and totals beside them.
+    fn records(&self) -> bool {
+        let sum = |part: fn(&Standing) -> u32| self.members.iter().map(|m| part(&m.standing) as u64).sum::<u64>();
+        if sum(|s| s.wins) != sum(|s| s.losses) || sum(|s| s.draws) % 2 != 0 { return false; }
+        self.members.iter().enumerate().all(|(i, m)| {
+            let s = &m.standing;
+            let actor = i as u32 + 1;
+            let total = s.wins as u64 + s.losses as u64 + s.draws as u64;
+            let mine = self.history(actor);
+            if m.mark > self.revision || total > self.revision as u64 || mine.len() as u64 != total.min(FIGHTS as u64)
+                || mine.first().is_some_and(|f| f.id > m.mark) { return false; }
+            let entries: Vec<(u32, u32, u32)> = mine.iter().map(|f| {
+                let side = f.side(actor).unwrap_or(ATTACKER);
+                let outcome = if side == ATTACKER { f.outcome } else { pvp::mirrored(f.outcome) };
+                (f.ratings[side], outcome, f.after()[side])
+            }).collect();
+            // Each rating continues where the fight before it ended.
+            let mut first = s.rating;
+            for &(before, _, after) in &entries {
+                if after != first { return false; }
+                first = before;
+            }
+            let mut kept = Standing { rating:first, ..pvp::NEW };
+            for &(_, outcome, after) in entries.iter().rev() { kept = pvp::enter(kept, outcome, after); }
+            if total <= FIGHTS as u64 { return first == pvp::NEW.rating && kept == *s; }
+            // Forgotten fights can only add to the record.
+            s.wins >= kept.wins && s.losses >= kept.losses && s.draws >= kept.draws
+                && s.best_rating >= first.max(kept.best_rating) && s.best_streak >= kept.best_streak.max(s.streak)
+                && s.best_streak <= s.wins && (s.streak == kept.streak || (kept.losses == 0 && s.streak > kept.streak))
+        })
+    }
+
+    // Another world's record never fits, whatever its fights say.
+    fn header(group: &Circle) -> Vec<u8> {
+        let mut out = b"PRV1".to_vec();
+        out.extend_from_slice(&group.created.to_le_bytes());
+        out.push(group.members.len() as u8);
+        for name in &group.members {
+            out.push(name.len() as u8);
+            out.extend_from_slice(name.as_bytes());
+        }
+        out
+    }
+
+    pub fn encode(&self, group: &Circle, decision: Option<&Decision>) -> Vec<u8> {
+        let mut out = Self::header(group);
+        out.push(decision.is_some() as u8);
+        words(&mut out, &[self.revision, self.seed]);
+        out.extend_from_slice(&self.updated.to_le_bytes());
+        for m in &self.members {
+            let s = &m.standing;
+            words(&mut out, &[m.mark, s.rating, s.wins, s.losses, s.draws, s.streak, s.best_streak, s.best_rating]);
+        }
+        words(&mut out, &[self.attacks.len() as u32, self.matches.len() as u32, self.notices.len() as u32, self.spars.len() as u32]);
+        for &(a, b, at) in &self.attacks {
+            out.extend_from_slice(&[a as u8, b as u8]);
+            out.extend_from_slice(&at.to_le_bytes());
+        }
+        for m in &self.matches { m.encode(&mut out); }
+        for n in &self.notices { n.encode(&mut out); }
+        for m in &self.spars { m.encode(&mut out); }
+        if let Some(d) = decision {
+            out.extend_from_slice(&d.at.to_le_bytes());
+            words(&mut out, &match d.what {
+                Command::Fight(a, b) => [0, a, b, 0],
+                Command::Scout(a, b) => [1, a, b, 0],
+                Command::Spar(a, b, mail) => [2, a, b, mail],
+            });
+            for bytes in &d.before {
+                words(&mut out, &[bytes.len() as u32]);
+                out.extend_from_slice(bytes);
+            }
+        }
+        out
+    }
+
+    /// Absence is canonical for a group that has never used the Arena. Every
+    /// kept fight is computed again only when the game starts.
+    pub fn decode(group: &Circle, bytes: &[u8], now: u64, replay: bool) -> Outcome<(Self, Option<Decision>)> {
+        if bytes.len() > localsave::MAX_ARENA_LEN { return Err(BAD_SAVE); }
+        let mut input = Reader { rest:bytes };
+        let header = Self::header(group);
+        if input.take(header.len())? != header { return Err(BAD_SAVE); }
+        let pending = input.byte()?;
+        let mut state = Self::new(group);
+        state.revision = input.word()?;
+        state.seed = input.word()?;
+        state.updated = input.long()?;
+        for m in state.members.iter_mut() {
+            m.mark = input.word()?;
+            m.standing = Standing { rating:input.word()?, wins:input.word()?, losses:input.word()?, draws:input.word()?,
+                streak:input.word()?, best_streak:input.word()?, best_rating:input.word()? };
+        }
+        let counts = [input.word()?, input.word()?, input.word()?, input.word()?];
+        // Every row takes at least ten bytes, so a count cannot ask for more.
+        if counts.iter().map(|&n| n as u64 * 10).sum::<u64>() > input.rest.len() as u64 { return Err(BAD_SAVE); }
+        for _ in 0..counts[0] { state.attacks.push((input.byte()? as u32, input.byte()? as u32, input.long()?)); }
+        for _ in 0..counts[1] { state.matches.push(Match::decode(&mut input)?); }
+        for _ in 0..counts[2] { state.notices.push(Notice::decode(&mut input)?); }
+        for _ in 0..counts[3] { state.spars.push(Match::decode(&mut input)?); }
+        let decision = if pending == 1 {
+            let at = input.long()?;
+            let what = match [input.word()?, input.word()?, input.word()?, input.word()?] {
+                [0, a, b, 0] => Command::Fight(a, b),
+                [1, a, b, 0] => Command::Scout(a, b),
+                [2, a, b, mail] => Command::Spar(a, b, mail),
+                _ => return Err(BAD_SAVE),
+            };
+            if at < state.updated || at > now || what.actors().iter().any(|&a| group.name(a).is_err()) { return Err(BAD_SAVE); }
+            let mut file = || -> Outcome<Vec<u8>> {
+                let size = input.word()? as usize;
+                if size == 0 || size > localsave::MAX_PAYLOAD_LEN { return Err(BAD_SAVE); }
+                Ok(input.take(size)?.to_vec())
+            };
+            Some(Decision { at, what, before:[file()?, file()?] })
+        } else { None };
+        // Nothing else may stand in the file, and nothing may be written in
+        // another way than here.
+        if !input.rest.is_empty() || (pending == 0 && state.revision == 0)
+            || !state.valid(group, now, replay) || state.encode(group, decision.as_ref()) != bytes { return Err(BAD_SAVE); }
+        Ok((state, decision))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: u64 = 3_600_000;
+
+    fn circle() -> Circle { Circle::fixture(&["Hazel", "Briar", "Cedar"], 0, Vec::new()) }
+
+    fn loadout(melee: u32) -> Loadout {
+        Loadout { stats:attributes::starter(), melee, form:styles::Form { ranged:1, magic:1, broken:0 }, mask:3,
+            worn:[0; 12], slots:Vec::new(), book:talents::EMPTY }
+    }
+
+    // One more finished fight, entered as the coordinator does.
+    fn bout(state: &mut State, a: u32, b: u32, at: u64) {
+        let id = state.revision + 1;
+        let loadouts = [loadout(a * 3), loadout(b * 3)];
+        let f = pvp::fighter(&loadouts[ATTACKER]).unwrap();
+        let ratings = [state.standing(a).unwrap().rating, state.standing(b).unwrap().rating];
+        let mut m = Match { id, at, actors:[a, b], loadouts, start:[f.hp, f.stamina, f.mana], seed:state.seed, outcome:0,
+            left:0, ratings, level:12, revenge:state.owed(a, b, at), read:false };
+        let f = m.replay().unwrap();
+        m.outcome = f.outcome;
+        let (_, left, seed) = m.retreat(&f).unwrap();
+        m.left = left;
+        for (side, actor) in [a, b].into_iter().enumerate() {
+            let member = &mut state.members[actor as usize - 1];
+            let outcome = if side == ATTACKER { f.outcome } else { pvp::mirrored(f.outcome) };
+            member.standing = pvp::enter(member.standing, outcome, m.after()[side]);
+            member.mark = id;
+        }
+        state.revision = id;
+        state.updated = at;
+        state.seed = seed;
+        state.strike(a, b, at);
+        state.matches.push(m);
+        state.trim();
+    }
+
+    fn accepted(state: &State, group: &Circle) -> bool {
+        State::decode(group, &state.encode(group, None), state.updated, true).is_ok()
+    }
+
+    #[test]
+    fn a_record_grows_to_its_limits_and_stays_whole() {
+        let group = circle();
+        let mut state = State::new(&group);
+        let mut counts = [0u32; 3];
+        // Cedar fights rarely, so its old fights outlast the others' limit.
+        for i in 0..260u32 {
+            let (a, b) = if i % 40 == 7 { (3, 1) } else if i % 3 == 0 { (2, 1) } else { (1, 2) };
+            bout(&mut state, a, b, group.created + (i as u64 + 1) * 7 * HOUR);
+            counts[a as usize - 1] += 1;
+            counts[b as usize - 1] += 1;
+            if i < 12 || i % 40 < 9 { assert!(accepted(&state, &group), "after {}", i); }
+        }
+        assert!(accepted(&state, &group));
+        for (i, n) in counts.iter().enumerate() {
+            assert_eq!(state.history(i as u32 + 1).len() as u32, (*n).min(FIGHTS));
+        }
+        assert!(state.matches.len() > 100 && state.matches.len() < 120);
+        assert_eq!(state.matches[0].actors, [3, 1]);
+        let s = |actor: u32| *state.standing(actor).unwrap();
+        assert_eq!(s(1).wins + s(2).wins + s(3).wins, s(1).losses + s(2).losses + s(3).losses);
+        assert!(state.owed(1, 3, state.updated) || state.attacked(3, 1) + 7 * 24 * HOUR < state.updated);
+    }
+
+    #[test]
+    fn every_disagreement_in_the_record_is_refused() {
+        let group = circle();
+        let mut state = State::new(&group);
+        let at = group.created + HOUR;
+        assert!(!accepted(&state, &group));
+        for (i, (a, b)) in [(1, 2), (2, 1), (3, 1), (1, 3)].into_iter().enumerate() { bout(&mut state, a, b, at + i as u64); }
+        let report = Report { level:12, style:0, armour:1, power:40, mine:41, slots:3, kinds:[2, 1, 0], stamina:100, mana:50 };
+        state.revision += 1;
+        state.members[0].mark = state.revision;
+        state.notices.push(Notice { id:state.revision, at:state.updated, from:1, to:2, read:false, report });
+        state.revision += 1;
+        let mut spar = state.matches[0].clone();
+        spar.id = state.revision;
+        spar.at = state.updated;
+        (spar.ratings, spar.level, spar.revenge, spar.read) = ([0, 0], 0, false, true);
+        spar.left = spar.replay().unwrap().hp[ATTACKER];
+        state.spars.push(spar);
+        assert!(accepted(&state, &group));
+        let cases: Vec<(&str, fn(&mut State))> = vec![
+            ("a lost fight", |s| { s.matches.remove(1); }),
+            ("another order", |s| s.matches.swap(0, 1)),
+            ("a rating", |s| s.members[0].standing.rating += 1),
+            ("a rating between fights", |s| s.matches[1].ratings[0] += 1),
+            ("a win", |s| s.members[1].standing.wins += 1),
+            ("a win and a loss", |s| { s.members[1].standing.wins += 1; s.members[2].standing.losses += 1; }),
+            ("a streak", |s| s.members[1].standing.best_streak += 1),
+            ("the best rating", |s| s.members[2].standing.best_rating = 999),
+            ("a mark from the future", |s| s.members[2].mark = s.revision + 1),
+            ("a forgotten decision", |s| s.members[0].mark = 1),
+            ("a result", |s| s.matches[2].outcome = (s.matches[2].outcome + 1) % 3),
+            ("the health left", |s| s.matches[3].left += 1),
+            ("a word", |s| s.matches[3].seed ^= 0x8000_0000),
+            ("a spar's health", |s| s.spars[0].left += 1),
+            ("two spars", |s| { let mut m = s.spars[0].clone(); m.id += 1; s.revision += 1; s.spars.push(m); }),
+            ("a rated spar", |s| s.spars[0].level = 12),
+            ("the same revision twice", |s| s.notices[0].id = 4),
+            ("a report", |s| s.notices[0].report.slots = 4),
+            ("nobody", |s| s.notices[0].to = 4),
+            ("a last attack", |s| s.attacks[0].2 += 1),
+            ("a missing attack", |s| { s.attacks.remove(0); }),
+            ("a time after the last change", |s| s.updated -= 1),
+        ];
+        for (what, change) in cases {
+            let mut bad = state.clone();
+            change(&mut bad);
+            assert!(!accepted(&bad, &group), "{}", what);
+        }
+        // Everything but the fights themselves is also checked while playing.
+        let mut bad = state.clone();
+        bad.matches[1].ratings[0] += 1;
+        assert!(State::decode(&group, &bad.encode(&group, None), bad.updated, false).is_err());
+        let bytes = state.encode(&group, None);
+        let decode = |bytes: &[u8], now: u64| State::decode(&group, bytes, now, false).is_ok();
+        assert!(decode(&bytes, state.updated) && !decode(&bytes, state.updated - 1));
+        assert!(!decode(&[&bytes[..], &[0]].concat(), state.updated) && !decode(&bytes[..bytes.len() - 1], state.updated));
+        // Another group's record does not fit.
+        let other = Circle::fixture(&["Hazel", "Briar", "Rowan"], 0, Vec::new());
+        assert!(State::decode(&other, &bytes, state.updated, false).is_err());
+    }
+
+    #[test]
+    fn a_decision_is_read_back_exactly() {
+        let group = circle();
+        let state = State::new(&group);
+        let at = group.created + 5;
+        for what in [Command::Fight(1, 2), Command::Scout(3, 3), Command::Spar(2, 1, 70)] {
+            let d = Decision { at, what, before:[vec![1, 2, 3], vec![4]] };
+            let bytes = state.encode(&group, Some(&d));
+            let (again, back) = State::decode(&group, &bytes, at, true).unwrap();
+            let back = back.unwrap();
+            assert_eq!((again.revision, back.at, back.what, back.before), (0, at, what, d.before.clone()));
+            // Neither early, cut short, longer nor for somebody unknown.
+            assert!(State::decode(&group, &bytes, at - 1, true).is_err());
+            for cut in 1..12 { assert!(State::decode(&group, &bytes[..bytes.len() - cut], at, true).is_err()); }
+            let [a, _] = what.actors();
+            let strange = Decision { at, what:Command::Fight(a, 4), before:d.before.clone() };
+            assert!(State::decode(&group, &state.encode(&group, Some(&strange)), at, true).is_err());
+            let empty = Decision { at, what, before:[vec![1], Vec::new()] };
+            assert!(State::decode(&group, &state.encode(&group, Some(&empty)), at, true).is_err());
+        }
+    }
+
+    #[test]
+    fn notices_keep_fifty_for_each_player() {
+        let group = circle();
+        let mut state = State::new(&group);
+        let report = Report { level:1, style:2, armour:0, power:1, mine:1, slots:0, kinds:[0; 3], stamina:1, mana:1 };
+        for i in 1..=120u32 {
+            let to = if i % 10 == 0 { 3 } else { 2 };
+            state.revision = i;
+            state.notices.push(Notice { id:i, at:group.created, from:1, to, read:i % 7 == 0, report });
+            state.trim();
+        }
+        assert_eq!(state.notices.iter().filter(|n| n.to == 2).count(), 50);
+        assert_eq!(state.notices.iter().filter(|n| n.to == 3).count(), 12);
+        assert_eq!(state.lookouts(3).len(), 11);
+        assert!(state.notices.windows(2).all(|w| w[0].id < w[1].id));
+    }
+}
