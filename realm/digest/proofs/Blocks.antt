@@ -1,0 +1,148 @@
+-- How whole blocks leave a message, and what a digest is as the next message.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, of_big_endian
+from Rattle.digest.specs use
+    absorb, block_key, chain, compress, hmac, initial, masked, mixed, opened, padding, resumed, sha256,
+    to_bytes, to_words
+from native.Bits use bit_xor-div-two-pow, bit_xor-mod-two-pow
+from native.Bool use ltb
+from native.List use
+    drop, drop_left, get_elem?, get_or, length, length-append, length-drop, replicate,
+    take, take_left, take_of_length-le
+from std.Bool use cond
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub next_block : (state message : List ℕ) → 64 ≤ length message
+    → absorb (length message / 64) state message
+      ≡ absorb (length (drop 64 message) / 64) (compress state (to_words (take 64 message)))
+          (drop 64 message)
+next_block state message enough =
+    let count : length message / 64 ≡ suc (length (drop 64 message) / 64) =
+      omega only (enough, length-drop 64 message) in
+    ap (λ n. absorb n state message) count
+
+pub last_block : (state message : List ℕ) → length message < 64
+    → absorb (length message / 64) state message ≡ state
+last_block state message few =
+    let count : length message / 64 ≡ 0 = omega only few in ap (λ n. absorb n state message) count
+
+pub after_block : (block rest : List ℕ) → length block ≡ 64
+    → sha256 (block ++ rest) ≡ to_bytes (resumed (compress initial (to_words block)) 64 rest)
+after_block block rest size =
+    let later : List ℕ = rest ++ padding (64 + length rest) in
+    let count : 0 + length (block ++ rest) ≡ 64 + length rest =
+      omega only (size, length-append block rest) in
+    let whole : (block ++ rest) ++ padding (0 + length (block ++ rest)) ≡ block ++ later =
+      append_assoc block rest _ ∙ ap (λ n. block ++ (rest ++ padding n)) count in
+    let front : take 64 (block ++ later) ≡ block =
+      subst (λ n. take n (block ++ later) ≡ block) size (take_left block later) in
+    let back : drop 64 (block ++ later) ≡ later =
+      subst (λ n. drop n (block ++ later) ≡ later) size (drop_left block later) in
+    let enough : 64 ≤ length (block ++ later) = omega only (size, length-append block later) in
+    ap to_bytes
+      (ap (λ message. absorb (length message / 64) initial message) whole
+        ∙ next_block initial (block ++ later) enough
+        ∙ ap₂ (λ one more. absorb (length more / 64) (compress initial (to_words one)) more) front back)
+
+pub length-masked : (mask : ℕ) (block : List ℕ) → length (masked mask block) ≡ length block
+length-masked _ [] = refl
+length-masked mask (_ ∷ rest) = ap suc (length-masked mask rest)
+
+pub hmac_blocks : (key message : List ℕ) → length (block_key key) ≡ 64
+    → hmac key message
+      ≡ to_bytes (resumed (opened 92 key) 64 (to_bytes (resumed (opened 54 key) 64 message)))
+hmac_blocks key message size =
+    let inner = after_block (masked 54 (block_key key)) message (length-masked 54 (block_key key) ∙ size) in
+    ap (λ digest. sha256 (masked 92 (block_key key) ++ digest)) inner
+      ∙ after_block (masked 92 (block_key key)) _ (length-masked 92 (block_key key) ∙ size)
+
+pub four_again : (n : ℕ) → n < 2 ^ 32 → of_big_endian (big_endian 4 n) ≡ n
+four_again n small = omega only small
+
+pub digest_next : (state : List ℕ) (a b c d e f g h : ℕ)
+    → a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32
+    → e < 2 ^ 32 → f < 2 ^ 32 → g < 2 ^ 32 → h < 2 ^ 32
+    → resumed state 64 (to_bytes [ a, b, c, d, e, f, g, h ])
+      ≡ compress state [ a, b, c, d, e, f, g, h, 0x80000000, 0, 0, 0, 0, 0, 0, 768 ]
+unfolding replicate
+digest_next state a b c d e f g h below-a below-b below-c below-d below-e below-f below-g below-h =
+    λ i. compress state [ four_again a below-a i, four_again b below-b i, four_again c below-c i,
+      four_again d below-d i, four_again e below-e i, four_again f below-f i, four_again g below-g i,
+      four_again h below-h i, 0x80000000, 0, 0, 0, 0, 0, 0, 768 ]
+
+pub mixed_byte : (k x y : ℕ)
+    → bit_xor (x / 2 ^ k % 2 ^ 8) (y / 2 ^ k % 2 ^ 8) ≡ bit_xor x y / 2 ^ k % 2 ^ 8
+mixed_byte k x y =
+    sym (ap (λ n. n % 2 ^ 8) (bit_xor-div-two-pow k x y) ∙ bit_xor-mod-two-pow 8 (x / 2 ^ k) (y / 2 ^ k))
+
+pub mixed_word : (x y : ℕ) (left right : List ℕ)
+    → mixed (big_endian 4 x ++ left) (big_endian 4 y ++ right)
+      ≡ big_endian 4 (bit_xor x y) ++ mixed left right
+mixed_word x y left right =
+    λ i. mixed_byte 24 x y i ∷ mixed_byte 16 x y i ∷ mixed_byte 8 x y i ∷ mixed_byte 0 x y i
+      ∷ mixed left right
+
+pub mixed_words : (left right : List ℕ)
+    → mixed (to_bytes left) (to_bytes right) ≡ to_bytes (mixed left right)
+mixed_words [] _ = refl
+mixed_words (_ ∷ _) [] = refl
+mixed_words (x ∷ left) (y ∷ right) =
+    mixed_word x y (to_bytes left) (to_bytes right)
+      ∙ ap (λ rest. big_endian 4 (bit_xor x y) ++ rest) (mixed_words left right)
+
+pub eight : (xs : List ℕ) → length xs ≡ 8
+    → xs ≡ [ get_or xs 0 0, get_or xs 1 0, get_or xs 2 0, get_or xs 3 0, get_or xs 4 0, get_or xs 5 0,
+          get_or xs 6 0, get_or xs 7 0 ]
+eight [] size = absurd (omega only size)
+eight (_ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) size = absurd (omega only size)
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ = refl
+eight (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) size = absurd (omega only size)
+
+pub found : (xs : List ℕ) (i value : ℕ) → get_elem? xs i ≡ some value → get_or xs i 0 ≡ value
+found [] _ _ is = absurd (grind only is)
+found (_ ∷ _) zero _ is = grind only is
+found (_ ∷ xs) (suc i) value is = found xs i value is
+
+pub key_same : (key block : List ℕ) → length key ≤ 64 → block ≡ key
+    → take 64 block ++ replicate (64 - length block) 0 ≡ block_key key
+key_same key block fits same =
+    let whole : take 64 key ≡ key = take_of_length-le key {i = 64} fits in
+    let short : cond (ltb 64 (length key)) (sha256 key) key ≡ key = grind only fits in
+    ap (λ xs. take 64 xs ++ replicate (64 - length xs) 0) same
+      ∙ ap (λ xs. xs ++ replicate (64 - length key) 0) whole
+      ∙ ap (λ xs. xs ++ replicate (64 - length xs) 0) (sym short)
+
+pub key_hashed : (key block : List ℕ) → 64 < length key → length block ≡ 32 → block ≡ sha256 key
+    → take 64 block ++ replicate (64 - length block) 0 ≡ block_key key
+key_hashed key block long size same =
+    let whole : take 64 block ≡ block = take_of_length-le block {i = 64} (omega only size) in
+    let short : block ≡ cond (ltb 64 (length key)) (sha256 key) key = grind only (long, same) in
+    ap (λ xs. xs ++ replicate (64 - length block) 0) whole
+      ∙ ap (λ xs. xs ++ replicate (64 - length xs) 0) short
+
+pub padded : (message : List ℕ) (size : ℕ)
+    → let zeros = (119 - size % 64) % 64 in
+      let one = message ++ [ 128 ] in
+      let until = length message + 1 + zeros in
+      (take until one ++ replicate (until - length one) 0) ++ big_endian 8 (8 * size)
+      ≡ message ++ padding size
+padded message size =
+    let zeros = (119 - size % 64) % 64 in
+    let one = message ++ [ 128 ] in
+    let until = length message + 1 + zeros in
+    let end = big_endian 8 (8 * size) in
+    let longer : length one ≡ length message + 1 = length-append message [ 128 ] in
+    let front : take until one ≡ one = take_of_length-le one {i = until} (omega only longer) in
+    let back : until - length one ≡ zeros = omega only longer in
+    ap₂ (λ kept count. (kept ++ replicate count 0) ++ end) front back
+      ∙ append_assoc one (replicate zeros 0) end
+      ∙ append_assoc message [ 128 ] (replicate zeros 0 ++ end)

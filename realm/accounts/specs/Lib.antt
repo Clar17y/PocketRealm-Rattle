@@ -1,0 +1,99 @@
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, true, false
+from std.List use List, [], ◌∷◌
+from RattleIeee.Arithmetic use mul, div, to_whole, toward_positive
+from RattleIeee.Convert use of_int
+from RattleIeee.Float use Float, binary64
+from RattleIntegers.Integer use pos
+from Rattle.core.specs.Numbers.Int.Conversions use float_as_unsigned
+
+abbrev pub both : Bool → Bool → Bool
+both a b = cond a b false
+
+-- UTF-16 units of the character that this UTF-8 byte begins.
+abbrev pub weight : ℕ → ℕ
+weight byte = cond (ltb byte 128) 1 (cond (ltb byte 192) 0 (cond (ltb byte 240) 1 2))
+
+abbrev pub units : List ℕ → ℕ
+units [] = 0
+units (byte ∷ rest) = weight byte + units rest
+
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = cond (eqb x y) (same xs ys) false
+
+-- 0 accepted, 1 too short, 2 too long, 3 too common.
+abbrev pub password : ℕ → Bool → ℕ
+password length common = cond (ltb length 10) 1 (cond (ltb 100 length) 2 (cond common 3 0))
+
+-- Attempts that still count. The window belongs to the first of them.
+abbrev pub recent : ℕ → ℕ → ℕ → ℕ → ℕ
+recent count since now span = cond (ltb (now - since) span) count 0
+
+abbrev pub counted : ℕ → ℕ → ℕ → ℕ → ℕ
+counted count since now span = min (recent count since now span + 1) 4294967295
+
+abbrev pub opened : ℕ → ℕ → ℕ → ℕ → ℕ
+opened count since now span = cond (ltb 0 (recent count since now span)) since now
+
+-- 0 signed in, 1 refused, 2 refused and counted, 3 locked.
+abbrev pub entry : Bool → Bool → Bool → ℕ
+entry account locked matching = cond account (cond locked 3 (cond matching 0 2)) 1
+
+abbrev pub redeems : Bool → Bool → ℕ → ℕ → Bool
+redeems unused matching issued now =
+    both (both unused matching) (both (ltb issued (now + 1)) (ltb now (issued + 3600001)))
+
+abbrev pub active : ℕ → ℕ → ℕ → Bool
+active issued used now =
+    both (both (ltb issued (used + 1)) (ltb used (now + 1)))
+        (both (ltb (now - used) 86400000) (ltb (now - issued) 2592000000))
+
+-- Settings 1 to 20 in the order of the original route, without the home town.
+abbrev pub speed : ℕ → Bool
+speed id = both (ltb 0 id) (ltb id 3)
+
+abbrev pub rarity : ℕ → Bool
+rarity id = both (ltb 7 id) (ltb id 11)
+
+abbrev pub within : ℕ → ℕ → ℕ → ℕ → Bool
+within value first last step =
+    both (both (ltb first (value + 1)) (ltb value (last + 1))) (eqb (value % step) 0)
+
+-- Switches use 0 and 1. Rarities use 0 for Off and 1 to 5 for Common to Legendary.
+abbrev pub allowed : ℕ → ℕ → Bool
+allowed id value =
+    cond (speed id) (within value 100 1000 100)
+    (cond (eqb id 4) (within value 100 2500 10)
+    (cond (eqb id 5) (within value 25 100 25)
+    (cond (rarity id) (ltb value 6)
+    (cond (both (ltb 0 id) (ltb id 21)) (ltb value 2) false))))
+
+abbrev pub initial : ℕ → ℕ
+initial id =
+    cond (speed id) 800
+    (cond (both (ltb 3 id) (ltb id 6)) 100
+    (cond (eqb id 10) 3
+    (cond (rarity id) 2
+    (cond (eqb id 3) 0 (cond (eqb id 6) 0 1)))))
+
+abbrev pub asks : ℕ → ℕ → Bool
+asks threshold rarity = both (ltb 0 threshold) (ltb threshold (rarity + 1))
+
+abbrev pub hurt : ℕ → ℕ → Bool
+hurt hp maximum = ltb (4 * hp) maximum
+
+abbrev pub fp : ℕ → Float
+fp n = of_int binary64 (pos n)
+
+-- Keep the original's order of floating-point steps.
+abbrev pub needed : ℕ → ℕ → Float → ℕ
+needed missing percent rate = cond (ltb 0 missing)
+    (float_as_unsigned 32 (to_whole toward_positive binary64
+        (div binary64 (mul binary64 (fp missing) (div binary64 (fp percent) (fp 100))) rate))) 0
+
+abbrev pub offer : ℕ → ℕ → ℕ
+offer turns available = min (max 10 (10 * ((turns + 9) / 10))) available

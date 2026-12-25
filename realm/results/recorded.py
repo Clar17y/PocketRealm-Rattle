@@ -45,22 +45,25 @@ def validate(run, driver, modes, metrics, first_response):
     return samples, (run["binary_sha256"], identity)
 
 
+HEADING = ("| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |",
+           "|---|---:|---:|---:|---:|---:|")
+
+
+def row(label, first, repeat, unit="ms"):
+    cells = [f"{label} ({unit})", str(len(first))]
+    for values in (sorted(first), sorted(repeat)):
+        for n in (median(values), values[(95 * len(values) - 1) // 100]):
+            cells.append(str(n) if unit == "KiB" else f"{n / 1e6:.4f}")
+    return "| " + " | ".join(cells) + " |"
+
+
 def table(first, repeat, validate, modes, metrics):
     a, original = validate(first)
     b, repeated = validate(repeat)
     require(original == repeated, "different binary or responses on repeat")
     require(any(a[key] != b[key] for key in modes), "duplicate request timings")
-    lines = ["| Measurement | n per run | timing median | timing p95 | repeat median | repeat p95 |",
-             "|---|---:|---:|---:|---:|---:|"]
-    for key, label in {**modes, **metrics}.items():
-        unit = "KiB" if key == "peak_kib" else "ms"
-        cells = [f"{label} ({unit})", str(len(a[key]))]
-        for series in (a, b):
-            values = sorted(series[key])
-            for n in (median(values), values[(95 * len(values) - 1) // 100]):
-                cells.append(str(n) if unit == "KiB" else f"{n / 1e6:.4f}")
-        lines.append("| " + " | ".join(cells) + " |")
-    return lines
+    return [*HEADING, *(row(label, a[key], b[key], "KiB" if key == "peak_kib" else "ms")
+                        for key, label in {**modes, **metrics}.items())]
 
 
 def verify_build(build, verify_sources, source_count, sources_required, probes, games, *, separate=False):

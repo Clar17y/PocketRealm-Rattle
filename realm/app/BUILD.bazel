@@ -7,7 +7,9 @@ rattle_binary(
     fallback = False,
     deps = [
         "//escape:escape",
+        "//realm/digest:digest",
         "//progression:progression",
+        "//realm/accounts:accounts",
         "//realm/arrival:arrival",
         "//realm/artisan:artisan",
         "//realm/smith:smith",
@@ -20,6 +22,7 @@ rattle_binary(
         "//realm/gifts:gifts",
         "//realm/mail:mail",
         "//realm/standings:standings",
+        "//realm/casino:casino",
         "//realm/encounters:encounters",
         "//realm/bossfight:bossfight",
         "//realm/bossloot:bossloot",

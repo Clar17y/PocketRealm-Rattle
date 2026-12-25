@@ -67,17 +67,22 @@ fn risk(reroll: bool, terms: forge::Terms, protected: bool) -> String {
     format!("{:.1}% success · {:.1}% chance the target is destroyed.", percent, 100.0 - percent)
 }
 
-fn confirm(out: &mut String, version: u32, target: &Choice, other: &Choice, reroll: bool, terms: forge::Terms, warning: &str) {
+fn confirm(out: &mut String, g: &Game, target: &Choice, other: &Choice, reroll: bool, terms: forge::Terms, warning: &str) {
+    let ask = accounts::asks(g.settings.get(accounts::FORGE_RARITY), target.piece.rarity);
     let action = if reroll { "reroll" } else { "upgrade" };
     let cost = amount(terms.cost as u64);
-    let _ = write!(out, r#"<details class="abandon"><summary>Review {} · Sacrifice #{} · {} turns</summary>
+    if ask {
+        let _ = write!(out, r#"<details class="abandon"><summary>Review {} · Sacrifice #{} · {} turns</summary>"#, action, other.key, cost);
+    } else { out.push_str(r#"<div class="abandon">"#); }
+    let _ = write!(out, r#"
 <p>Target · <b>{}</b><br>Permanent sacrifice · <b>{}</b></p>
 <p class="wear-alert">{} The sacrifice is always consumed. This cannot be undone.</p>
 <form method="post" action="/play/forge-{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="item" value="{}"><input type="hidden" name="sacrifice" value="{}">
-<button>Confirm {} · {} turns<br>Target #{} · Sacrifice #{}</button></form></details>"#,
-        action, other.key, cost, label(target), label(other), warning,
-        action, version, target.key, other.key, action, cost, target.key, other.key);
+<button>{} {} · {} turns<br>Target #{} · Sacrifice #{}</button></form>"#,
+        label(target), label(other), warning, action, g.version, target.key, other.key,
+        if ask { "Confirm" } else { "Start" }, action, cost, target.key, other.key);
+    out.push_str(if ask { "</details>" } else { "</div>" });
 }
 
 fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[Choice],
@@ -130,7 +135,7 @@ fn operation(out: &mut String, g: &Game, v: &View, target: &Choice, choices: &[C
         found = true;
         out.push_str(r#"<article class="piece">"#);
         item(out, g, other)?;
-        if enabled && cost <= v.turns { confirm(out, g.version, target, other, reroll, terms, &warning); }
+        if enabled && cost <= v.turns { confirm(out, g, target, other, reroll, terms, &warning); }
         out.push_str("</article>");
     }
     if found { out.push_str("</div>"); }

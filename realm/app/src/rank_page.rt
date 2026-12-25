@@ -147,7 +147,8 @@ mod tests {
         let mut all = Vec::new();
         for id in 1..=n {
             group.members.push(format!("Player_{:025}", id));
-            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, title: "" });
+            all.push(Summary { level: 7, scores: [7; 18], recorded: false, fought: false, title: "",
+                chips: crate::casino_log::Log::new().chips() });
         }
         (group, all)
     }

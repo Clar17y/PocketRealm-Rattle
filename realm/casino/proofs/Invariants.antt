@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌+◌, ◌*◌, ◌≤◌
+use Rattle.casino.crate.given as given
+use Rattle.casino.specs as S
+from native.List use length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub winnings-size {𝓁} : given.winnings-size-type {𝓁}
+winnings-size bets _ = length bets.now
+
+abbrev pub newest-size {𝓁} : given.newest-size-type {𝓁}
+newest-size _ _ bets _ = length bets.now
+
+abbrev pub on_wheel-size {𝓁} : given.on_wheel-size-type {𝓁}
+on_wheel-size results = length results.now
+
+abbrev pub stands-size {𝓁} : given.stands-size-type {𝓁}
+stands-size _ _ results = length results.now
+
+abbrev pub count-size {𝓁} : given.count-size-type {𝓁}
+count-size _ results = length results.now
+
+abbrev pub ahead-size {𝓁} : given.ahead-size-type {𝓁}
+ahead-size _ _ _ counts = length counts.now
+
+abbrev pub remember {𝓁} : given.remember-given {𝓁, _}
+remember = record {
+  loop-r = λ now. now.out ++ now.r-iterator ≡ S.remember now.n now.results.now;
+}
+
+abbrev pub archive {𝓁} : given.archive-given {𝓁, _}
+archive = record {
+  loop-p = λ now.
+    now.out ++ now.p-iterator ≡ S.archive now.round now.n (take 12 now.bets.now) now.past.now;
+}
+
+abbrev pub totals {𝓁} : given.totals-given {𝓁, _}
+totals = record {
+  loop-p = λ now.
+    (now.returned + S.returned now.p-iterator ≡ S.returned (take 50 now.past.now))
+    × (now.staked + S.staked now.p-iterator ≡ S.staked (take 50 now.past.now))
+    × (now.returned + 36000 * length now.p-iterator ≤ 1800000)
+    × (now.staked + 4294967296 * length now.p-iterator ≤ 214748364800);
+}

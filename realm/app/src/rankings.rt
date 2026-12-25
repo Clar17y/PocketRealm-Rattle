@@ -13,6 +13,7 @@ pub struct Summary {
     /// Paid for a place in a boss fight at least once.
     pub fought: bool,
     pub title: &'static str,
+    pub chips: crate::casino_log::Chips,
 }
 
 impl Summary {
@@ -26,7 +27,8 @@ impl Summary {
         }
         let title = game.badges.as_ref().and_then(|r| badges::definition(r.book.active))
             .map(|d| d.honor).unwrap_or("");
-        Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0, title }
+        Self { level, scores, recorded:bestiary.is_some(), fought:game.bosses.joined != 0, title,
+            chips:game.casino.chips() }
     }
 }
 
