@@ -5,7 +5,6 @@ password and code is random and dies with its folder. The report holds only coun
 and a failure names lines of this file instead of a reply.
 """
 from contextlib import contextmanager
-import fcntl
 from hashlib import pbkdf2_hmac
 from html import escape
 import os
@@ -18,7 +17,6 @@ from struct import pack, unpack
 import subprocess
 import sys
 from tempfile import TemporaryFile
-import termios
 from time import monotonic, sleep, time
 
 import casino_restart as casino
@@ -141,7 +139,7 @@ def registration(app):
             good = file.read_bytes()
             file.write_bytes(b"invalid")
             with party.guard(save):
-                told(live.register(B, live.codes[B]), 503, "This game could not be opened. Nothing has changed.")
+                told(live.register(B, live.codes[B]), 503, "This game could not be opened.")
                 require(not stored(save), "refused account")
             file.write_bytes(good)
             b = live.login(B)
@@ -390,6 +388,9 @@ def unseen(app):
 @contextmanager
 def window(app, save):
     """The game in a terminal of its own. Yield the process and the terminal's inner end."""
+    # Only Linux has these two, and the offline checks of the timings load this file anywhere.
+    import fcntl
+    import termios
     outside, inside = os.openpty()
     mode = termios.tcgetattr(inside)
     mode[1] &= ~termios.OPOST  # Lines end as they do in a pipe.

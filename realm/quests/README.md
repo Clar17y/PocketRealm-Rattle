@@ -15,7 +15,7 @@ Daily assignments expire at **00:00 UTC**. The weekly expires at **00:00 UTC on 
 
 ## What counts
 
-A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. A room gives kill credit only for enemies defeated on the attempt that clears it. Earlier kills from an unfinished attempt do not carry over. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. The board omits four arena and casino objectives because those activities are unavailable in this game.
+A victory can advance more than one assignment. A prefix objective needs the named variant. Merely spotting an enemy does not count as killing it. A room gives kill credit only for enemies defeated on the attempt that clears it. Earlier kills from an unfinished attempt do not carry over. Exploration credits the turns actually spent, gathering counts completed actions, and crafting counts actual output. Training, repairs and Forge upgrades do not count as crafts. High Roller and Gambler ask for bets at the [casino](../casino/README.md#goals-quests-and-rankings). The board omits the two arena objectives because players cannot fight each other in this game.
 
 ## Saves and reproduction
 
