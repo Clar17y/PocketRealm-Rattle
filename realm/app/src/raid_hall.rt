@@ -1,0 +1,84 @@
+//! The only place where expeditions meet guilds. The guild record tells who
+//! sits where and what a guild adds in combat. A decision hands back what its
+//! guild pays, learns and writes into its log.
+use crate::raid_store::Bonus;
+use crate::state::{Game, Outcome};
+
+/// One member's place in the guild life of the group.
+#[derive(Clone, Copy, Default)]
+pub struct Seat {
+    /// Zero without a guild.
+    pub guild: u32,
+    /// Officer or leader.
+    pub officer: bool,
+    /// At this moment. A member who left a guild gets nothing from it.
+    pub bonus: Bonus,
+}
+
+/// Every guild as expeditions see it now.
+#[derive(Clone, Default)]
+pub struct Halls {
+    /// One for each member of the group, the first one first.
+    pub seats: Vec<Seat>,
+    /// The number and the treasury of every guild.
+    pub guilds: Vec<(u32, u64)>,
+}
+
+/// What a decision does to its guild. The order counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Errand {
+    /// Turns out of the treasury.
+    Charge(u32),
+    /// Experience for the guild.
+    Teach(u32),
+    /// A line of its log, with up to three facts.
+    Note(u32, [u32; 3]),
+}
+
+/// A launch, with its tier.
+pub const LAUNCHED: u32 = 32;
+/// Started by an officer or by the clock, with tier and members.
+pub const FORCED: u32 = 33;
+pub const STARTED: u32 = 34;
+/// Too few signed up: tier and members.
+pub const DESERTED: u32 = 35;
+/// Room and attempt.
+pub const WIPED: u32 = 36;
+/// Attempts.
+pub const FAILED: u32 = 37;
+/// Tier.
+pub const COMPLETED: u32 = 38;
+pub const ABANDONED: u32 = 39;
+
+/// A line of the guild's log in the words of the original.
+pub fn sentence(kind: u32, facts: [u32; 3]) -> Option<String> {
+    let [a, b, _] = facts;
+    Some(match kind {
+        LAUNCHED => format!("Tier {} expedition launched", a),
+        FORCED => format!("Tier {} expedition force-started with {} members", a, b),
+        STARTED => format!("Tier {} expedition started with {} members", a, b),
+        DESERTED => format!("Tier {} expedition failed - not enough participants ({}/5)", a, b),
+        WIPED => format!("Expedition wipe in room {} (attempt {}/3)", a, b),
+        FAILED => format!("Expedition failed after {} attempts", a),
+        COMPLETED => format!("Tier {} expedition completed!", a),
+        ABANDONED => "Expedition abandoned by officer".to_string(),
+        _ => return None,
+    })
+}
+
+impl Halls {
+    pub fn seat(&self, actor: u32) -> Seat { self.seats.get(actor.wrapping_sub(1) as usize).copied().unwrap_or_default() }
+
+    /// None for a guild that was disbanded.
+    pub fn treasury(&self, guild: u32) -> Option<u64> { self.guilds.iter().find(|g| g.0 == guild).map(|g| g.1) }
+
+    /// Who receives something for the guild: the first of these who is still
+    /// in it, or else its first member. Zero if nobody is left.
+    pub fn carrier(&self, guild: u32, first: impl Iterator<Item = u32>) -> u32 {
+        first.chain(1..=self.seats.len() as u32).find(|&actor| self.seat(actor).guild == guild).unwrap_or(0)
+    }
+}
+
+/// Put the errands of a decision into the save of the member who carries them.
+/// No save has a guild part yet, and without guilds nobody can launch.
+pub fn carry(_: &mut Game, _: u64, _: &[Errand]) -> Outcome<()> { Ok(()) }

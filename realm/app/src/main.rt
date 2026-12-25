@@ -11,6 +11,11 @@ mod boss_log;
 mod boss_page;
 mod boss_store;
 mod bosses;
+mod expeditions;
+mod raid_hall;
+mod raid_log;
+mod raid_page;
+mod raid_store;
 mod deliveries;
 mod friend_page;
 mod party;
@@ -205,6 +210,13 @@ impl Server {
             "UNKNOWN_ACTION" | "ACTION_UNAVAILABLE" => 400,
             "ALREADY_ALLOCATED" | "INSUFFICIENT_POINTS" | "PREREQUISITE_NOT_MET" |
             "SKILL_GATE_NOT_MET" | "NOTHING_TO_RESPEC" => 400,
+            "EXPEDITION_LOCKED" | "ACTIVE_EXPEDITION_EXISTS" | "WEEKLY_COOLDOWN" | "BETWEEN_COOLDOWN" | "INSUFFICIENT_TREASURY" |
+            "NOT_RECRUITING" | "LEVEL_TOO_LOW" | "ALREADY_SIGNED_UP" | "NO_PARTICIPANTS" | "NOT_ACTIVE" |
+            "ROUND_IN_PROGRESS" | "NOT_IN_PROGRESS" | "KNOCKED_OUT" | "INVALID_TARGET" | "INVALID_HEAL_TARGET" |
+            "TARGET_KNOCKED_OUT" | "CONFIRMATION_REQUIRED" | "WRONG_GUILD" | "NOT_A_MEMBER" => 400,
+            // The original answers these two with 500, which stops this server.
+            "NO_THEMES" | "TEMPLATE_NOT_FOUND" => 400,
+            "NOT_IN_GUILD" | "INSUFFICIENT_ROLE" => 403,
             "SITE_DECAYED" | "LOOT_EXPIRED" | "ENCOUNTER_ENDED" => 410,
             "NOT_IN_TOWN" | "RECIPE_NOT_UNLOCKED" => 403,
             "NO_TITLE_REWARD" | "NOT_UNLOCKED" | "TRACKING_REQUIRED" |

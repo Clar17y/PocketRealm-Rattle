@@ -1,13 +1,14 @@
 //! The signed-in owner is determined by the session before a character file
 //! is opened. Solo requests never enter this dispatcher.
-use crate::{art, characters, friend_page, page, state, world, Server, JSON, TEXT};
+use crate::{art, characters, expeditions, friend_page, page, state, world, Server, JSON, TEXT};
 use crate::boss_store::{Command, Fight};
 use crate::bosses::{Change, Files, Ledger};
 use crate::circle::Circle;
 use crate::post_store::Mailbox;
+use crate::raid_hall::Halls;
 use crate::rankings::Summary;
 use crate::session::Sessions;
-use crate::state::{Outcome, as_u32, number};
+use crate::state::{BAD_SAVE, Outcome, as_u32, number};
 use localhttp::{receive_party, reply, reply_party};
 use localsave::Store;
 use std::net::TcpStream;
@@ -19,6 +20,9 @@ pub struct Party {
     sessions: Sessions,
     mailbox: Mailbox,
     bosses: Ledger,
+    raids: expeditions::Ledger,
+    // Nobody is in a guild yet, so nobody can launch.
+    halls: Halls,
     // A command must build on the exact campaign last admitted. Reading
     // a different file with the same revision is not a fresh submission.
     admitted: Vec<Vec<u8>>,
@@ -76,17 +80,26 @@ fn files<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, members: &'
     Files { store, group, mail:mailbox.stable(group), members }
 }
 
+// The same for guild expeditions. Neither decision can cross the other.
+fn supplies<'a>(store: &'a Store, group: &'a Circle, mailbox: &Mailbox, bosses: &'a Ledger,
+    members: &'a mut Vec<Vec<u8>>) -> expeditions::Files<'a> {
+    expeditions::Files { store, group, mail:mailbox.stable(group), bosses:bosses.stable(), members }
+}
+
 impl Party {
     pub fn new(store: &Store, directory: &str, names: &[String], now: u64) -> Outcome<Self> {
         let group = Circle::open(store, directory, names, now)?;
         let (mut bosses, decision) = Ledger::open(store, &group, now)?;
-        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some())?;
+        let (mut raids, plan) = expeditions::Ledger::open(store, &group, now)?;
+        if decision.is_some() && plan.is_some() { return Err(BAD_SAVE); }
+        let (mailbox, mut admitted) = Mailbox::load(store, &group, now, decision.is_some() || plan.is_some())?;
         let sessions = Sessions::new(group.members.len())?;
         let mut games = Vec::with_capacity(admitted.len());
         for bytes in &admitted { games.push(state::Game::decode(bytes, now)?); }
-        let changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        let mut changes = bosses.resume(&mut files(store, &group, &mailbox, &mut admitted), &games, decision)?;
+        changes.extend(raids.resume(&mut supplies(store, &group, &mailbox, &bosses, &mut admitted), &games, plan)?);
         let standings = games.iter().map(Summary::from_game).collect();
-        let mut party = Party { group, sessions, mailbox, bosses, admitted, standings };
+        let mut party = Party { group, sessions, mailbox, bosses, raids, halls:Halls::default(), admitted, standings };
         party.refresh(&changes);
         party.jobs(store, now)?;
         Ok(party)
@@ -99,11 +112,14 @@ impl Party {
     /// Everything the clock has made due, before anybody sees or changes
     /// anything. An error means the files are not what this process wrote.
     pub fn jobs(&mut self, store: &Store, now: u64) -> Outcome<()> {
-        while let Some(job) = self.bosses.due(now) {
-            let changes = self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?;
+        loop {
+            let changes = if let Some(job) = self.bosses.due(now) {
+                self.bosses.run(&mut files(store, &self.group, &self.mailbox, &mut self.admitted), job, now)?
+            } else if let Some(job) = self.raids.due(&self.halls, now) {
+                self.raids.run(&mut supplies(store, &self.group, &self.mailbox, &self.bosses, &mut self.admitted), &self.halls, job, now)?
+            } else { return Ok(()) };
             self.refresh(&changes);
         }
-        Ok(())
     }
 
     pub fn announce(&self) -> Outcome<()> {
@@ -155,6 +171,7 @@ impl Party {
         if path == "/leaderboard" || path.starts_with("/leaderboard/") {
             if fields.is_some() { return Err("NOT_FOUND"); }
             self.bosses.intact(save)?;
+            self.raids.intact(save)?;
             // A send can be between its mailbox decision and member
             // debit. Never mix that state with cached scores and unread counts.
             if save.read_mail().map_err(|_| "SAVE_CONFLICT")? != self.mailbox.stable(&self.group) {
@@ -176,12 +193,24 @@ impl Party {
             self.bosses.intact(save)?;
             return self.bosses.page(&self.group, actor, &g, path, time);
         }
+        if path == "/expeditions" || path.starts_with("/expeditions/") {
+            if fields.is_some() { return Err("NOT_FOUND"); }
+            self.raids.intact(save)?;
+            return self.raids.page(&self.group, &self.halls, actor, &g, path, time);
+        }
         let before = g.version;
         let submit = path.starts_with("/play/mail-");
         let response = if submit || path == "/mail" || path.starts_with("/mail/") {
             if fields.is_some() != submit { return Err("NOT_FOUND"); }
             self.mailbox.visit(save, &self.group, actor, &mut g, raw, path, fields, time)?
         } else if let Some(form) = fields {
+            if path.starts_with("/play/expedition-") {
+                let mut files = supplies(save, &self.group, &self.mailbox, &self.bosses, &mut self.admitted);
+                let (html, changes) = self.raids.submit(&mut files, &self.halls, actor, &g, path, form, time)?;
+                self.refresh(&changes);
+                return Ok(html);
+            }
+            if expeditions::locked(path) && self.raids.engaged(&self.halls, actor) { return Err("EXPEDITION_LOCKED"); }
             let mut files = files(save, &self.group, &self.mailbox, &mut self.admitted);
             if path == "/play/boss-join" {
                 let (html, changes) = self.bosses.join(&mut files, actor, &g, form, time)?;

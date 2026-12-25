@@ -1,0 +1,172 @@
+//! PR34 keeps what guild expeditions did to one character. The expeditions
+//! themselves are in the party's shared file, so a solo game never has one.
+use crate::state::{BAD_SAVE, Game, Outcome, as_u32, number};
+use crate::{cargo, direct};
+use std::fmt::Write;
+
+// The most one step can pay: the last room of the third tier, every room once
+// more and a quarter for the instant clear.
+const MOST: u64 = 384;
+
+#[derive(Clone)]
+pub struct Log {
+    /// The shared decision that last changed this character. Zero until then.
+    pub mark: u32,
+    /// How many did.
+    pub steps: u32,
+    /// Places paid for.
+    pub joined: u32,
+    pub tokens: u32,
+    /// When the lockout of each tier ends, or zero.
+    pub locks: [u64; 3],
+}
+
+/// What one decision does to one character. Only the party's coordinator
+/// makes these. No form can.
+#[derive(Clone, Default)]
+pub struct Effect {
+    pub joins: bool,
+    /// Used potions, in the order of `direct::stock`.
+    pub potions: [u32; 14],
+    pub tokens: u32,
+    /// A tier and the end of its lockout.
+    pub lock: Option<(u32, u64)>,
+}
+
+impl Log {
+    pub fn new() -> Self { Self { mark:0, steps:0, joined:0, tokens:0, locks:[0; 3] } }
+
+    /// Zero for a tier that does not exist.
+    pub fn lock(&self, tier: u32) -> u64 { self.locks.get(tier.wrapping_sub(1) as usize).copied().unwrap_or(0) }
+
+    pub fn encode(&self, text: &mut String) {
+        if self.mark == 0 { return; }
+        let _ = write!(text, "PR34 {} {} {} {} {} {} {} ", self.mark, self.steps, self.joined, self.tokens,
+            self.locks[0], self.locks[1], self.locks[2]);
+    }
+
+    pub fn decode(fields: &mut std::str::Split<'_, char>, time: u64) -> Outcome<Self> {
+        let mut word = || number(fields.next().ok_or(BAD_SAVE)?).ok_or(BAD_SAVE);
+        let log = Self { mark:as_u32(word()?)?, steps:as_u32(word()?)?, joined:as_u32(word()?)?, tokens:as_u32(word()?)?,
+            locks:[word()?, word()?, word()?] };
+        let paid = log.tokens > 0 || log.locks != [0; 3];
+        if log.steps == 0 || log.steps > log.mark || log.joined > log.steps || (paid && log.joined == 0)
+            || log.tokens as u64 > log.steps as u64 * MOST
+            || log.locks.iter().any(|&at| at != 0 && !(raids::LOCKOUT..=time.saturating_add(raids::LOCKOUT)).contains(&at)) {
+            return Err(BAD_SAVE);
+        }
+        Ok(log)
+    }
+}
+
+pub fn validate(g: &Game) -> Outcome<()> {
+    if g.raids.mark != 0 && (g.origin.is_none() || g.world.is_none()) { return Err(BAD_SAVE); }
+    Ok(())
+}
+
+pub fn apply(g: &mut Game, mark: u32, effect: Effect, now: u64) -> Outcome<()> {
+    if g.origin.is_none() || g.world.is_none() || mark <= g.raids.mark { return Err("INVALID_STATE"); }
+    if effect.joins {
+        g.hero = camp::charge(&g.hero, now, raids::TURNS)?.player;
+        g.raids.joined += 1;
+    }
+    for (i, &used) in effect.potions.iter().enumerate() {
+        if used != 0 { cargo::consume(g, direct::potion_key(i), used)?; }
+    }
+    g.raids.tokens = g.raids.tokens.checked_add(effect.tokens).ok_or("STOCK_LIMIT")?;
+    if let Some((tier, until)) = effect.lock {
+        *g.raids.locks.get_mut(tier.wrapping_sub(1) as usize).ok_or("INVALID_TIER")? = until;
+    }
+    g.raids.mark = mark;
+    g.raids.steps += 1;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boss_log;
+    use crate::boss_log::tests::{act, hunter};
+    use crate::state::{Action, Receipt};
+
+    const NOW: u64 = 1_700_000_000_000;
+
+    fn joins() -> Effect { Effect { joins:true, ..Effect::default() } }
+
+    fn raid(g: &Game, mark: u32, effect: Effect, at: u64) -> Game { act(g, Action::Raid(mark, effect), at) }
+
+    #[test]
+    fn a_place_costs_three_hundred_turns_and_is_paid_once() {
+        let (g, at) = hunter("Hazel", NOW);
+        assert!(!String::from_utf8(g.encode()).unwrap().contains("PR34"));
+        assert!(matches!(g.change(g.version, Action::Raid(2, joins()), at), Ok((_, Receipt::Raided))));
+        let next = raid(&g, 2, joins(), at);
+        assert_eq!(next.version, g.version + 1);
+        assert_eq!(g.view(at).unwrap().turns - next.view(at).unwrap().turns, 300);
+        assert!(next.encode().starts_with(b"PR34 2 1 1 0 0 0 0 "));
+        for mark in [0, 1, 2] {
+            assert!(matches!(next.change(next.version, Action::Raid(mark, joins()), at), Err("INVALID_STATE")));
+        }
+        let mut poor = g.clone();
+        poor.hero.turn_at = at;
+        for (turns, enough) in [(299, false), (300, true)] {
+            poor.hero.turns = turns;
+            assert_eq!(poor.change(poor.version, Action::Raid(2, joins()), at).is_ok(), enough);
+        }
+        let solo = Game::decode(b"PR1 7 60000 0 1700000000000 0 125 1700000000000 100 1700000000000 50 1700000000000 0 0 0 0 0 0\n", at).unwrap();
+        assert!(matches!(solo.change(7, Action::Raid(2, joins()), at), Err("INVALID_STATE")));
+    }
+
+    #[test]
+    fn a_step_takes_potions_and_pays_tokens_and_a_lockout() {
+        let (mut g, at) = hunter("Hazel", NOW);
+        for i in [1, 9] { *cargo::balances(&mut g, direct::potion_key(i)).unwrap().0 += 2; }
+        let paid = raid(&g, 2, joins(), at);
+        let held = direct::stock(&paid);
+        let mut effect = Effect { tokens:12, lock:Some((1, at + raids::LOCKOUT)), ..Effect::default() };
+        effect.potions[1] = held[1];
+        effect.potions[9] = 1;
+        let next = raid(&paid, 5, effect.clone(), at);
+        let left = direct::stock(&next);
+        assert_eq!((left[1], left[9]), (0, held[9] - 1));
+        assert_eq!((next.raids.mark, next.raids.steps, next.raids.joined, next.raids.tokens), (5, 2, 1, 12));
+        assert_eq!([0, 1, 2, 3, 4].map(|tier| next.raids.lock(tier)), [0, at + raids::LOCKOUT, 0, 0, 0]);
+        // Everything else stays as it was.
+        assert_eq!((next.hero.hp, next.field.gold, next.view(at).unwrap().turns), (paid.hero.hp, paid.field.gold, paid.view(at).unwrap().turns));
+        // One potion too many, a tier that does not exist and too many tokens.
+        assert!(next.change(next.version, Action::Raid(6, effect), at).is_err());
+        let lost = Effect { lock:Some((4, at)), ..Effect::default() };
+        assert!(matches!(paid.change(paid.version, Action::Raid(6, lost), at), Err("INVALID_TIER")));
+        let more = Effect { tokens:u32::MAX, ..Effect::default() };
+        assert!(matches!(next.change(next.version, Action::Raid(6, more), at), Err("STOCK_LIMIT")));
+        assert_eq!(raid(&next, 6, Effect::default(), at).raids.steps, 3);
+    }
+
+    #[test]
+    fn claims_that_disagree_are_refused() {
+        let (g, at) = hunter("Hazel", NOW);
+        let g = act(&g, Action::Boss(2, boss_log::Effect::Join), at);
+        let g = raid(&g, 2, joins(), at);
+        let g = raid(&g, 3, Effect { tokens:700, lock:Some((2, at + raids::LOCKOUT)), ..Effect::default() }, at);
+        let text = String::from_utf8(g.encode()).unwrap();
+        let line = |words: [u64; 7]| format!("PR34 {} ", words.map(|w| w.to_string()).join(" "));
+        let until = at + raids::LOCKOUT;
+        let head = line([3, 2, 1, 700, 0, until, 0]);
+        assert!(text.starts_with(&format!("{}PR28 ", head)));
+        let steps = g.version as u64 + 1;
+        for bad in [line([0, 0, 0, 0, 0, 0, 0]), line([1, 2, 1, 700, 0, until, 0]), line([3, 0, 1, 700, 0, until, 0]),
+            line([3, 2, 3, 700, 0, until, 0]), line([3, 2, 0, 700, 0, 0, 0]), line([3, 2, 0, 0, 0, until, 0]),
+            line([3, 2, 1, 769, 0, until, 0]), line([3, 2, 1, 700, 0, until + 1, 0]), line([3, 2, 1, 700, 5, until, 0]),
+            line([steps, steps, 1, 700, 0, until, 0]), line([1 << 32, 2, 1, 700, 0, until, 0]),
+            head[..head.len() - 2].to_string(), head.replacen(' ', "  ", 1), head.replacen(" 3", " 03", 1), head.repeat(2)] {
+            assert!(Game::decode(text.replacen(&head, &bad, 1).as_bytes(), at).is_err(), "{bad}");
+        }
+        let (raids, rest) = text.split_at(head.len());
+        let end = rest.match_indices(' ').nth(7).unwrap().0 + 1;
+        assert!(Game::decode([&rest[..end], raids, &rest[end..]].concat().as_bytes(), at).is_err());
+        // A bigger shared revision is a different claim, but not a broken one.
+        for fine in [line([9, 2, 1, 700, 0, until, 0]), line([3, 2, 1, 768, 0, until, 0])] {
+            assert!(Game::decode(text.replacen(&head, &fine, 1).as_bytes(), at).is_ok(), "{fine}");
+        }
+    }
+}

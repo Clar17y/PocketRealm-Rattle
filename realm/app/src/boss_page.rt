@@ -22,7 +22,7 @@ enum Route {
 }
 
 // Fights and pages count from one.
-fn positive(text: &str) -> Outcome<u32> {
+pub fn positive(text: &str) -> Outcome<u32> {
     match number(text) {
         Some(n) if n != 0 && n <= u32::MAX as u64 => Ok(n as u32),
         _ => Err("NOT_FOUND"),
@@ -41,14 +41,14 @@ fn route(path: &str) -> Outcome<Route> {
 
 // Where a page starts and ends, and how many there are. The first one exists
 // even with nothing on it.
-fn window(total: usize, page: u32) -> Outcome<(usize, usize, u32)> {
+pub fn window(total: usize, page: u32) -> Outcome<(usize, usize, u32)> {
     let pages = (total as u32).div_ceil(SIZE).max(1);
     if page > pages { return Err("NOT_FOUND"); }
     let from = ((page - 1) * SIZE) as usize;
     Ok((from, total.min(from + SIZE as usize), pages))
 }
 
-fn pager(out: &mut String, base: &str, page: u32, pages: u32) {
+pub fn pager(out: &mut String, base: &str, page: u32, pages: u32) {
     if pages < 2 { return; }
     out.push_str(r#"<div class="row tools">"#);
     if page > 1 { let _ = write!(out, r#"<a href="{}/{}">Prev</a>"#, base, page - 1); }
@@ -73,7 +73,7 @@ fn boss(f: &Fight) -> Outcome<(&'static str, String)> {
 fn percent(hp: u32, cap: u32) -> u32 { encounters::rescaled(hp, cap, 100) }
 
 // Threat is kept in half points.
-fn points(halves: i64) -> String {
+pub fn points(halves: i64) -> String {
     let n = halves.unsigned_abs();
     format!("{}{}{}", if halves < 0 { "-" } else { "" }, amount(n / 2), if n % 2 == 1 { ".5" } else { "" })
 }

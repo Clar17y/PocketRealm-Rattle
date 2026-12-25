@@ -856,3 +856,9 @@ footer span {color:var(--accent); margin:0 7px}
 .boss-page summary {width:fit-content; padding:10px 0; cursor:pointer; color:var(--accent)}
 .boss-page label {display:flex; align-items:center; gap:10px; min-height:44px; margin-bottom:8px; font-size:1rem; cursor:pointer}
 .boss-page input[type=checkbox] {flex:none; width:1.25rem; height:1.25rem; padding:0; margin:0; accent-color:var(--accent); cursor:pointer}
+
+/* Guild expeditions, on top of the world bosses */
+.raid-page h4 {margin:14px 0 4px}
+.raid-page .boon {color:#c4e997}
+.raid-page li form {display:inline-block; margin:8px 8px 0 0}
+.raid-page li button {padding:9px 14px; min-height:44px; margin:0}

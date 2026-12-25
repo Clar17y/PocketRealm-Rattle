@@ -269,6 +269,9 @@ impl Ledger {
         self.finish(files, s, last)
     }
 
+    /// The record as it is on disk, for decisions that must not cross one of these.
+    pub fn stable(&self) -> Option<&[u8]> { self.raw.as_deref() }
+
     /// Whether nothing else has replaced the record.
     pub fn intact(&self, store: &Store) -> Outcome<()> {
         if store.read_encounter().map_err(|_| "SAVE_CONFLICT")? != self.raw { return Err("SAVE_CONFLICT"); }
@@ -395,7 +398,7 @@ impl Ledger {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
     use std::fs;
@@ -406,15 +409,15 @@ mod tests {
     const DAY: u64 = 86_400_000;
 
     /// A real party directory.
-    struct Camp {
-        dir: String,
-        store: Store,
-        group: Circle,
-        members: Vec<Vec<u8>>,
+    pub struct Camp {
+        pub dir: String,
+        pub store: Store,
+        pub group: Circle,
+        pub members: Vec<Vec<u8>>,
     }
 
     impl Camp {
-        fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self {
+        pub fn new(label: &str, group: &Circle, members: &[Vec<u8>]) -> Self {
             let dir = format!("/tmp/pocketrealm-bosses-{}-{}", label, std::process::id());
             fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
             let store = Store::open_party(&dir).unwrap();
@@ -429,10 +432,10 @@ mod tests {
             Files { store:&self.store, group:&self.group, mail:None, members:&mut self.members }
         }
 
-        fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
+        pub fn game(&self, actor: u32, at: u64) -> Game { Game::decode(&self.members[actor as usize - 1], at).unwrap() }
 
         // An ordinary action between two rounds.
-        fn play(&mut self, actor: u32, action: Action, at: u64) {
+        pub fn play(&mut self, actor: u32, action: Action, at: u64) {
             self.put(actor, act(&self.game(actor, at), action, at).encode());
         }
 
@@ -444,7 +447,7 @@ mod tests {
             self.put(actor, g.encode());
         }
 
-        fn put(&mut self, actor: u32, bytes: Vec<u8>) {
+        pub fn put(&mut self, actor: u32, bytes: Vec<u8>) {
             let i = actor as usize - 1;
             assert_eq!(self.store.commit_character(&member_key(actor), Some(&self.members[i]), &bytes), Ok(true));
             self.members[i] = bytes;
@@ -466,7 +469,7 @@ mod tests {
             }
         }
 
-        fn close(self) {
+        pub fn close(self) {
             for entry in fs::read_dir(&self.dir).unwrap() { fs::remove_file(entry.unwrap().path()).unwrap(); }
             fs::remove_dir(&self.dir).unwrap();
         }
