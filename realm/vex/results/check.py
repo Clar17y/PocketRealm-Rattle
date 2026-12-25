@@ -1,0 +1,63 @@
+"""Check the recorded trades with Vex, the boss pages and the damage ranking."""
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2]))
+from realm.field.results.check import read, require
+from realm.results.recorded import check_table
+
+# Fingerprints of whole results.
+EXPECTED = {
+    "vex_replay": "7a3aba5d2dd363449f5952907dcd37f84088e71c3280b222ab773261797830a5",
+    "vex_outfit": "3495256dd995fcb8ad39d5b776142f78381814d0f66201ba29a2c22fbeabaf75",
+    "vex_forge": "ac2a4aea19f6e299ac5b9e6e2a9451b8898b7ea4a09b0c580a68fa89fc10f65d",
+    "vex_restart": "",
+    "arrival_compare": "",
+}
+
+
+def evidence(name, data):
+    require(name in EXPECTED, "unknown observation")
+    require(sha256(json.dumps(data, sort_keys=True).encode()).hexdigest() == EXPECTED[name], name)
+
+
+def coverage_table():
+    rules, worn, forge, play, start = (read(name, HERE) for name in EXPECTED)
+    kinds, effects, pieces, attempts = rules["counts"], rules["effects"], worn["counts"], forge["counts"]
+    return [
+        "| Recorded check | Coverage |",
+        "|---|---|",
+        f"| [Trades](vex_replay.json) | {kinds['BUY']:,} decisions about a purchase with {len(rules['refused'])} "
+        f"reasons to refuse it, and {kinds['LIST']} lists of offers |",
+        f"| [Effects](vex_replay.json) | {effects['created']} new and {effects['transformed']} upgraded shields, "
+        f"{effects['tempered']} temperings and {effects['stoned']} stones |",
+        f"| [Durability](vex_replay.json) | {kinds['TEMPER']:,} maximum durabilities across the catalogue |",
+        f"| [Boss pages and ranking](vex_replay.json) | {kinds['PAGE']} pages, {kinds['MOVES']} moves of the bosses and "
+        f"{kinds['RANK']} rankings |",
+        f"| [Worn equipment](vex_outfit.json) | {worn['rows']} totals with {pieces['stoned']} stones, "
+        f"{pieces['shields']} shields and {pieces['broken']} broken pieces |",
+        f"| [Forge](vex_forge.json) | {attempts['upgrade']} upgrades, {attempts['reroll']} rerolls and "
+        f"{attempts['refused']} refusals with both shields |",
+        f"| [Private games](vex_restart.json) | {play['trades']} trades, {sum(play['refused'].values())} refusals for "
+        f"{len(play['refused'])} reasons, {play['starts']} starts and {play['pages']} pages |",
+        f"| [Earned trophies](vex_restart.json) | One boss that fell after {play['rounds']} rounds and left "
+        f"{sum(play['earned'])} trophies with {len(play['earned'])} hunters |",
+        f"| [Damaged records](vex_restart.json) | {play['damaged']} altered saves, all refused at the start |",
+        f"| [Earlier character path](arrival_compare.json) | {start['games']} games, {start['restarts']} restarts "
+        f"and {start['snapshots']} saved snapshots |",
+    ]
+
+
+def main():
+    for name in EXPECTED:
+        evidence(name, read(name, HERE))
+    report = (HERE / "REPORT.md").read_text(encoding="utf8").splitlines()
+    check_table(report, coverage_table(), "coverage")
+
+
+if __name__ == "__main__":
+    main()
+    print(*coverage_table(), sep="\n")
