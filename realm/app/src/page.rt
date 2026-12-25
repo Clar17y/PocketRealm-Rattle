@@ -420,7 +420,7 @@ fn gathering_spot(out: &mut String, g: &Game, v: &View, id: u32, r: roster::Reso
 <div><h2>{}{}</h2><p>{} · Level {}<br>{} remaining{}</p></div>"#, id, t.icon, label,
         event_page::badges(marks, RESOURCE, r.item), skill(r.skill).1, level, remaining, hint);
     if remaining == 0 {
-        out.push_str(if id < 3 { "<strong>Depleted</strong>" } else { "<strong>Expired</strong>" });
+        out.push_str("<strong>Depleted</strong>");
     } else if level < r.level {
         let _ = write!(out, r#"<a href="/skills">Requires {} level {}</a>"#, skill(r.skill).1, r.level);
     } else if v.turns < cost as u64 {
@@ -2166,24 +2166,20 @@ fn site_rooms(out: &mut String, slots: &[dens::Slot], status: sitegate::Status, 
 
 fn site_actions(out: &mut String, g: &Game, v: &View, id: u32, plan: &sitegate::Plan, ready: bool) {
     let forest = world::current(g, 1);
-    if plan.count == 0 {
-        out.push_str("<p>Site expired. No opponents or rewards remain.</p>");
-    } else {
-        let _ = write!(out, "<p>Room {} · {} opponent{} · {} turns</p>",
-            plan.room, plan.count, if plan.count == 1 { "" } else { "s" }, plan.price);
-        if ready && v.turns >= plan.price as u64 {
-            let path = if forest { "/play/room" } else { "/play/world-room" };
-            let _ = write!(out, r#"<form method="post" action="{}">
+    let _ = write!(out, "<p>Room {} · {} opponent{} · {} turns</p>",
+        plan.room, plan.count, if plan.count == 1 { "" } else { "s" }, plan.price);
+    if ready && v.turns >= plan.price as u64 {
+        let path = if forest { "/play/room" } else { "/play/world-room" };
+        let _ = write!(out, r#"<form method="post" action="{}">
 <input type="hidden" name="rev" value="{}"><input type="hidden" name="site" value="{}">
 "#, path, g.version, id);
-            settings::start_button(out, g, v, &format!("Auto-fight room {} at site #{} for {} turns", plan.room, id, plan.price),
-                &format!("Auto-fight room {} · {} turns", plan.room, plan.price));
-            out.push_str("</form>");
-        } else if ready {
-            let missing = plan.price as u64 - v.turns;
-            let _ = write!(out, r#"<p>Need {} more turn{}. <a href="/sites">Check again</a></p>"#,
-                missing, if missing == 1 { "" } else { "s" });
-        }
+        settings::start_button(out, g, v, &format!("Auto-fight room {} at site #{} for {} turns", plan.room, id, plan.price),
+            &format!("Auto-fight room {} · {} turns", plan.room, plan.price));
+        out.push_str("</form>");
+    } else if ready {
+        let missing = plan.price as u64 - v.turns;
+        let _ = write!(out, r#"<p>Need {} more turn{}. <a href="/sites">Check again</a></p>"#,
+            missing, if missing == 1 { "" } else { "s" });
     }
     abandon(out, g.version, id, if forest { "/play/abandon" } else { "/play/abandon-world" });
     out.push_str("</article>");
@@ -3237,6 +3233,7 @@ pub fn render(saved: &Game, path: &str, time: u64, receipt: Option<Receipt>) -> 
     // same bounded ages as submission. This copy is never written to disk.
     let mut local = saved.projected(time)?;
     event_log::settle(&mut local, time)?;
+    world::clear(&mut local, time);
     let g = &local;
     let tree = talent_tree(path);
     let title = match path {
@@ -4253,6 +4250,36 @@ mod tests {
         assert!(matches!(g.change(g.version, Action::WorldRoom(6), NOW), Err("WRONG_ZONE")));
     }
 
+    #[test]
+    fn a_place_with_nothing_left_leaves_the_lists() {
+        let mut g = mapped(2, 1, 0);
+        g.field.skills[0].xp = 10_000;
+        for id in [3, 4] {
+            g.world.as_mut().unwrap().spots.push(world::Spot { id, resource:3, at:NOW - (id == 4) as u64 * 3_600_000,
+                node:field::Node { remaining:1, decayed:0 } });
+        }
+        let end = (1..).map(|hour| NOW + hour * 3_600_000).find(|&at|
+            harvest::available(3, field::Node { remaining:1, decayed:0 }, NOW, at) == Ok(0)).unwrap();
+        let last = render(&g, "/", end - 3_600_000, None).unwrap();
+        assert!(last.contains("Spot #3") && !last.contains("Spot #4"));
+        for at in [end, end + 20 * 365 * 86_400_000] {
+            let page = render(&g, "/", at, None).unwrap();
+            assert!(page.contains("No spots discovered") && !page.contains("Spot #") && !page.contains("0 remaining"));
+        }
+        assert!(matches!(g.change(7, Action::WorldGather(3, 30), end), Err("NODE_DEPLETED")));
+        // Making room for a full save gives up the same places in every zone.
+        for zone in 2..atlas::ZONE_COUNT {
+            let (start, stop) = roster::resource_range(zone);
+            for resource in start..stop {
+                let mut g = mapped(2, 1, 0);
+                let remaining = roster::resource(resource).unwrap().max_capacity;
+                g.world.as_mut().unwrap().spots.push(world::Spot { id:3, resource, at:NOW, node:field::Node { remaining, decayed:0 } });
+                world::clear(&mut g, NOW + 20 * 365 * 86_400_000);
+                assert!(g.world.unwrap().spots.is_empty(), "resource {resource}");
+            }
+        }
+    }
+
     fn wolf_site(seed: u32) -> Game {
         let mut g = mapped(2, 1, 0);
         let site = places::discover(2, 4, seed).unwrap();
@@ -4307,8 +4334,11 @@ mod tests {
         assert!(after.contains("Room 1 · Expired · Skipped") && after.contains("Room 2 · 5 opponents · 250 turns"));
         assert!(after.contains("15 active of 20") && after.contains("Alpha Wolf · Weak · Mini-boss"));
         let end = NOW + 20 * tick;
-        let page = render(&g, "/sites", end, None).unwrap();
-        assert!(page.contains("Site expired") && !page.contains("/play/world-room"));
+        assert!(render(&g, "/sites", end - 1, None).unwrap().contains("Discovered sites · 1"));
+        for path in ["/sites", "/explore"] {
+            let page = render(&g, path, end, None).unwrap();
+            assert!(page.contains("Discovered sites · 0") && page.contains("No sites to visit"));
+        }
         assert!(matches!(g.change(7, Action::WorldRoom(5), end), Err("SITE_DECAYED")));
         let (next, receipt) = g.change(7, Action::WorldAbandon(5), end).unwrap();
         let gone = render(&next, "/sites", end, Some(receipt)).unwrap();
