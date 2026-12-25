@@ -88,11 +88,11 @@ impl Desk {
         }
         match kind {
             Door::SignIn => {
-                // A locked name gets its answer before the password is looked at.
+                // A locked name gets its answer before the password is looked at. Names
+                // without an account lock too, because a guess costs as much there.
                 let locked = self.sessions.locked(actor, Place::Door, now);
-                let account = actor.is_some_and(|actor| self.accounts.exists(actor));
                 let right = !locked && self.accounts.matches(actor, &f.password);
-                match (accounts::entry(account, locked, right), actor) {
+                match (accounts::entry(actor.is_some(), locked, right), actor) {
                     (accounts::OPENED, Some(actor)) => {
                         self.sessions.proved(actor)?;
                         Ok(Answer::Admit(actor, None))

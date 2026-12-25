@@ -82,8 +82,8 @@ fn command(line: &str) -> Outcome<Vec<u64>> {
             }
             out
         }
-        ("ENTRY", [account, locked, matching]) =>
-            vec![accounts::entry(flag(account)?, flag(locked)?, flag(matching)?) as u64],
+        ("ENTRY", [member, locked, matching]) =>
+            vec![accounts::entry(flag(member)?, flag(locked)?, flag(matching)?) as u64],
         ("REDEEM", [issued, pairs @ ..]) if pairs.len() % 2 == 0 => {
             let mut ticket = Ticket { unused: true, issued: number(issued)? };
             let mut out = Vec::new();

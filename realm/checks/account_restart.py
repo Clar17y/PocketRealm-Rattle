@@ -191,11 +191,12 @@ def guessing(app):
                 missing = told(live.submit("/login", name=C, password=fresh()), 401, WRONG)
                 wrong = told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
                 require(unknown.replace("Nobody", A) == missing.replace(C, A) == wrong, "one answer")
-                for _ in range(4):
-                    told(live.submit("/login", name=A, password=fresh()), 401, WRONG)
-                # The right password gets no other answer than a wrong one.
-                locked = {told(live.submit("/login", name=A, password=p), 423, LOCK)
-                          for p in (fresh(), party.PASSWORD)}
+                for name in (A, C):
+                    for _ in range(4):
+                        told(live.submit("/login", name=name, password=fresh()), 401, WRONG)
+                # The right password gets no other answer than a wrong one, and nor does a name without an account.
+                locked = {told(live.submit("/login", name=name, password=p), 423, LOCK).replace(name, A)
+                          for name, p in ((A, fresh()), (A, party.PASSWORD), (C, fresh()))}
                 require(len(locked) == 1, "locked answer")
                 told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
                 play(live, B)
@@ -214,6 +215,9 @@ def guessing(app):
             told(a.request("/play/password", dict(csrf=a.csrf, current=party.PASSWORD, password=new, confirm=new),
                            timeout=party.SLOW), 200, UPDATED, "status")
             play(live, A, new)
+            # The same goes for the invitation of a locked name.
+            live.login(C)
+            play(live, C)
             for _ in range(5):
                 told(live.submit("/login", name=B, password=fresh()), 401, WRONG)
             told(live.submit("/login", name=B, password=party.PASSWORD), 423, LOCK)

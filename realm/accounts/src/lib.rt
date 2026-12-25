@@ -128,11 +128,11 @@ pub fn locked(failures: Window, now: u64) -> bool
 
 /// A lock decides before the password, so it never confirms a guess.
 #[total]
-pub fn entry(account: bool, locked: bool, matching: bool) -> u32
-    ensures exact { result ≡ specs.entry account locked matching }
-    ensures opened { result ≡ 0 ↔ ((account ≡ true) × (locked ≡ false) × (matching ≡ true)) }
+pub fn entry(member: bool, locked: bool, matching: bool) -> u32
+    ensures exact { result ≡ specs.entry member locked matching }
+    ensures opened { result ≡ 0 ↔ ((member ≡ true) × (locked ≡ false) × (matching ≡ true)) }
 {
-    if !account { REFUSED } else if locked { LOCKED } else if matching { OPENED } else { COUNTED }
+    if !member { REFUSED } else if locked { LOCKED } else if matching { OPENED } else { COUNTED }
 }
 
 /// Every pair of bytes is compared, whatever the earlier ones gave.
