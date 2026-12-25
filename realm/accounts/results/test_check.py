@@ -1,4 +1,4 @@
-"""Offline controls for the account manifest, four saved observations and the timings."""
+"""Offline controls for the account manifest, three saved observations and the timings."""
 from copy import deepcopy
 from hashlib import pbkdf2_hmac, sha256
 from itertools import count
@@ -26,11 +26,11 @@ class Accounts(unittest.TestCase):
     def setUpClass(cls):
         for target in ("subprocess.Popen", "socket.socket"):
             cls.enterClassContext(patch(target, side_effect=AssertionError("offline reader")))
-        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "bcaa"))
+        cls.binaries = dict(zip((*check.PROBES, *check.GAMES), "bca"))
         cls.build = dict(binary_sha256="a"*64, probe_sha256={name: cls.binaries[name]*64 for name in check.PROBES},
                          contract_commit=check.CONTRACT,
                          source_sha256={p: digest(check.REALM.parent / p) for p in check.SOURCES},
-                         source_count=check.SOURCE_COUNT, binary_bytes=2345678,
+                         source_count=len(check.SOURCES), binary_bytes=2345678,
                          observations={name: dict(binary_sha256=letter*64, result_sha256=digest(check.HERE / f"{name}.json"))
                                        for name, letter in cls.binaries.items()},
                          native_targets=60, native_tests=710, app_tests=250, added_faults=35, added_witnesses=20,
@@ -42,7 +42,7 @@ class Accounts(unittest.TestCase):
     def test_manifest(self):
         check.verify_build(self.build, verify_sources=True)
         sources = self.build["source_sha256"]
-        self.assertEqual((len(check.ADDED), len(sources)), (32, len(check.PRIOR) + 32))
+        self.assertEqual((len(check.ADDED), len(sources)), (33, len(check.PRIOR) + 33))
         for path in (*check.ADDED, "realm/app/src/session.rt", "realm/app/src/party.rt", "realm/app/src/casino_store.rt",
                      "realm/app/src/bosses.rt", "realm/save/src/lib.rt", "realm/checks/friend_restart.py"):
             with self.subTest(path=path), patch.dict(sources), self.assertRaisesRegex(ValueError, "inputs"):
@@ -52,6 +52,13 @@ class Accounts(unittest.TestCase):
             wrong = {path: "0"*64, **{k: v for k, v in sources.items() if k != path}}
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Recorded source differs"):
                 check.verify_build(dict(self.build, source_sha256=wrong), verify_sources=True)
+        # Another area of the same release adds a file, and the count has to follow.
+        with patch.dict(sources, {"other.rt": "1"*64}):
+            check.verify_build(dict(self.build, source_count=len(sources)))
+            with self.assertRaisesRegex(ValueError, "inputs"):
+                check.verify_build(self.build)
+        with self.assertRaisesRegex(ValueError, "source count"):
+            check.verify_build({k: v for k, v in self.build.items() if k != "source_count"})
         probes = self.build["probe_sha256"]
         for change in (dict(contract_commit="f"*40), dict(source_count=887), dict(native_tests=True),
                        dict(binary_sha256="b"*64), dict(probe_sha256="b"*64),
@@ -66,7 +73,7 @@ class Accounts(unittest.TestCase):
             with self.subTest(name=name):
                 with patch.dict(record, binary_sha256="e"*64), self.assertRaisesRegex(ValueError, name):
                     check.verify_build(self.build)
-                other = "account_restart" if name == "arrival_compare" else "arrival_compare"
+                other = "account_replay" if name == "account_restart" else "account_restart"
                 with (patch.dict(record, result_sha256=records[other]["result_sha256"]),
                       self.assertRaisesRegex(ValueError, name)):
                     check.recorded.observations(self.build, check.HERE, check.evidence)
