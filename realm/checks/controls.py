@@ -712,6 +712,8 @@ def check_world():
                 return goals, ["returns-clause-allowed"]
             if name == "underprice-epic":
                 return goals, ["returns-clause-intact"]
+            if name == "nine-units":
+                return goals, ["returns-clause-accepted"]
             no_example = {"late-enrage", "storm-one-target", "unknown-move", "reuse-blow-word", "ignore-boss-armour",
                           "one-can-land", "twenty-can-miss", "wrong-hit-curve", "reuse-check-word", "useless-defend",
                           "ignore-worn-armour", "free-actions", "overfull-pool", "reward-lost-health",
@@ -731,7 +733,9 @@ def check_world():
                           "percent-as-tenths", "light-prefixed", "unmitigated-venom", "venom-physical",
                           "discard-top-durability", "missing-evasion", "missing-common-floor", "include-cutoff", "wrong-total",
                           "mini-reward", "mini-health", "wrong-scale", "wrong-weight", "lost-quantity-word",
-                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade"}
+                          "forget-level", "wrong-channel", "ignore-curse", "underpay-cache", "exclude-top-grade",
+                          "one-byte-is-enough", "astral-counts-once", "refuse-one-hundred", "free-wrong-password",
+                          "share-of-mana", "rest-rounds-down"}
             return goals, [] if name in no_example else goals
 
         verify("realm/" + target, target, faults, alternate, expected)
