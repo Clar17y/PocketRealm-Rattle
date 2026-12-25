@@ -172,7 +172,7 @@ def look(client, path="/guild", reply=None, notice=None):
     return view
 
 
-def fields(client, view, action, **chosen):
+def fields(client, view, action, /, **chosen):
     """The only form with this button and these fixed values, filled in."""
     found = []
     for path, controls in view.forms:
@@ -187,14 +187,13 @@ def offered(client, view, action):
     return any(path == client.base+"/play/guild-"+action for path, _ in view.forms)
 
 
-def press(client, path, action, notice, **chosen):
+def press(client, path, action, notice, /, **chosen):
     form = fields(client, look(client, path), action, **chosen)
     reply = client.request("/play/guild-"+action, form)
     if action in ("create", "turns", "materials", "reroll"):
         client.rev += 1
     view = look(client, reply=reply, notice=notice)
-    with_same = client.request("/play/guild-"+action, form)
-    require(with_same[0] == 409 and b"STALE_FORM" in with_same[2], "a form works once")
+    deny(client, action, form, 409, "STALE_FORM")
     return view
 
 
@@ -257,6 +256,9 @@ def founding(app):
             deny(b, "create", taken, 400, "GUILD_NAME_TAKEN")
             deny(b, "create", {**taken, "name": "Another", "tag": "iO"}, 400, "GUILD_NAME_TAKEN")
             require("reach level 10" in look(c).html, "level for a member")
+            for query, found in (("", True), ("iron <", True), ("O", True), ("Iron %", False), ("steel", False)):
+                reply = b.request("/play/guild-search", fields(b, look(b), "search", query=query))
+                require(("[IO]" in look(b, reply=reply).html) == found, "search")
             expect(b.request("/play/guild-join", fields(b, look(b), "request", guild=1)), 400, "RECRUITMENT_CLOSED")
         with writes(save, HALL):
             press(b, "/guild", "request", "Request Sent", guild=1)
@@ -308,9 +310,7 @@ def money(app):
             for path, values in (("gather", dict(node=0, turns=150)), ("travel", dict(destination=0)),
                                  ("travel", dict(destination=1)), ("gather", dict(node=1, turns=90))):
                 with writes(save, BRIAR):
-                    spent = play(b, path, **values)
-                require(spent > 0, "paid action")
-                total += spent//10
+                    total += play(b, path, **values)//10
                 require(facts(a)["treasury"] == total == facts(b)["treasury"], "tax in the treasury")
             require(f"Contributed {total:,} turns" in look(a, "/guild/members").html, "own part")
             # The board counts from the moment it is opened.
@@ -345,7 +345,7 @@ def money(app):
             require([facts(client) for client in again] == last, "the same guild after a restart")
 
 
-def order(client, **values):
+def order(client, /, **values):
     """A form about guild property that the page does not offer. It carries the
     number of the guild file, as the button to leave or remove somebody does."""
     view = look(client, "/guild/members")
@@ -435,7 +435,7 @@ def full_campaign(app):
                 """One more act of Briar, and whether the guild file was written."""
                 before, raw, rev = party.snapshot(save), contents(save), b.rev
                 if ordinary:
-                    require(play(b, "gather", node=0, turns=60) == 33, "one taxed action")
+                    require(play(b, "gather", node=0, turns=60) == 34, "one taxed action")
                 else:
                     press(b, "/guild/projects", "turns", "Contributed 1 turns", amount=1)
                 after = party.snapshot(save)

@@ -164,7 +164,7 @@ impl Party {
                 result => return result,
             }
             files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds)
-                .make_room(self.bosses.raw(), &[actor], time)?;
+                .make_room(self.bosses.raw(), time)?;
         }
         Err("INVALID_STATE")
     }
@@ -251,12 +251,16 @@ impl Party {
         let order = guild_page::submitted(&g, actor, path, body)?;
         let key = crate::circle::member_key(actor);
         if order.act.paid() {
-            if !self.guilds.fits(&[actor]) {
-                files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds)
-                    .make_room(self.bosses.raw(), &[actor], time)?;
-                g.guild.tie = Some(self.guilds.tie(actor, time));
-            }
-            let (next, receipt) = g.change(order.revision, state::Action::Guild(order.act, order.item), time)?;
+            let action = state::Action::Guild(order.act, order.item);
+            let (next, receipt) = match g.change(order.revision, action.clone(), time) {
+                Err(guild_log::FULL) => {
+                    files(save, &self.group, &self.mailbox, &mut self.admitted, &mut self.guilds)
+                        .make_room(self.bosses.raw(), time)?;
+                    g.guild.tie = Some(self.guilds.tie(actor, time));
+                    g.change(order.revision, action, time)?
+                }
+                result => result?,
+            };
             let bytes = next.encode();
             if bytes.len() > localsave::MAX_PAYLOAD_LEN { return Err("CAMPAIGN_LIMIT"); }
             state::Game::decode(&bytes, time).map_err(|_| "INVALID_STATE")?;

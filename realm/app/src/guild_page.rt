@@ -230,7 +230,7 @@ pub fn submitted(g: &Game, actor: u32, path: &str, body: &str) -> Outcome<Order>
             let (contract, kind) = (form.word("contract=")?, form.word("kind=")?);
             // The form names the contract that was on the page.
             let same = hall.own(actor).and_then(|own| own.contracts.get(contract as usize)).is_some_and(|c| c.offer.kind == kind);
-            if !same { return Err("INVALID_CONTRACT"); }
+            if !same { return Err(if revision == g.version { "INVALID_CONTRACT" } else { "STALE_FORM" }); }
             (Act::Reroll { contract }, "/guild/contracts")
         }
         "start" => (Act::Start { project:form.word("project=")? }, "/guild/projects"),
@@ -445,9 +445,12 @@ impl Screen<'_> {
 <label>Description (optional)<textarea name="text" maxlength="200" rows="2" autocomplete="off"></textarea></label>
 <p>Cost: {} turns</p><button>Create Guild</button></form></details>"#, amount(guilds::PRICE as u64));
         }
+        // It changes nothing and carries no revision, so it names the player itself.
+        let form = format!(r#"<form method="post" action="{}"><input type="hidden" name="player" value="{}">"#,
+            SEARCH, self.v.group.name(self.v.actor)?);
         let _ = write!(out, r#"</section><section class="panel content"><h2>Find Guilds</h2>
-<form method="post" action="{}"><label>Search by name or tag<input type="search" name="query" maxlength="64" value="{}" autocomplete="off"></label>
-<input type="hidden" name="page" value="1"><button>Search</button></form>"#, SEARCH, escape_html(query));
+{}<label>Search by name or tag<input type="search" name="query" maxlength="64" value="{}" autocomplete="off"></label>
+<input type="hidden" name="page" value="1"><button>Search</button></form>"#, form, escape_html(query));
         let wanted = query.to_lowercase();
         let mut list: Vec<&Guild> = self.hall.guilds.iter()
             .filter(|g| g.name.to_lowercase().contains(&wanted) || g.tag.to_lowercase().contains(&wanted)).collect();
@@ -461,8 +464,8 @@ impl Screen<'_> {
         else {
             for (other, label) in [(page - 1, "Prev"), (page + 1, "Next")] {
                 if !(1..=pages).contains(&other) { continue; }
-                let _ = write!(out, r#"<form method="post" action="{}"><input type="hidden" name="query" value="{}">
-<input type="hidden" name="page" value="{}"><button>{}</button></form>"#, SEARCH, escape_html(query), other, label);
+                let _ = write!(out, r#"{}<input type="hidden" name="query" value="{}">
+<input type="hidden" name="page" value="{}"><button>{}</button></form>"#, form, escape_html(query), other, label);
             }
         }
         out.push_str("</section>");
@@ -967,7 +970,8 @@ mod tests {
             assert!(matches!(show(&camp, 1, path), Err("NOT_FOUND")));
         }
         let sent = forms(&html, &[("name", "++Dawn+%3Cb%3E+Guard+"), ("tag", "dw%26"), ("text", "One%0D%0Atwo+%22")]);
-        assert_eq!((sent.len(), sent[1].0.as_str(), sent[1].1.as_str()), (2, SEARCH, "query=&page=1"));
+        let search = format!("player={}&query=&page=1", camp.group.name(1).unwrap());
+        assert_eq!((sent.len(), sent[1].0.as_str(), &sent[1].1), (2, SEARCH, &search));
         let g = camp.game(1);
         let order = submitted(&g, 1, &sent[0].0, &sent[0].1).unwrap();
         assert_eq!((order.revision, order.page), (g.version, "/guild"));
@@ -977,7 +981,7 @@ mod tests {
         let list = show(&camp, 2, "/guild").unwrap();
         assert!(list.contains("[DW&amp;] Dawn &lt;b&gt; Guard") && list.contains("One two &quot;") && list.contains("1/10 members"));
         assert_eq!(forms(&list, &[]), [("/play/guild-create".to_string(), format!("rev={}&name=&tag=&text=", camp.game(2).version)),
-            (SEARCH.to_string(), "query=&page=1".to_string()),
+            (SEARCH.to_string(), format!("player={}&query=&page=1", camp.group.name(2).unwrap())),
             ("/play/guild-request".to_string(), format!("rev={}&guild=1", camp.guilds.revision()))]);
         // A guild that takes everybody, or nobody.
         for (mode, label) in [(OPEN, "Join</button>"), (CLOSED, "<p>Closed</p>")] {
@@ -1018,9 +1022,9 @@ mod tests {
         assert!(all.find("Company 42 &amp;").unwrap() < all.find("Company 1 &amp;").unwrap());
         assert_eq!(count(&render(&view, &g, "/guild/find/2", None).unwrap()), 9);
         let part = found("COMPANY", 1).unwrap();
-        assert_eq!((count(&part), forms(&part, &[]).last().unwrap().1.as_str()), (50, "query=COMPANY&page=2"));
+        assert_eq!((count(&part), forms(&part, &[]).last().unwrap().1.as_str()), (50, "player=Player60&query=COMPANY&page=2"));
         let rest = found("COMPANY", 2).unwrap();
-        assert_eq!((count(&rest), forms(&rest, &[]).last().unwrap().1.as_str()), (9, "query=COMPANY&page=1"));
+        assert_eq!((count(&rest), forms(&rest, &[]).last().unwrap().1.as_str()), (9, "player=Player60&query=COMPANY&page=1"));
         // A tag, a sign with its own capital, and no wildcards.
         for (query, n) in [("t42", 1), ("%26+S%C3%96", 50), ("5+%26", 6), ("_", 0), ("%25", 0), ("nobody", 0)] {
             assert_eq!(count(&found(query, 1).unwrap()), n, "{query}");
@@ -1045,7 +1049,8 @@ mod tests {
         }
         bad("/play/guild-nothing", "rev=1", "NOT_FOUND");
         bad("/play/guild-leave", "rev=1&guild=2", "STALE_FORM");
-        bad("/play/guild-reroll", "rev=1&contract=0&kind=1", "INVALID_CONTRACT");
+        bad("/play/guild-reroll", &format!("rev={}&contract=0&kind=1", g.version), "INVALID_CONTRACT");
+        bad("/play/guild-reroll", &format!("rev={}&contract=0&kind=1", g.version - 1), "STALE_FORM");
         for amount in ["0", "", "-5", "1.5", "4294967296", "x"] {
             bad("/play/guild-turns", &format!("rev=1&project=0&amount={}", amount), "INVALID_AMOUNT");
         }

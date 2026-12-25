@@ -72,6 +72,7 @@ impl Guilds {
     }
 
     /// Whether each of these campaigns has room for one more act.
+    #[cfg(test)]
     pub fn fits(&self, actors: &[u32]) -> bool {
         actors.iter().all(|&actor| self.journals[actor as usize - 1].open(self.stored.place))
     }
@@ -181,12 +182,15 @@ pub mod tests {
 
         /// An action of one member, written as the party writes it.
         pub fn act(&mut self, actor: u32, action: Action) -> Outcome<Receipt> {
-            if !self.guilds.fits(&[actor]) {
-                let d = self.guilds.prepare(&self.group, self.guilds.present.hall.clone(), self.now)?;
-                self.write(d);
-            }
             let g = self.game(actor);
-            let (next, receipt) = g.change(g.version, action, self.now)?;
+            let (next, receipt) = match g.change(g.version, action.clone(), self.now) {
+                Err(crate::guild_log::FULL) => {
+                    let d = self.guilds.prepare(&self.group, self.guilds.present.hall.clone(), self.now)?;
+                    self.write(d);
+                    self.game(actor).change(g.version, action, self.now)?
+                }
+                result => result?,
+            };
             let bytes = next.encode();
             assert_eq!(Game::decode(&bytes, self.now).unwrap().encode(), bytes);
             let i = actor as usize - 1;
@@ -283,8 +287,9 @@ pub mod tests {
             let spent = (bank - turns(&camp, actor)) as u32;
             assert_eq!(treasury(&camp) - before, if taxed { guildworks::tax(spent, 10) as u64 } else { 0 });
             // The file changes only when a campaign has no more room.
-            assert_eq!(camp.guilds.raw().unwrap() == raw, room);
-            written += !room as u32;
+            let same = camp.guilds.raw().unwrap() == raw;
+            assert!(same || !room);
+            written += !same as u32;
             let again = camp.reopen().unwrap();
             assert!(again.present.hall == camp.guilds.present.hall && again.present.last == camp.guilds.present.last);
         }

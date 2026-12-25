@@ -31,10 +31,9 @@ pub struct Files<'a> {
 }
 
 impl Files<'_> {
-    /// Write the guild file if one of these campaigns has no room for another
-    /// act. Nobody sees a difference.
-    pub fn make_room(&mut self, encounters: Option<&[u8]>, actors: &[u32], now: u64) -> Outcome<()> {
-        if self.guilds.fits(actors) { return Ok(()); }
+    /// Write the guild file, so that every campaign has room for more acts.
+    /// Nobody sees a difference.
+    pub fn make_room(&mut self, encounters: Option<&[u8]>, now: u64) -> Outcome<()> {
         let around = Around { store:self.store, group:self.group, mail:self.mail.as_deref(), encounters, members:self.members.as_slice() };
         self.guilds.make_room(&around, now)
     }
@@ -332,11 +331,16 @@ impl Ledger {
     pub fn prepare(&self, files: &mut Files, what: Command, at: u64) -> Outcome<(Decision, Settled)> {
         if at < self.state.updated { return Err("CLOCK_RANGE"); }
         let actors = self.state.involved(what);
-        files.make_room(self.raw(), &actors, at)?;
         let before = actors.into_iter()
             .map(|actor| (actor, files.members[actor as usize - 1].clone())).collect();
         let d = Decision { at, what, before };
-        let s = settle(&self.state, files.group, &d, &files.guilds.present)?;
+        let s = match settle(&self.state, files.group, &d, &files.guilds.present) {
+            Err(crate::guild_log::FULL) => {
+                files.make_room(self.raw(), at)?;
+                settle(&self.state, files.group, &d, &files.guilds.present)?
+            }
+            result => result?,
+        };
         Ok((d, s))
     }
 
@@ -882,6 +886,32 @@ mod tests {
             assert!(camp.guilds.present.hall == hall);
             camp.close();
         }
+    }
+
+    #[test]
+    fn a_full_campaign_gets_room_only_for_a_change() {
+        let (group, members, at) = hunters();
+        let file = halls(&group, at);
+        let mut camp = Camp::with("room", &group, &members, Some(&file));
+        let mut ledger = camp.start(at).unwrap();
+        ledger.run(&mut camp.files(), Job::Spawn(WOLF, 2, 7), at).unwrap();
+        for step in 0..32 {
+            let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(1, step % 2 == 0), at).unwrap();
+            ledger.commit(&mut camp.files(), &d, s).unwrap();
+        }
+        // A round that is not due yet is refused before anybody needs room.
+        assert!(!camp.guilds.fits(&[1]) && ledger.prepare(&mut camp.files(), Command::Round, at).is_err());
+        assert_eq!(camp.guilds.raw(), Some(file.as_slice()));
+        let hall = camp.guilds.present.hall.clone();
+        let (d, s) = ledger.prepare(&mut camp.files(), Command::Join(1, true), at).unwrap();
+        assert!(camp.guilds.raw() != Some(file.as_slice()) && camp.guilds.present.hall == hall);
+        interrupt(&ledger.state, &group, &camp.members, camp.guilds.raw(), &d, &s);
+        ledger.commit(&mut camp.files(), &d, s).unwrap();
+        camp.check(&ledger);
+        assert_eq!(standing(&camp)[0].0, 33);
+        camp.start(at).unwrap();
+        assert_eq!(standing(&camp)[0].0, 33);
+        camp.close();
     }
 
     #[test]
