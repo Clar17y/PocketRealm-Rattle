@@ -11,6 +11,7 @@ from time import monotonic, sleep
 
 from arrival_restart import Page, ROOT, sibling
 from compare import canonical, check, instance, request, server
+from event_restart import HOUR, header
 from gear_compare import encode as legacy
 from journey_restart import EXPLORE, OFFER, field
 from lifecycle import NOW, error, fixture, frame, ok, preserved, refused_start
@@ -262,6 +263,9 @@ def layout(fields):
             + "mask level hp stamina mana seed " + "potion "*14 + "enemies")
         for _ in range(newest()):
             add(part, "position mob role prefix")
+        add(part, "events")
+        for _ in range(newest()):
+            add(part, "event target")
         add(part, "manual")
         rounds = 0
         if newest():
@@ -341,6 +345,53 @@ def damaged(binary, assets):
                     check(f"{name} {old} to {new}", name in POSSIBLE, True)
                     counts["possible"] += 1
     return counts
+
+
+def under_events(binary, assets):
+    """World events count from the start of a fight to its end, whatever happens in between."""
+    # Fortified beasts, then a frenzy, both for five more hours.
+    record = header([NOW, 7, 2, 8, 1, 0, NOW - HOUR, 6, 1, 0, NOW - HOUR])
+    seen = {}
+
+    def foes(page):
+        return re.search(r"<fieldset.*?</fieldset>", page.html, re.S)[0]
+
+    with fixture(ROOT) as save:
+        player = Player(binary, assets, save, NAME)
+        with player.serve():
+            create(player, 0)
+        calm = player.file.read_bytes()
+        for events in (b"", record):
+            player.file.write_bytes(events + calm)
+            with player.serve():
+                enter(player)
+                page = player.get("/site-fight")
+                check("named", ("+30% HP" in page.html, "+25% DMG" in page.html), (bool(events),)*2)
+                seen[events] = int(re.search(r"\d+ / (\d+) HP</b><progress", foes(page))[1])
+                if events:
+                    continue
+                # Events that begin now belong to the next fight.
+                before, page = foes(page), player.get("/events")
+                ok(player.post("/play/events-start", player.form(page, "/play/events-start")))
+                check("same enemies", foes(player.get("/site-fight")), before)
+        check("more health", seen[record], int(1.3 * seen[b""]))
+
+        begun = player.file.read_bytes()
+        marks = b" 2 6 0 8 0 1 "
+        check("events of the fight", begun.count(marks), 1)
+        for wrong in ("1 6 0 8 0", "3 6 0 8 0", "4 6 0 8 0", "2 6 1 8 0", "2 6 0 8 1", "2 8 0 8 0", "2 4 0 8 0", "2 12 18 8 0", "2 58 0 8 0",
+                      "2 6 0 68 0", "02 6 0 8 0", "2 6 0 8 -1", "2 6 0 8"):
+            player.file.write_bytes(begun.replace(marks, f" {wrong} 1 ".encode()))
+            refused_start(binary, assets, player.file, NOW, "INVALID_SAVE")
+        player.file.write_bytes(begun)
+
+        late = NOW + 7 * HOUR
+        with player.serve(late):
+            check("over", "Fortified Beasts" in player.get("/events").html, False)
+            check("not in the fight", f"/ {seen[record]} HP" in foes(player.get("/site-fight")), True)
+        report = fight(player, epoch=late)
+        for event in ("Fortified Beasts (+30%)", "Frenzy (+25%)"):
+            check(event, f"World event at the time: {event}" in report, True)
 
 
 def templates(binary, assets):
@@ -479,6 +530,7 @@ def run(binary, assets):
     results = by_hand(binary, assets)
     abroad(binary, assets)
     several_rooms(binary, assets)
+    under_events(binary, assets)
     templates(binary, assets)
     leaving(binary, assets)
     # How often the round was already saved depends on the machine.
@@ -486,7 +538,7 @@ def run(binary, assets):
     older(binary, assets)
     numbers = damaged(binary, assets)
     return dict(ends=results, damaged=numbers, **COUNTS, passed=[
-        "round_restarts", "lost_responses", "stale_forms", "locks", "wider_map", "several_rooms", "templates",
+        "round_restarts", "lost_responses", "stale_forms", "locks", "wider_map", "several_rooms", "world_events", "templates",
         "automatic", "expiry", "abandon", "older_save", "damage"])
 
 

@@ -56,7 +56,7 @@ fn enter(g: &mut Game, forest: bool, id: u32, now: u64, by_hand: bool) -> Outcom
     if by_hand { slots.clear(); }
     Ok(Entry { at:now, id, zone, family, room:plan.room, total, stats:g.stats, worn:rack::worn(g),
         form:discipline::form(g), mask:gear::mask(g), level:g.hero.melee, hp:v.hp, stamina:v.stamina, mana:v.mana,
-        seed:g.field.seed, stock, foes, by_hand, slots, rounds:Vec::new() })
+        seed:g.field.seed, stock, foes, marks:g.events.here(zone)?, by_hand, slots, rounds:Vec::new() })
 }
 
 pub fn start(g: &mut Game, forest: bool, id: u32, now: u64) -> Outcome<()> {
@@ -193,6 +193,7 @@ fn settle(g: &mut Game, room: Entry, f: &Fight, now: u64) -> Outcome<()> {
 mod tests {
     use super::*;
     use crate::boss_log::tests::{act, hunter};
+    use crate::event_log::tests::under;
     use crate::page::render;
     use crate::playbook::Edit;
     use crate::site_log::remove;
@@ -258,6 +259,42 @@ mod tests {
             assert!(matches!(g.change(g.version, Action::SiteRound(0), at), Err("NO_COMBAT_SESSION")));
         }
         assert!(seen[1] > 0 && seen[2] > 0, "{seen:?}");
+    }
+
+    #[test]
+    fn a_fight_keeps_the_world_events_of_its_start() {
+        let (begun, events) = ([(8, 0), (6, 0)], [(6, 0), (8, 0)]);
+        let start = |g: &Game| act(g, Action::SiteStart(true, 3), NOW);
+        let caps = |g: &Game, at| -> Vec<u32> { current(g, at).unwrap().room.fight().unwrap().foes.iter().map(|f| f.cap).collect() };
+        let page = |g: &Game, path, at| render(g, path, at, None).unwrap();
+        let (calm, wild) = (start(&edge(5)), start(&under(&edge(5), &begun, NOW)));
+        assert!(caps(&wild, NOW).iter().zip(caps(&calm, NOW)).all(|(a, b)| *a > b));
+        assert!(page(&wild, "/site-fight", NOW).contains("+30% HP") && !page(&calm, "/site-fight", NOW).contains("World events for"));
+        // They are over for the land, which has met others, but not for this fight.
+        let late = NOW + 7 * 3_600_000;
+        let g = act(&wild, Action::SiteRound(0), late);
+        assert!(!g.events.here(1).unwrap().all().iter().any(|m| events.contains(m)) && g.sites.as_ref().unwrap().eventful());
+        assert_eq!(caps(&g, late), caps(&wild, NOW));
+        assert!(page(&g, "/site-fight", late).contains("+30% HP"));
+        let (_, done, at) = finish(g, late);
+        assert_eq!(last(&done).room.marks.all(), events);
+        assert!(page(&done, "/room-log", at).contains("World event at the time: Fortified Beasts (+30%)"));
+        // Events that begin during a fight wait for the next one.
+        let mut woken = calm.clone();
+        woken.events = under(&calm, &begun, NOW).events;
+        assert_eq!(caps(&woken, NOW), caps(&calm, NOW));
+        assert!(!last(&finish(woken, NOW).1).room.marks.any());
+
+        let text = String::from_utf8(wild.encode()).unwrap();
+        let part = " 2 6 0 8 0 1 ";
+        assert_eq!((text.split(" PR29 ").count(), text.matches(part).count()), (2, 1));
+        let read = |new: &str| Game::decode(text.replacen(part, new, 1).as_bytes(), NOW).err();
+        // Stronger beasts and weaker ones are both possible.
+        assert_eq!([read(part), read(" 2 6 0 9 0 1 "), read(" 0 1 ")], [None; 3]);
+        // The same one twice, one for beasts that live elsewhere, a wrong order.
+        for wrong in [" 2 8 0 8 0 1 ", " 2 6 0 8 1 1 ", " 2 6 0 12 18 1 ", " 2 58 0 8 0 1 ", " 2 6 0 68 0 1 ", " 4 6 0 8 0 1 "] {
+            assert_eq!(read(wrong), Some("INVALID_SAVE"), "{wrong}");
+        }
     }
 
     #[test]
@@ -598,7 +635,9 @@ mod tests {
         assert_eq!(words[..4], ["PR35", "0", "0", "1"]);
         let foes = 6 + 5 + 6 + 12 + 9 + 14;
         let count: usize = words[foes].parse().unwrap();
-        let tail = foes + 1 + 4 * count;
+        // No world events follow the enemies. This character never met any.
+        let tail = foes + 2 + 4 * count;
+        assert_eq!(words[tail - 1], "0");
         assert_eq!(words[tail..tail + 3], ["1", "1", "1"]);
         let try_with = |i: usize, value: &str| {
             let mut copy: Vec<String> = words.iter().map(|w| w.to_string()).collect();
@@ -608,7 +647,7 @@ mod tests {
         assert_eq!(try_with(0, "PR35"), None);
         for (i, value) in [(1, "1"), (3, "0"), (3, "2"), (3, "4"), (4, "946684799999"), (4, "1699999999999"), (6, "4"), (7, "2"),
             (8, "1"), (9, "2"), (10, "2"), (17, "4000000000"), (foes, "0"), (foes, "6"), (foes + 1, "19"), (foes + 2, "7"), (foes + 3, "1"),
-            (tail, "0"), (tail, "2"), (tail + 1, "2"), (tail + 1, "0"), (tail + 2, "0"), (tail + 3, "50")] {
+            (tail - 1, "1"), (tail - 1, "1 8 0"), (tail, "0"), (tail, "2"), (tail + 1, "2"), (tail + 1, "0"), (tail + 2, "0"), (tail + 3, "50")] {
             assert_eq!(try_with(i, value), Some("INVALID_SAVE"), "{i} {value}");
         }
         assert_eq!(try_with(4, "1700000000001"), Some("CLOCK_RANGE"));

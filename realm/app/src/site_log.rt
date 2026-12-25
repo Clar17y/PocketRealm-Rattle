@@ -2,6 +2,7 @@
 //! the character as older versions wrote it, with the older state of every
 //! site. This record replaces that state and keeps one fight in progress and
 //! the last finished room, both as inputs that are played again on load.
+use crate::event_log::Marks;
 use crate::playbook::{self, field as word};
 use crate::state::{BAD_SAVE, Game, Outcome, number};
 use crate::{attire, rack, world_store};
@@ -62,6 +63,8 @@ pub struct Entry {
     pub stock: [u32; 14],
     /// Position in the site and occupant, in combat order.
     pub foes: Vec<(u32, dens::Slot)>,
+    /// The world events at the start, which last for the whole fight.
+    pub marks: Marks,
     pub by_hand: bool,
     /// The template of an automatic room, or every step used by hand.
     pub slots: Vec<Slot>,
@@ -158,7 +161,7 @@ impl Entry {
     pub fn fight(&self) -> Outcome<Fight> {
         let hero = siteplay::hero(&self.stats, self.hp, self.level, self.mask, &self.worn, self.form)?;
         let party: Vec<dens::Slot> = self.foes.iter().map(|f| f.1).collect();
-        let mut f = siteplay::open(hero, &party, self.stamina, self.mana, &self.stock, self.seed, self.by_hand)?;
+        let mut f = siteplay::open(hero, self.marks.all(), &party, self.stamina, self.mana, &self.stock, self.seed, self.by_hand)?;
         if !self.by_hand { siteplay::resolve(&mut f, &self.slots)?; }
         for &(step, target) in &self.rounds {
             siteplay::round(&mut f, self.slots.get(step as usize).ok_or("INVALID_SLOT")?, target)?;
@@ -186,6 +189,7 @@ impl Entry {
         for n in &self.stock { let _ = write!(text, " {}", n); }
         let _ = write!(text, " {}", self.foes.len());
         for (at, v) in &self.foes { let _ = write!(text, " {} {} {} {}", at, v.mob, v.role, v.prefix); }
+        self.marks.encode(text);
         if self.by_hand {
             let _ = write!(text, " 1 {}", self.rounds.len());
             if self.rounds.is_empty() { return; }
@@ -220,6 +224,7 @@ impl Entry {
                 || foes.last().is_some_and(|last| (last.1.role, last.0) >= (foe.role, position)) { return Err(BAD_SAVE); }
             foes.push((position, foe));
         }
+        let marks = Marks::decode(x)?;
         let by_hand = flag(x)?;
         let count = if by_hand { word(x)? } else { 0 };
         if count > siteplay::MANUAL_ROUNDS { return Err(BAD_SAVE); }
@@ -232,7 +237,7 @@ impl Entry {
             rounds.push(row);
         }
         Ok(Entry { at, id, zone, family, room, total, stats, worn, form, mask, level, hp, stamina, mana, seed,
-            stock, foes, by_hand, slots, rounds })
+            stock, foes, marks, by_hand, slots, rounds })
     }
 
     // The character only grows, so nothing it brought can exceed what it has.
@@ -241,6 +246,7 @@ impl Entry {
         let now = rack::levels(g);
         let numbered = if self.forest() { g.journey.as_ref().map(|j| j.next_id) } else { g.world.as_ref().map(|w| w.next_id) };
         if numbered.is_none_or(|next| self.id >= next)
+            || (self.marks.any() && (!g.events.kept || !worldevents::coherent(self.marks.all(), self.zone)))
             || self.level == 0 || self.level > now.melee || self.form.ranged > now.ranged || self.form.magic > now.magic
             || values(&self.stats).iter().zip(values(&g.stats)).any(|(&then, now)| then > now)
             || !attributes::extended(&self.stats, named, g.paid.through(self.at)) { return Err(BAD_SAVE); }
@@ -285,6 +291,11 @@ impl Log {
     pub fn changes(&self) -> u64 {
         let open = self.open.as_ref().map_or(0, |o| 1 + o.room.rounds.len());
         (open + self.last.as_ref().map_or(0, |r| 1 + r.room.rounds.len())) as u64
+    }
+
+    /// Whether world events touched a room that is kept here.
+    pub fn eventful(&self) -> bool {
+        self.open.iter().map(|o| &o.room).chain(self.last.iter().map(|r| &r.room)).any(|room| room.marks.any())
     }
 
     pub fn latest(&self) -> u64 {

@@ -1,10 +1,10 @@
 //! The fight in a site room, round by round, and the report when it is over.
 //! Both play the saved decisions again and never read today's equipment.
-use crate::page::{abandon, amount, escape_html, hunt_rewards, potion_label, potion_list, variant, world_chest};
+use crate::page::{abandon, amount, escape_html, hunt_rewards, overflow_hint, potion_label, potion_list, variant, world_chest};
 use crate::site_log::{self, Entry, Report};
 use crate::state::{Game, Outcome};
 use crate::templates_page::{self, action_label};
-use crate::{settings, site_fight, world};
+use crate::{event_page, settings, site_fight, world};
 use camp::View;
 use core::num::casts::FloatCast;
 use core::num::MaybeNan;
@@ -103,6 +103,10 @@ pub fn fight(out: &mut String, g: &Game, now: u64) -> Outcome<()> {
         f.hp, whole(f.stamina), f.hero.stamina, whole(f.mana), f.hero.mana);
     pills(out, f.log.last(), 0);
     out.push_str("</p>");
+    let events = event_page::badges(&room.marks, worldevents::ENEMY, room.family);
+    if !events.is_empty() {
+        let _ = write!(out, r#"<p class="hint">World events for this whole fight{}</p>"#, events);
+    }
     warning(out, room, &f);
     template(out, g, f.rounds + 1);
     if f.stock != [0; 14] {
@@ -207,6 +211,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
     let _ = write!(out, r#"<section class="panel content"><small>{} · Room log</small><h1>{}</h1><h2>Site #{} · Room {} of {}</h2>
 <p>{} · {} round{} · Spent {} turns</p>"#, atlas::name(room.zone), result, room.id, room.room, room.total,
         if room.by_hand { "Fought by hand" } else { "Automatic battle" }, f.rounds, plural(f.rounds), if end.short { 0 } else { price });
+    event_page::active(out, &room.marks, true);
     if end.short {
         let _ = write!(out, r#"<p class="notice">The fight was over, but you no longer had the {} turns for this room. It is lost without a cost or a reward, and the enemies you beat in it are back.</p>"#, price);
     } else if f.outcome != 2 {
@@ -215,10 +220,7 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         if let Some(c) = &chest {
             out.push_str("<h3>Site chest · Loot rolled</h3>");
             world_chest(out, c);
-            // Every overflow is kept under the time of its action.
-            if g.bag.pending.iter().any(|s| s.at == end.at) {
-                out.push_str(r#"<p>Rolled items that didn’t fit went to <a href="/storage">pending loot</a> for 10 minutes.</p>"#);
-            }
+            overflow_hint(out, g, end.at);
         } else if end.fresh != 0 { out.push_str("<br>The chest opens when you clear the site."); }
         out.push_str("</div>");
         if f.outcome == 1 && f.hp == 0 {

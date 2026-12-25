@@ -26,6 +26,18 @@ impl Marks {
 
     pub fn all(&self) -> &[Mark] { &self.list[..self.count] }
 
+    pub fn encode(&self, text: &mut String) {
+        let _ = write!(text, " {}", self.count);
+        for m in self.all() { let _ = write!(text, " {} {}", m.0, m.1); }
+    }
+
+    pub fn decode(fields: &mut Split<'_, char>) -> Outcome<Self> {
+        let mut out = CALM;
+        out.count = field(fields)? as usize;
+        for mark in out.list.get_mut(..out.count).ok_or(BAD_SAVE)? { *mark = (field(fields)?, field(fields)?); }
+        Ok(out)
+    }
+
     pub fn any(&self) -> bool { self.count != 0 }
 
     /// What these events make of a creature, before its prefix and role.
@@ -130,6 +142,7 @@ fn found(g: &Game) -> [(u32, bool); 2] {
 /// Remember for good that events touched this character.
 pub fn keep(g: &mut Game) {
     g.events.kept |= g.events.own().is_some() || reports(g).iter().flatten().any(|(_, m)| m.any())
+        || g.sites.as_ref().is_some_and(|s| s.eventful())
         || found(g).iter().any(|f| f.0 != NOTED);
 }
 
@@ -162,11 +175,7 @@ pub fn encode(g: &Game, text: &mut String) {
         }
         None => text.push_str(" 0"),
     }
-    for row in reports(g) {
-        let marks = row.map_or(CALM, |(_, m)| m);
-        let _ = write!(text, " {}", marks.count);
-        for m in marks.all() { let _ = write!(text, " {} {}", m.0, m.1); }
-    }
+    for row in reports(g) { row.map_or(CALM, |(_, m)| m).encode(text); }
     for (what, _) in found(g) { let _ = write!(text, " {}", what); }
     text.push(' ');
 }
@@ -180,10 +189,7 @@ pub fn decode(fields: &mut Split<'_, char>, now: u64) -> Outcome<(Diary, [Marks;
         _ => return Err(BAD_SAVE),
     };
     let mut marks = [CALM; 7];
-    for m in &mut marks {
-        m.count = field(fields)? as usize;
-        for mark in m.list.get_mut(..m.count).ok_or(BAD_SAVE)? { *mark = (field(fields)?, field(fields)?); }
-    }
+    for m in &mut marks { *m = Marks::decode(fields)?; }
     Ok((Diary { kept:true, world, party:None }, marks, [field(fields)?, field(fields)?]))
 }
 
