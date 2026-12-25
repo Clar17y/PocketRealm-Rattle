@@ -62,7 +62,7 @@ The order inside a round is fixed: taunts, stances, attacks member by member, th
 
 A round ends the room when no enemy stands, even if no member stands either. Otherwise it is a wipe when no member stands.
 
-An instant room resolves up to 100 rounds at once before its first round. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe.
+An instant room resolves up to 100 rounds at once before its first round. Templates and potions are locked at the start. Taunts and fractions of stamina and mana carry between these rounds, while a timed round stores whole numbers and forgets the taunt. A room that is not cleared after 100 rounds counts as a wipe. The log of the attempt keeps only the rounds of its latest instant room and what follows, because the original replaces the earlier ones.
 
 ## Between rooms, wipes and the end
 
