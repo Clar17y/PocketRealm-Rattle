@@ -3482,6 +3482,7 @@ pub fn error(code: &str, path: &str) -> String {
         "REVISION_LIMIT" => "This save has reached its limit for changes.",
         "INVALID_STATE" | "INVALID_SAVE" => "The saved game could not be read safely.",
         "NOT_FOUND" => "This page or action could not be found.",
+        "NOT_A_PAGE" => "This address belongs to a button, so there is nothing to open. Your last action still counts, and nothing was done a second time.",
         "SAVE_FAILURE" | "SAVE_CONFLICT" => "The result could not be confirmed. Reopen the saved game before trying again.",
         "CLOCK_RANGE" => "The current time is outside this save’s supported interval.",
         _ => "The action is unavailable. Check your current state and try again.",
@@ -3548,6 +3549,8 @@ mod tests {
             assert!(html.contains(back) && html.contains(r#"href="/">Current location<"#), "{}", path);
             assert!(html.contains("STALE_FORM") && html.contains("first press may already have counted"));
         }
+        let html = super::error("NOT_A_PAGE", "/play/world-room");
+        assert!(html.contains("belongs to a button") && html.contains(r#"href="/sites">Back to Sites<"#));
         for path in ["/", "/play/gather", "/nowhere"] {
             assert_eq!(super::error("NOT_FOUND", path).matches(r#"href="/">Back to location<"#).count(), 1);
         }

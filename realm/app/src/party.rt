@@ -433,7 +433,9 @@ impl Party {
             Some(body)
         } else { None };
 
-        let result = if Desk::owns(path) {
+        let result = if !req.post && path.starts_with("/play/") {
+            Err("NOT_A_PAGE")
+        } else if Desk::owns(path) {
             match self.desk.account(save, &self.group, caller, path, fields, now) {
                 Ok(None) => {
                     let html = account_page::door(Door::SignIn, "Password updated. Please log in again.", false, owner);

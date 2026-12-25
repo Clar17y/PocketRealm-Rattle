@@ -213,7 +213,7 @@ def refusals(save, a, b):
         expect(a.request(BET, dict(good, player=B)), 400, "WRONG_CHARACTER")
         expect(a.request(BET, dict(good, csrf=b.csrf)), 403)
         expect(party.frame(a.port, a.base+BET, good, cookie=b.cookie), 403)
-        expect(a.request(BET), 404)
+        expect(a.request(BET), 404, "NOT_A_PAGE")
 
 
 def opening(app):

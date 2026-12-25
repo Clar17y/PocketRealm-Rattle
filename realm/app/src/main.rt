@@ -234,7 +234,7 @@ impl Server {
 
     fn status(code: &str) -> u16 {
         match code {
-            "NOT_FOUND" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
+            "NOT_FOUND" | "NOT_A_PAGE" | "NODE_NOT_FOUND" | "SHOP_ITEM_NOT_FOUND" => 404,
             "SIGN_IN_REQUIRED" => 403,
             "SELF_MAIL" | "NOT_FRIENDS" | "INSUFFICIENT_GOLD" | "INVALID_LETTER" => 400,
             "SELF_REQUEST" | "SELF_BLOCK" | "BLOCKED" | "ALREADY_FRIENDS" | "ALREADY_PENDING" |
@@ -309,7 +309,9 @@ impl Server {
         };
         let time = state::now(self.clock)?;
         let api_read = !req.post && path.starts_with("/api/");
-        let result = if name.is_none() && path == "/characters" && !req.post {
+        let result = if !req.post && path.starts_with("/play/") {
+            Err("NOT_A_PAGE")
+        } else if name.is_none() && path == "/characters" && !req.post {
             self.save.characters().map(|names| page::characters(&names)).map_err(|_| "CHARACTER_UNAVAILABLE")
         } else if name.is_none() && path == "/play/create" && req.post {
             characters::create(&self.save, &req.body, time)

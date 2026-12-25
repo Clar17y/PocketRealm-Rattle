@@ -260,7 +260,8 @@ def sessions(app):
                                          ("/play/password", dict(current="x"), 400)):
                 expect(last.request(path, dict(csrf=last.csrf, **fields)), status)
             expect(last.request("/play/end-sessions", dict(csrf=a.csrf, others=1)), 403)
-            expect(last.request("/play/password"), 404)
+            page = expect(last.request("/play/password"), 404, "NOT_A_PAGE").decode()
+            require(f'href="{last.base}/settings/account">Back to Account<' in page, "the way back")
             last.page(last.request("/"))
             a.page(a.request("/"))
 
