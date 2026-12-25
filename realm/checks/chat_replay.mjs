@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseArgs} from 'node:util';
 import {revision} from '../../inventory/pinned.mjs';
-import {fixture, source_sha256, SYSTEM} from './chat-reference.mjs';
+import {dropped, fixture, source_sha256, SYSTEM} from './chat-reference.mjs';
 
 const first = 946684800000, DAYS = 172800000;
 const [W,Z,G,C] = [0,1,2,3];
@@ -13,6 +13,11 @@ const encode = lines => Buffer.from(lines.join('\n') + '\n');
 const hex = text => Buffer.from(text,'utf8').toString('hex');
 const optional = text => text == null ? '-' : hex(text);
 const RARITIES = ['common','uncommon','rare','epic','legendary'];
+const EVENTS = ['rare_loot','craft_crit','zone_discovery','achievement','boss_defeat'];
+// The local game numbers its crafts and zones. The zones' names are only examples.
+const SKILLS = ['refining','alchemy','tanning','weaving','weaponsmithing','armorsmithing','leatherworking','tailoring','jewelcrafting'];
+const PLACES = ['Millbrook','Forest Edge','Deep Mines','Whispering Plains','Ashen Peaks','Old Harbour','Grey Marsh','Thornwall',
+  'Salt Flats','High Moor','Sunken Ruins'];
 
 // Synthetic texts only. Every one is well formed, so that it can be a
 // request. What the services return may hold half a surrogate pair, which
@@ -36,7 +41,9 @@ export async function corpus(game) {
   assert.deepEqual(limits,{MAX_MESSAGE_LENGTH:200,HISTORY_LIMIT:50,WORLD_RATE_LIMIT_MS:2000,ZONE_RATE_LIMIT_MS:1000});
   assert.deepEqual([waits.COOLDOWN_PER_PLAYER_EVENT_MS,waits.NPC_REACTION_LOOKBACK_HOURS,waits.VISIBLE_GLOBAL_ACTIVITY_COUNT,
     waits.MIN_LOOT_RARITY,waits.MIN_CRAFT_RARITY],[60000,48,3,'rare','rare']);
+  assert.deepEqual([waits.NPC_REACTION_PAGE_SIZE,waits.NPC_REACTION_MAX_PAGES],[25,8]);
   assert.deepEqual(f.constants.ITEM_RARITY_CONSTANTS.ORDER,RARITIES);
+  assert.deepEqual(await dropped(game),{resource:280,consumable:38});
   const tidy = raw => f.sanitize.sanitizeUserText(raw.trim());
   const inputs = [], outputs = [], verbs = {}, results = {}, sessions = [];
   function record(command,response) {
@@ -54,15 +61,14 @@ export async function corpus(game) {
   }
 
   // Sentences straight from the original's formatter, then cut as its service cuts.
-  const events = ['rare_loot','craft_crit','zone_discovery','achievement','boss_defeat'];
   for (let event = 0; event < 5; event++) {
-    for (const actor of [null,'Pilot1','Émile']) {
-      for (const subject of [null,'Iron Sword','amulet','Opal Ring','Under Vault','x'.repeat(96),'📬'.repeat(90)]) {
-        for (const rarity of event < 2 ? [null,...RARITIES] : [null]) {
+    for (const actor of ['Pilot1','Émile','unknown']) {
+      for (const subject of ['Iron Sword','amulet','Opal Ring','Under Vault','x'.repeat(96),'📬'.repeat(90)]) {
+        for (const rarity of event < 2 ? [3,4,5] : [0]) {
           for (const place of event === 4 ? [null,'Forest Edge'] : [null]) {
-            const text = f.words.formatChatActivityMessage(events[event],{actorUsername:actor,subjectName:subject,
-              subjectRarity:rarity,metadata:place ? {zoneName:place} : {}}).slice(0,limits.MAX_MESSAGE_LENGTH);
-            record(['SENTENCE',event,optional(actor),optional(subject),optional(rarity),optional(place)],['OK',hex(text)]);
+            const text = f.words.formatChatActivityMessage(EVENTS[event],{actorUsername:actor,subjectName:subject,
+              subjectRarity:RARITIES[rarity - 1] ?? null,metadata:place ? {zoneName:place} : {}}).slice(0,limits.MAX_MESSAGE_LENGTH);
+            record(['SENTENCE',event,hex(actor),hex(subject),rarity,optional(place)],['OK',hex(text)]);
           }
         }
       }
@@ -79,8 +85,34 @@ export async function corpus(game) {
     record(['ROUND',round,damage,hex('Bog Hydra'),percent],
       ['OK',hex(f.boss.round(round,damage,{mobTemplate:{name:'Bog Hydra'}},percent))]);
   }
+  for (const [title,description,zone] of [['Frenzy','All monsters in this zone deal increased damage.','Deep Mines'],
+    ['Eclipse','An eclipse darkens the sky — Bats swarm in unprecedented numbers.',null]]) {
+    const event = {title,description,zoneName:zone}, place = {name:zone};
+    const [far,near] = f.event.ended.map(say => hex(say(f.event.where(event),event)));
+    record(['ENDED',hex(title),optional(zone)],['OK',far,near]);
+    if (zone) {
+      const texts = f.event.started.map(say => say(place,event));
+      record(['STARTED',hex(title),hex(description),hex(zone)],['OK',...texts.map(hex)]);
+      // Found by a traveller, it is told in the same words.
+      assert.equal(f.event.found(place,event),texts[0]);
+    } else record(['EVERYWHERE',hex(title),hex(description)],['OK',hex(f.event.everywhere(event))]);
+  }
+  for (const n of [1,63]) record(['CROWNED',n],['OK',hex(f.crowned(n))]);
 
-  let w, players, now, sent, zone, guild, session;
+  // Whom any activity at all concerns, and on which page they stand.
+  const people = Object.keys(f.people.NPC_DIALOGUE);
+  const listens = new Set(people.filter(key => f.words.CHAT_ACTIVITY_EVENT_TYPES.some(eventType =>
+    SKILLS.some(skillType => f.words.getNpcActivityRelevance(key,{eventType,metadata:{skillType}}).relevant))));
+  assert.deepEqual([people.length,listens.size],[35,23]);
+  for (const key of people) record(['PERSON',key],['OK',listens.has(key) ? hex(f.people.getNpcName(key)) : '-']);
+  for (const [zone,town] of [['Millbrook',1],['Thornwall',1],['Deep Mines',0]]) {
+    for (const [page,skill] of [...SKILLS.map(skill => ['craft',skill]),['forge'],['pack'],['map'],['quests']]) {
+      const key = f.stands[page](skill,zone,town);
+      record(['KEEPER',skill ? SKILLS.indexOf(skill) : page,town,Number(zone === 'Thornwall')],['OK',listens.has(key) ? key : '-']);
+    }
+  }
+
+  let w, players, now, sent, zone, guild, session, names;
   async function start(name,size) {
     w?.close();
     players = size;
@@ -93,6 +125,16 @@ export async function corpus(game) {
     session = {name,players,rows:inputs.length};
     sessions.push(session);
     record(['START',players,first],['OK']);
+    names = new Map();
+    PLACES.forEach(number);
+  }
+  // The facts of an activity number what they name, the zones from 1 to 11.
+  function number(name) {
+    if (!names.has(name)) {
+      names.set(name,names.size + 1);
+      record(['NAME',names.get(name),hex(name)],['OK']);
+    }
+    return names.get(name);
   }
   function pass(ms) { now += ms; w.at(now); }
   function move(n,to) { zone[n] = to; w.move(n,to); }
@@ -100,11 +142,13 @@ export async function corpus(game) {
   // What the local file must still hold, from the contract's rule alone.
   function kept() {
     const newer = new Map();
-    let total = 0;
+    let total = 0, deeds = 0;
     for (const r of w.rows.toReversed()) {
-      const key = r.channelId + ' ' + r.messageType, rank = newer.get(key) ?? 0;
+      const key = r.channelId + ' ' + r.messageType, rank = newer.get(key) ?? 0, deed = r.messageType === 'activity';
       newer.set(key,rank + 1);
-      if (rank < 50 && !(r.messageType === 'activity' && r.createdAt.getTime() + DAYS < now)) total++;
+      if (deed && r.createdAt.getTime() + DAYS < now) continue;
+      if (rank < 50 || deed && deeds < 200) total++;
+      deeds += deed;
     }
     return total;
   }
@@ -161,33 +205,29 @@ export async function corpus(game) {
   }
   // One original call tells at most one activity to each of its channels.
   // `notable` is false when the caller has nothing to tell at all.
-  async function told(call,params,actor,event,places,texts,notable = true) {
+  async function told(call,params,[event,actor,subject,rarity,skill],places,notable = true) {
     const rows = await w.tell(call,params);
     count(rows.length ? 'told' : notable ? 'waiting' : 'plain');
-    if (!rows.length) {
-      if (notable) record(['ACTIVITY',actor,event,...places[0],now,hex('waiting')],['OK',0,w.rows.length]);
-      return rows;
-    }
-    assert.ok(notable);
-    assert.equal(rows.length,places.length);
+    assert.ok(!rows.length || notable && rows.length === places.length);
+    if (!notable) return rows;
+    const facts = [event,actor,number(subject),rarity,skill], before = w.rows.length - rows.length;
+    const tell = ([kind,scope,place],...reply) => record(['ACTIVITY',...facts,place,kind,scope,now],['OK',...reply]);
+    if (!rows.length) tell(places[0],0,before);
+    else changed();
     rows.forEach((row,i) => {
       assert.deepEqual([row.channelType,row.channelId,row.messageType],[w.type(places[i][0]),w.id(...places[i]),'activity']);
-      record(['SENTENCE',event,...texts[i].map(optional)],['OK',hex(row.message)]);
+      tell(places[i],1,before + i + 1);
     });
-    changed();
-    const base = w.rows.length - rows.length;
-    rows.forEach((row,i) => record(['ACTIVITY',actor,event,...places[i],now,hex(row.message)],['OK',1,base + i + 1]));
     return rows;
   }
   // Rarity as the local rule counts it: zero for no name or an unknown word.
   const rank = item => item.itemName ? RARITIES.indexOf(item.rarity) + 1 : 0;
   async function loot(n,items,fresh) {
-    const name = 'Pilot' + n;
-    // Only an input of the sentence. The original's message decides whether it is right.
-    let guess = null;
-    for (const drop of items) if (rank(drop) >= 3 && rank(drop) > (guess ? rank(guess) : 0)) guess = drop;
+    // Which drop goes into the facts. The sentence in the history decides whether it is right.
+    let best = null;
+    for (const drop of items) if (rank(drop) >= 3 && rank(drop) > (best ? rank(best) : 0)) best = drop;
     const rows = await told('broadcastRareLootActivity',{zoneId:String(zone[n]),actorPlayerId:'player-' + n,
-      actorUsername:name,loot:items},n,0,[[Z,zone[n]]],[[name,guess?.itemName,guess?.rarity,null]],!!guess);
+      actorUsername:'Pilot' + n,loot:items},[0,n,best?.itemName,best ? rank(best) : 0,0],[[Z,zone[n],0]],!!best);
     // Which drop the original named. A wait or no notable drop names none.
     if (fresh) {
       const named = rows.length ? items.findIndex(i => i.itemTemplateId === w.activities.at(-1).metadata.itemTemplateId) + 1 : 0;
@@ -195,15 +235,38 @@ export async function corpus(game) {
     }
     return rows;
   }
-  const craft = (n,item,rarity) => told('broadcastCraftActivity',{zoneId:String(zone[n]),actorPlayerId:'player-' + n,
-    actorUsername:'Pilot' + n,itemName:item,rarity,skillType:'weaponsmithing'},n,1,[[Z,zone[n]]],[['Pilot' + n,item,rarity,null]],
-    RARITIES.indexOf(rarity) >= 2);
+  const craft = (n,item,rarity,skill = 'weaponsmithing') => told('broadcastCraftActivity',{zoneId:String(zone[n]),
+    actorPlayerId:'player-' + n,actorUsername:'Pilot' + n,itemName:item,rarity,skillType:skill},
+    [1,n,item,RARITIES.indexOf(rarity) + 1,SKILLS.indexOf(skill)],[[Z,zone[n],0]],RARITIES.indexOf(rarity) >= 2);
   const discover = (n,place) => told('broadcastZoneDiscoveryActivity',{zoneId:String(zone[n]),actorPlayerId:'player-' + n,
-    actorUsername:'Pilot' + n,discoveredZoneName:place},n,2,[[Z,zone[n]]],[['Pilot' + n,place,null,null]]);
+    actorUsername:'Pilot' + n,discoveredZoneName:place},[2,n,place,0,0],[[Z,zone[n],0]]);
   const achieve = (n,title) => told('broadcastAchievementActivity',{zoneId:String(zone[n]),actorPlayerId:'player-' + n,
-    actorUsername:'Pilot' + n,achievementTitle:title},n,3,[[Z,zone[n]]],[['Pilot' + n,title,null,null]]);
-  const defeat = (at,place,boss,killer) => told('broadcastBossDefeatActivity',{zoneId:at ? String(at) : null,zoneName:place,
-    bossName:boss,killerName:killer},0,4,at ? [[W,0],[Z,at]] : [[W,0]],[[killer,boss,null,place],[killer,boss,null,null]]);
+    actorUsername:'Pilot' + n,achievementTitle:title},[3,n,title,0,0],[[Z,zone[n],0]]);
+  // Nobody knows a killer who is no player any more.
+  const defeat = (at,boss,killer) => told('broadcastBossDefeatActivity',{zoneId:String(at),zoneName:PLACES[at - 1],
+    bossName:boss,killerName:killer ? 'Pilot' + killer : 'unknown'},[4,killer,boss,0,0],[[W,0,at],[Z,at,0]]);
+  async function react(n,key) {
+    const remark = await w.react(n,key);
+    count(remark ? 'remark' : 'silence');
+    record(['REACT',key,n,now],remark ? ['OK',remark[0],hex(remark[1])] : ['OK',0]);
+    return remark;
+  }
+  async function pin(kind,scope,text) {
+    const seen = await w.pin(1,kind,scope,text);
+    record(text === null ? ['UNPIN',kind,scope] : ['PIN',kind,scope,hex(text),hex('Pilot1')],['OK']);
+    assert.deepEqual(seen,[text,'Pilot1']);
+    record(['PINNED',kind,scope],text === null ? ['OK'] : ['OK',...seen.map(hex)]);
+  }
+  // What somebody who arrives finds pinned in the channels open to them. The
+  // original never shows them the casino's pin.
+  async function arrive(n) {
+    const pins = new Map((await w.pins(n)).map(([id,...pin]) => [id,pin]));
+    for (const [kind,scope] of [[W,0],[Z,zone[n]],...(guild[n] ? [[G,guild[n]]] : [])]) {
+      record(['PINNED',kind,scope],['OK',...(pins.get(w.id(kind,scope)) ?? []).map(hex)]);
+      pins.delete(w.id(kind,scope));
+    }
+    assert.equal(pins.size,0);
+  }
   const item = (id,name,rarity) => ({itemTemplateId:'item-' + id,quantity:1,rarity,itemName:name});
 
   await start('limits',3);
@@ -262,13 +325,13 @@ export async function corpus(game) {
     pass(2001);
     assert.equal(await say(1 + i % 2,W,0,'line ' + i),'stored');
     if (i < 55) await notice(W,0,'notice ' + i);
-    if (i < 52) await defeat(1,'Forest Edge','Warg Rider','Pilot' + (1 + i % 2));
+    if (i < 52) await defeat(1,'Warg Rider',1 + i % 2);
     if (i % 3 === 0) assert.equal(await say(2,Z,1,'zone ' + i),'stored');
     if (i === 30 || i === 59) { await views(1); state(); }
   }
   await notice(Z,1,'long ' + 'n'.repeat(250));
   await notice(C,0,'a' + '📬'.repeat(120));
-  await defeat(0,'Nowhere','Lost Shade','unknown');
+  await defeat(11,'Lost Shade',0);
   await views(2);
   // Activity leaves the history one by one as its 48 hours end.
   pass(DAYS - 60 * 2001 - 1);
@@ -310,11 +373,81 @@ export async function corpus(game) {
   move(2,4);
   assert.equal((await achieve(2,'Explorer')).length,1);
   // A boss defeat has no wait.
-  for (const killer of ['Pilot3','unknown',null]) assert.equal((await defeat(4,'Deep Mines','Ancient Golem',killer)).length,2);
+  for (const killer of [3,0,3]) assert.equal((await defeat(4,'Ancient Golem',killer)).length,2);
   for (const rarity of [null,...RARITIES,'mythic']) record(['PICK',String(RARITIES.indexOf(rarity) + 1)],
     ['OK',f.words.isRarityAtLeast(rarity,waits.MIN_CRAFT_RARITY) ? 1 : 0]);
   for (let n = 1; n <= 3; n++) await views(n);
   state();
+
+  // Everybody whom the original gives a line, with a page or without, until
+  // they have nothing more to say to each of the members.
+  await start('people',3);
+  for (const key of people) assert.equal(await react(1,key),null);
+  for (const skill of SKILLS) {
+    pass(60001);
+    assert.equal((await craft(1,skill + ' piece',skill === 'tanning' ? 'legendary' : 'rare',skill)).length,1);
+  }
+  await loot(1,drops[1],false);
+  await achieve(2,'First Blood');
+  await discover(3,'Deep Mines');
+  await defeat(5,'Bog Hydra',2);
+  await defeat(6,'Lost Shade',0);
+  for (const n of [1,2,3]) for (const key of people) while (await react(n,key));
+  // The newest comes first, and another member's news leave the craftsmen cold.
+  await craft(2,'Onyx Blade','epic');
+  pass(60001);
+  await craft(1,'Ember Blade','epic');
+  await craft(3,'Pearl Ring','rare','jewelcrafting');
+  for (const n of [1,2,3]) for (const key of ['kessa-armorsmithing','thornwall-jeweller','town-guard']) while (await react(n,key));
+  state();
+
+  // They look back exactly 48 hours.
+  await start('lapse',2);
+  await defeat(2,'Warg Rider',0);
+  await achieve(2,'First Blood');
+  pass(DAYS);
+  assert.ok(await react(1,'town-guard') && await react(1,'millbrook-quest-board'));
+  pass(1);
+  for (const key of ['town-guard','millbrook-quest-board']) for (const n of [1,2]) assert.equal(await react(n,key),null);
+
+  // They look at 200 activities, also at those that they have mentioned.
+  await start('patience',2);
+  await craft(1,'Onyx Blade','epic');
+  for (let i = 0; i < 99; i++) { pass(1); await defeat(2 + i % 3,'Warg Rider',0); }
+  await achieve(2,'First Blood');
+  assert.ok(await react(1,'kessa-weaponsmithing'));
+  pass(60001);
+  await achieve(2,'Explorer');
+  assert.equal(await react(1,'kessa-armorsmithing'),null);
+  let remarks = 0;
+  while (await react(2,'town-guard')) remarks++;
+  assert.equal(remarks,198);
+  await defeat(1,'Bog Hydra',2);
+  assert.ok(await react(2,'town-guard') && await react(2,'town-guard') && !await react(2,'town-guard'));
+  state();
+
+  await start('pins',3);
+  enlist(2,7);
+  for (let n = 1; n <= 3; n++) await arrive(n);
+  // A member who is no administrator changes nothing.
+  for (const text of ['Mine',null]) assert.equal(await w.pin(2,W,0,text),'FORBIDDEN');
+  await arrive(2);
+  await pin(W,0,'Raid tonight');
+  await pin(Z,1,'Meet at the gate');
+  await pin(G,7,'Contracts first');
+  await pin(C,0,'House rules');
+  for (let n = 1; n <= 3; n++) await arrive(n);
+  // A new pin takes the place of the old one, and each channel has its own.
+  await pin(W,0,'Raid tomorrow');
+  await pin(Z,4,'Mind the golem');
+  move(3,4);
+  enlist(2,3);
+  for (let n = 1; n <= 3; n++) await arrive(n);
+  assert.equal(await w.pin(3,W,0,null),'FORBIDDEN');
+  await pin(W,0,null);
+  await pin(G,3,null);
+  await pin(Z,1,null);
+  for (let n = 1; n <= 3; n++) await arrive(n);
 
   // A long private game from one fixed sequence of draws.
   await start('mixed',8);
@@ -322,8 +455,8 @@ export async function corpus(game) {
   const draw = below => { seed = (Math.imul(seed,1664525) + 1013904223) >>> 0; return Math.floor(seed / 4294967296 * below); };
   const pauses = [0,0,0,1,250,500,999,1000,1001,1999,2000,2001,30000,60001,3600000];
   const texts = ['ok','  spaced  ','','\u0002','q'.repeat(201),'界📬 mixed','tab\there'];
-  for (let step = 0; step < 1500; step++) {
-    const n = 1 + draw(players), choice = draw(20);
+  for (let step = 0; step < 1800; step++) {
+    const n = 1 + draw(players), choice = draw(24);
     pass(pauses[draw(pauses.length)]);
     if (choice < 9) {
       const kind = draw(4);
@@ -335,9 +468,12 @@ export async function corpus(game) {
     else if (choice < 14) await notice(Z,1 + draw(11),'zone notice ' + step);
     else if (choice < 15) await loot(n,[item(1,'Jade Ring',RARITIES[draw(5)]),item(2,'Amber Idol',RARITIES[draw(5)])],false);
     else if (choice < 16) await achieve(n,'Feat ' + step);
-    else if (choice < 17) await defeat(1 + draw(11),'Forest Edge','Warg Rider','Pilot' + n);
+    else if (choice < 17) await defeat(1 + draw(11),'Warg Rider',draw(2) ? n : 0);
     else if (choice < 19) await history(n,...[[W,0],[Z,zone[n]],[C,0]][draw(3)],draw(5));
-    else if (guild[n]) await history(n,G,guild[n],draw(5));
+    else if (choice < 20) { if (guild[n]) await history(n,G,guild[n],draw(5)); }
+    else if (choice < 21) await craft(n,'Piece ' + step % 40,RARITIES[1 + draw(4)],SKILLS[draw(9)]);
+    else if (choice < 22) await discover(n,PLACES[draw(11)]);
+    else await react(n,[...listens][draw(23)]);
     if (step % 100 === 99) { await views(n); state(); }
   }
   w.close();
@@ -376,6 +512,10 @@ function controls(inputs,outputs,expected) {
   change('order',page,entries.with(1,entries[2]).with(2,entries[1]).join('\t'));
   change('openChannel',outputs.findIndex((s,i) => inputs[i].startsWith('ACCESS\t1\t') && s === 'OK\t0'),'OK\t1');
   change('waitIgnored',outputs.findIndex((s,i) => inputs[i].startsWith('ACTIVITY\t') && s.startsWith('OK\t0\t')),'OK\t1\t1');
+  change('silentPerson',outputs.findIndex((s,i) => inputs[i].startsWith('REACT\t') && s !== 'OK\t0'),'OK\t0');
+  change('strangersCraft',outputs.findIndex((s,i) => inputs[i].startsWith('REACT\tkessa-armorsmithing\t2\t') && s === 'OK\t0'),'OK\t1\t00');
+  change('otherTown',outputs.findIndex((s,i) => inputs[i] === 'KEEPER\tmap\t1\t1'),'OK\ttown-guard');
+  change('lostPin',outputs.findIndex((s,i) => inputs[i] === 'PINNED\t0\t0' && s !== 'OK'),'OK');
   change('wrongDrop',outputs.findIndex((s,i) => inputs[i].startsWith('PICK\t') && s === 'OK\t2'),'OK\t3');
   const state = inputs.findLastIndex(s => s.startsWith('STATE\t'));
   change('keptTooMany',state,outputs[state].split('\t').with(3,'99999').join('\t'));
@@ -393,9 +533,9 @@ async function replay() {
   const requests = encode(inputs), expected = encode(outputs);
   const negativeControls = controls(inputs,outputs,expected);
   const hashes = {source_sha256,input_sha256:hash(requests),output_sha256:hash(expected)};
-  assert.equal(hashes.source_sha256,'74962384d0562f9bc8b039c8b0dadd8715f117f6fec24466c818eb2e03b442c4');
-  assert.equal(hashes.input_sha256,'14e2e1b102ff95d484141ffa889d7b0072ddef16ac4750cd384e79a71a8b6359');
-  assert.equal(hashes.output_sha256,'77a763a14178ac5b87f7abafbc24a2bed6cffe148282c793461145e780e3365e');
+  assert.equal(hashes.source_sha256,'829ec30ce129731702ef7f43a9946631d5a4dc4ed1791d429a3d3980df179a63');
+  assert.equal(hashes.input_sha256,'d652163811a724a8734a4620f92edad5a8343fd84f2d9ede3e6754dc073b8e98');
+  assert.equal(hashes.output_sha256,'8aa930ed8133d81196576e6b8bf757ceb5a243e02e756f0f6d5278aea038e112');
   if (positionals.length) {
     const result = spawnSync(positionals[0],[],{env:{},input:requests,timeout:90000,maxBuffer:expected.length + 65536});
     if (result.error) throw result.error;
@@ -405,7 +545,7 @@ async function replay() {
   }
   console.log(JSON.stringify({revision,compared:!!positionals.length,rows:inputs.length,...coverage,negativeControls,...hashes,
     supplied:'Private synthetic members, zones, guilds, texts and clock. Message numbers, the order of equal times, ' +
-      'the Redis expiry boundary and the count of retained messages are local projections. ' +
+      'the Redis expiry boundary, the numbers in an activity and the count of retained messages are local projections. ' +
       'The codes for an empty and an overlong message name what the original ignores without an answer.'}));
   // The original's presence timer would hold the process for a second.
   process.exit(0);

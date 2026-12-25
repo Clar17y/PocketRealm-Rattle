@@ -22,8 +22,20 @@ const files = {
     '05ce66c773618c2416e998e4446905828a0d1daaac22f88e7b2e0c6787266da5'],
   types:['packages/shared/src/types/chat.types.ts',
     '08ee495594f0da4c2ab0ffc74407b9683d03cd0537b4687a1172aa13cdbb82dc'],
+  people:['packages/shared/src/constants/npcDialogue.ts',
+    'e69779ca6c75dbe0fed97109c269946c5ba03d36a2fa6169555144b4bf507192'],
 };
-// Only their sentences are read. The services themselves are not run.
+// Only the seeds of the monsters' drops, to see what a fight can find.
+const seeds = {
+  drops:['packages/database/prisma/seed-data/drops.ts',
+    '127a186d703575d391c2f0a6919ddf87cb458e9e3007c24aba4202167f90242e'],
+  ids:['packages/database/prisma/seed-data/ids.ts',
+    'e887fa28e21d53e7148fe87bffad68c4aa3222513265939f54a0b03b70c5f7aa'],
+  items:['packages/database/prisma/seed-data/items.ts',
+    '1acabc968c8c4ca7fdad80b22a12c32fe106dcc286a0dfce9755b5d20bdf5444'],
+};
+// Only single sentences, tables and conditions of these are read. The
+// services and pages themselves are not run.
 const quoted = {
   scheduler:['apps/api/src/services/eventSchedulerService.ts',
     'ae78567b49e991894e8e31b36e7d4c32f03f5f728081142b6d9266e6480325bd'],
@@ -31,8 +43,22 @@ const quoted = {
     '088b2d6f43f112a066996082db55a53cb7f1aa398d90a3cfe45a4c6bd7d5c84a'],
   exploration:['apps/api/src/services/explorationOutcomeService.ts',
     'c3b6981a5c0f1b0245e5dbeeb05e109861ab603cfbe18703d8a9354f549f1be8'],
+  weekly:['apps/api/src/jobs/weeklyLeaderboardJob.ts',
+    '6f57fa93edb3d1ddb7265e51d425594499e6f2e1c46c296a7fa2ee4fa82443be'],
+  loot:['apps/api/src/services/lootService.ts',
+    '2f275539177e3a125522a502e75afd1193dbcaa9d685c07564c26aec0c83f21f'],
+  crafting:['apps/web/src/components/screens/Crafting.tsx',
+    'c6c1180739aa196aaf4ffecdbb1a058bdb0c9f5a90e7f66ec1e1d48807ce5982'],
+  forge:['apps/web/src/components/screens/Forge.tsx',
+    'b0394c885933b5884a0dc6af49de803c55a8b1a79d478a3308f2c0514f6ed3bf'],
+  map:['apps/web/src/components/screens/ZoneMap.tsx',
+    '5d684fbc6956605a8507b940af2f0a04c2447799fef70e902293935e60ecaf0b'],
+  pack:['apps/web/src/components/screens/Inventory.tsx',
+    'ac4f4a75e48bc91ac23711dbc4633c8333b82d6cacba78b9a77c9db403f96527'],
+  quests:['apps/web/src/components/screens/Quests.tsx',
+    '30fd26987414f8a747720d681c7b4abd07378d9a46195caf7af97759120b6216'],
 };
-export const source_sha256 = createHash('sha256').update(JSON.stringify({files,quoted})).digest('hex');
+export const source_sha256 = createHash('sha256').update(JSON.stringify({files,seeds,quoted})).digest('hex');
 
 const redisStub = stub('export const redis = {};');
 const socketStub = stub('export const io = {current:null}; export function getIo() { return io.current; }');
@@ -44,18 +70,64 @@ const DAYS = 48*60*60*1000;
 const player = n => 'player-' + n;
 export const SYSTEM = '00000000-0000-0000-0000-000000000000';
 
-// A sentence of a service that cannot run here, evaluated from its pinned text.
-function sentences(game) {
+// Parts of files that cannot run here, evaluated from their pinned text.
+function excerpts(game) {
   const text = {};
   for (const [name,[path,hash]] of Object.entries(quoted)) {
     const bytes = execFileSync('git',['-C',game,'show',revision + ':' + path]);
     assert.equal(createHash('sha256').update(bytes).digest('hex'),hash,path);
     text[name] = bytes.toString();
   }
-  return (name,template,...names) => {
-    assert.ok(text[name].includes('`' + template + '`'),template);
-    return Function(...names,'return `' + template + '`');
+  const says = (name,part) => assert.ok(text[name].includes(part),part);
+  return {
+    says,
+    quote(name,template,...names) {
+      says(name,'`' + template + '`');
+      return Function(...names,'return `' + template + '`');
+    },
+    // What a constant is set to, up to the end of its statement.
+    value(name,constant,...names) {
+      const parts = text[name].split('const ' + constant + ' = ');
+      assert.equal(parts.length,2,constant);
+      return Function(...names,'return ' + parts[1].split(';')[0]);
+    },
   };
+}
+
+// Who stands on which page. Each skill, the forge and the map look at the
+// name of the zone, the pack and the map also at whether it is a town.
+function stands({says,value}) {
+  const crafts = value('crafting','CRAFTING_NPC_MAP: Record<string, Record<string, NpcKey>>')();
+  const guards = value('map','GUARD_NPC_MAP: Record<string, NpcKey>')();
+  const forge = value('forge','forgeNpcKey: NpcKey','zoneName');
+  says('crafting',"const key = (zoneName ?? '').toLowerCase();\n  return zoneMap[key] ?? zoneMap['millbrook'];");
+  says('crafting','{npcKey && <NpcDialogueBanner npcKey={npcKey}');
+  says('forge','<NpcDialogueBanner npcKey={forgeNpcKey}');
+  says('map',"const key = (zoneName ?? '').toLowerCase();\n  return GUARD_NPC_MAP[key] ?? GUARD_NPC_MAP['millbrook'];");
+  says('map','{isInTown && <NpcDialogueBanner npcKey={guardNpcKey}');
+  says('pack','{isInTown && <NpcDialogueBanner npcKey="millbrook-general-store"');
+  says('quests','<NpcDialogueBanner npcKey="millbrook-quest-board"');
+  return {
+    craft:(skill,zone) => crafts[skill][zone.toLowerCase()] ?? crafts[skill].millbrook,
+    forge:(_,zone) => forge(zone),
+    map:(_,zone,town) => town ? guards[zone.toLowerCase()] ?? guards.millbrook : null,
+    pack:(_,zone,town) => town ? 'millbrook-general-store' : null,
+    quests:() => 'millbrook-quest-board',
+  };
+}
+
+// How many of the monsters' drops are of which type.
+export async function dropped(game = fileURLToPath(new URL('../../game/',import.meta.url))) {
+  const source = pinned(game,{shared,...seeds},{
+    crypto:stub('let n = 0; export const randomUUID = () => "item-" + ++n;'),'./ids':'ids','@pocketrealm/shared':'shared',
+  });
+  try {
+    const items = new Map((await import(source.urls.items)).getAllItemTemplates().map(t => [t.id,t.itemType]));
+    return Object.fromEntries(Object.entries(Object.groupBy((await import(source.urls.drops)).getAllDropTables(),
+      row => items.get(row.itemTemplateId))).map(([type,rows]) => [type,rows.length]));
+  } finally {
+    source.close();
+  }
 }
 
 export async function fixture(game = fileURLToPath(new URL('../../game/',import.meta.url))) {
@@ -76,11 +148,11 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
       chat:await import(source.urls.chat), activity:await import(source.urls.activity),
       system:await import(source.urls.system), handlers:await import(source.urls.handlers),
       sanitize:await import(source.urls.sanitize), words:await import(source.urls.words),
-      constants:await import(source.urls.shared),
+      constants:await import(source.urls.shared), people:await import(source.urls.people),
       prisma:(await import(database)).prisma, redis:(await import(redisStub)).redis,
       io:(await import(socketStub)).io, AppError:(await import(errorStub)).AppError,
     };
-    const quote = sentences(game);
+    const text = excerpts(game), {quote} = text;
     const boss = {
       appeared:[quote('scheduler','A boss has appeared in ${zoneName}: ${bossMob.name}!','zoneName','bossMob'),
         quote('scheduler','A boss has appeared: ${bossMob.name}! Sign up for the raid!','zoneName','bossMob')],
@@ -91,7 +163,19 @@ export async function fixture(game = fileURLToPath(new URL('../../game/',import.
       round:quote('resolution','Boss round ${nextRound}: ${totalPlayerDmg} damage dealt to ${encounter.mobTemplate.name} (${hpPercent}% HP remaining)',
         'nextRound','totalPlayerDmg','encounter','hpPercent'),
     };
-    return {...modules, boss, reset:(players,created) => world(players,created,modules)};
+    const event = {
+      started:[quote('scheduler','New event in ${zone.name}: ${event.title} — ${event.description}','zone','event'),
+        quote('scheduler','New event: ${event.title} — ${event.description}','zone','event')],
+      found:quote('exploration','New event in ${zone.name}: ${spawned.title} — ${spawned.description}','zone','spawned'),
+      everywhere:quote('scheduler','World event: ${event.title} — ${event.description}','event'),
+      where:text.value('scheduler','location','event'),
+      ended:[quote('scheduler','Event ended: ${event.title} in ${location}','location','event'),
+        quote('scheduler','Event ended: ${event.title}','location','event')],
+    };
+    const crowned = quote('weekly','Weekly crowns awarded! ${crownCount} crowns earned this week.','crownCount');
+    // Only equipment rolls a rarity, and no monster drops any.
+    text.says('loot',"const rarity = isEquipment ? rollDropRarity(mobLevel, dropChanceMultiplier) : 'common';");
+    return {...modules, boss, event, crowned, stands:stands(text), reset:(players,created) => world(players,created,modules)};
   } finally {
     source.close();
   }
@@ -113,7 +197,7 @@ function matches(row,where,activities) {
 // Zones and guilds are numbers here and "zone:N" or "guild:N" there. Zero
 // is no guild.
 function world(players,created,m) {
-  const rows = [], activities = [], keys = new Map(), sockets = [], rooms = new Map();
+  const rows = [], activities = [], heard = [], keys = new Map(), sockets = [], rooms = new Map();
   const zone = Array(players + 1).fill(1), guild = Array(players + 1).fill(0);
   let clock = created;
   const RealDate = Date;
@@ -137,7 +221,27 @@ function world(players,created,m) {
         .sort((a,b) => b.createdAt - a.createdAt || b.id - a.id).slice(0,take).map(r => ({...r}));
     },
   };
-  m.prisma.chatActivity = {create({data}) { activities.push({...data}); return data; }};
+  m.prisma.chatActivity = {
+    create({data}) {
+      activities.push({id:String(activities.length + 1),createdAt:new Date(clock),...data});
+      return data;
+    },
+    // The next page starts behind the last row of the one before.
+    findMany({where,orderBy,take,cursor,skip}) {
+      assert.deepEqual([Object.keys(where),orderBy],[['createdAt','expiresAt'],[{createdAt:'desc'},{id:'desc'}]]);
+      const found = activities.filter(a => a.createdAt >= where.createdAt.gte && a.expiresAt >= where.expiresAt.gte)
+        .sort((a,b) => b.createdAt - a.createdAt || b.id - a.id);
+      const from = cursor ? found.findIndex(a => a.id === cursor.id) + skip : 0;
+      return found.slice(from,from + take);
+    },
+  };
+  m.prisma.playerNpcActivityReaction = {
+    findMany:({where}) => heard.filter(r => r.playerId === where.playerId && r.npcKey === where.npcKey
+      && r.reactedAt >= where.reactedAt.gte),
+    create({data}) { heard.push({...data,reactedAt:new Date(clock)}); },
+  };
+  // Only the first member is an administrator.
+  m.prisma.account = {findUnique:({where}) => ({role:where.id === 'account-1' ? 'admin' : 'player'})};
   m.prisma.player = {
     findUnique({where,select}) {
       const n = number(where.id);
@@ -174,17 +278,20 @@ function world(players,created,m) {
   };
   m.io.current = io;
   async function connect(n) {
-    const handlers = {}, errors = [];
+    const handlers = {}, errors = [], pins = [];
     const socket = {
       data:{accountId:'account-' + n,playerId:player(n),username:'Pilot' + n,role:'player'},
-      rooms:new Set(), handlers, errors,
+      rooms:new Set(), handlers, errors, pins,
       join(room) {
         this.rooms.add(room);
         if (!rooms.has(room)) rooms.set(room,new Set());
         rooms.get(room).add(n);
       },
       leave(room) { this.rooms.delete(room); rooms.get(room)?.delete(n); },
-      emit(event,payload) { if (event === 'chat:error') errors.push(payload); },
+      emit(event,payload) {
+        if (event === 'chat:error') errors.push(payload);
+        if (event === 'chat:pinned') pins.push(payload);
+      },
       on(event,handler) { handlers[event] = handler; },
     };
     sockets[n] = socket;
@@ -224,6 +331,23 @@ function world(players,created,m) {
       return m.chat.getAuthorizedChannelHistory(player(n),type(kind),id(kind,scope),messageType ? {messageType} : {});
     },
     notice:(kind,scope,message) => m.system.emitSystemMessage(io,type(kind),id(kind,scope),message),
+    // The message and the words of one person, or nothing.
+    async react(n,key) {
+      const r = await m.activity.getNpcActivityReaction(player(n),key);
+      return r && [activities.find(a => a.id === r.activityId).chatMessageId,r.line];
+    },
+    // What everybody in the channel is told, or the code of the refusal.
+    async pin(n,kind,scope,message) {
+      const said = broadcasts.length, socket = sockets[n];
+      socket.errors.length = 0;
+      await socket.handlers[message === null ? 'chat:unpin' : 'chat:pin']({channelId:id(kind,scope),message});
+      if (broadcasts.length === said) return socket.errors[0].code;
+      const [room,event,pin] = broadcasts.at(-1);
+      assert.deepEqual([broadcasts.length,room,event],[said + 1,'chat:' + id(kind,scope),'chat:pinned']);
+      return [pin.message,pin.pinnedBy];
+    },
+    // What a member who arrives now is shown.
+    async pins(n) { return (await connect(n)).pins.map(pin => [pin.channelId,pin.message,pin.pinnedBy]); },
     // The services' calls are unawaited there. Awaited here, one at a time.
     async tell(call,params) {
       const count = rows.length;
