@@ -379,6 +379,25 @@ def spending(app):
             html = look(b, "/guild/log").html
             require(all(text in html for text in ("XP Boost (Tier 25) activated for 2h", "Warfare specialization selected",
                     "Specialization changed from warfare to Industry (cost: 500,000 turns)")), "history")
+        # Any member may spend the treasury, but only on the War Room.
+        c = live.login(NAMES[2], 2)
+        with writes(save, HALL):
+            press(a, "/guild/projects", "start", "War Room project started", project=1)
+        with writes(save, HALL):
+            press(c, "/guild/projects", "bank", "The guild bank contributed to the project", project=1, amount=30_000)
+        with guard(save):
+            require(facts(a)["treasury"] == 25_000 and "30,000 / 150,000" in look(b, "/guild/projects").html, "paid by the guild")
+            deny(c, "bank", order(c, project=1, amount=25_001), 400, "INSUFFICIENT_GUILD_TURNS")
+        # Up, down, out and in again, because this guild is open to everybody.
+        for action, notice in (("promote", "promoted to officer"), ("demote", "demoted to member"), ("kick", "was kicked")):
+            with writes(save, HALL):
+                press(a, "/guild/members", action, "Cedar "+notice, target=3)
+        with guard(save):
+            require("You are not in a guild" in look(c).html, "removed")
+            expect(c.request("/guild/projects"), 400, "NOT_IN_GUILD")
+        with writes(save, HALL):
+            press(c, "/guild", "join", "Joined the guild", guild=1)
+        require(facts(c)["members"] == "3/22", "a member again")
 
 
 def rerolls(app):
