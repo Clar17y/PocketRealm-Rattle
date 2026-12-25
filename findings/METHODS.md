@@ -14,6 +14,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **Abilities chosen by name.** 207 room fights differed until a "Venomous" rat used spider abilities. Then 27 more differed because fighters were sent in the wrong order. [Rooms](../realm/rooms/results/REPORT.md).
 - **Three forgotten table rows.** Twenty campaigns disagreed on the next random number because three gem rows, each needing a roll, were missing. [Hunts](../realm/wilds/results/REPORT.md).
 - **A grant that was not a grant.** The comparison counted listed gloves as owned. A 25th item in a 24-slot bag exposed the error in the comparison itself. [Storage](../realm/pack/results/REPORT.md).
+- **Recovery checked too late.** After a knockout the native game checked the location before recovery, although the knockout itself can move the player home. [Sites](../realm/vault/results/REPORT.md).
 - **Errors in the fixtures.** A first fixture kept an exhausted deposit visible. Another sorted results back and hid a difference. [First trip](../realm/field/results/REPORT.md), [Rooms](../realm/rooms/results/REPORT.md).
 
 ## Deliberate faults
@@ -28,6 +29,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 - **A long absence.** A long-idle save showed none of its seven workshop forms, because the page and the action read the clock differently. [Workshop](../realm/workshop/results/REPORT.md).
 - **A file near its limit.** A save of 65,516 bytes refused even to abandon a site, and later a discard. [Rooms](../realm/rooms/results/REPORT.md), [Storage](../realm/pack/results/REPORT.md).
 - **Bytes checked against themselves.** A sender's file replaced by another valid file of the same length and revision still allowed a paid letter. [Mail](../realm/mail/results/REPORT.md).
+- **A role that the zone does not have.** After two areas began to share a battle engine, an earlier restart suite showed that a save could claim a mini-boss where none exists. [Attributes](../realm/attributes/results/REPORT.md).
 - **A clock one millisecond back.** The server called a future-dated record a corrupt save. [Storage](../realm/pack/results/REPORT.md).
 
 ## Review
@@ -44,6 +46,7 @@ Back to the [overall report](README.md). Each case names the report that describ
 
 - **Every form refused.** A no-referrer policy removed the origin that the server requires. No proof or test had exercised a real browser. [First campaign](../realm/results/REPORT.md).
 - **A crashing character page.** After an earned point the page used an older limit of 104 points and failed, while the action itself was correct. Six of the reads in one sweep failed. [Attribute awards](../realm/rewards/results/REPORT.md).
+- **A wrong explanation.** The guide said that visible health could never rise at once after spending a point. A browser session showed that it does. [Attributes](../realm/attributes/results/REPORT.md).
 - **A link split in two.** At phone width a result link had two separate click areas. [Forge](../realm/forge/results/REPORT.md).
 
 ## Where reports and records differ
