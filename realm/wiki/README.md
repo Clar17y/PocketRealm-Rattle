@@ -12,7 +12,7 @@ The game explains its own rules. Its wiki has 34 pages about combat, bosses, the
 
 The numbers are the ones that this game uses. The wiki computes them from the same rules as the game, so you can check a fight, a price or a chance with them. Every formula stands in a box of its own, and the text around it says what each part means.
 
-Some pages describe a part of the game that you cannot play yet. They say so and explain the rule of the original game. At the moment these are salvaging, choosing what to look for while exploring, encounter sites fought by hand, guild expeditions and the Arena.
+Some pages describe a part of the game that you cannot play yet. They say so and explain the rule of the original game. At the moment these are salvaging, choosing what to look for while exploring, and guild expeditions.
 
 The wiki of the original game is wrong in several places. If you know it, look at the [list of differences](results/REPORT.md#what-the-original-wiki-gets-wrong).
 

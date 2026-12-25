@@ -3,7 +3,7 @@
 use crate::combat::step;
 use crate::goods::{NOW, RANKS};
 use crate::missing::journeys;
-use crate::missing::siteplay::{self, data};
+use siteplay::data;
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 
 const HOUR: u64 = 3_600_000;
@@ -325,9 +325,9 @@ Every {} hours one living opponent leaves, from the first room to the last. A si
 = Two ways to fight
 : At once
 Your template plays the room to its end, for at most {} rounds. You pay first. Opponents that fell stay down, even when you lose. Only this way makes the chest better.
-: By hand{}
+: By hand
 Every click plays the next action of your template. Before each round you can choose another opponent and another template. You pay at the end, so keep enough turns for it. When you lose, all opponents of the room stand up again.
-While such a fight is open in your zone, you can rest and change your equipment, but you cannot explore, hunt, travel, gather, craft, forge, train or fight elsewhere. A fight without a new round for {} hours is gone.
+While such a fight is open in your zone, you cannot explore, hunt, travel, gather, craft, forge, train or fight elsewhere. You can rest, but it is wasted, because the end of the fight sets your HP, stamina and mana. Other equipment counts from the next room. A fight without a new round for {} hours is gone.
 = Fighting a group
 - An attack that misses jumps to the next living opponent, until it hits one or nobody is left.
 - [Effects](combat/buffs-debuffs) add up without a limit, on both sides.
@@ -345,7 +345,7 @@ Each roll brings one find from the list of the family, mostly materials and some
 | Defeated a mini-boss | +{} | +{} | –
 If you fought only some of the rooms at once, the first bonus shrinks in the same proportion. The number of rolls is rounded up. The rolls for elites and mini-bosses never bring potions.",
         &[whole(price as u64), whole(weathering() as u64), whole(siteplay::AUTOMATIC_ROUNDS as u64),
-          siteplay::NOTICE.to_string(), whole(kept as u64), chests, whole(plain.signature as u64),
+          whole(kept as u64), chests, whole(plain.signature as u64),
           percent(quick.factor - plain.factor, 0), percent(quick.recipe / plain.recipe - fp(1), 0),
           percent(elite.0, 0), whole(elite.1 as u64), percent(boss.0, 0), whole(boss.1 as u64)])
 }
@@ -393,7 +393,7 @@ pub fn roles_page() -> String {
     }
     let mut blows = String::new();
     for kind in [data::VENOM, data::MAUL, data::BACKSTAB, data::CRUSH, data::LANCE, data::DRAIN] {
-        blows.push_str(&format!("\n| {} | {}: {} | {}: {}", if siteplay::casts(kind) { "Magic" } else { "Physical" },
+        blows.push_str(&format!("\n| {} | {}: {} | {}: {}", if siteplay::casts(false, kind) { "Magic" } else { "Physical" },
             data::name(kind, false, false), blow(kind, 1), data::name(kind, true, false), blow(kind, 2)));
     }
     let last = format!("{} or {}: {}", data::name(data::FINISH, true, false), data::name(data::FINISH, true, true), blow(data::FINISH, 2));

@@ -19,7 +19,7 @@ A number that the native game also uses is computed for the page by the native c
 | Page | Native source | Kind |
 |---|---|---|
 | combat/damage | `damage::player`, `damage::strike`, `curves::chance`, `tactics::rule` | play |
-| combat/hit-chance | `curves::chance`, `accuracy::prepare`, `damage::player`, `wilds::guarded`, `tactics::effect` | play, Arena and expeditions later |
+| combat/hit-chance | `curves::chance`, `accuracy::prepare`, `damage::player`, `wilds::guarded`, `tactics::effect` | play, expeditions later |
 | combat/critical-hits | `damage::compute_critical`, `damage::strike`, `bonuses::amount` | play |
 | combat/actions | `rotations::action`, `tactics::rule`, `tactics::effect`, `actions::interact`, `talents::node` | play |
 | combat/buffs-debuffs | `tactics::effect`, `BUFF_LIMIT`, `SICKNESS`, `IMMUNITY` | play |
@@ -28,8 +28,8 @@ A number that the native game also uses is computed for the page by the native c
 | bosses/encounters | `encounters`, `places::boss`, `places::boss_roll`, `bossfight::pattern`, `bossloot::lesson`, `vex::action` | play in party mode |
 | bosses/threat | `threat::transition`, `bossloot::score`, `bossloot::multiplier`, `bossloot::base` | play in party mode |
 | bosses/expeditions | `expedition`, otherwise the stand-ins `raids`, `raidfight` | not playable yet |
-| pvp/combat | the stand-in `pvp`, `wilds::draw` | not playable yet |
-| pvp/elo | the stand-in `pvp` | not playable yet |
+| pvp/combat | `pvp`, `wilds::draw` | play in party mode |
+| pvp/elo | `pvp` | play in party mode |
 | progression/xp-leveling | `progression::threshold`, `gap`, `level_from_xp`, `compute_character`, `resources::read_at_level` | play |
 | progression/efficiency | `windows::limit`, `windows::per_day`, `progression::compute_efficiency`, `compute_gain`, `shares::split` | play |
 | progression/skill-points | `talents::node`, `talents::earned`, `rotations::limit`, `progression::level_from_xp` | play |
@@ -45,8 +45,8 @@ A number that the native game also uses is computed for the page by the native c
 | crafting/crits | `craft::crit`, `smith::roll`, `smith::factor`, `artisan::recipe` | play |
 | crafting/gathering | `harvest::gather_with_luck`, `harvest::gather_under`, `rolls::gem`, `roster::resource` | play |
 | crafting/salvage | the stand-in `salvage` | not in the native game |
-| exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, the stand-in `siteplay` | play |
-| exploration/mob-roles | `roles::elite`, `roles::plan`, `arena::opponent`, `roster::mob`, the stand-in `siteplay` | play |
+| exploration/encounter-sites | `sitegate::fresh`, `roles::layout`, `chests::lookup`, `chests::rewards`, `siteplay` | play |
+| exploration/mob-roles | `roles::elite`, `roles::plan`, `arena::opponent`, `roster::mob`, `siteplay` | play |
 | exploration/probability | `exploration::rates`, `exploration::preview`, `worldevents::effect`, `worldevents::lifetime`, the stand-in `journeys` | play |
 | exploration/rooms | `roles::layout`, `roles::plan`, `chests::lookup` | play |
 | exploration/mob-tiers | `land::unlocked`, `atlas::turns_to_explore`, `spawns::weight`, `spawns::displace` | play |
@@ -57,15 +57,35 @@ A number in a formula is shown with all its digits, up to five decimals. The ori
 ## Changes and their reasons
 
 1. **Corrections.** Where the page of the original contradicts the pinned code, the native page says what the code and the native game do. Every such statement is listed in the report with its source line. No rule of the game changes for the sake of a page.
-2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for expeditions, the Arena and its rating, salvage, looking for a mob family or a resource while exploring, and rooms of a site played by hand. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
+2. **Parts that are missing.** A page about a part that cannot be played yet says so in its first lines and describes the original's rule. This holds for expeditions, salvage and looking for a mob family or a resource while exploring. The rule of a missing part stands in one module of stand-ins with the name and signature of its later kernel. The comparison fails as soon as the tree holds both.
 3. **Champion status.** The local game sells nothing. The pages name the Champion values only where the native rules use them and say that a local character cannot buy the status.
 4. **Constant names.** A player does not need `ACCURACY_PER_STRENGTH`. The tables of constants at the end of most pages repeat the text above them. A native page keeps each number once, in the table where it is explained.
 5. **Navigation.** The sidebar, its folding sections and the button of the phone layout need JavaScript. They become one list of links in a `details` element.
 6. **Front page.** The original's [front page](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/page.tsx) invites strangers to register, compares public rankings and sells support. Its rankings and its text for visitors belong to the port of the seasons. This part adds the link to the wiki on the character list and on the pages for signing in and registering.
 7. **Additions.** The health page says what the warning at low health does and where to turn it off. The exploration pages explain what looking for a resource does, which the original's wiki does not mention.
-8. **Descriptions.** The texts about single items, creatures and places are no part of the wiki.
+8. **Descriptions.** The texts about single items, creatures and places are no pages of the wiki. They stand beside the thing that they describe, see [below](#descriptions-of-items-creatures-and-places).
 
 The [search for the Discord bot](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/wiki/wikiSearch.ts) stays out, because no page of the original uses it.
+
+## Descriptions of items, creatures and places
+
+The original has written descriptions for [300 items](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/flavorText.ts), [105 creatures](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/mobFlavorText.ts) and [11 places](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/database/prisma/seed-data/zoneFlavorText.ts). Show them word for word, folded, where the player already looks at the thing:
+
+| Text | Where | When |
+|---|---|---|
+| An item | On its card on the equipment page and on each stack of the inventory page | Always, unless the player turned off [Item Flavour Text](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/app/game/renderers/characterScreenRenderers.tsx#L51) |
+| Appearance, behaviour and lore of a creature | Below the creature on the Hunt page | After [1, 10 and 25 victories](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/packages/shared/src/constants/gameConstants.ts#L1684-L1686). A hidden part shows "???" and the number of victories it needs. Without Bestiary Lore only the [appearance](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Bestiary.tsx#L608-L642) remains |
+| Arrival and mood of a place | Below each known place on the world map | [Always](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/ZoneMap.tsx#L369-L386) |
+
+A creature that nobody has beaten shows no text at all, and an unknown place is not in the list. Offer the creature's texts as one function, so that the page of the [Bestiary](https://github.com/Clar17y/PocketRealm/blob/49b2bb4eb67f5958ea3cdd5f3f167aeb8441be31/apps/web/src/components/screens/Bestiary.tsx) can show them as well.
+
+**One file beside the pictures.** The texts would make the program about 183 KB larger. The build reads them from the pinned sources, as it does with the pictures, and refuses any change in them. The program reads this file once when it starts and does not start without it. It never serves the file, because it holds what a player has not unlocked yet.
+
+**The mood of a place.** The original draws one of four moods each time the player selects a place. Here every change of the save moves on to the next one, because looking at a page neither draws nor writes.
+
+**Texts without a reader.** The original also stores descriptions of 57 spots inside the places and of 19 families. None of its screens shows them, so leave them out. Two shields from Vex have no description, and their cards stay as they are.
+
+The settings page gets its two switches together with the other new ones. The save format has held both settings since the [accounts](../accounts/CONTRACT.md).
 
 ## Evidence
 
@@ -73,4 +93,5 @@ The [search for the Discord bot](https://github.com/Clar17y/PocketRealm/blob/49b
 - A comparison evaluates the constants, formulas and functions of the pinned TypeScript, and runs its fights and services, for all 34 pages. Every table is compared cell by cell and every line of text that holds a number is compared number by number, number words included. A number without an expectation fails, and so does a changed number at any place of a page. The expected values never come from native code.
 - A driver opens all pages over loopback HTTP in solo and in party mode without a session, follows every link, asks for wrong addresses, looks for names, tokens and codes of the members, and shows that no file in the save folder changed.
 - The pages fit a screen of 360 pixels without sideways scrolling of the page. A wide table scrolls inside its own frame.
+- The file of descriptions holds exactly the texts that the pinned TypeScript has when Node runs it. Every item, creature and place of the native game is looked up in it. A driver opens the pages before the first and after 1, 10 and 25 real victories, and with both settings off. It also shows that the file cannot be requested, that the game does not start without it, and that reading changes no save.
 - The report gives the size of the pages. The size of the program and the time of its build follow with the release.

@@ -1,6 +1,6 @@
 //! World bosses, guild expeditions and the Arena. What the game already does
 //! is asked from its kernels. The rest comes from the stand-ins of missing.rt.
-use crate::missing::{pvp, raidfight, raids};
+use crate::missing::{raidfight, raids};
 use crate::paper::{F, decimal, fill, fp, percent, whole};
 use crate::wild::{portion, range};
 
@@ -202,12 +202,12 @@ There are no items and no XP for your character, and your equipment does not wea
 }
 
 /// The last number of a rule's full units of time, plus one.
-fn span(rule: impl Fn(u64, u64) -> bool, unit: u64) -> u64 { (1..1001u64).find(|&n| !rule(1, 2 + n * unit)).unwrap_or(0) }
+fn span(rule: impl Fn(u64) -> bool, unit: u64) -> u64 { (1..1001u64).find(|&n| !rule(2 + n * unit)).unwrap_or(0) }
 
 pub fn duel_page() -> String {
     let clean = pvp::escape(0, 0, 1000, wilds::draw(u32::MAX)).1;
-    let hours = span(pvp::waiting, HOUR);
-    fill("In the Arena you fight against the other members of your private group. A solo game has none.{}
+    let hours = span(|now| pvp::waiting(1, now), HOUR);
+    fill("In the Arena you fight against the other members of your private group. A solo game has none.
 = The other side
 Your opponent does not have to be online. The game fights for them with their active [combat template](combat/actions), their equipment and their skills as they are at that moment, and with full HP, stamina and mana. They can even be knocked out or be busy elsewhere, and they lose nothing but rating and some wear.
 You fight with the HP, stamina and mana that you have. You keep what is left. If you have no HP left, you always get away, either with {} of your maximum HP or with 1 HP.
@@ -227,9 +227,9 @@ Counter also stops the normal attacks of a magic weapon here.
 = Scouting
 For {} turns you see the level of an opponent, the style of the weapon, the class of the chest armour, both power ratings, how many steps of the template attack, defend and support, and the largest stamina and mana. The other side is told about it.
 = Friendly fights
-You can fight a friend for {} turns from the list of friends, at any place and any level. It changes nothing but your turns.",
-        &[pvp::NOTICE.to_string(), percent(fp(clean) / fp(1000), 0), whole(pvp::PATIENCE as u64), whole(pvp::LEVEL as u64),
-          whole(pvp::price(false) as u64), whole(pvp::price(true) as u64), whole(span(pvp::owed, DAY)), whole(hours),
+You can fight a friend for {} turns from the list of friends, at any place and any level. It changes nothing but your turns, and your friend gets a letter about it.",
+        &[percent(fp(clean) / fp(1000), 0), whole(pvp::PATIENCE as u64), whole(pvp::LEVEL as u64),
+          whole(pvp::price(false) as u64), whole(pvp::price(true) as u64), whole(span(|now| pvp::owed(1, now), DAY)), whole(hours),
           whole(pvp::SCOUT as u64), whole(pvp::SPAR as u64)])
 }
 
@@ -256,7 +256,7 @@ pub fn rating_page() -> String {
     let steps = pvp::widening(middle, &[]);
     let wider = (0..1001u32).find(|&n| !pvp::close(middle, 1, pvp::upper(middle) as u32 + n + 1)).unwrap_or(0);
     let enough = (0..101usize).find(|&n| pvp::widening(middle, &vec![middle; n]) == 0).unwrap_or(0);
-    fill("Every member starts in the Arena with a rating of {}. It rises when you win and falls when you lose, but never below 0.{}
+    fill("Every member starts in the Arena with a rating of {}. It rises when you win and falls when you lose, but never below 0.
 = Expected result
 > expected = 1 ÷ (1 + 10 ^ ((rating of the opponent − your rating) ÷ 400))
 > change = {} × (result − expected), rounded
@@ -271,6 +271,6 @@ If fewer than {} members are in this range, it grows by {} points at both ends, 
 Whoever you attacked within the last {} hours is not in the list.
 = Your record
 Wins, losses and draws are counted. A win makes your streak longer, a loss ends it and a draw keeps it. Your best streak and best rating are kept too.",
-        &[whole(middle as u64), pvp::NOTICE.to_string(), whole(factor as u64), rows, brackets,
-          whole(enough as u64), whole(wider as u64), whole(steps as u64), whole(span(pvp::waiting, HOUR))])
+        &[whole(middle as u64), whole(factor as u64), rows, brackets,
+          whole(enough as u64), whole(wider as u64), whole(steps as u64), whole(span(|now| pvp::waiting(1, now), HOUR))])
 }

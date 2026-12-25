@@ -27,10 +27,11 @@ Claim [attribute points](../rewards/README.md) and [legendary family gear](../gi
 
 Known kills, levels, exploration progress and what you exchanged and bet at the [casino](../casino/README.md#goals-quests-and-rankings) can contribute at the next relevant action. The game has no earlier count of gathers, crafts, rare or epic crafts, Forge upgrades, knockouts or turns spent. Those start at zero when you activate tracking.
 
-Two kinds of goal are checked only when something changes, even if your total already meets them. The Achievements page explains this too.
+Some goals are checked only when something changes, even if your total already meets them. The Achievements page explains this too.
 
 - **Explored zones.** Thorough, Surveyor and World Walker are checked when an expedition completes a zone. If every wild zone was already complete when you started tracking, they stay locked.
 - **Character levels.** Rising Star, Veteran and Legend are checked when a direct hunt win, gathering or crafting raises your level. A level gained on an expedition, while travelling or inside a site is not checked until one of those raises your level again. If you were already level 100 when you started tracking, or reach 100 any other way, the ones still locked stay locked.
+- **Arena wins and streaks.** Every win in the [Arena](../pvp/README.md) counts, but these goals unlock only when you win a fight that somebody else started.
 
 An earlier executable cannot open the new `PR24` record. Stop the game and copy the entire save directory before switching versions.
 

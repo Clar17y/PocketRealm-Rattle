@@ -1,0 +1,199 @@
+//! One TSV reply per request, chosen by its first field.
+//! F plays a fight. Six attributes, three combat levels, basic gear mask,
+//! physical main hand, twelve other pieces, HP, stamina, mana, fourteen potion
+//! stacks, the word before the first draw, one for a manual fight, the enemies
+//! as code, prefix and role, the world events as template and target, the
+//! templates and finally the rounds as template and target. An automatic fight
+//! has one template and no rounds. A slot is normal, condition, pool,
+//! threshold, then and effect with a dash for none.
+//! S settles, A admits, L locks, N names a move and R reserves words.
+#![dialect(Rust)]
+
+use rotations::Slot;
+use siteplay::{Fight, Row};
+use std::fmt::Write as FmtWrite;
+use std::io::{self, BufWriter, Write};
+
+type Fields<'a> = std::str::Split<'a, char>;
+
+fn number<T: std::str::FromStr>(fields: &mut Fields<'_>) -> Result<T, &'static str> {
+    let raw = fields.next().ok_or("missing field")?;
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) { return Err("bad word"); }
+    raw.parse().map_err(|_| "bad word")
+}
+
+fn word(fields: &mut Fields<'_>) -> Result<u32, &'static str> {
+    number(fields)
+}
+
+fn flag(fields: &mut Fields<'_>) -> Result<bool, &'static str> {
+    match word(fields)? { 0 => Ok(false), 1 => Ok(true), _ => Err("bad flag") }
+}
+
+fn template(fields: &mut Fields<'_>) -> Result<Vec<Slot>, &'static str> {
+    let mut slots = Vec::new();
+    for _ in 0..word(fields)? {
+        let mut slot = rotations::plain(word(fields)?);
+        slot.condition = word(fields)?;
+        slot.resource = word(fields)?;
+        slot.threshold = word(fields)?;
+        slot.then = word(fields)?;
+        let effect = fields.next().ok_or("missing field")?;
+        if effect != "-" { slot.effect = String::from(effect); }
+        slots.push(slot);
+    }
+    Ok(slots)
+}
+
+fn show(out: &mut String, f: &Fight, row: &Row) {
+    let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", row.intended, row.action, row.reason,
+        row.potion, row.healed, row.hp, row.stamina.to_bits(), row.mana.to_bits(), f.seed);
+    let _ = write!(out, "\t{}", row.strikes.len());
+    for s in &row.strikes {
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}", s.foe, s.jumped as u32, s.landed as u32,
+            s.critical as u32, s.raw, s.damage);
+    }
+    let _ = write!(out, "\t{}", row.replies.len());
+    for r in &row.replies {
+        let _ = write!(out, "\t{}\t{}\t{}\t{}\t{}\t{}", r.foe, r.kind, r.result, r.raw, r.damage, r.healed);
+    }
+    let _ = write!(out, "\t{}", row.ticks.len());
+    for t in &row.ticks { let _ = write!(out, "\t{}\t{}\t{}\t{}", t.foe, t.name, t.damage, t.after); }
+    let _ = write!(out, "\t{}", row.marks.len());
+    for m in &row.marks { let _ = write!(out, "\t{}\t{}\t{}\t{}", m.foe, m.name, m.left, m.harmful as u32); }
+    for hp in &row.foes { let _ = write!(out, "\t{}", hp); }
+}
+
+fn fight(fields: &mut Fields<'_>) -> Result<String, &'static str> {
+    let stats = attributes::Stats {
+        vitality: word(fields)?, strength: word(fields)?, dexterity: word(fields)?,
+        intelligence: word(fields)?, luck: word(fields)?, evasion: word(fields)?,
+    };
+    let (melee, ranged, magic) = (word(fields)?, word(fields)?, word(fields)?);
+    let (mask, main) = (word(fields)?, word(fields)?);
+    let mut worn = [0u32; 12];
+    for id in &mut worn { *id = word(fields)?; }
+    let form = styles::award_snapshot(mask, &worn, ranged, magic, main)?;
+    let (hp, stamina, mana) = (word(fields)?, word(fields)?, word(fields)?);
+    let mut stock = [0u32; 14];
+    for n in &mut stock { *n = word(fields)?; }
+    let seed = word(fields)?;
+    let by_hand = flag(fields)?;
+    let mut party = Vec::new();
+    for _ in 0..word(fields)? {
+        party.push(dens::Slot { mob: word(fields)?, prefix: word(fields)?, role: word(fields)?, room: 1 });
+    }
+    let mut events = Vec::new();
+    for _ in 0..word(fields)? { events.push((word(fields)?, word(fields)?)); }
+    let mut templates = Vec::new();
+    for _ in 0..word(fields)? { templates.push(template(fields)?); }
+    let mut choices = Vec::new();
+    for _ in 0..word(fields)? { choices.push((number::<usize>(fields)?, word(fields)?)); }
+    if fields.next().is_some() { return Err("extra fields"); }
+
+    // The first template is the one active at the start.
+    if !templates.first().is_some_and(|slots| siteplay::carries(slots)) { stock = [0; 14]; }
+    let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
+    let mut f = siteplay::open(hero, &events, &party, stamina, mana, &stock, seed, by_hand)?;
+    let caps: Vec<String> = f.foes.iter().map(|m| format!("\t{}\t{}\t{}", m.cap, m.xp, m.magic as u32)).collect();
+    let mut rows = String::new();
+    if by_hand {
+        for (index, target) in choices {
+            let slots = templates.get(index).ok_or("missing template")?;
+            let slot = siteplay::played(slots, f.rounds.saturating_add(1));
+            siteplay::round(&mut f, &slot, target)?;
+            show(&mut rows, &f, f.log.last().unwrap());
+        }
+    } else {
+        let [slots] = &templates[..] else { return Err("one template") };
+        // The same loop as resolve, which the last field confirms.
+        while f.outcome == 0 {
+            let slot = siteplay::played(slots, f.rounds.saturating_add(1));
+            siteplay::round(&mut f, &slot, 0)?;
+            show(&mut rows, &f, f.log.last().unwrap());
+        }
+        let hero = siteplay::hero(&stats, hp, melee, mask, &worn, form)?;
+        let mut whole = siteplay::open(hero, &events, &party, stamina, mana, &stock, seed, false)?;
+        siteplay::resolve(&mut whole, slots)?;
+        if (whole.rounds, whole.seed, whole.hp, whole.outcome) != (f.rounds, f.seed, f.hp, f.outcome) {
+            return Err("resolve differs");
+        }
+        // The default attack has its own older kernel.
+        if slots.is_empty() {
+            let p = styles::rewarded(&stats, hp, melee, mask, &worn, form, true)?;
+            let levels = outfit::Levels { character: 1, melee, ranged, magic };
+            let old = arena::rewarded_under(&events, p, stamina, mana, levels, seed, &party)?;
+            if (old.rounds, old.seed, old.hp, old.cleared == 1, old.player_hits, old.mob_hits)
+                != (f.rounds, f.seed, f.hp, f.outcome == 1, f.player_hits, f.mob_hits) {
+                return Err("arena differs");
+            }
+        }
+    }
+    let mut out = format!("OK\t{}\t{}\t{}\t{}\t{}", f.outcome, f.rounds, f.hero.stats.cap, f.hero.stamina, f.hero.mana);
+    for n in f.damage.iter().chain(&f.cost).chain(&f.consumed) { let _ = write!(out, "\t{}", n); }
+    let _ = write!(out, "\t{}\t{}", f.player_hits, f.mob_hits);
+    for cap in caps { out.push_str(&cap); }
+    Ok(out + &rows)
+}
+
+// Outcome, manual, enemies, cleared rooms and those by hand, then each
+// enemy's reward, whether it fell and whether the site still counted it.
+fn settle(fields: &mut Fields<'_>) -> Result<String, &'static str> {
+    let outcome = word(fields)?;
+    let by_hand = flag(fields)?;
+    let size = word(fields)?;
+    if size > 5 { return Err("invalid room size"); }
+    let (cleared, manual) = (word(fields)?, word(fields)?);
+    let (mut rewards, mut new) = (Vec::new(), Vec::new());
+    let (mut fallen, mut stored, mut bit) = (0u32, 0u32, 1u32);
+    for _ in 0..size {
+        rewards.push(word(fields)?);
+        if flag(fields)? { fallen |= bit; }
+        new.push(word(fields)?);
+        bit = bit.wrapping_mul(2);
+    }
+    let kept = siteplay::kept(outcome, by_hand, fallen);
+    bit = 1;
+    for n in new.iter_mut() {
+        if kept & bit == 0 { *n = 0; }
+        if *n != 0 { stored |= bit; }
+        bit = bit.wrapping_mul(2);
+    }
+    if rewards.len() > 5 { return Err("invalid room size"); }
+    let xp = if outcome == 2 { 0 } else { siteplay::earned(&rewards, &new) };
+    Ok(format!("OK\t{}\t{}\t{}\t{}", siteplay::price(size), stored, xp, siteplay::bonus(cleared, manual)))
+}
+
+fn request(line: &str) -> Result<String, &'static str> {
+    let mut fields = line.split('\t');
+    let fields = &mut fields;
+    let reply = match fields.next() {
+        Some("F") => return fight(fields),
+        Some("S") => settle(fields)?,
+        Some("A") => {
+            siteplay::admit(flag(fields)?, flag(fields)?, word(fields)?, flag(fields)?, word(fields)?)?;
+            String::from("OK")
+        }
+        Some("L") => {
+            let (last, now) = (number(fields)?, number(fields)?);
+            format!("OK\t{}\t{}", siteplay::expired(last, now) as u32,
+                siteplay::locked(flag(fields)?, word(fields)?, word(fields)?) as u32)
+        }
+        Some("N") => format!("OK\t{}", siteplay::data::name(word(fields)?, flag(fields)?, flag(fields)?)),
+        Some("R") => format!("OK\t{}", siteplay::reserve(word(fields)?)),
+        _ => return Err("bad request"),
+    };
+    if fields.next().is_some() { return Err("extra fields"); }
+    Ok(reply)
+}
+
+fn main() -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout());
+    for line in io::stdin().lines() {
+        match request(&line?) {
+            Ok(row) => writeln!(out, "{}", row)?,
+            Err(reason) => writeln!(out, "ERR\t{}", reason)?,
+        }
+    }
+    out.flush()
+}
