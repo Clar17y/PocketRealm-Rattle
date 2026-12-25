@@ -12,6 +12,10 @@ The random words of a fight by hand are set aside when it starts. Other actions 
 
 Everything behind the new record is a complete save in the older format, with the older state of each site. The older checks still run on it unchanged. Then the new record replaces the state of the sites it has changed.
 
+## Long fights
+
+An automatic room stops after 100 rounds, a fight by hand after 1,000. The shared wear rules are proved for up to 500 hits at once, which five enemies land in about 120 rounds. An early version of this area refused the last round of such a fight, every time. Wear is now charged in portions of at most 500 hits. Each hit costs 0.03 durability, so the sum is the same as the original's single charge. A test plays a fight to round 1,000 while the player throws away the equipment and the potions it started with.
+
 ## What "by hand" means in the original
 
 The button promises control over each round, but the route accepts only the action `template`. A click plays the next step of the active template. The player's choices are the target and the template. The native game keeps that.
