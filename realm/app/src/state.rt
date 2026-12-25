@@ -157,11 +157,10 @@ impl Game {
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let Some(log) = &self.sites else { return self.encode_older() };
-        let mut text = String::new();
-        log.encode(&mut text);
+        if self.sites.is_none() { return self.encode_older(); }
         let mut older = self.clone();
-        site_log::rewind(&mut older);
+        let mut text = String::new();
+        if let Some(log) = site_log::rewind(&mut older) { log.encode(&mut text); }
         let mut bytes = text.into_bytes();
         bytes.extend(older.encode_older());
         bytes
@@ -700,7 +699,6 @@ impl Game {
             next.room = Some(site::Rooms { recipes:0, last:None });
         }
         world::sync(&mut next);
-        site_log::prune(&mut next);
         attire::update(&mut next)?;
         crate::quest_store::settle(self, &mut next, &receipt, time)?;
         if next.version == self.version { next.purchases = self.purchases; }

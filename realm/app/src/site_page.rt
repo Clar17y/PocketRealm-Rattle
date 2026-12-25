@@ -1,7 +1,7 @@
 //! The fight in a site room, round by round, and the report when it is over.
 //! Both play the saved decisions again and never read today's equipment.
 use crate::page::{abandon, amount, escape_html, hunt_rewards, overflow_hint, potion_label, potion_list, variant, world_chest};
-use crate::site_log::{Entry, Report};
+use crate::site_log::{self, Entry, Report};
 use crate::state::{Game, Outcome};
 use crate::templates_page::action_label;
 use crate::{site_fight, world};
@@ -238,14 +238,12 @@ pub fn report(out: &mut String, g: &Game, r: &Report) -> Outcome<()> {
         out.push_str("<h3>Potions consumed</h3>");
         potion_list(out, &f.consumed);
     }
-    let listed = if room.forest() { g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == room.id)) }
-        else { g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.id == room.id)) };
     out.push_str(r#"<div class="continue">"#);
     if g.hero.recovery > 0 {
         out.push_str(r#"<a class="primary" href="/rest">Recover at camp</a>"#);
     } else if !world::current(g, room.zone) {
         out.push_str(r#"<a class="primary" href="/map">World map</a>"#);
-    } else if listed {
+    } else if site_log::listed(g, room.forest(), room.id) {
         let _ = write!(out, r##"<a class="primary" href="/sites#site-{}">Return to site #{}</a>"##, room.id, room.id);
     } else {
         out.push_str(r#"<a class="primary" href="/sites">View sites</a>"#);

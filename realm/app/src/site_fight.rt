@@ -10,9 +10,10 @@ use siteplay::Fight;
 /// Without a template and this record, rooms stay in the older records.
 pub fn custom(g: &Game) -> bool { g.sites.is_some() || !g.templates.items.is_empty() }
 
-/// The fight in progress, unless its last round is too long ago.
+/// The fight in progress, unless its last round is too long ago or its site is gone.
 pub fn current(g: &Game, now: u64) -> Option<&Open> {
-    g.sites.as_ref()?.open.as_ref().filter(|o| !siteplay::expired(o.touched, now))
+    g.sites.as_ref()?.open.as_ref()
+        .filter(|o| !siteplay::expired(o.touched, now) && site_log::listed(g, o.room.forest(), o.room.id))
 }
 
 /// Where such a fight waits, the player can do little else.
@@ -184,6 +185,7 @@ mod tests {
     use crate::boss_log::tests::{act, hunter};
     use crate::page::render;
     use crate::playbook::Edit;
+    use crate::site_log::remove;
     use rotations::plain;
 
     const NOW: u64 = 1_700_000_000_000;
@@ -332,58 +334,101 @@ mod tests {
         assert!(auto.room.as_ref().is_none_or(|r| r.last.is_none()) && auto.encode().starts_with(b"PR35 "));
     }
 
-    // Finds a site in Deep Forest by exploring, with a trained character.
-    fn away(born: u64) -> (Game, u64, u32) {
-        let (mut g, mut at) = hunter("Hazel", born);
+    // Whoever removes a site, the save stays readable and the player is free.
+    fn vanish(g: &Game, forest: bool, id: u32, at: u64) {
+        let mut g = g.clone();
+        remove(&mut g, forest, id);
+        let read = Game::decode(&g.encode(), at).unwrap();
+        let log = read.sites.as_ref().unwrap();
+        assert!(log.open.is_none() && log.sites.iter().all(|s| (s.forest, s.id) != (forest, id)));
+        for g in [&g, &read] {
+            assert!(status(g, forest, id).is_none() && !locked(g, at));
+            for path in ["/", "/sites", "/site-fight", "/room-log"] { assert!(render(g, path, at, None).is_ok()); }
+            assert!(matches!(g.change(g.version, Action::SiteRound(0), at), Err("NO_COMBAT_SESSION")));
+            assert_ne!(g.change(g.version, Action::Explore(100, 1), at).err(), Some("ENCOUNTER_SITE_LOCKED"));
+        }
+        assert_eq!(read.change(g.version, Action::SiteStart(forest, id), at).err(), Some("NOT_FOUND"));
+    }
+
+    #[test]
+    fn a_record_survives_the_removal_of_its_site() {
+        let mut hurt = edge(5);
+        hurt.hero.hp = 1;
+        let (_, lost, at) = finish(act(&hurt, Action::SiteStart(true, 3), NOW), NOW);
+        assert_eq!((last(&lost).room.id, status(&lost, true, 3)), (3, Some(sitegate::fresh())));
+        vanish(&lost, true, 3, at);
+        let g = act(&edge(5), Action::SiteStart(true, 3), NOW);
+        vanish(&g, true, 3, NOW);
+        vanish(&act(&g, Action::SiteRound(0), NOW), true, 3, NOW);
+    }
+
+    // A trained character in Deep Forest beside supplied sites with several rooms.
+    fn camped() -> (Game, u64, Vec<u32>) {
+        let (mut g, at) = hunter("Hazel", NOW);
         g.hunt.as_mut().unwrap().melee.xp = progression::threshold(90);
         g.hero.melee = 90;
-        for _ in 0..200 {
-            at += 3_600_000;
-            let here = world::position(&g);
-            let found = g.world.as_ref().unwrap().sites.iter().find(|d| d.zone == 2 && d.slots.last().unwrap().room > 1
-                && sitegate::world_plan(&d.slots, d.status, d.at, at).is_ok_and(|p| p.room == 1)).map(|d| d.id);
-            if let Some(id) = found.filter(|_| here.zone == 2 && g.hero.recovery == 0) { return (g, at, id); }
-            let action = if g.hero.recovery != 0 { Action::Rest(3, 0) }
-                else if here.zone == 2 { Action::Explore(500, land::unlocked(2, world::progress(&g, 2))) }
-                else if here.zone == 0 { Action::Travel(1) } else { Action::Travel(2) };
-            g = act(&g, action, at);
+        let w = g.world.as_mut().unwrap();
+        let mut ids = Vec::new();
+        for i in 0..40 {
+            let site = places::discover(2, 1, i).unwrap();
+            if site.size == 0 { continue; }
+            ids.push(w.next_id);
+            w.sites.push(world::Found { id:w.next_id, zone:2, at, family:site.family, size:site.size,
+                slots:site.slots, status:sitegate::fresh() });
+            w.next_id += 1;
         }
-        panic!("no site found");
+        // The last journey has to follow the supplied discoveries.
+        for seed in 0..20 {
+            g.field.seed = seed;
+            let next = act(&g, Action::Explore(100, 1), at);
+            if next.hero.recovery == 0 && world::zone(&next) == 2 { return (next, at, ids); }
+        }
+        panic!("no quiet journey");
     }
 
     #[test]
     fn a_site_can_mix_older_rooms_with_rooms_by_hand() {
-        let mut opened = 0;
-        for k in 0..12 {
-            if opened > 1 { break; }
-            let (g, mut at, id) = away(NOW + k * 1000);
+        let (camp, start, ids) = camped();
+        let rested = |g: &Game, at: u64| {
+            let mut g = g.clone();
+            g.hero.hp = g.view(at).unwrap().max_hp;
+            g.hero.hp_at = at;
+            g
+        };
+        let mut opened = [0; 5];
+        for id in ids {
             // Before any template and this record, a room is an older room.
-            let mut g = act(&g, Action::WorldRoom(id), at);
+            let mut g = act(&rested(&camp, start), Action::WorldRoom(id), start);
             assert!(g.sites.is_none() && g.ruins.as_ref().unwrap().last.id == id);
             let older = status(&g, false, id);
-            let mut rooms = 0;
-            while let Some(now) = status(&g, false, id).filter(|_| rooms < 6) {
-                at += 1000;
-                if g.hero.recovery != 0 || world::zone(&g) != 2 { break; }
-                if g.view(at).unwrap().hp < 40 { at += 7_200_000; }
-                if g.change(g.version, Action::SiteStart(false, id), at).is_err() { break; }
-                rooms += 1;
-                let (_, next, end) = finish(act(&g, Action::SiteStart(false, id), at), at);
-                (g, at) = (next, end);
-                let log = g.sites.as_ref().unwrap();
-                if let Some(s) = log.sites.iter().find(|s| s.id == id) {
-                    assert_eq!((Some(s.before), Some(s.now)), (older, status(&g, false, id)));
-                    assert_eq!(s.by_hand, s.now.automatic - s.before.automatic);
-                }
-                let r = last(&g);
+            let (mut hands, mut at) = (0, start);
+            for k in 0..4 {
+                let before = status(&g, false, id);
+                if before.is_none() || g.hero.recovery != 0 { break; }
+                let by_hand = k == 0 || id % 2 == 0;
+                if by_hand {
+                    let begun = act(&rested(&g, at), Action::SiteStart(false, id), at);
+                    vanish(&begun, false, id, at);
+                    let (_, next, end) = finish(begun, at);
+                    (g, at) = (next, end);
+                } else { g = act(&rested(&g, at), Action::WorldRoom(id), at); }
+                let (now, r) = (status(&g, false, id), last(&g));
+                assert_eq!(r.room.by_hand, by_hand);
+                hands += (by_hand && r.room.fight().unwrap().outcome != 2) as u32;
                 if r.end.complete {
-                    opened += 1;
-                    assert_eq!(r.end.bonus, older.unwrap().automatic);
-                    assert!(status(&g, false, id).is_none() && log.sites.is_empty());
-                } else if r.end.fresh != 0 { assert!(status(&g, false, id) != Some(now)); }
+                    // Every room not cleared by hand improves the chest.
+                    assert_eq!((now, r.end.bonus), (None, r.room.total - hands));
+                    opened[r.end.bonus as usize] += 1;
+                    break;
+                }
+                assert_eq!(now != before, r.end.fresh != 0);
+                if let Some(s) = g.sites.as_ref().unwrap().sites.iter().find(|s| s.id == id) {
+                    assert_eq!((Some(s.before), Some(s.now), s.by_hand), (older, now, hands));
+                }
+                vanish(&g, false, id, at);
             }
         }
-        assert!(opened > 0);
+        assert!(opened.iter().filter(|&&n| n != 0).count() > 1, "{opened:?}");
     }
 
     #[test]

@@ -112,9 +112,15 @@ pub fn place(g: &mut Game, forest: bool, id: u32) -> Option<Place<'_>> {
     Some(Place { zone:den.zone, family:den.family, at:den.at, slots:&den.slots, status:&mut den.status })
 }
 
+pub fn listed(g: &Game, forest: bool, id: u32) -> bool {
+    if forest { g.journey.as_ref().is_some_and(|j| j.sites.iter().any(|d| d.id == id)) }
+        else { g.world.as_ref().is_some_and(|w| w.sites.iter().any(|d| d.id == id)) }
+}
+
 pub fn remove(g: &mut Game, forest: bool, id: u32) {
     if forest {
         if let Some(j) = &mut g.journey { j.sites.retain(|d| d.id != id); }
+        crate::site::open_rooms(g);
     } else if let Some(w) = &mut g.world {
         w.sites.retain(|d| d.id != id);
     }
@@ -350,20 +356,17 @@ impl Log {
     }
 }
 
-/// The older part of the save keeps the older state of every site.
-pub fn rewind(g: &mut Game) {
-    let Some(log) = g.sites.take() else { return };
+/// Splits the character into this record and the older part of the save, which
+/// keeps the older state of every site. A site that is gone takes its state and
+/// its fight with it, whoever removed it.
+pub fn rewind(g: &mut Game) -> Option<Log> {
+    let mut log = g.sites.take()?;
+    log.sites.retain(|s| listed(g, s.forest, s.id));
     for s in &log.sites {
         if let Some(p) = place(g, s.forest, s.id) { *p.status = s.before; }
     }
-}
-
-/// Abandoned and opened sites take their state and their fight with them.
-pub fn prune(g: &mut Game) {
-    let Some(mut log) = g.sites.take() else { return };
-    log.sites.retain(|s| place(g, s.forest, s.id).is_some());
-    log.open = log.open.take().filter(|o| place(g, o.room.forest(), o.room.id).is_some());
-    g.sites = Some(log);
+    log.open = log.open.take().filter(|o| listed(g, o.room.forest(), o.room.id));
+    Some(log)
 }
 
 /// Runs after the older records were checked against the older state.
