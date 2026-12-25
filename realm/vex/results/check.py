@@ -16,7 +16,7 @@ EXPECTED = {
     "vex_forge": "ac2a4aea19f6e299ac5b9e6e2a9451b8898b7ea4a09b0c580a68fa89fc10f65d",
     "reward_replay": "c78ccec63e9ad86e4da5d788fd9b2e3c71fb2c4b9023b78845daeaeb661049ac",
     "bossfight_replay": "43e419498472dfe15101ccf622b7beeef035336288bcf78ca46b7edbba17bd85",
-    "vex_restart": "ada4f173535b01340a231d25e1f9b34bed738f91a209fa7b5889157a8aa13e52",
+    "vex_restart": "1c8747f5cd68bee40e77e58180ce4adf57ec1301ca3e87a2ed446bf52d47c672",
     "arrival_compare": "a4a75c421edf947c31fdb3e3df27d455d1a704f55a6f86083c4aea9a51b9674a",
 }
 
@@ -48,7 +48,8 @@ def coverage_table():
         f"| [Boss rounds](bossfight_replay.json) | {rounds['rows']} rounds with {rounds['members']:,} turns of members, "
         "who have up to 1,037 health |",
         f"| [Private games](vex_restart.json) | {play['trades']} trades, {sum(play['refused'].values())} refusals for "
-        f"{len(play['refused'])} reasons, {play['fights']} hunts, {play['starts']} starts and {play['pages']} pages |",
+        f"{len(play['refused'])} reasons, {play['lost_pairs']} failed upgrade that takes two shields, {play['fights']} hunts, "
+        f"{play['starts']} starts and {play['pages']} pages |",
         f"| [Earned trophies](vex_restart.json) | One boss that fell after {play['rounds']} rounds and left "
         f"{sum(play['earned'])} trophies with {len(play['earned'])} hunters |",
         f"| [Damaged records](vex_restart.json) | {play['damaged']} altered saves, all refused at the start |",
