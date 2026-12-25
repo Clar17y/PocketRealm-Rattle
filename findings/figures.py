@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""Recompute every figure the overall report quotes, from the checked-in records.
+
+    python3 -B findings/figures.py            # verify figures.json and AREAS.md
+    python3 -B findings/figures.py --write    # rebuild both after new records
+
+A release is any folder `realm/<area>/results` (or `realm/results`) holding a
+`build.json`. A kernel is any folder with `src/lib.rt`. Nothing is listed by
+hand, so a new area only needs its own records.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import statistics
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+FIGURES = HERE / "figures.json"
+AREAS = HERE / "AREAS.md"
+CLAUSE = re.compile(r"^\s*ensures\s+[\w-]+\s*\{", re.M)
+TOTAL = re.compile(r"^\s*#\[total\]", re.M)
+RUST = "#![dialect(Rust)]"
+
+
+def lines(path: Path) -> int:
+    return len(path.read_text(encoding="utf-8").splitlines())
+
+
+def tree_lines(folder: Path, pattern: str) -> int:
+    return sum(lines(p) for p in sorted(folder.glob(pattern)))
+
+
+def crate(folder: Path) -> dict:
+    """Size and clause counts of one Rattle package."""
+    code = [p for p in sorted((folder / "src").glob("*.rt")) if p.name != "tests.rt"]
+    text = [p.read_text(encoding="utf-8") for p in code]
+    return {
+        "path": folder.relative_to(ROOT).as_posix(),
+        "clauses": sum(len(CLAUSE.findall(t)) for t in text),
+        "total_functions": sum(len(TOTAL.findall(t)) for t in text),
+        "rust_dialect_files": sum(RUST in t for t in text),
+        "files": len(code),
+        "code_lines": sum(lines(p) for p in code),
+        "test_lines": tree_lines(folder / "src", "tests.rt"),
+        "spec_lines": tree_lines(folder, "specs/*.antt"),
+        "proof_lines": tree_lines(folder, "proofs/*.antt"),
+    }
+
+
+def crates() -> dict[str, list[dict]]:
+    groups: dict[str, list[dict]] = {"application": [], "game": [], "engine": []}
+    for lib in sorted(ROOT.glob("realm/*/src")):
+        if not any(lib.glob("*.rt")):
+            continue
+        groups["application" if lib.parent.name == "app" else "game"].append(crate(lib.parent))
+    for lib in sorted(ROOT.glob("*/src/lib.rt")):
+        groups["engine"].append(crate(lib.parent.parent))
+    if (ROOT / "src" / "lib.rt").exists():
+        groups["engine"].append(crate(ROOT))
+    return groups
+
+
+def total(rows: list[dict], key: str) -> int:
+    return sum(row[key] for row in rows)
+
+
+def count(value) -> int | None:
+    if isinstance(value, dict):
+        return sum(value.values())
+    return value
+
+
+def timing(path: Path) -> dict:
+    """Median over all measured requests of each operation, in milliseconds."""
+    if not path.exists():
+        return {}
+    processes = json.loads(path.read_text(encoding="utf-8"))["processes"]
+    by_name: dict[str, list[int]] = {}
+    for process in processes:
+        for sample in process["samples_ns"]:
+            for name, value in sample.items():
+                if name != "cycle" and isinstance(value, (int, float)):
+                    by_name.setdefault(name, []).append(value)
+    # A field that never reaches a microsecond is a label such as a node number, not a duration.
+    by_name = {name: values for name, values in by_name.items() if max(values) >= 1000}
+    medians = {name: statistics.median(values) / 1e6 for name, values in by_name.items()}
+    return {
+        "requests": sum(len(v) for v in by_name.values()),
+        "fastest_ms": round(min(medians.values()), 3),
+        "slowest_ms": round(max(medians.values()), 3),
+        "server_peak_kib": statistics.median(p["peak_kib"] for p in processes),
+    }
+
+
+def release(folder: Path) -> dict:
+    record = json.loads((folder / "build.json").read_text(encoding="utf-8"))
+    builds = record.get("successful_builds") or [
+        b for b in record.get("builds", []) if b.get("outcome") == "passed"
+    ]
+    check = record.get("verification") or record.get("full_verification") or {}
+    area = folder.parent.name
+    return {
+        "area": "first campaign" if area == "realm" else area,
+        "report": (folder / "REPORT.md").relative_to(ROOT).as_posix(),
+        "native_tests": count(record["native_tests"]),
+        "app_tests": record.get("app_tests"),
+        "faults": record.get("added_faults"),
+        "witnesses": record.get("added_witnesses"),
+        "binary_bytes": record["binary_bytes"],
+        "sources": record.get("source_count") or len(record.get("source_sha256", {})),
+        "builds": len(builds),
+        "longest_build_s": max((b["wall_s"] for b in builds), default=None),
+        "build_peak_kib": max((b["peak_kib"] for b in builds), default=None),
+        "check_wall_s": check.get("first_wall_s", check.get("wall_s")),
+        "check_summed_s": check.get("total_s"),
+        "check_faults_refused": check.get("faults_refused", check.get("rejected_faults")),
+        **timing(folder / "timing.json"),
+    }
+
+
+def releases() -> list[dict]:
+    folders = sorted(ROOT.glob("realm/*/results")) + [ROOT / "realm" / "results"]
+    rows = [release(f) for f in folders if (f / "build.json").exists()]
+    # Every release reruns all earlier native tests, so the cumulative count orders them.
+    return sorted(rows, key=lambda r: (r["native_tests"], r["binary_bytes"]))
+
+
+def compute() -> dict:
+    groups, rows = crates(), releases()
+    first, last = rows[0], rows[-1]
+    game, app, engine = groups["game"], groups["application"], groups["engine"]
+    proved = [c for c in game if c["clauses"]]
+    bare = [c for c in game if not c["clauses"]]
+    with_faults = [r for r in rows if r["faults"] is not None]
+    checked = [r for r in rows if r["check_wall_s"]]
+    unsplit = max((r for r in checked if not r["check_summed_s"]), key=lambda r: r["check_wall_s"])
+    slow = [r["slowest_ms"] for r in rows if "slowest_ms" in r]
+    fast = [r["fastest_ms"] for r in rows if "fastest_ms" in r]
+    return {
+        "releases": len(rows),
+        "first_area": first["area"],
+        "last_area": last["area"],
+        "native_tests_first": first["native_tests"],
+        "native_tests_last": last["native_tests"],
+        "app_tests_last": last["app_tests"],
+        "binary_kib_first": round(first["binary_bytes"] / 1024),
+        "binary_kib_last": round(last["binary_bytes"] / 1024),
+        "binary_growth": round(last["binary_bytes"] / first["binary_bytes"], 1),
+        "sources_last": last["sources"],
+        "releases_with_fault_counts": len(with_faults),
+        "faults_added": sum(r["faults"] for r in with_faults),
+        "witnesses_added": sum(r["witnesses"] or 0 for r in with_faults),
+        "faults_refused_last": last["check_faults_refused"],
+        "check_first_area": checked[0]["area"],
+        "check_minutes_first": round(checked[0]["check_wall_s"] / 60),
+        "check_faults_first": checked[0]["check_faults_refused"],
+        "check_minutes_longest": round(unsplit["check_wall_s"] / 60),
+        "check_longest_area": unsplit["area"],
+        "check_minutes_last": round(last["check_wall_s"] / 60),
+        "check_summed_minutes_last": round(last["check_summed_s"] / 60),
+        "build_s_first": first["longest_build_s"],
+        "build_s_longest": max(r["longest_build_s"] for r in rows),
+        "build_s_longest_area": max(rows, key=lambda r: r["longest_build_s"])["area"],
+        "build_peak_gib_first": round(first["build_peak_kib"] / 2**20, 1),
+        "build_peak_gib_max": round(max(r["build_peak_kib"] for r in rows) / 2**20, 1),
+        "slowest_request_ms_low": min(slow),
+        "slowest_request_ms_high": max(slow),
+        "slowest_request_area": max(rows, key=lambda r: r.get("slowest_ms", 0))["area"],
+        "slowest_request_ms_median": round(statistics.median(slow), 2),
+        "fastest_request_ms_low": min(fast),
+        "server_peak_kib_first": first.get("server_peak_kib"),
+        "server_peak_kib_last": last.get("server_peak_kib"),
+        "game_crates": len(game),
+        "game_crates_with_clauses": len(proved),
+        "game_crates_without_clauses": sorted(c["path"] for c in bare),
+        "game_clauses": total(game, "clauses"),
+        "game_total_functions": total(game, "total_functions"),
+        "game_code_lines": total(game, "code_lines"),
+        "game_spec_lines": total(game, "spec_lines"),
+        "game_proof_lines": total(game, "proof_lines"),
+        "game_test_lines": total(game, "test_lines"),
+        "app_files": total(app, "files"),
+        "app_code_lines": total(app, "code_lines"),
+        "app_clauses": total(app, "clauses"),
+        "app_proof_lines": total(app, "proof_lines"),
+        "engine_crates": len(engine),
+        "engine_clauses": total(engine, "clauses"),
+        "engine_code_lines": total(engine, "code_lines"),
+        "engine_spec_lines": total(engine, "spec_lines"),
+        "engine_proof_lines": total(engine, "proof_lines"),
+        "all_clauses": total(game + app + engine, "clauses"),
+        "driver_lines": tree_lines(ROOT / "realm" / "checks", "*.py")
+        + tree_lines(ROOT / "realm" / "checks", "*.mjs"),
+        "crates": groups,
+        "rows": rows,
+    }
+
+
+def cell(value, digits: int = 0) -> str:
+    if value is None:
+        return "–"
+    if isinstance(value, float) and digits:
+        return f"{value:,.{digits}f}"
+    return f"{round(value):,}" if isinstance(value, (int, float)) else str(value)
+
+
+def areas_page(data: dict) -> str:
+    out = [
+        "# Appendix A: every release and every package, from the records",
+        "",
+        "Generated by `python3 -B findings/figures.py --write`. Do not edit by hand. "
+        "Back to the [overall report](README.md).",
+        "",
+        "## Releases",
+        "",
+        "One row per `build.json`, ordered by the cumulative number of native tests. "
+        "Tests, sources and executable size are totals for the whole game at that release. "
+        "Faults and witnesses are the ones that release added; early records name them differently and show a dash. "
+        "The build columns give the longest recorded successful build command and the highest peak memory of any. "
+        "Full check is the wall time of the first complete run of the whole verification script, and the faults it refused in total. "
+        "Fastest and slowest are the medians of the quickest and the slowest kind of request in that release's timing run.",
+        "",
+        "| Release | Native tests | App tests | Faults | Witnesses | Sources | Executable KiB | Longest build s | Build peak GiB | Full check s | Faults refused | Fastest ms | Slowest ms | Server peak KiB |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for r in data["rows"]:
+        out.append(
+            f"| [{r['area']}](../{r['report']}) | {cell(r['native_tests'])} | {cell(r['app_tests'])} | "
+            f"{cell(r['faults'])} | {cell(r['witnesses'])} | {cell(r['sources'])} | "
+            f"{cell(r['binary_bytes'] / 1024)} | {cell(r['longest_build_s'])} | "
+            f"{cell(r['build_peak_kib'] / 2**20, 1)} | {cell(r['check_wall_s'])} | {cell(r['check_faults_refused'])} | "
+            f"{cell(r.get('fastest_ms'), 2)} | {cell(r.get('slowest_ms'), 2)} | {cell(r.get('server_peak_kib'))} |"
+        )
+    titles = {
+        "game": "Game packages under `realm/`",
+        "application": "The application",
+        "engine": "Engine studies at the repository root",
+    }
+    for key, title in titles.items():
+        out += [
+            "",
+            f"## {title}",
+            "",
+            "A clause is one named `ensures` statement in non-test source. Lines are physical lines.",
+            "",
+            "| Package | Clauses | Total functions | Code lines | Rule lines | Proof lines | Test lines |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for c in data["crates"][key]:
+            out.append(
+                f"| `{c['path']}` | {c['clauses']} | {c['total_functions']} | {c['code_lines']:,} | "
+                f"{c['spec_lines']:,} | {c['proof_lines']:,} | {c['test_lines']:,} |"
+            )
+    return "\n".join(out) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--write", action="store_true", help="rebuild figures.json and AREAS.md")
+    args = parser.parse_args()
+    data = compute()
+    outputs = {
+        FIGURES: json.dumps({k: v for k, v in data.items() if k not in ("crates", "rows")}, indent=2) + "\n",
+        AREAS: areas_page(data),
+    }
+    stale = []
+    for path, text in outputs.items():
+        if args.write:
+            path.write_text(text, encoding="utf-8", newline="\n")
+        elif not path.exists() or path.read_text(encoding="utf-8") != text:
+            stale.append(path.name)
+    if stale:
+        print("Stale: " + ", ".join(stale) + ". Run python3 -B findings/figures.py --write", file=sys.stderr)
+        return 1
+    print(f"{data['releases']} releases, {data['all_clauses']} clauses, figures agree with the records")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
